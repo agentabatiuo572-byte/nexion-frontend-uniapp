@@ -7,17 +7,39 @@
 <template>
   <AppChassis active="me">
     <view style="padding-bottom: 24px">
-      <SubPageHeader back="/pages/me/wallet-bills" />
+      <SubPageHeader back="/pages/me/wallet-bills" :title="depositMode ? w.depositTitle : undefined" />
 
-      <view v-if="remoteApiEnabled" class="nx-glass-card mx-4" data-testid="tx-detail-hold" :style="holdStyle">
+      <!-- A USDT top-up opened from Bills (plan C.4): the original deposit's network, hash and amounts; without the original
+           record one line says the details are unavailable, never the ledger number in place of a hash. -->
+      <view v-if="depositMode" class="tx-dep">
+        <NxResultHead v-if="deposit" tone="success" :title="t.topupChrome.depositCredited" :live="false">
+          <text class="tx-dep__amt">+{{ depositAmount(deposit.creditedUsdt) }}<text class="tx-dep__unit">{{ "\u00A0USDT" }}</text></text>
+        </NxResultHead>
+        <view class="tx-dep__card">
+          <template v-if="deposit">
+            <view class="tx-dep__row"><text class="tx-dep__k">{{ w.network }}</text><text class="tx-dep__v">{{ deposit.network === "ERC20" ? payCopy.erc20 : payCopy.bep20 }}</text></view>
+            <view class="tx-dep__row"><text class="tx-dep__k">{{ w.grossAmount }}</text><text class="tx-dep__v tx-dep__num">{{ depositAmount(deposit.grossAmountUsdt) }}<text class="tx-dep__unit">{{ "\u00A0USDT" }}</text></text></view>
+            <view class="tx-dep__row"><text class="tx-dep__k">{{ w.depositFee }}</text><text class="tx-dep__v tx-dep__num">{{ depositAmount(deposit.feeUsdt) }}<text class="tx-dep__unit">{{ "\u00A0USDT" }}</text></text></view>
+            <view class="tx-dep__row"><text class="tx-dep__k">{{ w.creditedAmount }}</text><text class="tx-dep__v tx-dep__num">{{ depositAmount(deposit.creditedUsdt) }}<text class="tx-dep__unit">{{ "\u00A0USDT" }}</text></text></view>
+            <view class="tx-dep__hash">
+              <text class="tx-dep__k">{{ recoveryCopy.txHashLabel }}</text>
+              <NxCodeValue class="tx-dep__code" :value="hash" :label="recoveryCopy.txHashLabel" full :copyable="false" />
+              <view class="tx-hash-copy"><NxButton variant="text" size="small" :label="copyButtonText" @click="copyHash" /></view>
+            </view>
+          </template>
+          <text v-else class="tx-dep__na">{{ w.detailUnavailableTitle }}</text>
+        </view>
+      </view>
+
+      <view v-else-if="remoteApiEnabled" class="nx-glass-card mx-4" data-testid="tx-detail-hold" :style="holdStyle">
         <text class="block" :style="holdTitleStyle">{{ hash ? w.detailUnavailableTitle : hashProvided ? recoveryCopy.txInvalidTitle : recoveryCopy.txMissingTitle }}</text>
         <text class="block" :style="holdBodyStyle">{{ hash ? w.detailUnavailableBody : hashProvided ? recoveryCopy.txInvalidBody : recoveryCopy.txMissingBody }}</text>
         <view v-if="hash" style="margin-top: 16px">
           <text class="block" :style="holdBodyStyle">{{ recoveryCopy.txHashLabel }}</text>
           <NxCodeValue class="tx-retained-hash" :value="hash" :label="recoveryCopy.txHashLabel" full :copyable="false" />
-          <view :style="copyBtnStyle" role="button" :tabindex="copyBusy ? -1 : 0" :aria-disabled="copyBusy" :aria-busy="copyBusy" @click="copyHash" @keydown.enter.prevent="copyHash" @keydown.space.prevent="copyHash"><text>{{ copyButtonText }}</text></view>
+          <view class="tx-hash-copy"><NxButton variant="text" size="small" :label="copyButtonText" @click="copyHash" /></view>
         </view>
-        <view class="tx-bills-link" role="link" tabindex="0" :style="copyBtnStyle" @click="viewBills" @keydown.enter.prevent="viewBills"><text>{{ recoveryCopy.viewBills }}</text></view>
+        <view class="nx-card-footer tx-bills-footer"><view class="nx-card-action" role="link" tabindex="0" @click="viewBills" @keydown.enter.prevent="viewBills" @keydown.space.prevent="viewBills"><text class="nx-after-arrow">{{ recoveryCopy.viewBills }}</text></view></view>
       </view>
 
       <template v-else>
@@ -28,11 +50,8 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--v5-success)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.801 10A10 10 0 1 1 17 3.335" /><path d="m9 11 3 3L22 4" /></svg>
           <text :style="confirmedStyle">{{ w.confirmed }}</text>
         </view>
-        <text class="block" :style="hashStyle">{{ hash }}</text>
-        <view class="flex items-center active:opacity-70" :style="copyBtnStyle" role="button" tabindex="0" :aria-label="copyButtonText" @click.stop="copyHash">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 4px"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>
-          <text>{{ copyButtonText }}</text>
-        </view>
+        <NxCodeValue class="tx-hero-hash" :value="hash" :label="recoveryCopy.txHashLabel" full :copyable="false" />
+        <view class="tx-hash-copy"><NxButton variant="text" size="small" :label="copyButtonText" @click="copyHash" /></view>
         <view class="grid grid-cols-3 text-center" style="gap: 8px; margin-top: 12px">
           <Stat :label="w.block" :value="`#${blockNumber.toLocaleString()}`" />
           <Stat :label="w.confirmations" :value="String(confirmations)" tint="var(--v5-success)" />
@@ -77,20 +96,29 @@ import { onLoad } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import Stat from "@/components/tx/tx-stat.vue";
 import Row from "@/components/tx/tx-row.vue";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { toast } from "@/store/ui";
-import { remoteApiEnabled } from "@/api/runtime";
-import { navTo } from "@/lib/route";
+import { fundsServerEnabled, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { useBills } from "@/store/bills";
+import { useApp } from "@/store/app";
+import { useAuth } from "@/store/auth";
+import { binarySessionReady } from "@/lib/binary-session-ready";
+import { navTo, takeNavigationQuery } from "@/lib/route";
 import { validatedTransactionHash } from "@/lib/transaction-hash-input";
 import { useEntryRecoveryCopy } from "@/i18n/entry-recovery";
+import NxResultHead from "@/components/ui/nx-result-head.vue";
+import { formatGroupedAmount } from "@/lib/amount-display";
+import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
+import { useLocaleStore } from "@/store/locale";
 
 const t = useT();
 const recoveryCopy = useEntryRecoveryCopy();
 const w = computed(() => t.value.tx);
-const hash = ref("");
+const queryHash = ref("");
 const hashProvided = ref(false);
 const copyBusy = ref(false);
 let copyVersion = 0;
@@ -109,14 +137,40 @@ const qConfs = ref<number | null>(null);
 const qNet = ref<string | null>(null);
 const qTo = ref<string | null>(null);
 const qAgeMin = ref<number | null>(null);
+const app = useApp();
+const auth = useAuth();
+const bills = useBills();
+const depositMode = ref(false);
+const billId = ref("");
+const billAccountKey = ref("");
+const billAccountEpoch = ref(-1);
+const depositBill = computed(() => {
+  if (!depositMode.value || app.accountKey !== billAccountKey.value || app.accountBindingEpoch !== billAccountEpoch.value
+      || !binarySessionReady({ remote: fundsServerEnabled, authenticated: auth.isAuthenticated, accountId: auth.accountId,
+        appAccountKey: app.accountKey, sessionUserId: sessionVault.read()?.user.userId ?? null })) return;
+  return bills.findChainTopup(billAccountKey.value, billId.value);
+});
+const deposit = computed(() => depositBill.value?.deposit ?? null);
+const hash = computed(() => depositMode.value ? deposit.value?.txHash ?? "" : queryHash.value);
+const locale = useLocaleStore();
+const payCopy = computed(() => purchasePaymentCopy(locale.code));
+const depositAmount = (value: string) => formatGroupedAmount(value, "full");
 
 onLoad((options) => {
   copyVersion += 1;
   copyState.value = "idle";
   copyBusy.value = false;
   if (copyResetTimer) clearTimeout(copyResetTimer);
+  const pending = new URLSearchParams(takeNavigationQuery("/pages/tx/hash"));
+  depositMode.value = (options?.src ?? pending.get("src")) === "deposit";
+  if (depositMode.value) {
+    billAccountKey.value = app.accountKey;
+    billAccountEpoch.value = app.accountBindingEpoch;
+    billId.value = options?.billId ?? pending.get("billId") ?? "";
+    return;
+  }
   hashProvided.value = typeof options?.hash === "string" && !!options.hash.trim();
-  hash.value = validatedTransactionHash(options?.hash);
+  queryHash.value = validatedTransactionHash(options?.hash);
   const amt = String(options?.amount ?? "");
   qAmount.value = /^(?:0|[1-9]\d{0,11})(?:\.\d{1,6})?$/.test(amt) && Number(amt) > 0 ? amt : null;
   const confs = parseInt(String(options?.confs ?? ""), 10);
@@ -125,6 +179,7 @@ onLoad((options) => {
   qTo.value = typeof options?.to === "string" && options.to.length >= 10 ? options.to : null;
   const age = parseInt(String(options?.age ?? ""), 10);
   qAgeMin.value = Number.isFinite(age) && age >= 0 ? Math.max(1, age) : null;
+
 });
 
 function hashSeed(h: string): number {
@@ -259,21 +314,6 @@ const heroStyle: CSSProperties = { boxShadow: "var(--nx-glass-edge)",
   background: "var(--nx-glass-fill)",
 };
 const confirmedStyle: CSSProperties = { fontFamily: "var(--font-jet-mono), ui-monospace, monospace", fontSize: "12px", letterSpacing: "0.16em", color: "var(--v5-success-ink)" };
-const hashStyle: CSSProperties = { fontFamily: "var(--font-jet-mono), ui-monospace, monospace", fontSize: "12px", color: "var(--v5-ink-3)", wordBreak: "break-all" };
-// Nested copy chip — soft surface-2 fill lifts it off the surface hero, no border.
-const copyBtnStyle: CSSProperties = {
-  marginTop: "8px",
-  display: "inline-flex",
-  // 《07》tap≥44:原 4px 上下 padding 实测 79×22。padding 归零改用 minHeight + 居中,
-  // chip 背景随之长高是预期的 —— 复制是主动作,值得一个正常大小的按钮。
-  alignItems: "center",
-  minHeight: "44px",
-  padding: "0 10px",
-  borderRadius: "6px",
-  background: "var(--v5-surface-2)",
-  fontSize: "12px",
-  color: "var(--v5-ink-3)",
-};
 // Tx fields — single-record container (form b: surface fill, no border); the
 // TxRow hairlines are the internal dividers.
 const detailsCardStyle: CSSProperties = { boxShadow: "var(--nx-glass-edge)", marginTop: "12px", borderRadius: "var(--nx-glass-radius)", background: "var(--nx-glass-fill)", overflow: "hidden" };
@@ -300,8 +340,25 @@ const holdBodyStyle: CSSProperties = { marginTop: "6px", fontSize: "var(--ui-typ
 
 <style scoped>
 /* The retained hash stays fully visible: its own full-width monospace block, wrapping evenly (NxCodeValue full); the copy button below copies it. */
-.tx-retained-hash { margin-top: 6px; font-size: 12px; line-height: 18px; color: var(--v5-ink-3); user-select: text; }
-.tx-bills-link { display: flex !important; justify-content: center; }
+.tx-retained-hash, .tx-hero-hash { margin-top: 6px; font-size: 12px; line-height: 18px; color: var(--v5-ink-3); user-select: text; }
+/* Copy is an in-place action: a text button under the hash, at its right end (03 §3.1). */
+.tx-hash-copy { display: flex; justify-content: flex-end; margin-top: 4px; }
+/* The way on from this card is its footer action into the next page (03 §3.1 P-67), not a private chip. */
+.tx-bills-footer { margin-top: 12px; }
+/* Top-up detail: result head (03 §3.6.1) with the credited amount, then one solid facts card (1.1.2). */
+.tx-dep { padding: var(--v5-space-2) var(--v5-space-4) 0; }
+.tx-dep__amt { display: block; margin-top: var(--v5-space-3); color: var(--v5-success-ink); font: 500 var(--ui-type-display-title)/var(--ui-type-display-title-lh) var(--font-amount); letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tx-dep__unit { color: var(--v5-ink-3); font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); letter-spacing: 0; }
+.tx-dep__card { margin-top: var(--v5-space-6); padding: var(--v5-space-1) var(--v5-space-4); border-radius: var(--ui-radius-surface); background: var(--v5-surface); }
+[data-theme="light"] .tx-dep__card { box-shadow: var(--v5-glass-shadow); }
+.tx-dep__row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--v5-space-1) var(--v5-space-3); padding: var(--v5-space-3) 0; }
+.tx-dep__row + .tx-dep__row, .tx-dep__na + .tx-dep__row, .tx-dep__row + .tx-dep__hash { border-top: 1px solid var(--v5-border); }
+.tx-dep__k { display: block; color: var(--v5-ink-3); font: var(--ui-type-list-subtitle-weight, 400) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
+.tx-dep__v { margin-left: auto; color: var(--v5-ink); font: 500 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); white-space: nowrap; }
+.tx-dep__num { font-family: var(--font-amount); font-variant-numeric: tabular-nums; }
+.tx-dep__na { display: block; padding: var(--v5-space-3) 0; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.tx-dep__hash { padding: var(--v5-space-3) 0 var(--v5-space-1); }
+.tx-dep__code { margin-top: var(--v5-space-1); color: var(--v5-ink); font-size: var(--ui-type-list-subtitle); line-height: var(--ui-type-list-subtitle-lh); user-select: text; }
 [role="button"][aria-disabled="true"] { opacity: 0.5; }
 [tabindex="0"]:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
 </style>

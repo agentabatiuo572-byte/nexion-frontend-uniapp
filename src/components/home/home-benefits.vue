@@ -17,10 +17,10 @@
             <view class="hb-wv__stub"><text class="hb-pill nx-frosted-button">{{ t.trial.homeClaimShort }}</text></view>
           </template>
         </view>
-        <view v-if="trialOffer" class="hb-card hb-glow-cyan" :class="offerCount === 2 ? 'hb-half' : 'hb-wt'" :style="{ '--hb-i': voucherOffer ? 1 : 0 }" :data-trial-state="confirmedOffer?.status ?? status" role="button" :tabindex="trialOfferEnabled ? 0 : -1" :aria-disabled="trialOfferEnabled ? undefined : 'true'" :aria-label="trialOfferAria" @click="openTrialOffer" @keydown.enter.prevent="openTrialOffer" @keydown.space.prevent="openTrialOffer">
+        <view v-if="trialOffer" class="hb-card hb-glow-cyan" :class="offerCount === 2 ? 'hb-half' : 'hb-wt'" :style="{ '--hb-i': voucherOffer ? 1 : 0 }" :data-trial-state="confirmedOffer?.status ?? status" role="button" :tabindex="trialOfferEnabled || showCapacityManagement ? 0 : -1" :aria-disabled="trialOfferEnabled || showCapacityManagement ? undefined : 'true'" :aria-label="trialOfferAria" @click="openTrialOffer" @keydown.enter.prevent="openTrialOffer" @keydown.space.prevent="openTrialOffer">
           <template v-if="offerCount === 2">
             <view class="hb-half__top"><image class="hb-half__art hb-half__art--device" :src="trialArt" mode="aspectFit" aria-hidden="true" /></view>
-            <view class="hb-half__main"><text class="hb-amount hb-half__amount nx-num-amount"><text class="hb-amount__minor">{{ estimateParts.currency }}</text>{{ estimateParts.whole }}<text class="hb-amount__dec">{{ estimateParts.cents }}</text></text><text class="hb-half__sub">{{ fmt(copy.benefitTrialSub, { name: trialName }) }}</text></view>
+            <view class="hb-half__main"><text class="hb-amount hb-half__amount nx-num-amount">{{ estimateParts.whole }}<text class="hb-amount__dec">{{ estimateParts.cents }}</text><text v-if="estimateParts.known" class="hb-amount__unit">&nbsp;USDT</text></text><text class="hb-half__sub">{{ fmt(copy.benefitTrialSub, { name: trialName }) }}</text></view>
             <view class="hb-rule" aria-hidden="true" />
             <view class="hb-half__foot">
               <text class="hb-label">{{ showCapacityFull ? copy.benefitSlotsFull : fmt(copy.benefitTrialFree, { n: trialDays }) }}</text>
@@ -31,10 +31,10 @@
           <template v-else>
             <view class="hb-wt__media">
               <image class="hb-wt__art" :src="trialArt" mode="aspectFit" aria-hidden="true" />
-              <text class="hb-tag hb-wt__tag">{{ fmt(copy.benefitTrialFree, { n: trialDays }) }}</text>
+              <NxTag class="hb-wt__tag" tone="brand" :label="fmt(copy.benefitTrialFree, { n: trialDays })" />
             </view>
             <view class="hb-wt__txt">
-              <text class="hb-amount hb-wt__amount nx-num-amount"><text class="hb-amount__minor">{{ estimateParts.currency }}</text>{{ estimateParts.whole }}<text class="hb-amount__dec">{{ estimateParts.cents }}</text></text>
+              <text class="hb-amount hb-wt__amount nx-num-amount">{{ estimateParts.whole }}<text class="hb-amount__dec">{{ estimateParts.cents }}</text><text v-if="estimateParts.known" class="hb-amount__unit">&nbsp;USDT</text></text>
               <text class="hb-sub">{{ fmt(copy.benefitTrialSub, { name: trialName }) }}</text>
               <view class="hb-wt__row">
                 <text class="hb-label">{{ showCapacityFull ? copy.benefitSlotsFull : t.trial.homeNoPayment }}</text>
@@ -55,7 +55,7 @@
         <view v-if="trialPending" class="hb-card hb-pend" :class="{ 'hb-pend--wide': pendingCount === 1, 'hb-pop': popTrial }" :style="{ '--hb-i': offerCount + (voucherPending ? 1 : 0) }" :data-trial-state="status" role="button" tabindex="0" :aria-label="trialPendingAria" @click="openTrialDetails" @keydown.enter.prevent="openTrialDetails" @keydown.space.prevent="openTrialDetails">
           <view class="hb-icon" :class="{ 'hb-icon--dim': status === 'ended' }" aria-hidden="true"><image class="hb-icon__img" :src="trialArt" mode="aspectFit" /><view v-if="online" class="hb-online home-benefits__online" /></view>
           <view v-if="pendingCount === 2" class="hb-pend__text">
-            <text class="hb-pend__title">{{ status === 'active' ? copy.benefitTrialActive : status === 'grace' ? `${lifecycleCopy.cardGraceTitle} ${visibility.mask(creditText.replace(/\.00$/, ''))}` : lifecycleCopy.endedTitle }}</text>
+            <text class="hb-pend__title">{{ status === 'active' ? copy.benefitTrialActive : status === 'grace' ? `${lifecycleCopy.cardGraceTitle} ${creditValue === null ? '—' : `${visibility.mask(creditValue.replace(/\.00$/, ''))}\u00A0USDT`}` : lifecycleCopy.endedTitle }}</text>
             <text v-if="status !== 'ended'" class="hb-pend__sub"><text class="hb-mono font-mono-tabular">{{ countdownText }}</text></text>
           </view>
           <view v-else class="hb-pend__text">
@@ -64,7 +64,7 @@
           </view>
           <text v-if="pendingCount === 1 && status === 'ended'" class="hb-act nx-after-arrow">{{ lifecycleCopy.buyDevice }}</text>
           <template v-else>
-            <view v-if="pendingCount === 1" class="hb-val"><text>{{ copy.benefitCredit }}</text><text class="hb-val__amount">{{ visibility.mask(creditText) }}</text></view>
+            <view v-if="pendingCount === 1" class="hb-val"><text>{{ copy.benefitCredit }}</text><text class="hb-val__amount">{{ creditValue === null ? '—' : visibility.mask(creditValue) }}<text v-if="creditValue !== null" class="hb-val__unit">&nbsp;USDT</text></text></view>
             <svg class="hb-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </template>
         </view>
@@ -73,9 +73,9 @@
   </NxSection>
 </template>
 <script setup lang="ts">
-import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { computed, onUnmounted, ref, watch, type Ref } from "vue";
 import NxSection from '@/components/ui/nx-section.vue';
+import NxTag from '@/components/ui/nx-tag.vue';
 import { useVoucher } from "@/store/voucher";
 import { useVoucherClaimSheet } from "@/store/voucher-claim-sheet";
 import { useFreeTrial } from "@/store/free-trial";
@@ -83,6 +83,7 @@ import { useTrialConfig } from "@/store/trial-config";
 import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
 import { useDataVisibility } from "@/store/data-visibility";
 import { useTrialPresentation } from '@/composables/use-trial-presentation';
+import { useVoucherTargetAvailability } from '@/composables/use-voucher-target-availability';
 import { useT } from "@/i18n/use-t";
 import { useAuditUiCopy } from '@/i18n/audit-ui';
 import { useTrialLifecycleCopy, formatTrialCountdown, formatTrialRemaining } from '@/i18n/trial-lifecycle';
@@ -93,25 +94,29 @@ import { voucherBenefitSummary } from '@/lib/voucher-benefit-summary';
 import { voucherSupportsSurface } from '@/lib/voucher-sheet-authority';
 import { navTo } from '@/lib/route';
 import { remoteApiEnabled } from '@/api/runtime';
-import type { VoucherDef } from "@/mock/vouchers";
+import { productCatalogPresentation, productCatalogState } from '@/store/product-catalog';
+import { productOutOfStock } from '@/store/product-availability';
+import { isSingleSkuVoucher, type VoucherDef } from "@/mock/vouchers";
 
 const COUPON_ART = '/static/img/home-glass-20260928/coupon.webp';
 const copy = useAuditUiCopy(), t = useT(), lifecycleCopy = useTrialLifecycleCopy();
 const voucher = useVoucher(), voucherSheet = useVoucherClaimSheet();
 const trial = useFreeTrial(), trialCfg = useTrialConfig(), trialView = useTrialPresentation(), trialSheet = useTrialClaimSheet();
-useAutoRecovery({ failed: () => remoteApiEnabled && !trialSheet.open && trial.authorityStatus === "error", retry: () => trialView.refresh() });
 const visibility = useDataVisibility();
 
 // Voucher: same remote/local sources as the previous home banner, split into claimable and claimed.
 const voucherClaimable = computed(() => (remoteApiEnabled ? voucher.presentationClaimable : voucher.claimableVouchers).filter(row => voucherSupportsSurface(row, 'home')));
-const voucherClaimed = computed(() => remoteApiEnabled
+const claimedVouchers = computed(() => remoteApiEnabled
   ? voucher.presentationOffers.filter(row => !voucher.presentationClaimable.some(item => item.id === row.id))
   : voucher.claimedUnused);
+const voucherTargetRestriction = useVoucherTargetAvailability(() =>
+  voucherClaimable.value.some(isSingleSkuVoucher) || claimedVouchers.value.some(isSingleSkuVoucher));
+const voucherClaimed = computed(() => claimedVouchers.value.filter(row => !voucherTargetRestriction(row)));
 const voucherOffer = computed(() => voucherClaimable.value.length > 0);
 const voucherPending = computed(() => voucherClaimed.value.length > 0);
 function faceValue(rows: VoucherDef[]) {
   const summary = voucherBenefitSummary(rows);
-  const text = summary.amount != null ? fmtMoney(summary.amount).replace(/^\$/, '').replace(/\.00$/, '') : summary.percent != null ? summary.percent + '%' : '–';
+  const text = summary.amount != null ? fmtMoney(summary.amount).replace(/^\$/, '').replace(/\.00$/, '') : summary.percent != null ? summary.percent + '%' : '—';
   return { money: summary.amount != null, text, label: (summary.amount != null ? '$' : '') + text };
 }
 const offerFace = computed(() => faceValue(voucherClaimable.value));
@@ -127,29 +132,41 @@ const showRestartOffer = computed(() => confirmedOffer.value?.status === 'ended'
 const trialOffer = computed(() => showRestartOffer.value || (!hasLifecycle.value && trial.status === "none"
   && trialCfg.config.seatsLeftToday > 0 && (trial.showHeroPromo() || showCapacityFull.value)));
 const trialPending = computed(() => status.value === 'active' || status.value === 'grace' || (status.value === 'ended' && !showRestartOffer.value));
-const trialOfferEnabled = computed(() => trialView.actionsReady.value && (capacityFull.value || eligibility.value.ok));
-// B53: only the confirmed trial product is named; until then the card shows the same "-" as its unknown amounts, never a default S1.
-const trialName = computed(() => confirmedOffer.value?.deviceName ?? trialView.deviceName.value ?? '-');
+const trialOfferEnabled = computed(() => trial.startRetryable ? eligibility.value.ok
+  : trial.canOpenClaim() || trialView.actionsReady.value && capacityFull.value);
+const trialName = computed(() => (confirmedOffer.value?.deviceName ?? trialView.deviceName.value)
+  || (confirmedOffer.value?.reason === "product-unavailable" ? t.value.trial.pageTitle : '—'));
+const trialProductOutOfStock = computed(() => {
+  const productId = confirmedOffer.value?.productId;
+  return !!productId && productCatalogState.status === 'ready'
+    && productOutOfStock(productCatalogPresentation.value?.products.find(product => product.id === productId));
+});
 const trialDays = computed(() => confirmedOffer.value?.trialDays ?? trialView.config.value?.trialDays ?? trialCfg.config.trialDays);
 const trialArt = computed(() => getProductMedia(confirmedOffer.value ? confirmedOffer.value.productId : trialView.productId.value)?.src);
 const online = computed(() => trialView.presentationReady.value && status.value === 'active');
-// Same capped estimate the trial page and checkout quote (BUG 78).
+// Same capped estimate the trial page and checkout quote (BUG 78), written with its unit USDT (03 §3.6); unknown is a bare 「—」.
 const estimateText = computed(() => {
   const estimate = confirmedOffer.value ? confirmedOffer.value.estimatedOffsetUSD : trialView.estimatedOffsetUSD.value;
-  return estimate === null ? '-' : `$${formatAmount(estimate)}`;
+  return estimate === null ? '—' : formatAmount(estimate);
 });
-const estimateParts = computed(() => { const match = /^(\$?)(.*?)(\.\d+)?$/.exec(estimateText.value)!; return { currency: match[1], whole: match[2], cents: match[3] ?? '' }; });
-const creditText = computed(() => trialView.offsetUSD.value === null ? '-' : `$${formatAmount(trialView.offsetUSD.value)}`);
-const countdownText = computed(() => trialView.remainingMs.value === null ? '-' : formatTrialCountdown(trialView.remainingMs.value));
+const estimateParts = computed(() => { const match = /^(.*?)(\.\d+)?$/.exec(estimateText.value)!; return { whole: match[1], cents: match[2] ?? '', known: estimateText.value !== '—' }; });
+// The credit the trial gives toward a purchase: the figure and its unit USDT (01 §1.2, 03 §3.6.1); unknown is a bare 「—」.
+const creditValue = computed(() => trialView.offsetUSD.value === null ? null : formatAmount(trialView.offsetUSD.value));
+const creditText = computed(() => creditValue.value === null ? '—' : `${visibility.mask(creditValue.value)}\u00A0USDT`);
+const countdownText = computed(() => trialView.remainingMs.value === null ? '—' : formatTrialCountdown(trialView.remainingMs.value));
 // Keep the last confirmed label during a background read (BUG 14). [half pill, wide pill, screen-reader wording]
 const offerState = computed(() => trial.lastReadFailed ? 'error' : trial.confirmedOfferState());
-const showCapacityManagement = computed(() => showCapacityFull.value && offerState.value !== 'error');
+// A failed background re-read keeps the confirmed slots-full snapshot and its 「管理 ›」 entry (03 §3.4); the read recovers on its own.
+const showCapacityManagement = computed(() => showCapacityFull.value);
 const trialPill = computed<[string, string, string]>(() => {
+  if (trial.authorityResultUnknown) return [copy.value.benefitTrialChecking, copy.value.benefitTrialChecking, lifecycleCopy.value.resultConfirming];
   if (showRestartOffer.value && offerState.value !== "error") return [copy.value.benefitTrialAgain, copy.value.benefitTrialAgain, copy.value.benefitTrialAgain];
   switch (offerState.value) {
     case "claimable": return [t.value.trial.homeClaimShort, copy.value.benefitTrialClaim, copy.value.benefitTrialClaim];
     case "error": return [copy.value.benefitTrialUnavailable, copy.value.benefitTrialUnavailable, copy.value.benefitTrialUnavailableAria];
-    case "unavailable": return [copy.value.benefitTrialOut, copy.value.benefitTrialOut, t.value.trial.heroProductUnavailable];
+    case "unavailable": return confirmedOffer.value?.reason === "product-unavailable" && trialProductOutOfStock.value
+      ? [copy.value.benefitTrialOut, copy.value.benefitTrialOut, t.value.trial.heroProductUnavailable]
+      : [t.value.trial.entryUnavailable, t.value.trial.entryUnavailable, lifecycleCopy.value.deviceUnclaimable];
     default: return [copy.value.benefitTrialChecking, copy.value.benefitTrialChecking, t.value.trial.entryChecking];
   }
 });
@@ -159,15 +176,19 @@ const trialRechecking = computed(() => trial.authorityStatus === 'loading' && !t
 // Only a background re-read from a ready card waits before dimming (CSS delay), so a quick read never flashes.
 // Pills that were already muted (out of stock, unavailable, or a retry after a failed read) stay muted.
 const trialPillWait = computed(() => trialRechecking.value && !trialReadFailed.value);
+// The name reads the state the card's bottom row shows: slots full stays in it while a failed read shows its pill.
 const trialOfferLabel = computed(() => showCapacityManagement.value ? `${trialName.value} · ${copy.value.benefitSlotsFull} · ${lifecycleCopy.value.manageDevices}`
-  : trial.status === "none" && (eligibility.value.ok || offerState.value === "claimable")
+  : showCapacityFull.value ? `${trialName.value} · ${copy.value.benefitSlotsFull} · ${trialPill.value[2]}`
+  : !trial.authorityResultUnknown && trial.status === "none" && (eligibility.value.ok || offerState.value === "claimable")
     ? fmt(copy.value.benefitTrialAria, { name: trialName.value })
   : `${trialName.value} · ${fmt(copy.value.benefitTrialFree, { n: trialDays.value })} · ${trialPill.value[2]}`);
-const trialOfferAria = computed(() => trialRechecking.value ? `${trialOfferLabel.value} · ${t.value.trial.entryChecking}` : trialOfferLabel.value);
+// Slots full and a read in flight (a background recheck, or a retry after a failed read): say it is checking.
+const trialOfferAria = computed(() => trialRechecking.value || (showCapacityFull.value && trial.authorityStatus === 'loading')
+  ? `${trialOfferLabel.value} · ${t.value.trial.entryChecking}` : trialOfferLabel.value);
 const trialPendingAria = computed(() => {
   if (status.value === 'ended') return `${trialName.value} · ${lifecycleCopy.value.endedTitle} · ${lifecycleCopy.value.buyDevice}`;
-  const remaining = trialView.remainingMs.value === null ? '-' : formatTrialRemaining(trialView.remainingMs.value, lifecycleCopy.value.longRemaining);
-  return `${trialName.value} · ${status.value === 'active' ? lifecycleCopy.value.activeTitle : lifecycleCopy.value.graceTitle} · ${status.value === 'active' ? lifecycleCopy.value.remainingLabel : lifecycleCopy.value.creditUntilLabel} ${remaining} · ${copy.value.benefitCredit} ${visibility.mask(creditText.value)} · ${lifecycleCopy.value.viewTrial}`;
+  const remaining = trialView.remainingMs.value === null ? '—' : formatTrialRemaining(trialView.remainingMs.value, lifecycleCopy.value.longRemaining);
+  return `${trialName.value} · ${status.value === 'active' ? lifecycleCopy.value.activeTitle : lifecycleCopy.value.graceTitle} · ${status.value === 'active' ? lifecycleCopy.value.remainingLabel : lifecycleCopy.value.creditUntilLabel} ${remaining} · ${copy.value.benefitCredit} ${creditText.value} · ${lifecycleCopy.value.viewTrial}`;
 });
 
 const offerCount = computed(() => Number(voucherOffer.value) + Number(trialOffer.value));
@@ -198,6 +219,7 @@ function openVoucher() {
 }
 function useVoucherNow() { navTo('/pages/store/store'); }
 function openTrialOffer() {
+  if (showCapacityManagement.value) { navTo('/pages/me/devices'); return; }
   if (!trialOfferEnabled.value) return;
   if (capacityFull.value) { navTo('/pages/me/devices'); return; }
   trialSheet.show();
@@ -213,8 +235,9 @@ const trialReadFailed = computed(() => trial.lastReadFailed || trial.authoritySt
 .hb-card { position:relative;isolation:isolate;box-sizing:border-box;min-width:0;overflow:hidden;border-radius:var(--ui-radius-surface);background:var(--v5-surface);border:1px solid var(--v5-border);box-shadow:var(--v5-glass-shadow);color:var(--v5-ink);cursor:pointer;-webkit-tap-highlight-color:transparent; }
 .hb-card[aria-disabled="true"] { cursor:default; }
 .hb-card:focus-visible { outline:2px solid var(--v5-brand);outline-offset:2px; }
-.hb-glow-warn { --hb-glow:color-mix(in srgb,var(--v5-warning) 17%,transparent); }
-.hb-glow-cyan { --hb-glow:color-mix(in srgb,var(--v5-tech-cyan) 17%,transparent); }
+/* One corner glow per offer card at about 9% (04 §4.1). */
+.hb-glow-warn { --hb-glow:color-mix(in srgb,var(--v5-warning) 9%,transparent); }
+.hb-glow-cyan { --hb-glow:color-mix(in srgb,var(--v5-tech-cyan) 9%,transparent); }
 /* Offer cards: liquid-glass soft-edge card, the check-in card's material (04.1 签到); pending cards stay solid.
    The corner glow is a background layer under the sheen, so the sheen, inner rim and highlight paint over it.
    The transparent border keeps the layout and the forced-colors outline; the fill stops inside it so the rim is the outer edge. */
@@ -240,12 +263,13 @@ const trialReadFailed = computed(() => trial.lastReadFailed || trial.authoritySt
 
 .hb-amount { display:block;font-weight:500;letter-spacing:-.02em;color:var(--v5-brand);white-space:nowrap; }
 .hb-amount__minor { font-size:max(12px,.55em);color:var(--v5-ink-3); }
+/* Unit after the trial estimate (01 §1.2): max(12px, .4em), 500, auxiliary; U+00A0 keeps it on the figure's line (03 §3.6.1). */
+.hb-amount__unit { font:500 max(12px,.4em)/1 var(--font-v5);letter-spacing:0;color:var(--v5-ink-3); }
 .hb-amount__dec { color:var(--v5-ink-3); }
-.hb-label { min-width:0;font:400 12px/16px var(--font-v5);color:var(--v5-ink-3);overflow-wrap:anywhere; }
-.hb-sub { font:400 12px/16px var(--font-v5);color:var(--v5-ink-3);overflow-wrap:anywhere; }
-.hb-tag { display:inline-flex;align-items:center;box-sizing:border-box;height:24px;padding:0 8px;border-radius:var(--v5-radius-full);background:var(--v5-brand-soft);color:var(--v5-brand);font:var(--ui-type-chip-weight) 12px/16px var(--font-v5);white-space:nowrap; }
+.hb-label { min-width:0;font:400 12px/16px var(--font-v5);color:var(--v5-ink-3);overflow-wrap:break-word; }
+.hb-sub { font:400 12px/16px var(--font-v5);color:var(--v5-ink-3);overflow-wrap:break-word; }
 /* Brand liquid-glass S button (same fill override as the previous trial CTA); the whole card is the control. */
-.hb-pill { --ui-button-fill:color-mix(in srgb,var(--v5-brand) 14%,transparent);--ui-button-ink:var(--v5-brand);--ui-button-solid:color-mix(in srgb,var(--v5-brand) 12%,var(--v5-surface));position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:32px;max-width:100%;padding:7px 14px;border-radius:var(--v5-radius-full);font:var(--ui-type-compact-button-weight) 13px/18px var(--font-v5);white-space:nowrap; }
+.hb-pill { --ui-button-fill:color-mix(in srgb,var(--v5-brand) 14%,transparent);--ui-button-ink:var(--v5-brand);--ui-button-solid:color-mix(in srgb,var(--v5-brand) 12%,var(--v5-surface));position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:32px;max-width:100%;padding:7px 12px;border-radius:var(--v5-radius-full);font:var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5);white-space:nowrap; }
 /* A background re-read (--wait) keeps the pill at full strength for 400ms before it dims, also when the card mounts mid-read,
    so a quick read never flashes; the restore fades. Reduced motion: the global rule makes both instant. */
 .hb-pill { transition:opacity 180ms ease; }
@@ -268,7 +292,7 @@ const trialReadFailed = computed(() => trial.lastReadFailed || trial.authoritySt
 .hb-half__art--device { width:126px;height:126px;margin:-30px 0 0 -21px; }
 .hb-half__main { flex:1;padding:4px 14px 12px; }
 .hb-half__amount { font-size:32px;line-height:38px; }
-.hb-half__sub { display:block;margin-top:2px;font:400 12px/16px var(--font-v5);color:var(--v5-ink-3);overflow-wrap:anywhere; }
+.hb-half__sub { display:block;margin-top:2px;font:400 12px/16px var(--font-v5);color:var(--v5-ink-3);overflow-wrap:break-word; }
 /* Same as the wide trial footer: when the label and the pill do not fit side by side, the label goes above and the pill below, each on one line. */
 .hb-half__foot { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 8px;box-sizing:border-box;min-height:52px;padding:4px 10px 4px 14px; }
 .hb-perf { position:relative;margin:0 14px;border-top:1px dashed var(--v5-border-strong); }
@@ -308,7 +332,7 @@ const trialReadFailed = computed(() => trial.lastReadFailed || trial.authoritySt
 .hb-icon--dim .hb-icon__img { opacity:.5;filter:grayscale(1); }
 .hb-online { position:absolute;right:1px;bottom:3px;width:8px;height:8px;border-radius:50%;background:var(--v5-success);box-shadow:0 0 0 2px var(--v5-surface-2); }
 .hb-pend__text { flex:1;min-width:0; }
-.hb-pend__title { display:block;font:500 14px/20px var(--font-v5);color:var(--v5-ink);overflow-wrap:anywhere; }
+.hb-pend__title { display:block;font:500 14px/20px var(--font-v5);color:var(--v5-ink);overflow-wrap:break-word; }
 .hb-pend--wide .hb-pend__title { font-size:15px; }
 .hb-pend__sub { display:block;margin-top:2px;font:400 12px/16px var(--font-v5);color:var(--v5-ink-3);overflow-wrap:break-word; }
 .hb-pend--wide .hb-pend__sub { font-size:13px;line-height:18px; }
@@ -317,6 +341,7 @@ const trialReadFailed = computed(() => trial.lastReadFailed || trial.authoritySt
 .hb-act { flex:none;font:500 13px/18px var(--font-v5);color:var(--v5-brand);white-space:nowrap; }
 .hb-val { flex:none;text-align:right;font:400 12px/16px var(--font-v5);color:var(--v5-ink-3);white-space:nowrap; }
 .hb-val__amount { display:block;margin-top:2px;font:500 15px/20px var(--font-v5);color:var(--v5-ink); }
+.hb-val__unit { font:500 12px/16px var(--font-v5);color:var(--v5-ink-3); }
 .hb-chev { flex:none;width:16px;height:16px;color:var(--v5-ink-4); }
 
 /* Motion: one entrance with a short stagger, one pop when an offer becomes a pending card. */

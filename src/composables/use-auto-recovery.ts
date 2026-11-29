@@ -1,22 +1,25 @@
 import { inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { TAB_LIFECYCLE, onShow, onHide } from "@/composables/use-tab-page-lifecycle";
 import { ApiError } from "@/api/errors";
-import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { appReadOnline, foregroundReadAllowed } from "@/lib/foreground-read";
 import { registerPageRecovery } from "@/lib/active-page-refresh";
+import { READ_RECOVERY_DELAYS_MS as delays } from "@/lib/remote-read-failure";
 import { useApp } from "@/store/app";
 
 /** READS only. retry must use the store's account/generation guards and read window. */
 export function useAutoRecovery(options: {
   failed: () => boolean;
   retry: () => Promise<unknown>;
+  retryOnPullOrReconnect?: () => Promise<unknown>;
+  pullManagedByPage?: boolean;
+  active?: () => boolean;
   repeatMs?: number;
   repeatWhile?: () => boolean;
   retryNotBefore?: () => number;
-  quiet?: boolean;
+  quiet?: boolean | (() => boolean);
 }) {
   const app = useApp();
   const shown = ref(false);
-  const delays = [3_000, 10_000, 30_000];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   let inFlight: Promise<boolean> | null = null;
@@ -24,6 +27,7 @@ export function useAutoRecovery(options: {
   let retryAt = 0;
   let disposed = false;
   let release = () => {};
+  const isActive = () => shown.value && (options.active?.() ?? true);
 
   function clearTimer() {
     clearTimeout(timer);
@@ -32,25 +36,28 @@ export function useAutoRecovery(options: {
 
   const retryWait = () => Math.max(retryAt, options.retryNotBefore?.() ?? 0) - Date.now();
 
-  function schedule(delay = delays[attempts] ?? (options.repeatWhile?.() === false ? undefined : options.repeatMs)) {
-    if (disposed || timer !== undefined || inFlight || !shown.value || !foregroundReadAllowed()
+  function schedule(
+    delay: number | undefined = delays[attempts] ?? (options.repeatWhile?.() === false ? undefined : options.repeatMs),
+    read?: () => Promise<unknown>,
+  ) {
+    if (disposed || timer !== undefined || inFlight || !isActive() || !foregroundReadAllowed()
       || !options.failed() || delay === undefined) return;
     const epoch = app.accountBindingEpoch;
     const account = app.accountKey;
     timer = setTimeout(() => {
       timer = undefined;
-      if (disposed || !shown.value || !foregroundReadAllowed()
+      if (disposed || !isActive() || !foregroundReadAllowed()
         || epoch !== app.accountBindingEpoch || account !== app.accountKey) return;
       const wait = retryWait();
       if (wait > 0) { schedule(wait); return; }
       attempts += 1;
-      void attempt();
+      void attempt(read);
     }, Math.max(delay === options.repeatMs ? delay : delay * (0.85 + Math.random() * 0.3), retryWait()));
   }
 
-  function attempt(): Promise<boolean> {
+  function attempt(read = options.retry): Promise<boolean> {
     if (inFlight) return inFlight;
-    if (disposed || !shown.value || !foregroundReadAllowed()) return Promise.resolve(false);
+    if (disposed || !isActive() || !foregroundReadAllowed()) return Promise.resolve(false);
     if (!options.failed()) return Promise.resolve(true);
     const wait = retryWait();
     if (wait > 0) { schedule(wait); return Promise.resolve(false); }
@@ -59,9 +66,9 @@ export function useAutoRecovery(options: {
     const current = () => !disposed && epoch === app.accountBindingEpoch && account === app.accountKey;
     // Defer dispatch so the shared promise exists before reactive store updates can reenter.
     inFlight = Promise.resolve().then(async () => {
-      if (!current() || !shown.value || !foregroundReadAllowed()) return false;
+      if (!current() || !isActive() || !foregroundReadAllowed()) return false;
       try {
-        await options.retry();
+        await read();
         return current() && !options.failed();
       } catch (cause) {
         // This boundary owns read recovery; commands must never be passed here.
@@ -82,7 +89,7 @@ export function useAutoRecovery(options: {
   function retry(): Promise<boolean> {
     clearTimer();
     attempts = 0;
-    return attempt();
+    return attempt(options.retryOnPullOrReconnect);
   }
 
   /** A newly confirmed command can require a readback after a previous read exhausted its budget. */
@@ -93,24 +100,34 @@ export function useAutoRecovery(options: {
     schedule();
   }
 
-  function show() {
-    shown.value = true;
+  function updateActive(delay?: number) {
     release();
+    if (!isActive()) {
+      clearTimer();
+      clearTimeout(settleTimer);
+      return;
+    }
     release = registerPageRecovery({
-      failed: options.failed, pending: () => inFlight !== null, retry,
+      failed: options.failed, pending: () => inFlight !== null, retry: options.pullManagedByPage ? undefined : retry,
       // Conditional repeats also serve ordinary failed reads when pull is available.
-      quiet: options.quiet ?? (options.repeatMs !== undefined && options.repeatWhile === undefined),
+      quiet: () => typeof options.quiet === "function" ? options.quiet()
+        : options.quiet ?? (options.repeatMs !== undefined && options.repeatWhile === undefined),
     });
     attempts = 0;
+    schedule(delay);
+  }
+  function show() {
+    shown.value = true;
     // Foreground/reconnect reads are jittered separately from normal backoff.
-    schedule(300 + Math.random() * 700);
+    updateActive(300 + Math.random() * 700);
   }
   onShow(show);
   // On an ordinary page a component mounted after the page showed gets no show hook.
   if (!inject(TAB_LIFECYCLE, null)) onMounted(show);
-  onHide(() => { shown.value = false; clearTimer(); release(); });
+  onHide(() => { shown.value = false; updateActive(); });
+  if (options.active) watch(options.active, () => updateActive());
   watch(options.failed, failed => {
-    if (inFlight) return; // loading during our own attempt must not renew the budget.
+    if (inFlight || !isActive()) return; // loading during our own attempt must not renew the budget.
     clearTimeout(settleTimer);
     if (failed) schedule();
     // A read from elsewhere also turns failed() off, so only a recovery that holds renews the budget.
@@ -121,9 +138,13 @@ export function useAutoRecovery(options: {
     clearTimer();
     schedule();
   });
-  watch(foregroundReadAllowed, (allowed, wasAllowed) => {
+  watch([foregroundReadAllowed, appReadOnline], ([allowed, online], [wasAllowed, wasOnline]) => {
+    if (allowed === wasAllowed) return;
     clearTimer();
-    if (allowed && !wasAllowed) { attempts = 0; schedule(300 + Math.random() * 700); }
+    if (allowed) {
+      attempts = 0;
+      schedule(300 + Math.random() * 700, online && !wasOnline ? options.retryOnPullOrReconnect : undefined);
+    }
   });
   watch(() => app.accountBindingEpoch, () => {
     clearTimer(); attempts = 0; retryAt = 0;

@@ -1,19 +1,20 @@
 import { isTransientReadFailure } from "@/lib/remote-read-failure";
-import { TRIAL_CONVERT_COMMANDS_TABLE } from '@/lib/purchase-caller-record';
-import { invalidateBeforePassiveTabRead, runPassiveTabRead } from "@/lib/passive-tab-read";
+import { hasExternalTrialPaymentRecord, TRIAL_CONVERT_COMMANDS_TABLE } from '@/lib/purchase-caller-record';
+import { invalidateBeforePassiveTabRead, runForegroundStoreRead, runPassiveTabRead } from "@/lib/passive-tab-read";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { defineStore } from "pinia";
-import { computed, ref, shallowRef } from "vue";
-import { useTrialConfig, computeDiscountedPrice, computeTrialOffset, resolveTrialCheckoutProductId, resolveTrialDeviceName } from "./trial-config";
+import { computed, ref, shallowRef, watch } from "vue";
+import { useTrialConfig, computeDiscountedPrice, computeTrialOffset, resolveTrialCheckoutProductId, resolveTrialDeviceName, type TrialConfig } from "./trial-config";
+import { useTrialPurchaseResult } from "./trial-purchase-result";
 import { mockServerNow, ONE_DAY_MS } from "./server-time";
 import { normalizeAccountKey } from "./account-cloud";
-import { acquireAccountCommandKey, readAccountRow, releaseAccountCommandKey, writeAccountRow } from "./account-scoped-storage";
+import { acquireAccountCommandKey, readAccountRow, releaseAccountCommandKey, removeAccountRow, writeAccountRow } from "./account-scoped-storage";
 import { remoteApiEnabled, trialApi, apiClient, sessionVault } from "@/api/runtime";
-import { parseTrialConvertReceipt, type TrialConvertReceipt } from "@/api/trial-api";
+import { isTrialAuthorizationRefusal, parseTrialConvertReceipt, type TrialConvertReceipt } from "@/api/trial-api";
 import { readPaymentCommand } from "@/api/payment-command-api";
 import type { PaymentPasswordAuthorization } from "@/api/payment-password-api";
-import type { TrialAuthorityState, TrialConversionOutcome, TrialConversionQuote } from "@/api/trial-api";
-import { asApiError, isAmbiguousOutcome, isApiRefusal } from "@/api/errors";
+import type { TrialAuthorityState, TrialConversionOutcome, TrialConversionQuote, TrialLifecycleKind, TrialLifecycleReceipt, TrialStartPayload } from "@/api/trial-api";
+import { asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal } from "@/api/errors";
 import {
   resolveTrialAt,
   accruedShadow,
@@ -60,10 +61,64 @@ export type { TrialStatus } from "./trial-boundary";
  *  "risk" = spec 异常2 第三具名原因(风控命中)。MOCK 无风控引擎,本地 eligibility()
  *  无触发路径;生产由后端 GET /api/trial/eligibility 下发该 reason。 */
 export type TrialIneligibleReason = "in-progress" | "converted" | "used" | "phase-closed" | "quota-exhausted" | "risk" | "product-unavailable" | "capacity-full" | "unknown";
-export type TrialStartFailure = TrialIneligibleReason | "onboarding-required" | "terms-required";
-type TrialConversionFailure = TrialIneligibleReason | "insufficient-funds" | "quote-changed" | "rejected" | "storage-unavailable" | "payment-required";
+export type TrialStartFailure = TrialIneligibleReason | "terms-changed" | "read-failed" | "rejected" | "confirming" | "storage-unavailable";
+export type TrialClaimTerms = Pick<TrialConfig, "trialProductId" | "trialTermsVersion" | "trialDays" | "shadowDailyUSD" | "trialOffsetCapUSD">
+  & { deviceName: string | null };
+
+function claimTermsChanged(confirmed: TrialClaimTerms, current: TrialConfig, deviceName: string | null): boolean {
+  return confirmed.trialProductId !== current.trialProductId || confirmed.deviceName !== deviceName
+    || confirmed.trialDays !== current.trialDays || confirmed.shadowDailyUSD !== current.shadowDailyUSD
+    || confirmed.trialOffsetCapUSD !== current.trialOffsetCapUSD
+    || (confirmed.trialTermsVersion !== undefined && current.trialTermsVersion !== undefined
+      && confirmed.trialTermsVersion !== current.trialTermsVersion);
+}
+/** The service's settled "not now": the same claim cannot succeed by trying again. */
+export function isTrialStartDenied(reason: TrialStartFailure | undefined): boolean {
+  return reason === "quota-exhausted" || reason === "phase-closed" || reason === "risk" || reason === "product-unavailable";
+}
+type TrialConversionFailure = TrialIneligibleReason | "insufficient-funds" | "quote-changed" | "rejected"
+  | "refusal-readback" | "storage-unavailable" | "payment-required";
 const CONVERT_COMMANDS_KEY = TRIAL_CONVERT_COMMANDS_TABLE;
 type ConversionCommands = { commands: Record<string, string> };
+type LegacyConversion = {
+  claimNo: string;
+  productNo: string;
+  intent: string;
+  key: string;
+  amount: number | null;
+  quoteVersion: string | null;
+};
+type ConversionResult = { ok: boolean; reason?: TrialConversionFailure; orderNo?: string };
+type TrialReadStreak = { consecutiveReads: number; lastCountedAt?: number };
+const LIFECYCLE_COMMAND_KEY = "nexgrid-trial-lifecycle-commands-v1";
+const TRIAL_TERMS_CHANGED = "TRIAL_TERMS_CHANGED";
+type LifecycleCommand = { key: string; state: "pending" | "retry"; successfulClaimNo?: string; retryNotSeen?: true } & (
+  ({ kind: "start"; previousClaimNo: string | null } & TrialStartPayload)
+  | { kind: "cancel"; previousClaimNo: string });
+type PendingLifecycle = TrialReadStreak & {
+  command: LifecycleCommand;
+  writing?: boolean;
+  refusal?: TrialIneligibleReason;
+  authenticationRejected?: boolean;
+  lastFallbackState?: string;
+};
+type LifecycleStateRead = { pending: PendingLifecycle; mode: "succeeded" | "fallback" | "legacy" };
+type TrialCancelDenial = "not-cancellable" | "payment-in-progress" | "rejected";
+
+function readLifecycleCommand(accountKey: string, strict = false): LifecycleCommand | null {
+  const row = readAccountRow<LifecycleCommand>(LIFECYCLE_COMMAND_KEY, accountKey, strict);
+  if (!row || typeof row.key !== "string" || !row.key || !["pending", "retry"].includes(row.state)) return null;
+  if (row.kind === "start" && typeof row.deviceName === "string" && row.deviceName
+      && (row.previousClaimNo === null || typeof row.previousClaimNo === "string")) return row;
+  if (row.kind === "cancel" && typeof row.previousClaimNo === "string" && row.previousClaimNo) return row;
+  return null;
+}
+
+function confirmedByThreeReads(streak: TrialReadStreak, serverNow: number): boolean {
+  if (streak.lastCountedAt !== undefined && serverNow - streak.lastCountedAt < 5_000) return false;
+  streak.lastCountedAt = serverNow;
+  return ++streak.consecutiveReads >= 3;
+}
 
 // These structured refusals happen before settlement in the conversion contract.
 // Other 4xx/idempotency errors retain the original intent until its result is known.
@@ -190,12 +245,48 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     remoteApiEnabled ? "unknown" : "mock",
   );
   const authorityError = ref<string | null>(null);
+  // Display only. A transient GET failure still clears the live command authority.
+  const displayState = shallowRef<TrialAuthorityState | null>(null);
+  const checkoutState = shallowRef<TrialAuthorityState | null>(null);
+  // Request sequences: the /state read behind checkoutState, and the moment a start or cancel was found not to have run.
+  let checkoutStateSequence = 0;
+  let lifecycleRetrySequence = 0;
+  const originalPurchase = computed(() => displayState.value?.originalPurchase ?? null);
+  const purchasedDevice = computed(() => displayState.value?.status === "converted"
+    ? displayState.value.purchasedDevice ?? null : null);
+  const pendingLifecycle = shallowRef<PendingLifecycle | null>(null);
+  const pendingStart = computed(() => pendingLifecycle.value?.command.kind === "start" ? pendingLifecycle.value : null);
+  const pendingCancel = computed(() => pendingLifecycle.value?.command.kind === "cancel" ? pendingLifecycle.value : null);
+  const startRetryable = ref(false);
+  const startNotSeen = ref(false);
+  const confirmedStartDenial = ref<TrialIneligibleReason | "rejected" | "terms-changed">();
+  const confirmedStartClaimNo = ref<string | null>(null);
+  const confirmedCancelClaimNo = ref<string | null>(null);
+  const confirmedCancelDenial = ref<TrialCancelDenial>();
+  let lifecycleRead: Promise<void> | null = null;
+  let lifecycleReceiptsUnsupported = false;
+  const legacyConversions = shallowRef<LegacyConversion[]>([]);
+  const legacyClaimNo = ref<string | null>(null);
+  const legacyResumableKey = ref<string | null>(null);
+  const legacyConversion = computed(() => legacyConversions.value.find(command => command.claimNo === legacyClaimNo.value) ?? null);
+  const legacyConversionResumable = computed(() => !!legacyConversion.value && legacyConversion.value.key === legacyResumableKey.value);
+  const legacyConversionPending = computed(() => !!legacyConversion.value && !legacyConversionResumable.value);
+  const legacyReadbackPending = computed(() => legacyConversions.value.some(command => command.key !== legacyResumableKey.value));
+  const confirmedLegacyConversion = shallowRef<{ claimNo: string; key: string; orderNo: string; productNo: string } | null>(null);
+  const deniedLegacyConversion = shallowRef<{ claimNo: string; key: string; reason: string } | null>(null);
+  let legacyConversionRead: Promise<void> | null = null;
+  let legacyConversionWriting: string | null = null;
+  let legacyStorageRead = false;
+  const authorityResultUnknown = computed(() => !!pendingLifecycle.value);
+  const lifecycleReadbackPending = computed(() => !!pendingLifecycle.value && !pendingLifecycle.value.writing);
   const lastReadFailed = ref(false);
   const transientReadFailure = ref(false);
   const authoritativeShadowUSD = ref(0);
   const authoritativeShadowNEX = ref(0);
   const authoritativeOffsetUSD = ref<number | null>(null);
   const authoritativeRemainderUSD = ref<number | null>(null);
+  const authorityIncomplete = computed(() => (status.value === "active" || status.value === "grace")
+    && (authoritativeOffsetUSD.value === null || authoritativeRemainderUSD.value === null));
   const authoritativePriceUSD = ref<number | null>(null);
   /** FEAT-TRIAL05 server conversion quote; null on older servers or terminal claims. */
   const authoritativeQuote = ref<TrialConversionQuote | null>(null);
@@ -209,6 +300,7 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   const confirmedHomeOffer = shallowRef<{
     status: "none" | "ended";
     capacityFull: boolean;
+    reason?: TrialIneligibleReason;
     deviceName: string;
     productId: string | null;
     trialDays: number;
@@ -228,9 +320,9 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   const authorityVersion = ref(0);
   const serverClockOffsetMs = ref(0);
   let sampledServerTime = 0;
-  let refreshInFlight: Promise<boolean> | null = null;
+  type StateRead = { applied: boolean; snapshot: TrialAuthorityState | null };
+  let refreshInFlight: Promise<StateRead> | null = null;
   let refreshInFlightAccount: string | null = null;
-  let pendingStartKey: string | null = null;
   let authorityRequestSequence = 0;
   let lastAppliedSequence = 0;
   let accountBindingEpoch = 0;
@@ -241,6 +333,20 @@ export const useFreeTrial = defineStore("freeTrial", () => {
 
   function getBindingEpoch(): number { return accountBindingEpoch; }
   function serverTimeAt(localNow: number): number { return localNow + serverClockOffsetMs.value; }
+
+  const conversionWindowOpen = ref(false);
+  watch([displayState, serverClockOffsetMs], ([state], _, onCleanup) => {
+    const deadline = state?.status === "active" || state?.status === "grace"
+      ? state.serverState === "EXTENDED" ? state.extendedEndsAt : state.graceEndsAt : null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const update = () => {
+      const remaining = (deadline ?? 0) - serverTimeAt(Date.now());
+      conversionWindowOpen.value = remaining > 0;
+      if (remaining > 0) timer = setTimeout(update, Math.min(remaining, 2_147_483_647));
+    };
+    update();
+    onCleanup(() => clearTimeout(timer));
+  });
 
   function takeExpiryNotice(expectedEpoch: number): boolean {
     if (expectedEpoch !== accountBindingEpoch || authorityStatus.value !== "ready"
@@ -293,7 +399,13 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     legacyCardMigrated.value = next.legacyCardMigrated;
   }
 
-  function clearRemoteFacts(nextStatus: "unknown" | "error" = "unknown", error: string | null = null) {
+  function clearRemoteFacts(nextStatus: "unknown" | "error" = "unknown", error: string | null = null, retainDisplay = false) {
+    if (!retainDisplay) {
+      displayState.value = null;
+      checkoutState.value = null;
+      checkoutStateSequence = 0;
+      lifecycleRetrySequence = 0;
+    }
     load({ ...INITIAL });
     authoritativeShadowUSD.value = 0;
     authoritativeShadowNEX.value = 0;
@@ -319,16 +431,12 @@ export const useFreeTrial = defineStore("freeTrial", () => {
       authorityStatus.value = "error";
       authorityError.value = error;
     } else {
-      clearRemoteFacts("error", error);
+      clearRemoteFacts("error", error, transient);
     }
   }
 
-  function applyAuthority(next: TrialAuthorityState, sequence: number, receiptEpoch?: number): boolean {
-    // A current-binding command receipt can outrank a read of the same known claim.
-    // Reads and unknown or different claims keep their request-sequence fence.
-    const newerCurrentReceipt = receiptEpoch === accountBindingEpoch && next.claimNo !== null
-      && next.claimNo === authorityClaimNo.value && next.version > authorityVersion.value;
-    if (sequence < lastAppliedSequence && !newerCurrentReceipt) return false;
+  function applyAuthority(next: TrialAuthorityState, sequence: number, stateRead = false): boolean {
+    if (sequence < lastAppliedSequence) return false;
     if (confirmedLifecycle?.claimNo === next.claimNo && next.version === confirmedLifecycle.version
         && next.status === "ended" && (confirmedLifecycle.status === "active" || confirmedLifecycle.status === "grace")) {
       lastAppliedSequence = Math.max(lastAppliedSequence, sequence);
@@ -351,7 +459,9 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     }
     // Validate the whole policy before committing snapshot or promotion presentation.
     const trialConfig = useTrialConfig();
-    trialConfig.applyAuthoritative(next.config);
+    const productUnavailable = !next.canStart && next.eligibilityReason === "product-unavailable"
+      && ["ELIGIBLE", "FAILED", "CANCELLED"].includes(next.serverState);
+    trialConfig.applyAuthoritative(next.config, productUnavailable);
     const confirmedExpiry = next.status === "ended" && next.endReason === "expired";
     if (pendingExpiryClaim !== next.claimNo || !confirmedExpiry) pendingExpiryClaim = null;
     if (confirmedExpiry && next.claimNo && confirmedLifecycle?.claimNo === next.claimNo
@@ -393,6 +503,7 @@ export const useFreeTrial = defineStore("freeTrial", () => {
       || (next.status === "ended" && next.canStart) ? {
         status: next.status,
         capacityFull,
+        reason: next.eligibilityReason,
         deviceName: config.trialProductName,
         productId: resolveTrialCheckoutProductId(config.trialProductId),
         trialDays: config.trialDays,
@@ -403,33 +514,64 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     authorityClaimNo.value = next.claimNo;
     authorityServerState.value = next.serverState;
     authorityVersion.value = next.version;
+    displayState.value = authorityIncomplete.value ? null : next;
     authorityStatus.value = "ready";
     authorityError.value = null;
+    if (stateRead) {
+      // Checkout needs the claim and SKU even when amounts are missing.
+      checkoutState.value = next;
+      checkoutStateSequence = sequence;
+      if (legacyClaimNo.value !== next.claimNo) {
+        legacyClaimNo.value = next.claimNo;
+        legacyResumableKey.value = null;
+      }
+      if (!legacyStorageRead) {
+        legacyStorageRead = true;
+        try {
+          legacyConversions.value = readLegacyConversions();
+        } catch { /* The payment entry point reports unreadable command storage. */ }
+      }
+    }
     lastReadFailed.value = false;
     transientReadFailure.value = false;
     return true;
   }
 
-  async function refreshRemote(force = false): Promise<boolean> {
+  async function readRemoteState(force = false, lifecycle?: LifecycleStateRead): Promise<StateRead> {
     invalidateBeforePassiveTabRead("trial-state");
-    if (!remoteApiEnabled) return true;
+    if (!remoteApiEnabled) return { applied: true, snapshot: null };
     if (!force && refreshInFlight && refreshInFlightAccount === boundKey) return refreshInFlight;
     const requestedAccount = boundKey;
+    const requestedEpoch = accountBindingEpoch;
+    const lifecycleKey = pendingLifecycle.value?.command.key;
+    const currentLifecycle = () => lifecycleKey && pendingLifecycle.value?.command.key === lifecycleKey
+      ? pendingLifecycle.value : null;
     const sequence = ++authorityRequestSequence;
     authorityStatus.value = "loading";
     authorityError.value = null;
-    let request!: Promise<boolean>;
+    let request!: Promise<StateRead>;
     request = trialApi.state()
       .then((next) => {
-        if (requestedAccount !== boundKey) return false;
-        return applyAuthority(next, sequence);
+        if (requestedEpoch !== accountBindingEpoch) return { applied: false, snapshot: null };
+        const applied = applyAuthority(next, sequence, true);
+        const pending = currentLifecycle();
+        if (pending && applied && displayState.value === next
+            && (pending.command.kind === "start" || next.claimNo === pending.command.previousClaimNo
+              || lifecycle?.mode === "succeeded")) {
+          const answer = JSON.stringify([next.claimNo, next.serverState, next.canStart, next.eligibilityReason]);
+          if (answer !== pending.lastFallbackState) resetLifecycleStreak(pending);
+          pending.lastFallbackState = answer;
+          if (lifecycle?.pending === pending) settleLifecycleState(next, lifecycle);
+        }
+        return { applied, snapshot: applied && displayState.value === next ? next : null };
       })
       .catch((error: unknown) => {
-        if (requestedAccount === boundKey && sequence >= lastAppliedSequence) {
+        if (requestedEpoch !== accountBindingEpoch) return { applied: false, snapshot: null };
+        if (sequence >= lastAppliedSequence) {
           lastAppliedSequence = sequence;
           markAuthorityReadFailure(asApiError(error).message, isTransientReadFailure(error));
         }
-        return false;
+        return { applied: false, snapshot: null };
       })
       .finally(() => {
         if (refreshInFlight === request) {
@@ -442,17 +584,37 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     return request;
   }
 
+  async function refreshRemote(force = false, lifecycle?: LifecycleStateRead): Promise<boolean> {
+    return (await readRemoteState(force, lifecycle)).applied;
+  }
+
+  async function refreshCheckoutState(force = false): Promise<TrialAuthorityState | null> {
+    return (await readRemoteState(force)).snapshot;
+  }
+
   function canReadVisible(): boolean {
     const session = sessionVault.read();
     return remoteApiEnabled && foregroundReadAllowed() && !!session && boundKey === `user:${session.user.userId}`;
   }
 
-  async function refreshVisible(eligibilityFallback = false): Promise<boolean> {
+  async function readVisibleAuthority(readState: () => Promise<boolean>, eligibilityFallback?: () => boolean): Promise<boolean> {
     if (!canReadVisible()) return false;
     const epoch = accountBindingEpoch;
-    const ready = await runPassiveTabRead("trial-state", () => refreshRemote(), undefined, () => authorityStatus.value === "ready");
-    if (ready || !eligibilityFallback || epoch !== accountBindingEpoch || !canReadVisible()) return ready;
+    const ready = await readState();
+    if (ready || !eligibilityFallback?.() || epoch !== accountBindingEpoch || !canReadVisible()) return ready;
     return runPassiveTabRead("trial-eligibility", () => refreshEligibilityRemote(), undefined, () => authorityStatus.value === "ready");
+  }
+
+  function refreshVisible(eligibilityFallback: false | (() => boolean) = false, foregroundInventory = false): Promise<boolean> {
+    const read = foregroundInventory ? runForegroundStoreRead : runPassiveTabRead;
+    return readVisibleAuthority(
+      () => read("trial-state", () => refreshRemote(), undefined, () => authorityStatus.value === "ready"),
+      eligibilityFallback || undefined,
+    );
+  }
+
+  function recoverVisible(eligibilityFallback?: () => boolean): Promise<boolean> {
+    return readVisibleAuthority(() => refreshRemote(), eligibilityFallback);
   }
 
   async function refreshAtBoundary(boundary: number): Promise<boolean> {
@@ -471,15 +633,15 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   async function refreshEligibilityRemote(): Promise<boolean> {
     invalidateBeforePassiveTabRead("trial-eligibility");
     if (!remoteApiEnabled) return true;
-    const requestedAccount = boundKey;
+    const requestedEpoch = accountBindingEpoch;
     const sequence = ++authorityRequestSequence;
     authorityStatus.value = "loading";
     authorityError.value = null;
     try {
       const next = await trialApi.eligibility();
-      return requestedAccount === boundKey && applyAuthority(next, sequence);
+      return requestedEpoch === accountBindingEpoch && applyAuthority(next, sequence);
     } catch (error) {
-      if (requestedAccount === boundKey && sequence >= lastAppliedSequence) {
+      if (requestedEpoch === accountBindingEpoch && sequence >= lastAppliedSequence) {
         lastAppliedSequence = sequence;
         markAuthorityReadFailure(asApiError(error).message, isTransientReadFailure(error));
       }
@@ -499,6 +661,23 @@ export const useFreeTrial = defineStore("freeTrial", () => {
       confirmedHomeOffer.value = null;
       lastReadFailed.value = false;
       transientReadFailure.value = false;
+      const savedCommand = readLifecycleCommand(boundKey);
+      pendingLifecycle.value = savedCommand?.state === "pending" ? { command: savedCommand, consecutiveReads: 0 } : null;
+      startRetryable.value = false;
+      startNotSeen.value = savedCommand?.kind === "start" && savedCommand.state === "retry" && savedCommand.retryNotSeen === true;
+      confirmedStartDenial.value = undefined;
+      confirmedStartClaimNo.value = null;
+      confirmedCancelClaimNo.value = null;
+      confirmedCancelDenial.value = undefined;
+      lifecycleRead = null;
+      legacyConversions.value = [];
+      legacyClaimNo.value = null;
+      legacyResumableKey.value = null;
+      legacyStorageRead = false;
+      confirmedLegacyConversion.value = null;
+      deniedLegacyConversion.value = null;
+      legacyConversionRead = null;
+      legacyConversionWriting = null;
       confirmedLifecycle = null;
       pendingExpiryClaim = null;
       announcedExpiryClaims.clear();
@@ -517,7 +696,8 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   // 内存状态推进前就按真实时点判 —— 真 ended 的行拿 "used" 而不是 "in-progress"。
   function eligibility(): { ok: boolean; reason?: TrialIneligibleReason } {
     if (remoteApiEnabled) {
-      if (authorityStatus.value !== "ready") return { ok: false, reason: "unknown" };
+      if (authorityStatus.value !== "ready" || pendingCancel.value || (pendingStart.value && !startRetryable.value))
+        return { ok: false, reason: "unknown" };
       return remoteCanStart.value
         ? { ok: true }
         : { ok: false, reason: remoteEligibilityReason.value };
@@ -534,6 +714,52 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   /** Boolean view of eligibility() — kept for the many entry-surface gates. */
   function canStart(): boolean {
     return eligibility().ok;
+  }
+
+  // A pending background read can keep an already confirmed claim entry openable.
+  // The sheet still uses canStart(), and start() reads eligibility again before posting.
+  function canOpenClaim(): boolean {
+    return canStart() || (authorityStatus.value === "loading" && remoteCanStart.value
+      && !lastReadFailed.value && !authorityResultUnknown.value);
+  }
+
+  function latestCheckoutState() {
+    return displayState.value ?? (authorityIncomplete.value && checkoutState.value?.claimNo === authorityClaimNo.value
+      ? checkoutState.value : null);
+  }
+
+  function isOwnTrialDevice(productNo: string): boolean {
+    const latest = latestCheckoutState();
+    return !!latest?.claimNo && (latest.status === "active" || latest.status === "grace")
+      && !!productNo && productNo === resolveTrialCheckoutProductId(latest.config.trialProductId);
+  }
+
+  /**
+   * Only /state can establish the claim identity used by ordinary checkout. The backend sells the claimed trial
+   * device at full price through an ordinary order, so the one product that may be that device waits for authority;
+   * every other product is an ordinary purchase (R13), also while a conversion of this claim is still in progress.
+   */
+  function canConfirmOrdinaryProduct(productNo: string): boolean {
+    const snapshot = checkoutState.value, latest = latestCheckoutState();
+    if (!snapshot || !latest || !productNo || snapshot.claimNo !== latest.claimNo
+        || (lastReadFailed.value && !transientReadFailure.value)) return false;
+    const snapshotLive = snapshot.status === "active" || snapshot.status === "grace";
+    const latestLive = latest.status === "active" || latest.status === "grace";
+    if (snapshotLive !== latestLive) return false;
+    const sku = resolveTrialCheckoutProductId(snapshot.config.trialProductId);
+    if (snapshotLive) return !!sku && sku === resolveTrialCheckoutProductId(latest.config.trialProductId) && productNo !== sku;
+    // No claim in the snapshot. A start that is still being confirmed may already have claimed the trial device.
+    let command: LifecycleCommand | null;
+    try {
+      command = pendingLifecycle.value?.command ?? readLifecycleCommand(boundKey, true);
+    } catch {
+      return false;
+    }
+    if (command?.kind !== "start") return true;
+    // A start known not to have run stops counting once a later /state read still shows no claim.
+    if (command.state === "retry" && !pendingLifecycle.value && checkoutStateSequence > lifecycleRetrySequence) return true;
+    const target = resolveTrialCheckoutProductId(useTrialConfig().config.trialProductId);
+    return !!sku && !!target && productNo !== sku && productNo !== target;
   }
 
   function showPromo(): boolean {
@@ -580,67 +806,265 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     return "checking";
   }
 
+  function beginLifecycle(draft: LifecycleCommand): PendingLifecycle | null {
+    const saved = readLifecycleCommand(boundKey, true);
+    const retrying = startRetryable.value && pendingStart.value?.command.key === saved?.key;
+    if (saved?.state === "pending" && !retrying) {
+      pendingLifecycle.value = { command: saved, consecutiveReads: 0 };
+      return null;
+    }
+    // Reuse the whole request. Start's device name, product and version are part of the idempotency hash.
+    const command = saved?.kind === draft.kind && saved.previousClaimNo === draft.previousClaimNo
+      ? { ...saved, state: "pending" as const, retryNotSeen: undefined } : draft;
+    if (!writeAccountRow(LIFECYCLE_COMMAND_KEY, boundKey, command)) throw new Error("ACCOUNT_COMMAND_STORAGE_UNAVAILABLE");
+    const pending = { command, writing: true, consecutiveReads: 0 };
+    startRetryable.value = false;
+    if (draft.kind === "start") startNotSeen.value = false;
+    pendingLifecycle.value = pending;
+    return pending;
+  }
+
+  function finishLifecycle(pending: PendingLifecycle, retry: boolean | "not-seen" = false) {
+    if (readLifecycleCommand(boundKey)?.key === pending.command.key) {
+      if (retry) {
+        const retryNotSeen = pending.command.kind === "start" && retry === "not-seen";
+        const saved = writeAccountRow(LIFECYCLE_COMMAND_KEY, boundKey, {
+          ...pending.command, state: "retry", retryNotSeen: retryNotSeen ? true : undefined,
+        });
+        if (retryNotSeen && saved) startNotSeen.value = true;
+        lifecycleRetrySequence = authorityRequestSequence;
+      }
+      else removeAccountRow(LIFECYCLE_COMMAND_KEY, boundKey);
+    }
+    pendingLifecycle.value = null;
+    startRetryable.value = false;
+  }
+
+  function rememberLifecycleSuccess(pending: PendingLifecycle, claimNo: string) {
+    pending.command = { ...pending.command, successfulClaimNo: claimNo };
+    writeAccountRow(LIFECYCLE_COMMAND_KEY, boundKey, pending.command);
+  }
+
+  async function rejectLifecycleStart(reason: TrialIneligibleReason | "terms-changed") {
+    // In-flight eligibility started before the refusal cannot restore the old permission.
+    lastAppliedSequence = ++authorityRequestSequence;
+    remoteCanStart.value = false;
+    remoteEligibilityReason.value = reason === "terms-changed" ? "unknown" : reason;
+    confirmedPromoVisible.value = false;
+    confirmedHeroVisible.value = false;
+    confirmedStartDenial.value = reason === "unknown" ? "rejected" : reason;
+    await refreshEligibilityRemote();
+  }
+
+  function resetLifecycleStreak(pending: PendingLifecycle) {
+    pending.consecutiveReads = 0;
+    pending.lastCountedAt = undefined;
+    pending.lastFallbackState = undefined;
+  }
+
+  function settleLifecycleState(next: TrialAuthorityState, { pending, mode }: LifecycleStateRead) {
+    const { kind, previousClaimNo, successfulClaimNo } = pending.command;
+    const active = next.status === "active" || next.status === "grace";
+    const cancelled = next.serverState === "CANCELLED" && next.endReason === "cancelled";
+    if (mode === "succeeded") {
+      if (kind === "cancel" && successfulClaimNo && successfulClaimNo !== previousClaimNo) {
+        finishLifecycle(pending);
+        if (cancelled && next.claimNo === previousClaimNo) confirmedCancelClaimNo.value = previousClaimNo;
+        return;
+      }
+      if (!successfulClaimNo || !next.claimNo
+          || (kind === "start" && next.claimNo === previousClaimNo && next.claimNo !== successfulClaimNo)
+          || (kind === "cancel" && next.claimNo === successfulClaimNo && !cancelled && active)) return;
+      finishLifecycle(pending);
+      if (kind === "start") confirmedStartClaimNo.value = successfulClaimNo;
+      else confirmedCancelClaimNo.value = successfulClaimNo;
+      return;
+    }
+    // B93 outages and indeterminate records use three matching state reads. The
+    // unsupported endpoint keeps the original clients' state-only behavior.
+    if (mode === "fallback" && !confirmedByThreeReads(pending, next.serverNow)) return;
+    if (kind === "cancel") {
+      if (next.claimNo !== previousClaimNo) {
+        resetLifecycleStreak(pending);
+        return;
+      }
+      if (mode === "legacy" && active && !pending.authenticationRejected && !confirmedByThreeReads(pending, next.serverNow)) return;
+      finishLifecycle(pending, active);
+      if (cancelled) confirmedCancelClaimNo.value = previousClaimNo;
+      return;
+    }
+    if (active && next.claimNo && next.claimNo !== previousClaimNo) {
+      finishLifecycle(pending);
+      confirmedStartClaimNo.value = next.claimNo;
+      return;
+    }
+    const sameClaim = next.claimNo === previousClaimNo;
+    const retryable = !active && sameClaim && !pending.refusal && next.canStart;
+    if (mode === "legacy" && retryable && !confirmedByThreeReads(pending, next.serverNow)) return;
+    startRetryable.value = retryable;
+    const reason = pending.refusal ?? next.eligibilityReason;
+    if (active || !sameClaim || !reason || reason === "unknown" || startRetryable.value) {
+      resetLifecycleStreak(pending);
+      return;
+    }
+    if (mode === "legacy" && !pending.refusal && !confirmedByThreeReads(pending, next.serverNow)) return;
+    finishLifecycle(pending);
+    confirmedStartDenial.value = reason;
+  }
+
+  function recoverLifecycleCommand(): Promise<void> {
+    if (lifecycleRead) return lifecycleRead;
+    const pending = pendingLifecycle.value;
+    if (!pending || pending.writing || !canReadVisible()) return Promise.resolve();
+    const epoch = accountBindingEpoch;
+    const current = () => epoch === accountBindingEpoch && pending === pendingLifecycle.value;
+    const request = Promise.resolve().then(async () => {
+      if (!current()) return;
+      const { kind, key, successfulClaimNo } = pending.command;
+      if (successfulClaimNo) {
+        await refreshRemote(true, { pending, mode: "succeeded" });
+        return;
+      }
+      const receipt: TrialLifecycleReceipt | null = lifecycleReceiptsUnsupported ? { status: "unsupported" }
+        : await trialApi.command(kind, key).catch(() => null);
+      if (!current()) return;
+      switch (receipt?.status) {
+        case "SUCCEEDED":
+          rememberLifecycleSuccess(pending, receipt.claimNo);
+          await refreshRemote(true, { pending, mode: "succeeded" });
+          return;
+        case "REJECTED":
+          finishLifecycle(pending);
+          if (kind === "start") {
+            await rejectLifecycleStart(receipt.code === 409 && receipt.message === TRIAL_TERMS_CHANGED
+              ? "terms-changed" : commandFailureReason(receipt.message));
+          } else {
+            confirmedCancelDenial.value = cancelDenial(receipt.message);
+            await refreshRemote(true);
+          }
+          return;
+        case "NOT_SEEN":
+          finishLifecycle(pending, "not-seen");
+          await refreshRemote(true);
+          return;
+        case "PROCESSING":
+          resetLifecycleStreak(pending);
+          startRetryable.value = false;
+          return;
+        case "unsupported":
+          lifecycleReceiptsUnsupported = true;
+          await refreshRemote(true, { pending, mode: "legacy" });
+          return;
+        default:
+          await refreshRemote(true, { pending, mode: "fallback" });
+      }
+    }).finally(() => { if (lifecycleRead === request) lifecycleRead = null; });
+    lifecycleRead = request;
+    return request;
+  }
+
   // PRODUCTION: POST /api/trial/start (no card token — cardless claim, spec ③).
   // Idempotent: a second call while ineligible is a no-op (spec 异常3 — one
   // trial per account, concurrent taps produce exactly one).
-  async function start(): Promise<{ ok: boolean; reason?: TrialStartFailure }> {
+  async function start(confirmedTerms?: TrialClaimTerms): Promise<{ ok: boolean; reason?: TrialStartFailure }> {
     if (remoteApiEnabled) {
+      if (pendingCancel.value || (pendingStart.value && !startRetryable.value)) return { ok: false, reason: "confirming" };
+      const retry = pendingStart.value;
       const requestedEpoch = accountBindingEpoch;
-      if (!await refreshEligibilityRemote() || requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
+      // Each submit reports its own refusal, also the same one twice.
+      confirmedStartDenial.value = undefined;
+      const answered = await refreshEligibilityRemote();
+      if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "read-failed" };
+      // A newer state read may have answered first; its answer decides this claim.
+      if (!answered && authorityStatus.value !== "ready") return { ok: false, reason: "read-failed" };
+      if (confirmedStartClaimNo.value && (status.value === "active" || status.value === "grace")) return { ok: true };
+      if (pendingCancel.value || (pendingStart.value && !startRetryable.value)
+          || (retry && retry !== pendingStart.value)) return { ok: false, reason: "confirming" };
       const remoteEligibility = eligibility();
-      if (!remoteEligibility.ok) return { ok: false, reason: remoteEligibility.reason };
+      if (!remoteEligibility.ok) {
+        if (pendingStart.value) {
+          startRetryable.value = false;
+          return { ok: false, reason: "confirming" };
+        }
+        if (remoteEligibility.reason !== "unknown") confirmedStartDenial.value = remoteEligibility.reason;
+        return { ok: false, reason: remoteEligibility.reason };
+      }
       const trialConfig = useTrialConfig().config;
       const deviceName = resolveTrialDeviceName(trialConfig.trialProductId, trialConfig.trialProductName);
       if (!deviceName) {
-        clearRemoteFacts("error", "TRIAL_CONFIG_RESPONSE_INVALID");
-        return { ok: false, reason: "unknown" };
+        markAuthorityReadFailure("TRIAL_CONFIG_RESPONSE_INVALID");
+        return { ok: false, reason: "read-failed" };
       }
-      pendingStartKey ??= commandKey("start");
-      const previousClaimNo = authorityClaimNo.value;
+      const confirmedPayload: TrialStartPayload = {
+        deviceName,
+        ...(confirmedTerms?.trialTermsVersion && confirmedTerms.trialProductId ? {
+          trialProductId: confirmedTerms.trialProductId, trialTermsVersion: confirmedTerms.trialTermsVersion,
+        } : {}),
+      };
+      let pending: PendingLifecycle | null;
       try {
-        const sequence = ++authorityRequestSequence;
-        const receipt = await trialApi.start(pendingStartKey, deviceName);
-        if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-        applyAuthority(receipt, sequence, requestedEpoch);
-        const expectedClaimNo = receipt.claimNo;
-        const confirmed = await refreshRemote(true);
-        if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-        if (!confirmed || !expectedClaimNo || authorityClaimNo.value !== expectedClaimNo
-            || (status.value !== "active" && status.value !== "grace")) {
-          clearRemoteFacts("unknown", "TRIAL_START_RESULT_UNKNOWN");
-          return { ok: false, reason: "unknown" };
+        if (confirmedTerms) {
+          const changed = claimTermsChanged(confirmedTerms, trialConfig, deviceName);
+          const saved = readLifecycleCommand(boundKey, true);
+          // A saved retry was refused before execution or explicitly NOT_SEEN.
+          // A still-pending start may only be retried with its original key and payload.
+          if (saved?.kind === "start" && saved.state === "retry"
+              && (changed || saved.deviceName !== confirmedPayload.deviceName
+                || saved.trialProductId !== confirmedPayload.trialProductId
+                || saved.trialTermsVersion !== confirmedPayload.trialTermsVersion)) {
+            if (!removeAccountRow(LIFECYCLE_COMMAND_KEY, boundKey)) return { ok: false, reason: "storage-unavailable" };
+            startNotSeen.value = false;
+          }
+          if (changed) {
+            confirmedStartDenial.value = "terms-changed";
+            return { ok: false, reason: "terms-changed" };
+          }
         }
-        pendingStartKey = null;
-        return { ok: true };
+        pending = beginLifecycle({ kind: "start", key: commandKey("start"), state: "pending",
+          previousClaimNo: authorityClaimNo.value, ...confirmedPayload,
+        });
+      } catch { return { ok: false, reason: "storage-unavailable" }; }
+      if (!pending || pending.command.kind !== "start") return { ok: false, reason: "confirming" };
+      confirmedStartClaimNo.value = null;
+      const { key, deviceName: sentDeviceName, trialProductId, trialTermsVersion } = pending.command;
+      const authRevision = sessionVault.revision();
+      try {
+        const receipt = await trialApi.start(key, {
+          deviceName: sentDeviceName,
+          ...(trialProductId === undefined ? {} : { trialProductId }),
+          ...(trialTermsVersion === undefined ? {} : { trialTermsVersion }),
+        });
+        if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "read-failed" };
+        if (receipt.claimNo) rememberLifecycleSuccess(pending, receipt.claimNo);
       } catch (error) {
-        if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
+        if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "read-failed" };
         const failure = asApiError(error);
-        // The shared write gate refuses before the trial command executes.
-        // Preserve the original key, but do not reconcile this refusal as success.
-        if (failure.kind === "http" && failure.status === 428 && failure.code === 428) {
-          if (failure.message === "USER_ONBOARDING_REQUIRED") return { ok: false, reason: "onboarding-required" };
-          if (failure.message === "LEGAL_TERMS_ACK_REQUIRED") return { ok: false, reason: "terms-required" };
+        const reason = commandFailureReason(failure.message);
+        const termsChanged = isApiRefusal(error, 409, TRIAL_TERMS_CHANGED);
+        if (failure.kind === "http" && failure.status === 409 && failure.code === 409 && reason !== "unknown") {
+          pending.refusal = reason;
+        } else if (failure.kind === "auth") {
+          await apiClient.refreshSession(authRevision).catch(() => {});
+          if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "read-failed" };
+        } else if (termsChanged || !isAmbiguousEnvelopeOutcome(error)) {
+          finishLifecycle(pending);
+          await rejectLifecycleStart(termsChanged ? "terms-changed" : reason);
+          if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "read-failed" };
+          return { ok: false, reason: confirmedStartDenial.value };
         }
-        const reason = commandFailureReason(error);
-        authorityError.value = asApiError(error).message;
-        const reconciled = await refreshRemote();
-        if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-        if (reconciled && authorityClaimNo.value
-            && (status.value === "active" || status.value === "grace")) {
-          pendingStartKey = null;
-          return { ok: true };
-        }
-        // A known rejected command may be cached by the idempotency boundary.
-        // Retire it only after a read confirms that no claim was created.
-        if (reconciled && authorityClaimNo.value === previousClaimNo && reason !== "unknown"
-            && isApiRefusal(failure, 409, failure.message)
-            && status.value !== "active" && status.value !== "grace") pendingStartKey = null;
-        return { ok: false, reason };
       }
+      pendingLifecycle.value = { ...pending, writing: false };
+      await recoverLifecycleCommand();
+      if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "read-failed" };
+      if (confirmedStartDenial.value) return { ok: false, reason: confirmedStartDenial.value };
+      return confirmedStartClaimNo.value ? { ok: true } : { ok: false, reason: "confirming" };
     }
     const elig = eligibility();
     if (!elig.ok) return { ok: false, reason: elig.reason };
     const cfg = useTrialConfig().config;
+    if (confirmedTerms && claimTermsChanged(confirmedTerms, cfg, resolveTrialDeviceName(cfg.trialProductId, cfg.trialProductName))) {
+      return { ok: false, reason: "terms-changed" };
+    }
     const now = mockServerNow();
     const exp = now + cfg.trialDays * ONE_DAY_MS;
     // 🔴 快照取在**任何**字段改动之前(审计 R7 P0:曾取在 status 置 active 之后,落盘失败回滚成
@@ -667,138 +1091,79 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   // 🔴 P0 防线:convert 内部自己取 mockServerNow() 并先 resolveTrialAt 推进边界,
   // 绝不信任调用方(结算页)缓存的 now 或内存里的旧 status —— 用户离线跨过宽限期
   // 后趁 poll 未跑下单,这里按真实时点判到 ended 即拒绝(边界推进结果已落盘)。
-  async function convert(productNo?: string, expectedAmountUsdt?: number, quoteVersion?: string | null, authorization?: PaymentPasswordAuthorization): Promise<{
-    ok: boolean; reason?: TrialConversionFailure; orderNo?: string;
-  }> {
+  async function convert(productNo?: string, expectedAmountUsdt?: number, quoteVersion?: string | null,
+    authorization?: PaymentPasswordAuthorization, onSubmit?: (submission: Pick<LegacyConversion, "claimNo" | "key">) => void): Promise<ConversionResult> {
     const requestedProductNo = productNo ?? useTrialConfig().config.trialProductId;
     if (remoteApiEnabled) {
       const requestedEpoch = accountBindingEpoch;
-      if (authorityStatus.value !== "ready") await refreshRemote(true);
-      if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-      if (authorityStatus.value !== "ready" || !authorityClaimNo.value) return { ok: false, reason: "unknown" };
-      const requestedAccount = boundKey;
-      const expectedClaimNo = authorityClaimNo.value;
-      let intent: string, key: string, originalAmount: number | null, originalQuoteVersion: string | null;
-      let originalOutcomeUnknown = false;
+      if (authorityStatus.value !== "ready") await refreshRemote();
+      if (requestedEpoch !== accountBindingEpoch || authorityStatus.value !== "ready" || !authorityClaimNo.value
+          || authorityResultUnknown.value) return { ok: false, reason: "unknown" };
+      const claimNo = authorityClaimNo.value;
+      let pending: LegacyConversion | null;
       try {
-        // The intent contains the original quote as well as the claim/SKU. A
-        // lost response or App restart must replay that payload, not a new quote.
-        const commands = readAccountRow<ConversionCommands>(CONVERT_COMMANDS_KEY, requestedAccount, true)?.commands ?? {};
-        const pending = Object.keys(commands);
-        originalOutcomeUnknown = pending.length > 0;
-        if (pending.length > 1) return { ok: false, reason: "unknown" };
-        if (pending.length && (typeof commands[pending[0]!] !== "string" || !commands[pending[0]!]!.trim())) {
-          return { ok: false, reason: "unknown" };
-        }
-        // The confirmed quote version is part of the intent; three-item intents
-        // written before FEAT-TRIAL05 replay without one, exactly as first sent.
-        intent = pending[0] ?? JSON.stringify(quoteVersion
-          ? [expectedClaimNo, requestedProductNo, expectedAmountUsdt ?? null, quoteVersion]
-          : [expectedClaimNo, requestedProductNo, expectedAmountUsdt ?? null]);
-        const original: unknown = JSON.parse(intent);
-        if (!Array.isArray(original) || (original.length !== 3 && original.length !== 4)
-            || original[0] !== expectedClaimNo
-            || original[1] !== requestedProductNo || (original[2] !== null
-              && (typeof original[2] !== "number" || !Number.isFinite(original[2]) || original[2] < 0))
-            || (original.length === 4 && (typeof original[3] !== "string" || !original[3]))) {
-          return { ok: false, reason: "unknown" };
-        }
-        originalAmount = original[2];
-        originalQuoteVersion = original.length === 4 ? original[3] : null;
-        key = pending.length ? commands[intent]! : "";
+        pending = legacyConversion.value ?? readLegacyConversions().find(command =>
+          command.claimNo === claimNo && command.productNo === requestedProductNo) ?? null;
       } catch {
         return { ok: false, reason: "storage-unavailable" };
       }
-      const refused = (error: unknown) => {
-        const reason = conversionRefusal(error);
-        if (!reason) return null;
-        // A later refusal may be a re-execution after the original receipt's
-        // TTL. It cannot disprove an earlier commit whose response was lost.
-        if (originalOutcomeUnknown) return { ok: false, reason: "unknown" } as const;
-        // The backend caches business denials too. Retire only a known refusal;
-        // a later user retry after top-up needs a fresh key, while unknown keeps it.
-        // A changed quote must be re-read before the user can confirm the new one.
-        if (reason === "quote-changed") void refreshRemote(true);
-        return { ok: false, reason: releaseAccountCommandKey(CONVERT_COMMANDS_KEY, requestedAccount, intent, key)
-          ? reason : "storage-unavailable" } as const;
-      };
+      if (pending) {
+        if (pending.claimNo !== claimNo || pending.productNo !== requestedProductNo) return { ok: false, reason: "unknown" };
+        if (!legacyConversion.value) legacyConversions.value = [...legacyConversions.value, pending];
+        if (!legacyConversionResumable.value) {
+          onSubmit?.(pending);
+          await recoverLegacyConversion().catch(() => {});
+          if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
+          const settled = confirmedLegacyConversion.value;
+          if (settled?.claimNo === claimNo && settled.key === pending.key) return { ok: true, orderNo: settled.orderNo };
+          if (!legacyConversion.value) return { ok: false, reason: "refusal-readback" };
+          if (!legacyConversionResumable.value) return { ok: false, reason: "unknown" };
+        }
+        if (pending.amount !== expectedAmountUsdt || pending.quoteVersion !== (quoteVersion ?? null))
+          return { ok: false, reason: "quote-changed" };
+      }
+      if (!authorization) return { ok: false, reason: "payment-required" };
+      if (expectedAmountUsdt === undefined) return { ok: false, reason: "unknown" };
+      const account = boundKey;
+      const resuming = pending !== null;
+      if (!pending) {
+        const version = quoteVersion ?? null;
+        const intent = JSON.stringify(version ? [claimNo, requestedProductNo, expectedAmountUsdt, version]
+          : [claimNo, requestedProductNo, expectedAmountUsdt]);
+        try {
+          const key = acquireAccountCommandKey(CONVERT_COMMANDS_KEY, account, intent, "h2-convert");
+          pending = { claimNo, productNo: requestedProductNo, intent, key, amount: expectedAmountUsdt, quoteVersion: version };
+        } catch {
+          return { ok: false, reason: "storage-unavailable" };
+        }
+      }
+      // Keep the key from dispatch onward. The recovery owner can only read it.
+      const submission = pending;
+      if (submission.amount === null) return { ok: false, reason: "unknown" };
+      legacyResumableKey.value = null;
+      if (!resuming) legacyConversions.value = [...legacyConversions.value, submission];
+      legacyConversionWriting = submission.key;
       try {
-        const sequence = ++authorityRequestSequence;
-        let receipt: TrialConvertReceipt | null = null;
-        if (originalOutcomeUnknown) {
-          const command = await readPaymentCommand(apiClient, 'trial-convert', key);
-          if (command.status === 'SUCCEEDED') receipt = parseTrialConvertReceipt(command.receipt);
-          else if (command.status === 'REJECTED') {
-            releaseAccountCommandKey(CONVERT_COMMANDS_KEY, requestedAccount, intent, key);
-            return {ok:false,reason:'rejected'};
-          } else if (command.status !== 'NOT_SEEN' || !command.canResumeSameKey) return {ok:false,reason:'unknown'};
-        }
-        if (!receipt) {
-          if (originalAmount === null) return {ok:false,reason:'unknown'};
-          if (!authorization) return {ok:false,reason:'payment-required'};
-          // A replay sends the original payload, so this authorization must be for exactly that amount and version.
-          // Accrual never lowers a replay: its caller reads pendingConversion() and authorizes the original.
-          if (originalAmount !== expectedAmountUsdt || originalQuoteVersion !== (quoteVersion ?? null)) return {ok:false,reason:'quote-changed'};
-          if (requestedEpoch !== accountBindingEpoch) return {ok:false,reason:'unknown'};
-          // A cancelled PIN prompt has never sent a purchase and must not freeze a stale quote.
-          if (!key) {
-            try { key = acquireAccountCommandKey(CONVERT_COMMANDS_KEY, requestedAccount, intent, "h2-convert"); }
-            catch { return {ok:false,reason:'storage-unavailable'}; }
-          }
-          receipt = await trialApi.convert(requestedProductNo,originalAmount,originalQuoteVersion,key,authorization);
-        }
+        onSubmit?.(submission);
+        const receipt = await trialApi.convert(submission.productNo, submission.amount, submission.quoteVersion, submission.key, authorization);
         if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-        const confirmed = await refreshRemote(true);
-        if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-        if (!confirmed || authorityClaimNo.value !== expectedClaimNo || status.value !== "converted") {
-          clearRemoteFacts("unknown", "TRIAL_CONVERT_RESULT_UNKNOWN");
-          return { ok: false, reason: "unknown" };
-        }
-        lastAppliedSequence = Math.max(lastAppliedSequence, sequence);
-        releaseAccountCommandKey(CONVERT_COMMANDS_KEY, requestedAccount, intent, key);
-        return { ok: true, orderNo: receipt.orderNo };
+        if (await confirmLegacyConversion(submission, receipt, requestedEpoch, true)) return { ok: true, orderNo: receipt.orderNo };
       } catch (error) {
         if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-        if (/^PAYMENT_PASSWORD_/.test(asApiError(error).message)) throw error;
-        authorityError.value = asApiError(error).message;
-        const rejection = refused(error);
-        if (rejection) return rejection;
-        originalOutcomeUnknown = true;
-        const failure = asApiError(error);
-        if (failure.kind === "auth" || (!isAmbiguousOutcome(error) && !failure.message.startsWith("IDEMPOTENCY_"))) {
-          return { ok: false, reason: "unknown" };
+        if (isTrialAuthorizationRefusal(asApiError(error).message)) {
+          if (resuming) legacyResumableKey.value = submission.key;
+          else releaseLegacyConversion(submission);
+          throw error;
         }
-        // Recover only the receipt; a lost response never resends a PIN or executes another purchase.
-        try {
-          const command = await readPaymentCommand(apiClient, 'trial-convert', key);
-          if (command.status !== 'SUCCEEDED') return {ok:false,reason:'unknown'};
-          const replay = parseTrialConvertReceipt(command.receipt);
-          if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-          const reconciled = await refreshRemote(true);
-          if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-          if (reconciled && authorityClaimNo.value === expectedClaimNo && status.value === "converted") {
-            releaseAccountCommandKey(CONVERT_COMMANDS_KEY, requestedAccount, intent, key);
-            return { ok: true, orderNo: replay.orderNo };
-          }
-        } catch (replayError) {
-          if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-          const rejection = refused(replayError);
-          if (rejection) return rejection;
-          if (asApiError(replayError).kind === "auth") return { ok: false, reason: "unknown" };
-          // Continue to the authoritative state readback below.
+        const refusal = conversionRefusal(error);
+        if (refusal && !resuming) {
+          if (refusal === "quote-changed") void refreshRemote(true);
+          return { ok: false, reason: releaseLegacyConversion(submission) ? refusal : "storage-unavailable" };
         }
-        const reconciled = await refreshRemote(true);
-        if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-        if (reconciled && authorityClaimNo.value === expectedClaimNo
-            && status.value === "converted") {
-          // State readback proves the trial is terminal, but without the
-          // receipt/order number the checkout cannot safely present or poll
-          // the created order. Keep this unknown and retain the same key so a
-          // later retry can replay the idempotent receipt.
-          return { ok: false, reason: "unknown" };
-        }
-        return { ok: false, reason: "unknown" };
+      } finally {
+        if (requestedEpoch === accountBindingEpoch && legacyConversionWriting === submission.key) legacyConversionWriting = null;
       }
+      return { ok: false, reason: "unknown" };
     }
     const now = mockServerNow();
     const resolved = advanceTo(now);
@@ -817,67 +1182,163 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     return { ok: true };
   }
 
-  function conversionPaymentKey(productNo: string, amount: number, quoteVersion?: string | null): string {
-    if (!remoteApiEnabled || !authorityClaimNo.value) throw new Error('TRIAL_CONVERT_CONTEXT_UNAVAILABLE');
-    const existing = readAccountRow<ConversionCommands>(CONVERT_COMMANDS_KEY, boundKey, true)?.commands ?? {};
-    const intents = Object.keys(existing);
-    const intent = JSON.stringify(quoteVersion ? [authorityClaimNo.value, productNo, amount, quoteVersion] : [authorityClaimNo.value, productNo, amount]);
-    if (intents.length && (intents.length !== 1 || intents[0] !== intent)) throw new Error('TRIAL_CONVERT_ORIGINAL_UNRESOLVED');
-    return acquireAccountCommandKey(CONVERT_COMMANDS_KEY, boundKey, intent, 'h2-convert');
-  }
-  /** The unresolved original command: a replay keeps its amount and version. convert() validates and reports the row. */
-  function pendingConversion(): { amount: number | null; quoteVersion: string | null } | null {
-    if (!remoteApiEnabled) return null;
-    try {
-      const intents = Object.keys(readAccountRow<ConversionCommands>(CONVERT_COMMANDS_KEY, boundKey, true)?.commands ?? {});
-      if (intents.length !== 1) return null;
-      const original = JSON.parse(intents[0]!) as [string, string, number | null, string?];
-      return { amount: original[2], quoteVersion: original[3] ?? null };
-    } catch { return null; }
-  }
-  function hasPendingConversion(): boolean {
-    if (!remoteApiEnabled) return false;
-    try {
-      return Object.keys(readAccountRow<ConversionCommands>(CONVERT_COMMANDS_KEY, boundKey, true)?.commands ?? {}).length > 0;
-    } catch {
-      return true;
+  function readLegacyConversions(): LegacyConversion[] {
+    const commands = readAccountRow<ConversionCommands>(CONVERT_COMMANDS_KEY, boundKey, true)?.commands ?? {};
+    const byClaim = new Map<string, LegacyConversion>();
+    for (const [intent, key] of Object.entries(commands)) {
+      if (hasExternalTrialPaymentRecord(boundKey, key)) continue;
+      const original: unknown = JSON.parse(intent);
+      if (typeof key !== "string" || !key.trim()
+          || !Array.isArray(original) || (original.length !== 3 && original.length !== 4)
+          || typeof original[0] !== "string" || !original[0] || byClaim.has(original[0])
+          || typeof original[1] !== "string" || !original[1]
+          || (original[2] !== null && (typeof original[2] !== "number" || !Number.isFinite(original[2]) || original[2] < 0))
+          || (original.length === 4 && (typeof original[3] !== "string" || !original[3]))) {
+        throw new Error("TRIAL_CONVERSION_INTENT_INVALID");
+      }
+      const [claimNo, productNo, amount, quoteVersion] = original;
+      byClaim.set(claimNo, { claimNo, productNo, intent, key, amount, quoteVersion: quoteVersion ?? null });
     }
+    return [...byClaim.values()];
+  }
+
+  /** Used by legacy checkout to authorize exactly the original amount and version. */
+  function pendingConversion(productNo: string) {
+    const submission = legacyConversion.value;
+    return submission?.productNo === productNo
+      ? { key: submission.key, amount: submission.amount, quoteVersion: submission.quoteVersion } : null;
+  }
+
+  function releaseLegacyConversion(submission: LegacyConversion): boolean {
+    if (!releaseAccountCommandKey(CONVERT_COMMANDS_KEY, boundKey, submission.intent, submission.key)) return false;
+    legacyConversions.value = legacyConversions.value.filter(command => command !== submission);
+    if (legacyResumableKey.value === submission.key) legacyResumableKey.value = null;
+    return true;
+  }
+
+  async function confirmLegacyConversion(submission: LegacyConversion, receipt: TrialConvertReceipt, epoch: number, force = false) {
+    if (receipt.productNo !== submission.productNo || (receipt.claimNo && receipt.claimNo !== submission.claimNo)) return false;
+    if (legacyClaimNo.value === submission.claimNo) {
+      if (!await refreshRemote(force) || epoch !== accountBindingEpoch) return false;
+      if (legacyClaimNo.value === submission.claimNo) {
+        const stateOrderNo = authoritativeConversion.value?.orderNo;
+        if (status.value !== "converted" || (stateOrderNo && stateOrderNo !== receipt.orderNo)) return false;
+      }
+    }
+    confirmedLegacyConversion.value = { claimNo: submission.claimNo, key: submission.key, productNo: submission.productNo, orderNo: receipt.orderNo };
+    useTrialPurchaseResult().publish({ status: "settled", claimNo: submission.claimNo, key: submission.key, orderNo: receipt.orderNo });
+    releaseLegacyConversion(submission);
+    return true;
+  }
+
+  function recoverLegacyConversion(): Promise<void> {
+    if (legacyConversionRead) return legacyConversionRead;
+    const epoch = accountBindingEpoch;
+    const pending = legacyConversions.value.filter(command =>
+      command.key !== legacyConversionWriting && command.key !== legacyResumableKey.value);
+    if (!pending.length) return Promise.resolve();
+    const read = (async () => {
+      for (const submission of pending) {
+        if (epoch !== accountBindingEpoch) return;
+        await readLegacyResult(submission, epoch).catch(() => {});
+      }
+    })().finally(() => { if (legacyConversionRead === read) legacyConversionRead = null; });
+    legacyConversionRead = read;
+    return read;
+  }
+
+  async function readLegacyResult(submission: LegacyConversion, epoch: number) {
+    const command = await readPaymentCommand(apiClient, "trial-convert", submission.key);
+    if (epoch !== accountBindingEpoch || !legacyConversions.value.includes(submission)
+        || (command.paymentMethod && command.paymentMethod !== "WALLET")) return;
+    if (command.status === "NOT_SEEN") {
+      // The server projects the current claim on NOT_SEEN, rather than the key's original claim.
+      const currentClaim = command.claimNo || (authorityStatus.value === "ready" ? checkoutState.value?.claimNo : null);
+      if (currentClaim && currentClaim !== submission.claimNo) {
+        releaseLegacyConversion(submission);
+        return;
+      }
+    } else if ((command.claimNo && command.claimNo !== submission.claimNo)
+        || (command.productNo && command.productNo !== submission.productNo)) return;
+    if (command.status === "SUCCEEDED") {
+      await confirmLegacyConversion(submission, parseTrialConvertReceipt(command.receipt), epoch);
+    } else if (command.status === "REJECTED") {
+      if (releaseLegacyConversion(submission)) {
+        const denial = { claimNo: submission.claimNo, key: submission.key, reason: command.message ?? "" };
+        deniedLegacyConversion.value = denial;
+        useTrialPurchaseResult().publish({ status: "refused", ...denial });
+      }
+    } else if (legacyConversion.value === submission && command.canResumeSameKey && submission.amount !== null
+        && (command.status === "NOT_SEEN" || command.status === "PROCESSING")) {
+      if (!await refreshRemote() || epoch !== accountBindingEpoch || legacyConversion.value !== submission
+          || (status.value !== "active" && status.value !== "grace")) return;
+      const original = originalPurchase.value;
+      const canResume = command.status === "NOT_SEEN" ? !original : !!submission.quoteVersion
+        && original?.kind === "BALANCE" && original.claimNo === submission.claimNo && original.submissionNo === submission.key
+        && original.device.productNo === submission.productNo
+        && (original.confirmedAmountUSD === null || original.confirmedAmountUSD === submission.amount)
+        && (original.quoteVersion === null || original.quoteVersion === submission.quoteVersion);
+      if (canResume) legacyResumableKey.value = submission.key;
+    }
+  }
+
+  function clearLegacyConversionResult(orderNo: string) {
+    if (confirmedLegacyConversion.value?.orderNo === orderNo) confirmedLegacyConversion.value = null;
   }
 
   // PRODUCTION: POST /api/trial/cancel. Spec ④: only `active →(用户主动取消)ended`
   // — grace has nothing left to cancel (production already stopped).
-  async function cancel(): Promise<{ ok: boolean; reason?: TrialIneligibleReason }> {
+  async function cancel(): Promise<{ ok: boolean; reason?: TrialIneligibleReason | "payment-in-progress" | "confirming" | "not-executed" | "storage-unavailable" }> {
     if (remoteApiEnabled) {
+      if (authorityResultUnknown.value) return { ok: false, reason: "confirming" };
       const requestedEpoch = accountBindingEpoch;
-      if (authorityStatus.value !== "ready") await refreshRemote(true);
+      if (authorityStatus.value !== "ready") await refreshRemote();
       if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-      if (authorityStatus.value !== "ready" || !authorityClaimNo.value) {
+      if (authorityResultUnknown.value) return { ok: false, reason: "confirming" };
+      if (authorityStatus.value !== "ready" || !authorityClaimNo.value || status.value !== "active") {
         return { ok: false, reason: "unknown" };
       }
-      const expectedClaimNo = authorityClaimNo.value;
-      const key = `h2-cancel:${expectedClaimNo}`;
+      const claimNo = authorityClaimNo.value;
+      const sequence = ++authorityRequestSequence;
+      let pending: PendingLifecycle | null;
       try {
-        const sequence = ++authorityRequestSequence;
-        const receipt = await trialApi.cancel("explicit", key);
+        pending = beginLifecycle({ kind: "cancel", key: commandKey("cancel"), previousClaimNo: claimNo, state: "pending" });
+      } catch { return { ok: false, reason: "storage-unavailable" }; }
+      if (!pending) return { ok: false, reason: "confirming" };
+      confirmedCancelClaimNo.value = null;
+      confirmedCancelDenial.value = undefined;
+      const authRevision = sessionVault.revision();
+      try {
+        const receipt = await trialApi.cancel("explicit", pending.command.key);
         if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-        applyAuthority(receipt, sequence, requestedEpoch);
-        const confirmed = await refreshRemote(true);
-        if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-        if (!confirmed || authorityClaimNo.value !== expectedClaimNo || status.value !== "ended") {
-          clearRemoteFacts("unknown", "TRIAL_CANCEL_RESULT_UNKNOWN");
-          return { ok: false, reason: "unknown" };
+        if (receipt.status === "payment-in-progress") {
+          finishLifecycle(pending);
+          const state = displayState.value;
+          if (state?.claimNo === claimNo && receipt.originalPurchase?.claimNo === claimNo
+              && lastAppliedSequence <= sequence) {
+            displayState.value = { ...state, originalPurchase: receipt.originalPurchase };
+          }
+          await refreshRemote(true);
+          return requestedEpoch === accountBindingEpoch ? { ok: false, reason: "payment-in-progress" } : { ok: false, reason: "unknown" };
         }
-        return { ok: true };
+        if (receipt.state.claimNo) rememberLifecycleSuccess(pending, receipt.state.claimNo);
       } catch (error) {
         if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-        authorityError.value = asApiError(error).message;
-        const reconciled = await refreshRemote();
-        if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
-        if (reconciled && authorityClaimNo.value === expectedClaimNo && status.value === "ended") {
-          return { ok: true };
+        const failure = asApiError(error);
+        pending.authenticationRejected = failure.kind === "auth";
+        if (pending.authenticationRejected) {
+          await apiClient.refreshSession(authRevision).catch(() => {});
+          if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
+        } else if (!isAmbiguousEnvelopeOutcome(error)) {
+          finishLifecycle(pending);
+          return { ok: false, reason: commandFailureReason(failure.message) };
         }
-        return { ok: false, reason: commandFailureReason(error) };
       }
+      pendingLifecycle.value = { ...pending, writing: false };
+      await recoverLifecycleCommand();
+      if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
+      if (pendingCancel.value) return { ok: false, reason: "confirming" };
+      return confirmedCancelClaimNo.value === claimNo ? { ok: true } : { ok: false, reason: "not-executed" };
     }
     if (status.value !== "active") return { ok: false, reason: eligibility().reason ?? "unknown" };
     const beforeEnd = snapshot();
@@ -907,14 +1368,23 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     return `h2-${operation}:${suffix}`;
   }
 
-  function commandFailureReason(error: unknown): TrialIneligibleReason {
-    switch (asApiError(error).message) {
+  function cancelDenial(message: string): TrialCancelDenial {
+    if (message === "TRIAL_BALANCE_SUBMISSION_IN_PROGRESS" || message === "TRIAL_EXTERNAL_PAYMENT_IN_PROGRESS")
+      return "payment-in-progress";
+    return message === "TRIAL_NOT_CANCELLABLE" ? "not-cancellable" : "rejected";
+  }
+
+  function commandFailureReason(message: string): TrialIneligibleReason {
+    switch (message) {
       case "TRIAL_ALREADY_ACTIVE": return "in-progress";
       case "TRIAL_ALREADY_REDEEMED": return "converted";
       case "TRIAL_COOLDOWN_ACTIVE": return "used";
       case "TRIAL_QUOTA_EXHAUSTED": return "quota-exhausted";
       case "TRIAL_CYCLE_RISK_BLOCKED": return "risk";
-      case "TRIAL_PRODUCT_NOT_AVAILABLE": return "product-unavailable";
+      case "TRIAL_PRODUCT_NOT_AVAILABLE":
+      case "TRIAL_PRODUCT_NOT_RELEASED":
+      case "TRIAL_PRODUCT_CONFIG_INVALID":
+      case "TRIAL_DAILY_YIELD_INVALID": return "product-unavailable";
       case "TRIAL_CAPACITY_FULL": return "capacity-full";
       case "TRIAL_PHASE_CLOSED":
       case "TRIAL_KILL_SWITCH_DISABLED": return "phase-closed";
@@ -923,15 +1393,20 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   }
 
   return {
-    status, startedAt, expiresAt, graceEndsAt, finishedAt, hasPendingConversion, pendingConversion, conversionPaymentKey,
+    status, startedAt, expiresAt, graceEndsAt, finishedAt, pendingConversion, legacyConversionPending, legacyConversionResumable,
+    legacyReadbackPending, confirmedLegacyConversion,
+    deniedLegacyConversion, recoverLegacyConversion, clearLegacyConversionResult,
     shadowFrozenAtUSD, shadowFrozenAtNEX, legacyCardMigrated,
-    authorityStatus, authorityError, lastReadFailed, transientReadFailure, confirmedHomeOffer, authoritativeShadowUSD, authoritativeShadowNEX,
+    authorityStatus, authorityError, authorityResultUnknown, authorityIncomplete, lastReadFailed, transientReadFailure,
+    displayState, conversionWindowOpen, originalPurchase, purchasedDevice, pendingStart, startRetryable, startNotSeen, confirmedStartClaimNo, confirmedStartDenial,
+    pendingCancel, confirmedCancelClaimNo, confirmedCancelDenial, lifecycleReadbackPending, recoverLifecycleCommand, confirmedHomeOffer,
+    authoritativeShadowUSD, authoritativeShadowNEX,
     authoritativeOffsetUSD, authoritativeRemainderUSD, authoritativePriceUSD, authoritativeQuote, authoritativeConversion,
     authorityClaimNo, authorityVersion, authorityServerState, authoritativeProductIdentity,
-    eligibility, canStart, showPromo, showHeroPromo, confirmedOfferState,
+    eligibility, canStart, canOpenClaim, canConfirmOrdinaryProduct, isOwnTrialDevice, showPromo, showHeroPromo, confirmedOfferState,
     promoSlot,
     start, convert, cancel, poll, bindAccount, snapshot, getBindingEpoch, takeExpiryNotice,
-    refreshRemote, refreshEligibilityRemote, refreshVisible, refreshAtBoundary, serverTimeAt,
+    refreshRemote, refreshCheckoutState, refreshEligibilityRemote, refreshVisible, recoverVisible, refreshAtBoundary, serverTimeAt,
   };
 });
 

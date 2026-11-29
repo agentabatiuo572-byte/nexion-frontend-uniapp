@@ -19,9 +19,9 @@
             <text class="newcomer-task__eyebrow">{{ t.home.dayOneFirstDayReward }}</text>
             <text class="newcomer-task__count">{{ taskCountText }}</text>
           </view>
-          <view v-if="!claimState.empty" class="newcomer-task__reward">
-            <text class="newcomer-task__reward-value">{{ rewardText === "—" ? "—" : `+${rewardText}` }}</text>
-            <text class="newcomer-task__unit" style="font-size: 13px; color: var(--v5-nex); font-family: var(--font-jet-mono), ui-monospace, monospace; font-weight: 500; margin-left: 2px">UVT</text>
+          <view v-if="!claimState.empty && !claimState.claimed" class="newcomer-task__reward">
+            <text class="newcomer-task__reward-value">{{ rewardText }}</text>
+            <text class="newcomer-task__unit" style="font-size: 13px; color: var(--v5-nex); font-family: var(--font-jet-mono), ui-monospace, monospace; font-weight: 500; margin-left: 2px">{{ "\u00A0" }}UVT</text>
           </view>
         </view>
         <view v-if="!claimState.empty && !questUnavailable && (!remoteApiEnabled || dayOneWindow)" class="newcomer-task__clock" style="text-align: right; flex-shrink: 0">
@@ -31,16 +31,16 @@
       </view>
 
       <view v-if="!claimState.empty" style="margin-top: 10px">
-        <view v-if="!missionLayout && !liteGroupUnavailable" ref="elRef" style="height: 6px; border-radius: var(--v5-radius-full); overflow: hidden; background: var(--v5-surface-2); position: relative">
+        <view v-if="!missionLayout" ref="elRef" style="height: 6px; border-radius: var(--v5-radius-full); overflow: hidden; background: var(--v5-surface-2); position: relative">
           <view v-if="!visibility.hidden" :style="barStyle" />
         </view>
-        <view v-if="missionLayout && !liteGroupUnavailable" class="newcomer-task__segments" role="progressbar" :aria-label="t.home.dayOneFirstDayReward" :aria-valuenow="visibility.hidden || questUnavailable ? undefined : completedCount" aria-valuemin="0" :aria-valuemax="total">
+        <view v-if="missionLayout" class="newcomer-task__segments" role="progressbar" :aria-label="t.home.dayOneFirstDayReward" :aria-valuenow="visibility.hidden || questUnavailable ? undefined : completedCount" aria-valuemin="0" :aria-valuemax="total">
           <view v-for="(_, segment) in tasks" :key="segment" :class="{'newcomer-task__segment--done': !visibility.hidden && !questUnavailable && segment < completedCount}" :style="{animationDelay: segment * 40 + 'ms'}" />
         </view>
         <view class="newcomer-task__progress-copy" style="margin-top: 5px; display: flex; justify-content: space-between; font-family: var(--font-jet-mono), ui-monospace, monospace; font-size: 12px">
           <text v-if="questUnavailable" style="color: var(--v5-ink-4)">{{ unavailableLabel }}</text>
           <template v-else>
-            <text style="color: var(--v5-ink-4)"><text style="color: var(--v5-ink); font-weight: 500">{{ visibility.mask(completedCount) }}</text> / {{ visibility.mask(total) }} {{ t.home.dayOneDoneSuffix }}<text v-if="missionLayout && !claimState.claimed && !claimState.unverified"> · {{ t.home.dayOneCompleteAllHint }}</text></text>
+            <text style="color: var(--v5-ink-4)"><text style="color: var(--v5-ink); font-weight: 500">{{ visibility.mask(completedCount) }}</text> / {{ visibility.mask(total) }} {{ t.home.dayOneDoneSuffix }}<text v-if="missionLayout && !claimState.claimed && !claimState.unverified && !dayOneExpired"> · {{ t.home.dayOneCompleteAllHint }}</text></text>
             <text v-if="remoteApiEnabled" style="color: var(--v5-nex)">{{ claimState.empty ? t.home.dayOneNoActiveTasks : claimState.claimed ? t.home.dayOneRewardClaimed : claimState.unverified ? t.home.dayOneSnapshotUnverified : t.home.dayOneRewardUnclaimed }}</text>
             <text v-else style="color: var(--v5-nex); font-variant-numeric: tabular-nums">{{ visibility.mask(nexEarnedText === "—" ? "—" : `+${nexEarnedText}`) }} {{ t.home.dayOneEarnedSuffix }}</text>
           </template>
@@ -49,7 +49,7 @@
 
       <!-- 去线(主人 2026-08-17 全站令):总间距沿用有线时代的 12+12 -->
       <text v-if="claimState.empty" class="block" style="margin-top:var(--v5-space-3);color:var(--v5-ink-3);font-size:var(--ui-type-list-subtitle)">{{ t.home.dayOneNoActiveTasks }}</text>
-      <view v-if="expanded && !claimState.empty && !liteGroupUnavailable" style="margin-top: var(--v5-space-6); display: flex; flex-direction: column; gap: var(--v5-space-1)">
+      <view v-if="expanded && !claimState.empty" style="margin-top: var(--v5-space-6); display: flex; flex-direction: column; gap: var(--v5-space-1)">
         <text v-if="!missionLayout && remoteApiEnabled && !questUnavailable && !claimState.unverified && !claimState.claimed && !dayOneExpired" class="newcomer-task__reward-hint">{{ t.home.dayOneCompleteAllHint }}</text>
         <view
           v-for="task in tasks"
@@ -61,7 +61,7 @@
           :aria-disabled="!isActionable(task)"
           @click="onRowTap(task)"
         >
-          <view :style="circleStyle(task)">
+          <view :style="circleStyle(task)" :class="{ 'newcomer-task__circle--closed': !!rowReason(task) }">
             <!-- 勾色按填充色配对(task.onColor),不能一刀切:quest 两色双主题恒浅
                  → on-quest 恒深墨(6.32/6.64);brand 随主题翻转 → on-brand。
                  两次实测教训:一刀切 on-brand 亮色白勾压浅紫=2.98;一刀切 on-quest
@@ -71,9 +71,15 @@
             </svg>
             <text v-else style="font-family: var(--font-jet-mono), ui-monospace, monospace; font-size: 12px; font-weight: 500" :style="{ color: missionLayout ? 'var(--v5-ink-3)' : task.color }">{{ task.order }}</text>
           </view>
-          <view style="display: flex; align-items: baseline; gap: 6px; min-width: 0">
-            <text class="truncate" :style="labelStyle(task)">{{ task.label }}</text>
-            <text :style="catStyle(task)">{{ task.cat }}</text>
+          <view style="min-width: 0">
+            <view style="display: flex; align-items: baseline; gap: 6px; min-width: 0" :style="task.appOnly ? { flexWrap: 'wrap', alignItems: 'center' } : isActionable(task) ? undefined : { flexWrap: 'wrap' }">
+              <!-- An App-only row opens nothing, so its whole name stays readable and the tag drops below when both don't fit. -->
+              <text :class="task.appOnly ? 'newcomer-task__app-name' : 'newcomer-task__label--wrap'" :style="labelStyle(task)">{{ task.label }}</text>
+              <NxTag v-if="task.appOnly && !isDone(task) && !rowReason(task)" tone="unavailable" :label="t.home.dayOneAppOnlyTag" />
+              <text v-else class="newcomer-task__cat" :style="catStyle(task)">{{ task.cat }}</text>
+            </view>
+            <!-- A pending row that cannot be opened says why, in the description slot at full contrast (03 §3.4, §3.5 单选行). -->
+            <text v-if="rowReason(task)" class="newcomer-task__reason">{{ rowReason(task) }}</text>
           </view>
           <text v-if="task.nex !== null && !missionLayout" :style="rewardStyle(task)">{{ `+${formatAmount(task.nex)} UVT` }}<text v-if="task.usdt" :style="{ color: isDone(task) ? 'var(--v5-ink-4)' : 'var(--v5-brand-2)', marginLeft: '4px' }">+${{ formatAmount(task.usdt) }}</text></text>
           <view>
@@ -83,20 +89,27 @@
           </view>
         </view>
       </view>
+      <!-- Lite: tasks the web cannot do stay in the list; finishing them needs the App. -->
+      <!-- 03 §3.6.1: the action sits beside a short note and drops to the bottom-right corner under a long one, the note
+           using the full width above it (a float pushed to the bottom; CSS only, no per-language rules). -->
+      <view v-if="expanded && appOnlyPending" class="nx-card-footer newcomer-task__app">
+        <view class="newcomer-task__app-copy">
+          <view v-if="appDownloadHref" class="nx-card-action" role="link" :tabindex="props.active ? 0 : -1" :aria-disabled="!props.active"
+            @click="openAppDownload" @keydown.enter.prevent="openAppDownload">
+            <text class="nx-after-external">{{ t.home.dayOneAppDownload }}</text>
+          </view>
+          <text class="nx-card-footer__note">{{ t.home.dayOneAppOnlyNote }}</text>
+        </view>
+      </view>
     </view>
 
-    <NxButton v-if="remoteApiEnabled && !questUnavailable && !claimState.empty && (claimState.claimCode || quest.dayOneClaiming)" class="newcomer-task__claim" variant="brand" size="medium" :disabled="!props.active" :busy="quest.dayOneClaiming" :label="quest.dayOneClaiming ? t.home.dayOneClaiming : t.home.dayOneClaimReward" @click="onClaim" />
+    <NxButton v-if="remoteApiEnabled && !questUnavailable && !claimState.empty && (claimState.claimCode || quest.dayOneClaiming)" class="newcomer-task__claim" variant="brand" size="medium" :disabled="!props.active" :busy="quest.dayOneClaiming" :label="t.home.dayOneClaimReward" :busy-label="t.home.dayOneClaiming" @click="onClaim" />
     <view v-if="expanded && observationNotices.length" class="newcomer-task__observation">
-      <view v-for="notice in observationNotices" :key="notice.task.id" class="newcomer-task__observation-item">
-        <text role="status">{{ notice.task.label }} · {{ observationMessage(notice.reason) }}</text>
+      <view v-for="task in observationNotices" :key="task.id" class="newcomer-task__observation-item">
+        <text role="status">{{ task.label }} · {{ t.home.dayOneObservationUnconfirmed }}</text>
         <view class="newcomer-task__observation-actions">
-          <view v-if="notice.reason !== 'unconfirmed'" role="button" :tabindex="props.active ? 0 : -1"
-            :aria-disabled="!props.active" class="newcomer-task__observation-action"
-            @click="recoverObservation(notice.task)">
-            <text>{{ notice.reason === 'terms' ? t.home.dayOneObservationTermsAction : t.home.dayOneObservationSetupAction }}</text>
-          </view>
           <view role="button" :tabindex="props.active ? 0 : -1" :aria-disabled="!props.active"
-            class="newcomer-task__observation-action" @click="recoverObservation(notice.task, true)">
+            class="newcomer-task__observation-action" @click="recoverObservation(task)">
             <text>{{ t.home.dayOneObservationRetry }}</text>
           </view>
         </view>
@@ -129,6 +142,8 @@
 import { isLiteQuest } from "@/lib/lite-scope";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxTag from "@/components/ui/nx-tag.vue";
+import { appDownloadUrl } from "@/lib/app-download-url";
 import { useDataVisibility } from "@/store/data-visibility";
 import { formatAmount } from "@/lib/amount-display";
 import { isStakingVisibilityRoute, navTo } from "@/lib/route";
@@ -144,7 +159,8 @@ import type { QuestTaskCategory } from "@/api/quest-api";
 import { selectHomeQuestRows } from "./home-quest-source";
 import { dayOneClaimState } from "@/lib/day-one-claim-state";
 import { dayOneQuestDisplayName } from "@/lib/quest-presentation";
-import { dayOneObservationRecovery, observationRecoveryRoute, type DayOneObservationReason } from "@/lib/day-one-observation-recovery";
+import { questActionRouteUnavailable } from "@/composables/use-quest-target-availability";
+import { dayOneObservationRecovery } from "@/lib/day-one-observation-recovery";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 import { useApp } from "@/store/app";
 import { useConfig } from "@/store/config";
@@ -162,6 +178,8 @@ interface QuestTask {
    *  brand 随主题翻转 → 必须配同样翻转的 on-brand。用错会在某一主题糊掉。 */
   onColor: string;
   eligible: boolean;
+  /** Lite: a phone task the web cannot do; it is listed but finished in the App. */
+  appOnly?: boolean;
 }
 
 const visibility = useDataVisibility();
@@ -183,7 +201,7 @@ const locale = useLocaleStore();
 const nowTick = useNow();
 const { elRef, inView } = useScrollGrowProgress();
 const quest = useQuest();
-useAutoRecovery({ failed: () => remoteApiEnabled && props.active && quest.remoteStatus === "error", retry: () => quest.refreshRemote() });
+useAutoRecovery({ failed: () => remoteApiEnabled && !props.missionLayout && props.active && quest.remoteStatus === "error", retry: () => quest.refreshRemote() });
 const app = useApp();
 const stakingDisplay = useConfig();
 const mockReward = 500;
@@ -212,8 +230,7 @@ const remoteTasks = computed<QuestTask[]>(() => {
     { color: "var(--v5-brand)", onColor: "var(--v5-on-brand)" },
   ];
   return dayOneRows.value
-    .filter((row) => isLiteQuest(row)
-      && (stakingDisplay.isEnabled("stakingVisible") || !isStakingVisibilityRoute(row.actionRoute)))
+    .filter((row) => stakingDisplay.isEnabled("stakingVisible") || !isStakingVisibilityRoute(row.actionRoute))
     .map((row, index) => ({
       id: row.questCode,
       order: index + 1,
@@ -222,16 +239,13 @@ const remoteTasks = computed<QuestTask[]>(() => {
       href: row.actionRoute,
       cat: categoryLabel(row.category),
       eligible: row.eligible,
+      appOnly: !isLiteQuest(row),
       ...palette[index % palette.length],
     }));
 });
-// Lite: a Day-One group that still contains web-unavailable (phone) tasks cannot be completed or claimed here.
-const liteGroupUnavailable = computed(() => remoteApiEnabled && quest.remoteStatus === "ready"
-  && dayOneRows.value.some((row) => !isLiteQuest(row)));
-const questUnavailable = computed(() => remoteApiEnabled && (quest.remoteStatus !== "ready" || liteGroupUnavailable.value));
+const questUnavailable = computed(() => remoteApiEnabled && quest.remoteStatus !== "ready");
 const questLoadError = computed(() => remoteApiEnabled && quest.remoteStatus === "error");
-const unavailableLabel = computed(() => liteGroupUnavailable.value ? t.value.home.dayOneLiteUnavailable
-  : questLoadError.value ? t.value.home.dayOneUnavailable : t.value.home.dayOneLoading);
+const unavailableLabel = computed(() => questLoadError.value ? t.value.home.dayOneUnavailable : t.value.home.dayOneLoading);
 const tasks = computed<QuestTask[]>(() => selectHomeQuestRows(
   remoteApiEnabled,
   quest.remoteStatus === "ready",
@@ -246,32 +260,22 @@ function observationIdentity(task: QuestTask) {
 }
 const observationNotices = computed(() => {
   app.accountKey; app.accountBindingEpoch;
-  return remoteApiEnabled ? tasks.value.flatMap(task => {
+  return remoteApiEnabled ? tasks.value.filter(task => {
     const identity = observationIdentity(task);
-    const reason = identity && isActionable(task) ? dayOneObservationRecovery.notice(identity) : undefined;
-    return reason ? [{ task, reason }] : [];
+    return identity && isActionable(task) && dayOneObservationRecovery.hasNotice(identity);
   }) : [];
 });
-function observationMessage(reason: DayOneObservationReason): string {
-  return reason === "onboarding" ? t.value.home.dayOneObservationSetup
-    : reason === "terms" ? t.value.home.dayOneObservationTerms : t.value.home.dayOneObservationUnconfirmed;
-}
-function recoverObservation(task: QuestTask, retryOnly = false): void {
+function recoverObservation(task: QuestTask): void {
   if (!props.active || !isActionable(task)) return;
   const identity = observationIdentity(task);
-  const reason = identity && dayOneObservationRecovery.notice(identity);
-  if (!identity || !reason) return;
+  if (!identity || !dayOneObservationRecovery.hasNotice(identity)) return;
   dayOneObservationRecovery.retry(identity);
-  let web = false;
-  // #ifdef H5
-  web = true;
-  // #endif
-  navTo(retryOnly ? task.href : observationRecoveryRoute(reason, web, task.href));
+  navTo(task.href);
 }
 const claimState = computed(() => dayOneClaimState(
   quest.remoteQuests, quest.dayOneRequiredTaskCount, quest.dayOneSnapshotStatus, nowTick.value * 1000,
 ));
-watch(() => [expanded.value, props.active, questUnavailable.value, unavailableLabel.value, claimState.value.claimCode, claimState.value.empty, quest.dayOneClaiming,
+watch(() => [expanded.value, props.active, questUnavailable.value, unavailableLabel.value, claimState.value.claimCode, claimState.value.empty, claimState.value.claimed, quest.dayOneClaiming,
   quest.dayOneClaimError, tasks.value.length, t.value.home.dayOneClaimReward, t.value.home.dayOneClaimUnconfirmed,
   t.value.home.dayOneNoActiveTasks, t.value.home.dayOneFirstDayReward],
   () => emit("content-resize"), { flush: "post", immediate: true });
@@ -290,13 +294,13 @@ const taskCountText = computed(() => questUnavailable.value
   : fmt(t.value.home.dayOneTaskCount, { n: visibility.mask(total.value) }));
 const toggleLabel = computed(() => questLoadError.value
   ? t.value.home.dayOneRetryLoad
-  : liteGroupUnavailable.value ? t.value.home.dayOneUnavailable
   : questUnavailable.value ? t.value.home.dayOneLoading
   : expanded.value ? t.value.home.dayOneHideTasks : viewTasksText.value);
 const rewardText = computed(() => {
-  if (!remoteApiEnabled) return formatAmount(mockReward);
-  if (questUnavailable.value) return "—";
-  return quest.dayOneRewardNex > 0 ? formatAmount(quest.dayOneRewardNex) : "—";
+  if (!remoteApiEnabled) return `+${formatAmount(mockReward)}`;
+  if (questUnavailable.value || !claimState.value.verifiable) return "—";
+  const amount = quest.dayOneRewardNex;
+  return amount === 0 ? formatAmount(0) : `+${formatAmount(amount)}`;
 });
 const dayOneWindow = computed(() => quest.remoteQuests.find((row) => row.layer === "DAY_ONE") ?? null);
 
@@ -324,8 +328,33 @@ function onClaim() {
   void quest.claimDayOne();
 }
 
+function taskNavigationState(task: QuestTask): "app-only" | "missing-route" | "closed-target" | "available" {
+  if (task.appOnly) return "app-only";
+  if (!task.href) return "missing-route";
+  return questActionRouteUnavailable(task.href) ? "closed-target" : "available";
+}
+
 function isActionable(task: QuestTask) {
-  return task.eligible && !dayOneExpired.value && !isDone(task);
+  return task.eligible && !dayOneExpired.value && !isDone(task) && taskNavigationState(task) === "available";
+}
+
+// Why a pending row cannot be opened: its claim window has passed, its target is closed, or its route did not resolve.
+// A done row needs no reason; an App-only row already says why with its tag.
+function rowReason(task: QuestTask): string {
+  if (isDone(task)) return "";
+  // Day-One eligibility follows the frozen claim window.
+  if (!task.eligible || dayOneExpired.value) return t.value.questClaim.expired;
+  const navigation = taskNavigationState(task);
+  if (navigation === "missing-route") return t.value.home.dayOneTaskUnreachable;
+  if (navigation === "closed-target") return t.value.questClaim.definitionInactive;
+  return "";
+}
+
+const appOnlyPending = computed(() => !dayOneExpired.value && tasks.value.some((task) => task.appOnly && task.eligible && !isDone(task)));
+const appDownloadHref = computed(() => appDownloadUrl(stakingDisplay.config.share.appDownload.officialUrl));
+function openAppDownload() {
+  if (!props.active || !appDownloadHref.value) return;
+  window.location.assign(appDownloadHref.value);
 }
 
 function onRowTap(task: QuestTask) {
@@ -380,8 +409,9 @@ function labelStyle(task: QuestTask): CSSProperties {
   const done = isDone(task);
   return {
     fontFamily: "var(--font-v5)",
-    fontSize: props.missionLayout ? "15px" : "var(--ui-type-list-subtitle)",
-    color: done ? (props.missionLayout ? "var(--v5-ink-3)" : "var(--v5-ink-4)") : "var(--v5-ink)",
+    fontSize: props.missionLayout ? "var(--ui-type-list-title)" : "var(--ui-type-list-subtitle)",
+    lineHeight: props.missionLayout ? "var(--ui-type-list-title-lh)" : undefined,
+    color: done ? (props.missionLayout ? "var(--v5-ink-3)" : "var(--v5-ink-4)") : rowReason(task) ? "var(--v5-ink-3)" : "var(--v5-ink)",
     fontWeight: 500,
     textDecoration: done && !props.missionLayout ? "line-through" : "none",
   };
@@ -389,7 +419,9 @@ function labelStyle(task: QuestTask): CSSProperties {
 
 function catStyle(task: QuestTask): CSSProperties {
   const done = isDone(task);
-  if (props.missionLayout) return {font:'400 12px/16px var(--font-v5)', color: task.cat === t.value.home.dayOneCatIdentity ? 'var(--v5-nex-ink)' : task.cat === t.value.home.dayOneCatSocial ? 'var(--v5-success-ink)' : 'var(--v5-warning-ink)'};
+  // A category is an attribute, not a status (01 §1.1.1 rule 4, 03 §3.8): the common one stays neutral, the other two take
+  // attribute-tag inks (teal for identity, brand-2 coral for social), each at least 4.5:1 on the card surface.
+  if (props.missionLayout) return {font:'var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5)', color: task.cat === t.value.home.dayOneCatIdentity ? 'var(--v5-tech-cyan-ink)' : task.cat === t.value.home.dayOneCatSocial ? 'var(--v5-brand-2-tag-ink)' : 'var(--v5-ink-3)'};
   return {
     fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
     fontSize: "12px",
@@ -439,6 +471,18 @@ const toggleStyle: CSSProperties = {
 </script>
 
 <style scoped>
+.newcomer-task__app { margin-top: var(--v5-space-3); align-items: stretch; }
+.newcomer-task__app-copy { flex: 1 1 auto; min-width: 0; }
+/* Spacer as tall as the copy minus one action line: the action float below it lands in the bottom-right corner. */
+.newcomer-task__app-copy::before { content: ""; float: right; height: 100%; margin-bottom: -20px; }
+.newcomer-task__app-copy > .nx-card-action { float: right; clear: right; margin-left: 12px; }
+.newcomer-task__app-copy > .nx-card-footer__note { display: block; }
+.newcomer-task__app-name { min-width: 0; overflow-wrap: break-word; }
+.newcomer-task__reason { display: block; margin-top: 2px; overflow-wrap: break-word; font: 400 var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); color: var(--v5-ink-3); }
+.newcomer-task__label--wrap { min-width: 0; overflow-wrap: break-word; }
+/* A wrapping task name never squeezes its category into a character-by-character column (03 §3.6.1). */
+.newcomer-task__cat { flex-shrink: 0; white-space: nowrap; }
+.newcomer-task__circle--closed { opacity: .5; }
 .newcomer-task__reward-hint { margin-bottom: var(--v5-space-2); font-size: 12px; color: var(--v5-ink-3); }
 .newcomer-task__observation { margin-top: var(--v5-space-3); color: var(--v5-ink-2); font-size: var(--ui-type-body); }
 .newcomer-task__observation-item { margin-top: var(--v5-space-2); }
@@ -552,7 +596,8 @@ const toggleStyle: CSSProperties = {
 
 
 .newcomer-task--mission .newcomer-task__count { display:inline-flex; align-items:center; height:24px; min-width:38px; box-sizing:border-box; justify-content:center; padding:0 8px; }
-.newcomer-task--mission .newcomer-task__reward { gap:6px; margin-top:17.5px; }
+/* The no-break space before UVT (03 §3.6.1) carries ~3px of the approved 6px gap. */
+.newcomer-task--mission .newcomer-task__reward { gap:3px; margin-top:17.5px; }
 .newcomer-task--mission .newcomer-task__unit { margin-left:0!important; }
 /* The countdown stays in the row, so it keeps its real width (countdown or the expired label) and the title and task count
    wrap beside it; it is centred on the title's first line, 12px down. */

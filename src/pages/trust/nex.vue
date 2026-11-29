@@ -13,7 +13,7 @@
         <text class="block" :style="stateTextStyle">{{ t.trust.nexNarrativeLoading }}</text>
       </view>
       <EmptyState v-else-if="narrative.state === 'error'" kind="recoverable-error" page :title="t.trust.nexNarrativeError" :cta-label="t.ui.reload" @cta="loadNarrative(true)" />
-      <EmptyState v-else-if="narrative.state === 'unpublished'" kind="empty-list" :title="t.trust.nexNarrativeUnavailable" :cta-label="w.ctaBack" @cta="goBack()" />
+      <EmptyState v-else-if="narrative.state === 'unpublished'" kind="empty-list" :title="t.trust.nexNarrativeUnavailable" :cta-label="w.ctaBack" cta-size="large" @cta="goBack()" />
 
       <template v-if="narrative.state !== 'error' && narrative.state !== 'unpublished'">
       <HowHero :label="narrative.state === 'ready' ? `${w.heroLabel} · ${narrative.version}` : w.heroLabel" :title="narrative.state === 'ready' ? narrative.hero : '—'" :sub="narrative.state === 'ready' ? narrative.subhero ?? '' : ''" accent="purple" />
@@ -46,7 +46,7 @@
           <view class="nex-copy-row"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v16H4zM8 8h8v8H8z"/></svg><view><text class="block nex-copy-label">{{ w.src1Label }}</text><text class="block" :style="paraStyle">{{ w.src1Body }}</text></view></view>
           <view class="nex-copy-row"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8"/></svg><view><text class="block nex-copy-label">{{ w.src2Label }}</text><text class="block" :style="paraStyle">{{ w.src2Body }}</text></view></view>
           <view class="nex-copy-row"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 6-6 4 4 8-10M15 5h6v6"/></svg><view><text class="block nex-copy-label">{{ w.src3Label }}</text><text class="block" :style="paraStyle">{{ w.src3Body }}</text></view></view>
-          <view class="nex-copy-row"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h18v13H3zM12 8v13M2 8h20V5H2z"/></svg><view><text class="block nex-copy-label">{{ w.src4Label }}</text><text class="block" :style="paraStyle">{{ src4Body }}</text></view></view>
+          <view v-if="welcomeGiftNex > 0" class="nex-copy-row"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h18v13H3zM12 8v13M2 8h20V5H2z"/></svg><view><text class="block nex-copy-label">{{ w.src4Label }}</text><text class="block" :style="paraStyle">{{ src4Body }}</text></view></view>
         </view>
       </HowSection>
 
@@ -92,7 +92,7 @@
       </HowSection>
 
       <view class="mx-4" style="margin-top: 24px; display: flex; flex-direction: column; gap: 10px">
-        <view class="flex items-center justify-center active:scale-[0.98]" :style="ctaExchangeStyle" role="button" tabindex="0" @click="goExchange"  @keydown.enter.prevent="goExchange" @keydown.space.prevent="goExchange">
+        <view v-if="auth.isAuthenticated" class="flex items-center justify-center active:scale-[0.98]" :style="ctaExchangeStyle" role="button" tabindex="0" @click="goExchange"  @keydown.enter.prevent="goExchange" @keydown.space.prevent="goExchange">
           <text>{{ w.ctaExchange }}</text>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-left: 8px"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg>
         </view>
@@ -108,7 +108,8 @@
 <script setup lang="ts">
 import EmptyState from "@/components/empty-state.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { formatAmount } from "@/lib/amount-display";
+import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
+import { visibleReferralGift } from "@/lib/referral-reward-gate";
 import { navBack, navReplace, navTo } from "@/lib/route";
 import { computed, onMounted, onUnmounted, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
@@ -120,6 +121,7 @@ import HowFaqRow from "@/components/how/how-faq-row.vue";
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
 import { fmt } from "@/i18n/format";
+import { useAuth } from "@/store/auth";
 import { useConfig } from "@/store/config";
 import { useMarket } from "@/store/market";
 import { recordPublishedTrustViews, usePublishedTrust } from "@/composables/use-published-trust";
@@ -130,6 +132,7 @@ import { serverLanguage } from "@/i18n";
 
 const t = useT();
 const w = computed(() => t.value.nexHowItWorks);
+const auth = useAuth();
 const locale = useLocaleStore();
 const language = computed<TrustLocale>(() => serverLanguage(locale.code));
 const { sections, status, hasSnapshot, refresh } = usePublishedTrust();
@@ -154,6 +157,7 @@ async function loadNarrative(force = false): Promise<boolean> {
     && request === narrativeReadRequest
     && loaded
     && narrative.value.state === "ready"
+    && auth.isAuthenticated
   ) recordPublishedTrustViews(["nexNarrative"], language.value);
   return loaded;
 }
@@ -179,8 +183,8 @@ const cfg = useConfig();
 const market = useMarket();
 onMounted(() => { if (!market.isMockMode) void market.syncRemote(); });
 
-// 礼包 NEX 数量单源派生自 platform config。
-const src4Body = computed(() => fmt(w.value.src4Body, { nex: formatAmount(cfg.config.rewards.welcomeGift.nexAmount) }));
+const welcomeGiftNex = computed(() => visibleReferralGift(cfg.config.rewards).nexAmount);
+const src4Body = computed(() => fmt(w.value.src4Body, { nex: formatAmount(welcomeGiftNex.value) }));
 
 const tableRows = computed(() => [
   { k: w.value.rowType, usdt: w.value.usdtType, nex: w.value.nexType },
@@ -190,7 +194,7 @@ const tableRows = computed(() => [
 ]);
 
 const nexPriceText = computed(() => market.remoteReady && market.nexPriceUSDT > 0
-  ? `${market.nexPriceUSDT.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`
+  ? formatGroupedAmount(market.nexPriceUSDT, 6)
   : "—");
 
 function goExchange() {
@@ -211,8 +215,8 @@ const tableStyle: CSSProperties = {
   paddingBlock: "4px",
 };
 const tableHeadStyle: CSSProperties = { fontSize: "12px", lineHeight: 1.5, color: "var(--v5-ink-2)", borderBottom: "1px solid var(--v5-border)" };
-const thWhat: CSSProperties = { flex: "1.2 1 0", minWidth: 0, overflowWrap: "anywhere", padding: "10px 6px", fontWeight: 500 };
-const thCell: CSSProperties = { flex: "1 1 0", minWidth: 0, overflowWrap: "anywhere", padding: "10px 6px", fontWeight: 500 };
+const thWhat: CSSProperties = { flex: "1.2 1 0", minWidth: 0, overflowWrap: "break-word", padding: "10px 6px", fontWeight: 500 };
+const thCell: CSSProperties = { flex: "1 1 0", minWidth: 0, overflowWrap: "break-word", padding: "10px 6px", fontWeight: 500 };
 function tableRowStyle(isFirst: boolean): CSSProperties {
   return {
     fontSize: "var(--ui-type-list-subtitle)",
@@ -220,9 +224,9 @@ function tableRowStyle(isFirst: boolean): CSSProperties {
     borderTop: isFirst ? "none" : "1px solid color-mix(in srgb, var(--v5-border) 60%, transparent)",
   };
 }
-const tdWhat: CSSProperties = { flex: "1.2 1 0", minWidth: 0, overflowWrap: "anywhere", padding: "10px 6px", color: "var(--v5-ink-3)" };
-const tdUsdt: CSSProperties = { flex: "1 1 0", minWidth: 0, overflowWrap: "anywhere", padding: "10px 6px", color: "color-mix(in srgb, var(--v5-ink) 90%, transparent)" };
-const tdNex: CSSProperties = { flex: "1 1 0", minWidth: 0, overflowWrap: "anywhere", padding: "10px 6px", color: "var(--v5-ink)" };
+const tdWhat: CSSProperties = { flex: "1.2 1 0", minWidth: 0, overflowWrap: "break-word", padding: "10px 6px", color: "var(--v5-ink-3)" };
+const tdUsdt: CSSProperties = { flex: "1 1 0", minWidth: 0, overflowWrap: "break-word", padding: "10px 6px", color: "color-mix(in srgb, var(--v5-ink) 90%, transparent)" };
+const tdNex: CSSProperties = { flex: "1 1 0", minWidth: 0, overflowWrap: "break-word", padding: "10px 6px", color: "var(--v5-ink)" };
 const demandBoxStyle: CSSProperties = {
   marginTop: "12px",
   borderRadius: "12px",

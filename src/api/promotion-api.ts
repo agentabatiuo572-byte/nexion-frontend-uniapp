@@ -1,14 +1,53 @@
 import type { ApiClient } from './api-client';
-import { ApiError } from './errors';
+import { ApiError, isApiRefusal } from './errors';
 import { readPaymentCommand } from './payment-command-api';
 import { parseServerTimestamp } from './server-time';
-import type { PublicPromotion, PublicPromotionPage, Quote, QuoteInput, Reward, RewardPage, ReferralProgress, OrderReceipt as ContractOrderReceipt, CommandReceipt } from './promotion-contracts';
-export type { PublicPromotion, Quote, Reward, ExpectedReward, PublicRewardSpec, RewardSpec, RewardState } from './promotion-contracts';
+import type { PublicPromotion, PublicPromotionPage, Quote as ContractQuote, QuoteInput, Reward, RewardPage, ReferralProgress, OrderReceipt as ContractOrderReceipt, CommandReceipt } from './promotion-contracts';
+export type { PublicPromotion, Reward, ExpectedReward, PublicRewardSpec, RewardSpec, RewardState } from './promotion-contracts';
 // The shared order projection also carries paymentMethod, which the promotion OpenAPI omits.
 const PAYMENT_METHODS=['WALLET','UVEL_WALLET','VOUCHER','HDPAY_BANK','CREGIS_USDT_BSC','CREGIS_USDT_ERC20','CREGIS_USDT_TRC20'] as const;
+export type Quote=ContractQuote&{assignableSlots?:number;inventoryQuantity?:number};
 export type OrderReceipt=ContractOrderReceipt&{paymentMethod?:typeof PAYMENT_METHODS[number]|null};
+export type PromotionOrder = Omit<OrderReceipt, 'orderStatus'> & {
+  orderStatus: OrderReceipt['orderStatus'] | 'PAID' | 'PROCESSING' | 'PROVISIONING' | 'PROVISIONING_FAILED';
+};
 export const PROMOTION_CAPABILITIES: QuoteInput['clientCapabilities']=['PROMOTION_QUOTE_V1','ORDER_ITEM_QUANTITIES_V1','PROMOTION_REWARDS_V1'];
 export type PromotionItem = { productNo:string; quantity:number };
+export type CheckoutQuoteBlock = 'outOfStock' | 'soldOut' | 'monthlyQuota' | 'purchaseConditions' | 'productMissing' | 'capacity' | 'unavailable';
+export function checkoutQuoteBlock(cause: unknown, source: 'quote' | 'eligibility' = 'quote'): CheckoutQuoteBlock | null {
+  // Eligibility can report a denial in a successfully read snapshot or in an API error.
+  const decision = typeof cause === 'string' ? cause : null;
+  if (isApiRefusal(cause, 404, 'PRODUCT_NOT_AVAILABLE')) return source === 'eligibility' ? 'productMissing' : 'outOfStock';
+  if (decision === 'PRODUCT_NOT_AVAILABLE' || decision === 'PRODUCT_NOT_RELEASED') return 'productMissing';
+  if (decision === 'PRODUCT_OUT_OF_STOCK' || isApiRefusal(cause, 409, 'PRODUCT_OUT_OF_STOCK')
+      || isApiRefusal(cause, 409, 'BUNDLE_PRODUCT_NOT_AVAILABLE')) return 'outOfStock';
+  if (decision === 'F4B_MONTHLY_QUOTA_EXHAUSTED' || isApiRefusal(cause, 409, 'F4B_MONTHLY_QUOTA_EXHAUSTED')) return 'monthlyQuota';
+  if (decision === 'PURCHASE_GATE_SOLD_OUT' || isApiRefusal(cause, 409, 'PURCHASE_GATE_SOLD_OUT')) return 'soldOut';
+  if (decision === 'F4B_REQUIREMENTS_NOT_MET' || decision === 'PURCHASE_GATE_NOT_MET'
+      || isApiRefusal(cause, 409, 'F4B_REQUIREMENTS_NOT_MET', 'PURCHASE_GATE_NOT_MET')
+      || isApiRefusal(cause, 403, 'PURCHASE_GATE_NOT_MET')) return 'purchaseConditions';
+  if (isApiRefusal(cause, 409, 'CAPACITY_REPLACEMENT_REQUIRED')) return 'capacity';
+  if (isApiRefusal(cause, 404, 'PROMOTION_RESOURCE_NOT_FOUND')) return 'productMissing';
+  if (cause instanceof ApiError) {
+    const status = cause.kind === 'http' ? cause.status : cause.kind === 'business' ? cause.code : undefined;
+    if ((cause.kind === 'network' && cause.retryable) || status === 408 || (status ?? 0) >= 500
+        || (source === 'eligibility' && cause.kind === 'http' && status === 429)) return 'unavailable';
+  }
+  return null;
+}
+export type CheckoutCreateBlock = Exclude<CheckoutQuoteBlock, 'unavailable'> | 'promotionUnavailable' | 'promotionIneligible';
+
+/** Only explicit purchase refusals settle a create. Transport and idempotency errors still need readback. */
+export function checkoutCreateBlock(cause: unknown): CheckoutCreateBlock | null {
+  if (!(cause instanceof ApiError)) return null;
+  if (isApiRefusal(cause, 409, 'PURCHASE_GATE_BLOCKED')) return 'purchaseConditions';
+  if (isApiRefusal(cause, 409, 'PRODUCT_NOT_AVAILABLE', 'PRODUCT_NOT_RELEASED', 'BUNDLE_PRODUCT_NOT_RELEASED')) return 'productMissing';
+  if (isApiRefusal(cause, 409, 'PROMOTION_ELIGIBILITY_CHANGED')) return 'promotionIneligible';
+  if (isApiRefusal(cause, 409, 'PROMOTION_CAPACITY_UNAVAILABLE')) return 'promotionUnavailable';
+  if (isApiRefusal(cause, 409, 'PROMOTION_DEVICE_CAPACITY_UNAVAILABLE')) return 'capacity';
+  const block = checkoutQuoteBlock(cause);
+  return block === 'unavailable' ? null : block;
+}
 export type PromotionOperation='createOrder'|'createBundle'|'payOrder'|'cancelOrder';
 let quoteSequence=0;
 // IDEMPOTENCY-FRESH-OK: Each explicit quote read is a new estimate without reservation; transport retries retain this request's key.
@@ -52,9 +91,20 @@ function repurchaseFields(p: Record<string, unknown>): void {
     if (!/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(purchaseAt) || parseServerTimestamp(purchaseAt) === null) invalid();
   }
 }
-function promotion(value:unknown):PublicPromotion{const p=object(value);bannerImage(p);repurchaseFields(p);string(p.activityId);if(typeof p.version!=='number'||!Number.isSafeInteger(p.version)||p.version<1)return invalid();if(!['SKU_GIFT','FIRST_PURCHASE','DIRECT_REFERRAL','MULTI_PRODUCT','REPURCHASE'].includes(string(p.template))||!['DRAFT','SCHEDULED','ACTIVE','PAUSED','ENDED','ARCHIVED'].includes(string(p.state))||!['SIGN_IN_REQUIRED','ESTIMATE_ELIGIBLE','INELIGIBLE','UNKNOWN'].includes(string(p.eligibility)))return invalid();array(p.minimumClientCapabilities).forEach(c=>{if(!PROMOTION_CAPABILITIES.includes(c as typeof PROMOTION_CAPABILITIES[number]))return invalid();});time(p.serverTime);time(p.startsAt);time(p.endsAt);for(const key of ['title','terms']){const l=object(p[key]);['zh','en','vi'].forEach(lang=>string(l[lang]));}array(p.productNos).forEach(string);array(p.rewardRules).forEach(v=>{const r=object(v);string(r.ruleId);string(r.productNo);quantity(r.minBuyQty);if(!['PER_GROUP','ONCE_PER_ORDER'].includes(string(r.repeatMode)))return invalid();for(const key of ['maxGroups','maxGroupsPerPerson']){const limit=object(r[key]);if(limit.mode!=='UNLIMITED'&&(limit.mode!=='LIMITED'||typeof limit.value!=='number'||!Number.isSafeInteger(limit.value)||limit.value<1))return invalid();}rewardSpec(r.buyerReward);disclosure(object(r.buyerReward).disclosure,object(r.buyerReward).type==='DEVICE');if(r.inviterReward){rewardSpec(r.inviterReward);if(object(r.inviterReward).type==='DISCOUNT_USDT')return invalid();disclosure(object(r.inviterReward).disclosure,object(r.inviterReward).type==='DEVICE');}});return p as PublicPromotion;}
+function firstPurchaseCondition(value: unknown): void {
+  if (value === null || value === undefined) return;
+  const condition = object(value);
+  if ((condition.mode !== 'FIRST_ELIGIBLE_ORDER' && condition.mode !== 'FIRST_ELIGIBLE_UNIT')
+    || typeof condition.restoreAfterRefund !== 'boolean' || Object.keys(condition).length !== 2) invalid();
+}
+
+function promotion(value:unknown):PublicPromotion{const p=object(value);bannerImage(p);repurchaseFields(p);firstPurchaseCondition(p.firstPurchaseCondition);string(p.activityId);if(typeof p.version!=='number'||!Number.isSafeInteger(p.version)||p.version<1)return invalid();if(!['SKU_GIFT','FIRST_PURCHASE','DIRECT_REFERRAL','MULTI_PRODUCT','REPURCHASE'].includes(string(p.template))||!['DRAFT','SCHEDULED','ACTIVE','PAUSED','ENDED','ARCHIVED'].includes(string(p.state))||!['SIGN_IN_REQUIRED','ESTIMATE_ELIGIBLE','INELIGIBLE','UNKNOWN'].includes(string(p.eligibility)))return invalid();array(p.minimumClientCapabilities).forEach(c=>{if(!PROMOTION_CAPABILITIES.includes(c as typeof PROMOTION_CAPABILITIES[number]))return invalid();});time(p.serverTime);time(p.startsAt);time(p.endsAt);for(const key of ['title','terms']){const l=object(p[key]);['zh','en','vi'].forEach(lang=>string(l[lang]));}array(p.productNos).forEach(string);array(p.rewardRules).forEach(v=>{const r=object(v);string(r.ruleId);string(r.productNo);quantity(r.minBuyQty);if(!['PER_GROUP','ONCE_PER_ORDER'].includes(string(r.repeatMode)))return invalid();for(const key of ['maxGroups','maxGroupsPerPerson']){const limit=object(r[key]);if(limit.mode!=='UNLIMITED'&&(limit.mode!=='LIMITED'||typeof limit.value!=='number'||!Number.isSafeInteger(limit.value)||limit.value<1))return invalid();}rewardSpec(r.buyerReward);disclosure(object(r.buyerReward).disclosure,object(r.buyerReward).type==='DEVICE');if(r.inviterReward){rewardSpec(r.inviterReward);if(object(r.inviterReward).type==='DISCOUNT_USDT')return invalid();disclosure(object(r.inviterReward).disclosure,object(r.inviterReward).type==='DEVICE');}});return p as PublicPromotion;}
 function quote(value:unknown):Quote{
   const p=object(value);string(p.quoteId);string(p.quoteHash);time(p.serverTime);time(p.expiresAt);
+  for(const field of ['assignableSlots','inventoryQuantity']){
+    const count=p[field];
+    if(count!==undefined&&(typeof count!=='number'||!Number.isSafeInteger(count)||count<0))return invalid();
+  }
   ['subtotalUsdt','discountUsdt','amountUsdt'].forEach(k=>amount(p[k]));
   if(p.promotionDiscountUsdt!==undefined)amount(p.promotionDiscountUsdt);
   if(p.reserved!==false||!['ELIGIBLE','INELIGIBLE','UNKNOWN'].includes(string(p.eligibility)))return invalid();
@@ -72,7 +122,7 @@ function reward(value:unknown):Reward{
   if(r.assetReceipt!==null){const receipt=object(r.assetReceipt);array(receipt.deviceIds).forEach(positiveInteger);array(receipt.instanceNos).forEach(string);if(!['PROMOTION_GIFT','PROMOTION_REWARD'].includes(string(receipt.source)))return invalid();if(receipt.issuedAt!==null)time(receipt.issuedAt);for(const key of ['ledgerBizNo','earningsEntryNo'])if(receipt[key]!==null)string(receipt[key]);}
   return r as Reward;
 }
-export function parsePromotedOrder(value:unknown):OrderReceipt{
+function parsePromotionOrder(value: unknown, history: boolean): PromotionOrder {
   const r=object(value);string(r.orderNo);
   if(r.recoveredQuoteId!==undefined && (!r.promotionQuoteId || string(r.recoveredQuoteId)===r.promotionQuoteId))return invalid();
   // Legacy non-promotion receipts retain their existing transport shape.
@@ -81,12 +131,23 @@ export function parsePromotedOrder(value:unknown):OrderReceipt{
     const items=array(r.items).map(value=>{const item=object(value);return {lineId:string(item.lineId),productNo:string(item.productNo),productName:string(item.productName),quantity:quantity(item.quantity)};});
     validatePromotionItems(items);if(new Set(items.map(item=>item.lineId)).size!==items.length||r.quantity!==items.reduce((sum,item)=>sum+item.quantity,0))return invalid();
     array(r.rewards).forEach(value=>{expected(value);if(!items.some(item=>item.lineId===object(value).lineId))return invalid();});
-    if(!['PENDING','PAID','CANCELLED','EXPIRED','REFUNDED'].includes(string(r.paymentStatus))||!['PENDING_PAYMENT','COMPLETED','CANCELLED','EXPIRED','REFUNDED'].includes(string(r.orderStatus)))return invalid();
+    const orderStatus = string(r.orderStatus);
+    const historyFulfillment = history && r.paymentStatus === 'PAID' && (
+      (orderStatus === 'PAID' && r.activationStatus === 'WAITING_PROVISIONING' && r.canonicalStatus === 'paid'
+        && typeof r.paidAt === 'number' && Number.isSafeInteger(r.paidAt) && r.paidAt >= 0 && r.activatedAt == null)
+      || ((orderStatus === 'PROVISIONING' || orderStatus === 'PROCESSING') && r.activationStatus === 'PROVISIONING' && r.canonicalStatus === 'provisioning')
+      || (orderStatus === 'PROVISIONING_FAILED' && r.activationStatus === 'PROVISIONING_FAILED' && r.canonicalStatus === 'provisioning_failed')
+    );
+    if (!['PENDING','PAID','CANCELLED','EXPIRED','REFUNDED'].includes(string(r.paymentStatus))
+      || (!['PENDING_PAYMENT','COMPLETED','CANCELLED','EXPIRED','REFUNDED'].includes(orderStatus) && !historyFulfillment)) return invalid();
   }
   else {string(r.paymentStatus);string(r.orderStatus);}
   if(r.paymentMethod!==undefined&&r.paymentMethod!==null&&!PAYMENT_METHODS.includes(r.paymentMethod as typeof PAYMENT_METHODS[number]))return invalid();
   if(r.paidTotalUsdt!==undefined&&r.paidTotalUsdt!==null&&(typeof r.paidTotalUsdt!=='string'||!/^(0|[1-9]\d{0,11})(\.\d{1,2})?$/.test(r.paidTotalUsdt)))return invalid();
-  return r as OrderReceipt;
+  return r as PromotionOrder;
+}
+export function parsePromotedOrder(value: unknown): OrderReceipt {
+  return parsePromotionOrder(value, false) as OrderReceipt;
 }
 function page<T>(value:unknown,parse:(value:unknown)=>T):{items:T[];nextCursor:string|null;hasMore:boolean}{const p=object(value);if(typeof p.hasMore!=='boolean'||(p.nextCursor!==null&&typeof p.nextCursor!=='string'))return invalid();return {items:array(p.items).map(parse),nextCursor:p.nextCursor as string|null,hasMore:p.hasMore};}
 function query(fields:Record<string,unknown>):string{return Object.entries(fields).filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>encodeURIComponent(k)+'='+encodeURIComponent(String(v))).join('&');}
@@ -97,8 +158,8 @@ export function createPromotionApi(client:ApiClient){return {
   async create(quote:Quote,key:string,voucherId:string|null=null):Promise<OrderReceipt>{const items=quote.items.map(({productNo,quantity})=>({productNo,quantity}));validatePromotionItems(items);const bundle=items.length>1;return parsePromotedOrder(await client.request({method:'POST',path:bundle?'/api/orders/bundle':'/api/orders',idempotencyKey:key,body:bundle?{items,policyVersion:quote.bundlePolicyVersion,expectedAmountUsdt:quote.amountUsdt,promotionQuoteId:quote.quoteId}:{...items[0],voucherId,promotionQuoteId:quote.quoteId}}));},
   async pay(orderNo:string,key:string,authorization?:import('./payment-password-api').PaymentPasswordAuthorization):Promise<OrderReceipt>{return parsePromotedOrder(await client.request({method:'POST',path:'/api/orders/'+encodeURIComponent(orderNo)+'/pay',idempotencyKey:key,body:authorization,retryAfterAuth:false}));},
   async paymentCommand(key:string){const result=await readPaymentCommand(client,'order-pay',key);return {...result,...(result.status==='SUCCEEDED'?{order:parsePromotedOrder(result.receipt)}:{})};},
-  async cancel(orderNo:string,key:string):Promise<OrderReceipt>{return parsePromotedOrder(await client.request({method:'POST',path:'/api/orders/'+encodeURIComponent(orderNo)+'/cancel',idempotencyKey:key}));},
-  async findOrder(orderNo:string):Promise<OrderReceipt|null>{
+  async cancel(orderNo:string,key:string):Promise<OrderReceipt>{return parsePromotedOrder(await client.request({method:'POST',path:'/api/orders/'+encodeURIComponent(orderNo)+'/cancel',idempotencyKey:key,retryAfterAuth:false}));},
+  async findOrder(orderNo:string):Promise<PromotionOrder|null>{
     let cursor:string|null=null;
     const seen=new Set<string>();
     do{
@@ -107,7 +168,7 @@ export function createPromotionApi(client:ApiClient){return {
       if(found){
         const order=object(found);
         // Order history marks the absence of a selected payment method as PENDING.
-        return parsePromotedOrder(order.paymentMethod==='PENDING'?{...order,paymentMethod:null}:order);
+        return parsePromotionOrder(order.paymentMethod==='PENDING'?{...order,paymentMethod:null}:order, true);
       }
       cursor=typeof p.nextCursor==='string'?p.nextCursor:null;
       if(cursor&&seen.has(cursor))return invalid();

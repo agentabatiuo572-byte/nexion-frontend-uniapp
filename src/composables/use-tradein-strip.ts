@@ -7,19 +7,23 @@ import { canControlDevice } from "@/lib/device-control-platform";
 import { useApp } from "@/store/app";
 import { useTradeinSheet } from "@/store/tradein-sheet";
 import { PRODUCTS } from "@/mock/products";
-import { computeTradeInCredit, TRADEIN_LADDER_RULES, DEFAULT_TRADEIN_CONFIG } from "@/mock/tradein-config";
+import { computeTradeInCredit, getTradeinSourcePrice, TRADEIN_LADDER_RULES, DEFAULT_TRADEIN_CONFIG } from "@/mock/tradein-config";
 import { isDeviceTaskBlocked } from "@/mock/eligibility";
 import { getMonthsSince, isTradeInTargetAvailable } from "@/store/product-phase";
 import { useProductPhase } from "@/composables/use-product-phase";
 import type { Device } from "@/store/types";
 import { apiRuntimeConfig, deviceE3Api, remoteApiEnabled } from "@/api/runtime";
+import type { CanonicalTradeinQuote } from "@/api/device-e3-api";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { isProductAvailable } from "@/store/product-availability";
 import { productCatalogState, refreshProductCatalog } from "@/store/product-catalog";
+import { originalCapacityCheckoutHref } from "@/components/checkout/checkout-keep-resume";
+import { navTo } from "@/lib/route";
+import { confirm } from "@/store/ui";
 
 // ── FEAT-DEV02 升级置换条 ──────────────────────────────────────────────
 // 设备仓库行与赚取页设备操作面板共用同一资格判定与 retire 入口。
-// 总开关关 / 免费设备(paidPriceUsdt=0)/不在 applyTo 白名单 → 返回空对象 =
+// 总开关关 / 免费设备(paidPriceUsdt=0)/ Cloud Share → 返回空对象 =
 // 零痕迹；无合规目标也不显示入口，其余给「可抵 $X」chip + 置换 CTA。
 // 预览采用最低价合资格目标的实际报价；进入结算后重新确认最终报价。
 // `enabled` 为 false 时不读远端资格(操作面板只在打开时读取)。
@@ -32,7 +36,8 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
   const monthsSinceJoin = computed(() => getMonthsSince(app.user.joinedAt));
   const remoteEligibilityRows = ref(new Map<number, {
     sourceKey: string; request: number; target: string; price: number;
-    quote?: number; quoteRequest: number; earnings: number | undefined;
+    quote?: Pick<CanonicalTradeinQuote, "discountUsdt" | "outputRatioPct" | "creditRatePct"> | null;
+    quoteRequest: number; earnings: number | undefined;
     account: ReturnType<typeof captureAccountScope>; context: string;
   }>());
   let remoteEligibilityRequest = 0;
@@ -59,16 +64,21 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
     const row = remoteEligibilityRows.value.get(id);
     if (!row?.target || !remoteEligibilityRowCurrent(id, row)) return;
     const device = app.devices.find(device => Number(device.id) === id)!;
+    const version = device.rowVersion;
     row.earnings = device.cumulativeEarningsUsdt;
     row.quote = undefined;
     const request = ++row.quoteRequest;
     const target = row.target;
+    const current = () => remoteEligibilityRowCurrent(id, row) && request === row.quoteRequest && target === row.target;
     try {
       const quote = await deviceE3Api.quote(id, target);
-      if (remoteEligibilityRowCurrent(id, row) && request === row.quoteRequest && target === row.target
-          && quote.sourceDeviceId === id && quote.targetProductNo === target
-          && quote.sourceRowVersion === device.rowVersion) row.quote = quote.discountUsdt;
-    } catch { /* The authorized entry remains usable; an unknown preview stays “—”. */ }
+      if (!current()) return;
+      const { discountUsdt, outputRatioPct, creditRatePct } = quote;
+      const matches = quote.sourceDeviceId === id && quote.targetProductNo === target && quote.sourceRowVersion === version;
+      row.quote = matches ? { discountUsdt, outputRatioPct, creditRatePct } : null;
+    } catch {
+      if (current()) row.quote = null;
+    }
   }
   async function refreshRemoteTradeinEligibility(sourceIds = app.devices.map(device => Number(device.id))): Promise<void> {
     if (!remoteApiEnabled || !enabled() || !remoteEligibilityMounted || sourceIds.length === 0) return;
@@ -86,7 +96,8 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
       return row?.request === request && remoteEligibilityRowCurrent(id, row) ? [{ id, row }] : [];
     });
     if (rows.length === 0) return;
-    await Promise.allSettled(PRODUCTS.filter(product => isProductAvailable(product, phase.value)).map(async product => {
+    const targets = PRODUCTS.filter(product => product.productType === "DEVICE" && isProductAvailable(product, phase.value));
+    await Promise.allSettled(targets.map(async product => {
       const snapshot = await deviceE3Api.eligibility(product.id);
       if (!snapshot.enabled || !snapshot.eligible || snapshot.targetProductNo !== product.id) return;
       await Promise.allSettled(rows.map(async ({ id, row }) => {
@@ -142,20 +153,20 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
       return {
         tradeinCtaLabel: t.value.tradein.stripCta,
         tradeinCreditText: t.value.tradein.remoteQuoteCreditLabel,
-        tradeinQuoteAmount: row.quote,
+        tradeinQuoteAmount: row.quote?.discountUsdt,
       };
     }
     if (!DEFAULT_TRADEIN_CONFIG.enabled) return {};
-    const paid = d.paidPriceUsdt ?? 0;
-    if (paid <= 0 || !TRADEIN_LADDER_RULES.applyTo.includes(d.kind)) return {};
+    const sourcePrice = getTradeinSourcePrice(d);
+    if (sourcePrice <= 0) return {};
     const targets = PRODUCTS.filter(
       (p) =>
-        (!TRADEIN_LADDER_RULES.requireHigherPrice || p.price > paid) &&
+        p.productType === "DEVICE" && (!TRADEIN_LADDER_RULES.requireHigherPrice || p.price > sourcePrice) &&
         isTradeInTargetAvailable(p.unlocksAtPhase, phase.value, monthsSinceJoin.value),
     );
     if (targets.length === 0) return {};
     const credit = computeTradeInCredit(
-      paid,
+      sourcePrice,
       Math.max(0, d.cumulativeEarningsUsdt ?? 0),
       Math.min(...targets.map((p) => p.price)),
     );
@@ -168,6 +179,17 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
 
   function handleTradein(d: Device) {
     if (!canControlDevice(d)) return;
+    try {
+      const href = originalCapacityCheckoutHref(app.accountKey);
+      if (href) { void navTo(href); return; }
+    } catch {
+      // The result of the user's own earlier purchase is unknown (03 §3.5.1 决定): a centred confirm whose way out is the
+      // orders list; it does not continue the purchase.
+      void confirm({ title: t.value.tradein.recoveryUnreadableTitle, message: t.value.tradein.recoveryUnreadableBody, icon: "warn",
+        confirmLabel: t.value.tradein.recoveryViewOrders, cancelLabel: t.value.tradein.sheetCancel })
+        .then(view => { if (view) void navTo("/pages/store/orders"); });
+      return;
+    }
     // 激活中且任务运行:阻断层(完成后可下架,查看任务/知道了),不硬拆(规格
     // DEV02A 异常2)。库存机的出厂任务不在跑,不阻断——判定单源 isDeviceTaskBlocked。
     if (!remoteApiEnabled && isDeviceTaskBlocked(d)) {
@@ -177,5 +199,11 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
     tradeinSheet.showRetire(d.id);
   }
 
-  return { tradeinStrip, handleTradein, refreshRemoteTradeinEligibility };
+  function tradeinQuote(deviceId: string) {
+    const id = Number(deviceId);
+    const row = remoteEligibilityRows.value.get(id);
+    return row?.target && remoteEligibilityRowCurrent(id, row) ? row.quote : undefined;
+  }
+
+  return { tradeinStrip, handleTradein, refreshRemoteTradeinEligibility, tradeinQuote, refreshRemoteTradeinQuote };
 }

@@ -34,7 +34,7 @@
             <text class="block" :style="claimedLabelStyle">{{ titleOf(q) }}</text>
 
           </view>
-          <view style="text-align:right"><text :style="claimedRewardStyle">+{{ formatAmount(rewardOf(q)) }} UVT</text><text class="block" :style="categoryLabelStyle">{{ t.questClaim.alreadyClaimed }}</text></view>
+          <view style="text-align:right"><text v-if="claimedRewardText(q)" :style="claimedRewardStyle">{{ claimedRewardText(q) }}</text><text class="block" :style="claimedStatusStyle">{{ t.questClaim.alreadyClaimed }}</text></view>
         </view>
 
         <!-- completed: claimable button -->
@@ -51,20 +51,22 @@
         </view>
 
         <!-- pending: navigate to target route -->
-        <view v-else class="weekly-quest-row weekly-pending flex items-center px-4 py-3" :class="rowInactive(q) ? 'opacity-50' : 'active:opacity-80'" :role="rowInactive(q) ? undefined : 'button'" :tabindex="rowInactive(q) ? -1 : 0" :aria-disabled="rowInactive(q)" :style="pendingRowStyle" @click="onRowCta(q)">
-          <view class="grid place-items-center shrink-0" :style="numberBoxStyle">
+        <!-- An inactive row is not dimmed as a whole: the number circle drops to 50%, the title takes the secondary ink and
+             the arrow goes, so a closed target's reason stays at full contrast in the description slot (03 §3.5 单选行). -->
+        <view v-else class="weekly-quest-row weekly-pending flex items-center px-4 py-3" :class="rowInactive(q) ? '' : 'active:opacity-80'" :role="rowInactive(q) ? undefined : 'button'" :tabindex="rowInactive(q) ? -1 : 0" :aria-disabled="rowInactive(q)" :style="pendingRowStyle" @click="onRowCta(q)">
+          <view class="grid place-items-center shrink-0" :class="{ 'weekly-number--inactive': rowInactive(q) }" :style="numberBoxStyle">
             <text>{{ i + 1 }}</text>
           </view>
           <view class="flex-1">
-            <text class="block" :style="pendingLabelStyle">{{ titleOf(q) }}</text>
-            <text class="block" :style="categoryLabelStyle">{{ categoryOf(q) }}</text>
+            <text class="block" :style="rowInactive(q) ? inactiveLabelStyle : pendingLabelStyle">{{ titleOf(q) }}</text>
+            <!-- 目标业务停摆时不给可赚取数字:它与「不可完成」同屏是自相矛盾的。原因占说明位，优先于类别。 -->
+            <text v-if="targetClosed(q)" class="block weekly-closed-reason">{{ t.questClaim.definitionInactive }}</text>
+            <text v-else class="block" :style="categoryLabelStyle">{{ categoryOf(q) }}</text>
           </view>
-          <view class="flex items-baseline" style="gap: var(--v5-space-1)">
-            <!-- 目标业务停摆时不给可赚取数字:它与「不可完成」同屏是自相矛盾的。 -->
-            <text v-if="targetClosed(q)" :style="pendingPausedStyle">{{ t.questClaim.definitionInactive }}</text>
-            <text v-else :style="pendingRewardStyle">+{{ formatAmount(rewardOf(q)) }} UVT</text>
+          <view v-if="!targetClosed(q)" class="flex items-baseline" style="gap: var(--v5-space-1)">
+            <text :style="pendingRewardStyle">+{{ formatAmount(wq.pendingRewardOf(q)) }}{{ "\u00A0" }}UVT</text>
           </view>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-left: -2px; flex-shrink: 0"><path d="m9 6 6 6-6 6" /></svg>
+          <svg v-if="!rowInactive(q)" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-left: -2px; flex-shrink: 0"><path d="m9 6 6 6-6 6" /></svg>
         </view>
       </view>
       <view v-if="tier2Quests.length === 0" class="px-4 py-3" :style="pendingLabelStyle">
@@ -83,9 +85,10 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import NxButton from "@/components/ui/nx-button.vue";
 import { useDataVisibility } from "@/store/data-visibility";
 import { formatAmount } from "@/lib/amount-display";
-import { computed, onMounted, ref, type CSSProperties } from "vue";
+import { computed, inject, onMounted, ref, type CSSProperties } from "vue";
 import { onHide, onShow } from "@/composables/use-tab-page-lifecycle";
 import type { CanonicalQuest } from "@/api/quest-api";
+import { WEEKLY_QUEST_PAGE_READ_SETTLED } from "@/lib/weekly-quest-page-read";
 import { useWeeklyQuest } from "@/store/weekly-quest";
 import { useConfig } from "@/store/config";
 import { useT } from "@/i18n/use-t";
@@ -97,8 +100,8 @@ import { toast } from "@/store/ui";
 import { bindPageVisibilityRefresh, createPageVisibilityRefresh } from "@/lib/page-visibility-refresh";
 import { useGenesisSaleGate } from "@/composables/use-genesis-sale-gate";
 import { genesisBlockIsKnownUnavailable } from "@/store/genesis-config";
-import { questTargetBusiness, unclaimableBusinessQuests, type QuestTargetAvailability } from "@/lib/quest-business-availability";
-import { useQuestTargetAvailability } from "@/composables/use-quest-target-availability";
+import { isWeeklyQuestTargetClosed } from "@/lib/quest-business-availability";
+import { questActionRouteUnavailable, useQuestTargetAvailability } from "@/composables/use-quest-target-availability";
 import { weeklyQuestDisplayName } from "@/lib/quest-presentation";
 
 const visibility = useDataVisibility();
@@ -107,6 +110,7 @@ const stakingDisplay = useConfig();
 const locale = useLocaleStore();
 const w = computed(() => t.value.weeklyQuest);
 const wq = useWeeklyQuest();
+const pageReadSettled = inject(WEEKLY_QUEST_PAGE_READ_SETTLED, null);
 const weeklyReadFailed = ref(false);
 async function refreshWeekly() {
   const epoch = useApp().accountBindingEpoch;
@@ -114,25 +118,27 @@ async function refreshWeekly() {
   const ready = await wq.refresh();
   if (epoch !== useApp().accountBindingEpoch) return;
   weeklyReadFailed.value = !ready && !!wq.error && !wq.claimErrorQuestCode;
-  mounted.value = true;
+  ownReadSettled.value = true;
 }
-useAutoRecovery({ failed: () => remoteApiEnabled && weeklyReadFailed.value && !wq.loading && !wq.claimErrorQuestCode, retry: refreshWeekly });
-const mounted = ref(false);
+const ownReadSettled = ref(false);
+const mounted = computed(() => pageReadSettled?.value ?? ownReadSettled.value);
 const nowTick = useNow();
 
-const weeklyQuestVisibility = createPageVisibilityRefresh(() => {
-  void refreshWeekly();
-});
-bindPageVisibilityRefresh(weeklyQuestVisibility, {
-  mounted: (callback) => onMounted(callback),
-  shown: (callback) => onShow(callback),
-  hidden: (callback) => onHide(callback),
-});
+if (!pageReadSettled) {
+  useAutoRecovery({ failed: () => remoteApiEnabled && weeklyReadFailed.value && !wq.loading && !wq.claimErrorQuestCode, retry: refreshWeekly });
+  const weeklyQuestVisibility = createPageVisibilityRefresh(() => {
+    void refreshWeekly();
+  });
+  bindPageVisibilityRefresh(weeklyQuestVisibility, {
+    mounted: (callback) => onMounted(callback),
+    shown: (callback) => onShow(callback),
+    hidden: (callback) => onHide(callback),
+  });
+}
 
 const tier2Quests = computed<CanonicalQuest[]>(() => mounted.value
   ? wq.tier2Quests.filter((q) => isLiteQuest(q) && (stakingDisplay.isEnabled("stakingVisible") || !isStakingVisibilityRoute(q.actionRoute))) : []);
 
-const mult = computed(() => wq.multiplier);
 const completedCount = computed(() => tier2Quests.value.filter((q) =>
   ["COMPLETED", "CLAIMABLE", "CLAIMED"].includes(q.status)).length);
 const progressText = computed(() => fmt(t.value.quest.progress, {
@@ -162,8 +168,10 @@ function isCompleted(q: CanonicalQuest): boolean {
 function isExpired(q: CanonicalQuest): boolean {
   return Date.parse(q.eligibleUntil) <= nowTick.value * 1000;
 }
-function rewardOf(q: CanonicalQuest): number {
-  return Math.round(q.rewardNex * mult.value);
+function claimedRewardText(q: CanonicalQuest): string {
+  const confirmed = wq.confirmedRewardOf(q);
+  // Without a confirmed credit the row only says it was claimed (the claim-time tier is not in the read).
+  return confirmed === undefined ? "" : `+${formatAmount(confirmed)}\u00A0UVT`;
 }
 function titleOf(q: CanonicalQuest): string {
   return weeklyQuestDisplayName(q, locale.code, t.value);
@@ -178,7 +186,7 @@ function categoryOf(q: CanonicalQuest): string {
   })[q.category];
 }
 function claimTextFor(q: CanonicalQuest): string {
-  return fmt(w.value.claim, { n: formatAmount(rewardOf(q)) });
+  return fmt(w.value.claim, { n: formatAmount(wq.pendingRewardOf(q)) });
 }
 
 /**
@@ -194,19 +202,11 @@ const { block: genesisBlock, secondaryBlock: genesisSecondaryBlock } = useGenesi
 const targetAvailability = useQuestTargetAvailability();
 
 function targetClosed(q: CanonicalQuest): boolean {
-  const domain = questTargetBusiness(q);
-  if (domain === null) return false;
-  const closed: QuestTargetAvailability = {
-    genesisBlocked: domain === "genesis"
-      // 二级挂单承接的是他人存量,售罄档仍然可逛 —— 与闸完全同源。
-      ? (q.actionRoute.startsWith("/pages/genesis/marketplace")
-        ? genesisSecondaryBlock.value !== null
-        : genesisBlockIsKnownUnavailable(genesisBlock.value))
-      : false,
-    stakingClosed: targetAvailability.value.stakingClosed,
-    exchangeClosed: targetAvailability.value.exchangeClosed,
-  };
-  return unclaimableBusinessQuests([{ ...q, status: "PENDING" }], closed).length > 0;
+  return questActionRouteUnavailable(q.actionRoute) || isWeeklyQuestTargetClosed(
+    q,
+    { ...targetAvailability.value, genesisBlocked: genesisBlockIsKnownUnavailable(genesisBlock.value) },
+    genesisSecondaryBlock.value !== null,
+  );
 }
 
 /** 过期与「目标业务停摆」都是不可点:一处判据,渲染点只用它。 */
@@ -284,7 +284,7 @@ const numberBoxStyle: CSSProperties = {
   color: "var(--v5-ink-3)",
   fontFamily: "var(--font-metric)",
   fontWeight: 500,
-  fontSize: "11px",
+  fontSize: "var(--ui-type-meta)",
 };
 const pendingLabelStyle: CSSProperties = {
   fontWeight: 500,
@@ -292,26 +292,28 @@ const pendingLabelStyle: CSSProperties = {
   fontSize: "15px",
   color: "var(--v5-ink)",
 };
+const inactiveLabelStyle: CSSProperties = { ...pendingLabelStyle, color: "var(--v5-ink-3)" };
+// The period line is the only reason an expired row gives, so it reads in the secondary ink (01 §1.1.1), not the disabled one.
 const periodStyle: CSSProperties = {
   marginTop: "2px",
   fontFamily: "var(--font-metric)",
   fontSize: "12px",
-  color: "var(--v5-ink-4)",
+  color: "var(--v5-ink-3)",
 };
+// A row's description line (category, ready to claim): list-subtitle role (10 §10.1, 390 13/18).
 const categoryLabelStyle: CSSProperties = {
   marginTop: "2px",
-  fontFamily: "var(--font-v5)",
-  fontSize: "12px",
+  font: "var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5)",
+  color: "var(--v5-ink-3)",
+};
+// The status under a row's amount keeps the 12/16 status size (03 §3.8).
+const claimedStatusStyle: CSSProperties = {
+  marginTop: "2px",
+  font: "var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5)",
   color: "var(--v5-ink-3)",
 };
 const claimErrorStyle: CSSProperties = { ...categoryLabelStyle, color: "var(--v5-ink)" };
 const refreshErrorStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-warning)", borderBottom: "1px solid var(--v5-border)" };
-/** 「未开放」标记与奖励数字同槽位:同样是 12px 等宽,但不得像可赚取的金额一样抢眼。 */
-const pendingPausedStyle: CSSProperties = {
-  fontFamily: "var(--font-metric)",
-  fontSize: "12px",
-  color: "var(--v5-ink-4)",
-};
 const pendingRewardStyle: CSSProperties = {
   fontFamily: "var(--font-metric)",
   fontWeight: 500,
@@ -356,4 +358,6 @@ const bonusDoneTextStyle: CSSProperties = {
  .weekly-claimable, .weekly-pending { min-height:60px; padding-top:8px !important; padding-bottom:8px !important; box-sizing:border-box; }.weekly-claimable :deep(.nx-button__surface) { --ui-button-ink:var(--v5-ink) !important; }
 .weekly-quest-row { box-sizing:border-box; min-height:60px; padding-top:7.5px!important; padding-bottom:7.5px!important; border-bottom:var(--ui-weekly-row-border); }
 .weekly-list-heading {padding:14px 16px 6px !important;}
+.weekly-number--inactive { opacity: .5; }
+.weekly-closed-reason { margin-top: 2px; overflow-wrap: break-word; font: 400 var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); color: var(--v5-ink-3); }
 </style>

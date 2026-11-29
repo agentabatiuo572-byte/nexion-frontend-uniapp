@@ -1,13 +1,49 @@
 // Secondary presentation snapshots, served only by the loopback demo server.
 import { accountDeletionWallet, demoDeletionHistory, demoWithdrawalLimitSampleAt } from './prototype-demo-account.mjs';
 import { createHash } from 'node:crypto';
+import { previewAccountId } from './prototype-demo-identity.mjs';
 import { demoHasLongContent, demoLongBankStrongReview, demoLongWithdrawalNo } from './prototype-demo-long-content.mjs';
 import { demoTeamBusinessDate } from './prototype-demo-events.mjs';
-import { demoCommissionEvents, demoCommissionGroups, demoCommissionTotals, demoSettledTasks, demoTeamPeriod, demoTeamWeek, postDemoWalletEntries } from './prototype-demo-wallet.mjs';
+import { demoEarningReceipts, demoEarningReceipt, demoReceiptWire, demoVisibleEarningReceipts } from './prototype-demo-notifications.mjs';
+import { demoCommissionEvents, demoCommissionGroups, demoCommissionTotals, demoPayoutDateOrders, demoSettledTasks, demoTeamPeriod, demoTeamWeek, postDemoWalletEntries } from './prototype-demo-wallet.mjs';
 const proof={source:'server',sourceEnvironment:'PRODUCTION',runId:'',serverCanonical:true};
 const day=86400000;
+
+export function demoReceiptSummary({
+  receiptNo, taskNo, taskClass, model, client, rewardUsdt, rewardNex, earningStatus, completedAt,
+  taskName = null, executionMode = 'MODEL', proofKind = 'MODEL_EXECUTION', modelExecuted = true,
+  displayReceiptNo = null, settledAt = null,
+}) {
+  return {
+    receiptNo, taskNo, taskClass, model, client, rewardUsdt, rewardNex, earningStatus, completedAt,
+    taskName, executionMode, proofKind, modelExecuted, displayReceiptNo, settledAt,
+  };
+}
+
+export function demoEarningReceiptRead(url, state) {
+  const receiptNo = url.pathname.split('/').at(-1);
+  const sample = demoEarningReceipts(state).find(row => row.receiptNo === receiptNo);
+  if (!sample) return undefined;
+  if (sample.receiptStatus === 404) throw Object.assign(new Error('TASK_RECEIPT_NOT_FOUND'), { status: 404 });
+  if (sample.receiptFailures) {
+    if (!state.earningReceiptAttempts || state.earningReceiptAttempts.epoch !== state.scenarioEpoch) {
+      state.earningReceiptAttempts = { epoch: state.scenarioEpoch, counts: {} };
+    }
+    const counts = state.earningReceiptAttempts.counts;
+    counts[receiptNo] = (counts[receiptNo] ?? 0) + 1;
+    if (counts[receiptNo] <= sample.receiptFailures) {
+      throw Object.assign(new Error('TASK_RECEIPT_UNAVAILABLE'), { status: 503 });
+    }
+  }
+  return demoReceiptWire(demoEarningReceipt(sample,true),state);
+}
+
 // Receipt cursors retain the issuance cutoff while ordering by completion.
-export function demoReceiptPage(params, receipts) {
+export function demoReceiptPage(params, receipts, state) {
+  if (state?.fleetState === 'earning-credit') {
+    const samples = demoVisibleEarningReceipts(state);
+    receipts = [...receipts, ...samples.map(sample => demoEarningReceipt(sample))].map(demoReceiptSummary);
+  }
   const offset=Number(params.get('offset')??0),limit=Number(params.get('limit')??20);
   const cursor=params.get('cursor')?.trim();
   const invalid=(message)=>{throw Object.assign(new Error(message),{status:422});};
@@ -31,7 +67,7 @@ export function demoReceiptPage(params, receipts) {
     if(!boundary||!highWater||issuance(boundary,highWater)<0)invalid('TASK_RECEIPT_CURSOR_INVALID');
     eligible=rows.filter(row=>issuance(row,highWater)>=0&&ordering(row,boundary)>0);
   }
-  const items=eligible.slice(0,limit),more=eligible.length>limit;
+  const items=eligible.slice(0,limit).map(receipt=>demoReceiptWire(receipt,state)),more=eligible.length>limit;
   return {...proof,items,nextOffset:more?offset+limit:null,
     nextCursor:more?Buffer.from(JSON.stringify([items.at(-1).receiptNo,highWater.receiptNo])).toString('base64url'):null};
 }
@@ -152,13 +188,14 @@ export function demoWithdrawals(state, now = Date.now(), user = demoWithdrawalUs
         amount: 100, netReceive: 99, fee: 1, status, at: (i===0?demoWithdrawalLimitSampleAt(state):null)??sampleAt-(i+2)*day,
         holdUntil: i===0?(demoWithdrawalLimitSampleAt(state)??sampleAt-day):sampleAt-day };
     }));
-  const chainRows = chainOrders.map(({ at, holdUntil = at, ...order }) => ({
+  const payoutDateOrders = history ? [] : demoPayoutDateOrders(state, sampleAt);
+  const chainRows = [...payoutDateOrders, ...chainOrders].map(({ at, holdUntil = at, riskRoute, ...order }) => ({
     ...order, targetAddress: `0x${'1'.repeat(40)}`, chain: 'USDT-BEP20',
     holdUntil: new Date(holdUntil).toISOString(), createdAt: new Date(at).toISOString(),
     networkConfirmUsd: order.fee, networkFee: order.fee, penaltyFee: 0, grossFee: order.fee,
     nexBurned: 0, nexRefunded: 0, nexRefundedAt: null, feeWaived: 0, actualFee: order.fee,
     policyVersion: 'money-policy', useNexFeeOffset: false,
-    riskRoute: order.amount <= 100 ? 'fast-pass' : 'manual', idSource: 'server',
+    riskRoute: riskRoute ?? (order.amount <= 100 ? 'fast-pass' : 'manual'), idSource: 'server',
   }));
   const bankRows = Object.values(state.bankDemo?.orders ?? {}).map(row => ({
     withdrawalNo: row.withdrawalNo, targetAddress: 'BANK-VND:' + row.beneficiaryNo, amount: row.bank.amountUsdt,
@@ -173,9 +210,9 @@ export function demoWithdrawals(state, now = Date.now(), user = demoWithdrawalUs
 }
 
 export function demoWithdrawalUser(state, headers) {
-  if (headers && (state.sessionState === 'signed-out' || state.authState === 'signed-out'
-    || !['Bearer local-demo-token', 'Bearer formal-probe-access-token'].includes(headers.authorization))) return null;
-  return state.authUser?.userId ?? 900001;
+  if (!headers) return state.authUser?.userId ?? 900001;
+  const accountId = previewAccountId(state, headers);
+  return accountId ? Number(accountId) : null;
 }
 
 // One rule for every withdrawal read (EarningsReleaseService.withdrawableAmount, AppWithdrawalService.maximumWithdrawable
@@ -216,10 +253,17 @@ export function secondaryDemo(url,state,request,walletBills){
   if(p==='/api/payout-addresses')return {...proof,addresses:[],serverNowEpochMs:now,changeCooldownDays:30,effectiveDelayHours:24,inFlightWithdrawalBlocked:true};
   if(p==='/api/me/notification-preferences'){
     state.notificationPreferences??={commission:true,team:true,staking:true,market:true,genesis:true,system:true};
-    if(request.method()==='PATCH')Object.assign(state.notificationPreferences,request.postDataJSON(),{system:true});
-    return state.notificationPreferences;
+    if(state.fleetState==='earning-credit')state.notificationPreferences.earningPush??='DAILY';
+    if(request.method()==='PATCH'){
+      const patch=request.postDataJSON();
+      if('earningPush' in patch&&!['REALTIME','HALF_HOURLY','DAILY','OFF'].includes(patch.earningPush))
+        throw Object.assign(new Error('NOTIFICATION_PREFERENCES_PATCH_INVALID'),{status:400});
+      Object.assign(state.notificationPreferences,patch,{system:true});
+    }
+    const {earningPush,...preferences}=state.notificationPreferences;
+    return state.fleetState==='earning-credit'?{...preferences,earningPush}:preferences;
   }
-  if(p==='/api/withdrawals/bank/config')return {enabled:true,banks:[],bankCodeRequired:false,bindingOtpRequired:!empty,bankSelection:'ACCOUNT_ROUTED',bankRoutingVerified:true,payType:'BANKQR',unresolvedIntent:null,beneficiary:empty?null:{bankCode:'',bankName:'ACCOUNT_ROUTED',maskedAccount:'••••4242',effectiveAt:iso,nextChangeAt:iso,beneficiaryNo:'DEMO-BANK-1',canWithdraw:true,bankRoutingVerified:true},policy:{version:1,minAmountUsd:10,maxAmountUsd:10000,feeRatePct:1,feeMinUsd:1,feeMaxUsd:100},capacity:{maxWithdrawableUsdt:facts.maxWithdrawableUsdt,dailyRemainingCount:facts.dailyRemainingCount,dailyLimitCount:facts.dailyLimitCount,dailyCountResetAt:new Date(facts.dailyCountResetAt).toISOString(),withdrawalEnabled:true}};
+  if(p==='/api/withdrawals/bank/config')return {enabled:true,banks:[],bankCodeRequired:false,bindingOtpRequired:!empty,bankSelection:'ACCOUNT_ROUTED',bankRoutingVerified:true,payType:'BANKQR',unresolvedIntent:null,beneficiary:empty?null:{bankCode:'',bankName:'ACCOUNT_ROUTED',maskedAccount:'••••4242',effectiveAt:iso,nextChangeAt:iso,beneficiaryNo:'DEMO-BANK-1',canWithdraw:true,bankRoutingVerified:true},policy:{version:1,minAmountUsd:3,maxAmountUsd:100000,feeRatePct:1,feeMinUsd:1,feeMaxUsd:25},capacity:state.bankLimitsState==='missing'?undefined:{maxWithdrawableUsdt:facts.maxWithdrawableUsdt,dailyRemainingCount:facts.dailyRemainingCount,dailyLimitCount:facts.dailyLimitCount,dailyCountResetAt:new Date(facts.dailyCountResetAt).toISOString(),withdrawalEnabled:state.bankAvailabilityState!=='channel-closed'}};
   if(p==='/api/payment-methods')return {serverCanonical:true,cards:empty?[]:[{tokenId:'9001',version:1,brand:'visa',last4:'4242',expiry:'12/30',holder:'ALEX DEMO',status:'BOUND',isDefault:true,boundAt:iso,source:'mock',sandbox:true,providerCanonical:false}]};
   if(p.startsWith('/api/goals')){
     state.goals??=[{id:1,targetUsdt:1000,deadlineAt:now+30*day,createdAt:now-10*day,achieved:false,achievedAt:null,progressPct:37.5,lifetimeEarningsUsdt:375},{id:2,targetUsdt:100,deadlineAt:now-day,createdAt:now-40*day,achieved:true,achievedAt:now-2*day,progressPct:100,lifetimeEarningsUsdt:375}];
@@ -235,16 +279,18 @@ export function secondaryDemo(url,state,request,walletBills){
     const items=tasks.map((task,i)=>({...proof,
       receiptNo:task.receiptNo,taskNo:task.taskNo,taskClass:task.taskClass,model:task.model,client:task.client,
       rewardUsdt:task.amount,rewardNex:task.nex,settledAt:task.postedAt,earningStatus:'SETTLED',completedAt:task.completedAt,
-      startedAt:task.completedAt-task.durationSec*1000,durationSec:task.durationSec,deviceId:task.deviceId,
+      startedAt:task.startedAt?Date.parse(task.startedAt):task.completedAt-task.durationSec*1000,durationSec:task.durationSec,deviceId:task.deviceId,
       deviceInstanceNo:'REVIEW-S1',deviceName:'UVELBox S1',deviceType:'BOX',deviceGpu:'RTX 4090',vramTotalGb:24,
       taskId:'demo-'+task.taskClass.toLowerCase(),taskName:task.taskName,...task.simulation,
       ...(task.simulation&&demoSimulatedReceiptFields(task)),
       proofHash:task.simulation?null:String(i+1).repeat(64)}));
-    if(p==='/api/tasks/receipts')return demoReceiptPage(url.searchParams,items);
+    if(p==='/api/tasks/receipts')return demoReceiptPage(url.searchParams,items,state);
+    const earningReceipt=demoEarningReceiptRead(url,state);
+    if(earningReceipt)return earningReceipt;
     const index=items.findIndex(r=>r.receiptNo===p.split('/').pop());
     if(index<0)throw Object.assign(new Error('TASK_RECEIPT_NOT_FOUND'),{status:404});
     const receipt=items[index],task=tasks[index];
-    return task.simulation?demoSimulatedReceiptDetail(state,task,receipt):receipt;
+    return demoReceiptWire(task.simulation?demoSimulatedReceiptDetail(state,task,receipt):receipt,state);
   }
   if(p==='/api/earnings/release-status'){
     const entries=walletBills().filter(row=>row.status==='SUCCESS'&&row.direction==='IN'
@@ -258,7 +304,8 @@ export function secondaryDemo(url,state,request,walletBills){
   }
   if(p==='/api/config/market/nex')return {...proof,source:'G3 weekly_curve + nx_price_index sampled history',asset:'UVT',currency:'USDT',currentPrice:.128,costBasis:.1,historyMaxDays:30,sparkline:[.118,.12,.117,.122,.124,.126,.128],history:[.118,.12,.117,.122,.124,.126,.128].map((price,i)=>({price,sampledAt:new Date(now-(6-i)*4*3600000).toISOString(),sampledAtEpochMs:now-(6-i)*4*3600000}))};
   if(p==='/api/app/team/insights/commissions'){
-    const kinds=['direct_purchase','direct_device_earning','unilevel','binary','peer','cultivation','leadership','genesis','promotion','other'];
+    const kinds=['direct_purchase','direct_device_earning','unilevel','binary','peer','cultivation','leadership','genesis','promotion','other',
+      ...(state.rankPreset&&state.rankPreset!=='follow'?['vrank_salary']:[])];
     if(!Number.isInteger(page)||page<1||!Number.isInteger(pageSize)||pageSize<1||pageSize>100){
       throw Object.assign(new Error('TEAM_COMMISSIONS_PAGE_INVALID'),{status:422});
     }
@@ -298,7 +345,8 @@ export function secondaryDemo(url,state,request,walletBills){
     if(!Number.isInteger(page)||page<1||!Number.isInteger(pageSize)||pageSize<1||pageSize>100)invalid('TEAM_UNILEVEL_PAGE_INVALID');
     const window=demoTeamPeriod(period,now,url.searchParams.get('snapshotAt'));
     const seedAt=state.previewFactsAt??now;
-    const commissionRows=demoCommissionEvents(state,seedAt).filter(row=>row.kind==='unilevel');
+    // Rank presets keep each layer-2 purchase as one dual-currency row, like the v2 purchase rows (DESIGN F2b).
+    const commissionRows=(state.rankPreset&&state.rankPreset!=='follow'?demoCommissionGroups(state,seedAt).map(row=>({currency:'DUAL',...row})):demoCommissionEvents(state,seedAt)).filter(row=>row.kind==='unilevel');
     const purchases=version===2?demoCommissionGroups(state,seedAt)
       .filter(row=>row.kind==='direct_purchase').map(row=>({...row,currency:'DUAL',policyVersion:3,nexUsdtPrice:.128})):[];
     const all=[...commissionRows,...purchases].filter(row=>window.contains(row.ts)).sort((a,b)=>b.ts-a.ts||b.id.localeCompare(a.id))

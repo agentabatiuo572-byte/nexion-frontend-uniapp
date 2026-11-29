@@ -3,10 +3,12 @@ import { demoTaskAssignments } from './prototype-demo-auxiliary.mjs';
 import { demoHasLongTasks } from './prototype-demo-long-content.mjs';
 import { demoHasEarningsHistory, demoSettledTasks, postDemoWalletEntries } from './prototype-demo-wallet.mjs';
 
-import { demoBatchPage, demoReceiptPage, demoSimulatedReceiptFields, demoSimulatedReceiptDetail } from './prototype-demo-secondary.mjs';
+import { demoReceiptWire } from './prototype-demo-notifications.mjs';
+import { demoBatchPage, demoEarningReceiptRead, demoReceiptPage, demoSimulatedReceiptFields, demoSimulatedReceiptDetail } from './prototype-demo-secondary.mjs';
 
 const proof = { source: 'server', sourceEnvironment: 'PRODUCTION', runId: '', serverCanonical: true };
 const cycleMs = 60000;
+const isShareDevice = type => ['SHARE','CLOUD_SHARE'].includes(type);
 const maxBatchItems = 200;
 export function demoComputeFacts(state,now,fleetDevices) {
   const mode=state.computeState,simulated=mode==='cycles',pending=['pending','blocked'].includes(mode);
@@ -20,7 +22,7 @@ export function demoComputeFacts(state,now,fleetDevices) {
   const describe=(snapshot,startedAt,postedAt,taskNo,receiptNo,batchNo,deliveryCycle)=>({
     deviceId:snapshot.device.id,taskNo,receiptNo,taskClass:'IG',amount:Number(snapshot.amount),nex:0,startedAt,
     completedAt:startedAt+cycleMs,postedAt,batchNo,deliveryCycle,client:'UVEL',
-    model:snapshot.device.deviceType==='CLOUD'?'Cloud reward':'SDXL',
+    model:isShareDevice(snapshot.device.deviceType)?'Cloud reward':'SDXL',
   });
 
   for(const device of fleet){
@@ -30,7 +32,7 @@ export function demoComputeFacts(state,now,fleetDevices) {
       snapshots[device.id]={device:structuredClone(device),deliveryCycle,startedAt,
         completedStartedAt:deliveryCycle?startedAt:anchor-600000,
         amount:device.monthlyTargetActive?(device.dailyUsdt*60/86400).toFixed(6)
-          :({CLOUD:'0.000032',PHONE:'0.100000',MOBILE:'0.200000'}[device.deviceType]??'0.023456')};
+          :isShareDevice(device.deviceType)?'0.000032':({PHONE:'0.100000',MOBILE:'0.200000'}[device.deviceType]??'0.023456')};
     }
     if(device.activatedAt===null)continue;
     const snapshot=snapshots[device.id];
@@ -46,7 +48,9 @@ export function demoComputeFacts(state,now,fleetDevices) {
     for(const device of fleet){
       if(device.activatedAt===null)continue;
       const snapshot=snapshots[device.id];
-      while(starts[device.id]+cycleMs<=now){
+      // A waiting replacement lets this cycle settle through its normal ledger path, then frees the slot.
+      const cutoff=Math.min(now,state.slotReplacements?.[device.id]?.taskEndsAt??now);
+      while(starts[device.id]+cycleMs<=cutoff){
         const startedAt=starts[device.id],identity=`${device.id}-${startedAt}`;
         const task=describe(snapshot,startedAt,now,`DEMO-TASK-${identity}`,`DEMO-RECEIPT-${identity}`,null,true);
         due.push({...task,queuedAt:Math.max(device.activatedAt,startedAt-1000)});
@@ -105,7 +109,7 @@ export function computeDemo(url, state, request, now, facts) {
         settlementStatus:'POSTED',settlementBatchNo:null,settledAt:posted.postedAt,configVersion:posted.configVersion,
         proofNonce:null,proofExpiresAt:null,pausedAt:null,pausedSeconds:0};
     }
-    const type=deviceType(deviceId),cloud=type==='CLOUD';
+    const type=deviceType(deviceId),cloud=isShareDevice(type);
     const taskName=['PHONE','MOBILE'].includes(type)?type+' task cycle':cloud?'Cloud Share reward cycle':'Image generation cycle';
     const snapshot=snapshots[deviceId],history=status==='COMPLETED';
     const start=posted?.startedAt??(history?snapshot.completedStartedAt:snapshot.startedAt);
@@ -156,19 +160,22 @@ export function computeDemo(url, state, request, now, facts) {
   const receipts = postedTasks.map(posted => {
     const {deviceId}=posted;
     const done=task(deviceId,'COMPLETED',posted);
-    return { ...done, receiptNo:posted.receiptNo, deviceInstanceNo: instance(deviceId), deviceName: deviceName(deviceId), deviceType: deviceType(deviceId), deviceGpu: byId.get(deviceId).gpuModel, vramTotalGb: byId.get(deviceId).vramTotalGb,
+    return { ...done, receiptNo:posted.receiptNo, deviceInstanceNo: instance(deviceId), deviceName: deviceName(deviceId), deviceType: deviceType(deviceId), deviceGpu: byId.get(deviceId).gpuModel, vramTotalGb: isShareDevice(deviceType(deviceId)) ? null : byId.get(deviceId).vramTotalGb,
       rewardNex: 0, earningStatus: 'POSTED', proofHash: simulated ? null : 'a'.repeat(64),
       durationSec: posted.durationSec??60,...(posted.simulation&&demoSimulatedReceiptFields(posted)) };
   });
-  if (path === '/api/tasks/receipts') return demoReceiptPage(url.searchParams,receipts);
+  if (path === '/api/tasks/receipts') return demoReceiptPage(url.searchParams,receipts,state);
   if(path.startsWith('/api/tasks/receipts/')){
+    const earningReceipt=demoEarningReceiptRead(url,state);
+    if(earningReceipt)return earningReceipt;
     const receipt=receipts.find(row=>row.receiptNo===decodeURIComponent(path.split('/').pop()));
     if(!receipt)throw Object.assign(new Error('TASK_RECEIPT_NOT_FOUND'),{status:404});
     const posted=postedTasks.find(row=>row.receiptNo===receipt.receiptNo);
-    return posted.simulation?demoSimulatedReceiptDetail(state,posted,receipt):receipt;
+    return demoReceiptWire(posted.simulation?demoSimulatedReceiptDetail(state,posted,receipt):receipt,state);
   }
   if (path === '/api/tasks/simulated/stop' && request.method() === 'POST') {
     const { deviceId, expectedVersion } = request.postDataJSON();
+    if(state.slotReplacements?.[deviceId])throw Object.assign(new Error('DEVICE_REPLACEMENT_PENDING'),{status:409});
     // expectedVersion is optional (decision 3: the App omits it); a stated version must still match.
     if (!devices.includes(deviceId) || (expectedVersion!=null&&expectedVersion!==(state.deviceActivations?.[deviceId]?.rowVersion??snapshots[deviceId].device.rowVersion))) throw Object.assign(new Error('DEVICE_VERSION_CONFLICT'), { status: 409 });
     if(!state.stoppedDevices?.includes(deviceId))(state.stoppedDevices??=[]).push(deviceId);

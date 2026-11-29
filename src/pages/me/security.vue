@@ -29,7 +29,7 @@
         <text class="block" style="font-size: var(--ui-type-list-subtitle); line-height: 1.5">{{ t.topupChrome.flowRetired }}</text>
       </view>
 
-      <view v-if="remoteApiEnabled" class="mx-4 security-providers"><ThirdPartyAuth :key="app.accountKey + ':' + app.accountBindingEpoch" intent="LINK" sheet :disabled="securityBusy || !remoteSecurity"
+      <view v-if="remoteApiEnabled" class="mx-4 security-providers"><ThirdPartyAuth :key="app.accountKey + ':' + app.accountBindingEpoch" intent="LINK" sheet :disabled="oauthLinkDisabled"
         :unavailable-reason="remoteSecurityReadFailed ? t.wallet.syncFailedTitle : undefined" @busy="oauthBusy = $event" /></view>
       <view v-if="phoneBound === false" class="mx-4 nx-glass-card" style="padding: var(--v5-space-4); margin-bottom: 16px" role="status">
         <text class="block">{{ t.security.phoneBindingRequired }}</text>
@@ -38,9 +38,9 @@
       <!-- ───── Password + Two-factor (merged, de-carded group) ───── -->
       <view class="nx-glass-card mx-4 security-credentials" :style="cardStyle">
         <view class="flex items-center active:opacity-90" :style="rowStyle" role="button" tabindex="0" :aria-expanded="editingPwd ? 'true' : 'false'" @click="editingPwd = !editingPwd">
-          <view class="grid place-items-center shrink-0" :style="iconBox('var(--v5-danger-soft)')">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--v5-danger)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-          </view>
+          <NxIconTile tone="danger" size="m">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          </NxIconTile>
           <view class="flex-1 min-w-0">
             <text class="block" :style="rowLabelStyle">{{ t.security.passwordTitle }}</text>
             <text class="block" :style="passwordHintStyle">{{ passwordHintLine }}</text>
@@ -49,18 +49,16 @@
         </view>
 
         <view class="flex items-center" :style="rowBorderedStyle">
-          <view class="grid place-items-center shrink-0" :style="iconBox(displayTwoFactorEnabled === true ? 'var(--v5-success-soft)' : 'var(--v5-surface-3)')">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" :stroke="displayTwoFactorEnabled === true ? 'var(--v5-success)' : 'var(--v5-ink-3)'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
-          </view>
+          <NxIconTile :tone="displayTwoFactorEnabled === true ? 'teal' : 'muted'" size="m">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+          </NxIconTile>
           <view class="flex-1 min-w-0">
             <text class="block" :style="rowLabelStyle">{{ t.security.twoFactorTitle }}</text><text class="block" :style="rowSubStyle">{{ t.security.twoFactorHint }}</text>
           </view>
           <text v-if="displayTwoFactorEnabled === null" :style="unavailableValueStyle">{{ unknownMark(remoteSecurityReadFailed) }}</text>
           <view v-else class="shrink-0 flex items-center justify-center transition-opacity" :class="sessionWriteDimmed ? 'opacity-50' : 'active:opacity-70'" style="width: 44px; height: 44px" role="switch"
             :tabindex="sessionWriteDisabled ? -1 : 0" :aria-label="withReadReason(t.security.twoFactorSwitchLabel, remoteSecurityReadFailed)" :aria-checked="displayTwoFactorEnabled" :aria-disabled="sessionWriteDisabled" @click="openTwoFactorSheet">
-            <view :style="toggleTrackStyle">
-              <view class="security-toggle-thumb" :style="toggleThumbStyle" />
-            </view>
+            <NxSwitch :checked="displayTwoFactorEnabled" />
           </view>
         </view>
 
@@ -70,7 +68,7 @@
       <view v-if="phoneBound === true" class="nx-glass-card mx-4 security-phone" :style="[cardStyle, groupGap]">
         <view class="flex items-center active:opacity-90" :style="rowStyle" role="button" tabindex="0"
           :aria-expanded="phoneEditing ? 'true' : 'false'" @click="phoneEditing = !phoneEditing">
-          <view class="security-phone-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg></view><view class="flex-1 min-w-0">
+          <NxIconTile tone="teal" size="m"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg></NxIconTile><view class="flex-1 min-w-0">
             <text class="block" :style="rowLabelStyle">{{ t.security.phoneChangeTitle }}</text>
             <text class="block" :style="rowSubStyle">{{ phonePolicy
               ? fmt(t.security.phoneChangeSummary, { days: phonePolicy.windowDays, max: phonePolicy.maxChanges, used: phonePolicy.usedChanges })
@@ -82,36 +80,42 @@
       </view>
 
       <!-- ───── Active sessions ───── -->
-      <text class="block mx-4" :style="sectionHeadStyle">{{ t.security.sessionsTitle }}</text>
+      <text class="block mx-4 security-section-head" :style="sectionHeadStyle">{{ t.security.sessionsTitle }}</text>
       <view class="nx-glass-card mx-4" :style="[cardStyle, groupGap]">
         <view v-if="remoteApiEnabled && !securityPresentation" class="flex items-center" :style="rowStyle">
           <text :style="unavailableValueStyle">{{ unknownMark(remoteSecurityReadFailed) }}</text>
         </view>
         <view v-for="(s, i) in displaySessions" :key="s.id" class="flex items-center" :style="i === 0 ? rowStyle : rowBorderedStyle">
-          <view class="grid place-items-center shrink-0" :style="iconBox(s.current ? 'var(--v5-success-soft)' : 'var(--v5-surface-3)')">
+          <NxIconTile :tone="s.current ? 'teal' : 'muted'" size="m">
             <!-- Smartphone -->
-            <svg v-if="deviceIconKind(s.deviceName) === 'phone'" width="20" height="20" viewBox="0 0 24 24" fill="none" :stroke="s.current ? 'var(--v5-success)' : 'var(--v5-ink-3)'" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg>
+            <svg v-if="deviceIconKind(s.deviceName) === 'phone'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg>
             <!-- Tablet -->
-            <svg v-else-if="deviceIconKind(s.deviceName) === 'tablet'" width="17" height="17" viewBox="0 0 24 24" fill="none" :stroke="s.current ? 'var(--v5-success)' : 'var(--v5-ink-3)'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2" ry="2" /><line x1="12" x2="12.01" y1="18" y2="18" /></svg>
+            <svg v-else-if="deviceIconKind(s.deviceName) === 'tablet'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2" ry="2" /><line x1="12" x2="12.01" y1="18" y2="18" /></svg>
             <!-- Monitor -->
-            <svg v-else width="17" height="17" viewBox="0 0 24 24" fill="none" :stroke="s.current ? 'var(--v5-success)' : 'var(--v5-ink-3)'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2" /><line x1="8" x2="16" y1="21" y2="21" /><line x1="12" x2="12" y1="17" y2="21" /></svg>
-          </view>
+            <svg v-else width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2" /><line x1="8" x2="16" y1="21" y2="21" /><line x1="12" x2="12" y1="17" y2="21" /></svg>
+          </NxIconTile>
           <view class="flex-1 min-w-0">
-            <text class="block truncate" :style="rowLabelStyle">{{ sessionDeviceLabel(s) }}</text>
-            <text class="block security-session-meta" :style="rowSubStyle">{{ sessionSecondaryLabel(s) }}</text>
+            <view class="security-session-parts" :style="sessionLabelStyle">
+              <text class="security-session-parts__lead">{{ deviceNameParts(s)[0] }}</text>
+              <view v-for="(part, k) in deviceNameParts(s).slice(1)" :key="k" class="security-session-parts__tail"><text aria-hidden="true">·</text><text>{{ part }}</text></view>
+            </view>
+            <view class="security-session-parts security-session-meta" :style="sessionMetaStyle">
+              <text class="security-session-parts__lead">{{ sessionSecondaryParts(s)[0] }}</text>
+              <view class="security-session-parts__tail"><text aria-hidden="true">·</text><text>{{ sessionSecondaryParts(s)[1] }}</text></view>
+            </view>
           </view>
-          <text v-if="s.current" :style="currentBadgeStyle">{{ t.security.sessionCurrent }}</text>
+          <NxTag v-if="s.current" tone="success" :label="t.security.sessionCurrent" />
           <view v-else class="grid place-items-center" :class="sessionWriteDimmed ? 'opacity-50' : 'active:opacity-70'"
             :style="revokeBtnStyle" role="button" :tabindex="sessionWriteDisabled ? -1 : 0" :aria-disabled="sessionWriteDisabled"
             :data-disabled-reason="sessionWriteUnavailableReason" :aria-label="withReadReason(`${t.security.sessionRevoke} · ${sessionDeviceLabel(s)}`, remoteSecurityReadFailed)" @click="handleRevoke(s)">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
           </view>
         </view>
         <view v-if="displaySessions.some(s => !s.current)" class="flex items-center justify-center transition-transform"
           :class="sessionWriteDimmed ? 'opacity-50' : 'active:scale-[0.98]'" :style="revokeAllRowStyle" role="button"
           :tabindex="sessionWriteDisabled ? -1 : 0" :aria-disabled="sessionWriteDisabled" :data-disabled-reason="sessionWriteUnavailableReason"
           :aria-label="withReadReason(t.security.revokeAll, remoteSecurityReadFailed)" @click="handleRevokeAll">
-          <text :style="revokeAllLabelStyle">{{ t.security.revokeAll }}</text>
+          <text class="nx-reverse-action">{{ t.security.revokeAll }}</text>
         </view>
       </view>
       <view v-if="securityPresentation?.nextCursor" class="mx-4 flex items-center justify-center" :style="loadMoreRowStyle"
@@ -125,94 +129,100 @@
       <!-- ───── Danger zone ───── -->
       <view class="nx-glass-card mx-4 security-danger" :style="[cardStyle, groupGap]">
         <view class="flex items-center" :class="deletionPending ? 'opacity-50' : 'active:opacity-90'" :style="rowStyle" role="button" :tabindex="deletionPending ? -1 : 0" :aria-disabled="deletionPending ? 'true' : 'false'" @click="openDeletionSheet">
-          <view class="grid place-items-center shrink-0" :style="iconBox('var(--v5-danger-soft)')">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--v5-danger)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>
-          </view>
+          <NxIconTile tone="muted" size="m">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>
+          </NxIconTile>
           <view class="flex-1 min-w-0">
-            <text class="block" :style="dangerLabelStyle">{{ t.security.deleteAccount }}</text>
-          </view><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            <text class="block" :style="dangerLabelStyle" :class="{ 'security-danger-label--pending': deletionPending }">{{ t.security.deleteAccount }}</text>
+          </view><svg v-if="!deletionPending" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
         </view>
-
-        <view v-if="remoteApiEnabled && deletionPending" class="flex items-center justify-center transition-transform"
-          :class="deletionCancelDimmed ? 'opacity-50' : 'active:scale-[0.98]'" :style="revokeAllRowStyle" role="button"
-          :tabindex="deletionCancelDisabled ? -1 : 0" :aria-disabled="deletionCancelDisabled" :data-disabled-reason="deletionWriteUnavailableReason"
-          :aria-label="withReadReason(t.security.cancelDeletionRequest, remoteSecurityReadFailed || deletionStatusReadFailed)"
-          @click="handleCancelAccountDeletion">
-          <text :style="revokeAllLabelStyle">{{ t.security.cancelDeletionRequest }}</text>
+        <!-- A request in progress: what was submitted reads as a row of the card, and withdrawing it is the card's last
+             action. The card is solid, so the in-card secondary action is neutral glass M at the bottom right (03 §3.1);
+             it restores the account, so it is not drawn as a danger action. -->
+        <AccountDeletionReason v-if="remoteApiEnabled && pendingDeletionReason !== null" class="security-danger-reason" :reason="pendingDeletionReason" />
+        <view v-if="remoteApiEnabled && deletionPending" class="security-danger-actions">
+          <NxButton variant="secondary" size="medium" :disabled="deletionCancelDimmed"
+            :aria-disabled="deletionCancelDisabled" :tabindex="deletionCancelDisabled ? -1 : 0"
+            :data-disabled-reason="deletionWriteUnavailableReason"
+            :label="withReadReason(t.security.cancelDeletionRequest, remoteSecurityReadFailed || deletionStatusReadFailed)"
+            @click="handleCancelAccountDeletion"><text>{{ t.security.cancelDeletionRequest }}</text></NxButton>
         </view>
       </view>
       <text class="block mx-4" :style="footerStyle">{{ remoteApiEnabled && !deletionStatus ? unknownMark(deletionStatusReadFailed) : deletionStatus?.status === 'BLOCKED' ? fmt(t.security.deleteAccountBlocked, { reason: deletionBlockedReason }) : deletionPending ? t.security.deleteAccountPending : t.security.deleteAccountHint }}</text>
     </view>
-    <NxSheet :open="editingPwd" :title="t.security.passwordTitle" @close="cancelPwd" class="security-half-sheet"><view class="security-sheet-form">
-          <input class="w-full" :style="pwdInputStyle" password :value="current" :placeholder="t.security.currentPassword" :aria-label="t.security.currentPassword" :maxlength="PASSWORD_MAX_LENGTH" :focus="pwdFocusField === PWD_FIELD_CURRENT" :aria-invalid="pwdErrorField === PWD_FIELD_CURRENT ? 'true' : 'false'" :aria-describedby="pwdErrorField === PWD_FIELD_CURRENT ? 'security-pwd-error-current' : undefined" @input="onCurrent" />
-          <input class="w-full" :style="pwdInputStyle" password :value="next" :placeholder="t.security.newPassword" :aria-label="t.security.newPassword" :maxlength="PASSWORD_MAX_LENGTH" :focus="pwdFocusField === PWD_FIELD_NEXT" :aria-invalid="pwdErrorField === PWD_FIELD_NEXT ? 'true' : 'false'" :aria-describedby="pwdErrorField === PWD_FIELD_NEXT ? 'security-pwd-error-next' : undefined" @input="onNext" />
-          <input class="w-full" :style="pwdInputStyle" password :value="confirmPwd" :placeholder="t.security.confirmPassword" :aria-label="t.security.confirmPassword" :maxlength="PASSWORD_MAX_LENGTH" :focus="pwdFocusField === PWD_FIELD_CONFIRM" :aria-invalid="pwdErrorField === PWD_FIELD_CONFIRM ? 'true' : 'false'" :aria-describedby="pwdErrorField === PWD_FIELD_CONFIRM ? 'security-pwd-error-confirm' : undefined" @input="onConfirmPwd" />
-          <text v-if="err && pwdErrorField === PWD_FIELD_CURRENT" id="security-pwd-error-current" class="block" :style="errStyle" role="alert">{{ err }}</text>
-          <text v-else-if="err && pwdErrorField === PWD_FIELD_NEXT" id="security-pwd-error-next" class="block" :style="errStyle" role="alert">{{ err }}</text>
-          <text v-else-if="err && pwdErrorField === PWD_FIELD_CONFIRM" id="security-pwd-error-confirm" class="block" :style="errStyle" role="alert">{{ err }}</text>
-          <text v-else-if="err" class="block" :style="errStyle" role="alert">{{ err }}</text>
-
-        </view><template #footer><view class="flex" style="gap: var(--v5-space-2); margin-top: 4px">
-            <NxButton variant="secondary" class="flex-1 flex items-center justify-center" :disabled="securityBusy" @click="cancelPwd"><text>{{ t.ui.cancel }}</text></NxButton>
-            <NxButton variant="primary" class="flex-1 flex items-center justify-center" :disabled="passwordSubmitDisabled" @click="submitPasswordChange"><text>{{ t.ui.save }}</text></NxButton>
-          </view></template></NxSheet>
-    <NxSheet :open="twoFactorSheetOpen" :title="t.security.twoFactorTitle" @close="closeTwoFactorSheet" class="security-half-sheet"><view class="security-sheet-form">
-          <input class="w-full" :style="pwdInputStyle" password :value="twoFactorPassword" :placeholder="t.security.currentPassword" :aria-label="t.security.twoFactorCurrentPassword" :aria-invalid="twoFactorPasswordError ? 'true' : 'false'" :aria-describedby="twoFactorPasswordError ? 'security-2fa-password-error' : undefined" :focus="twoFactorPasswordFocus" :maxlength="PASSWORD_MAX_LENGTH" @input="onTwoFactorPassword" />
-          <text v-if="twoFactorPasswordError" id="security-2fa-password-error" class="block" :style="errStyle" role="alert">{{ twoFactorPasswordError }}</text>
-          <template v-if="remoteApiEnabled && twoFactorChallengeNo">
-            <input class="w-full" :style="pwdInputStyle" inputmode="numeric" :value="twoFactorCode" :placeholder="t.addrRebind.otpPlaceholder" :aria-label="t.addrRebind.otpPlaceholder" maxlength="6" @input="onTwoFactorCode" />
-            <NxButton variant="primary" class="flex items-center justify-center active:opacity-80" :busy="securityBusy" @click="confirmTwoFactorChallenge"><text>{{ twoFactorTarget ? t.security.twoFactorEnable : t.security.twoFactorDisable }}</text></NxButton>
-          </template>
-          <text v-if="remoteApiEnabled && twoFactorChallengeNo" class="block" :style="rowSubStyle">{{ fmt(t.addrRebind.otpBody, { phone: twoFactorPhoneMasked }) }}</text>
-        </view><template #footer><NxButton v-if="!twoFactorChallengeNo" variant="primary" :busy="securityBusy" @click="toggleTwoFactor(requestedTwoFactor)">{{ requestedTwoFactor ? t.security.twoFactorEnable : t.security.twoFactorDisable }}</NxButton></template></NxSheet>
-    <NxSheet :open="phoneEditing" :title="t.security.phoneChangeTitle" @close="!securityBusy && (phoneEditing = false)" class="security-half-sheet"><view class="security-sheet-form">
+    <!-- The four input sheets share one structure (03 §3.3, §3.5): every field has a visible label with its error under it,
+         ✕ is the close exit, and the footer holds one full-width primary L. -->
+    <NxSheet :open="editingPwd" :title="t.security.passwordTitle" persistent @close="cancelPwd" class="security-half-sheet"><view class="security-sheet-form">
+          <view class="security-field"><text class="security-field__label">{{ t.security.currentPassword }}</text>
+            <input class="w-full" :style="pwdInputStyle" password :value="current" :aria-label="t.security.currentPassword" :maxlength="PASSWORD_MAX_LENGTH" :focus="pwdFocusField === PWD_FIELD_CURRENT" :aria-invalid="pwdErrorField === PWD_FIELD_CURRENT ? 'true' : 'false'" :aria-describedby="pwdErrorField === PWD_FIELD_CURRENT ? 'security-pwd-error-current' : undefined" @input="onCurrent" />
+            <text v-if="err && pwdErrorField === PWD_FIELD_CURRENT" id="security-pwd-error-current" class="block" :style="errStyle" role="alert">{{ err }}</text></view>
+          <view class="security-field"><text class="security-field__label">{{ t.security.newPassword }}</text>
+            <input class="w-full" :style="pwdInputStyle" password :value="next" :aria-label="t.security.newPassword" :maxlength="PASSWORD_MAX_LENGTH" :focus="pwdFocusField === PWD_FIELD_NEXT" :aria-invalid="pwdErrorField === PWD_FIELD_NEXT ? 'true' : 'false'" :aria-describedby="pwdErrorField === PWD_FIELD_NEXT ? 'security-pwd-error-next' : undefined" @input="onNext" />
+            <text v-if="err && pwdErrorField === PWD_FIELD_NEXT" id="security-pwd-error-next" class="block" :style="errStyle" role="alert">{{ err }}</text></view>
+          <view class="security-field"><text class="security-field__label">{{ t.security.confirmPassword }}</text>
+            <input class="w-full" :style="pwdInputStyle" password :value="confirmPwd" :aria-label="t.security.confirmPassword" :maxlength="PASSWORD_MAX_LENGTH" :focus="pwdFocusField === PWD_FIELD_CONFIRM" :aria-invalid="pwdErrorField === PWD_FIELD_CONFIRM ? 'true' : 'false'" :aria-describedby="pwdErrorField === PWD_FIELD_CONFIRM ? 'security-pwd-error-confirm' : undefined" @input="onConfirmPwd" />
+            <text v-if="err && pwdErrorField === PWD_FIELD_CONFIRM" id="security-pwd-error-confirm" class="block" :style="errStyle" role="alert">{{ err }}</text></view>
+          <text v-if="err && pwdErrorField !== PWD_FIELD_CURRENT && pwdErrorField !== PWD_FIELD_NEXT && pwdErrorField !== PWD_FIELD_CONFIRM" class="block" :style="errStyle" role="alert">{{ err }}</text>
+        </view><template #footer><NxButton variant="primary" :disabled="passwordSubmitDisabled" @click="submitPasswordChange">{{ t.ui.save }}</NxButton></template></NxSheet>
+    <NxSheet :open="twoFactorSheetOpen" :title="t.security.twoFactorTitle" persistent @close="closeTwoFactorSheet" class="security-half-sheet"><view class="security-sheet-form">
+          <view class="security-field"><text class="security-field__label">{{ t.security.currentPassword }}</text>
+            <input class="w-full" :style="pwdInputStyle" password :value="twoFactorPassword" :aria-label="t.security.twoFactorCurrentPassword" :aria-invalid="twoFactorPasswordError ? 'true' : 'false'" :aria-describedby="twoFactorPasswordError ? 'security-2fa-password-error' : undefined" :focus="twoFactorPasswordFocus" :maxlength="PASSWORD_MAX_LENGTH" @input="onTwoFactorPassword" />
+            <text v-if="twoFactorPasswordError" id="security-2fa-password-error" class="block" :style="errStyle" role="alert">{{ twoFactorPasswordError }}</text></view>
+          <view v-if="remoteApiEnabled && twoFactorChallengeNo" class="security-field"><text class="security-field__label">{{ t.thirdParty.codeLabel }}</text>
+            <input class="w-full" :style="pwdInputStyle" inputmode="numeric" :value="twoFactorCode" :placeholder="t.addrRebind.otpPlaceholder" :aria-label="t.addrRebind.otpPlaceholder" :aria-invalid="twoFactorCodeError ? 'true' : 'false'" :aria-describedby="twoFactorCodeError ? 'security-2fa-code-error' : undefined" maxlength="6" @input="onTwoFactorCode" />
+            <text class="block" :style="rowSubStyle">{{ fmt(twoFactorResent ? t.security.twoFactorCodeResent : t.addrRebind.otpBody, { phone: twoFactorPhoneMasked }) }}</text>
+            <!-- A code problem sits on the field with the resend right under it (03 §3.3). Resend opens after a 60s cooldown and
+                 shows the seconds left; the code's own validity is separate (see startTwoFactorTimers). -->
+            <text v-if="twoFactorCodeError" id="security-2fa-code-error" class="block" :style="errStyle" role="alert">{{ twoFactorCodeError }}</text>
+            <view class="security-2fa-resend"><NxButton variant="text" size="small" :disabled="twoFactorResendLeft > 0 || securityBusy" :label="twoFactorResendLeft > 0 ? fmt(t.addrRebind.otpResendIn, { s: twoFactorResendLeft }) : t.addrRebind.otpResendCta" @click="resendTwoFactorCode" /></view></view>
+        </view><template #footer><NxButton v-if="!twoFactorChallengeNo" variant="primary" :busy="securityBusy" @click="toggleTwoFactor(requestedTwoFactor)">{{ t.ui.confirm }}</NxButton><NxButton v-else-if="remoteApiEnabled && twoFactorChallengeNo" variant="primary" :busy="securityBusy" @click="confirmTwoFactorChallenge">{{ t.addrRebind.otpConfirmCta }}</NxButton></template></NxSheet>
+    <NxSheet :open="phoneEditing" :title="t.security.phoneChangeTitle" persistent @close="!securityBusy && (phoneEditing = false)" class="security-half-sheet"><view class="security-sheet-form">
           <text v-if="!phoneChallenge && phonePolicy?.remainingChanges === 0" class="block" :style="rowSubStyle">
             {{ t.security.phoneChangeLimit }} {{ phonePolicy.nextAvailableAt ? formatDisplayDate(phonePolicy.nextAvailableAt, dateLocale()) : "" }}
           </text>
           <template v-else-if="!phoneChallenge">
-            <view class="flex" style="gap: 8px">
-              <view :style="pwdInputStyle" role="button" tabindex="0" :aria-label="t.countryCodes.title"
-                :aria-expanded="showPhoneCountries" @click="showPhoneCountries = true"><text class="nx-after-chevron-down">{{ '+' + phoneCountry }}</text></view>
-              <input class="flex-1" :style="pwdInputStyle" type="number" :value="phoneNext" :placeholder="t.security.phoneChangeNew"
-                :aria-label="t.security.phoneChangeNew" maxlength="15" @input="phoneNext = detailVal($event)" />
-            </view>
-            <input class="w-full" :style="pwdInputStyle" password :value="phonePassword" :placeholder="t.security.currentPassword"
-              :aria-label="t.security.currentPassword" :maxlength="PASSWORD_MAX_LENGTH" @input="phonePassword = detailVal($event)" />
-            <NxButton variant="primary" class="flex items-center justify-center active:opacity-80"
-              :disabled="securityBusy || !phoneChangeAllowed"
-              @click="startPhoneChange"><text>{{ t.security.phoneChangeSendCodes }}</text></NxButton>
+            <view class="security-field"><text class="security-field__label">{{ t.security.phoneChangeNew }}</text>
+              <view class="flex" style="gap: 8px">
+                <view :style="pwdInputStyle" role="button" tabindex="0" :aria-label="t.countryCodes.title"
+                  :aria-expanded="showPhoneCountries" @click="showPhoneCountries = true"><text class="nx-after-chevron-down">{{ '+' + phoneCountry }}</text></view>
+                <input class="flex-1" :style="pwdInputStyle" type="number" :value="phoneNext"
+                  :aria-label="t.security.phoneChangeNew" maxlength="15" @input="phoneNext = detailVal($event)" />
+              </view></view>
+            <view class="security-field"><text class="security-field__label">{{ t.security.currentPassword }}</text>
+              <input class="w-full" :style="pwdInputStyle" password :value="phonePassword"
+                :aria-label="t.security.currentPassword" :maxlength="PASSWORD_MAX_LENGTH" @input="phonePassword = detailVal($event)" /></view>
             <view v-if="phonePolicyBlocksSend" class="security-policy-blocked">
               <text class="security-policy-blocked__copy">{{ t.security.phoneChangeUnavailable }}</text>
-              <view class="nx-card-recovery-action nx-card-recovery-action--inline" :class="phonePolicyLoading ? 'opacity-50' : 'active:opacity-70'"
-                role="button" :tabindex="phonePolicyLoading ? -1 : 0" :aria-disabled="phonePolicyLoading" @click="retryPhonePolicy()"><text>{{ t.ui.retry }}</text></view>
+              <NxButton variant="text" size="small" :label="t.ui.retry" :disabled="phonePolicyLoading" @click="retryPhonePolicy" />
             </view>
           </template>
           <template v-else>
             <text class="block" :style="rowSubStyle">{{ fmt(t.security.phoneChangeCodesSent,
               { old: phoneChallenge.oldPhoneMasked, next: phoneChallenge.newPhoneMasked }) }}</text>
-            <input class="w-full" :style="pwdInputStyle" type="number" :value="phoneOldCode" :placeholder="t.security.phoneChangeOldCode"
-              :aria-label="t.security.phoneChangeOldCode" maxlength="6" @input="phoneOldCode = detailVal($event)" />
-            <input class="w-full" :style="pwdInputStyle" type="number" :value="phoneNewCode" :placeholder="t.security.phoneChangeNewCode"
-              :aria-label="t.security.phoneChangeNewCode" maxlength="6" @input="phoneNewCode = detailVal($event)" />
-            <NxButton variant="primary" class="flex items-center justify-center active:opacity-80" :disabled="securityBusy"
-              @click="confirmPhoneChange"><text>{{ t.security.phoneChangeConfirm }}</text></NxButton>
-            <NxButton variant="text" size="small" class="self-center" :disabled="securityBusy" @click="resetPhoneChallenge"><text>{{ t.security.phoneChangeRestart }}</text></NxButton>
+            <view class="security-field"><text class="security-field__label">{{ t.security.phoneChangeOldCode }}</text>
+              <input class="w-full" :style="pwdInputStyle" type="number" :value="phoneOldCode"
+                :aria-label="t.security.phoneChangeOldCode" maxlength="6" @input="phoneOldCode = detailVal($event)" /></view>
+            <view class="security-field"><text class="security-field__label">{{ t.security.phoneChangeNewCode }}</text>
+              <input class="w-full" :style="pwdInputStyle" type="number" :value="phoneNewCode"
+                :aria-label="t.security.phoneChangeNewCode" maxlength="6" @input="phoneNewCode = detailVal($event)" /></view>
+            <NxButton class="security-sheet-text-action" variant="text" size="small" :label="t.security.phoneChangeRestart" :disabled="securityBusy" @click="resetPhoneChallenge" />
           </template>
           <text v-if="phoneError" class="block" :style="errStyle" role="alert">{{ phoneError }}</text>
-        </view></NxSheet>
-    <NxSheet :open="deletionSheetOpen" :title="t.security.deleteAccount" @close="closeDeletionSheet" class="security-half-sheet"><view class="security-sheet-form"><text class="security-sheet-note">{{ t.security.deleteAccountHint }}</text><template v-if="remoteApiEnabled && !deletionPending">
+        </view><template v-if="phoneChallenge || phonePolicy?.remainingChanges !== 0" #footer><NxButton v-if="!phoneChallenge" variant="primary"
+          :disabled="securityBusy || !phoneChangeAllowed"
+          @click="startPhoneChange">{{ t.security.phoneChangeSendCodes }}</NxButton><NxButton v-else variant="primary" :disabled="securityBusy"
+          @click="confirmPhoneChange">{{ t.security.phoneChangeConfirm }}</NxButton></template></NxSheet>
+    <!-- The settlement conditions live here, read before submitting; the final confirm keeps one sentence (03 §3.5). -->
+    <NxSheet :open="deletionSheetOpen" :title="t.security.deleteAccount" persistent @close="closeDeletionSheet" class="security-half-sheet"><view class="security-sheet-form"><text class="security-sheet-note">{{ t.security.deleteAccountSettlementRequirements }}</text><template v-if="remoteApiEnabled && !deletionPending">
           <!-- Optional reason before the password. A retry after an unknown result resends the submitted reason, so it shows read-only. -->
-          <view v-if="deletionSubmittedReason !== null" class="security-reason-sent" role="group" :aria-label="t.security.deletionReasonSubmitted">
-            <view class="security-reason-head"><text class="security-reason-label">{{ t.security.deletionReasonSubmitted }}</text><svg class="security-reason-lock" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7.5a4 4 0 0 1 8 0V11" /></svg></view>
-            <text class="security-reason-sent__text" :class="{ 'security-reason-sent__text--empty': !deletionSubmittedReason.trim() }">{{ deletionSubmittedReason.trim() || t.security.deletionReasonNone }}</text>
-            <text class="security-reason-hint">{{ t.security.deletionReasonLocked }}</text>
-          </view>
+          <AccountDeletionReason v-if="deletionSubmittedReason !== null" :reason="deletionSubmittedReason" retry />
           <view v-else class="security-reason-field">
-            <view class="security-reason-head"><text class="security-reason-label">{{ t.security.deletionReasonLabel }}</text><text id="security-deletion-reason-count" class="security-reason-count" :class="{ 'security-reason-count--over': !deletionReasonValidation.ok }">{{ deletionReason.length }}/{{ ACCOUNT_DELETION_REASON_MAX_LENGTH }}</text></view>
+            <view class="security-reason-head"><text class="security-reason-label">{{ t.security.deletionReasonLabel }}</text><text id="security-deletion-reason-count" class="security-reason-count" :class="{ 'security-reason-count--over': !deletionReasonValidation.ok }">{{ deletionReasonValidation.length }}/{{ ACCOUNT_DELETION_REASON_MAX_LENGTH }}</text></view>
             <textarea class="security-reason-input" :value="deletionReason" :placeholder="t.security.deletionReasonPlaceholder" placeholder-class="security-reason-ph" :aria-label="t.security.deletionReasonLabel" :aria-invalid="deletionReasonValidation.ok ? 'false' : 'true'" :aria-describedby="deletionReasonValidation.ok ? 'security-deletion-reason-count' : 'security-deletion-reason-error'" :maxlength="-1" :disabled="securityBusy" @input="deletionReason = detailVal($event)" />
             <text v-if="!deletionReasonValidation.ok" id="security-deletion-reason-error" class="block" :style="errStyle" role="alert">{{ fmt(t.security.deletionReasonTooLong, { n: ACCOUNT_DELETION_REASON_MAX_LENGTH }) }}</text>
           </view>
-          <input class="w-full" :style="pwdInputStyle" password :value="deletionPassword" :placeholder="t.security.currentPassword" :aria-label="t.security.deletionPassword" :maxlength="PASSWORD_MAX_LENGTH" @input="onDeletionPassword" />
+          <view class="security-field"><text class="security-field__label">{{ t.security.currentPassword }}</text>
+            <input class="w-full" :style="pwdInputStyle" password :value="deletionPassword" :aria-label="t.security.deletionPassword" :maxlength="PASSWORD_MAX_LENGTH" @input="onDeletionPassword" /></view>
         </template></view><template #footer>
           <view v-if="deletionReadBlocked || deletionPrerequisitesLoading" class="security-policy-blocked security-deletion-blocked">
             <text class="security-policy-blocked__copy">{{ deletionReadBlocked ? t.wallet.syncFailedTitle : unknownMark(false) }}</text>
@@ -222,7 +232,7 @@
           <NxButton variant="primary" :busy="securityBusy || deletionPrerequisitesLoading" :disabled="deletionSubmitDisabled" @click="handleDeleteAccount">{{ t.security.deleteAccount }}</NxButton>
         </template></NxSheet>
     <!-- Wallet debt blocks deletion: top up is the way forward, support stays one tap away, cancel only closes. -->
-    <NxNoticeDialog :open="deletionDebtOpen" :title="t.security.deleteAccount" :body="fmt(t.security.deleteAccountBlockedByDebt, { usdt: formatAmount(-app.user.usdtBalance, 'full') })"
+    <NxNoticeDialog :open="deletionDebtOpen" :title="t.security.deleteAccountBlockedTitle" :body="fmt(t.security.deleteAccountBlockedByDebt, { usdt: formatAmount(-app.user.usdtBalance, 'full') })"
       :primary="t.security.deleteAccountTopUp" :secondary="t.ui.cancel" @primary="leaveForDebt('/pages/me/wallet-topup')" @secondary="deletionDebtOpen = false">
       <view class="security-debt-support" role="link" tabindex="0" @click="leaveForDebt('/pages/support/chat?start=support')" @keydown.enter.prevent="leaveForDebt('/pages/support/chat?start=support')"><text>{{ t.help.contactSupport }}</text></view>
     </NxNoticeDialog>
@@ -236,6 +246,10 @@ import { displayTimestamp, formatDisplayDate, formatDisplayDateTime } from "@/li
 import NxSheet from "@/components/ui/nx-sheet.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
+import NxTag from "@/components/ui/nx-tag.vue";
+import NxSwitch from "@/components/ui/nx-switch.vue";
+import AccountDeletionReason from "@/components/me/account-deletion-reason.vue";
 import ThirdPartyAuth from "@/components/third-party-auth.vue";
 import { formatAmount } from "@/lib/amount-display";
 import { computed, onUnmounted, ref, shallowRef, watch, type CSSProperties, type ShallowRef } from "vue";
@@ -258,7 +272,6 @@ import { useStaking } from "@/store/staking";
 import { useConfig } from "@/store/config";
 import { navReset, navTo } from "@/lib/route";
 import { useSession, type SessionListItem } from "@/store/session";
-import { nexGridBrandText } from "@/lib/brand-copy";
 import { confirm as uiConfirm, toast, useUI } from "@/store/ui";
 import { isPasswordOk, PASSWORD_MAX_LENGTH } from "@/auth/password-rules";
 import { dialCodeForLocale, validateNationalPhone } from "@/auth/phone-number";
@@ -301,15 +314,22 @@ const securityPageFence = createP318AccountPageFence(
   () => app.accountBindingEpoch,
 );
 const securityConfirmOwner = `p3-18-security:${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`;
-let securityPageVisible = true;
+const securityPageVisible = ref(false);
 let releaseActiveRefresh = () => {};
 
 const remoteSecurity = ref<SecurityState | null>(null);
 const securityPresentation = ref<SecurityState | null>(null);
 const securityLocale = useLocaleStore();
+type SecurityRead = "overview" | "deletion" | "phone-policy";
+const securityReadsInFlight = new Map<SecurityRead, Promise<boolean>>();
 let securityEnvironmentInvalidated = false;
 watch(() => apiRuntimeConfig?.environment, () => { securityEnvironmentInvalidated = true; clearSecurityAccountState(); }, { flush: 'sync' });
-watch(() => securityLocale.code, () => { clearSecurityAccountState(); refreshSecurityForCurrentAccount(); }, { flush: 'sync' });
+// Account locale hydration only affects presentation. Keep the existing reset for a deliberate language change.
+watch([() => securityLocale.code, () => securityLocale.explicitRevision], ([code, revision], [oldCode, oldRevision]) => {
+  if (code === oldCode || revision === oldRevision) return;
+  clearSecurityAccountState();
+  refreshSecurityForCurrentAccount();
+});
 // Unknown (null) until there is a session: after an H5 reload it is restored after the page shows, then the
 // account watch below reads it again. Neither the binding prompt nor the change-phone entry shows while unknown.
 const phoneBound = ref<boolean | null>(null);
@@ -342,6 +362,10 @@ const deletionPending = computed(() => {
   const status = deletionStatus.value?.status;
   return status === "REQUESTED" || status === "IN_REVIEW" || status === "BLOCKED";
 });
+const pendingDeletionReason = computed(() => {
+  const request = deletionStatus.value;
+  return deletionPending.value && request && request.status !== "NONE" ? request.originalReason ?? "" : null;
+});
 const deletionBlockedReason = computed(() => {
   const request = deletionStatus.value;
   if (request?.status !== "BLOCKED") return "";
@@ -363,6 +387,41 @@ const twoFactorCode = ref("");
 const twoFactorChallengeNo = ref("");
 const twoFactorPhoneMasked = ref("");
 const twoFactorTarget = ref<boolean | null>(null);
+const twoFactorCodeError = ref("");
+const twoFactorResendLeft = ref(0);
+const twoFactorResent = ref(false);
+// Two separate deadlines. Resend opens after a short cooldown: the challenge API gives none, so a user whose SMS never
+// arrived waits 60s, not the code's validity. The code itself stays valid for expiresInSeconds; when that passes the
+// field says so. A new code replaces the old one on the server, and the line under the field says that.
+const TWO_FACTOR_RESEND_COOLDOWN_MS = 60_000;
+let twoFactorResendAt = 0;
+let twoFactorValidUntil = 0;
+let twoFactorTimer: ReturnType<typeof setInterval> | undefined;
+const twoFactorCodeExpired = () => twoFactorValidUntil > 0 && Date.now() >= twoFactorValidUntil;
+function stopTwoFactorTimers() {
+  if (twoFactorTimer) clearInterval(twoFactorTimer);
+  twoFactorTimer = undefined;
+  twoFactorResendLeft.value = 0;
+  twoFactorResendAt = 0;
+  twoFactorValidUntil = 0;
+}
+function tickTwoFactorTimers() {
+  const now = Date.now();
+  twoFactorResendLeft.value = Math.max(0, Math.ceil((twoFactorResendAt - now) / 1000));
+  if (now < twoFactorValidUntil) return;
+  twoFactorCodeError.value = t.value.addrRebind.otpExpired;
+  if (twoFactorTimer) clearInterval(twoFactorTimer);
+  twoFactorTimer = undefined;
+  twoFactorResendLeft.value = 0;
+}
+function startTwoFactorTimers(validSeconds: number) {
+  stopTwoFactorTimers();
+  const now = Date.now();
+  twoFactorResendAt = now + TWO_FACTOR_RESEND_COOLDOWN_MS;
+  twoFactorValidUntil = now + validSeconds * 1000;
+  tickTwoFactorTimers();
+  twoFactorTimer = setInterval(tickTwoFactorTimers, 1000);
+}
 const deletionBalanceBlock = computed(() => {
   if (app.user.usdtBalance < 0) return "debt";
   if (app.user.usdtBalance > 0 || app.user.nexBalance > 0) return "balance";
@@ -399,6 +458,10 @@ const deletionReadback = shallowRef<ConfirmedSecurityReadback | null>(null);
 let securityCommandToastId: string | undefined;
 const restoredPasswordReceipt = shallowRef<{ key: string; state: "checking" | "failed" | "confirmed" } | null>(null);
 const passwordSubmitDisabled = computed(() => securityBusy.value || !!overviewReadback.value || !!restoredPasswordReceipt.value);
+// OAuth reads its own linked providers. A foreground overview refresh can clear remoteSecurity
+// between pointerdown and click, so use the retained overview for this account's initial-read guard.
+const oauthLinkDisabled = computed(() => securityBusy.value || !hasCurrentSecuritySession()
+  || !securityPresentation.value || remoteSecurityReadFailed.value);
 const sessionWriteUnavailableReason = computed(() => remoteApiEnabled && !remoteSecurity.value ? "overview-unavailable" : undefined);
 const sessionWriteDisabled = computed(() => securityBusy.value || !!sessionWriteUnavailableReason.value || !!overviewReadback.value);
 const deletionWriteUnavailableReason = computed(() => {
@@ -431,8 +494,8 @@ const modeLabel = computed(() => apiEnvironmentBadgeLabel(apiRuntimeConfig, t.va
 const sessions = computed<SessionListItem[]>(() => remoteApiEnabled
   ? (remoteSecurity.value?.sessions ?? []).map((item) => ({
       id: item.id,
-      deviceName: nexGridBrandText(item.deviceName),
-      device: nexGridBrandText(item.deviceName),
+      deviceName: item.deviceName,
+      device: item.deviceName,
       location: item.ipMasked,
       ip: item.ipMasked,
       // 🔴 zentao #228:`lastActiveAt` 是 Java `LocalDateTime` 序列化出来的**无时区**串,
@@ -447,8 +510,8 @@ const sessions = computed<SessionListItem[]>(() => remoteApiEnabled
 const displaySessions = computed<SessionListItem[]>(() => remoteApiEnabled
   ? (securityPresentation.value?.sessions ?? []).map((item) => ({
       id: item.id,
-      deviceName: nexGridBrandText(item.deviceName),
-      device: nexGridBrandText(item.deviceName),
+      deviceName: item.deviceName,
+      device: item.deviceName,
       location: item.ipMasked,
       ip: item.ipMasked,
       // 🔴 zentao #228:`lastActiveAt` 是 Java `LocalDateTime` 序列化出来的**无时区**串,
@@ -510,19 +573,50 @@ function isCurrentSecurityRequest(
   accountScope = captureAccountScope(),
   accountKey = auth.accountId,
 ): boolean {
-  return !securityEnvironmentInvalidated && securityPageVisible
+  return !securityEnvironmentInvalidated && securityPageVisible.value
     && securityPageFence.isCurrent(pageScope)
     && isCurrentAccountScope(accountScope)
     && auth.accountId === accountKey;
 }
 
+function hasCurrentSecuritySession(): boolean {
+  if (!remoteApiEnabled || securityEnvironmentInvalidated || !auth.isAuthenticated) return false;
+  const currentSession = sessionVault.read();
+  return !!currentSession?.accessToken && auth.accountId === `user:${currentSession.user.userId}`
+    && app.accountKey === auth.accountId;
+}
+
+function canReadRemoteSecurity(): boolean {
+  return securityPageVisible.value && hasCurrentSecuritySession();
+}
+
+function createSecurityRead(lane: SecurityRead, read: (isCurrent: () => boolean, accountKey: string) => Promise<boolean>) {
+  return () => {
+    if (!canReadRemoteSecurity()) return Promise.resolve(false);
+    const existing = securityReadsInFlight.get(lane);
+    if (existing) return existing;
+    const pageScope = securityPageFence.capture(lane);
+    const accountScope = captureAccountScope();
+    const accountKey = auth.accountId;
+    const isCurrent = () => isCurrentSecurityRequest(pageScope, accountScope, accountKey);
+    const request = Promise.resolve().then(() => {
+      return isCurrent() && canReadRemoteSecurity() ? read(isCurrent, accountKey) : false;
+    }).finally(() => {
+      if (securityReadsInFlight.get(lane) === request) securityReadsInFlight.delete(lane);
+    });
+    securityReadsInFlight.set(lane, request);
+    return request;
+  };
+}
+
 function clearSecurityAccountState(keepPresentation = false) {
-  if (!securityPageVisible && securityCommandToastId) {
+  if (!securityPageVisible.value && securityCommandToastId) {
     ui.dismissToast(securityCommandToastId);
     securityCommandToastId = undefined;
   }
   if (!keepPresentation) {
     securityPresentation.value = null;
+    remoteSecurityReadFailed.value = false;
     deletionStatus.value = null;
     phonePolicy.value = null;
     overviewReadback.value = null;
@@ -532,10 +626,10 @@ function clearSecurityAccountState(keepPresentation = false) {
   deletionSheetOpen.value = false;
   deletionDebtOpen.value = false;
   securityPageFence.invalidate();
+  securityReadsInFlight.clear();
   ui.clearConfirmsBy(securityConfirmOwner);
   securityBusy.value = false;
   remoteSecurityLoading.value = false;
-  remoteSecurityReadFailed.value = false;
   sessionPageLoading.value = false;
   remoteSecurity.value = null;
   restoredPasswordReceipt.value = null;
@@ -570,7 +664,7 @@ function clearSecurityAccountState(keepPresentation = false) {
 }
 
 function refreshSecurityForCurrentAccount() {
-  if (securityPageVisible && remoteApiEnabled) {
+  if (canReadRemoteSecurity()) {
     void loadRemoteSecurity();
     void loadRemoteDeletionStatus();
     void loadPhonePolicy();
@@ -582,40 +676,37 @@ function refreshSecurityForCurrentAccount() {
 }
 
 async function refreshVisibleSecurity() {
-  if (!remoteApiEnabled || !securityPageVisible) return;
+  if (!canReadRemoteSecurity()) return;
   // The shared recovery registry already handles any failed sections on this pull.
   await Promise.all([
-    !remoteSecurityReadFailed.value && !remoteSecurityLoading.value && loadRemoteSecurity(),
-    !deletionStatusReadFailed.value && !deletionStatusLoading.value && loadRemoteDeletionStatus(),
+    !remoteSecurityReadFailed.value && loadRemoteSecurity(),
+    !deletionStatusReadFailed.value && loadRemoteDeletionStatus(),
     !phonePolicyReadFailed.value && loadPhonePolicy(),
   ]);
 }
 
-async function loadPhonePolicy() {
-  if (phonePolicyLoading.value) return;
-  const pageScope = securityPageFence.capture("phone-policy");
-  const accountScope = captureAccountScope();
-  const accountKey = auth.accountId;
-  if (!isCurrentSecurityRequest(pageScope, accountScope, accountKey)) return;
+const loadPhonePolicy = createSecurityRead("phone-policy", async (isCurrent) => {
   phonePolicyCurrent.value = false;
   phonePolicyLoading.value = true;
   try {
     const policy = await accountApi.phoneNumberPolicy();
-    if (!isCurrentSecurityRequest(pageScope, accountScope, accountKey)) return;
+    if (!isCurrent()) return false;
     phonePolicy.value = policy;
     phonePolicyCurrent.value = true;
     phonePolicyReadFailed.value = false;
+    return true;
   } catch (cause) {
-    if (!isCurrentSecurityRequest(pageScope, accountScope, accountKey)) return;
+    if (!isCurrent()) return false;
     if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
       clearSecurityAccountState();
     } else {
       phonePolicyReadFailed.value = true;
     }
+    return false;
   } finally {
-    if (isCurrentSecurityRequest(pageScope, accountScope, accountKey)) phonePolicyLoading.value = false;
+    if (isCurrent()) phonePolicyLoading.value = false;
   }
-}
+});
 
 const { retry: retryPhonePolicy } = useAutoRecovery({
   failed: () => remoteApiEnabled && phonePolicyReadFailed.value && !phonePolicyLoading.value,
@@ -705,29 +796,29 @@ async function confirmPhoneChange() {
 }
 
 onShow(() => {
-  securityPageVisible = true;
+  securityPageVisible.value = true;
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(refreshVisibleSecurity, "pages/me/security");
   readPhoneBinding();
-  refreshSecurityForCurrentAccount();
 });
 onHide(() => {
-  securityPageVisible = false;
+  securityPageVisible.value = false;
   releaseActiveRefresh();
   clearSecurityAccountState(true);
 });
 onUnmounted(() => {
-  securityPageVisible = false;
+  stopTwoFactorTimers();
+  securityPageVisible.value = false;
   releaseActiveRefresh();
   clearSecurityAccountState();
 });
-watch([() => String(app.accountKey), () => app.accountBindingEpoch, () => auth.accountId], () => {
+const securityAccountSources = [() => app.accountKey, () => app.accountBindingEpoch, () => auth.accountId, () => auth.isAuthenticated] as const;
+watch(securityAccountSources, () => {
   readPhoneBinding();
   clearSecurityAccountState();
 }, { flush: "sync" });
-// Sign-in changes these keys before it rebinds the account scope; a read started here would be fenced out as stale.
-// The default flush runs once after the whole sign-in step, under the rebound scope.
-watch([() => String(app.accountKey), () => app.accountBindingEpoch, () => auth.accountId], refreshSecurityForCurrentAccount);
+// Page entry and sign-in share one trigger, after the synchronous account rebind.
+watch([securityPageVisible, ...securityAccountSources], refreshSecurityForCurrentAccount);
 
 const passwordHintLine = computed(() => {
   if (remoteApiEnabled && !securityPresentation.value) return unknownMark(remoteSecurityReadFailed.value);
@@ -743,7 +834,13 @@ async function readBackConfirmedSecurityCommand(
   const { pending, read, restartBackoff } = securityReadbacks[section];
   pending.value = confirmation;
   securityCommandToastId = confirmation.tone === "warn" ? toast.warn(confirmation.message()) : toast.success(confirmation.message());
-  if (!(await read()) && pending.value === confirmation && securityPageVisible) {
+  // A read started before the command was confirmed cannot confirm its result.
+  const previousRead = securityReadsInFlight.get(section);
+  if (previousRead) {
+    await previousRead;
+    if (pending.value !== confirmation) return;
+  }
+  if (!(await read()) && pending.value === confirmation && securityPageVisible.value) {
     restartBackoff();
   }
 }
@@ -787,25 +884,22 @@ useAutoRecovery({
   retry: checkRestoredPasswordReceipt,
 });
 
-async function loadRemoteSecurity(): Promise<boolean> {
-  const pageScope = securityPageFence.capture("security-overview");
-  const scope = captureAccountScope();
-  const accountKey = auth.accountId;
-  if (!isCurrentSecurityRequest(pageScope, scope, accountKey)) return false;
+const loadRemoteSecurity = createSecurityRead("overview", async (isCurrent, accountKey) => {
+  const readback = overviewReadback.value;
   remoteSecurityLoading.value = true;
   sessionPageLoading.value = false;
   remoteSecurity.value = null;
   try {
     const securityState = await accountApi.securityOverview();
-    if (!isCurrentSecurityRequest(pageScope, scope, accountKey)) return false;
+    if (!isCurrent()) return false;
     remoteSecurity.value = securityState;
     securityPresentation.value = { ...securityState, sessions: [...securityState.sessions] };
     remoteSecurityReadFailed.value = false;
-    settleSecurityReadback(overviewReadback);
+    if (overviewReadback.value === readback) settleSecurityReadback(overviewReadback);
     settleRestoredPasswordReceipt(accountKey);
     return true;
   } catch (cause) {
-    if (!isCurrentSecurityRequest(pageScope, scope, accountKey)) return false;
+    if (!isCurrent()) return false;
     if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
       clearSecurityAccountState();
     } else {
@@ -814,33 +908,30 @@ async function loadRemoteSecurity(): Promise<boolean> {
     console.warn("[security] overview load failed:", cause);
     return false;
   } finally {
-    if (isCurrentSecurityRequest(pageScope, scope, accountKey)) remoteSecurityLoading.value = false;
+    if (isCurrent()) remoteSecurityLoading.value = false;
   }
-}
+});
 
-async function loadRemoteDeletionStatus(): Promise<boolean> {
-  const pageScope = securityPageFence.capture("deletion-status");
-  const scope = captureAccountScope();
-  const accountKey = auth.accountId;
-  if (!isCurrentSecurityRequest(pageScope, scope, accountKey)) return false;
+const loadRemoteDeletionStatus = createSecurityRead("deletion", async (isCurrent) => {
+  const readback = deletionReadback.value;
   deletionStatusCurrent.value = false;
   deletionStatusLoading.value = true;
   try {
     const status = await accountApi.accountDeletionStatus();
-    if (!isCurrentSecurityRequest(pageScope, scope, accountKey)) return false;
+    if (!isCurrent()) return false;
     deletionStatus.value = status;
     deletionStatusCurrent.value = true;
     deletionStatusReadFailed.value = false;
     // The acknowledged request reads back CANCELLED, or a newer application has replaced it (one active
     // application at a time, PRD §4.5.3): either way the old cancellation is over and its own keys are released.
-    const cancelledRequestNo = deletionReadback.value?.cancelledRequestNo;
-    if (cancelledRequestNo && ((status.status === "CANCELLED" && status.requestNo === cancelledRequestNo)
+    const cancelledRequestNo = readback?.cancelledRequestNo;
+    if (deletionReadback.value === readback && cancelledRequestNo && ((status.status === "CANCELLED" && status.requestNo === cancelledRequestNo)
         || (status.status !== "NONE" && status.requestNo !== cancelledRequestNo))) {
       settleSecurityReadback(deletionReadback);
     }
     return true;
   } catch (cause) {
-    if (!isCurrentSecurityRequest(pageScope, scope, accountKey)) return false;
+    if (!isCurrent()) return false;
     if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
       clearSecurityAccountState();
     } else {
@@ -848,9 +939,9 @@ async function loadRemoteDeletionStatus(): Promise<boolean> {
     }
     return false;
   } finally {
-    if (isCurrentSecurityRequest(pageScope, scope, accountKey)) deletionStatusLoading.value = false;
+    if (isCurrent()) deletionStatusLoading.value = false;
   }
-}
+});
 
 // The deletion sheet blocks pull-to-refresh, so a failed read that blocks its submit keeps an in-place retry (03 §3.5.2).
 const deletionReadBlocked = computed(() => remoteApiEnabled && !!deletionWriteUnavailableReason.value
@@ -934,6 +1025,7 @@ function onTwoFactorPassword(e: Event) {
 }
 function onTwoFactorCode(e: Event) {
   twoFactorCode.value = detailVal(e).replace(/\D/g, "").slice(0, 6);
+  if (!twoFactorCodeExpired()) twoFactorCodeError.value = "";
 }
 function onDeletionPassword(e: Event) {
   deletionPassword.value = detailVal(e);
@@ -955,9 +1047,16 @@ function sessionDeviceLabel(s: SessionListItem): string {
   return remoteApiEnabled ? s.deviceName : `${s.deviceName} · ${surfaceLabel(s)}`;
 }
 
-function sessionSecondaryLabel(s: SessionListItem): string {
+// Display only: a device name reads 「品牌 型号 · 系统」 or 「浏览器 · 系统」, and its parts wrap as units (03 §3.6.1).
+// A model code such as SM-A5760 never breaks at its hyphen (non-breaking hyphen U+2011, also in the confirm).
+function deviceNameParts(s: SessionListItem): string[] {
+  return sessionDeviceLabel(s).replace(/-/g, "\u2011").split(" · ");
+}
+
+// Where and when, wrapped as units like the name.
+function sessionSecondaryParts(s: SessionListItem): [string, string] {
   const location = remoteApiEnabled ? s.ip : t.value.security.sessionLocation;
-  return `${location} · ${lastActiveLabel(s.lastActiveMs)}`;
+  return [location, lastActiveLabel(s.lastActiveMs)];
 }
 
 function lastActiveLabel(ms: number | null): string {
@@ -1038,7 +1137,7 @@ async function submitPasswordChange() {
   }
 }
 
-async function toggleTwoFactor(value: boolean) {
+async function toggleTwoFactor(value: boolean, resend = false) {
   if (securityBusy.value || overviewReadback.value) return;
   if (!requireAccountPhone()) return;
   const pageScope = securityPageFence.capture("two-factor");
@@ -1056,7 +1155,7 @@ async function toggleTwoFactor(value: boolean) {
     return;
   }
   if (value === twoFactorEnabled.value) return;
-  if (!value) {
+  if (!value && !resend) {
     const ok = await uiConfirm({
       title: t.value.security.twoFactorDisable,
       message: t.value.security.twoFactorConfirmDisable,
@@ -1084,12 +1183,31 @@ async function toggleTwoFactor(value: boolean) {
     twoFactorChallengeNo.value = challenge.challengeNo;
     twoFactorPhoneMasked.value = challenge.phoneMasked;
     twoFactorCode.value = "";
-    toast.success(t.value.addrRebind.otpSendCta);
+    twoFactorCodeError.value = "";
+    twoFactorPasswordError.value = "";
+    twoFactorResent.value = resend;
+    // The code field and its 「验证码已发送至…」 line are the result; no toast repeats it (03 §3.5.1, review I02).
+    startTwoFactorTimers(challenge.expiresInSeconds);
   } catch (cause) {
     if (!isCurrentSecurityRequest(pageScope, accountScope, accountKey)) return;
-    if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) clearSecurityAccountState();
+    // Only a real session loss (the client's auth kind) ends the account state. A 401 CURRENT_PASSWORD_INVALID is the
+    // server answering this form: the sheet stays open and the answer goes on the password field (03 §3.3).
+    if (cause instanceof ApiError && cause.kind === "auth") clearSecurityAccountState();
     console.warn("[security] 2FA challenge failed:", cause);
-    err.value = securityErrorMessage(cause);
+    if (isApiRefusal(cause, 401, "CURRENT_PASSWORD_INVALID")) {
+      twoFactorPasswordError.value = securityErrorMessage(cause);
+      twoFactorPasswordFocus.value = true;
+    // Any other failed send is an operation failure: one toast above the sheet (03 §3.5.1). The sheet stays open with
+    // the password kept, so 确认 sends the code again.
+    } else {
+      // A failed resend may already have retired the earlier code on the server (it is invalidated before the new one
+      // goes out), so the field stops treating it as valid: it reads expired and resend stays open.
+      if (resend && twoFactorChallengeNo.value) {
+        twoFactorValidUntil = Date.now();
+        tickTwoFactorTimers();
+      }
+      toast.error(securityErrorMessage(cause));
+    }
   } finally {
     if (isCurrentSecurityRequest(pageScope, accountScope, accountKey)) securityBusy.value = false;
   }
@@ -1097,8 +1215,15 @@ async function toggleTwoFactor(value: boolean) {
 
 async function confirmTwoFactorChallenge() {
   if (securityBusy.value || overviewReadback.value || twoFactorTarget.value === null || !twoFactorChallengeNo.value) return;
+  // A sheet reopened on a kept challenge starts with an empty password, as the send step does.
+  if (!twoFactorPassword.value) {
+    twoFactorPasswordError.value = t.value.security.twoFactorPasswordRequired;
+    twoFactorPasswordFocus.value = true;
+    toast.error(t.value.login.errorInvalidPassword);
+    return;
+  }
   if (!/^\d{6}$/.test(twoFactorCode.value)) {
-    err.value = t.value.addrRebind.otpExpired;
+    twoFactorCodeError.value = t.value.login.errorInvalidCode;
     return;
   }
   const pageScope = securityPageFence.capture("two-factor-confirm");
@@ -1116,9 +1241,18 @@ async function confirmTwoFactorChallenge() {
     });
   } catch (cause) {
     if (!isCurrentSecurityRequest(pageScope, accountScope, accountKey)) return;
-    if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) clearSecurityAccountState();
+    // As on send: only the client's auth kind is a session loss; business 401s keep the sheet and its inputs.
+    if (cause instanceof ApiError && cause.kind === "auth") clearSecurityAccountState();
     console.warn("[security] 2FA update failed:", cause);
-    err.value = securityErrorMessage(cause);
+    // A code problem belongs to the field. The server answers wrong and expired alike; a wrong code leaves the challenge
+    // open, so while the code is still valid the field says the code is wrong, after that that it expired. Neither
+    // touches the resend cooldown. A wrong current password goes on its field; other failures stay a toast (03 §3.5.1).
+    if (isApiRefusal(cause, 401, "USER_TWO_FACTOR_OTP_INVALID_OR_EXPIRED") || isApiRefusal(cause, 422, "USER_TWO_FACTOR_OTP_REQUIRED")) {
+      twoFactorCodeError.value = twoFactorCodeExpired() ? t.value.addrRebind.otpExpired : t.value.security.twoFactorCodeWrong;
+    } else if (isApiRefusal(cause, 401, "CURRENT_PASSWORD_INVALID")) {
+      twoFactorPasswordError.value = securityErrorMessage(cause);
+      twoFactorPasswordFocus.value = true;
+    } else toast.error(securityErrorMessage(cause));
   } finally {
     if (isCurrentSecurityRequest(pageScope, accountScope, accountKey)) securityBusy.value = false;
   }
@@ -1130,9 +1264,14 @@ async function handleRevoke(s: SessionListItem) {
   const accountScope = captureAccountScope();
   const accountKey = auth.accountId;
   if (!isCurrentSecurityRequest(pageScope, accountScope, accountKey)) return;
+  // Name the row the user tapped and what ends (03 §3.5): two installs can share a name, network and relative time, so
+  // the exact last-active time tells them apart. The 「·」 never ends a line and the date and time stay together.
   const ok = await uiConfirm({
-    title: t.value.security.sessionRevoke,
-    message: `${t.value.security.sessionRevokeConfirm}\n\n${sessionDeviceLabel(s)} · ${t.value.security.sessionLocation}`,
+    title: t.value.security.sessionRevokeConfirm,
+    message: fmt(t.value.security.sessionRevokeConfirmBody, {
+      device: sessionDeviceLabel(s).replace(/-/g, "\u2011").replace(/ · /g, "\u00A0·\u00A0"),
+      time: formatDisplayDateTime(s.lastActiveMs, dateLocale()).replace(/ /g, "\u00A0"),
+    }),
     danger: true,
     confirmLabel: t.value.security.sessionRevoke,
     owner: securityConfirmOwner,
@@ -1233,7 +1372,7 @@ async function handleDeleteAccount() {
     // 沿用提现记录的在途判据和处理入口。
     if (app.inFlightWithdrawals.length > 0) {
       const view = await uiConfirm({
-        title: t.value.security.deleteAccount,
+        title: t.value.security.deleteAccountBlockedTitle,
         message: t.value.security.deleteAccountBlockedByWithdrawal,
         confirmLabel: t.value.security.deleteAccountViewWithdrawals,
         owner: securityConfirmOwner,
@@ -1250,7 +1389,7 @@ async function handleDeleteAccount() {
     if (lockedPrincipal > 0) {
       const stakingVisible = config.isEnabled("stakingVisible");
       const view = await uiConfirm({
-        title: t.value.security.deleteAccount,
+        title: t.value.security.deleteAccountBlockedTitle,
         message: fmt(stakingVisible ? t.value.security.deleteAccountBlockedByPrincipal : t.value.security.deleteAccountBlockedByHiddenStaking, { principal: formatAmount(lockedPrincipal, "full") }),
         confirmLabel: stakingVisible ? t.value.security.deleteAccountViewStaking : t.value.help.contactSupport,
         owner: securityConfirmOwner,
@@ -1267,7 +1406,7 @@ async function handleDeleteAccount() {
     if (deletionBalanceBlock.value) {
       const hasNex = app.user.nexBalance > 0;
       const view = await uiConfirm({
-        title: t.value.security.deleteAccount,
+        title: t.value.security.deleteAccountBlockedTitle,
         message: fmt(t.value.security.deleteAccountBlockedByBalance, {
           usdt: formatAmount(app.user.usdtBalance, "full"), nex: formatAmount(app.user.nexBalance, "full"),
         }),
@@ -1279,10 +1418,10 @@ async function handleDeleteAccount() {
         && isCurrentSecurityRequest(pageScope, accountScope, accountKey)) toast.error(t.value.ui.navigationFailed);
       return;
     }
+    // Title says the result, one sentence adds the next step; the primary is the solid primary type (03 §3.1, §3.5).
     const ok = await uiConfirm({
-      title: t.value.security.deleteAccount,
-      message: `${t.value.security.deleteAccountSettlementRequirements}\n\n${t.value.security.deleteAccountConfirm}`,
-      danger: true,
+      title: t.value.security.deleteAccountConfirmTitle,
+      message: t.value.security.deleteAccountConfirm,
       confirmLabel: t.value.security.deleteAccount,
       owner: securityConfirmOwner,
     });
@@ -1369,7 +1508,6 @@ async function handleCancelAccountDeletion() {
   const ok = await uiConfirm({
     title: t.value.security.cancelDeletionRequest,
     message: t.value.security.cancelDeletionMessage,
-    danger: true,
     confirmLabel: t.value.security.cancelDeletionRequest,
     cancelLabel: t.value.security.keepDeletionRequest,
     owner: securityConfirmOwner,
@@ -1418,9 +1556,19 @@ async function handleCancelAccountDeletion() {
 function openTwoFactorSheet() {
   if (sessionWriteDisabled.value) return;
   requestedTwoFactor.value = !twoFactorEnabled.value;
+  // A code sent before the sheet was closed still counts while it is valid and for the same switch: the sheet reopens
+  // on its code step and the resend cooldown runs on. Expired, or for the other direction, it starts over.
+  if (twoFactorChallengeNo.value && (twoFactorCodeExpired() || twoFactorTarget.value !== requestedTwoFactor.value)) clearTwoFactorSheet();
   twoFactorSheetOpen.value = true;
 }
+function resendTwoFactorCode() {
+  if (twoFactorTarget.value === null || twoFactorResendLeft.value > 0) return;
+  void toggleTwoFactor(twoFactorTarget.value, true);
+}
 function clearTwoFactorSheet() {
+  stopTwoFactorTimers();
+  twoFactorResent.value = false;
+  twoFactorCodeError.value = "";
   twoFactorSheetOpen.value = false;
   twoFactorCode.value = "";
   twoFactorChallengeNo.value = "";
@@ -1430,7 +1578,18 @@ function clearTwoFactorSheet() {
   twoFactorPasswordError.value = "";
 }
 function closeTwoFactorSheet() {
-  if (!securityBusy.value) clearTwoFactorSheet();
+  if (securityBusy.value) return;
+  // Closing keeps a still-valid challenge (number, phone, resend deadline) for this page and account, so closing and
+  // reopening the sheet cannot skip the 60s resend wait; the password and the typed code are cleared as before.
+  if (twoFactorChallengeNo.value && !twoFactorCodeExpired()) {
+    twoFactorSheetOpen.value = false;
+    twoFactorPassword.value = "";
+    twoFactorPasswordError.value = "";
+    twoFactorCode.value = "";
+    twoFactorCodeError.value = "";
+    return;
+  }
+  clearTwoFactorSheet();
 }
 function closeDeletionSheet() {
   if (securityBusy.value) return;
@@ -1447,14 +1606,6 @@ function openDeletionSheet() {
 watch(twoFactorEnabled, (value) => { if (value === requestedTwoFactor.value) twoFactorSheetOpen.value = false; });
 
 // ── styles ──
-function iconBox(bg: string): CSSProperties {
-  return {
-    width: "40px",
-    height: "40px",
-    borderRadius: "var(--ui-radius-icon)",
-    background: bg,
-  };
-}
 
 // De-carded settings group (form b): filled surface, no border. The first group
 // sits at the global 24px header gap (no top margin); groupGap spaces the rest.
@@ -1477,10 +1628,12 @@ const rowBorderedStyle: CSSProperties = {
   padding: "9.5px 0",
   borderTop: "1px solid var(--v5-border)",
 };
+// Settings rows (password, 2FA, phone) are menu rows: list-title role at 400 (03 §3.5, 10.1).
 const rowLabelStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
-  fontSize: "15px",
-  lineHeight: "20px",
+  fontSize: "var(--ui-type-list-title)",
+  lineHeight: "var(--ui-type-list-title-lh)",
+  fontWeight: 400,
   color: "var(--v5-ink)",
 };
 const rowSubStyle: CSSProperties = {
@@ -1488,6 +1641,21 @@ const rowSubStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontSize: "12px",
   lineHeight: "16px",
+  color: "var(--v5-ink-3)",
+};
+// A device row is a content row, its name over a subtitle: list-title role at 500, the list-subtitle role 4px under it
+// (03 §3.5, 01 §1.3, 10.1). The settings rows above stay menu rows at 400.
+const sessionLabelStyle: CSSProperties = {
+  fontFamily: "var(--font-v5)",
+  fontSize: "var(--ui-type-list-title)",
+  lineHeight: "var(--ui-type-list-title-lh)",
+  fontWeight: "var(--ui-type-list-title-weight)",
+  color: "var(--v5-ink)",
+};
+const sessionMetaStyle: CSSProperties = {
+  marginTop: "4px",
+  fontSize: "var(--ui-type-list-subtitle)",
+  lineHeight: "var(--ui-type-list-subtitle-lh)",
   color: "var(--v5-ink-3)",
 };
 const passwordHintStyle: CSSProperties = { ...rowSubStyle, lineHeight: "16px", whiteSpace: "normal", overflowWrap: "break-word" };
@@ -1519,17 +1687,16 @@ const unavailableValueStyle: CSSProperties = {
   fontSize: "15px",
   color: "var(--v5-ink-4)",
 };
-// Section label (de-card spec): 15/600/ink.
+// Section title role (03 §3.9, 10.1); its tracking is in .security-section-head (01 §1.2).
 const sectionHeadStyle: CSSProperties = {
   marginLeft: "var(--v5-space-5)",
   marginRight: "var(--v5-space-5)",
   marginTop: "var(--v5-space-8)",
   marginBottom: "var(--v5-space-3)",
   fontFamily: "var(--font-v5)",
-  fontSize: "17px",
-  lineHeight: "24px",
-  fontWeight: 600,
-  letterSpacing: "-0.012em",
+  fontSize: "var(--ui-type-section)",
+  lineHeight: "var(--ui-type-section-lh)",
+  fontWeight: "var(--ui-type-section-weight)",
   color: "var(--v5-ink)",
 };
 const pwdFormStyle: CSSProperties = {
@@ -1575,35 +1742,6 @@ const pwdSaveLabelStyle: CSSProperties = {
   fontWeight: "var(--ui-type-button-weight)",
   color: "var(--v5-on-brand)",
 };
-const toggleTrackStyle = computed<CSSProperties>(() => ({
-  position: "relative",
-  width: "44px",
-  height: "26px",
-  borderRadius: "var(--v5-radius-full)",
-  background: displayTwoFactorEnabled.value ? "var(--v5-brand)" : "var(--v5-surface-3)",
-  boxShadow: displayTwoFactorEnabled.value ? "none" : "inset 0 0 0 1px var(--v5-border)",
-
-}));
-const toggleThumbStyle = computed<CSSProperties>(() => ({
-  position: "absolute",
-  top: "3px",
-  left: "3px",
-  width: "20px",
-  height: "20px",
-  borderRadius: "var(--v5-radius-full)",
-  background: "var(--ui-switch-thumb)",
-  boxShadow: "0 1px 3px var(--v5-bg-color-mask)",
-  transform: `translateX(${displayTwoFactorEnabled.value ? 18 : 0}px)`,
-  transition: "transform 200ms ease",
-}));
-const currentBadgeStyle: CSSProperties = {
-  flexShrink: 0,
-  fontFamily: "var(--font-v5)",
-  fontSize: "12px",
-  lineHeight: "16px",
-  fontWeight: 400,
-  color: "var(--v5-success-ink)",
-};
 const revokeBtnStyle: CSSProperties = {
   width: "44px",
   height: "44px",
@@ -1614,20 +1752,17 @@ const revokeAllRowStyle: CSSProperties = {
   minHeight: "52px",
   borderTop: "1px solid var(--v5-border)",
 };
-const revokeAllLabelStyle: CSSProperties = {
-  fontFamily: "var(--font-v5)",
-  fontSize: "var(--ui-type-body)",
-  color: "var(--v5-danger)",
-};
 const loadMoreRowStyle: CSSProperties = { minHeight: "44px", marginTop: "var(--v5-space-1)" };
 const loadMoreLabelStyle: CSSProperties = {
   font: "var(--ui-type-button-weight) var(--ui-type-button)/var(--ui-type-button-lh) var(--font-v5)",
   color: "var(--v5-brand)",
 };
+// Account deletion is a reverse action (user): the page's last row in neutral text and icon; the sheet and its
+// confirm dialog carry the consequence.
 const dangerLabelStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontSize: "var(--ui-type-body)",
-  color: "var(--v5-danger)",
+  color: "var(--v5-ink)",
 };
 
 
@@ -1635,7 +1770,7 @@ const dangerLabelStyle: CSSProperties = {
 
 <style scoped>
 .security-providers { margin-top:18px; margin-bottom:var(--v5-space-6); }
-.security-providers :deep(.oauth-title) { font:600 17px/24px var(--font-v5); margin:0 4px 12px; color:var(--v5-ink); }
+.security-providers :deep(.oauth-title) { font:var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); margin:0 4px 12px; color:var(--v5-ink); }
 .security-providers :deep(.auth-provider) { position:relative; height:88px; min-height:88px; border-radius:18px; background:var(--v5-surface); gap:6px; }
 .security-providers :deep(.auth-provider--linked) { box-shadow:none; }
 :global([data-theme="light"] .security-providers .auth-provider--linked) { box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--v5-success) 55%,transparent); }
@@ -1643,6 +1778,21 @@ const dangerLabelStyle: CSSProperties = {
 .security-phone { margin-top:0!important; border-radius:0 0 22px 22px!important; }
 .security-phone > view:first-child { margin-inline:-16px; padding-inline:16px!important; border-top:1px solid var(--v5-border); }
 .security-session-meta { font-family:var(--font-metric)!important; }
+/* 17–23px titles track -0.01em; the 16px tier below 375 and Chinese take none (01 §1.2). */
+@media (min-width: 375px) { .security-section-head { letter-spacing:-.01em; } }
+.security-section-head:lang(zh) { letter-spacing:0; }
+/* A device row opens nothing, so its name and its IP and time line are never cut (03 §3.6.1): their parts (model,
+   system; IP, time) wrap as units, a part longer than the line wraps between words, and the "·" travels with the part
+   after it. When that part starts a new line, the separator (--sep wide) and its 4px gap fall into the space the line
+   is shifted left by and clipped at, as on the home feed. The revoke button keeps its 44px target beside the wrapped
+   text. The monospaced IP and time line gives its "·" a monospaced cell. */
+.security-session-parts { --sep:4px; display:flex; flex-wrap:wrap; column-gap:var(--v5-space-1); margin-left:calc(-4px - var(--sep)); clip-path:inset(-4px -4px -4px calc(4px + var(--sep))); }
+.security-session-parts > :first-child { margin-left:calc(4px + var(--sep)); }
+.security-session-parts__lead { min-width:0; overflow-wrap:break-word; }
+.security-session-parts__tail { display:inline-flex; gap:var(--v5-space-1); min-width:0; }
+.security-session-parts__tail > :first-child { flex:none; width:var(--sep); text-align:center; }
+.security-session-parts__tail > :last-child { min-width:0; overflow-wrap:break-word; }
+.security-session-parts.security-session-meta { --sep:.6em; }
 .security-providers :deep([data-provider="Google"] .auth-provider__icon) { width:22px; height:22px; flex-basis:22px; }
 .security-providers :deep([data-provider="Google"] svg) { width:22px; height:22px; flex-shrink:0; }
 .security-providers :deep([data-provider="Apple"] .auth-provider__icon) { color:var(--v5-ink); }
@@ -1651,32 +1801,38 @@ const dangerLabelStyle: CSSProperties = {
 .security-providers :deep([data-provider="Telegram"] path) { fill:var(--ui-telegram-brand); }
 .security-providers :deep(.auth-provider--linked)::before { content:""; position:absolute; z-index:1; top:11.5px; right:11.5px; width:11px; height:11px; background:var(--v5-on-brand); mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 5 4.5 9-9.5'/%3E%3C/svg%3E") center/contain no-repeat; }
 .security-credentials { border-radius:22px 22px 0 0!important; }
-.security-phone-icon { flex:none; display:grid; place-items:center; width:36px; height:36px; border-radius:var(--ui-radius-icon); background:var(--v5-tech-cyan-soft); color:var(--v5-tech-cyan); }
 .security-danger { margin-top:var(--v5-space-8)!important; }
+/* While a request is pending the entry row is not tappable, so its label is muted and it has no chevron. */
+.security-danger-label--pending { color:var(--v5-ink-3)!important; }
+/* In the card the submitted reason is a divided row, not a filled box (the box stays for the retry form in the sheet). */
+.security-danger .security-danger-reason { padding:12px 0 14px; border-radius:0; background:transparent; border-top:1px solid var(--v5-border); }
+/* The M button's 44px hit area adds 2px above and below its 40px surface, so 14px here leaves the card's 16px inset. */
+.security-danger-actions { display:flex; justify-content:flex-end; padding-bottom:14px; }
 .security-sheet-form { display:flex; flex-direction:column; gap:var(--v5-space-3); }
 .security-sheet-form input { box-sizing:border-box; min-width:0; }
-.security-sheet-form .nx-button { flex:1; }
-.security-sheet-note { font-size:13px; line-height:20px; color:var(--v5-ink-3); }
+/* In-sheet text buttons (restart, retry) sit on the fields' left line; their 44px hit area stays (03 §3.1). */
+.security-sheet-form > .security-sheet-text-action { align-self:flex-start; margin-left:-8px; }
+/* Field name above its input: 4px apart, field-name role in ink-3 (01 §1.1.1, §1.3; 03 §3.3). */
+.security-field { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.security-2fa-resend { display:flex; justify-content:flex-end; }
+.security-field__label { min-width:0; color:var(--v5-ink-3); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+/* Sheet body copy uses the short-body role (10 §10.1: 弹层正文). */
+.security-sheet-note { font:var(--ui-type-body-weight) var(--ui-type-body)/var(--ui-type-body-lh) var(--font-v5); color:var(--v5-ink-2); }
 /* A failed policy read that blocks sending: reason under the send button in 辅助色, retry as a text button on the right (03 §3.1, §3.5.2). */
 .security-policy-blocked { display:flex; align-items:center; gap:12px; margin-top:-4px; }
 .security-deletion-blocked { margin:0 0 8px; }
 .security-policy-blocked__copy { flex:1; min-width:0; font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color:var(--v5-ink-3); overflow-wrap:break-word; }
-.security-reason-field, .security-reason-sent { display:flex; flex-direction:column; gap:6px; min-width:0; }
-.security-reason-sent { padding:12px; border-radius:8px; background:var(--v5-surface-2); }
+.security-reason-field { display:flex; flex-direction:column; gap:6px; min-width:0; }
 .security-reason-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; min-width:0; }
-.security-reason-label { min-width:0; font:600 13px/18px var(--font-v5); color:var(--v5-ink-2); }
+.security-reason-label { min-width:0; font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color:var(--v5-ink-3); }
 .security-reason-count { flex:none; font:500 12px/16px var(--font-jet-mono); color:var(--v5-ink-3); }
 .security-reason-count--over { color:var(--v5-danger); }
-.security-reason-lock { flex:none; align-self:center; color:var(--v5-ink-3); }
 .security-reason-input { display:block; box-sizing:border-box; width:100%; height:88px; padding:10px 12px; border-radius:8px; background:var(--v5-surface-2); font-family:var(--font-v5); font-size:var(--ui-type-input); line-height:20px; color:var(--v5-ink); overflow-wrap:break-word; }
 .security-reason-input[aria-invalid="true"] { box-shadow:inset 0 0 0 1px var(--v5-danger); }
 .security-reason-input:focus-within { outline:2px solid var(--v5-brand); outline-offset:2px; }
 .security-reason-ph { color:var(--v5-ink-4); }
 /* uni's textarea placeholder breaks anywhere; keep whole words (decision 8). */
 .security-reason-input :deep(.uni-textarea-placeholder) { word-break:normal; overflow-wrap:break-word; }
-.security-reason-sent__text { font:400 14px/20px var(--font-v5); color:var(--v5-ink); white-space:pre-wrap; overflow-wrap:anywhere; }
-.security-reason-sent__text--empty { color:var(--v5-ink-3); }
-.security-reason-hint { font-size:12px; line-height:16px; color:var(--v5-ink-3); }
 .security-debt-support { display:flex; align-items:center; justify-content:center; min-height:44px; margin-top:8px; padding:0 12px; border-radius:var(--v5-radius-full); font:400 14px/20px var(--font-v5); color:var(--v5-ink-2); text-decoration:underline; text-underline-offset:3px; }
 .security-debt-support:active { opacity:.7; }
 .security-debt-support:focus-visible { outline:2px solid var(--v5-brand); outline-offset:2px; }
@@ -1687,7 +1843,6 @@ const dangerLabelStyle: CSSProperties = {
 .security-providers :deep(.auth-provider-grid) { gap:var(--v5-space-2); }
 .security-providers :deep(.auth-provider__label) { font-size:13px; line-height:18px; color:var(--v5-ink); }
 .security-providers :deep(.auth-provider--linked .auth-provider__status) { color:var(--v5-success-ink); line-height:16px; }
-.security-phone-icon { width:40px; height:40px; }
 </style>
 
 

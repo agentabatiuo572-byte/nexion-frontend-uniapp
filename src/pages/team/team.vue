@@ -33,14 +33,16 @@
 
         <!-- My V-rank summary -->
         <!-- Badge, the gap to the next rank and one bar per next-rank condition. -->
-        <view class="nx-team-rank-link team-rank" role="link" tabindex="0" :aria-label="t.team.rankBenefits" @click="go('/pages/team/rank')" @keydown.enter.prevent="go('/pages/team/rank')">
-          <view class="team-rank__header"><text class="team-rank__title">{{ designCopy.myRank }}</text><view class="team-rank__chev" aria-hidden="true"><NxIcon name="chevron-right" /></view></view>
+        <view class="nx-team-rank-link team-rank" :class="{ 'team-rank--bare': !rankBars.length }" role="link" tabindex="0" :aria-label="t.team.rankBenefits" @click="go('/pages/team/rank')" @keydown.enter.prevent="go('/pages/team/rank')">
+          <view class="team-rank__header"><text class="team-rank__title">{{ t.myRank.g1Title }}</text><view class="team-rank__chev" aria-hidden="true"><NxIcon name="chevron-right" /></view></view>
+          <!-- G1: badge and level centred, the gap line under them, then one shared .nx-progress per next-rank condition. -->
           <view class="team-rank__identity">
-            <TeamRankEmblem v-if="!visibility.hidden && rankReadable" :rank="remoteApiEnabled ? selectedRank : myRank" :size="52" />
-            <view class="team-rank__copy"><text class="team-rank__level">{{ visibility.mask(myRankDisplay) }}</text><text class="team-rank__hint">{{ visibility.mask(rankGapText) }}</text></view>
+            <TeamRankEmblem v-if="!visibility.hidden && rankReadable" :rank="remoteApiEnabled ? selectedRank : myRank" :size="44" />
+            <text class="team-rank__level">{{ visibility.mask(myRankDisplay) }}</text>
           </view>
+          <text class="team-rank__hint">{{ visibility.mask(rankGapText) }}</text>
           <view v-if="rankBars.length" ref="rankBarsEl" class="team-rank__bars" aria-hidden="true">
-            <view v-for="(bar, index) in rankBars" :key="bar.key" class="team-rank__bar"><text>{{ bar.label }}</text><view class="team-rank__track"><view :style="{ width: rankBarsInView === false || visibility.hidden || bar.percent === null ? '0%' : `${bar.percent}%`, transition: rankBarsInView === false ? 'none' : PROGRESS_GROW_TRANSITION, transitionDelay: rankBarsInView === false ? '0ms' : vizStagger(index) }" /></view></view>
+            <template v-for="(bar, index) in rankBars" :key="bar.key"><text class="team-rank__label">{{ bar.label }}</text><view class="nx-progress" :aria-valuenow="visibility.hidden || bar.percent === null ? undefined : rankBarsInView === false ? 0 : bar.percent"><view class="nx-progress__fill" :style="{ width: rankBarsInView === false || visibility.hidden || bar.percent === null ? '0%' : `${bar.percent}%`, transition: rankBarsInView === false ? 'none' : PROGRESS_GROW_TRANSITION, transitionDelay: rankBarsInView === false ? '0ms' : vizStagger(index) }" /></view></template>
           </view>
         </view>
 
@@ -53,7 +55,7 @@
           <view class="team-section-head"><text class="team-section-title">{{ designCopy.rewardsSection }}</text><text class="team-section-meta">{{ periodLabel }}</text></view>
           <view ref="bentoEl" class="team-bento nx-viz-motion">
             <view class="nx-team-leaderboard-link team-bento__card team-bento__card--wide team-bento__card--gold" role="link" tabindex="0" @click="go('/pages/team/leaderboard')" @keydown.enter.prevent="go('/pages/team/leaderboard')">
-              <view class="team-bento__head"><view class="team-bento__icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22M18 2H6v7a6 6 0 0 0 12 0z" /></svg></view><svg class="team-bento__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></view>
+              <view class="team-bento__head"><NxIconTile tone="amber" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22M18 2H6v7a6 6 0 0 0 12 0z" /></svg></NxIconTile><svg class="team-bento__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></view>
               <view class="team-bento__podium" aria-hidden="true"><view v-for="(bar, index) in PODIUM_BARS" :key="index" :style="{ height: bentoInView === false ? '0px' : `${bar.height}px`, transition: bentoInView === false ? 'none' : VIZ_GROW_HEIGHT_TRANSITION, transitionDelay: bentoInView === false ? '0ms' : vizStagger(bar.order) }" /></view>
               <view class="team-bento__foot">
                 <text class="team-bento__headline">{{ t.teamV3.leaderboardCard.subtitle }}</text>
@@ -61,9 +63,9 @@
               </view>
             </view>
             <view class="nx-team-royalty-network-link team-bento__card team-bento__card--brand" role="button" tabindex="0" :aria-label="t.teamV3.sevenLayerNetwork" @click="openReferralNetwork" @keydown.enter.prevent="openReferralNetwork">
-              <view class="team-bento__head"><view class="team-bento__icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg></view><svg class="team-bento__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></view>
+              <view class="team-bento__head"><NxIconTile tone="sky" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg></NxIconTile><svg class="team-bento__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></view>
               <view v-if="memberInitials.length" class="team-bento__avatars" aria-hidden="true">
-                <text v-for="(initial, index) in memberInitials" :key="index" class="team-bento__avatar">{{ initial }}</text>
+                <text v-for="(initial, index) in memberInitials" :key="index" class="team-bento__avatar"><text :class="{ 'nx-avatar-letter': index < 3 }">{{ initial }}</text></text>
               </view>
               <view class="team-bento__foot">
                 <text class="team-bento__value team-bento__value--count">{{ visibility.mask(totalMembersCountText) }}<text v-if="locale.code === 'zh' && !visibility.hidden" class="team-bento__unit">人</text></text>
@@ -71,15 +73,15 @@
               </view>
             </view>
             <view class="nx-team-binary-link team-bento__card team-bento__card--cyan" role="link" tabindex="0" @click="go('/pages/team/binary')" @keydown.enter.prevent="go('/pages/team/binary')">
-              <view class="team-bento__head"><view class="team-bento__icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4.5 13.5H11l-1 8.5L19.5 10H13z" /></svg></view><svg class="team-bento__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></view>
+              <view class="team-bento__head"><NxIconTile tone="device" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4.5 13.5H11l-1 8.5L19.5 10H13z" /></svg></NxIconTile><svg class="team-bento__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></view>
               <view v-if="binary && !visibility.hidden" class="team-bento__split" aria-hidden="true"><view :style="{ width: bentoInView === false ? '0%' : `${binarySplit.left}%`, transition: bentoInView === false ? 'none' : PROGRESS_GROW_TRANSITION }" /><view :style="{ width: bentoInView === false ? '0%' : `${binarySplit.right}%`, transition: bentoInView === false ? 'none' : PROGRESS_GROW_TRANSITION, transitionDelay: bentoInView === false ? '0ms' : vizStagger(1) }" /></view>
               <view class="team-bento__foot">
-                <text v-if="binaryAmountParts && !visibility.hidden" class="team-bento__value team-bento__amount nx-num-amount"><text class="team-bento__currency">{{ binaryAmountParts.prefix }}</text>{{ binaryAmountParts.integer }}<text class="team-bento__fraction">.{{ binaryAmountParts.fraction }}</text></text><text v-else class="team-bento__value team-bento__amount nx-num-amount">{{ visibility.mask(binaryMatchText) }}</text>
-                <text class="team-bento__caption">{{ designCopy.twoGroupRewards }} · <text class="team-bento__muted">{{ designCopy.estimated }}</text></text>
+                <text v-if="binarySettlementNotDue" class="team-bento__status">{{ t.binary.settlesOnPayoutDay }}</text><text v-else-if="binaryAmountParts && !visibility.hidden" class="team-bento__value team-bento__amount nx-num-amount" :class="binaryAmountSize">{{ binaryAmountParts[0] }}<text v-if="binaryAmountParts[1]" class="team-bento__fraction">.{{ binaryAmountParts[1] }}</text><text class="team-bento__amount-unit">&nbsp;USDT</text></text><text v-else class="team-bento__value team-bento__amount nx-num-amount">{{ visibility.mask(binaryMatchText) }}</text>
+                <text class="team-bento__caption">{{ designCopy.twoGroupRewards }}<template v-if="!binarySettlementNotDue"> ·&nbsp;<text class="team-bento__muted">{{ designCopy.estimated }}</text></template></text>
               </view>
             </view>
             <view class="nx-team-leadership-pool-link team-bento__card team-bento__card--wide team-bento__card--violet" role="link" tabindex="0" @click="go('/pages/team/leadership-pool')" @keydown.enter.prevent="go('/pages/team/leadership-pool')">
-              <view class="team-bento__head"><view class="team-bento__icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zM5 20h14" /></svg></view><svg class="team-bento__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></view>
+              <view class="team-bento__head"><NxIconTile tone="purple" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zM5 20h14" /></svg></NxIconTile><svg class="team-bento__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></view>
               <view class="team-bento__pool">
                 <view class="team-bento__foot">
                   <view class="team-estimate"><text v-if="leadershipPoolUnlocked && remotePoolReadable" class="team-estimate__label">{{ designCopy.estimated }}</text><text v-if="poolAmountParts && !visibility.hidden" class="team-bento__value team-bento__amount nx-num-amount"><text class="team-bento__currency">{{ poolAmountParts.prefix }}</text>{{ poolAmountParts.integer }}<text class="team-bento__fraction">.{{ poolAmountParts.fraction }}</text></text><text v-else class="team-bento__value team-bento__amount nx-num-amount">{{ visibility.mask(leadershipPoolPrimary) }}</text></view>
@@ -108,11 +110,13 @@
 
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import { readTabSnapshot, tabSnapshotPeriodCurrent } from "@/lib/tab-first-screen-snapshot";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useScrollGrowProgress, PROGRESS_GROW_TRANSITION, VIZ_GROW_HEIGHT_TRANSITION, VIZ_RING_TRANSITION, vizStagger } from "@/composables/use-scroll-grow-progress";
 import { runPassiveTabRead, invalidatePassiveTabRead, passiveTabReadScope } from "@/lib/passive-tab-read";
 import { formatUsd, formatUsdOverviewParts } from "@/lib/usd-display";
+import { formatFinanceAmount } from "@/lib/finance-amount-display";
 import { formatComputePoints, sumComputePoints } from "@/i18n/compute-points";
 import ReferralProgress from '@/components/promotion/referral-progress.vue';
 import { navTo } from "@/lib/route";
@@ -137,7 +141,7 @@ import { useNetwork } from "@/store/network";
 import { useCommission } from "@/store/commission";
 import { useLeadershipPool } from "@/store/leadership-pool";
 import { apiRuntimeConfig, remoteApiEnabled, teamInsightsApi, teamQuotaApi } from "@/api/runtime";
-import { productCatalogState, productCatalogDisplayProof, productCatalogPresentation, isProductCatalogDisplayCurrent } from "@/store/product-catalog";
+import { productCatalogState, productCatalogDisplayProof, productCatalogPresentation, isProductCatalogDisplayCurrent, refreshProductCatalog } from "@/store/product-catalog";
 import type { CanonicalBinaryState } from "@/api/commission-config-api";
 import type { TeamCommissionSnapshot, TeamLeadershipPoolSnapshot } from "@/api/team-insights-api";
 import { leadershipPoolFailureState } from "@/lib/leadership-pool-state";
@@ -165,7 +169,7 @@ const rankPresentation = ref<number | null>(null);
 const displayLedger = computed(() => ledgerPresentation.value ?? readTabSnapshot("commission"));
 const networkDisplaySnapshot = computed(() => networkReadable.value ? null : readTabSnapshot("network"));
 const selectedRank = computed(() => rankPresentation.value ?? readTabSnapshot("rank")?.rank ?? null);
-const binaryPresentation = ref<Pick<CanonicalBinaryState, "estimatedAmountUsdt" | "trackA" | "trackB"> | null>(null);
+const binaryPresentation = ref<Pick<CanonicalBinaryState, "estimatedAmountUsdt" | "trackA" | "trackB" | "blockedReason"> | null>(null);
 const displayEnvironmentInvalidated = ref(false);
 watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => { displayEnvironmentInvalidated.value = true; }, { flush: "sync" });
 const displayCatalogValid = computed(() => !displayEnvironmentInvalidated.value && productCatalogDisplayProof.value !== null
@@ -210,12 +214,14 @@ watch(() => {
   const snapshot = productCatalogPresentation.value;
   return snapshot && JSON.stringify([snapshot.source, snapshot.serverCanonical, snapshot.sourceEnvironment, snapshot.runId, snapshot.products.map(({ imageUrl: _imageUrl, ...product }) => product)]);
 }, () => { binaryPresentation.value = null; }, { flush: "sync" });
-watch([displayCatalogValid, () => commission.binaryStatus, () => commission.binarySnapshot], () => {
-  if (commission.binaryStatus === "error") { binaryPresentation.value = null; return; }
+watch([displayCatalogValid, () => commission.binaryStatus, () => commission.binarySnapshot, () => commission.binaryTransientFailure], () => {
+  // A temporary read failure keeps the confirmed snapshot (03 §3.4); a refusal clears it.
   const snapshot = commission.binarySnapshot;
-  if (!displayCatalogValid.value || commission.binaryStatus !== "ready" || !snapshot) return;
-  const { estimatedAmountUsdt, trackA, trackB } = snapshot;
-  binaryPresentation.value = { estimatedAmountUsdt, trackA, trackB };
+  const retained = commission.binaryStatus === "error" && commission.binaryTransientFailure;
+  if (!snapshot || (commission.binaryStatus === "error" && !retained)) { binaryPresentation.value = null; return; }
+  if (!displayCatalogValid.value || (commission.binaryStatus !== "ready" && !retained)) return;
+  const { estimatedAmountUsdt, trackA, trackB, blockedReason } = snapshot;
+  binaryPresentation.value = { estimatedAmountUsdt, trackA, trackB, blockedReason };
 }, { immediate: true, flush: "sync" });
 watch([displayCatalogValid, () => commission.eventsStatus, () => commission.eventsEvidence, () => network.remoteStatus, () => network.remoteTransientFailure, () => commission.eventsTransientFailure], () => {
   if (ledgerStrictFailure.value) { ledgerPresentation.value = null; return; }
@@ -254,34 +260,31 @@ const rankProgress = computed(() => teamRankProgress({
 const rankGapText = computed(() => {
   if (!rankReadable.value) return designCopy.value.benefitsAndRewards;
   const snapshot = !vrank.remoteReady ? readTabSnapshot("rank") : null;
-  if (snapshot) return snapshot.next === null ? t.value.home.rankTopTier
-    : `${fmt(auditCopy.value.toRank, { rank: `V${snapshot.next}` })}${locale.code === "zh" ? " " : " · "}${fmt(auditCopy.value.remainingConditions, { n: snapshot.missing })}`;
+  const underReview = (rank: number) => `${fmt(t.value.myRank.g2Toward, { r: `V${rank}` })} · ${t.value.myRank.reviewTag}`;
+  if (snapshot) return snapshot.next === null ? t.value.myRank.topRank
+    : snapshot.reviewPending ? underReview(snapshot.next)
+    : fmt(t.value.myRank.gapTag, { r: `V${snapshot.next}`, n: snapshot.missing });
   const next = rankProgress.value.next;
-  if (!next) return t.value.home.rankTopTier;
-  return `${fmt(auditCopy.value.toRank, { rank: `V${next.v}` })}${locale.code === "zh" ? " " : " · "}${fmt(auditCopy.value.remainingConditions, { n: rankProgress.value.missing.length })}`;
+  if (!next) return t.value.myRank.topRank;
+  return rankProgress.value.reviewPending ? underReview(next.v)
+    : fmt(t.value.myRank.gapTag, { r: `V${next.v}`, n: rankProgress.value.unmetCount });
 });
 // One short bar per condition of the next rank; unknown progress keeps an empty track.
 const rankBars = computed(() => {
   const next = rankProgress.value.next;
   if (!rankReadable.value) return [];
-  const short = ({
-    zh: { selfComputePoints: "自购", directRefs: "好友", teamComputePoints: "团队" },
-    en: { selfComputePoints: "Self", directRefs: "Friends", teamComputePoints: "Team" },
-    vi: { selfComputePoints: "Cá nhân", directRefs: "Bạn bè", teamComputePoints: "Nhóm" },
-    id: { selfComputePoints: "Beli sendiri", directRefs: "Teman", teamComputePoints: "Tim" },
-    ms: { selfComputePoints: "Sendiri", directRefs: "Rakan", teamComputePoints: "Pasukan" },
-    fil: { selfComputePoints: "Sarili", directRefs: "Kaibigan", teamComputePoints: "Team" },
-    ru: { selfComputePoints: "Свои покупки", directRefs: "Друзья", teamComputePoints: "Команда" },
-    kk: { selfComputePoints: "Жеке", directRefs: "Достар", teamComputePoints: "Команда" },
-    uz: { selfComputePoints: "Shaxsiy", directRefs: "Doʻstlar", teamComputePoints: "Jamoa" },
-  })[uiLocale(locale.code)];
+  const copy = t.value.myRank;
+  const short = { selfComputePoints: copy.g1Self, directRefs: copy.g1Buy, teamComputePoints: copy.g1Team };
+  const label = (kind: keyof typeof short | "vDownlines", vLevel?: number) => kind === "vDownlines" ? fmt(copy.g1Lead, { r: `V${vLevel}` }) : short[kind];
   const snapshot = !vrank.remoteReady ? readTabSnapshot("rank") : null;
-  if (snapshot) return snapshot.bars.map(row => ({ key: row.key, label: row.kind === "vDownlines" ? `V${row.vLevel}` : short[row.kind], percent: row.percent }));
+  // Board order (DESIGN G1): own compute, team compute, buyers, then the V{n}+ count.
+  const order = { selfComputePoints: 0, teamComputePoints: 1, directRefs: 2, vDownlines: 3 };
+  if (snapshot) return [...snapshot.bars].sort((a, b) => order[a.kind] - order[b.kind]).map(row => ({ key: row.key, label: label(row.kind, row.vLevel ?? undefined), percent: row.percent }));
   if (!next) return [];
-  return rankProgress.value.rows.filter(row => row.tier === next.v).map(row => ({
+  return rankProgress.value.rows.filter(row => row.tier === next.v).sort((a, b) => order[a.kind] - order[b.kind]).map(row => ({
     key: row.key,
-    label: row.kind === "vDownlines" ? `V${row.vLevel}` : short[row.kind],
-    percent: row.status === "unknown" ? null : row.required === 0 ? 100 : Math.min(100, Math.round(row.current! / row.required * 100)),
+    label: label(row.kind, row.vLevel),
+    percent: row.status === "unknown" ? null : Math.min(100, Math.round(row.current! / row.required * 100)),
   }));
 });
 const { elRef: rankBarsEl, inView: rankBarsInView } = useScrollGrowProgress();
@@ -313,7 +316,7 @@ const ledger = computed(() => {
     if (e.status === "unlocked") uU += e.amountUSDT;
     if (e.status === "cooling") cU += e.amountUSDT;
     tU += e.amountUSDT;
-    if (e.kind === "direct_purchase" || e.kind === "direct_device_earning" || (e.kind === "unilevel" && e.layer === 1)) dU += e.amountUSDT;
+    if (e.layer === 1 && (e.kind === "direct_purchase" || e.kind === "direct_device_earning" || e.kind === "unilevel")) dU += e.amountUSDT;
     else eU += e.amountUSDT;
   }
   if (remoteApiEnabled) {
@@ -351,8 +354,16 @@ const binary = computed(() => {
   const match = Math.min(Math.min(L / 30, R / 30) * 0.1, 5000);
   return { binaryMatch: match, leftVol: L, rightVol: R };
 });
+const binarySettlementNotDue = computed(() => binaryPresentation.value?.blockedReason === "F3_SETTLEMENT_NOT_DUE");
 const binaryMatchText = computed(() => binary.value === null ? "—" : formatUsd(binary.value.binaryMatch));
-const binaryAmountParts = computed(() => binary.value === null ? null : formatUsdOverviewParts(binary.value.binaryMatch));
+// A non-zero estimate under 0.01 reads "<0.01", never 0.00; a true zero stays 0.00.
+const binaryAmountParts = computed(() => binary.value === null ? null
+  : (binary.value.binaryMatch > 0 && binary.value.binaryMatch < 0.01 ? "<0.01" : formatFinanceAmount(binary.value.binaryMatch)).split("."));
+// Long amounts step down so the full amount and its unit stay on one line in the half-width card at 360 (01 §1.2).
+const binaryAmountSize = computed(() => {
+  const length = binaryAmountParts.value?.join(".").length ?? 0;
+  return length >= 12 ? "team-bento__amount--longest" : length >= 10 ? "team-bento__amount--longer" : length >= 8 ? "team-bento__amount--long" : "";
+});
 
 const myVotes = computed(() => remoteApiEnabled ? remotePool.value?.myVotes ?? 0 : pool.myVotes(vrank.myRank));
 const leadershipUnlockRank = computed(() => remoteApiEnabled ? remotePool.value?.unlockRank ?? 3 : 3);
@@ -365,7 +376,7 @@ const leadershipPoolPrimary = computed(() =>
 );
 const poolAmountParts = computed(() => !remotePoolReadable.value ? null : formatUsdOverviewParts(leadershipPoolUnlocked.value ? projectedPayout.value : leadershipPoolTotal.value));
 const leadershipPoolLineA = computed(() =>
-  !remotePoolReadable.value ? (remotePoolState.value === "hold" ? t.value.pool.settlementHoldShort : remotePoolState.value === "loading" ? t.value.pool.loading : "—") : leadershipPoolUnlocked.value ? `${visibility.mask(myVotes.value)} ${t.value.teamV3.votes}` : `V${leadershipUnlockRank.value}`,
+  !remotePoolReadable.value ? (remotePoolState.value === "hold" ? t.value.pool.settlementHoldShort : remotePoolState.value === "loading" ? t.value.pool.loading : "—") : leadershipPoolUnlocked.value ? `${visibility.mask(myVotes.value)}\u00A0${t.value.teamV3.votes}` : `V${leadershipUnlockRank.value}`,
 );
 const poolThisWeekText = computed(() => {
   const rate = remoteApiEnabled ? remotePool.value?.injectRate : 0.05;
@@ -413,7 +424,7 @@ let releaseActiveRefresh = () => {};
 async function refreshVisibleTeam() {
   if (!remotePoolVisible || !remoteApiEnabled) return;
   await Promise.allSettled([
-    vrank.remoteError ? undefined : vrank.ensureCanonicalVRank(), commission.ensureCanonicalBinary(),
+    vrank.remoteError ? undefined : vrank.ensureCanonicalVRank(), commission.binaryStatus === "error" ? undefined : commission.ensureCanonicalBinary(),
     commission.eventsStatus === "error" ? undefined : commission.ensureCanonicalEvents(),
     network.remoteStatus === "error" ? undefined : network.ensureCanonicalNetwork(),
     referralRewards.error ? undefined : referralRewards.ensure(), refreshRemotePool(), refreshQuotaEntry(),
@@ -617,8 +628,11 @@ watch([pendingShareIntent, invitePageVisible, inviteCard, () => referralRewards.
 const teamSummaryStatus = computed(() => remoteApiEnabled ? network.remoteStatus : "ready");
 // Shared card and sheet readers recover once per source on the Team page.
 const recoveryConfig = useConfig();
-useAutoRecovery({ failed: () => remoteApiEnabled && network.remoteStatus === "error", retry: () => network.refreshCanonicalNetwork() });
+useAutoRecovery({ failed: () => remoteApiEnabled && network.remoteStatus === "error", retry: () => network.refreshCanonicalNetwork(), retryNotBefore: network.retryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents() });
+useAutoRecovery({ failed: () => remoteApiEnabled && commission.binaryStatus === "error", retry: () => commission.refreshCanonicalBinary() });
+// Every card here waits for a current catalogue proof; a cold failure must recover it, or recovered reads never show.
+useAutoRecovery({ failed: () => remoteApiEnabled && productCatalogState.status === "error", retry: () => refreshProductCatalog(true) });
 useAutoRecovery({ failed: () => remoteApiEnabled && !!vrank.remoteError, retry: () => vrank.refreshCanonicalVRank() });
 const inviteRulesOpen = () => inviteCard.value?.rulesOpen === true;
 useAutoRecovery({
@@ -637,18 +651,21 @@ useAutoRecovery({
 </script>
 
 <style scoped>
+/* G1 (DESIGN G1, 01 §1.3, 03 §3.6): solid card, card-title role, badge 44 + level in the metric role, centred gap line,
+   label column as wide as the longest label so every .nx-progress starts on one line. */
 .team-rank { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: var(--v5-space-2); min-width: 0; min-height: 176px; box-sizing: border-box; padding: var(--ui-space-inset); border-radius: 24px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
+:global([data-theme="light"]) .team-rank { box-shadow: inset 0 0 0 1px var(--v5-border), var(--v5-glass-shadow); }
 .team-rank__header { display: flex; align-items: center; justify-content: space-between; min-height: 24px; gap: 4px; }
-.team-rank__title { font: 600 14px/20px var(--font-v5); }
-.team-rank__chev { font-size: 18px; color: var(--v5-ink-4); }
-.team-rank__identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.team-rank__copy { display: flex; flex-direction: column; min-width: 0; }
-.team-rank__level { font: 700 22px/26px var(--font-metric); color: var(--v5-brand); }
-.team-rank__hint { font: 400 11px/14px var(--font-v5); color: var(--v5-ink-3); overflow-wrap: anywhere; }
-.team-rank__bars { display: flex; flex-direction: column; gap: 6px; margin-top: auto; }
-.team-rank__bar { display: grid; grid-template-columns: minmax(28px, max-content) minmax(0, 1fr); align-items: center; gap: 6px; font: 400 10px/12px var(--font-v5); color: var(--v5-ink-3); }
-.team-rank__track { height: 4px; overflow: hidden; border-radius: 999px; background: var(--v5-surface-3); }
-.team-rank__track > view { height: 100%; border-radius: 999px; background: var(--v5-brand); }
+.team-rank__title { min-width: 0; font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); color: var(--v5-ink); }
+.team-rank__chev { display: grid; flex: none; font-size: 18px; color: var(--v5-ink-4); }
+.team-rank__identity { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; }
+/* 没有进度条时（V8，或条件全部未知）徽章和说明居中，下半不空（04.3 双卡平衡）。 */
+.team-rank--bare { justify-content: center; }
+.team-rank--bare .team-rank__header { position: absolute; left: var(--ui-space-inset); right: var(--ui-space-inset); top: var(--ui-space-inset); }
+.team-rank__level { font: var(--ui-type-metric-value-weight) var(--ui-type-metric-value)/var(--ui-type-metric-value-lh) var(--font-metric); color: var(--v5-brand); font-variant-numeric: tabular-nums; }
+.team-rank__hint { margin-top: -4px; align-self: center; text-align: center; font: 400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); overflow-wrap: break-word; }
+.team-rank__bars { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 6px 8px; margin-top: auto; }
+.team-rank__label { font: 400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); white-space: nowrap; }
 .team-overview-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--ui-space-inline); align-items: stretch; }
 .team-rank:focus-visible, .team-tool:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
 .team-rank__status { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px; font: 400 12px/1.4 var(--font-v5); color: var(--v5-ink-3); }
@@ -660,7 +677,7 @@ useAutoRecovery({
 .team-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--ui-space-inline); }
 .team-section-meta { font: 400 12px/1.4 var(--font-v5); color: var(--v5-ink-3); }
 .team-estimate { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
-.team-estimate__label { font: 400 11px/1.4 var(--font-v5); color: var(--v5-ink-3); }
+.team-estimate__label { font: 400 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 /* Reward cards (P-41): flat surface with a faint accent tint, accent icon and a mini visual. */
 .team-bento { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-space-inline); }
 .team-bento__card { --accent: var(--v5-brand); position: relative; display: flex; flex-direction: column; gap: var(--ui-space-inline); min-width: 0; min-height: 168px; box-sizing: border-box; padding: var(--ui-space-inset); overflow: hidden; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
@@ -671,7 +688,6 @@ useAutoRecovery({
 .team-bento__card--violet { --accent: var(--v5-nex); }
 .team-bento__card:focus-visible, .team-tool:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
 .team-bento__head { display: flex; align-items: center; justify-content: space-between; }
-.team-bento__icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); }
 .team-bento__chev { color: var(--v5-ink-4); }
 .team-bento__foot { display: flex; flex-direction: column; gap: 2px; margin-top: auto; min-width: 0; }
 .team-bento__headline { font: 600 var(--ui-type-hero-title)/var(--ui-type-hero-title-lh) var(--font-v5); }
@@ -679,11 +695,19 @@ useAutoRecovery({
 .team-bento__amount { font-family: var(--font-amount); }
 .team-bento__value--count { font-size: 28px; line-height: 34px; }
 .team-bento__unit { margin-left: 6px; font: 400 13px/1 var(--font-v5); color: var(--v5-ink-3); }
+.team-bento__status { font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); color: var(--v5-ink); overflow-wrap: break-word; }
 .team-bento__currency { font-size: 14px; }
+/* Long amounts step down so the number and its unit stay on one line in a half-width card at 360 (01 §1.2):
+   from 1,000.00 the card-figure role, from 100,000.00 the inline-figure role, from 1,000,000.00 the meta role. */
+.team-bento__amount--long { font-size: var(--ui-type-card-figure); }
+.team-bento__amount--longer { font-size: var(--ui-type-inline-figure); }
+.team-bento__amount--longest { font-size: var(--ui-type-meta); }
+.team-bento__amount-unit { font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); letter-spacing: 0; color: var(--v5-ink-3); }
 .team-bento__fraction { color: var(--v5-ink-3); }
-.team-bento__caption { font: 500 var(--ui-type-description)/18px var(--font-v5); color: var(--v5-ink); }
+/* The caption names the figure above it: auxiliary description role, 400, muted (10 §10.1; 01 §1.1.1 pairing 1). */
+.team-bento__caption { font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); }
 .team-bento__muted { color: var(--v5-ink-3); }
-.team-bento__meta { font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); overflow-wrap: anywhere; }
+.team-bento__meta { font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); overflow-wrap: break-word; }
 .team-bento__podium { position: absolute; right: var(--ui-space-inset); bottom: 14px; display: flex; align-items: flex-end; gap: var(--v5-space-1); }
 .team-bento__podium > view { width: 22px; border-radius: 6px 6px 2px 2px; }
 .team-bento__card--gold { display: grid; grid-template-columns: minmax(0, 1fr) 74px; gap: var(--v5-space-3); }
@@ -696,6 +720,8 @@ useAutoRecovery({
 .team-bento__avatars { display: flex; }
 .team-bento__avatar { display: grid; place-items: center; min-width: 22px; height: 22px; margin-left: -6px; padding: 0 var(--v5-space-1); box-sizing: border-box; border-radius: 999px; background: var(--v5-brand); box-shadow: 0 0 0 2px var(--v5-surface); font: 600 10px/1 var(--font-v5); color: var(--v5-on-brand); }
 .team-bento__avatar:first-child { margin-left: 0; }
+/* Lobster capitals are 0.75em tall: about 45% of the 22px chip. The +N chip keeps its own size. */
+.team-bento__avatar .nx-avatar-letter { font-size: 13px; }
 .team-bento__avatar:nth-child(2) { background: var(--ui-device-ink); }
 .team-bento__avatar:nth-child(3) { background: var(--v5-warning); }
 .team-bento__avatar:nth-child(4) { background: var(--v5-ink-2); }
@@ -712,7 +738,7 @@ useAutoRecovery({
 .team-bento__ring-value { font: 600 15px/18px var(--font-metric); color: var(--v5-nex-ink); font-variant-numeric: tabular-nums; overflow-wrap: break-word; }
 /* "Unlocks at V2" is words, not a figure: text face at 12px so a long word (ru «откроется») fits the 68px hole whole. */
 .team-bento__ring-value--text { font: 600 12px/16px var(--font-v5); }
-.team-bento__ring-label { font: 500 11px/14px var(--font-v5); color: var(--v5-ink-3); }
+.team-bento__ring-label { font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); }
 .team-bento__pool .team-estimate { align-items: flex-start; gap: 2px; }
 /* More tools: four glass icon buttons in one row. */
 .team-tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--v5-space-2); }
@@ -723,5 +749,5 @@ useAutoRecovery({
 .team-tool__icon--orange { color: var(--v5-brand-2); }
 .team-tool__icon--cyan { color: var(--ui-device-ink); }
 .team-tool__icon--violet { color: var(--v5-nex); }
-.team-tool__label { max-width: 100%; text-align: center; font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-2); overflow-wrap: anywhere; }
+.team-tool__label { max-width: 100%; text-align: center; font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-2); overflow-wrap: break-word; }
 </style>

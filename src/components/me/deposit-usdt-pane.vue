@@ -1,6 +1,6 @@
 <!--
   DepositUsdtPane — 充值页「USDT 链上」通道段(PAY-规格 [FEAT-PAY01] ⑤⑥)。
-  正式模式支持 BEP20 / ERC20 / TRC20 → 专属地址 QR + 复制 + 服务端费/最低额/确认数
+  新充值可选 BEP20 / ERC20 → 专属地址 QR + 复制 + 服务端费/最低额/确认数
   → 常驻错网络警示 → 指引/工单入口 → 最近入金
   列表(confirming n/N 实时进度 · credited / dust_hold / returned 态)。
   4 态:骨架(匹配形状)/ 空列表 / 断网 inline 重试;服务端报告未配置或已关闭的网络不显示。
@@ -14,14 +14,15 @@
           v-for="nw in visibleNets"
           :key="nw.id"
           :class="['nx-dep-net', `nx-dep-net-${nw.label.toLowerCase()}`, { 'nx-dep-net--on': net === nw.id }]"
-          role="radio" tabindex="0"
+          role="radio" :tabindex="net === nw.id ? 0 : -1"
           :aria-checked="net === nw.id"
           @click="pickNet(nw.id)" @keydown.enter.prevent="pickNet(nw.id)" @keydown.space.prevent="pickNet(nw.id)"
+          @keydown.up.prevent="moveNet(-1)" @keydown.left.prevent="moveNet(-1)" @keydown.down.prevent="moveNet(1)" @keydown.right.prevent="moveNet(1)"
         >
           <view class="nx-dep-net__nm">
             <text class="nx-dep-net__name">{{ nw.label }}</text>
             <text v-if="!fundsServerEnabled && nw.id === 'usdt-trc20'" class="nx-dep-net__sub">{{ t.topupChrome.netRecommended }}</text>
-            <text v-else class="nx-dep-net__sub">{{ fmt(t.topupChrome.netFee, { fee: formatAmount(fundsServerEnabled ? networkPolicies.find((policy) => policy.network === nw.label)?.feeUsdtExact : CHAIN_DEPOSIT_FEE_USDT[nw.id]) }) }}</text>
+            <text v-else class="nx-dep-net__sub">{{ netFeeText(fundsServerEnabled ? networkPolicies.find((policy) => policy.network === nw.label)?.feeUsdtExact : CHAIN_DEPOSIT_FEE_USDT[nw.id]) }}</text>
           </view>
           <view class="nx-dep-net__ck" aria-hidden="true" />
         </view>
@@ -70,7 +71,7 @@
         <view class="nx-dep-tear" aria-hidden="true" />
         <view class="nx-dep-ticket__bot">
           <view class="nx-dep-addr">
-            <text class="nx-dep-addr__a">{{ shortAddr }}</text>
+            <NxCodeValue class="nx-dep-addr__a" :value="address" :label="t.topupChrome.rules.addressTitle" full :copyable="false" />
             <view :class="['nx-dep-copy-address-cta nx-frosted-button', { 'nx-dep-copy--done': copied }]" role="button" tabindex="0" :aria-label="copied ? t.topupChrome.addrCopied : t.topupChrome.copyAddress" @click="copyAddr">
               <svg v-if="copied" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
               <text>{{ t.bankPane.copyCta }}</text>
@@ -78,8 +79,8 @@
           </view>
           <!-- 费用/最低额/确认数 — 服务端或 deposits-core 常量单源 -->
           <view class="nx-dep-trio">
-            <view><text class="nx-dep-k">{{ t.topupChrome.minDeposit }}</text><text class="nx-dep-trio__v">${{ formatAmount(minDeposit) }}</text></view>
-            <view><text class="nx-dep-k">{{ t.topupChrome.fee }}</text><text class="nx-dep-trio__v">{{ formatAmount(feeUsdt) }} USDT</text></view>
+            <view><text class="nx-dep-k">{{ t.topupChrome.minDeposit }}</text><text class="nx-dep-trio__v">{{ formatTruncatedAmount(minDeposit) }}<text class="nx-dep-trio__u">{{ '\u00A0USDT' }}</text></text></view>
+            <view><text class="nx-dep-k">{{ t.topupChrome.fee }}</text><text v-if="isSubCentFee(feeUsdt)" class="nx-dep-trio__v nx-dep-trio__v--words">{{ t.topupChrome.feeUnderCent }}</text><text v-else class="nx-dep-trio__v">{{ feeAmountText(feeUsdt) }}<text class="nx-dep-trio__u">{{ '\u00A0USDT' }}</text></text></view>
             <view><text class="nx-dep-k">{{ t.topupChrome.confirmationsLabel }}</text><text class="nx-dep-trio__v">{{ confirmations }}</text></view>
           </view>
         </view>
@@ -90,73 +91,105 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></svg>
         <text>{{ t.topupChrome.depositAddrNote }}</text>
       </view>
-      <view v-if="activeNet" class="nx-dep-amount-note"><text>{{ t.topupChrome.amountAtSenderNote }}</text></view>
+      <view v-if="activeNet" class="nx-dep-amount-note"><text>{{ isFreeFee(feeUsdt) ? t.topupChrome.amountAtSenderNoteFree : t.topupChrome.amountAtSenderNote }}</text></view>
+
+      <!-- ── 没有开放的网络:说明暂未开放 + 一个出口(03 §3.4);最近入金照常显示 ── -->
+      <view v-if="channelClosed" class="nx-dep-closed" role="status">
+        <view class="grid place-items-center" :style="stateIconBoxStyle">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m5.7 5.7 12.6 12.6" /></svg>
+        </view>
+        <text class="nx-dep-closed__t">{{ t.topupChrome.railsClosedTitle }}</text>
+        <NxButton v-if="bankAvailable" class="nx-dep-closed__cta" variant="secondary" size="medium" :label="t.topupChrome.useBankInstead" @click="emit('use-bank')" />
+        <NxButton v-else class="nx-dep-closed__cta" variant="secondary" size="medium" icon="arrow-right" :label="t.help.contactSupport" @click="goSupport" />
+      </view>
 
       <!-- ── 指引 / 工单入口 ── -->
       <view class="nx-dep-rows nx-dep-links">
+        <view v-if="rulesPolicy" class="nx-dep-rules-link nx-dep-link" role="button" tabindex="0" aria-haspopup="dialog" @click="rulesOpen = true">
+          <NxIconTile tone="amber" size="m"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h4" /></svg></NxIconTile>
+          <text class="nx-dep-link__t">{{ t.topupChrome.rules.title }}</text>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+        </view>
         <view class="nx-dep-usdt-guide-link nx-dep-link" role="button" tabindex="0" @click="goGuide">
-          <view class="nx-dep-link__ico nx-dep-link__ico--tech" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" /></svg></view>
+          <NxIconTile tone="teal" size="m"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" /></svg></NxIconTile>
           <text class="nx-dep-link__t">{{ t.topupChrome.howToGetUsdt }}</text>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
         </view>
         <view class="nx-dep-support-link nx-dep-link" role="button" tabindex="0" @click="goSupport">
-          <view class="nx-dep-link__ico nx-dep-link__ico--warn" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01" /></svg></view>
+          <NxIconTile tone="amber" size="m"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01" /></svg></NxIconTile>
           <text class="nx-dep-link__t">{{ t.topupChrome.depositNotArrived }}</text>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
         </view>
       </view>
 
-      <!-- ── 最近入金 ── -->
-      <view>
-        <text class="nx-dep-sec">{{ t.topupChrome.recentDeposits }}</text>
+    </template>
 
-        <view v-if="bankHistoryStatus === 'idle' || bankHistoryStatus === 'loading'" class="nx-dep-history-loading nx-dep-sk" role="status" :aria-label="t.bankWithdrawal.loading" style="height: 56px; margin-top: 8px" />
-        <view v-if="fundsServerEnabled && !chainHistoryLoaded && !chainHistoryFailed" class="nx-dep-chain-history-loading nx-dep-sk" role="status" :aria-label="t.bankWithdrawal.loading" style="height: 56px; margin-top: 8px" />
-        <!-- A failed history read is unknown, not empty: a still placeholder that recovers on its own (03 §3.5.2). -->
-        <text v-if="historyUnknown" class="block" :style="historyUnknownStyle">—</text>
+    <!-- ── 最近入金 ── -->
+    <view>
+      <text class="nx-dep-sec">{{ t.topupChrome.recentDeposits }}</text>
 
-        <view v-if="sortedRecords.length === 0 && bankHistoryStatus === 'ready' && (!fundsServerEnabled || (chainHistoryLoaded && !addressRefreshFailed))" class="flex flex-col items-center" style="padding: 26px 0 18px">
-          <view class="grid place-items-center" :style="stateIconBoxStyle">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14" /><path d="m19 12-7 7-7-7" /></svg>
-          </view>
-          <view><text class="block text-center" style="margin-top: 8px; font-size: 12px; color: var(--v5-ink-4)">{{ t.topupChrome.noDepositsYet }}</text></view>
+      <view v-if="bankHistoryStatus === 'idle' || bankHistoryStatus === 'loading'" class="nx-dep-history-loading nx-dep-sk" role="status" :aria-label="t.bankWithdrawal.loading" style="height: 56px; margin-top: 8px" />
+      <view v-if="fundsServerEnabled && !chainHistoryLoaded && !chainHistoryFailed" class="nx-dep-chain-history-loading nx-dep-sk" role="status" :aria-label="t.bankWithdrawal.loading" style="height: 56px; margin-top: 8px" />
+      <!-- A failed history read is unknown, not empty: a still placeholder that recovers on its own (03 §3.5.2). -->
+      <text v-if="historyUnknown" class="block" :style="historyUnknownStyle">—</text>
+
+      <view v-if="sortedRecords.length === 0 && bankHistoryStatus === 'ready' && (!fundsServerEnabled || chainHistoryLoaded)" class="flex flex-col items-center" style="padding: 26px 0 18px">
+        <view class="grid place-items-center" :style="stateIconBoxStyle">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14" /><path d="m19 12-7 7-7-7" /></svg>
         </view>
+        <view><text class="block text-center" style="margin-top: 8px; font-size: 12px; color: var(--v5-ink-4)">{{ t.topupChrome.noDepositsYet }}</text></view>
+      </view>
 
-        <view v-else-if="sortedRecords.length > 0" class="nx-dep-rows">
-          <view
-            v-for="r in sortedRecords"
-            :key="r.depositId"
-            class="nx-dep-record-row"
-            :role="recordClickable(r) ? 'button' : undefined"
-            :tabindex="recordClickable(r) ? 0 : undefined"
-            v-on="recordRowOn(r)"
-          >
-            <view class="nx-dep-record-row__ico" :class="{ 'nx-dep-record-row__ico--ok': r.status === 'credited' }" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7" /></svg>
-            </view>
-            <view class="nx-dep-record-row__main">
-              <text class="nx-dep-record-row__title">{{ rowTitle(r) }}</text>
-              <view class="nx-dep-record-row__sub"><text class="nx-dep-record-row__net">{{ netShort(r.channel) }} · </text><NxCodeValue class="nx-dep-record-row__id" :value="r.depositId" :label="t.bills.detailRef" :copyable="!recordClickable(r)" /></view>
-              <view v-if="isInFlight(r) && r.requiredConfirmations != null" class="nx-dep-progress" :style="progTrackStyle"><view :style="progFillStyle(r)" /></view>
-              <view v-if="noteText(r)"><text class="block" :style="noteStyle">{{ noteText(r) }}</text></view>
-            </view>
-            <view class="nx-dep-record-row__side">
-              <text class="nx-dep-record-row__amt" :style="rowAmtStyle(r)">{{ r.status === "credited" ? "+" : "" }}{{ rowAmount(r) }}</text>
-              <text v-if="stateText(r)" class="nx-dep-record-row__state" :style="stateTextStyle(r)">{{ stateText(r) }}</text>
-            </view>
+      <view v-else-if="sortedRecords.length > 0" class="nx-dep-rows">
+        <view
+          v-for="r in sortedRecords"
+          :key="r.depositId"
+          class="nx-dep-record-row"
+          :role="recordClickable(r) ? 'button' : undefined"
+          :tabindex="recordClickable(r) ? 0 : undefined"
+          v-on="recordRowOn(r)"
+        >
+          <NxIconTile :tone="r.status === 'credited' ? 'teal' : 'muted'" size="m">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7" /></svg>
+          </NxIconTile>
+          <view class="nx-dep-record-row__main">
+            <text class="nx-dep-record-row__title">{{ rowTitle(r) }}</text>
+            <view class="nx-dep-record-row__sub"><text class="nx-dep-record-row__net">{{ netShort(r.channel) }} · </text><NxCodeValue class="nx-dep-record-row__id" :value="r.depositId" :label="t.bills.detailRef" :copyable="!recordClickable(r)" /></view>
+            <view v-if="isInFlight(r)" class="nx-dep-progress nx-progress" role="progressbar" :aria-label="t.topupChrome.confirmationsLabel" aria-valuemin="0" :aria-valuemax="r.requiredConfirmations ?? undefined" :aria-valuenow="confirmPct(r) === null ? undefined : r.confirmations"><view v-viz-inview class="nx-progress__fill nx-viz-grow" :style="{ width: `${confirmPct(r) ?? 0}%` }" /></view>
+            <view v-if="noteText(r)"><text class="block" :style="noteStyle">{{ noteText(r) }}</text></view>
+          </view>
+          <view class="nx-dep-record-row__side">
+            <text class="nx-dep-record-row__amt" :style="rowAmtStyle(r)">{{ r.status === "credited" ? "+" : "" }}{{ rowAmount(r) }}</text>
+            <text v-if="stateText(r)" class="nx-dep-record-row__state" :style="stateTextStyle(r)">{{ stateText(r) }}</text>
           </view>
         </view>
       </view>
-    </template>
+    </view>
+
+    <!-- 充值说明: a centred notice with one exit, 确认 (user 2026-11-27). It opens by itself once per account on this device
+         when the policy has an open network; Esc / back put it away without counting it as read. -->
+    <NxNoticeDialog :open="rulesOpen && !!rulesPolicy" :title="t.topupChrome.rules.title" :primary="t.ui.confirm" icon="none" scroll-body dismissible focus-title
+      @primary="confirmRules" @dismiss="rulesOpen = false">
+      <view v-if="rulesPolicy" class="nx-dep-rules" role="list">
+        <view v-for="(item, index) in rulesItems" :key="index" class="nx-dep-rule" role="listitem">
+          <text class="nx-dep-rule__n" aria-hidden="true">{{ index + 1 }}</text>
+          <view class="nx-dep-rule__copy">
+            <text class="nx-dep-rule__t">{{ item.title }}</text>
+            <text class="nx-dep-rule__d"><text v-for="(part, i) in item.parts" :key="i" :class="{ 'nx-dep-rule__fig': part.value }">{{ part.text }}</text></text>
+          </view>
+        </view>
+      </view>
+      <view class="nx-dep-rules__foot"><NxButton variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="supportFromRules" /></view>
+    </NxNoticeDialog>
   </view>
 </template>
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { formatAmount as formatBaseAmount } from "@/lib/amount-display";
+import { formatAmount as formatBaseAmount, formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display";
 import { exactDepositAmount, type CregisNetworkPolicy } from "@/api/cregis-deposit-api";
 const formatAmount = (value: number | string | null | undefined) => formatBaseAmount(value, 2);
-import { ref, computed, onMounted, onUnmounted, watch, type CSSProperties } from "vue";
+import { ref, computed, nextTick, onMounted, onUnmounted, watch, type CSSProperties } from "vue";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import qrcode from "qrcode-generator";
 import { cregisDepositApi, fundsServerEnabled, sessionVault } from "@/api/runtime";
@@ -166,9 +199,13 @@ import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { useT } from "@/i18n/use-t";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
+import NxButton from "@/components/ui/nx-button.vue";
+import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import { fmt } from "@/i18n/format";
 import { navTo } from "@/lib/route";
 import { toast } from "@/store/ui";
+import { canSelectNewUsdtNetwork, isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { useDeposits } from "@/store/deposits";
 import { mockServerNow } from "@/store/server-time";
 import {
@@ -180,6 +217,9 @@ import {
 import type { ChainDepositChannel, DepositChannel, DepositRecord } from "@/store/types";
 
 const t = useT();
+// The page knows whether its bank channel is open; with no USDT network open, that is the way on.
+defineProps<{ bankAvailable?: boolean }>();
+const emit = defineEmits<{ (event: "use-bank"): void }>();
 const dep = useDeposits();
 const app = useApp();
 const auth = useAuth();
@@ -195,15 +235,12 @@ const remoteSessionReady = computed(() => {
 });
 
 // ── 网络 chip(标签为链名专有名词,非文案)──
-const NETWORKS: { id: ChainDepositChannel; label: string }[] = fundsServerEnabled ? [
+const ALL_NETWORKS: { id: ChainDepositChannel; label: string }[] = [
   { id: "usdt-bep20", label: "BEP20" },
   { id: "usdt-erc20", label: "ERC20" },
   { id: "usdt-trc20", label: "TRC20" },
-] : [
-  { id: "usdt-trc20", label: "TRC20" },
-  { id: "usdt-bep20", label: "BEP20" },
-  { id: "usdt-erc20", label: "ERC20" },
 ];
+const NETWORKS = ALL_NETWORKS.filter((nw) => canSelectNewUsdtNetwork(nw.id));
 const CHANNEL_SHORT: Record<DepositChannel, string> = {
   "usdt-trc20": "TRC20",
   "usdt-bep20": "BEP20",
@@ -214,7 +251,7 @@ const CHANNEL_SHORT: Record<DepositChannel, string> = {
 /** confirming 超过 30 分钟未走满 → 「网络拥堵」提示([FEAT-PAY01] ② 异常3)。 */
 const CONFIRM_DELAY_NOTE_MS = 30 * 60 * 1000;
 
-const net = ref<ChainDepositChannel>(fundsServerEnabled ? "usdt-bep20" : "usdt-trc20");
+const net = ref<ChainDepositChannel>("usdt-bep20");
 // Policy is read without allocating addresses, including before the first selection.
 const networkPolicies = ref<CregisNetworkPolicy[]>([]);
 const visibleNets = computed(() => NETWORKS.filter((nw) => fundsServerEnabled
@@ -229,6 +266,9 @@ let loadGeneration = 0;
 let pageVisible = true;
 const requestRunning = ref(false);
 let nextPollAt = 0;
+let historyGeneration = 0;
+let nextHistoryPollAt = 0;
+const historyRunning = ref(false);
 function pollDelay(state: "preparing" | "ready"): number {
   if (state === "preparing") return 5_000 + Math.floor(Math.random() * 5_001);
   return 30_000 + Math.floor(Math.random() * 15_001);
@@ -257,6 +297,45 @@ async function refreshBankHistory(): Promise<void> {
   if (fundsServerEnabled && remoteSessionReady.value && dep.currentAccountKey() === app.accountKey
       && dep.remoteReceiptInitialStatus !== "loading") await dep.refreshRemoteVietQrDeposits();
 }
+async function refreshChainHistory(): Promise<void> {
+  if (!fundsServerEnabled || !remoteSessionReady.value || !pageVisible || historyRunning.value) return;
+  const generation = historyGeneration;
+  const current = () => generation === historyGeneration && remoteSessionReady.value && pageVisible;
+  historyRunning.value = true;
+  try {
+    const deposits = await cregisDepositApi.list();
+    if (!current()) return;
+    chainHistoryLoaded.value = true;
+    chainHistoryFailed.value = false;
+    serverRecords.value = deposits.filter(row => isVisibleUsdtNetwork(row.network)).map((row) => ({
+      depositId: row.depositId, channel: row.network === "ERC20" ? "usdt-erc20" : "usdt-bep20", txHash: row.txHash,
+      address: row.address, grossAmountUsdt: row.grossAmountUsdt,
+      grossExact: exactDepositAmount(row.grossAmountUsdt, row.grossAmountUsdtExact),
+      creditedExact: exactDepositAmount(row.creditedUsdt, row.creditedUsdtExact),
+      feeUsdt: row.creditedUsdt > 0 ? row.grossAmountUsdt - row.creditedUsdt : 0,
+      creditedUsdt: row.creditedUsdt,
+      confirmations: row.confirmations, requiredConfirmations: row.requiredConfirmations ?? undefined,
+      reviewHold: row.status === "REVIEW_HOLD",
+      status: row.status === "CREDITED" ? "credited"
+        : row.status === "REORG_INVESTIGATING" ? "reorg_investigating"
+        : row.status === "PROVIDER_CONFLICT_HOLD" ? "provider_conflict_hold"
+        : row.status === "REFUNDED" ? "returned"
+        : row.status === "REORG_REVERSED" ? "reorg_reversed"
+        : row.status === "CONFIRMING" ? "confirming" : "dust_hold",
+      createdAt: row.createdAt, creditedAt: row.creditedAt ?? undefined,
+    }));
+    nextHistoryPollAt = Date.now() + pollDelay("ready");
+  } catch (cause) {
+    if (!current()) return;
+    if (!isTransientReadFailure(cause)) {
+      chainHistoryLoaded.value = false;
+      serverRecords.value = [];
+    }
+    chainHistoryFailed.value = true;
+  } finally {
+    if (current()) historyRunning.value = false;
+  }
+}
 async function load(background = false): Promise<void> {
   if (fundsServerEnabled && (!remoteSessionReady.value || !pageVisible)) return;
   if (background && requestRunning.value) return;
@@ -264,7 +343,6 @@ async function load(background = false): Promise<void> {
   if (!background) phase.value = "loading";
   if (loadTimer) clearTimeout(loadTimer);
   if (fundsServerEnabled) {
-    if (!background) refreshBankHistory();
     const generation = ++loadGeneration;
     requestRunning.value = true;
     nextPollAt = Number.POSITIVE_INFINITY;
@@ -298,46 +376,6 @@ async function load(background = false): Promise<void> {
         serverCreditEnabled.value = snapshot?.creditEnabled === true;
         serverAddress.value = snapshot?.enabled ? snapshot.address ?? "" : "";
         phase.value = snapshot?.reason === "CREGIS_ADDRESS_PREPARING" && !snapshot.enabled ? "preparing" : "ready";
-        if (phase.value === "preparing") {
-          nextPollAt = Date.now() + pollDelay(phase.value);
-          return;
-        }
-        let deposits;
-        try {
-          deposits = await cregisDepositApi.list();
-        } catch (cause) {
-          if (generation === loadGeneration && account === app.accountKey
-              && bindingEpoch === app.accountBindingEpoch && remoteSessionReady.value) {
-            if (!isTransientReadFailure(cause)) {
-              chainHistoryLoaded.value = false;
-              serverRecords.value = [];
-            }
-            chainHistoryFailed.value = true;
-          }
-          return;
-        }
-        if (generation !== loadGeneration || account !== app.accountKey
-            || bindingEpoch !== app.accountBindingEpoch || !remoteSessionReady.value) return;
-        chainHistoryLoaded.value = true;
-        chainHistoryFailed.value = false;
-        serverRecords.value = deposits.map((row) => ({
-          depositId: row.depositId, channel: row.network === "TRC20" ? "usdt-trc20" : row.network === "ERC20" ? "usdt-erc20" : "usdt-bep20", txHash: row.txHash,
-          address: row.address, grossAmountUsdt: row.grossAmountUsdt,
-          grossExact: exactDepositAmount(row.grossAmountUsdt, row.grossAmountUsdtExact),
-          creditedExact: exactDepositAmount(row.creditedUsdt, row.creditedUsdtExact),
-          feeUsdt: row.creditedUsdt > 0 ? row.grossAmountUsdt - row.creditedUsdt : 0,
-          creditedUsdt: row.creditedUsdt,
-          confirmations: row.confirmations, requiredConfirmations: row.requiredConfirmations ?? undefined,
-          reviewHold: row.status === "REVIEW_HOLD",
-          status: row.status === "CREDITED" ? "credited"
-            : row.status === "REORG_INVESTIGATING" ? "reorg_investigating"
-            : row.status === "PROVIDER_CONFLICT_HOLD" ? "provider_conflict_hold"
-            : row.status === "REFUNDED" ? "returned"
-            : row.status === "REORG_REVERSED" ? "reorg_reversed"
-            : row.status === "CONFIRMING" ? "confirming" : "dust_hold",
-          createdAt: row.createdAt, creditedAt: row.creditedAt ?? undefined,
-        }));
-        phase.value = "ready";
         nextPollAt = Date.now() + pollDelay(phase.value);
       } catch {
         if (generation === loadGeneration && account === app.accountKey
@@ -364,10 +402,15 @@ async function load(background = false): Promise<void> {
 useAutoRecovery({
   // The regular poll resumes after a successful read. Recovery owns failed reads.
   failed: () => fundsServerEnabled && remoteSessionReady.value && !requestRunning.value
-    && (phase.value === "error" || (phase.value === "ready" && (addressRefreshFailed.value || chainHistoryFailed.value))),
+    && (phase.value === "error" || addressRefreshFailed.value),
   retry: () => refresh(true),
   repeatMs: 30_000,
   quiet: false,
+});
+useAutoRecovery({
+  failed: () => fundsServerEnabled && remoteSessionReady.value && !historyRunning.value && chainHistoryFailed.value,
+  retry: refreshChainHistory,
+  repeatMs: 30_000,
 });
 useAutoRecovery({
   failed: () => fundsServerEnabled && remoteSessionReady.value && dep.remoteReceiptInitialStatus === "error",
@@ -376,6 +419,8 @@ useAutoRecovery({
 watch([remoteSessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([ready]) => {
   if (!fundsServerEnabled) return;
   loadGeneration++;
+  historyGeneration++;
+  historyRunning.value = false;
   serverAddress.value = "";
   serverEnabled.value = false;
   serverCreditEnabled.value = false;
@@ -386,20 +431,32 @@ watch([remoteSessionReady, () => app.accountKey, () => app.accountBindingEpoch],
   addressRefreshFailed.value = false;
   copied.value = false;
   phase.value = "loading";
-  if (ready) load();
+  if (ready) { void load(); void refreshChainHistory(); void refreshBankHistory(); }
 }, { immediate: true, flush: "sync" });
 onMounted(() => {
   if (!fundsServerEnabled) load();
   if (fundsServerEnabled) pollTimer = setInterval(() => {
     if (!pageVisible || (typeof document !== "undefined" && document.hidden)) return;
-    if (phase.value !== "loading" && Date.now() >= nextPollAt) void load(true);
+    const now = Date.now();
+    if (phase.value !== "loading" && now >= nextPollAt) void load(true);
+    if (!chainHistoryFailed.value && now >= nextHistoryPollAt) void refreshChainHistory();
   }, 1_000);
 });
-onShow(() => { pageVisible = true; if (fundsServerEnabled) refresh(true); });
-onHide(() => { pageVisible = false; loadGeneration++; requestRunning.value = false; });
+onShow(() => {
+  pageVisible = true;
+  if (fundsServerEnabled) { void refresh(true); void refreshChainHistory(); void refreshBankHistory(); }
+});
+onHide(() => {
+  pageVisible = false;
+  loadGeneration++;
+  historyGeneration++;
+  requestRunning.value = false;
+  historyRunning.value = false;
+});
 onUnmounted(() => {
   pageVisible = false;
   loadGeneration++;
+  historyGeneration++;
   if (loadTimer) clearTimeout(loadTimer);
   if (pollTimer) clearInterval(pollTimer);
 });
@@ -415,6 +472,8 @@ const activeNet = computed<ChainDepositChannel | null>(() => {
   const fallback = NETWORKS.find((n) => isEnabled(n.id));
   return fallback ? fallback.id : null;
 });
+// The policy was read and opens no network for new deposits.
+const channelClosed = computed(() => phase.value === "ready" && !addressRefreshFailed.value && visibleNets.value.length === 0);
 const activeLabel = computed(() => (activeNet.value ? CHANNEL_SHORT[activeNet.value] : ""));
 function pickNet(id: ChainDepositChannel) {
   if (id === net.value || !visibleNets.value.some((nw) => nw.id === id)) return;
@@ -426,13 +485,20 @@ function pickNet(id: ChainDepositChannel) {
   }
 }
 
-// ── 专属地址(同账号同网络恒定;中段省略防溢出,复制取全量)──
+// Arrow keys move the choice through the group and keep focus on it, as in the address and payment pickers.
+function moveNet(delta: number) {
+  const list = visibleNets.value;
+  const next = list[(list.findIndex((nw) => nw.id === net.value) + delta + list.length) % list.length];
+  if (!next) return;
+  pickNet(next.id);
+  void nextTick(() => {
+    if (typeof document !== "undefined") document.querySelector<HTMLElement>('.nx-dep-net[tabindex="0"]')?.focus();
+  });
+}
+
+// ── 专属地址(同账号同网络恒定;付款前要逐字核对,完整显示、均匀折行,03 §3.6.1)──
 const address = computed(() => fundsServerEnabled ? serverAddress.value
   : activeNet.value ? dep.depositAddress(activeNet.value) : "");
-const shortAddr = computed(() => {
-  const a = address.value;
-  return a.length > 24 ? `${a.slice(0, 12)}…${a.slice(-8)}` : a;
-});
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 function copyAddr() {
   if (!address.value) return;
@@ -459,6 +525,76 @@ const qrImage = computed(() => {
   return code.createDataURL(4, 16);
 });
 
+// ── 手续费:正好为 0 才算免费;未知不是免费(01 §1.2 实际零为 0,未知为「—」)──
+function isFreeFee(fee: string | number | null | undefined): boolean {
+  return fee != null && formatBaseAmount(fee, "full") === "0";
+}
+/** Fee shown to the user: two places at most, cut not rounded (user 2026-11-27), trailing zeros dropped (0, 0.5, 0.12). */
+function feeAmountText(fee: string | number | null | undefined): string {
+  return formatTruncatedAmount(fee).replace(/\.?0+$/, "");
+}
+/** A positive fee that the two-place cut shows as 0: say 「不足 0.01 USDT」, never 0, in the row, the ticket and the rules. */
+function isSubCentFee(fee: string | number | null | undefined): boolean {
+  return fee != null && !isFreeFee(fee) && feeAmountText(fee) === "0";
+}
+function netFeeText(fee: string | number | null | undefined): string {
+  if (isFreeFee(fee)) return t.value.topupChrome.netFeeFree;
+  return isSubCentFee(fee) ? t.value.topupChrome.netFeeUnderCent : fmt(t.value.topupChrome.netFee, { fee: feeAmountText(fee) });
+}
+
+// ── 充值说明:只在拿到有效策略且所选网络开放时出现,金额取所选网络的这条策略(和网络行、票据同一个值)──
+const rulesPolicy = computed(() => remoteSessionReady.value
+  ? networkPolicies.value.find((policy) => policy.enabled && policy.network === CHANNEL_SHORT[net.value]) ?? null
+  : null);
+const rulesOpen = ref(false);
+// A translated sentence split around its placeholders, so each figure takes its own weight in any word order.
+function rulesParts(template: string, values: Record<string, string>): { text: string; value: boolean }[] {
+  return template.split(/(\{\w+\})/).filter(Boolean).map((part) => {
+    const key = /^\{(\w+)\}$/.exec(part)?.[1];
+    return key && key in values ? { text: values[key], value: true } : { text: part, value: false };
+  });
+}
+const rulesItems = computed(() => {
+  const policy = rulesPolicy.value;
+  if (!policy) return [];
+  const r = t.value.topupChrome.rules;
+  const usdt = (value: string) => `${formatGroupedAmount(value, "full")}\u00A0USDT`;
+  const networks = visibleNets.value.map((nw) => nw.label).join(r.networkJoin);
+  return [
+    { title: r.minTitle, parts: rulesParts(r.minBody, { min: usdt(policy.minDepositUsdtExact) }) },
+    { title: r.networkTitle, parts: rulesParts(fmt(r.networkBody, { networks }), {}) },
+    { title: r.addressTitle, parts: rulesParts(r.addressBody, {}) },
+    { title: r.etaTitle, parts: rulesParts(r.etaBody, { eta: r.eta }) },
+    { title: r.issueTitle, parts: rulesParts(r.issueBody, {}) },
+    { title: r.feeTitle, parts: isFreeFee(policy.feeUsdtExact) ? rulesParts(r.feeFreeBody, {})
+      : isSubCentFee(policy.feeUsdtExact) ? rulesParts(r.feeUnderCentBody, { fee: "0.01\u00A0USDT" })
+      : rulesParts(r.feeBody, { fee: `${feeAmountText(policy.feeUsdtExact)}\u00A0USDT` }) },
+  ];
+});
+// The rules dialog can use this state once its markup is available. Only confirmation records a read.
+const rulesSeenKey = (accountId: string | number) => `uvel-deposit-rules-seen-v1:${accountId}`;
+let rulesAutoOpenedFor: string | number | null = null;
+watch([() => auth.accountId, rulesPolicy], ([accountId, policy], [previousAccountId]) => {
+  if (accountId !== previousAccountId) {
+    rulesOpen.value = false;
+    rulesAutoOpenedFor = null;
+  }
+  if (accountId == null || !policy || rulesAutoOpenedFor === accountId) return;
+  rulesAutoOpenedFor = accountId;
+  if (!uni.getStorageSync(rulesSeenKey(accountId))) rulesOpen.value = true;
+}, { immediate: true });
+function confirmRules() {
+  const accountId = auth.accountId;
+  if (rulesOpen.value && rulesPolicy.value && accountId != null) {
+    uni.setStorageSync(rulesSeenKey(accountId), "1");
+  }
+  rulesOpen.value = false;
+}
+function supportFromRules() {
+  rulesOpen.value = false;
+  goSupport();
+}
+
 // ── 入口 ──
 function goGuide() {
   navTo("/pages/me/usdt-guide");
@@ -475,7 +611,7 @@ const bankHistoryStatus = computed(() => {
   return remoteSessionReady.value && dep.currentAccountKey() === app.accountKey ? status : "idle";
 });
 const sortedRecords = computed(() => {
-  if (!fundsServerEnabled) return [...dep.records].sort((a, b) => b.createdAt - a.createdAt);
+  if (!fundsServerEnabled) return dep.records.filter(row => isVisibleUsdtNetwork(row.channel)).sort((a, b) => b.createdAt - a.createdAt);
   if (!remoteSessionReady.value) return [];
   const bankRecords = dep.records;
   return [...serverRecords.value, ...(dep.currentAccountKey() === app.accountKey
@@ -506,7 +642,7 @@ function isRiskHold(r: PaneDepositRecord): boolean {
 }
 function rowAmount(r: PaneDepositRecord): string {
   const value = r.status === "reorg_reversed" || isRiskHold(r) || r.creditedUsdt > 0 ? r.creditedUsdt : r.grossAmountUsdt;
-  return formatAmount("grossExact" in r ? (value === r.creditedUsdt ? r.creditedExact : r.grossExact) : value);
+  return formatTruncatedAmount("grossExact" in r ? (value === r.creditedUsdt ? r.creditedExact : r.grossExact) : value);
 }
 function netShort(c: DepositChannel): string {
   return CHANNEL_SHORT[c];
@@ -522,7 +658,7 @@ function stateText(r: PaneDepositRecord): string {
   if (r.status === "credited") return tc.depositCredited;
   if (r.status === "returned") return tc.depositReturned;
   if (isInFlight(r)) {
-    return fmt(tc.confirmingProgress, { n: r.confirmations ?? 0, total: r.requiredConfirmations ?? "-" });
+    return fmt(tc.confirmingProgress, { n: r.confirmations ?? "—", total: r.requiredConfirmations ?? "—" });
   }
   return ""; // dust_hold:右侧留空,整句人工处理说明走 note 行
 }
@@ -590,23 +726,10 @@ function stateTextStyle(r: PaneDepositRecord): CSSProperties {
     color: isRiskHold(r) ? "var(--v5-warning)" : r.status === "credited" ? "var(--v5-success-ink)" : ["returned", "reorg_reversed"].includes(r.status) ? "var(--v5-ink-4)" : "var(--v5-ink-3)",
   };
 }
-const progTrackStyle: CSSProperties = {
-  height: "4px",
-  marginTop: "8px",
-  borderRadius: "999px",
-  background: "var(--v5-surface-3)",
-  overflow: "hidden",
-};
-function progFillStyle(r: PaneDepositRecord): CSSProperties {
-  const total = Math.max(1, r.requiredConfirmations ?? 1);
-  const pct = Math.max(4, Math.round(((r.confirmations ?? 0) / total) * 100));
-  return {
-    height: "100%",
-    width: `${Math.min(100, pct)}%`,
-    borderRadius: "999px",
-    background: "var(--v5-brand)",
-    transition: "width 0.4s ease",
-  };
+// Confirmations as reported by the API: 0 leaves the empty track, unknown draws no fill (03 §3.6).
+function confirmPct(r: PaneDepositRecord): number | null {
+  if (r.confirmations == null || !r.requiredConfirmations) return null;
+  return Math.min(100, Math.round((r.confirmations / r.requiredConfirmations) * 100));
 }
 const historyUnknownStyle: CSSProperties = { marginTop: "8px", padding: "18px 0", textAlign: "center", fontSize: "12px", color: "var(--v5-ink-3)" };
 const noteStyle: CSSProperties = {
@@ -634,20 +757,23 @@ const retryBtnStyle: CSSProperties = {
 <style scoped>
 /* P-44 USDT channel: network radio rows, address ticket (white QR plate, tear line, address well), warning box, list cards. */
 .nx-dep-nets { display: flex; flex-direction: column; gap: 8px; margin: 8px -2px 0; }
-.nx-dep-net { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 16px; box-sizing: border-box; border-radius: var(--v5-radius-m); background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); cursor: pointer; transition: transform 120ms cubic-bezier(.2,.8,.2,1); }
+.nx-dep-net { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 0 16px; box-sizing: border-box; border-radius: var(--v5-radius-m); background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); cursor: pointer; transition: transform 120ms cubic-bezier(.2,.8,.2,1); }
+/* Radio rows follow the list row height (03 §3.5 → 10.3): 64px, 56px below 375. */
+@media (max-width: 374px) { .nx-dep-net { min-height: 56px; } }
 .nx-dep-net:active { transform: scale(.97); }
 .nx-dep-net:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
-.nx-dep-net--on { background: color-mix(in srgb, var(--v5-brand) 10%, var(--v5-surface)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--v5-brand) 60%, transparent); }
+/* 03 §3.5 单选行: selected = brand 10% fill + 1.5px brand inner stroke; unselected ring 1.5px 辅助色 (ink-3). */
+.nx-dep-net--on { background: color-mix(in srgb, var(--v5-brand) 10%, var(--v5-surface)); box-shadow: inset 0 0 0 1.5px var(--v5-brand); }
 .nx-dep-net__nm { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
-.nx-dep-net__name { color: var(--v5-ink); font: 500 15px/20px var(--font-v5); }
+.nx-dep-net__name { color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
 .nx-dep-net--on .nx-dep-net__name { color: var(--v5-brand); }
-.nx-dep-net__sub { min-width: 0; overflow: hidden; color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); text-overflow: ellipsis; white-space: nowrap; }
-.nx-dep-net__ck { position: relative; flex: none; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--v5-ink-4); }
+.nx-dep-net__sub { min-width: 0; overflow: hidden; color: var(--v5-ink-3); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); text-overflow: ellipsis; white-space: nowrap; }
+.nx-dep-net__ck { position: relative; flex: none; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--v5-ink-3); }
 .nx-dep-net--on .nx-dep-net__ck { box-shadow: inset 0 0 0 2px var(--v5-brand); }
 .nx-dep-net--on .nx-dep-net__ck::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: var(--v5-brand); }
 .nx-dep-ticket { position: relative; margin: 12px -2px 0; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
 .nx-dep-ticket__top { padding: 20px 20px 18px; text-align: center; }
-.nx-dep-via { display: inline-flex; color: var(--v5-ink-3); font: 500 12px/16px var(--font-metric); letter-spacing: .04em; }
+.nx-dep-via { display: inline-flex; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .nx-dep-qr-box { width: 184px; height: 184px; margin: 14px auto 0; padding: 10px; box-sizing: border-box; border-radius: 18px; background: #FFFFFF; box-shadow: 0 8px 24px rgba(0,0,0,.25); animation: nx-viz-pop 420ms cubic-bezier(.2,1.4,.4,1) 260ms both; }
 .nx-dep-qr-image { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
 .nx-dep-scan { display: block; margin-top: 12px; color: var(--v5-ink-3); font: 400 12px/18px var(--font-v5); }
@@ -657,33 +783,48 @@ const retryBtnStyle: CSSProperties = {
 .nx-dep-ticket__bot { padding: 16px; }
 .nx-dep-addr { display: flex; align-items: center; gap: 10px; padding: 10px 6px 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--v5-ink) 4%, transparent); box-shadow: inset 0 2px 8px rgba(0,0,0,.45), inset 0 0 0 1px var(--v5-border); }
 [data-theme="light"] .nx-dep-addr { box-shadow: inset 0 1px 4px rgba(20,16,8,.10), inset 0 0 0 1px var(--v5-border); }
-.nx-dep-addr__a { flex: 1; min-width: 0; overflow: hidden; color: var(--v5-ink); font: 500 13px/18px var(--font-metric); text-overflow: ellipsis; white-space: nowrap; }
-.nx-dep-copy-address-cta { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 12px; border-radius: var(--v5-radius-full); --ui-button-fill: color-mix(in srgb, var(--v5-brand) 14%, transparent); --ui-button-ink: var(--v5-ink); color: var(--v5-ink); font: 500 13px/18px var(--font-v5); cursor: pointer; }
+.nx-dep-addr__a { flex: 1; min-width: 0; color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); }
+.nx-dep-copy-address-cta { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 12px; border-radius: var(--v5-radius-full); --ui-button-fill: color-mix(in srgb, var(--v5-brand) 14%, transparent); --ui-button-ink: var(--v5-brand); color: var(--v5-brand); font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); cursor: pointer; }
 .nx-dep-copy-address-cta::after { content: ""; position: absolute; inset: -6px -2px; }
 .nx-dep-copy-address-cta:active { transform: scale(.97); }
 .nx-dep-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 14px; text-align: center; }
 .nx-dep-trio > view + view { border-left: 1px solid var(--v5-border); }
 .nx-dep-k { display: block; color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); }
 .nx-dep-trio .nx-dep-k { padding-top: 3px; }
-.nx-dep-trio__v { display: block; margin-top: 2px; color: var(--v5-ink); font: 500 13px/18px var(--font-metric); font-variant-numeric: tabular-nums; }
+/* Three-column data block (10.1 统计数值): the figure in the metric face, its USDT unit after it in the 辅助数值 role and
+   secondary ink. A worded value (「不足 0.01 USDT」) is a phrase, not a figure: it takes the 行内数值 size in the interface face
+   and wraps inside its column in long languages instead of overflowing. */
+.nx-dep-trio__v { display: block; margin-top: 2px; color: var(--v5-ink); font: var(--ui-type-metric-value-weight) var(--ui-type-metric-value)/var(--ui-type-metric-value-lh) var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nx-dep-trio__u { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.nx-dep-trio__v--words { padding: 3px 4px 0; font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-v5); white-space: normal; overflow-wrap: break-word; }
 .nx-dep-warnbox { display: flex; align-items: flex-start; gap: 10px; margin: 12px -2px 0; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--v5-warning) 16%, transparent); color: var(--v5-warning-ink); font: 400 13px/20px var(--font-v5); }
 .nx-dep-warnbox > svg { flex: none; margin-top: 3px; }
 .nx-dep-amount-note { margin-top: 10px; padding: 0 2px; color: var(--v5-ink-3); font: 400 12px/18px var(--font-v5); }
 .nx-dep-rows { margin: 16px -2px 0; overflow: hidden; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
 .nx-dep-link { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 16px; box-sizing: border-box; color: var(--v5-ink); cursor: pointer; }
-.nx-dep-link__ico { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--ui-radius-icon); }
-.nx-dep-link__ico--tech { background: var(--v5-tech-cyan-soft); color: var(--v5-tech-cyan); }
-.nx-dep-link__ico--warn { background: var(--v5-warning-soft); color: var(--v5-warning-ink); }
-.nx-dep-link__t { flex: 1; min-width: 0; font: 400 15px/20px var(--font-v5); }
+.nx-dep-link__t { flex: 1; min-width: 0; font: 400 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
 .nx-dep-link + .nx-dep-link, .nx-dep-record-row + .nx-dep-record-row { border-top: 1px solid var(--v5-border); }
 .nx-dep-link > svg { flex: none; color: var(--v5-ink-4); }
 .nx-dep-link:active { opacity: .7; }
+/* 充值说明 items (04 §4.7 numbered item): 24px brand-soft index, subheading, long-form rules body; figures in ink 500. */
+.nx-dep-rules { display: flex; flex-direction: column; gap: 16px; }
+.nx-dep-rule { display: flex; gap: 12px; align-items: flex-start; }
+.nx-dep-rule__n { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 999px; background: var(--v5-brand-soft); color: var(--v5-brand); font: 500 var(--ui-type-description)/1 var(--font-v5); font-variant-numeric: tabular-nums; }
+.nx-dep-rule__copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.nx-dep-rule__t { color: var(--v5-ink); font: var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); overflow-wrap: break-word; }
+.nx-dep-rule__d { color: var(--v5-ink-2); font: var(--ui-type-long-form-weight) var(--ui-type-long-form)/var(--ui-type-long-form-lh) var(--font-v5); overflow-wrap: break-word; }
+/* A figure and its unit or range never split (03 §3.6.1); uni text sets its own white-space, so nowrap sits on the figure. */
+.nx-dep-rule__fig { color: var(--v5-ink); font-weight: 500; white-space: nowrap; }
+.nx-dep-rules__foot { display: flex; justify-content: center; margin-top: 20px; padding-bottom: 4px; }
+.nx-dep-closed { display: flex; flex-direction: column; align-items: center; padding: 32px 0 8px; text-align: center; }
+.nx-dep-closed__t { margin-top: 12px; color: var(--v5-ink); font: var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); }
+.nx-dep-closed__cta { margin-top: 12px; }
+.nx-dep-progress { margin-top: 8px; }
+.nx-dep-progress .nx-progress__fill { transition: width 400ms ease; }
 .nx-dep-sec { display: block; margin: 32px 2px 12px; color: var(--v5-ink); font: 600 17px/24px var(--font-v5); }
 .nx-dep-sec + view > .nx-dep-rows, .nx-dep-sec ~ .nx-dep-rows { margin-top: 0; }
 .nx-dep-record-row { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 16px; box-sizing: border-box; }
 .nx-dep-record-row[role="button"]:active { opacity: .9; }
-.nx-dep-record-row__ico { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--ui-radius-icon); background: var(--v5-surface-3); color: var(--v5-ink-2); }
-.nx-dep-record-row__ico--ok { background: var(--v5-success-soft); color: var(--v5-success-ink); }
 .nx-dep-record-row__main { flex: 1; min-width: 0; }
 .nx-dep-record-row__title { display: block; color: var(--v5-ink); font: 500 15px/20px var(--font-v5); }
 /* Network, then the deposit id as a long code (one line, middle ellipsis, read in full by screen readers). */
@@ -698,7 +839,7 @@ const retryBtnStyle: CSSProperties = {
 .nx-dep-record-row__side { flex: none; max-width: 50%; text-align: right; }
 .nx-dep-record-row__amt { display: block; font: 500 16px/20px var(--font-amount); letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nx-dep-record-row__state { display: block; margin-top: 2px; font: 400 12px/16px var(--font-v5); }
-@media (prefers-reduced-motion: reduce) { .nx-dep-net, .nx-dep-copy-address-cta { transition: none; } .nx-dep-net:active, .nx-dep-copy-address-cta:active { transform: none; } .nx-dep-qr-box { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .nx-dep-net, .nx-dep-copy-address-cta, .nx-dep-progress .nx-progress__fill { transition: none; } .nx-dep-net:active, .nx-dep-copy-address-cta:active { transform: none; } .nx-dep-qr-box { animation: none; } }
 /* 骨架 shimmer(匹配形状占位;通用 spinner 禁用) */
 .nx-dep-sk {
   border-radius: 16px;

@@ -8,12 +8,20 @@
 <template>
   <AppChassis active="me">
     <view style="color: var(--v5-ink)">
-      <SubPageHeader back="/pages/me/me" :title="t.wallet.addFunds" :subtitle="t.wallet.topUp" />
+      <SubPageHeader back="/pages/me/me" :title="orderNet ? payCopy.topupFor : t.me.topup" />
+
+      <!-- An ordinary order paid with USDT (plan C.2): the network is fixed by the payment sheet, so no channel switch or bank pane. -->
+      <template v-if="orderNet">
+        <OrderUsdtTopup ref="orderPane" :order-no="orderNet.orderNo" :network="orderNet.network" :name="orderNet.name" :visible="topupVisible"
+          @pay="payOrder" @open-intent="openIntent" @view-order="openOrder" @support="openSupport" @disabled="returnToOrder" />
+        <view class="topup-order-clear" />
+      </template>
+      <template v-else>
 
       <!-- Topping up for a purchase, with a return action when an existing order is covered. -->
       <view v-if="orderTopup" class="topup-order nx-tint" :class="{ 'is-done': topupCovered }" role="status">
         <view class="topup-order__t"><view class="topup-order__dot" aria-hidden="true" /><text>{{ topupCovered ? payCopy.topupDone : orderTopup.orderNo ? payCopy.topupFor : payCopy.topupForPurchase }}</text></view>
-        <text v-if="orderTopupLeft !== null && orderTopupLeft > 0" class="topup-order__d">{{ fillCopy(payCopy.topupNeed, { name: orderTopup.name }) }}<text class="topup-order__b">{{ formatGroupedAmount(orderTopupLeft, shortfallPrecision) }} USDT</text>{{ orderTopup.orderNo ? payCopy.topupNeedTail : payCopy.topupNeedTailPurchase }}</text>
+        <text v-if="orderTopupLeft !== null && orderTopupLeft > 0" class="topup-order__d"><template v-if="trialReturn && orderTopupLeft < 0.01">{{ trialCopy.coShortTiny }}</template><template v-else>{{ fillCopy(payCopy.topupNeed, { name: orderTopup.name }) }}<text class="topup-order__b">{{ formatGroupedAmount(orderTopupLeft, shortfallPrecision) }} USDT</text>{{ orderTopup.orderNo ? payCopy.topupNeedTail : payCopy.topupNeedTailPurchase }}</template></text>
         <text v-else-if="topupCovered" class="topup-order__d">{{ fillCopy(orderTopup.orderNo ? payCopy.topupEnough : payCopy.topupEnoughPurchase, { amt: formatGroupedAmount(app.user.usdtBalance) }) }}</text>
         <view v-if="!topupCovered && orderTopup.orderNo && orderCloseLeft !== null" class="topup-order__cd">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
@@ -33,15 +41,22 @@
       </GlassSegments>
       <view v-if="!bankOrderOpen" style="height: 4px" />
 
-      <DepositUsdtPane v-if="seg === 'crypto'" />
+      <DepositUsdtPane v-if="seg === 'crypto'" :bank-available="visibleSegments.some((item) => item.id === 'bank')" @use-bank="useBankChannel" />
       <DepositBankPane v-else-if="seg === 'bank'" ref="bankPane" />
       <TopupCardForm v-else @change-channel="seg = 'crypto'" />
-      <view v-if="orderFunded || bankAction" style="height: 120px" />
+      <view v-if="orderFunded || trialFunded || bankAction" :style="{ height: bankAction?.note ? '144px' : '120px' }" />
+      </template>
     </view>
     <!-- The page's main action sits in the thumb zone (DS-30): back to the order once it is covered, otherwise the bank pane's create action. -->
     <template #pageFixed>
-      <view v-if="orderFunded" class="topup-sticky nx-glass-bar"><NxButton class="topup-sticky__btn" variant="primary" :label="payCopy.backToPay" @click="backToOrder" /></view>
-      <view v-else-if="bankAction" class="topup-sticky nx-glass-bar">
+      <!-- One primary per state; a disabled one carries its reason above it (03 §3.1, 04.0). -->
+      <view v-if="orderBar" class="topup-sticky nx-glass-bar" :class="{ 'topup-sticky--note': orderBar.note }">
+        <text v-if="orderBar.note" class="nx-tray-note">{{ orderBar.note }}</text>
+        <NxButton class="topup-sticky__btn" variant="primary" :label="orderBar.label" :disabled="!orderBar.enabled" @click="orderBar.run()" />
+      </view>
+      <view v-else-if="orderFunded || trialFunded" class="topup-sticky nx-glass-bar"><NxButton class="topup-sticky__btn" variant="primary" :label="payCopy.backToPay" :busy="returningToTrial" @click="backToOrder" /></view>
+      <view v-else-if="bankAction" class="topup-sticky nx-glass-bar" :class="{ 'topup-sticky--note': bankAction.note }">
+        <text v-if="bankAction.note" class="nx-tray-note" role="status">{{ bankAction.note }}</text>
         <NxButton v-if="bankSecondary" :class="['topup-sticky__btn', bankSecondary.className]" variant="secondary" :label="bankSecondary.label" @click="bankSecondary.run()" />
         <NxButton :class="['topup-sticky__btn', bankAction.className]" variant="primary" :label="bankAction.label" :disabled="!bankAction.enabled" @click="bankAction.run()">
           <view class="topup-sticky__label">
@@ -57,8 +72,10 @@
 
 <script setup lang="ts">
 import { ref, nextTick, type CSSProperties, computed, watch } from "vue";
-import { onLoad, onShow } from "@dcloudio/uni-app";
-import { takeNavigationQuery, navTo } from "@/lib/route";
+import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
+import { takeNavigationParameters, navTo, navReplace } from "@/lib/route";
+import { checkTrialTopup, clearTrialTopup, markTrialTopupCheckout, readTrialTopup, trialTopupCheckoutHref } from "@/lib/trial-topup-return";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import NxButton from "@/components/ui/nx-button.vue";
 import { useApp } from "@/store/app";
 import { useLocaleStore } from "@/store/locale";
@@ -70,6 +87,7 @@ import SubPageHeader from "@/components/sub-page-header.vue";
 import TopupCardForm from "@/components/me/topup-card-form.vue";
 import DepositUsdtPane from "@/components/me/deposit-usdt-pane.vue";
 import DepositBankPane from "@/components/me/deposit-bank-pane.vue";
+import OrderUsdtTopup from "@/components/me/order-usdt-topup.vue";
 import { useT } from "@/i18n/use-t";
 import { remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { useDeposits } from "@/store/deposits";
@@ -77,38 +95,113 @@ import { useFx } from "@/store/fx";
 import { useAuth } from "@/store/auth";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { findResumablePaymentIntent } from "@/lib/hosted-payment";
+import { orderTopupNetwork, type OrderTopupIntent, type OrderTopupNetwork } from "@/api/purchase-payment-api";
+import { replaceWithOrder, usePurchasePayment } from "@/store/purchase-payment";
+import { toast } from "@/store/ui";
+import { useTrialPurchaseCopy } from "@/i18n/trial-purchase";
 
 // ── 通道 segmented(USDT 链上 / 银行转账 / 银行卡)──
 type Seg = "crypto" | "bank" | "card";
 const SEGMENTS: { id: Seg }[] = [{ id: "bank" }, { id: "crypto" }, { id: "card" }];
 const segments = remoteApiEnabled ? SEGMENTS.filter((item) => item.id !== "card") : SEGMENTS;
 const seg = ref<Seg>(remoteApiEnabled ? "bank" : "crypto");
+const trialTopupId = ref<string | null>(null);
 onLoad((query) => {
-  const pending = new URLSearchParams(takeNavigationQuery('/pages/me/wallet-topup'));
+  const pending = takeNavigationParameters('/pages/me/wallet-topup', ['orderNo', 'trialTopup']);
+  const network = orderTopupNetwork(query?.network ?? pending.get('network'));
+  const orderNo = pending.get('orderNo') ?? query?.orderNo ?? null;
+  if (orderNo && network) {
+    orderNet.value = { orderNo, network, name: query?.name ?? pending.get('name') ?? '' };
+    return;
+  }
   const channel = query?.channel ?? pending.get('channel');
   const allowed = visibleSegments.value.find(item => item.id === channel);
   if (allowed) seg.value = allowed.id;
-  const orderNo = query?.orderNo ?? pending.get('orderNo');
+  trialTopupId.value = pending.get('trialTopup') ?? query?.trialTopup ?? null;
+  if (trialTopupId.value) return;
   const amount = Number(query?.amount ?? pending.get('amount'));
   const deadline = Number(query?.deadline ?? pending.get('deadline'));
   const candidate = Number(query?.shortfall ?? pending.get('shortfall'));
   const shortfall = Number.isFinite(candidate) && candidate > 0 ? candidate : null;
   if (Number.isFinite(amount) && amount > 0 && (orderNo || shortfall !== null)) {
-    orderTopup.value = {
+    ordinaryTopup.value = {
       orderNo, amount, shortfall, name: query?.name ?? pending.get('name') ?? '',
       deadlineAt: Number.isFinite(deadline) && deadline > 0 ? deadline : null,
     };
   }
 });
 const app = useApp();
+const orderNet = ref<{ orderNo: string; network: OrderTopupNetwork; name: string } | null>(null);
+const topupVisible = ref(false);
+onShow(() => { topupVisible.value = true; });
+onHide(() => { topupVisible.value = false; });
+const orderPane = ref<InstanceType<typeof OrderUsdtTopup> | null>(null);
+const orderBar = computed(() => orderNet.value ? orderPane.value?.barAction ?? null : null);
+let navigatingOrder = false;
+function orderHref() { return `/pages/store/order-detail?id=${encodeURIComponent(orderNet.value!.orderNo)}`; }
+async function payOrder() {
+  if (!orderNet.value || navigatingOrder) return;
+  navigatingOrder = true;
+  try { await navTo(`${orderHref()}&pay=1&topupNetwork=${orderNet.value.network}`); }
+  finally { navigatingOrder = false; }
+}
+function openIntent(intent: OrderTopupIntent) {
+  if (orderNet.value) usePurchasePayment().openOrderTopupIntent(orderNet.value.orderNo, orderNet.value.name, intent);
+}
+function openOrder() { if (orderNet.value) void navTo(orderHref()); }
+function returnToOrder() { if (orderNet.value) void replaceWithOrder(orderHref()); }
+function openSupport() { void navTo('/pages/support/messages'); }
 const payCopy = computed(() => purchasePaymentCopy(locale.code));
-const orderTopup = ref<{ orderNo: string | null; amount: number; shortfall: number | null; name: string; deadlineAt: number | null } | null>(null);
+const trialCopy = useTrialPurchaseCopy();
+const ordinaryTopup = ref<{ orderNo: string | null; amount: number; shortfall: number | null; name: string; deadlineAt: number | null } | null>(null);
+const trialReturn = computed(() => sessionReady.value ? readTrialTopup(app.accountKey, trialTopupId.value) : null);
+const trialReview = ref<{ scope: string; amountUSD: number } | null>(null);
+const orderTopup = computed(() => {
+  const target = trialReturn.value;
+  const review = trialReview.value;
+  if (!target) return ordinaryTopup.value;
+  return review && review.scope === trialFundingScope.value
+    ? { orderNo: null, amount: review.amountUSD, shortfall: null, name: target.productName, deadlineAt: null } : null;
+});
+let trialFundingRead: Promise<boolean> | null = null;
+const returningToTrial = ref(false);
+const trialFundingScope = computed(() => {
+  const target = trialReturn.value;
+  return target ? `${app.accountBindingEpoch}:${target.id}` : "";
+});
+function refreshTrialFunding(): Promise<boolean> {
+  const target = trialReturn.value, scope = trialFundingScope.value;
+  if (!target || !scope || !topupVisible.value || !foregroundReadAllowed()) return Promise.resolve(false);
+  if (trialFundingRead) return trialFundingRead;
+  const current = () => topupVisible.value && scope === trialFundingScope.value && !!readTrialTopup(target.accountKey, target.id);
+  const read = Promise.all([
+    checkTrialTopup(target),
+    app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }),
+  ])
+    .then(async ([review, walletReady]) => {
+      if (!current()) return false;
+      if (review.status === "redirect") {
+        trialReview.value = null;
+        clearTrialTopup(target.accountKey, target.id);
+        await navReplace(review.href);
+        return false;
+      }
+      trialReview.value = walletReady ? { scope, amountUSD: review.amountUSD } : null;
+      return walletReady;
+    })
+    .catch(() => { if (current()) trialReview.value = null; return false; })
+    .finally(() => { if (trialFundingRead === read) trialFundingRead = null; });
+  trialFundingRead = read;
+  return read;
+}
 const topupNow = ref(Date.now());
 useVisibleInterval(() => { if (orderTopup.value) topupNow.value = Date.now(); }, 1000);
 const balanceKnown = computed(() => Number.isFinite(app.user.usdtBalance) && app.remoteFleetHasSnapshot);
 const orderTopupLeft = computed(() => {
   const topup = orderTopup.value;
   if (!topup) return null;
+  if (trialReturn.value) return balanceKnown.value
+    ? Math.max(0, Math.round(topup.amount * 1_000_000) - Math.round(app.user.usdtBalance * 1_000_000)) / 1_000_000 : null;
   return balanceKnown.value ? Math.max(0, topup.amount - app.user.usdtBalance) : topup.shortfall;
 });
 // With no fresh balance, a carried shortfall larger than the purchase amount includes wallet debt.
@@ -124,9 +217,34 @@ const orderCloseLeft = computed(() => {
   return left === null ? null : `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
 });
 const orderFunded = computed(() => !!orderTopup.value?.orderNo && topupCovered.value);
-function backToOrder() {
+const trialFunded = computed(() => !!trialReturn.value && topupCovered.value);
+async function backToOrder() {
+  const target = trialReturn.value;
+  if (target) {
+    if (!trialFunded.value || returningToTrial.value) return;
+    const scope = trialFundingScope.value;
+    returningToTrial.value = true;
+    try {
+      if (!await refreshTrialFunding() || scope !== trialFundingScope.value || !trialFunded.value) return;
+      if (!markTrialTopupCheckout(target)) {
+        toast.error(t.value.errors.txNotSavedTitle, t.value.errors.txNotSavedMsg);
+        return;
+      }
+      await navReplace(trialTopupCheckoutHref(target));
+    } finally {
+      returningToTrial.value = false;
+    }
+    return;
+  }
   const orderNo = orderTopup.value?.orderNo;
   if (orderNo && orderFunded.value) void navTo(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}&pay=1`);
+}
+// The USDT pane's way on when no network is open: switch to the bank channel and keep keyboard focus on its tab.
+function useBankChannel(): void {
+  seg.value = "bank";
+  void nextTick(() => {
+    if (typeof document !== "undefined") document.querySelector<HTMLElement>(".nx-topup-seg-bank")?.focus();
+  });
 }
 function segLabel(id: Seg): string {
   const tc = t.value.topupChrome;
@@ -167,6 +285,13 @@ const sessionReady = computed(() => {
     sessionUserId: sessionVault.read()?.user.userId ?? null,
   });
 });
+watch([trialFundingScope, topupVisible, foregroundReadAllowed], ([scope, visible, allowed]) => {
+  if (scope && visible && allowed) void refreshTrialFunding();
+}, { immediate: true, flush: "post" });
+// The interval ticks synchronously when the target becomes available during account binding.
+useVisibleInterval(() => { void nextTick(refreshTrialFunding); }, 10_000, () => !!trialFundingScope.value);
+watch(() => dep.records.filter(record => record.status === "credited").map(record => record.depositId).join("|"),
+  () => { void refreshTrialFunding(); });
 // The page reads the bank channel config itself, so a channel turned back on (or another account) shows again.
 watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([ready]) => { if (ready) void fx.load(); }, { immediate: true });
 onShow(() => { if (sessionReady.value) void fx.load(); });
@@ -235,6 +360,8 @@ const segmentOptions = computed(() => visibleSegments.value.map(({ id }) => ({
 .topup-order__cd { display: flex; align-items: center; gap: 6px; margin-top: var(--v5-space-2); color: var(--v5-warning); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .topup-sticky { position: absolute; z-index: 36; display: flex; }
 .topup-sticky__btn { display: flex; flex: 1 1 0; }
+.topup-sticky--note { flex-direction: column; align-items: stretch; }
+.topup-order-clear { height: calc(var(--nx-tray-clearance) + 40px); }
 .topup-sticky__label { display: inline-flex; align-items: center; gap: 8px; }
 .topup-sticky__spin { width: 16px; height: 16px; flex: none; box-sizing: border-box; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: spin 1s linear infinite; }
 .topup-seg { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; }

@@ -10,47 +10,38 @@
   color: var(--v5-ink);
 }
 .message-center .message-nav { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; height: 56px; margin: 0 -4px; }
-.message-center .message-button { position: relative; min-height: 44px; padding: 0 18px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; border-radius: 24px; color: var(--v5-ink-2); font-size: 13.5px; line-height: 20px; cursor: pointer; }
+.message-center .message-button { position: relative; min-height: 44px; padding: 0 18px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; border-radius: 24px; color: var(--v5-ink-2); font-size: var(--ui-type-compact-button); line-height: var(--ui-type-compact-button-lh); cursor: pointer; }
 .message-center .message-button > text, .message-center .message-button > svg { position: relative; }
 .message-center .message-button:active, .message-center .notification-row:active { opacity: .75; }
-.message-center .message-button:focus-visible, .message-center .notification-row:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
+.message-center .message-button:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
 .message-center .message-button[aria-disabled="true"] { opacity: .5; pointer-events: none; }
 .message-center .message-icon-button { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 999px; color: var(--v5-ink-2); background: transparent; }
 .message-center .message-heading { padding: 4px 2px 0; }
 .message-center .message-heading-row { display: flex; align-items: center; gap: 8px; min-height: 52px; }
 .message-center .message-title { flex-shrink: 0; display: block; font-size: 28px; font-weight: 600; line-height: 38px; color: var(--v5-ink); }
-.message-center .message-subtitle { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--v5-ink-2); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.message-center .message-subtitle { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--v5-ink-2); font-size: 12px; line-height: 18px; overflow-wrap: break-word; }
 .message-center .message-mark-all { flex-shrink: 0; min-width: 44px; margin-left: auto; padding: 0; border-radius: 0; font-size: 12px; text-align: end; white-space: nowrap; }
 .message-center .message-summary-recovery { display: flex; justify-content: center; }
 .message-center .message-summary-recovery .message-button { width: 100%; padding: 0; color: var(--v5-brand); background: none; border: 0; box-shadow: none; font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); }
 @media (max-width:350px) { .message-center .message-heading-row { gap: 6px; } .message-center .message-title { font-size: 24px; line-height: 32px; } }
-.message-center .message-status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--v5-brand); flex-shrink: 0; }
+.message-center .message-status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ui-unread-dot); flex-shrink: 0; }
 .message-center .message-primary-inner { padding-top: 4px; }
 .message-center .message-filters { flex-shrink: 0; margin: 12px 0 0; }
 .message-center .notification-feed { padding-top: 2px; }
 .message-center .notification-item { border-bottom: 1px solid var(--v5-border); }
 .message-center .notification-item--last { border-bottom: 0; }
 .message-center .notification-row { display: flex; align-items: flex-start; gap: 12px; padding: 14px 2px; min-height: 44px; box-sizing: border-box; cursor: pointer; }
-.message-center .notification-icon { flex-shrink: 0; width: 24px; height: 24px; margin-top: 1px; color: var(--v5-ink-2); }
-.message-center .notification-icon[data-category="finance"] { color: var(--v5-success-ink); }
-.message-center .notification-icon[data-category="device"] { color: var(--message-device-ink); }
-.message-center .notification-icon[data-category="team"] { color: var(--v5-brand-2-ink); }
-.message-center .notification-icon[data-category="rewards"] { color: var(--v5-warning-ink); }
-.message-center .notification-icon[data-category="system"] { color: var(--v5-nex); }
 .message-center .notification-content { flex: 1; min-width: 0; }
 .message-center .notification-top { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; }
 .message-center .notification-heading { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
-.message-center .notification-title { min-width: 0; color: var(--v5-ink); font-size: var(--ui-type-message-title); line-height: var(--ui-type-message-title-lh); font-weight: 500; overflow-wrap: anywhere; }
+.message-center .notification-title { min-width: 0; color: var(--v5-ink); font-size: var(--ui-type-message-title); line-height: var(--ui-type-message-title-lh); font-weight: 500; overflow-wrap: break-word; }
 .message-center .notification-important { display: inline-flex; align-items: center; flex-shrink: 0; height: 20px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--v5-warning) 16%, transparent); color: var(--v5-warning-ink); font-size: 11.5px; line-height: 20px; font-weight: 600; white-space: nowrap; }
 .message-center .notification-meta { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-shrink: 0; min-height: 20px; }
 .message-center .notification-time { color: var(--v5-ink-3); font-size: var(--ui-type-message-meta); line-height: var(--ui-type-message-meta-lh); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.message-center .notification-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--v5-ink-3); font-size: var(--ui-type-message-preview); line-height: var(--ui-type-message-preview-lh); margin-top: 4px; }
+.message-center .notification-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; color: var(--v5-ink-3); font-size: var(--ui-type-message-preview); line-height: var(--ui-type-message-preview-lh); margin-top: 4px; }
 .message-center .notification-chevron { flex-shrink: 0; align-self: center; color: var(--v5-ink-4); }
 .message-center .notification-detail { padding: 0 2px 14px 38px; }
-.message-center .notification-body { display: block; color: var(--v5-ink-3); font-size: var(--ui-type-message-preview); line-height: var(--ui-type-message-preview-lh); overflow-wrap: anywhere; white-space: pre-wrap; }
-/* Compact trailing pill: a 32px glass inside the 44px tap target. */
-.message-center .notification-cta { display: flex; width: fit-content; margin: 4px 0 -6px auto; padding: 0 12px; gap: 4px; font-size: 12.5px; line-height: 18px; }
-.message-center .notification-cta > .nx-liquid-glass { inset: 6px 0; }
+.message-center .notification-body { display: block; color: var(--v5-ink-3); font-size: var(--ui-type-message-preview); line-height: var(--ui-type-message-preview-lh); overflow-wrap: break-word; white-space: pre-wrap; }
 .message-center .message-state { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 26px 0; font-size: 13px; line-height: 1.6; color: var(--v5-ink-3); text-align: center; }
 /* Nothing to show after the first read failed: the one sentence and 重新加载 sit in the middle of the feed (03 §3.4). */
 /* The one 重新加载 uses the shared recovery text button (03 §3.1); here it only sits centred under the sentence. */
@@ -58,7 +49,7 @@
 .message-center .message-state > .nx-card-recovery-action[aria-disabled="true"] { opacity: .5; pointer-events: none; }
 .message-center .notification-feed--failed { min-height: 100%; display: flex; flex-direction: column; justify-content: center; }
 .message-center .message-state--inline { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 12px 0; text-align: start; }
-.message-center .message-state--inline > text { min-width: 0; overflow-wrap: anywhere; }
+.message-center .message-state--inline > text { min-width: 0; overflow-wrap: break-word; }
 .message-center .message-state--inline .message-retry { width: auto; min-width: 44px; white-space: nowrap; }
 .message-center .message-more { padding: 24px 0; text-align: center; }
 .message-center .service-messages { padding-inline: 0; }

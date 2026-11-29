@@ -1,8 +1,14 @@
 // The loopback account's visible ledger and wallet summaries.
+import { createHash } from 'node:crypto';
 import { accountDeletionWallet, demoDeletionHistory } from './prototype-demo-account.mjs';
-import { demoH4Credits, demoH4Savers, demoTeamBusinessDate } from './prototype-demo-events.mjs';
+import { demoH4Credits, demoH4Savers, demoH4TeamMembers, demoTeamBusinessDate } from './prototype-demo-events.mjs';
 import { demoDeletionStake } from './prototype-demo-staking.mjs';
 import { demoHasLongTasks } from './prototype-demo-long-content.mjs';
+import { demoPurchasingAccountId } from './prototype-demo-identity.mjs';
+import {
+  demoPurchaseBudgetPolicy, demoPurchaseNexPerUsdt, demoPurchasePolicy, demoRewardNexUsdtPrice, RANK_RULES,
+  rankDevicePolicies, rankPresetTeamMembers, rankSalaryPaidFacts, usesRankPreset,
+} from './prototype-demo-rank-presets.mjs';
 
 const day=86400000;
 const timeZone='Asia/Shanghai';
@@ -15,6 +21,7 @@ const reward=row=>row.direction==='IN'&&row.amount>0&&!(row.bizType==='TEAM_COMM
 
 export function demoSettledTasks(state,at) {
   if(!demoHasEarningsHistory(state))return [];
+  const completedReplacements=Object.values(state.slotReplacementTasks??{}).filter(task=>task.completedAt!=null);
   if(demoHasLongTasks(state)) {
     return [
       ['LL','language inference - structured knowledge extraction','0.029745'],
@@ -33,7 +40,7 @@ export function demoSettledTasks(state,at) {
         deviceId:41,taskClass,taskName,amount:Number(rewardAmount),nex:0,completedAt,postedAt:completedAt+60000,
         durationSec:300,client:'UVEL',model:'',simulation:{executionMode:'SIMULATED',proofKind:'TASK_RECEIPT',
           modelExecuted:false,rewardAsset:'USDT',rewardAmount}};
-    });
+    }).concat(completedReplacements);
   }
   return [['IG',2.34],['LL',8.5],['VG',5.4]].map(([taskClass,amount],index)=>{
     const completedAt=at-(index+1)*3600000;
@@ -42,11 +49,29 @@ export function demoSettledTasks(state,at) {
       nex:0,completedAt,postedAt:completedAt+600000,durationSec:600,
       taskName:['Image generation','Language inference','Video generation'][index],
       client:'Demo Studio',model:['SDXL','Llama 3.1','Video generation'][index]};
-  });
+  }).concat(completedReplacements);
+}
+
+function splitPurchaseBudget(budget, share) {
+  const micros = Math.round(budget * 1e6);
+  return {
+    amountUSDT: Math.floor(micros * share / 100) / 1e6,
+    amountNEX: Math.floor(micros * (100 - share) * 10_000 / Math.round(demoRewardNexUsdtPrice * 1e6)) / 1e6,
+  };
+}
+
+function deviceRewardAmounts(basis, layer, policy) {
+  const reward = basis * (layer === 1 ? policy.totalRatePct : policy.level2RatePct) / 100;
+  return {
+    amountUSDT: money(reward * policy.usdtSharePct / 100),
+    amountNEX: money(reward * (100 - policy.usdtSharePct) / 100 / demoRewardNexUsdtPrice),
+  };
 }
 
 export function demoCommissionGroups(state,at) {
   if(!demoHasEarningsHistory(state))return [];
+  // The legacy balance match has no corresponding paid orders in a rank preset.
+  if(usesRankPreset(state))return demoRankPresetRewardRows(state,at).sort((a,b)=>b.ts-a.ts);
   const [year,month]=demoTeamBusinessDate(at).split('-').map(Number);
   const matchedAt=Date.UTC(year,month-1,1)-7*3600000-1;
   const legacy=state.walletLegacySeed;
@@ -73,7 +98,88 @@ export function demoCommissionGroups(state,at) {
     amountUSDT:legacy?100:120,amountNEX:0,status:legacy?'frozen':'unlocked',
     ts:matchedAt,unlockAt:Math.min(at,matchedAt+7*day),
   };
+  const { current, previous } = rankDevicePolicies(state, at);
+  if (state.rankCoolingState === 'zero') {
+    const order = demoH4TeamMembers(state, at).find(member => member.name === 'Maya').paidOrders[1];
+    const { usdtSharePct } = demoPurchasePolicy(state);
+    Object.assign(purchase, splitPurchaseBudget(money(order.amountUsdt * .1), usdtSharePct), {
+      orderId: order.orderNo, sourceRef: order.orderNo, orderAmountUSD: order.amountUsdt,
+      ts: order.paidAt, unlockAt: order.paidAt, status: 'unlocked', policyVersion: current.policyVersion,
+    });
+  }
+  if (state.rankDeviceLevel2State === 'disabled') {
+    const ts = current.effectiveAt - day;
+    Object.assign(device, deviceRewardAmounts(device.orderAmountUSD, device.layer, previous), {
+      ts, unlockAt: ts + previous.coolingDays * day, status: 'unlocked', policyVersion: previous.policyVersion,
+    });
+  }
   return [purchase,device,network,binary].sort((a,b)=>b.ts-a.ts);
+}
+
+// Team-reward rows for the my-rank boards F2 / F2b / F3 and the monthly-reward row (DESIGN F2, 5, 6):
+// friends' purchases (layer 1), friends-of-friends' purchases (layer 2), device earnings on both layers, and
+// credited monthly rewards from the same facts as the rank page. Only used with a rank preset.
+function demoRankPresetRewardRows(state,at) {
+  const hour=3600000;
+  const {current,previous}=rankDevicePolicies(state,at);
+  const purchasePolicy = demoPurchasePolicy(state);
+  const [, , , , , , l1Rate, l2Rate] = RANK_RULES[Number(state.rankPreset.slice(1))];
+  const members = rankPresetTeamMembers(state, at);
+  const membersById = new Map(members.map(member => [member.id, member]));
+  const paidOrders = members.flatMap(member => member.paidOrders);
+  const { influenceClampMin, influenceClampMax, promoMultiplier, exitCapRate } = demoPurchaseBudgetPolicy;
+  const row = (id, kind, name, layer, basis, ts, unlockAt, amounts, policyVersion) => ({
+    id: 'demo-rank-' + id, kind, sourceUserName: name, layer, orderId: 'DEMO-RANK-' + id,
+    sourceRef: 'DEMO-RANK-' + id, orderAmountUSD: basis, ...amounts,
+    ts, unlockAt, status: unlockAt <= at ? 'unlocked' : 'cooling', policyVersion,
+  });
+  const purchases = members.flatMap(member => member.paidOrders.filter(order => order.rewardId).map(order => {
+    const { name, layer, sponsorUserId } = member;
+    const { amountUsdt: basis, paidAt } = order;
+    const cap = money(basis * exitCapRate);
+    let budget = Math.min(cap, money(money(basis * l1Rate) * promoMultiplier));
+    if (layer === 2) {
+      const month = demoTeamBusinessDate(paidAt).slice(0, 7);
+      const volume = paidOrders.filter(order => order.paidAt <= paidAt && demoTeamBusinessDate(order.paidAt).startsWith(month))
+        .reduce((sum, order) => sum + order.amountUsdt, 0);
+      const influence = money(Math.max(influenceClampMin, Math.min(influenceClampMax, 1 + Math.log10(Math.max(volume, 1) / 100))));
+      const sponsor = membersById.get(sponsorUserId);
+      const firstLayerBudget = Math.min(cap, money(money(basis * RANK_RULES[sponsor.vRank][6]) * promoMultiplier));
+      const secondLayerBudget = money(money(money(basis * l2Rate) * influence) * promoMultiplier);
+      budget = Math.min(money(cap - firstLayerBudget), secondLayerBudget);
+    }
+    const amounts = layer === 1 ? splitPurchaseBudget(budget, purchasePolicy.usdtSharePct)
+      : { amountUSDT: budget, amountNEX: money(budget * demoPurchaseNexPerUsdt[layer - 1]) };
+    return row(order.rewardId, layer === 1 ? 'direct_purchase' : 'unilevel', name, layer, basis,
+      paidAt, paidAt + purchasePolicy.coolingDays * day, amounts, current.policyVersion);
+  }));
+  const secondLayerEnabled = current.enabled && current.level2RatePct > 0;
+  const devices = [
+    ['d1', 'Lina', 100, current.enabled ? at - hour : current.effectiveAt - day - hour],
+    ['d2', 'Minh Anh', 80, secondLayerEnabled ? at - 2 * hour : current.effectiveAt - day - 2 * hour],
+    ['d3', 'Kai', 40, current.enabled ? current.effectiveAt + hour : current.effectiveAt - 2 * day],
+    ['d4', 'Rustam Abdullayev', 25, current.effectiveAt - 2 * day - hour],
+  ].flatMap(([id, name, basis, scheduledAt]) => {
+    const member = members.find(member => member.name === name);
+    const sourceOrder = member?.paidOrders.find(order => order.sourceDeviceId);
+    if (!sourceOrder) return [];
+    const { layer, joinedAt } = member;
+    const ts = Math.max(scheduledAt, Math.max(Date.parse(joinedAt), sourceOrder.paidAt, sourceOrder.activatedAt) + hour);
+    const policy = ts >= current.effectiveAt ? current : previous;
+    const unlockAt = ts + policy.coolingDays * day;
+    return [{ ...row(id, 'direct_device_earning', name, layer, basis, ts, unlockAt,
+      deviceRewardAmounts(basis, layer, policy), policy.policyVersion), sourceDeviceId: sourceOrder.sourceDeviceId }];
+  });
+  return [
+    ...purchases,
+    ...devices,
+    ...rankSalaryPaidFacts(state,Date.now()).map(item=>({
+      id:item.claimNo, kind:'vrank_salary', sourceUserName:'System', layer:0,
+      ...(!item.legacyProjection && {salaryMonth:item.month, salaryRank:item.rankCode}),
+      amountUSDT:Number(item.amountUsdt), amountNEX:0, status:'unlocked',
+      ts:Date.parse(item.claimedAt), unlockAt:Date.parse(item.claimedAt),
+    })),
+  ];
 }
 
 export function demoCommissionEvents(state,at) {
@@ -94,6 +200,77 @@ export function demoTeamWeek(at) {
 
 export const demoCreditedDeposit=state=>demoHasEarningsHistory(state)
   ?{depositId:'CR-77',grossAmountUsdt:50.123456,creditedUsdt:50,createdAt:state.previewFactsAt}:null;
+
+export const demoChainDepositMinimum = '5';
+const historicalChainDepositFee = '0.123456';
+
+export function demoChainDepositPolicyFee(state) {
+  return { tiny: '0.005', half: '0.5', default: historicalChainDepositFee }[state.depositFeeState] ?? '0';
+}
+
+export function demoChainDepositAddress(state, network, allocate = false, accountId = demoPurchasingAccountId(state)) {
+  if (accountId !== demoPurchasingAccountId(state)) {
+    return allocate && accountId ? '0x' + createHash('sha256').update(`preview-deposit:${accountId}:${network}`).digest('hex').slice(0,40) : null;
+  }
+  const existing = state.chainDepositAddresses?.[network]
+    ?? state.chainDepositEvents?.find(row => row.network === network)?.address;
+  if (existing) return existing;
+  if (!allocate && !demoCreditedDeposits(state).some(row => row.deposit?.network === network)) return null;
+  const address = '0x' + (network === 'ERC20' ? '2' : '1').repeat(40);
+  if (!allocate) return address;
+  const addresses = state.chainDepositAddresses ??= {};
+  return addresses[network] = address;
+}
+
+function demoCreditedDeposits(state) {
+  const original = demoCreditedDeposit(state);
+  if (!original) return [];
+  const deposit = (network, marker, grossAmountUsdt, creditedUsdt) => ({ network, txHash: '0x' + marker.repeat(64),
+    grossAmountUsdt, feeUsdt: historicalChainDepositFee, creditedUsdt });
+  const history = [{ ...original, deposit: deposit('BEP20', 'a', '50.123456', '50') }];
+  if (state.billRefsState !== 'b84-deposit') return history;
+  return [
+    ...history,
+    { depositId: 'CR-80', createdAt: original.createdAt - 500, deposit: deposit('BEP20', 'c', '50.234567', '50.111111'), creditedUsdt: 50.111111 },
+    { depositId: 'CR-78', createdAt: original.createdAt - 1000, deposit: deposit('ERC20', 'b', '62.345678', '62.222222'), creditedUsdt: 62.222222 },
+    { depositId: 'CR-79', createdAt: original.createdAt - 2000, deposit: null, creditedUsdt: 73.333333 },
+    { depositId: 'CR-81', createdAt: original.createdAt - 3000, creditedUsdt: 84.444444 },
+  ];
+}
+
+export function demoChainDeposits(state, accountId) {
+  if (accountId !== demoPurchasingAccountId(state)) return [];
+  const history = demoCreditedDeposits(state).filter(row => row.deposit).map(({ depositId, createdAt, deposit }) => ({
+    depositId, createdAt, creditedAt: createdAt, network: deposit.network, txHash: deposit.txHash,
+    address: demoChainDepositAddress(state, deposit.network, true), confirmations: 15, requiredConfirmations: 15, status: 'CREDITED',
+    grossAmountUsdt: Number(deposit.grossAmountUsdt), grossAmountUsdtExact: deposit.grossAmountUsdt,
+    creditedUsdt: Number(deposit.creditedUsdt), creditedUsdtExact: deposit.creditedUsdt,
+  }));
+  return [...(state.chainDepositEvents ?? [])].reverse().concat(history);
+}
+
+export function recordDemoChainDeposit(state, { network, grossAmountUsdt, creditedUsdt: requestedCredit, createdAt }) {
+  const events = state.chainDepositEvents ??= [];
+  const sequence = events.length + 1, depositId = 'CR-' + (1000 + sequence);
+  const txHash = '0x' + sequence.toString(16).padStart(64, '0');
+  const creditedUsdt = Number(grossAmountUsdt) >= Number(demoChainDepositMinimum) ? requestedCredit : '0';
+  const credited = Number(creditedUsdt) > 0;
+  const event = {
+    depositId, network, txHash, address: demoChainDepositAddress(state, network, true), createdAt,
+    grossAmountUsdt: Number(grossAmountUsdt), grossAmountUsdtExact: grossAmountUsdt,
+    creditedUsdt: Number(creditedUsdt), creditedUsdtExact: creditedUsdt,
+    confirmations: 15, requiredConfirmations: 15, status: credited ? 'CREDITED' : 'DUST_HOLD',
+    creditedAt: credited ? createdAt : null,
+  };
+  events.push(event);
+  if (!credited) return event;
+  postDemoWalletEntries(state, {
+    bizNo: depositId, bizType: 'CHAIN_TOPUP', asset: 'USDT', direction: 'IN', category: 'topup', at: createdAt,
+    amount: Number(creditedUsdt), amountExact: creditedUsdt, network,
+    deposit: { network, txHash, grossAmountUsdt, feeUsdt: demoChainDepositPolicyFee(state), creditedUsdt },
+  });
+  return event;
+}
 
 export function demoTeamPeriod(period,now,snapshotAt) {
   const end=snapshotAt?.trim()?Date.parse(snapshotAt):now;
@@ -236,6 +413,22 @@ export function demoStreakFacts(state,now) {
     lastCheckInDate,checkedInToday:lastCheckInDate===today};
 }
 
+export function demoPayoutDateOrders(state, now) {
+  if (state.withdrawReviewState !== 'payout-dates' || state.dataState === 'empty') return [];
+  // Use earlier Vietnam business dates so the historical withdrawals do not count against today's quota.
+  const sampleAt = state.withdrawalSamplesAt ??= now;
+  const yesterday = new Date(Date.parse(demoTeamBusinessDate(sampleAt)) - day);
+  const vietnamMidnight = yesterday.getTime() - 7 * 3600000;
+  return [
+    { withdrawalNo: 'WD-' + '3'.repeat(32), weekday: 5, minute: 15, amount: 60 },
+    { withdrawalNo: 'WD-' + '4'.repeat(32), weekday: 2, minute: 23 * 60 + 45, amount: 70 },
+  ].map(({ withdrawalNo, weekday, minute, amount }) => {
+    const daysBack = (yesterday.getUTCDay() - weekday + 7) % 7;
+    const at = vietnamMidnight - daysBack * day + minute * 60000;
+    return { withdrawalNo, amount, netReceive: amount - 1, fee: 1, status: 'PROCESSING', at, riskRoute: 'manual' };
+  });
+}
+
 export function demoWalletBills(state,now,seedAt,tasks,longRefs) {
   initializeDemoWalletCheckpoint(state);
   const events=demoCommissionGroups(state,seedAt);
@@ -247,10 +440,10 @@ export function demoWalletBills(state,now,seedAt,tasks,longRefs) {
   if(demoHasOpeningMilestone(state))openingMilestones.add(1);
   for(const {result} of state.milestoneClaimReceipts??[])if(result)openingMilestones.delete(result.milestoneId);
   const checkIns=openingCheckIns(state).filter(row=>!posted.has('DAILY:900001:'+row.checkInDate));
-  const deposit=demoCreditedDeposit(state);
+  const chainDeposits=demoCreditedDeposits(state);
   const seeds=!demoHasEarningsHistory(state)?[]:[
     ['COMPUTE_EARNING','UVT','IN',15,'earn',seedAt],
-    ...(deposit?[['CHAIN_TOPUP','USDT','IN',deposit.creditedUsdt,'topup',deposit.createdAt,'SUCCESS',deposit.depositId]]:[]),
+    ...chainDeposits.map(deposit=>['CHAIN_TOPUP','USDT','IN',deposit.creditedUsdt,'topup',deposit.createdAt,'SUCCESS',deposit.depositId]),
     ['REFERRAL_REWARD','UVT','IN',10,'bonus',seedAt-day,'SUCCESS',
       state.walletLegacySeed?undefined:'REF-000000000000000000000001:INVITER'],
     ['DEVICE_PURCHASE','USDT','OUT',1299,'purchase',seedAt-2*day],
@@ -259,9 +452,11 @@ export function demoWalletBills(state,now,seedAt,tasks,longRefs) {
     ['COMPUTE_EARNING','USDT','IN',128.5,'earn',seedAt-4*day],
     ['COMPUTE_EARNING','USDT','IN',.00032,'earn',seedAt-5*day],
     // Saved legacy ledgers keep their original pending row and identity.
-    ...(state.walletLegacySeed?[['TEAM_COMMISSION','UVT','IN',cooling.amountNEX,'refer',cooling.ts,'PENDING']]:[]),
-    ...tasks.filter(task=>!task.deliveryCycle).map(task=>['COMPUTE_TASK_REWARD','USDT','IN',task.amount,'bonus',task.postedAt,'SUCCESS',task.taskNo,task.batchNo]),
-    ...commissions.flatMap(event=>[['USDT',event.amountUSDT],['UVT',event.amountNEX]].filter(([,amount])=>amount>0)
+    ...(state.walletLegacySeed&&cooling?[['TEAM_COMMISSION','UVT','IN',cooling.amountNEX,'refer',cooling.ts,'PENDING']]:[]),
+    ...tasks.filter(task=>!task.deliveryCycle&&!posted.has(task.taskNo))
+      .map(task=>['COMPUTE_TASK_REWARD','USDT','IN',task.amount,'bonus',task.postedAt,'SUCCESS',task.taskNo,task.batchNo]),
+    ...commissions.filter(event=>event.kind!=='vrank_salary'||!posted.has(`${event.id}-RELEASE`))
+      .flatMap(event=>[['USDT',event.amountUSDT],['UVT',event.amountNEX]].filter(([,amount])=>amount>0)
       .map(([asset,amount])=>['TEAM_COMMISSION',asset,'IN',amount,'refer',event.unlockAt,'SUCCESS',`${event.id}-RELEASE`])),
     ...demoStreakMilestones.flatMap(([milestoneDay,asset,amount],index)=>{
       const id=index+1,bizNo='DAILY-MS:900001:'+id;
@@ -276,21 +471,27 @@ export function demoWalletBills(state,now,seedAt,tasks,longRefs) {
   ].map(([bizType,asset,direction,amount,category,at,status='SUCCESS',bizNo,batchNo])=>({
     id:`seed:${asset}:${bizNo??`${bizType}:${direction}:${amount}`}`,bizNo:bizNo??`DEMO-${bizType}-${amount}`,bizType,asset,direction,amount,category,at,status,remark:'',batchNo,
   }));
+  for (const row of seeds.filter(row => row.bizType === 'CHAIN_TOPUP')) {
+    const original = chainDeposits.find(entry => entry.depositId === row.bizNo);
+    row.deposit = original.deposit;
+    row.amountExact = original.deposit?.creditedUsdt ?? String(original.creditedUsdt);
+    if (original.deposit) row.network = original.deposit.network;
+  }
   const history=demoDeletionHistory(state);
   const swap=history?.swap;
   const stake=demoDeletionStake(state);
-  const deletionEntries=[
+  const historicalEntries=[
     ...(swap?[
       [swap.exchangeNo+'-OUT','UVT','OUT',swap.fromAmount,'EXCHANGE_SWAP','swap',swap.at],
       [swap.exchangeNo+'-IN','USDT','IN',swap.toAmount,'EXCHANGE_SWAP','swap',swap.at],
     ]:[]),
-    ...(history?.withdrawals??[]).flatMap(withdrawal=>[
+    ...(history?.withdrawals??demoPayoutDateOrders(state,now)).flatMap(withdrawal=>[
       [withdrawal.withdrawalNo+':USDT:PRINCIPAL','USDT','OUT',withdrawal.netReceive,'WITHDRAW_NET_PRINCIPAL','withdraw',withdrawal.at],
       [withdrawal.withdrawalNo+':USDT:NETWORK_FEE','USDT','OUT',withdrawal.fee,'WITHDRAW_NETWORK_FEE','withdraw',withdrawal.at],
     ]),
     ...(stake?[[stake.positionNo+'-OPEN','USDT','OUT',stake.amountUsdt,'STAKING_OPEN','stake',Date.parse(stake.lockedAt)]]:[]),
   ];
-  seeds.push(...deletionEntries.map(([bizNo,asset,direction,amount,bizType,category,at])=>
+  seeds.push(...historicalEntries.map(([bizNo,asset,direction,amount,bizType,category,at])=>
     ({id:bizNo,bizNo,bizType,asset,direction,amount,category,at,status:'SUCCESS',remark:''})));
   seeds.push(...longRefs.map(([bizNo,asset,direction,amount,bizType,category,at])=>
     ({id:bizNo,bizNo,bizType,asset,direction,amount,category,at,status:'SUCCESS',remark:''})));

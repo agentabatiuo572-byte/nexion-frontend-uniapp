@@ -46,6 +46,8 @@
   /* Notification badges share one palette across both themes and entry points. */
   --ui-unread-badge: #FFCB4D;
   --ui-unread-badge-ink: #0A0A0A;
+  /* A dot without a number (message rows, the unread line, tabs, categories); light keeps 3:1 on white and the page floor (01 §1.1). */
+  --ui-unread-dot: #A86B0C;
   /* Overlay spacing reserves native gestures and the H5 preview indicator. */
   --nx-overlay-safe-bottom: max(env(safe-area-inset-bottom, 0px), 24px);
   --nx-overlay-bottom: calc(16px + var(--nx-overlay-safe-bottom));
@@ -131,10 +133,13 @@
   --v5-warning: #C68316;
   --v5-warning-soft: #FBF1D9;
   --v5-danger: #99443B;       /* AA small text on danger-soft and page tints through 15%. */
+  --ui-on-danger: #FFFFFF;     /* text on a danger fill (swipe-delete zone): 6.47:1 */
   --v5-danger-soft: #F8E1DC;
 
   --v5-tech-cyan: #0CC4D6;
   --v5-aura-sky: #1E7BE8;       /* DS-32 aura sky */
+  --v5-aura-sky-soft: #E4EFFC;
+  --v5-aura-sky-ink: #175FB5;   /* tag text: aura-sky-soft 5.40 */
   --v5-tech-cyan-soft: #E0F6F9;
   --v5-tech-cyan-border: #9FE0E8;
 
@@ -160,6 +165,8 @@
   /* Toast surface: dark translucent in both themes, so ink and icons stay light. Like sheets, its edge is one 1px
      highlight along the top only (the dark rim value in both themes); the soft drop shadow lifts it off pages that have no mask. */
   --v5-toast-bg: rgba(28,29,34,0.88);
+  /* The same surface made opaque, for reduced transparency and high contrast (toast and hint bubble). */
+  --v5-toast-solid: #1C1D22;
   --v5-toast-shadow: inset 0 1px 0 rgba(255,255,255,0.10), 0 12px 32px rgba(0,0,0,0.28);
   --v5-toast-ink: #F5F7FA;
   --v5-toast-ink-2: rgba(245,247,250,0.72);
@@ -291,6 +298,7 @@
   --v5-success-ink: #0D7A40;    /* success-soft 4.74 · 页面底 4.80 · 白 5.42 */
   --v5-tech-cyan-ink: #077A85;  /* AA 4.50(base #0CC4D6 = 1.88) */
   --v5-brand-2-ink: #CD3600;    /* AA 4.51(base #FF5A1F = 2.76) */
+  --v5-brand-2-tag-ink: #B42F00; /* tag text: brand-2-soft 5.53 (brand-2-ink is 4.49 there) */
 
   /* 创世节点「奢华金」子调色板(2026-07-23 C1,主人批「修」)。
      原为散落的 #D4AF5A / #F4E5C2 字面量,双主题恒定。在**固定曜石底**(genesis hero)上
@@ -398,11 +406,14 @@
   --v5-warning: #FFCB4D;        /* amber, brighter on dark surfaces */
   --v5-warning-soft: rgba(255,203,77,0.20);
   --v5-danger: #FF5C5C;         /* slightly brighter, still desaturated */
+  --ui-on-danger: #0A0A0A;       /* text on a danger fill: 6.54:1 (white is 3.03:1) */
   --v5-danger-soft: rgba(255,92,92,0.18);
 
   /* Tech accent — purple, lifted for visibility on dark cards */
   --v5-tech-cyan: #2DD4BF;      /* teal — tech accent / aura (DS-32: no purple) */
   --v5-aura-sky: #4FA8FF;       /* DS-32 aura sky */
+  --v5-aura-sky-soft: rgba(79,168,255,0.20);
+  --v5-aura-sky-ink: #4FA8FF;
   --v5-tech-cyan-soft: rgba(45,212,191,0.20);
   --v5-tech-cyan-border: rgba(45,212,191,0.45);
 
@@ -467,6 +478,7 @@
   --v5-glass-shadow: 0 2px 8px rgba(0,0,0,0.40);
   /* Toast surface — slightly lifted so it separates from the dark page */
   --v5-toast-bg: rgba(48,49,54,0.92);
+  --v5-toast-solid: #303136;
   /* Fixed bottom action bar fill — lifted obsidian, one uniform translucent layer. */
   --v5-sticky-bar-bg: rgba(28,28,28,0.88);
   --v5-sticky-bar-border: rgba(255,255,255,0.10);
@@ -491,10 +503,12 @@
   /* 语义色文字档:暗主题沿用 base(暗底实测本就达标),保持视觉零变化 */
   --v5-warning-ink: #FFCB4D;
   --v5-success-ink: #9EDC1D;
+  --ui-unread-dot: #FFCB4D;
   --v5-tech-cyan-ink: #2DD4BF;
   --ui-device-ink: #65C9F4;
   --ui-device-soft: #142C38;
   --v5-brand-2-ink: #FF7A3D;
+  --v5-brand-2-tag-ink: #FF7A3D;
   --v5-genesis-gold: #D4AF5A;
   --v5-genesis-gold-hi: #F4E5C2;
 }
@@ -586,6 +600,16 @@ body {
 @keyframes nx-viz-grow { from { width: 0; } }
 .nx-viz-rise { animation: nx-viz-rise 1100ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 .nx-viz-grow { animation: nx-viz-grow 1400ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+/* Job and credit progress bars, one look everywhere (user: thin and quiet): a 3px track in ink 8%, a fill that fades
+   in from 12% to 60% of its hue toward the head, and a small solid head dot so the position reads without colour
+   strength. The hue defaults to the theme brand; a row may set --nx-progress-hue. Entrance stays .nx-viz-grow. */
+.nx-progress { position: relative; height: 3px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.nx-progress__fill { position: relative; height: 100%; max-width: 100%; border-radius: inherit; background: linear-gradient(90deg, color-mix(in srgb, var(--nx-progress-hue, var(--v5-brand)) 12%, transparent), color-mix(in srgb, var(--nx-progress-hue, var(--v5-brand)) 60%, transparent)); }
+.nx-progress__fill::after { content: ""; position: absolute; top: 50%; right: -2.5px; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: color-mix(in srgb, var(--nx-progress-hue, var(--v5-brand)) 85%, var(--v5-surface)); }
+/* The bar draws the real value (03 §3.4, 07 §7.1.1): at 0 only the empty track shows, no head dot; with no known value
+   (the progressbar carries no aria-valuenow) there is no fill at all, and the row's own 「—」 says it is unknown. */
+.nx-progress[aria-valuenow="0"] .nx-progress__fill::after { content: none; }
+.nx-progress:not([aria-valuenow]) .nx-progress__fill { display: none; }
 /* Rings sweep from zero to their --nx-viz-ring value; dots light up one after another. */
 @keyframes nx-viz-sweep { from { --nx-viz-ring: 0; } }
 @keyframes nx-viz-light { from { opacity: .15; transform: scale(.6); } }
@@ -699,6 +723,10 @@ body {
 /* Numeric roles (design system 01 §1.2, DS-27). */
 .nx-num-amount { font-family: var(--font-amount); font-variant-numeric: tabular-nums; }
 .nx-num-metric { font-family: var(--font-metric); font-variant-numeric: tabular-nums; }
+/* Letter avatar of a person without a photo: Lobster ("UVEL Avatar", src/styles/fonts.css); Chinese and other scripts
+   fall back to --font-v5. Lobster has a single weight, so 400 and no synthesis keep it from being faked bold.
+   Each avatar keeps its own size and colour. */
+.nx-avatar-letter { font-family: "UVEL Avatar", var(--font-v5); font-weight: 400; font-synthesis: none; }
 /* Read by screen readers only, e.g. the final text of a figure whose visible digits count up (aria-hidden). */
 .nx-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 /* Monospace only for addresses, hashes and codes read character by character. */
@@ -956,8 +984,10 @@ body {
   from { transform: translateY(100%); }
   to   { transform: translateY(0); }
 }
+/* Fill backwards only: a mask kept at its filled end state stays an isolated group, so the sheet inside it blurs only
+   the flat scrim and the 2% its near-opaque fill lets through shows the page text behind it sharp (BUG-614). */
 .nx-sheet-fade-in {
-  animation: nx-sheet-fade-in 240ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation: nx-sheet-fade-in 240ms cubic-bezier(0.32, 0.72, 0, 1) backwards;
 }
 .nx-sheet-slide-up {
   animation: nx-sheet-slide-up 340ms cubic-bezier(0.32, 0.72, 0, 1) both;
@@ -996,7 +1026,7 @@ body {
 :is(.nx-loops-paused, .nx-chassis[data-page-visible="false"], .nx-chassis[data-scrolling="true"]) .nx-home-art-float { animation-play-state: paused; }
 .nx-home-arrow { display: grid; place-items: center; border-radius: var(--v5-radius-full); background: var(--v5-surface-2); color: var(--v5-ink-2); box-shadow:var(--ui-glass-edge-shadow); }
 /* Shared capsule material: soft rim and broad inner refraction, like the wallet edge. */
-.nx-frosted-button, .promotion-action, .reward-cta, .nx-liquid-glass, .nx-home-arrow, .nx-glass-bar, .nx-tray-float, .nx-float-panel, .nx-soft-glass, .nx-glass-sheet, .nx-tint {
+.nx-frosted-button, .promotion-action, .reward-cta, .nx-liquid-glass, .nx-home-arrow, .nx-glass-bar, .nx-tray-float, .nx-float-panel, .nx-soft-glass, .nx-glass-sheet, .nx-tint, .rank-rail__ind {
   --ui-button-rim: rgba(255,255,255,.10);
   --ui-button-highlight: rgba(255,255,255,.24);
   --ui-button-bottom: rgba(0,0,0,.28);
@@ -1011,7 +1041,7 @@ body {
   backdrop-filter: blur(12px) saturate(125%);
   -webkit-backdrop-filter: blur(12px) saturate(125%);
 }
-[data-theme="light"] .nx-frosted-button, [data-theme="light"] .promotion-action, [data-theme="light"] .reward-cta, [data-theme="light"] .nx-liquid-glass, [data-theme="light"] .nx-home-arrow, [data-theme="light"] .nx-glass-bar, [data-theme="light"] .nx-tray-float, [data-theme="light"] .nx-float-panel, [data-theme="light"] .nx-soft-glass, [data-theme="light"] .nx-tint, [data-theme="light"] .nx-glass-sheet {
+[data-theme="light"] .nx-frosted-button, [data-theme="light"] .promotion-action, [data-theme="light"] .reward-cta, [data-theme="light"] .nx-liquid-glass, [data-theme="light"] .nx-home-arrow, [data-theme="light"] .nx-glass-bar, [data-theme="light"] .nx-tray-float, [data-theme="light"] .nx-float-panel, [data-theme="light"] .nx-soft-glass, [data-theme="light"] .nx-tint, [data-theme="light"] .nx-glass-sheet, [data-theme="light"] .rank-rail__ind {
   --ui-button-rim: rgba(73,94,125,.12);
   --ui-button-highlight: rgba(255,255,255,.85);
   --ui-button-bottom: rgba(87,115,155,.18);
@@ -1072,7 +1102,12 @@ body {
 /* Without backdrop-filter the translucent fill would show the content through it unblurred: use the solid surface. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .nx-float-panel { background: var(--v5-surface-2); } }
 @media (forced-colors: active) { .nx-float-panel { background: Canvas; box-shadow: none; outline: 1px solid CanvasText; outline-offset: -1px; backdrop-filter: none; -webkit-backdrop-filter: none; } }
-.nx-glass-bar .nx-tray-note { display: block; padding: 4px 12px 0; color: var(--v5-ink-3); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); text-align: center; overflow-wrap: anywhere; text-wrap: pretty; }
+/* A lone status in the bar (.nx-tray-status, 04 §4.0 状态胶囊) is sized and set like the floating disabled primary: L 48, a pill,
+   button type, grey ink, centred, wrapping inside its padding. Low specificity, so a page's own status layout (daily's
+   check-in row, rank's spinner dock) keeps its own values; its material comes from the bar rules here. */
+:where(.nx-glass-bar) .nx-tray-status { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; box-sizing: border-box; min-height: 48px; padding: 10px 20px; border-radius: 999px; color: var(--ui-tray-disabled-ink); font: var(--ui-type-button-weight) var(--ui-type-button)/var(--ui-type-button-lh) var(--font-v5); }
+:where(.nx-glass-bar .nx-tray-status) > :only-child { text-align: center; }
+.nx-glass-bar .nx-tray-note { display: block; padding: 4px 12px 0; color: var(--v5-ink-3); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); text-align: center; overflow-wrap: break-word; text-wrap: pretty; }
 .nx-glass-bar .nx-button--primary.nx-button--disabled, .nx-tray-float.nx-button--primary.nx-button--disabled { opacity: 1; }
 .nx-glass-bar:not(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) .nx-button--primary.nx-button--disabled > .nx-button__surface, .nx-glass-bar:not(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) [role="button"][aria-disabled="true"]:not(.nx-button, .nx-tray-text), .nx-glass-bar:not(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) .nx-tray-status, .nx-tray-float.nx-button--primary.nx-button--disabled > .nx-button__surface {
   opacity: 1; color: var(--ui-tray-disabled-ink);
@@ -1081,7 +1116,7 @@ body {
   backdrop-filter: blur(24px) saturate(125%);
   -webkit-backdrop-filter: blur(24px) saturate(125%);
 }
-.nx-glass-bar:is(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) .nx-button--primary.nx-button--disabled > .nx-button__surface, .nx-glass-bar:is(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) [role="button"][aria-disabled="true"]:not(.nx-button, .nx-tray-text) {
+.nx-glass-bar:is(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) .nx-button--primary.nx-button--disabled > .nx-button__surface, .nx-glass-bar:is(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) [role="button"][aria-disabled="true"]:not(.nx-button, .nx-tray-text), .nx-glass-bar:is(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) .nx-tray-status {
   opacity: 1; color: var(--ui-tray-disabled-ink); background: var(--ui-tray-disabled-fill);
   box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
 }
@@ -1089,6 +1124,13 @@ body {
 .nx-glass-bar:is(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) :is(.nx-button--secondary, .nx-button--brand) > .nx-button__surface, .nx-glass-bar:is(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))).nx-glass-bar .nx-tray-text { background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; color: var(--v5-ink); }
 .nx-glass-bar:is(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) :is(.nx-button--secondary, .nx-button--brand).nx-button--disabled { opacity: 1; }
 .nx-glass-bar:is(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) :is(.nx-button--secondary, .nx-button--brand).nx-button--disabled > .nx-button__surface, .nx-glass-bar:is(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))).nx-glass-bar .nx-tray-text[aria-disabled="true"] { color: var(--v5-ink-4); opacity: 1; }
+/* Reverse actions (取消订单, 取消试用, 退出登录 … PRD §0.13; 03 §3.1 tray exception): quiet secondary-ink text at the
+   text-link size, weight 400, no container, own width, the confirm dialog carries the consequence. In the tray it
+   keeps the row's 48px hit height and sits left of the main action; the busy spinner takes the same ink. The doubled
+   classes outrank the tray's neutral-ink rule above, the button's own size roles and a row's own button font. */
+.nx-reverse-action.nx-reverse-action.nx-reverse-action { --ui-button-ink: var(--v5-ink-3); color: var(--v5-ink-3); font: 400 var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); }
+.nx-glass-bar > .nx-reverse-action.nx-reverse-action { flex: 0 0 auto; min-width: 0; }
+.nx-glass-bar.nx-glass-bar .nx-reverse-action.nx-reverse-action > .nx-button__surface { padding-inline: 12px; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; color: var(--v5-ink-3); font: inherit; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .nx-frosted-button, .promotion-action, .reward-cta, .nx-soft-glass { background:var(--ui-button-solid,var(--v5-surface-2));backdrop-filter:none;-webkit-backdrop-filter:none; }
   .nx-glass-bar:is(:has(> :not(.nx-button, [role="button"], .nx-tray-status, .nx-tray-overlay)), :has(> :is(.nx-button, [role="button"], .nx-tray-status) ~ :is(.nx-button, [role="button"], .nx-tray-status))) { background:var(--v5-surface-2);backdrop-filter:none;-webkit-backdrop-filter:none; }
@@ -1318,10 +1360,16 @@ uni-input .uni-input-placeholder {
   --ui-type-description: 13px; --ui-type-description-lh: 20px;
   --ui-type-note: 12px; --ui-type-note-lh: 18px;
   --ui-type-metric-value: 18px; --ui-type-metric-value-lh: 24px;
+  /* Card figure: a card's own main number under 30px (compact product price, 「估算 N×」); inline figure: side-by-side
+     non-amount metrics in a row (cluster ladder). Montserrat for amounts, JetBrains Mono for metrics (01 §1.2). */
+  --ui-type-card-figure: 16px; --ui-type-card-figure-lh: 21px;
+  --ui-type-inline-figure: 13px; --ui-type-inline-figure-lh: 18px;
   --ui-type-compact-button: 13px; --ui-type-compact-button-lh: 18px;
   --ui-type-chip: 12px; --ui-type-chip-lh: 16px;
   --ui-type-text-link: 13px; --ui-type-text-link-lh: 18px;
   --ui-type-segment: 14px; --ui-type-segment-lh: 20px;
+  /* Empty-state note: the one sentence under an empty or no-content result's title, 13/18 in every band (10.1 正文类角色的边界). */
+  --ui-type-empty-note: 13px; --ui-type-empty-note-lh: 18px;
   /* Role weights: only 400 / 500 / 600, and at most 500 at 14px and below (DS-21). */
   --ui-type-page-title-weight: 600; --ui-type-display-title-weight: 600; --ui-type-nav-title-weight: 600;
   --ui-type-section-weight: 600; --ui-type-card-title-weight: 600; --ui-type-hero-title-weight: 600;
@@ -1332,6 +1380,7 @@ uni-input .uni-input-placeholder {
   --ui-type-description-weight: 400; --ui-type-note-weight: 400; --ui-type-list-subtitle-weight: 400;
   --ui-type-meta-weight: 400; --ui-type-message-preview-weight: 400; --ui-type-message-meta-weight: 400;
   --ui-type-input-weight: 400; --ui-type-wallet-amount-weight: 550; --ui-type-segment-weight: 500;
+  --ui-type-card-figure-weight: 500; --ui-type-inline-figure-weight: 500; --ui-type-empty-note-weight: 400;
   --ui-text-body: var(--ui-type-body);
 }
 @media (max-width: 339px) {
@@ -1356,6 +1405,8 @@ uni-input .uni-input-placeholder {
     --ui-type-guide-body: 13px; --ui-type-guide-body-lh: 21px;
     --ui-type-description: 12px; --ui-type-description-lh: 18px;
     --ui-type-metric-value: 16px; --ui-type-metric-value-lh: 22px;
+    --ui-type-card-figure: 15px; --ui-type-card-figure-lh: 20px;
+    --ui-type-inline-figure: 12px; --ui-type-inline-figure-lh: 16px;
     --ui-type-segment: 13px; --ui-type-segment-lh: 18px;
     --ui-type-nav-title-weight: 500; --ui-type-wallet-amount-weight: 500;
   }
@@ -1406,7 +1457,6 @@ uni-input .uni-input-placeholder {
 .message-center { --ui-notification-device-ink: var(--message-device-ink); }
 /* Provider artwork keeps its approved brand hue independently of the page theme. */
 .security-providers { --ui-telegram-brand: rgb(42,171,238); }
-.security-page { --ui-switch-thumb: rgb(255,255,255); }
 
 /* Keep authored image colors when Android WebView automatically darkens small images. */
 uni-image { color-scheme: only light; }

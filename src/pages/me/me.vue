@@ -10,8 +10,8 @@
       <NxSection :title="t.me.frequentFunctions" :action="t.me.deviceAddLabel" class="me-shortcuts" @action="navTo('/pages/store/store')">
         <view class="me-shortcut-grid">
           <template v-for="item in frequentItems" :key="item.key">
-          <view class="me-shortcut" :data-quick-key="item.key" role="button" tabindex="0" @click="handleQuickItem(item)" @keydown.enter.prevent="handleQuickItem(item)" @keydown.space.prevent="handleQuickItem(item)">
-            <view class="me-row-icon me-shortcut__icon" :class="'me-tone--' + (item.tone || 'muted')"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="path in iconPaths[item.icon]" :key="path" :d="path" /></svg><view v-if="item.dot || item.badge" class="me-row-dot" /></view>
+          <view class="me-shortcut" :data-quick-key="item.key" role="button" tabindex="0" :aria-label="item.dot ? fmt(item.key === 'rewards' ? t.me.shortcutRewardsAria : item.key === 'orders' && placedOrder ? t.me.shortcutPendingPaymentAria : t.me.shortcutNewAria, { entry: item.label }) : undefined" @click="handleQuickItem(item)" @keydown.enter.prevent="handleQuickItem(item)" @keydown.space.prevent="handleQuickItem(item)">
+            <NxIconTile :tone="tileTone(item.tone)" size="m"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="path in iconPaths[item.icon]" :key="path" :d="path" /></svg><view v-if="item.dot || item.badge" class="me-row-dot" /></NxIconTile>
             <text class="me-shortcut__label">{{ item.label }}</text>
           </view>
           </template>
@@ -20,7 +20,7 @@
       <NxSection :title="t.me.myNetwork">
         <view class="me-shortcut-grid me-network-grid">
           <view v-for="item in networkItems" :key="item.key" class="me-shortcut me-network-item" :data-quick-key="item.key" role="button" tabindex="0" @click="handleQuickItem(item)" @keydown.enter.prevent="handleQuickItem(item)" @keydown.space.prevent="handleQuickItem(item)">
-            <view class="me-row-icon me-shortcut__icon" :class="'me-tone--' + (item.tone || 'muted')"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="path in iconPaths[item.icon]" :key="path" :d="path" /></svg></view>
+            <NxIconTile :tone="tileTone(item.tone)" size="m"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="path in iconPaths[item.icon]" :key="path" :d="path" /></svg></NxIconTile>
             <text class="me-shortcut__label">{{ item.label }}</text>
             <text v-if="item.meta" class="me-network-item__meta">{{ item.key === 'rank' ? visibility.mask(item.meta) : item.meta }}</text>
           </view>
@@ -28,11 +28,11 @@
       </NxSection>
       <NxSection v-for="section in settingSections" :key="section.key" :title="section.title" :meta="section.count == null ? undefined : visibility.mask(section.count)">
         <NxListGroup>
-          <NxListRow v-for="item in section.items" :key="item.key" :data-quick-key="item.key" :title="item.label" :value="['inventory', 'slots', 'orders', 'genesis'].includes(item.key) && item.meta ? visibility.mask(item.meta) : item.meta" @click="handleQuickItem(item)">
-            <template #leading><view class="me-row-icon" :class="'me-tone--' + (item.tone || 'muted')">
+          <NxListRow v-for="item in section.items" :key="item.key" :data-quick-key="item.key" :title="item.label" :aria-label="item.key === 'messages' && item.badge ? fmt(t.me.messagesUnreadAria, { entry: item.label }) : item.label" :value="['inventory', 'slots', 'orders', 'genesis'].includes(item.key) && item.meta ? visibility.mask(item.meta) : item.meta" @click="handleQuickItem(item)">
+            <template #leading><NxIconTile :tone="tileTone(item.tone)" size="s">
               <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path v-for="path in iconPaths[item.icon]" :key="path" :d="path" /></svg>
-              <view v-if="item.dot || item.badge" class="me-row-dot" />
-            </view></template>
+              <view v-if="item.dot || item.badge" class="me-row-dot me-row-dot--surface" />
+            </NxIconTile></template>
           </NxListRow>
         </NxListGroup>
       </NxSection>
@@ -42,8 +42,8 @@
       </view>
 
       <!-- Sign out -->
-      <view class="w-full inline-flex items-center justify-center active:opacity-90" :style="signOutStyle" data-me-action="sign-out" role="button" tabindex="0" :aria-label="t.me.signOut" @click="handleSignOut"  @keydown.enter.prevent="handleSignOut" @keydown.space.prevent="handleSignOut">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-danger)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" x2="9" y1="12" y2="12" /></svg>
+      <view class="w-full inline-flex items-center justify-center active:opacity-90 nx-reverse-action" :style="signOutStyle" data-me-action="sign-out" role="button" tabindex="0" :aria-label="t.me.signOut" @click="handleSignOut"  @keydown.enter.prevent="handleSignOut" @keydown.space.prevent="handleSignOut">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" x2="9" y1="12" y2="12" /></svg>
         <text style="margin-left: 6px">{{ t.me.signOut }}</text>
       </view>
 
@@ -56,7 +56,11 @@
 </template>
 
 <script setup lang="ts">
+import { useWeeklyQuestTargetClosed } from "@/composables/use-quest-target-availability";
+import { useMeEntryRead } from "@/composables/use-me-entry-read";
+import { useNow } from "@/composables/use-now";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useTrialAuthorityRead } from "@/composables/use-trial-authority-read";
 import { runPassiveTabRead, invalidatePassiveTabRead, passiveTabReadScope } from "@/lib/passive-tab-read";
 import { useDataVisibility } from "@/store/data-visibility";
 import { formatAmount } from "@/lib/amount-display";
@@ -68,6 +72,7 @@ import CardStagger from "@/components/card-stagger.vue";
 import NxSection from "@/components/ui/nx-section.vue";
 import NxListGroup from "@/components/ui/nx-list-group.vue";
 import NxListRow from "@/components/ui/nx-list-row.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import ProfileRow from "@/components/me/profile-row.vue";
 import WalletCard from "@/components/me/wallet-card.vue";
 import WalletOverview from "@/components/me/wallet-overview.vue";
@@ -85,6 +90,11 @@ import { useSession } from "@/store/session";
 import { useProfile } from "@/store/profile";
 import { useDeposits } from "@/store/deposits";
 import { useOrders } from "@/store/orders";
+import { useQuest } from "@/store/quest";
+import { meEntryLocalDay, useMeEntrySeen, type SeenOrders } from "@/store/me-entry-seen";
+import { hasNewMeOrders, isShownInventoryDevice, latestMeOrders, meMissionFacts } from "@/lib/me-entry-facts";
+import { readMeReceiptSummary } from "@/lib/me-receipt-summary";
+import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
 import { useLocaleStore } from "@/store/locale";
 import { trialReservesSlotNow, useFreeTrial } from "@/store/free-trial";
 import { useSecurity } from "@/store/security";
@@ -111,7 +121,7 @@ import { subscribeRuntimeRevision } from "@/api/order-api";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { settleRemoteMeLoaders } from "@/lib/remote-me-refresh";
 import { revalidateProductCatalog } from "@/store/product-catalog";
-import { earningsReleaseStatus, ensureEarningsReleaseStatus } from "@/store/earning-release";
+import { earningsReleaseStatus, ensureEarningsReleaseStatus, refreshEarningsReleaseStatus } from "@/store/earning-release";
 import { compiledResourceVersion, formatResourceVersion, readNativeResourceVersion } from "@/lib/app-version";
 
 const versionFooter = ref("UVEL");
@@ -166,7 +176,49 @@ const remoteOrdersHasRead = ref(false);
 let remoteSecurityRequest = 0;
 let remoteOrdersRequest = 0;
 const remoteMeActive = ref(false);
+const trialAuthority = useTrialAuthorityRead(() => remoteMeActive.value, { eligibilityFallback: true });
 let meEntryReadPending = true;
+const entryRead = useMeEntryRead(() => remoteMeActive.value);
+const entrySeen = useMeEntrySeen();
+const quest = useQuest();
+const config = useConfig();
+const meClock = useNow(() => entryRead.visible.value);
+const weeklyTargetClosed = useWeeklyQuestTargetClosed(() => meClock.value * 1000);
+const meLocalDay = computed(() => meEntryLocalDay(meClock.value * 1000));
+const latestOrders = ref<SeenOrders | null>(null);
+const placedOrder = ref(false);
+const missionSnapshotRead = computed(() => {
+  const result = quest.remoteSnapshotRead;
+  return entryRead.visible.value && entryRead.ready.value && result
+    && result.scope.accountKey === app.accountKey && isCurrentAccountScope(result.scope) ? result : null;
+});
+const latestReceipt = ref<number | null>(null);
+const fleetDeviceIds = ref<string[]>([]);
+const missionReadFailed = ref(false);
+const receiptSummaryFailed = ref(false);
+
+const entryDots = computed(() => {
+  const seen = entrySeen.entries;
+  const today = meLocalDay.value;
+  const orders = seen.orders;
+  const missions = seen.missions;
+  const receipts = seen.receipts;
+  const inventory = seen.inventory;
+  const taskFacts = missionSnapshotRead.value
+    ? meMissionFacts(missionSnapshotRead.value.snapshot, meClock.value * 1000, config.isEnabled("stakingVisible"), weeklyTargetClosed)
+    : null;
+  return {
+    orders: entryRead.ready.value && (placedOrder.value || Boolean(orders && latestOrders.value
+      && orders.localDay !== today && hasNewMeOrders(latestOrders.value, orders.facts))),
+    missions: Boolean(entryRead.ready.value && missions && taskFacts && missions.localDay !== today
+      && (taskFacts.participating.some(id => !missions.facts.participating.includes(id))
+        || taskFacts.claimable.some(id => !missions.facts.claimable.includes(id)))),
+    receipts: Boolean(entryRead.ready.value && receipts && receipts.localDay !== today && latestReceipt.value !== null
+      && (receipts.facts === null || latestReceipt.value > receipts.facts)),
+    inventory: Boolean(entryRead.ready.value && inventory && inventory.localDay !== today
+      && fleetDeviceIds.value.some(id => !inventory.facts.includes(id))),
+  };
+});
 
 const iconPaths = {
   network: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 7a4 4 0 1 0 0 .01", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"],
@@ -206,7 +258,9 @@ const iconPaths = {
 } as const;
 
 type QuickIcon = keyof typeof iconPaths;
-type QuickTone = "brand" | "blue" | "purple" | "orange" | "success" | "warning" | "muted" | "danger";
+type QuickTone = "brand" | "blue" | "purple" | "orange" | "success" | "warning" | "muted" | "danger" | "sky" | "teal" | "coral";
+const TILE_TONES = { brand: "brand", blue: "device", purple: "purple", orange: "amber", warning: "amber", success: "success", muted: "muted", danger: "danger", sky: "sky", teal: "teal", coral: "coral" } as const;
+function tileTone(tone?: QuickTone) { return TILE_TONES[tone ?? "muted"]; }
 
 interface QuickItem {
   key: string;
@@ -228,7 +282,7 @@ interface QuickSection {
 }
 
 const profileName = computed(() => displayNickname(profile.displayName));
-const orderCount = computed(() => orders.orders.length);
+const orderCount = computed(() => orders.visibleOrders.length);
 const localeUpper = computed(() => locale.code.toUpperCase());
 const trialReady = computed(() => !remoteApiEnabled || trial.authorityStatus === "ready"
   || (trial.authorityStatus === "loading" && trial.authorityServerState !== null));
@@ -253,7 +307,6 @@ const themeModeLabel = computed(() =>
 // Genesis row surfaces once the user actually owns a Genesis node →
 // links to the holder (holdings/dividends) page.
 const genesis = useGenesis();
-const config = useConfig();
 const ownsGenesis = computed(() => genesis.myOwned > 0);
 const myGenesisValue = computed(() => fmt(t.value.me.myGenesisNodeValue, { n: String(genesis.myOwned) }));
 
@@ -273,9 +326,9 @@ const quickSections = computed<QuickSection[]>(() => [
     key: "network",
     title: t.value.me.myNetwork,
     items: [
-      { key: "team", label: t.value.me.team, href: "/team", icon: "network", meta: t.value.me.networkOverviewMeta, tone: "brand" },
+      { key: "team", label: t.value.me.team, href: "/team", icon: "network", meta: t.value.me.networkOverviewMeta, tone: "sky" },
       { key: "invite", label: t.value.me.networkInviteLabel, href: "/team", icon: "invite", meta: config.config.rewards.enabled ? fmt(t.value.me.networkInviteMeta, { nex: formatAmount(config.config.rewards.inviterReward.nexAmount) }) : t.value.me.networkInviteMetaDisabled, tone: "orange" },
-      { key: "commissions", label: t.value.me.networkCommissionsLabel, href: "/team/commissions", icon: "commission", meta: t.value.me.networkCommissionsMeta, tone: "success" },
+      { key: "commissions", label: t.value.me.networkCommissionsLabel, href: "/team/commissions", icon: "commission", meta: t.value.me.networkCommissionsMeta, tone: "coral" },
       { key: "rank", label: t.value.me.currentRank, href: "/team/rank", icon: "rank", meta: rankValue.value, tone: "purple" },
     ],
   },
@@ -284,7 +337,7 @@ const quickSections = computed<QuickSection[]>(() => [
     title: t.value.myDevices.sectionTitle,
     count: deviceSectionCount.value,
     items: [
-      { key: "inventory", label: t.value.myDevices.inventoryTitle, href: "/me/devices", icon: "device", meta: activatedLabel.value, tone: "success" },
+      { key: "inventory", dot: entryDots.value.inventory, label: t.value.myDevices.inventoryTitle, href: "/me/devices", icon: "device", meta: activatedLabel.value, tone: "success" },
       { key: "add", label: t.value.me.deviceAddLabel, href: "/store", icon: "plus", meta: t.value.me.deviceAddMeta, tone: "brand" },
       { key: "slots", label: t.value.myDevices.inventorySlotsLabel, href: "/me/devices", icon: "slots", meta: emptySlotsLabel.value, tone: "purple" },
       { key: "goals", label: t.value.me.goalsRow, href: "/me/goals", icon: "target", meta: t.value.me.setTarget, tone: "orange" },
@@ -294,10 +347,10 @@ const quickSections = computed<QuickSection[]>(() => [
     key: "account",
     title: t.value.me.secAccount,
     items: [
-      { key: "missions", label: t.value.me.missionsRow, href: "/pages/missions/missions", icon: "target", tone: "brand" },
+      { key: "missions", dot: entryDots.value.missions, label: t.value.me.missionsRow, href: "/pages/missions/missions", icon: "target", tone: "brand" },
       { key: "rewards", label: t.value.rewards.entry, href: "/me/rewards", icon: "gift", dot: rewardsDot.value, tone: "brand" },
-      { key: "receipts", label: t.value.me.receiptsRow, href: "/me/receipts", icon: "receipt", tone: "brand" },
-      { key: "orders", label: t.value.store.ordersChip, href: "/store/orders?from=me", icon: "package", meta: remoteApiEnabled && !remoteOrdersHasRead.value ? "—" : orderCount.value > 0 ? deviceOrdersMeta.value : undefined, tone: "purple" },
+      { key: "receipts", dot: entryDots.value.receipts, label: t.value.me.receiptsRow, href: "/me/receipts", icon: "receipt", tone: "brand" },
+      { key: "orders", dot: entryDots.value.orders, label: t.value.store.ordersChip, href: "/store/orders?from=me", icon: "package", meta: remoteApiEnabled && !remoteOrdersHasRead.value ? "—" : orderCount.value > 0 ? deviceOrdersMeta.value : undefined, tone: "purple" },
       { key: "genesis", label: t.value.me.genesisNode, href: ownsGenesis.value ? "/genesis/holder" : "/genesis", icon: "crown", meta: ownsGenesis.value ? myGenesisValue.value : undefined, tone: "orange" },
       { key: "cards", label: t.value.me.walletCardsRow, href: "/me/wallet-cards", icon: "card", meta: t.value.me.walletCardsMeta, tone: "muted" },
       { key: "profile", label: t.value.me.profile, href: "/me/profile", icon: "user", meta: profileName.value, tone: "muted" },
@@ -311,7 +364,7 @@ const quickSections = computed<QuickSection[]>(() => [
     items: [
       { key: "preferences", label: t.value.me.preferencesRow, href: "/me/preferences", icon: "sliders", tone: "muted" },
       { key: "theme", label: t.value.me.themeRow, href: "/me/preferences", icon: theme.mode === "system" ? "monitor" : theme.mode === "dark" ? "moon" : "sun", meta: themeModeLabel.value, tone: "purple" },
-      { key: "language", label: t.value.me.languageRow, href: "/me/language", icon: "globe", meta: localeUpper.value, tone: "brand" },
+      { key: "language", label: t.value.me.languageRow, href: "/me/language", icon: "globe", meta: localeUpper.value, tone: "teal" },
     ],
   },
   {
@@ -320,9 +373,9 @@ const quickSections = computed<QuickSection[]>(() => [
     items: [
       { key: "messages", label: t.value.notifs.drawerTitle, href: "/me/notifications", icon: "messages", badge: formatUnreadBadge(messageUnread.value) || undefined, tone: "purple" },
       // This opens the advisor chat directly (handleQuickItem); availability is not inferred from a local badge.
-      { key: "support", label: t.value.me.supportHubRow, href: "/me/support", icon: "chat", meta: t.value.me.supportHubMeta, tone: "success" },
+      { key: "support", label: t.value.me.supportHubRow, href: "/me/support", icon: "chat", meta: t.value.me.supportHubMeta, tone: "sky" },
       { key: "faq", label: t.value.me.helpFaq, href: "/me/help", icon: "help", tone: "muted" },
-      { key: "trust", label: t.value.me.trustCenter, href: "/trust", icon: "trust", meta: t.value.me.auditsPartners, tone: "success" },
+      { key: "trust", label: t.value.me.trustCenter, href: "/trust", icon: "trust", meta: t.value.me.auditsPartners, tone: "teal" },
       { key: "learning", label: t.value.me.learningRow, href: "/learn/courses", icon: "book", tone: "brand" },
       { key: "developer", label: t.value.me.developer, href: "/developer", icon: "code", tone: "muted" },
     ],
@@ -331,7 +384,7 @@ const quickSections = computed<QuickSection[]>(() => [
 const frequentKeys = ['inventory', 'orders', 'missions', 'rewards', 'receipts', 'goals', 'learning'] as const;
 const frequentItems = computed<QuickItem[]>(() => frequentKeys.map((key) => {
   const item = quickSections.value.flatMap(section => section.items).find(item => item.key === key)!;
-  const tones: Record<string, QuickTone> = { inventory:'blue', orders:'purple', missions:'brand', rewards:'orange', receipts:'blue', goals:'purple', genesis:'orange', learning:'purple' };
+  const tones: Record<string, QuickTone> = { inventory:'blue', orders:'purple', missions:'sky', rewards:'orange', receipts:'blue', goals:'purple', genesis:'orange', learning:'purple' };
   return { ...item, label: t.value.me.shortcutLabels[key], icon: key === 'goals' ? 'trend' as const : item.icon, tone: tones[key] };
 }));
 const networkItems = computed(() => quickSections.value.find(section => section.key === 'network')?.items ?? []);
@@ -346,8 +399,27 @@ async function refreshRemoteOrders(passive: unknown = false) {
   const request = ++remoteOrdersRequest;
   const accountKey = app.accountKey;
   const readScope = passiveTabReadScope();
+  const dotRead = entryRead.capture("orders");
   await runRemoteOrdersRefresh(
-    () => passive === true ? runPassiveTabRead('orders', () => orders.refreshRemote().then(() => true)).then(() => undefined) : (invalidatePassiveTabRead('orders'), orders.refreshRemote()),
+    async () => {
+      try {
+        const batch = passive === true
+          ? await runPassiveTabRead("orders", () => orders.refreshRemote())
+          : await orders.refreshRemote();
+        if (!dotRead.current() || !batch?.isCurrent()) return;
+        placedOrder.value = batch.visible.some(order => order.status === "placed");
+        if (batch.filteredEmpty) return;
+        const facts = latestMeOrders(batch.visible);
+        entrySeen.record("orders", facts, dotRead.scope, false);
+        latestOrders.value = facts;
+      } catch (cause) {
+        if (dotRead.current() && isReadAuthorizationDenial(cause)) {
+          latestOrders.value = null;
+          placedOrder.value = false;
+        }
+        throw cause;
+      }
+    },
     (state) => {
       if (request !== remoteOrdersRequest || accountKey !== app.accountKey || readScope !== passiveTabReadScope()) return;
       remoteOrdersLoading.value = state.loading && passive === true && remoteOrdersFailed.value ? false : state.loading;
@@ -356,6 +428,68 @@ async function refreshRemoteOrders(passive: unknown = false) {
     },
   );
 }
+
+async function refreshMissionDots(force = false) {
+  const read = entryRead.capture("missions");
+  if (!read.current()) return;
+  const success = await (force ? quest.refreshRemote() : quest.ensureRemote());
+  if (read.current()) missionReadFailed.value = !success;
+}
+
+watch([() => quest.remoteSnapshotRead, missionSnapshotRead], ([readback, visibleReadback], [previous]) => {
+  if (!readback || readback !== visibleReadback) return;
+  if (readback !== previous) missionReadFailed.value = false;
+  if (entrySeen.entries.missions) return;
+  const facts = meMissionFacts(readback.snapshot, Date.now(), config.isEnabled("stakingVisible"), weeklyTargetClosed);
+  entrySeen.record("missions", facts, readback.scope, false);
+});
+
+async function refreshReceiptDots(force = false) {
+  const read = entryRead.capture("receipts");
+  if (!read.current()) return;
+  try {
+    const summary = await readMeReceiptSummary(force);
+    if (!read.current()) return;
+    receiptSummaryFailed.value = false;
+    entrySeen.record("receipts", summary.latestAt, read.scope, false);
+    latestReceipt.value = summary.latestAt;
+  } catch (cause) {
+    if (read.current()) {
+      receiptSummaryFailed.value = true;
+      if (isReadAuthorizationDenial(cause)) latestReceipt.value = null;
+    }
+    throw cause;
+  }
+}
+
+async function refreshFleetDots(recover = false) {
+  const read = entryRead.capture("inventory");
+  const success = await (recover ? app.refreshRemoteFleet(undefined, { coalesce: true }) : app.ensureRemoteFleet());
+  if (!read.current()) return;
+  if (!success || !app.remoteFleetHasSnapshot) {
+    if (!app.remoteFleetHasSnapshot) fleetDeviceIds.value = [];
+    return;
+  }
+  const devices = app.visibleDevices.filter(isShownInventoryDevice);
+  entrySeen.record("inventory", devices.map(device => device.id), read.scope, false);
+  fleetDeviceIds.value = devices.filter(device => device.serverPurchasedAt != null).map(device => device.id);
+}
+
+useAutoRecovery({
+  active: () => entryRead.ready.value,
+  failed: () => missionReadFailed.value,
+  retry: () => refreshMissionDots(true),
+});
+useAutoRecovery({
+  active: () => entryRead.ready.value,
+  failed: () => receiptSummaryFailed.value,
+  retry: () => refreshReceiptDots(true),
+});
+useAutoRecovery({
+  active: () => entryRead.ready.value,
+  failed: () => app.remoteFleetStatus === "error",
+  retry: () => refreshFleetDots(true),
+});
 
 useAutoRecovery({
   failed: () => remoteApiEnabled && remoteOrdersFailed.value && !remoteOrdersLoading.value,
@@ -384,15 +518,7 @@ async function refreshRemoteSecurity() {
   }
 }
 
-async function refreshRemoteTrial() {
-  // BUG 173: 原来是 state + eligibility 两次串行 RTT —— 卡片 4.2s 才出现、
-  // 7.0s 第二次置 loading 又把它禁掉,用户看到两段抖动。
-  // GET /api/trial/state 的权威答复里已经带 canStart/eligibilityReason,
-  // 一次读取就能定态;eligibility 读取只留作 state 读失败后的修复路径。
-  return trial.refreshVisible(true);
-}
-
-async function refreshRemoteMe() {
+async function refreshRemoteMe(explicit = false) {
   if (!remoteApiEnabled || !remoteMeActive.value || !foregroundReadAllowed()) return;
   await settleRemoteMeLoaders([
     ["profile-avatar", () => profile.ensureAvatar()],
@@ -402,16 +528,19 @@ async function refreshRemoteMe() {
     ["fleet", async () => {
       await revalidateProductCatalog();
       await Promise.all([
-        app.remoteFleetStatus !== "error" ? app.ensureRemoteFleet() : undefined,
-        earningsReleaseStatus.value !== "error" ? ensureEarningsReleaseStatus() : undefined,
+        app.remoteFleetStatus !== "error" ? refreshFleetDots() : undefined,
+        earningsReleaseStatus.value === "error" ? undefined
+          : explicit ? refreshEarningsReleaseStatus() : ensureEarningsReleaseStatus(),
       ]);
     }],
     ["funds", refreshRemoteFunds],
     ["orders", () => remoteOrdersFailed.value ? undefined : refreshRemoteOrders(true)],
+    ["missions", () => missionReadFailed.value ? undefined : refreshMissionDots(explicit)],
+    ["receipt-summary", () => receiptSummaryFailed.value ? undefined : refreshReceiptDots()],
     ["security", refreshRemoteSecurity],
     ["notifications", () => runPassiveTabRead('notifications', () => notifications.refreshRemote(), undefined, () => notifications.hasRemoteSnapshot && !notifications.loading && !notifications.readError)],
     ["conversations", () => runPassiveTabRead('conversations', () => conversations.refresh(), { owner: conversations.scopeInvalidated }, () => !conversations.loading && !conversations.error)],
-    ["trial", refreshRemoteTrial],
+    ["trial", () => trialAuthority.failed() ? undefined : trialAuthority.refresh()],
     ["vouchers", () => voucher.revalidateRemote()],
     ["rank", () => vrank.ensureCanonicalVRank()],
     ["genesis", () => genesis.ensureSummary()],
@@ -425,26 +554,40 @@ watch([() => app.accountKey, () => app.accountBindingEpoch, () => auth.accountId
   remoteSecurityRequest += 1;
   remoteSecurity.value = null;
   remoteOrdersHasRead.value = false;
+  remoteOrdersFailed.value = false;
   remoteOrdersRequest += 1;
+  latestOrders.value = null;
+  placedOrder.value = false;
+  latestReceipt.value = null;
+  fleetDeviceIds.value = [];
+  missionReadFailed.value = false;
+  receiptSummaryFailed.value = false;
 }, { flush: "sync" });
 watch(() => [app.accountKey, app.accountBindingEpoch] as const, () => {
   if (remoteApiEnabled && remoteMeActive.value && foregroundReadAllowed()) void refreshVisibleMe();
 });
 let releaseActiveRefresh = () => {};
-async function refreshVisibleMe() {
+async function refreshVisibleMe(explicit = false) {
   if (!remoteMeActive.value || !foregroundReadAllowed()) return;
-  await Promise.allSettled([refreshPaymentPassword(), refreshRemoteMe()]);
+  await Promise.allSettled([refreshPaymentPassword(), refreshRemoteMe(explicit)]);
 }
 onShow(() => {
   meEntryReadPending = true;
   remoteMeActive.value = true;
   releaseActiveRefresh();
-  releaseActiveRefresh = registerActivePageRefresh(refreshVisibleMe);
+  releaseActiveRefresh = registerActivePageRefresh(() => refreshVisibleMe(true));
 });
 watch([remoteMeActive, foregroundReadAllowed], ([active, allowed]) => {
-  if (!active || !allowed || !meEntryReadPending) return;
-  meEntryReadPending = false;
-  void refreshVisibleMe();
+  if (!active || !allowed) return;
+  if (meEntryReadPending) {
+    meEntryReadPending = false;
+    void refreshVisibleMe();
+  } else if (remoteApiEnabled) {
+    if (!remoteOrdersFailed.value) void refreshRemoteOrders(true);
+    if (!missionReadFailed.value) void refreshMissionDots();
+    if (!receiptSummaryFailed.value) void refreshReceiptDots().catch(() => {});
+    if (app.remoteFleetStatus !== "error") void refreshFleetDots();
+  }
 });
 onHide(() => {
   releaseActiveRefresh();
@@ -456,7 +599,6 @@ onHide(() => {
 const unsubscribeOrdersRevision = subscribeRuntimeRevision(() => {
   if (!remoteApiEnabled) return;
   invalidatePassiveTabRead("orders");
-  invalidatePassiveTabRead("earning-release");
   remoteOrdersRequest += 1;
   if (remoteMeActive.value && foregroundReadAllowed() && binarySessionReady({
     remote: remoteApiEnabled, authenticated: auth.isAuthenticated,
@@ -464,7 +606,6 @@ const unsubscribeOrdersRevision = subscribeRuntimeRevision(() => {
     sessionUserId: sessionVault.read()?.user.userId ?? null,
   })) {
     void refreshRemoteOrders(true);
-    void ensureEarningsReleaseStatus().catch(() => undefined);
   }
 });
 onUnmounted(() => {
@@ -571,32 +712,6 @@ function quickIconStyle(tone: QuickTone = "muted"): CSSProperties {
     color,
   };
 }
-// Plain unread dot — same accent family as the numeric badge, no count.
-const quickDotStyle: CSSProperties = {
-  position: "absolute",
-  top: "-2px",
-  right: "-2px",
-  width: "9px",
-  height: "9px",
-  borderRadius: "999px",
-  background: "var(--v5-brand-2)",
-};
-const quickBadgeStyle: CSSProperties = {
-  position: "absolute",
-  top: "-4px",
-  right: "-4px",
-  minWidth: "17px",
-  height: "17px",
-  padding: "0 4px",
-  borderRadius: "999px",
-  background: "var(--v5-brand-2)",
-  color: "var(--v5-on-brand)",
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontSize: "12px",
-  fontWeight: 600,
-  lineHeight: "17px",
-  textAlign: "center",
-};
 const quickLabelStyle: CSSProperties = {
   maxWidth: "100%",
   fontFamily: "var(--font-v5)",
@@ -674,14 +789,9 @@ const signOutStyle: CSSProperties = {
   marginTop: "24px",
   height: "44px",
   padding: "0 18px",
-  // 《03》§4 零 border。⚠️ 不要换成 --v5-danger-soft 底:danger 文字压在 danger-soft 上
-  // 亮主题实测 3.73:1 反而不达 AA(surface 底是 4.71)。零 border 已达成,底色不必动。
-  background: "var(--v5-surface)",
-  color: "var(--v5-danger)",
+  // Signing out is a reverse action (user): a plain page-bottom row; ink and type come from .nx-reverse-action.
+  background: "transparent",
   borderRadius: "999px",
-  fontFamily: "var(--font-v5)",
-  fontWeight: 500,
-  fontSize: "var(--ui-type-list-title)",
   letterSpacing: "-0.005em",
 };
 
@@ -691,17 +801,11 @@ const signOutStyle: CSSProperties = {
 <style scoped>
 .me-shortcut-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--v5-space-3) var(--v5-space-1); padding: var(--v5-space-3) 0 var(--v5-space-1); }
 .me-shortcut { display: flex; flex-direction: column; align-items: center; gap: var(--v5-space-2); min-width: 0; min-height: 80px; cursor: pointer; }
-.me-shortcut__label { font-size: var(--ui-type-list-subtitle); line-height: var(--ui-type-list-subtitle-lh); text-align: center; overflow-wrap: anywhere; }
-.me-row-icon { --me-icon: var(--v5-ink-2); --me-icon-bg: var(--v5-surface-3); position: relative; display: grid; place-items: center; flex: none; width: var(--v5-space-8); height: var(--v5-space-8); border-radius: var(--v5-radius-s); color: var(--me-icon); background: var(--me-icon-bg); }
-.me-shortcut__icon { width: var(--v5-space-10); height: var(--v5-space-10); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--me-icon) 14%, transparent); }
-.me-tone--brand { --me-icon: var(--v5-brand); --me-icon-bg: var(--v5-brand-soft); }
-.me-tone--blue { --me-icon: var(--ui-device-ink); --me-icon-bg: var(--ui-device-soft); }
-.me-tone--purple { --me-icon: var(--v5-nex); --me-icon-bg: var(--v5-nex-soft); }
-.me-tone--orange, .me-tone--warning { --me-icon: var(--v5-warning-ink); --me-icon-bg: var(--v5-warning-soft); }
-.me-tone--success { --me-icon: var(--v5-success-ink); --me-icon-bg: var(--v5-success-soft); }
-.me-tone--danger { --me-icon: var(--v5-danger); --me-icon-bg: var(--v5-danger-soft); }
-.me-row-dot { position: absolute; right: 0; top: 0; width: var(--v5-space-2); height: var(--v5-space-2); border-radius: var(--v5-radius-full); background: var(--v5-danger); box-shadow: 0 0 0 2px var(--v5-bg); }
-.me-network-item__meta { margin-top: -4px; font: 400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); text-align: center; overflow-wrap: anywhere; }
+.me-shortcut__label { font-size: var(--ui-type-list-subtitle); line-height: var(--ui-type-list-subtitle-lh); text-align: center; overflow-wrap: break-word; }
+.me-row-dot { position: absolute; right: 0; top: 0; width: var(--v5-space-2); height: var(--v5-space-2); border-radius: var(--v5-radius-full); background: var(--ui-unread-dot); box-shadow: 0 0 0 2px var(--v5-bg); }
+/* List-row dots sit on the settings card, so the ring takes the card surface. */
+.me-row-dot--surface { box-shadow: 0 0 0 2px var(--v5-surface); }
+.me-network-item__meta { margin-top: -4px; font: 400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); text-align: center; overflow-wrap: break-word; }
 .me-shortcut:focus-visible, .me-network-item:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; border-radius: var(--v5-radius-s); }
 .me-shortcut:active, .me-network-item:active { opacity: .72; }
 </style>

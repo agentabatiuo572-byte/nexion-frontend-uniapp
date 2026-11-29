@@ -6,13 +6,39 @@
 
       <view class="px-4" style="display: flex; flex-direction: column; gap: 12px">
         <EmptyState
-          v-if="remoteApiEnabled && !ledger"
-          :kind="commission.eventsStatus === 'error' ? 'recoverable-error' : 'empty-list'"
-          :title="commission.eventsStatus === 'error' ? t.network.projectionErrorTitle : t.network.projectionLoadingTitle"
-          :cta-label="commission.eventsStatus === 'error' ? t.ui.reload : undefined"
-          :page="commission.eventsStatus === 'error'"
+          v-if="remoteApiEnabled && !ledger && commission.eventsStatus === 'error'"
+          kind="recoverable-error"
+          page
+          :title="t.network.projectionErrorTitle"
+          :cta-label="t.ui.reload"
           @cta="commission.refreshCanonicalEvents()"
         />
+        <!-- No ledger yet (first read or a re-read): a still placeholder in the loaded layout, not the empty art (03 §3.4).
+             The empty state below is only for a read that succeeded with no rows. -->
+        <view v-else-if="remoteApiEnabled && !ledger" class="commission-loading" role="status" aria-busy="true" :aria-label="t.network.projectionLoadingTitle">
+          <view class="commission-loading__hero nx-tint" aria-hidden="true">
+            <view class="commission-loading__rules" />
+            <view class="commission-loading__bar commission-loading__bar--label" />
+            <view class="commission-loading__bar commission-loading__bar--amount" />
+            <view class="commission-loading__bar commission-loading__bar--uvt" />
+            <view class="commission-loading__bar commission-loading__bar--split" />
+            <view class="commission-loading__summary">
+              <view v-for="n in 2" :key="n"><view class="commission-loading__bar commission-loading__bar--caption" /><view class="commission-loading__bar commission-loading__bar--value" /><view class="commission-loading__bar commission-loading__bar--caption" /></view>
+            </view>
+            <view class="commission-loading__lifetime"><view class="commission-loading__bar commission-loading__bar--caption" /><view class="commission-loading__bar commission-loading__bar--total" /></view>
+          </view>
+          <view class="commission-loading__filter" aria-hidden="true"><view class="commission-loading__bar commission-loading__bar--caption" /><view class="commission-loading__pill" /></view>
+          <view class="commission-loading__day" aria-hidden="true">
+            <view class="commission-loading__bar commission-loading__bar--day" />
+            <view class="commission-day__card">
+              <view v-for="n in 3" :key="n" class="commission-loading__row">
+                <view class="commission-loading__icon" />
+                <view class="commission-loading__lines"><view class="commission-loading__bar commission-loading__bar--name" /><view class="commission-loading__bar commission-loading__bar--meta" /></view>
+                <view class="commission-loading__bar commission-loading__bar--row-amount" />
+              </view>
+            </view>
+          </view>
+        </view>
         <template v-if="!remoteApiEnabled || ledger !== null">
 
         <RewardHero class="commission-overview nx-tint" kind="ledger" panel :label="designCopy.monthRewards">
@@ -39,11 +65,11 @@
         <view class="commission-filter-bar">
           <text>{{ filterCopy.title }}</text>
           <view class="commission-filter-trigger" role="button" tabindex="0" aria-haspopup="dialog" :aria-expanded="filterOpen" @click="filterOpen = true" @keydown.enter.prevent="filterOpen = true" @keydown.space.prevent="filterOpen = true">
-            <text>{{ selectedFilterLabel }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+            <view class="commission-filter-trigger__surface nx-frosted-button"><text>{{ selectedFilterLabel }}</text><NxIcon name="chevron-down" :size="16" /></view>
           </view>
         </view>
 
-        <view v-if="filter !== 'all'" class="commission-filter-summary"><text>{{ t.commissions.kind[filter] }}</text><text>${{ visibility.mask(formatAmount(byKind[filter].usdt)) }} · {{ visibility.mask(formatAmount(byKind[filter].nex)) }} UVT</text></view>
+        <view v-if="filter !== 'all'" class="commission-filter-summary"><text>{{ t.commissions.kind[filter] }}</text><text class="commission-filter-summary__value">{{ visibility.mask(formatAmount(byKind[filter]?.usdt)) }}&nbsp;USDT · {{ visibility.mask(formatAmount(byKind[filter]?.nex)) }}&nbsp;UVT</text></view>
 
         <EmptyState v-if="filtered.length === 0 && !hasMoreEvents" :kind="filter === 'all' ? 'empty-list' : 'no-filter-results'" :title="filter === 'all' ? t.empty.commissionsTitle : t.empty.filterTitle" :desc="filter === 'all' ? t.empty.commissionsDesc : t.empty.filterDesc" />
         <view v-if="filtered.length > 0" class="commission-days">
@@ -61,20 +87,23 @@
               </view>
               <view class="flex-1 min-w-0">
                 <view class="flex items-center" style="gap: 6px">
-                  <text class="truncate" :style="{ fontSize: '14px', fontWeight: 500, color: 'var(--v5-ink)' }">{{ e.sourceUserName }}</text>
+                  <text class="truncate" :style="{ fontSize: '14px', fontWeight: 500, color: 'var(--v5-ink)' }">{{ eventTitle(e) }}</text>
                   <text v-if="e.layer" class="font-mono-tabular" :style="e.layer === 1 ? directBadgeStyle : extendedBadgeStyle">{{ e.layer === 1 ? t.commissions.directBadge : t.commissions.extendedBadge }}</text>
                 </view>
-                <text class="block" :style="eventMetaStyle">{{ eventMeta(e) }}</text>
+                <template v-if="e.kind === 'vrank_salary'">
+                  <text v-if="e.salaryMonth && e.salaryRank" class="block" :style="eventMetaStyle">{{ salarySubtitle(e.salaryMonth, e.salaryRank) }}</text>
+                </template>
+                <text v-else class="block" :style="eventMetaStyle">{{ eventMeta(e) }}</text>
                 <view v-for="code in eventCodes(e)" :key="code.label" class="commission-code"><text class="commission-code__label">{{ code.label }}</text><NxCodeValue class="commission-code__value" :value="code.value" :label="code.label" /></view>
               </view>
-              <view class="text-right" style="max-width: 48%; overflow-wrap: anywhere">
+              <view class="text-right" style="max-width: 48%; overflow-wrap: break-word">
                 <text v-if="e.amountUSDT > 0" class="block font-mono-tabular tabular-nums" :style="commissionAmountStyle(e, 'usdt')">{{ commissionAmountLabel(e) }}</text>
                 <text v-if="e.amountNEX > 0" class="block font-mono-tabular tabular-nums" :style="commissionAmountStyle(e, 'uvt')">{{ commissionNexLabel(e) }}</text>
-                <text v-if="e.status === 'cooling'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-warning-ink)', marginTop: '2px' }">{{ coolingTag(e) }}</text>
-                <text v-else-if="e.status === 'unlocked'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-success-ink)', marginTop: '2px' }">{{ t.commissions.readyTag }}</text>
+                <text v-if="e.status === 'cooling'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-warning-ink)', marginTop: '2px' }">{{ t.myRank.cooling }}</text>
+                <text v-else-if="e.status === 'unlocked'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-success-ink)', marginTop: '2px' }">{{ t.myRank.credited }}</text>
                 <text v-else-if="e.status === 'withdrawn'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-ink-3)', marginTop: '2px' }">{{ t.commissions.withdrawnTag }}</text>
-                <text v-else-if="e.status === 'frozen'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-brand-2-ink)', marginTop: '2px' }">{{ t.commissions.frozenTag }}</text>
-                <text v-else-if="e.status === 'reversed'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-ink-4)', marginTop: '2px' }">{{ t.commissions.reversedTag }}</text>
+                <text v-else-if="e.status === 'frozen'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-warning-ink)', marginTop: '2px' }">{{ t.commissions.frozenTag }}</text>
+                <text v-else-if="e.status === 'reversed'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-danger)', marginTop: '2px' }">{{ t.commissions.reversedTag }}</text>
                 <text v-else-if="e.status === 'rejected'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-danger)', marginTop: '2px' }">{{ t.commissions.rejectedTag }}</text>
                 <text v-else-if="e.status === 'waiting_calculation'" class="block" style="font-size: 12px; color: var(--v5-warning-ink)">{{ t.directReferral.waitingCalculation }}</text>
                 <text v-else-if="e.status === 'recovery_pending'" class="block" style="font-size: 12px; color: var(--v5-warning-ink)">{{ t.directReferral.recoveryPending }}</text>
@@ -101,7 +130,7 @@
     </view>
     <NxSheet :open="filterOpen" :title="filterCopy.title" @close="filterOpen = false">
       <view class="commission-filter-options">
-        <view v-for="option in filterOptions" :key="option.value" class="commission-filter-option" :class="{ 'commission-filter-option--selected': filter === option.value }" role="button" tabindex="0" :aria-pressed="filter === option.value" :aria-label="option.fullLabel" @click="selectFilter(option.value)" @keydown.enter.prevent="selectFilter(option.value)" @keydown.space.prevent="selectFilter(option.value)">
+        <view v-for="option in filterOptions" :key="option.value" class="commission-filter-option" :class="{ 'commission-filter-option--selected nx-frosted-button': filter === option.value }" role="button" tabindex="0" :aria-pressed="filter === option.value" :aria-label="option.fullLabel" @click="selectFilter(option.value)" @keydown.enter.prevent="selectFilter(option.value)" @keydown.space.prevent="selectFilter(option.value)">
           <text>{{ option.label }}</text><text class="commission-filter-option__count">{{ visibility.mask(option.count ?? '—') }}</text>
         </view>
       </view>
@@ -134,6 +163,7 @@ import { useDataVisibility } from '@/store/data-visibility';
 import { useT } from "@/i18n/use-t";
 import { dateLocale, fmt } from "@/i18n/format";
 import { formatTrialDate } from "@/lib/trial-date";
+import { salaryDates } from "@/lib/rank-salary-view";
 import { useCommission, type CommissionEvent, type CommissionKind } from "@/store/commission";
 import { apiRuntimeConfig, remoteApiEnabled } from "@/api/runtime";
 import { uiLocale } from "@/i18n";
@@ -165,15 +195,19 @@ type Filter = "all" | CommissionKind;
 const filter = ref<Filter>("all");
 const filterOpen = ref(false);
 const filterCopy = computed(() => commissionFilterCopy(locale.code));
-const selectedFilterLabel = computed(() => filter.value === 'all' ? filterCopy.value.all : filterCopy.value.kinds[filter.value]);
+const selectedFilterLabel = computed(() => filter.value === 'all' ? filterCopy.value.all : kindFilterLabel(filter.value));
 function selectFilter(value: Filter) { filter.value = value; filterOpen.value = false; }
+function kindFilterLabel(kind: CommissionKind) {
+  return kind === 'vrank_salary' ? t.value.commissions.kind.vrank_salary : filterCopy.value.kinds[kind];
+}
 
-const KIND_ORDER: CommissionKind[] = ["direct_purchase", "direct_device_earning", "unilevel", "binary", "peer", "cultivation", "leadership", "genesis", "promotion", "other"];
+const KIND_ORDER: CommissionKind[] = ["direct_purchase", "direct_device_earning", "unilevel", "binary", "peer", "cultivation", "leadership", "genesis", "promotion", "vrank_salary", "other"];
 
 interface KindSpec {
   color: string;
   paths: string[];
 }
+const GENERIC_REWARD_ICON: KindSpec = { color: "var(--v5-ink-2)", paths: ["M4 4h16v16H4z", "M8 12h8"] };
 const KIND: Record<CommissionKind, KindSpec> = {
   direct_purchase: { color: "var(--v5-brand)", paths: ["M3 3h2l3 12h11l2-8H6", "M9 20h.01M18 20h.01"] },
   direct_device_earning: { color: "var(--v5-nex)", paths: ["M4 3h16v14H4z", "M8 21h8M12 17v4"] },
@@ -183,7 +217,9 @@ const KIND: Record<CommissionKind, KindSpec> = {
   cultivation: { color: "var(--v5-brand)", paths: ["M7 20h10", "M10 20c5.5-2.5.8-6.4 3-10", "M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z", "M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"] },
   leadership: { color: "var(--v5-nex)", paths: ["m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zM5 20h14"] },
   promotion: { color: "var(--v5-brand-2)", paths: ["M12 3v18M5 10l7-7 7 7"] },
-  other: { color: "var(--v5-ink-2)", paths: ["M4 4h16v16H4z", "M8 12h8"] },
+  // Monthly reward (DESIGN 第 9 节 glyph-salary): amber, the reward hue (01 §1.1.2).
+  vrank_salary: { color: "var(--v5-warning)", paths: ["M6.5 5h11a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-11a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z", "M3.5 10h17M8 3v4M16 3v4", "M12 13a2 2 0 1 0 0 4 2 2 0 1 0 0-4z"] },
+  other: GENERIC_REWARD_ICON,
   genesis: { color: "var(--v5-warning)", paths: ["M6 3h12l4 6-10 13L2 9z", "M11 3 8 9l4 13 4-13-3-6", "M2 9h20"] },
 };
 
@@ -280,6 +316,14 @@ const noKindText = computed(() =>
   fmt(t.value.commissions.noKindEvents, { kind: t.value.commissions.kind[filter.value as CommissionKind] }),
 );
 
+// The monthly reward has no source user. Every other row leads with the person.
+function eventTitle(e: CommissionEvent): string {
+  return e.kind === "vrank_salary" ? t.value.commissions.kind.vrank_salary : e.sourceUserName;
+}
+function salarySubtitle(month: string, rank: string): string {
+  const dates = salaryDates(locale.code);
+  return visibility.mask(dates.sentence(fmt(t.value.myRank.monthRank, { m: dates.month(month), r: rank })));
+}
 function eventMeta(e: CommissionEvent): string {
   const kindLabel = t.value.commissions.kind[e.kind];
   const order = !e.sourceRef && e.orderAmountUSD ? ` · ${t.value.commissions.orderPrefix}${visibility.mask(formatGroupedAmount(e.orderAmountUSD))}` : "";
@@ -292,20 +336,17 @@ function eventCodes(e: CommissionEvent): { label: string; value: string }[] {
   if (e.sourceDeviceId) codes.push({ label: `${t.value.directReferral.device}:`, value: e.sourceDeviceId });
   return codes;
 }
-function coolingTag(e: CommissionEvent): string {
-  const days = Math.max(0, Math.ceil((e.unlockAt - Date.now()) / 86400000));
-  return fmt(t.value.commissions.coolingTag, { n: days });
-}
 
+// DESIGN 11.2-12: team reward rows write the currency as USDT, not $.
 function commissionAmountLabel(e: CommissionEvent): string {
-  const amount = `$${visibility.mask(formatAmount(e.amountUSDT))}`;
+  const amount = `${visibility.mask(formatGroupedAmount(e.amountUSDT, "full"))}\u00A0USDT`;
   if (e.status === "reversed") return `−${amount}`;
   if (e.status === "frozen" || e.status === "rejected" || e.status === "recovery_pending") return amount;
   return `+${amount}`;
 }
 
 function commissionNexLabel(e: CommissionEvent): string {
-  const amount = `${visibility.mask(formatAmount(e.amountNEX))} UVT`;
+  const amount = `${visibility.mask(formatGroupedAmount(e.amountNEX, "full"))}\u00A0UVT`;
   if (e.status === "reversed") return `−${amount}`;
   if (e.status === "frozen" || e.status === "rejected" || e.status === "recovery_pending") return amount;
   return `+${amount}`;
@@ -332,7 +373,8 @@ function go(url: string) {
 // Reward summary cards double as filter controls: name them with the kind label
 // + current amount/count so a screen reader hears what the tile selects.
 function kindCardLabel(k: CommissionKind): string {
-  return `${t.value.commissions.kind[k]} · ${visibility.mask(formatAmount(byKind.value[k].usdt))} · ${visibility.mask(byKind.value[k].count)} ${t.value.commissions.events}`;
+  const bucket = byKind.value[k];
+  return `${t.value.commissions.kind[k]} · ${visibility.mask(formatAmount(bucket?.usdt))} · ${visibility.mask(bucket?.count ?? '—')} ${t.value.commissions.events}`;
 }
 
 function activateLoadMore(event: KeyboardEvent) {
@@ -370,7 +412,11 @@ const eventMetaStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink-3
 
 const filterOptions = computed(() => [
   { value: "all" as Filter, label: filterCopy.value.all, fullLabel: t.value.commissions.all, count: remoteApiEnabled ? ledger.value?.totalRows : commission.events.length },
-  ...KIND_ORDER.map(value => ({ value, label: filterCopy.value.kinds[value], fullLabel: t.value.commissions.kind[value], count: byKind.value[value].count })),
+  // The old friend rank-up kind (cultivation) keeps its name on history rows but is offered as a filter only while it has rows.
+  ...KIND_ORDER.filter(value => value !== 'vrank_salary' || (remoteApiEnabled ? ledger.value?.aggregate.byKind.vrank_salary !== undefined : (byKind.value.vrank_salary?.count ?? 0) > 0))
+    // 平级奖、激励池（规则默认关闭）和成员成长没有记录时不列（rank-rules）；有记录的照常可筛。
+    .filter(value => !(['peer', 'leadership', 'cultivation'] as CommissionKind[]).includes(value) || (byKind.value[value]?.count ?? 0) > 0)
+    .map(value => ({ value, label: kindFilterLabel(value), fullLabel: t.value.commissions.kind[value], count: byKind.value[value]?.count })),
 ]);
 useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents() });
 </script>
@@ -401,6 +447,38 @@ useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === 
 .reward-income-lifetime { display: flex; justify-content: space-between; gap: var(--ui-space-inline); margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--v5-border); font-size: 12px; color: var(--v5-ink-3); }
 .reward-income-lifetime__amounts { display: flex; gap: 6px; text-align: right; font-family: var(--font-metric); color: var(--v5-ink-2); font-variant-numeric: tabular-nums; }
 .commission-days { display: flex; flex-direction: column; gap: var(--v5-space-4); }
+/* First-load placeholder (03 §3.4): the loaded hero, filter row and one day card at their own sizes, with still
+   neutral bars in place of the figures. No shimmer: idle and unknown states stay still (07, design-rules). */
+.commission-loading { display: flex; flex-direction: column; gap: 12px; }
+.commission-loading__hero { --nx-tint: var(--v5-brand); position: relative; display: flex; flex-direction: column; align-items: flex-start; box-sizing: border-box; padding: 20px; border-radius: 28px; }
+/* Flex columns, so the bars' margins add up instead of collapsing. */
+.commission-loading__summary > view, .commission-loading__lines { display: flex; flex-direction: column; }
+.commission-loading__bar { height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+/* Each bar sits on the line of the figure it stands for, so the hero keeps the loaded height (label 20, amount 58,
+   UVT 18, split 8, summary 19 + 26 + 19, lifetime 31). */
+.commission-loading__bar--label { width: 72px; height: 12px; margin: 4px 0; }
+.commission-loading__bar--amount { width: 156px; height: 36px; margin: 19px 0 11px; border-radius: 12px; }
+.commission-loading__bar--uvt { width: 96px; height: 12px; margin: 4px 0 3px; }
+.commission-loading__bar--split { align-self: stretch; height: 8px; margin-top: 14px; }
+.commission-loading__bar--caption { width: 64px; margin: 3px 0; }
+.commission-loading__summary .commission-loading__bar--caption { margin: 5px 0 4px; }
+.commission-loading__bar--value { width: 96px; height: 16px; margin: 5px 0; }
+.commission-loading__lifetime .commission-loading__bar { margin: 4px 0; }
+.commission-loading__bar--total { width: 120px; }
+.commission-loading__bar--day { width: 48px; margin: 3px 4px; }
+.commission-loading__bar--name { width: 96px; height: 12px; margin: 4px 0; }
+.commission-loading__bar--meta { width: 140px; margin: 3px 0; }
+.commission-loading__bar--row-amount { width: 64px; height: 12px; }
+.commission-loading__rules { position: absolute; right: 12px; top: 18px; width: 84px; height: 28px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
+.commission-loading__summary { align-self: stretch; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.commission-loading__lifetime { align-self: stretch; display: flex; justify-content: space-between; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--v5-border); }
+.commission-loading__filter { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.commission-loading__pill { width: 88px; height: 32px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
+.commission-loading__day { display: flex; flex-direction: column; gap: var(--v5-space-2); }
+.commission-loading__row { display: flex; align-items: center; gap: 12px; min-height: 68px; box-sizing: border-box; padding: 12px 0; }
+.commission-loading__row + .commission-loading__row { border-top: 1px solid var(--v5-border); }
+.commission-loading__icon { flex: none; width: 36px; height: 36px; border-radius: 12px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.commission-loading__lines { flex: 1; min-width: 0; }
 .commission-code { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--v5-ink-3); }
 .commission-code__label { flex: 0 1 auto; min-width: 0; overflow-wrap: break-word; }
 .commission-code__value { min-width: 11ch; font-size: 12px; line-height: 16px; color: var(--v5-ink-3); }
@@ -409,15 +487,25 @@ useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === 
 .commission-day__card { padding: 0 var(--ui-space-inset); border-radius: 24px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
 .reward-income-icon { width: 36px; height: 36px; border-radius: 12px; color: var(--v5-ink-2); background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
 .reward-income-event { align-items: center; }
-.commission-filter-summary { display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;color:var(--v5-ink-2);font-size:12px; }
+/* Field name muted, amount in the main ink (01 §1.1.1 pairing 1). */
+.commission-filter-summary { display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;color:var(--v5-ink-3);font:400 12px/16px var(--font-v5); }
+.commission-filter-summary__value { color:var(--v5-ink);font-variant-numeric:tabular-nums; }
 .commission-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--v5-ink-3); font-size: var(--ui-type-list-subtitle); }
-.commission-filter-trigger { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; max-width: 70%; padding: 0 14px; color: var(--v5-ink); font: 600 13px/18px var(--font-v5); cursor: pointer; }
-.commission-filter-trigger::before { content: ""; position: absolute; inset: 4px 0; z-index: -1; border-radius: 999px; background: linear-gradient(145deg, rgba(255,255,255,.07), transparent 40%, transparent 64%, rgba(255,255,255,.05)), color-mix(in srgb, var(--v5-ink) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--v5-ink) 8%, transparent); }
-.commission-filter-trigger svg { flex: none; }
+/* Neutral glass S (03 §3.1): 32px visible capsule inside a 44px hit row, compact button role. */
+.commission-filter-trigger { display: flex; align-items: center; min-height: 44px; max-width: 70%; cursor: pointer; }
+.commission-filter-trigger__surface { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 32px; box-sizing: border-box; padding: 6px 12px; border-radius: 999px; font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); }
+.commission-filter-trigger__surface svg { flex: none; }
+.commission-filter-trigger:active .commission-filter-trigger__surface { transform: scale(.98); }
 /* Two options per row; an option whose label does not fit half the width (ru «Сотрудничество») takes a full row instead of breaking mid-word. */
 .commission-filter-options { display: flex; flex-wrap: wrap; gap: 8px; }
-.commission-filter-option { flex: 0 1 calc(50% - 4px); min-width: min(100%, max-content); display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; min-height: 44px; box-sizing: border-box; border-radius: 12px; background: var(--v5-surface-2); font-size: var(--ui-type-list-subtitle); line-height: 1.4; overflow-wrap: break-word; cursor: pointer; }
-.commission-filter-option--selected { color: var(--v5-brand); background: var(--v5-brand-soft); }
+/* Fills the free half beside an odd last option, so regular options stay half width while a long one grows to the full row. */
+.commission-filter-options::after { content: ""; flex: 1 0 calc(50% - 4px); height: 0; margin-top: -8px; }
+/* Option chips (design-rules): unselected flat ink 6% without rim or blur; selected is brand liquid glass,
+   the shared frosted material with the brand 14% fill and brand text, as the Earn device chips. */
+.commission-filter-option { flex: 1 0 calc(50% - 4px); min-width: -webkit-fit-content; min-width: fit-content; max-width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; min-height: 44px; box-sizing: border-box; border-radius: 999px; color: var(--v5-ink-2); font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); overflow-wrap: break-word; cursor: pointer; }
+.commission-filter-option:not(.commission-filter-option--selected) { background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
+.commission-filter-option:active { transform: scale(.98); }
+.commission-filter-option--selected { --ui-button-fill: color-mix(in srgb, var(--v5-brand) 14%, transparent); --ui-button-ink: var(--v5-brand); --ui-button-solid: color-mix(in srgb, var(--v5-brand) 12%, var(--v5-surface)); color: var(--v5-brand); }
 .commission-filter-option__count { flex: none; font-size: var(--ui-type-meta); line-height: var(--ui-type-meta-lh); font-variant-numeric: tabular-nums; }
 .commission-filter-trigger:focus-visible, .commission-filter-option:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
 /* Keyboard focus must be visible on the self-drawn tiles/pills — they are

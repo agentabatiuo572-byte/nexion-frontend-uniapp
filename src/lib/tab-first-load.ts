@@ -3,11 +3,10 @@ import { apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime"
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { useLocaleStore } from "@/store/locale";
-import { useFreeTrial } from "@/store/free-trial";
 import { useVoucher } from "@/store/voucher";
 import { useEarnConfig } from "@/store/earn-config";
 import { productCatalogState, revalidateProductCatalog } from "@/store/product-catalog";
-import { refreshServerProductPhase } from "@/store/server-product-phase";
+import { ensureServerProductPhase } from "@/store/server-product-phase";
 import { readHomePromotions } from "@/store/home-promotions";
 import { useCommission } from "@/store/commission";
 import { useNetwork } from "@/store/network";
@@ -81,10 +80,10 @@ export function useTabFirstLoad(homeVisible: Ref<boolean>, settleHome: (current:
           // pages. No hidden page, observation, execution or polling lifecycle.
           const reads: (() => Promise<unknown>)[] = stage === 1 ? [
             () => app.ensureHomeTruth(), () => app.ensureRemoteFleet(),
-            () => useFreeTrial().refreshVisible(), () => useVoucher().revalidateRemote(),
+            () => useVoucher().revalidateRemote(),
             () => readHomePromotions(`${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`, true),
             () => revalidateProductCatalog(), () => useEarnConfig().ensure(),
-            () => runPassiveTabRead("product-phase", () => refreshServerProductPhase(true)),
+            () => ensureServerProductPhase(),
           ] : [
             () => useCommission().ensureCanonicalEvents(), () => useNetwork().ensureCanonicalNetwork(),
             () => useVRank().ensureCanonicalVRank(), () => useReferralReward().ensure(),

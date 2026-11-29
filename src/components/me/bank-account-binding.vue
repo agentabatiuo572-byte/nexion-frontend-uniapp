@@ -53,7 +53,7 @@
         <view class="section-head"><text class="section-title">{{ c.verifyTitle }}</text><text class="hint">{{ c.verifyHint }}</text></view>
         <view class="group" role="group" :aria-label="c.reviewTitle" data-testid="bank-binding-review">
           <view class="review-row"><text>{{ c.oldAccount }}</text><text class="mono muted">{{ state.config.beneficiary.maskedAccount }}</text></view>
-          <view class="review-row"><text>{{ c.newAccount }}</text><text class="mono strong" data-testid="bank-review-account">{{ state.account.trim() }}</text></view>
+          <view class="review-row review-row--code"><text>{{ c.newAccount }}</text><NxCodeValue class="review-code" full data-testid="bank-review-account" :value="state.account.trim()" :label="c.newAccount" :copyable="false" /></view>
           <view class="review-row"><text>{{ c.holderLabel }}</text><text class="strong" data-testid="bank-review-holder">{{ state.holder.trim() }}</text></view>
           <view v-if="state.phase === 'details'" class="group-link" role="button" tabindex="0" data-testid="bank-bind-edit" @click="changeStep = 1" @keydown.enter.prevent="changeStep = 1" @keydown.space.prevent="changeStep = 1"><text>{{ c.editDetails }}</text></view>
         </view>
@@ -113,7 +113,7 @@
         <view class="sheet-handle" aria-hidden="true" />
         <view class="sheet-head"><text class="section-title" role="heading" aria-level="2">{{ c.reviewTitle }}</text><text class="hint">{{ c.reviewHint }}</text></view>
         <view class="group group--inset">
-          <view class="review-row"><text>{{ c.accountLabel }}</text><text class="mono strong" data-testid="bank-review-account">{{ review.account }}</text></view>
+          <view class="review-row review-row--code"><text>{{ c.accountLabel }}</text><NxCodeValue class="review-code" full data-testid="bank-review-account" :value="review.account" :label="c.accountLabel" :copyable="false" /></view>
           <view class="review-row"><text>{{ c.holderLabel }}</text><text class="strong" data-testid="bank-review-holder">{{ review.holder }}</text></view>
         </view>
         <text class="hint">{{ c.effectiveNote }}</text>
@@ -133,6 +133,7 @@ import { computed, ref, watch, nextTick, onBeforeUnmount } from "vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
+import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import { useT } from "@/i18n/use-t";
 import { useApp } from "@/store/app";
 import { apiClient } from "@/api/runtime";
@@ -281,7 +282,7 @@ function goWithdraw() { navTo("/pages/me/wallet-withdraw-bank"); }
 /* Standalone notes share the 4px inset of section titles. */
 .binding-body > .hint, .field-block > .hint, .hint-stack { padding: 0 4px; }
 .hint-stack { display: flex; flex-direction: column; }
-.hint { display: block; color: var(--v5-ink-3); font: 400 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); overflow-wrap: anywhere; }
+.hint { display: block; color: var(--v5-ink-3); font: 400 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); overflow-wrap: break-word; }
 .warn-text { color: var(--v5-warning-ink); }
 /* Account numbers and codes are read character by character (01 §1.2). */
 .mono { font-family: var(--font-jet-mono); font-variant-numeric: tabular-nums; letter-spacing: .03em; }
@@ -323,8 +324,19 @@ function goWithdraw() { navTo("/pages/me/wallet-withdraw-bank"); }
 /* Brand glass S (03 §3.1): frosted material with a 14% brand fill. */
 .otp-send { --ui-button-fill: color-mix(in srgb, var(--v5-brand) 14%, transparent); --ui-button-ink: var(--v5-brand); flex: none; display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: 999px; font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); white-space: nowrap; }
 .otp-send[aria-disabled="true"] { opacity: .5; }
-.review-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 0 16px; border-bottom: 1px solid var(--v5-border); color: var(--v5-ink-3); font: 400 14px/20px var(--font-v5); overflow-wrap: anywhere; }
+.review-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 0 16px; border-bottom: 1px solid var(--v5-border); color: var(--v5-ink-3); font: 400 14px/20px var(--font-v5); overflow-wrap: break-word; }
 .review-row:last-child { border-bottom: 0; }
+/* The holder name gives way first and wraps; the label keeps its own width (up to 60% of the row) so it stays on one line beside a long name. */
+.review-row:not(.review-row--code) > text:first-child { flex: none; max-width: 100%; }
+.review-row > text:last-child { min-width: 0; }
+/* The value column always fits its longest word (03 §3.6.1: a word breaks only when it is wider than the whole line):
+   min-width:auto is the item's min-content, capped by max-width:100% so a single over-long word still wraps.
+   When label + that word do not fit, the value drops to its own line, right-aligned, and the label stays on one line. */
+.review-row:not(.review-row--code) { flex-wrap: wrap; row-gap: 4px; padding-block: 10px; }
+.review-row:not(.review-row--code) > text:last-child { flex: 1 1 0; min-width: auto; max-width: 100%; text-align: right; }
+/* The new account is checked digit by digit: its own full line under the label, wrapping evenly (03 §3.6.1). */
+.review-row--code { flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; padding-block: 12px; }
+.review-code { color: var(--v5-ink); font-size: var(--ui-type-body); line-height: var(--ui-type-body-lh); font-weight: 500; letter-spacing: .03em; }
 .strong { color: var(--v5-ink); font-size: 15px; font-weight: 500; text-align: right; }
 .muted { color: var(--v5-ink-3); }
 .group-link { display: flex; align-items: center; justify-content: center; min-height: 44px; color: var(--v5-brand); font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); }
@@ -393,7 +405,7 @@ function goWithdraw() { navTo("/pages/me/wallet-withdraw-bank"); }
 .rule-text { color: var(--v5-ink-2); font: 400 13px/20px var(--font-v5); }
 .steps2 { display: flex; align-items: center; gap: 10px; margin: -4px 4px 0; }
 .steps2__on { display: inline-flex; align-items: center; gap: 8px; color: var(--v5-brand); font: 500 13px/18px var(--font-v5); }
-.steps2__i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--v5-brand); color: var(--v5-on-brand); font: 600 11px/1 var(--font-metric); }
+.steps2__i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--v5-brand); color: var(--v5-on-brand); font: 500 var(--ui-type-meta)/1 var(--font-metric); }
 .steps2__ln { flex: 1; height: 2px; border-radius: 2px; background: var(--v5-surface-3); }
 .steps2__off { width: 10px; height: 10px; border-radius: 50%; background: var(--v5-ink-4); }
 /* Change/first form: label above, input in a recessed well (the .field height contract stays 44px inside). */

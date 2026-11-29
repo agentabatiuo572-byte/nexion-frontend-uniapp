@@ -17,9 +17,9 @@
         <template v-if="!hasNodes">
           <view class="gh-empty-card" :style="ctaCardStyle" role="button" tabindex="0" :aria-label="consumerCopy.learn" @click="goGenesis">
             <view class="flex items-center" style="gap: 12px">
-              <view class="grid place-items-center shrink-0" :style="ctaIconStyle">
-                <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m2 7 5 5 5-8 5 8 5-5-2 12H4z" /><path d="M4 21h16" /></svg>
-              </view>
+              <NxIconTile tone="amber" size="l">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m2 7 5 5 5-8 5 8 5-5-2 12H4z" /><path d="M4 21h16" /></svg>
+              </NxIconTile>
               <view class="flex-1 min-w-0">
                 <text class="block" :style="ctaTitleStyle">{{ remoteApiEnabled && genesis.remoteAccountReadState !== "ready" ? t.holderFacts.unconfirmed : t.genesisHolder.notHolderTitle }}</text>
                 <text class="block" :style="ctaBodyStyle">{{ notHolderBodyText }}</text>
@@ -170,9 +170,9 @@
             <text class="block" :style="sectionLabelStyle">{{ t.genesisHolder.holdingsLabel }}</text>
             <view :style="holdingListStyle">
               <view v-for="(h, i) in holdings" :key="h.id" class="flex items-center" :style="holdingRowStyle(i)">
-                <view class="shrink-0 grid place-items-center" :style="holdingArtStyle">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand-2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7z" /><path d="M5 20h14" /></svg>
-                </view>
+                <NxIconTile tone="amber" size="l">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7z" /><path d="M5 20h14" /></svg>
+                </NxIconTile>
                 <view class="flex-1 min-w-0">
                   <text class="block" :style="holdingIdStyle">{{ h.id }}</text>
                   <text class="block font-mono-tabular" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 2px">{{ mintedText(h.mintedAt) }}</text>
@@ -190,9 +190,7 @@
             <text class="block" :style="perksLabelStyle">{{ t.genesisHolder.perksLabel }}</text>
             <view :style="perkListStyle">
               <view v-for="(k, i) in perkKeys" :key="k" class="grid items-start" :style="perkRowStyle(i)">
-                <view class="flex items-center justify-center" :style="perkIconStyle">
-                  <text style="font-size: 20px; line-height: 1">{{ t.genesisHolder.perks[k].icon }}</text>
-                </view>
+                <NxIconTile :tone="PERK_TILES[k].tone" size="m"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path :d="PERK_TILES[k].path" /></svg></NxIconTile>
                 <view class="min-w-0">
                   <text class="block" :style="perkLabelStyle">{{ t.genesisHolder.perks[k].label }}</text>
                   <text class="block" :style="perkBodyStyle">{{ t.genesisHolder.perks[k].body }}</text>
@@ -239,13 +237,14 @@ import { toast } from "@/store/ui";
 import { formatDisplayDate } from "@/lib/display-date";
 import { platformDisplayText } from "@/lib/brand-copy";
 
-import { formatAmount } from "@/lib/amount-display";
+import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
 import { formatGenesisPrice } from "@/lib/genesis-marketplace-presentation";
 import { navTo } from "@/lib/route";
 import { computed, onUnmounted, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import GenesisArtwork from "@/components/genesis/genesis-artwork.vue";
 import AppChassis from "@/components/app-chassis.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
@@ -278,6 +277,12 @@ onShow(() => { void config.load(); });
 const genesisPoints = useGenesisPoints();
 
 const perkKeys = ["a", "c", "f"] as const;
+// Perk icons: line glyphs in the shared tile (03 §3.6.1: no emoji as icons). a = UVT allowance, c = founding member, f = transferable.
+const PERK_TILES = {
+  a: { tone: "purple", path: "m12 3 8 4.5v9L12 21l-8-4.5v-9zM9 8.5v4a3 3 0 0 0 6 0v-4" },
+  c: { tone: "sky", path: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" },
+  f: { tone: "coral", path: "M7 7h13l-3-3M17 17H4l3 3" },
+} as const;
 
 const owned = computed(() => genesis.myOwned);
 const hasNodes = computed(() => (!remoteApiEnabled || genesis.remoteAccountReadState === "ready") && owned.value > 0);
@@ -674,14 +679,6 @@ const feedAmtStyle: CSSProperties = {
 };
 // cta / preview (empty state)
 const ctaCardStyle: CSSProperties = { padding: "var(--v5-space-4)", borderRadius: "var(--v5-radius-m)", background: "var(--v5-brand-2-soft)" };
-const ctaIconStyle: CSSProperties = {
-  width: "44px",
-  height: "44px",
-  borderRadius: "var(--ui-radius-icon)",
-  background: "var(--v5-brand-2)",
-  boxShadow: "var(--v5-spotlight-brand-2)",
-  color: "var(--v5-on-brand-2)",
-};
 const ctaTitleStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontWeight: 600,
@@ -708,12 +705,6 @@ function holdingRowStyle(i: number): CSSProperties {
     borderBottom: i < holdings.value.length - 1 ? "1px solid var(--v5-border)" : "none",
   };
 }
-const holdingArtStyle: CSSProperties = {
-  width: "48px",
-  height: "48px",
-  borderRadius: "var(--ui-radius-icon)",
-  background: "radial-gradient(60% 60% at 30% 30%, rgba(114,80,200,0.40), rgba(114,80,200,0.10) 80%)",
-};
 const holdingIdStyle: CSSProperties = {
   fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
   fontSize: "12px",
@@ -746,12 +737,6 @@ function perkRowStyle(i: number): CSSProperties {
     borderBottom: i < perkKeys.length - 1 ? "1px solid var(--v5-border)" : "none",
   };
 }
-const perkIconStyle: CSSProperties = {
-  width: "36px",
-  height: "36px",
-  borderRadius: "10px",
-  background: "var(--v5-brand-soft)",
-};
 const perkLabelStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontWeight: 600,
@@ -815,85 +800,18 @@ const noteStyle: CSSProperties = {
 .gh-chassis--owned { background-image: url("@/static/img/genesis/obsidian-light.webp") !important; background-size: cover !important; background-position: center !important; }
 :global(html[data-theme="dark"] .gh-chassis--owned) { background-image: url("@/static/img/genesis/obsidian-dark.webp") !important; }
 .gh-chassis--owned :deep(.nx-top-chrome) { background: transparent; }
-.gh-page { padding-bottom: 32px; color: var(--v5-ink); font-family: var(--font-v5); }
-.gh-content { display: flex; flex-direction: column; gap: var(--v5-space-4); padding: var(--v5-space-4); }
 .gh-surface:not(.nx-tint) { background: color-mix(in srgb, var(--v5-surface) 96%, transparent); }
 .gh-surface { border-radius: var(--v5-radius-xl); padding: var(--v5-space-4); }
 /* Aggregate holding artwork carries no fixed serial; account content stays live. */
 .gh-hero { --gh-logo-width: 128px; position: relative; padding: var(--v5-space-3) 20px 16px; border-radius: 18px; }
 .gh-hero:not(.nx-tint) { background: var(--v5-surface); }
 .gh-hero-art { margin-bottom: var(--v5-space-3); border-radius:var(--ui-radius-icon); }
-.gh-identity, .gh-summary, .gh-stats, .gh-emissions { position: relative; z-index: 1; }
-.gh-identity { display: flex; align-items: center; justify-content: space-between; gap: var(--v5-space-3); min-height: 44px; margin-bottom: var(--v5-space-3); }
-.gh-identity :deep(.uvel-brand) { width: var(--gh-logo-width); height: 44px; }
-.gh-identity :deep(.genesis-holder-badge) { max-width: calc(100% - var(--gh-logo-width) - 12px); gap: var(--v5-space-2); padding: 5px 12px; min-height: 36px; border: 1px solid color-mix(in srgb, var(--v5-genesis-gold) 80%, transparent); font-size: 13px; font-weight: 600; line-height: 1.3; background: color-mix(in srgb, var(--v5-genesis-gold) 5%, transparent); }
-.gh-identity :deep(.genesis-holder-badge svg) { width: 24px; height: 24px; }
-.gh-summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--v5-space-8); align-items: center; }
-.gh-allocation, .gh-stats > view:last-child { position: relative; }
-.gh-allocation { transform: translateY(-4px); }
-.gh-allocation::before, .gh-stats > view:last-child::before { content: ""; position: absolute; inset-inline-start: -23px; top: 4px; bottom: 4px; width: 1px; background: linear-gradient(transparent, var(--v5-border-strong), transparent); }
-.gh-label { display: block; font-size: var(--ui-type-list-subtitle); line-height: 1.5; color: var(--v5-ink-3); overflow-wrap: anywhere; }
-.gh-count { display: flex; align-items: baseline; gap: var(--v5-space-2); font-size: var(--v5-type-hero); line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
-.gh-unit { font-size: var(--v5-type-h3); }
-.gh-value { display: block; font-size: var(--v5-type-h3); line-height: 1.4; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.gh-brand { color: var(--v5-brand); }
-.gh-hero .gh-value { line-height: 1.2; }
-.gh-stats { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--v5-space-8); margin-top: var(--v5-space-3); padding-top: 8px; border-top: 1px solid var(--v5-border); }
-@media (max-width: 374px) { .gh-hero { --gh-logo-width: 104px; padding-inline: 16px; } .gh-identity :deep(.genesis-holder-badge) { gap: 6px; padding-inline: 8px; font-size: 12px; } .gh-identity :deep(.genesis-holder-badge svg) { width: 20px; height: 20px; } .gh-summary { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); } .gh-summary, .gh-stats { column-gap: var(--v5-space-4); } .gh-allocation::before, .gh-stats > view:last-child::before { inset-inline-start: -12px; } }
-.gh-disclosure { display: flex; align-items: center; gap: var(--v5-space-3); color: var(--v5-ink-3); font-size: var(--ui-type-list-subtitle); line-height: 1.5; }
-.gh-disclosure svg { flex-shrink: 0; }
-.gh-heading { display: flex; align-items: center; gap: var(--v5-space-3); margin-bottom: var(--v5-space-3); font-size: var(--ui-type-section); font-weight: 600; line-height: 1.5; }
-.gh-heading::after { content: ""; width: 40px; height: 1px; flex-shrink: 0; background: linear-gradient(90deg, var(--v5-genesis-gold), transparent); }
-.gh-title { display: block; font-size: var(--ui-type-card-title); font-weight: var(--ui-type-card-title-weight); line-height: 1.5; }
-.gh-link { color: var(--v5-brand); font-size: var(--ui-type-list-subtitle); }
-.gh-how { display: flex; align-items: center; justify-content: center; align-self: center; min-height: 44px; padding: 0 12px; text-align: center; }
-.gh-section-row { display: flex; align-items: center; justify-content: space-between; gap: var(--v5-space-3); flex-wrap: wrap; margin-bottom: var(--v5-space-2); }
-.gh-chip { padding: var(--v5-space-1) 8px; border-radius: var(--v5-radius-full); color: var(--v5-brand); background: var(--v5-brand-soft); font-size: var(--v5-type-caption); }
-.gh-rank { display: flex; gap: var(--v5-space-3); align-items: center; padding: var(--v5-space-2); font-size: var(--ui-type-list-subtitle); }
-.gh-rank--me { background: var(--v5-brand-soft); border-radius: var(--v5-radius-s); }
-.gh-rank-who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.gh-note { display: block; font-size: var(--v5-type-caption); line-height: 1.5; color: var(--v5-ink-3); margin-top: var(--v5-space-1); overflow-wrap: anywhere; }
-.gh-holding-list { padding-top: 4px; padding-bottom: 4px; }
-.gh-holding { display: flex; align-items: center; gap: var(--v5-space-3); padding: var(--v5-space-4) 0; }
-.gh-holding + .gh-holding { border-top: 1px solid var(--v5-border); }
-.gh-holding-icon { width: 40px; height: 40px; display: grid; place-items: center; flex-shrink: 0; border-radius: var(--v5-radius-s); color: var(--v5-genesis-gold); background: color-mix(in srgb, var(--v5-genesis-gold) 12%, transparent); }
-.gh-holding-body { flex: 1; min-width: 0; }
-.gh-id { font-family: var(--font-jet-mono); font-size: var(--v5-type-caption); font-weight: 500; overflow-wrap: anywhere; }
-.gh-amount { display: block; margin-top: var(--v5-space-1); font-size: var(--v5-type-caption); line-height: 1.5; overflow-wrap: anywhere; }
-.gh-icon-button { display: grid; place-items: center; width: 44px; min-height: 44px; border-radius: var(--v5-radius-full); flex-shrink: 0; color: var(--v5-ink-3); background: var(--v5-surface-2); }
-.gh-perk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--v5-space-6); row-gap: var(--v5-space-5); padding: var(--v5-space-5); }
-.gh-perk { min-width: 0; }
-.gh-perk:nth-child(n + 3) { padding-top: 20px; border-top: 1px solid var(--v5-border); }
-.gh-perk-icon { display: flex; color: var(--v5-genesis-gold); margin-bottom: 10px; }
-.gh-perk-label { display: block; font-size: 13px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
-.gh-perk-body { display: block; margin-top: 5px; color: var(--v5-ink-3); font-size: var(--ui-type-list-subtitle); line-height: 1.6; overflow-wrap: anywhere; }
-.gh-body { display: block; font-size: var(--v5-type-body-s); font-weight: 500; line-height: 1.5; }
-.gh-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--v5-space-2); }
-.gh-action { display: flex; align-items: center; justify-content: center; gap: var(--v5-space-2); padding: var(--v5-space-3); min-height: 52px; border-radius: var(--v5-radius-full); background: var(--v5-surface); font-size: var(--v5-type-body-s); font-weight: 500; text-align: center; }
-.gh-action svg { flex-shrink: 0; }
-.gh-boost { display: flex; align-items: center; justify-content: center; min-height: 48px; padding: var(--v5-space-3) 20px; border-radius: var(--v5-radius-full); background: var(--v5-brand); color: var(--v5-on-brand); font-size: var(--v5-type-button); line-height: 1.5; font-weight: 600; text-align: center; }
-.gh-content [role="button"] { cursor: pointer; }
-.gh-content [role="button"]:active { opacity: 0.8; }
-.gh-content [role="button"]:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
-.gh-empty { display: flex; flex-direction: column; gap: var(--v5-space-3); color: var(--v5-ink); }
-.gh-empty > svg { color: var(--v5-genesis-gold); }
-.gh-muted { color: var(--v5-ink-3); font-size: var(--ui-type-list-subtitle); line-height: 1.5; }
-.gh-emissions { margin-top: var(--v5-space-4); }
-.gh-emission-row { display: flex; align-items: center; gap: var(--v5-space-4); margin-top: var(--v5-space-3); }
-.gh-emission-values { min-width: 0; flex: 1; }
-.gh-emission-values > .gh-label:not(:first-child) { margin-top: var(--v5-space-3); }
-.gh-ring { width: 96px; height: 96px; padding: var(--v5-space-2); border-radius: 50%; flex-shrink: 0; }
-.gh-ring-inner { width: 100%; height: 100%; border-radius: 50%; background: var(--v5-surface); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-.gh-ring-inner .gh-label { font-size: var(--v5-type-caption); }
-.gh-ledger-row { display: flex; align-items: center; justify-content: space-between; gap: var(--v5-space-3); padding-top: 12px; font-size: var(--v5-type-caption); line-height: 1.5; overflow-wrap: anywhere; }
-.gh-ledger-row > text { min-width: 0; }
+@media (max-width: 374px) { .gh-hero { --gh-logo-width: 104px; padding-inline: 16px; } }
 </style>
 
 <style scoped>
 .gh-empty-card { margin-top:3px; padding:28px 20px 24px!important; border-radius:var(--ui-radius-surface)!important; border:1.5px dashed var(--v5-border-strong); background:color-mix(in srgb,var(--v5-ink) 3%,transparent)!important; text-align:center; }
 .gh-empty-card > view { flex-direction:column; gap:0!important; }
-.gh-empty-card > view > view:first-child { width:64px!important; height:64px!important; border-radius:var(--v5-radius-l)!important; background:color-mix(in srgb,var(--v5-genesis-gold) 16%,transparent)!important; color:var(--v5-genesis-gold)!important; box-shadow:none!important; }
-.gh-empty-card > view > view:first-child svg { width:30px; height:30px; }
 .gh-empty-card > view > view:nth-child(2) { margin-top:14px; }
 .gh-empty-card > view > view:nth-child(2) > text:first-child { font:600 16px/22px var(--font-v5)!important; }
 .gh-empty-card > view > view:nth-child(2) > text:nth-child(2) { margin-top:var(--v5-space-1)!important; font:400 13px/20px var(--font-v5)!important; }

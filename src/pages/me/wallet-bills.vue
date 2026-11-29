@@ -1,7 +1,7 @@
 <!--
   Wallet Bills — bills & income statistics (P-33). Asset switch (USDT / UVT),
   this month's earnings with today / this week / all-time from the home
-  earnings periods, filters (all / income / spending / rewards), day-grouped
+  earnings periods, filters (all / income / spending), day-grouped
   ledger rows from the server pager, and a detail sheet for rows that have no
   page of their own (withdrawals open tracking, on-chain top-ups open the tx
   page). Wrapped in <AppChassis active="me">.
@@ -67,25 +67,25 @@
               @keydown.enter.prevent="openBill(b)"
               @keydown.space.prevent="openBill(b)"
             >
-              <view class="bills-row__icon" :style="iconChipStyle(b.type)">
-                <BillTypeIcon :type="b.type" :color="typeColor(b.type)" />
-              </view>
+              <NxIconTile class="bills-row__icon" :tone="BILL_TILE[b.type]" size="s">
+                <BillTypeIcon :type="b.type" color="currentColor" />
+              </NxIconTile>
               <view class="bills-row__copy">
                 <view class="bills-row__title-row">
-                  <text class="bills-row__title">{{ typeLabel(b.type) }}</text>
+                  <text class="bills-row__title">{{ billTitle(b) }}</text>
                   <NxTag v-if="b.status !== 'posted'" :tone="b.status === 'pending' ? 'warning' : 'danger'" :label="statusLabel(b.status)" />
                 </view>
                 <!-- Memo and time flow together and wrap; a reference gets its own line, ellipsized in the middle. -->
                 <view :class="b.memoKey === 'learningReward' || b.type === 'clawback' ? '' : 'bills-row__sub--line'" class="bills-row__sub">
-                  <text class="bills-row__memo">{{ billMemo(b) }}</text>
-                  <text class="bills-row__dot"> · {{ fmtClock(b.ts) }}</text>
+                  <text v-if="!namedByMemo(b)" class="bills-row__memo">{{ billMemo(b) }}</text>
+                  <text class="bills-row__dot">{{ namedByMemo(b) ? '' : ' · ' }}{{ fmtClock(b.ts) }}</text>
                 </view>
                 <NxCodeValue v-if="b.ref && b.memoKey !== 'learningReward' && b.type !== 'refund'" class="bills-row__code" :value="b.ref" :label="t.bills.detailRef" :copyable="false" />
                 <view v-if="b.type === 'refund' && b.ref" class="flex items-center" @click.stop>
                   <NxCodeValue class="bills-row__code" :value="b.ref" :label="t.orders.refundBillNo" />
                 </view>
                 <text v-if="b.memoKey === 'learningReward' && b.ref" class="block active:opacity-70" style="color: var(--v5-ink-3); font-size: 12px; margin-top: 4px" role="button" tabindex="0" :aria-label="sourceRefOpen === b.id ? t.rewards.hideSourceId : t.rewards.showSourceId" @click.stop="toggleSourceRef(b.id)"  @keydown.enter.stop.prevent="toggleSourceRef(b.id)" @keydown.space.stop.prevent="toggleSourceRef(b.id)">{{ sourceRefOpen === b.id ? t.rewards.hideSourceId : t.rewards.showSourceId }}</text>
-                <text v-if="sourceRefOpen === b.id && b.memoKey === 'learningReward'" class="block" style="color: var(--v5-ink-3); font-size: 12px; overflow-wrap: anywhere">{{ b.ref }}</text>
+                <NxCodeValue v-if="sourceRefOpen === b.id && b.memoKey === 'learningReward' && b.ref" full :value="b.ref" :label="t.bills.detailRef" :copyable="false" style="color: var(--v5-ink-3); font-size: 12px" />
               </view>
               <view class="bills-row__figure">
                 <view class="bills-row__amount" :class="{ 'bills-row__amount--in': !isDebit(b) }">
@@ -108,18 +108,18 @@
 
     <view v-if="detail" class="bills-sheet-root">
       <view class="bills-sheet-scrim nx-sheet-fade-in" @click="detail = null" />
-      <view class="nx-glass-sheet nx-sheet-slide-up bills-sheet" role="dialog" aria-modal="true" :aria-label="typeLabel(detail.type)" data-testid="bills-detail">
+      <view class="nx-glass-sheet nx-sheet-slide-up bills-sheet" role="dialog" aria-modal="true" :aria-label="billTitle(detail)" data-testid="bills-detail">
         <view class="bills-sheet__handle" aria-hidden="true" />
         <view class="bills-sheet__head">
-          <view class="bills-sheet__icon" :style="iconChipStyle(detail.type)"><BillTypeIcon :type="detail.type" :color="typeColor(detail.type)" /></view>
-          <text class="bills-sheet__type">{{ typeLabel(detail.type) }}</text>
+          <NxIconTile class="bills-sheet__icon" :tone="BILL_TILE[detail.type]" size="l"><BillTypeIcon :type="detail.type" color="currentColor" /></NxIconTile>
+          <text class="bills-sheet__type">{{ billTitle(detail) }}</text>
           <view class="bills-sheet__amount" :class="{ 'bills-sheet__amount--in': !isDebit(detail) }">
             <text class="nx-num-amount">{{ isDebit(detail) ? "−" : "+" }}{{ fmtAmount(detail) }}</text>
             <text class="bills-sheet__unit">{{ platformDisplayText(detail.symbol) }}</text>
           </view>
         </view>
         <view class="bills-sheet__facts">
-          <view class="bills-sheet__fact"><text>{{ t.bills.detailType }}</text><text class="bills-sheet__value">{{ typeLabel(detail.type) }}</text></view>
+          <view class="bills-sheet__fact"><text>{{ t.bills.detailType }}</text><text class="bills-sheet__value">{{ billTitle(detail) }}</text></view>
           <view class="bills-sheet__fact"><text>{{ t.bills.detailTime }}</text><text class="bills-sheet__value tabular-nums">{{ fmtTime(detail.ts) }}</text></view>
           <view class="bills-sheet__fact"><text>{{ t.bills.detailSource }}</text><text class="bills-sheet__value">{{ billMemo(detail) }}</text></view>
           <view class="bills-sheet__fact"><text>{{ t.bills.detailStatus }}</text><NxTag :tone="detail.status === 'posted' ? 'success' : detail.status === 'pending' ? 'warning' : 'danger'" :label="statusLabel(detail.status, isDebit(detail))" /></view>
@@ -134,6 +134,7 @@
 
 <script setup lang="ts">
 import { toast } from "@/store/ui";
+import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { platformDisplayText } from "@/lib/brand-copy";
@@ -145,6 +146,7 @@ import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import EmptyState from "@/components/empty-state.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import BillTypeIcon from "@/components/me/bill-type-icon.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import GlassSegments from "@/components/glass-segments.vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
@@ -158,7 +160,6 @@ import { useBills, type Bill, type BillType, type BillStatus } from "@/store/bil
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { useDataVisibility } from "@/store/data-visibility";
-import { useDeposits, CHAIN_NET_SHORT } from "@/store/deposits";
 import { mockServerNow } from "@/store/server-time";
 import { navTo, takeNavigationQuery } from "@/lib/route";
 import { fundsServerEnabled, sessionVault } from "@/api/runtime";
@@ -181,8 +182,8 @@ let lookupGeneration = 0;
 const visible = ref(false);
 let releaseActiveRefresh = () => {};
 
-type Tab = "all" | "in" | "out" | "reward";
-const TABS: Tab[] = ["all", "in", "out", "reward"];
+type Tab = "all" | "in" | "out";
+const TABS: Tab[] = ["all", "in", "out"];
 const tab = ref<Tab>("all");
 const asset = ref<"USDT" | "UVT">("USDT");
 onLoad(options => {
@@ -194,7 +195,6 @@ onLoad(options => {
   const presetAsset = String(options?.asset ?? query.get("asset") ?? "");
   if (presetAsset === "USDT" || presetAsset === "UVT") asset.value = presetAsset;
 });
-const deposits = useDeposits();
 const remoteSessionReady = computed(() => binarySessionReady({
   remote: fundsServerEnabled,
   authenticated: auth.isAuthenticated,
@@ -207,12 +207,11 @@ const remoteSessionReady = computed(() => binarySessionReady({
 const activePager = computed(() => ledgerBizNo.value ? billsStore.getLedger() : billsStore.getLedger({
   asset: asset.value,
   ...(tab.value === "in" ? { direction: "IN" as const } : tab.value === "out" ? { direction: "OUT" as const } : {}),
-  ...(tab.value === "reward" ? { category: "REWARD" as const } : {}),
 }));
 // 空态描述跟筛选走(zentao #220)。「支出」筛到空时不能复用收入口径的
 // 「每一笔充值和到账都会记在这里」—— 充值/到账是进账,与当前筛选自相矛盾。
 const emptyDesc = computed(() => ledgerBizNo.value ? t.value.promotion.unknown : tab.value === "out" ? t.value.empty.billsOutDesc
-  : tab.value === "in" || tab.value === "reward" ? t.value.empty.billsInDesc
+  : tab.value === "in" ? t.value.empty.billsInDesc
     : t.value.empty.billsDesc);
 const scrollAnchor = ref<unknown>(null);
 
@@ -292,6 +291,7 @@ function splitAmount(value: number): { whole: string; cents: string } {
 }
 
 const TYPE_COLOR = WALLET_BILL_TYPE_COLOR;
+const BILL_TILE = { earn: "teal", refer: "coral", bonus: "amber", topup: "device", withdraw: "muted", purchase: "purple", refund: "teal", swap: "purple", verification: "teal", stake: "amber", unstake: "muted", achievement: "amber", clawback: "sky", other: "muted" } as const;
 function typeColor(type: BillType): string {
   return TYPE_COLOR[type];
 }
@@ -308,16 +308,14 @@ function typeColor(type: BillType): string {
 // 结论:两个方向都漏 = 这条路线本身不成立,给 Bill 加个「动没动余额」的字段也只堵一半。
 // 判据回到本工程自己的规矩:**指不出单源的数字,要么接单源,要么别显示**。
 // mock 期 balanceAfter 恒为 undefined → 这一列不渲染;接上真后端自动出现,零改动。
-const REWARD_TYPES: BillType[] = ["refer", "bonus", "achievement"];
 // Rows repeat their unit only when the list mixes assets (a receipt lookup across the ledger).
 const listUnit = computed(() => { const units = new Set(filtered.value.map((b) => b.symbol)); return units.size === 1 ? platformDisplayText([...units][0]) : ""; });
 const filtered = computed<Bill[]>(() => {
-  if (ledgerBizNo.value) return activePager.value.rows.filter(b => b.ledgerBizNo === ledgerBizNo.value);
-  if (fundsServerEnabled) return activePager.value.rows;
-  const ofAsset = billsStore.bills.filter((b) => b.symbol === asset.value);
+  if (ledgerBizNo.value) return activePager.value.rows.filter(b => !b.hiddenNetwork && b.ledgerBizNo === ledgerBizNo.value);
+  if (fundsServerEnabled) return activePager.value.rows.filter(b => !b.hiddenNetwork);
+  const ofAsset = billsStore.bills.filter(b => b.symbol === asset.value && isVisibleUsdtNetwork(b.network ?? billNetwork(b)));
   if (tab.value === "all") return ofAsset;
   if (tab.value === "in") return ofAsset.filter((b) => b.amount > 0);
-  if (tab.value === "reward") return ofAsset.filter((b) => REWARD_TYPES.includes(b.type));
   return ofAsset.filter((b) => b.amount < 0);
 });
 
@@ -352,9 +350,6 @@ function billMemo(b: Bill): string {
   return resolveWalletBillMemo(b, t.value.bills.memo as Record<string, string>, courseTitles.value);
 }
 function toggleSourceRef(id: string) { sourceRefOpen.value = sourceRefOpen.value === id ? "" : id; }
-function decimalLabel(exact: string | undefined, fallback: number, symbol: Bill['symbol']): string {
-  return formatWalletBillDecimal(exact, fallback, symbol, dateLocale());
-}
 function isDebit(b: Bill): boolean {
   return b.amountExact === undefined ? b.amount < 0 : b.amountExact.startsWith("-");
 }
@@ -362,7 +357,7 @@ function runningBalanceLabel(b: Bill): string {
   return `${t.value.bills.runningBalance} ${formatWalletBillBalance(b.balanceAfterExact, b.balanceAfter!, b.symbol, dateLocale())}`;
 }
 function fmtAmount(b: Bill): string {
-  return decimalLabel(b.amountExact, b.amount, b.symbol);
+  return formatWalletBillDecimal(b.amountExact, b.amount, b.symbol, dateLocale(), b.chainTopup);
 }
 function fmtTime(ts: number): string {
   return walletBillTimeLabel(ts, dateLocale());
@@ -370,28 +365,18 @@ function fmtTime(ts: number): string {
 function fmtClock(ts: number): string {
   return walletBillClockLabel(ts);
 }
-function billHash(b: Bill): string {
-  // 冲正分录的 ref 带 `-REV` 后缀(与原扣款分录分开幂等键,见 marketplace / stake-sheet 等)。
-  // **有意不剥掉**:两行并排时,同号会让用户分不清哪行是扣、哪行是退;带后缀反而清楚,
-  // 而且抄给客服时能直接定位到冲正那条。参考号是标识不是文案,与 `DP-20260804-0001` 同类。
-  return b.ref || b.id;
+// 等级月薪归在邀请奖励类里，按展示码单独叫名；名字已经是标题，下面一行不再重复。
+const namedByMemo = (b: Bill) => b.memoKey === "vrankSalary";
+function billTitle(b: Bill): string {
+  return namedByMemo(b) ? billMemo(b) : typeLabel(b.type);
 }
 function billAria(b: Bill): string {
   // 用 billMemo(渲染时翻译)而不是写入时冻结语言的 raw memo —— 切语言后读屏不再旧语直出
-  return [typeLabel(b.type), billMemo(b), b.ref].filter(Boolean).join(" ");
+  return [billTitle(b), namedByMemo(b) ? "" : billMemo(b), b.ref].filter(Boolean).join(" ");
 }
-/**
- * 🔴 账单行按条目性质分流(2026-08-02 走查 P0 + 证伪修订):
- *  - withdraw(含同单号的 NEX 燃烧行)→ 提现追踪页:单据真状态机,审核中的单不再被 tx 页
- *    恒定的「已确认」编造;NEX 行点开看所属提现单,不再被按 hash 编成一笔链上交易;
- *  - topup 链上 → tx 页带真实参数,优先按 ref 反查入金记录(毛额/真实确认数/收款地址,
- *    与 deposit-usdt-pane.goRecord 同口径);记录缺失(种子)退回 network 字段/memo 正则;
- *  - 其余(奖励/成就/兑换/购买/质押/历史验证返还)不是链上转账,没有「交易详情」可看 →
- *    打开本页的账单详情弹层,只展示这条账单自己的字段,不编造交易。
- */
 function billClickable(b: Bill): boolean {
   if (b.type === "withdraw") return !!b.ref;
-  if (b.type === "topup") return txParamsForTopup(b) !== null;
+  if (b.chainTopup) return true;
   return false;
 }
 const detail = ref<Bill | null>(null);
@@ -406,35 +391,7 @@ function goBill(b: Bill) {
     if (b.ref) navTo(`/pages/me/wallet-withdraw-tracking?id=${b.ref}`);
     return;
   }
-  if (b.type === "topup") {
-    const p = txParamsForTopup(b);
-    if (p) navTo(`/pages/tx/hash?${p.toString()}`);
-    return;
-  }
-  // 其余类型由 openBill 打开详情弹层;这里只是兜底防线
-}
-/** topup 行的 tx 页真实参数;拼不出真实网络就返回 null —— 宁可不可点,不让 tx 页编数。 */
-function txParamsForTopup(b: Bill): URLSearchParams | null {
-  const p = new URLSearchParams({ hash: billHash(b) });
-  const rec = deposits.records.find((r) => (r.txHash ?? r.depositId) === b.ref);
-  const recNet = rec ? CHAIN_NET_SHORT[rec.channel] : undefined;
-  if (rec && recNet) {
-    // 与 goRecord 同口径:金额 = 链上转账毛额(gross),确认数 = 真实值(修「56 confirmations」同类编造)
-    p.set("amount", rec.grossAmountUsdt.toFixed(2));
-    p.set("net", recNet);
-    p.set("confs", String(rec.confirmations ?? 0));
-    if (rec.address) p.set("to", rec.address);
-    p.set("age", String(Math.max(1, Math.round((mockServerNow() - b.ts) / 60_000))));
-    return p;
-  }
-  // 存量兜底(种子行等无入金记录):网络取字段或 memo 正则,金额用账单额(与本行自洽)
-  const net = b.network ?? billNetwork(b);
-  if (!net) return null;
-  if (b.symbol === "USDT") p.set("amount", Math.abs(b.amount).toFixed(2));
-  p.set("net", net);
-  // 时敏路径统一走 mockServerNow 单时源(server-time.ts 约定;直用 Date.now 接后端换时源不跟)
-  p.set("age", String(Math.max(1, Math.round((mockServerNow() - b.ts) / 60_000))));
-  return p;
+  if (b.chainTopup) void navTo(`/pages/tx/hash?src=deposit&billId=${encodeURIComponent(b.id)}`);
 }
 
 /**
@@ -450,7 +407,6 @@ function billNetwork(b: Bill): string | null {
 function tabLabel(tb: Tab): string {
   if (tb === "all") return t.value.bills.tabAll;
   if (tb === "in") return t.value.bills.tabIn;
-  if (tb === "reward") return t.value.bills.tabReward;
   return t.value.bills.tabOut;
 }
 /** 筛选单选组的左右方向键:移一格并选上,焦点跟到新选中项(roving tabindex 的标准行为)。 */
@@ -497,7 +453,7 @@ function iconChipStyle(type: BillType): CSSProperties {
 .bills-overview__stat { display:flex;flex-direction:column;gap:var(--v5-space-1);min-width:0; }
 .bills-overview__stat-label { font:var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3); }
 .bills-overview__stat-value { overflow:hidden;font-size:15px;font-weight:500;line-height:20px;text-overflow:ellipsis;white-space:nowrap; }
-/* Chips keep one line; when four labels do not fit (long languages at 320) the row scrolls sideways. */
+/* Chips keep one line; when the labels do not fit (long languages at 320) the row scrolls sideways. */
 .bills-filters { display:flex;gap:var(--v5-space-1);margin:-6px 0 10px;padding:6px 16px;overflow-x:auto;scrollbar-width:none; }
 .bills-filters::-webkit-scrollbar { display:none; }
 .bills-filter { display:inline-flex;flex-shrink:0;white-space:nowrap;align-items:center;justify-content:center;height:32px;padding:0 12px;border-radius:999px;font:500 13px/18px var(--font-v5);color:var(--v5-ink-3);cursor:pointer; }
@@ -551,7 +507,7 @@ function iconChipStyle(type: BillType): CSSProperties {
 .bills-sheet__facts { display:flex;flex-direction:column;border-radius:var(--ui-radius-surface);background:var(--v5-surface-2); }
 .bills-sheet__fact { display:flex;align-items:center;justify-content:space-between;gap:var(--ui-space-inset);min-height:48px;box-sizing:content-box;padding:0 16px;font:400 14px/20px var(--font-v5);color:var(--v5-ink-3); }
 .bills-sheet__fact + .bills-sheet__fact { border-top:1px solid var(--v5-border); }
-.bills-sheet__value { min-width:0;font-weight:400;text-align:right;color:var(--v5-ink);overflow-wrap:anywhere; }
+.bills-sheet__value { min-width:0;font-weight:400;text-align:right;color:var(--v5-ink);overflow-wrap:break-word; }
 .bills-sheet__fact--code > text:first-child { min-width:0; }
 .bills-row__code { color:var(--v5-ink-3);font-size:12px;line-height:18px; }
 .bills-sheet__close { position:relative;isolation:isolate;display:grid;place-items:center;min-height:48px;border-radius:24px;color:var(--v5-ink);font:var(--ui-type-button-weight) var(--ui-type-button)/var(--ui-type-button-lh) var(--font-v5);cursor:pointer; }

@@ -1,10 +1,14 @@
 import type { EarnPhoneTier } from "@/api/earn-config-api";
-import type { Product } from "@/mock/products";
-import { formatAmount } from "./amount-display";
+import type { Product, ProductSeriesCode } from "@/mock/products";
+import { formatEstimate, formatEstimateRange } from "./estimate-display";
+import { productDailyEstimateRange, productDailyUvtRange } from "./product-estimates";
 
 export interface YieldAmount {
   usd: number;
   nex: number;
+  /** Catalog daily ranges (null when the catalog sends none); the phone tier carries one figure and no range keys. */
+  usdRange?: { low: number; high: number } | null;
+  nexRange?: { low: number; high: number } | null;
 }
 
 export interface StoreYieldLadderRow {
@@ -30,20 +34,22 @@ export interface StoreYieldCatalogProof {
   serverCanonical: boolean;
 }
 
-const LADDER_PRODUCT_IDS = {
-  entry: "stellarbox-s1",
-  pro: "stellarbox-pro",
-  proV2: "stellarbox-pro-v2",
-  rack: "stellarrack-p1",
-  rackP2: "stellarrack-p2",
+const LADDER_SERIES = {
+  entry: "S1",
+  pro: "PRO",
+  proV2: "PRO_V2",
+  rack: "RACK_P1",
+  rackP2: "RACK_P2",
 } as const;
 
-function productAmount(products: readonly Product[], productId: string): YieldAmount | null {
-  const candidates = products.filter((product) => product.id === productId
-    && Number.isFinite(product.dailyEarn) && product.dailyEarn > 0
+function productAmount(products: readonly Product[], seriesCode: ProductSeriesCode): YieldAmount | null {
+  const candidates = products.filter((product) => product.seriesCode === seriesCode && product.seriesRepresentative
+    && Number.isFinite(product.dailyEarn) && product.dailyEarn >= 0
     && Number.isFinite(product.dailyEarnNEX) && product.dailyEarnNEX >= 0);
   if (candidates.length !== 1) return null;
-  return { usd: candidates[0].dailyEarn, nex: candidates[0].dailyEarnNEX };
+  const [product] = candidates;
+  return { usd: product.dailyEarn, nex: product.dailyEarnNEX,
+    usdRange: productDailyEstimateRange(product), nexRange: productDailyUvtRange(product) };
 }
 
 export function buildStoreYieldAuthority(
@@ -55,11 +61,11 @@ export function buildStoreYieldAuthority(
     && proof.runId === "" && proof.serverCanonical ? products : [];
   const typicalPhone = phoneTiers.find((row) => row.tier === 3);
   const phone = typicalPhone ? { usd: typicalPhone.baseRateUsdt, nex: typicalPhone.baseRateNex } : null;
-  const entry = productAmount(canonicalProducts, LADDER_PRODUCT_IDS.entry);
-  const pro = productAmount(canonicalProducts, LADDER_PRODUCT_IDS.pro);
-  const proV2 = productAmount(canonicalProducts, LADDER_PRODUCT_IDS.proV2);
-  const rack = productAmount(canonicalProducts, LADDER_PRODUCT_IDS.rack);
-  const rackP2 = productAmount(canonicalProducts, LADDER_PRODUCT_IDS.rackP2);
+  const entry = productAmount(canonicalProducts, LADDER_SERIES.entry);
+  const pro = productAmount(canonicalProducts, LADDER_SERIES.pro);
+  const proV2 = productAmount(canonicalProducts, LADDER_SERIES.proV2);
+  const rack = productAmount(canonicalProducts, LADDER_SERIES.rack);
+  const rackP2 = productAmount(canonicalProducts, LADDER_SERIES.rackP2);
   const complete = [phone, entry, pro, rack].every((amount) => amount !== null);
   const multiplier = phone && entry && phone.usd > 0 ? Math.round(entry.usd / phone.usd) : null;
   const rows: Array<[StoreYieldLadderRow["id"], YieldAmount | null]> = [
@@ -71,31 +77,23 @@ export function buildStoreYieldAuthority(
     ladder: rows.map(([id, amount]) => ({
       id,
       amount,
-      widthPct: amount && maximum > 0 ? Math.max(1, Math.round((amount.usd / maximum) * 100)) : 0,
+      widthPct: amount && amount.usd > 0 && maximum > 0 ? Math.max(1, Math.round((amount.usd / maximum) * 100)) : 0,
     })),
   };
 }
 
+// Per-device daily estimates use the shared estimate format (estimate-display.ts): the catalog range when sent,
+// two significant figures, never K/M.
 export function storefrontUsd(amount: YieldAmount | null): string {
   if (!amount) return "—";
-  if (amount.usd >= 1_000_000_000) return `$${formatAmount(amount.usd / 1_000_000_000)}B`;
-  if (amount.usd >= 1_000_000) return `$${formatAmount(amount.usd / 1_000_000)}M`;
-  if (amount.usd >= 1_000) return `$${formatAmount(amount.usd / 1_000)}K`;
-  return `$${formatAmount(amount.usd)}`;
-}
-
-export function storefrontUsdFull(amount: YieldAmount | null): string {
-  return amount ? `$${formatAmount(amount.usd)}` : "—";
+  return `$${amount.usdRange ? formatEstimateRange(amount.usdRange.low, amount.usdRange.high) : formatEstimate(amount.usd)}`;
 }
 
 export function storefrontNex(amount: YieldAmount | null): string {
   if (!amount) return "—";
-  if (amount.nex >= 1_000_000_000) return `${formatAmount(amount.nex / 1_000_000_000)}B`;
-  if (amount.nex >= 1_000_000) return `${formatAmount(amount.nex / 1_000_000)}M`;
-  if (amount.nex >= 1_000) return `${formatAmount(amount.nex / 1_000)}K`;
-  return formatAmount(amount.nex);
+  return amount.nexRange ? formatEstimateRange(amount.nexRange.low, amount.nexRange.high) : formatEstimate(amount.nex);
 }
 
 export function storefrontNexFull(amount: YieldAmount | null): string {
-  return amount ? `${formatAmount(amount.nex)}\u00A0UVT` : "— UVT";
+  return amount ? `${storefrontNex(amount)}\u00A0UVT` : "— UVT";
 }

@@ -40,7 +40,7 @@
         </view>
         <view class="nx-feed-copy">
           <text class="nx-feed-title">{{ r.model }}</text>
-          <view class="nx-feed-sub nx-feed-sub--split"><text class="nx-feed-sub__lead">{{ r.client }}</text><text aria-hidden="true">·</text><text data-home-live-time="true" class="nx-feed-sub__time">{{ r.ts }}</text></view>
+          <view class="nx-feed-sub nx-feed-sub--split nx-feed-sub--wrap"><text class="nx-feed-sub__lead">{{ r.client }}</text><view class="nx-feed-sub__tail"><text aria-hidden="true">·</text><text data-home-live-time="true" class="nx-feed-sub__time">{{ r.ts }}</text></view></view>
         </view>
         <text class="nx-feed-amount nx-feed-amount--earned font-mono-tabular">{{ r.val }}</text>
       </view>
@@ -202,7 +202,7 @@ function goAll() {
 .nx-home-feed-heading { display:flex;align-items:center;justify-content:space-between;gap:var(--ui-space-inline);min-height:44px; }
 .nx-home-feed-identity { display:flex;align-items:center;gap:10px;min-width:0; }
 .nx-home-feed-mark { display:flex;align-items:center;justify-content:center;flex:none;width:30px;height:30px;border-radius:50%;background:color-mix(in srgb,var(--v5-brand) 10%,transparent);color:var(--v5-brand); }
-.nx-home-feed-title { font:var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5);overflow-wrap:anywhere; }
+.nx-home-feed-title { font:var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5);overflow-wrap:break-word; }
 .nx-home-feed-tabs { flex:0 0 90px;width:90px;height:26px;min-width:0;padding:2px;gap:1px; }
 .nx-home-feed-tabs :deep(.nx-glass-option) { min-height:22px;padding:0; }
 .nx-home-feed-tabs :deep(.nx-glass-option::after) { content:"";position:absolute;inset:-11px 0; }
@@ -225,18 +225,26 @@ function goAll() {
 .nx-home-live-feed :deep(.nx-feed-list .nx-feed-title) { display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden; }
 .nx-home-live-feed :deep(.nx-feed-sub) { overflow:hidden;font:var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3);white-space:nowrap;text-overflow:ellipsis; }
 .nx-home-live-feed :deep(.nx-feed-sub--split) { display:flex;gap:var(--v5-space-1); }
-/* Running rows: the estimate drops to its own line rather than cutting the status. */
-.nx-home-live-feed :deep(.nx-feed-sub--wrap) { flex-wrap:wrap; }
-.nx-home-live-feed :deep(.nx-feed-sub__lead) { overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap; }
+/* Activity and running rows open nothing, so the client or status is never cut (03 §3.6.1): the time or estimate drops
+   to its own line, and a lead longer than the row wraps between words. */
+.nx-home-live-feed :deep(.nx-feed-sub--wrap) { flex-wrap:wrap;margin-left:calc(-1 * var(--v5-space-2));clip-path:inset(0 0 0 var(--v5-space-2)); }
+.nx-home-live-feed :deep(.nx-feed-sub--wrap > .nx-feed-sub__lead) { margin-left:var(--v5-space-2); }
+.nx-home-live-feed :deep(.nx-feed-sub__lead) { min-width:0;white-space:normal;overflow-wrap:break-word; }
 .nx-home-live-feed :deep(.nx-feed-sub__time) { flex:none; }
+/* The "·" is never left at the end of a line (03 §3.6.1): it travels with the time or estimate after it. When that text
+   wraps onto its own line, the 4px separator plus its 4px gap fall into the 8px the wrapping row is shifted left by and
+   clipped at, so the new line starts with the time, not with a stray "·". */
+.nx-home-live-feed :deep(.nx-feed-sub__tail) { display:inline-flex;flex:none;gap:var(--v5-space-1); }
+.nx-home-live-feed :deep(.nx-feed-sub__tail > :first-child) { flex:none;width:var(--v5-space-1);text-align:center; }
 .nx-home-live-feed :deep(.nx-feed-amount) { display:flex;align-items:baseline;gap:9px;font:500 14px/20px var(--font-metric);white-space:nowrap; }
 .nx-home-live-feed :deep(.nx-feed-amount--earned), .nx-home-live-feed :deep(.nx-feed-list .nx-feed-amount) { color:var(--v5-success-ink); }
 .nx-home-live-feed :deep(.nx-feed-unit) { font:500 12px/16px var(--font-metric);color:var(--v5-ink-3); }
 .nx-home-live-feed :deep(.nx-feed-figure) { display:flex;flex-direction:column;align-items:flex-end; }
 .nx-home-live-feed :deep(.nx-feed-pct) { font:500 14px/20px var(--font-metric);color:var(--ui-device-ink); }
 .nx-home-live-feed :deep(.nx-feed-est) { font:400 12px/18px var(--font-metric);color:var(--v5-ink-3);white-space:nowrap; }
-.nx-home-live-feed :deep(.nx-feed-progress) { position:absolute;left:0;right:0;bottom:var(--v5-space-2);height:4px;overflow:hidden;border-radius:999px;background:var(--v5-surface-3); }
-.nx-home-live-feed :deep(.nx-feed-progress__fill) { height:100%;border-radius:inherit;background:var(--ui-device-ink);transition:width 1s linear; }
+/* Shared thin bar (.nx-progress in tokens.css) in the device hue that the row's icon and percentage use. */
+.nx-home-live-feed :deep(.nx-feed-progress) { position:absolute;left:0;right:0;bottom:var(--v5-space-2);--nx-progress-hue:var(--ui-device-ink); }
+.nx-home-live-feed :deep(.nx-feed-progress__fill) { transition:width 1s linear; }
 .nx-home-live-feed :deep(.nx-feed-state) { display:flex;align-items:center;justify-content:space-between;gap:var(--ui-space-inline);min-height:64px;font:var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3); }
 .nx-home-live-feed :deep(.nx-feed-retry) { display:inline-flex;align-items:center;min-height:44px;padding:0 12px;font:500 13px/18px var(--font-v5);color:var(--v5-brand); }
 .nx-home-feed-footer { display:flex;justify-content:flex-end; }

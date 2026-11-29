@@ -17,9 +17,9 @@
   <AppChassis active="me">
     <view style="color: var(--v5-ink)">
       <SubPageHeader back="/pages/me/me" :title="t.exchange.title" />
-      <view v-if="remoteApiEnabled && exchangeAuthorityStatus !== 'ready'" class="block" style="margin: 0 16px; font-size: 12px; color: var(--v5-ink-3)" role="status" aria-live="polite" :aria-busy="exchangeAuthorityStatus === 'loading' ? 'true' : 'false'">
+      <view v-if="exchangeAuthorityHint" class="block" style="margin: 0 16px; font-size: 12px; color: var(--v5-ink-3)" role="status" aria-live="polite" :aria-busy="exchangeAuthorityStatus === 'loading' ? 'true' : 'false'">
         <text :style="exchangeAuthorityStatus === 'unavailable' ? { color: 'var(--v5-danger)' } : undefined">
-          {{ exchangeAuthorityStatus === "loading" ? t.wallet.loadingTransactions : t.exchange.remoteUnavailableClosed }}
+          {{ exchangeAuthorityHint }}
         </text>
       </view>
       <view v-else-if="exchangePaused" class="block" style="margin: 0 16px; font-size: 12px; color: var(--v5-warning)" role="status" aria-live="polite">
@@ -61,7 +61,7 @@
             @input="onInput"
             @blur="onInputBlur"
             />
-            <view class="ex-coin" :class="fromSym === 'UVT' ? 'ex-coin--uvt' : 'ex-coin--usdt'"><text class="ex-coin__i">{{ fromSym === 'UVT' ? 'U' : '₮' }}</text><text>{{ platformDisplayText(fromSym) }}</text></view>
+            <view class="ex-coin" :class="fromSym === 'UVT' ? 'ex-coin--uvt' : 'ex-coin--usdt'"><view class="ex-coin__i"><UvtCoin v-if="fromSym === 'UVT'" /><UsdtCoin v-else /></view><text>{{ platformDisplayText(fromSym) }}</text></view>
           </view>
           <text class="ex-k ex-leg__f">{{ minLabel }}</text>
         </view>
@@ -72,7 +72,7 @@
           <text class="ex-k ex-leg__label">{{ remoteApiEnabled ? t.exchange.netReceive : t.exchange.receive }}</text>
           <view class="ex-leg__m">
             <text class="ex-amt">{{ toParts[0] }}<text class="ex-dec">{{ toParts[1] }}</text></text>
-            <view class="ex-coin" :class="toSym === 'UVT' ? 'ex-coin--uvt' : 'ex-coin--usdt'"><text class="ex-coin__i">{{ toSym === 'UVT' ? 'U' : '₮' }}</text><text>{{ platformDisplayText(toSym) }}</text></view>
+            <view class="ex-coin" :class="toSym === 'UVT' ? 'ex-coin--uvt' : 'ex-coin--usdt'"><view class="ex-coin__i"><UvtCoin v-if="toSym === 'UVT'" /><UsdtCoin v-else /></view><text>{{ platformDisplayText(toSym) }}</text></view>
           </view>
           <view class="ex-leg__f"><text class="ex-k ex-mono">{{ rateLabel }}</text></view>
         </view>
@@ -85,7 +85,7 @@
       </view>
 
       <!-- Error -->
-      <view v-if="overBalance || underMin || feeInvalid" :style="errorStyle">
+      <view v-if="exchangeSnapshotCurrent && (overBalance || underMin || feeInvalid)" :style="errorStyle">
         <text>{{ errorLabel }}</text>
       </view>
 
@@ -101,9 +101,9 @@
       <!-- Daily cap as a ring card (risk-control dashboard), queue below when present. -->
       <view class="ex-quota">
         <view class="ex-quota__top">
-          <view class="ex-ring" role="img" :aria-label="`${t.exchange.yourDaily} ${userCapPct}%`">
-            <svg width="60" height="60" viewBox="0 0 60 60" aria-hidden="true"><circle class="ex-ring__trk" cx="30" cy="30" r="26" /><circle class="ex-ring__val" cx="30" cy="30" r="26" :style="{ strokeDashoffset: `${(163 * (1 - userCapPct / 100)).toFixed(1)}` }" /></svg>
-            <text class="ex-ring__b">{{ remoteApiEnabled && !remoteState ? '—' : `${userCapPct}%` }}</text>
+          <view class="ex-ring" role="img" :aria-label="`${t.exchange.yourDaily} ${quotaPctText}`">
+            <svg width="60" height="60" viewBox="0 0 60 60" aria-hidden="true"><circle class="ex-ring__trk" cx="30" cy="30" r="26" /><circle v-if="exchangeSnapshotKnown" class="ex-ring__val" cx="30" cy="30" r="26" :style="{ strokeDashoffset: `${(163 * (1 - userCapPct / 100)).toFixed(1)}` }" /></svg>
+            <text class="ex-ring__b">{{ quotaPctText }}</text>
           </view>
           <view class="ex-quota__grow">
             <text class="ex-quota__t">{{ t.exchange.capsLabel }}</text>
@@ -111,7 +111,7 @@
             <view class="ex-quota__row">
               <text class="ex-k">{{ t.exchange.yourDaily }}</text>
               <view class="ex-quota__v font-mono-tabular tabular-nums">
-                <text>{{ remoteApiEnabled && !remoteState ? '-' :`$${formatAmount(displayUserUsed)}` }} </text>
+                <text>{{ remoteApiEnabled && !remoteState ? '—' :`$${formatAmount(displayUserUsed)}` }} </text>
                 <text v-if="!remoteApiEnabled || remoteState" class="ex-quota__cap">/ ${{ formatAmount(displayUserCap) }}</text>
               </view>
               <text class="ex-k">&nbsp;· {{ fmt(t.exchange.capsReset, { zone: businessOffsetLabel("LEGACY") }) }}</text>
@@ -129,7 +129,7 @@
             <view class="flex items-center min-w-0" style="gap: 8px">
               <text class="font-mono-tabular truncate" style="font-size: 12px; color: var(--v5-ink-3)">{{ q.id }} · {{ q.direction === "nex2usdt" ? "UVT → USDT" : "USDT → UVT" }}</text>
               <view
-                v-if="remoteApiEnabled"
+                v-if="remoteApiEnabled && exchangeSnapshotCurrent"
                 class="shrink-0"
                 role="button"
                 tabindex="0"
@@ -146,14 +146,14 @@
       </view>
 
       <!-- History -->
-      <view v-if="!remoteApiEnabled || exchangeAuthorityStatus === 'ready'" class="ex-hist">
+      <view v-if="exchangeSnapshotKnown" class="ex-hist">
         <text class="ex-sec">{{ t.exchange.historyTitle }}</text>
         <EmptyState v-if="history.length === 0" kind="empty-list" :title="t.empty.listTitle" :desc="t.empty.listDesc" compact />
         <view v-else class="ex-rows">
           <view v-for="h in history" :key="h.id" class="ex-row">
-            <view class="ex-row__ico">
+            <NxIconTile tone="purple" size="m">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4" /><path d="M7 20V4" /><path d="m21 8-4-4-4 4" /><path d="M17 4v16" /></svg>
-            </view>
+            </NxIconTile>
             <view class="flex-1 min-w-0">
               <text class="ex-row__p">{{ swapLine(h) }}</text>
               <text class="ex-k ex-mono">@ {{ h.rate.toFixed(5) }} · {{ formatDisplayDateTime(h.ts, dateLocale(), true) }}</text>
@@ -178,6 +178,9 @@
 </template>
 
 <script setup lang="ts">
+import UvtCoin from "@/components/ui/uvt-coin.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
+import UsdtCoin from "@/components/ui/usdt-coin.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { platformDisplayText } from "@/lib/brand-copy";
@@ -221,12 +224,26 @@ const v3 = useExchangeV3();
 const remoteState = ref<ExchangeSnapshot | null>(null);
 const remoteError = ref<string | null>(null);
 const remoteSnapshotReceivedAt = ref(0);
-const exchangeAuthorityStatus = computed(() => remoteAuthorityStatus({
-  remoteApiEnabled,
-  hasSnapshot: remoteState.value !== null,
-  hasError: remoteError.value !== null,
-}));
-const exchangeSnapshotReady = computed(() => exchangeAuthorityStatus.value === "ready");
+const remoteSnapshotNeedsRefresh = ref(false);
+const exchangeSnapshotKnown = computed(() => !remoteApiEnabled || remoteState.value !== null);
+const exchangeAuthorityStatus = computed(() => {
+  if (remoteState.value) {
+    if (remoteError.value === "G2_REMOTE_AUTHORITY_UNAVAILABLE") return "stale";
+    if (remoteSnapshotNeedsRefresh.value) return "loading";
+  }
+  return remoteAuthorityStatus({
+    remoteApiEnabled,
+    hasSnapshot: remoteState.value !== null,
+    hasError: remoteError.value !== null,
+  });
+});
+const exchangeSnapshotCurrent = computed(() => exchangeAuthorityStatus.value === "ready");
+const exchangeAuthorityHint = computed(() => {
+  if (exchangeAuthorityStatus.value === "stale") return t.value.exchange.staleSnapshot;
+  if (exchangeAuthorityStatus.value === "loading") return t.value.wallet.loadingTransactions;
+  if (exchangeAuthorityStatus.value === "unavailable") return t.value.exchange.remoteUnavailableClosed;
+  return "";
+});
 const pendingExchangeMutations = createExchangePendingMutationStore();
 const pendingExchangeRevision = ref(0);
 const pendingExchangeLeases = computed(() => {
@@ -283,6 +300,7 @@ const remoteFirstPagePending = ref(false);
 function commitRemoteSnapshot(snapshot: ExchangeSnapshot | null) {
   remoteSnapshotVersion += 1;
   remoteState.value = snapshot;
+  remoteSnapshotNeedsRefresh.value = false;
 }
 function invalidateRemoteReads() {
   remoteReadGeneration += 1;
@@ -323,8 +341,7 @@ async function syncRemoteState(
     return true;
   } catch {
     if (!current()) return false;
-    // Failure-close: local balances, rates, queues and history are not a remote fallback.
-    commitRemoteSnapshot(null);
+    // Retain the last accepted snapshot for display while the read recovers.
     remoteError.value = "G2_REMOTE_AUTHORITY_UNAVAILABLE";
     throw new Error(remoteError.value);
   } finally {
@@ -333,6 +350,7 @@ async function syncRemoteState(
 }
 
 const canLoadMoreHistory = computed(() => remoteApiEnabled
+  && exchangeSnapshotCurrent.value
   && !remoteFirstPagePending.value
   && !!remoteState.value
   && remoteState.value.orders.length < remoteState.value.ordersPage.total);
@@ -380,7 +398,7 @@ async function cancelRemoteOrder(exchangeNo: string): Promise<"cancelled" | "unk
   if (!remoteApiEnabled) return "unknown";
   const scope = captureExchangeScope();
   const runScope = captureRuntimeRevision();
-  if (!remoteScopeCurrent(scope, runScope)) return "stale";
+  if (!remoteScopeCurrent(scope, runScope) || !exchangeSnapshotCurrent.value) return "stale";
   const current = remoteState.value?.orders.find((order) => order.exchangeNo === exchangeNo);
   if (!exchangeOrderCanCancel(current)) {
     toastIfRemoteScopeCurrent(scope, runScope, () => toast.info(t.value.exchange.cancelNotAllowed));
@@ -532,8 +550,7 @@ onHide(() => {
   pendingRecoveryGeneration += 1;
   recoveringExchange.value = false;
   invalidateRemoteReads();
-  commitRemoteSnapshot(null);
-  remoteSnapshotReceivedAt.value = 0;
+  remoteSnapshotNeedsRefresh.value = remoteState.value !== null;
   if (rateTimer) clearInterval(rateTimer);
   if (agoTimer) clearInterval(agoTimer);
   rateTimer = null;
@@ -613,10 +630,10 @@ const remoteMinimumReady = computed(() => !remoteApiEnabled || (remoteState.valu
 // A readable snapshot is insufficient authority to submit: the platform can
 // explicitly pause swaps while retaining balances, history and queue recovery.
 const exchangeSubmissionAllowed = computed(() => !remoteApiEnabled
-  || (exchangeSnapshotReady.value && remoteState.value?.caps.swapEnabled === true
+  || (exchangeSnapshotCurrent.value && remoteState.value?.caps.swapEnabled === true
     && pendingExchangeLeases.value.length === 0));
 const exchangePaused = computed(() => remoteApiEnabled
-  && exchangeSnapshotReady.value && remoteState.value?.caps.swapEnabled === false);
+  && exchangeSnapshotCurrent.value && remoteState.value?.caps.swapEnabled === false);
 
 /**
  * 🔴 **账本精度 = 2 位,两个币种都是**:app.ts 的 creditBalance / debitBalance /
@@ -651,7 +668,7 @@ const remoteQuote = computed(() => {
 });
 const feeInvalid = computed(() => remoteApiEnabled && fromAmount.value > 0 && remoteState.value !== null && !remoteQuote.value);
 const toAmount = computed(() => remoteApiEnabled ? (remoteQuote.value?.toAmount ?? 0) : quoteTo(direction.value, fromAmount.value, rate.value));
-const overBalance = computed(() => exchangeSnapshotReady.value && fromAmount.value > fromBal.value);
+const overBalance = computed(() => exchangeSnapshotCurrent.value && fromAmount.value > fromBal.value);
 const underMin = computed(() => fromAmount.value > 0 && minFrom.value !== null && fromAmount.value < minFrom.value);
 const valid = computed(() => exchangeSubmissionAllowed.value
   && remoteMinimumReady.value && fromAmount.value > 0 && !overBalance.value && !underMin.value && !feeInvalid.value);
@@ -999,26 +1016,28 @@ async function handleConfirm() {
 }
 
 // ── derived labels ──
-const minLabel = computed(() => exchangeSnapshotReady.value
+const minLabel = computed(() => exchangeSnapshotKnown.value
   ? t.value.exchange.minAmount.replace("{n}", minFrom.value === null ? "—" : formatAmount(minFrom.value)).replace("{sym}", platformDisplayText(fromSym.value))
   : t.value.exchange.remoteNotProvided);
-const fromBalLabel = computed(() => exchangeSnapshotReady.value
+const fromBalLabel = computed(() => exchangeSnapshotKnown.value
   ? formatAmount(fromBal.value).replace(/^-/, "−")
-  : "-");
-const toAmountLabel = computed(() => !exchangeSnapshotReady.value || feeInvalid.value ? "—" : amtLabel(toAmount.value));
-const rateLabel = computed(() => exchangeSnapshotReady.value
+  : "—");
+const toAmountLabel = computed(() => !exchangeSnapshotKnown.value || feeInvalid.value ? "—" : amtLabel(toAmount.value));
+const rateLabel = computed(() => exchangeSnapshotKnown.value
   ? t.value.exchange.rate.replace("{rate}", rate.value.toFixed(5))
-  : "-");
-const updatedLabel = computed(() => exchangeSnapshotReady.value
+  : "—");
+const updatedLabel = computed(() => exchangeSnapshotKnown.value
   ? t.value.exchange.rateLastUpdated.replace("{n}", String(secsAgo.value))
   : t.value.exchange.remoteNotProvided);
 // Rate freshness ring: the share of the 15 s refresh window still ahead (resets on every refresh).
-const rateFreshness = computed(() => exchangeSnapshotReady.value ? Math.max(0, 1 - Math.min(secsAgo.value, 15) / 15) : 0);
+const rateFreshness = computed(() => exchangeSnapshotKnown.value ? Math.max(0, 1 - Math.min(secsAgo.value, 15) / 15) : 0);
 // Receive amount anatomy: cents in ink-3; "—" stays whole.
 const toParts = computed<[string, string]>(() => {
   const text = toAmountLabel.value, at = text.lastIndexOf(".");
   return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at)];
 });
+// Without a snapshot the used amount is unknown: the ring shows only its track, and text and name read "—".
+const quotaPctText = computed(() => exchangeSnapshotKnown.value ? `${userCapPct.value}%` : "—");
 const userCapPct = computed(() => displayUserCap.value > 0 ? Math.min(100, Math.max(0, Math.round(displayUserUsed.value / displayUserCap.value * 100))) : 0);
 const errorLabel = computed(() =>
   overBalance.value
@@ -1108,11 +1127,10 @@ const historyEmptyStyle: CSSProperties = {
 .ex-amt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ex-dec { color: var(--v5-ink-3); }
 .ex-coin { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px 0 6px; border-radius: var(--v5-radius-full); font: 500 14px/20px var(--font-v5); }
-.ex-coin__i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font: 600 11px/1 var(--font-metric); }
+/* The shared token coins (uvt-coin.vue, usdt-coin.vue) fill this slot. */
+.ex-coin__i { display: grid; place-items: center; width: 24px; height: 24px; }
 .ex-coin--uvt { background: var(--v5-nex-soft); color: var(--v5-nex-ink); }
-.ex-coin--uvt .ex-coin__i { background: var(--v5-nex); color: white; }
 .ex-coin--usdt { background: var(--v5-surface-3); color: var(--v5-ink); }
-.ex-coin--usdt .ex-coin__i { background: var(--v5-ink); color: var(--v5-bg); }
 .ex-swap { position: absolute; left: 50%; top: 50%; z-index: 1; display: grid; place-items: center; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; --ui-button-fill: color-mix(in srgb, var(--v5-brand) 14%, transparent); color: var(--v5-brand); cursor: pointer;
   box-shadow: 0 0 0 4px var(--v5-bg), var(--ui-glass-edge-shadow); transition: transform 120ms cubic-bezier(.2,.8,.2,1); }
 .ex-swap > svg { animation: ex-flip 700ms 520ms cubic-bezier(.2,.8,.2,1) both; }
@@ -1146,7 +1164,6 @@ const historyEmptyStyle: CSSProperties = {
 .ex-rows { overflow: hidden; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
 .ex-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
 .ex-row + .ex-row { border-top: 1px solid var(--v5-border); }
-.ex-row__ico { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--ui-radius-icon); background: var(--v5-nex-soft); color: var(--v5-nex-ink); }
 .ex-row__p { display: block; color: var(--v5-ink); font: 500 14px/20px var(--font-metric); font-variant-numeric: tabular-nums; }
 .ex-bar-space { height: 110px; }
 .ex-bar { position: absolute; z-index: 36; }

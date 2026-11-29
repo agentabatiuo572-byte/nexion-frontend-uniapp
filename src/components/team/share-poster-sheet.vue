@@ -25,16 +25,14 @@
       <view class="ps-body">
       <view class="ps-stage">
         <!-- 画布(随面板 v-if 挂载/销毁;draw 后导出预览图,自身移出视口不占布局) -->
-        <canvas canvas-id="sharePosterCv" id="sharePosterCv" class="ps-canvas" />
-        <view v-if="genState === 'ready'" class="ps-preview">
+        <canvas canvas-id="sharePosterCv" id="sharePosterCv" class="ps-canvas" :style="{ width: `${W * canvasScale}px`, height: `${H * canvasScale}px` }" />
+        <view v-if="genState === 'ready'" class="ps-preview" role="img" :aria-label="posterRewardLine">
           <image :src="imgSrc" mode="widthFix" class="ps-preview__img" />
         </view>
         <view v-else-if="genState === 'failed'" class="ps-fail">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4" /><path d="M12 16h.01" /></svg>
           <text class="ps-fail__t">{{ t.share.genFailed }}</text>
-          <view tabindex="0" class="ps-fail__btn nx-frosted-button active:opacity-80" role="button"  @click="regenerate"  @keydown.enter.prevent="regenerate" @keydown.space.prevent="regenerate">
-            <text class="ps-fail__btn-t">{{ t.share.retry }}</text>
-          </view>
+          <NxButton class="ps-fail__btn" variant="secondary" size="small" :label="t.share.retry" @click="regenerate" />
         </view>
         <view v-else class="ps-skeleton">
           <text class="ps-skeleton__t">{{ t.share.generating }}</text>
@@ -44,32 +42,18 @@
       <!-- 模板轮播(yield 无设备自动隐藏,异常3) -->
       <GlassSegments :model-value="tpl" :options="templateOptions" surface="open" class="ps-thumbs" :label="t.share.posterTitle" @select="pickTpl" />
 
-      <view class="ps-reward">
-        <text class="ps-reward__t">{{ posterRewardLine }}</text>
+      <view v-if="!welcomeGiftAvailable || rewardEffectiveAtText" class="ps-reward">
+        <text v-if="!welcomeGiftAvailable" class="ps-reward__t">{{ posterRewardLine }}</text>
         <text v-if="rewardEffectiveAtText" class="ps-reward__t">{{ rewardEffectiveAtText }}</text>
       </view>
 
       <view class="ps-toggle" role="switch" tabindex="0" :aria-checked="showUsername" :aria-label="t.share.showUsername" @click="toggleUsername">
         <text class="ps-toggle__lb">{{ t.share.showUsername }}</text>
-        <view class="ps-sw active:opacity-70" :class="{ 'ps-sw--on': showUsername }" aria-hidden="true">
-          <view class="ps-sw__knob" />
-        </view>
+        <NxSwitch class="active:opacity-70" :checked="showUsername" />
       </view>
 
-      <!-- 渠道行:保存 / 复制 + 链接渠道(与渠道面板同一 intent 实现) -->
-      <view class="ps-chrow">
-        <view class="ps-ch"   :aria-disabled="genState !== 'ready'" :class="{ 'ps-ch--off': genState !== 'ready' }" role="button" :tabindex="genState === 'ready' ? 0 : -1" @click="saveImage"  @keydown.enter.prevent="saveImage" @keydown.space.prevent="saveImage">
-          <view class="ps-ch__ic ps-ch__ic--hl">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3" /><path d="m7 10 5 5 5-5" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></svg>
-          </view>
-          <text class="ps-ch__lb">{{ t.share.saveImage }}</text><svg class="ps-ch__arrow" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg>
-        </view>
-        <view class="ps-ch"   :aria-disabled="genState !== 'ready'" :class="{ 'ps-ch--off': genState !== 'ready' }" role="button" :tabindex="genState === 'ready' ? 0 : -1" @click="copyLinkAction"  @keydown.enter.prevent="copyLinkAction" @keydown.space.prevent="copyLinkAction">
-          <view class="ps-ch__ic ps-ch__ic--hl">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>
-          </view>
-          <text class="ps-ch__lb">{{ t.share.copyLink }}</text><svg class="ps-ch__arrow" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg>
-        </view>
+      <!-- 链接渠道(与渠道面板同一 intent 实现);保存 / 复制在底部固定操作区 -->
+      <view v-if="linkChannels.length" class="ps-chrow">
         <view
           v-for="c in linkChannels"
           :key="c.key"
@@ -87,9 +71,14 @@
           <view class="ps-ch__ic">
             <view v-html="channelIcon(c.key)" />
           </view>
-          <text class="ps-ch__lb">{{ channelLabel(c.key) }}</text><svg class="ps-ch__arrow" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg>
+          <text class="ps-ch__lb">{{ channelLabel(c.key) }}</text><NxIcon v-if="c.intentType === 'web'" class="ps-ch__arrow" name="arrow-up-right" :size="18" />
         </view>
       </view>
+      </view>
+      <!-- Main actions stay on screen under the scrolling poster (03 §3.5): copy is the neutral glass, save the one primary. -->
+      <view class="ps-foot">
+        <NxButton class="ps-foot__btn" variant="secondary" :disabled="genState !== 'ready'" :label="t.share.copyLink" @click="copyLinkAction" />
+        <NxButton class="ps-foot__btn" variant="primary" :disabled="genState !== 'ready'" :label="t.share.saveImage" @click="saveImage" />
       </view>
     </view>
   </view>
@@ -98,6 +87,9 @@
 <script setup lang="ts">
 import { formatDisplayDate, formatDisplayDateTime } from "@/lib/display-date";
 import LiquidGlass from '@/components/liquid-glass.vue';
+import NxButton from '@/components/ui/nx-button.vue';
+import NxSwitch from "@/components/ui/nx-switch.vue";
+import NxIcon from '@/components/ui/nx-icon.vue';
 import { useLocaleStore } from '@/store/locale';
 import { teamLogicCopy } from '@/i18n/team-logic-copy';
 import { teamRedesignCopy } from '@/i18n/team-redesign';
@@ -116,6 +108,7 @@ import { toast } from "@/store/ui";
 import { activateChannel, buildShareLink, copyText, currentShareReferralCode, notifyUnavailableShareLink, visibleChannels } from "@/lib/share";
 import type { ShareChannelDef, ShareChannelKey } from "@/store/config-types";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
+import { canvasFontStack, canvasFontsReady } from "@/lib/canvas-font";
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ (e: "close"): void }>();
@@ -304,15 +297,115 @@ function wrapText(ctx: UniApp.CanvasContext, value: string, x: number, y: number
   lines.forEach((line, index) => ctx.fillText(line, x, y + index * lineHeight));
 }
 
+// Scan-critical colours stay dark on the white plate: brand lime reads as "light" to a decoder,
+// so the gradient runs from the brand hue darkened to 6.4:1 on white into ink; lime only appears in the centre mark.
+const QR_GREEN = "#3F6A00";
+const QR_INK = "#121417";
+const QR_BADGE = "#16181B";
+// Alignment-pattern centres for versions 1–10 (ISO/IEC 18004 Annex E); longer codes draw those modules like any other.
+const QR_ALIGN: number[][] = [[], [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+const QR_SYMBOL_SRC = "/static/img/brand/uvel-symbol.png";
+let qrSymbolPath = "";
+function ensureQrSymbol(): Promise<void> {
+  if (qrSymbolPath) return Promise.resolve();
+  return new Promise(resolve => uni.getImageInfo({
+    src: QR_SYMBOL_SRC,
+    success: result => { qrSymbolPath = result.path; resolve(); },
+    fail: () => resolve(),
+  }));
+}
+function canvasPixelRatio(): number {
+  const info = (typeof uni.getWindowInfo === "function" ? uni.getWindowInfo() : uni.getSystemInfoSync()) as { pixelRatio?: number };
+  return typeof info.pixelRatio === "number" && info.pixelRatio >= 1 ? info.pixelRatio : 2;
+}
+// Below 2× a 96px code has about two pixels per module, too few to scan once saved; such screens draw at 2×.
+const canvasScale = canvasPixelRatio() < 2 ? 2 : 1;
+
+/** Clockwise rounded square subpath. */
+function roundRectPath(ctx: UniApp.CanvasContext, x: number, y: number, size: number, r: number) {
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + size - r, y);
+  ctx.arc(x + size - r, y + r, r, -Math.PI / 2, 0);
+  ctx.lineTo(x + size, y + size - r);
+  ctx.arc(x + size - r, y + size - r, r, 0, Math.PI / 2);
+  ctx.lineTo(x + r, y + size);
+  ctx.arc(x + r, y + size - r, r, Math.PI / 2, Math.PI);
+  ctx.lineTo(x, y + r);
+  ctx.arc(x + r, y + r, r, Math.PI, Math.PI * 1.5);
+  ctx.closePath();
+}
+
 function paintQr(ctx: UniApp.CanvasContext, x: number, y: number, size: number, payload: string) {
-  const qr = qrcode(0, "M");
+  const withMark = Boolean(qrSymbolPath);
+  const qr = qrcode(0, withMark ? "H" : "M");
   qr.addData(payload); qr.make();
-  const n = qr.getModuleCount(), cell = size / (n + 8);
-  // A complete four-module quiet zone stays separate from decoration and text.
-  ctx.setFillStyle("#FFFFFF"); ctx.fillRect(x, y, size, size);
-  ctx.setFillStyle("#000000");
+  const n = qr.getModuleCount(), cell = size / (n + 8), ox = x + 4 * cell, oy = y + 4 * cell;
+  // White plate with the four-module quiet zone; its corner radius stays inside that zone.
+  ctx.setFillStyle("#FFFFFF");
+  ctx.beginPath(); roundRectPath(ctx, x, y, size, 8); ctx.fill();
+  const ink = ctx.createLinearGradient(ox, oy, ox + n * cell, oy + n * cell);
+  ink.addColorStop(0, QR_GREEN); ink.addColorStop(1, QR_INK);
+
+  // The centre mark sits in a round knock-out of 3.6 modules' radius (2–3% of the code; level H corrects 30%),
+  // leaving a one-module white ring around the badge.
+  const mid = n / 2, knockR = withMark ? 3.6 : 0;
+  const inKnock = (r: number, c: number) => Math.hypot(r + .5 - mid, c + .5 - mid) < knockR;
+  const inFinder = (r: number, c: number) => (r < 7 && (c < 7 || c >= n - 7)) || (r >= n - 7 && c < 7);
+  const axis = QR_ALIGN[(n - 17) / 4] ?? [], last = axis[axis.length - 1];
+  const aligns = axis.flatMap(a => axis.map(b => [a, b]))
+    .filter(([a, b]) => !(a === 6 && b === 6) && !(a === 6 && b === last) && !(a === last && b === 6));
+  const inAlign = (r: number, c: number) => aligns.some(([a, b]) => Math.abs(r - a) <= 2 && Math.abs(c - b) <= 2);
+  const skip = (r: number, c: number) => inFinder(r, c) || inKnock(r, c) || inAlign(r, c);
+  const dark = (r: number, c: number) => r >= 0 && c >= 0 && r < n && c < n && !skip(r, c) && qr.isDark(r, c);
+
+  // Connected modules, all in one path and one fill (no seams): a corner rounds only where both of its
+  // neighbours are light, and a light corner between two dark neighbours gets a fillet.
+  const round = cell / 2;
+  ctx.setFillStyle(ink);
+  ctx.beginPath();
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
-    if (qr.isDark(r, c)) ctx.fillRect(x + (c + 4) * cell, y + (r + 4) * cell, cell, cell);
+    const px = ox + c * cell, py = oy + r * cell;
+    if (dark(r, c)) {
+      const up = dark(r - 1, c), dn = dark(r + 1, c), lf = dark(r, c - 1), rt = dark(r, c + 1);
+      const [tl, tr, br, bl] = [up || lf ? 0 : round, up || rt ? 0 : round, dn || rt ? 0 : round, dn || lf ? 0 : round];
+      ctx.moveTo(px + tl, py);
+      ctx.lineTo(px + cell - tr, py);
+      if (tr) ctx.arc(px + cell - tr, py + tr, tr, -Math.PI / 2, 0);
+      ctx.lineTo(px + cell, py + cell - br);
+      if (br) ctx.arc(px + cell - br, py + cell - br, br, 0, Math.PI / 2);
+      ctx.lineTo(px + bl, py + cell);
+      if (bl) ctx.arc(px + bl, py + cell - bl, bl, Math.PI / 2, Math.PI);
+      ctx.lineTo(px, py + tl);
+      if (tl) ctx.arc(px + tl, py + tl, tl, Math.PI, Math.PI * 1.5);
+      ctx.closePath();
+    } else if (!skip(r, c)) {
+      const fillet = (cx: number, cy: number, dx: number, dy: number) => {
+        ctx.moveTo(cx, cy); ctx.lineTo(cx + dx * round, cy); ctx.arcTo(cx, cy, cx, cy + dy * round, round); ctx.lineTo(cx, cy); ctx.closePath();
+      };
+      if (dark(r - 1, c) && dark(r, c - 1)) fillet(px, py, 1, 1);
+      if (dark(r - 1, c) && dark(r, c + 1)) fillet(px + cell, py, -1, 1);
+      if (dark(r + 1, c) && dark(r, c + 1)) fillet(px + cell, py + cell, -1, -1);
+      if (dark(r + 1, c) && dark(r, c - 1)) fillet(px, py + cell, 1, -1);
+    }
+  }
+  ctx.fill();
+
+  // Finder (7×7) and alignment (5×5) patterns keep their ring–gap–core structure; only their corners round.
+  const target = (top: number, left: number, span: number, ring: number, gap: number, core: number) => {
+    const tx = ox + left * cell, ty = oy + top * cell;
+    ctx.setFillStyle(ink); ctx.beginPath(); roundRectPath(ctx, tx, ty, span * cell, ring * cell); ctx.fill();
+    ctx.setFillStyle("#FFFFFF"); ctx.beginPath(); roundRectPath(ctx, tx + cell, ty + cell, (span - 2) * cell, gap * cell); ctx.fill();
+    ctx.setFillStyle(ink); ctx.beginPath(); roundRectPath(ctx, tx + 2 * cell, ty + 2 * cell, (span - 4) * cell, core * cell); ctx.fill();
+  };
+  for (const [top, left] of [[0, 0], [0, n - 7], [n - 7, 0]]) target(top, left, 7, 2.3, 1.5, 1);
+  for (const [a, b] of aligns) if (!inKnock(a, b)) target(a - 2, b - 2, 5, 1.5, .8, .5);
+
+  if (withMark) {
+    // Round UVEL badge: the symbol unaltered at its own ratio (11 §11.2) on a dark disc.
+    const radius = (knockR - 1) * cell, cx = ox + mid * cell, cy = oy + mid * cell;
+    ctx.setFillStyle(QR_BADGE); ctx.beginPath(); ctx.moveTo(cx + radius, cy); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fill();
+    const sw = radius * 2 * .66, sh = sw * 361 / 490;
+    ctx.drawImage(qrSymbolPath, cx - sw / 2, cy - sh / 2, sw, sh);
   }
 }
 
@@ -322,6 +415,10 @@ function ts(): string {
 
 function paint(link: string, myToken: number) {
   const ctx = uni.createCanvasContext("sharePosterCv", inst?.proxy);
+  // The poster is laid out at 345×460; screens under 2× draw it on a canvas twice that size.
+  ctx.scale(canvasScale, canvasScale);
+  // The family stays for the whole poster; fitText / wrapText only change the size.
+  ctx.font = `normal 400 10px ${canvasFontStack()}`;
   const bg = ctx.createLinearGradient(0, 0, W, H);
   bg.addColorStop(0, "#242629"); bg.addColorStop(1, "#101113");
   ctx.setFillStyle(bg); ctx.fillRect(0, 0, W, H);
@@ -364,8 +461,9 @@ function paint(link: string, myToken: number) {
     uni.canvasToTempFilePath(
       {
         canvasId: "sharePosterCv",
-        destWidth: 750,
-        destHeight: 1000,
+        // Export at the canvas's own device-pixel size so the QR stays crisp (never below the earlier 2× file).
+        destWidth: Math.round(W * Math.max(2, canvasPixelRatio())),
+        destHeight: Math.round(H * Math.max(2, canvasPixelRatio())),
         fileType: "png",
         success: (res) => {
           if (myToken !== genToken || !props.open || link !== buildShareLink()
@@ -408,7 +506,9 @@ function regenerate() {
       if (myToken !== genToken || !props.open) return;
       // 标先备好再画:paint 是同步的,中途插异步会打乱绘制顺序。
       // 异步回来要重新核 token —— 这期间用户可能已经切模板/关面板(沿用既有防竞态口径)。
-      void Promise.all([ensureBrandLogo(), ensureInviteArt()]).then(() => {
+      // The faces this language's poster text needs (e.g. Inter Vietnamese) load before drawing.
+      const fontText = `${JSON.stringify(t.value.share)} ${logicCopy.value.posterYieldCap} ${copy.value.inviteFriends} ${profile.displayName ?? ""} 0123456789`;
+      void Promise.all([ensureBrandLogo(), ensureInviteArt(), ensureQrSymbol(), canvasFontsReady(fontText)]).then(() => {
         if (myToken !== genToken || !props.open || link !== buildShareLink()) return;
         try {
           paint(link, myToken);
@@ -548,42 +648,46 @@ const templateOptions = computed(() => availableTpls.value.map(item => ({ value:
 .ps-mask { position: fixed; inset: 0; background: var(--v5-bg-color-mask); backdrop-filter: blur(3px); z-index: 8000; }
 .ps-sheet { border-radius: var(--nx-glass-radius) var(--nx-glass-radius) 0 0; box-shadow: var(--nx-glass-edge); position: fixed; left: 0; right: 0; bottom: 0; z-index: 8001; background: var(--nx-glass-fill); border: none; display: flex; flex-direction: column; max-height: min(92vh, calc(100vh - var(--nx-overlay-top))); overflow: hidden; box-sizing: border-box; animation: ps-up 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
 @keyframes ps-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+/* border: none above outranks the shared sheet outline, so forced colours get it back here. */
+@media (forced-colors: active) { .ps-sheet { border: 1px solid CanvasText; } }
 .ps-grab { flex-shrink: 0; width: 40px; height: 4px; border-radius: 9999px; background: var(--v5-surface-3); margin: var(--ui-space-row-y) auto 0; }
 .ps-head { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: var(--ui-space-row-y) 20px; }
 /* The safe-area inset sits inside the scroller, so the list scrolls down to the screen edge instead of being cut by an opaque band. */
-.ps-body { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding-bottom: calc(8px + var(--nx-overlay-safe-bottom)); }
-.ps-head__t { font-family: var(--font-v5); font-size: 20px; font-weight: 600; color: var(--v5-ink); }
+.ps-body { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior-y: contain; padding-bottom: var(--ui-space-inset); }
+/* Fixed action band under the scroller; it carries the safe-area inset so the sheet colour runs to the screen edge. */
+.ps-foot { flex: none; display: flex; gap: var(--ui-space-inline, 8px); padding: 12px 20px calc(12px + var(--nx-overlay-safe-bottom)); border-top: 1px solid var(--v5-border); }
+.ps-foot { flex-wrap: wrap; }
+.ps-foot .ps-foot__btn { flex: 1 1 0; }
+.ps-head__t { font: var(--ui-type-hero-title-weight) var(--ui-type-hero-title)/var(--ui-type-hero-title-lh) var(--font-v5); color: var(--v5-ink); }
 /* 44×44 点按区(移动端最小触控标准,对齐 tradein-ladder-sheet 既有修法)。 */
 .ps-head__x { position: relative; isolation: isolate; flex: none; width: 44px; height: 44px; border-radius: 9999px; display: flex; align-items: center; justify-content: center; }
 .ps-head__x svg { position: relative; }
 .ps-stage { position: relative; width: calc(100% - 40px); max-width: 345px; margin: var(--ui-space-row-y) auto 0; }
 /* 离屏画布:保持渲染供 draw/导出,视觉上移出视口 */
-.ps-canvas { position: absolute; left: -9999px; top: 0; width: 345px; height: 460px; }
+.ps-canvas { position: absolute; left: -9999px; top: 0; }
 /* 海报卡恒定深色画稿:边框/投影用固定色不随主题,把卡从 sheet 底上抬起(主人 2026-07-08)。 */
 .ps-preview { border-radius: 16px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 10px 28px rgba(0, 0, 0, .25); }
 .ps-preview__img { width: 100%; display: block; }
 .ps-skeleton { aspect-ratio: 3 / 4; border-radius: 16px; background: var(--v5-surface-2); display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
 .ps-skeleton::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--v5-ink) 5%, transparent), transparent); animation: ps-shim 1.1s infinite; }
 @keyframes ps-shim { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
-.ps-skeleton__t { font-size: 12px; color: var(--v5-ink-4); }
+.ps-skeleton__t { font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 .ps-fail { aspect-ratio: 3 / 4; border-radius: 16px; background: var(--v5-surface-2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--ui-space-row-y); }
 .ps-fail__t { font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3); }
-.ps-fail__btn { position: relative; isolation: isolate; min-height: 44px; padding: 0 18px; border-radius: 9999px; display: flex; align-items: center; }
-.ps-fail__btn-t { position: relative; font: 600 13px/20px var(--font-v5); color: var(--v5-ink); }
 .ps-thumbs { margin: var(--ui-space-inline) 16px 0; }
 .ps-reward { margin-top: var(--ui-space-row-y); text-align: center; padding: 0 16px; }
-.ps-reward__t { display: block; line-height: 1.6; overflow-wrap: anywhere; font-size: 12px; color: var(--v5-ink-3); text-wrap: pretty; }
+.ps-reward__t { display: block; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); overflow-wrap: break-word; color: var(--v5-ink-3); text-wrap: pretty; }
 .ps-toggle { display: flex; align-items: center; justify-content: space-between; margin: var(--ui-space-row-y) 18px 0; min-height: 44px; }
-.ps-toggle__lb { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-2); }
-.ps-sw { flex: none; width: 44px; height: 26px; border-radius: 9999px; background: var(--v5-surface-3); position: relative; transition: background 0.18s; }
-.ps-sw--on { background: var(--v5-brand); }
-.ps-sw__knob { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 9999px; background: var(--v5-surface); transition: left 0.18s; }
-.ps-sw--on .ps-sw__knob { left: 21px; }
-.ps-chrow { margin: var(--ui-space-inset) 20px 10px; }
+/* A settings row: list title at the menu-row weight (03 §3.5, 10 §10.1). */
+.ps-toggle__lb { flex: 1; min-width: 0; overflow-wrap: break-word; font: 400 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); color: var(--v5-ink); }
+.ps-chrow { margin: var(--ui-space-inset) 20px 0; }
 .ps-ch { display: flex; align-items: center; gap: var(--ui-space-inline); min-height: 58px; padding: var(--ui-space-row-y) 0; border-top: 1px solid var(--v5-border); color: var(--v5-ink); }
-.ps-ch--off { opacity: .4; cursor: default; }
+.ps-ch--off { opacity: .5; cursor: default; }
 .ps-ch__ic,.ps-ch__arrow { flex: none; display: flex; align-items: center; justify-content: center; }
-.ps-ch__lb { flex: 1; min-width: 0; font: 500 14px/1.5 var(--font-v5); color: var(--v5-ink); overflow-wrap: anywhere; }
+/* Action rows read as menu rows (list title, 400); only a channel that opens an outside site carries the external arrow (03 §3.1). */
+.ps-ch__lb { flex: 1; min-width: 0; font: 400 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); color: var(--v5-ink); overflow-wrap: break-word; }
+/* NxIcon renders a bare svg without this component's scope attribute, so the colour reaches it through the row. */
+.ps-ch :deep(.ps-ch__arrow) { flex: none; color: var(--v5-ink-4); }
 .ps-sheet [tabindex="0"]:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { .ps-sheet,.ps-skeleton::after { animation: none; } .ps-sw,.ps-sw__knob { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .ps-sheet,.ps-skeleton::after { animation: none; } }
 </style>

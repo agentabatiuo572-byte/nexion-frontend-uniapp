@@ -4,6 +4,7 @@ import type { LocaleCode } from "@/i18n";
 import type { Messages } from "@/i18n/messages/en";
 import { zh } from "@/i18n/messages/zh";
 import { platformDisplayText } from "./brand-copy";
+import { parseProductNo } from "./product-number";
 
 const APP_QUEST_ROUTES = new Set([
   "/pages/missions/missions",
@@ -16,7 +17,6 @@ const APP_QUEST_ROUTES = new Set([
   "/pages/me/devices",
   "/pages/earn/earn",
   "/pages/store/store",
-  "/pages/store/detail?id=stellarbox-s1",
   "/pages/team/team",
   "/pages/team/commissions",
   "/pages/learn/courses",
@@ -25,11 +25,16 @@ const APP_QUEST_ROUTES = new Set([
   "/pages/genesis/marketplace",
 ]);
 
+export function questProductNo(route: string): string | null {
+  const prefix = "/pages/store/detail?id=";
+  if (!route.startsWith(prefix)) return null;
+  return parseProductNo(route.slice(prefix.length)) ?? null;
+}
+
 export function normalizeQuestActionRoute(value: string): string {
   const route = value.trim();
   if (isLiteNativeRoute(route)) return route;
-  if (!/^\/pages\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*(?:\?[A-Za-z0-9._~%=&-]+)?$/.test(route)
-      || !APP_QUEST_ROUTES.has(route)) {
+  if (!APP_QUEST_ROUTES.has(route) && !questProductNo(route)) {
     throw new Error("QUEST_ACTION_ROUTE_INVALID");
   }
   return route;
@@ -49,6 +54,7 @@ const DAY_ONE_TITLE_KEYS = new Map<string, keyof Messages["home"]>([
 const LEGACY_DEFAULT_NAMES: Readonly<Record<string, string>> = {
   "home.dayOneTaskSeeRoi": "查看 UVELBox S1 ROI",
   "weeklyQuest.tier1_subscribe_premium_title": "复投加速 · 把余额再锁一轮",
+  "weeklyQuest.tier1_tradein_upgrade_title": "下架旧设备 · 抵扣升级高算力",
   "weeklyQuest.tier2_reinvest_title": "复投 $100.00 到网络",
   "weeklyQuest.tier2_genesis_browse_title": "看 Genesis 二级市场",
 };

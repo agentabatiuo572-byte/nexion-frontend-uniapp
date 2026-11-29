@@ -26,9 +26,19 @@ export interface HttpResponse {
   headers: Record<string, string>;
 }
 
+function responseHeader(response: HttpResponse, header: string): string | undefined {
+  return Object.entries(response.headers ?? {}).find(([name]) => name.toLowerCase() === header)?.[1];
+}
+
 function responseRetryAfterMs(response: HttpResponse): number | undefined {
-  const header = Object.entries(response.headers ?? {}).find(([name]) => name.toLowerCase() === 'retry-after');
-  return parseRetryAfterMs(header?.[1]);
+  return parseRetryAfterMs(responseHeader(response, "retry-after"));
+}
+
+function responseDateMs(response: HttpResponse): number | undefined {
+  const date = responseHeader(response, "date");
+  if (typeof date !== "string") return undefined;
+  const time = Date.parse(date);
+  return Number.isFinite(time) && new Date(time).toUTCString() === date.trim() ? time : undefined;
 }
 
 export interface HttpTransport {
@@ -68,7 +78,7 @@ export interface ApiRequest {
     code: number;
     message: string;
   }>;
-  parseResponseData?: (data: unknown, status: number) => unknown;
+  parseResponseData?: (data: unknown, status: number, envelope: { code: number; message: string }) => unknown;
   /** A rejected secret-bearing command must ask the user again after authentication. */
   retryAfterAuth?: boolean;
   beforeAuthRetry?: () => void;
@@ -244,6 +254,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       });
     }
     if ((response.status < 200 || response.status >= 300) && !explicitlyAccepted) {
+      const purchaseConflict = request.method === "POST" && response.status === 409 && envelope?.code === 409
+        && envelope.message === "PURCHASE_PAYMENT_EXISTING_INTENT_REQUIRED"
+        && [`${baseUrl}/api/app/purchase-payment-quotes`, `${baseUrl}/api/app/purchase-payment-intents`].includes(request.url)
+        && envelope.data && typeof envelope.data === "object"
+        ? envelope.data as { intentNo?: unknown } : undefined;
       const providerDenial = request.method === "POST" && request.url === `${baseUrl}/api/app/deposits/vietqr/intents`
         && response.status === 422 && envelope?.code === 422 && envelope.message === "HDPAY_ORDER_CREATE_REJECTED"
         && envelope.data && typeof envelope.data === "object" && !Array.isArray(envelope.data)
@@ -255,7 +270,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         code: envelope?.code,
         retryable: response.status >= 500,
         retryAfterMs,
+        responseDateMs: responseDateMs(response),
         providerReason: typeof providerDenial?.providerReason === "string" ? providerDenial.providerReason : undefined,
+        purchaseIntentNo: typeof purchaseConflict?.intentNo === "string" && purchaseConflict.intentNo.trim() ? purchaseConflict.intentNo : undefined,
       });
       if (key && response.status === 429) readCooldowns.set(key, { until: Date.now() + (retryAfterMs ?? 30_000), error: failure });
       throw failure;
@@ -273,7 +290,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       });
     }
     if (businessWrite(request)) { invalidatePassiveTabReads(); invalidateTabSnapshots(undefined, snapshotWrite); }
-    return (parseResponseData ? parseResponseData(envelope.data, response.status) : envelope.data) as T;
+    return (parseResponseData ? parseResponseData(envelope.data, response.status, envelope) : envelope.data) as T;
   }
 
   async function terminateSession(
@@ -686,10 +703,14 @@ export function createUniHttpTransport(): HttpTransport {
             data: response.data,
             headers: response.header as Record<string, string>,
           }),
-          fail: (error) => rejectOnce(request.signal?.aborted
-            ? new ApiError({ kind: "network", message: "REQUEST_ABORTED", retryable: false })
-            : new ApiError({ kind: "network", message: /timeout/i.test(error.errMsg ?? "")
-              ? "REQUEST_TIMEOUT" : "NETWORK_UNAVAILABLE", retryable: true })),
+          fail: (error) => {
+            const detail = error.errMsg ?? "";
+            const aborted = request.signal?.aborted;
+            const message = aborted ? "REQUEST_ABORTED"
+              : /\b(?:ERR_INTERNET_DISCONNECTED|NSURLErrorNotConnectedToInternet)\b/.test(detail) ? "NETWORK_DISCONNECTED"
+              : /timeout/i.test(detail) ? "REQUEST_TIMEOUT" : "NETWORK_UNAVAILABLE";
+            rejectOnce(new ApiError({ kind: "network", message, retryable: !aborted }));
+          },
         });
       });
     },

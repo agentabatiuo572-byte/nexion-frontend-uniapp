@@ -92,7 +92,7 @@
           </view>
           <view class="trust-summary">
             <view v-for="metric in financialMetrics" :key="metric.key" class="trust-summary__cell">
-              <text class="trust-summary__value">{{ metric.value }}</text>
+              <NxTickNumber class="trust-summary__value" :text="metric.value" />
               <text class="trust-summary__label">{{ metric.label }}</text>
             </view>
           </view>
@@ -102,7 +102,7 @@
           <view class="trust-block__head"><text class="trust-block__title">{{ center.teamTitle }}</text></view>
           <view class="trust-surface">
             <view v-for="row in verifiedLeadershipRows" :key="row.Name" class="trust-person" role="link" tabindex="0" @click="openHref(row.Url)">
-              <view class="trust-person__avatar"><text>{{ initials(row.Name) }}</text></view>
+              <view class="trust-person__avatar"><text class="nx-avatar-letter">{{ initials(row.Name) }}</text></view>
               <view class="min-w-0" style="flex: 1">
                 <text class="block trust-row__title">{{ row.Name }}</text>
                 <text class="block trust-row__body">{{ row.Role }}</text>
@@ -186,18 +186,21 @@ import { trustCenterCopy } from "@/i18n/trust-center";
 import { computed, ref, onUnmounted, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
+import NxTickNumber from "@/components/ui/nx-tick-number.vue";
 import CardStagger from "@/components/card-stagger.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxButton from '@/components/ui/nx-button.vue';
 import { trustResources } from "./trust-resources";
 import { trustCategoryMaterial } from "./trust-category-material";
 import { useT } from "@/i18n/use-t";
+import { useAuth } from "@/store/auth";
 import { useLocaleStore } from "@/store/locale";
 import { toast } from "@/store/ui";
 import { navTo } from "@/lib/route";
 import { remoteApiEnabled } from "@/api/runtime";
 import type { PublishedTrustSection, TrustLocale } from "@/api/trust-section-api";
 import { trustNumberedRows } from "@/lib/trust-fields";
+import { formatGroupedAmount } from "@/lib/amount-display";
 import { recordPublishedTrustViews, usePublishedTrust } from "@/composables/use-published-trust";
 import { useTrustDocuments } from "@/composables/use-trust-documents";
 import { usePublishedNetworkStats } from "@/composables/use-published-network-stats";
@@ -207,6 +210,7 @@ import { serverLanguage } from "@/i18n";
 const t = useT();
 const openCategory = ref('');
 const tr = computed(() => t.value.trust);
+const auth = useAuth();
 const locale = useLocaleStore();
 const language = computed<TrustLocale>(() => serverLanguage(locale.code));
 const auditCopy = computed(() => networkReauditCopy(locale.code));
@@ -249,7 +253,7 @@ const profileFacts = computed(() => {
   return [
     { label: center.value.factJurisdiction, value: value.jurisdiction === "New York, USA" ? center.value.newYork : value.jurisdiction, small: false },
     { label: center.value.factDosId, value: value.nyDosId, small: false },
-    { label: center.value.factCapital, value: `US$${value.authorizedCapitalUsd.toLocaleString("en-US")}`, small: false },
+    { label: center.value.factCapital, value: `US$${formatGroupedAmount(value.authorizedCapitalUsd, "full")}`, small: false },
     { label: center.value.factAddress, value: value.registeredAddress, small: true },
   ];
 });
@@ -297,7 +301,7 @@ async function loadTrustSections(): Promise<boolean> {
   // The shared Trust reader drops stale runtime generations. The local page
   // fence additionally prevents a hidden/stale visible cycle from counting a
   // late response as a real page view, and records a coalesced read once.
-  if (trustPageVisible && visibleEpoch === trustVisibleEpoch && request === trustReadRequest && loaded) {
+  if (trustPageVisible && visibleEpoch === trustVisibleEpoch && request === trustReadRequest && loaded && auth.isAuthenticated) {
     recordPublishedTrustViews(sections.value.map((item) => item.sectionKey), language.value);
   }
   return loaded;
@@ -363,7 +367,7 @@ useAutoRecovery({ failed: () => remoteApiEnabled && status.value === "error", re
 .trust-hero { display: flex; flex-direction: column; gap: var(--v5-space-4); border-radius: var(--v5-radius-xl); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
 .trust-hero__identity { display: flex; align-items: center; gap: var(--v5-space-3); }
 .trust-hero__mark { width: 48px; height: 48px; flex-shrink: 0; display: grid; place-items: center; border-radius: var(--v5-radius-s); background: var(--v5-brand); color: var(--v5-on-brand); }
-.trust-hero__name { font: 700 20px/28px var(--font-v5); letter-spacing: .2px; color: var(--v5-ink); overflow-wrap: anywhere; }
+.trust-hero__name { font: 700 20px/28px var(--font-v5); letter-spacing: .2px; color: var(--v5-ink); overflow-wrap: break-word; }
 .trust-hero__headline { font: 700 24px/32px var(--font-v5); color: var(--v5-ink); }
 .trust-hero__body { margin-top: 6px; font: 400 15px/22px var(--font-v5); color: var(--v5-ink-2); }
 .trust-chips { display: flex; flex-wrap: wrap; gap: var(--v5-space-2); }
@@ -417,7 +421,7 @@ useAutoRecovery({ failed: () => remoteApiEnabled && status.value === "error", re
 .trust-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--v5-space-2); }
 .trust-summary__cell:last-child { grid-column: 1 / -1; }
 .trust-summary__cell { display: flex; flex-direction: column; gap: var(--v5-space-1); padding: var(--v5-space-3); border-radius: var(--v5-radius-m); background: var(--v5-surface); min-width: 0; }
-.trust-summary__value { display: block; font: 700 18px/24px var(--font-v5); color: var(--v5-ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.trust-summary__value { display: block; font: 700 18px/24px var(--font-v5); color: var(--v5-ink); font-variant-numeric: tabular-nums; overflow-wrap: break-word; }
 .trust-summary__label { display: block; font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); }
 .trust-surface { overflow: hidden; border-radius: var(--v5-radius-l); background: var(--v5-surface); }
 .trust-row, .trust-person { display: flex; align-items: center; gap: var(--v5-space-3); min-height: 60px; padding: var(--v5-space-3) var(--v5-space-4); cursor: pointer; }
@@ -440,14 +444,14 @@ useAutoRecovery({ failed: () => remoteApiEnabled && status.value === "error", re
 .trust-document { padding: var(--v5-space-3) 0; border-bottom: 1px solid var(--v5-border); }
 .trust-document:last-child { border-bottom: 0; }
 .trust-document[aria-disabled="false"] { cursor: pointer; }
-.trust-material { margin-top: var(--v5-space-3); overflow-wrap: anywhere; }
+.trust-material { margin-top: var(--v5-space-3); overflow-wrap: break-word; }
 .trust-material-title { color: var(--v5-ink); font-weight: 500; }
-.trust-material-copy { white-space: pre-line; overflow-wrap: anywhere; }
+.trust-material-copy { white-space: pre-line; overflow-wrap: break-word; }
 .trust-material--link { cursor: pointer; }
 .trust-material--link .trust-material-title { color: var(--v5-brand); }
 .trust-contact { display: flex; align-items: center; gap: var(--v5-space-3); padding: var(--v5-space-4); border-radius: var(--v5-radius-l); background: var(--v5-surface); }
 .trust-contact__cta { flex-shrink: 0; display: inline-flex; align-items: center; height: 44px; padding: 0 18px; border-radius: var(--v5-radius-full); background: var(--v5-brand); color: var(--v5-on-brand); font: 600 15px/20px var(--font-v5); cursor: pointer; }
-.trust-refresh-status { font: 400 13px/1.6 var(--font-v5); color: var(--v5-ink-2); overflow-wrap: anywhere; }
+.trust-refresh-status { font: 400 13px/1.6 var(--font-v5); color: var(--v5-ink-2); overflow-wrap: break-word; }
 .trust-footnote { text-align: center; font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); }
 /* The design sets the header title at 15px on this page. */
 .trust-root :deep(.spv-title) { font-size: 15px; line-height: 20px; }

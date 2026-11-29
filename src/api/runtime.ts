@@ -11,6 +11,7 @@ import { createWithdrawalApi } from "./withdrawal-api";
 import { createEarnConfigApi } from "./earn-config-api";
 import { createDeviceE3Api } from "./device-e3-api";
 import { createOrderApi } from "./order-api";
+import { createPurchasePaymentApi } from "./purchase-payment-api";
 import { createPromotionApi } from "./promotion-api";
 import { createPlatformConfigApi } from "./platform-config-api";
 import { createVRankApi } from "./v-rank-api";
@@ -70,7 +71,7 @@ import { createRuntimeApiClient } from "./runtime-client";
 import { createRuntimeSessionVault } from "./session-vault";
 import type { RefreshCredentialMode } from "./session-vault";
 import { createNativeSessionStorage, type NativeSessionStorage } from "./native-session-storage";
-import { getDeviceId } from "@/lib/device-id";
+import { getDeviceId, getLoginDeviceName } from "@/lib/device-id";
 
 export const apiRuntimeConfig = reactive(readApiRuntimeConfig());
 /** Immutable identity of the client constructed below; mutable UI config cannot rebind it. */
@@ -136,6 +137,7 @@ export const apiClient = createRuntimeApiClient({
 export const authApi = createAuthApi(apiClient, sessionVault, { refreshCredentialMode, clientSurface,
   installationId: getDeviceId,
   executionSupported: () => false,
+  deviceName: () => getLoginDeviceName(clientSurface === "APP"),
   attemptStorage: nativeAttemptStorage ?? (typeof sessionStorage !== "undefined" ? {
     get: () => { const value = sessionStorage.getItem("uvel-login-attempt"); return value ? JSON.parse(value) : null; },
     set: value => sessionStorage.setItem("uvel-login-attempt", JSON.stringify(value)),
@@ -155,6 +157,7 @@ export const withdrawalApi = createWithdrawalApi(apiClient);
 export const earnConfigApi = createEarnConfigApi(apiClient);
 export const deviceE3Api = createDeviceE3Api(apiClient, expectedApiEnvironment);
 export const orderApi = createOrderApi(apiClient, expectedApiEnvironment);
+export const purchasePaymentApi = createPurchasePaymentApi(apiClient);
 export const platformConfigApi = createPlatformConfigApi(apiClient, expectedApiEnvironment);
 export const vRankApi = createVRankApi(apiClient, expectedApiEnvironment);
 export const commissionConfigApi = createCommissionConfigApi(apiClient, expectedApiEnvironment);

@@ -3,7 +3,7 @@
   {page.tsx + _client.tsx}. Dynamic [productId] → `?id=` query (onLoad).
 
   Wrapped in <AppChassis active="store">. Top→bottom:
-    in-page header (back + product name) → Hero (ProductRender + ribbon +
+    in-page header (back + product name) → Hero (ProductRender + badge +
     LiveSocialProof + name/tagline/mult + trust chips) → Vs-phone strip →
     ROI (qty stepper + 4-cell grid) → Hardware spec →
     Trust badges → FAQ accordion → sticky bottom Buy CTA.
@@ -23,7 +23,7 @@
            mirroring the prototype's SetPageHeader. -->
 
       <view v-if="publicOnly" class="promotion promotion-main" data-testid="promotion-public-detail">
-        <text class="promotion-title">{{ activity?localized(activity.title,locale.code):promotionStatus==='ready'?t.promotion.disabled:promotionStatus==='error'?t.promotion.error:t.promotion.loading }}</text>
+        <text class="promotion-title promotion-title--section">{{ activity?localized(activity.title,locale.code):promotionStatus==='ready'?t.promotion.disabled:promotionStatus==='error'?t.promotion.error:t.promotion.loading }}</text>
         <text v-if="!activity&&(promotionStatus==='loading'||promotionStatus==='idle')" class="promotion-copy" role="status">{{ t.promotion.loading }}</text>
         <text v-else-if="promotionStatus === 'error'" class="promotion-copy">—</text>
         <text v-else-if="activity&&promotionStatus==='ready'&&!promotionAvailable" class="promotion-copy">{{ localized(activity.eligibilityMessage,locale.code)||t.promotion.disabledNote }}</text>
@@ -67,21 +67,30 @@
       <template v-else>
         <!-- === Section 1: Hero === -->
         <!-- Tinted brand: the hero's colour used to come from a three-layer aurora wash. -->
-        <view class="mx-4 nx-glass-card nx-tint overflow-hidden relative detail-hero" style="--nx-tint: var(--v5-brand)">
+        <view class="mx-4 nx-glass-card nx-tint overflow-hidden relative detail-hero" :class="{ 'detail-hero--credit': trialCreditEntry }" style="--nx-tint: var(--v5-brand)">
 
           <view class="relative border-b" style="border-color: var(--v5-border)">
-            <ProductRender class="detail-product-render" :product-id="product.id" :tier="product.tier" :image-url="product.imageUrl" :video-url="product.videoUrl" />
-            <!-- Folded-corner ribbon -->
-            <view v-if="copy.badge" class="absolute" :style="ribbonStyle">
-              <text>{{ copy.badge }}</text>
-            </view>
+            <ProductRender class="detail-product-render" :product-id="product.id" :series-code="product.seriesCode" :tier="product.tier" :image-url="product.imageUrl" :video-url="product.videoUrl" />
+            <ProductBadge v-if="copy.badge" :label="copy.badge" :kind="copy.badgeKind" detail />
             <!-- Live activity danmaku -->
-            <LiveSocialProof :product="product" />
+            <LiveSocialProof v-if="product.liveActivityVisible !== false" :product="product" :placement="trialCreditEntry ? 'top-right' : 'bottom-left'" />
           </view>
 
           <view class="detail-summary relative">
-            <text class="detail-summary__name" :style="nameStyle">{{ product.name }}</text>
+            <text class="detail-summary__name">{{ product.name }}</text>
             <text class="detail-summary__tagline">{{ copy.tagline }}</text>
+
+            <!-- Trial credit can buy this product (PLAN §2.3): an in-card info block (01 §1.3) that opens the trial detail with
+                 this product chosen. The amount is the server quote for one unit, never recalculated here. -->
+            <view v-if="trialCreditEntry" class="detail-trial-credit" data-testid="detail-trial-credit" role="link" tabindex="0"
+              :aria-label="trialCreditEntry.ariaLabel" @click="openTrialCredit" @keydown.enter.prevent="openTrialCredit">
+              <view class="detail-trial-credit__copy">
+                <text class="detail-trial-credit__title">{{ t.store.buyWithTrialCredit }}</text>
+                <text class="detail-trial-credit__note">{{ trialCreditEntry.limit }}</text>
+              </view>
+              <text class="detail-trial-credit__amount" aria-hidden="true"><text class="detail-trial-credit__currency">$</text>{{ trialCreditEntry.whole }}<text class="detail-trial-credit__fraction">{{ trialCreditEntry.fraction }}</text></text>
+              <svg class="detail-trial-credit__chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+            </view>
 
             <view class="detail-sales-proof">
               <view class="detail-sales-stat detail-sales-stat--sold">
@@ -117,53 +126,42 @@
           <view class="promotion-link" role="button" tabindex="0" @click="navTo(promotionDetailHref(id))"><text>{{ t.promotion.ordinary }}</text></view>
         </view>
 
-        <!-- Cloud Share daily estimates follow the selected quantity. -->
-        <view v-if="isShare" class="mx-4 mt-3 nx-glass-card share-returns">
-          <text class="share-returns__title">{{ t.bundle.estimatedDaily }}</text>
-          <text class="share-returns__description">{{ t.store.shareFlexibleDescription }}</text>
-          <view class="share-returns__metrics">
-            <view class="share-returns__row">
-              <text class="share-returns__currency">USDT</text>
-              <view v-if="shareDailyUsdt" class="share-returns__value font-mono-tabular">
-                <text>{{ shareDailyUsdt.min }}</text>
-                <text v-if="shareDailyUsdt.min !== shareDailyUsdt.max">– {{ shareDailyUsdt.max }}</text>
+        <!-- Estimated returns: every product uses the Cloud Share card (user 2026-11-23), except a detail opened from an
+             activity, which is an activity page (04 §4.6). Each figure shows the catalog's range when it sends one and its
+             single estimate otherwise; all follow the selected quantity. -->
+        <view v-if="showEstimatedReturns" class="mx-4 mt-3 nx-glass-card detail-returns" data-testid="detail-returns">
+          <text class="detail-returns__title">{{ t.bundle.estimatedDaily }}</text>
+          <text v-if="isShare" class="detail-returns__description">{{ t.store.shareFlexibleDescription }}</text>
+          <view class="detail-returns__rows">
+            <view class="detail-returns__row">
+              <text class="detail-returns__label">USDT</text>
+              <view class="detail-returns__value detail-returns__value--key">
+                <text v-for="part in dailyUsdtParts ?? ['—']" :key="part">{{ part }}</text>
               </view>
-              <text v-else class="share-returns__unavailable">—</text>
             </view>
-            <view class="share-returns__row">
-              <text class="share-returns__currency">UVT</text>
-              <text class="share-returns__value font-mono-tabular">{{ shareDailyUvtText }}</text>
+            <view class="detail-returns__row">
+              <text class="detail-returns__label">UVT</text>
+              <view class="detail-returns__value">
+                <text v-for="part in dailyUvtParts ?? ['—']" :key="part">{{ part }}</text>
+              </view>
             </view>
-            <view v-if="shareDailyEstimate && product.monthlyEstimateUsdt != null" class="share-returns__row">
-              <text class="share-returns__currency">{{ t.store.detMonthly }}</text>
-              <text class="share-returns__value font-mono-tabular">{{ monthlyYieldText }} USDT</text>
+            <view class="detail-returns__row">
+              <text class="detail-returns__label">{{ t.store.detMonthly }}</text>
+              <view class="detail-returns__value">
+                <template v-if="monthlyUsdtParts">
+                  <text v-for="(part, index) in monthlyUsdtParts" :key="part">{{ part }}<text v-if="index === monthlyUsdtParts.length - 1" class="detail-returns__unit">{{ usdtUnitSuffix }}</text></text>
+                </template>
+                <text v-else>—</text>
+              </view>
             </view>
           </view>
-          <text class="share-returns__note">{{ t.store.shareDailyEstimateNote }}</text>
+          <text class="detail-returns__note">{{ isShare ? t.store.shareDailyEstimateNote : t.store.deviceDailyEstimateNote }}</text>
         </view>
-
-        <!-- === Section 4: ROI calc — qty stepper + 4-cell grid === -->
-        <template v-if="!isShare&&!activityId">
-          <view style="padding: 22px 16px 4px"><SectionHeader :title="t.store.detEstReturns" :count="t.store.detEstReturnsMeta" /></view>
-          <view class="mx-4 nx-glass-card" :style="roiCardStyle">
-            <!-- Daily and monthly estimates from the current catalog; no cost-recovery estimate. -->
-            <view class="grid" style="grid-template-columns: 1fr 1fr">
-              <view :style="roiCellStyle(0)">
-                <text class="block font-mono-tabular" :style="roiLabelStyle">{{ t.bundle.estimatedDaily }}</text>
-                <text class="block tabular-nums" :style="roiValStyle('success')">${{ dailyYieldText }}</text>
-              </view>
-              <view :style="roiCellStyle(1)">
-                <text class="block font-mono-tabular" :style="roiLabelStyle">{{ t.store.detMonthly }}</text>
-                <text class="block tabular-nums" :style="roiValStyle('success')">${{ monthlyYieldText }}</text>
-              </view>
-            </view>
-          </view>
-        </template>
 
         <!-- === Section 5: Hardware spec === -->
         <view style="padding: 22px 16px 4px"><SectionHeader :title="t.store.detHardware" /></view>
         <SpecTable :rows="hardwareSpecs" />
-        <view v-if="copy.taskLevels" class="mx-4" style="padding: 12px 16px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; color: var(--v5-ink-3)"><text>{{ copy.taskLevels }}</text></view>
+        <view v-if="copy.taskLevels" class="mx-4" style="padding: 12px 16px; font-size: 12px; line-height: 1.5; overflow-wrap: break-word; color: var(--v5-ink-3)"><text>{{ copy.taskLevels }}</text></view>
 
 
         <!-- === Section 7: Trust material === -->
@@ -213,9 +211,9 @@
           </view>
         </view>
 
-        <!-- Bottom spacer — clears the chassis-level <StickyCtaBar> (driven by
+        <!-- Bottom spacer — clears the chassis-level <StickyCtaBar> (+24 for its one-line trial-credit note) (driven by
              useStickyCTA below; renders inside the bezel, absolute not fixed). -->
-        <view aria-hidden data-testid="detail-cta-clearance" style="height: calc(180px + env(safe-area-inset-bottom)); flex-shrink: 0" />
+        <view aria-hidden data-testid="detail-cta-clearance" :style="{ height: `calc(${trialCreditEntry ? 204 : 180}px + env(safe-area-inset-bottom))`, flexShrink: 0 }" />
       </template>
     </view>
   </AppChassis>
@@ -223,12 +221,14 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 function formatAmount(value: Parameters<typeof formatPlainAmount>[0]): string {
   return formatPlainAmount(value).replace(/\B(?=(\d{3})+\.)/g, ",");
 }
-import { formatAmount as formatPlainAmount } from "@/lib/amount-display";
-import { productDailyEstimateRange } from "@/lib/product-estimates";
-import { navTo, takeNavigationQuery } from "@/lib/route";
+import { formatAmount as formatPlainAmount, formatGroupedAmount } from "@/lib/amount-display";
+import { productDailyEstimateRange, productDailyUvtRange } from "@/lib/product-estimates";
+import { estimateRangeParts, formatEstimateRange } from "@/lib/estimate-display";
+import { navTo, takeNavigationParameters } from "@/lib/route";
 import { ref, computed, watch, onActivated, onDeactivated, onUnmounted, nextTick, type CSSProperties } from "vue";
 import { onLoad, onHide, onShow, onUnload } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
@@ -244,13 +244,16 @@ import LockedProductCard from "@/components/store/locked-product-card.vue";
 import { useT } from "@/i18n/use-t";
 import { useEarnConfig } from "@/store/earn-config";
 import { useLocaleStore } from "@/store/locale";
-import { fmt, fmtMoney } from "@/i18n/format";
+import { storeHeatFigure } from "@/lib/platform-stats";
+import { fmt } from "@/i18n/format";
 import { formatComputePoints } from "@/i18n/compute-points";
 import { getProduct, type Product } from "@/mock/products";
 import { useProductPhase } from "@/composables/use-product-phase";
-import { isProductAvailable } from "@/store/product-availability";
+import { isProductReleased, productOutOfStock } from "@/store/product-availability";
+import { isBundleHardwareAvailable } from "@/store/bundle-catalog-guard";
 import { useSetPageHeader } from "@/composables/use-page-header";
 import { useStickyCTA } from "@/store/sticky-cta-bar";
+import { warrantyMonths } from "@/lib/warranty-months";
 import { productCopy, specRow, specText, type SpecRow } from "@/lib/product-copy";
 import { productCatalogPresentation, productCatalogState, refreshProductCatalog } from "@/store/product-catalog";
 import { useApp } from "@/store/app";
@@ -262,11 +265,24 @@ import { authenticatedPageObservationReporter } from "@/lib/authenticated-page-o
 import { reportDayOnePageObservation } from "@/lib/day-one-page-observation";
 import { usePurchaseGate } from "@/composables/use-purchase-gate";
 import { useRemotePurchaseEligibility } from "@/store/purchase-eligibility";
-import { purchaseEligibilityUnlockHref, resolvePurchaseEligibilityMessage } from "@/lib/purchase-eligibility-copy";
+import { monthlyQuotaExhausted, purchaseEligibilityUnlockHref, resolvePurchaseEligibilityMessage } from "@/lib/purchase-eligibility-copy";
 import type { TrustLocale } from "@/api/trust-section-api";
 import { trustNumberedRows } from "@/lib/trust-fields";
 import { usePublishedTrust } from "@/composables/use-published-trust";
 import { serverLanguage } from "@/i18n";
+import ProductBadge from "@/components/store/product-badge.vue";
+import { useStoreTrialCreditRead, useTrialCreditOption } from "@/composables/use-trial-credit-option";
+import { useFreeTrial } from "@/store/free-trial";
+import { resolveTrialCheckoutProductId } from "@/store/trial-config";
+import { useTrialCheckout } from "@/store/trial-checkout";
+import { originalTrialCheckoutHref } from "@/lib/trial-topup-return";
+import { trialExternalPaymentActive } from "@/store/purchase-payment";
+import { trialOptionReadFailed, useTrialPurchaseOptions } from "@/store/trial-purchase-options";
+import { trialPurchaseReasonMessage } from "@/lib/trial-purchase-reason";
+import { useTrialDetailCopy } from "@/i18n/trial-detail";
+import { useTrialLifecycleCopy } from "@/i18n/trial-lifecycle";
+import { useTrialPurchaseCopy } from "@/i18n/trial-purchase";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 
 const t = useT();
 const locale = useLocaleStore();
@@ -284,6 +300,7 @@ const publicOnly=computed(()=>{void app.accountKey;void app.accountBindingEpoch;
 const {activity,status:promotionStatus,available:promotionAvailable,refresh:refreshPromotion}=usePromotionContext(activityId, true);
 useAutoRecovery({ failed: () => promotionStatus.value === "error", retry: () => refreshPromotion() });
 const catalogRetrying = ref(false);
+const stickyPageVisible = ref(true);
 let detailPageVisible = false;
 let detailObservationEpoch = 0;
 let detailFactsEpoch = 0;
@@ -302,10 +319,6 @@ async function refreshDetailFacts(): Promise<void> {
   await refreshProductCatalog(true);
   await nextTick();
   if (readEpoch !== detailFactsEpoch || !isCurrentAccountScope(accountScope)) return;
-  if (remoteApiEnabled && (eligibility.value.status === "error"
-    || eligibility.value.status === "ready" && purchaseEligibilityMessage.value === "error")) {
-    void retryEligibility();
-  }
   await Promise.all([
     remoteApiEnabled ? app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }) : Promise.resolve(true),
     earnConfig.refresh(),
@@ -318,8 +331,8 @@ async function refreshDetailFacts(): Promise<void> {
 
 onLoad(async (options) => {
   const o = (options || {}) as Record<string, string>;
-  const fallback = new URLSearchParams(takeNavigationQuery("/pages/store/detail"));
-  id.value = (o.id || fallback.get('id') || "").trim();
+  const fallback = takeNavigationParameters("/pages/store/detail", ["id"]);
+  id.value = (fallback.get('id') || o.id || "").trim();
   activityId.value=(o.activityId||fallback.get('activityId')||'').trim();
   voucherContext.value=voucherEntryContext({voucherId:o.voucherId||fallback.get('voucherId')||undefined,upgradeActivityId:o.upgradeActivityId||fallback.get('upgradeActivityId')||undefined});
   if(voucherContext.value.voucherId)activityId.value='';
@@ -376,54 +389,67 @@ async function observeCanonicalProductDetail(): Promise<void> {
     isCurrent: isCurrentAccountScope,
     submit: () => h3ObservationApi.productDetail(canonicalProduct.id),
   });
-  if (canonicalProduct.id !== "stellarbox-s1" || canonicalProduct.productType === "SHARE"
+  if (!showEstimatedReturns.value || canonicalProduct.seriesCode !== "S1" || canonicalProduct.productType === "SHARE"
     || !Number.isFinite(canonicalProduct.price) || canonicalProduct.price <= 0
     || !Number.isFinite(canonicalProduct.dailyEarn) || canonicalProduct.dailyEarn <= 0) return;
   void reportDayOnePageObservation("view_product_roi", {
     scope,
     session: sessionVault.read(),
-    visible: () => detailPageVisible && pageEpoch === detailObservationEpoch,
+    visible: () => detailPageVisible && pageEpoch === detailObservationEpoch
+      && product.value === canonicalProduct && showEstimatedReturns.value,
     isCurrent: isCurrentAccountScope,
-    submit: () => dayOnePageObservationApi.s1Roi(),
+    submit: () => dayOnePageObservationApi.s1Roi(canonicalProduct.id),
   });
 }
 
-watch([catalogStatus, () => product.value?.id], () => {
-  void observeCanonicalProductDetail();
-});
-
 const isShare = computed(() => product.value?.productType === "SHARE");
 const earnConfig = useEarnConfig();
-const stockUnavailable = computed(() => product.value?.inventoryMode === "FINITE"
-  && product.value.stock === 0);
-// Localized SKU copy (tagline / ribbon badge). Empty strings until `id` resolves —
+// Localized SKU copy (tagline / badge). Empty strings until `id` resolves —
 // both consumers are inside `v-if="product"`, so the blanks never render.
 const copy = computed(() =>
   product.value
     ? remoteApiEnabled
       ? productCopy(t.value, product.value, true, locale.code)
       : productCopy(t.value, product.value, false, locale.code)
-    : { tagline: "", badge: "", taskLevels: "" },
+    : { tagline: "", badge: "", badgeKind: "custom" as const, taskLevels: "" },
 );
 
-const purchaseUnavailable = computed(() => product.value?.purchaseBlocked === true
-  && product.value.purchaseBlockedReason !== "PRODUCT_OUT_OF_STOCK");
+const purchaseUnavailable = computed(() => {
+  const current = product.value;
+  return current?.purchaseBlockedReason === "PRODUCT_SPECS_UNAVAILABLE"
+    || (current?.purchaseBlocked === true && !productOutOfStock(current));
+});
 
 // Phase gate: a product with unlocksAtPhase not yet reached shows the lock card.
 const isLocked = computed(() => {
   const p = product.value;
-  if (!p || purchaseUnavailable.value) return false;
-  return !isProductAvailable(p, phase.value);
+  if (!p || (!p.releaseState && purchaseUnavailable.value)) return false;
+  return !isProductReleased(p, phase.value);
+});
+const showEstimatedReturns = computed(() => !publicOnly.value && !activityId.value && !!product.value
+  && catalogStatus.value !== "loading" && catalogStatus.value !== "error" && !isLocked.value && !purchaseUnavailable.value);
+watch([catalogStatus, () => product.value?.id, showEstimatedReturns], () => {
+  void observeCanonicalProductDetail();
 });
 
 // Per-user purchase gate — local V-rank/team snapshots are mock-only. Remote
 // mode consumes only the account-scoped server eligibility response.
 const localPurchaseGate = remoteApiEnabled ? null : usePurchaseGate(product);
-const { eligibility, retry: retryEligibility } = useRemotePurchaseEligibility(() => product.value?.id ?? "");
+const { eligibility, retry: retryEligibility } = useRemotePurchaseEligibility(
+  () => product.value?.id ?? "",
+  () => stickyPageVisible.value && foregroundReadAllowed(),
+);
+const stockUnavailable = computed(() => productOutOfStock(product.value) || eligibility.value.outOfStock);
 const purchaseEligibilityMessage = computed(() => resolvePurchaseEligibilityMessage(
   eligibility.value.status,
   eligibility.value.snapshot,
 ));
+useAutoRecovery({
+  active: () => stickyPageVisible.value,
+  failed: () => remoteApiEnabled && !stockUnavailable.value && (eligibility.value.status === "error"
+    || eligibility.value.status === "ready" && purchaseEligibilityMessage.value === "error"),
+  retry: retryEligibility,
+});
 const purchaseGate = computed(() => remoteApiEnabled
   ? {
       gated: true,
@@ -452,7 +478,7 @@ useSetPageHeader(() => ({
 // ── derived ROI math (mirrors page.tsx + _client.tsx) ──
 const qty = ref(1);
 const maxQuantity = computed(() => Math.min(activityId.value ? 100 : 6,
-  remoteApiEnabled && app.remoteSlotsUsed != null ? Math.max(0, app.slotCap - app.remoteSlotsUsed) : Infinity));
+  product.value?.inventoryMode === "FINITE" ? product.value.stock ?? Infinity : Infinity));
 watch(maxQuantity, max => { if (max > 0 && qty.value > max) qty.value = max; });
 const openFaq = ref(0);
 
@@ -467,16 +493,19 @@ const hardwareSpecs = computed<SpecRow[]>(() => {
   const p = product.value;
   if (!p) return [];
   const s = t.value.store;
+  // A Cloud Share is a share of pooled compute, so it shows no video memory or power (user 2026-11-21).
+  const months = warrantyMonths(p.warranty);
+  const share = p.productType === "SHARE";
   return [
-    { k: s.specGpu, v: specText(t.value, p.gpu, "-") },
-    { k: s.specVram, v: specText(t.value, p.vram, "-", "vram") },
-    { k: s.specPower, v: specText(t.value, p.power, "-", "power") },
-    { k: s.specOnlineRate, v: specText(t.value, p.uptime, "-") },
-    specRow(s.specWarranty, p.warranty),
+    { k: s.specGpu, v: specText(t.value, p.gpu, "—") },
+    share ? null : { k: s.specVram, v: specText(t.value, p.vram, "—", "vram") },
+    share ? null : { k: s.specPower, v: specText(t.value, p.power, "—", "power") },
+    { k: s.specOnlineRate, v: specText(t.value, p.uptime, "—") },
+    months === undefined ? specRow(s.specWarranty, p.warranty) : { k: s.specWarrantyDuration, v: months },
   ].filter((r): r is SpecRow => r !== null);
 });
 
-const bundleActivityVisible = computed(()=>(productCatalogPresentation.value?.products??[]).filter(p=>p.productType!=='SHARE'&&activity.value?.productNos.includes(p.id)&&isProductAvailable(p,phase.value)).length>=2);
+const bundleActivityVisible = computed(()=>(productCatalogPresentation.value?.products??[]).filter(p=>activity.value?.productNos.includes(p.id)&&isBundleHardwareAvailable(p,phase.value)).length>=2);
 const canBundleActivity = computed(() => promotionAvailable.value && bundleActivityVisible.value);
 
 const productAuditSection = computed(() => trustSections.value.find((section) => section.sectionKey === "auditsReserves"));
@@ -521,7 +550,8 @@ const faqs = computed(() => {
 const stockLow = computed(
   () => !isShare.value && product.value?.stock != null && product.value.stock > 0 && product.value.stock < 50,
 );
-const soldText = computed(() => (product.value?.sold ?? 0).toLocaleString());
+// Store heat figure: exact under 100, the platform band from 100 (storeHeatFigure).
+const soldText = computed(() => storeHeatFigure(product.value?.sold ?? 0, locale.code));
 // Per-unit team compute points: a quiet product fact, not personal data, so the hide-stats eye does not mask it.
 const computePointsLine = computed(() => {
   const points = product.value?.computePoints;
@@ -530,18 +560,34 @@ const computePointsLine = computed(() => {
   return { before, value: formatComputePoints(points, locale.code).split(" ")[0], after };
 });
 const dailyEarnText = computed(() => formatAmount(product.value?.dailyEarn ?? 0));
-const shareDailyEstimate = computed(() => product.value && isShare.value ? productDailyEstimateRange(product.value) : null);
-const shareDailyUsdt = computed(() => {
-  // Only the server's daily estimate; without one the row shows "—", never a figure derived from an annual rate.
-  const estimate = shareDailyEstimate.value;
-  return estimate ? {
-    min: formatPlainAmount(estimate.low * qty.value, 6),
-    max: formatPlainAmount(estimate.high * qty.value, 6),
-  } : null;
+// Estimates use the shared estimate format (estimate-display.ts): two significant figures, a range only when the
+// catalog sends one. Each range splits only at its dash and the monthly unit stays on the last figure (06 §6.2).
+// A Share without the server's daily range shows "—", never a figure derived from an annual rate.
+function rangeParts(low: number, high: number, calculated = false): string[] {
+  return estimateRangeParts(low, high, calculated).map((part, index) => index ? `–${part}` : part);
+}
+const usdtUnitSuffix = "\u00A0USDT";
+const dailyEstimate = computed(() => product.value ? productDailyEstimateRange(product.value) : null);
+const hasUsdtRange = computed(() => product.value?.dailyEstimateLowUsdt != null && product.value?.dailyEstimateHighUsdt != null);
+const dailyUsdtParts = computed(() => dailyEstimate.value
+  ? rangeParts(dailyEstimate.value.low * qty.value, dailyEstimate.value.high * qty.value, qty.value !== 1) : null);
+// The server's range is monthly target × (1 ∓ band) ÷ 30, so × 30 gives the month back on the same basis;
+// a single estimate keeps the server's monthly figure.
+const monthlyUsdtParts = computed(() => {
+  const estimate = dailyEstimate.value;
+  if (!estimate) return null;
+  return hasUsdtRange.value
+    ? rangeParts(estimate.low * 30 * qty.value, estimate.high * 30 * qty.value, true)
+    : rangeParts(monthlyYield.value, monthlyYield.value);
 });
-const shareDailyUvtText = computed(() => formatPlainAmount((product.value?.dailyEarnNEX ?? 0) * qty.value, 6));
-const dailyYieldText = computed(() => formatAmount(dailyYield.value));
-const monthlyYieldText = computed(() => formatAmount(monthlyYield.value));
+const dailyUvtParts = computed(() => {
+  if (!product.value) return null;
+  const uvt = productDailyUvtRange(product.value);
+  return rangeParts(uvt.low * qty.value, uvt.high * qty.value, qty.value !== 1);
+});
+// One string in the tray: the range keeps together and moves to the next line as a whole (03 §3.6.1).
+const dailyEstimateLine = computed(() => dailyEstimate.value ? fmt(t.value.store.detDailyEstimateLine, {
+  n: formatEstimateRange(dailyEstimate.value.low * qty.value, dailyEstimate.value.high * qty.value, qty.value !== 1) }) : undefined);
 const annualYieldText = computed(() => formatAmount(annualYield.value));
 const monthlyPctText = computed(() =>
   totalPrice.value > 0 ? ((monthlyYield.value / totalPrice.value) * 100).toFixed(1) : "0",
@@ -549,7 +595,61 @@ const monthlyPctText = computed(() =>
 const annualPctText = computed(() =>
   totalPrice.value > 0 ? ((annualYield.value / totalPrice.value) * 100).toFixed(0) : "0",
 );
-const priceText = computed(() => fmtMoney(product.value ? product.value.price * qty.value : null));
+const priceText = computed(() => product.value ? `$${formatAmount(product.value.price * qty.value)}` : "-");
+
+// Trial-credit entry (PLAN §2.3, R13): only on the plain product page, not an activity or voucher entry, whose buy
+// button is not the full-price purchase the tray note describes.
+const trialCreditReadVisible = () => stickyPageVisible.value && !publicOnly.value;
+const trialCreditRead = useStoreTrialCreditRead(trialCreditReadVisible);
+watch(trialCreditReadVisible, (visible, _, onCleanup) => {
+  if (visible) onCleanup(registerActivePageRefresh(trialCreditRead.refresh, "pages/store/detail"));
+}, { immediate: true });
+const trialCredit = useTrialCreditOption(() => product.value?.id);
+const trialConfirmationOption = useTrialCreditOption(() => product.value?.id, true);
+const trialLifecycleCopy = useTrialLifecycleCopy();
+const trialDetailCopy = useTrialDetailCopy();
+const trialPurchaseCopy = useTrialPurchaseCopy();
+const freeTrial = useFreeTrial();
+const trialCheckout = useTrialCheckout();
+const trialOptions = useTrialPurchaseOptions();
+const ownTrialClaim = computed(() => {
+  const state = freeTrial.displayState;
+  if (!remoteApiEnabled || !state?.claimNo || (state.status !== "active" && state.status !== "grace")
+      || qty.value !== 1 || activityId.value || voucherContext.value.voucherId) return null;
+  return resolveTrialCheckoutProductId(state.config.trialProductId) === product.value?.id ? state.claimNo : null;
+});
+const ownTrialOriginal = computed(() => {
+  const original = trialCheckout.originalPurchase;
+  return original?.claimNo === ownTrialClaim.value && original.device.productNo === product.value?.id ? original : null;
+});
+// A payment for this trial is in progress, on this device or another one in the list.
+const ownTrialPaymentLocked = computed(() => {
+  const claim = ownTrialClaim.value;
+  return !!claim && (!!trialCheckout.originalPurchase || trialExternalPaymentActive(claim) || freeTrial.legacyConversionPending);
+});
+const ownTrialBlock = computed(() => {
+  const claim = ownTrialClaim.value;
+  if (!claim) return "";
+  if (ownTrialPaymentLocked.value) return trialDetailCopy.value.lockNote;
+  if (freeTrial.authorityClaimNo !== claim || freeTrial.authorityStatus !== "ready"
+      || trialOptions.claimNo !== claim || trialOptions.current.status !== "ready")
+    return t.value.store.purchaseEligibilityLoading;
+  const option = trialOptions.current.options.find(row => row.isTrialProduct && row.productNo === product.value?.id);
+  if (!option || trialOptionReadFailed(option)) return t.value.store.purchaseEligibilityLoading;
+  return option.canBuy ? "" : trialPurchaseReasonMessage(t.value, option.reasonCode, locale.code) ?? trialDetailCopy.value.optionUnavailable;
+});
+const trialCreditEntry = computed(() => {
+  const option = trialCredit.value;
+  if (!option?.quote || activityId.value || voucherContext.value.voucherId) return null;
+  const [whole, fraction] = formatGroupedAmount(option.quote.amountUSD).split(".");
+  const limit = option.productType === "SHARE" ? t.value.store.trialCreditLimitShare : t.value.store.trialCreditLimitDevice;
+  return { productNo: option.productNo, limit, whole, fraction: fraction === undefined ? "" : `.${fraction}`,
+    ariaLabel: `${t.value.store.buyWithTrialCredit} · ${limit} · $${whole}${fraction === undefined ? "" : `.${fraction}`}` };
+});
+function openTrialCredit() {
+  // The trial detail chooses this product from the query; that preselection is the trial-detail item's.
+  if (trialCreditEntry.value) navTo(`/pages/me/trial?product=${encodeURIComponent(trialCreditEntry.value.productNo)}`);
+}
 
 function dec() {
   if (qty.value > 1) qty.value -= 1;
@@ -566,18 +666,17 @@ function toggleFaq(i: number) {
 // product/qty resolve; cached deactivation and Uni unload also clear this page's CTA.
 const sticky = useStickyCTA();
 const stickyOwner = Symbol("store-detail");
-const stickyPageVisible = ref(true);
 sticky.activate(stickyOwner);
 function publishStickyCTA() {
     if (!stickyPageVisible.value || (remoteApiEnabled && catalogStatus.value !== "ready")) {
       sticky.hide(stickyOwner);
       return;
     }
-    if (!product.value || isLocked.value || purchaseUnavailable.value) {
+    if (!product.value || isLocked.value || (!ownTrialClaim.value && purchaseUnavailable.value)) {
       sticky.hide(stickyOwner);
       return;
     }
-    if (stockUnavailable.value) {
+    if (!ownTrialClaim.value && stockUnavailable.value) {
       sticky.show({
         href: `/pages/store/detail?id=${product.value.id}`,
         amount: `${priceText.value}`,
@@ -593,7 +692,7 @@ function publishStickyCTA() {
       if(!allowed){
         const warming = promotionStatus.value === 'loading' && canPreviewPromotion(activity.value) && !!activity.value?.productNos.includes(product.value.id);
         const label = warming ? activity.value?.eligibility === 'SIGN_IN_REQUIRED' ? t.value.promotion.signIn : t.value.store.cardBuyNow : t.value.promotion.unavailable;
-        sticky.show({href:'/pages/store/detail?id='+encodeURIComponent(product.value.id),amount:`${priceText.value}`,amountSubtext:warming ? isShare.value ? undefined : `${t.value.bundle.estimatedDaily}: $${dailyYieldText.value}` : t.value.promotion.disabledNote,buttonLabel:label,disabled:true,showTabBar:false},stickyOwner);
+        sticky.show({href:'/pages/store/detail?id='+encodeURIComponent(product.value.id),amount:`${priceText.value}`,amountSubtext:warming ? dailyEstimateLine.value : t.value.promotion.disabledNote,buttonLabel:label,disabled:true,showTabBar:false},stickyOwner);
         return;
       }
       if(activity.value?.eligibility==='SIGN_IN_REQUIRED'){
@@ -601,37 +700,45 @@ function publishStickyCTA() {
         return;
       }
     }
-    if (remoteApiEnabled && (eligibility.value.status !== "ready" || purchaseEligibilityMessage.value === "error")) {
+    if (ownTrialBlock.value || (!ownTrialClaim.value && remoteApiEnabled
+        && (eligibility.value.status !== "ready" || purchaseEligibilityMessage.value === "error"))) {
+      const original = ownTrialOriginal.value;
+      const continuing = original?.kind === "EXTERNAL" && original.status === "AWAITING_PAYMENT" ? original : null;
+      const checkingBalance = original?.kind === "BALANCE" && original.status === "PROCESSING";
       sticky.show({
-        href: `/pages/store/detail?id=${product.value.id}`,
-        amount: `${priceText.value}`,
-        buttonLabel: eligibility.value.status === "loading" || eligibility.value.status === "idle"
-          ? t.value.store.purchaseEligibilityLoading
-          : t.value.store.cardBuyNow,
-        disabled: true,
+        href: continuing ? originalTrialCheckoutHref(continuing) : `/pages/store/detail?id=${product.value.id}`,
+        // Beside the lock note the catalog price would read as the amount of that payment, also when it is for another device.
+        amount: ownTrialPaymentLocked.value ? undefined : `${priceText.value}`,
+        // Loading and silent recovery read the same to the user: the reason sits above the disabled button (03 §3.1, 04 §4.0).
+        // A balance result still being read has nothing to press: the bar is the lone status capsule, as on trial detail and checkout.
+        status: checkingBalance ? trialPurchaseCopy.value.coConfirming : undefined,
+        note: checkingBalance ? undefined : ownTrialBlock.value || t.value.store.purchaseEligibilityLoading,
+        buttonLabel: checkingBalance ? undefined : continuing ? t.value.orders.pendingContinue : t.value.store.cardBuyNow,
+        disabled: !continuing,
         showTabBar: false,
       }, stickyOwner);
       return;
     }
-    if (remoteApiEnabled && !eligibility.value.eligible) {
+    if (!ownTrialClaim.value && remoteApiEnabled && !eligibility.value.eligible) {
       const quotaDepleted = purchaseEligibilityMessage.value === "quotaDepleted";
       sticky.show({
         // A rank-only product has no quota tier; take the user to rank progression.
         href: quotaDepleted ? `/pages/store/detail?id=${product.value.id}` : purchaseEligibilityUnlockHref(eligibility.value.snapshot!, product.value.id),
         amount: `${priceText.value}`,
-        amountSubtext: quotaDepleted
-          ? t.value.store.purchaseEligibilityQuotaDepleted
-          : t.value.store.purchaseEligibilityIneligible,
-        buttonLabel: quotaDepleted
-          ? t.value.store.purchaseEligibilityQuotaDepleted
-          : t.value.store.gateLockedCta,
+        // Quota used up: the reason sits above the disabled button and the button keeps its short label (03 §3.1, §3.4).
+        // The monthly allowance (F4B) and the sale allowance (E1) each say which one ran out.
+        note: quotaDepleted
+          ? monthlyQuotaExhausted(eligibility.value.snapshot) ? t.value.store.purchaseMonthlyQuotaDepleted : t.value.store.purchaseEligibilityQuotaDepleted
+          : undefined,
+        amountSubtext: quotaDepleted ? undefined : t.value.store.purchaseEligibilityIneligible,
+        buttonLabel: quotaDepleted ? t.value.store.cardBuyNow : t.value.store.gateLockedCta,
         disabled: quotaDepleted,
         showTabBar: false,
       }, stickyOwner);
       return;
     }
     // Purchase gate blocks → CTA routes to /team/quota with locked label, not checkout.
-    if (purchaseGate.value.blocked) {
+    if (!ownTrialClaim.value && purchaseGate.value.blocked) {
       sticky.show({
         href: `/pages/team/quota?product=${encodeURIComponent(product.value.id)}`,
         amount: `${priceText.value}`,
@@ -645,30 +752,23 @@ function publishStickyCTA() {
       }, stickyOwner);
       return;
     }
-    if (maxQuantity.value === 0) {
-      sticky.show({ href: '/pages/me/devices', amount: priceText.value,
-        amountSubtext: t.value.promotion.capacityUnavailable, buttonLabel: t.value.home.fleetManage, showTabBar: false }, stickyOwner);
-      return;
-    }
     sticky.show({
-      href: isShare.value || activityId.value || voucherContext.value.voucherId || qty.value > 1 ? promotionCheckoutHref([{productNo:product.value.id,quantity:qty.value}],activityId.value,voucherContext.value) : `/pages/store/checkout?product=${product.value.id}`,
+      href: ownTrialClaim.value ? `/pages/store/checkout?product=${product.value.id}&source=trial`
+        : isShare.value || activityId.value || voucherContext.value.voucherId || qty.value > 1 ? promotionCheckoutHref([{productNo:product.value.id,quantity:qty.value}],activityId.value,voucherContext.value) : `/pages/store/checkout?product=${product.value.id}`,
       quantity: { value:qty.value,min:1,max:maxQuantity.value,decrease:dec,increase:inc },
       amount: `${priceText.value}`,
-      amountSubtext: isShare.value ? undefined : `${t.value.bundle.estimatedDaily}: $${dailyYieldText.value}`,
+      amountSubtext: dailyEstimateLine.value,
+      // With the trial-credit entry on this page, say once that this button is the plain full-price purchase (PLAN §2.3).
+      note: trialCreditEntry.value ? t.value.store.plainBuyNote
+        : trialConfirmationOption.value && !activityId.value && !voucherContext.value.voucherId
+          ? trialLifecycleCopy.value.resultConfirming : undefined,
       buttonLabel: t.value.store.cardBuyNow,
       showTabBar: false,
     }, stickyOwner);
 }
 watch(
-  [stickyPageVisible, catalogStatus, product, isShare, isLocked, purchaseUnavailable, stockUnavailable, priceText, dailyEarnText, purchaseGate, eligibility, purchaseEligibilityMessage,activityId,promotionStatus,promotionAvailable,activity,qty,maxQuantity,voucherContext],
+  [stickyPageVisible, catalogStatus, product, isShare, isLocked, purchaseUnavailable, stockUnavailable, priceText, dailyEarnText, dailyEstimateLine, purchaseGate, eligibility, purchaseEligibilityMessage,activityId,promotionStatus,promotionAvailable,activity,qty,maxQuantity,voucherContext,trialCreditEntry,trialConfirmationOption,ownTrialClaim,ownTrialBlock,ownTrialOriginal,ownTrialPaymentLocked],
   publishStickyCTA,
-  { immediate: true },
-);
-watch(
-  () => remoteApiEnabled && stickyPageVisible.value
-    && (eligibility.value.status === "error"
-      || eligibility.value.status === "ready" && purchaseEligibilityMessage.value === "error"),
-  (failed, wasFailed) => { if (failed && !wasFailed) toast.error(t.value.store.purchaseEligibilityError); },
   { immediate: true },
 );
 function showDetailStickyCTA() {
@@ -705,28 +805,6 @@ const heroCardStyle: CSSProperties = {
   background: "var(--v5-surface)",
   borderColor: "var(--v5-border)",
 };
-const ribbonStyle: CSSProperties = {
-  top: 0,
-  left: "16px",
-  padding: "3px 10px 4px",
-  background: "var(--v5-brand)",
-  color: "var(--v5-on-brand)",
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontVariantNumeric: "tabular-nums",
-  fontSize: "12px",
-  fontWeight: 500,
-  borderRadius: "0 0 6px 6px",
-  letterSpacing: "-0.005em",
-  zIndex: 2,
-  pointerEvents: "none",
-};
-const nameStyle: CSSProperties = {
-  fontFamily: "var(--font-v5)",
-  fontSize: "26px",
-  fontWeight: 600,
-  letterSpacing: "-0.024em",
-  color: "var(--v5-ink)",
-};
 const multBadgeStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontWeight: 600,
@@ -734,10 +812,6 @@ const multBadgeStyle: CSSProperties = {
   letterSpacing: "-0.024em",
   color: "var(--v5-brand-2)",
   whiteSpace: "nowrap",
-};
-const roiCardStyle: CSSProperties = {
-  padding: "var(--v5-space-4)",
-  background: "var(--v5-surface)",
 };
 const stepperStyle: CSSProperties = {
   borderRadius: "999px",
@@ -764,26 +838,6 @@ const qtyNumStyle: CSSProperties = {
   color: "var(--v5-ink)",
   letterSpacing: "-0.014em",
 };
-function roiCellStyle(index: number): CSSProperties {
-  return {
-    padding: "14px 16px",
-    borderRight: index % 2 === 0 ? "1px solid color-mix(in srgb, var(--v5-border) 50%, transparent)" : "none",
-  };
-}
-const roiLabelStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink-4)" };
-function roiValStyle(tone: "success" | "brand" | "ink"): CSSProperties {
-  const color =
-    tone === "success" ? "var(--v5-brand)" : tone === "brand" ? "var(--v5-brand)" : "var(--v5-ink)";
-  return {
-    fontFamily: "var(--font-v5)",
-    fontSize: "20px",
-    fontWeight: 600,
-    color,
-    letterSpacing: "-0.018em",
-    lineHeight: 1,
-    marginTop: "4px",
-  };
-}
 const trustCardStyle: CSSProperties = { padding: "var(--v5-space-4)" };
 const mediaStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
@@ -830,33 +884,65 @@ const faqQStyle: CSSProperties = {
 <style src="@/components/promotion/promotion.css"></style>
 <style scoped>
 .detail-summary { padding: var(--v5-space-5); }
-.detail-summary__name { display: block; overflow-wrap: anywhere; }
+/* The product name heads the detail hero: display-title role (10 §10.1, 26/34 600 at 390), -0.02em at 24px and up (01 §1.2). */
+.detail-summary__name { display: block; overflow-wrap: break-word; color: var(--v5-ink); font: var(--ui-type-display-title-weight) var(--ui-type-display-title)/var(--ui-type-display-title-lh) var(--font-v5); letter-spacing: -0.02em; }
+/* Chinese takes no negative tracking (01 §1.2). */
+:lang(zh) .detail-summary__name { letter-spacing: 0; }
 .detail-summary__tagline { display: block; margin-top: var(--v5-space-1); font-size: var(--ui-type-list-subtitle); line-height: var(--v5-type-body-s-lh); color: var(--v5-ink-3); }
+/* Trial-credit entry: an in-card info block (01 §1.3: 12 radius, surface-2) laid out as a list row (10 §10.3: 64 high),
+   title in the content-row list-title role, limit in the list-subtitle role, the quote as the card figure (10 §10.1, Montserrat
+   per 01 §1.2) with the currency sign and decimals in supporting ink, chevron in disabled ink (03 §3.5). No scale on press. */
+.detail-trial-credit { display: flex; align-items: center; gap: var(--v5-space-3); box-sizing: border-box; min-height: 64px; margin-top: var(--v5-space-4); padding: var(--v5-space-3) var(--v5-space-3) var(--v5-space-3) var(--v5-space-4); border-radius: 12px; background: var(--v5-surface-2); cursor: pointer; }
+.detail-trial-credit:active { opacity: .6; }
+.detail-trial-credit:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
+.detail-trial-credit__copy { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.detail-trial-credit__title { color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap: break-word; }
+.detail-trial-credit__note { color: var(--v5-ink-3); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); overflow-wrap: break-word; }
+.detail-trial-credit__amount { flex: none; color: var(--v5-ink); font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.detail-trial-credit__currency, .detail-trial-credit__fraction { color: var(--v5-ink-3); }
+.detail-trial-credit__currency { font-size: max(12px, .55em); }
+.detail-trial-credit__chevron { flex: none; color: var(--v5-ink-4); }
 .detail-sales-proof { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--v5-space-6); margin-top: var(--v5-space-5); }
 .detail-sales-stat { display: flex; flex-direction: column; gap: var(--v5-space-1); min-width: 0; }
 .detail-sales-stat--sold { color: var(--v5-success); }
 .detail-sales-stat--stock { align-items: flex-end; color: var(--v5-brand-2); text-align: right; }
 .detail-sales-stat__value-row { display: flex; align-items: center; gap: var(--v5-space-2); min-width: 0; }
 .detail-sales-stat__value-row svg { flex: none; }
-.detail-sales-stat__value { font-size: var(--v5-type-h3); font-weight: 600; line-height: var(--v5-type-h3-lh); overflow-wrap: anywhere; }
-.detail-sales-stat__label { color: var(--v5-ink-3); font: 400 var(--ui-type-list-subtitle)/var(--v5-type-body-s-lh) var(--font-v5); overflow-wrap: anywhere; }
-.detail-sales-stat__status { font: 500 var(--ui-type-list-subtitle)/var(--v5-type-h3-lh) var(--font-v5); overflow-wrap: anywhere; }
-.detail-sales-stat:only-child { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }
+.detail-sales-stat__value { font-size: var(--ui-type-metric-value); font-weight: var(--ui-type-metric-value-weight); line-height: var(--ui-type-metric-value-lh); overflow-wrap: break-word; }
+.detail-sales-stat__label { color: var(--v5-ink-3); font: 400 var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); overflow-wrap: break-word; }
+.detail-sales-stat__status { font: 500 var(--ui-type-list-subtitle)/var(--ui-type-metric-value-lh) var(--font-v5); overflow-wrap: break-word; }
+/* A lone sales figure spans the row but keeps the figure-over-label stack of the two-column layout. */
+.detail-sales-stat:only-child { grid-column: 1 / -1; }
 .detail-compute-points { display: flex; align-items: flex-start; gap: 5px; margin-top: 14px; color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); }
 .detail-compute-points svg { flex: none; margin-top: 2px; }
 .detail-compute-points__value { margin: 0 2px; color: var(--v5-ink-2); font-family: var(--font-metric); font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.share-returns { padding: var(--v5-space-5); }
-.share-returns__title { display: block; font: 600 var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); color: var(--v5-ink); }
-.share-returns__description { display: block; margin-top: var(--v5-space-1); font: 400 var(--v5-type-body-s)/var(--v5-type-body-s-lh) var(--font-v5); color: var(--v5-ink-3); }
-.share-returns__metrics { display: flex; flex-direction: column; gap: var(--v5-space-3); margin: var(--v5-space-5) 0; }
-.share-returns__row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--v5-space-3); }
-.share-returns__currency { flex: none; font: 500 var(--v5-type-body-s)/var(--v5-type-body-s-lh) var(--font-v5); color: var(--v5-ink-2); }
-.share-returns__value { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: var(--v5-space-1); min-width: 0; font-size: var(--v5-type-card-title); font-weight: 600; line-height: var(--v5-type-card-title-lh); color: var(--v5-brand); text-align: right; }
-.share-returns__value text { white-space: nowrap; }
-.share-returns__unavailable { font: 400 var(--v5-type-body-s)/var(--v5-type-body-s-lh) var(--font-v5); color: var(--v5-ink-3); }
-.share-returns__note { display: block; padding-top: var(--v5-space-3); border-top: 1px solid var(--v5-border); font: 400 var(--v5-type-caption)/var(--v5-type-caption-lh) var(--font-v5); color: var(--v5-ink-3); }
+/* Estimated returns: content card, 16px inset (01 §1.3), role variables only (10 §10.1). Two text weights and three
+   sizes per card (10 §10.1): the title takes the subheading role (15, 500), figures the list-title size in JetBrains
+   Mono like row prices (15, 500), text 400 at 13/12. Field names in supporting ink (01 §1.1.1 rule 1); the daily USDT
+   figure is the card's one brand figure (rule 4). A detail opened from an activity is an activity page: no card (04 §4.6). */
+.detail-returns { padding: var(--ui-space-inset); }
+.detail-returns__title { display: block; color: var(--v5-ink); font: var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); }
+.detail-returns__description { display: block; margin-top: var(--v5-space-1); color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.detail-returns__rows { display: flex; flex-direction: column; gap: var(--v5-space-3); margin: var(--v5-space-4) 0; }
+.detail-returns__row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--v5-space-3); }
+.detail-returns__label { flex: none; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.detail-returns__value { display: flex; flex-wrap: wrap; justify-content: flex-end; min-width: 0; color: var(--v5-ink); text-align: right; font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-metric); font-variant-numeric: tabular-nums; }
+/* A range breaks only at its dash, never inside a figure. */
+.detail-returns__value text { white-space: nowrap; }
+.detail-returns__value--key { color: var(--v5-brand); }
+/* A unit under a 30px figure takes the supporting-numeral role in supporting ink (01 §1.2). */
+.detail-returns__unit { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.detail-returns__note { display: block; padding-top: var(--v5-space-3); border-top: 1px solid var(--v5-border); color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
 /* One outer corner clip; the catalog image and its pedestal keep their full size. */
 .detail-hero :deep(.detail-product-render) { border-radius:0 !important; }
+/* The trial-credit entry stays clear of the purchase tray: the art gives up the height the screen lacks, down to 216px,
+   and down to 184px when less than 700px is visible (04 商城入口). 463 = header, name block with the entry and the tray
+   with its note; Chinese needs 441. Lite has no native status bar above its header, so both sit 47px under the App's
+   510/488, which still leaves the three-line Russian entry 16px above the tray at 384×686.
+   The clamp() is the floor: 216px, stepping to 184px below a 699px visible height.
+   No custom property: a dvh value inside one would void the vh fallback where dvh is unsupported. */
+.detail-hero--credit :deep(.detail-product-render) { max-height:max(clamp(184px, calc(184px + (100vh - 699px) * 1000), 216px), calc(100vh - 463px)); max-height:max(clamp(184px, calc(184px + (100dvh - 699px) * 1000), 216px), calc(100dvh - 463px)); }
+:lang(zh) .detail-hero--credit :deep(.detail-product-render) { max-height:max(clamp(184px, calc(184px + (100vh - 699px) * 1000), 216px), calc(100vh - 441px)); max-height:max(clamp(184px, calc(184px + (100dvh - 699px) * 1000), 216px), calc(100dvh - 441px)); }
 .detail-hero :deep(.detail-product-render > [aria-hidden]:not(:first-child)) {
   background:linear-gradient(to top, var(--v5-content-surface) 0%, color-mix(in srgb, var(--v5-content-surface) 60%, transparent) 50%, transparent 100%) !important;
 }

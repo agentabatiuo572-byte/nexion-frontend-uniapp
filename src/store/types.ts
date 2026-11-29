@@ -1,3 +1,4 @@
+import type { PendingDeviceReplacement, SlotReplacementTiming } from "@/api/device-e3-api";
 import type { GpuTier, GpuTierId, WithdrawalRiskRoute } from "./config-types";
 import type { EntrySurface } from "@/lib/entry-surface";
 import type { TaskExecutionMetadata } from "@/api/task-assignment-api";
@@ -71,8 +72,10 @@ export interface CompletedTask extends CurrentTask {
 
 export interface Device {
   id: string;
+  instanceNo?: string;
   /** Exact owned SKU from the canonical fleet; retained separately from its display family. */
   productCode?: string;
+  imageUrl?: string;
   /** Explicit device target fact; absent on legacy rows. */
   monthlyTargetActive?: boolean;
   /** Server CAS version. Remote mutations must send this exact value. */
@@ -111,6 +114,8 @@ export interface Device {
   // degradation curve in lib/store/device-lifecycle.ts. Cloud Share / phone are
   // exempt from degradation (compute is rented or co-located).
   purchasedAt: number; // epoch ms
+  /** Original fleet purchase time, before the display fallback. */
+  serverPurchasedAt?: number | null;
   // Activation lifecycle (Sprint #146-1): null = purchased but inactive (not consuming a slot,
   // not contributing earnings/quest progress/promo variables);
   // number = epoch ms when user activated this device into one of the 6 slots.
@@ -137,6 +142,8 @@ export interface Device {
   // until tick() sees currentTask transition complete → triggers deactivation.
   // Cleared by activateDevice() and by tick() after auto-deactivation fires.
   pendingDeactivate?: boolean;
+  replacement?: PendingDeviceReplacement;
+  slotReplacementTiming?: SlotReplacementTiming;
   status: DeviceStatus;
   // Live simulation state
   gpuUsage: number; // 0-100
@@ -430,9 +437,11 @@ export interface DepositRecord {
 // [FEAT-PAY02] ④ 银行轨意向单状态机(本文件只定形状;意向单生命周期动作归 A4)。
 export type DepositIntentStatus =
   | "awaiting_payment"
+  | "receipt_review"
   | "credited"
   | "expired"
   | "mismatch_review"
+  | "late_review"
   | "cancelled"
   | "return_pending";
 
@@ -440,6 +449,8 @@ export type DepositIntentStatus =
 export interface DepositIntent {
   /** server mint `DP-YYYYMMDD-NNNN`(与链上同号段)。 */
   intentId: string;
+  /** Exact server correlation for an unconfirmed bank create. */
+  createIdempotencyKey?: string;
   /** 用户输入;≥ $10 等值,≤ 单笔上限 $5,000(D1 可配)。 */
   usdtAmount: number;
   /** 下单锁定牌价([FEAT-PAY03] quoteRate);单上恒定,后续调价不影响在途单。 */
@@ -511,7 +522,7 @@ export interface AppState {
   // FEAT-DEV02 upgrade trade-in — there is deliberately NO dedicated store
   // action: the checkout persist block composes it atomically (debit net →
   // remove old device → createOrder{tradeInCredit, tradeInDeviceId} → bill).
-  // Credit = computeTradeInCredit(paidPriceUsdt, cumulativeEarningsUsdt,
+  // Credit = computeTradeInCredit(sourceCurrentPriceUsdt, cumulativeEarningsUsdt,
   // targetPrice) — checkout-only, NEVER credited to balance. Production:
   // POST /api/orders carries tradeInDeviceId; server re-computes the credit
   // and retires the device in the same transaction.

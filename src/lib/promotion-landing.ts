@@ -1,13 +1,16 @@
-import type { PublicPromotion, PublicRewardSpec } from '@/api/promotion-contracts';
+import type { PublicPromotion, PublicRewardSpec, Quote } from '@/api/promotion-contracts';
 import { parseServerTimestamp } from '@/api/server-time';
 import type { Messages } from '@/i18n/messages/en';
 import { fmt } from '@/i18n/format';
-import { sessionVault } from '@/api/runtime';
+import { landingCopy } from '@/i18n/promotion-landing';
+import { ambassadorCount } from '@/i18n/ambassador';
+import { remoteApiEnabled, sessionVault } from '@/api/runtime';
 import { getProduct } from '@/mock/products';
 import { getProductMedia } from '@/lib/product-media';
 import { isLiteProduct } from '@/lib/lite-scope';
-import { productCatalogState } from '@/store/product-catalog';
-import { displayDeadline, localized, rewardAmount, rewardSummary } from './promotion-display';
+import { productCatalogPresentation, productCatalogState } from '@/store/product-catalog';
+import { displayDeadline, localized, rewardAmount } from './promotion-display';
+import { productDisplayName } from './product-display-name';
 
 /** Purchase offers with a dedicated landing page; other templates keep the store entry. */
 export type LandingKind = 'gift' | 'first' | 'repurchase';
@@ -17,6 +20,11 @@ export function landingKind(activity: Pick<PublicPromotion, 'template'>): Landin
 export function promotionLandingHref(activityId: string): string {
   return '/pages/events/promotion-detail?id=' + encodeURIComponent(activityId);
 }
+/** Every running template has its own activity page; referral and bundle join the purchase offers. */
+export type ActivityPageKind = LandingKind | 'referral' | 'bundle';
+export function activityPageKind(activity: Pick<PublicPromotion, 'template'>): ActivityPageKind | null {
+  return landingKind(activity) ?? (activity.template === 'DIRECT_REFERRAL' ? 'referral' : activity.template === 'MULTI_PRODUCT' ? 'bundle' : null);
+}
 
 // The store catalog is read for a signed-in session only. Anonymous visitors get the
 // bundled artwork for a known SKU and no catalog name or price.
@@ -25,11 +33,17 @@ function catalogReady(): boolean {
   return (productCatalogState.status === 'ready' || (productCatalogState.status === 'loading' && productCatalogState.serverCanonical)) && !!sessionVault.read();
 }
 export function landingProduct(sku: string) {
-  return catalogReady() ? getProduct(sku) : undefined;
+  if (!catalogReady()) return undefined;
+  return remoteApiEnabled ? productCatalogPresentation.value?.products.find(product => product.id === sku) : getProduct(sku);
 }
 /** Lite never offers a phone for a new purchase; identity is the catalog product or, without a session, the SKU. */
 export function landingProductNos(activity: Pick<PublicPromotion, 'productNos'>): string[] {
   return activity.productNos.filter(sku => isLiteProduct(landingProduct(sku) ?? { id: sku }));
+}
+/** A fresh Lite quote must be rejected whole when it includes a phone gift. */
+export function quoteIncludesPhoneGift(quote: Pick<Quote, 'expectedRewards'>): boolean {
+  return quote.expectedRewards.some(({ reward }) => reward.type === 'DEVICE'
+    && !isLiteProduct(getProduct(reward.giftProductNo) ?? { id: reward.giftProductNo }));
 }
 /** Lite presentation of a campaign: phone products and rules that sell or give a phone are dropped (explicit identity). A campaign
  *  whose products or rules were all phones returns null and is not shown on the web. */
@@ -47,25 +61,26 @@ export function litePromotion<T extends Pick<PublicPromotion, 'productNos' | 're
     ? activity : { ...activity, productNos, rewardRules, bannerImageUrl: null };
 }
 export function landingProductImage(sku: string): string | undefined {
-  return catalogReady() ? getProduct(sku)?.imageUrl : getProductMedia(sku)?.src;
+  return getProductMedia(sku)?.src;
 }
-export function landingProductName(activity: PublicPromotion, sku: string): string {
+/** Use the published name for this exact product, including on signed-out pages. */
+export function landingProductName(activity: PublicPromotion, sku: string, language: string, frozenName?: string | null): string {
   const gift = activity.rewardRules.flatMap(rule => [rule.buyerReward, rule.inviterReward])
     .find(reward => reward?.type === 'DEVICE' && reward.giftProductNo === sku);
-  return landingProduct(sku)?.name ?? gift?.disclosure.deviceName ?? sku;
+  return productDisplayName(sku, landingCopy(language).deviceFallback, frozenName || gift?.disclosure.deviceName);
 }
 
 // An order discount lowers the order total at checkout; it is never credited as a USDT reward.
 export type RewardParts = { amount: string; unit: string; asset: 'UVT' | 'USDT' | 'DEVICE' | 'DISCOUNT' };
-export function rewardParts(activity: PublicPromotion, reward: PublicRewardSpec): RewardParts {
-  if (reward.type === 'DEVICE') return { amount: String(reward.quantity), unit: reward.disclosure.deviceName ?? landingProductName(activity, reward.giftProductNo), asset: 'DEVICE' };
-  // Whole amounts drop the ".00"; any other fraction stays as published.
-  const amount = rewardAmount(reward).replace(/\.00$/, '');
+export function rewardParts(activity: PublicPromotion, reward: PublicRewardSpec, language: string): RewardParts {
+  if (reward.type === 'DEVICE') return { amount: String(reward.quantity), unit: landingProductName(activity, reward.giftProductNo,
+    language, reward.disclosure.deviceName), asset: 'DEVICE' };
+  const amount = rewardAmount(reward);
   return reward.type === 'UVT' ? { amount, unit: 'UVT', asset: 'UVT' } : { amount, unit: 'USDT', asset: reward.type === 'DISCOUNT_USDT' ? 'DISCOUNT' : 'USDT' };
 }
 export function rewardPartsText(parts: RewardParts, copy: Pick<Messages['promotion'], 'orderDiscount'>): string {
   if (parts.asset === 'DEVICE') return `${parts.unit} × ${parts.amount}`;
-  return parts.asset === 'DISCOUNT' ? `${copy.orderDiscount} · ${parts.amount} ${parts.unit}` : `${parts.amount} ${parts.unit}`;
+  return parts.asset === 'DISCOUNT' ? `${copy.orderDiscount} · ${parts.amount}\u00a0${parts.unit}` : `${parts.amount}\u00a0${parts.unit}`;
 }
 
 /** Remaining days use the published clock of the same read, never the device date. */
@@ -106,11 +121,20 @@ export function promotionRepurchaseInterval(activity: PublicPromotion | null) {
 }
 
 /** Rule summaries and terms for the shared PromotionTerms sheet. */
-export function promotionTermsRules(activity: PublicPromotion, copy: Messages['promotion'], productName: (sku: string) => string) {
-  return activity.rewardRules.map(rule => {
+export function promotionTermsRules(activity: PublicPromotion, copy: Messages['promotion'], productName: (sku: string) => string, language: string) {
+  const landing = landingCopy(language);
+  const rules = activity.rewardRules.map(rule => {
     const rewards = [rule.buyerReward, rule.inviterReward].filter((reward): reward is NonNullable<typeof reward> => !!reward);
-    return { id: rule.ruleId, text: productName(rule.productNo) + ' · ' + copy.rulePer + ' ' + rule.minBuyQty + ' · ' + (rule.repeatMode === 'PER_GROUP' ? copy.perGroup : copy.oncePerOrder) + '\n' + rewards.map(reward => (reward.beneficiaryRole === 'BUYER' ? copy.buyer : copy.inviter) + ' · ' + rewardSummary(reward, copy, reward.disclosure.deviceName)).join(' / ') + '\n' + [rule.maxGroups.mode === 'LIMITED' ? fmt(copy.orderRewardLimit, { n: rule.maxGroups.value }) : '', rule.maxGroupsPerPerson.mode === 'LIMITED' ? fmt(copy.personRewardLimit, { n: rule.maxGroupsPerPerson.value }) : ''].filter(Boolean).join(' · ') };
+    return { id: rule.ruleId, text: productName(rule.productNo) + ' · ' + copy.rulePer + ' ' + rule.minBuyQty + ' · ' + (rule.repeatMode === 'PER_GROUP' ? copy.perGroup : copy.oncePerOrder) + '\n' + rewards.map(reward => (reward.beneficiaryRole === 'BUYER' ? copy.buyer : copy.inviter) + ' · ' + rewardPartsText(rewardParts(activity, reward, language), copy)).join(' / ') + '\n' + [rule.maxGroups.mode === 'LIMITED' ? ambassadorCount(landing.rewardLimitOrder, rule.maxGroups.value) : '', rule.maxGroupsPerPerson.mode === 'LIMITED' ? ambassadorCount(landing.rewardLimitPerson, rule.maxGroupsPerPerson.value) : ''].filter(Boolean).join(' · ') };
   });
+  return [...rules, ...firstPurchaseTermsRules(activity.firstPurchaseCondition, language)];
+}
+
+export function firstPurchaseTermsRules(condition: PublicPromotion['firstPurchaseCondition'], language: string) {
+  if (!condition) return [];
+  const landing = landingCopy(language);
+  const mode = condition.mode === 'FIRST_ELIGIBLE_UNIT' ? landing.firstPurchaseByUnit : landing.firstPurchaseByOrder;
+  return [{ id: 'first-purchase', prose: true, text: condition.restoreAfterRefund ? mode + '\n' + landing.firstPurchaseRefund : mode }];
 }
 export function promotionTermsText(activity: PublicPromotion, copy: Messages['promotion'], language: string): string {
   return [localized(activity.terms, language), copy.deadline + ' · ' + displayDeadline(activity.endsAt, language)].join('\n\n');

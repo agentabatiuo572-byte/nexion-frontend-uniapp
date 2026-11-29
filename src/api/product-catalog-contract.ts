@@ -1,5 +1,7 @@
+import { parseEstimateRange } from "./estimate-range";
+import { parseProductNo } from "@/lib/product-number";
 import { isLiteProduct } from "@/lib/lite-scope";
-import type { Product, ProductTaskLevel, PurchaseGate } from "@/mock/products";
+import type { Product, ProductBadgeKind, ProductSeriesCode, ProductTaskLevel, PurchaseGate } from "@/mock/products";
 import type { PhaseId } from "@/store/product-phase";
 
 export type CatalogProduct = Product;
@@ -9,6 +11,7 @@ export interface ProductCatalogSnapshot {
   serverCanonical: true;
   revision: string | null;
   products: CatalogProduct[];
+  publishedProductIds: string[];
   sourceEnvironment: "PRODUCTION";
   runId: "";
 }
@@ -21,12 +24,16 @@ export class ProductCatalogContractError extends Error {
 }
 
 const TIERS = new Set<Product["tier"]>(["Entry", "Pro", "Flagship", "Share"]);
+const SERIES_CODES = new Set<ProductSeriesCode>(["S1", "PRO", "PRO_V2", "RACK_P1", "RACK_P2", "CLOUD_SHARE"]);
 const PHASES = new Set<PhaseId>(["P1", "P2", "P3", "P4", "P5", "P6"]);
 const LIFECYCLES = new Set<NonNullable<Product["status"]>>(["active", "legacy"]);
 const GATE_MODES = new Set<PurchaseGate["mode"]>(["all", "either"]);
 const GATE_PERIODS = new Set<NonNullable<PurchaseGate["quotaPeriod"]>>(["month", "lifetime"]);
 const PRODUCT_TYPES = new Set<NonNullable<Product["productType"]>>(["DEVICE", "SHARE"]);
 const INVENTORY_MODES = new Set<NonNullable<Product["inventoryMode"]>>(["FINITE", "UNLIMITED"]);
+const BADGE_KINDS = new Set<ProductBadgeKind>([
+  "recommended", "bestSeller", "trending", "upgradePick", "flagship", "lowBarrier", "custom",
+]);
 const TASK_LEVELS: readonly ProductTaskLevel[] = [1, 2, 3, 4];
 
 function invalid(): never {
@@ -53,6 +60,18 @@ function optionalString(value: unknown): string | undefined {
   if (value === null || value === undefined || value === "") return undefined;
   if (typeof value !== "string") return invalid();
   return value;
+}
+
+function seriesCode(value: unknown): ProductSeriesCode | null {
+  if (value == null) return null;
+  if (!SERIES_CODES.has(value as ProductSeriesCode)) return invalid();
+  return value as ProductSeriesCode;
+}
+
+function badgeKind(value: unknown): Product["badgeKind"] {
+  if (value === null || value === undefined) return value;
+  if (!BADGE_KINDS.has(value as ProductBadgeKind)) return invalid();
+  return value as ProductBadgeKind;
 }
 
 function finiteNumber(value: unknown, minimum = 0): number {
@@ -104,11 +123,10 @@ function displayString(value: unknown): string | undefined {
   return normalized || undefined;
 }
 
-function productMediaUrl(value: unknown): string | undefined {
-  const raw = optionalString(value);
-  if (!raw) return undefined;
+export function productMediaUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value) return undefined;
   try {
-    const parsed = new URL(raw);
+    const parsed = new URL(value);
     if ((parsed.protocol !== "http:" && parsed.protocol !== "https:")
       || parsed.username || parsed.password || parsed.hash) return undefined;
     return parsed.toString();
@@ -177,14 +195,21 @@ function product(value: unknown): CatalogProduct {
   const shareYieldMax = optionalNumber(source.shareYieldMax);
   if (productType === "SHARE" && ((shareYieldMin === undefined) !== (shareYieldMax === undefined)
     || (shareYieldMin !== undefined && (shareYieldMin <= 0 || shareYieldMax! < shareYieldMin)))) return invalid();
+  const usdtRange = parseEstimateRange(source.dailyEstimateLowUsdt, source.dailyEstimateHighUsdt);
+  // UVT range field names are provisional until backend B75-BE-02 ships.
+  const nexRange = parseEstimateRange(source.dailyEstimateLowNex, source.dailyEstimateHighNex);
   const taskLevels: unknown[] = Array.isArray(source.taskLevels) ? source.taskLevels : [];
 
   return {
-    id: nonEmptyString(source.id),
+    id: parseProductNo(nonEmptyString(source.id)) ?? invalid(),
     name: nonEmptyString(source.name),
+    storeSortRank: optionalInteger(source.storeSortRank),
     tier: tier as Product["tier"],
+    seriesCode: seriesCode(source.seriesCode),
+    seriesRepresentative: source.seriesRepresentative === undefined ? false : booleanValue(source.seriesRepresentative),
     tagline: requiredString(source.tagline),
     badge: optionalString(source.badge),
+    badgeKind: badgeKind(source.badgeKind),
     gpu: displayString(source.gpu),
     vram: displayString(source.vram),
     hashRate: optionalString(source.hashRate),
@@ -199,13 +224,17 @@ function product(value: unknown): CatalogProduct {
     dailyEarn: finiteNumber(source.dailyEarn),
     dailyEarnNEX: finiteNumber(source.dailyEarnNEX),
     monthlyEstimateUsdt: optionalEstimate(source.monthlyEstimateUsdt),
-    dailyEstimateLowUsdt: optionalEstimate(source.dailyEstimateLowUsdt),
-    dailyEstimateHighUsdt: optionalEstimate(source.dailyEstimateHighUsdt),
+    dailyEstimateLowUsdt: usdtRange?.low,
+    dailyEstimateHighUsdt: usdtRange?.high,
+    dailyEstimateLowNex: nexRange?.low,
+    dailyEstimateHighNex: nexRange?.high,
     shareYieldMin,
     shareYieldMax,
     computePoints: optionalInteger(source.computePoints),
     price: finiteNumber(source.price, Number.EPSILON),
     sold: integer(source.sold),
+    // Absent on catalogues that predate the per-product switch: the live-activity overlay stays on.
+    liveActivityVisible: source.liveActivityVisible === undefined ? true : booleanValue(source.liveActivityVisible),
     imageUrl: productMediaUrl(source.imageUrl),
     videoUrl: productMediaUrl(source.videoUrl),
     productType,
@@ -233,12 +262,14 @@ export function parseProductCatalogPayload(payload: unknown): ProductCatalogSnap
   if (catalogSource !== "nx_product" || source.sourceEnvironment !== "PRODUCTION" || source.runId !== "") {
     return invalid();
   }
+  const publishedProducts = source.products.map(product);
   return {
     source: catalogSource,
     serverCanonical: true,
     sourceEnvironment: "PRODUCTION",
     runId: "",
     revision: source.revision as string | null,
-    products: source.products.map(product).filter(isLiteProduct),
+    products: publishedProducts.filter(isLiteProduct),
+    publishedProductIds: publishedProducts.map(({ id }) => id),
   };
 }

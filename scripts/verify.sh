@@ -417,7 +417,6 @@ const insetSource=/safe-area-inset-bottom|--nx-overlay-(?:safe-bottom|bottom)/;
 const SAFE_AREA_EXEMPT=[
   ["src/components/support/conversation-thread.vue",".nx-conv-composer"],
   ["src/components/support/conversation-thread.vue",".nx-conv-recovery-actions"],
-  ["src/components/support/conversation-thread.vue",".nx-conv-closedbar"],
   ["src/pages/daily/daily.vue",".dly"],
   ["src/pages/learn/course.vue",".learning-course"],
   ["src/pages/me/goals.vue",".growth-goals"],
@@ -890,8 +889,12 @@ if grep -rqE 'WELCOME_GIFT_USDT|WELCOME_GIFT_NEX' src/ 2>/dev/null; then
 else
   ok "SPEC-7 no local gift amount constants (config-derived)"
 fi
-sentinel_present "SPEC-7 gift copy parameterized (zh)" src/i18n/messages/zh.ts '\{usd\}( |\\u00A0)USDT \+ \{nex\}( |\\u00A0)UVT'
-sentinel_present "SPEC-7 gift copy parameterized (en)" src/i18n/messages/en.ts '\{usd\}( |\\u00A0)USDT \+ \{nex\}( |\\u00A0)UVT'
+sentinel_present "SPEC-7 gift copy parameterized (zh)" src/i18n/messages/zh.ts '^[[:space:]]*claimCta: "[^"]*\{gift\}[^"]*"'
+sentinel_present "SPEC-7 gift copy parameterized (en)" src/i18n/messages/en.ts '^[[:space:]]*claimCta: "[^"]*\{gift\}[^"]*"'
+sentinel_present "SPEC-7 gift copy formats configured amounts" src/pages/ref/code.vue 'formatAmount\(giftUsdt\.value, "full"\).*formatAmount\(giftNex\.value, "full"\)'
+sentinel_present "SPEC-7 gift copy includes positive USDT" src/pages/ref/code.vue 'if \(giftUsdt\.value > 0\) parts\.push\(.*label: "\$" \+ usdt'
+sentinel_present "SPEC-7 gift copy includes positive UVT" src/pages/ref/code.vue 'if \(giftNex\.value > 0\) parts\.push\(.*label: nex \+ "\\u00A0UVT"'
+sentinel_present "SPEC-7 gift copy inserts amount labels into CTA" src/pages/ref/code.vue 'fmt\(t\.value\.ref\.claimCta, \{ gift: giftParts\.value\.map\(\(part\) => part\.label\)\.join\(" \+ "\) \}\)'
 sentinel_present "SPEC-7 settle reads live cluster (R5)" src/store/app.ts 'evaluateAccountCluster\(accountKey\.value\)'
 sentinel_present "SPEC-7 settle buckets earnings" src/store/app.ts 'bucketUserEarnings'
 # 【z1 判决 C · 假绿清理】原「settle journals ×2」「settle applies release engine」三门
@@ -2106,16 +2109,13 @@ trial02_machine_invariants() {
 }
 trial02_machine_invariants
 
-# 哨兵D:试用价双源等值 —— checkout 促销折扣行算自 trial-config.trialPriceUSD,
-# 结算基数用商品目录 products[trialProductId].price;后台独立改任意一边即静默
-# 脱节。运行时不耦合(生产 = 两张后端表),mock 侧焊值 parity 机器门;提取失败
-# (字段/商品被删、指针悬空)同样转红,不允许「找不到 = 静默全过」。
+# 哨兵D:试用设备保持领取锁价，其他设备走商城现价，同一笔转购绑定同一款的报价和版本。
 trial02_price_parity() {
   local out
   if out=$("$NODE_BIN" scripts/selfcheck-trial-price-parity.mjs 2>&1); then
-    ok "TRIAL02 trial price dual-source parity: $out"
+    ok "TRIAL02 trial quote identity and claim price: $out"
   else
-    bad "TRIAL02 trial price dual-source parity broken"
+    bad "TRIAL02 trial SKU quote or claim price drift"
     echo "$out" | sed 's/^/        /'
   fi
 }

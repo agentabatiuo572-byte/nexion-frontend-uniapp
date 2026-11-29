@@ -5,21 +5,29 @@ import { readFile, stat } from 'node:fs/promises';
 import { handlesWithdrawalRequest, restoreDemoWithdrawalOrders, seedWithdrawalRecovery, withdrawalRecoveryResponse } from './lib/prototype-demo-withdraw-recovery.mjs';
 import { installFormalProbeSession } from './lib/formal-probe-session.mjs';
 import { demoDefaults, demoFixture, demoFleetFacts, demoOptions, demoProducts, initializeDemoPreviewAccount, setDemoPromotionReward } from './lib/prototype-demo-data.mjs';
+import { seedDemoDayOneClaim, selectDemoDayOneAccount } from './lib/prototype-demo-day-one.mjs';
 import { previewInterfaceLanguages, updatePreviewHomeDisplay } from './lib/design-review-fixture.mjs';
-import { initializeDemoWalletHistory, initializeLegacyStreakSavers, seedDemoRewardClawback } from './lib/prototype-demo-wallet.mjs';
+import { demoChainDepositAddress, demoChainDepositPolicyFee, demoWalletUsdt, initializeDemoWalletHistory, initializeLegacyStreakSavers, postDemoWalletEntries, recordDemoChainDeposit, seedDemoRewardClawback } from './lib/prototype-demo-wallet.mjs';
 import { removeUnreservedLongBankOrder, seedLongBankOrder } from './lib/prototype-demo-bank.mjs';
 import { disabledLongOptions, normalizeDemoLongContent } from './lib/prototype-demo-long-content.mjs';
 import { restoreDemoBankWithdrawals, updateDemoBankWithdrawals } from './lib/prototype-demo-secondary.mjs';
-import { initializeDemoH4State, seedDemoH4Gift, setDemoH4PromotionTiming, setDemoH4Scene } from './lib/prototype-demo-events.mjs';
+import { beginDelayedDemoH4EventCommand, demoH4EventCommandResponse, initializeDemoH4State, seedDemoH4Gift, setDemoH4PromotionTiming, setDemoH4Scene } from './lib/prototype-demo-events.mjs';
 import { ambassadorBinaryRoute, ambassadorBinaryResponse } from './lib/prototype-demo-ambassador.mjs';
 import { createPrototypeMessages } from './lib/prototype-message-demo.mjs';
-import { setTransferSampleOutcome } from './lib/prototype-demo-support.mjs';
+import { restoreSupportConversationNumbers, setTransferSampleOutcome, supportStateFor } from './lib/prototype-demo-support.mjs';
 import { createPrototypeRealtime } from './lib/prototype-realtime.mjs';
+import { demoAccountId, demoPurchasingAccountId, previewAccountId, previewSelectedAccountId } from './lib/prototype-demo-identity.mjs';
+import { demoPaymentIntentMissing, demoPaymentScenario, selectDemoPaymentState } from './lib/prototype-demo-payment-mode.mjs';
 import { createAuthDemo } from './lib/prototype-demo-auth.mjs';
 import { createCheckoutFlowFixture } from './lib/checkout-flow-fixture.mjs';
 import { previewPurchaseCashier } from './lib/purchase-payment-preview-fixture.mjs';
 import { recordDemoTaskCancellation } from './lib/prototype-demo-auxiliary.mjs';
+import { createMeEntryDotsFixture } from './lib/me-entry-dots-fixture.mjs';
 import { createPaymentPinFlowFixture } from './lib/payment-pin-flow-fixture.mjs';
+import { applyDemoOrderTopupScene, demoOrderTopupResponse, planDemoOrderTopupScene } from './lib/prototype-demo-order-topup.mjs';
+import { demoTradeinRecovery, tradeinRecoveryStates } from './lib/prototype-demo-tradein-recovery.mjs';
+import { demoRankSalaryCommand, isRankSalaryCommand } from './lib/prototype-demo-rank-salary.mjs';
+import { createTrialLifecyclePreview } from './lib/trial-lifecycle-preview-fixture.mjs';
 const root=path.resolve(process.env.DEMO_BUILD_ROOT||path.join(import.meta.dirname,'../dist/build/h5'));
 const port=Number(process.env.DEMO_PORT||5190);
 const state=structuredClone(demoDefaults),routes=[],init=[];
@@ -27,6 +35,7 @@ const state=structuredClone(demoDefaults),routes=[],init=[];
 if(process.env.DEMO_STATE_FILE){
   const saved=JSON.parse(await readFile(process.env.DEMO_STATE_FILE,'utf8')).state;
   Object.assign(state,saved,{walletLegacySeed:saved.walletLegacySeed??!saved.walletMovements});
+  restoreSupportConversationNumbers(state);
   for(const assignment of Object.values(saved.cancelledReplacementAssignments??{})){
     for(const task of assignment.recentTasks){
       if(task.status==='CANCELLED')recordDemoTaskCancellation(state,assignment,task);
@@ -35,6 +44,7 @@ if(process.env.DEMO_STATE_FILE){
   delete state.cancelledReplacementAssignments;
 }
 const authDemo=createAuthDemo(state);
+const meEntryDots=createMeEntryDotsFixture(state);
 const startedAt=Date.now();
 normalizeDemoLongContent(state);
 const unreservedBankQuote=removeUnreservedLongBankOrder(state);
@@ -43,41 +53,69 @@ if(process.env.DEMO_STATE_FILE){
   restoreDemoBankWithdrawals(state,startedAt);
   initializeDemoH4State(state,startedAt);
   initializeLegacyStreakSavers(state);
-  if(state.computeTaskSnapshots)state.computeResumeAt=startedAt;
+  if(state.computeTaskSnapshots){
+    state.computeResumeAt=startedAt;
+    for(const {device} of Object.values(state.computeTaskSnapshots)){
+      if(device.productCode==='CLOUD-SHARE'&&device.deviceType==='CLOUD')device.deviceType='SHARE';
+    }
+  }
 }else state.catalogAvailableAt=startedAt;
 initializeDemoPreviewAccount(state,startedAt);
+if (state.dayOnePreviewSkuTarget === undefined) selectDemoDayOneAccount(state,startedAt);
 if(state.dataState==='empty')state.withdrawLimitState='open';
 else if(state.withdrawLimitState==='used')state.withdrawLimitCreatedAt??=startedAt;
 initializeDemoWalletHistory(state,state.previewFactsAt);
+seedDemoDayOneClaim(state,previewSelectedAccountId(state),startedAt);
 seedLongBankOrder(state,startedAt,unreservedBankQuote);
 let locale='zh';
+demoFleetFacts(new URL('http://127.0.0.1:'+port),locale,state);
 // Purchases need the payment PIN and order commands, so the preview models them
 // unless DEMO_CHECKOUT_FLOW=0.
 // Continue from an imported epoch, so the first scenario change never reuses it.
 let scenarioEpoch=state.scenarioEpoch??0;
-const checkoutFlow=process.env.DEMO_CHECKOUT_FLOW!=='0'?createCheckoutFlowFixture(state,()=>locale):null;
+const checkoutFlow=process.env.DEMO_CHECKOUT_FLOW!=='0'?createCheckoutFlowFixture(state,()=>locale,meEntryDots.orderProjection):null;
 // Keep trial wallet authorization available when the full checkout fixture is disabled.
 const trialPin=createPaymentPinFlowFixture();
 Object.assign(trialPin.state,{loggedIn:true,password:'246802',version:1});
 const fixtureFor=(url,request)=>{
   if(['/api/app/team/quota','/api/store/purchase-eligibility'].includes(url.pathname))checkoutFlow?.observePayments();
-  return demoFixture(url,locale,state,request);
+  return demoFixture(url,locale,state,{...request,originalTrialPurchase:checkoutFlow?.originalTrialPurchase});
 };
+const trialLifecycle=createTrialLifecyclePreview(state,(url,request,mode)=>{
+  if(state.trialReadState==='user-not-found')throw Object.assign(new Error('USER_NOT_FOUND'),{status:404});
+  if(mode==='rejected-unknown'&&url.pathname==='/api/trial/start'){
+    state.trialStartPhaseClosed=true;
+    throw Object.assign(new Error('TRIAL_START_PREVIEW_UNKNOWN_DENIAL'),{status:409});
+  }
+  if(mode==='rejected'){
+    if(url.pathname==='/api/trial/start')state.trialStartPhaseClosed=true;
+    else if(state.trialRow?.state==='ACTIVE'&&!checkoutFlow?.originalTrialPurchase())
+      checkoutFlow?.setTrialPurchaseSample(url.origin,'external');
+  }
+  return fixtureFor(url,request);
+});
 const messages=createPrototypeMessages({state,fixtureFor});
 const realtime=createPrototypeRealtime({state,messages,fixtureFor});
-await installFormalProbeSession({addInitScript:async(fn,arg)=>init.push('('+fn.toString()+')('+JSON.stringify(arg)+');'),route:async(matcher,handler)=>routes.push({matcher,handler}),routeWebSocket:realtime.routeWebSocket},{responseFor:fixtureFor});
-const seed='<script>'+init.join('\n')+"for(const [key,data] of [['nexgrid-locale-v1',{explicitChoice:'zh'}],['nexgrid-theme-v1',{mode:'dark'}]]){if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({type:'object',data}));}</script>";
+await installFormalProbeSession({addInitScript:async(fn,arg)=>init.push(()=>{
+  const snapshot=arg?.accountId==='user:'+demoAccountId
+    ? {...arg,accountId:'user:'+demoPurchasingAccountId(state)}
+    : arg;
+  return '('+fn.toString()+')('+JSON.stringify(snapshot)+');';
+}),route:async(matcher,handler)=>routes.push({matcher,handler}),routeWebSocket:realtime.routeWebSocket},{responseFor:fixtureFor,realtimeAccount:headers=>previewAccountId(state,headers)});
+const seed=()=>'<script>'+init.map(script=>script()).join('\n')+"for(const [key,data] of [['nexgrid-locale-v1',{explicitChoice:'zh'}],['nexgrid-theme-v1',{mode:'dark'}]]){if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({type:'object',data}));}</script>";
 // Browser records a scenario owns (design rule at demoSeedFleet): the App's account-scoped order, checkout, payment,
-// trade-in and trial commands, recovery rows and caches. The payment PIN, profile, cart and preferences belong to the
+// trade-in and trial commands, event commands awaiting confirmation, recovery rows and caches. The payment PIN, profile, cart and preferences belong to the
 // account and stay.
-const scenarioStorageKeys=['nexgrid-orders-accounts-v1','nexgrid-order-action-accounts-v1','nexgrid-pending-checkout-accounts-v1','uvel-checkout-create-recovery-v1','nexgrid-checkout-server-order-recovery-v1','nexgrid-checkout-receipt-recovery-v1','nexgrid-remote-checkout-commands-v1','nexgrid-bundle-order-command-v1','nexgrid-bundle-receipt-recovery-v1','nexgrid-promotion-checkout-v1','nexgrid-promotion-commands-v1','uvel-purchase-payment-accounts-v1','uvel-purchase-payment-keys-accounts-v1','nexgrid-e3-capacity-payment-accounts-v1','nexgrid-e3-capacity-commands-accounts-v1','nexgrid-trial-accounts-v1','nexgrid-trial-convert-accounts-v1'];
+const scenarioStorageKeys=['nexgrid-orders-accounts-v1','nexgrid-order-action-accounts-v1','nexgrid-pending-checkout-accounts-v1','uvel-checkout-create-recovery-v1','nexgrid-checkout-server-order-recovery-v1','nexgrid-checkout-receipt-recovery-v1','nexgrid-remote-checkout-commands-v1','nexgrid-bundle-order-command-v1','nexgrid-bundle-receipt-recovery-v1','nexgrid-promotion-checkout-v1','nexgrid-promotion-commands-v1','uvel-purchase-payment-accounts-v1','uvel-purchase-payment-keys-accounts-v1','nexgrid-e3-capacity-payment-accounts-v1','nexgrid-e3-capacity-commands-accounts-v1','nexgrid-trial-accounts-v1','nexgrid-trial-purchase-preselection-accounts-v1','nexgrid-trial-convert-accounts-v1','nexgrid-trial-checkout-accounts-v1','nexgrid-trial-topup-return-accounts-v1','uvel-event-pending-accounts-v1'];
+scenarioStorageKeys.push('nexgrid-rank-salary-command-v1','nexgrid-trial-lifecycle-commands-v1');
 const serverRun=Date.now().toString(36);
 // The scenario a page or a reply belongs to: this server run and its scenario epoch.
 const scenarioId=()=>serverRun+':'+(state.scenarioEpoch??0);
+let tradeinRecoverySeed;
 // Runs in every App page before the App starts (design rule at demoSeedFleet). It drops the records of another
 // scenario, makes every same-origin request carry this page's scenario, and reloads the page when a reply comes from
 // another scenario or another page has entered one, so a page of an old scenario never acts in the new one.
-function previewScenarioPage(scenario,keys,purchaseCashierPrefix){
+function previewScenarioPage(scenario,keys,purchaseCashierPrefix,eventScene,recoveryEntries){
   // Keep the bank top-up placeholder on its current page.
   window.navigation?.addEventListener('navigate',event=>{if(event.destination.url==='https://api.hdpayadmin.com/pay/demo-preview-only')event.preventDefault();});
   // The app validates the hosted address first. Rewrite it before assigning the iframe's source.
@@ -86,7 +124,13 @@ function previewScenarioPage(scenario,keys,purchaseCashierPrefix){
     const local=typeof value==='string'&&value.startsWith(purchaseCashierPrefix)?new URL(value).pathname:value;
     iframeSrc.set.call(this,local);
   }});
-  if(localStorage.getItem('uvel-preview-scenario')!==scenario){for(const key of keys)localStorage.removeItem(key);localStorage.setItem('uvel-preview-scenario',scenario);}
+  if(localStorage.getItem('uvel-preview-scenario')!==scenario){
+    for(const key of keys)localStorage.removeItem(key);
+    for(const [key,value] of recoveryEntries)localStorage.setItem(key,JSON.stringify(value));
+    localStorage.setItem('uvel-preview-scenario',scenario);
+  }
+  // An Activity preset replaces the event scene without a new scenario: the event commands awaiting confirmation go with it.
+  if(localStorage.getItem('uvel-preview-event-scene')!==eventScene){localStorage.removeItem('uvel-event-pending-accounts-v1');localStorage.setItem('uvel-preview-event-scene',eventScene);}
   const follow=value=>{if(value&&value!==scenario)location.reload();};
   // Once another page has entered a new scenario the shared records are that scenario's: this page may neither write nor
   // remove them. A page still alone in the old scenario writes freely, and the next load of the new one clears its records.
@@ -111,36 +155,53 @@ function previewScenarioPage(scenario,keys,purchaseCashierPrefix){
     return nativeFetch.call(this,input,{...init,headers}).then(response=>{follow(response.headers.get('X-Preview-Scenario'));return response;});
   };
 }
-function previewTransferOutbox(run,sample) {
+function previewTransferOutbox(run,sample,defaultAccountId) {
   const marker='uvel-preview-support-transfer', previous=JSON.parse(sessionStorage.getItem(marker)||'null');
-  if(previous?.run===run&&previous?.key===sample?.key||!previous&&!sample)return;
-  const outboxKey='support-human-outbox:user:900001', pendingKey='support-pending-commands:user:900001:canonical-v1:conversations';
-  const outbox=JSON.parse(sessionStorage.getItem(outboxKey)||'{}'), pending=JSON.parse(localStorage.getItem(pendingKey)||'{}');
-  if(previous) {
-    delete outbox['conversation:'+previous.conversationNo];
-    localStorage.removeItem('support-human-send:user:900001:'+previous.key);
-    localStorage.removeItem('support-human-send:user:900001:'+previous.slot);
-    const retainedKey='support-human-pending:user:900001';
-    const retained=JSON.parse(localStorage.getItem(retainedKey)||'{}');
-    delete retained['conversation:'+previous.conversationNo];
-    if(Object.keys(retained).length)localStorage.setItem(retainedKey,JSON.stringify(retained));
-    else localStorage.removeItem(retainedKey);
-    if(pending[previous.slot]===previous.key)delete pending[previous.slot];
+  if(previous?.run===run&&previous?.key===sample?.key&&previous?.accountId===sample?.accountId||!previous&&!sample)return;
+  function update(row,add) {
+    const account='user:'+(row.accountId??defaultAccountId);
+    const outboxKey='support-human-outbox:'+account, pendingKey='support-pending-commands:'+account+':canonical-v1:conversations';
+    const outbox=JSON.parse(sessionStorage.getItem(outboxKey)||'{}'), pending=JSON.parse(localStorage.getItem(pendingKey)||'{}');
+    const slot='conversation:'+row.conversationNo;
+    if(add) {
+      outbox[slot]={text:'',failedSend:{text:row.text,kind:'unknown',settled:false,retryable:true,attempts:1}};
+      pending[row.slot]=row.key;
+    } else {
+      delete outbox[slot];
+      localStorage.removeItem('support-human-send:'+account+':'+row.key);
+      localStorage.removeItem('support-human-send:'+account+':'+row.slot);
+      const retainedKey='support-human-pending:'+account;
+      const retained=JSON.parse(localStorage.getItem(retainedKey)||'{}');
+      delete retained[slot];
+      if(Object.keys(retained).length)localStorage.setItem(retainedKey,JSON.stringify(retained));
+      else localStorage.removeItem(retainedKey);
+      if(pending[row.slot]===row.key)delete pending[row.slot];
+    }
+    sessionStorage.setItem(outboxKey,JSON.stringify(outbox));
+    localStorage.setItem(pendingKey,JSON.stringify(pending));
   }
-  if(sample&&!sample.committed&&!sample.rejected) {
-    outbox['conversation:'+sample.conversationNo]={text:'',failedSend:{text:sample.text,kind:'unknown',settled:false,retryable:true,attempts:1}};
-    pending[sample.slot]=sample.key;
-  }
-  sessionStorage.setItem(outboxKey,JSON.stringify(outbox));
-  localStorage.setItem(pendingKey,JSON.stringify(pending));
-  sessionStorage.setItem(marker,JSON.stringify(sample?{run,key:sample.key,conversationNo:sample.conversationNo,slot:sample.slot}:null));
+  if(previous)update(previous,false);
+  if(sample&&!sample.committed&&!sample.rejected)update(sample,true);
+  sessionStorage.setItem(marker,JSON.stringify(sample?{run,key:sample.key,conversationNo:sample.conversationNo,slot:sample.slot,accountId:sample.accountId}:null));
 }
-const scenarioSeed=()=>'<script>('+previewScenarioPage+')('+JSON.stringify(scenarioId())+','+JSON.stringify(scenarioStorageKeys)+','+JSON.stringify(previewPurchaseCashier.href)+');'
-  +'('+previewTransferOutbox+')('+JSON.stringify(serverRun)+','+JSON.stringify(state.supportTransferSample??null)+');</script>';
+function selectedSupportAccount(url) {
+  const accountId=previewSelectedAccountId(state);
+  if(!accountId)return null;
+  if(state.messageState==='transferred')
+    fixtureFor(new URL('/api/app/support/conversations/cursor',url),{method:()=> 'GET',accountId});
+  return supportStateFor(state,accountId);
+}
+function scenarioSeed(url) {
+  const sample=state.messageState==='transferred'?selectedSupportAccount(url)?.supportTransferSample:null;
+  const recoveryEntries=tradeinRecoverySeed?.accountId===previewSelectedAccountId(state)?tradeinRecoverySeed.entries:[];
+  const scenarioArgs=[scenarioId(),scenarioStorageKeys,previewPurchaseCashier.href,scenarioId()+':'+(state.eventSceneEpoch??0),recoveryEntries];
+  return '<script>('+previewScenarioPage+')('+scenarioArgs.map(value=>JSON.stringify(value)).join(',')+');'
+    +'('+previewTransferOutbox+')('+JSON.stringify(serverRun)+','+JSON.stringify(sample??null)+','+JSON.stringify(demoAccountId)+');</script>';
+}
 const mime={'.ico':'image/x-icon','.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.woff2':'font/woff2','.woff':'font/woff','.mp4':'video/mp4'};
 const sendJson=(res,value,status=200)=>{res.writeHead(status,{'Content-Type':mime['.json'],'X-Preview-Scenario':scenarioId()});res.end(JSON.stringify(value));};
 const recoveryReads = new Set(['/api/me/notification-preferences', '/api/vouchers', '/api/app/wallet/bills/summary']);
-const modeledWrite=/^\/(auth\/users\/(refresh|logout|login)|api\/(me\/notification-preferences|goals(?:\/\d+(?:\/status)?)?|devices\/activate|orders(?:\/(quote|bundle|DEMO-ORDER-\d+\/(pay|cancel)))?|withdrawals\/eligibility|points\/sign-in|points\/streak-saver\/use|earnings\/milestones\/evaluate|points\/milestones\/\d+\/claim|points\/power-ups\/\d+\/activate|quests\/[^/]+\/claim|trial\/start|growth\/day-one\/page-observations\/(earn|store|s1-roi)|vouchers\/V-DESIGN\/claim|events\/demo-[^/]+\/(join|claim|spin|reminder)|events\/genesis-raffle\/demo-draw-0\/enter|content\/trust\/sections\/[^/]+\/view|content\/learning\/courses\/review-course-\d\/(start|complete|quiz)|notifications\/(read|read-all|\d+\/(read|actions))|app\/support\/conversations(?:\/DEMO-SUPPORT-\d+\/(read|replies|dismiss))?|app\/team\/ambassador-applications(?:\/\d+\/materials(?:\/files)?)?|app\/security\/account-deletion(?:\/cancel)?|app\/profile(?:\/language)?|app\/compute-share\/enrollments|app\/trade-in\/(eligibility|quote|capacity-quote|submit)))$/;
+const modeledWrite=/^\/(auth\/users\/(refresh|logout|login)|api\/(me\/notification-preferences|goals(?:\/\d+(?:\/status)?)?|devices\/activate|devices\/slot-replacement(?:\/cancel)?|device\/\d+\/deactivate|orders(?:\/(quote|bundle|(?:DEMO-ORDER-\d+|DEMO-B84-[A-Z0-9-]+)\/(pay|cancel)))?|withdrawals\/eligibility|points\/sign-in|points\/streak-saver\/use|earnings\/milestones\/evaluate|points\/milestones\/\d+\/claim|points\/power-ups\/\d+\/activate|quests\/[^/]+\/claim|trial\/start|growth\/day-one\/page-observations\/(earn|store|s1-roi)|vouchers\/V-DESIGN\/claim|events\/demo-[^/]+\/(join|claim|spin|reminder)|events\/genesis-raffle\/demo-draw-0\/enter|content\/trust\/sections\/[^/]+\/view|content\/learning\/courses\/review-course-\d\/(start|complete|quiz)|notifications\/(read|read-all|\d+\/(read|actions))|app\/support\/conversations(?:\/DEMO-SUPPORT-\d+\/(read|replies|dismiss))?|app\/team\/ambassador-applications(?:\/\d+\/materials(?:\/files)?)?|app\/security\/account-deletion(?:\/cancel)?|app\/profile(?:\/language)?|app\/compute-share\/enrollments|app\/trade-in\/(eligibility|quote|capacity-quote|submit)))$/;
 const server=http.createServer(async(req,res)=>{
   // A write belongs to the scenario it started in: one whose body arrives after a scenario change is refused, and so
   // is any request from a page of another scenario (checked below).
@@ -161,65 +222,156 @@ const server=http.createServer(async(req,res)=>{
         let raw='';for await(const chunk of req)raw+=chunk;const update=JSON.parse(raw||'{}');
         if(update.resetPin){checkoutFlow.pin.state.password=null;checkoutFlow.pin.state.version=0;checkoutFlow.pin.state.attempts=5;checkoutFlow.pin.state.lockedUntil=null;}
         if(typeof update.dropNextPayment==='boolean')checkoutFlow.pin.state.dropNextPayment=update.dropNextPayment;
+        if(update.observePayments===true)
+          checkoutFlow.observePayments(Number.isSafeInteger(update.observedAt) ? update.observedAt : undefined);
+        if(update.delayNextCreate===true)checkoutFlow.delayCreate();
+        if('orderListScene' in update)checkoutFlow.selectOrderListScene(update.orderListScene);
+        if('failNextHide' in update)checkoutFlow.failNextHide(update.failNextHide);
+        if(typeof update.expireOrderPayment==='string'&&!checkoutFlow.expireOrderPayment(update.expireOrderPayment))
+          return sendJson(res,{simulation:true,message:'PREVIEW_AWAITING_ORDER_PAYMENT_REQUIRED'},409);
+        if(typeof update.observeLateOrderPayment==='string'&&!checkoutFlow.observeLateOrderPayment(update.observeLateOrderPayment))
+          return sendJson(res,{simulation:true,message:'PREVIEW_EXPIRED_ORDER_PAYMENT_REQUIRED'},409);
+        if(typeof update.confirmLateOrderPayment==='string'&&!checkoutFlow.confirmLateOrderPayment(update.confirmLateOrderPayment))
+          return sendJson(res,{simulation:true,message:'PREVIEW_LATE_ORDER_PAYMENT_REQUIRED'},409);
+        checkoutFlow.configureCheckoutReadback(update);
       }
       return sendJson(res,{simulation:true,payWrites:checkoutFlow.pin.state.payWrites,setupWrites:checkoutFlow.pin.state.setupWrites,configured:checkoutFlow.pin.state.password!==null,orders:state.createdOrders??[]});
+    }
+    if(req.method==='POST'&&url.pathname==='/__demo/me-entry-dots'){
+      let raw='';for await(const chunk of req)raw+=chunk;
+      const update=JSON.parse(raw||'{}'),accountId=String(update.accountId??previewSelectedAccountId(state)??'');
+      if(!/^\d+$/.test(accountId))return sendJson(res,{code:422,message:'ME_DOTS_ACCOUNT_REQUIRED',data:null},422);
+      return sendJson(res,{accountId,...meEntryDots.configure(accountId,update,checkoutFlow?.resetOrderHides)});
     }
     if(url.pathname==='/__demo/auth-requests')return sendJson(res,{simulation:true,requests:authDemo.trace});
     if(url.pathname==='/preview'){res.setHeader('Content-Type',mime['.html']);return res.end(await readFile(path.join(import.meta.dirname,'prototype-preview.html')));}
     if(url.pathname==='/__demo/state') {
-      let withdrawalRecoverySeed, longContentUnavailable;
+      const reply=(status=200,message,withdrawalRecoverySeed)=>{
+        const options=state.dataState==='empty'
+          ? {...demoOptions,withdrawLimitState:demoOptions.withdrawLimitState.filter(([value])=>value==='open')}
+          : demoOptions;
+        const supportReadbackState=selectedSupportAccount(url)?.supportReadbackState??'missing';
+        return sendJson(res,{state,options,simulation:true,withdrawalRecoverySeed,supportReadbackState,
+          disabledLongOptions:disabledLongOptions(state),...(message?{message}:{})},status);
+      };
+      let withdrawalRecoverySeed, longContentUnavailable, orderTopupFailure;
       if(req.method==='POST') {
         let body='';for await(const chunk of req)body+=chunk;
         const accountPayment=value=>['low-balance','reward-clawback-debt','urgent','late'].includes(value)?value:'';
-        const paymentMode=()=>state.paymentState==='read-error'?state.paymentBeforeReadError:state.paymentState;
-        const update=JSON.parse(body||'{}'),wasEmpty=state.dataState==='empty',wasContent=state.contentState,wasPaymentMode=paymentMode(),wasTrialQuote=state.trialQuoteState,wasStreak=state.streakState;
+        const update=JSON.parse(body||'{}'),wasEmpty=state.dataState==='empty',wasContent=state.contentState,
+          wasPaymentMode=demoPaymentScenario(state),wasMissing=demoPaymentIntentMissing(state),
+          wasTrialQuote=state.trialQuoteState,wasStreak=state.streakState,wasPromotionBuyer=state.promotionBuyer;
+        const now=Date.now();
+        const optionChanges=Object.fromEntries(Object.entries(demoOptions)
+          .filter(([key,options])=>!['promotionRewardState','homeDisplayState','jobsBaseState','supportReadbackState','orderTopupState','trialOriginalPurchaseState'].includes(key)
+            &&options.some(([value])=>value===update[key]))
+          .map(([key])=>[key,update[key]]));
+        // A waiting slot replacement is a full-fleet scene.
+        if(optionChanges.slotReplacementState==='pending')optionChanges.fleetState='full';
+        else if(optionChanges.fleetState&&optionChanges.fleetState!=='full')optionChanges.slotReplacementState='none';
+        const projected={...(update.reset?demoDefaults:state),...optionChanges};
+        const taskSelection='taskState' in optionChanges;
+        const dayOneSelection=taskSelection||('dayOneTargetState' in optionChanges
+          &&projected.taskState==='pending'&&projected.catalogState==='sku-series');
+        if(update.reset||dayOneSelection||'scopeState' in optionChanges)selectDemoDayOneAccount(projected,now);
+        selectDemoPaymentState(projected,update.reset?demoDefaults.paymentState:wasPaymentMode,!update.reset&&wasMissing);
+        const paymentMode=demoPaymentScenario(projected);
+        const promotionBuyerChanged=projected.promotionBuyer!==wasPromotionBuyer;
+        const resetAuth=update.reset||update.authState||update.savedAttemptState||promotionBuyerChanged;
+        normalizeDemoLongContent(projected);
+        // A scenario change reseeds account facts; check B84 against the same prospective scenario before any mutation.
+        const quotePolicyChange=['precision','precision-repriced'].includes(wasTrialQuote)&&['precision','precision-repriced'].includes(projected.trialQuoteState);
+        const tradeinRecoverySelection=tradeinRecoveryStates.includes(update.tradeinRecoveryState)?update.tradeinRecoveryState:null;
+        const scenarioChange=dayOneSelection||Boolean(tradeinRecoverySelection)||promotionBuyerChanged||projected.contentState!==wasContent||['fleetState','slotReplacementState','checkoutState','trialState','benefitState','trialQuoteState','accountDeletionState','repurchaseState','scopeState','computeState'].some(key=>key in update&&(key!=='trialQuoteState'||!quotePolicyChange))||(projected.dataState==='empty')!==wasEmpty||accountPayment(paymentMode)!==accountPayment(wasPaymentMode);
+        const scenarioFields=['fleetSeed','deviceActivations','deviceActivationReceipts','sampleOrdersAt','withdrawalSamplesAt','withdrawLimitCreatedAt','createdOrders','orderStatuses','retiredDeviceIds','cancelledReplacementTasks','slotReplacements','slotReplacementTasks','stoppedDevices','computeAnchor','computeTaskSnapshots','computeCycleStarts','computeResumeAt','deviceIds','deviceSequence','promotionGift','promotionGiftVersion','promotionRewardAt','commands','quotes','walletBalance','walletNexBalance','walletUsdtCheckpoint','walletLegacySeed','walletNexCheckpoint','walletMovements','withdrawalOrders','withdrawRecoveryDemo','walletOpeningMilestoneAt','walletOpeningStreak','streakSaverBalance','walletPurchaseDebits','milestoneClaimReceipts','trialRow','trialCommands','trialStartFailed','trialOrderNo','lastTrialConversion','lastTrialPaymentQuote','intentOrders','bankTopupDemo','ambassadorDemo','chainDepositEvents','chainDepositAddresses','orderTopupSamples','orderTopupPreview',
+          'rankSalaryClaims','rankSalaryCommands','rankSalaryTransitions','rankSalaryExpirations','dayOneObservedRoi'];
+        if(scenarioChange)for(const key of scenarioFields)delete projected[key];
+        const topupSelection=demoOptions.orderTopupState.find(([value])=>value===update.orderTopupState);
+        const scene=topupSelection?.[0]??projected.orderTopupState;
+        const selectTopup=topupSelection||update.reset||scenarioChange;
+        const chainPolicyChanged='topupChannels' in optionChanges||'paymentState' in optionChanges;
+        const owner=projected.sessionState==='signed-out'||projected.authState==='signed-out' ? null
+          : resetAuth?previewSelectedAccountId({...projected,authUser:null}):previewSelectedAccountId(state);
+        const topupPlan=selectTopup||scene==='erc20-only'&&chainPolicyChanged
+          ? planDemoOrderTopupScene(url,locale,projected,now,checkoutFlow,scene,owner)
+          : null;
+        if(topupPlan?.failure)return reply(409,topupPlan.failure);
         if(update.reset){
-          const accountCreatedAt=state.accountCreatedAt;
+          const {accountCreatedAt,supportConversationSequence}=state;
           for(const key of Object.keys(state))delete state[key];
-          Object.assign(state,structuredClone(demoDefaults),{accountCreatedAt});
+          Object.assign(state,structuredClone(demoDefaults),{accountCreatedAt,supportConversationSequence});
         }
         state.previewFactsAt??=startedAt;
         updatePreviewHomeDisplay(state,update,Date.now());
         // A live trial conversion policy change keeps existing quotes and payment intents.
         if(typeof update.trialConversionEnabled==='boolean')state.trialConversionEnabled=update.trialConversionEnabled;
+        if(['original','revised'].includes(update.rankGuideEdition))state.rankGuideEdition=update.rankGuideEdition;
         // API-only preview controls for live quota changes and pre-hold compatibility.
         if(Number.isSafeInteger(update.quotaMonthlyStock)&&update.quotaMonthlyStock>=0)state.quotaMonthlyStock=update.quotaMonthlyStock;
+        if(update.quotaProductNo===null)delete state.quotaProductNo;
+        else if(typeof update.quotaProductNo==='string'&&demoProducts(state).some(product=>
+          product.id===update.quotaProductNo&&product.productType==='DEVICE'&&product.inventoryMode==='FINITE'))
+          state.quotaProductNo=update.quotaProductNo;
+        if(['normal','quote-loading','error'].includes(update.tradeinReadState))state.tradeinReadState=update.tradeinReadState;
         if(typeof update.quotaPaused==='boolean')state.quotaPaused=update.quotaPaused;
         if(['hold-on-create','legacy-live-quota'].includes(update.quotaHoldMode))state.quotaHoldMode=update.quotaHoldMode;
         if(update.reset&&update.quotaSalesSample==='sold-out')state.quotaSalesSample=update.quotaSalesSample;
-        if(update.messageState==='transferred'&&state.messageState!=='transferred')state.supportReadbackState='missing';
-        for(const [key,options] of Object.entries(demoOptions)) if(!['promotionRewardState','homeDisplayState','jobsBaseState'].includes(key)&&options.some(([value])=>value===update[key]))state[key]=update[key];
         // Physical stock can run out while a payment quote is open, independently of E1.
         if(update.outOfStockProductNo===null)delete state.outOfStockProductNo;
         else if(typeof update.outOfStockProductNo==='string'&&demoProducts(state).some(product=>
           product.id===update.outOfStockProductNo&&product.inventoryMode==='FINITE')){
           state.outOfStockProductNo=update.outOfStockProductNo;
         }
-        if(state.paymentState==='read-error')state.paymentBeforeReadError=wasPaymentMode;
-        else delete state.paymentBeforeReadError;
+        if(['single','paginated'].includes(update.securitySessionState))state.securitySessionState=update.securitySessionState;
+        Object.assign(state,optionChanges);
+        if('withdrawQuoteState' in optionChanges)state.withdrawQuoteChangeConsumed=false;
+        if('payoutAddressReadState' in optionChanges){
+          state.payoutAddressInitialRead=optionChanges.payoutAddressReadState==='refresh-error';
+          state.payoutAddressReadFailures=0;
+        }
+        if(update.reset||dayOneSelection||'scopeState' in optionChanges)selectDemoDayOneAccount(state,now);
+        if(optionChanges.weekEndState)delete state.weekEndingAt;
+        selectDemoPaymentState(state,update.reset?demoDefaults.paymentState:wasPaymentMode,!update.reset&&wasMissing);
         if(state.dataState==='empty')state.withdrawLimitState='open';
-        if(update.reset||update.authState||update.savedAttemptState)authDemo.reset();
+        if(resetAuth)authDemo.reset();
         if(update.registrationState)delete state.captchaInvalidReturned;
         if(update.authState)delete state.scopeCalls;
         if(update.stakingOpenState){delete state.stakingAttempts;delete state.stakingStatusReads;}
         longContentUnavailable=normalizeDemoLongContent(state);
-        // Scenario knobs start a fresh scenario (design rule at demoSeedFleet): the old scenario's purchases, orders,
-        // trade-ins, trial and payment intents go, and the next read seeds the fleet. Entering or leaving the empty
-        // account (dataState=empty), the low-balance account or a near-deadline sample (paymentState=low-balance, urgent,
-        // late) is one too. Presentation knobs keep them.
-        // Precision <-> precision-repriced only changes live promo policy: keep the confirmed claim and page epoch.
-        const quotePolicyChange=['precision','precision-repriced'].includes(wasTrialQuote)&&['precision','precision-repriced'].includes(state.trialQuoteState);
-        const scenarioChange=state.contentState!==wasContent||['fleetState','checkoutState','trialState','benefitState','trialQuoteState','accountDeletionState','repurchaseState','scopeState','computeState'].some(key=>key in update&&(key!=='trialQuoteState'||!quotePolicyChange))||(state.dataState==='empty')!==wasEmpty||accountPayment(paymentMode())!==accountPayment(wasPaymentMode);
-        if(scenarioChange)for(const key of ['fleetSeed','deviceActivations','deviceActivationReceipts','sampleOrdersAt','withdrawalSamplesAt','withdrawLimitCreatedAt','createdOrders','orderStatuses','retiredDeviceIds','cancelledReplacementTasks','stoppedDevices','computeAnchor','computeTaskSnapshots','computeCycleStarts','computeResumeAt','deviceIds','deviceSequence','promotionGift','promotionGiftVersion','promotionRewardAt','commands','quotes','walletBalance','walletNexBalance','walletUsdtCheckpoint','walletLegacySeed','walletNexCheckpoint','walletMovements','withdrawalOrders','withdrawRecoveryDemo','walletOpeningMilestoneAt','walletOpeningStreak','streakSaverBalance','walletPurchaseDebits','milestoneClaimReceipts','trialRow','trialCommands','trialStartFailed','trialOrderNo','lastTrialConversion','lastTrialPaymentQuote','intentOrders','bankTopupDemo','ambassadorDemo'])delete state[key];
+        if(scenarioChange)for(const key of scenarioFields)delete state[key];
+        if(scenarioChange){
+          delete state.trialLifecycleAdvanceDays;
+          delete state.trialStartPhaseClosed;
+          delete state.trialBalancePurchase;
+          delete state.trialBalanceCanResume;
+          delete state.trialAccrualReductionUsdt;
+          delete state.trialAccruedSeconds;
+          delete state.trialNextWalletRefusal;
+          delete state.trialDropNextExternalRefusal;
+          delete state.trialExternalRefusalReadDelayMs;
+          state.trialOriginalPurchaseState='none';
+        }
+        if(Number.isInteger(update.trialLifecycleAdvanceDays)&&update.trialLifecycleAdvanceDays>=0&&update.trialLifecycleAdvanceDays<=90) {
+          state.trialLifecycleAdvanceDays=update.trialLifecycleAdvanceDays;
+          checkoutFlow?.observePayments();
+        }
+        // API-only: make the retained App-mode sample job due. Lite compute cycles use their own settlement clock.
+        if(update.finishSlotReplacementTask===true)for(const pair of Object.values(state.slotReplacements??{}))
+          if(!pair.computeCycle)pair.taskEndsAt=Math.min(pair.taskEndsAt,now);
+        if(state.billRefsState==='b84-deposit')demoChainDepositAddress(state,'ERC20');
         // The bank top-up selector starts that fixture afresh; ordinary reads and presentation changes keep its orders.
-        if(update.topupState)delete state.bankTopupDemo;
+        if(scenarioChange||update.topupState)delete state.bankTopupUnknownByUser;
+        if(update.topupState){
+          delete state.bankTopupDemo;
+          state.bankTopupReadbackState='confirming';
+        }
         // The empty account's wallet holds nothing and the low-balance account's 820.64: facts every wallet payment
         // checks, not only numbers on screen.
         // Saved payout addresses and their OTP belong to the account scenario too.
         if(scenarioChange&&state.bankDemo){Object.assign(state.bankDemo,{quotes:{},orders:{},commands:{},addresses:{}});delete state.bankDemo.addressOtp;}
         if(scenarioChange&&state.dataState==='empty')state.walletBalance=0;
-        else if(scenarioChange&&paymentMode()==='low-balance')state.walletBalance=820.64;
-        else if((update.reset||scenarioChange)&&state.dataState!=='empty'&&paymentMode()==='reward-clawback-debt')seedDemoRewardClawback(state,Date.now());
+        else if(scenarioChange&&paymentMode==='low-balance')state.walletBalance=820.64;
+        else if((update.reset||scenarioChange)&&state.dataState!=='empty'&&paymentMode==='reward-clawback-debt')seedDemoRewardClawback(state,Date.now());
         const recoverySelection = demoOptions.withdrawRecoveryState.find(([value]) => value === update.withdrawRecoveryState);
         if (recoverySelection || update.reset || scenarioChange) {
           state.withdrawRecoveryState = recoverySelection?.[0] ?? 'off';
@@ -228,9 +380,14 @@ const server=http.createServer(async(req,res)=>{
         if(update.reset||scenarioChange){
           state.scenarioEpoch=++scenarioEpoch;
           checkoutFlow?.syncScenario();
+          trialLifecycle.reset();
+          tradeinRecoverySeed=undefined;
+          delete state.tradeinRecoveryState;
         }
-        if(update.paymentState==='intent-missing')checkoutFlow?.removeUnpaidIntents();
-        if(update.taskState)for(const key of ['weekClaims','dayOneClaimed'])delete state[key];
+        if(update.trialStartReceiptState==='normal')trialLifecycle.release('start');
+        if(update.trialStartReceiptState&&update.trialStartReceiptState!=='rejected')delete state.trialStartPhaseClosed;
+        if(update.trialCancelReceiptState==='normal')trialLifecycle.release('cancel');
+        if(taskSelection)delete state.weekClaims;
         if(update.riskState)delete state.riskDemo;
         // Install a different opening streak before the user records a streak or milestone command.
         const replaceStreak=wasStreak!==state.streakState&&!state.walletLegacySeed
@@ -244,16 +401,36 @@ const server=http.createServer(async(req,res)=>{
           state.milestoneClaims=[];
           initializeDemoWalletHistory(state,state.previewFactsAt??startedAt);
         }
+        if(update.reset||scenarioChange)seedDemoDayOneClaim(state,previewSelectedAccountId(state),now);
         if(state.withdrawLimitState==='used'&&(update.reset||scenarioChange||update.withdrawLimitState==='used'))
           state.withdrawLimitCreatedAt=Date.now();
         if(typeof update.allCoursesDone==='boolean'){delete state.learningResults;delete state.learningReceipts;}
         if(update.ambassadorState)delete state.ambassadorDemo;
         if(update.eventState)delete state.raffleEntries;
         if(update.raffleState){state.raffleScenarioAt=Date.now();delete state.raffleEntries;}
-        const now=Date.now();
+        // Preview-only provider callback for trial checkout funding without a store order.
+        if(Number.isFinite(update.trialTopupDepositUsdt)&&Number(update.trialTopupDepositUsdt.toFixed(6))===update.trialTopupDepositUsdt
+          &&update.trialTopupDepositUsdt>0&&update.trialTopupDepositUsdt<=1000000){
+          recordDemoChainDeposit(state,{network:'BEP20',
+            grossAmountUsdt:(update.trialTopupDepositUsdt+Number(demoChainDepositPolicyFee(state))).toFixed(6),
+            creditedUsdt:update.trialTopupDepositUsdt.toFixed(6),createdAt:now});
+        }
+        if(Number.isSafeInteger(update.trialWalletDebitUsdt)&&update.trialWalletDebitUsdt>0&&update.trialWalletDebitUsdt<=demoWalletUsdt(state)){
+          postDemoWalletEntries(state,{bizNo:'TRIAL-PREVIEW-WALLET-'+now,bizType:'TRIAL_PREVIEW_WALLET',
+            asset:'USDT',direction:'OUT',amount:update.trialWalletDebitUsdt,at:now,category:'purchase'});
+        }
+        if(Number.isSafeInteger(update.trialAccruedSeconds)&&update.trialAccruedSeconds>=0
+            &&update.trialAccruedSeconds<=90*86400)state.trialAccruedSeconds=update.trialAccruedSeconds;
+        if(typeof update.trialDropNextExternalRefusal==='boolean')state.trialDropNextExternalRefusal=update.trialDropNextExternalRefusal;
+        if(Number.isInteger(update.trialExternalRefusalReadDelayMs)&&update.trialExternalRefusalReadDelayMs>=0
+            &&update.trialExternalRefusalReadDelayMs<=6000)state.trialExternalRefusalReadDelayMs=update.trialExternalRefusalReadDelayMs;
+        if([3,4].includes(update.trialPaymentFeePolicyVersion))state.trialPaymentFeePolicyVersion=update.trialPaymentFeePolicyVersion;
+        if(['price-change','amount-mismatch','product-unlisted'].includes(update.trialNextWalletRefusal))state.trialNextWalletRefusal=update.trialNextWalletRefusal;
         if(state.catalogState==='available'&&(update.catalogState==='available'||update.reset||scenarioChange))
           state.catalogAvailableAt=now;
         if(update.promotionTiming)setDemoH4PromotionTiming(state,now);
+        // A new Activity preset is a new event scene: pages drop the event commands of the old one (previewScenarioPage).
+        if(update.eventState)state.eventSceneEpoch=(state.eventSceneEpoch??0)+1;
         if(update.eventState||scenarioChange)setDemoH4Scene(state,now);
         const rewardSelection=demoOptions.promotionRewardState.find(([value])=>value===update.promotionRewardState);
         if(rewardSelection||update.reset||scenarioChange){
@@ -268,20 +445,51 @@ const server=http.createServer(async(req,res)=>{
         if(typeof update.highestRank==='boolean')state.highestRank=update.highestRank;
         if(typeof update.allCoursesDone==='boolean')state.completed=update.allCoursesDone?[1,2,3]:[];
         if ('bankState' in update) updateDemoBankWithdrawals(state, Date.now());
-        if (update.reset || scenarioChange) seedLongBankOrder(state, now);
-        realtime.stateChanged(update);
-        if('supportReadbackState' in update)setTransferSampleOutcome(state);
+        if (update.reset || scenarioChange) {
+          demoFleetFacts(url,locale,state);
+          seedLongBankOrder(state, now);
+        }
+        realtime.stateChanged(update,previewSelectedAccountId(state));
+        if(demoOptions.supportReadbackState.some(([value])=>value===update.supportReadbackState)){
+          const supportAccount=selectedSupportAccount(url);
+          if(supportAccount)setTransferSampleOutcome(supportAccount,update.supportReadbackState);
+        }
+        checkoutFlow?.selectPaymentMode(wasMissing);
+        if(tradeinRecoverySelection&&tradeinRecoverySelection!=='off'){
+          const accountId=previewSelectedAccountId(state);
+          if(!checkoutFlow||!accountId||accountId!==demoPurchasingAccountId(state))
+            return sendJson(res,{code:409,message:'PREVIEW_TRADEIN_RECOVERY_ACCOUNT_REQUIRED',data:null},409);
+          const {entries,command}=demoTradeinRecovery(tradeinRecoverySelection,accountId,scenarioId(),(pathname,body)=>
+            fixtureFor(new URL(pathname,url.origin),{method:()=>body?'POST':'GET',postDataJSON:()=>body,headers:()=>({})}));
+          if(command)checkoutFlow.pin.commands.set(command.kind+':'+command.commandKey,command);
+          tradeinRecoverySeed={accountId,entries};
+          state.tradeinRecoveryState=tradeinRecoverySelection;
+        }
+        const trialSample=demoOptions.trialOriginalPurchaseState.find(([value])=>value===update.trialOriginalPurchaseState);
+        if(trialSample&&checkoutFlow){
+          let result;
+          try { result=checkoutFlow.setTrialPurchaseSample(url.origin,trialSample[0]); }
+          catch(error){
+            if(!error.status)throw error;
+            result={status:error.status,message:error.message};
+          }
+          if(result.status!==200)return sendJson(res,{state,options:demoOptions,simulation:true,message:result.message},result.status);
+        }
         if(state.paymentState==='remote-in-progress'&&(scenarioChange||wasPaymentMode!=='remote-in-progress')) {
           const payment=checkoutFlow?.seedRemoteOrderPayment(url.origin);
           if(payment&&payment.status!==200)throw Object.assign(new Error(payment.message),{status:payment.status});
         }
+        if(selectTopup){
+          const result=applyDemoOrderTopupScene(url,state,now,checkoutFlow,scene,topupPlan);
+          if(result&&result.status!==200)orderTopupFailure={status:result.status,message:result.body.message};
+          else {
+            state.orderTopupState=scene;
+            state.orderTopupPreview=result?.body.data??null;
+          }
+        }
       }
-      const options=state.dataState==='empty'
-        ? {...demoOptions,withdrawLimitState:demoOptions.withdrawLimitState.filter(([value])=>value==='open')}
-        : demoOptions;
-      return sendJson(res,{state,options,simulation:true,withdrawalRecoverySeed,
-        disabledLongOptions:disabledLongOptions(state),
-        ...(longContentUnavailable?{message:'LONG_CONTENT_UNAVAILABLE'}:{})});
+      return reply(orderTopupFailure?.status,orderTopupFailure?.message
+        ?? (longContentUnavailable?'LONG_CONTENT_UNAVAILABLE':undefined),withdrawalRecoverySeed);
     }
     if(url.pathname==='/preview-language'){locale=previewInterfaceLanguages().includes(url.searchParams.get('code'))?url.searchParams.get('code'):'en';if(state.profile)state.profile.language=previewInterfaceLanguages(state.interfaceLanguagesState).includes(locale)?locale:'en';return res.end('OK');}
     if(req.method==='GET'&&/^\/api\/promotions\/demo-promo-\d+\/banner\/[1-9][0-9]*$/.test(url.pathname)){res.setHeader('Content-Type','image/png');return res.end(await readFile(path.join(root,'static/promotion/purchase-gift-reference.png')));}
@@ -306,6 +514,22 @@ const server=http.createServer(async(req,res)=>{
     if(/^\/(api|auth)\//.test(url.pathname)) {
       const page=req.headers['x-preview-scenario'];
       if(page&&page!==scenarioId())return refuseStale();
+      if(state.trialReadState==='user-not-found'&&/^\/api\/trial\/(?:state|eligibility|start|cancel|convert|purchase-options|commands\/[^/]+)$/.test(url.pathname)
+          &&previewAccountId(state,req.headers))
+        return sendJson(res,{code:404,message:'USER_NOT_FOUND',data:null},404);
+      if(req.method==='GET'&&url.pathname==='/api/deposits/policy'&&state.orderTopupState==='policy-loading')
+        await new Promise(resolve=>setTimeout(resolve,2500));
+      if(req.method==='GET'&&url.pathname==='/api/trial/purchase-options'&&state.trialPurchaseReadState==='loading')
+        await new Promise(resolve=>setTimeout(resolve,2800));
+      const orderTopup=req.method==='GET'?demoOrderTopupResponse(url,state,locale,Date.now(),req.headers,checkoutFlow):undefined;
+      if(orderTopup)return sendJson(res,orderTopup.body,orderTopup.status);
+      if(req.method==='GET'){
+        const accountId=url.pathname==='/api/genesis/state'
+          ? previewSelectedAccountId(state) : previewAccountId(state,req.headers);
+        const data=await meEntryDots.read(url,accountId,path=>
+          fixtureFor(new URL(path,url.origin),{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>({})}),checkoutFlow?.paginateOrderPage);
+        if(data!==undefined)return sendJson(res,{code:0,message:'OK',data});
+      }
       // B12 handoff: this rejection precedes command recording and all money writes.
       if(req.method==='POST'&&url.pathname==='/api/stakes'&&state.stakingOpenState!=='readonly') {
         let raw='';for await(const chunk of req)raw+=chunk;
@@ -317,38 +541,67 @@ const server=http.createServer(async(req,res)=>{
         state.stakingStatusReads=(state.stakingStatusReads||0)+1;
         return sendJson(res,{code:0,message:'OK',data:{stakingCommandProtocol:1,sourceEnvironment:'PRODUCTION',runId:'',status:'NOT_FOUND'}});
       }
+      if(req.method==='POST'&&meEntryDots.handlesCancel(url.pathname)){
+        for await(const chunk of req) { /* Drain the command body before checking scenario ownership. */ }
+        if(staleWrite())return refuseStale();
+        const data=meEntryDots.cancelOrder(previewAccountId(state,req.headers),req.headers['idempotency-key']);
+        return sendJson(res,{code:0,message:'OK',data});
+      }
       if(checkoutFlow?.handles(url.pathname)){
         let raw='';for await(const chunk of req)raw+=chunk;
         if(staleWrite())return refuseStale();
-        const response=checkoutFlow.handle(url,{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>raw?JSON.parse(raw):{}});
+        const response=await checkoutFlow.handle(url,{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>raw?JSON.parse(raw):{}});
         if(response.drop){res.destroy();return;}
-        return sendJson(res,{code:response.status===200?0:response.status,message:response.message,data:response.data},response.status);
+        const data=response.data;
+        const trialSuccess=response.status===200&&(url.pathname==='/api/trial/convert'
+          || data?.kind==='TRIAL_CONVERT'||data?.kind==='trial-convert');
+        return sendJson(res,{code:response.status===200?0:response.status,message:trialSuccess?'success':response.message,data},response.status);
       }
       if(/^\/api\/app\/(security\/payment-password|payment-commands\/)/.test(url.pathname)){
         let raw='';for await(const chunk of req)raw+=chunk;
         const response=trialPin.handle(url,{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>raw?JSON.parse(raw):{}});
         return sendJson(res,{code:response.status===200?0:response.status,message:response.message,data:response.data},response.status);
       }
-      if(url.pathname==='/auth/users/refresh')return sendJson(res,{code:0,message:'OK',data:{accessToken:'local-demo-token',refreshToken:null,tokenType:'Bearer',user:{userId:900001,countryCode:'+86',phone:'13800000000',nickname:'Alex',onboardingComplete:true}}});
+      if(isRankSalaryCommand(url.pathname,req.method)){
+        let request=null;
+        if(req.method==='POST'){
+          let raw='';for await(const chunk of req)raw+=chunk;
+          request=raw?JSON.parse(raw):null;
+          await new Promise(resolve=>setTimeout(resolve,350));
+          if(staleWrite())return refuseStale();
+        }
+        const response=demoRankSalaryCommand(state,url.pathname,req.method,previewAccountId(state,req.headers),req.headers['idempotency-key'],request);
+        return sendJson(res,response.body,response.status);
+      }
       const withdrawalRequest = handlesWithdrawalRequest(url.pathname, req.method);
       const modeledBankWrite=/^\/api\/(withdrawals\/bank\/(beneficiary(?:\/otp)?|quotes(?:\/BQ-[a-f0-9]{32}\/abandon)?|orders)|payout-addresses(?:\/otp\/send)?)$/.test(url.pathname);
       const modeledBankTopup=req.method==='POST'&&/^\/api\/app\/deposits\/vietqr\/intents(?:\/[^/]+\/cancel)?$/.test(url.pathname);
       const bankTopupEndpoint=/^\/api\/app\/(payments\/(config|fx-quote)|deposits\/vietqr\/(receipts|intents(?:\/[^/]+(?:\/cancel)?)?))$/.test(url.pathname);
       if(bankTopupEndpoint&&!(req.method==='GET'&&!url.pathname.endsWith('/cancel'))&&!modeledBankTopup)return sendJson(res,{code:405,message:'METHOD_NOT_ALLOWED',data:null});
+      const securityRevoke=req.method==='POST'&&/^\/api\/app\/security\/sessions\/(?:[^/]+\/revoke|revoke-others)$/.test(url.pathname);
       const realtimeTicket=req.method==='POST'&&url.pathname==='/api/app/support/realtime-ticket';
       const computeWrite=req.method==='POST'&&url.pathname==='/api/tasks/simulated/stop';
       const trialWrite=req.method==='POST'&&/^\/api\/trial\/(start|cancel|convert)$/.test(url.pathname);
       const conversationDelete=req.method==='DELETE'&&/^\/api\/app\/support\/conversations\/DEMO-SUPPORT-\d+$/.test(url.pathname);
-      if(req.method!=='GET'&&!realtimeTicket&&!trialWrite&&!computeWrite&&!conversationDelete&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);
+      if(req.method!=='GET'&&!securityRevoke&&!realtimeTicket&&!trialWrite&&!computeWrite&&!conversationDelete&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);
       if(req.method==='GET'&&url.pathname==='/api/trial/state'&&state.trialReadState==='error')
         return sendJson(res,{code:503,message:'TRIAL_STATE_UNAVAILABLE',data:null},503);
       if(req.method==='GET'&&url.pathname==='/api/notifications'&&url.searchParams.has('cursor')&&state.notificationPageState==='error')
         return sendJson(res,{code:503,message:'NOTIFICATION_PAGE_UNAVAILABLE',data:null},503);
+      const tradeinQuoteRead=req.method==='POST'&&url.pathname==='/api/app/trade-in/quote';
+      const tradeinRead=tradeinQuoteRead||(req.method==='POST'&&url.pathname==='/api/app/trade-in/eligibility')
+        ||(req.method==='GET'&&url.pathname==='/api/app/trade-in/config');
+      if(tradeinQuoteRead&&state.tradeinReadState==='quote-loading')
+        await new Promise(resolve=>setTimeout(resolve,10000)); // Keep the amount unknown within the App's 12-second timeout.
+      if(tradeinRead&&state.tradeinReadState==='error')
+        return sendJson(res,{code:503,message:'TRADEIN_READ_UNAVAILABLE',data:null},503);
       const businessRead=req.method==='GET'&&(recoveryReads.has(url.pathname)||/^\/api\/(config\/(platform|v-rank|exchange|repurchase|staking|commission)|store\/(catalog|purchase-eligibility)|team\/(rank|binary)|app\/(team|payments|deposits|home\/overview|proof|network|security|support|developer)|content\/(learning|trust|how-it-works|i18n)|quests\/state|events|points\/state|devices\/earnings|exchange|repurchase|withdrawals|payout-addresses|deposits|notifications|goals|promotions|promotion-rewards|tasks|payment-methods|developer|public\/referrals|legal\/(privacy|risk)|staking|stakes)/.test(url.pathname));
       if(bankTopupEndpoint&&state.dataState==='error')return sendJson(res,{code:503,message:url.pathname.endsWith('/config')?'PAYMENT_CONFIG_UNAVAILABLE':url.pathname.endsWith('/fx-quote')?'FX_QUOTE_UNAVAILABLE':'VIETQR_RUNTIME_PROFILE_INVALID',data:null},503);
       const walletBillsRead=req.method==='GET'&&url.pathname==='/api/app/wallet/bills';
       if((businessRead||walletBillsRead)&&state.dataState==='error')return sendJson(res,{code:503,message:'暂时无法加载，请重试',data:null},503);
       if(businessRead&&state.dataState==='loading')await new Promise(resolve=>setTimeout(resolve,5000));
+      const eventCommand=demoH4EventCommandResponse(url,req.method,state,req.headers);
+      if(eventCommand)return sendJson(res,eventCommand,eventCommand.code||200);
       // A material read that answers late with the facts it saw when it arrived (simulates a GET overtaken by a POST).
       if(req.method==='GET'&&state.ambassadorIoState==='late-read-once'&&/^\/api\/app\/team\/ambassador-applications\/\d+\/materials$/.test(url.pathname)){
         state.ambassadorIoState='normal';
@@ -367,6 +620,15 @@ const server=http.createServer(async(req,res)=>{
       }
       let body='';for await(const chunk of req)body+=chunk;
       if(staleWrite())return refuseStale();
+      if(req.method==='POST'&&meEntryDots.handlesClaim(url.pathname)){
+        const data=meEntryDots.claim(url.pathname,previewAccountId(state,req.headers),JSON.parse(body||'{}'),req.headers['idempotency-key']);
+        return sendJson(res,{code:0,message:'OK',data});
+      }
+      const delayedEvent=beginDelayedDemoH4EventCommand(url,req.method,state,req.headers,Date.now());
+      if(delayedEvent){
+        await new Promise(resolve=>setTimeout(resolve,5000));
+        if(staleWrite()||delayedEvent.record!==state.h4Events)return refuseStale();
+      }
       if (withdrawalRequest) {
         const response = withdrawalRecoveryResponse(state, url.pathname, req.method, req.headers, JSON.parse(body || '{}'));
         return sendJson(res, response.body, response.status);
@@ -380,10 +642,26 @@ const server=http.createServer(async(req,res)=>{
         return sendJson(res,result.body,result.status);
       }
       if(bankTopupEndpoint)return sendJson(res,{code:0,message:'success',data:fixtureFor(url,{method:()=>req.method,postDataJSON:()=>JSON.parse(body||'{}'),headers:()=>req.headers})});
+      const trialCommandPath=/^\/api\/trial\/commands\/([^/]+)$/.exec(url.pathname);
+      if(req.method==='GET'&&trialCommandPath){
+        const result=trialLifecycle.read(url,trialCommandPath[1],req.headers);
+        return sendJson(res,result.body,result.status);
+      }
+      const trialLifecyclePath=/^\/api\/trial\/(start|cancel)$/.exec(url.pathname);
+      if(req.method==='POST'&&trialLifecyclePath){
+        const result=trialLifecycle.submit(url,trialLifecyclePath[1],req.headers,JSON.parse(body||'{}'));
+        return sendJson(res,result.body,result.status);
+      }
+      if(/^\/api\/trial\/(state|eligibility|purchase-options|convert)$/.test(url.pathname)) {
+        const data=fixtureFor(url,{method:()=>req.method,postDataJSON:()=>JSON.parse(body||'{}'),headers:()=>req.headers});
+        if(req.method==='GET'&&url.pathname==='/api/trial/state'&&state.trialReadState==='slow')
+          await new Promise(resolve=>setTimeout(resolve,2800));
+        return sendJson(res,{code:0,message:'success',data});
+      }
       if(url.pathname==='/api/legal/terms/current')return sendJson(res,{code:0,message:'OK',data:demoFixture(url,locale,state,{method:()=>req.method,postDataJSON:()=>({}),headers:()=>req.headers})});
       for(const route of [...routes].reverse()) {
         if(route.matcher!=='**/*'&&!route.matcher(url))continue;
-        await route.handler({request:()=>({url:()=>url.href,method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>JSON.parse(body||'{}')}),fulfill:async response=>{res.writeHead(response.status||200,{'Content-Type':response.contentType||mime['.json'],'X-Preview-Scenario':scenarioId()});res.end(response.body);},continue:async()=>{}});
+        await route.handler({request:()=>({url:()=>url.href,method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>JSON.parse(body||'{}'),delayedEvent}),fulfill:async response=>{res.writeHead(response.status||200,{'Content-Type':response.contentType||mime['.json'],'X-Preview-Scenario':scenarioId()});res.end(response.body);},continue:async()=>{}});
         if(res.writableEnded)return;
       }
       return sendJson(res,{code:404,message:'暂无演示内容',data:null},404);
@@ -394,8 +672,17 @@ const server=http.createServer(async(req,res)=>{
     const bytes=await readFile(file);res.setHeader('Content-Type',mime[path.extname(file)]||'application/octet-stream');
     const savedAttempt=path.extname(file)==='.html'?authDemo.savedAttempt():null;
     const attemptSeed=savedAttempt?'<script>sessionStorage.setItem("uvel-login-attempt",'+JSON.stringify(JSON.stringify(savedAttempt))+');</script>':'';
-    res.end(path.extname(file)==='.html'?bytes.toString().replace('<head>','<head>'+scenarioSeed()+seed+attemptSeed+(state.authState==='signed-out'?'<script>localStorage.removeItem("nexgrid-auth-v1");</script>':'')):bytes);
-  }catch(error){console.error(req.method,req.url,error.message);if(Number.isInteger(error.status)&&error.status>=400&&error.status<600)return sendJson(res,{code:error.status,message:error.message,data:null},error.status);res.writeHead(error.code==='ENOENT'?404:500);res.end('Preview resource unavailable');}
+    res.end(path.extname(file)==='.html'?bytes.toString().replace('<head>','<head>'+scenarioSeed(url)+seed()+attemptSeed+(state.authState==='signed-out'?'<script>localStorage.removeItem("nexgrid-auth-v1");</script>':'')):bytes);
+  }catch(error){console.error(req.method,req.url,error.message);if(Number.isInteger(error.status)&&error.status>=400&&error.status<600)return sendJson(res,{code:error.status,message:error.message,data:error.data??null},error.status);res.writeHead(error.code==='ENOENT'?404:500);res.end('Preview resource unavailable');}
 });
 realtime.attach(server);
+// QA can pause the provider clock and use POST /__checkout/state to observe on demand.
+if(checkoutFlow&&process.env.DEMO_PAYMENT_AUTO_OBSERVE!=='0'){
+  const observer=setInterval(()=>{
+    try { checkoutFlow.observePayments(); }
+    catch(error) { console.error('Preview payment observation failed:',error.message); }
+  },1000);
+  observer.unref();
+  server.once('close',()=>clearInterval(observer));
+}
 server.listen(port,'127.0.0.1',()=>console.log('UVEL simulation: http://127.0.0.1:'+server.address().port+'/preview'));

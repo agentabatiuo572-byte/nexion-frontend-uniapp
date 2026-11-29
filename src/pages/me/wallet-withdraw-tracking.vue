@@ -36,7 +36,7 @@
           <view class="tr-ticket">
             <view class="tr-tk">
               <view class="tr-row1"><text class="tr-k">{{ t.wallet.trackAmountLabel }}</text><text class="tr-tag" :class="`tr-tag--${statusTone}`">{{ statusTag }}</text></view>
-              <text class="tr-amt"><text class="tr-cur">$</text>{{ amountParts[0] }}<text class="tr-dec">{{ amountParts[1] }}</text></text>
+              <text class="tr-amt">{{ amountParts[0] }}<text class="tr-dec">{{ amountParts[1] }}</text><text class="tr-unit">{{ '\u00A0USDT' }}</text></text>
               <text class="tr-note">{{ viaLine }}</text>
               <NxCodeValue class="tr-addr" :value="wd.address" :label="t.wallet.withdrawAddressLabel" />
               <view class="tr-id"><text class="tr-k">{{ t.bankWithdrawal.orderNumber }}</text><NxCodeValue class="tr-id__v" :value="wd.id" :label="t.bankWithdrawal.orderNumber" fill /></view>
@@ -117,14 +117,17 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { formatDisplayDateTime } from "@/lib/display-date";
-import { formatFinanceAmount as formatAmount } from "@/lib/finance-amount-display";
+import { businessWallClock } from "@/lib/business-calendar";
+import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
+import { displayTimestamp, formatDisplayDateTime } from "@/lib/display-date";
+import { formatTruncatedAmount } from "@/lib/amount-display";
+import { formatWalletCalendarDay } from "@/lib/wallet-bill-date";
 import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onLoad, onShow, onHide } from "@dcloudio/uni-app";
 import { apiRuntimeConfig, remoteApiEnabled, sessionVault, withdrawalApi } from "@/api/runtime";
 import { toCanonicalWithdrawal, type WithdrawalDetailSnapshot, type WithdrawalPolicy } from "@/api/withdrawal-api";
 import { mockServerNow } from "@/store/server-time";
-import { platformDayIndex } from "@/store/withdrawal-eligibility-core";
+import { PLATFORM_UTC_OFFSET_HOURS, platformDayIndex } from "@/store/withdrawal-eligibility-core";
 import { occupiesWithdrawalSlot } from "@/store/withdrawal-arrival-core";
 import EmptyState from "@/components/empty-state.vue";
 import AppChassis from "@/components/app-chassis.vue";
@@ -202,7 +205,10 @@ function applyTrackedWithdrawal(detail: WithdrawalDetailSnapshot): void {
 }
 
 const trackedWithdrawalRead = createWithdrawalTrackingRead<WithdrawalDetailSnapshot>({
-  read: withdrawalApi.get,
+  read: async (id) => {
+    const detail = await withdrawalApi.get(id);
+    return detail && isVisibleUsdtNetwork(detail.withdrawal.chain) ? detail : null;
+  },
   currentScope: trackingReadScope,
   apply: applyTrackedWithdrawal,
   setStatus: (status) => { trackingReadStatus.value = status; },
@@ -220,7 +226,7 @@ const wd = computed(() => {
   if (deepLinkId.value && exact) return exact;
   return resolveTrackedWithdrawal(
     exact,
-    app.withdrawals.find((row) => row.id === id) ?? null,
+    app.withdrawals.find((row) => row.id === id && isVisibleUsdtNetwork(row.network)) ?? null,
     storeRowAtTrackedRead.value,
   );
 });
@@ -464,14 +470,14 @@ const reasonLines = computed(() => [...new Set([
 // FEAT-WD02:fee 是结构化快照,展示只读 actualFeeUsd(旧单读盘时已归一,禁重算)。
 // Ticket header: amount anatomy and a status tag that names where the withdrawal stands.
 const amountParts = computed<[string, string]>(() => {
-  const text = wd.value ? formatAmount(wd.value.amount) : "", at = text.lastIndexOf(".");
+  const text = wd.value ? formatTruncatedAmount(wd.value.amount) : "", at = text.lastIndexOf(".");
   return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at)];
 });
 const statusTag = computed(() => isTerminalDone.value ? steps.value[steps.value.length - 1]!.label
   : isFailedEnd.value ? failedTitle.value : isFrozenHold.value ? etaTitle.value : steps.value[currentIdx.value]?.label ?? "");
 const statusTone = computed(() => isTerminalDone.value ? "ok" : isFailedEnd.value ? "bad" : isFrozenHold.value ? "warn" : "brand");
 const viaLine = computed(() =>
-  wd.value ? fmt(t.value.wallet.trackViaLine, { network: wd.value.network, fee: formatAmount(wd.value.fee.actualFeeUsd) }) : "",
+  wd.value ? fmt(t.value.wallet.trackViaLine, { network: wd.value.network, fee: formatTruncatedAmount(wd.value.fee.actualFeeUsd) }) : "",
 );
 const etaTitle = computed(() =>
   wd.value?.status === "confirmed"
@@ -505,14 +511,23 @@ const etaSub = computed(() => {
     if (current.complianceReviewRequired) return t.value.walletV3.complianceReviewRequired;
     return t.value.wallet.withdrawRouteHeldSub;
   }
-  // 终态给实际到账时刻；进行中只显示服务端订单快照中的预计时刻。
-  if (isTerminalDone.value && wd.value) {
-    const at = wd.value.confirmedAt;
+  const current = wd.value;
+  if (!current) return t.value.wallet.trackReviewNote;
+  if (isTerminalDone.value) {
+    const at = current.confirmedAt;
     return typeof at === "number" && Number.isFinite(at)
       ? fmt(t.value.wallet.trackArrivedAt, { time: absTime(at) }) : t.value.wallet.confirmed;
   }
-  const at = wd.value?.estimatedCompletion;
-  return Number.isFinite(at) ? fmt(t.value.wallet.trackExpectedAt, { time: absTime(at as number) }) : t.value.wallet.trackReviewNote;
+  const submittedAt = displayTimestamp(current.displaySubmittedAt === undefined ? current.submittedAt : current.displaySubmittedAt);
+  if (submittedAt === null) return t.value.wallet.trackReviewNote;
+  const holdUntil = displayTimestamp(current.reviewHoldUntil);
+  const startAt = Math.max(submittedAt, holdUntil ?? submittedAt);
+  // Payout dates use the same Vietnam day boundary as the daily withdrawal limit.
+  const date = businessWallClock(PLATFORM_UTC_OFFSET_HOURS * 60, startAt);
+  const weekday = date.getUTCDay();
+  const daysUntilPayout = weekday >= 5 ? 8 - weekday : 1;
+  date.setUTCDate(date.getUTCDate() + daysUntilPayout);
+  return fmt(t.value.wallet.trackExpectedArrivalDate, { date: formatWalletCalendarDay(date, dateLocale()) });
 });
 
 /** 按界面语言显示包含年份的本地时刻。到账是**确定发生过的事**,给绝对时间比「3 小时前」可核对。 */
@@ -618,7 +633,7 @@ const againReasonStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink
 .tr-tag--warn { background: var(--v5-warning-soft); color: var(--v5-warning-ink); }
 .tr-tag--bad { background: var(--v5-danger-soft); color: var(--v5-danger); }
 .tr-amt { display: block; margin-top: 6px; color: var(--v5-ink); font: 500 36px/44px var(--font-amount); letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.tr-cur { margin-right: 2px; color: var(--v5-ink-3); font-size: .55em; letter-spacing: 0; }
+.tr-unit { color: var(--v5-ink-3); font: 500 max(12px, .4em)/1 var(--font-v5); letter-spacing: 0; }
 .tr-dec { color: var(--v5-ink-3); }
 .tr-note { display: block; color: var(--v5-ink-3); font: 400 12px/18px var(--font-v5); }
 /* Address and withdrawal number are long codes: one line, middle ellipsis, copy gives the whole code (NxCodeValue). */

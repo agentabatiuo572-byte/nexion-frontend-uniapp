@@ -3,7 +3,7 @@ import { demoWalletUsdt, postDemoWalletEntries } from './prototype-demo-wallet.m
 // Shapes are checked by the same parsers used by the App. Demo OTP: 123456.
 import { randomBytes } from 'node:crypto';
 import { demoBankWithdrawalIntent, demoWithdrawalFacts, demoWithdrawals, secondaryDemo, updateDemoBankWithdrawals } from './prototype-demo-secondary.mjs';
-import { demoPayoutAddresses, demoWithdrawalNetworks } from './prototype-demo-finance.mjs';
+import { demoPayoutAddressCooldownDays, demoPayoutAddressDelayHours, demoUsdtWithdrawalNetworks, demoPayoutAddresses, demoWithdrawalNetworks } from './prototype-demo-finance.mjs';
 import { demoHasLongContent, demoLongBankStrongReview, longBankOrderNo } from './prototype-demo-long-content.mjs';
 
 const DAY = 86400000;
@@ -14,21 +14,31 @@ const bankConfigUrl = new URL('http://127.0.0.1/api/withdrawals/bank/config');
 
 function bankConfig(state, now) {
   const base = secondaryDemo(bankConfigUrl, state);
-  const beneficiary = state.bankDemo?.beneficiary ?? base.beneficiary;
+  let beneficiary = state.bankDemo?.beneficiary ?? base.beneficiary;
+  if (beneficiary && state.bankAvailabilityState === 'routing-unverified') {
+    beneficiary = { ...beneficiary, bankRoutingVerified: false };
+  } else if (beneficiary && state.bankAvailabilityState === 'account-unavailable') {
+    beneficiary = { ...beneficiary, canWithdraw: false };
+  }
   return { ...base, beneficiary, unresolvedIntent: demoBankWithdrawalIntent(state, now) };
 }
 
-function canQuote({ beneficiary, policy, capacity }, amountUsdt) {
-  return beneficiary?.canWithdraw && Number.isFinite(amountUsdt)
+function canQuote({ enabled, beneficiary, policy, capacity }, amountUsdt) {
+  return enabled && beneficiary?.canWithdraw && beneficiary.bankRoutingVerified && capacity?.withdrawalEnabled
+    && Number.isFinite(amountUsdt)
     && amountUsdt >= policy.minAmountUsd && amountUsdt <= policy.maxAmountUsd
     && amountUsdt <= capacity.maxWithdrawableUsdt;
 }
 
-function saveQuote(demo, bank, amountUsdt, now, quoteNo = 'BQ-' + randomBytes(16).toString('hex')) {
-  const feeUsdt = Math.round(Math.max(1, Math.min(100, amountUsdt * .01)) * 1e6) / 1e6;
-  const netUsdt = Math.round((amountUsdt - feeUsdt) * 1e6) / 1e6;
-  const quote = { quoteNo, amountUsdt, feeUsdt, netUsdt,
-    rateVnd: 25000, amountVnd: Math.round(netUsdt * 25000), bankCode: bank.bankCode, bankName: bank.bankName,
+function saveQuote(demo, { beneficiary: bank, policy }, amountUsdt, now, quoteNo = 'BQ-' + randomBytes(16).toString('hex')) {
+  // BankWithdrawalPricing clamps the configured fee before rounding up to micro-USDT.
+  const amountMicros = Math.round(amountUsdt * 1e6);
+  const feeMicros = Math.ceil(Math.min(policy.feeMaxUsd * 1e6,
+    Math.max(policy.feeMinUsd * 1e6, amountMicros * policy.feeRatePct / 100)));
+  const netMicros = amountMicros - feeMicros;
+  const rateVnd = 25000;
+  const quote = { quoteNo, amountUsdt, feeUsdt: feeMicros / 1e6, netUsdt: netMicros / 1e6,
+    rateVnd, amountVnd: Math.floor(netMicros * rateVnd / 1e6), bankCode: bank.bankCode, bankName: bank.bankName,
     bankRoutingVerified: true, maskedAccount: bank.maskedAccount, expiresAt: new Date(now + 300000).toISOString() };
   return demo.quotes[quote.quoteNo] = { quote };
 }
@@ -53,9 +63,9 @@ function reserveBankOrder(state, demo, row, beneficiaryNo, withdrawalNo, now) {
 export function seedLongBankOrder(state, now, quoteNo) {
   if (!demoHasLongContent(state) || state.bankDemo?.orders?.[longBankOrderNo]) return;
   const config = bankConfig(state, now), amountUsdt = 5000;
-  if (config.unresolvedIntent || !config.capacity.dailyRemainingCount || !canQuote(config, amountUsdt)) return;
+  if (config.unresolvedIntent || !config.capacity?.dailyRemainingCount || !canQuote(config, amountUsdt)) return;
   const demo = state.bankDemo ??= { quotes: {}, orders: {}, commands: {} };
-  const row = saveQuote(demo, config.beneficiary, amountUsdt, now, quoteNo);
+  const row = saveQuote(demo, config, amountUsdt, now, quoteNo);
   reserveBankOrder(state, demo, row, config.beneficiary.beneficiaryNo, longBankOrderNo, now);
 }
 
@@ -141,7 +151,7 @@ export function bankDemo(url, state, request) {
     if (demoBankWithdrawalIntent(state, now)) fail('BANK_WITHDRAWAL_UNRESOLVED_INTENT');
     const current = config(), amountUsdt = Number(input().amountUsdt);
     if (!canQuote(current, amountUsdt)) fail('BANK_QUOTE_NOT_AVAILABLE', 400);
-    return snapshot(saveQuote(demo, current.beneficiary, amountUsdt, now).quote);
+    return snapshot(saveQuote(demo, current, amountUsdt, now).quote);
   }
   const quoteMatch = path.match(/^\/api\/withdrawals\/bank\/quotes\/(BQ-[a-f0-9]{32})(\/abandon)?$/);
   if (quoteMatch) {
@@ -176,16 +186,15 @@ export function bankDemo(url, state, request) {
   }
   if (path.startsWith('/api/withdrawals/bank/orders/') && method === 'GET') {
     const row = demo.orders[path.split('/').pop()];
-    if (!row) fail('BANK_ORDER_NOT_FOUND', 404);
+    if (!row) fail('BANK_WITHDRAWAL_NOT_FOUND', 404);
     return orderView(row);
   }
   if (path === '/api/payout-addresses/otp/send' && method === 'POST') return challenge('address');
   if (path === '/api/payout-addresses' && method === 'PUT') return command('address', () => {
     const body = input();
     const network = String(body.network ?? '').trim().toUpperCase(), address = String(body.address ?? '').trim();
-    if (!['USDT-TRC20', 'USDT-BEP20', 'USDT-ERC20'].includes(network)) fail('PAYOUT_ADDRESS_NETWORK_INVALID', 422);
-    const addressValid = network === 'USDT-TRC20' ? /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address) : /^0x[0-9a-fA-F]{40}$/.test(address);
-    if (!addressValid) fail('PAYOUT_ADDRESS_FORMAT_INVALID', 422);
+    if (!demoUsdtWithdrawalNetworks.includes(network)) fail('PAYOUT_ADDRESS_NETWORK_INVALID', 422);
+    if (!/^0x[0-9a-fA-F]{40}$/.test(address)) fail('PAYOUT_ADDRESS_FORMAT_INVALID', 422);
     if (!demoWithdrawalNetworks(state).includes(network)) fail('WITHDRAWAL_NETWORK_DISABLED');
     validateOtp('address');
     // verifyAndConsume commits in REQUIRES_NEW: later in-flight/cooldown refusals still burn this code.
@@ -195,9 +204,16 @@ export function bankDemo(url, state, request) {
     if (demoWithdrawals(state, now).some(row => !terminal.includes(row.status.toUpperCase()))) fail('PAYOUT_ADDRESS_CHANGE_BLOCKED_BY_WITHDRAWAL');
     const current = demoPayoutAddresses(state, now).find(row => row.network === network);
     if (current && Date.parse(current.nextChangeAllowedAt) > now) fail('PAYOUT_ADDRESS_CHANGE_COOLDOWN');
-    if (current && (network === 'USDT-TRC20' ? address === current.address : address.toLowerCase() === current.address.toLowerCase())) return snapshot(current);
+    if (current && address.toLowerCase() === current.address.toLowerCase()) return snapshot(current);
     demo.addresses ??= {};
-    demo.addresses[network] = { ...proof, network, address, status: 'ACTIVE', effectiveAt: new Date(now + DAY).toISOString(), createdAt: current?.createdAt ?? new Date(now).toISOString(), nextChangeAllowedAt: new Date(now + 7 * DAY).toISOString(), changePending: true };
+    demo.addresses[network] = {
+      ...proof, network, address, status: 'ACTIVE',
+      createdAt: current?.createdAt ?? new Date(now).toISOString(),
+      effectiveAt: new Date(now + demoPayoutAddressDelayHours * 3600000).toISOString(),
+      nextChangeAllowedAt: new Date(now + demoPayoutAddressCooldownDays * DAY).toISOString(),
+      changePending: true,
+    };
+    if (current && state.payoutAddressReadState === 'rebind-readback-error') state.payoutAddressReadFailures = 1;
     return snapshot(demo.addresses[network]);
   });
 }

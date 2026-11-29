@@ -20,7 +20,6 @@
       <view v-else-if="!homePromotionRead && (homePromotionStatus === 'idle' || homePromotionStatus === 'loading')" class="home-promotion-skeleton" role="status" aria-busy="true" :aria-label="t.coreReview.loadingOffers"><view /><view /></view>
       <LiveFeedCard />
       <OnGridSection ref="homeGrid" />
-      <HomeNetworkSnapshot />
       <DoTheMathCard />
       <MarketBoardCard />
       <TrustChipWall ref="homeTrust" />
@@ -30,6 +29,7 @@
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from 'vue';
 import { onShow, onHide, onLoad } from '@/composables/use-tab-page-lifecycle';
+import { useAutoRecovery } from '@/composables/use-auto-recovery';
 import AppChassis from '@/components/tab-page-frame.vue';
 import GreetingHeader from '@/components/home/greeting-header.vue';
 import TechMoneyCard from '@/components/home/tech-money-card.vue';
@@ -38,7 +38,6 @@ import HomeActionList from '@/components/home/action-list.vue';
 import MyFleetSection from '@/components/home/my-fleet-section.vue';
 import PromotionEntry from '@/components/promotion/promotion-entry.vue';
 import HomeBenefits from '@/components/home/home-benefits.vue';
-import HomeNetworkSnapshot from '@/components/home/network-snapshot.vue';
 import LiveFeedCard from '@/components/home/live-feed-card.vue';
 import OnGridSection from '@/components/home/on-grid-section.vue';
 import DoTheMathCard from '@/components/home/do-the-math-card.vue';
@@ -49,11 +48,12 @@ import { useLocaleStore } from '@/store/locale';
 import { useConfig } from '@/store/config';
 import { useApp } from '@/store/app';
 import { useFreeTrial } from '@/store/free-trial';
+import { useTrialClaimSheet } from '@/store/trial-claim-sheet';
 import { remoteApiEnabled, sessionVault } from '@/api/runtime';
 import type { PublicPromotion } from '@/api/promotion-contracts';
 import { createPromotionReadFence, isPromotionActive } from '@/lib/promotion-entry';
 import { readHomePromotions } from '@/store/home-promotions';
-import { registerActivePageRefresh } from '@/lib/active-page-refresh';
+import { hasVisiblePullRefresh, registerActivePageRefresh } from '@/lib/active-page-refresh';
 import { useNexFaucet } from '@/store/nex-faucet';
 import { useProfile } from '@/store/profile';
 import { useVoucher } from '@/store/voucher';
@@ -64,6 +64,16 @@ import { navTo } from '@/lib/route';
 import { useAuth } from '@/store/auth';
 // #endif
 const t = useT(), locale = useLocaleStore(), config = useConfig(), app = useApp();
+const trial = useFreeTrial(), trialSheet = useTrialClaimSheet();
+useAutoRecovery({
+  active: () => !trialSheet.open,
+  failed: () => remoteApiEnabled && trial.lastReadFailed && !trial.authorityResultUnknown,
+  retry: () => trial.refreshRemote(),
+  repeatMs: 30_000,
+  repeatWhile: () => !hasVisiblePullRefresh(),
+});
+// Failed reads join the page's recovery during pull, foreground and reconnect.
+const readVisibleTrial = () => trial.lastReadFailed || trialSheet.open ? undefined : trial.refreshVisible();
 // #ifdef H5
 const auth = useAuth();
 function goAppDownload() { navTo('/pages/register/success?download=1'); }
@@ -80,7 +90,7 @@ const homeGrid = ref<{ refresh: () => Promise<unknown> } | null>(null);
 const homeTrust = ref<{ refresh: () => Promise<unknown> } | null>(null);
 useTabFirstLoad(visible, async current => {
   await Promise.allSettled([
-    app.ensureHomeTruth(), useFreeTrial().refreshVisible(),
+    app.ensureHomeTruth(), readVisibleTrial(),
     useNexFaucet().ensureRemote(10_000), useProfile().ensureAvatar(),
     useVoucher().revalidateRemote(), config.revalidate(), homeActions.value?.refresh(),
     (async () => {
@@ -94,7 +104,7 @@ async function refreshVisibleHome() {
   fence.invalidate(); pendingTicket = null;
   await Promise.allSettled([
     refresh(), app.ensureHomeTruth(), app.ensureRemoteFleet(),
-    useFreeTrial().refreshVisible(),
+    readVisibleTrial(),
     useNexFaucet().ensureRemote(), useProfile().ensureAvatar(),
     homeActions.value?.refresh(), homeGrid.value?.refresh(), homeTrust.value?.refresh(),
   ]);
@@ -120,7 +130,7 @@ async function refresh(passive=false) {
     }
   } finally {if(pendingTicket===ticket)pendingTicket=null;}
 }
-onShow(() => { visible.value = true; releaseActiveRefresh(); releaseActiveRefresh = registerActivePageRefresh(refreshVisibleHome); app.setTaskReadPageVisible("home", true); void refresh(true); void useFreeTrial().refreshVisible(); });
+onShow(() => { visible.value = true; releaseActiveRefresh(); releaseActiveRefresh = registerActivePageRefresh(refreshVisibleHome); app.setTaskReadPageVisible("home", true); void refresh(true); void readVisibleTrial(); });
 onHide(() => { releaseActiveRefresh(); visible.value = false; app.setTaskReadPageVisible("home", false); });
 onUnmounted(() => { releaseActiveRefresh(); visible.value = false; app.setTaskReadPageVisible("home", false); fence.invalidate(); });
 onLoad(() => locale.ensureSystemDetected());
@@ -144,7 +154,7 @@ watch(() => [app.accountKey, app.accountBindingEpoch, locale.code], () => { fenc
    bottom right and the copy takes the full width above it. The visible copy adds nothing to the intrinsic width. */
 .phone-policy-copy-box { flex: 1 1 auto; min-width: 0; max-width: calc(100% - 42px); display: grid; }
 .phone-policy-copy-box > .phone-policy-copy, .phone-policy-copy-box > .phone-policy-copy-gauge { grid-area: 1 / 1; }
-.phone-policy-copy { width: 0; min-width: 100%; font: 400 13px/18px var(--font-v5); color: var(--v5-ink); text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
+.phone-policy-copy { width: 0; min-width: 100%; font: 400 13px/18px var(--font-v5); color: var(--v5-ink); text-wrap: balance; word-break: keep-all; overflow-wrap: break-word; }
 .phone-policy-copy-gauge { height: 0; overflow: hidden; visibility: hidden; font: 400 13px/0 var(--font-v5); white-space: nowrap; word-break: keep-all; }
 .phone-policy-action { flex: none; display: flex; margin-left: auto; align-items: center; min-height: 44px; border-radius: var(--v5-radius-full); cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .phone-policy-action:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
