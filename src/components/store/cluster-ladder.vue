@@ -59,11 +59,11 @@ const tiers = computed<Tier[]>(() => {
     proV2: "stellarbox-pro-v2", rack: "stellarrack-p1", rackP2: "stellarrack-p2" };
   const labels: Record<StoreYieldLadderRow["id"], string> = {
     phone: t.value.store.ladderPhone,
-    entry: "S1",
-    pro: "Pro",
-    proV2: "Pro v2",
-    rack: "Rack P1",
-    rackP2: "Rack P2",
+    entry: t.value.store.ladderS1,
+    pro: t.value.store.ladderPro,
+    proV2: t.value.store.ladderProV2,
+    rack: t.value.store.ladderRack,
+    rackP2: t.value.store.ladderRackP2,
   };
   const rows: Tier[] = props.authority.ladder.map((row: StoreYieldLadderRow) => {
     const you = kindForRow[row.id] === props.owned?.kind;

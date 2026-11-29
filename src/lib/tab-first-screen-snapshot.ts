@@ -58,8 +58,6 @@ const list = (value: Schema): Schema => ({ list: value });
 const range = nullable("estimateRange");
 // Catalog amounts carry the catalog's daily ranges; the phone tier and snapshots written before ranges have none.
 const amount = nullable({ anyOf: [fields({ usd: n, nex: n }), fields({ usd: n, nex: n, usdRange: range, nexRange: range })] });
-// Existing TEST snapshots may include the representative product name.
-const catalogLadderRow = { id: { oneOf: ["phone", "entry", "pro", "proV2", "rack", "rackP2"] }, amount, widthPct: n };
 const period = fields({ usdt: nullable(n), nex: nullable(n), jobCount: nullable(c) });
 const localized = fields({ zh: s, en: s, vi: s });
 const rankSnapshotFields = {
@@ -79,8 +77,7 @@ const schemas: Record<TabSnapshotKey, Schema> = {
     template: { oneOf: ["SKU_GIFT", "FIRST_PURCHASE", "DIRECT_REFERRAL", "MULTI_PRODUCT", "REPURCHASE"] }, title: localized,
     startsAt: s, endsAt: s, serverTime: s, bannerImageUrl: nullable(s), kind: { oneOf: ["gift", "coupon", "spark", "plain"] }, benefit: s, href: s,
     slots: list(fields({ role: { oneOf: ["purchase", "gift"] }, sku: s })) })),
-  representativeCatalogYield: fields({ entry: amount, pro: amount, rack: amount,
-    ladder: list({ anyOf: [fields(catalogLadderRow), fields({ ...catalogLadderRow, productName: s })] }) }),
+  representativeCatalogYield: fields({ entry: amount, pro: amount, rack: amount, ladder: list(fields({ id: { oneOf: ["phone", "entry", "pro", "proV2", "rack", "rackP2"] }, amount, widthPct: n })) }),
   phoneYield: amount,
 };
 function record(value: unknown): value is Record<string, unknown> { return !!value && typeof value === "object" && !Array.isArray(value); }
