@@ -1478,7 +1478,10 @@ async function handleSubmit() {
     const addressRow = { label: t.value.wallet.withdrawAddressLabel, value: snap.address, code: true };
     const confirmRows = !pending && confirmedQuote ? [
       amountRow,
-      { label: t.value.walletV3.feeConfirmRow, value: "−" + usdt(confirmedQuote.networkFee) },
+      {
+        label: t.value.walletV3.feeConfirmRow,
+        value: Number(confirmedQuote.networkFee) === 0 ? "0\u00A0USDT" : "−" + usdt(confirmedQuote.networkFee),
+      },
       ...(nexBurned.value > 0 ? [{ label: t.value.walletV3.feeOffsetRow, value: "+" + usdt(feeWaived.value) + " · " + fmtNex(nexBurned.value) + "\u00A0UVT" }] : []),
       networkRow,
       addressRow,
