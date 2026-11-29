@@ -81,8 +81,9 @@ async function readCurrent() {
     const resourceQuery = device.resourceBuild ? "&resourceBuild=" + device.resourceBuild : "";
     const identity = "&appId=" + encodeURIComponent(plus.runtime.appid || "") +
       (device.hostPackage ? "&hostPackage=" + encodeURIComponent(device.hostPackage) : "");
+    const managedApk = device.platform === "android" && device.hostPackage === "ai.uvel.app.test";
     const result = await apiClient.request<Current>({ authenticated: false, timeoutMs: 10000,
-      path: `/api/app/updates/current?platform=${device.platform}&build=${device.build}${resourceQuery}${identity}` });
+      path: `/api/app/updates/current?platform=${device.platform}&build=${device.build}${resourceQuery}${identity}${managedApk ? "&managedApk=true" : ""}` });
     if (!validCurrent(result, device)) throw Error("invalid update response");
     current.value = result;
     if (result.decision === "required") uni.setStorageSync(key, result);
@@ -153,8 +154,11 @@ export async function openInstaller(onFailure: () => void) {
   if (p.updateType !== "package") throw Error("unknown update type");
   if (installed.value?.platform === "android") {
     const origin = apiRuntimeConfig.baseUrl.replace(/\/+$/, "");
+    const legacy = origin + "/app-updates/android/" + p.sha256 + ".apk";
+    const managed = origin === "https://api-test.uvel.ai" && installed.value.hostPackage === "ai.uvel.app.test"
+      && p.downloadUrl === origin + "/api/app/updates/apk/" + p.sha256 + ".apk";
     if (!/^https:\/\/[^/?#@]+$/.test(origin) || !/^[0-9a-f]{64}$/.test(p.sha256)
-        || p.downloadUrl !== origin + "/app-updates/android/" + p.sha256 + ".apk") throw Error("untrusted installer");
+        || (p.downloadUrl !== legacy && !managed)) throw Error("untrusted installer");
     const status = await new Promise<number>((resolve, reject) => uni.request({ url: p.downloadUrl, method: "HEAD",
       timeout: 10000, success: response => resolve(response.statusCode), fail: reject }));
     if (status !== 200) throw Error("installer unavailable");

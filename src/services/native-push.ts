@@ -154,10 +154,11 @@ export function installNativePush(options: { client: ApiClient; vault: SessionVa
     return state;
   };
   const testIos = platform === "ios" && readHostPackage(platform) === "ai.uvel.app.test";
+  const testAndroid = platform === "android" && readHostPackage(platform) === "ai.uvel.app.test";
   const build = Number(plus.runtime.versionCode);
   controller = createNativePushController(options.client, options.vault, {
     platform, appVersion: plus.runtime.version || "1.0.0", installationId: getDeviceId,
-    appBuild: testIos && Number.isSafeInteger(build) && build > 0 ? build : undefined,
+    appBuild: (testIos || testAndroid) && Number.isSafeInteger(build) && build > 0 && build <= 2147483647 ? build : undefined,
     apnsTopic: testIos ? "ai.uvel.app.test" : undefined,
     bindingToken() {
       const stored = uni.getStorageSync(proofKey);
