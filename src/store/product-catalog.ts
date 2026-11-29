@@ -234,14 +234,17 @@ function readProductCatalog(force: boolean, languageOnly: boolean): Promise<bool
       retryAt = 0;
       const signature = JSON.stringify({
         ...snapshot,
-        products: snapshot.products.map(({ tagline, catalogRequestLocale, storeSortRank, ...product }) => product),
+        ladderSeries: undefined,
+        ownedLadderSeries: undefined,
+        products: snapshot.products.map(({ tagline, catalogRequestLocale, storeSortRank, catalogSeriesCode, ...product }) => product),
       });
       // A subtitle-only change does not invalidate purchase or quote context.
       const published = signature === publishedCatalogSignature || publishCatalogRuntime();
       if (published) {
         publishedCatalogSignature = signature;
-        const { entry, pro, rack, ladder } = buildStoreYieldAuthority(snapshot.products, [], snapshot);
-        saveTabSnapshot(snapshotWrite, "representativeCatalogYield", { entry, pro, rack, ladder }, null);
+        const { entry, pro, rack, ladder, configuredLadder } = buildStoreYieldAuthority(snapshot.products, [], snapshot);
+        saveTabSnapshot(snapshotWrite, "representativeCatalogYield", { entry, pro, rack, ladder,
+          ...(configuredLadder === undefined ? {} : { configuredLadder }) }, null);
       }
       return published && requestEpoch === catalogEpoch && requestBinding === catalogBindingEpoch;
     })

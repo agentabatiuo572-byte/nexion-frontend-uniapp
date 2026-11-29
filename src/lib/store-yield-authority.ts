@@ -1,3 +1,4 @@
+import type { CatalogLadderSeries } from "@/api/product-catalog-contract";
 import type { EarnPhoneTier } from "@/api/earn-config-api";
 import type { Product, ProductSeriesCode } from "@/mock/products";
 import { formatEstimate, formatEstimateRange } from "./estimate-display";
@@ -17,6 +18,13 @@ export interface StoreYieldLadderRow {
   widthPct: number;
 }
 
+export interface ConfiguredLadderRow {
+  code: string;
+  name: string;
+  ruleFamily: ProductSeriesCode;
+  amount: YieldAmount | null;
+}
+
 export interface StoreYieldAuthority {
   phone: YieldAmount | null;
   entry: YieldAmount | null;
@@ -25,6 +33,7 @@ export interface StoreYieldAuthority {
   multiplier: number | null;
   complete: boolean;
   ladder: StoreYieldLadderRow[];
+  configuredLadder?: ConfiguredLadderRow[];
 }
 
 export interface StoreYieldCatalogProof {
@@ -32,6 +41,7 @@ export interface StoreYieldCatalogProof {
   sourceEnvironment: string;
   runId: string;
   serverCanonical: boolean;
+  ladderSeries?: CatalogLadderSeries[];
 }
 
 const LADDER_SERIES = {
@@ -42,14 +52,17 @@ const LADDER_SERIES = {
   rackP2: "RACK_P2",
 } as const;
 
-function productAmount(products: readonly Product[], seriesCode: ProductSeriesCode): YieldAmount | null {
-  const candidates = products.filter((product) => product.seriesCode === seriesCode && product.seriesRepresentative
-    && Number.isFinite(product.dailyEarn) && product.dailyEarn >= 0
-    && Number.isFinite(product.dailyEarnNEX) && product.dailyEarnNEX >= 0);
-  if (candidates.length !== 1) return null;
-  const [product] = candidates;
+function amountFor(product: Product | undefined): YieldAmount | null {
+  if (!product || !Number.isFinite(product.dailyEarn) || product.dailyEarn < 0
+    || !Number.isFinite(product.dailyEarnNEX) || product.dailyEarnNEX < 0) return null;
   return { usd: product.dailyEarn, nex: product.dailyEarnNEX,
     usdRange: productDailyEstimateRange(product), nexRange: productDailyUvtRange(product) };
+}
+
+function productAmount(products: readonly Product[], seriesCode: ProductSeriesCode): YieldAmount | null {
+  const candidates = products.filter(product => product.seriesCode === seriesCode
+    && product.seriesRepresentative && amountFor(product) !== null);
+  return candidates.length === 1 ? amountFor(candidates[0]) : null;
 }
 
 export function buildStoreYieldAuthority(
@@ -72,8 +85,14 @@ export function buildStoreYieldAuthority(
     ["phone", phone], ["entry", entry], ["pro", pro], ["proV2", proV2], ["rack", rack], ["rackP2", rackP2],
   ];
   const maximum = Math.max(0, ...rows.map(([, amount]) => amount?.usd ?? 0));
+  const configuredLadder = proof.serverCanonical && proof.source === "nx_product" && proof.sourceEnvironment === "PRODUCTION"
+    && proof.runId === "" ? proof.ladderSeries?.map(({ code, name, ruleFamily, representativeProductNo }) => ({
+      code, name, ruleFamily,
+      amount: amountFor(canonicalProducts.find(product => product.id === representativeProductNo)),
+    })) : undefined;
   return {
     phone, entry, pro, rack, multiplier, complete,
+    ...(configuredLadder === undefined ? {} : { configuredLadder }),
     ladder: rows.map(([id, amount]) => ({
       id,
       amount,

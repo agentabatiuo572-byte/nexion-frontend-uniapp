@@ -14,7 +14,7 @@
         <UpgradeSpotlight v-if="upgrade&&!voucherContext.voucherId" :base="upgrade.base" :base-image-url="upgradeBaseImageUrl" :base-daily-range="upgradeBaseDailyRange" :target="upgrade.target" />
         <template v-if="!voucherContext.voucherId">
           <StoreHero :multiplier="yieldAuthority.multiplier" />
-          <ClusterLadder :authority="yieldAuthority" :owned="ownedHardware" />
+          <ClusterLadder :authority="yieldAuthority" :owned="ownedHardware" :owned-series="ownedCatalogSeries" />
           <VsPhoneHero :authority="yieldAuthority" />
           <TradeinWindowBanner />
         </template>
@@ -291,6 +291,7 @@ const liveYield = computed(() => buildStoreYieldAuthority(
     sourceEnvironment: displayCatalog.value?.sourceEnvironment ?? productCatalogState.sourceEnvironment,
     runId: displayCatalog.value?.runId ?? productCatalogState.runId,
     serverCanonical: displayCatalog.value?.serverCanonical ?? productCatalogState.serverCanonical,
+    ladderSeries: displayCatalog.value?.ladderSeries,
   },
 ));
 const yieldAuthority = computed(() => {
@@ -302,7 +303,19 @@ const yieldAuthority = computed(() => {
   const maximum = Math.max(0, ...rows.map(row => row.amount?.usd ?? 0));
   return { phone, entry, pro, rack, multiplier: phone && entry && phone.usd > 0 ? Math.round(entry.usd / phone.usd) : null,
     complete: [phone, entry, pro, rack].every(value => value !== null),
+    configuredLadder: catalog?.configuredLadder,
     ladder: rows.map(row => ({ ...row, widthPct: row.amount && maximum > 0 ? Math.max(1, Math.round(row.amount.usd / maximum * 100)) : 0 })) };
+});
+const ownedCatalogSeries = computed(() => {
+  const ladder = yieldAuthority.value.configuredLadder;
+  if (!ladder) return undefined;
+  const ownedSeries = new Set(ownedDevices.value.flatMap(device => {
+    if (device.activatedAt === null || !device.productCode) return [];
+    const code = displayCatalog.value?.ownedLadderSeries?.[device.productCode]
+      ?? displayProducts.value.find(product => product.id === device.productCode)?.catalogSeriesCode;
+    return code ? [code] : [];
+  }));
+  return [...ladder].reverse().find(row => ownedSeries.has(row.code))?.code;
 });
 const unlockedProducts = computed(() =>
   displayProducts.value.filter((p) => {
