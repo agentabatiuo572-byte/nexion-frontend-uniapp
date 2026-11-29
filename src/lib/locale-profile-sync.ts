@@ -9,13 +9,14 @@ interface LocaleProfileSyncDependencies {
   currentScope(): LocaleProfileScope | null;
   write(language: string): Promise<LocaleCode>;
   isEnabled(language: string): boolean;
-  onSaved(language: LocaleCode, scope: LocaleProfileScope): void;
+  onSaved(language: LocaleCode, scope: LocaleProfileScope, selectionId: string): void;
   onState?(state: "idle" | "syncing" | "failed"): void;
 }
 
 interface LocaleProfileSyncJob {
   language: string;
   scope: LocaleProfileScope;
+  selectionId: string;
 }
 
 /**
@@ -51,7 +52,7 @@ export function createLocaleProfileSync(dependencies: LocaleProfileSyncDependenc
       try {
         const saved = await dependencies.write(job.language);
         if (current(job)) {
-          dependencies.onSaved(saved, job.scope);
+          dependencies.onSaved(saved, job.scope, job.selectionId);
           dependencies.onState?.("idle");
         }
       } catch {
@@ -74,14 +75,14 @@ export function createLocaleProfileSync(dependencies: LocaleProfileSyncDependenc
   }
 
   return {
-    request(language: string): void {
+    request(language: string, selectionId: string): void {
       const scope = dependencies.currentScope();
       if (!scope) {
         queued = null;
         retry = null;
         return;
       }
-      queued = { language, scope };
+      queued = { language, scope, selectionId };
       retry = null;
       start();
     },
