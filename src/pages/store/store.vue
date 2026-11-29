@@ -14,7 +14,7 @@
         <UpgradeSpotlight v-if="upgrade&&!voucherContext.voucherId" :base="upgrade.base" :base-image-url="upgradeBaseImageUrl" :base-daily-range="upgradeBaseDailyRange" :target="upgrade.target" />
         <template v-if="!voucherContext.voucherId">
           <StoreHero :multiplier="yieldAuthority.multiplier" />
-          <ClusterLadder :authority="yieldAuthority" :owned="ownedHardware" />
+          <ClusterLadder :authority="yieldAuthority" :owned="ownedHardware" :owned-series="ownedCatalogSeries" />
           <VsPhoneHero :authority="yieldAuthority" />
           <TradeinWindowBanner />
         </template>
@@ -282,6 +282,12 @@ const displayProducts = computed(() => {
   if(publicOnly.value)return [];
   return products;
 });
+const ownedCatalogSeries = computed(() => {
+  const productCode = ownedHardware.value?.productCode;
+  if (!productCode) return undefined;
+  return displayCatalog.value?.ownedLadderSeries?.[productCode]
+    ?? displayProducts.value.find(product => product.id === productCode)?.catalogSeriesCode;
+});
 const catalogHasProducts = computed(() => displayProducts.value.length > 0);
 const liveYield = computed(() => buildStoreYieldAuthority(
   displayProducts.value,
@@ -291,6 +297,7 @@ const liveYield = computed(() => buildStoreYieldAuthority(
     sourceEnvironment: displayCatalog.value?.sourceEnvironment ?? productCatalogState.sourceEnvironment,
     runId: displayCatalog.value?.runId ?? productCatalogState.runId,
     serverCanonical: displayCatalog.value?.serverCanonical ?? productCatalogState.serverCanonical,
+    ladderSeries: displayCatalog.value?.ladderSeries,
   },
 ));
 const yieldAuthority = computed(() => {
@@ -302,6 +309,7 @@ const yieldAuthority = computed(() => {
   const maximum = Math.max(0, ...rows.map(row => row.amount?.usd ?? 0));
   return { phone, entry, pro, rack, multiplier: phone && entry && phone.usd > 0 ? Math.round(entry.usd / phone.usd) : null,
     complete: [phone, entry, pro, rack].every(value => value !== null),
+    configuredLadder: catalog?.configuredLadder,
     ladder: rows.map(row => ({ ...row, widthPct: row.amount && maximum > 0 ? Math.max(1, Math.round(row.amount.usd / maximum * 100)) : 0 })) };
 });
 const unlockedProducts = computed(() =>
