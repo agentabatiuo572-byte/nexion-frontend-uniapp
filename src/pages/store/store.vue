@@ -296,11 +296,7 @@ const yieldAuthority = computed(() => {
   const catalog = productCatalogDisplayProof.value ? liveYield.value : readTabSnapshot("representativeCatalogYield");
   const phone = earnConfig.phoneTiers.value ? liveYield.value.phone : readTabSnapshot("phoneYield");
   const entry = catalog?.entry ?? null, pro = catalog?.pro ?? null, rack = catalog?.rack ?? null;
-  const rows = liveYield.value.ladder.map(row => {
-    if (row.id === "phone") return { ...row, amount: phone };
-    const catalogRow = catalog?.ladder.find(item => item.id === row.id);
-    return { ...row, amount: catalogRow?.amount ?? null, productName: catalogRow?.productName };
-  });
+  const rows = liveYield.value.ladder.map(row => ({ ...row, amount: row.id === "phone" ? phone : catalog?.ladder.find(item => item.id === row.id)?.amount ?? null }));
   const maximum = Math.max(0, ...rows.map(row => row.amount?.usd ?? 0));
   return { phone, entry, pro, rack, multiplier: phone && entry && phone.usd > 0 ? Math.round(entry.usd / phone.usd) : null,
     complete: [phone, entry, pro, rack].every(value => value !== null),

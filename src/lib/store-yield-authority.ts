@@ -14,7 +14,6 @@ export interface YieldAmount {
 export interface StoreYieldLadderRow {
   id: "phone" | "entry" | "pro" | "proV2" | "rack" | "rackP2";
   amount: YieldAmount | null;
-  productName?: string;
   widthPct: number;
 }
 
@@ -43,26 +42,14 @@ const LADDER_SERIES = {
   rackP2: "RACK_P2",
 } as const;
 
-function productRow(
-  products: readonly Product[],
-  id: keyof typeof LADDER_SERIES,
-): Omit<StoreYieldLadderRow, "widthPct"> {
-  const seriesCode: ProductSeriesCode = LADDER_SERIES[id];
+function productAmount(products: readonly Product[], seriesCode: ProductSeriesCode): YieldAmount | null {
   const candidates = products.filter((product) => product.seriesCode === seriesCode && product.seriesRepresentative
     && Number.isFinite(product.dailyEarn) && product.dailyEarn >= 0
     && Number.isFinite(product.dailyEarnNEX) && product.dailyEarnNEX >= 0);
-  if (candidates.length !== 1) return { id, amount: null };
+  if (candidates.length !== 1) return null;
   const [product] = candidates;
-  return {
-    id,
-    productName: product.name,
-    amount: {
-      usd: product.dailyEarn,
-      nex: product.dailyEarnNEX,
-      usdRange: productDailyEstimateRange(product),
-      nexRange: productDailyUvtRange(product),
-    },
-  };
+  return { usd: product.dailyEarn, nex: product.dailyEarnNEX,
+    usdRange: productDailyEstimateRange(product), nexRange: productDailyUvtRange(product) };
 }
 
 export function buildStoreYieldAuthority(
@@ -74,25 +61,23 @@ export function buildStoreYieldAuthority(
     && proof.runId === "" && proof.serverCanonical ? products : [];
   const typicalPhone = phoneTiers.find((row) => row.tier === 3);
   const phone = typicalPhone ? { usd: typicalPhone.baseRateUsdt, nex: typicalPhone.baseRateNex } : null;
-  const entry = productRow(canonicalProducts, "entry");
-  const pro = productRow(canonicalProducts, "pro");
-  const rack = productRow(canonicalProducts, "rack");
-  const complete = [phone, entry.amount, pro.amount, rack.amount].every((amount) => amount !== null);
-  const multiplier = phone && entry.amount && phone.usd > 0 ? Math.round(entry.amount.usd / phone.usd) : null;
-  const rows: Array<Omit<StoreYieldLadderRow, "widthPct">> = [
-    { id: "phone", amount: phone },
-    entry,
-    pro,
-    productRow(canonicalProducts, "proV2"),
-    rack,
-    productRow(canonicalProducts, "rackP2"),
+  const entry = productAmount(canonicalProducts, LADDER_SERIES.entry);
+  const pro = productAmount(canonicalProducts, LADDER_SERIES.pro);
+  const proV2 = productAmount(canonicalProducts, LADDER_SERIES.proV2);
+  const rack = productAmount(canonicalProducts, LADDER_SERIES.rack);
+  const rackP2 = productAmount(canonicalProducts, LADDER_SERIES.rackP2);
+  const complete = [phone, entry, pro, rack].every((amount) => amount !== null);
+  const multiplier = phone && entry && phone.usd > 0 ? Math.round(entry.usd / phone.usd) : null;
+  const rows: Array<[StoreYieldLadderRow["id"], YieldAmount | null]> = [
+    ["phone", phone], ["entry", entry], ["pro", pro], ["proV2", proV2], ["rack", rack], ["rackP2", rackP2],
   ];
-  const maximum = Math.max(0, ...rows.map(({ amount }) => amount?.usd ?? 0));
+  const maximum = Math.max(0, ...rows.map(([, amount]) => amount?.usd ?? 0));
   return {
-    phone, entry: entry.amount, pro: pro.amount, rack: rack.amount, multiplier, complete,
-    ladder: rows.map((row) => ({
-      ...row,
-      widthPct: row.amount && row.amount.usd > 0 && maximum > 0 ? Math.max(1, Math.round((row.amount.usd / maximum) * 100)) : 0,
+    phone, entry, pro, rack, multiplier, complete,
+    ladder: rows.map(([id, amount]) => ({
+      id,
+      amount,
+      widthPct: amount && amount.usd > 0 && maximum > 0 ? Math.max(1, Math.round((amount.usd / maximum) * 100)) : 0,
     })),
   };
 }

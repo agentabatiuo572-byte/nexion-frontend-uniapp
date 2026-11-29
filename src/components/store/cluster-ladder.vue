@@ -59,18 +59,18 @@ const tiers = computed<Tier[]>(() => {
     proV2: "stellarbox-pro-v2", rack: "stellarrack-p1", rackP2: "stellarrack-p2" };
   const labels: Record<StoreYieldLadderRow["id"], string> = {
     phone: t.value.store.ladderPhone,
-    entry: t.value.store.ladderS1,
-    pro: t.value.store.ladderPro,
-    proV2: t.value.store.ladderProV2,
-    rack: t.value.store.ladderRack,
-    rackP2: t.value.store.ladderRackP2,
+    entry: "S1",
+    pro: "Pro",
+    proV2: "Pro v2",
+    rack: "Rack P1",
+    rackP2: "Rack P2",
   };
   const rows: Tier[] = props.authority.ladder.map((row: StoreYieldLadderRow) => {
     const you = kindForRow[row.id] === props.owned?.kind;
     const amount = row.amount;
     return {
       id: row.id,
-      label: row.productName ?? labels[row.id],
+      label: labels[row.id],
       y: storefrontUsd(amount),
       yFull: storefrontUsd(amount),
       amount: amount?.usd ?? 0,
@@ -100,9 +100,9 @@ function yieldColor(tier: Tier): string {
 
 <style scoped>
 .ladder-card { display: flex; flex-direction: column-reverse; gap: var(--v5-space-1); padding: var(--ui-space-inline) var(--ui-space-inset); border-radius: var(--nx-glass-radius); background: var(--nx-glass-fill); box-shadow: var(--nx-glass-edge); }
-.ladder-row { display: grid; grid-template-columns: clamp(76px, 37%, 120px) minmax(0, 1fr) auto; align-items: center; column-gap: var(--ui-space-inline); min-height: 32px; }
+.ladder-row { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; column-gap: var(--ui-space-inline); min-height: 32px; }
 .ladder-label { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--v5-space-1); min-width: 0; }
-.ladder-name { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.ladder-name { white-space: nowrap; }
 .ladder-you { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-brand-2-ink); }
 /* The bars are the shared .nx-progress (03 §3.6): 3px track, the row hue (brand; the user's own tier coral) fading
    12% to 60% toward an end dot. Tier names are the row labels: list-subtitle role (10 §10.1). */
