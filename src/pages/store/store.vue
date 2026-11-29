@@ -282,12 +282,6 @@ const displayProducts = computed(() => {
   if(publicOnly.value)return [];
   return products;
 });
-const ownedCatalogSeries = computed(() => {
-  const productCode = ownedHardware.value?.productCode;
-  if (!productCode) return undefined;
-  return displayCatalog.value?.ownedLadderSeries?.[productCode]
-    ?? displayProducts.value.find(product => product.id === productCode)?.catalogSeriesCode;
-});
 const catalogHasProducts = computed(() => displayProducts.value.length > 0);
 const liveYield = computed(() => buildStoreYieldAuthority(
   displayProducts.value,
@@ -311,6 +305,17 @@ const yieldAuthority = computed(() => {
     complete: [phone, entry, pro, rack].every(value => value !== null),
     configuredLadder: catalog?.configuredLadder,
     ladder: rows.map(row => ({ ...row, widthPct: row.amount && maximum > 0 ? Math.max(1, Math.round(row.amount.usd / maximum * 100)) : 0 })) };
+});
+const ownedCatalogSeries = computed(() => {
+  const ladder = yieldAuthority.value.configuredLadder;
+  if (!ladder) return undefined;
+  const ownedSeries = new Set(ownedDevices.value.flatMap(device => {
+    if (device.activatedAt === null || !device.productCode) return [];
+    const code = displayCatalog.value?.ownedLadderSeries?.[device.productCode]
+      ?? displayProducts.value.find(product => product.id === device.productCode)?.catalogSeriesCode;
+    return code ? [code] : [];
+  }));
+  return [...ladder].reverse().find(row => ownedSeries.has(row.code))?.code;
 });
 const unlockedProducts = computed(() =>
   displayProducts.value.filter((p) => {

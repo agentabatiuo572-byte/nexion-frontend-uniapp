@@ -65,13 +65,7 @@ const tiers = computed<Tier[]>(() => {
     rack: t.value.store.ladderRack,
     rackP2: t.value.store.ladderRackP2,
   };
-  const familyRows = { S1: "entry", PRO: "pro", PRO_V2: "proV2", RACK_P1: "rack", RACK_P2: "rackP2", CLOUD_SHARE: null } as const;
   const configured = props.authority.configuredLadder;
-  const owner = props.owned?.kind;
-  const ownedCode = props.ownedSeries ?? configured?.find(row => {
-    const id = familyRows[row.ruleFamily];
-    return row.code === row.ruleFamily && id !== null && kindForRow[id] === owner;
-  })?.code;
   const legacyRows = configured ? props.authority.ladder.filter(row => row.id === "phone") : props.authority.ladder;
   const rows: Tier[] = legacyRows.map((row: StoreYieldLadderRow) => {
     const you = kindForRow[row.id] === props.owned?.kind;
@@ -92,7 +86,7 @@ const tiers = computed<Tier[]>(() => {
     const yieldText = storefrontUsd(row.amount);
     rows.push({
       id: row.code, label: row.name, y: yieldText, yFull: yieldText,
-      amount: row.amount?.usd ?? 0, width: 0, you: row.code === ownedCode,
+      amount: row.amount?.usd ?? 0, width: 0, you: row.code === props.ownedSeries,
       rack: row.ruleFamily === "RACK_P1" || row.ruleFamily === "RACK_P2", fill: "var(--v5-brand)",
     });
   }
