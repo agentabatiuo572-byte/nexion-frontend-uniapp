@@ -953,7 +953,7 @@ const networkConfirmationFeeText = computed(() => {
     : undefined;
   const fee = activeQuote.value?.networkFee ?? configuredFee;
   if (fee == null) return "—";
-  return (Number(fee) === 0 ? "0" : "−" + formatTruncatedAmount(fee)) + "\u00A0USDT";
+  return formatTruncatedAmount(fee).replace(/\.00$/, "") + "\u00A0USDT";
 });
 const networkConfirmUsd = computed(() => Number(activeQuote.value?.networkFee ?? 0));
 const nexBurned = computed(() => Number(activeQuote.value?.nexBurned ?? 0));
