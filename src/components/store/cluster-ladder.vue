@@ -25,7 +25,7 @@
         </view>
         <view class="ladder-yield" :aria-label="tier.yFull" :style="{ color: yieldColor(tier) }">
           <text class="nx-num-metric">{{ tier.y }}</text>
-          <text class="ladder-unit">{{ t.store.perDay }}</text>
+          <text v-if="tier.y !== '—'" class="ladder-unit">{{ t.store.perDay }}</text>
         </view>
       </view>
     </view>
@@ -40,7 +40,7 @@ import NxIcon from "@/components/ui/nx-icon.vue";
 import { storefrontUsd, type StoreYieldAuthority, type StoreYieldLadderRow } from "@/lib/store-yield-authority";
 
 const t = useT();
-const props = defineProps<{ authority: StoreYieldAuthority; owned: ReturnType<typeof import("@/lib/store-upgrade").highestOwnedHardware> }>();
+const props = defineProps<{ authority: StoreYieldAuthority; owned: ReturnType<typeof import("@/lib/store-upgrade").highestOwnedHardware>; ownedSeries?: string }>();
 
 interface Tier {
   id: string;
@@ -65,7 +65,18 @@ const tiers = computed<Tier[]>(() => {
     rack: t.value.store.ladderRack,
     rackP2: t.value.store.ladderRackP2,
   };
-  const rows: Tier[] = props.authority.ladder.map((row: StoreYieldLadderRow) => {
+  const familyRows = { S1: "entry", PRO: "pro", PRO_V2: "proV2", RACK_P1: "rack", RACK_P2: "rackP2", CLOUD_SHARE: null } as const;
+  const configured = props.authority.configuredLadder;
+  const owner = props.owned?.kind;
+  const ownedCode = props.ownedSeries ?? configured?.find(row => {
+    const id = familyRows[row.ruleFamily];
+    return row.code === row.ruleFamily && id !== null && kindForRow[id] === owner;
+  })?.code;
+  const rows: Tier[] = configured ? configured.map(row => ({
+    id: row.code, label: row.name, y: storefrontUsd(row.amount), yFull: storefrontUsd(row.amount),
+    amount: row.amount?.usd ?? 0, width: 0, you: row.code === ownedCode,
+    rack: row.ruleFamily === "RACK_P1" || row.ruleFamily === "RACK_P2", fill: "var(--v5-brand)",
+  })) : props.authority.ladder.map((row: StoreYieldLadderRow) => {
     const you = kindForRow[row.id] === props.owned?.kind;
     const amount = row.amount;
     return {
@@ -100,9 +111,9 @@ function yieldColor(tier: Tier): string {
 
 <style scoped>
 .ladder-card { display: flex; flex-direction: column-reverse; gap: var(--v5-space-1); padding: var(--ui-space-inline) var(--ui-space-inset); border-radius: var(--nx-glass-radius); background: var(--nx-glass-fill); box-shadow: var(--nx-glass-edge); }
-.ladder-row { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; column-gap: var(--ui-space-inline); min-height: 32px; }
+.ladder-row { display: grid; grid-template-columns: clamp(76px, 37%, 120px) minmax(0, 1fr) auto; align-items: center; column-gap: var(--ui-space-inline); min-height: 32px; }
 .ladder-label { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--v5-space-1); min-width: 0; }
-.ladder-name { white-space: nowrap; }
+.ladder-name { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .ladder-you { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-brand-2-ink); }
 /* The bars are the shared .nx-progress (03 §3.6): 3px track, the row hue (brand; the user's own tier coral) fading
    12% to 60% toward an end dot. Tier names are the row labels: list-subtitle role (10 §10.1). */

@@ -31,7 +31,7 @@ export interface TabSnapshotData {
   vouchers: Array<{ id: string; startAt: number; endAt: number; claimableOnStore: boolean;
     type: "fixed" | "percent"; amountUSD: number | null; percent: number | null; maxDiscountUSD: number | null }>;
   promotions: PromotionEntrySnapshot[];
-  representativeCatalogYield: Pick<StoreYieldAuthority, "entry" | "pro" | "rack" | "ladder">;
+  representativeCatalogYield: Pick<StoreYieldAuthority, "entry" | "pro" | "rack" | "ladder" | "configuredLadder">;
   phoneYield: YieldAmount | null;
 }
 export type TabSnapshotKey = keyof TabSnapshotData;
@@ -58,6 +58,10 @@ const list = (value: Schema): Schema => ({ list: value });
 const range = nullable("estimateRange");
 // Catalog amounts carry the catalog's daily ranges; the phone tier and snapshots written before ranges have none.
 const amount = nullable({ anyOf: [fields({ usd: n, nex: n }), fields({ usd: n, nex: n, usdRange: range, nexRange: range })] });
+const catalogLadderRow = { id: { oneOf: ["phone", "entry", "pro", "proV2", "rack", "rackP2"] }, amount, widthPct: n };
+const catalogYieldFields = { entry: amount, pro: amount, rack: amount,
+  ladder: list({ anyOf: [fields(catalogLadderRow), fields({ ...catalogLadderRow, productName: s })] }) };
+const configuredLadder = list(fields({ code: s, name: s, ruleFamily: { oneOf: ["S1", "PRO", "PRO_V2", "RACK_P1", "RACK_P2", "CLOUD_SHARE"] }, amount }));
 const period = fields({ usdt: nullable(n), nex: nullable(n), jobCount: nullable(c) });
 const localized = fields({ zh: s, en: s, vi: s });
 const rankSnapshotFields = {
@@ -77,7 +81,7 @@ const schemas: Record<TabSnapshotKey, Schema> = {
     template: { oneOf: ["SKU_GIFT", "FIRST_PURCHASE", "DIRECT_REFERRAL", "MULTI_PRODUCT", "REPURCHASE"] }, title: localized,
     startsAt: s, endsAt: s, serverTime: s, bannerImageUrl: nullable(s), kind: { oneOf: ["gift", "coupon", "spark", "plain"] }, benefit: s, href: s,
     slots: list(fields({ role: { oneOf: ["purchase", "gift"] }, sku: s })) })),
-  representativeCatalogYield: fields({ entry: amount, pro: amount, rack: amount, ladder: list(fields({ id: { oneOf: ["phone", "entry", "pro", "proV2", "rack", "rackP2"] }, amount, widthPct: n })) }),
+  representativeCatalogYield: { anyOf: [fields(catalogYieldFields), fields({ ...catalogYieldFields, configuredLadder })] },
   phoneYield: amount,
 };
 function record(value: unknown): value is Record<string, unknown> { return !!value && typeof value === "object" && !Array.isArray(value); }
@@ -109,7 +113,8 @@ function parseRow(value: unknown): Row | null {
   // Existing rows may have been written before the catalog enforced ordered pairs.
   const catalog = row.blocks.representativeCatalogYield?.data;
   for (const amount of [row.blocks.phoneYield?.data, catalog?.entry, catalog?.pro, catalog?.rack,
-    ...(catalog?.ladder.map(({ amount }) => amount) ?? [])]) {
+    ...(catalog?.ladder.map(({ amount }) => amount) ?? []),
+    ...(catalog?.configuredLadder?.map(({ amount }) => amount) ?? [])]) {
     if (amount?.usdRange) amount.usdRange = parseEstimateRange(amount.usdRange.low, amount.usdRange.high);
     if (amount?.nexRange) amount.nexRange = parseEstimateRange(amount.nexRange.low, amount.nexRange.high);
   }

@@ -6,6 +6,13 @@ import type { PhaseId } from "@/store/product-phase";
 
 export type CatalogProduct = Product;
 
+export interface CatalogLadderSeries {
+  code: string;
+  name: string;
+  ruleFamily: ProductSeriesCode;
+  representativeProductNo: string | null;
+}
+
 export interface ProductCatalogSnapshot {
   source: string;
   serverCanonical: true;
@@ -14,6 +21,8 @@ export interface ProductCatalogSnapshot {
   publishedProductIds: string[];
   sourceEnvironment: "PRODUCTION";
   runId: "";
+  ladderSeries?: CatalogLadderSeries[];
+  ownedLadderSeries?: Record<string, string>;
 }
 
 export class ProductCatalogContractError extends Error {
@@ -206,6 +215,7 @@ function product(value: unknown): CatalogProduct {
     storeSortRank: optionalInteger(source.storeSortRank),
     tier: tier as Product["tier"],
     seriesCode: seriesCode(source.seriesCode),
+    catalogSeriesCode: source.catalogSeriesCode === undefined ? undefined : nonEmptyString(source.catalogSeriesCode),
     seriesRepresentative: source.seriesRepresentative === undefined ? false : booleanValue(source.seriesRepresentative),
     tagline: requiredString(source.tagline),
     badge: optionalString(source.badge),
@@ -263,6 +273,24 @@ export function parseProductCatalogPayload(payload: unknown): ProductCatalogSnap
     return invalid();
   }
   const publishedProducts = source.products.map(product);
+  const ladderSeries = source.ladderSeries;
+  const codes = new Set<string>();
+  const configured = ladderSeries === undefined ? undefined : (Array.isArray(ladderSeries) ? ladderSeries : invalid()).map((value): CatalogLadderSeries => {
+    const row = record(value);
+    const code = nonEmptyString(row.code), name = nonEmptyString(row.name), family = seriesCode(row.ruleFamily);
+    if (!family || !/^[A-Z][A-Z0-9_]{0,31}$/.test(code) || codes.has(code)) return invalid();
+    const representative = row.representativeProductNo === null ? null : parseProductNo(row.representativeProductNo);
+    if (row.representativeProductNo !== null && (!representative || !publishedProducts.some(p => p.id === representative && p.seriesCode === family))) return invalid();
+    codes.add(code);
+    return { code, name, ruleFamily: family, representativeProductNo: representative ?? null };
+  });
+  const owned = source.ownedLadderSeries === undefined ? undefined : Object.fromEntries(
+    Object.entries(record(source.ownedLadderSeries)).map(([key, value]) => {
+      const code = nonEmptyString(value);
+      if (!parseProductNo(key) || !/^[A-Z][A-Z0-9_]{0,31}$/.test(code)) return invalid();
+      return [key, code];
+    }),
+  );
   return {
     source: catalogSource,
     serverCanonical: true,
@@ -271,5 +299,7 @@ export function parseProductCatalogPayload(payload: unknown): ProductCatalogSnap
     revision: source.revision as string | null,
     products: publishedProducts.filter(isLiteProduct),
     publishedProductIds: publishedProducts.map(({ id }) => id),
+    ...(configured === undefined ? {} : { ladderSeries: configured }),
+    ...(owned === undefined ? {} : { ownedLadderSeries: owned }),
   };
 }
