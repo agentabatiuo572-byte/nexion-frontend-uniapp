@@ -2,19 +2,9 @@
 // FEAT-WD01c 提现页费率门控自检 — node 直跑:
 //   node scripts/selfcheck-feegate.mjs
 //
-// 🔴 守两条,都是 2026-07-31 独立验收实测出来、且**当时四道机器门全绿放行**的漏网点:
-//   ① 费率不可用时,页面上**任何吃费用数据的区块都不许渲染数字**。
-//      漏网史:只给费用明细区加了门,漏了旁边的 NEX 抵扣面板 —— 坏配置下漏 3 处 NaN;
-//      失败态下更糟:上方写「费率不可用、已暂停提交」,同屏下方还笃定显示
-//      「52.5 NEX 已抵扣 · 手续费全免」,自相矛盾。
-//   ② 可用性判据必须含「配置真拉到了」这一项。
-//      漏网史:只判了「值合法」。配置拉取失败时 store 仍保留前端种子,值看着合法 →
-//      按写死值算费并放行下单,正是规格禁止的回退。
-//
-// 为什么用文本断言而不是行为断言:这两条是**模板门控**,不是纯逻辑;
-// Vue 模板的条件渲染没法脱壳跑。故此处 pin 模板结构,并由浏览器实景走查兜底
-// (逐态截图,见 docs/changes 的 T3 验收报告)。文本断言的已知弱点是可被重排绕过,
-// 但它守的是「有没有加门」这种增删型改动,不是「控制流搬迁」那种语义型改动。
+// 读取失败时，只有符合条件的政策快照或原单报价可以用于展示。
+// 抵扣、实际到账和提交仍由当前政策、服务端报价与提交快照控制。
+// 文本哨兵保留关键模板门和资金请求参数，实际页面行为由 TEST 验收覆盖。
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -42,13 +32,10 @@ const code = page
 //    这与 selfcheck-fastlane 已修掉的「追加析取项」是同一个弱点,在兄弟哨兵里原样复发。
 const norm = (s) => s.replace(/\s+/g, " ").trim();
 const flat = norm(code);
-// z1(2026-08-10):D5 remote-only 后判据换源 —— cfg.syncFailed/feeConfigValid 由
-// withdrawalPolicy 三合取取代(policy 非 null = 配置真拉到了;当前网络已启用;抵扣率 > 0)。
-// 「整串逐字、尾部不得追加任何分支」的防 || true 设计原样保留。
-const FEE_USABLE_DEF = "const feeConfigUsable = computed(() => { const policy = withdrawalPolicy.value; return policy !== null && policy.enabledNetworks.includes(network.value) && policy.nexFeeOffsetRate > 0; });";
-check("🔴 费率可用性定义逐字符合规(三个合取项,尾部不得追加任何分支)",
-  flat.includes(FEE_USABLE_DEF),
-  "定义已偏离 —— 追加 `|| true` 之类会让门恒真而看不出来");
+// 只有真实政策可用。原单重试沿用原报价，当前网络关闭不能阻断重试。
+const FEE_USABLE_DEF = "const feeConfigUsable = computed(() => { const policy = withdrawalPolicy.value; return policy !== null && (!!pendingAttempt.value || policy.enabledNetworks.includes(network.value)) && policy.nexFeeOffsetRate > 0; });";
+check("费率可用性含真实政策、开放网络或原单重试、合法抵扣率",
+  flat.includes(FEE_USABLE_DEF));
 check("不可用时提交被拦(submitDisabledReason 里有这道门)",
   /if \(!feeConfigUsable\.value\) return/.test(code));
 
@@ -65,8 +52,8 @@ check("🔴 NEX 抵扣面板本体挂了 feeConfigUsable 门(坏配置不渲染 
     return !!m && m[1].includes("feeConfigUsable") && m[1].includes("amountNum > 0");
   })(),
   "该面板只按金额门控 = 坏配置漏 NaN + 失败态显示与提示矛盾的费用数字");
-check("费用明细区在不可用时整块换成失败态",
-  /v-else-if="!feeConfigUsable"/.test(code));
+check("网络已关闭时不展示新单费用，原单重试保留原报价",
+  /<view v-if="!\(shownNetworkClosed && !pendingAttempt && NETWORKS\.length === 0\)" class="wd-fee mx-4">\s*<view v-if="shownNetworkClosed && !pendingAttempt" class="wd-fee__msg">/.test(code));
 // 警告框那句「上方手续费可抵扣」也吃费用语境(同一类的第三例)
 // 抵扣半句必须**两个条件都挂**:费率可用 + 已输入金额。
 // 漏网史:第 4 轮只挂了前者 —— 未输入金额时明细区是「输入金额后显示费用明细」,
@@ -92,31 +79,29 @@ check("模板不硬编码分隔空格(分隔符归各语言串,CJK 才不会多�
   !/\{\{ ' ' \}\}\{\{ t\.wallet\.minWithdrawNoteOffset \}\}/.test(code));
 // 2026-10-29 文案审查:最低额只在金额区显示一次(minAmountLine),警告框不再重复。
 const minimumPolicyDisplay = (source) => norm(source).includes("const minWithdrawable = computed(() => withdrawalPolicy.value?.minAmount ?? 0);")
-  && norm(source).includes("const minAmountLine = computed(() => fmt(t.value.wallet.minAmountDynamic, { n: formatAmount(minWithdrawable.value) }));")
-  && /<text v-if="withdrawalFactsDisplayable">\{\{ minAmountLine \}\}/.test(source);
+  && norm(source).includes("const minAmountLine = computed(() => fmt(t.value.wallet.minAmountDynamic, { n: formatTruncatedAmount(withdrawalPolicySnapshot.value?.minAmount ?? 0), }));")
+  && /<text v-if="balanceDisplayable">\{\{ minAmountLine \}\}<\/text><text v-else>—<\/text>/.test(source);
 check("🔴 最低提现额从当前有效政策配置插值并格式化,不写死", minimumPolicyDisplay(code));
 // ── ②b z1 B2(2026-08-10):质押劝阻卡禁在空表单渲染 ──────
 // 漏网史:minWithdrawable 回退 0 时 `amountNum >= minWithdrawable` 对空表单(0)恒真,
 // 劝阻卡在用户一个字没输时就弹出(真回归,z1 修掉)。三门齐挂:已输入金额 /
 // 达到最低额 / 报价未被拦(这笔提交不了就不劝改质押)。整串钉在组件标签上防挪门。
-check("🔴 质押劝阻卡 v-if 三合取齐挂(>0 · ≥最低额 · !quoteBlocked,空表单不渲染)",
-  code.includes('<StakeAlternativeCard v-if="amountNum > 0 && amountNum >= minWithdrawable && !quoteBlocked"'),
-  "minWithdrawable 回退 0 后 `0 >= 0` 恒真 —— 少 amountNum > 0 这道门,空表单直接弹劝阻卡");
+check("质押劝阻卡只在金额达标且报价可用时展示",
+  code.includes('<StakeAlternativeCard v-if="amountNum > 0 && amountNum >= minWithdrawable && !quoteBlocked && !remoteEligibilityFailed"'));
 
-// ── ③ 费用行三态,首读骨架可达,失败不放手动重试(03 §3.4、§3.5.2) ──
-// 漏网史:加载态原本排在失败态**后面**,而重试只可能从失败态发起,
-// 此时失败态 v-if 恒真 → 骨架永远抢不到 → 死 UI(25ms 采样 14 帧从未出现)。
-// BUG-816:读取失败不再给手动重试,由同一恢复入口持续重读;首读骨架和「—」同在不可用分支里,骨架在前。
-const orderUnusable = code.indexOf('v-else-if="!feeConfigUsable"');
-const orderEmpty = code.indexOf('v-else-if="amountNum <= 0"');
-const orderSkeleton = code.indexOf('<view v-if="!withdrawalPolicySnapshot && !withdrawalPolicyError" :style="feeSkeletonValueStyle"');
-check("🔴 首读骨架在不可用分支里、排在「—」之前(读取中不显示失败)",
-  orderUnusable >= 0 && orderSkeleton > orderUnusable && orderSkeleton < orderEmpty,
-  `unusable@${orderUnusable} skeleton@${orderSkeleton} empty@${orderEmpty}`);
-check("空状态(未输入金额)存在且排在默认态之前",
-  orderEmpty > orderUnusable);
-check("三态齐(不可用含首读骨架 / 未输入 / 默认)",
-  orderUnusable >= 0 && orderEmpty >= 0 && /<view v-else class="wd-fee__r">/.test(code));
+// 金额未填也展示已开放网络的手续费。首读走骨架，失败走报价或已读快照，缺数据写「—」。
+const feeRow = code.match(/<view v-else class="wd-fee__r">([\s\S]*?)\{\{ networkConfirmationFeeText \}\}/)?.[1] ?? "";
+check("开放网络的费用行不等待输入金额",
+  feeRow.length > 0 && !/amountNum/.test(feeRow));
+check("首读显示骨架，已读取、失败或原单重试走费用文本",
+  /<view v-if="!withdrawalPolicySnapshot && !withdrawalPolicyError && !pendingAttempt" :style="feeSkeletonValueStyle"[^>]*\/>\s*<text v-else class="wd-fee__v">\s*$/.test(feeRow));
+const confirmationFeeText = flat.match(/const networkConfirmationFeeText = computed\(\(\) => \{(.*?) \}\);/)?.[1] ?? "";
+check("原单和服务端报价优先，未报价时仅用启用网络的政策费用",
+  confirmationFeeText === ' const policy = withdrawalPolicy.value ?? withdrawalPolicySnapshot.value; const configuredFee = !pendingAttempt.value && policy?.enabledNetworks.includes(network.value) ? policy.networkConfirmFeeUsd[NETWORK_FEE_KEY[network.value]] : undefined; const fee = activeQuote.value?.networkFee ?? configuredFee; return fee == null ? "—" : formatNetworkConfirmationFee(fee);');
+check("金额页与确认框共用零费无减号、正费用减号的格式",
+  flat.includes('return (Number(fee) === 0 ? "0" : "−" + formatTruncatedAmount(fee)) + "\\u00A0USDT";')
+  && confirmationFeeText.includes("formatNetworkConfirmationFee(fee)")
+  && flat.includes("{ label: t.value.walletV3.feeConfirmRow, value: formatNetworkConfirmationFee(confirmedQuote.networkFee) }"));
 check("失败态不放手动重试,由同一恢复入口每 30 秒持续重读",
   !/retryFeeConfig/.test(code)
   && /failed: \(\) => remoteApiEnabled && !!withdrawalPolicyError\.value && !withdrawalPolicyLoading\.value,\s*retry: loadWithdrawalPolicy,\s*repeatMs: 30_000/.test(code));
@@ -131,19 +116,18 @@ check("重试真能重拉配置(不是只清本地标志)",
 //  c) 提交链必须把开关快照传进 submitWithdrawal(server 侧意图字段,PROD POST body 必填)。
 check("🔴 页面无惩罚费残留(penaltyFeeRate/feePenaltyRow/penaltyPctText,注释已剥)",
   !/penaltyFeeRate|feePenaltyRow|penaltyPctText/.test(code));
-check("🔴 报价引擎吃 offsetWithNex 开关(删判断 = 恒烧,回到旧强制抵扣)",
-  /computeWithdrawFee\(\s*amountNum\.value,\s*nexBalance\.value,\s*offsetWithNex\.value,/.test(flat.replace(/ /g, "")) ||
-  /computeWithdrawFee\( amountNum\.value, nexBalance\.value, offsetWithNex\.value,/.test(flat),
-  "feeCalc 不再传开关 —— NEX 会被无意图自动烧掉");
+check("服务端报价读取接收当前抵扣意图，确认前重取报价接收冻结后的意图",
+  /requestWithdrawalEligibility\(account, network\.value, boundAddress\.value,\s*maxWithdrawable\.value, dailyFacts\.value, amountNum\.value, policyVersion, offsetWithNex\.value\)/.test(code)
+  && /requestWithdrawalEligibility\([\s\S]{0,230}?snap\.offset[\s\S]{0,55}?\)/.test(code));
 // 2026-08-04:开关快照并入统一提交快照 snap(三条 P1 同族收口,见 selfcheck-withdraw-freeze)。
 // 2026-08-11 幂等 P0:抵扣意图多了一个来源 —— 未收口的上一次尝试(重放要发的是那一笔的
 // 开关状态,不是当前开关)。判据只放行这一个前缀,换任何别的来源照红。
 check("🔴 提交链传开关快照(offset 入 snap 且 snap.offset 进 submitWithdrawal —— server 意图字段)",
   /const snap = \{[\s\S]{0,600}?offset: (pending\?\.offset \?\? )?offsetWithNex\.value,/.test(code) &&
   /app\.submitWithdrawal\([\s\S]{0,400}?snap\.offset,/.test(code));
-check("🔴 开关在提交期间冻结(toggleOffset 走 inputsLocked = submitting || confirmingSubmit)",
+check("抵扣开关受会话、原单、确认中和提交中状态约束",
   /function toggleOffset\(\)[\s\S]{0,200}?if \(inputsLocked\.value\) return;/.test(code)
-  && /const inputsLocked = computed\(\(\) => submitting\.value \|\| confirmingSubmit\.value\)/.test(code));
+  && flat.includes("const inputsLocked = computed(() => !remoteSessionReady.value || !!pendingAttempt.value || submitting.value || confirmingSubmit.value);"));
 check("费用行按当前绑定网络取键(networkConfirmFeeUsd[NETWORK_FEE_KEY[network]])",
   /networkConfirmFeeUsd\[NETWORK_FEE_KEY\[network\.value\]\]/.test(code));
 check("「?」费用说明半屏存在且可开合",

@@ -959,14 +959,16 @@ const submittingQuote = ref<WithdrawalQuote | null>(null);
 const activeQuote = computed(() => submittingQuote.value ?? (pendingAttempt.value
   ? pendingAttempt.value.confirmedQuote
   : remoteEligibility.value?.quote));
+function formatNetworkConfirmationFee(fee: string | number): string {
+  return (Number(fee) === 0 ? "0" : "−" + formatTruncatedAmount(fee)) + "\u00A0USDT";
+}
 const networkConfirmationFeeText = computed(() => {
   const policy = withdrawalPolicy.value ?? withdrawalPolicySnapshot.value;
   const configuredFee = !pendingAttempt.value && policy?.enabledNetworks.includes(network.value)
     ? policy.networkConfirmFeeUsd[NETWORK_FEE_KEY[network.value]]
     : undefined;
   const fee = activeQuote.value?.networkFee ?? configuredFee;
-  if (fee == null) return "—";
-  return (Number(fee) === 0 ? "0" : "−" + formatTruncatedAmount(fee)) + "\u00A0USDT";
+  return fee == null ? "—" : formatNetworkConfirmationFee(fee);
 });
 const networkConfirmUsd = computed(() => Number(activeQuote.value?.networkFee ?? 0));
 const nexBurned = computed(() => Number(activeQuote.value?.nexBurned ?? 0));
@@ -1478,7 +1480,7 @@ async function handleSubmit() {
     const addressRow = { label: t.value.wallet.withdrawAddressLabel, value: maskAddressMid(snap.address), fullCode: snap.address };
     const confirmRows = !pending && confirmedQuote ? [
       amountRow,
-      { label: t.value.walletV3.feeConfirmRow, value: "−" + usdt(confirmedQuote.networkFee) },
+      { label: t.value.walletV3.feeConfirmRow, value: formatNetworkConfirmationFee(confirmedQuote.networkFee) },
       ...(nexBurned.value > 0 ? [{ label: t.value.walletV3.feeOffsetRow, value: "+" + usdt(feeWaived.value) + " · " + fmtNex(nexBurned.value) + "\u00A0UVT" }] : []),
       networkRow,
       addressRow,

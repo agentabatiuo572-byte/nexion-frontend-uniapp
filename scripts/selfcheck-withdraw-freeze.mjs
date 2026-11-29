@@ -43,7 +43,9 @@ const submit = grabBlock(page, "async function handleSubmit()");
 const appSubmit = grabBlock(app, "async function submitWithdrawal(");
 const snapAt = submit.indexOf("const snap = {");
 const firstAwaitAt = submit.indexOf("await ");
-const identityAt = submit.indexOf("app.accountKey !== snap.account");
+const confirmationAt = submit.indexOf("const confirmed = await uiConfirm(");
+const identityAt = submit.indexOf("if (!ownsRequest()) {", confirmationAt);
+const addressAt = submit.indexOf("if (network.value !== snap.network || (!pending && boundAddress.value !== snap.address)) {", confirmationAt);
 const realSubmitAt = submit.indexOf("await app.submitWithdrawal(");
 
 check("提交意图在首个 await 前冻结", snapAt >= 0 && firstAwaitAt > snapAt);
@@ -55,9 +57,15 @@ check("快照包含账号、网络、地址、金额、抵扣意图与 policyVer
   //     现造会让「提交超时 → 用户重试」在服务端眼里变成两个请求 = 第二笔真出账。
   // 唯一 canonical 轨不在 store 内现造键(负向断言钉死那条工厂)。
   && !/createProductionFundsRequestKey\(\)/.test(appSubmit));
-check("确认后先复核账号/网络/地址，再调用真实提交", identityAt >= 0 && realSubmitAt > identityAt);
-check("页面按快照提交 policyVersion 与抵扣意图",
-  /submitWithdrawal\(\s*snap\.amount,\s*snap\.network,\s*snap\.address,\s*snap\.fee,\s*snap\.offset,\s*snap\.policyVersion,\s*snap\.idempotencyKey/.test(submit));
+check("确认后先复核会话、账号绑定、网络和地址，再调用真实提交",
+  confirmationAt >= 0 && identityAt > confirmationAt && addressAt > identityAt && realSubmitAt > addressAt
+  && /const ownsRequest = \(\) => remoteSessionReady\.value && app\.accountKey === snap\.account\s*&& app\.accountBindingEpoch === snap\.binding;/.test(submit)
+  && /if \(!confirmed \|\| \(pending && !canRetryPendingAttempt\.value\)\) return;/.test(submit)
+  && submit.slice(identityAt, addressAt).includes("return;")
+  && submit.slice(addressAt, realSubmitAt).includes("return;"));
+check("页面按快照提交版本、抵扣意图和用户确认的服务端原报价",
+  /let confirmedQuote = pending\?\.confirmedQuote;[\s\S]*?confirmedQuote = fresh\.quote;/.test(submit)
+  && /submitWithdrawal\(\s*snap\.amount,\s*snap\.network,\s*snap\.address,\s*snap\.offset,\s*snap\.policyVersion,\s*snap\.idempotencyKey,\s*confirmedQuote,?\s*\)/.test(submit));
 
 // ── 幂等键的一生(2026-08-11 独立审计 P0)──
 // 键此前在 handleSubmit 里每次点击现铸 → 超时重试 = 服务端第二张单;catch 又把所有异常
@@ -105,10 +113,10 @@ check("policy 只从真实 GET /api/withdrawals/policy 获取且失败置空",
   /const policy = await withdrawalApi\.policy\(\);\s*if \(!isCurrentWithdrawalFactsScope\(\s*requestedAccountKey, requestedAccountBindingEpoch, runScope\.epoch, refreshSequence, withdrawalPolicyRefreshSequence,\s*\)\) return;\s*withdrawalPolicy\.value = policy;/.test(page)
   && /withdrawalPolicy\.value\s*=\s*null/.test(page)
   && /method:\s*"GET",\s*path:\s*"\/api\/withdrawals\/policy"/.test(api));
-check("POST 只发用户意图与版本，不接受客户端费用金额",
-  /method:\s*"POST",\s*path:\s*"\/api\/withdrawals"/.test(api)
-  && /body:\s*\{\s*amount,\s*chain,\s*address:\s*targetAddress,\s*policyVersion,\s*useNexFeeOffset\s*\}/.test(api)
-  && !/body:\s*\{[^}]*networkConfirmUsd/.test(api));
+check("POST 仅发送意图、版本和服务端原报价，报价变化要求重新确认",
+  /method:\s*"POST",\s*path:\s*"\/api\/withdrawals",\s*body:\s*\{ amount, chain, address: targetAddress, policyVersion, useNexFeeOffset, confirmedQuote \}/.test(api)
+  && /withdrawalApi\.submit\(\s*amount,\s*network,\s*address,\s*policyVersion,\s*offsetWithNex,\s*idempotencyKey,\s*confirmedQuote,?\s*\)/.test(appSubmit)
+  && /throw new WithdrawalQuoteChangedError\(text\(replacement\?\.policyVersion\), parseWithdrawalQuote\(replacement\?\.quote\)\)/.test(api));
 check("幂等键透传到真实 POST", /idempotencyKey,\s*timeoutMs:\s*30_000/.test(api));
 check("响应严格要求服务端费用/NEX/净到账快照与 policyVersion",
   ["networkConfirmUsd", "nexBurned", "feeWaived", "actualFee", "netReceive", "policyVersion", "useNexFeeOffset", "idSource"]
