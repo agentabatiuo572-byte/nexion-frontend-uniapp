@@ -59,7 +59,7 @@ export const useFx = defineStore("fx", () => {
   // 牌价派生不缓存、禁双写(规格 ③):始终从 base + spread 现算,无第二份存储。
   const quoteRate = computed(() => computeQuoteRate(baseRateVndPerUsdt.value, buySpreadPct.value));
 
-  // 可用性(规格 ② 异常1/3):syncFailed / 缺字段(base=0)/ spread 越界 [0,3] /
+  // 可用性(规格 ② 异常1/3):syncFailed / 缺字段(base=0)/ spread 越界 /
   // quoteRate ≤ 0 任一即不可用 —— A4 银行轨用它禁下单,牌价行组件用它转灰态。
   const fxAvailable = computed(
     () => !syncFailed.value && isFxQuoteUsable(baseRateVndPerUsdt.value, buySpreadPct.value),
