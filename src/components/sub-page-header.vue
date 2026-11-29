@@ -68,6 +68,7 @@ import { useMessageDrawer } from "@/store/message-drawer";
 import { useT } from "@/i18n/use-t";
 import { resolveHeaderTitleText, routeFromH5Hash } from "@/lib/header-title";
 import { navBack } from "@/lib/route";
+import { useHeaderSystemBack } from "@/composables/use-dialog-a11y";
 import { h5DevicePreviewStatusBarHeight } from "@/lib/device-preview";
 
 // noBack: a status page in a payment flow shows no back control; the page offers its own way on.
@@ -137,6 +138,8 @@ function goBack() {
   if (props.backAction) { props.backAction(); return; }
   navBack(props.back);
 }
+// Alone on the stack, the system back does what this back control does (02 §2.7.3).
+useHeaderSystemBack(() => props.noBack ? null : goBack);
 function goBell() {
   drawer.show();
 }
@@ -187,14 +190,14 @@ import LiquidGlass from "@/components/liquid-glass.vue";
   transition: transform 100ms cubic-bezier(.2,.8,.2,1);
 }
 .spv-side:active .spv-glass { transform: scale(.92); }
-.spv-glass > svg, :slotted(svg) { position: relative; z-index: 1; }
+.spv-glass > svg, :slotted(svg), .spv-glass > .nx-native-svg, :slotted(.nx-native-svg) { position: relative; z-index: 1; }
 .spv-back { margin-left: 6px; }
 .spv-bell { justify-self: end; margin-right: 6px; }
 .spv--plain { border-radius: 0; }
 .spv--plain .spv-glass { width: 44px; height: 44px; }
 .spv--solid .spv-glass { background: var(--v5-surface-2); }
 .spv--solid .spv-glass > .nx-liquid-glass { display: none; }
-.spv--solid .spv-glass > svg { stroke: var(--v5-ink); }
+.spv--solid .spv-glass > svg, .spv--solid .spv-glass > .nx-native-svg > svg { stroke: var(--v5-ink); }
 :global([data-theme="light"] .spv--solid .spv-glass) { background: var(--v5-surface); box-shadow: 0 2px 6px rgba(23,31,45,.12); }
 .spv-action { position: relative; z-index: 1; min-height: 44px; min-width: 72px; max-width: 100%; box-sizing: border-box; margin-right: 6px; padding: 0 4px; display: flex; align-items: center; justify-content: center; color: var(--v5-ink-2); font-size: 14px; font-weight: 500; line-height: 18px; border-radius: 22px; text-align: center; }
 .spv-action-surface { position: absolute; inset: 4px 0; border-radius: 18px; pointer-events: none; }
@@ -234,7 +237,7 @@ import LiquidGlass from "@/components/liquid-glass.vue";
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.spv-glass svg { width: 20px; height: 20px; }
+.spv-glass svg, .spv-glass .nx-native-svg { width: 20px; height: 20px; }
 .spv-sub {
   max-width: 100%;
   margin-top: 2px;
@@ -242,7 +245,7 @@ import LiquidGlass from "@/components/liquid-glass.vue";
   line-height: 1.2;
   color: var(--v5-ink-3);
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .spv-belldot {
   position: absolute;
@@ -259,7 +262,7 @@ import LiquidGlass from "@/components/liquid-glass.vue";
 .spv--design { display:grid;grid-template-columns:minmax(72px,max-content) minmax(0,1fr) minmax(72px,max-content);gap:0;margin:0 0 12px;padding:6px;border-radius:0; }
 .spv--design .spv-back { margin-left:6px; }
 .spv--design .spv-glass { width:44px;height:44px;border-radius:50%; }
-.spv--design .spv-glass svg { width:20px;height:20px; }
+.spv--design .spv-glass svg, .spv--design .spv-glass .nx-native-svg { width:20px;height:20px; }
 .spv-title:lang(zh) { letter-spacing: 0; }
 .spv--design .spv-action { min-width:72px;padding:0 4px;font-size:14px; }
 </style>

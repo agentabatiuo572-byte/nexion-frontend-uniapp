@@ -25,17 +25,23 @@ export function previewTrialProductConfig(product) {
 const products = [
   { id: previewDefaultTrialSku, name: previewDefaultTrialName, tier: 'Entry', imageUrl: '/static/img/products/uvel-pedestal/stellarbox-s1.webp', price: 1299, monthlyEstimateUsdt: 186, dailyEarn: 6.2, dailyEarnNEX: 3, gpu: 'NVIDIA RTX 4060', vram: '8 GB', power: '115 W' },
   { id: 'stellarbox-pro', name: 'UVEL Box Pro', tier: 'Pro', imageUrl: '/static/img/products/uvel-pedestal/stellarbox-pro.webp', price: 4999, monthlyEstimateUsdt: 672, dailyEarn: 22.4, dailyEarnNEX: 12, gpu: 'NVIDIA RTX 4080', vram: '16 GB', power: '320 W' },
-].map(p => ({ ...p, imageUrl: new URL(p.imageUrl, BASE).href, tagline: '', badge: null, productType: 'DEVICE', inventoryMode: 'FINITE', datacenter: '', warranty: null, hashRate: null, sold: 7, stock: 60, features: [], ai: null, status: 'active', available: true, releaseState: null, releasePhaseId: null, unlocksAtPhase: null, purchaseGate: null }));
+].map(p => ({ ...p, imageUrl: new URL(p.imageUrl, BASE).href, tagline: '', badge: null, badgeKind: null, productType: 'DEVICE', inventoryMode: 'FINITE', datacenter: '', warranty: null, hashRate: null, sold: 7, stock: 60, features: [], ai: null, status: 'active', available: true, releaseState: null, releasePhaseId: null, unlocksAtPhase: null, purchaseGate: null }));
 const trial = { ...authority, authoritative: true, state: 'ELIGIBLE', canStart: true, serverNowEpochMs: now, version: 1, claimNo: null, startedAt: null, expiresAt: null, graceEndsAt: null, finishedAt: null, cooldownUntil: null, shadowUSD: 0, shadowNEX: 0, source: 'nx_trial_claim', provenance: { ...authority, source: 'nx_trial_claim' }, paymentRail: 'UVEL_USDT_WALLET', config: { trialDays: '3', graceDays: '7', discountRate: '0.15', discountCapUSD: '20', trialOffsetCapUSD: null, ...previewTrialProductConfig(products.find(product => product.id === previewDefaultTrialSku)), seatsLeftToday: '1', phaseOpen: true, autoPushEnabled: false, autoPushDelayMs: '1500', autoPushCooldownHours: '24', autoPushMaxPerSession: '1' } };
 const voucher = { voucherId: 'V-DESIGN', voucherName: 'Device voucher', voucherType: 'fixed', amountUsd: 50, percentValue: 0, minPurchaseUsd: 0, maxDiscountUsd: 50, applicableSkus: '[]', audience: 'all', claimSurfaces: '["home","store"]', startAt: 0, endAt: 0, popupEnabled: false, popupDelayMs: 300, popupCooldownHours: 1, popupMaxPerSession: 1, popupCadenceEnabled: false, popupLastSeenAt: 0, popupSessionCount: 0, nextEligibleAt: 0, stackWithTrial: false, stackWithOthers: false, splittable: false, definitionStatus: 'active', definitionDeleted: 0, grantStatus: 'UNCLAIMED', claimable: true, audienceEligible: true, popupEligible: false };
 
 const capacitySchedule = { stageEarlyEnd: '3', stageMidEnd: '8', capacityFloorPct: '22', capacitySubsidyDays: '30', capacityBand1DeltaPct: '-4', capacityBand2DeltaPct: '-6', capacityBand3DeltaPct: '-23.7', capacityApplyToPhone: 'false', capacityApplyToCloudShare: 'false', capacityApplyToPcGpu: 'false', capacityApplyToS1: 'true', capacityApplyToPro: 'true', capacityApplyToProV2: 'true', capacityApplyToRackP1: 'true', capacityApplyToRackP2: 'true' };
 
-const capacityKeys = { 'STELLARBOX-S1': 'capacityApplyToS1', 'STELLARBOX-PRO': 'capacityApplyToPro',
-    'STELLARBOX-PRO-V2': 'capacityApplyToProV2', 'STELLARRACK-P1': 'capacityApplyToRackP1',
-    'STELLARRACK-P2': 'capacityApplyToRackP2', 'CLOUD-SHARE': 'capacityApplyToCloudShare',
-    'MOBILE-CLOUD-SHARE': 'capacityApplyToCloudShare', 'PHONE': 'capacityApplyToPhone', 'MOBILE': 'capacityApplyToPhone',
-    'PHONE-BASIC': 'capacityApplyToPhone', 'IPHONE15': 'capacityApplyToPhone' };
+const capacityKeys = { 'stellarbox-s1': 'capacityApplyToS1', 'e-s1-002': 'capacityApplyToS1', 'e-s1-003': 'capacityApplyToS1',
+    'stellarbox-pro': 'capacityApplyToPro', 'p-pro-002': 'capacityApplyToPro',
+    'stellarbox-pro-v2': 'capacityApplyToProV2', 'stellarrack-p1': 'capacityApplyToRackP1',
+    'stellarrack-p2': 'capacityApplyToRackP2', 'cloud-share': 'capacityApplyToCloudShare',
+    'mobile-cloud-share': 'capacityApplyToCloudShare', phone: 'capacityApplyToPhone', mobile: 'capacityApplyToPhone',
+    'phone-basic': 'capacityApplyToPhone', iphone15: 'capacityApplyToPhone' };
+
+// Older fixture devices retain uppercase codes, while catalogue identifiers are lowercase.
+export function previewDeviceProduct(products, productCode) {
+  return products.find(product => product.id === productCode?.toLowerCase());
+}
 
 const upgradeLadder = [
   'phone', 'stellarbox-s1', 'stellarbox-pro', 'stellarbox-pro-v2', 'stellarrack-p1', 'stellarrack-p2',
@@ -60,7 +66,7 @@ export function previewDoTheMath(devices, products, canPurchase) {
 
   const next = products
     .map(product => {
-      const kind = upgradeKinds[capacityKeys[product.id.toUpperCase()]];
+      const kind = upgradeKinds[capacityKeys[product.id]];
       return { product, kind, rank: upgradeLadder.indexOf(kind) };
     })
     .filter(({ product, rank }) => rank > baseRank && product.dailyEarn > current.dailyUsdt && product.price > 0)
@@ -68,11 +74,13 @@ export function previewDoTheMath(devices, products, canPurchase) {
     .find(({ product }) => canPurchase(product));
   if (!next) return null;
 
-  const ownedProduct = products.find(product => product.id.toUpperCase() === current.productCode);
+  const ownedProduct = previewDeviceProduct(products, current.productCode);
   return {
     basis: 'OWNED_DEVICE_TO_NEXT_CATALOG_PRODUCT',
-    base: { kind: baseKind, productNo: ownedProduct?.id ?? current.productCode, name: current.name, imageUrl: ownedProduct?.imageUrl ?? null, dailyUsdt: current.dailyUsdt },
-    target: { kind: next.kind, productNo: next.product.id, name: next.product.name, imageUrl: next.product.imageUrl, dailyUsdt: next.product.dailyEarn, priceUsdt: next.product.price },
+    base: { kind: baseKind, productNo: ownedProduct?.id ?? current.productCode, name: current.name, imageUrl: ownedProduct?.imageUrl ?? null, dailyUsdt: current.dailyUsdt,
+      dailyEstimateLowUsdt: ownedProduct?.dailyEstimateLowUsdt ?? null, dailyEstimateHighUsdt: ownedProduct?.dailyEstimateHighUsdt ?? null },
+    target: { kind: next.kind, productNo: next.product.id, name: next.product.name, imageUrl: next.product.imageUrl, dailyUsdt: next.product.dailyEarn, priceUsdt: next.product.price,
+      dailyEstimateLowUsdt: next.product.dailyEstimateLowUsdt ?? null, dailyEstimateHighUsdt: next.product.dailyEstimateHighUsdt ?? null },
     multiplier: Math.round(next.product.dailyEarn / current.dailyUsdt),
     paybackDays: Math.round(next.product.price / next.product.dailyEarn),
   };
@@ -90,7 +98,7 @@ export function previewCapacity(device, schedule, at) {
   anniversary.setUTCDate(Math.min(purchased.getUTCDate(), lastDay));
   if (anniversary > current) months--;
   const capacityAgeMonths = Math.max(0, months);
-  const capacityConfigKey = capacityKeys[device.productCode];
+  const capacityConfigKey = capacityKeys[device.productCode?.toLowerCase()];
   const early = Number(schedule.stageEarlyEnd), mid = Number(schedule.stageMidEnd);
   const capacityPct = schedule[capacityConfigKey] === 'true'
     ? Number(Math.max(Number(schedule.capacityFloorPct), 100
@@ -158,7 +166,7 @@ export function previewHomeDisplay(state, at = Date.now()) {
   const samples = Array.from({ length: enabled ? homeDisplayPlanSeconds + 1 : 1 }, (_, offset) => elapsed + offset);
   const jobsBase = previewActiveJobsBase(state);
   return { enabled, startAt, serverNow: at, validUntil,
-    sequence: elapsed + 1, online: samples.map(t => 800 + t * 2), paidCents: samples.map(t => 300000 + t * 25),
+    sequence: elapsed + 1, online: samples.map(t => 800 + t * 2), paidCents: samples.map(t => 300000 + t * 300),
     activeJobs: samples.map(t => jobsBase === null ? null : jobsBase + (t - (state.homeDisplayJobsAnchor ?? 0)) * 2) };
 }
 
@@ -169,13 +177,6 @@ export function previewHomeDisplaySample(state, at = Date.now()) {
 }
 
 function fixture(url, locale, state, request, onlineDevices=3206) {
-  if (url.pathname === '/api/quests/state') {
-    const mode = state.taskState || 'pending';
-    if (mode === 'error') return {};
-    const names = locale === 'zh' ? ['绑定手机', '查看设备', '了解收益', '阅读课程', '完善账户', '了解邀请'] : locale === 'vi' ? ['Kết nối điện thoại', 'Xem thiết bị', 'Tìm hiểu thu nhập', 'Đọc bài học', 'Hoàn tất tài khoản', 'Tìm hiểu lời mời'] : ['Connect a phone', 'View devices', 'Explore earnings', 'Read a course', 'Complete your account', 'Explore invitations'];
-    const quests = mode === 'empty' ? [] : names.map((name, i) => ({ questCode: `review-task-${i+1}`, name, layer:'DAY_ONE', rewardNex:0, status:mode === 'claimed' ? 'CLAIMED' : mode === 'expired' ? 'EXPIRED' : mode === 'complete' ? 'CLAIMABLE' : i < 3 ? 'COMPLETED' : 'PENDING', category:'explore', actionRoute:'/pages/learn/courses', instanceKey:'DAY_ONE:design-review', eligibleFrom:new Date(now-6*3600000).toISOString(), eligibleUntil:new Date(mode === 'expired' ? now-1000 : now+18*3600000).toISOString(), eligible:!['claimed','expired'].includes(mode) }));
-    return { ...authority, quests, dayOneRewardNex:500, dayOneRequiredTaskCount:mode === 'empty' ? 0 : mode === 'legacy' ? null : 6, dayOneSnapshotStatus:mode === 'empty' ? 'EMPTY' : mode === 'legacy' ? 'LEGACY_UNVERIFIED' : 'SNAPSHOT', promoBanner:null, questBonusMultiplier:1, rhythmMonth:1, source:'nx_mission + nx_user_mission' };
-  }
   if (url.pathname === '/api/orders/quote' && request) {
     const input = request.postDataJSON();
     const items = input.items.map((item,index) => {

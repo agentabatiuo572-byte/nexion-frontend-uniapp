@@ -9,31 +9,19 @@
 -->
 <template>
   <view class="mx-4" style="padding: 0 2px">
-    <FxRateLine v-if="paymentSessionReady" :style="readFailure || paneView !== 'form' ? { display: 'none' } : undefined" :key="app.accountBindingEpoch" />
-    <view v-if="readFailure" class="nx-bank-read-error" style="margin-top: 10px; font-size: 12px; color: var(--v5-ink-2)" role="status">
-      <text>{{ readFailure }}</text>
-      <view class="nx-bank-read-retry" role="button" :tabindex="readRetryBusy ? -1 : 0" :aria-disabled="readRetryBusy" style="min-height: 44px; display: flex; align-items: center; color: var(--v5-brand)" @click="retryReadData" @keydown.enter.prevent="retryReadData" @keydown.space.prevent="retryReadData">
-        <text>{{ readRetryBusy ? t.help.loadingMore : t.ui.retry }}</text>
-      </view>
-    </view>
-    <view v-if="createError" style="margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--v5-danger-soft)">
-      <text class="block break-all" style="font-size: 12px; line-height: 1.5; color: var(--v5-danger)">{{ createError }}</text>
-      <view v-if="createRecovery" class="nx-bank-setup-recovery active-press" role="button" tabindex="0"
-        @click="goCreateRecovery" @keydown.enter.prevent="goCreateRecovery" @keydown.space.prevent="goCreateRecovery"
-        style="min-height: 44px; display: flex; align-items: center; color: var(--v5-brand)">
-        <text>{{ createRecovery === 'terms' ? t.bankPane.termsRecoveryCta : t.bankPane.onboardingRecoveryCta }}</text>
-      </view>
-    </view>
+    <FxRateLine v-if="paymentSessionReady" :style="paneView !== 'form' ? { display: 'none' } : undefined" :key="app.accountBindingEpoch" />
+    <!-- A failed read of the rate or the order list leaves the form in place with 「—」 for what it could not read; 生成付款单
+         stays grey with the reason above it in the bar while the page re-reads by itself (03 §3.4, §3.5.2). -->
 
     <!-- ── 下单前:金额输入 + 生成付款单 ── -->
-    <template v-if="paneView === 'form' && paymentSessionReady && fx.configReady && !fx.syncFailed">
-      <!-- An unconfigured bank channel is not shown: the page hides this segment and moves to USDT. -->
-      <view v-if="bankRailAvailable" :style="fxUsable ? undefined : disabledWrapStyle" :aria-disabled="!fxUsable">
+    <template v-if="paneView === 'form' && paymentSessionReady && (fx.configReady || fx.syncFailed)">
+      <!-- An unconfigured bank channel is not shown: the page hides this segment and moves to USDT. A failed read is not a
+           closed channel: the form stays, its controls off, and nothing dims the rest (03 §3.4 其他内容照常). -->
+      <view v-if="bankRailAvailable || fx.syncFailed" :style="fxUsable || fx.syncFailed ? undefined : disabledWrapStyle" :aria-disabled="!fxUsable">
         <view v-if="dailyCapacityExhausted" class="flex" :style="warnRowStyle">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 1px"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 3px" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
           <view class="flex-1 min-w-0">
-            <text class="block" :style="warnTextStyle" style="font-weight: 600">{{ t.bankPane.dailyCapacityExhaustedTitle }}</text>
-            <text class="block" :style="warnTextStyle" style="margin-top: 2px">{{ fmt(t.bankPane.dailyCapacityExhaustedBody, { remaining: todayRemainingLabel, min: minLabel }) }}</text>
+            <text class="block" :style="warnTextStyle">{{ fmt(t.bankPane.dailyCapacityExhaustedBody, { remaining: todayRemainingLabel, min: minLabel }) }}</text>
           </view>
         </view>
         <!-- Amount on a liquid-glass slab over a soft aura; preset amounts sit under it (selected = brand glass, others flat). -->
@@ -64,14 +52,16 @@
                 @click="pickAmount(preset)"
               ><text>{{ preset.label }}</text></view>
             </view>
-            <text v-if="amountError" class="nx-bank-err">{{ amountError }}</text>
           </view>
         </view>
 
+        <!-- Same unit in all three: written once across the well and read per figure (03 §3.6.1); a fee in ₫ makes the row
+             mixed, and then each figure carries its own unit. -->
         <view class="nx-bank-facts">
-          <view class="nx-bank-fact"><text class="nx-bank-k">{{ t.bankPane.factFee }}</text><text class="nx-bank-fact__v">{{ feeFact }}</text><text v-if="fx.configReady && fx.feeUsdt > 0 && fx.feeVnd > 0" class="nx-bank-fact__sub">{{ fmtVnd(fx.feeVnd) }}</text></view>
-          <view class="nx-bank-fact"><text class="nx-bank-k">{{ t.bankPane.factTodayRemaining }}</text><text class="nx-bank-fact__v">{{ todayRemainingFact }}</text></view>
-          <view class="nx-bank-fact"><text class="nx-bank-k">{{ t.bankPane.factSingleLimit }}</text><text class="nx-bank-fact__v">{{ limitFact }}</text></view>
+          <text v-if="factsUnit" class="nx-bank-facts__unit" aria-hidden="true">{{ factsUnit }}</text>
+          <view class="nx-bank-fact"><text class="nx-bank-k">{{ t.bankPane.factFee }}</text><text class="nx-bank-fact__v">{{ feeFact.text }}<text v-if="feeFact.unit" :class="factsUnit ? 'nx-sr-only' : 'nx-bank-fact__u'">{{ '\u00A0' + feeFact.unit }}</text></text><text v-if="fx.configReady && fx.feeUsdt > 0 && fx.feeVnd > 0" class="nx-bank-fact__sub">{{ fmtVnd(fx.feeVnd) }}</text></view>
+          <view class="nx-bank-fact"><text class="nx-bank-k">{{ t.bankPane.factTodayRemaining }}</text><text class="nx-bank-fact__v">{{ todayRemainingFact }}<text v-if="todayRemainingFact !== '—'" :class="factsUnit ? 'nx-sr-only' : 'nx-bank-fact__u'">{{ '\u00A0USDT' }}</text></text></view>
+          <view class="nx-bank-fact"><text class="nx-bank-k">{{ t.bankPane.factSingleLimit }}</text><text class="nx-bank-fact__v">{{ limitFact }}<text v-if="limitFact !== '—'" :class="factsUnit ? 'nx-sr-only' : 'nx-bank-fact__u'">{{ '\u00A0USDT' }}</text></text></view>
         </view>
 
         <view class="nx-bank-hint">
@@ -82,75 +72,64 @@
     </template>
 
     <!-- ── 付款单(awaiting_payment)── -->
-    <template v-else-if="paneView === 'order' && intent">
-      <view class="nx-step-in" :style="intent.paymentMode === 'hosted' ? undefined : 'margin-top: 14px'">
+    <template v-else-if="paneView === 'order'">
+      <view class="nx-step-in" :style="createPending || hostedRejected || intent?.paymentMode === 'hosted' ? undefined : 'margin-top: 14px'">
         <!-- Hosted bank payment (P-44): live countdown ring on glass, order summary, then the bank page in the bottom bar. -->
-        <template v-if='intent.paymentMode === "hosted"'>
-          <view class="nx-bank-stage">
+        <template v-if="createPending || hostedRejected || intent?.paymentMode === 'hosted'">
+          <!-- Create outcome unknown (BUG-819): the page reads it back by itself, so the result head in the waiting tone
+               (03 §3.5.2, §3.8) and no countdown, payable, credit or payment link, even when a row for it has been read back. -->
+          <view v-if="createPending" class="nx-bank-state"><NxResultHead tone="warning" :title="t.bankPane.createPendingTitle" :description="t.bankPane.createPendingBody" /></view>
+          <!-- Rejected before it was created: the shared result head (03 §3.6.1), not the countdown stage, and no payable summary:
+               no payment order exists, so there is nothing to pay or to credit. -->
+          <view v-else-if="hostedRejected" class="nx-bank-state"><NxResultHead tone="danger" :title="t.bankPane.hostedRejectedTitle" /></view>
+          <view v-else-if="intent" class="nx-bank-stage">
             <view class="nx-bank-stage__aura" aria-hidden="true"><view /><view /></view>
             <view class="nx-bank-slab nx-bank-pay nx-tint">
-              <template v-if="!hostedRejected">
-                <view class="nx-bank-ring" role="timer" :aria-label="`${t.bankPane.remainingLabel} ${countdownText}`">
-                  <svg width="148" height="148" viewBox="0 0 148 148" aria-hidden="true">
+                <view class="nx-bank-ring" role="timer" :aria-label="`${t.bankPane.remainingLabel} ${countdownText}`" :style="{ '--nx-bank-ring-offset': (427 * (1 - countdownRatio)).toFixed(1) }">
+                  <view class="nx-bank-ring__svg" aria-hidden="true"><svg width="148" height="148" viewBox="0 0 148 148">
                     <circle class="nx-bank-ring__track" cx="74" cy="74" r="68" />
-                    <circle class="nx-bank-ring__value" cx="74" cy="74" r="68" :style="{ strokeDashoffset: `${(427 * (1 - countdownRatio)).toFixed(1)}` }" />
-                  </svg>
+                    <circle class="nx-bank-ring__value" cx="74" cy="74" r="68" />
+                  </svg></view>
                   <view class="nx-bank-ring__c"><text class="nx-bank-ring__t">{{ countdownText }}</text><text class="nx-bank-k">{{ t.bankPane.remainingLabel }}</text></view>
                 </view>
                 <text class="nx-bank-cd">{{ countdownParts[0] }}<text class="nx-bank-cd__time">{{ countdownText }}</text>{{ countdownParts[1] }}</text>
-              </template>
-              <view v-else class="nx-bank-pay__rejected">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
-                <text>{{ t.bankPane.hostedRejectedNote }}</text>
-              </view>
             </view>
           </view>
-          <view class="nx-bank-sum">
+          <view v-if="!createPending && !hostedRejected && intent" class="nx-bank-sum">
             <view class="nx-bank-sum__r"><text class="nx-bank-k">{{ t.bankPane.expectedLabel }}</text><text class="nx-bank-sum__v nx-bank-sum__v--big">{{ fmtVnd(intent.vndAmount) }}</text></view>
-            <view class="nx-bank-sum__r"><text class="nx-bank-k">{{ t.bankPane.creditLabel }}</text><text class="nx-bank-sum__v">{{ formatAmount(intent.usdtAmount) }} USDT</text></view>
+            <view class="nx-bank-sum__r"><text class="nx-bank-k">{{ t.bankPane.creditLabel }}</text><text class="nx-bank-sum__v">{{ formatAmount(intent.usdtAmount) + '\u00A0USDT' }}</text></view>
             <view class="nx-bank-sum__r"><text class="nx-bank-k">{{ t.fx.rateLabel }}</text><text class="nx-bank-sum__v">1 USDT ≈ {{ fmtVnd(intent.fxRate) }}</text></view>
           </view>
-          <view v-if="!hostedRejected" class="nx-bank-hint">
+          <view v-if="!createPending && !hostedRejected" class="nx-bank-hint">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" /></svg>
             <text>{{ hostedCanOpen ? t.bankPane.hostedSecureNote : t.bankPane.hostedPendingNote }}</text>
           </view>
-          <view
-            v-if="hostedRejected"
-            :class="['nx-bank-new-topup-cta w-full grid place-items-center', creating ? '' : 'active:opacity-70']"
-            :style="ghostBtnStyle" role="button" tabindex="0"
-            :aria-disabled="creating"
-            @click="hostedRejected && paneView === 'order' && !creating && startNewTopup()"
-          >
-            <text :style="ghostTextStyle">{{ t.bankPane.newTopupCta }}</text>
-          </view>
-          <view v-if="hostedRejected" class="nx-bank-support-link w-full grid place-items-center active:opacity-70" :style="ghostBtnStyle" role="button" tabindex="0" @click="goSupport">
-            <text :style="ghostTextStyle">{{ t.help.contactSupport }}</text>
-          </view>
+          <view v-if="createPending || hostedRejected" class="nx-bank-link-row"><NxButton class="nx-bank-support-link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" /></view>
         </template>
 
-        <template v-else>
-        <view><text class="block text-center tabular-nums" style="font-size: 13px; color: var(--v5-ink-3)">{{ fmt(t.bankPane.countdown, { time: countdownText }) }}</text></view>
-        <view><text class="block text-center tabular-nums" style="margin-top: 8px; font-family: var(--font-amount); font-size: 26px; font-weight: 600; color: var(--v5-ink); white-space: nowrap">{{ fmtVnd(intent.vndAmount) }}</text></view>
-        <view><text class="block text-center" style="margin-top: 4px; font-size: 12px; color: var(--v5-ink-3)">{{ creditLineText }}</text></view>
+        <template v-else-if="intent">
+        <view><text class="nx-bank-manual__cd">{{ fmt(t.bankPane.countdown, { time: countdownText }) }}</text></view>
+        <view><text class="nx-bank-manual__amt">{{ fmtVnd(intent.vndAmount) }}</text></view>
+        <view><text class="nx-bank-manual__line">{{ creditLineText }}</text></view>
         </template>
 
-        <template v-if="intent.paymentMode !== 'hosted'">
+        <template v-if="intent && intent.paymentMode !== 'hosted'">
         <!-- 远程没有服务端签发的二维码载荷时，禁止展示本地点阵与扫码文案。 -->
         <view v-if="intent.qrPayload" :style="qrBoxStyle">
           <image :src="intent.qrPayload" mode="aspectFit" style="width: 100%; height: 100%" />
         </view>
-        <view v-if="intent.qrPayload"><text class="block text-center" style="margin-top: 8px; font-size: 12px; color: var(--v5-ink-3)">{{ t.bankPane.scanHint }}</text></view>
+        <view v-if="intent.qrPayload"><text class="nx-bank-manual__line nx-bank-manual__line--scan">{{ t.bankPane.scanHint }}</text></view>
 
         <!-- 收款账户(完整账号,转账要用,不脱敏;规格 ③) -->
         <view style="margin-top: 14px">
           <view class="flex items-center justify-between" :style="bankRowStyle">
             <view class="shrink-0"><text :style="bankKeyStyle">{{ t.bankPane.accountName }}</text></view>
-            <view class="min-w-0"><text :style="bankValStyle">{{ intent.bankAccount?.accountName }}</text></view>
+            <view class="min-w-0"><text :style="bankTextStyle">{{ intent.bankAccount?.accountName }}</text></view>
           </view>
           <view class="flex items-center justify-between" :style="bankRowStyle">
             <view class="shrink-0"><text :style="bankKeyStyle">{{ t.bankPane.accountNo }}</text></view>
             <view class="flex items-center min-w-0" style="gap: 4px">
-              <text class="font-mono-tabular" :style="bankValStyle" style="white-space: nowrap">{{ intent.bankAccount?.accountNumber }}</text>
+              <text class="font-mono-tabular" :style="bankFigStyle">{{ intent.bankAccount?.accountNumber }}</text>
               <view
                 class="nx-bank-copy-account-cta grid place-items-center shrink-0 active:opacity-80"
                 :style="copyIconBtnStyle"
@@ -164,59 +143,59 @@
           </view>
           <view class="flex items-center justify-between" :style="bankRowStyle">
             <view class="shrink-0"><text :style="bankKeyStyle">{{ t.bankPane.bankLabel }}</text></view>
-            <view class="min-w-0"><text :style="bankValStyle">{{ intent.bankAccount?.bankName }}</text></view>
+            <view class="min-w-0"><text :style="bankTextStyle">{{ intent.bankAccount?.bankName }}</text></view>
           </view>
         </view>
 
         <!-- 附言码强调块 + 复制(转账匹配的生命线,规格「务必填写」) -->
-        <view class="flex items-center justify-between" :style="memoBoxStyle">
+        <view class="nx-bank-memo">
           <view class="flex-1 min-w-0">
-            <text class="block font-mono-tabular" :style="metaLabelStyle">{{ t.bankPane.memoLabel }}</text>
-            <text class="block font-mono-code" :style="memoCodeStyle">{{ intent.memoCode }}</text>
+            <text class="nx-bank-memo__k">{{ t.bankPane.memoLabel }}</text>
+            <text class="nx-bank-memo__code">{{ intent.memoCode }}</text>
           </view>
-          <view class="nx-bank-copy-memo-cta grid place-items-center shrink-0 active:opacity-80" :style="memoCopyBtnStyle" role="button" tabindex="0" @click="copyMemo">
-            <text style="font-size: 13px; font-weight: 600; color: var(--v5-ink)">{{ t.bankPane.copyCta }}</text>
-          </view>
+          <!-- The shared compact copy control, as on the USDT ticket: brand glass S, 32px with a 44px target (03 §3.1). -->
+          <NxButton class="nx-bank-copy-memo-cta" variant="brand" size="small" :label="t.bankPane.copyCta" @click="copyMemo" />
         </view>
 
         <!-- 三步指引 -->
         <view style="margin-top: 14px">
-          <view v-for="(s, i) in steps" :key="i" class="flex items-start" style="gap: 10px; padding: 5px 0">
-            <view class="grid place-items-center shrink-0" :style="stepNumStyle"><text style="font-size: 12px; font-weight: 600; color: var(--v5-brand)">{{ i + 1 }}</text></view>
-            <view class="flex-1 min-w-0"><text style="font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-2); line-height: 1.5">{{ s }}</text></view>
+          <view v-for="(s, i) in steps" :key="i" class="nx-bank-step">
+            <text class="nx-bank-step__n">{{ i + 1 }}</text>
+            <text class="nx-bank-step__t">{{ s }}</text>
           </view>
         </view>
 
         </template>
         <!-- HDPay 无关闭订单/退款接口，provider order 创建后禁止制造本地取消分叉。 -->
-        <view v-if="intent.paymentMode !== 'hosted'" class="nx-bank-cancel-cta w-full grid place-items-center active:opacity-70" :style="ghostBtnStyle" role="button" tabindex="0" @click="askCancel">
-          <text :style="ghostTextStyle">{{ t.bankPane.cancelCta }}</text>
-        </view>
+        <!-- No 取消订单 on a manual order: B28 retired the manual rail and the server refuses its cancel (410); a hosted
+             provider order has no close interface either. -->
       </view>
     </template>
 
     <!-- ── 等待回调(仅 UI 等待提示,单仍 awaiting;到点过期由 store 引擎翻面)── -->
     <template v-else-if="paneView === 'waiting'">
-      <view class="flex flex-col items-center nx-step-in" style="padding: 36px 0 8px">
-        <view class="nx-bank-pulse grid place-items-center" :style="waitIconStyle">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
-        </view>
-        <view><text class="block text-center" :style="stateTitleStyle">{{ t.bankPane.waitingTitle }}</text></view>
-        <view><text class="block text-center" :style="stateBodyStyle">{{ t.bankPane.waitingBody }}</text></view>
-      </view>
-      <view class="nx-bank-support-link w-full grid place-items-center active:opacity-70" :style="ghostBtnStyle" role="button" tabindex="0" @click="goSupport">
-        <text :style="ghostTextStyle">{{ t.topupChrome.depositNotArrived }}</text>
-      </view>
+      <!-- Waiting, both checks, expired and mismatch open with the shared result head (03 §3.6.1), as credited does. -->
+      <view class="nx-bank-state nx-step-in"><NxResultHead tone="warning" :title="t.bankPane.waitingTitle" :description="t.bankPane.waitingBody" /></view>
+      <view class="nx-bank-link-row"><NxButton class="nx-bank-support-link" variant="link" icon="chevron-right" :label="t.topupChrome.depositNotArrived" @click="goSupport" /></view>
+    </template>
+
+    <!-- ── 回单核对中(receipt_review)/ 过期后到账核对中(late_review):同等待态,底栏不放主操作;「重新发起充值」只给真正的金额不符 ── -->
+    <template v-else-if="paneView === 'receipt_review' || paneView === 'late_review'">
+      <view class="nx-bank-state nx-step-in"><NxResultHead tone="warning"
+        :title="paneView === 'late_review' ? t.bankPane.lateReviewTitle : t.bankPane.receiptReviewTitle"
+        :description="paneView === 'late_review' ? t.bankPane.lateReviewBody : t.bankPane.receiptReviewBody" /></view>
+      <view class="nx-bank-link-row"><NxButton class="nx-bank-support-link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" /></view>
     </template>
 
     <!-- ── 成功(credited)── -->
     <template v-else-if="paneView === 'credited' && intent">
-      <!-- Credited (P-44): medal with a one-time ring, the credited amount, then a details card; actions sit in the bottom bar. -->
-      <view class="nx-bank-done nx-step-in" role="status">
-        <view class="nx-bank-done__medal"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--v5-success-ink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17 19 7.5" /></svg></view>
-        <text class="nx-bank-done__title">{{ t.bankPane.successTitle }}</text>
-        <text class="nx-bank-done__amt">+{{ formatAmount(creditedUsdt) }}<text class="nx-bank-done__unit">USDT</text></text>
-        <text class="nx-bank-done__line">{{ fmt(t.bankPane.successLine, { rate: fmtVnd(intent.fxRate) }) }}</text>
+      <!-- Credited: the shared result head (03 §3.6.1: 56px success circle, its one-time pop), the credited amount and its line
+           in the head's slot, then a details card; actions sit in the bottom bar. -->
+      <view class="nx-bank-done nx-step-in">
+        <NxResultHead tone="success" :title="t.bankPane.successTitle">
+          <text class="nx-bank-done__amt">+{{ formatTruncatedAmount(creditedUsdt).replace(/\.\d*$/, "") }}<text class="nx-bank-done__dec">{{ formatTruncatedAmount(creditedUsdt).replace(/^[^.]*/, "") }}</text><text class="nx-bank-done__unit">{{ '\u00A0' }}USDT</text></text>
+          <text class="nx-bank-done__line">{{ fmt(t.bankPane.successLine, { rate: fmtVnd(intent.fxRate) }) }}</text>
+        </NxResultHead>
       </view>
       <view class="nx-bank-sum nx-bank-sum--done">
         <view class="nx-bank-sum__r"><text class="nx-bank-k">{{ t.bankPane.methodLabel }}</text><text class="nx-bank-sum__v nx-bank-sum__v--text">{{ t.bankPane.segBank }}</text></view>
@@ -227,61 +206,35 @@
 
     <!-- ── 过期(expired;迟到转账已登记时加人工核对行)── -->
     <template v-else-if="paneView === 'expired' && intent">
-      <view class="flex flex-col items-center nx-step-in" style="padding: 32px 0 8px">
-        <view class="grid place-items-center" :style="expiredIconStyle">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
-        </view>
-        <view><text class="block text-center" :style="stateTitleStyle">{{ t.bankPane.expiredTitle }}</text></view>
-        <view><text class="block text-center" :style="stateBodyStyle">{{ fmt(t.bankPane.expiredBody, { min: lockMinText }) }}</text></view>
-      </view>
+      <!-- Closed by timeout: neutral with the clock glyph, as the checkout's expired order (03 §3.8). -->
+      <view class="nx-bank-state nx-step-in"><NxResultHead tone="neutral" icon="clock" :title="t.bankPane.expiredTitle" :description="fmt(t.bankPane.expiredBody, { min: lockMinText })" /></view>
       <view v-if="intent.receivedVnd" class="flex" :style="warnRowStyle">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 1px"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 3px" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
         <view class="flex-1 min-w-0"><text :style="warnTextStyle">{{ t.bankPane.lateNote }}</text></view>
       </view>
-      <view class="nx-bank-support-link w-full grid place-items-center active:opacity-70" :style="ghostBtnStyle" role="button" tabindex="0" @click="goSupport">
-        <text :style="ghostTextStyle">{{ t.topupChrome.depositNotArrived }}</text>
-      </view>
-      <view
-        v-for="choice in existingPaymentChoices" :key="choice.intentId"
-        class="nx-bank-existing-order-cta w-full grid place-items-center"
-        :style="ghostBtnStyle" role="button" tabindex="0"
-        :aria-disabled="!canSelectExistingPayment(choice)"
-        @click="selectExistingPayment(choice)"
-        @keydown.enter.prevent="selectExistingPayment(choice)"
-        @keydown.space.prevent="selectExistingPayment(choice)"
-      >
-        <text :style="ghostTextStyle">{{ t.store.viewDetails }} · {{ t.store.pendingBarLabel }} · {{ formatAmount(choice.usdtAmount) }} USDT</text>
+      <view class="nx-bank-link-row"><NxButton class="nx-bank-support-link" variant="link" icon="chevron-right" :label="t.topupChrome.depositNotArrived" @click="goSupport" /></view>
+      <view v-for="choice in existingPaymentChoices" :key="choice.intentId" class="nx-bank-link-row">
+        <NxButton class="nx-bank-existing-order-cta" variant="link" icon="chevron-right"
+          :label="`${t.store.viewDetails} · ${t.store.pendingBarLabel} · ${formatAmount(choice.usdtAmount)}\u00A0USDT`"
+          :disabled="!canSelectExistingPayment(choice)" @click="selectExistingPayment(choice)" />
       </view>
     </template>
 
     <!-- ── 金额不符(mismatch_review 黄警示态)── -->
     <template v-else-if="paneView === 'mismatch' && intent">
-      <view class="flex flex-col items-center nx-step-in" style="padding: 32px 0 8px">
-        <view class="grid place-items-center" :style="waitIconStyle">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
-        </view>
-        <view><text class="block text-center" :style="stateTitleStyle">{{ t.bankPane.mismatchTitle }}</text></view>
-      </view>
-      <view class="flex" :style="warnRowStyle">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 1px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
-        <view class="flex-1 min-w-0"><text :style="warnTextStyle">{{ t.bankPane.mismatchBody }}</text></view>
-      </view>
+      <!-- The check that follows is the head's line, so no second warning row repeats the head's warning (03 §3.6.1). -->
+      <view class="nx-bank-state nx-step-in"><NxResultHead tone="warning" icon="alert" :title="t.bankPane.mismatchTitle" :description="t.bankPane.mismatchBody" /></view>
       <view style="margin-top: 10px">
         <view class="flex items-center justify-between" :style="bankRowStyle">
           <view class="shrink-0"><text :style="bankKeyStyle">{{ t.bankPane.expectedLabel }}</text></view>
-          <view class="min-w-0"><text class="tabular-nums" :style="bankValStyle" style="white-space: nowrap">{{ fmtVnd(intent.vndAmount) }}</text></view>
+          <view class="min-w-0"><text class="nx-bank-fig">{{ fmtVnd(intent.vndAmount) }}</text></view>
         </view>
         <view class="flex items-center justify-between" :style="bankRowStyle">
           <view class="shrink-0"><text :style="bankKeyStyle">{{ t.bankPane.receivedLabel }}</text></view>
-          <view class="min-w-0"><text class="tabular-nums" :style="bankValStyle" style="white-space: nowrap">{{ fmtVnd(intent.receivedVnd ?? 0) }}</text></view>
+          <view class="min-w-0"><text class="nx-bank-fig">{{ fmtVnd(intent.receivedVnd ?? 0) }}</text></view>
         </view>
       </view>
-      <view class="nx-bank-new-topup-cta w-full grid place-items-center active:opacity-70" :style="ghostBtnStyle" role="button" tabindex="0" @click="startNewTopup">
-        <text :style="ghostTextStyle">{{ t.bankPane.newTopupCta }}</text>
-      </view>
-      <view class="nx-bank-support-link w-full grid place-items-center active:opacity-70" :style="ghostBtnStyle" role="button" tabindex="0" @click="goSupport">
-        <text :style="ghostTextStyle">{{ t.topupChrome.depositNotArrived }}</text>
-      </view>
+      <view class="nx-bank-link-row"><NxButton class="nx-bank-support-link" variant="link" icon="chevron-right" :label="t.topupChrome.depositNotArrived" @click="goSupport" /></view>
     </template>
   </view>
 </template>
@@ -289,15 +242,18 @@
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatFinanceAmount as formatAmount } from "@/lib/finance-amount-display";
+import { formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { useLocaleStore } from "@/store/locale";
 import { ref, computed, watch, onMounted, onUnmounted, type CSSProperties } from "vue";
 import { onShow, onHide, onUnload, useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import FxRateLine from "@/components/me/fx-rate-line.vue";
+import NxResultHead from "@/components/ui/nx-result-head.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { navBack, navTo } from "@/lib/route";
-import { toast, confirm } from "@/store/ui";
+import { toast } from "@/store/ui";
 import { useDeposits } from "@/store/deposits";
 import { useFx } from "@/store/fx";
 import { useApp } from "@/store/app";
@@ -308,9 +264,9 @@ import { mockServerNow } from "@/store/server-time";
 import { BANK_MAX_DEPOSIT_USDT, MIN_DEPOSIT_USDT } from "@/store/deposits-core";
 import type { DepositIntent } from "@/store/types";
 import { remoteApiEnabled, sessionVault } from "@/api/runtime";
-import { ApiError } from "@/api/errors";
+import { ApiError, isApiRefusal } from "@/api/errors";
 import { runRecoverableFundsOperation } from "@/lib/recoverable-funds-operation";
-import { buildVietQrTransferSteps } from "@/lib/vietqr-remote-safety";
+import { buildVietQrTransferSteps, vietQrCreateUnavailableCopy } from "@/lib/vietqr-remote-safety";
 import { findResumablePaymentIntent, openHostedPaymentPage, validateHostedPaymentUrl } from "@/lib/hosted-payment";
 
 const t = useT();
@@ -338,10 +294,12 @@ const pageActive = ref(false);
 const readError = ref("");
 const readRetryPending = ref(false);
 const readRetryBusy = computed(() => readRetryPending.value || fx.loading || dep.serverStatus === "loading");
-const readFailure = computed(() => readError.value || (paymentSessionReady.value && fx.syncFailed ? t.value.bankPane.createFxUnavailable : ""));
+const fxReadFailure = computed(() => paymentSessionReady.value && fx.syncFailed ? t.value.bankPane.createFxUnavailable : "");
+const readFailure = computed(() => readError.value || fxReadFailure.value);
 useAutoRecovery({
   failed: () => pageActive.value && paymentSessionReady.value && !readRetryBusy.value && !!readFailure.value,
   retry: retryReadData,
+  repeatMs: 30_000,
 });
 async function retryReadData() {
   if (!pageActive.value || !paymentSessionReady.value || readRetryBusy.value) return;
@@ -351,27 +309,33 @@ async function retryReadData() {
     const results = await Promise.allSettled([fx.load(), dep.refreshRemoteVietQrDeposits()]);
     if (!pageActive.value || !paymentSessionReady.value || accountKey !== app.accountKey || bindingEpoch !== app.accountBindingEpoch) return;
     readError.value = dep.serverStatus === "error" || results.some(result => result.status === "rejected")
-      ? t.value.topupChrome.depositOpFailedNote : "";
+      ? t.value.topupChrome.depositReadRetrying : "";
   } finally { readRetryPending.value = false; }
 }
 type PaymentReadScope = { accountKey: string; bindingEpoch: number };
+const confirmedCreateRejection = ref<PaymentReadScope | null>(null);
+const replayingCreate = ref(false);
+const currentCreateRejected = computed(() => paymentSessionReady.value
+  && confirmedCreateRejection.value?.accountKey === app.accountKey
+  && confirmedCreateRejection.value.bindingEpoch === app.accountBindingEpoch);
 type ExistingPaymentChoice = PaymentReadScope & { intentId: string; usdtAmount: number; expireAt: number; paymentUrl: string };
 let pendingPaymentRead: (PaymentReadScope & { intents: DepositIntent[] }) | null = null;
 const successfulPaymentRead = ref<PaymentReadScope | null>(null);
 const existingPaymentChoice = ref<ExistingPaymentChoice | null>(null);
 
+const createPending = computed(() => paymentSessionReady.value && dep.currentAccountKey() === app.accountKey
+  && dep.remoteBankCreatePending);
 const intent = computed<DepositIntent | null>(
-  () => dep.intents.find((i) => i.intentId === viewIntentId.value) ?? null,
+  () => createPending.value ? dep.remoteBankCreateIntent : dep.intents.find(i => i.intentId === viewIntentId.value) ?? null,
 );
 
-type PaneView = "form" | "order" | "waiting" | "credited" | "expired" | "mismatch";
+type PaneView = "form" | "order" | "waiting" | "credited" | "expired" | "mismatch" | "receipt_review" | "late_review";
 const paneView = computed<PaneView>(() => {
+  if (createPending.value || currentCreateRejected.value) return "order";
   const it = intent.value;
   if (!it || it.status === "cancelled" || it.status === "return_pending") return "form";
   if (it.status === "awaiting_payment") return paidPressed.value ? "waiting" : "order";
-  if (it.status === "credited") return "credited";
-  if (it.status === "expired") return "expired";
-  return "mismatch";
+  return it.status === "mismatch_review" ? "mismatch" : it.status;
 });
 
 // 进段即接管在途单 / 人工核对单(刷新不丢单;credited/expired 旧单不复活)
@@ -408,7 +372,7 @@ watch(
           || app.accountKey !== accountKey || app.accountBindingEpoch !== bindingEpoch) return;
       if (dep.serverStatus === "error" && dep.serverError) {
         console.warn("[deposit] refresh failed:", dep.serverError);
-        readError.value = t.value.topupChrome.depositOpFailedNote;
+        readError.value = t.value.topupChrome.depositReadRetrying;
       }
     });
     dep.startRemoteVietQrPolling();
@@ -447,7 +411,7 @@ watch(
     } else {
       pendingPaymentRead = null;
       successfulPaymentRead.value = null;
-      if (status === "error" && initialStatus === "error") readError.value = t.value.topupChrome.depositOpFailedNote;
+      if (status === "error" && initialStatus === "error") readError.value = t.value.topupChrome.depositReadRetrying;
     }
   },
   { flush: "post" },
@@ -455,11 +419,23 @@ watch(
 watch(
   () => dep.intents.map((item) => `${item.intentId}:${item.status}`).join("|"),
   () => {
-    if (!autoResumePending.value || viewIntentId.value) return;
+    if (!autoResumePending.value || viewIntentId.value || createPending.value) return;
     const resume = findResumablePaymentIntent(dep.intents);
     if (!resume) return;
     viewIntentId.value = resume.intentId;
     autoResumePending.value = false;
+  },
+  { immediate: true },
+);
+watch(
+  [pageActive, createPending, replayingCreate, () => dep.remoteBankCreateIntent],
+  ([active, pending, replaying]) => {
+    if (!active || !pending || replaying) return;
+    const resolved = dep.resolveRemoteBankCreate();
+    if (!resolved) return;
+    autoResumePending.value = false;
+    viewIntentId.value = resolved.intentId;
+    paidPressed.value = false;
   },
   { immediate: true },
 );
@@ -471,13 +447,8 @@ watch(
 );
 
 // ── 金额输入(USDT 主位 + 实时 ≈VND 副显)──
-function recoveryAmount(): string {
-  const draft = dep.bankRecoveryDraft;
-  return paymentSessionReady.value && dep.currentAccountKey() === app.accountKey
-    && draft?.accountKey === app.accountKey ? draft.amount : "";
-}
-const amount = ref(recoveryAmount());
-watch(() => [app.accountKey, paymentSessionReady.value], () => { amount.value = recoveryAmount(); });
+const amount = ref("");
+watch(() => [app.accountKey, paymentSessionReady.value], () => { amount.value = ""; });
 function onAmount(e: Event) {
   if (creating.value) return;
   // 保留原输入；非法符号或超精度必须提示，不能静默变成另一笔金额。
@@ -503,22 +474,25 @@ const inRange = computed(() =>
 );
 
 function usdtLabel(value: number): string {
-  return `$${formatAmount(value)}`;
+  return `${formatAmount(value)}\u00A0USDT`;
 }
-function fmtVnd(value: number): string { return `${formatAmount(value, "VND")} ₫`; }
+function fmtVnd(value: number): string { return `${formatAmount(value, "VND")}\u00A0₫`; }
 const minLabel = computed(() => usdtLabel(minDeposit.value));
 const maxLabel = computed(() => usdtLabel(maxDeposit.value));
-// Facts well under the amount: unknown values stay "—", never a fabricated 0.
-const limitFact = computed(() => fx.configReady ? `${shortUsdt(minDeposit.value)}–${shortUsdt(maxDeposit.value)}` : "—");
+// Facts well under the amount: unknown values stay "—", never a fabricated 0 (a failed read clears the config). Figures
+// only; the template sets each unit after its figure in the smaller secondary role, as the USDT ticket does.
+const limitFact = computed(() => fx.configReady ? `${shortUsdt(minDeposit.value)}\u2060–\u2060${shortUsdt(maxDeposit.value)}` : "—");
 const todayRemainingLabel = computed(() => usdtLabel(todayRemainingDeposit.value));
-const todayRemainingFact = computed(() => dailyCapacityKnown.value ? todayRemainingLabel.value : "—");
+const todayRemainingFact = computed(() => fx.configReady && dailyCapacityKnown.value ? shortUsdt(todayRemainingDeposit.value) : "—");
 const feeFact = computed(() => {
-  if (!fx.configReady) return "—";
-  if (fx.feeUsdt <= 0 && fx.feeVnd > 0) return fmtVnd(fx.feeVnd);
-  return `${formatAmount(Math.max(fx.feeUsdt, 0))} USDT`;
+  if (!fx.configReady) return { text: "—", unit: "" };
+  if (fx.feeUsdt <= 0 && fx.feeVnd > 0) return { text: formatAmount(fx.feeVnd, "VND"), unit: "₫" };
+  return { text: shortUsdt(Math.max(fx.feeUsdt, 0)), unit: "USDT" };
 });
-// Whole-dollar labels for presets and limits ("$1,000"), keeping cents only when present.
-function shortUsdt(value: number): string { return usdtLabel(value).replace(/\.00$/, ""); }
+// Remaining and limit are always USDT; only a fee in ₫ mixes the row. Kept while the facts read "—", so the well holds its height.
+const factsUnit = computed(() => feeFact.value.unit === "₫" ? "" : "USDT");
+// Whole numbers for presets and the three facts ("1,000"), keeping cents only when present.
+function shortUsdt(value: number): string { return formatAmount(value).replace(/\.00$/, ""); }
 const quickAmounts = computed(() => [100, 500, 1000, 5000].map(value => ({ value, label: shortUsdt(value),
   enabled: fxUsable.value && !creating.value && !dailyCapacityExhausted.value && value >= minDeposit.value && value <= maxDeposit.value
     && (!dailyCapacityKnown.value || value <= todayRemainingDeposit.value) })));
@@ -549,44 +523,24 @@ const ctaEnabled = computed(() => fxUsable.value && inRange.value && !creating.v
 
 // ── 生成付款单(mock ~600ms 延迟演加载态:按钮内联 spinner「生成中…」)──
 const creating = ref(false);
-const createError = ref("");
-const createRecovery = ref<"onboarding" | "terms" | null>(null);
-const formCtaVisible = computed(() => paneView.value === "form" && paymentSessionReady.value && fx.configReady && !fx.syncFailed && bankRailAvailable.value);
-function goCreateRecovery() {
-  if (!paymentSessionReady.value || creating.value || dep.currentAccountKey() !== app.accountKey) return;
-  if (createRecovery.value !== "terms" && createRecovery.value !== "onboarding") return;
-  dep.bankRecoveryDraft = { accountKey: app.accountKey, amount: amount.value };
-  if (createRecovery.value === "terms") { navTo("/pages/onboarding/terms"); return; }
-  // Restore only the input if navigation rebuilds the page; never replay CREATE.
-  // #ifdef H5
-  navTo("/pages/register/success?setup=1");
-  // #endif
-  // #ifndef H5
-  navTo("/pages/onboarding/estimator");
-  // #endif
-}
-watch(() => app.accountBindingEpoch, () => {
-  if (createRecovery.value) createError.value = "";
-  createRecovery.value = null;
-});
+const formCtaVisible = computed(() => paneView.value === "form" && paymentSessionReady.value
+  && (fx.syncFailed || (fx.configReady && bankRailAvailable.value)));
 let createTimer: ReturnType<typeof setTimeout> | undefined;
 function createOrder(presetUsdt?: number) {
   const usdt = presetUsdt ?? amountNum.value;
   if ((presetUsdt === undefined && !amountValid.value) || !Number.isSafeInteger(usdt)
-    || creating.value || readError.value || !fxUsable.value || usdt < minDeposit.value
+    || creating.value || createPending.value || readError.value || !fxUsable.value || usdt < minDeposit.value
     || usdt > maxDeposit.value || (dailyCapacityKnown.value && usdt > todayRemainingDeposit.value)) return;
   creating.value = true;
-  createRecovery.value = null;
-  if (presetUsdt === undefined) createError.value = "";
   const expectedAccountKey = dep.currentAccountKey();
   createTimer = setTimeout(() => { void completeCreateOrder(usdt, expectedAccountKey); }, 600);
 }
-async function completeCreateOrder(usdt: number, expectedAccountKey: string) {
+async function completeCreateOrder(usdt: number, expectedAccountKey: string, replay = false) {
   const expectedAppAccountKey = app.accountKey;
   const expectedBindingEpoch = app.accountBindingEpoch;
   const stillCurrent = () => pageActive.value && app.accountKey === expectedAppAccountKey
     && app.accountBindingEpoch === expectedBindingEpoch && dep.currentAccountKey() === expectedAccountKey;
-  if (remoteApiEnabled) {
+  if (remoteApiEnabled && !replay) {
     // 收款账户的日额度会在另一笔入账后变化；提交前必须重读服务端快照，
     // 不能拿进入页面时缓存的 5000 上限继续创建一张服务端必拒绝的付款单。
     await fx.load();
@@ -595,8 +549,7 @@ async function completeCreateOrder(usdt: number, expectedAccountKey: string) {
       return;
     }
     if (!fx.fxAvailable || !fx.configReady) {
-      createError.value = t.value.topupChrome.depositOpFailedNote;
-      toast.error(createError.value);
+      toast.error(t.value.topupChrome.depositOpFailedNote);
       creating.value = false;
       return;
     }
@@ -612,7 +565,6 @@ async function completeCreateOrder(usdt: number, expectedAccountKey: string) {
         : usdt > maxDeposit.value
           ? fmt(t.value.bankPane.singleLimitExceeded, { max: maxLabel.value })
           : fmt(t.value.bankPane.dailyCapacityExceeded, { max: todayRemainingLabel.value });
-      createError.value = reason;
       toast.error(reason);
       creating.value = false;
       return;
@@ -622,55 +574,26 @@ async function completeCreateOrder(usdt: number, expectedAccountKey: string) {
     creating.value = false;
     return;
   }
+  autoResumePending.value = false;
   let approvedBusinessFailureCopy = "";
+  let explicitlyRejected = false;
   await runRecoverableFundsOperation(async () => {
     try {
-      const it = remoteApiEnabled
-        ? await dep.createRemoteBankIntent(usdt, expectedAccountKey)
-        : dep.createBankIntent(usdt);
+      const it = replay ? await dep.replayRemoteBankCreate(expectedAccountKey)
+        : remoteApiEnabled ? await dep.createRemoteBankIntent(usdt, expectedAccountKey)
+          : dep.createBankIntent(usdt);
+      if (it === "pending" || (replay && !it)) return null;
       if (!it) throw new Error(t.value.fx.updating);
       return it;
     } catch (cause) {
-      // Only translate the exact known 503 envelope; never render raw server
-      // text or use this presentation choice to classify/retire a command key.
-      if (cause instanceof ApiError && cause.kind === "http" && cause.status === 503 && cause.code === 503) {
-        switch (cause.message) {
-          case "USER_ONBOARDING_STATE_UNAVAILABLE":
-            approvedBusinessFailureCopy = t.value.bankPane.createOnboardingUnavailable;
-            break;
-          case "LEGAL_TERMS_UNAVAILABLE":
-            approvedBusinessFailureCopy = t.value.bankPane.createTermsUnavailable;
-            break;
-          case "FX_QUOTE_UNAVAILABLE":
-            approvedBusinessFailureCopy = t.value.bankPane.createFxUnavailable;
-            break;
-          case "VIETQR_BANK_RAIL_UNAVAILABLE":
-          case "VIETQR_CHANNEL_UNAVAILABLE":
-            approvedBusinessFailureCopy = t.value.bankPane.createBankUnavailable;
-            break;
-          case "HDPAY_CONFIGURATION_INCOMPLETE":
-          case "PAYMENT_CONFIG_UNAVAILABLE":
-            approvedBusinessFailureCopy = t.value.bankPane.createServiceUnavailable;
-            break;
-        }
-      }
-      if (cause instanceof ApiError && cause.kind === "http" && cause.status === 428 && cause.code === 428) {
-        if (cause.message === "USER_ONBOARDING_REQUIRED") {
-          approvedBusinessFailureCopy = t.value.bankPane.onboardingRequired;
-          if (stillCurrent()) createRecovery.value = "onboarding";
-        } else if (cause.message === "LEGAL_TERMS_ACK_REQUIRED") {
-          approvedBusinessFailureCopy = t.value.bankPane.termsRequired;
-          if (stillCurrent()) createRecovery.value = "terms";
-        }
-      }
-      if (cause instanceof ApiError && cause.message === "HDPAY_ORDER_CREATE_REJECTED") {
-        approvedBusinessFailureCopy = t.value.bankPane.hostedRejectedNote;
-      }
+      const unavailableCopy = vietQrCreateUnavailableCopy(cause);
+      if (unavailableCopy) approvedBusinessFailureCopy = t.value.bankPane[unavailableCopy];
+      explicitlyRejected = cause instanceof ApiError && cause.kind === "http" && cause.status === 422
+        && cause.code === 422 && cause.message === "HDPAY_ORDER_CREATE_REJECTED";
       // Another payment can consume the last daily capacity after our preflight.
       // The server remains the final authority; translate this settled 422 into
       // the same explicit today-limit guidance instead of a generic retry error.
-      if (cause instanceof ApiError && cause.kind === "business"
-        && cause.message === "VIETQR_DAILY_CAPACITY_EXCEEDED") {
+      if (isApiRefusal(cause, 422, "VIETQR_DAILY_CAPACITY_EXCEEDED")) {
         await fx.load();
         if (fx.fxAvailable && fx.configReady && dailyCapacityKnown.value) {
           approvedBusinessFailureCopy = fmt(t.value.bankPane.dailyCapacityExceeded, {
@@ -682,22 +605,23 @@ async function completeCreateOrder(usdt: number, expectedAccountKey: string) {
     }
     }, {
       success: (it) => {
-        if (!stillCurrent()) return;
-        createError.value = "";
-        createRecovery.value = null;
-        dep.bankRecoveryDraft = null;
-        autoResumePending.value = false;
+        if (!stillCurrent() || !it) return;
         viewIntentId.value = it.intentId;
         paidPressed.value = false;
-        if (pageActive.value && it.paymentMode === "hosted") openHostedOrder(it);
+        if (it.status === "awaiting_payment" && hostedCanOpen.value) openHostedOrder(it);
       },
       failure: (reason) => {
         if (!stillCurrent()) return;
-        const userFacingReason = approvedBusinessFailureCopy || reason;
-        createError.value = userFacingReason;
-        toast.error(userFacingReason);
+        if (replay || explicitlyRejected) startNewTopup();
+        if (replay) amount.value = String(usdt);
+        if (explicitlyRejected) {
+          // The 422 is tied to this submit and carries no intent ID.
+          confirmedCreateRejection.value = { accountKey: expectedAppAccountKey, bindingEpoch: expectedBindingEpoch };
+          return;
+        }
+        toast.error(approvedBusinessFailureCopy || reason);
       },
-      settled: () => { creating.value = false; },
+      settled: () => { if (!replay) creating.value = false; },
       // lib 新契约:fallback = 用户面人话(原始 cause 由 lib 进日志)。审计 R3 抓获:此处
       // 曾仍传 "VIETQR_CREATE_FAILED",lib 改版后它从「极端边界才漏出」变成「每次失败必弹」。
     }, t.value.bankPane.createFailedNote);
@@ -708,7 +632,7 @@ function regen() {
   if (!it) return;
   if (!Number.isSafeInteger(it.usdtAmount)) {
     startNewTopup(); amount.value = "";
-    createError.value = t.value.bankPane.amountFormatError;
+    toast.warn(t.value.bankPane.amountFormatError);
     return;
   }
   createOrder(it.usdtAmount);
@@ -724,11 +648,19 @@ async function finishCreditedFlow() {
   }
   navBack("/pages/me/me");
 }
+async function replayPendingCreate() {
+  const usdt = dep.remoteBankCreateAmount;
+  if (replayingCreate.value || !createPending.value || usdt === undefined) return;
+  replayingCreate.value = true;
+  try {
+    await completeCreateOrder(usdt, dep.currentAccountKey(), true);
+  } finally { replayingCreate.value = false; }
+}
 function startNewTopup() {
   autoResumePending.value = false;
+  confirmedCreateRejection.value = null;
   viewIntentId.value = null;
   paidPressed.value = false;
-  createError.value = "";
 }
 
 // ── 真倒计时(派生自 expireAt,与 store 过期引擎同源;到点 store 翻 expired 视图自换)──
@@ -754,9 +686,9 @@ const countdownRatio = computed(() => {
   return it && total > 0 ? Math.min(1, Math.max(0, (it.expireAt - nowTick.value) / total)) : 0;
 });
 const countdownParts = computed(() => { const [head = "", tail = ""] = t.value.bankPane.countdown.split("{time}"); return [head, tail]; });
-const hostedRejected = computed(() => intent.value?.paymentMode === "hosted"
-  && intent.value.providerStatus === "rejected");
-const hostedCanOpen = computed(() => intent.value?.paymentMode === "hosted"
+const hostedRejected = computed(() => !createPending.value && (currentCreateRejected.value
+  || (intent.value?.paymentMode === "hosted" && intent.value.providerStatus === "rejected")));
+const hostedCanOpen = computed(() => !createPending.value && intent.value?.paymentMode === "hosted"
   && intent.value.providerStatus === "created"
   && Boolean(intent.value.paymentUrl));
 const existingPaymentChoices = computed(() => {
@@ -790,7 +722,6 @@ function selectExistingPayment(choice: ExistingPaymentChoice) {
   if (!canSelectExistingPayment(choice)) return;
   viewIntentId.value = choice.intentId;
   paidPressed.value = false;
-  createError.value = "";
 }
 
 // ── 展示派生 ──
@@ -801,7 +732,7 @@ const creditedUsdt = computed(() => {
   if (!it) return 0;
   return dep.records.find((r) => r.depositId === it.intentId)?.creditedUsdt ?? it.usdtAmount;
 });
-const rateText = computed(() => (intent.value ? intent.value.fxRate.toLocaleString("en-US") : "—"));
+const rateText = computed(() => (intent.value ? formatGroupedAmount(intent.value.fxRate, "full") : "—"));
 const locale = useLocaleStore();
 // Credited time comes from the credit record; without one the row is left out.
 const creditedAtText = computed(() => {
@@ -852,41 +783,16 @@ function copyAccount() {
 function openHostedOrder(it: DepositIntent) {
   if (openingHosted.value) return;
   if (it.paymentMode !== "hosted" || it.providerStatus !== "created" || !it.paymentUrl) {
-    createError.value = t.value.bankPane.hostedOpenFailed;
-    toast.error(createError.value);
+    toast.error(t.value.bankPane.hostedOpenFailed);
     return;
   }
   openingHosted.value = true;
   if (!openHostedPaymentPage(it.paymentUrl)) {
     openingHosted.value = false;
-    createError.value = t.value.bankPane.hostedOpenFailed;
-    toast.error(createError.value);
+    toast.error(t.value.bankPane.hostedOpenFailed);
     return;
   }
   hostedOpenTimer = setTimeout(() => { openingHosted.value = false; }, 1000);
-}
-async function askCancel() {
-  const it = intent.value;
-  if (!it || it.status !== "awaiting_payment") return;
-  const ok = await confirm({
-    title: t.value.bankPane.cancelConfirmTitle,
-    message: t.value.bankPane.cancelConfirmBody,
-    confirmLabel: t.value.bankPane.cancelConfirmOk,
-    cancelLabel: t.value.bankPane.cancelConfirmNo,
-    danger: true,
-    icon: "warn",
-  });
-  if (!ok) return;
-  const r = remoteApiEnabled
-    ? await dep.cancelRemoteBankIntent(it.intentId)
-    : dep.cancelBankIntent(it.intentId);
-  if (r.ok) {
-    toast.success(t.value.bankPane.cancelledToast);
-    viewIntentId.value = null;
-  } else if (r.conflict) {
-    // 这张付款单在别处已经付掉 / 超时 / 撤掉了,store 已把最新状态刷回来。
-    toast.warn(t.value.errors.staleTitle, t.value.errors.staleMsg);
-  }
 }
 function goSupport() {
   // cat=deposit:从充值场景进工单,预选「充值」分类(同 usdt 段入口)
@@ -897,27 +803,10 @@ function goBills() {
 }
 
 // ── styles ──
-const metaLabelStyle: CSSProperties = {
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontSize: "12px",
-  fontWeight: 500,
-  color: "var(--v5-ink-3)",
-  letterSpacing: "0.06em",
-};
 // 牌价不可用:段内容置灰禁下单([FEAT-PAY03] ② 异常1;文案由 FxRateLine 灰态给出)
 const disabledWrapStyle: CSSProperties = {
   opacity: 0.45,
   pointerEvents: "none",
-};
-const ghostBtnStyle: CSSProperties = {
-  marginTop: "6px",
-  minHeight: "44px",
-  borderRadius: "999px",
-  background: "transparent",
-};
-const ghostTextStyle: CSSProperties = {
-  fontSize: "var(--ui-type-list-subtitle)",
-  color: "var(--v5-ink-3)",
 };
 const qrBoxStyle: CSSProperties = {
   width: "160px",
@@ -949,70 +838,26 @@ const bankKeyStyle: CSSProperties = {
   fontSize: "var(--ui-type-list-subtitle)",
   color: "var(--v5-ink-3)",
 };
-const bankValStyle: CSSProperties = {
+// Manual order rows (10.1): names in the list-subtitle role in main ink, the account number in the inline-figure role.
+const bankTextStyle: CSSProperties = {
   fontSize: "var(--ui-type-list-subtitle)",
-  fontWeight: 500,
+  lineHeight: "var(--ui-type-list-subtitle-lh)",
+  fontWeight: "var(--ui-type-list-subtitle-weight)" as CSSProperties["fontWeight"],
   color: "var(--v5-ink)",
   textAlign: "right",
 };
-const memoBoxStyle: CSSProperties = {
-  marginTop: "10px",
-  padding: "12px",
-  gap: "8px",
-  borderRadius: "12px",
-  background: "var(--v5-brand-soft)",
-};
-const memoCodeStyle: CSSProperties = {
-  marginTop: "2px",
-  fontSize: "20px",
-  fontWeight: 600,
-  color: "var(--v5-brand)",
-  letterSpacing: "1px",
+const bankFigStyle: CSSProperties = {
+  fontSize: "var(--ui-type-inline-figure)",
+  lineHeight: "var(--ui-type-inline-figure-lh)",
+  fontWeight: "var(--ui-type-inline-figure-weight)" as CSSProperties["fontWeight"],
+  color: "var(--v5-ink)",
   whiteSpace: "nowrap",
-};
-const memoCopyBtnStyle: CSSProperties = {
-  minHeight: "44px",
-  padding: "0 16px",
-  borderRadius: "999px",
-  background: "var(--v5-surface-2)",
 };
 const copyIconBtnStyle: CSSProperties = {
   width: "44px",
   height: "44px",
   margin: "-10px -6px -10px 0", // 44 热区不撑 9px 行距(负 margin 同 fx-rate-line 手法)
   borderRadius: "10px",
-};
-const stepNumStyle: CSSProperties = {
-  width: "22px",
-  height: "22px",
-  borderRadius: "50%",
-  background: "var(--v5-brand-soft)",
-};
-const stateTitleStyle: CSSProperties = {
-  marginTop: "12px",
-  fontFamily: "var(--font-v5)",
-  fontSize: "var(--ui-type-card-title)",
-  fontWeight: "var(--ui-type-card-title-weight)",
-  color: "var(--v5-ink)",
-};
-const stateBodyStyle: CSSProperties = {
-  marginTop: "6px",
-  fontSize: "13px",
-  color: "var(--v5-ink-3)",
-  lineHeight: 1.55,
-  maxWidth: "280px",
-};
-const waitIconStyle: CSSProperties = {
-  width: "52px",
-  height: "52px",
-  borderRadius: "50%",
-  background: "var(--v5-warning-soft)",
-};
-const expiredIconStyle: CSSProperties = {
-  width: "52px",
-  height: "52px",
-  borderRadius: "50%",
-  background: "var(--v5-surface-2)",
 };
 const warnRowStyle: CSSProperties = {
   marginTop: "8px",
@@ -1021,51 +866,52 @@ const warnRowStyle: CSSProperties = {
   borderRadius: "12px",
   background: "var(--v5-warning-soft)",
 };
+// Warning notice rows in the 辅助说明 role (10.1; 10.2 提示行) in warning ink, 4.74:1 on warning-soft (01 §1.1.1).
 const warnTextStyle: CSSProperties = {
-  fontSize: "12px",
-  color: "var(--v5-warning)",
-  lineHeight: 1.45,
+  fontSize: "var(--ui-type-description)",
+  lineHeight: "var(--ui-type-description-lh)",
+  color: "var(--v5-warning-ink)",
 };
 
 // ── Main actions for the page's fixed bottom bar (DS-30): one per stage, plus the credited stage's bills link. ──
-type PaneAction = { className: string; label: string; enabled: boolean; busy: boolean; external: boolean; run: () => void };
+type PaneAction = { className: string; label: string; enabled: boolean; busy: boolean; external: boolean; note?: string; run: () => void };
+// Why 生成付款单 is grey, said once above it in the bar (03 §3.1 bottom bar). A failed rate read says the page is re-reading
+// it (03 §3.5.2); a remaining capacity above 0 but under the minimum says so, as the warning above the amount does.
+const createReason = computed(() => {
+  if (ctaEnabled.value || creating.value) return "";
+  if (readError.value) return readError.value;
+  if (paymentSessionReady.value && fx.syncFailed) return t.value.bankPane.fxReadRetrying;
+  if (!fxUsable.value) return t.value.bankPane.createFxUnavailable;
+  if (dailyCapacityExhausted.value) return todayRemainingDeposit.value > 0
+    ? fmt(t.value.bankPane.dailyCapacityBelowMin, { min: formatAmount(minDeposit.value) }) : t.value.bankPane.dailyCapacityExhaustedTitle;
+  return amountError.value || t.value.bankPane.amountFormatError;
+});
 const primaryAction = computed<PaneAction | null>(() => {
   const it = intent.value, copy = t.value.bankPane;
+  // Outcome unknown: the retried action is this page's main action and it sat in the bar, so it stays the bar's primary
+  // (03 §3.1 提交动作重试 exception, 04.0), with what it does said once above it.
+  if (createPending.value) return { className: "nx-bank-replay-create-cta", label: copy.createPendingReplayCta, enabled: !replayingCreate.value,
+    busy: replayingCreate.value, external: false, note: copy.createPendingReplayNote, run: () => { void replayPendingCreate(); } };
   const regenAction = (enabled: boolean): PaneAction => ({ className: "nx-bank-regen-cta", label: creating.value ? copy.creating : copy.regenCta,
     enabled, busy: creating.value, external: false, run: regen });
   if (paneView.value === "form") return formCtaVisible.value ? { className: "nx-bank-create-cta", label: creating.value ? copy.creating : copy.createCta,
-    enabled: ctaEnabled.value, busy: creating.value, external: false, run: () => createOrder() } : null;
+    enabled: ctaEnabled.value, busy: creating.value, external: false, note: createReason.value, run: () => createOrder() } : null;
+  if (paneView.value === "order" && hostedRejected.value) {
+    return { className: "nx-bank-new-topup-cta", label: copy.newTopupCta, enabled: !creating.value, busy: false, external: false, run: startNewTopup };
+  }
   if (paneView.value === "order" && it) {
     if (it.paymentMode !== "hosted") return { className: "nx-bank-paid-cta", label: copy.paidCta, enabled: true, busy: false, external: false, run: () => { paidPressed.value = true; } };
     if (hostedCanOpen.value) return { className: "nx-bank-hosted-continue-cta", label: copy.hostedContinueCta, enabled: true, busy: false, external: true, run: () => openHostedOrder(it) };
-    return hostedRejected.value ? regenAction(!creating.value && fxUsable.value) : null;
   }
   if (paneView.value === "credited" && it) return { className: "nx-bank-done-cta", label: copy.doneCta, enabled: true, busy: false, external: false, run: () => { void finishCreditedFlow(); } };
   if (paneView.value === "expired" && it) return regenAction(!creating.value);
+  if (paneView.value === "mismatch" && it) return { className: "nx-bank-new-topup-cta", label: copy.newTopupCta, enabled: true, busy: false, external: false, run: startNewTopup };
   return null;
 });
 const secondaryAction = computed<PaneAction | null>(() => paneView.value === "credited" && intent.value
   ? { className: "nx-bank-bills-link", label: t.value.bankPane.viewBills, enabled: true, busy: false, external: false, run: goBills } : null);
 defineExpose({ paneView, primaryAction, secondaryAction });
 </script>
-
-<style scoped>
-/* 等待回调脉冲(规格 ⑤ 加载态「等待到账确认」脉冲;匹配形状,非通用转圈) */
-.nx-bank-pulse {
-  animation: nx-bank-pulse 1.6s ease-in-out infinite;
-}
-@keyframes nx-bank-pulse {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  50% {
-    transform: scale(1.06);
-    opacity: 0.72;
-  }
-}
-</style>
 
 <style scoped>
 /* P-44 top-up form: amount on a tinted slab over a two-tone aura, presets, and a recessed facts well. */
@@ -1078,15 +924,15 @@ defineExpose({ paneView, primaryAction, secondaryAction });
 [data-theme="light"] .nx-bank-stage__aura > view:last-child { background: color-mix(in srgb, var(--v5-tech-cyan) 16%, transparent); }
 /* The slab keeps its amber as one uniform tint (.nx-tint); the aura's cyan shows around it. */
 .nx-bank-slab { --nx-tint: var(--v5-warning); position: relative; padding: 23px 20px 20px; border-radius: 24px; }
-.nx-bank-k { display: block; color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); }
+.nx-bank-k { display: block; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .nx-bank-amtrow { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; }
 .nx-bank-amt { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 74px); height: 52px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--v5-ink); caret-color: var(--v5-brand);
   font: 500 44px/52px var(--font-amount); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.nx-bank-unit { flex: none; display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 999px; background: var(--v5-surface-3); color: var(--v5-ink-2); font: 500 12px/16px var(--font-v5); }
-.nx-bank-vnd { display: block; margin-top: 2px; color: var(--v5-ink-3); font: 500 13px/18px var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nx-bank-unit { flex: none; display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 999px; background: var(--v5-surface-3); color: var(--v5-ink-2); font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.nx-bank-vnd { display: block; margin-top: 2px; color: var(--v5-ink-3); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nx-bank-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 18px; }
 .nx-bank-chip { position: relative; height: 36px; display: grid; place-items: center; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent);
-  color: var(--v5-ink-2); font: 500 13px/18px var(--font-metric); font-variant-numeric: tabular-nums; cursor: pointer; transition: transform 120ms cubic-bezier(.2,.8,.2,1); }
+  color: var(--v5-ink-2); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); font-variant-numeric: tabular-nums; cursor: pointer; transition: transform 120ms cubic-bezier(.2,.8,.2,1); }
 .nx-bank-chip::after { content: ""; position: absolute; inset: -4px 0; }
 /* Selected preset: flat brand tint, no glass rim or sheen inside the tinted slab (P-67). */
 .nx-bank-chip--on { color: var(--v5-brand); background: color-mix(in srgb, var(--v5-brand) 14%, transparent); }
@@ -1094,47 +940,83 @@ defineExpose({ paneView, primaryAction, secondaryAction });
 .nx-bank-chip[aria-disabled="true"] { opacity: .45; cursor: default; }
 .nx-bank-chip:not([aria-disabled="true"]):active { transform: scale(.97); }
 .nx-bank-chip:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
-.nx-bank-err { display: block; margin-top: 10px; color: var(--v5-danger); font: 400 12px/18px var(--font-v5); }
-.nx-bank-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px -2px 0; padding: 14px 16px; border-radius: 14px;
-  background: color-mix(in srgb, var(--v5-ink) 4%, transparent); box-shadow: inset 0 2px 8px rgba(0,0,0,.45), inset 0 0 0 1px var(--v5-border); }
-[data-theme="light"] .nx-bank-facts { box-shadow: inset 0 1px 4px rgba(20,16,8,.10), inset 0 0 0 1px var(--v5-border); }
+/* Statistic cells: the 纯色 material (01 §1.1.2), surface with the light-only soft shadow, card corners and inset (01.3).
+   Positioned so it paints over the slab's blurred aura instead of taking a corner glow. */
+.nx-bank-facts { position: relative; display: grid; grid-template-columns: repeat(3, minmax(min-content, 1fr)); gap: 8px; margin: 12px -2px 0; padding: 16px; border-radius: var(--ui-radius-surface);
+  background: var(--v5-surface); }
+[data-theme="light"] .nx-bank-facts { box-shadow: var(--v5-glass-shadow); }
+.nx-bank-facts__unit { grid-column: 1 / -1; justify-self: end; margin: -6px 0 -6px; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .nx-bank-fact { min-width: 0; }
 .nx-bank-fact > .nx-bank-k { padding-top: 3px; }
 .nx-bank-fact + .nx-bank-fact { padding-left: 12px; border-left: 1px solid var(--v5-border); }
-.nx-bank-fact__v { display: block; margin-top: 4px; overflow: hidden; color: var(--v5-ink); font: 500 13px/18px var(--font-metric); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-.nx-bank-fact__sub { display: block; color: var(--v5-ink-3); font: 400 11px/16px var(--font-metric); white-space: nowrap; }
-.nx-bank-hint { display: flex; align-items: flex-start; gap: 8px; margin: 14px 2px 0; color: var(--v5-ink-3); font: 400 12px/18px var(--font-v5); }
-.nx-bank-hint > svg { flex: none; margin-top: 2px; color: var(--v5-success-ink, var(--v5-success)); }
+/* Three-column data block (10.1 统计数值), as the USDT ticket: the figure in the metric face, its unit after it in the 辅助数值
+   role and secondary ink. A figure and its unit are one unbreakable run (03 §3.6.1), so a column whose run is wider than its
+   third grows to it and the others give way. */
+.nx-bank-fact__v { display: block; margin-top: 2px; color: var(--v5-ink); font: var(--ui-type-metric-value-weight) var(--ui-type-metric-value)/var(--ui-type-metric-value-lh) var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nx-bank-fact__u { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.nx-bank-fact__sub { display: block; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-metric); white-space: nowrap; }
+.nx-bank-hint { display: flex; align-items: flex-start; gap: 8px; margin: 14px 2px 0; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
+.nx-bank-hint > svg, .nx-bank-hint > .nx-native-svg { flex: none; margin-top: 2px; color: var(--v5-success-ink, var(--v5-success)); }
 /* Hosted payment: countdown ring on the glass slab, order summary card. */
 /* Order/credited stages open right under the header (switch and rate line hidden); 15px clears its collapsing 12px margin as on the board. */
 .nx-step-in > .nx-bank-stage:first-child { margin-top: 15px; }
 .nx-bank-pay { --nx-tint: var(--v5-tech-cyan); padding: 28px 20px 22px; text-align: center; }
 .nx-bank-ring { position: relative; width: 148px; height: 148px; margin: 0 auto; }
-.nx-bank-ring > svg { position: absolute; inset: 0; transform: rotate(-90deg); }
-.nx-bank-ring__track { fill: none; stroke: color-mix(in srgb, var(--v5-ink) 9%, transparent); stroke-width: 8; }
-.nx-bank-ring__value { fill: none; stroke: var(--v5-brand); stroke-width: 8; stroke-linecap: round; stroke-dasharray: 427; transition: stroke-dashoffset 1s linear; }
+/* The App draws the ring through NxNativeSvg: circles are reached with :deep(), and the countdown comes in as a CSS
+   variable so the svg is never rewritten and the 1s transition runs. */
+.nx-bank-ring__svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.nx-bank-ring__svg :deep(svg) { display: block; }
+.nx-bank-ring :deep(.nx-bank-ring__track) { fill: none; stroke: color-mix(in srgb, var(--v5-ink) 9%, transparent); stroke-width: 8; }
+.nx-bank-ring :deep(.nx-bank-ring__value) { fill: none; stroke: var(--v5-brand); stroke-width: 8; stroke-linecap: round; stroke-dasharray: 427; stroke-dashoffset: var(--nx-bank-ring-offset); transition: stroke-dashoffset 1s linear; }
 .nx-bank-ring__c { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .nx-bank-ring__t { color: var(--v5-ink); font: 500 32px/38px var(--font-metric); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.nx-bank-cd { display: block; margin-top: 16px; color: var(--v5-ink-2); font: 400 13px/20px var(--font-v5); }
+.nx-bank-cd { display: block; margin-top: 16px; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .nx-bank-cd__time { color: var(--v5-ink); font-family: var(--font-metric); font-weight: 500; font-variant-numeric: tabular-nums; }
-.nx-bank-pay__rejected { display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--v5-ink-2); font: 400 var(--ui-type-list-subtitle)/1.55 var(--font-v5); }
+/* Manual order (10.1 roles): countdown in 辅助说明; the amount to transfer at the 10.2 待付金额 size (page-title role) in
+   Montserrat 500 (01.2: amounts never 600); the credit and scan lines in 辅助数值. */
+.nx-bank-manual__cd { display: block; color: var(--v5-ink-3); text-align: center; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
+.nx-bank-manual__amt { display: block; margin-top: 8px; color: var(--v5-ink); text-align: center; font: 500 var(--ui-type-page-title)/var(--ui-type-page-title-lh) var(--font-amount); letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nx-bank-manual__line { display: block; margin-top: 4px; color: var(--v5-ink-3); text-align: center; font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.nx-bank-manual__line--scan { margin-top: 8px; }
+/* Memo block: a 12px brand-soft info block; label in 辅助数值, the code in the 卡内主数值 role in the mono face (01.2), the
+   shared brand glass S copy button beside it. */
+.nx-bank-memo { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--v5-brand-soft); }
+.nx-bank-memo__k { display: block; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.nx-bank-memo__code { display: block; margin-top: 2px; color: var(--v5-brand); font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-metric); white-space: nowrap; }
+.nx-bank-copy-memo-cta { flex: none; }
+/* Transfer steps (04 §4.7 numbered item): 24px brand-soft index in 辅助说明 at 500, step text in 说明正文 with body ink. */
+.nx-bank-step { display: flex; align-items: flex-start; gap: 10px; padding: 5px 0; }
+.nx-bank-step__n { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 999px; background: var(--v5-brand-soft); color: var(--v5-brand); font: 500 var(--ui-type-description)/1 var(--font-v5); font-variant-numeric: tabular-nums; }
+.nx-bank-step__t { flex: 1; min-width: 0; color: var(--v5-ink-2); font: var(--ui-type-guide-body-weight) var(--ui-type-guide-body)/var(--ui-type-guide-body-lh) var(--font-v5); overflow-wrap: break-word; }
 .nx-bank-sum { margin: 12px -2px 0; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); overflow: hidden; }
 .nx-bank-sum__r { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 16px; }
 .nx-bank-sum__r + .nx-bank-sum__r { border-top: 1px solid var(--v5-border); }
-.nx-bank-sum__v { min-width: 0; color: var(--v5-ink); font: 500 15px/20px var(--font-metric); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.nx-bank-sum__v--big { font-family: var(--font-amount); font-size: 22px; line-height: 28px; letter-spacing: -.02em; }
-.nx-bank-sum__v--text { font: 500 14px/20px var(--font-v5); }
-/* Credited: medal pops once and rings once; amount in the success ink. */
-.nx-bank-done { position: relative; display: flex; flex-direction: column; align-items: center; margin-top: -5px; padding: 28px 20px 8px; text-align: center; }
-.nx-bank-done::before { content: ""; position: absolute; left: 50%; top: 70px; width: 300px; height: 180px; margin-left: -150px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--v5-success) 20%, transparent), transparent); pointer-events: none; }
-.nx-bank-done__medal { position: relative; width: 88px; height: 88px; display: grid; place-items: center; border-radius: 50%; background: var(--v5-success-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--v5-success) 35%, transparent); animation: nx-viz-pop 520ms cubic-bezier(.2,1.4,.4,1) 120ms both; }
-.nx-bank-done__medal::after { content: ""; position: absolute; inset: -8px; border-radius: 50%; border: 2px solid var(--v5-success); opacity: 0; animation: nx-bank-ring-out 900ms 620ms ease-out both; }
-.nx-bank-done__title { position: relative; display: block; margin-top: 20px; color: var(--v5-ink); font: 600 20px/28px var(--font-v5); }
-.nx-bank-done__amt { position: relative; display: block; margin-top: 10px; color: var(--v5-success-ink); font: 500 36px/44px var(--font-amount); letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.nx-bank-done__unit { margin-left: 6px; color: var(--v5-ink-3); font: 500 14px/16px var(--font-v5); letter-spacing: 0; }
-.nx-bank-done__line { position: relative; display: block; margin-top: 8px; color: var(--v5-ink-3); font: 400 13px/20px var(--font-v5); }
+/* Summary values in the 10.1 list title role (390 15/20, 360 14/20) at its 500; the amount to pay is the card's main number
+   below 30px, so the card figure role in the amount face (as the withdrawal confirm's bank amount). */
+.nx-bank-sum__v { min-width: 0; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-metric); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.nx-bank-sum__v--big { font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); }
+.nx-bank-sum__v--text { font-family: var(--font-v5); }
+/* Credited: the shared result head over a soft success glow behind its title and amount (01 §1.1.2 page effects). */
+.nx-bank-done, .nx-bank-state { position: relative; margin-top: -5px; padding: 20px 20px 8px; }
+.nx-bank-done::before { content: ""; position: absolute; left: 50%; top: 54px; width: 300px; height: 180px; margin-left: -150px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--v5-success) 20%, transparent), transparent); pointer-events: none; }
+.nx-bank-done > .nx-result-head { position: relative; }
+/* The credited amount is the result's main amount: the 10.1 钱包主金额上限 role (390: 36/44, 360: 32/38) at 500 (01.2), in
+   main ink; success colour is for status only (01 §1.1.1 rule 4). Decimals in secondary ink, unit max(12px, .4em), 500,
+   secondary ink (01.2). Cut to two places, not rounded (06 §6.2). */
+.nx-bank-done__amt { position: relative; display: block; margin-top: 10px; color: var(--v5-ink); font: 500 var(--ui-type-wallet-amount)/var(--ui-type-wallet-amount-lh) var(--font-amount); letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nx-bank-done__dec { color: var(--v5-ink-3); }
+.nx-bank-done__unit { margin-left: 2px; color: var(--v5-ink-3); font: 500 max(12px, .4em)/16px var(--font-v5); letter-spacing: 0; }
+.nx-bank-done__line { position: relative; display: block; margin-top: 8px; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .nx-bank-sum--done { margin-top: 24px; }
-.nx-bank-sum--done .nx-bank-sum__v { font: 500 14px/20px var(--font-v5); }
-@keyframes nx-bank-ring-out { 0% { opacity: .55; transform: scale(.96); } 100% { opacity: 0; transform: scale(1.14); } }
-@media (prefers-reduced-motion: reduce) { .nx-bank-chip { transition: none; } .nx-bank-chip:not([aria-disabled="true"]):active { transform: none; } .nx-bank-ring__value { transition: none; } .nx-bank-done__medal, .nx-bank-done__medal::after { animation: none; } }
+/* Result-state entries to the next layer: the shared text link (03 §3.9), centred under the head, 44px target row. */
+.nx-bank-link-row { display: flex; justify-content: center; align-items: center; min-height: 44px; margin-top: 6px; }
+/* The pending-payment link's composed label wraps inside the row instead of running past it. */
+.nx-bank-existing-order-cta { min-width: 0; max-width: 100%; }
+.nx-bank-existing-order-cta :deep(.nx-button__content), .nx-bank-existing-order-cta :deep(uni-text), .nx-bank-existing-order-cta :deep(text) { white-space: normal; }
+/* Mismatch expected/received values: the 10.1 行内数值 size, line height and weight; amounts in a label/value row keep the
+   interface face (01.2 plain figures). */
+.nx-bank-fig { color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-v5); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+/* Credited details: the same role, in the interface face (01.2 plain figures). */
+.nx-bank-sum--done .nx-bank-sum__v { font-family: var(--font-v5); }
+@media (prefers-reduced-motion: reduce) { .nx-bank-chip { transition: none; } .nx-bank-chip:not([aria-disabled="true"]):active { transform: none; } .nx-bank-ring :deep(.nx-bank-ring__value) { transition: none; } }
 </style>

@@ -3,8 +3,11 @@
 // + 2 pure helpers; copied faithfully so the store page renders the same 6 tiers).
 
 import type { PhaseId } from "@/store/product-phase";
+import type { ServerLanguage } from "@/i18n";
 
+export type ProductSeriesCode = "S1" | "PRO" | "PRO_V2" | "RACK_P1" | "RACK_P2" | "CLOUD_SHARE";
 export type ProductTaskLevel = 1 | 2 | 3 | 4;
+export type ProductBadgeKind = "recommended" | "bestSeller" | "trending" | "upgradePick" | "flagship" | "lowBarrier" | "custom";
 
 // Per-user purchase gate (rank/condition + quota lock). Backend-configurable:
 // operator picks a gate shape at SKU 上架 (单活跃直推 / 单 V 级 / 组合) and the
@@ -26,8 +29,13 @@ export interface Product {
   id: string;
   name: string;
   tier: "Entry" | "Pro" | "Flagship" | "Share";
+  seriesCode: ProductSeriesCode | null;
+  seriesRepresentative: boolean;
   tagline: string;
+  catalogRequestLocale?: ServerLanguage;
+  storeSortRank?: number;
   badge?: string;
+  badgeKind?: ProductBadgeKind | null;
   // 🔴 全部服务端显示规格一律可选:后端字段可空(运营在后台表单留空即不下发)。
   // 缺失在渲染层降级成本地化占位串 (lib/product-copy.ts 的 specText)，
   // 不是解析失败——解析失败会连整份目录一起作废。
@@ -47,9 +55,12 @@ export interface Product {
   dailyEarnNEX: number;     // NEX/day (spec §3.1)
   /** Exact server monthly estimate; absent when the SKU has no monthly target. */
   monthlyEstimateUsdt?: number;
-  /** Server daily USDT range for SHARE; never reconstructed from reference annual rates. */
+  /** Server daily USDT range (Share; devices once backend B75 ships); never reconstructed from reference annual rates. */
   dailyEstimateLowUsdt?: number;
   dailyEstimateHighUsdt?: number;
+  /** Server daily UVT range; field names follow backend B75-BE-02 once delivered. */
+  dailyEstimateLowNex?: number;
+  dailyEstimateHighNex?: number;
   /** E1 reference annual range for SHARE; this is not a settlement guarantee. */
   shareYieldMin?: number;
   shareYieldMax?: number;
@@ -59,6 +70,8 @@ export interface Product {
   monthlyPrice?: number;
   installMonths?: number;
   sold: number;
+  /** Per-product switch for the live-activity overlay on the detail image; only an explicit false hides it. */
+  liveActivityVisible?: boolean;
   /** Short-lived server-issued URL for the SKU's approved main image. */
   imageUrl?: string;
   /** Short-lived server-issued URL for an approved SKU detail video. */
@@ -99,6 +112,10 @@ export interface Product {
 export const PRODUCTS: Product[] = [
   {
     id: "stellarbox-s1",
+    seriesCode: "S1",
+    seriesRepresentative: true,
+    badgeKind: "bestSeller",
+    productType: "DEVICE",
     name: "UVELBox S1",
     tier: "Entry",
     tagline: "Fully managed device",
@@ -124,6 +141,10 @@ export const PRODUCTS: Product[] = [
   },
   {
     id: "stellarbox-pro",
+    seriesCode: "PRO",
+    seriesRepresentative: true,
+    badgeKind: "trending",
+    productType: "DEVICE",
     name: "UVELBox Pro",
     tier: "Pro",
     tagline: "Double the GPUs, double the earning power.",
@@ -151,6 +172,10 @@ export const PRODUCTS: Product[] = [
   },
   {
     id: "stellarbox-pro-v2",
+    seriesCode: "PRO_V2",
+    seriesRepresentative: false,
+    badgeKind: "upgradePick",
+    productType: "DEVICE",
     name: "UVELBox Pro v2",
     tier: "Pro",
     tagline: "2.5× S1 throughput",
@@ -178,6 +203,10 @@ export const PRODUCTS: Product[] = [
   },
   {
     id: "stellarrack-p1",
+    seriesCode: "RACK_P1",
+    seriesRepresentative: true,
+    badgeKind: "flagship",
+    productType: "DEVICE",
     name: "UVELRack P1",
     tier: "Flagship",
     tagline: "Datacenter-grade A100 rack for serious operators.",
@@ -206,6 +235,10 @@ export const PRODUCTS: Product[] = [
   },
   {
     id: "stellarrack-p2",
+    seriesCode: "RACK_P2",
+    seriesRepresentative: false,
+    badgeKind: "flagship",
+    productType: "DEVICE",
     name: "UVELRack P2",
     tier: "Flagship",
     tagline: "Datacenter H100 rack — the top compute tier.",
@@ -233,6 +266,9 @@ export const PRODUCTS: Product[] = [
   },
   {
     id: "cloud-share",
+    seriesCode: "CLOUD_SHARE",
+    seriesRepresentative: true,
+    badgeKind: "lowBarrier",
     name: "Cloud Share",
     tier: "Share",
     productType: "SHARE",

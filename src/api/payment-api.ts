@@ -52,6 +52,7 @@ export type VietQrIntentStatus =
 
 export interface VietQrIntentSnapshot {
   intentNo: string;
+  createIdempotencyKey?: string;
   usdtAmount: number;
   fxRate: number;
   vndAmount: number;
@@ -99,7 +100,7 @@ export interface VietQrReceiptPage {
 export interface PaymentApi {
   config(): Promise<PaymentConfig>;
   fxQuote(): Promise<FxQuoteSnapshot>;
-  createVietQrIntent(usdtAmount: number, idempotencyKey: string): Promise<VietQrIntentSnapshot>;
+  createVietQrIntent(usdtAmount: number, idempotencyKey: string, retryAfterAuth?: boolean): Promise<VietQrIntentSnapshot>;
   listVietQrIntents(limit?: number): Promise<VietQrIntentSnapshot[]>;
   getVietQrIntent(intentNo: string): Promise<VietQrIntentSnapshot>;
   cancelVietQrIntent(
@@ -288,6 +289,7 @@ function parseIntent(value: unknown): VietQrIntentSnapshot {
     ? providerStatusText as VietQrIntentSnapshot["providerStatus"] : undefined;
   const providerReason = paymentMode === "hosted" && providerStatus === "rejected"
     ? readProviderReason(source?.providerReason) : undefined;
+  const createIdempotencyKey = source?.createIdempotencyKey;
   const manualFieldsValid = Boolean(account && memoCode && accountName && accountNumber && bankName);
   const hostedSensitiveFieldsAbsent = source?.memoCode === undefined
     && source?.bankAccount === undefined
@@ -324,6 +326,9 @@ function parseIntent(value: unknown): VietQrIntentSnapshot {
   }
   return {
     intentNo,
+    // Older list responses omit the key and cannot identify an unconfirmed create.
+    ...(typeof createIdempotencyKey === "string" && /^[A-Za-z0-9:_-]{8,128}$/.test(createIdempotencyKey)
+      ? { createIdempotencyKey } : {}),
     usdtAmount,
     fxRate,
     vndAmount,
@@ -404,12 +409,13 @@ export function createPaymentApi(client: ApiClient, mode: ApiEnvironment = "prod
       method: "GET",
       path: "/api/app/payments/fx-quote?fiat=VND&asset=USDT",
     }), mode),
-    createVietQrIntent: async (usdtAmount, idempotencyKey) =>
+    createVietQrIntent: async (usdtAmount, idempotencyKey, retryAfterAuth) =>
       parseIntent(await client.request({
         method: "POST",
         path: "/api/app/deposits/vietqr/intents",
         body: { usdtAmount },
         idempotencyKey,
+        retryAfterAuth,
       })),
     listVietQrIntents: async (limit = 20) => parseIntentList(await client.request({
       method: "GET",

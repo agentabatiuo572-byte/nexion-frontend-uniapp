@@ -1,5 +1,6 @@
 import type { ApiClient } from "./api-client";
 import { ApiError } from "./errors";
+import type { PhoneRecoveryCredential } from "@/lib/phone-recovery-credential";
 
 export type OnboardingCalibrationEnvironment = "PRODUCTION";
 export type PhoneActivationStatus = "CALIBRATED" | "ACTIVE" | "DEFERRED";
@@ -102,7 +103,7 @@ export interface PhoneActivationVersions {
 }
 
 export interface PhoneActivationEligibility {
-  binding: { installationId: string; bindingVersion: number } | null;
+  binding: { installationId: string; bindingVersion: number; userDeviceId: number | null } | null;
   policyVersion: number | null;
   canActivate: boolean;
   blockedReasons: string[];
@@ -118,10 +119,12 @@ export interface OnboardingCalibrationApi {
   activationEligibility(): Promise<PhoneActivationEligibility>;
   activationFailed(idempotencyKey: string): Promise<boolean>;
   phoneLogin(deviceId: string): Promise<string>;
+  recoverPhone(deviceId: string, credential: PhoneRecoveryCredential): Promise<"BOUND" | "RESTORED" | "UNAVAILABLE">;
   bindingStatus(): Promise<boolean>;
   calibrate(deviceId: string, signals: CalibrationRequestSignals, expectedRevision: number, idempotencyKey: string): Promise<OnboardingCalibration>;
   result(deviceId: string): Promise<OnboardingCalibration>;
-  activate(deviceId: string, expectedRevision: number, idempotencyKey: string, versions: PhoneActivationVersions): Promise<OnboardingCalibration>;
+  activate(deviceId: string, expectedRevision: number, idempotencyKey: string, versions: PhoneActivationVersions,
+    credential?: PhoneRecoveryCredential | null): Promise<OnboardingCalibration>;
   defer(deviceId: string, expectedRevision: number, idempotencyKey: string, initialOnly?: boolean): Promise<OnboardingCalibration>;
 }
 
@@ -289,7 +292,10 @@ export function createOnboardingCalibrationApi(client: ApiClient, environment: O
           || !Array.isArray(response.blockedReasons) || !response.blockedReasons.every(reason => typeof reason === "string")) return invalid();
       const grant = response.grant == null ? null : record(response.grant);
       return {
-        binding: binding ? { installationId: text(binding.installationId), bindingVersion: bindingVersion! } : null,
+        binding: binding ? {
+          installationId: text(binding.installationId), bindingVersion: bindingVersion!,
+          userDeviceId: binding.userDeviceId == null ? null : integer(binding.userDeviceId, 1),
+        } : null,
         policyVersion: version(policy.policyVersion), canActivate: response.canReplace,
         blockedReasons: response.blockedReasons as string[],
         ...(grant ? { grantId: text(grant.grantId) } : {}),
@@ -323,6 +329,14 @@ export function createOnboardingCalibrationApi(client: ApiClient, environment: O
           || typeof response.hasBinding !== "boolean") return invalid();
       return response.hasBinding;
     },
+    async recoverPhone(deviceId, credential) {
+      const result = record(await client.request({
+        method: "POST", path: "/api/onboarding/phone-installation/recovery",
+        body: { deviceId, recoveryKey: credential.key, ...(credential.platform === "android" ? { platform: "android" } : {}) },
+      }));
+      if (result.status !== "BOUND" && result.status !== "RESTORED" && result.status !== "UNAVAILABLE") return invalid();
+      return result.status;
+    },
     async phoneLogin(deviceId) {
       const response = record(await client.request({
         method: "POST", path: "/api/onboarding/phone-installation/login", body: { deviceId: text(deviceId) },
@@ -349,7 +363,7 @@ export function createOnboardingCalibrationApi(client: ApiClient, environment: O
       });
       return parseOnboardingCalibration(response, environment);
     },
-    async activate(deviceId, expectedRevision, idempotencyKey, versions) {
+    async activate(deviceId, expectedRevision, idempotencyKey, versions, credential) {
       const normalizedDeviceId = text(deviceId);
       if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
         throw new ApiError({ kind: "configuration", message: "ONBOARDING_REVISION_INVALID" });
@@ -359,8 +373,10 @@ export function createOnboardingCalibrationApi(client: ApiClient, environment: O
           || typeof versions.replacementConfirmed !== "boolean") {
         throw new ApiError({ kind: "configuration", message: "PHONE_ACTIVATION_VERSIONS_REQUIRED" });
       }
+      const credentialHeader = credential?.platform === "android" ? "X-UVEL-Android-Recovery-Key" : "X-UVEL-IOS-Recovery-Key";
       const response = await client.request({
         method: "POST", path: "/api/onboarding/calibrate/activate", idempotencyKey: key(idempotencyKey),
+        ...(credential ? { headers: { [credentialHeader]: credential.key } } : {}),
         body: { deviceId: normalizedDeviceId, expectedRevision,
           expectedBindingVersion: versions.expectedBindingVersion, expectedPolicyVersion: versions.expectedPolicyVersion,
           replacementConfirmed: versions.replacementConfirmed,

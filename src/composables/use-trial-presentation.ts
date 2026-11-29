@@ -1,4 +1,4 @@
-import { computed, shallowRef, watchEffect } from "vue";
+import { computed, ref, shallowRef, watchEffect } from "vue";
 import { remoteApiEnabled } from "@/api/runtime";
 import { useApp } from "@/store/app";
 import { liveShadowNEX, liveShadowUSD, useFreeTrial } from "@/store/free-trial";
@@ -7,18 +7,26 @@ import type { TrialRowSnapshot } from "@/store/trial-boundary";
 import { useNow } from "./use-now";
 
 /** A retained row is presentation only. Mutations must still require a fresh authority. */
-export function useTrialPresentation(displayActive?: () => boolean, options: { retainOnReadFailure?: boolean } = {}) {
+export function useTrialPresentation(displayActive?: () => boolean, options: {
+  retainOnReadFailure?: boolean;
+  retainWhileConfirming?: () => boolean;
+} = {}) {
   const app = useApp();
   const trial = useFreeTrial();
   const trialConfig = useTrialConfig();
   const now = useNow(displayActive);
-  const retained = shallowRef<(TrialRowSnapshot & { config: TrialConfig; offsetUSD: number | null }) | null>(null);
+  type TrialPresentationRow = Pick<TrialRowSnapshot, "status" | "startedAt" | "expiresAt" | "graceEndsAt">
+    & { config: TrialConfig; offsetUSD: number | null };
+  const retained = shallowRef<TrialPresentationRow | null>(null);
   let binding = `${app.accountKey}:${app.accountBindingEpoch}`;
-  const presentationReady = computed(() => !remoteApiEnabled || trial.authorityServerState !== null);
+  const authorityRead = computed(() => !remoteApiEnabled || trial.authorityServerState !== null);
+  // A cancel still being confirmed holds its row until it settles, also after a read already shows the trial cancelled.
+  const holding = ref(false);
+  const presentationReady = computed(() => authorityRead.value && !holding.value);
   const displayReady = computed(() => presentationReady.value
     || (options.retainOnReadFailure === true && trial.transientReadFailure && retained.value !== null));
   const readFailedWithoutData = computed(() => remoteApiEnabled && trial.lastReadFailed && !displayReady.value);
-  const actionsReady = computed(() => !remoteApiEnabled || trial.authorityStatus === "ready");
+  const actionsReady = computed(() => !remoteApiEnabled || (trial.authorityStatus === "ready" && !trial.authorityResultUnknown));
 
   // Run after the store finishes applying/clearing a receipt. A synchronous
   // observer could retain the intermediate `none` row while a failed read clears.
@@ -28,11 +36,30 @@ export function useTrialPresentation(displayActive?: () => boolean, options: { r
       retained.value = null;
       binding = nextBinding;
     }
-    if (presentationReady.value) retained.value = {
-      ...trial.snapshot(),
+    // While held the row reads as an unknown result, as when the read fails (03 §3.5.2); it leaves with the one
+    // confirmation toast, as when the cancel receipt is read directly (04 §4.6 设备页试用行).
+    const held = retained.value;
+    const next = authorityRead.value ? trial.snapshot() : null;
+    const hold = !!options.retainWhileConfirming?.() && !!trial.pendingCancel && (held?.status === "active" || held?.status === "grace")
+      && next?.status !== "active" && next?.status !== "grace";
+    holding.value = hold;
+    if (hold) return;
+    if (next) retained.value = {
+      ...next,
       config: { ...trialConfig.config },
       offsetUSD: trial.authoritativeOffsetUSD,
     };
+    else if (options.retainWhileConfirming?.() && trial.displayState) {
+      const state = trial.displayState;
+      retained.value = {
+        status: state.status,
+        startedAt: state.startedAt,
+        expiresAt: state.expiresAt,
+        graceEndsAt: state.serverState === "EXTENDED" ? state.extendedEndsAt ?? null : state.graceEndsAt,
+        config: { ...trialConfig.config },
+        offsetUSD: state.offsetUSD ?? null,
+      };
+    }
     else if (options.retainOnReadFailure && trial.lastReadFailed && !trial.transientReadFailure) retained.value = null;
   });
 

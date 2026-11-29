@@ -65,6 +65,7 @@
       :typing-label="t.conversations.agentTyping"
       :reveal-tick="revealTick"
       :closed="isClosedSession"
+      :closed-note="isTransferredSession ? transferredSessionNotice : ''"
       :restart-label="writableConversationNo ? t.conversations.openCurrentConversation : t.conversations.restartSession"
       :composer-key="app.accountBindingEpoch + ':' + convStore.scopeInvalidated + ':' + (cid || startType || '')"
       :initial-draft="draftText"
@@ -78,7 +79,7 @@
       :failed-send-label="failedHumanLabel"
       :can-discard-send="failedHumanSend?.settled"
       :can-retry-send="isReplyAllowed && supportSessionReady && failedHumanSend?.retryable !== false && !humanSendBusy"
-      :can-check-send="canCheckHumanSend"
+      :can-check-send="canCheckHumanSend()"
       :send-blocked="!supportSessionReady || !!failedHumanSend || humanSendBusy"
       @send="onSend"
       @draft-change="draftText = $event"
@@ -121,6 +122,7 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useHeaderSystemBack } from "@/composables/use-dialog-a11y";
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted, getCurrentInstance, type CSSProperties } from "vue";
 import { onLoad, onUnload, onShow, onHide } from "@dcloudio/uni-app";
 import ConversationThread from "@/components/support/conversation-thread.vue";
@@ -396,6 +398,7 @@ async function retryHumanSend() {
       originalKey = await convStore.pendingHumanSendKey(key, failed);
       if (!current()) return;
       if (!originalKey) {
+        pendingIndexRevision.value++;
         if (cid.value) await checkHumanSend(threadMessages.value.find(message => message.localSend));
         else toast.warn(t.value.conversations.delivery.unknown);
         return;
@@ -412,7 +415,7 @@ let checkingHumanSend = false;
 async function checkHumanSend(message?: ThreadMsg) {
   const failed = failedHumanSend.value;
   const page = humanRealtime.capture(cid.value);
-  if ((!canCheckHumanSend.value && !isReplyAllowed.value) || !page || !failed || failed.settled
+  if ((!canCheckHumanSend() && !isReplyAllowed.value) || !page || !failed || failed.settled
       || checkingHumanSend || humanSendBusy.value) return;
   const binding = app.accountBindingEpoch, scope = convStore.scopeInvalidated;
   const composerKey = humanComposerKey.value, clearThrough = convStore.clearedComposerThrough[composerKey];
@@ -772,8 +775,19 @@ const transferredSessionNotice = computed(() => writableConversationNo.value
 const isReplyAllowed = computed(() => !awaitingHumanDetail.value && !isTransferredSession.value
   && (!conv.value || replyAllowedStatuses.has(conv.value.status)));
 const isClosedSession = computed(() => !!conv.value && !awaitingHumanDetail.value && !isReplyAllowed.value);
-const canCheckHumanSend = computed(() => isClosedSession.value && conv.value?.writeState?.canReply === false
-  && supportSessionReady.value && failedHumanSend.value?.settled === false && !humanSendBusy.value);
+const pendingIndexRevision = ref(0);
+function onPendingIndexStorage(event: StorageEvent) {
+  if (event.key === null || event.key.startsWith("support-pending-commands:")) pendingIndexRevision.value++;
+}
+onMounted(() => { if (typeof window !== "undefined") window.addEventListener("storage", onPendingIndexStorage); });
+onUnmounted(() => { if (typeof window !== "undefined") window.removeEventListener("storage", onPendingIndexStorage); });
+function canCheckHumanSend(): boolean {
+  const failed = failedHumanSend.value;
+  if (!supportSessionReady.value || !cid.value || failed?.settled !== false || humanSendBusy.value) return false;
+  if (isClosedSession.value) return conv.value?.writeState?.canReply === false;
+  void pendingIndexRevision.value; void humanShowRevision.value;
+  return isReplyAllowed.value && failed.retryable && !convStore.hasIndexedHumanSend(humanComposerKey.value, failed);
+}
 // Account advisor identity belongs to new composition. Existing conversation
 // headers and waiting state use the server's owner for that exact conversation id.
 const advisorApplies = computed(() => !isClosedSession.value && !cid.value && !!startType.value);
@@ -820,7 +834,7 @@ const headerRole = computed(() => {
   if (startType.value && advisorApplies.value && convStore.advisor?.availability === "BUSY") return t.value.conversations.image.busyAdvisor;
   if (startType.value) return t.value.conversations.startConversation;
   if (!conv.value) return "";
-  if (isTransferredSession.value) return transferredSessionNotice.value;
+  if (isTransferredSession.value) return t.value.conversations.sessionDisconnected;
   if (isClosedSession.value) return t.value.conversations.sessionEnded;
   if (!remoteApiEnabled) return t.value.conversations[conv.value.roleKey];
   if (advisorApplies.value && convStore.advisor?.assignmentState === "ADVISOR_DISABLED") return t.value.conversations.image.disabledAdvisor;
@@ -872,7 +886,7 @@ function receiptFor(status: "sent" | "read" | undefined, isLatestReceipt: boolea
   return status === "read" ? t.value.conversations.receiptRead : t.value.conversations.receiptSent;
 }
 
-const conversationThread = ref<{ prepareHistoryPrepend(): Promise<boolean> } | null>(null);
+const conversationThread = ref<{ prepareHistoryPrepend(): Promise<boolean>; finishHistoryPrepend(): void } | null>(null);
 
 function humanMessageRecommendation(message: ConvMessage): Partial<ThreadMsg> {
   if (message.kind !== "SKU" && message.kind !== "LINK") return {};
@@ -944,14 +958,22 @@ async function loadEarlierHumanHistory() {
   if (!scope) return;
   humanEarlierBusy.value=true;
   const request=historyRetryGeneration;
+  const thread = conversationThread.value;
   try {
-    const prepared = await conversationThread.value?.prepareHistoryPrepend();
+    const prepared = await thread?.prepareHistoryPrepend();
     if (!humanRealtime.isCurrent(scope.epoch, scope.id) || request !== historyRetryGeneration) return;
     if (prepared !== true) { toast.warn(t.value.security.opFailed); return; }
     await convStore.loadEarlierThread(scope.id, () => humanRealtime.isCurrent(scope.epoch, scope.id));
   } catch {
     if (humanRealtime.isCurrent(scope.epoch, scope.id)) toast.warn(t.value.security.opFailed);
-  } finally { if(request===historyRetryGeneration)humanEarlierBusy.value=false; }
+  } finally {
+    // Let the thread consume the anchor first if this request actually prepended rows.
+    await nextTick();
+    if (request === historyRetryGeneration) {
+      thread?.finishHistoryPrepend();
+      humanEarlierBusy.value = false;
+    }
+  }
 }
 
 let continuingConversation = false;
@@ -1207,6 +1229,8 @@ function onCta(href: string) {
 function goBack() {
   navBack("/pages/support/messages");
 }
+// Alone on the stack, the system back does what the header back does (02 §2.7.3).
+useHeaderSystemBack(() => goBack);
 
 function onKeyboardActivate(event: KeyboardEvent, action: () => void) {
   if (event.repeat) return;
@@ -1340,7 +1364,7 @@ useAutoRecovery({
   font-weight: 600;
   font-size: 17px;
   line-height: 1.3;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   letter-spacing: -0.008em;
   color: var(--v5-ink);
 }
@@ -1376,14 +1400,14 @@ useAutoRecovery({
   pointer-events: none;
 }
 .cp-back { overflow: visible; }
-.cp-back > svg { position: relative; z-index: 1; }
+.cp-back > svg, .cp-back > .nx-native-svg { position: relative; z-index: 1; }
 .cp-history-error { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:12px; padding:7px 16px; text-align:start; color:var(--v5-ink-3); font-size:12px; }
-.cp-history-error > text { min-width:0; overflow-wrap:anywhere; }
+.cp-history-error > text { min-width:0; overflow-wrap:break-word; }
 .cp-history-error > .cp-history-text-action { min-width:44px; padding-inline:0; white-space:nowrap; font:600 13px/20px var(--font-v5); }
 .cp-history-text-action { display:flex; align-items:center; justify-content:center; min-height:44px; padding:0 16px; box-sizing:border-box; border:0; background:transparent; color:var(--v5-ink-2); font-size:13px; text-align:center; cursor:pointer; }
 .cp-history-text-action[aria-disabled="true"] { opacity:.5; cursor:default; }
 .cp-history-text-action:focus-visible { outline:2px solid var(--v5-brand); outline-offset:-2px; }
-.cp-role-t { overflow-wrap: anywhere; }
+.cp-role-t { overflow-wrap: break-word; }
 @media (prefers-reduced-motion: reduce) { .cp-dot { animation: none; } }
 </style>
 

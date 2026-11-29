@@ -16,7 +16,7 @@
          of a freshly-laid-out bubble). Programmatic positioning is immediate:
          a UniApp content transition can otherwise commit an obsolete target later. -->
     <scroll-view ref="listHost" scroll-y class="nx-conv-list" :scroll-top="scrollTop" :scroll-into-view="scrollAnchor" :scroll-with-animation="false" :show-scrollbar="false" @scroll="onThreadScroll">
-      <view class="nx-conv-content" :style="{ paddingTop: (topInset || 0) + 'px', paddingBottom: composerVisible ? (composerMeasured ? composerSpace + 'px' : 'calc(' + composerSpace + 'px + env(safe-area-inset-bottom))') : undefined }">
+      <view class="nx-conv-content" :style="{ paddingTop: (topInset || 0) + 'px', paddingBottom: closed ? (closedSpace ? closedSpace + 16 + 'px' : 'calc(var(--nx-tray-bottom) + 148px)') : composerVisible ? (composerMeasured ? composerSpace + 'px' : 'calc(' + composerSpace + 'px + env(safe-area-inset-bottom))') : undefined }">
       <view v-if="$slots['history-prefix']" class="nx-conv-history-prefix" :class="{ 'nx-conv-history-prefix--measured': historyPrefixMeasured }" :style="{ height: historyPrefixMeasured ? historyPrefixHeight + 'px' : undefined }">
         <view ref="historyPrefixHost" class="nx-conv-history-content"><slot name="history-prefix" /></view>
       </view>
@@ -112,11 +112,12 @@
       </view>
     </scroll-view>
 
-    <!-- Closed session → the input is retired; one CTA restarts with a fresh agent.
-         The "why" (timeout notice) is already a system message inside the thread. -->
-    <view v-if="closed" class="nx-conv-closedbar">
-	      <view class="nx-conv-restart active:opacity-80 family-control family-control--primary" role="button" tabindex="0" :aria-label="restartLabel" @click="emit('restart')" @keydown.enter.prevent="onKeyboardActivate($event, () => emit('restart'))" @keydown.space.prevent="onKeyboardActivate($event, () => emit('restart'))"><LiquidGlass rendering="frosted" :radius="22" tone="selection" />
-        <text class="nx-conv-restart-t">{{ restartLabel }}</text>
+    <!-- Read-only session → the input is retired. The shared bottom tray (04 §4.0) floats where the composer was:
+         the reason above, the one action below; with no reason it is the lone floating button. -->
+    <view v-if="closed" ref="closedHost" class="nx-conv-closedbar">
+      <view class="nx-conv-closed-tray nx-glass-bar">
+        <text v-if="closedNote" class="nx-tray-note" role="status">{{ closedNote }}</text>
+        <NxButton variant="primary" :label="restartLabel" @click="emit('restart')" />
       </view>
     </view>
 
@@ -177,6 +178,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onScopeDispose, getCurrentInstance, type CSSProperties } from "vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import MessageStatusIcon from './message-status-icon.vue';
 import type { ThreadMsg, QuickChip, MessageDeliveryState } from "./thread-types";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
@@ -217,8 +219,9 @@ const props = defineProps<{
   typingLabel?: string;
   /** Bumped by the page on re-reveal (navigateBack) to force a re-scroll to bottom. */
   revealTick?: number;
-  /** Closed session (support timeout) → swap the input row for the restart CTA. */
+  /** Read-only session → swap the input row for the bottom tray: closedNote above the restart action. */
   closed?: boolean;
+  closedNote?: string;
   restartLabel?: string;
   queueLabels?: { edit: string; cancel: string; retry: string; save: string; cancelEdit: string };
   composerKey?: string;
@@ -448,11 +451,12 @@ const positionInset = computed(() => (props.topInset || 0) + historyPrefixHeight
 let scrollGeneration = 0, scrollTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingTailGeneration: number | undefined;
 let lastScrollTop = 0;
+let scrollRevision = 0, nativeScrollEnd: number | undefined;
 let followingTail = true, measuredViewportHeight = 0;
 const HISTORY_MEASURE_MS = 500;
 let positionTimer: ReturnType<typeof setTimeout> | undefined, historyDisposed = false;
-let preparedHistory: { id: string; prefix: number; inset: number; owner: string; host: unknown; root: unknown } | null = null;
-type PositionAdjustment = { owner: string; host: unknown; root: unknown; top: number; inset: number; tail: boolean; id?: string; prefix?: number; anchor?: { id: string; offset: number };
+let preparedHistory: { id: string; prefix: number; inset: number; owner: string; host: unknown; root: unknown; atEnd: boolean; scrollRevision: number } | null = null;
+type PositionAdjustment = { owner: string; host: unknown; root: unknown; top: number; inset: number; tail: boolean; id?: string; prefix?: number; resumeTail?: boolean; anchor?: { id: string; offset: number };
   expiresAt: number; settled: Promise<boolean>; settle: (applied: boolean) => void };
 let pendingPosition: PositionAdjustment | null = null;
 let historyPreparation = 0;
@@ -622,32 +626,45 @@ function cancelScroll(keepPosition = false) {
   pendingTailGeneration = undefined;
   if (!keepPosition) settlePosition();
 }
-function invalidateHistoryPosition() { cancelScroll(); preparedHistory = null; historyAnchor = null; historyPreparation++; }
+function invalidateHistoryPosition() { cancelScroll(); preparedHistory = null; historyAnchor = null; nativeScrollEnd = undefined; historyPreparation++; }
 onScopeDispose(() => { historyDisposed = true; invalidateHistoryPosition(); });
 onHide(invalidateHistoryPosition);
 watch(() => [historyOwner(), listHost.value, listRoot()], invalidateHistoryPosition, { flush: 'sync' });
 function scroller(): HTMLElement | undefined {
   const host = listRoot();
   if (!host?.querySelectorAll) return;
+  const scrollView = host.querySelector('.uni-scroll-view-content')?.parentElement;
+  if (scrollView) return scrollView;
   return [host, ...Array.from(host.querySelectorAll('*'))].find(node =>
     (node as HTMLElement).scrollHeight - (node as HTMLElement).clientHeight > 4) as HTMLElement | undefined;
+}
+function scrollEnd(node: HTMLElement): number { return Math.max(0, node.scrollHeight - node.clientHeight); }
+function atScrollEnd(top: number, end: number): boolean { return end - top < 1; }
+function atObservedScrollEnd(): boolean {
+  const node = scroller();
+  return node ? atScrollEnd(node.scrollTop, scrollEnd(node))
+    : nativeScrollEnd !== undefined && atScrollEnd(lastScrollTop, nativeScrollEnd);
 }
 function onThreadScroll(event: { detail: { scrollTop: number; scrollHeight?: number } }) {
   if (stopPreviewPreparation) { nativePreviewReading = null; clearPreviewRowHeights(); }
   pendingTailGeneration = undefined;
+  const node = scroller(), top = node?.scrollTop ?? event.detail.scrollTop;
   // The delayed echo of our own pin (same scrollTop) can arrive after late content has grown the list;
   // measuring it against the new height would wrongly mark the reader as having left the tail.
-  const echo = event.detail.scrollTop === lastScrollTop;
+  const echo = top === lastScrollTop;
   // Observe gestures without turning delayed App scroll events back into scroll commands.
-  if (pendingPosition) pendingPosition.top += event.detail.scrollTop - lastScrollTop;
-  lastScrollTop = event.detail.scrollTop;
-  const node = scroller();
+  if (pendingPosition) pendingPosition.top += top - lastScrollTop;
+  lastScrollTop = top;
   // A real gesture ends any pending history restoration anchor.
-  if (!echo) historyAnchor = null;
-  if (echo) { /* keep followingTail */ }
-  else if (node) followingTail = node.scrollHeight - node.clientHeight - node.scrollTop <= 24;
-  else if (event.detail.scrollHeight !== undefined && measuredViewportHeight > 0)
-    followingTail = event.detail.scrollHeight - measuredViewportHeight - lastScrollTop <= 24;
+  if (!echo) { historyAnchor = null; scrollRevision++; }
+  if (!node && event.detail.scrollHeight !== undefined && measuredViewportHeight > 0)
+    nativeScrollEnd = Math.max(0, event.detail.scrollHeight - measuredViewportHeight);
+  if (!echo && !preparedHistory) {
+    // An upward gesture ends follow even if it leaves only a small gap.
+    if (node) followingTail = atScrollEnd(top, scrollEnd(node));
+    else if (event.detail.scrollHeight !== undefined && measuredViewportHeight > 0 && nativeScrollEnd !== undefined)
+      followingTail = atScrollEnd(top, nativeScrollEnd);
+  }
   if (threadVisible.value && nativePreviewReading?.returning) {
     nativePreviewReading.top = lastScrollTop; nativePreviewReading.inset = positionInset.value; nativePreviewReading.tail = followingTail;
   }
@@ -673,19 +690,24 @@ function visibleMessageAnchor(node: HTMLElement): { id: string; offset: number }
   }
   return null;
 }
-function measurePrefix(firstId: string, done: (height: number | null) => void) {
+function measurePrefix(firstId: string, done: (height: number | null, scroll?: { top: number; end: number }) => void) {
   const root = listRoot(), host = listHost.value, owner = historyOwner();
-  const finish = (height: number | null) => done(!historyDisposed && threadVisible.value && host === listHost.value
-    && root === listRoot() && owner === historyOwner() && height !== null && Number.isFinite(height) ? height : null);
+  const finish = (height: number | null, scroll?: { top: number; end: number }) => done(
+    !historyDisposed && threadVisible.value && host === listHost.value && root === listRoot()
+      && owner === historyOwner() && height !== null && Number.isFinite(height) ? height : null, scroll);
   try {
     const content = root?.querySelector?.('.nx-conv-content'), first = root?.querySelector?.('#' + messageRowId(firstId));
     if (content && first) { finish(first.getBoundingClientRect().top - content.getBoundingClientRect().top); return; }
     if (typeof uni === 'undefined' || !uni.createSelectorQuery) { finish(null); return; }
     const query = uni.createSelectorQuery().in(threadInstance);
     query.select('.nx-conv-content').boundingClientRect(); query.select('#' + messageRowId(firstId)).boundingClientRect();
+    query.select('.nx-conv-list').fields({ size: true, scrollOffset: true }, () => {});
     query.exec(rows => {
-      const [body, anchor] = (Array.isArray(rows) ? rows : []) as UniApp.NodeInfo[];
-      finish(typeof body?.top === 'number' && typeof anchor?.top === 'number' ? anchor.top - body.top : null);
+      const [body, anchor, viewport] = (Array.isArray(rows) ? rows : []) as UniApp.NodeInfo[];
+      const { height, scrollTop, scrollHeight } = viewport ?? {};
+      const scroll = typeof height === 'number' && height > 0 && typeof scrollTop === 'number' && typeof scrollHeight === 'number'
+        ? { top: scrollTop, end: Math.max(0, scrollHeight - height) } : undefined;
+      finish(typeof body?.top === 'number' && typeof anchor?.top === 'number' ? anchor.top - body.top : null, scroll);
     });
   } catch { finish(null); }
 }
@@ -696,6 +718,12 @@ async function prepareHistoryPrepend(): Promise<boolean> {
   const current = () => !historyDisposed && threadVisible.value && preparation === historyPreparation
     && owner === historyOwner() && host === listHost.value && root === listRoot();
   if (!current()) return false;
+  const node = scroller();
+  const wasAtEnd = node ? atScrollEnd(node.scrollTop, scrollEnd(node)) : undefined;
+  const revision = scrollRevision;
+  // This reader asked for history. Cancel a queued pin before waiting for an in-progress layout adjustment.
+  followingTail = false;
+  clearTimeout(scrollTimer);
   // The parent finishes its data request before the native post-layout callback.
   // Wait for that bounded transaction; never erase its unpaid prefix delta.
   if (pendingPosition && !await pendingPosition.settled) return false;
@@ -706,18 +734,33 @@ async function prepareHistoryPrepend(): Promise<boolean> {
   return new Promise<boolean>(resolve => {
     let finished = false;
     const timeout = setTimeout(() => { finished = true; resolve(false); }, HISTORY_MEASURE_MS);
-    measurePrefix(id, prefix => {
+    measurePrefix(id, (prefix, scroll) => {
       if (finished) return;
       finished = true;
       clearTimeout(timeout);
       const valid = typeof prefix === 'number' && Number.isFinite(prefix) && current()
         && props.messages[0]?.id === id && inset === positionInset.value;
-      if (valid) preparedHistory = { id, prefix: prefix as number, inset, owner, host, root };
+      if (valid) preparedHistory = { id, prefix: prefix as number, inset, owner, host, root,
+        atEnd: wasAtEnd ?? (!!scroll && atScrollEnd(scroll.top, scroll.end)), scrollRevision: revision };
       resolve(valid);
     });
   });
 }
-defineExpose({ prepareHistoryPrepend });
+function finishHistoryPrepend() {
+  const prepared = preparedHistory;
+  preparedHistory = null;
+  if (!prepared?.atEnd || prepared.scrollRevision !== scrollRevision) return;
+  if (scroller()) {
+    followingTail = atObservedScrollEnd();
+    return;
+  }
+  const preparation = historyPreparation;
+  measurePrefix(prepared.id, (prefix, scroll) => {
+    if (prefix !== null && scroll && preparation === historyPreparation && prepared.scrollRevision === scrollRevision)
+      followingTail = atScrollEnd(scroll.top, scroll.end);
+  });
+}
+defineExpose({ prepareHistoryPrepend, finishHistoryPrepend });
 function scrollToEnd() {
   cancelScroll(); const ticket = scrollGeneration;
   pendingTailGeneration = ticket;
@@ -751,8 +794,8 @@ function beginPosition(previousInset: number, node?: HTMLElement): PositionAdjus
   return { owner: historyOwner(), host: listHost.value, root: listRoot(), top: node?.scrollTop ?? lastScrollTop, inset: previousInset,
     // A new layout can precede the first queued tail placement. Its old DOM
     // position is not evidence that the user chose to read earlier history.
-    tail: (followingTail && pendingTailGeneration === scrollGeneration)
-      || (node ? node.scrollHeight - node.clientHeight - node.scrollTop <= 24 : followingTail),
+    tail: followingTail && (pendingTailGeneration === scrollGeneration
+      || !node || node.scrollHeight - node.clientHeight - node.scrollTop <= 24),
     expiresAt: Date.now() + HISTORY_MEASURE_MS, settled, settle };
 }
 function preservePosition(previousInset: number, firstId?: string) {
@@ -764,8 +807,10 @@ function preservePosition(previousInset: number, firstId?: string) {
   const adjustment = pendingPosition ?? beginPosition(previousInset, node);
   if (firstId && !adjustment.id) {
     let prefix: number | null = null;
-    if (preparedHistory?.id === firstId && preparedHistory.owner === owner && preparedHistory.host === host && preparedHistory.root === root)
+    if (preparedHistory?.id === firstId && preparedHistory.owner === owner && preparedHistory.host === host && preparedHistory.root === root) {
       prefix = preparedHistory.prefix + adjustment.inset - preparedHistory.inset;
+      adjustment.resumeTail = preparedHistory.atEnd;
+    }
     // H5 can capture the still-unpatched DOM synchronously. Normalize its
     // header/prefix space to the transaction's original inset.
     if (node) measurePrefix(firstId, value => { prefix = value === null ? null : value + adjustment.inset - previousInset; });
@@ -778,6 +823,8 @@ function preservePosition(previousInset: number, firstId?: string) {
     }
     preparedHistory = null;
     if (prefix === null || !Number.isFinite(prefix)) { cancelScroll(); return; }
+    // A prepend preserves the reading anchor even when the old viewport was near the tail.
+    followingTail = false;
     adjustment.id = firstId; adjustment.prefix = prefix;
   }
   cancelScroll(true); pendingPosition = adjustment;
@@ -790,19 +837,24 @@ function preservePosition(previousInset: number, firstId?: string) {
   // releases the transaction without guessing a delta or moving a history reader.
   positionTimer = setTimeout(() => { if (pendingPosition === adjustment && ticket === scrollGeneration) settlePosition(); },
     Math.max(0, adjustment.expiresAt - Date.now()));
-  const apply = (delta: number) => {
+  const apply = (delta: number, nativeEnd?: number) => {
     if (!current() || !Number.isFinite(delta)) return;
     const nextTop = preservedConversationTop(adjustment.top, delta), target = scroller();
     // Native props only react to a changed value. Rearm a repeated restoration
     // at the observed position only when issuing that command, never on gestures.
     if (!target && scrollTop.value === nextTop && lastScrollTop !== nextTop) {
       scrollTop.value = lastScrollTop;
-      void nextTick(() => apply(delta));
+      void nextTick(() => apply(delta, nativeEnd));
       return;
     }
     settlePosition(true);
     if (target) target.scrollTop = nextTop;
-    scrollTop.value = nextTop; lastScrollTop = nextTop;
+    lastScrollTop = target?.scrollTop ?? nextTop;
+    scrollTop.value = lastScrollTop;
+    if (adjustment.id) {
+      const end = target ? scrollEnd(target) : nativeEnd;
+      followingTail = adjustment.resumeTail === true && end !== undefined && atScrollEnd(lastScrollTop, end);
+    }
     scheduleBubblePositions();
   };
   void nextTick(() => {
@@ -810,9 +862,9 @@ function preservePosition(previousInset: number, firstId?: string) {
     if (adjustment.id && adjustment.prefix !== undefined) {
       const anchored = anchoredDelta(adjustment.top);
       if (anchored !== null) { apply(anchored); return; }
-      measurePrefix(adjustment.id, prefix => {
+      measurePrefix(adjustment.id, (prefix, scroll) => {
         if (!current()) return;
-        if (prefix !== null && Number.isFinite(prefix)) apply(prefix - adjustment.prefix!);
+        if (prefix !== null && Number.isFinite(prefix)) apply(prefix - adjustment.prefix!, scroll?.end);
         else settlePosition();
       });
     } else if (adjustment.tail && followingTail) { settlePosition(true); scrollToEnd(); }
@@ -827,7 +879,11 @@ watch(
     if (reveal !== previous[2]) { if (!resumeNativePreviewReading()) scrollToEnd(); return; }
     if (inset !== previous[4]) historyPreparation++;
     const change = conversationScrollChange(previous[0], ids);
-    if (change === 'prepend' || pendingPosition || inset !== previous[4])
+    // Receipt catch-up can return older rows together with a new incoming message.
+    const caughtUpToNewTail = change === 'prepend' && !preparedHistory
+      && ids[ids.length - 1] !== previous[0][previous[0].length - 1];
+    if (caughtUpToNewTail && followingTail && !pendingPosition && atObservedScrollEnd()) scrollToEnd();
+    else if (change === 'prepend' || pendingPosition || inset !== previous[4])
       preservePosition(previous[4], change === 'prepend' ? previous[0][0] : undefined);
     else if ((change === 'append' || (typing && !previous[1])) && followingTail) scrollToEnd();
   },
@@ -942,10 +998,42 @@ function observeComposer() {
 watch(composerHost, observeComposer, { flush: 'post' });
 onMounted(observeComposer);
 onScopeDispose(() => composerResizeObserver?.disconnect());
+// The read-only tray floats over the thread like the composer; the thread keeps its height clear plus 16 (04 §4.0).
+// Until it is measured (and where native layout reads are late) the reserve assumes a three-line note: 8 + 124 + 16.
+const closedHost = ref<unknown>(null), closedSpace = ref(0);
+let closedResizeObserver: ResizeObserver | undefined;
+function measureClosed() {
+  void nextTick(() => {
+    const apply = (height: number | undefined) => {
+      if (!props.closed || !height || !Number.isFinite(height)) return;
+      closedSpace.value = height;
+      if (followingTail && !preparedHistory && !pendingPosition) scrollToEnd();
+    };
+    const node = (closedHost.value as { $el?: HTMLElement } | null)?.$el ?? closedHost.value as HTMLElement | null;
+    if (node?.getBoundingClientRect) { apply(node.getBoundingClientRect().height); return; }
+    if (typeof uni === 'undefined' || !uni.createSelectorQuery) return;
+    const query = uni.createSelectorQuery().in(threadInstance);
+    query.select('.nx-conv-closedbar').boundingClientRect();
+    query.exec(rows => apply((rows[0] as UniApp.NodeInfo)?.height));
+  });
+}
+watch(closedHost, () => {
+  closedResizeObserver?.disconnect();
+  closedResizeObserver = undefined;
+  closedSpace.value = 0;
+  measureClosed();
+  const node = (closedHost.value as { $el?: HTMLElement } | null)?.$el ?? closedHost.value as HTMLElement | null;
+  if (typeof ResizeObserver !== 'undefined' && node?.getBoundingClientRect) {
+    closedResizeObserver = new ResizeObserver(measureClosed);
+    closedResizeObserver.observe(node);
+  }
+}, { flush: 'post' });
+watch(() => [props.closedNote, props.restartLabel], measureClosed);
+onScopeDispose(() => closedResizeObserver?.disconnect());
 watch(() => [inputHeight.value, showInputLength.value, inputOverLimit.value, composerVisible.value,
   props.attachRetry, props.imageLabels?.retryPolicy, props.inputLimitHint, props.timeLocale], () => {
   const node = scroller();
-  const atTail = node ? node.scrollHeight - node.clientHeight - node.scrollTop <= 24 : followingTail;
+  const atTail = followingTail && (!node || node.scrollHeight - node.clientHeight - node.scrollTop <= 24);
   // Native fallback is ready immediately; layout measurement replaces it with
   // the exact input, counter and safe-area height once the bridge responds.
   composerSpace.value = inputHeight.value + 62 + (showInputLength.value ? 36 : 0) + (inputOverLimit.value ? 36 : 0) + (props.attachRetry ? 44 : 0);
@@ -1128,7 +1216,7 @@ function onKeyboardActivate(event: KeyboardEvent, action: () => void) {
 .nx-conv-image { width: min(220px, 58vw); max-height: 280px; border-radius: 10px; }
 .nx-conv-image-caption { color: var(--v5-ink-3); font-size: 12px; line-height: 1.5; }
 .nx-conv-right .nx-conv-image-caption { color: var(--nx-chat-out-meta); }
-.nx-conv-time-divider { display:flex; justify-content:center; padding:8px 0 12px; color:var(--v5-ink-3); font-family:var(--font-v5); font-size:12px; line-height:18px; text-align:center; overflow-wrap:anywhere; }
+.nx-conv-time-divider { display:flex; justify-content:center; padding:8px 0 12px; color:var(--v5-ink-3); font-family:var(--font-v5); font-size:12px; line-height:18px; text-align:center; overflow-wrap:break-word; }
 .nx-conv-attachment { margin: 6px 14px; padding: 10px 0; border-top: 1px solid var(--v5-border); color: var(--v5-ink); font-size: 13px; }
 .nx-conv-attachment-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 .nx-conv-attachment-action { display: flex; align-items: center; min-height: 44px; color: var(--v5-brand); }
@@ -1179,7 +1267,7 @@ function onKeyboardActivate(event: KeyboardEvent, action: () => void) {
   font-family: var(--font-v5);
   font-size: 14px;
   line-height: 21px;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 /* On the plain conversation canvas, one translucent tint gives the frosted
    surface without an independent backdrop filter per scrolling message.
@@ -1202,7 +1290,7 @@ function onKeyboardActivate(event: KeyboardEvent, action: () => void) {
 }
 .nx-conv-line:not(:last-child)::after { content: '\A'; white-space: pre; }
 .nx-conv-seg {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   font-family: var(--font-v5);
   font-size: inherit;
   line-height: inherit;
@@ -1341,7 +1429,7 @@ function onKeyboardActivate(event: KeyboardEvent, action: () => void) {
 .nx-conv-composer {
   position: absolute; bottom: 0; left: 0; right: 0; z-index: 2;
   pointer-events: none;
-  padding-bottom: calc(env(safe-area-inset-bottom) + 22px);
+  padding-bottom: calc(var(--nx-safe-bottom) + 22px);
   background: transparent;
 }
 .nx-conv-composer > * { pointer-events: auto; }
@@ -1362,43 +1450,32 @@ function onKeyboardActivate(event: KeyboardEvent, action: () => void) {
   --v5-liquid-tint: rgba(40,43,42,.46);
   --v5-liquid-shadow: inset 0 1px 1px rgba(255,255,255,.1);
 }
-.nx-conv-compose-field > :not(.nx-liquid-glass) { position: relative; }
+.nx-conv-compose-field > :not(.nx-liquid-glass) { position: relative; z-index: 2; }
 .nx-conv-compose-content { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .nx-conv-compose-field > :deep(.nx-liquid-glass[data-glass-strategy="frosted"]) { -webkit-backdrop-filter: blur(24px) saturate(135%); backdrop-filter: blur(24px) saturate(135%); }
-.nx-conv-compose-field::before, .nx-conv-compose-field::after {
-  content: ''; position: absolute; z-index: 1; inset: -1px 12px auto; height: 22px;
+/* Top-rim reflection (05 §5.3): one gradient layer on the glass, clipped by the field's rounded outline, under the
+   text and send button, fading out sideways over half the overlap width, so it follows the corner curve with no
+   cut ends. No blur filter or mask: scrolling only repaints this one gradient and its opacity. */
+.nx-conv-compose-field { --nx-rim-colour: var(--nx-rim-dark, transparent); }
+.nx-conv-compose-field::before {
+  content: ''; position: absolute; z-index: 1; inset: 0;
   border-radius: inherit; pointer-events: none; opacity: var(--nx-rim-strength, 0);
-  background: radial-gradient(ellipse var(--nx-rim-width, 60%) 85% at var(--nx-rim-x, 50%) 0%, var(--nx-rim-dark, transparent), transparent 72%);
-  filter: blur(4px);
+  background: radial-gradient(ellipse calc(var(--nx-rim-width, 60%) / 2) 20px at var(--nx-rim-x, 50%) 0, var(--nx-rim-colour), transparent);
 }
-.nx-conv-compose-field::after { height: 2px; filter: blur(.6px); }
-:global([data-theme="light"] .nx-conv-compose-field) { --v5-liquid-tint: rgba(255,255,255,.58); --v5-liquid-shadow: inset 0 1px 1px rgba(255,255,255,.8); }
-:global([data-theme="light"] .nx-conv-compose-field::before), :global([data-theme="light"] .nx-conv-compose-field::after) { background: radial-gradient(ellipse var(--nx-rim-width, 60%) 85% at var(--nx-rim-x, 50%) 0%, var(--nx-rim-light, transparent), transparent 72%); }
+:global([data-theme="light"] .nx-conv-compose-field) { --v5-liquid-tint: rgba(255,255,255,.58); --v5-liquid-shadow: inset 0 1px 1px rgba(255,255,255,.8); --nx-rim-colour: var(--nx-rim-light, transparent); }
 .nx-conv-compose-field .nx-conv-send { flex-shrink: 0; }
 .nx-conv-compose-field :deep(textarea:focus-within),
 .nx-conv-compose-field .nx-conv-input:focus-within { outline: none; }
-.nx-conv-length { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px 8px; padding:0 0 4px; overflow-wrap:anywhere; color:var(--v5-ink-3); font-size:11px; line-height:16px; }
+.nx-conv-length { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px 8px; padding:0 0 4px; overflow-wrap:break-word; color:var(--v5-ink-3); font-size:var(--ui-type-meta); line-height:var(--ui-type-meta-lh); }
 .nx-conv-length--over { color:var(--v5-danger); }
+/* Transparent host in the composer's place; the tray itself sits 12 from the sides and --nx-tray-bottom from the
+   screen bottom like every page's bottom action (04 §4.0). Messages scroll beneath it. */
 .nx-conv-closedbar {
-  padding: 10px 12px;
-  /* mirrors the input row's safe-area lift (it replaces that row) */
-  padding-bottom: calc(env(safe-area-inset-bottom) + 22px);
-  border-top: 1px solid var(--v5-border);
+  position: absolute; bottom: 0; left: 0; right: 0; z-index: 2;
+  padding: 8px 12px var(--nx-tray-bottom);
+  pointer-events: none;
 }
-.nx-conv-restart {
-  height: 44px;
-  border-radius: 999px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-}
-.nx-conv-restart-t {
-  font-family: var(--font-v5);
-  font-weight: 600;
-  font-size: 13px;
-  color: inherit;
-}
+.nx-conv-closed-tray { position: relative; left: auto; right: auto; bottom: auto; display: flex; flex-direction: column; pointer-events: auto; }
 .nx-conv-input {
   flex: none;
   min-width: 0;
@@ -1438,7 +1515,7 @@ function onKeyboardActivate(event: KeyboardEvent, action: () => void) {
   --v5-liquid-shadow: 0 0 0 transparent;
   transition: transform 80ms ease-out, color 120ms ease-out;
 }
-.nx-conv-send-face > svg { position: relative; z-index: 1; }
+.nx-conv-send-face > svg, .nx-conv-send-face > .nx-native-svg { position: relative; z-index: 1; }
 /* The send button sits on the already frosted input surface. Reuse that
    sample and keep its own tint/rim; a second backdrop here creates tile seams. */
 .nx-conv-compose-field .nx-conv-send-face > :deep(.nx-liquid-glass--frosted) {
@@ -1466,7 +1543,7 @@ function onKeyboardActivate(event: KeyboardEvent, action: () => void) {
 .nx-conv-thread .nx-conv-chip { --v5-liquid-shadow: inset 0 1px 0 var(--v5-border); }
 .nx-conv-queue-actions { flex-wrap: wrap; }
 .nx-conv-attachment-actions { gap: 8px; margin-top: 8px; }
-.nx-conv-image-caption { overflow-wrap: anywhere; }
+.nx-conv-image-caption { overflow-wrap: break-word; }
 @media (prefers-reduced-motion: reduce) {
   .nx-conv-send .nx-conv-send-face,
   .nx-conv-send[aria-disabled="false"]:active .nx-conv-send-face { transition: none; animation: none; transform: none; }

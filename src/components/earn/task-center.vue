@@ -13,13 +13,13 @@
       <text class="earn-tc__title" role="heading" aria-level="2">{{ t.earn.taskCenter }}</text>
       <view class="earn-tc__pulse">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; color: var(--v5-tech-cyan)"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>
-        <text class="earn-tc__count">{{ activeJobsText }}</text>
+        <NxTickNumber class="earn-tc__count" :text="activeJobsText" />
         <text>{{ t.earn.jobsLive }}</text>
       </view>
     </view>
     <view class="earn-tc__card">
     <view class="earn-tc__row" role="button" tabindex="0" :aria-expanded="historyOpen ? 'true' : 'false'" @click="historyOpen = !historyOpen" @keydown.enter.stop.prevent="historyOpen = !historyOpen" @keydown.space.stop.prevent="historyOpen = !historyOpen">
-      <view class="earn-tc__icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5M12 7v5l3 2" /></svg></view>
+      <NxIconTile tone="teal" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5M12 7v5l3 2" /></svg></NxIconTile>
       <view class="earn-tc__copy"><text class="earn-tc__row-title">{{ t.earn.taskHistoryTitle }}</text><text class="earn-tc__row-sub">{{ historyHintText }}</text></view>
       <view class="earn-tc__arrow" :class="{ 'earn-tc__arrow--open': historyOpen }" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg></view>
     </view>
@@ -28,10 +28,10 @@
     <!-- Task History (merged single list) -->
     <view class="pb-2">
       <view class="flex items-center justify-between">
-        <text style="font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--v5-ink-3)">{{ t.taskHistory.tabHistory }}</text>
+        <text class="earn-history-label">{{ t.taskHistory.tabHistory }}</text>
         <view class="earn-history-all flex items-center active:opacity-60" style="gap: 2px; padding: 0 0 0 16px; min-height: 44px" role="button" tabindex="0" @click="goReceipts"  @keydown.enter.stop.prevent="goReceipts" @keydown.space.stop.prevent="goReceipts">
-          <text style="font-size: 12px; font-weight: 500; color: var(--v5-brand)">{{ t.taskHistory.viewAll }}</text>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6" /></svg>
+          <text class="earn-history-link">{{ t.taskHistory.viewAll }}</text>
+          <svg class="earn-history-link" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6" /></svg>
         </view>
       </view>
     </view>
@@ -40,10 +40,10 @@
       v-else-if="remoteApiEnabled && (app.remoteAssignmentStatus === 'idle' || (app.remoteAssignmentStatus === 'loading' && !app.remoteAssignmentHasSnapshot))"
       class="pb-4" role="status" aria-live="polite"
     >
-      <text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.taskHistory.loading }}</text>
+      <text class="earn-history-note">{{ t.taskHistory.loading }}</text>
     </view>
     <view v-else-if="allRecent.length === 0" class="pb-4">
-      <text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.home.ledgerEmpty }}</text>
+      <text class="earn-history-note">{{ t.home.ledgerEmpty }}</text>
     </view>
     <view v-else class="earn-history-list pb-3 space-y-1.5">
       <view v-if="historyRewardUnit" class="earn-history-row earn-history-head" aria-hidden="true"><text class="earn-history-unit">{{ historyRewardUnit }}</text></view>
@@ -51,7 +51,7 @@
         v-for="task in allRecent"
         :key="task.id"
         class="earn-history-row active:opacity-80"
-        :data-task-id="task.id" style="font-size: 12px; min-height: 44px"
+        :data-task-id="task.id" style="min-height: 44px"
         :role="canOpenTaskReceipt(task) ? 'button' : undefined"
         :tabindex="canOpenTaskReceipt(task) ? 0 : undefined"
         @click.stop="openTaskReceipt(task)"
@@ -59,10 +59,10 @@
         @keydown.enter.stop.prevent="openTaskReceipt(task)" @keydown.space.stop.prevent="openTaskReceipt(task)"
       >
         <svg class="shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.801 10A10 10 0 1 1 17 3.335" /><path d="m9 11 3 3L22 4" /></svg>
-        <text class="earn-history-description" :title="task.type" style="color: var(--v5-ink-2)">{{ task.type }}</text>
-        <text class="earn-history-amount tabular-nums" style="font-family: var(--font-v5)" :style="{ color: task.settlementStatus && task.settlementStatus !== 'POSTED' ? 'var(--v5-warning-ink)' : 'var(--v5-success-ink)' }">{{ visibility.mask(formatTaskReward(task, true, !historyRewardUnit)) }}<text v-if="historyRewardUnit" class="nx-sr-only"> {{ historyRewardUnit }}</text></text>
+        <text class="earn-history-description" :class="{ 'earn-history-description--clamp': canOpenTaskReceipt(task) }">{{ task.type }}</text>
+        <text class="earn-history-amount tabular-nums" :style="{ color: task.settlementStatus && task.settlementStatus !== 'POSTED' ? 'var(--v5-warning-ink)' : 'var(--v5-success-ink)' }">{{ visibility.mask(formatTaskReward(task, true, !historyRewardUnit)) }}<text v-if="historyRewardUnit" class="nx-sr-only"> {{ historyRewardUnit }}</text></text>
         <text v-if="task.settlementStatus" class="earn-history-status" :style="{ color: task.settlementStatus !== 'POSTED' ? 'var(--v5-warning-ink)' : 'var(--v5-success-ink)' }">{{ computeCopy.statuses[task.settlementStatus] }}</text>
-        <text class="earn-history-time" style="font-size: 12px; color: var(--v5-ink-3)">{{ completedTime(task.completedAt) }}</text>
+        <text class="earn-history-time">{{ completedTime(task.completedAt) }}</text>
         <view v-if="canOpenTaskReceipt(task)" class="earn-history-document shrink-0 grid place-items-center" style="width: 22px; height: 22px; border-radius: 6px; color: var(--v5-ink-4)" :title="task.receiptNo ?? task.id" @click.stop="openTaskReceipt(task)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" /><path d="M14 8H8" /><path d="M16 12H8" /><path d="M13 16H8" /></svg>
         </view>
@@ -70,13 +70,15 @@
       </view>
     </view>
     <view v-if="selectedTask" style="padding:12px;background:var(--v5-surface-2);border-radius:12px" data-compute-task-detail="true">
-      <view class="flex items-center justify-between"><text>{{ computeCopy.details }} #{{ visibility.mask(selectedTask.id) }}</text><view role="button" tabindex="0" @click="selectedTask = null" @keydown.enter.stop.prevent="selectedTask = null" @keydown.space.stop.prevent="selectedTask = null"><text>{{ computeCopy.close }}</text></view></view>
+      <view class="flex items-center justify-between"><text class="earn-task-detail__title">{{ computeCopy.details }} #{{ visibility.mask(selectedTask.id) }}</text><NxButton variant="text" size="small" :label="computeCopy.close" @click="closeTaskDetail" /></view>
+      <!-- The full job name lives here, so the history row above may stop at two lines (03 §3.6.1). -->
+      <text class="earn-task-detail__name">{{ selectedTask.type }}</text>
       <TaskV2Status :task="selectedTask" />
       <view v-if="selectedTask.receiptNo && selectedTask.settlementStatus === 'POSTED'" role="button" tabindex="0" @click="openTaskReceipt(selectedTask, true)" @keydown.enter.stop.prevent="openTaskReceipt(selectedTask, true)" @keydown.space.stop.prevent="openTaskReceipt(selectedTask, true)"><text>{{ computeCopy.receipt }} #{{ visibility.mask(selectedTask.receiptNo) }}</text></view>
     </view>
     </view>
     <view v-if="legacySettlementsEnabled" v-show="settlementsAvailable" class="earn-tc__row" role="button" tabindex="0" :aria-expanded="settlementsOpen ? 'true' : 'false'" @click="settlementsOpen = !settlementsOpen" @keydown.enter.stop.prevent="settlementsOpen = !settlementsOpen" @keydown.space.stop.prevent="settlementsOpen = !settlementsOpen">
-      <view class="earn-tc__icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 9h18M8 14h4" /></svg></view>
+      <NxIconTile tone="teal" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 9h18M8 14h4" /></svg></NxIconTile>
       <view class="earn-tc__copy"><text class="earn-tc__row-title">{{ computeCopy.batch }}</text><text class="earn-tc__row-sub">{{ t.earn.settlementBatchesHint }}</text></view>
       <view class="earn-tc__arrow" :class="{ 'earn-tc__arrow--open': settlementsOpen }" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg></view>
     </view>
@@ -91,7 +93,7 @@ import { useHomeDisplay } from "@/composables/use-home-display";
 import { useDataVisibility } from "@/store/data-visibility";
 import { formatTaskReward, taskRewardUnit } from "@/lib/task-reward-display";
 import { navTo } from "@/lib/route";
-import { computed, inject, onUnmounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onUnmounted, ref, watch } from "vue";
 import { onHide, onShow } from "@/composables/use-tab-page-lifecycle";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { dateLocale } from "@/i18n/format";
@@ -103,7 +105,12 @@ import type { Receipt } from "@/mock/receipt";
 import { remoteApiEnabled, taskAssignmentApi } from "@/api/runtime";
 import { useComputeV2Copy } from "@/i18n/compute-v2";
 import TaskV2Status from "@/components/earn/task-v2-status.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import ComputeSettlements from "@/components/earn/compute-settlements.vue";
+import NxTickNumber from "@/components/ui/nx-tick-number.vue";
+import NxButton from "@/components/ui/nx-button.vue";
+import { networkPopulationBand } from "@/lib/platform-stats";
+import { useLocaleStore } from "@/store/locale";
 
 import { toast } from "@/store/ui";
 
@@ -112,6 +119,13 @@ const app = useApp();
 const t = useT();
 const computeCopy = useComputeV2Copy();
 const selectedTask = ref<CompletedTask | null>(null);
+// Closing the inline job detail hands focus back to the history row that opened it (03 §3.5 关闭后焦点归还).
+function closeTaskDetail() {
+  const id = selectedTask.value?.id;
+  selectedTask.value = null;
+  if (!id || typeof document === "undefined") return;
+  void nextTick(() => (document.querySelector(`.nx-earn-task-center [data-task-id="${CSS.escape(id)}"]`) as HTMLElement | null)?.focus());
+}
 const historyOpen = ref(false);
 const settlementsOpen = ref(false);
 const settlementsAvailable = ref(false);
@@ -131,7 +145,9 @@ onHide(() => {
   receiptRequestEpoch += 1;
 });
 useHomeDisplay(() => remoteApiEnabled);
-const activeJobsText = computed(() => app.activeJobsDisplay?.toLocaleString() ?? "—");
+const locale = useLocaleStore();
+// Global jobs are a platform figure: the 06 §6.4 band, rolling when the band changes.
+const activeJobsText = computed(() => app.activeJobsDisplay == null ? null : networkPopulationBand(app.activeJobsDisplay, locale.code));
 function receiptFor(id: string): Receipt | undefined {
   return receipts?.byId(id);
 }
@@ -225,32 +241,40 @@ function completedTime(ts: number): string {
 <style scoped>
 .nx-earn-task-center { margin: 0 16px; color: var(--v5-ink); }
 .earn-tc__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 44px; margin: 0 2px 8px; }
-.earn-tc__title { font: 600 17px/24px var(--font-v5); color: var(--v5-ink); white-space: nowrap; }
-.earn-tc__pulse { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); white-space: nowrap; }
+/* Section title role (10 §10.1); the row below is a content row (list title + list subtitle). */
+.earn-tc__title { font: var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); color: var(--v5-ink); white-space: nowrap; }
+.earn-tc__pulse { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); white-space: nowrap; }
 .earn-tc__count { font: 500 12px/16px var(--font-metric); color: var(--v5-tech-cyan-ink); font-variant-numeric: tabular-nums; }
-.earn-tc__card { padding: 2px 16px; border-radius: 22px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); font-size: 12px; }
+.earn-tc__card { padding: 2px 16px; border-radius: 22px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 [data-theme="light"] .earn-tc__card { box-shadow: inset 0 0 0 1px var(--v5-border), var(--v5-glass-shadow); }
 .earn-tc__row { display: flex; align-items: center; gap: 12px; min-height: 60px; box-sizing: content-box; cursor: pointer; }
 .earn-tc__card > .earn-tc__row ~ .earn-tc__row, .earn-tc__panel + .earn-tc__row { border-top: 1px solid var(--v5-border); }
 .earn-tc__row:active { opacity: .8; }
 .earn-tc__row:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; border-radius: 12px; }
-.earn-tc__icon { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 12px; background: var(--v5-surface-2); color: var(--v5-tech-cyan); }
-[data-theme="light"] .earn-tc__icon { background: var(--v5-bg); }
 .earn-tc__copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.earn-tc__row-title { font: 500 15px/20px var(--font-v5); color: var(--v5-ink); }
-.earn-tc__row-sub { font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); }
+.earn-tc__row-title { font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); color: var(--v5-ink); }
+.earn-tc__row-sub { font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); color: var(--v5-ink-3); }
 .earn-tc__arrow { display: grid; place-items: center; flex: none; color: var(--v5-ink-4); transition: transform .2s ease; }
 .earn-tc__arrow--open { transform: rotate(90deg); }
 .earn-tc__panel { padding-bottom: 4px; }
 @media (prefers-reduced-motion: reduce) { .earn-tc__arrow { transition: none; } }
 .earn-history-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto 22px; align-items: center; gap: calc(var(--v5-space-1) / 2) var(--v5-space-2); }
-.earn-history-row > svg { grid-row: 1 / span 2; }
-.earn-history-description { grid-column: 2; grid-row: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.earn-history-description :deep(*) { white-space: nowrap; }
-.earn-history-amount { grid-column: 3; grid-row: 1; text-align: right; white-space: nowrap; }
-.earn-history-status { grid-column: 3; grid-row: 2; font-size: 12px; line-height: 16px; text-align: right; white-space: nowrap; }
+.earn-history-row > svg, .earn-history-row > .nx-native-svg { grid-row: 1 / span 2; }
+/* History panel (10 §10.1): the label is an uppercase auxiliary caption (+.04em, 01 §1.2), 查看全部 a text link in the
+   auxiliary colour with a chevron (03 §3.9), notes the description role. A row's job name is the row title in main ink on the
+   list-subtitle role; it wraps in full, and rows that open a receipt (where the full name is shown) stop at two lines (03 §3.6.1). */
+.earn-history-label { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); letter-spacing: .04em; text-transform: uppercase; }
+.earn-history-link { color: var(--v5-ink-3); font: var(--ui-type-text-link-weight) var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); }
+.earn-history-note { color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.earn-history-description { grid-column: 2; grid-row: 1; min-width: 0; color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); overflow-wrap: break-word; }
+.earn-history-description--clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.earn-history-amount { grid-column: 3; grid-row: 1; text-align: right; white-space: nowrap; font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
+.earn-history-status { grid-column: 3; grid-row: 2; font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); text-align: right; white-space: nowrap; }
 .earn-history-head { min-height: 16px; }
-.earn-history-unit { grid-column: 3; font: 500 11px/16px var(--font-metric); color: var(--v5-ink-3); letter-spacing: .04em; text-align: right; }
-.earn-history-time { grid-column: 2; grid-row: 2; min-width: 0; white-space: nowrap; line-height: 16px; }
+.earn-history-unit { grid-column: 3; font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-metric); color: var(--v5-ink-3); letter-spacing: .04em; text-align: right; }
+/* Inline job detail: its heading is a list title (10 §10.1); 关闭 is a text button (03 §3.1). */
+.earn-task-detail__title { min-width: 0; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap: break-word; }
+.earn-task-detail__name { display: block; margin-top: 4px; color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); overflow-wrap: break-word; }
+.earn-history-time { grid-column: 2; grid-row: 2; min-width: 0; white-space: nowrap; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .earn-history-document { grid-column: 4; grid-row: 1 / span 2; }
 </style>

@@ -11,7 +11,7 @@
   `active` prop is an optional fallback for the very first frame.
 -->
 <template>
-  <view v-bind="$attrs" :id="chassisHostId" class="nx-chassis" :lang="contentLang" :data-tab-key="tabHost ? tabLocationKey : undefined" :data-tab-revision="tabHost ? tabRevision : undefined" :data-page-visit="pageVisit" :data-page-visible="pageVisible && hostVisible ? 'true' : 'false'" style="background: var(--v5-bg)" :chrome-config="chromeConfiguration" :change:chrome-config="chromeView.update">
+  <view v-bind="$attrs" :id="chassisHostId" class="nx-chassis" :class="{ 'nx-chassis--dialog-lifted': liftedLocks > 0 }" :lang="contentLang" :data-tab-key="tabHost ? tabLocationKey : undefined" :data-tab-revision="tabHost ? tabRevision : undefined" :data-page-visit="pageVisit" :data-page-visible="pageVisible && hostVisible ? 'true' : 'false'" style="background: var(--v5-bg)" :chrome-config="chromeConfiguration" :change:chrome-config="chromeView.update">
     <!-- Status bar safe area (real on device, ~0 on desktop H5) -->
     <DeviceStatusBar />
 
@@ -82,7 +82,7 @@
     <view
       ref="scrollEl"
       class="nx-content nx-scroll"
-      :class="{ 'nx-content--locked': scrollLocks > 0 }"
+      :class="{ 'nx-content--locked': scrollLocks > 0, 'nx-content--lifted': liftedLocks > 0 }"
     >
       <!-- themed pull-to-refresh indicator — anchored just below the header,
            centered in the pull gap. -->
@@ -109,6 +109,7 @@
              chrome to frost → it read as solid black. (P-041) `backwards` fill on
              the entrance so no transform lingers. -->
         <view class="nx-page-enter" :class="{ 'nx-page-enter--tab': isTabRoute }" :style="{ paddingTop: (contentTop + pendingBarInset) + 'px', paddingBottom: contentBottom }">
+          <ChassisDialogScope :acquire="acquireLiftedScrollLock">
           <slot name="pageTop" />
           <!-- #ifdef APP-PLUS -->
           <view v-if="isTabRoute && pageVisible && hostVisible && noticeKey" class="nx-update-notice" role="status">
@@ -120,6 +121,7 @@
                5 protected tab pages stay untouched (ALIGNMENT red-line). Self-
                hides unless a claimable voucher targets the current surface. -->
           <slot />
+          </ChassisDialogScope>
         </view>
       </view>
     </view>
@@ -130,7 +132,7 @@
     <!-- Bottom chrome: floating pill TabBar (tab routes) + home indicator (always) -->
     <view class="nx-tabbar-wrap">
       <!-- Anchor to the actual navigation height, including its safe area. -->
-      <SupportBubble v-if="showFloatingSupport" :dimmed="scrolling" />
+      <SupportBubble v-if="showFloatingSupport" :dimmed="scrolling" :lift="supportLift" />
       <GlassSegments v-if="isTabRoute" :key="navigationReset" class="nx-tabbar-pill" variant="navigation" selection="flat" :options="navigationOptions" :model-value="activeTab" :from-value="navigationReset ? undefined : navigationFrom" :navigation-on-arrival="tabHost ? false : undefined" @select="selectNavigation">
         <template #option="{ option: tab, selected }">
           <view class="nx-tab__icon" aria-hidden="true">
@@ -152,7 +154,7 @@
       <TrialClaimSheet />
       <VoucherClaimSheet />
       <SlotActionSheet />
-      <TradeinSheets :active="pageVisible && hostVisible" :checkout-capacity-target="checkoutCapacityTarget" @checkout-capacity-cleared="emit('checkout-capacity-cleared', $event)" />
+      <TradeinSheets ref="tradeinSheets" :active="pageVisible && hostVisible" :checkout-capacity-target="checkoutCapacityTarget" @checkout-capacity-cleared="emit('checkout-capacity-cleared', $event)" />
       <LuckySpinSheet />
       <StickyCtaBar />
       <!-- 待支付浮动条:结算扫码步开出的那笔发票还没付,全站置顶提醒 + 一键回到同一笔。
@@ -167,18 +169,21 @@
 
 <script setup lang="ts">
 import { rememberGlassNavigation, consumeGlassNavigation } from "@/lib/liquid-glass-core";
-import { ref, computed, watch, onMounted, onUnmounted, inject, provide, getCurrentInstance } from "vue";
-import { checkoutKeepResumeKey, reportCheckoutKeepResumeKey } from "@/components/checkout/checkout-keep-resume";
+import { ref, readonly, computed, watch, onMounted, onUnmounted, inject, provide, getCurrentInstance } from "vue";
+import { CHASSIS_QUERY_SCOPE, CHASSIS_SCROLLING } from "@/composables/use-loops-in-view";
+import { checkoutKeepResumeKey, openCheckoutCapacityProgressKey, reportCheckoutKeepResumeKey } from "@/components/checkout/checkout-keep-resume";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import BrandLockup from "@/components/brand-lockup.vue";
 // #ifdef APP-PLUS
 import InviteScanEntry from "@/components/team/invite-scan-entry.vue";
 // #endif
 import GlobalUi from "@/components/global-ui.vue";
+import ChassisDialogScope from "@/components/chassis-dialog-scope.vue";
 import ReceiptModal from "@/components/me/receipt-modal.vue";
 import { taskCenterReceiptKey, type OpenTaskReceipt } from "@/store/receipts";
 import { toast } from "@/store/ui";
 import SupportBubble from "@/components/support/support-bubble.vue";
+import { PAYMENT_BAR_HEIGHT_KEY } from "@/store/purchase-payment";
 import TrialClaimSheet from "@/components/trial-claim-sheet.vue";
 import SlotActionSheet from "@/components/slot-action-sheet.vue";
 import StickyCtaBar from "@/components/sticky-cta-bar.vue";
@@ -212,6 +217,7 @@ import { isCurrentNativeTab } from "@/lib/native-tab-navigation";
 import { isStaticReviewRoute } from "@/lib/static-review-routes";
 import { h5DevicePreviewStatusBarHeight } from "@/lib/device-preview";
 import { resolveChassisScrollElement, scrollCurrentTabToTop, scrollNativeCurrentTabToTop } from "@/lib/chassis-scroll";
+import { registerVisiblePullRefresh } from "@/lib/active-page-refresh";
 import { createVoucherPopupScheduler } from "@/lib/voucher-popup-scheduler";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
@@ -252,10 +258,12 @@ const emit = defineEmits<{
   (event: "checkout-capacity-cleared", target: string): void;
 }>();
 const checkoutKeepResume = inject(checkoutKeepResumeKey, null);
+const tradeinSheets = ref<InstanceType<typeof TradeinSheets> | null>(null);
 if (checkoutKeepResume) {
   provide(reportCheckoutKeepResumeKey, resume => {
     if (!resume || resume.target === props.checkoutCapacityTarget) checkoutKeepResume.value = resume;
   });
+  provide(openCheckoutCapacityProgressKey, row => tradeinSheets.value?.openCapacityProgress(row) ?? false);
 }
 const t = useT();
 // The App build has no document in the logic layer; the shell root carries the language for :lang() rules.
@@ -352,12 +360,25 @@ watch(
 // both App and H5. Only scrolling edges and an explicit refresh intent cross back.
 const scrollEl = ref<unknown>(null);
 const scrolling = ref(false);
+provide(CHASSIS_SCROLLING, readonly(scrolling));
+provide(CHASSIS_QUERY_SCOPE, getCurrentInstance()!.proxy!);
 const scrollLocks = ref(0);
-provide(DIALOG_SCROLL_LOCK, () => {
+// Locks held by dialogs inside the scroller (ChassisDialogScope): they also lift the scroller over the chrome (see the
+// .nx-content--lifted rule). Dialogs outside it only hold the page still.
+const liftedLocks = ref(0);
+function holdScrollLock(lifted: boolean): () => void {
   scrollLocks.value += 1;
+  if (lifted) liftedLocks.value += 1;
   let held = true;
-  return () => { if (held) { held = false; scrollLocks.value -= 1; } };
-});
+  return () => {
+    if (!held) return;
+    held = false;
+    scrollLocks.value -= 1;
+    if (lifted) liftedLocks.value -= 1;
+  };
+}
+provide(DIALOG_SCROLL_LOCK, () => holdScrollLock(false));
+const acquireLiftedScrollLock = () => holdScrollLock(true);
 
 // H5-only DOM access for the existing same-tab return-to-top action.
 function chassisScrollDom(): HTMLElement | null {
@@ -495,14 +516,21 @@ const statusBarHeight = computed(() => {
 });
 const HEADER_H = 56;
 // Preserve the existing floor clearance while the navigation rail changes height.
-const TABBAR_CLEARANCE = 36; // HomeIndicator (22) + 14px gap, in addition to the responsive rail height.
-const SUB_BOTTOM = 40; //  home indicator (~22) + 18 breathing (was 26)
+// Gaps above the home-indicator spacer (var(--nx-tray-bottom): 22px, more above Android's three buttons).
+const TABBAR_CLEARANCE = 14; // in addition to the responsive rail height
+const SUB_BOTTOM = 18;
 const contentTop = computed(() => statusBarHeight.value + (isTabRoute.value ? HEADER_H : navHeaderH.value));
 const showFloatingSupport = computed(() => isTabRoute.value && ['home', 'earn', 'team'].includes(activeTab.value));
-// Let the last page action scroll fully above the floating support shortcut.
+// The floating payment bar writes its measured height here (0 while hidden); this side only reads it (user 2026-11-24).
+const paymentBarHeight = ref(0);
+provide(PAYMENT_BAR_HEIGHT_KEY, paymentBarHeight);
+const paymentBarClearance = computed(() => (paymentBarHeight.value > 0 ? paymentBarHeight.value + 12 : 0));
+// The support shortcut moves up above the bar while it shows, and back when it closes.
+const supportLift = computed(() => (showFloatingSupport.value ? paymentBarClearance.value : 0));
+// Let the last page action scroll fully above the floating support shortcut and the payment bar.
 const contentBottom = computed(() => isTabRoute.value
-  ? `calc(var(--nx-tabbar-height, 56px) + ${TABBAR_CLEARANCE + (showFloatingSupport.value ? 60 : 0)}px)`
-  : `${SUB_BOTTOM}px`);
+  ? `calc(var(--nx-tabbar-height, 56px) + var(--nx-tray-bottom) + ${TABBAR_CLEARANCE + (showFloatingSupport.value ? 60 : 0) + paymentBarClearance.value}px)`
+  : `calc(var(--nx-tray-bottom) + ${SUB_BOTTOM + paymentBarClearance.value}px)`);
 // ── 待支付浮动条的落位 ──
 // 浮动条永远占 chrome 之下自己的一条带(top = contentTop + 8),页面内容整体下让 PENDING_BAR_INSET,
 // 任何页都不被盖住:tab 页 / useSetPageHeader 子页的 chassis 头在带之上;用 sub-page-header(内容内
@@ -592,6 +620,10 @@ import GlassSegments from "@/components/glass-segments.vue";
 
 const chassisHostId = `nx-chassis-host-${getCurrentInstance()!.uid}`;
 const pageVisible = ref(true);
+const canPullRefresh = computed(() => pageVisible.value && props.hostVisible && scrollLocks.value === 0);
+watch(canPullRefresh, (available, _previous, onCleanup) => {
+  if (available) onCleanup(registerVisiblePullRefresh());
+}, { immediate: true });
 const scrollVisit = ref(0);
 const pageVisit = ref(0);
 watch(() => props.scrollLoadKey, () => { scrollVisit.value++; }, { flush: "sync" });
@@ -614,8 +646,7 @@ function receiveChassisScrolling(value: boolean) {
   scrolling.value = value;
 }
 function receiveChassisRefresh(visit: string) {
-  if (pageVisible.value && props.hostVisible && visit === chromeConfiguration.value.visit
-    && scrollLocks.value === 0 && !refresh.isRefreshing) void refresh.refresh();
+  if (canPullRefresh.value && visit === chromeConfiguration.value.visit && !refresh.isRefreshing) void refresh.refresh();
 }
 defineExpose({ receiveNativeScrollLoadMore, receiveChassisScrolling, receiveChassisRefresh });
 declare const chromeView: { update(value: import("@/lib/liquid-glass-view").ChassisConfiguration): void };
@@ -695,7 +726,7 @@ export default chassisView;
   place-items: center;
   transition: transform 100ms cubic-bezier(.2,.8,.2,1);
 }
-.nx-nav-glass > svg { position: relative; z-index: 1; }
+.nx-nav-glass > svg, .nx-nav-glass > .nx-native-svg { position: relative; z-index: 1; }
 .nx-nav-titlewrap {
   position: relative;
   z-index: 1;
@@ -839,14 +870,18 @@ export default chassisView;
   overflow-x: hidden;
   overscroll-behavior-y: contain;
 }
-/* An open dialog keeps the page under its mask still. iOS WebKit stacks a fixed dialog mounted
-   inside this scroller with the scroller itself, below the header (100) and the tab bar (30)
-   whatever its own z-index; raising the scroller puts every in-page dialog's mask over the chrome.
-   785 also keeps in-page dialogs above the milestone celebration (780), as on other engines, while
-   chassis sheets (790+) and the global overlay host stay above them. */
+/* An open dialog keeps the page under its mask still. */
 .nx-content--locked {
-  z-index: 785;
   overflow-y: hidden;
+}
+/* A dialog mounted inside this scroller: iOS WebKit stacks it with the scroller itself, below the
+   header (100), the tab bar (30) and the bottom trays (36) whatever its own z-index; raising the
+   scroller puts its mask over the chrome. 785 also keeps it above the milestone celebration (780),
+   as on other engines, while chassis sheets (790+) and the global overlay host stay above it.
+   Only these dialogs lift it: under a dialog outside the scroller (#pageFixed, the global overlay
+   host) the page content stays below the trays' glass, and their own mask covers both (04 §4.0). */
+.nx-content--lifted {
+  z-index: 785;
 }
 /* hide scrollbar (match the prototype's no-scrollbar utility) */
 .nx-content::-webkit-scrollbar {
@@ -930,7 +965,7 @@ export default chassisView;
 .nx-header { height:56px;padding-inline:16px; }
 .nx-header__r { gap:8px;padding:0; }
 .nx-icon-btn { isolation:isolate;border-radius:50%; }
-.nx-icon-btn > svg { position:relative;z-index:1; }
+.nx-icon-btn > svg, .nx-icon-btn > .nx-native-svg { position:relative;z-index:1; }
 .nx-header-scan-icon { position:relative;z-index:1;display:flex;align-items:center;justify-content:center; }
 @media (max-width:374px) {
   .nx-header__l { width:124px; height:43px; }

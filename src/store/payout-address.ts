@@ -1,12 +1,13 @@
 import { defineStore } from "pinia";
+import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { computed, onScopeDispose, ref } from "vue";
 import { apiRuntimeConfig, payoutAddressApi, payoutAddressServerEnabled } from "@/api/runtime";
 import type { ApiRuntimeConfig } from "@/api/runtime-config";
-import {
-  payoutAddressEpochMs,
-  type PayoutAddressNetwork,
-  type PayoutAddressProvenance,
-  type PayoutAddressSnapshot,
+import type {
+  PayoutAddressNetwork,
+  PayoutAddressProvenance,
+  PayoutAddressRow,
+  PayoutAddressSnapshot,
 } from "@/api/payout-address-api";
 import type { ChainDepositChannel } from "./types";
 import { normalizeAccountKey } from "./account-cloud";
@@ -18,6 +19,7 @@ import { useConfig } from "./config";
 import { recordWithdrawAddressUse } from "./risk-identity";
 import { postMoneyBillsOnce } from "@/lib/money-receipt";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
+import { isTransientReadFailure } from "@/lib/remote-read-failure";
 import { subscribeRuntimeRevision } from "@/api/order-api";
 import { occupiesWithdrawalSlot } from "./withdrawal-arrival-core";
 import {
@@ -63,25 +65,29 @@ export interface PayoutAddressServerClock {
 export type PayoutAddressChangeBlockReason = PayoutChangeBlockReason | "time-unknown";
 export type PayoutAddressReadStatus = "idle" | "loading" | "error" | "ready";
 
+function remoteNetworkState(row: PayoutAddressRow): NetworkPayoutState {
+  const { createdAtEpochMs: createdAt, effectiveAtEpochMs: effectiveAt } = row;
+  return {
+    current: {
+      address: row.address,
+      addedAt: createdAt,
+      effectiveAt,
+      // Compatibility-imported addresses carry an effective time no later than their
+      // import row; user-managed addresses always have a future effective time.
+      source: effectiveAt <= createdAt ? "migrated" : "user",
+    },
+    history: [],
+    freezeUntil: row.changePending ? effectiveAt : null,
+    nextChangeAt: row.nextChangeAllowedAtEpochMs,
+  };
+}
+
 function remoteBook(snapshot: PayoutAddressSnapshot): PayoutAddressBook {
   const result = emptyBook();
   for (const row of snapshot.addresses) {
     const network = PAYOUT_NETWORKS.find((candidate) => TO_SERVER_NETWORK[candidate] === row.network);
-    if (!network) continue;
-    const createdAt = payoutAddressEpochMs(row.createdAt)!;
-    const effectiveAt = payoutAddressEpochMs(row.effectiveAt)!;
-    result[network] = {
-      current: {
-        address: row.address,
-        addedAt: createdAt,
-        // Compatibility-imported addresses carry an effective time no later than their
-        // import row; user-managed addresses always have a future effective time.
-        source: effectiveAt <= createdAt ? "migrated" : "user",
-      },
-      history: [],
-      freezeUntil: row.changePending ? effectiveAt : null,
-      nextChangeAt: payoutAddressEpochMs(row.nextChangeAllowedAt),
-    };
+    if (!network || !isVisibleUsdtNetwork(network)) continue;
+    result[network] = remoteNetworkState(row);
   }
   return result;
 }
@@ -185,6 +191,7 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
 
   function applyRemoteSnapshot(snapshot: PayoutAddressSnapshot, scope: PayoutRemoteRequest) {
     book.value = remoteBook(snapshot);
+    remoteDisplayAvailable.value = true;
     remoteProvenance.value = snapshot;
     remoteChangeCooldownDays.value = snapshot.changeCooldownDays;
     remoteEffectiveDelayHours.value = snapshot.effectiveDelayHours;
@@ -202,10 +209,12 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
 
   type PayoutRemoteRequest = RemoteAccountRequest & { apiOrigin: ApiRuntimeConfig };
   const remoteReadState = ref<{ scope: PayoutRemoteRequest; status: PayoutAddressReadStatus } | null>(null);
+  const remoteDisplayAvailable = ref(false);
   let remoteReadInFlight: { scope: PayoutRemoteRequest; promise: Promise<boolean> } | null = null;
 
   function clearRemoteSnapshot() {
     book.value = emptyBook();
+    remoteDisplayAvailable.value = false;
     remoteChangeCooldownDays.value = null;
     remoteEffectiveDelayHours.value = null;
     remoteProvenance.value = null;
@@ -236,6 +245,11 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
     return new Error("PAYOUT_ADDRESS_ACCOUNT_SCOPE_CHANGED");
   }
 
+  function markRemoteReadError(scope: PayoutRemoteRequest, keepDisplay: boolean) {
+    if (!keepDisplay) remoteDisplayAvailable.value = false;
+    remoteReadState.value = { scope, status: "error" };
+  }
+
   /** Remote mode is fail-closed: only a validated server snapshot may populate the book.
    *  权威不可达自吞返 false(resilience 门);被更新调用顶替(superseded)不是失败事实,返 true。 */
   function refreshRemote(): Promise<boolean> {
@@ -251,16 +265,16 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
         const snapshot = await payoutAddressApi.list();
         if (version !== remoteLoadVersion || !scopeIsCurrent(request)) return true;
         if (!runtimeProvenanceValid(snapshot)) {
-          remoteReadState.value = { scope: request, status: "error" };
+          markRemoteReadError(request, false);
           return false;
         }
         applyRemoteSnapshot(snapshot, request);
         return true;
-      } catch {
+      } catch (cause) {
         // A stale failure belongs to the previous account/request and must not
         // surface an error or clear the current account's canonical state.
         if (version !== remoteLoadVersion || !scopeIsCurrent(request)) return true;
-        remoteReadState.value = { scope: request, status: "error" };
+        markRemoteReadError(request, isTransientReadFailure(cause));
         return false;
       }
     }).finally(() => {
@@ -274,8 +288,10 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
   // prepareProductCatalog also notifies API-origin changes through this channel.
   // Catalog publications/failures do not change the address book's authority:
   // keep both the snapshot and any in-flight read when its scope is still current.
-  onScopeDispose(subscribeRuntimeRevision(() => {
-    if (!payoutAddressServerEnabled || !remoteReadState.value || scopeIsCurrent(remoteReadState.value.scope)) return;
+  onScopeDispose(subscribeRuntimeRevision((_scope, reason) => {
+    if (!payoutAddressServerEnabled || !remoteReadState.value) return;
+    if (reason !== "authority" && scopeIsCurrent(remoteReadState.value.scope)) return;
+    remoteReadInFlight = null;
     clearRemoteSnapshot();
     void refreshRemote();
   }));
@@ -304,37 +320,35 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
     if (!payoutAddressServerEnabled) throw new Error("PAYOUT_ADDRESS_SERVER_DISABLED_IN_SANDBOX");
     const request = requestScope();
     if (!isChainAddressValid(input.network, input.address)) throw new Error("PAYOUT_ADDRESS_FORMAT_INVALID");
-    let saved: Awaited<ReturnType<typeof payoutAddressApi.save>>;
+    let row: PayoutAddressRow | null;
     try {
-      saved = await payoutAddressApi.save({
+      row = await payoutAddressApi.save({
         network: TO_SERVER_NETWORK[input.network],
         address: input.address.trim(),
         challengeNo: input.challengeNo,
         code: input.code,
         idempotencyKey: input.idempotencyKey,
       });
-      if (!scopeIsCurrent(request)) throw scopeChangedError();
-      if (!runtimeProvenanceValid(saved)) throw new Error("PAYOUT_ADDRESS_PROVENANCE_INVALID");
     } catch (cause) {
       if (!scopeIsCurrent(request)) throw scopeChangedError();
       throw cause;
     }
-    // save 是动作路径:服务端已收单但回读失败必须冒给调用方(rebind 页 catch 展示错误)。
-    // 🔴 readback 直读服务端,不复用 refreshRemote(z6 审计 P1:并发后台刷新抢 version 会让
-    //    superseded→true 造成假成功)。readback 在写之后、单调最新:++version 作废一切
-    //    在飞旧读后直接应用。
-    let snapshot: Awaited<ReturnType<typeof payoutAddressApi.list>>;
-    try {
-      snapshot = await payoutAddressApi.list();
-      if (!scopeIsCurrent(request)) throw scopeChangedError();
-    } catch {
-      if (!scopeIsCurrent(request)) throw scopeChangedError();
-      throw new Error("PAYOUT_ADDRESS_READBACK_UNAVAILABLE");
-    }
-    remoteLoadVersion += 1;
     if (!scopeIsCurrent(request)) throw scopeChangedError();
-    if (!runtimeProvenanceValid(snapshot)) throw new Error("PAYOUT_ADDRESS_PROVENANCE_INVALID");
-    applyRemoteSnapshot(snapshot, request);
+
+    // The write is final. Start a fresh list read for action readiness and let
+    // the existing read recovery handle any failure after the save.
+    remoteReadInFlight = null;
+    void refreshRemote();
+    const savedAddress = row !== null && row.network === TO_SERVER_NETWORK[input.network]
+      && runtimeProvenanceValid(row) && isChainAddressValid(input.network, row.address)
+      ? remoteNetworkState(row)
+      : null;
+    const addressBook = remoteDisplayAvailable.value ? book.value : emptyBook();
+    book.value = {
+      ...addressBook,
+      [input.network]: savedAddress ?? emptyNetworkState(),
+    };
+    if (savedAddress) remoteDisplayAvailable.value = true;
   }
 
   /** 账号切换重绑:装载该账号的地址簿(防跨账号继承地址与历史)。 */
@@ -354,12 +368,18 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
 
   /** 单网络状态(缺省网络回落空态,不抛)。 */
   function stateFor(network: ChainDepositChannel): NetworkPayoutState {
-    return book.value[network] ?? emptyNetworkState();
+    return (isVisibleUsdtNetwork(network) ? book.value[network] : undefined) ?? emptyNetworkState();
   }
 
   /** 当前地址(null = 未设置 → 提现页空态引导卡)。 */
   function currentFor(network: ChainDepositChannel) {
     return stateFor(network).current;
+  }
+
+  /** The withdrawal page can display the last valid address during a temporary read failure. */
+  function displayCurrentFor(accountKey: string, network: ChainDepositChannel) {
+    if (payoutAddressServerEnabled && (!remoteDisplayAvailable.value || readStatusFor(accountKey) === "idle")) return null;
+    return currentFor(network);
   }
 
   /** 喂风控判定的绑定快照(加工在 core 的 eligibilityBindingFor,行为哨兵覆盖)。 */
@@ -368,7 +388,7 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
   }
 
   /** 任一网络已设地址(钱包面「管理」入口态)。 */
-  const hasAnyAddress = computed(() => PAYOUT_NETWORKS.some((network) => book.value[network]?.current));
+  const hasAnyAddress = computed(() => PAYOUT_NETWORKS.some((network) => currentFor(network)));
 
   /** 更换前的禁止动作判定(null = 可更换;页面与提交动作共用同一判据)。 */
   function changeBlockReason(
@@ -493,6 +513,7 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
     hasAnyAddress,
     stateFor,
     currentFor,
+    displayCurrentFor,
     bindingFor,
     changeBlockReason,
     addAddress,

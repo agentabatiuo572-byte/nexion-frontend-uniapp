@@ -41,15 +41,15 @@
               <text class="block" :style="memberSinceStyle">{{ memberSinceText }}</text>
             </view>
             <view class="shrink-0">
-              <VBadge v-if="myRank !== null" :v="myRank" size="md" />
-              <text v-else class="font-mono-tabular" :style="miniValueStyle">V—</text>
+              <VBadge v-if="myRank !== null && !visibility.hidden" :v="myRank" size="md" />
+              <text v-else class="font-mono-tabular" :style="miniValueStyle">{{ visibility.hidden ? visibility.mask("") : "V—" }}</text>
             </view>
           </view>
 
           <!-- variant hero stat -->
           <view v-if="variant === 'earnings'" style="margin-top: var(--ui-space-inset)">
             <text class="block font-mono-tabular" :style="heroKickerStyle('var(--v5-brand)')">{{ t.proof.totalEarned }}</text>
-            <text class="block font-display tabular-nums" :style="heroBigStyle">${{ earningsTotalText }}</text>
+            <text class="block font-display tabular-nums" :style="heroBigStyle">{{ visibility.hidden ? "" : "$" }}{{ visibility.mask(earningsTotalText) }}</text>
           </view>
           <view v-else-if="variant === 'streak'" style="margin-top: var(--ui-space-inset)">
             <text class="block font-mono-tabular" :style="heroKickerStyle('var(--v5-brand-2)')">{{ t.proof.longestStreak }}</text>
@@ -63,7 +63,7 @@
             <text class="block font-mono-tabular" :style="heroKickerStyle('var(--v5-brand-2)')">{{ t.proof.teamReach }}</text>
             <view class="flex items-baseline" style="margin-top: 4px; gap: 6px">
               <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand-2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
-              <text class="font-display tabular-nums" :style="heroBigInlineStyle">{{ totalMembers === null ? "—" : totalMembers }}</text>
+              <text class="font-display tabular-nums" :style="heroBigInlineStyle">{{ visibility.mask(totalMembers === null ? "—" : totalMembers) }}</text>
             </view>
           </view>
 
@@ -79,7 +79,7 @@
             </view>
             <view :style="miniStatStyle">
               <text class="block" :style="miniLabelStyle">{{ topPctLabel }}</text>
-              <text class="block font-display tabular-nums" :style="miniValueSmallStyle">{{ topPctText }}</text>
+              <text class="block font-display tabular-nums" :style="miniValueSmallStyle">{{ visibility.mask(topPctText) }}</text>
             </view>
           </view>
 
@@ -87,7 +87,7 @@
           <view style="margin-top: var(--ui-space-inline)">
             <text class="block font-mono-tabular" :style="chipsLabelStyle">{{ t.proof.achievementsRow }}</text>
             <view class="flex" style="gap: 6px; flex-wrap: wrap">
-              <text class="inline-block font-mono-tabular" :style="chipStyle('var(--v5-brand)')">{{ vRankChip }}</text>
+              <text class="inline-block font-mono-tabular" :style="chipStyle('var(--v5-brand)')">{{ visibility.mask(vRankChip) }}</text>
               <text v-if="longestOrCurrent !== null && longestOrCurrent > 0" class="inline-block font-mono-tabular" :style="chipStyle('var(--v5-brand-2)')">{{ streakChip }}</text>
               <text v-if="onlineDevices !== null && onlineDevices > 0" class="inline-block font-mono-tabular" :style="chipStyle('var(--v5-tech-cyan)')">{{ devicesChip }}</text>
               <text class="inline-block font-mono-tabular" :style="chipStyle('var(--v5-warning)')">{{ daysActiveChip }}</text>
@@ -204,6 +204,7 @@ import { buildShareLink, copyText as copyToClipboard } from "@/lib/share";
 import { displayNickname } from "@/lib/brand-copy";
 import { isDeviceOnline } from "@/lib/hashpower";
 import { useVRank } from "@/store/v-rank";
+import { useDataVisibility } from "@/store/data-visibility";
 import { rankTitle } from "@/lib/v-rank-copy";
 import { useLocaleStore } from "@/store/locale";
 import { useConfig } from "@/store/config";
@@ -217,6 +218,7 @@ import { proofPosterText } from "@/lib/proof-poster-values";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { isTransientReadFailure } from "@/lib/remote-read-failure";
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
+import { canvasFontStack, canvasFontsReady } from "@/lib/canvas-font";
 
 type Variant = "earnings" | "streak" | "network";
 const VARIANTS: Variant[] = ["earnings", "streak", "network"];
@@ -225,6 +227,7 @@ const t = useT();
 const app = useApp();
 const profile = useProfile();
 const vRank = useVRank();
+const visibility = useDataVisibility();
 const locale = useLocaleStore();
 const config = useConfig();
 const recoveryCopy = computed(() => proofRecoveryCopyFor(locale.code));
@@ -376,6 +379,7 @@ const shareText = computed(() => {
     return longestOrCurrent.value === null
       ? fmt(copy.shareIntro, { link })
       : fmt(copy.shareStreak, { days: longestOrCurrent.value, link });
+  if (visibility.hidden) return fmt(copy.shareIntro, { link });
   if (variant.value === "network")
     return totalMembers.value === null
       ? fmt(copy.shareIntro, { link })
@@ -387,7 +391,7 @@ const shareText = computed(() => {
 
 // ── derived labels ──
 const memberSinceText = computed(() => fmt(t.value.proof.memberSince, { m: joined.value }));
-const topPctLabel = computed(() => topPct.value === null ? t.value.proof.topPctUnavailable : t.value.proof.topPct.replace("{n}", String(topPct.value)));
+const topPctLabel = computed(() => topPct.value === null || visibility.hidden ? t.value.proof.topPctUnavailable : t.value.proof.topPct.replace("{n}", String(topPct.value)));
 const vRankChip = computed(() => myRank.value === null ? "V—" : fmt(t.value.proof.badges.vRank, { n: String(myRank.value), title: rankTitle(myRank.value, locale.code, vRank.ladder) }));
 const streakChip = computed(() => fmt(t.value.proof.badges.streak, { n: String(longestOrCurrent.value ?? "—") }));
 const devicesChip = computed(() => fmt(t.value.proof.badges.devices, { n: String(onlineDevices.value ?? "—") }));
@@ -399,12 +403,13 @@ function beginProofAction(): (() => boolean) | null {
   const request = remoteRequest;
   const snapshot = remoteSnapshot.value;
   const link = referralLink.value;
+  const hidden = visibility.hidden;
   const expectedAccount = app.accountKey;
   const expectedBinding = app.accountBindingEpoch;
   const accountScope = captureAccountScope();
   const runScope = captureRuntimeRevision();
   return () => remoteMounted && proofReady.value && request === remoteRequest
-    && snapshot === remoteSnapshot.value && link === referralLink.value
+    && snapshot === remoteSnapshot.value && link === referralLink.value && hidden === visibility.hidden
     && expectedAccount === app.accountKey && expectedBinding === app.accountBindingEpoch
     && isCurrentAccountScope(accountScope) && isCurrentRuntimeRevision(runScope);
 }
@@ -487,9 +492,12 @@ async function drawProofPoster(): Promise<void> {
     success: image => image.path ? resolve(image.path) : reject(new Error("PROOF_LOGO_EMPTY")),
     fail: reject,
   }));
+  await canvasFontsReady(`${JSON.stringify(t.value.proof)} ${profileName.value} ${memberSinceText.value} 0123456789`);
   return new Promise((resolve, reject) => {
     try {
       const ctx = uni.createCanvasContext("proofPosterCanvas");
+      // The family stays for the whole poster; each line below only changes the size.
+      ctx.font = `normal 400 24px ${canvasFontStack()}`;
       ctx.setFillStyle("#0b0b0b");
       ctx.fillRect(0, 0, POSTER_WIDTH, POSTER_HEIGHT);
       ctx.drawImage(logoPath, 72, 40, 356, 123);
@@ -517,7 +525,7 @@ async function drawProofPoster(): Promise<void> {
       ctx.setFontSize(24);
       ctx.fillText(`${t.value.proof.activeDays}: ${proofPosterText(activeDays.value)}`, 124, 660);
       ctx.fillText(`${t.value.proof.devices}: ${proofPosterText(onlineDevices.value)}`, 124, 706);
-      ctx.fillText(`${t.value.proof.teamMembers}: ${proofPosterText(totalMembers.value)}`, 124, 752);
+      ctx.fillText(`${t.value.proof.teamMembers}: ${visibility.mask(proofPosterText(totalMembers.value))}`, 124, 752);
 
       drawPosterQr(ctx, 634, 438, 300);
       ctx.setFillStyle("#b7ff3c");
@@ -549,8 +557,8 @@ function posterMetricValue(): string {
   if (variant.value === "streak") return longestOrCurrent.value === null
     ? t.value.proof.valueUnavailable
     : `${proofPosterText(longestOrCurrent.value)} ${t.value.proof.daysShort}`;
-  if (variant.value === "network") return proofPosterText(totalMembers.value);
-  return `${earningsTotalText.value}`;
+  if (variant.value === "network") return visibility.mask(proofPosterText(totalMembers.value));
+  return visibility.mask(earningsTotalText.value);
 }
 
 function drawPosterQr(ctx: UniApp.CanvasContext, x: number, y: number, size: number) {

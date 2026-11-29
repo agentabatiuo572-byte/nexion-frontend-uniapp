@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { installTabSnapshotLifecycle, forgetTabSnapshotAccount, advanceTabSnapshotClock } from "@/lib/tab-first-screen-snapshot";
 import { runPassiveTabRead } from "@/lib/passive-tab-read";
-import { refreshActivePage } from "@/lib/active-page-refresh";
+import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
+import { hasVisiblePullRefresh, refreshActivePage } from "@/lib/active-page-refresh";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { appDeviceOffline, appReadForeground, appReadOnline, documentReadVisible, foregroundReadAllowed } from "@/lib/foreground-read";
 import { formatAmount } from "@/lib/amount-display";
 import { acceptNativeOAuthReturn } from "@/auth/oauth-browser-return";
 import { installNativePush, refreshNativePush, flushNativePushClick, showJPushPrivacyPrompt } from "@/services/native-push";
 // #ifdef APP-PLUS
+import { refreshNativeRankFxFlags } from "@/lib/native-rank-fx";
 import { checkUpdate, guardUpdate, installUpdateGuard } from "@/services/native-update";
 // #endif
 import { navReset } from "@/lib/route";
+// #ifdef APP-PLUS
+import { navReplace } from "@/lib/route";
+import { pendingTrialTopupHref } from "@/lib/trial-topup-return";
+// #endif
 import { logicalNativePage } from "@/lib/native-tab-navigation";
 import { ApiError } from "@/api/errors";
 import { reportNativeSessionStage, reportNativeSessionTiming } from "@/api/native-session-storage";
@@ -26,10 +33,17 @@ import {
   trialReservesSlotNow,
 } from "@/store/free-trial";
 import { useTrialConfig } from "@/store/trial-config";
+import { useDataVisibility } from "@/store/data-visibility";
+import { useTrialCheckout } from "@/store/trial-checkout";
+import { useTrialPurchaseResult } from "@/store/trial-purchase-result";
+import { useTrialDetailCopy } from "@/i18n/trial-detail";
+import { useTrialPurchaseCopy } from "@/i18n/trial-purchase";
+import { trialExternalRequote } from "@/api/purchase-payment-api";
+import { trialDeviceNeedsReselection, trialPurchaseReasonMessage } from "@/lib/trial-purchase-reason";
 import { useBills } from "@/store/bills";
 import { postMoneyBill, postMoneyBillsOnce, postReceiptForAccount, type ReceiptDraft } from "@/lib/money-receipt";
 import { withdrawalBillDrafts } from "@/lib/withdrawal-bill-drafts";
-import { tickOrders } from "@/store/orders";
+import { tickOrders, useOrders } from "@/store/orders";
 import { useMilestones, nextUnfired } from "@/store/milestones";
 import { useQuest, type QuestTaskId } from "@/store/quest";
 import { hasPersistedServerAuthenticatedAccountTrace, readPersistedServerAuthenticatedAccountId, useAuth } from "@/store/auth";
@@ -46,14 +60,14 @@ import {
   normalizeRoute,
   routeFromH5Location,
 } from "@/lib/static-review-routes";
-import { isPublicAuthRoute } from "@/lib/auth-route-visibility";
+import { isPublicAuthRoute, isPublicReadingRoute } from "@/lib/auth-route-visibility";
 import { currentPublicPromotionRoute } from '@/lib/promotion-public-route';
 import { resolveBootstrapAccountKey } from "@/lib/bootstrap-account-key";
 import { resolveRetiredRoute } from "@/lib/retired-route-migrations";
 import { rebindAccountScopedStores } from "@/lib/account-scope";
 import { useConfig } from "@/store/config";
 import { useGenesisConfig } from "@/store/genesis-config";
-import { refreshEarningsReleaseStatus } from "@/store/earning-release";
+import { ensureEarningsReleaseStatus } from "@/store/earning-release";
 import {
   configureBehaviorAnalyticsContext,
   pauseBehaviorAnalytics,
@@ -72,13 +86,14 @@ import {
 } from "@/api/runtime";
 import { refreshBusinessCalendar } from "@/lib/business-calendar-sync";
 import { completeSignIn } from "@/auth/complete-sign-in";
+import { sessionEndReason } from "@/auth/session-end";
 import { maintainRemoteSession } from "@/auth/remote-session-maintenance";
 import { preserveRouteDuringSessionRestore } from '@/auth/session-restore-route';
-import { prepareProductCatalog, refreshProductCatalog } from "@/store/product-catalog";
+import { prepareProductCatalog, productCatalogLanguageReadFailed, productCatalogRetryAt, refreshProductCatalog, refreshProductCatalogLanguage } from "@/store/product-catalog";
 import { installKeyboardActivation } from "@/lib/a11y-activate";
 import { installFieldNaming } from "@/lib/a11y-field-label";
-import { refreshEarnConfig } from "@/store/earn-config";
-import { refreshServerProductPhase } from "@/store/server-product-phase";
+import { ensureEarnConfig } from "@/store/earn-config";
+import { ensureServerProductPhase, refreshServerProductPhase, serverProductPhaseState } from "@/store/server-product-phase";
 import { useI18nRuntime } from "@/store/i18n-runtime";
 import { useLocaleStore } from "@/store/locale";
 import { useMarket } from "@/store/market";
@@ -335,7 +350,7 @@ function showTrialNotices(before: ReturnType<typeof useFreeTrial>["status"], now
     }
   } else if (st.status === "grace" && st.graceEndsAt !== null) {
     const left = remainingMs(nowMs);
-    const credit = formatAmount(liveShadowUSD(nowMs));
+    const credit = useDataVisibility().mask(formatAmount(liveShadowUSD(nowMs)));
     if (!urgencyFired.grace1h && left > 0 && left <= URGENCY_1H_MS) {
       urgencyFired.grace1h = true;
       urgencyFired.grace24h = true; // don't double-push inside the last hour
@@ -363,16 +378,27 @@ function stopTrialPoll() {
 }
 
 const IDLE_READ_MS = 30 * 60_000;
-const trialReadRoutes = new Set(["pages/index/index", "pages/earn/earn", "pages/me/me", "pages/me/devices", "pages/me/trial"]);
+const trialReadRoutes = new Set(["pages/index/index", "pages/earn/earn", "pages/me/devices", "pages/me/trial",
+  "pages/me/me", "pages/store/store", "pages/store/detail"]);
 let scheduledReadBinding = "";
 let idleReadOffset = 0;
 let lastIdleSlot = 0;
 let trialExpiryAttempt = "";
 let lastTrialNoticeEpoch = -1;
 let lastTrialNoticeStatus: ReturnType<typeof useFreeTrial>["status"] = "none";
+// #ifdef APP-PLUS
+let nativeTrialTopupRestored = false;
+let nativeTrialTopupReadPending = false;
+// #endif
 
 function refreshVisibleResource(route: string) {
-  if (trialReadRoutes.has(route)) void useFreeTrial().refreshVisible();
+  if (trialReadRoutes.has(route)) {
+    const trial = useFreeTrial();
+    // Visible recovery already owns failed reads on these pages and in the claim sheet.
+    if (useTrialClaimSheet().open || trial.lastReadFailed
+      || (route === "pages/me/trial" && trial.authorityIncomplete)) return;
+    void trial.refreshVisible(false, route === "pages/me/devices");
+  }
   else if (route === "pages/me/wallet-bills") void refreshActivePage(route);
   else if (route === "pages/me/notifications" && useMessageDrawer().section === "notifications") {
     const notifications = useNotifications();
@@ -387,6 +413,22 @@ function runScheduledReads(route: string, reconnected = false) {
   if (!canRefreshRemoteAccount(auth) || app.accountKey !== auth.accountId) return;
   const binding = `${app.accountKey}:${app.accountBindingEpoch}`;
   const resumed = binding !== scheduledReadBinding;
+  // #ifdef APP-PLUS
+  if (route !== "pages/index/index") nativeTrialTopupRestored = true;
+  if (!nativeTrialTopupRestored && !nativeTrialTopupReadPending && (resumed || reconnected)) {
+    nativeTrialTopupReadPending = true;
+    const accountKey = app.accountKey, accountEpoch = app.accountBindingEpoch;
+    const current = () => !nativeTrialTopupRestored && app.accountKey === accountKey && app.accountBindingEpoch === accountEpoch
+      && readCurrentRoute() === "pages/index/index" && foregroundReadAllowed();
+    void pendingTrialTopupHref(accountKey, current).then(href => {
+      if (!current()) return;
+      nativeTrialTopupRestored = true;
+      if (href) void navReplace(href);
+    }).catch(() => {
+      // The next foreground or reconnect read can recover this saved return.
+    }).finally(() => { nativeTrialTopupReadPending = false; });
+  }
+  // #endif
   const now = Date.now();
   if (resumed) {
     let hash = 2166136261;
@@ -459,11 +501,94 @@ function installForegroundReadSignals() {
     if (!remoteApiEnabled) return;
     if (allowed) {
       if (!wasAllowed && canRunBusinessLoops()) maintainRemoteSession(true);
-      runScheduledReads(readCurrentRoute(), online && !wasOnline);
+      const reconnected = online && !wasOnline;
+      if (reconnected) {
+        // #ifdef APP-PLUS
+        refreshNativePush();
+        // #endif
+        const locale = useLocaleStore().code;
+        const i18n = useI18nRuntime();
+        // A failed resource already has a reconnect retry in useAutoRecovery.
+        if (!serverProductPhaseState.retryableError) void refreshServerProductPhase(true);
+        if (!i18n.retryableError[locale]) void i18n.refresh(locale, true);
+      }
+      runScheduledReads(readCurrentRoute(), reconnected);
     } else {
       scheduledReadBinding = "";
       stopBusinessLoops();
     }
+  });
+}
+
+if (remoteApiEnabled) {
+  const trial = useFreeTrial();
+  const trialCheckout = useTrialCheckout();
+  const trialResults = useTrialPurchaseResult();
+  const trialDetailCopy = useTrialDetailCopy();
+  const trialPurchaseCopy = useTrialPurchaseCopy();
+  watch(() => trial.displayState, state => { if (state) trialCheckout.adoptAuthority(state); });
+  watch(() => trial.confirmedCancelClaimNo, claimNo => {
+    if (!claimNo) return;
+    toast.info(useT().value.trial.toastCancelled);
+    void useApp().refreshRemoteFleet();
+  });
+  watch(() => trial.confirmedCancelDenial, reason => {
+    if (!reason) return;
+    const t = useT().value;
+    toast.warn(reason === "payment-in-progress" ? trialDetailCopy.value.cancelLocked
+      : reason === "not-cancellable" ? t.trial.endedTitle : t.security.opFailed);
+  });
+  useAutoRecovery({
+    failed: () => trial.lifecycleReadbackPending,
+    retry: () => trial.recoverLifecycleCommand(),
+    repeatMs: 30_000,
+    quiet: true,
+  });
+  useAutoRecovery({
+    failed: () => trialCheckout.outcome.status === "processing" || trial.legacyReadbackPending,
+    retry: () => Promise.all([trial.recoverLegacyConversion(), trialCheckout.readSubmission()]),
+    repeatMs: 15_000,
+    quiet: true,
+  });
+  watch(() => trialResults.outsidePage, results => {
+    const app = useApp(), epoch = app.accountBindingEpoch;
+    for (const result of results) {
+      const key = trialResults.resultKey(result);
+      if (trialResults.wasDelivered(key)) continue;
+      if (result.status === "settled") {
+        toast.success(trialPurchaseCopy.value.resultTitle);
+        trialResults.announceOrder(result.orderNo);
+        void useOrders().reconcileRemoteOrder(result.orderNo, () => app.accountBindingEpoch === epoch).catch(() => {});
+      } else {
+        const t = useT().value;
+        const reason = trialExternalRequote(result.reason) ? t.store.coTrialQuoteChanged
+          : trialDeviceNeedsReselection(result.reason) ? trialDetailCopy.value.deviceGone
+          : trialPurchaseReasonMessage(t, result.reason, useLocaleStore().code) ?? trialPurchaseCopy.value.coPurchaseUnavailable;
+        toast.warn(reason);
+        trialResults.consume(key, true);
+      }
+    }
+  }, { flush: "post" });
+  const repeatWithoutPull = () => !hasVisiblePullRefresh();
+  useAutoRecovery({
+    failed: () => productCatalogLanguageReadFailed.value,
+    retry: refreshProductCatalogLanguage,
+    retryNotBefore: productCatalogRetryAt,
+    repeatMs: 30_000,
+    repeatWhile: repeatWithoutPull,
+    quiet: true,
+  });
+  useAutoRecovery({
+    failed: () => serverProductPhaseState.retryableError,
+    retry: () => refreshServerProductPhase(true),
+    repeatMs: 30_000,
+    repeatWhile: repeatWithoutPull,
+  });
+  useAutoRecovery({
+    failed: () => useI18nRuntime().retryableError[useLocaleStore().code] === true,
+    retry: () => useI18nRuntime().refresh(useLocaleStore().code, true),
+    repeatMs: 30_000,
+    repeatWhile: repeatWithoutPull,
   });
 }
 
@@ -573,6 +698,10 @@ function isAuthWhitelisted(route: string): boolean {
   return isPublicAuthRoute(route) || (!useAuth().isAuthenticated && currentPublicPromotionRoute(route));
 }
 
+function isBusinessRoute(route: string): boolean {
+  return isPublicReadingRoute(route) || !isAuthWhitelisted(route);
+}
+
 /**
  * A server-authenticated user has an account projection that is distinct from
  * the prototype's default shell. It is only a routing hint after a reload:
@@ -669,8 +798,7 @@ function beginServerSessionRestore(): Promise<boolean> {
       return false;
     }
     const route = readCurrentRoute();
-    // Public legal pages remain readable during cookie restoration, including
-    // their query return targets. Login/intro entries keep their usual reset.
+    // Keep the current public reading or legal page and its query during restore.
     const preserveCurrentRoute = preserveRouteDuringSessionRestore(route);
     const completed = completeSignIn({
       identity: `user:${restored.user.userId}`,
@@ -850,7 +978,7 @@ function clearInvalidRemoteSessionState(auth: ReturnType<typeof useAuth>): void 
 // against the server session endpoint; the storage event becomes an SSE/push.
 function checkSession(): boolean {
   const route = readCurrentRoute();
-  if (!route || isAuthWhitelisted(route)) return false; // flow pages exempt
+  if (!route || !isBusinessRoute(route)) return false;
   const auth = useAuth();
   if (!auth.isAuthenticated) return false; // auth guard handles unauth
   if (remoteApiEnabled) {
@@ -1108,7 +1236,7 @@ function checkQuestRoute() {
     // In formal server mode, task identity, completion facts and reward state
     // all come from the backend. A route visit only triggers a fresh readback;
     // the legacy task-code table below is never consulted.
-    void runPassiveTabRead("quest", () => useQuest().refreshRemote(), undefined, () => useQuest().remoteStatus === "ready");
+    void useQuest().ensureRemote();
     return;
   }
   const id = questIdForRoute(route);
@@ -1205,7 +1333,7 @@ function stopBusinessLoops() {
 
 function canRunBusinessLoops(): boolean {
   const route = readCurrentRoute();
-  if (!route || isAuthWhitelisted(route) || isLegalTermsGateExemptRoute(`/${route}`)) return false;
+  if (!route || !isBusinessRoute(route) || isLegalTermsGateExemptRoute(`/${route}`)) return false;
   const auth = useAuth();
   if (!auth.isAuthenticated) return false;
   // Formal App authority is the server session. The local carrier registry is
@@ -1281,13 +1409,14 @@ onLaunch(() => {
   installTabSnapshotLifecycle(sessionVault, () => ({ environment: apiRuntimeConfig.environment, baseUrl: apiRuntimeConfig.baseUrl, locale: useLocaleStore().code }));
   // #ifdef APP-PLUS
   installNativePush({ client: apiClient, vault: sessionVault,
-    canNavigate: () => canRefreshRemoteAccount(useAuth())
-      && !!readCurrentRoute() && !isAuthWhitelisted(readCurrentRoute()) && !isStaticReviewRoute(readCurrentRoute()),
+    canNavigate: () => appReadOnline.value && canRefreshRemoteAccount(useAuth())
+      && !!readCurrentRoute() && isBusinessRoute(readCurrentRoute()) && !isStaticReviewRoute(readCurrentRoute()),
     received: () => { if (foregroundReadAllowed() && canRefreshRemoteAccount(useAuth())) void useNotifications().refreshRemote(); },
   });
   // #endif
   if (remoteApiEnabled) {
-    setRemoteUnauthorizedHandler(() => {
+    setRemoteUnauthorizedHandler((reason) => {
+      if (reason === "APP_REPLACED" || reason === "H5_REPLACED") sessionEndReason.value = reason;
       // Preserve only the non-secret trace long enough to choose the login explanation.
       const requiresServerSessionRecovery = pendingServerSessionRecovery
         || (!sessionVault.read() && hasServerAuthenticatedAccountTrace(auth));
@@ -1315,13 +1444,16 @@ onLaunch(() => {
   if (remoteApiEnabled) {
     // Public server configuration is warmed at launch. Each store starts
     // empty/fail-closed, so a failed request cannot expose prototype values.
-    void refreshEarnConfig().catch(() => undefined);
+    void ensureEarnConfig().catch(() => undefined);
     void useMarket().syncRemote();
     // The server catalog is a USER-only resource. Clear any local compatibility
     // rows at startup, then let the authenticated Store entry fetch it; an
     // unauthenticated launch must not turn its expected 401 into a fake catalog
     // failure before the user has even signed in.
     prepareProductCatalog();
+    watch(() => useLocaleStore().code, () => {
+      if (canRefreshRemoteAccount(auth)) void refreshProductCatalogLanguage();
+    });
     void beginServerSessionRestore();
     if (canRefreshRemoteAccount(auth)) {
       void useApp().refreshHomeTruth();
@@ -1352,6 +1484,7 @@ onShow(() => {
   useLocaleStore().ensureSystemDetected();
   appReadForeground.value = true;
   // #ifdef APP-PLUS
+  refreshNativeRankFxFlags();
   useTheme().refreshSystemTheme();
   void checkUpdate();
   acceptNativeOAuthReturn(plus.runtime.arguments || "");
@@ -1364,9 +1497,9 @@ onShow(() => {
     // PC-managed runtime configuration must converge when the App returns to
     // foreground; a launch-only fetch leaves pricing, phase and translations
     // stale for an entire long-lived session.
-    void refreshEarnConfig().catch(() => undefined);
-    void refreshServerProductPhase(true).catch(() => false);
-    void useI18nRuntime().refresh(useLocaleStore().code, true).catch(() => undefined);
+    void ensureEarnConfig().catch(() => undefined);
+    void ensureServerProductPhase().catch(() => false);
+    void useI18nRuntime().ensure(useLocaleStore().code).catch(() => undefined);
   }
   // 🔴 守卫轮询必须无条件启动(2026-08-07 实景抓到的残留洞):冷启动那一拍守卫虽已看见
   // 未登录+业务页并发起 reLaunch,但首次导航还在进行中,那一枪会被吞掉;守卫返回「已跳转」
@@ -1378,7 +1511,7 @@ onShow(() => {
   if (!ensureBusinessLoopsRunning()) return; // no business writes on auth/session flow pages
   runScheduledReads(readCurrentRoute());
   if (remoteApiEnabled) void useApp().syncRemoteTaskAssignments();
-  void refreshEarningsReleaseStatus().catch(() => undefined);
+  void ensureEarningsReleaseStatus().catch(() => undefined);
 });
 onHide(() => {
   appReadForeground.value = false;

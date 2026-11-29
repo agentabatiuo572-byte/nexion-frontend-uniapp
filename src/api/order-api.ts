@@ -55,7 +55,15 @@ export interface OrderTrialSettlement {
   rewardNex: number;
 }
 
+export interface OrderDeviceDelivery {
+  activatedDeviceIds: number[];
+  inventoryDeviceIds: number[];
+  activatedQuantity: number;
+  inventoryQuantity: number;
+}
+
 export interface CanonicalOrder {
+  deviceDelivery?: OrderDeviceDelivery;
   orderNo: string;
   productId: number;
   productNo: string;
@@ -65,6 +73,7 @@ export interface CanonicalOrder {
   subtotalUsdt: number;
   unitPriceUsdt: number;
   discountUsdt: number;
+  promotionDiscountUsdt?: string;
   amountUsdt: number | string;
   promotionQuoteId?: string;
   paymentMethod: string | null;
@@ -133,12 +142,13 @@ export interface CancelledOrder {
 }
 
 export interface PaidOrderReceipt {
+  deviceDelivery?: OrderDeviceDelivery;
   orderNo: string;
   paymentNo: string;
   paymentStatus: "PAID";
   orderStatus: "COMPLETED";
-  activationStatus: "ACTIVATED";
-  canonicalStatus: "activated";
+  activationStatus: "ACTIVATED" | "INVENTORY";
+  canonicalStatus: "activated" | "inventory";
   amountUsdt: number;
   paymentMethod: "WALLET" | "VOUCHER" | "HDPAY_BANK" | "CREGIS_USDT_BSC" | "CREGIS_USDT_ERC20" | "CREGIS_USDT_TRC20";
   paidTotalUsdt?: string;
@@ -157,10 +167,17 @@ export interface CreateOrderRequest {
   idempotencyKey: string;
 }
 
+export type OrderCreateCommand =
+  | { status: "PROCESSING" | "NOT_FOUND" | "UNKNOWN" }
+  | { status: "FAILED"; code: number; message: string }
+  | { status: "SUCCEEDED"; orderNo: string };
+
 export interface OrderApi {
   list(beforeOrderNo?: string | null, pageSize?: number): Promise<CanonicalOrderList>;
-  create(request: CreateOrderRequest): Promise<CreatedOrder>;
+  create(request: CreateOrderRequest & { expectedAmountUsdt: string }): Promise<CreatedOrder>;
+  createCommand(idempotencyKey: string): Promise<OrderCreateCommand>;
   cancel(orderNo: string, idempotencyKey: string): Promise<CancelledOrder>;
+  hide(orderNo: string, idempotencyKey: string): Promise<void>;
   pay(orderNo: string, idempotencyKey: string, authorization?: import('./payment-password-api').PaymentPasswordAuthorization): Promise<PaidOrderReceipt>;
 }
 
@@ -313,6 +330,7 @@ function canonicalOrder(value: unknown): CanonicalOrder {
     subtotalUsdt: historyNumber(source,"subtotalUsdt"),
     unitPriceUsdt: finiteNumber(source.unitPriceUsdt),
     discountUsdt: historyNumber(source,"discountUsdt"),
+    ...(source.promotionDiscountUsdt != null && { promotionDiscountUsdt: promotionDecimal(source.promotionDiscountUsdt) }),
     amountUsdt: historyAmount(source),
     ...(source.promotionQuoteId ? { promotionQuoteId: nonEmptyString(source.promotionQuoteId) } : {}),
     paymentMethod: nullableString(source.paymentMethod),
@@ -370,11 +388,15 @@ function canonicalOrder(value: unknown): CanonicalOrder {
       case "activated":
         return paymentStatus === "PAID" && orderStatus === "COMPLETED"
           && activationStatus === "ACTIVATED" && parsed.paidAt !== null;
-      case "inventory":
-        return parsed.orderType.toUpperCase() === "TRADE_IN" && parsed.tradeinNo !== null
-          && parsed.sourceDeviceId !== null && parsed.targetDeviceId !== null
-          && paymentStatus === "PAID" && orderStatus === "COMPLETED"
+      case "inventory": {
+        const orderType = parsed.orderType.toUpperCase();
+        const validOrderType = orderType === "SINGLE" || orderType === "BUNDLE"
+          || (orderType === "CAPACITY_KEEP" && parsed.targetDeviceId !== null)
+          || (orderType === "TRADE_IN" && parsed.tradeinNo !== null
+              && parsed.sourceDeviceId !== null && parsed.targetDeviceId !== null);
+        return validOrderType && paymentStatus === "PAID" && orderStatus === "COMPLETED"
           && activationStatus === "INVENTORY" && parsed.paidAt !== null && parsed.activatedAt === null;
+      }
       case "payment_failed":
         return paymentStatus === "FAILED" && orderStatus === "PAYMENT_FAILED"
           && activationStatus === "WAITING_PAYMENT";
@@ -396,7 +418,8 @@ function canonicalOrder(value: unknown): CanonicalOrder {
     }
   })();
   if (!coherentStatus) return invalid();
-  return parsed;
+  const deviceDelivery = parseOrderDeviceDelivery(source);
+  return deviceDelivery ? { ...parsed, deviceDelivery } : parsed;
 }
 
 function createdOrder(value: unknown): CreatedOrder {
@@ -446,14 +469,31 @@ function cancelledOrder(value: unknown): CancelledOrder {
     idempotent: source.idempotent };
 }
 
+function parseOrderDeviceDelivery(source: Record<string, unknown>): OrderDeviceDelivery | undefined {
+  const { activatedDeviceIds, inventoryDeviceIds, activatedQuantity, inventoryQuantity } = source;
+  if (activatedDeviceIds === undefined && inventoryDeviceIds === undefined
+      && activatedQuantity === undefined && inventoryQuantity === undefined) return undefined;
+  if (!Array.isArray(activatedDeviceIds) || !Array.isArray(inventoryDeviceIds)) return invalid();
+  const activated = activatedDeviceIds.map(value => integer(value, 1));
+  const inventory = inventoryDeviceIds.map(value => integer(value, 1));
+  const ids = [...activated, ...inventory];
+  if (ids.some(id => !Number.isSafeInteger(id)) || new Set(ids).size !== ids.length
+      || activatedQuantity !== activated.length || inventoryQuantity !== inventory.length) return invalid();
+  return { activatedDeviceIds: activated, inventoryDeviceIds: inventory,
+    activatedQuantity: activated.length, inventoryQuantity: inventory.length };
+}
+
 export function paidOrderReceipt(value: unknown): PaidOrderReceipt {
   const source = { ...record(value) };
   if ((source.paymentMethod === 'HDPAY_BANK' || source.paymentMethod === 'CREGIS_USDT_BSC' || source.paymentMethod === 'CREGIS_USDT_ERC20' || source.paymentMethod === 'CREGIS_USDT_TRC20') && typeof source.amountUsdt === 'string') {
     if (!/^(0|[1-9]\d{0,11})(\.\d{1,6})?$/.test(source.amountUsdt)) return invalid();
     source.amountUsdt = Number(source.amountUsdt);
   }
+  const activationStatus = source.activationStatus;
+  if (activationStatus !== "ACTIVATED" && activationStatus !== "INVENTORY") return invalid();
+  const canonicalStatus = activationStatus === "ACTIVATED" ? "activated" : "inventory";
   if (source.paymentStatus !== "PAID" || source.orderStatus !== "COMPLETED"
-      || source.activationStatus !== "ACTIVATED" || source.canonicalStatus !== "activated"
+      || source.canonicalStatus !== canonicalStatus
       || source.serverCanonical !== true || source.source !== "server"
       || source.sourceEnvironment !== "PRODUCTION" || source.runId !== "") return invalid();
   const amountUsdt = finiteNumber(source.amountUsdt);
@@ -465,13 +505,16 @@ export function paidOrderReceipt(value: unknown): PaidOrderReceipt {
   const walletBalanceAfterUsdt = paymentMethod === "WALLET"
     ? finiteNumber(source.walletBalanceAfterUsdt, -Infinity)
     : source.walletBalanceAfterUsdt === null ? null : invalid();
+  const deviceDelivery = parseOrderDeviceDelivery(source);
+  if (deviceDelivery && (deviceDelivery.inventoryQuantity > 0) !== (canonicalStatus === "inventory")) return invalid();
   return {
+    ...(deviceDelivery && { deviceDelivery }),
     orderNo: nonEmptyString(source.orderNo),
     paymentNo: nonEmptyString(source.paymentNo),
     paymentStatus: "PAID",
     orderStatus: "COMPLETED",
-    activationStatus: "ACTIVATED",
-    canonicalStatus: "activated",
+    activationStatus,
+    canonicalStatus,
     amountUsdt,
     paymentMethod,
     ...paidTotalUsdt(source.paidTotalUsdt),
@@ -529,8 +572,51 @@ export function createOrderApi(client: ApiClient, mode: ApiEnvironment = "prod")
           productNo,
           quantity: request.quantity,
           voucherId: request.voucherId ?? null,
+          expectedAmountUsdt: request.expectedAmountUsdt,
         },
       }));
+    },
+
+    async createCommand(idempotencyKey): Promise<OrderCreateCommand> {
+      // Match the write endpoint's Java String.trim() key rules.
+      const key = idempotencyKey.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, "");
+      if (!key || key.length > 128) return invalid();
+      const notFound = { status: 404, code: 404, message: "ORDER_CREATE_COMMAND_NOT_FOUND" };
+      try {
+        return await client.request<OrderCreateCommand>({
+          path: "/api/orders/commands",
+          idempotencyKey: key,
+          acceptedResponses: [notFound],
+          parseResponseData(value, status): OrderCreateCommand {
+            const payload = record(value);
+            if (payload.idempotencyKey !== key) return invalid();
+            if (status === 404 && payload.status === "NOT_FOUND" && payload.canRetrySameKey === true) {
+              return { status: "NOT_FOUND" };
+            }
+            if (status !== 200 || payload.operation !== "ORDER_CREATE" || payload.canRetrySameKey !== false) return invalid();
+            if ((payload.status === "PROCESSING" || payload.status === "UNKNOWN") && payload.order === null && payload.error === null) {
+              return { status: payload.status };
+            }
+            if (payload.status === "FAILED" && payload.order === null) {
+              const failure = record(payload.error);
+              const code = integer(failure.code, 400);
+              if (code > 599) return invalid();
+              return { status: "FAILED", code, message: nonEmptyString(failure.message) };
+            }
+            if (payload.status === "SUCCEEDED" && payload.error === null) {
+              const order = record(payload.order);
+              nonEmptyString(order.orderStatus);
+              return { status: "SUCCEEDED", orderNo: nonEmptyString(order.orderNo) };
+            }
+            return invalid();
+          },
+        });
+      } catch (error) {
+        if (error instanceof ApiError && error.kind === "http" && error.status === 404 && error.message !== notFound.message) {
+          return { status: "UNKNOWN" };
+        }
+        throw error;
+      }
     },
 
     async cancel(orderNo, idempotencyKey): Promise<CancelledOrder> {
@@ -540,7 +626,19 @@ export function createOrderApi(client: ApiClient, mode: ApiEnvironment = "prod")
         method: "POST",
         path: `/api/orders/${encodeURIComponent(normalized)}/cancel`,
         idempotencyKey,
+        retryAfterAuth: false,
       }));
+    },
+
+    async hide(orderNo, idempotencyKey): Promise<void> {
+      const normalized = orderNo.trim();
+      if (!normalized || !idempotencyKey.trim()) return invalid();
+      const result = record(await client.request<unknown>({
+        method: "POST",
+        path: `/api/app/orders/${encodeURIComponent(normalized)}/hide`,
+        idempotencyKey,
+      }));
+      if (result.orderNo !== normalized || result.hidden !== true) return invalid();
     },
 
     async pay(orderNo, idempotencyKey, authorization): Promise<PaidOrderReceipt> {

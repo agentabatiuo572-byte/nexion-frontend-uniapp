@@ -1,9 +1,9 @@
-import type { Quote } from '../api/promotion-contracts';
-import type { OrderReceipt, PromotionApi, PromotionOperation } from '../api/promotion-api';
-import { parsePromotedOrder } from '../api/promotion-api';
+import type { Quote } from '../api/promotion-api';
+import type { OrderReceipt, PromotionApi, PromotionOperation, PromotionOrder } from '../api/promotion-api';
+import { checkoutCreateBlock, parsePromotedOrder, type CheckoutCreateBlock } from '../api/promotion-api';
 
 export interface PromotionPendingCommand { key: string; operation: PromotionOperation; targetId: string; paymentMethod?: 'WALLET' | 'EXTERNAL' }
-export interface PromotionCheckoutRecord { quote: Quote | null; order: OrderReceipt | null; pending: PromotionPendingCommand | null; previousPayment?: PromotionPendingCommand; voucherId?:string|null; voucherMode?:'auto'|'manual'; leavePromptShown?:boolean; paymentIntentRevision?:number }
+export interface PromotionCheckoutRecord { quote: Quote | null; order: PromotionOrder | null; pending: PromotionPendingCommand | null; previousPayment?: PromotionPendingCommand; voucherId?:string|null; voucherMode?:'auto'|'manual'; leavePromptShown?:boolean; paymentIntentRevision?:number }
 export const PROMOTION_CHECKOUT_TABLE='nexgrid-promotion-checkout-v1';
 /** A record without the payment the server no longer holds: the next payment takes a new key, and only the user starts it. */
 export function withoutPromotionPayment(record:PromotionCheckoutRecord,key:string):PromotionCheckoutRecord{
@@ -24,6 +24,7 @@ export interface PromotionSessionPorts {
   read(): PromotionCheckoutRecord | null;
   save(record: PromotionCheckoutRecord): void;
   key(intent: string): string;
+  releaseKey(intent: string, key: string): boolean;
   current(): boolean;
   isExternalPaymentRefused(key: string): boolean;
 }
@@ -44,6 +45,18 @@ export class PromotionCheckoutSession {
   constructor(private ports: PromotionSessionPorts, record?: PromotionCheckoutRecord | null) {
     this.record = record ?? { quote: null, order: null, pending: null };
     this.commandUnknown = !!this.record.pending;
+  }
+  /** Adopt only recovery for this session's intent, leaving a live review quote alone. */
+  restoreForegroundRecovery(): boolean {
+    const stored = this.ports.read();
+    if (this.busy || (!stored?.pending && !stored?.order)) return false;
+    if (JSON.stringify([stored.pending, stored.order]) === JSON.stringify([this.record.pending, this.record.order])) return false;
+    this.record = stored;
+    this.commandUnknown = !!stored.pending;
+    this.confirmed = false;
+    this.retryOriginal = false;
+    this.unseenPaymentKey = null;
+    return true;
   }
   setQuote(quote: Quote,voucherId:string|null=null): void {
     if (this.busy || this.record.pending || this.record.order) throw new Error('ORIGINAL_ORDER_UNRESOLVED');
@@ -103,10 +116,22 @@ export class PromotionCheckoutSession {
     return !this.busy&&!this.unknown&&(!pending||(operation==='payOrder'||operation==='cancelOrder')&&this.externalPaymentRefused||(this.retryOriginal&&(pending.operation===operation
       ||operation==='cancelOrder'&&pending.operation==='payOrder'&&pending.key===this.unseenPaymentKey)));
   }
-  async create(): Promise<void> {
+  async create(): Promise<CheckoutCreateBlock | null> {
     const q = this.record.quote;
     if (!q || q.eligibility !== 'ELIGIBLE' || this.record.order) throw new Error('QUOTE_NOT_CONFIRMABLE');
-    await this.mutate(q.items.length > 1 ? 'createBundle' : 'createOrder', q.quoteId, key => this.ports.api.create(q, key,this.record.voucherId??null));
+    try {
+      await this.mutate(q.items.length > 1 ? 'createBundle' : 'createOrder', q.quoteId, key => this.ports.api.create(q, key,this.record.voucherId??null));
+      return null;
+    } catch (cause) {
+      const refusal = checkoutCreateBlock(cause);
+      if (!refusal || !this.ports.current()) throw cause;
+      const pending = this.record.pending;
+      if (!this.persist({ ...this.record, quote: null, pending: null })) throw cause;
+      if (pending) this.ports.releaseKey(`${pending.operation}:${pending.targetId}`, pending.key);
+      this.commandUnknown = false;
+      this.retryOriginal = false;
+      return refusal;
+    }
   }
   externalPaymentKey(): string {
     const order = this.record.order;
@@ -134,6 +159,13 @@ export class PromotionCheckoutSession {
     const order = this.record.order;
     if (!order || !this.confirmed || order.paymentStatus !== 'PENDING') throw new Error('ORDER_NOT_CONFIRMED');
     await this.mutate('cancelOrder', order.orderNo, key => this.ports.api.cancel(order.orderNo, key));
+  }
+  /** The server definitively refused this cancellation because the order is being paid. */
+  async readAfterExternalPaymentRefusal(orderNo: string): Promise<void> {
+    const pending = this.record.pending;
+    if (pending?.operation !== 'cancelOrder' || pending.targetId !== orderNo) return;
+    const order = await this.ports.api.findOrder(orderNo);
+    if (order && this.ports.current() && this.record.pending?.key === pending.key) this.acceptOrder(order);
   }
   private async mutate(operation: PromotionOperation, targetId: string, command: (key: string) => Promise<OrderReceipt>): Promise<void> {
     const previous = this.record.pending;
@@ -168,7 +200,7 @@ export class PromotionCheckoutSession {
       throw error;
     } finally { this.busy = false; }
   }
-  private validateOrder(order: OrderReceipt, q = this.record.quote): void {
+  private validateOrder(order: PromotionOrder, q = this.record.quote): void {
     const previous = this.record.order;
     if (previous && previous.orderNo !== order.orderNo) throw new Error('ORIGINAL_ORDER_MISMATCH');
     const decimal = (value: unknown) => String(value).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
@@ -195,7 +227,7 @@ export class PromotionCheckoutSession {
       if(stable(rewards(order.rewards,order.items,q))!==stable(rewards(q.expectedRewards,q.items)))throw new Error('ORDER_REWARDS_MISMATCH');
     }
   }
-  private acceptOrder(order: OrderReceipt, retireRejectedPayment=false, createReceipt=false): void {
+  private acceptOrder(order: PromotionOrder, retireRejectedPayment=false, createReceipt=false): void {
     let quote = this.record.quote;
     if (order.recoveredQuoteId !== undefined) {
       const pending = this.record.pending;
@@ -212,7 +244,7 @@ export class PromotionCheckoutSession {
     this.confirmed = true;
     this.unseenPaymentKey=null;
   }
-  resume(order:OrderReceipt):void {
+  resume(order:PromotionOrder):void {
     if(this.record.pending||this.record.order||this.busy)throw new Error('ORIGINAL_COMMAND_UNRESOLVED');
     this.acceptOrder(order);
   }
@@ -266,7 +298,7 @@ export class PromotionCheckoutSession {
         if (!this.ports.current()) return;
         if (result.status === 'SUCCEEDED' && result.order) {
           const creation = pending.operation === 'createOrder' || pending.operation === 'createBundle';
-          let order = result.order;
+          let order: PromotionOrder = result.order;
           if (creation && order.paymentStatus === 'PENDING') {
             // A recovered creation receipt can still carry the status at creation time.
             const liveOrder = await this.ports.api.findOrder(order.orderNo);

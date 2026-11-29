@@ -17,9 +17,7 @@
           </view>
           <view class="flex items-end justify-between" style="margin-top: 8px">
             <view class="flex items-center" style="gap: 8px">
-              <view class="rounded-full grid place-items-center" :style="nexIconStyle">
-                <text :style="{ fontSize: '15px', fontWeight: 600, color: 'var(--v5-ink)' }">N</text>
-              </view>
+              <view :style="nexIconStyle" aria-hidden="true"><UvtCoin /></view>
               <view>
                 <text class="block font-display" :style="nexPairStyle">UVT / USDT</text>
                 <text class="block" :style="nexSubStyle">UVEL · #{{ nex.rank }}</text>
@@ -83,8 +81,9 @@
 </template>
 
 <script setup lang="ts">
+import UvtCoin from "@/components/ui/uvt-coin.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { formatAmount } from "@/lib/amount-display";
+import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
 import { navTo } from "@/lib/route";
 import { ref, computed, onMounted, nextTick, type CSSProperties } from "vue";
 import AppChassis from "@/components/app-chassis.vue";
@@ -156,7 +155,7 @@ const nexDirection = computed(() => nex.value.change24h > 0 ? "nx-before-caret-u
 const athDeltaPct = computed(() => nex.value.ath > 0 ? ((nex.value.priceUSD - nex.value.ath) / nex.value.ath) * 100 : 0);
 
 function fmtPrice(n: number): string {
-  if (n >= 1000) return `${n.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+  if (n >= 1000) return formatGroupedAmount(Math.round(n), "full");
   if (n >= 1) return `${n.toFixed(2)}`;
   if (n >= 0.01) return `${n.toFixed(3)}`;
   return `${n.toFixed(4)}`;
@@ -201,7 +200,8 @@ const heroCapStyle: CSSProperties = {
   letterSpacing: "0.16em",
   color: "var(--v5-brand)",
 };
-const nexIconStyle: CSSProperties = { width: "36px", height: "36px", background: "var(--v5-brand)" };
+// The shared UVT coin (uvt-coin.vue) fills this slot.
+const nexIconStyle: CSSProperties = { width: "36px", height: "36px", flex: "none" };
 const nexPairStyle: CSSProperties = { fontSize: "20px", fontWeight: 600, lineHeight: 1, color: "var(--v5-ink)" };
 const nexSubStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink-3)", marginTop: "2px" };
 const nexPriceStyle: CSSProperties = { fontSize: "26px", fontWeight: 600, lineHeight: 1, color: "var(--v5-ink)" };

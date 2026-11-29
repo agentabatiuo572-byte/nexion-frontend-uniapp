@@ -1,4 +1,5 @@
 import { invalidateBeforePassiveTabRead } from "@/lib/passive-tab-read";
+import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 /**
  * Ported from Nexion-prototype/lib/store/orders.ts
  * (zustand persist → Pinia + uni storage).
@@ -15,15 +16,15 @@ import { invalidateBeforePassiveTabRead } from "@/lib/passive-tab-read";
  */
 
 import { defineStore } from "pinia";
-import { onScopeDispose, ref } from "vue";
+import { computed, onScopeDispose, ref } from "vue";
 import { useApp } from "./app";
 import type { DeviceKind } from "./types";
 import { normalizeAccountKey } from "./account-cloud";
 import { createAccountRowCommit } from "./account-scoped-storage";
 import { beginOrderAction,clearOrderAction,readOrderAction } from '@/lib/order-command-fence';
-import { asApiError,isSettledRejection } from '@/api/errors';
+import { asApiError,isApiRefusal,isSettledRejection } from '@/api/errors';
 import { orderApi, remoteApiEnabled } from "@/api/runtime";
-import type { CanonicalOrder, CanonicalOrderStatus, OrderCloseReasonCode, OrderRefundReasonCode } from "@/api/order-api";
+import type { CanonicalOrder, CanonicalOrderStatus, OrderCloseReasonCode, OrderDeviceDelivery, OrderRefundReasonCode } from "@/api/order-api";
 import type { OrderLineItem } from "@/lib/order-line-items";
 import {
   captureRuntimeRevision,
@@ -54,6 +55,7 @@ export interface Order {
   subtotal: number;
   unitPrice: number;        // USDT
   discount: number;         // USDT (voucher)
+  promotionDiscountUsdt?: string;
   /** FEAT-DEV02 旧机抵扣(USDT)——仅结算抵减,永不入余额;服务端同事务复算。 */
   tradeInCredit?: number;
   /** 被下架抵扣的旧设备 id(履约与审计追溯用)。 */
@@ -72,6 +74,7 @@ export interface Order {
   promotionQuoteId?: string;
   paymentMethod: string;    // "usdt-trc20" etc
   status: OrderStatus;
+  deviceDelivery?: OrderDeviceDelivery;
   placedAt: number;
   expiresAt?: number;
   paidAt?: number;
@@ -154,6 +157,12 @@ type DeviceSpawnApp = {
   devices: { id: string; activatedAt?: number | null }[];
 };
 
+export interface RemoteOrderFirstPage {
+  visible: Order[];
+  filteredEmpty: boolean;
+  isCurrent: () => boolean;
+}
+
 export const useOrders = defineStore("orders", () => {
   // 账号维度。boot 期落 "default";账号确定后由 lib/account-scope 的
   // rebindAccountScopedStores 统一重绑(P-031 store 不互 import)。
@@ -168,8 +177,10 @@ export const useOrders = defineStore("orders", () => {
   const boundAccountKey = ref("default");
   const boundAccountRevision = ref(0);
   const orders = ref<Order[]>([]);
+  const visibleOrders = computed(() => orders.value.filter(order => isVisibleUsdtNetwork(order.paymentMethod)));
   const nextCursor = ref<string | null>(null);
   const loadingMore = ref(false);
+  const failedOrderReadbacks = ref(new Set<string>());
 
   function clearOrdersForCommerceRunChange() {
     if (!remoteApiEnabled) return;
@@ -177,6 +188,7 @@ export const useOrders = defineStore("orders", () => {
     orders.value = [];
     nextCursor.value = null;
     loadingMore.value = false;
+    failedOrderReadbacks.value.clear();
   }
   const unsubscribeCommerceRun = subscribeRuntimeRevision(clearOrdersForCommerceRunChange);
   onScopeDispose(unsubscribeCommerceRun);
@@ -213,6 +225,7 @@ export const useOrders = defineStore("orders", () => {
     orders.value = remoteApiEnabled ? [] : (rows.bind(boundKey)?.orders ?? []);
     nextCursor.value = null;
     loadingMore.value = false;
+    failedOrderReadbacks.value.clear();
   }
   bindAccount(boundKey); // boot 期先挂 "default";账号确定后由 rebindAccountScopedStores 重绑
 
@@ -236,6 +249,7 @@ export const useOrders = defineStore("orders", () => {
       subtotal: row.subtotalUsdt,
       unitPrice: row.unitPriceUsdt,
       discount: row.tradeinNo || row.trialSettlement ? 0 : row.discountUsdt,
+      ...(row.promotionDiscountUsdt !== undefined && { promotionDiscountUsdt: row.promotionDiscountUsdt }),
       ...(row.trialSettlement && {
         ...(row.trialSettlement.promoDiscountUsdt > 0 && { promoDiscountUSD: row.trialSettlement.promoDiscountUsdt }),
         ...(row.trialSettlement.offsetUsdt > 0 && { trialOffsetUSD: row.trialSettlement.offsetUsdt }),
@@ -248,6 +262,7 @@ export const useOrders = defineStore("orders", () => {
       ...(row.promotionQuoteId && { promotionQuoteId: row.promotionQuoteId }),
       paymentMethod: row.paymentMethod ?? "wallet",
       status,
+      ...(row.deviceDelivery && { deviceDelivery: row.deviceDelivery }),
       placedAt: row.placedAt,
       ...(row.expiresAt != null && { expiresAt: row.expiresAt }),
       ...(row.paidAt != null && { paidAt: row.paidAt }),
@@ -264,9 +279,9 @@ export const useOrders = defineStore("orders", () => {
     };
   }
 
-  async function refreshRemote(): Promise<void> {
+  async function refreshRemote(): Promise<RemoteOrderFirstPage | null> {
     invalidateBeforePassiveTabRead("orders");
-    if (!remoteApiEnabled) return;
+    if (!remoteApiEnabled) return null;
     const requestBoundKey = boundKey;
     const requestEpoch = boundEpoch;
     const requestGeneration = ++refreshGeneration;
@@ -277,16 +292,20 @@ export const useOrders = defineStore("orders", () => {
       && isCurrentRuntimeRevision(requestRunScope);
     try {
       const canonical = await orderApi.list(null, 20);
-      if (!isCurrent()) return;
-      orders.value = canonical.orders.map(fromCanonical);
+      if (!isCurrent()) return null;
+      const firstPage = canonical.orders.map(fromCanonical);
+      const visible = firstPage.filter(order => isVisibleUsdtNetwork(order.paymentMethod));
+      orders.value = firstPage;
       nextCursor.value = canonical.nextCursor ?? null;
+      failedOrderReadbacks.value.clear();
+      return { visible, filteredEmpty: firstPage.length > 0 && visible.length === 0, isCurrent };
     } catch (error) {
-      if (!isCurrent()) return;
+      if (!isCurrent()) return null;
       throw error;
     }
   }
 
-  async function loadMoreRemote(): Promise<void> {
+  async function loadMoreRemote() {
     if (!remoteApiEnabled || loadingMore.value || !nextCursor.value) return;
     const cursor = nextCursor.value;
     const requestBoundKey = boundKey;
@@ -310,60 +329,105 @@ export const useOrders = defineStore("orders", () => {
         ...canonical.orders.map(fromCanonical).filter((order) => !known.has(order.id)),
       ];
       nextCursor.value = canonical.nextCursor ?? null;
+      return isCurrent;
     } finally {
       if (isCurrent()) loadingMore.value = false;
     }
   }
 
-  async function ensureRemoteOrder(id: string): Promise<Order | undefined> {
-    if (!remoteApiEnabled) return getById(id);
-    const requestBoundKey = boundKey;
+  /** Reconcile a card already on screen without resetting the list's pagination. */
+  async function reconcileRemoteOrder(id: string, stillVisible: () => boolean): Promise<void> {
+    if (!remoteApiEnabled || !stillVisible()) return;
+    if (!getById(id)) { failedOrderReadbacks.value.delete(id); return; }
     const requestEpoch = boundEpoch;
-    const requestRunScope = captureRuntimeRevision();
-    const isCurrent = () => boundKey === requestBoundKey && boundEpoch === requestEpoch
-      && isCurrentRuntimeRevision(requestRunScope);
-    await refreshRemote();
-    if (!isCurrent()) return undefined;
-    let found = getById(id);
+    const requestRun = captureRuntimeRevision();
+    const currentAccount = () => boundEpoch === requestEpoch && isCurrentRuntimeRevision(requestRun);
     const visited = new Set<string>();
-    while (!found && nextCursor.value && !visited.has(nextCursor.value)) {
-      visited.add(nextCursor.value);
-      await loadMoreRemote();
-      if (!isCurrent()) return undefined;
-      found = getById(id);
+    let cursor: string | null = null;
+    try {
+      do {
+        const page: Awaited<ReturnType<typeof orderApi.list>> = await orderApi.list(cursor, 100);
+        if (!currentAccount() || !stillVisible()) return;
+        const order = page.orders.find(row => row.orderNo === id);
+        if (order) {
+          orders.value = orders.value.map(previous => previous.id === id ? fromCanonical(order) : previous);
+          break;
+        }
+        cursor = page.nextCursor ?? null;
+        if (!cursor || visited.has(cursor)) break;
+        visited.add(cursor);
+      } while (cursor);
+      failedOrderReadbacks.value.delete(id);
+    } catch (cause) {
+      if (!currentAccount()) return;
+      failedOrderReadbacks.value.add(id);
+      throw cause;
     }
-    return found;
   }
 
-  async function cancelOrderRemote(id: string): Promise<boolean> {
-    if (!remoteApiEnabled) return cancelOrder(id);
+  async function retryOrderReadbacks(stillVisible: () => boolean): Promise<void> {
+    await Promise.all([...failedOrderReadbacks.value].map(id => reconcileRemoteOrder(id, stillVisible)));
+  }
+
+  /** A null lookup was invalidated or incomplete. Only a current, exhausted lookup confirms absence. */
+  async function lookupRemoteOrder(id: string) {
+    if (!remoteApiEnabled) return { order: getById(id), isCurrent: () => true };
+    let isCurrent = (await refreshRemote())?.isCurrent;
+    const visited = new Set<string>();
+    while (isCurrent?.()) {
+      const order = getById(id);
+      const cursor = nextCursor.value;
+      if (order || !cursor) return { order, isCurrent };
+      if (visited.has(cursor)) break;
+      visited.add(cursor);
+      isCurrent = await loadMoreRemote();
+    }
+    return null;
+  }
+
+  async function ensureRemoteOrder(id: string): Promise<Order | undefined> {
+    return (await lookupRemoteOrder(id))?.order;
+  }
+
+  async function cancelOrderRemoteResult(id: string): Promise<'cancelled' | 'payment-in-progress' | 'unconfirmed'> {
+    if (!remoteApiEnabled) return cancelOrder(id) ? 'cancelled' : 'unconfirmed';
     const requestBoundKey = boundKey;
     const requestEpoch = boundEpoch;
     const requestRunScope = captureRuntimeRevision();
-    const isCurrent = () => boundKey === requestBoundKey && boundEpoch === requestEpoch
-      && isCurrentRuntimeRevision(requestRunScope);
+    const sameAccount = () => boundKey === requestBoundKey && boundEpoch === requestEpoch;
+    const isCurrent = () => sameAccount() && isCurrentRuntimeRevision(requestRunScope);
+    const result = () => orders.value.some(item => item.id === id && item.status === 'cancelled') ? 'cancelled' : 'unconfirmed';
     const prior=readOrderAction(requestBoundKey,id);
-    if (prior?.kind==='pay') return false;
+    if (prior?.kind==='pay') return 'unconfirmed';
     try {
       const action=beginOrderAction(requestBoundKey,'cancel',id,null);
       await orderApi.cancel(id, action.key);
-      if (!isCurrent()) return false;
+      if (!isCurrent()) return 'unconfirmed';
       await ensureRemoteOrder(id);
-      if (!isCurrent()) return false;
+      if (!isCurrent()) return 'unconfirmed';
       if (orders.value.some(item=>item.id===id&&item.status!=='placed')) clearOrderAction(requestBoundKey,id,action.key);
-      return orders.value.some((item) => item.id === id && item.status === "cancelled");
+      return result();
     } catch (error) {
-      if (!isCurrent()) return false;
+      if (!sameAccount()) return 'unconfirmed';
+      if (isApiRefusal(error, 409, 'ORDER_EXTERNAL_PAYMENT_IN_PROGRESS')) {
+        clearOrderAction(requestBoundKey, id, `order-cancel:${id}`);
+        return 'payment-in-progress';
+      }
+      if (!isCurrent()) return 'unconfirmed';
       // The command may have committed before the response was lost. Read-back is
       // the only safe result for the UI; never project a local cancellation.
-      try { await ensureRemoteOrder(id); } catch { return false; }
-      if (!isCurrent()) return false;
+      try { await ensureRemoteOrder(id); } catch { return 'unconfirmed'; }
+      if (!isCurrent()) return 'unconfirmed';
       const latest=orders.value.find(item=>item.id===id),failure=asApiError(error);
       if (latest && (latest.status!=='placed' || (isSettledRejection(error)
           && !failure.message.startsWith('IDEMPOTENCY_') && (failure.status??0)<500)))
         clearOrderAction(requestBoundKey,id,`order-cancel:${id}`);
-      return orders.value.some((item) => item.id === id && item.status === "cancelled");
+      return result();
     }
+  }
+
+  async function cancelOrderRemote(id: string): Promise<boolean> {
+    return await cancelOrderRemoteResult(id) === 'cancelled';
   }
 
   /**
@@ -551,8 +615,31 @@ export const useOrders = defineStore("orders", () => {
     return orders.value.find((o) => o.id === id);
   }
 
+  async function hideExpiredOrder(id: string): Promise<boolean> {
+    if (!remoteApiEnabled || getById(id)?.status !== "expired") return false;
+    const requestEpoch = boundEpoch;
+    const currentAccount = () => boundEpoch === requestEpoch;
+    try {
+      await orderApi.hide(id, `order-hide:${id}`);
+      if (!currentAccount()) return false;
+      // A pre-command list response can still contain the expired row. Keep the
+      // current cursor: the server accepts an owned order even after it is hidden.
+      refreshGeneration += 1;
+      loadingMore.value = false;
+      orders.value = orders.value.filter(order => order.id !== id || order.status !== "expired");
+      failedOrderReadbacks.value.delete(id);
+      return true;
+    } catch (error) {
+      if (currentAccount() && isApiRefusal(error, 409, "ORDER_NOT_HIDEABLE")) {
+        // Reconcile the same row and let the existing read recovery retry failures.
+        await reconcileRemoteOrder(id, currentAccount).catch(() => undefined);
+      }
+      return false;
+    }
+  }
+
   return {
-    orders,
+    orders, visibleOrders,
     nextCursor,
     loadingMore,
     createOrder,
@@ -561,13 +648,15 @@ export const useOrders = defineStore("orders", () => {
     markActivated,
     cancelOrder,
     cancelOrderRemote,
+    cancelOrderRemoteResult,
     getById,
+    hideExpiredOrder,
     bindAccount,
     currentAccountKey,
     currentAccountBindingRevision,
     refreshRemote,
     loadMoreRemote,
-    ensureRemoteOrder,
+    ensureRemoteOrder, lookupRemoteOrder, reconcileRemoteOrder, failedOrderReadbacks, retryOrderReadbacks,
   };
 });
 

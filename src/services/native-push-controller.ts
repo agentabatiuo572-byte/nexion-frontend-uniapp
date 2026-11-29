@@ -13,6 +13,8 @@ export function validNativePushToken(value: NativePushToken, platform: "android"
 export interface NativePushPort {
   platform: "android" | "ios";
   appVersion: string;
+  appBuild?: number;
+  apnsTopic?: string;
   installationId(): string;
   bindingToken(): string;
   permission(request: boolean): Promise<PushPermission>;
@@ -39,12 +41,16 @@ export function pushNotificationId(value: unknown): string | null {
 
 // Explicit read-only entry points. No payment/activation commands or arbitrary query keys.
 const ROUTES: Record<string, readonly string[]> = {
-  "/pages/me/notifications": [],
+  "/pages/me/notifications": ["section", "filter"],
+  "/pages/me/receipts": ["receiptNo"],
+  "/pages/me/app-update": [],
   "/pages/me/security": [],
   "/pages/me/wallet-bills": [],
   "/pages/me/wallet-withdraw-tracking": ["id"],
   "/pages/support/chat": ["cid"],
   "/pages/me/trial": [],
+  "/pages/team/team": [],
+  "/pages/earn/earn": [],
   "/pages/earn/device-detail": ["id"],
 };
 export function safePushRoute(value: unknown): value is string {
@@ -52,14 +58,38 @@ export function safePushRoute(value: unknown): value is string {
   const [path, query, extra] = value.split("?");
   const keys = Object.prototype.hasOwnProperty.call(ROUTES, path) ? ROUTES[path] : undefined;
   if (!keys || extra !== undefined) return false;
-  if (!query) return path !== "/pages/me/wallet-withdraw-tracking";
+  if (!query) return path !== "/pages/me/wallet-withdraw-tracking" && path !== "/pages/me/receipts";
   const seen = new Set<string>();
-  return query.split("&").every(pair => {
+  const valid = query.split("&").every(pair => {
     const [key, val, overflow] = pair.split("=");
     if (!keys.includes(key) || seen.has(key) || !val || overflow !== undefined || !/^[A-Za-z0-9_-]{1,128}$/.test(val)) return false;
     if (path === "/pages/me/wallet-withdraw-tracking" && !/^WD-[A-Z0-9]{1,93}$/.test(val)) return false;
+    if (path === "/pages/me/receipts" && !/^CTR-[A-Za-z0-9_-]{1,120}$/.test(val)) return false;
+    if (path === "/pages/me/notifications" && val !== (key === "section" ? "notifications" : "finance")) return false;
     seen.add(key); return true;
   });
+  return valid && (path !== "/pages/me/notifications" || seen.size === keys.length);
+}
+
+const PUSH_CAPABILITIES = ["earning_push_v1"] as const;
+
+function deviceTimeZone(platform: NativePushPort["platform"]): string | undefined {
+  // #ifdef APP-PLUS
+  if (platform === "android" && typeof plus !== "undefined") {
+    try {
+      const zone = plus.android.invoke("java.util.TimeZone", "getDefault");
+      const id = plus.android.invoke(zone, "getID");
+      if (typeof id === "string" && id && !/^GMT[+-]/.test(id)) return id;
+    } catch { /* Fall back to the JavaScript runtime's time zone. */ }
+  }
+  // #endif
+  try {
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    // Intl also accepts fixed offsets, but the server needs a named zone.
+    if (!timeZone || /^[+-]/.test(timeZone)) return undefined;
+    Intl.DateTimeFormat(undefined, { timeZone });
+    return timeZone;
+  } catch { return undefined; }
 }
 
 export function createNativePushController(client: ApiClient, vault: SessionVault, port: NativePushPort) {
@@ -105,10 +135,11 @@ export function createNativePushController(client: ApiClient, vault: SessionVaul
       }, snapshot, captured);
       if (!current(snapshot, captured) || pending !== click) return;
       if (!port.canNavigate()) { retryAllowed = true; return; }
-      if (result.notificationId !== click.id || !safePushRoute(result.route)) { pending = null; return; }
+      if (result.notificationId !== click.id || (result.route !== "" && !safePushRoute(result.route))) { pending = null; return; }
       const key = `${snapshot.user.userId}:${click.id}`;
       if (!opened.has(key)) {
-        if (!await port.navigate(result.route) || !current(snapshot, captured)) return;
+        if (result.route && !await port.navigate(result.route)) { retryAllowed = true; return; }
+        if (!current(snapshot, captured)) return;
         opened.add(key);
       }
       const id = installation(snapshot);
@@ -143,13 +174,16 @@ export function createNativePushController(client: ApiClient, vault: SessionVaul
       const native = await port.token();
       if (!validNativePushToken(native, port.platform) || !current(snapshot, captured)) return;
       const clientId = native.token, provider = native.provider;
-      const key = JSON.stringify([snapshot.user.userId, snapshot.sessionChainId, id, provider, clientId, permission]);
+      const timeZone = deviceTimeZone(port.platform);
+      const capabilities = PUSH_CAPABILITIES;
+      const key = JSON.stringify([snapshot.user.userId, snapshot.sessionChainId, id, provider, clientId, permission, timeZone, capabilities]);
       if (key === registered) { port.registrationUnavailable?.(false); return; }
       // Persist proof before the first request so a lost response can be retried.
       const token = port.bindingToken();
       await authenticatedRequest({ path: `/api/me/push-installations/${encodeURIComponent(id)}`, method: "PUT",
         headers: { "X-Push-Binding-Token": token },
-        body: { clientId, provider, platform: port.platform, permission, appVersion: port.appVersion } }, snapshot, captured);
+        body: { clientId, provider, platform: port.platform, permission, appVersion: port.appVersion,
+          appBuild: port.appBuild, apnsTopic: port.apnsTopic, capabilities, ...(timeZone ? { timeZone } : {}) } }, snapshot, captured);
       if (current(snapshot, captured)) {
         registered = key;
         if (tokenRevision === capturedTokenRevision) port.registrationUnavailable?.(false);
@@ -180,7 +214,7 @@ export function createNativePushController(client: ApiClient, vault: SessionVaul
     // A cold click before refresh is retained only for this boot's first authenticated identity.
     if (pending && next?.accessToken && pending.userId === undefined) pending.userId = next.user.userId;
     blocked = false;
-    if (next?.accessToken) void sync(true);
+    if (next?.accessToken) { void sync(true); void flush(); }
   }
   return {
     revoke, sessionChanged, flush, sync,

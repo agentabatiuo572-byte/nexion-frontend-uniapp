@@ -34,20 +34,15 @@
       </view>
 
       <!-- FEAT-TRIAL05 purchase result: shown once right after a trial purchase. -->
-      <view v-else-if="resultOrder && (showTrialResult || paymentResultVisible)" class="order-payment-result" data-testid="trial-purchase-result">
-        <CheckoutResult :state="paymentResultState" :payment-confirmed="!!paymentResultAmount" :product-name="commerceOrderTitle(resultOrder,locale.code)" :product-image="resultOrder.imageUrl" :amount="paymentResultAmount?.value" :currency="paymentResultAmount?.currency" :error="paymentResultState === 'error' ? t.orders.walletPaymentConfirmedRefreshPending : ''" @devices="goDevices" @support="contactOrderSupport" v-slot="{ done }">
-        <text v-if="showTrialResult && paymentResultState === 'activated'" class="trial-result-body">{{ resultRunningText }}</text>
-        <view v-if="showTrialResult && resultOrder.trialReward && (resultOrder.trialReward.usdt > 0 || resultOrder.trialReward.nex > 0)" class="trial-result-credit" role="group" :aria-label="purchaseCopy.resultCredited">
+      <view v-else-if="resultOrder && resultShown" class="order-payment-result" data-testid="trial-purchase-result">
+        <!-- The trial purchase's 「… 已在 … 开始运行」 takes the product line's place once the head reaches 设备已激活, and 共节省
+             sits beside the paid amount (board A). Its exits are in the bottom bar below (#pageFixed). -->
+        <CheckoutResult ref="paymentResult" :order-no="resultOrder.id" :state="paymentResultState" :delivery="resultOrder.deviceDelivery ?? paymentResultReceipt?.deviceDelivery" :inventory-fallback-device-id="resultOrder.status === 'inventory' ? resultOrder.deviceId : undefined" :payment-confirmed="!!paymentResultAmount" :product-name="commerceOrderTitle(resultOrder,locale.code)" :product-image="resultOrder.imageUrl" :amount="resultExactAmount ?? paymentResultAmount?.value" :currency="paymentResultAmount?.currency" :amount-precision="resultExactAmount ? 'full' : undefined" :amount-below-cent="!resultExactAmount && subCentTrialWalletPaid !== undefined" :error="paymentResultState === 'error' ? t.orders.walletPaymentConfirmedRefreshPending : ''" :complete-line="showTrialResult && paymentResultState === 'activated' ? resultRunningText : undefined" :saved="showTrialResult && orderSaved > 0 ? orderSaved : undefined" @devices="goDevices" @support="contactOrderSupport" @order="showTrialResult = false; showInventoryResult = false; paymentResultVisible = false">
+        <!-- Credited trial rewards: the one tinted card of the screen, amber for rewards (01 §1.1.2). -->
+        <view v-if="showTrialResult && resultOrder.trialReward && (resultOrder.trialReward.usdt > 0 || resultOrder.trialReward.nex > 0)" class="trial-result-credit nx-tint" role="group" :aria-label="purchaseCopy.resultCredited">
           <text class="trial-result-credit-label">{{ purchaseCopy.resultCredited }}</text>
-          <view v-if="resultOrder.trialReward.usdt > 0" class="trial-result-row"><text>{{ purchaseCopy.resultUsdt }}</text><text class="trial-result-usdt">+{{ formatAmount(resultOrder.trialReward.usdt) }} USDT</text></view>
-          <view v-if="resultOrder.trialReward.nex > 0" class="trial-result-row"><text>{{ purchaseCopy.resultUvt }}</text><text class="trial-result-uvt">+{{ formatAmount(resultOrder.trialReward.nex) }} UVT</text></view>
-        </view>
-        <view v-if="showTrialResult && orderSaved > 0" class="trial-result-summary">
-          <view class="trial-result-line"><text>{{ purchaseCopy.resultSaved }}</text><text class="trial-result-saved">{{ resultSavings }}</text></view>
-        </view>
-        <!-- The exit keeps its place but stays hidden and untouchable until the result animation has finished. -->
-        <view class="trial-result-actions" :style="{ visibility: done ? 'visible' : 'hidden' }" :aria-hidden="!done">
-          <view class="trial-result-secondary active:opacity-85" role="button" tabindex="0" :aria-label="purchaseCopy.resultOrder" @click="showTrialResult = false; paymentResultVisible = false"><text>{{ purchaseCopy.resultOrder }}</text></view>
+          <view v-if="resultOrder.trialReward.usdt > 0" class="trial-result-row"><text>{{ purchaseCopy.resultUsdt }}</text><text class="trial-result-usdt">+{{ formatAmount(resultOrder.trialReward.usdt) }}<text class="trial-result-unit">{{ '\u00A0USDT' }}</text></text></view>
+          <view v-if="resultOrder.trialReward.nex > 0" class="trial-result-row"><text>{{ purchaseCopy.resultUvt }}</text><text class="trial-result-uvt">+{{ formatAmount(resultOrder.trialReward.nex) }}<text class="trial-result-unit">{{ '\u00A0UVT' }}</text></text></view>
         </view>
         </CheckoutResult>
       </view>
@@ -68,7 +63,11 @@
               </view>
             </view>
             <view class="order-hero__art" aria-hidden="true">
-              <CatalogMachineImage class="order-hero__image nx-home-art-float" :sku="order.lineItems?.[0]?.sku ?? order.productId" :image-url="heroImage" :scope-key="order.id" />
+              <!-- A bundle shows its first two models standing together: the second behind on the right, the first in front. -->
+              <view v-if="(order.lineItems?.length ?? 0) > 1" class="order-hero__group nx-home-art-float">
+                <CatalogMachineImage v-for="(item, index) in order.lineItems!.slice(0, 2).reverse()" :key="item.sku" class="order-hero__image" :class="index === 0 ? 'order-hero__image--back' : 'order-hero__image--front'" :sku="item.sku" :image-url="item.imageUrl" :scope-key="order.id" />
+              </view>
+              <CatalogMachineImage v-else class="order-hero__image nx-home-art-float" :sku="order.lineItems?.[0]?.sku ?? order.productId" :image-url="heroImage" :scope-key="order.id" />
 
             </view>
           </view>
@@ -91,9 +90,9 @@
         <!-- Pending remote orders can retry only the idempotent UVEL wallet debit. -->
         <view v-if="(orderAction || orderCommandUnavailable) && !externalPayment && !refusedPayment" class="order-block" role="status">
           <text class="block">{{ orderAction?.kind==='cancel' ? recoveryCopy.cancelPending : recoveryCopy.paymentPending }}</text>
-          <view class="flex flex-wrap gap-2 mt-3">
-            <NxButton v-if="orderAction?.kind==='cancel'" variant="secondary" size="small" :label="recoveryCopy.retryCancel" :disabled="orderCommandQuerying || cancellingOrder" @click="recoverOrderAction(true)" />
-            <NxButton v-if="orderAction?.kind==='pay' && resumePaymentAllowed && canPayFromWallet" size="small" :label="recoveryCopy.resume" :disabled="orderCommandQuerying || payingFromWallet" @click="handleWalletPayment" />
+          <!-- The same-key wallet recovery is the tray's 继续付款 (04 §4.0: the card keeps only the state). -->
+          <view v-if="orderAction?.kind==='cancel'" class="flex flex-wrap gap-2 mt-3">
+            <NxButton variant="secondary" size="small" :label="recoveryCopy.retryCancel" :disabled="orderCommandQuerying || cancellingOrder" @click="recoverOrderAction(true)" />
           </view>
         </view>
 
@@ -102,30 +101,33 @@
           <text class="order-summary__title">{{ t.orders.orderSummary }}</text>
           <view class="order-summary__total">
             <text class="order-summary__total-label">{{ summaryPaid ? purchaseCopy.orderPaid : paymentCopy.payable }}</text>
-            <CheckoutAmount class="order-summary__amount" v-bind="commerceOrderAmount(order)" />
+            <CheckoutAmount class="order-summary__amount" :value="orderSummaryAmount?.value" :currency="orderSummaryAmount?.currency" :below-cent="subCentTrialWalletPaid !== undefined" />
           </view>
           <DetailRow :label="t.orders.quantity" :value="`${orderQuantity}`" />
           <view v-if="order.lineItems?.length" class="order-summary__lines">
             <view v-for="item in order.lineItems" :key="item.sku" class="order-summary__line">
+              <view class="order-summary__line-thumb" aria-hidden="true"><CatalogMachineImage class="order-summary__line-image" :sku="item.sku" :image-url="item.imageUrl" :scope-key="order.id" /></view>
               <view class="flex-1 min-w-0">
                 <text class="order-summary__line-name">{{ (item.name) }}</text>
-                <text class="order-summary__line-meta">{{ item.sku }} · {{ item.quantity }} × {{ summaryMoney(item.unitPriceUsdt) }}</text>
+                <text class="order-summary__line-meta">{{ item.quantity }} × {{ lineMoney(item.unitPriceUsdt) }}<text v-if="lineUnitHidden" class="nx-sr-only"> USDT</text></text>
               </view>
-              <text class="order-summary__line-amount">{{ summaryMoney(item.lineAmountUsdt) }}</text>
+              <text class="order-summary__line-amount">{{ lineMoney(item.lineAmountUsdt) }}<text v-if="lineUnitHidden" class="nx-sr-only"> USDT</text></text>
             </view>
           </view>
           <DetailRow v-if="(order.itemCount ?? 1) === 1 && orderQuantity > 1" :label="t.orders.unitPrice" :value="summaryMoney(order.unitPrice)" />
           <DetailRow v-if="Number(order.subtotal) !== Number(order.total)" :label="t.orders.subtotal" :value="summaryMoney(order.subtotal, true)" />
-          <DetailRow v-if="order.discount > 0" :label="t.orders.discount" :value="`−${summaryMoney(order.discount)}`" brand />
-          <DetailRow v-if="(order.tradeInCredit ?? 0) > 0" :label="t.tradein.checkoutRowLabel" :value="`−${summaryMoney(order.tradeInCredit ?? 0)}`" brand />
-          <!-- Trial conversion orders: each checkout discount on its own row (never folded into the voucher line). -->
-          <DetailRow v-if="(order.promoDiscountUSD ?? 0) > 0" :label="t.orders.trialDiscount" :value="`−${summaryMoney(order.promoDiscountUSD ?? 0)}`" brand />
-          <DetailRow v-if="(order.trialOffsetUSD ?? 0) > 0" :label="t.orders.trialOffset" :value="`−${summaryMoney(order.trialOffsetUSD ?? 0)}`" brand />
-          <DetailRow v-if="(order.earlyDiscountUSD ?? 0) > 0" :label="trialLifecycle.earlyDiscountLabel" :value="`−${summaryMoney(order.earlyDiscountUSD ?? 0)}`" brand />
-          <DetailRow v-if="summaryPaid" :label="paymentCopy.payable" :value="summaryMoney(order.total, true)" />
-          <DetailRow v-if="trialRewardText && order.status !== 'refunded'" :label="purchaseCopy.orderTrialReward" :value="trialRewardText" brand />
+          <!-- The label follows the source of the full discount shown in this row. -->
+          <DetailRow v-if="order.discount > 0" :label="bundleDiscountOnly ? pendingCopy.bundleDiscount : t.orders.discount" :value="discountMoney(order.discount)" />
+          <DetailRow v-if="(order.tradeInCredit ?? 0) > 0" :label="t.tradein.checkoutRowLabel" :value="discountMoney(order.tradeInCredit ?? 0)" />
+          <!-- Trial conversion orders: each checkout discount on its own row (never folded into the voucher line). Every amount
+               row here is a value in ink with the minus sign (01 §1.1.1 #1, #4; 06 §6.2); the card's one key figure is the total. -->
+          <DetailRow v-if="(order.promoDiscountUSD ?? 0) > 0" :label="t.orders.trialDiscount" :value="discountMoney(order.promoDiscountUSD ?? 0)" />
+          <DetailRow v-if="(order.trialOffsetUSD ?? 0) > 0" :label="t.orders.trialOffset" :value="discountMoney(order.trialOffsetUSD ?? 0)" />
+          <DetailRow v-if="(order.earlyDiscountUSD ?? 0) > 0" :label="trialLifecycle.earlyDiscountLabel" :value="discountMoney(order.earlyDiscountUSD ?? 0)" />
+          <DetailRow v-if="summaryPaid" :label="paymentCopy.payable" :value="subCentTrialWalletPaid ? '<0.01\u00a0USDT' : summaryMoney(order.total, true)" />
+          <DetailRow v-if="trialRewardText && order.status !== 'refunded'" :label="purchaseCopy.orderTrialReward" :value="trialRewardText" />
           <template v-if="order.status === 'refunded'">
-            <DetailRow v-if="order.refundAmountUsdt != null" :label="t.orders.refundAmount" :value="usdt(order.refundAmountUsdt)" brand />
+            <DetailRow v-if="order.refundAmountUsdt != null" :label="t.orders.refundAmount" :value="usdt(order.refundAmountUsdt)" />
             <DetailRow v-if="order.refundChannel" :label="t.orders.refundChannel" :value="refundChannelLabel" />
             <DetailRow v-if="order.refundBillNo" :label="t.orders.refundBillNo" :value="order.refundBillNo" mono copyable />
             <text v-if="order.trialReward?.reversedOnRefund && trialRewardText" class="order-summary__note">{{ purchaseCopy.orderRewardsReversed }}</text>
@@ -146,32 +148,49 @@
           <DetailRow v-if="order.refundedAt" :label="t.orders.refundedAt" :value="dt(order.refundedAt)" />
         </view>
 
-        <OrderRewards v-if="remoteApiEnabled && id" :order-no="id" :payment-allowed="order.status === 'placed' && !paymentExpired && !remoteOrderError && !remoteOrderRefreshing" />
-        <view :style="{ height: stickyActionsVisible ? '120px' : '24px' }" />
+        <OrderRewards v-if="remoteApiEnabled && id" :order-no="id" />
+        <view :class="stickyActionsVisible ? 'order-tray-space' : 'order-end-space'" :style="stickyActionsVisible && orderTrayHeight ? { height: 'calc(' + orderTrayHeight + 'px - 2px)' } : undefined" />
       </template>
     </view>
     <template #pageFixed>
       <!-- The order's next actions sit in the thumb zone at the bottom of the page (DS-30), whatever its state. -->
-      <view v-if="order && stickyActionsVisible && !resultShown" class="order-sticky nx-glass-bar">
+      <!-- The purchase result's exits (PRD purchase payment, line 49; 04 §4.0): none until its presentation completes,
+           then 查看订单 as a tray text button beside the result's own exits (查看设备, or 设备仓库, or 联系客服 on a failure,
+           whose 查看订单 the result itself offers). A delivery to inventory keeps only its own two exits. The bar keeps its
+           place, hidden and untouchable, until the presentation completes, so the result reserves its final height. -->
+      <view v-if="resultShown && paymentResult" class="order-sticky order-sticky--result checkout-result-tray nx-glass-bar" :class="{ 'is-waiting': !paymentResult.done }">
+        <NxButton v-if="paymentResultState !== 'failed' && paymentResultState !== 'inventory'" variant="secondary" :label="purchaseCopy.resultOrder" @click="showTrialResult = false; showInventoryResult = false; paymentResultVisible = false" />
+        <NxButton v-for="exit in paymentResult.exits" :key="exit.key" :variant="exit.primary ? 'primary' : 'secondary'" :label="exit.label" @click="exit.run()" />
+      </view>
+      <view v-if="order && stickyActionsVisible && !resultShown" ref="orderTray" class="order-sticky order-actions-tray nx-glass-bar">
         <template v-if="pendingOrderActionsVisible">
-          <NxButton v-if="!order.promotionQuoteId" class="order-hero__cancel" variant="secondary" :label="t.orders.cancelOrder" :busy="cancellingOrder" @click="handleCancel" />
-          <NxButton v-if="remoteApiEnabled && (!paymentExpired || externalPayment)" class="order-hero__pay" variant="primary" :label="pendingPaymentChecking ? pendingCopy.checking : externalPayment ? t.orders.paymentInProgressContinue : t.orders.pendingContinue" :busy="pendingPaymentChecking || payingFromWallet" @click="requestPendingPayment()" />
+          <!-- A full-price order for the device now on trial (R13) cannot be paid: the reason above the tray, cancel stays, and the
+               way on is the trial credit with this device preselected (04 普通结算与本人试用设备). -->
+          <text v-if="trialOrderWaitNote" id="order-trial-wait-note" class="nx-tray-note w-full" role="status">{{ trialOrderWaitNote }}</text>
+          <NxButton v-if="!order.promotionQuoteId" class="order-hero__cancel nx-reverse-action" variant="secondary" :label="t.orders.cancelOrder" :busy="cancellingOrder" @click="handleCancel" />
+          <!-- One verb for paying an open order on every surface (结算页, 外付中, 钱包待付): 继续付款; the name also says the amount. -->
+          <NxButton v-if="ownTrialOrderProduct" variant="primary" :label="t.store.buyWithTrialCredit" @click="navTo('/pages/me/trial?product=' + encodeURIComponent(ownTrialOrderProduct))"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
+          <NxButton v-else-if="remoteApiEnabled && (!paymentExpired || externalPayment)" class="order-hero__pay" data-testid="order-continue-payment" variant="primary"
+            :label="t.orders.paymentInProgressContinue + ' · ' + paymentCopy.payable + ' ' + formatCheckoutReviewAmount(commerceOrderAmount(order).value, commerceOrderAmount(order).currency, { unit: true })"
+            :busy-label="pendingPaymentChecking || trialOrderWaitReason === 'loading' ? pendingCopy.checking : undefined" :busy="pendingPaymentChecking || payingFromWallet || trialOrderWaitReason === 'loading'"
+            :disabled="trialOrderWaitReason === 'failed'" :aria-describedby="trialOrderWaitNote ? 'order-trial-wait-note' : undefined"
+            @click="requestPendingPayment(false, 'tray')"><text>{{ t.orders.paymentInProgressContinue }}</text></NxButton>
         </template>
         <template v-else-if="needsRecovery">
-          <NxButton v-if="canBuyAgain" variant="secondary" :label="t.promotion.buyAgain" @click="goStore" />
+          <NxButton v-if="canBuyAgain" variant="secondary" :label="buyAgainLabel" @click="goStore" />
           <NxButton variant="primary" :label="t.orders.copyAndSupport" @click="contactOrderSupport" />
         </template>
         <template v-else-if="order.status === 'activated' || order.status === 'inventory'">
-          <NxButton v-if="canBuyAgain" variant="secondary" :label="t.promotion.buyAgain" @click="goStore" />
+          <NxButton v-if="canBuyAgain" variant="secondary" :label="buyAgainLabel" @click="goStore" />
           <NxButton v-if="order.status === 'activated'" variant="primary" :label="t.uiChrome.viewOnEarn" @click="goEarn"><text>{{ t.uiChrome.viewOnEarn }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
           <NxButton v-else variant="primary" :label="t.myDevices.inventoryTitle" @click="navTo('/pages/me/devices')"><text>{{ t.myDevices.inventoryTitle }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
         </template>
-        <NxButton v-else-if="canBuyAgain" variant="primary" :label="t.promotion.buyAgain" @click="goStore" />
+        <NxButton v-else-if="canBuyAgain" variant="primary" :label="buyAgainLabel" @click="goStore" />
       </view>
       <NxNoticeDialog :open="cancelBlocked" icon="clock" :title="t.orders.cancelBlockedTitle" :body="t.orders.cancelBlockedBody"
         :primary="t.orders.paymentInProgressContinue" :secondary="t.orders.cancelBlockedOk" @primary="cancelBlocked = false; requestPendingPayment()" @secondary="cancelBlocked = false" />
       <NxNoticeDialog class="pending-order-notice" :open="!!paymentNotice" :title="paymentNotice === 'query' ? pendingCopy.queryFailed : pendingCopy.cannotPay" :body="paymentNoticeReason === pendingCopy.queryFailed ? '' : paymentNoticeReason"
-        :icon="paymentNotice === 'query' ? 'alert' : 'info'" :primary="paymentNotice === 'query' ? pendingCopy.retry : orderAction?.kind === 'cancel' ? recoveryCopy.retryCancel : orderAction || orderCommandUnavailable ? pendingCopy.viewDetails : liveOrder?.status === 'placed' ? pendingCopy.cancelOrder : pendingCopy.viewDetails"
+        :icon="paymentNotice === 'query' ? 'alert' : 'info'" :primary="paymentNotice === 'query' ? pendingCopy.retry : orderAction?.kind === 'cancel' ? recoveryCopy.retryCancel : orderAction || orderCommandUnavailable || liveOrder?.promotionQuoteId ? pendingCopy.viewDetails : liveOrder?.status === 'placed' ? pendingCopy.cancelOrder : pendingCopy.viewDetails"
         :secondary="t.store.coCancel" :busy="pendingPaymentChecking || cancellingOrder || orderCommandQuerying" @primary="runPaymentNoticeAction" @secondary="paymentNotice = ''">
         <text v-if="noticeCancelFailed" class="pending-notice-error" role="alert">{{ pendingCopy.cancelFailed }}</text>
       </NxNoticeDialog>
@@ -181,18 +200,22 @@
 
 <script setup lang="ts">
 import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
+import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { dateLocale } from "@/i18n/format";
-import { commerceOrderAmount, commerceOrderHasPayment, commerceOrderTitle, commerceCopy } from "@/lib/commerce-review";
+import { commerceOrderAmount, commerceOrderHasPayment, commerceOrderIsPaid, commerceOrderTitle, commercePaidOrderAmount, commerceCopy } from "@/lib/commerce-review";
 import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
 import { useLocaleStore } from "@/store/locale";
 import { formatAmount as formatPlainAmount } from "@/lib/amount-display";
+import { formatCheckoutReviewAmount } from "@/lib/checkout-review-amount";
 import OrderRewards from '@/components/promotion/order-rewards.vue';
+import { attributedBundleDiscount } from '@/api/bundle-quote';
 import { ref, computed, watch, nextTick, onUnmounted, type CSSProperties } from "vue";
 import { onLoad, onShow, onHide, onUnload } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
+import { useTrayHeight } from "@/composables/use-tray-height";
 import { discoverOrderPayment, pendingOrderPayment, refusedPurchasePayment, usePurchasePayment, onPurchaseRecordReleased, type PurchaseContextCheck } from "@/store/purchase-payment";
 import CheckoutAmount from "@/components/checkout/CheckoutAmount.vue";
 import DetailRow from "@/components/store/order-detail-row.vue";
@@ -210,14 +233,16 @@ import { formatTrialDateTime } from "@/lib/trial-date";
 import { useOrders, type OrderStatus, type Order, timelineFor } from "@/store/orders";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
-import { trialReservesSlotNow } from "@/store/free-trial";
-import { confirm as uiConfirm, toast } from "@/store/ui";
+import { trialReservesSlotNow, useFreeTrial } from "@/store/free-trial";
+import { confirm as uiConfirm, toast, useUI } from "@/store/ui";
 import { useSetPageHeader } from "@/composables/use-page-header";
-import { navReset, navTo, takeNavigationQuery } from "@/lib/route";
-import { apiClient,orderApi,purchaseEligibilityApi, remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
-import { advisorChatRoute } from "@/lib/advisor-chat-route";
+import { navReset, navTo, takeNavigationParameters } from "@/lib/route";
+import { apiClient,orderApi,purchaseEligibilityApi, purchasePaymentApi, remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
+import { orderTopupNetwork, type OrderTopupNetwork } from "@/api/purchase-payment-api";
+import { confirmOrderTopupPayment, hasUsdt, orderTopupHref, orderTopupPayable, orderTopupPaymentChanged } from "@/lib/order-usdt-topup";
+import { openOrderAdvisorChat } from "@/lib/advisor-chat-route";
 import { useConversations } from "@/store/conversations";
-import { asApiError } from "@/api/errors";
+import { asApiError, isApiRefusal } from "@/api/errors";
 import { executeSelectedPurchase } from "@/lib/selected-purchase-payment";
 import { paidOrderReceipt, type PaidOrderReceipt } from "@/api/order-api";
 import { readPaymentCommand } from '@/api/payment-command-api';
@@ -237,9 +262,14 @@ const auth = useAuth();
 
 const id = ref("");
 const autoPayRequested = ref(false);
+const topupNetwork = ref<OrderTopupNetwork | null>(null);
+const topupConfirmOwner = `order-topup:${Date.now()}:${Math.random()}`;
+let automaticPaymentDiscovery = true;
 let pendingPaymentIntentAccount = '';
 // FEAT-TRIAL05: `?result=trial` (set by checkout) opens the purchase result once; the order view is one tap away.
-const showTrialResult = ref(false);
+const trialResultRequested = ref(false);
+const showInventoryResult = ref(false);
+const paymentResult = ref<InstanceType<typeof CheckoutResult> | null>(null);
 const paymentResultVisible = ref(false);
 const orderOrigin = ref("");
 const ordersBackHref = ref("/store/orders");
@@ -259,24 +289,31 @@ function captureDetailScope(): DetailRequestScope {
   return { pageEpoch: detailEpoch, orderNo: id.value, accountScope: captureAccountScope(), runtimeScope: captureRuntimeRevision() };
 }
 
-function isCurrentDetailScope(scope: DetailRequestScope): boolean {
+function isCurrentDetailVisit(scope: DetailRequestScope): boolean {
   return detailMounted
     && detailVisible
     && detailEpoch === scope.pageEpoch
     && id.value === scope.orderNo
-    && isCurrentAccountScope(scope.accountScope)
-    && isCurrentRuntimeRevision(scope.runtimeScope);
+    && isCurrentAccountScope(scope.accountScope);
+}
+
+function isCurrentDetailScope(scope: DetailRequestScope): boolean {
+  return isCurrentDetailVisit(scope) && isCurrentRuntimeRevision(scope.runtimeScope);
 }
 
 onLoad((options) => {
   const o = (options || {}) as Record<string, string>;
-  const query = new URLSearchParams(takeNavigationQuery("/pages/store/order-detail"));
+  const query = takeNavigationParameters("/pages/store/order-detail", ["id"]);
   const queryIds = query.getAll("id");
   id.value = o.id || (queryIds.length === 1 ? queryIds[0] : "");
   const queryMatchesOrder = Boolean(id.value) && queryIds.length === 1 && queryIds[0] === id.value;
   const from = o.from ?? (queryMatchesOrder && query.getAll("from").length === 1 ? query.get("from") : "");
-  showTrialResult.value = (o.result ?? (queryMatchesOrder && query.getAll("result").length === 1 ? query.get("result") : "")) === "trial";
+  const result = o.result ?? (queryMatchesOrder && query.getAll("result").length === 1 ? query.get("result") : "");
+  trialResultRequested.value = result === "trial";
+  showInventoryResult.value = result === "delivery";
   autoPayRequested.value = (o.pay ?? (queryMatchesOrder && query.getAll('pay').length === 1 ? query.get('pay') : '')) === '1';
+  topupNetwork.value = autoPayRequested.value ? orderTopupNetwork(o.topupNetwork ?? (queryMatchesOrder ? query.get('topupNetwork') : null)) : null;
+  automaticPaymentDiscovery = !topupNetwork.value && (o.readback ?? (queryMatchesOrder ? query.get('readback') : null)) !== '1';
   orderOrigin.value = from === "me" || from === "store" ? from : "";
   ordersBackHref.value = orderOrigin.value ? `/store/orders?from=${orderOrigin.value}` : "/store/orders";
   preserveOrderOriginInH5();
@@ -304,6 +341,7 @@ function preserveOrderOriginInH5() {
 const remoteOrderError = ref(false);
 const remoteOrderRefreshing = ref(false);
 const remoteOrderAttempted = ref(false);
+const trialOrderReadStarted = ref(false);
 let remoteOrderRefreshSequence = 0;
 let activeRemoteOrderScope: DetailRequestScope | null = null;
 let remoteOrderRead: Promise<void> | null = null;
@@ -323,7 +361,7 @@ async function refreshOrderWallet(): Promise<boolean> {
     if (sequence === walletRefreshSequence) walletRefreshing.value = false;
   }
 }
-async function refreshOrder() {
+async function refreshOrder(discoverPayment = true) {
   if (!remoteApiEnabled || !detailVisible || !id.value.trim() || !remoteOrderBoundAccount.value) return;
   if (remoteOrderRefreshing.value && activeRemoteOrderScope
     && isCurrentDetailScope(activeRemoteOrderScope)) return remoteOrderRead;
@@ -338,9 +376,13 @@ async function refreshOrder() {
     try {
       const result = await orders.ensureRemoteOrder(scope.orderNo);
       if (sequence === remoteOrderRefreshSequence && isCurrentDetailScope(scope)) {
-        orderPresentation.value = result ?? null;
+        orderPresentation.value = result && isVisibleUsdtNetwork(result.paymentMethod) ? result : null;
         remoteOrderError.value = false;
-        if (result?.status === 'placed' && (!paymentLookupScope || !isCurrentDetailScope(paymentLookupScope))
+        if (!trialOrderReadStarted.value && result?.status === 'placed' && plainTrialOrderProduct(result)) {
+          trialOrderReadStarted.value = true;
+          void freeTrial.refreshRemote();
+        }
+        if (automaticPaymentDiscovery && discoverPayment && result?.status === 'placed' && (!paymentLookupScope || !isCurrentDetailScope(paymentLookupScope))
             && !refusedPayment.value && !pendingOrderPayment(scope.accountScope.accountKey, scope.orderNo, true)) {
           paymentLookupScope = scope;
           await discoverOrderPayment(scope.accountScope.accountKey, scope.orderNo, result.productName,
@@ -364,6 +406,7 @@ onShow(() => {
   detailMounted = true;
   detailVisible = true;
   detailEpoch += 1;
+  trialOrderReadStarted.value = false;
   restoreOrderAction();
   preserveOrderOriginInH5();
   // A ?pay=1 link is an explicit payment intent, separate from background reads.
@@ -376,6 +419,7 @@ onShow(() => {
   void refreshOrderWallet();
 });
 onHide(() => {
+  useUI().clearConfirmsBy(topupConfirmOwner);
   detailVisible = false;
   detailEpoch += 1;
   paymentSheetOpen.value = false;
@@ -385,14 +429,16 @@ onHide(() => {
   pendingPaymentIntentAccount = '';
 });
 
-const liveOrder = computed(() => orders.orders.find((o) => o.id === id.value));
+const liveOrder = computed(() => orders.visibleOrders.find((o) => o.id === id.value));
 const orderPresentation = ref<Order | null>(null);
 const orderEnvironmentInvalidated = ref(false);
 watch(() => apiRuntimeConfig?.environment, () => { orderEnvironmentInvalidated.value = true; orderPresentation.value = null; }, { flush: 'sync' });
 watch(() => [app.accountKey, app.accountBindingEpoch, auth.accountId, id.value, locale.code], () => { orderPresentation.value = null; }, { flush: 'sync' });
 watch(() => [app.accountKey, app.accountBindingEpoch, auth.accountId, id.value, apiRuntimeConfig?.environment], () => {
+  trialOrderReadStarted.value = false;
+  useUI().clearConfirmsBy(topupConfirmOwner);
   paymentResultOrder.value = null; paymentResultVisible.value = false;
-  paymentResultReceipt.value = null;
+  confirmedPaymentReceipt.value = null;
   paymentSheetOpen.value = false; paymentNotice.value = '';
   pendingPaymentChecking.value = false;
 }, { flush: 'sync' });
@@ -402,6 +448,18 @@ watch(liveOrder, value => {
 // Runtime invalidation still clears the shared store and every command uses liveOrder.
 const order = computed(() => orderEnvironmentInvalidated.value ? undefined : liveOrder.value ?? orderPresentation.value ?? undefined);
 const summaryPaid = computed(() => !!order.value && commerceOrderHasPayment(order.value));
+const subCentTrialWalletPaid = computed(() => {
+  const current = order.value;
+  if (!current?.trialReward || !summaryPaid.value) return;
+  // Paid trial wallet orders without a payment record are projected as PENDING.
+  if (!['PENDING', 'WALLET', 'UVEL_WALLET', 'USDT_WALLET', 'UVEL_USDT_WALLET'].includes(current.paymentMethod.toUpperCase())) return;
+  const amount = Number(current.total);
+  if (amount > 0 && amount < 0.01) return { value: amount, currency: 'USDT' as const };
+});
+const orderSummaryAmount = computed(() => {
+  const current = order.value;
+  return current ? subCentTrialWalletPaid.value ?? commerceOrderAmount(current) : undefined;
+});
 const paymentCopy = computed(() => purchasePaymentCopy(locale.code));
 const orderQuantity = computed(() => order.value?.lineItems?.reduce((total, item) => total + item.quantity, 0) ?? order.value?.quantity ?? 0);
 const refundChannelLabel = computed(() => order.value?.refundChannel === "WALLET"
@@ -484,19 +542,32 @@ const cancelBlocked = ref(false);
 const paymentNoticeReason = ref('');
 const noticeCancelFailed = ref(false);
 const paymentResultOrder = ref<Order|null>(null);
-const paymentResultReceipt = ref<PaidOrderReceipt|null>(null);
+const confirmedPaymentReceipt = ref<PaidOrderReceipt|null>(null);
+const paymentResultReceipt = computed(() => {
+  const receipt = confirmedPaymentReceipt.value;
+  return receipt?.orderNo === id.value ? receipt : null;
+});
 const resultOrder = computed(() => order.value ?? paymentResultOrder.value);
+const showTrialResult = computed({
+  get: () => trialResultRequested.value && !!order.value && commerceOrderIsPaid(order.value),
+  set: (requested: boolean) => { trialResultRequested.value = requested; },
+});
 const paymentResultAmount = computed<{ value: Order['total']; currency: 'USD' | 'USDT' } | undefined>(() => {
+  const current = order.value;
+  if (current && commerceOrderIsPaid(current)) return subCentTrialWalletPaid.value ?? commercePaidOrderAmount(current);
   const receipt = paymentResultReceipt.value;
   if (receipt) return {
     value: receipt.paidTotalUsdt ?? receipt.amountUsdt,
     currency: receipt.paymentMethod === 'HDPAY_BANK' ? 'USD' : 'USDT',
   };
-  const current = resultOrder.value;
-  if (current && commerceOrderHasPayment(current)) return commerceOrderAmount(current);
 });
+// The order top-up path pays the exact amount due from the wallet, while paidTotalUsdt is two places by contract (B18):
+// its result shows the amount the user confirmed and authorized, every digit (contract-b84 paidAmountUsdt). Display only.
+const topupPaid = ref<{ orderNo: string; amount: string } | null>(null);
+const resultExactAmount = computed(() => topupPaid.value && topupPaid.value.orderNo === resultOrder.value?.id ? topupPaid.value.amount : undefined);
 // Same branch as the template's result view: the header drops back and retitles only while that view is on screen.
-const resultShown = computed(() => !showRemoteOrderLoading.value && !showOrderNotFound.value && !!resultOrder.value && (showTrialResult.value || paymentResultVisible.value));
+const resultShown = computed(() => !showRemoteOrderLoading.value && !showOrderNotFound.value && !!resultOrder.value
+  && (showTrialResult.value || paymentResultVisible.value || (showInventoryResult.value && resultOrder.value.status === "inventory")));
 
 // Sticky chassis nav header — back + "Order details" title. The order number
 // stays in the summary card; a long id is not a page title. Getter form: falls
@@ -511,9 +582,14 @@ useSetPageHeader(() => ({
 }));
 
 const pendingCopy = computed(() => checkoutFlowCopy(locale.code));
-// A confirmed provisioning failure stays the result through a later transient read error; only unconfirmed results fall back to the clock.
-const paymentResultState = computed<'activated'|'inventory'|'processing'|'error'|'failed'>(() => resultOrder.value?.status === 'provisioning_failed' ? 'failed' : remoteOrderError.value ? 'error' : resultOrder.value?.status === 'activated'
-  ? 'activated' : resultOrder.value?.status === 'inventory' ? 'inventory' : walletPaymentConfirmed.value || resultOrder.value?.status === 'paid' || resultOrder.value?.status === 'provisioning' ? 'processing' : 'error');
+const paymentResultState = computed<'activated'|'inventory'|'processing'|'error'|'failed'>(() => {
+  const status = resultOrder.value?.status;
+  if (status === 'provisioning_failed') return 'failed';
+  if (status === 'activated' || status === 'inventory') return status;
+  if (paymentResultReceipt.value) return paymentResultReceipt.value.canonicalStatus;
+  if (remoteOrderError.value) return 'error';
+  return walletPaymentConfirmed.value || status === 'paid' || status === 'provisioning' ? 'processing' : 'error';
+});
 const payingFromWallet = ref(false);
 const cancellingOrder = ref(false);
 const orderAction = ref<PendingOrderAction|null>(null);
@@ -558,8 +634,13 @@ async function recoverOrderAction(retryCancel=false):Promise<void> {
     const action=readOrderAction(accountKey,id.value);orderAction.value=action;orderCommandUnavailable.value=false;
     if (!action || refusedPayment.value) { resumePaymentAllowed.value=false;return; }
     if (action.kind==='cancel') {
-      if (retryCancel) await orders.cancelOrderRemote(action.orderNo);
+      const outcome = retryCancel ? await orders.cancelOrderRemoteResult(action.orderNo) : null;
       if (!isCurrentDetailScope(scope)) return;
+      if (outcome === 'payment-in-progress') {
+        restoreOrderAction();
+        showCancelPaymentRefusal();
+        return;
+      }
       await refreshOrder();
       if (!isCurrentDetailScope(scope)) return;
       if (!remoteOrderError.value&&liveOrder.value&&liveOrder.value.status!=='placed') clearOrderAction(accountKey,action.orderNo,action.key);
@@ -625,8 +706,8 @@ useAutoRecovery({
   retry: () => recoverOrderAction(false),
   repeatMs: 15_000,
 });
-const pendingOrderActionsVisible = computed(() => order.value?.status === "placed"
-  && (!order.value.promotionQuoteId || externalPayment.value) && !walletPaymentConfirmed.value);
+const pendingOrderActionsVisible = computed(() => order.value?.status === "placed" && !walletPaymentConfirmed.value
+  && (!order.value.promotionQuoteId || !paymentExpired.value || externalPayment.value));
 // Any state with a next action gets the bottom action bar.
 const stickyActionsVisible = computed(() => !!order.value && (pendingOrderActionsVisible.value || needsRecovery.value
   || order.value.status === 'activated' || order.value.status === 'inventory' || canBuyAgain.value));
@@ -636,9 +717,37 @@ const paymentExpired = computed(() => order.value?.expiresAt != null
   && order.value.expiresAt <= detailNow.value);
 const canPayFromWallet = computed(() => remoteApiEnabled
   && currentOrderPayable()&&!cancellingOrder.value&&!orderCommandQuerying.value&&!orderCommandUnavailable.value
+  && !trialOrderWaitReason.value
   // An external payment already underway resumes its own intent; it never debits the wallet again.
   && (!orderAction.value || (orderAction.value.kind==='pay'&&(resumePaymentAllowed.value||externalPayment.value)))
   && !walletRefreshing.value && !paymentExpired.value);
+const freeTrial = useFreeTrial();
+function plainTrialOrderProduct(original: Order) {
+  if (original.promotionQuoteId || Number(original.promotionDiscountUsdt) > 0 || original.discount > 0
+      || original.tradeInDeviceId || original.trialReward || original.quantity !== 1
+      || (original.lineItems && (original.lineItems.length !== 1 || original.lineItems[0]?.quantity !== 1))) return null;
+  return original.lineItems?.[0]?.sku ?? original.productId;
+}
+const trialOrderProduct = computed(() => order.value?.status === 'placed' ? plainTrialOrderProduct(order.value) : null);
+const trialOrderWaitReason = computed(() => {
+  const productNo = trialOrderProduct.value;
+  if (!remoteApiEnabled || walletPaymentConfirmed.value || !productNo) return null;
+  if (pendingExternalPayment.value?.intentNo || freeTrial.canConfirmOrdinaryProduct(productNo)) return null;
+  if (!trialOrderReadStarted.value || freeTrial.authorityStatus === 'unknown') return 'loading';
+  if (freeTrial.authorityStatus === 'loading') return freeTrial.lastReadFailed ? 'failed' : 'loading';
+  if (freeTrial.authorityStatus === 'error') return 'failed';
+  return freeTrial.isOwnTrialDevice(productNo) ? 'ownTrialDeviceOrder' : 'failed';
+});
+const ownTrialOrderProduct = computed(() => trialOrderWaitReason.value === 'ownTrialDeviceOrder' ? trialOrderProduct.value : null);
+const trialOrderWaitNote = computed(() => ownTrialOrderProduct.value ? purchaseCopy.value.coOwnTrialOrderDetail
+  : trialOrderWaitReason.value === 'failed' ? purchaseCopy.value.coLoadFailed : '');
+useAutoRecovery({
+  failed: () => trialOrderWaitReason.value === 'failed',
+  retry: () => freeTrial.refreshRemote(),
+  repeatMs: 30_000,
+});
+const canResumeWalletPayment = computed(() => orderAction.value?.kind === 'pay' && resumePaymentAllowed.value
+  && canPayFromWallet.value && !externalPayment.value && !refusedPayment.value);
 const isProvisioning = computed(() => order.value?.status === "provisioning");
 // Orders that closed without completing; their close reason is shown when the backend sent one.
 const CLOSED_STATUSES: OrderStatus[] = ['cancelled', 'expired', 'payment_failed', 'provisioning_failed', 'chargeback'];
@@ -646,6 +755,16 @@ const needsRecovery = computed(() => !!order.value && ['payment_failed','provisi
 const recoveryHint = computed(() => order.value?.status === 'expired' ? t.value.orders.expiredNext : t.value.orders.recoveryNext);
 const canBuyAgain = computed(() => !!order.value && ['activated','inventory','cancelled','expired','refunded'].includes(order.value.status)
   && !payingFromWallet.value && !cancellingOrder.value && !remoteOrderRefreshing.value && !remoteOrderError.value);
+const distinctOrderProducts = computed(() => new Set(order.value?.lineItems?.map(line => line.sku)).size);
+const bundleDiscountOnly = computed(() => !!order.value && Number(order.value.promotionDiscountUsdt) === 0
+  && attributedBundleDiscount(distinctOrderProducts.value, order.value.discount, order.value.promotionDiscountUsdt) !== undefined);
+const buyAgainLabel = computed(() => order.value && commerceOrderIsPaid(order.value) && distinctOrderProducts.value > 1
+  ? pendingCopy.value.buyBundleAgain : t.value.promotion.buyAgain);
+// The actions tray as rendered: two buttons wrap to two rows in a long language, and the content clears that (04 §4.0).
+// What sets its buttons and labels is the App's cue to read it again.
+const orderTray = ref<unknown>(null);
+const orderTrayHeight = useTrayHeight(orderTray, '.order-actions-tray', () => [locale.code, order.value?.status,
+  pendingOrderActionsVisible.value, needsRecovery.value, canBuyAgain.value, buyAgainLabel.value]);
 function formatAmount(value: Parameters<typeof formatPlainAmount>[0]): string {
   return formatPlainAmount(value).replace(/\B(?=(\d{3})+\.)/g, ',');
 }
@@ -653,11 +772,7 @@ function goStore() { if(canBuyAgain.value)void navTo('/store'); }
 function contactOrderSupport() {
   if(!needsRecovery.value||!order.value)return;
   const scope=captureDetailScope();
-  uni.setClipboardData({data:order.value.id,success:async()=>{
-    if(!isCurrentDetailScope(scope))return;
-    const route=await advisorChatRoute(conversations);
-    if(isCurrentDetailScope(scope))void navTo(route);
-  }});
+  void openOrderAdvisorChat(conversations, order.value.id, () => isCurrentDetailScope(scope));
 }
 // Hero glow, fallback icon and the current track step share the status tag's tone (design system 03 §3.8).
 const STATUS_COLORS: Record<OrderStatus, string> = {
@@ -690,7 +805,11 @@ const statusColor = computed(() => (order.value ? STATUS_COLORS[order.value.stat
 const statusTone = computed(() => (order.value ? STATUS_TONES[order.value.status] : "neutral"));
 // An external payment for this order is underway: the hero says so and resumes it.
 const purchasePaymentState = usePurchasePayment().state;
-const externalPayment = computed(() => { purchasePaymentState.revision; return order.value?.status === 'placed' && !!pendingOrderPayment(app.accountKey, id.value); });
+const pendingExternalPayment = computed(() => {
+  purchasePaymentState.revision;
+  return order.value?.status === 'placed' ? pendingOrderPayment(app.accountKey, id.value) : null;
+});
+const externalPayment = computed(() => !!pendingExternalPayment.value);
 watch(() => purchasePaymentState.notice, notice => {
   if (notice === 'existing' && purchasePaymentState.orderNo === id.value) paymentLookupScope = null;
 });
@@ -738,15 +857,19 @@ const dataCenterLabel = computed(() => {
   if (name === "singapore" || name === "singapore dc") return t.value.store.coDcSingapore;
   return dc;
 });
+// The place inside a sentence. Each language's template carries its own spacing; Chinese runs straight into a Chinese
+// name (「已在东京开始运行」) and keeps a space on each side of a Latin one (「已在 Tokyo 开始运行」).
+const dataCenterInText = computed(() =>
+  locale.code === "zh" && !/[\u3400-\u9fff\uf900-\ufaff]/.test(dataCenterLabel.value) ? ` ${dataCenterLabel.value} ` : dataCenterLabel.value);
 const dynamicHint = computed(() => {
   const o = order.value;
   if (!o) return "";
   if (!o.dataCenter?.trim()) return o.status === "provisioning" ? commerceCopy(locale.code).provisioningLocationPending : commerceCopy(locale.code).activatedLocationPending;
   const tmpl = o.status === "provisioning" ? t.value.orders.provisioningHint : t.value.orders.activatedHint;
-  return tmpl.replace("{dc}", () => dataCenterLabel.value);
+  return tmpl.replace("{dc}", () => dataCenterInText.value);
 });
 const activatedHint = computed(() =>
-  !order.value ? "" : !order.value.dataCenter?.trim() ? commerceCopy(locale.code).activatedLocationPending : t.value.orders.activatedHint.replace("{dc}", () => dataCenterLabel.value),
+  !order.value ? "" : !order.value.dataCenter?.trim() ? commerceCopy(locale.code).activatedLocationPending : t.value.orders.activatedHint.replace("{dc}", () => dataCenterInText.value),
 );
 
 // One line under the title: the countdown while unpaid, otherwise the result the
@@ -781,7 +904,9 @@ const trackSteps = computed(() => {
     const state: TrackState = index === stopAt
       ? (current.status === "payment_failed" || current.status === "provisioning_failed" ? "failed" : "stopped")
       : index < reached ? "done" : index === reached && stopAt < 0 ? "current" : "todo";
-    return { stage, state, label: index === stopAt ? statusLabel(current.status) : statusLabel(stage), segmentDone: false };
+    // The step an unpaid order waits on says what it waits for (待支付), not the 已付款 it has not reached (04 §4.0).
+    return { stage, state, label: index === stopAt ? statusLabel(current.status)
+      : state === "current" && current.status === "placed" ? t.value.promotion.pending : statusLabel(stage), segmentDone: false };
   });
   steps.forEach((step, index) => {
     const next = steps[index + 1];
@@ -800,31 +925,74 @@ async function handleCancel() {
   if (externalPayment.value) { cancelBlocked.value = true; return; }
   if (!cancellable.value) return;
   const scope = captureDetailScope();
+  const baseUrl = apiRuntimeConfig?.baseUrl;
+  const sameOrder = () => isCurrentDetailVisit(scope)
+    && !orderEnvironmentInvalidated.value && apiRuntimeConfig?.baseUrl === baseUrl;
   const cancelAttempt = ++cancelAttemptSequence;
   cancellingOrder.value = true;
   try {
     const ok = await uiConfirm({
       title: t.value.orders.cancelOrder,
       message: t.value.orders.cancelConfirm,
+      confirmLabel: t.value.orders.cancelOrder,
       danger: true,
       icon: "warn",
     });
-    if (!ok || !canCancelCurrentOrder() || !isCurrentDetailScope(scope) || !liveOrder.value) return;
-    const orderNo = liveOrder.value.id;
-    const cancelled = remoteApiEnabled
-      ? await orders.cancelOrderRemote(orderNo)
-      : orders.cancelOrder(orderNo);
-    if (!isCurrentDetailScope(scope)) return;
+    if (!ok || !sameOrder()) return;
+    if (remoteApiEnabled && !await recheckOrderBeforeCancel(sameOrder)) return;
+    if (!sameOrder()) return;
+    if (externalPayment.value) { cancelBlocked.value = true; return; }
+    if (!canCancelCurrentOrder()) return;
+    const outcome = await orders.cancelOrderRemoteResult(scope.orderNo);
+    if (!sameOrder()) return;
     restoreOrderAction();
-    if (cancelled) {
+    if (outcome === 'payment-in-progress') {
+      showCancelPaymentRefusal();
+    } else if (outcome === 'cancelled') {
       toast.warn(t.value.orders.cancelDoneToast);
     } else {
       toast.warn(t.value.orders.cancelPendingServer);
     }
   } catch {
-    restoreOrderAction();toast.warn(recoveryCopy.value.cancelPending);
+    if (sameOrder()) { restoreOrderAction(); toast.warn(recoveryCopy.value.cancelPending); }
   } finally {
     if (cancelAttempt === cancelAttemptSequence) cancellingOrder.value = false;
+  }
+}
+
+async function recheckOrderBeforeCancel(sameOrder: () => boolean): Promise<boolean> {
+  // Get an order projection initiated after confirmation, then check this order's current intent.
+  if (remoteOrderRefreshing.value) await remoteOrderRead;
+  if (!sameOrder()) return false;
+  await refreshOrder(false);
+  const order = liveOrder.value;
+  if (!sameOrder() || order?.status !== 'placed' || remoteOrderError.value) return false;
+  const scope = captureDetailScope();
+  const current = () => sameOrder() && isCurrentDetailScope(scope) && liveOrder.value?.status === 'placed';
+  const payment = await discoverOrderPayment(scope.accountScope.accountKey, scope.orderNo, order.productName, current);
+  if (!current()) return false;
+  if (payment === 'active' || externalPayment.value) {
+    paymentNotice.value = '';
+    cancelBlocked.value = true;
+    return false;
+  }
+  if (payment === 'unavailable') {
+    paymentLookupScope = null;
+    remoteOrderError.value = true;
+    return false;
+  }
+  return true;
+}
+
+function showCancelPaymentRefusal(): void {
+  paymentNotice.value = '';
+  cancelBlocked.value = true;
+  // A second device can start a payment between the fresh check and the cancel POST.
+  const scope = captureDetailScope();
+  const order = liveOrder.value;
+  if (order?.status === 'placed' && !externalPayment.value) {
+    void discoverOrderPayment(scope.accountScope.accountKey, scope.orderNo, order.productName,
+      () => isCurrentDetailScope(scope) && liveOrder.value?.status === 'placed');
   }
 }
 
@@ -841,13 +1009,18 @@ async function offerWalletTopup(requiredUsdt: number): Promise<void> {
 }
 
 /** Re-read the original order and its eligibility before the payment sheet opens; the server rechecks everything at pay. */
-async function requestPendingPayment(originalJustRead = false): Promise<void> {
+async function requestPendingPayment(originalJustRead = false, source?: 'tray'): Promise<void> {
   // A background read of the original command must not swallow this tap.
   if (orderCommandReading.value) await new Promise<void>(resolve => {
     const stop = watch(orderCommandReading, reading => { if (!reading) { stop(); resolve(); } });
   });
   if (!remoteApiEnabled || !detailVisible || pendingPaymentChecking.value || payingFromWallet.value || cancellingOrder.value || orderCommandQuerying.value || orderCommandReading.value) return;
+  if (source === 'tray' && canResumeWalletPayment.value) {
+    await handleWalletPayment();
+    return;
+  }
   const scope = captureDetailScope();
+  const network = topupNetwork.value;
   if (originalJustRead && pendingPaymentIntentAccount && pendingPaymentIntentAccount !== scope.accountScope.accountKey) {
     autoPayRequested.value = false;
     pendingPaymentIntentAccount = '';
@@ -876,23 +1049,45 @@ async function requestPendingPayment(originalJustRead = false): Promise<void> {
     }
     if ((orderAction.value || orderCommandUnavailable.value) && !externalPayment.value) {
       await recoverOrderAction(false);
-      if (!isCurrentDetailScope(scope) || orderAction.value || orderCommandUnavailable.value) return;
+      if (!isCurrentDetailScope(scope) || orderCommandUnavailable.value || orderAction.value
+          && !(orderAction.value.paymentMethod === 'WALLET' && resumePaymentAllowed.value)) return;
       if (!liveOrder.value) throw new Error('ORDER_READ_UNAVAILABLE');
       original = liveOrder.value;
     }
-    if (original.status === 'activated' || original.status === 'inventory' || original.status === 'paid' || original.status === 'provisioning' || original.status === 'provisioning_failed') {
-      paymentResultVisible.value = true;
+    if (commerceOrderIsPaid(original)) {
+      if (!network) paymentResultVisible.value = true;
+      else autoPayRequested.value = false;
       return;
     }
-    if (original.status !== 'placed' || original.expiresAt == null || original.expiresAt <= Date.now()) {
+    if (original.status !== 'placed' || !network && (original.expiresAt == null || original.expiresAt <= Date.now())) {
       paymentNoticeReason.value = original.status === 'placed' ? pendingCopy.value.expiredPending : pendingCopy.value.closed;
       paymentNotice.value = 'blocked';
       return;
     }
+    const trialSku = plainTrialOrderProduct(original);
+    if (trialSku && (trialOrderWaitReason.value || !freeTrial.canConfirmOrdinaryProduct(trialSku))) {
+      if (trialOrderWaitReason.value !== 'ownTrialDeviceOrder') await freeTrial.refreshRemote();
+      if (!isCurrentDetailScope(scope)) return;
+      if (trialOrderWaitReason.value || !freeTrial.canConfirmOrdinaryProduct(trialSku)) {
+        paymentNoticeReason.value = freeTrial.isOwnTrialDevice(trialSku) ? purchaseCopy.value.coOwnTrialOrderDetail : purchaseCopy.value.coLoadFailed;
+        paymentNotice.value = 'blocked';
+        return;
+      }
+    }
     if (original.promotionQuoteId) {
       autoPayRequested.value = false;
       pendingPaymentIntentAccount = '';
-      await navTo(`/pages/store/checkout?orderNo=${encodeURIComponent(original.id)}`);
+      const query = new URLSearchParams({ orderNo: original.id });
+      if (network) query.set('topupNetwork', network);
+      await navTo(`/pages/store/checkout?${query}`);
+      return;
+    }
+    const facts = network ? await purchasePaymentApi.orderTopup(original.id, network) : null;
+    if (!isCurrentDetailScope(scope)) return;
+    if (facts && (!orderTopupPayable(facts) || hasUsdt(facts.shortfallUsdt))) {
+      autoPayRequested.value = false;
+      if (facts.state === 'PAID') await refreshOrder(false);
+      else await navTo(orderTopupHref(original.id, network!, original.productName));
       return;
     }
     // The backend owns ALL/EITHER qualification semantics; do not recompute
@@ -907,7 +1102,7 @@ async function requestPendingPayment(originalJustRead = false): Promise<void> {
       paymentNotice.value = 'blocked';
       return;
     }
-    const walletReady = await refreshOrderWallet();
+    await refreshOrderWallet();
     if (!isCurrentDetailScope(scope)) return;
     // A wallet snapshot is optional for choosing an external payment method.
     if (!canPayFromWallet.value || liveOrder.value?.id !== original.id || liveOrder.value?.total !== original.total
@@ -916,13 +1111,20 @@ async function requestPendingPayment(originalJustRead = false): Promise<void> {
       paymentNotice.value = 'query';
       return;
     }
+    if (facts) {
+      const confirmed = await confirmOrderTopupPayment(facts.amountDueUsdt, topupConfirmOwner);
+      if (!isCurrentDetailScope(scope)) return;
+      autoPayRequested.value = false;
+      if (!confirmed) return;
+    }
     paymentSheetAmount.value = original.total;
     paymentSheetOpen.value = true;
-    void handleWalletPayment();
+    void handleWalletPayment(facts?.deadlineAt ?? undefined, facts?.amountDueUsdt);
   } catch (error) {
     if (isCurrentDetailScope(scope)) {
-      paymentNoticeReason.value = pendingCopy.value.queryFailed;
-      paymentNotice.value = 'query';
+      const stockRefused = isApiRefusal(error, 409, 'PRODUCT_OUT_OF_STOCK');
+      paymentNoticeReason.value = stockRefused ? t.value.store.temporarilyOutOfStock : pendingCopy.value.queryFailed;
+      paymentNotice.value = stockRefused ? 'blocked' : 'query';
     }
   } finally {
     // Data authority may expire during bootstrap; the attempt still owns its
@@ -950,7 +1152,7 @@ async function runPaymentNoticeAction(): Promise<void> {
   noticeCancelFailed.value = false;
   if (orderAction.value?.kind === 'cancel') {
     await recoverOrderAction(true);
-    if (!isCurrentDetailScope(scope)) return;
+    if (!isCurrentDetailScope(scope) || !paymentNotice.value) return;
     if (liveOrder.value?.status === 'cancelled') paymentNotice.value = '';
     else noticeCancelFailed.value = true;
     return;
@@ -958,17 +1160,19 @@ async function runPaymentNoticeAction(): Promise<void> {
   if (!canCancelCurrentOrder()) { paymentNotice.value = ''; return; }
   cancellingOrder.value = true;
   try {
-    const cancelled = await orders.cancelOrderRemote(id.value);
+    if (!await recheckOrderBeforeCancel(() => isCurrentDetailScope(scope)) || !canCancelCurrentOrder()) return;
+    const outcome = await orders.cancelOrderRemoteResult(id.value);
     if (!isCurrentDetailScope(scope)) return;
     restoreOrderAction();
-    if (cancelled) paymentNotice.value = '';
+    if (outcome === 'payment-in-progress') showCancelPaymentRefusal();
+    else if (outcome === 'cancelled') paymentNotice.value = '';
     else noticeCancelFailed.value = true;
   } catch {
     if (isCurrentDetailScope(scope)) { restoreOrderAction(); noticeCancelFailed.value = true; }
   } finally { cancellingOrder.value = false; }
 }
 
-async function handleWalletPayment() {
+async function handleWalletPayment(topupDeadline?: string, topupAmount?: string) {
   if (!canPayFromWallet.value || payingFromWallet.value || !liveOrder.value) return;
   if (paymentSheetOpen.value && paymentSheetAmount.value !== liveOrder.value.total) {
     paymentSheetOpen.value = false; paymentNoticeReason.value = recoveryCopy.value.changed; paymentNotice.value = 'query'; return;
@@ -978,19 +1182,23 @@ async function handleWalletPayment() {
   const originalOrder = liveOrder.value;
   const requestOrderNo = liveOrder.value.id;
   const requestAmountUsdt = liveOrder.value.total;
+  const fromOrderTopup = topupDeadline !== undefined;
+  const deadlineAt = topupDeadline ? Date.parse(topupDeadline) : originalOrder.expiresAt;
   const requestItems = liveOrder.value.lineItems?.map(item => ({ productNo: item.sku, quantity: item.quantity }))
     ?? [{ productNo: liveOrder.value.productId, quantity: liveOrder.value.quantity }];
   const paymentOrderScopeCurrent = () => isCurrentDetailScope(scope) && !orderEnvironmentInvalidated.value;
   function paymentOrderMatches(): boolean {
     const current = liveOrder.value;
+    const cutoff = fromOrderTopup ? deadlineAt : current?.expiresAt;
     if (!current || current.id !== requestOrderNo || current.total !== requestAmountUsdt
-        || current.status !== 'placed' || current.expiresAt == null || current.expiresAt <= Date.now()) return false;
+        || current.status !== 'placed' || cutoff == null || cutoff <= Date.now()) return false;
     const items = current.lineItems?.map(item => ({ productNo: item.sku, quantity: item.quantity }))
       ?? [{ productNo: current.productId, quantity: current.quantity }];
     return items.length === requestItems.length && items.every((item, index) => item.productNo === requestItems[index].productNo && item.quantity === requestItems[index].quantity);
   }
   function paymentOrderCurrent(): boolean {
-    return paymentOrderScopeCurrent() && !remoteOrderRefreshing.value && !remoteOrderError.value && paymentOrderMatches();
+    return paymentOrderScopeCurrent() && !remoteOrderRefreshing.value && !remoteOrderError.value
+      && trialOrderWaitReason.value !== 'ownTrialDeviceOrder' && paymentOrderMatches();
   }
   async function checkPaymentOrder(): Promise<PurchaseContextCheck> {
     while (paymentOrderScopeCurrent() && remoteOrderRead) await remoteOrderRead;
@@ -998,11 +1206,15 @@ async function handleWalletPayment() {
     return paymentOrderMatches() ? 'current' : 'changed';
   }
   const receiptScope = app.captureRemoteAccountRequest();
+  const walletOnly = canResumeWalletPayment.value;
   payingFromWallet.value = true;
   paymentSheetOpen.value = false;
   let paymentConfirmed = false;
   try {
-      const receipt = await executeSelectedPurchase({amount:requestAmountUsdt,currency:'USDT',summary:liveOrder.value?.productName??t.value.store.coConfirmPurchase},
+      const receipt = await executeSelectedPurchase({
+        amount:topupAmount ?? requestAmountUsdt,currency:'USDT',summary:originalOrder.productName??t.value.store.coConfirmPurchase,precision:topupAmount === undefined ? undefined : 'full',
+        details:originalOrder.lineItems?.map(item=>({name:item.name,quantity:item.quantity,amount:item.lineAmountUsdt})),
+      },
         async authorization=>{
           if (!paymentOrderCurrent()) {
             if (isCurrentDetailScope(scope)) { paymentNoticeReason.value = recoveryCopy.value.changed; paymentNotice.value = 'query'; }
@@ -1019,8 +1231,8 @@ async function handleWalletPayment() {
             throw error;
           }
         },
-        paymentOrderCurrent,{kind:'ORDER_PAY',payload:{orderNo:requestOrderNo},scopeCurrent:paymentOrderScopeCurrent,checkCurrent:checkPaymentOrder,commandKey:()=>{const action=beginOrderAction(orders.currentAccountKey(),'pay',requestOrderNo,requestAmountUsdt,'EXTERNAL');orderAction.value=action;return action.key;},parseReceipt:paidOrderReceipt,
-          orderNo:requestOrderNo,deadlineAt:liveOrder.value.expiresAt??null,image:heroImage.value||undefined,reorder:()=>void navTo('/store')});
+        paymentOrderCurrent,{kind:'ORDER_PAY',payload:{orderNo:requestOrderNo},walletOnly,scopeCurrent:paymentOrderScopeCurrent,checkCurrent:checkPaymentOrder,commandKey:()=>{const action=beginOrderAction(orders.currentAccountKey(),'pay',requestOrderNo,requestAmountUsdt,'EXTERNAL');orderAction.value=action;return action.key;},parseReceipt:paidOrderReceipt,
+          orderNo:requestOrderNo,deadlineAt:deadlineAt??null,image:heroImage.value||undefined,reorder:()=>void navTo('/store')}, fromOrderTopup);
       // A refused payment means this page's order is out of date.
       if (!receipt) { if (isCurrentDetailScope(scope)) void refreshOrder(); return; }
     if (!isCurrentDetailScope(scope)) return;
@@ -1028,8 +1240,9 @@ async function handleWalletPayment() {
       throw new Error("WALLET_PAYMENT_RECEIPT_ORDER_MISMATCH");
     }
     paymentConfirmed = true;
+    topupPaid.value = topupAmount === undefined ? null : { orderNo: requestOrderNo, amount: topupAmount };
     paymentResultOrder.value = originalOrder;
-    paymentResultReceipt.value = receipt;
+    confirmedPaymentReceipt.value = receipt;
     paymentResultVisible.value = true;
     markOrderActionPaid(scope.accountScope.accountKey,requestOrderNo);
     orderAction.value=readOrderAction(scope.accountScope.accountKey,requestOrderNo);
@@ -1054,11 +1267,14 @@ async function handleWalletPayment() {
       // the next attempt is a new command, and give the reason, not "confirming".
       const message = asApiError(error).message;
       const rejection = orderPaymentRejection(error, locale.code);
-      if ((rejection || message === "ORDER_WALLET_INSUFFICIENT") && orderAction.value?.kind === 'pay') {
+      const topupChanged = fromOrderTopup && topupNetwork.value && orderTopupPaymentChanged(error);
+      if ((rejection || topupChanged || message === "ORDER_WALLET_INSUFFICIENT") && orderAction.value?.kind === 'pay') {
         clearOrderAction(scope.accountScope.accountKey, requestOrderNo, orderAction.value.key, true);
         orderAction.value = null;
       }
-      if (message === "ORDER_WALLET_INSUFFICIENT") {
+      if (topupChanged && topupNetwork.value) {
+        await navTo(orderTopupHref(requestOrderNo, topupNetwork.value, originalOrder.productName));
+      } else if (message === "ORDER_WALLET_INSUFFICIENT") {
         await offerWalletTopup(requestAmountUsdt);
       } else if (rejection) {
         paymentNoticeReason.value = rejection;
@@ -1092,6 +1308,17 @@ function summaryMoney(value: number | string, unit = false): string {
   if (!unit) return formatAmount(value);
   return order.value && commerceOrderAmount(order.value).currency === 'USDT' ? usdt(value) : `$${formatAmount(value)}`;
 }
+// Line rows: $ on a dollar order (a currency sign, not a unit); a USDT order keeps bare numbers, its unit said once on the
+// subtotal and total rows (03 §3.6.1).
+function lineMoney(value: number): string {
+  return order.value && commerceOrderAmount(order.value).currency === 'USDT' ? formatAmount(value) : `$${formatAmount(value)}`;
+}
+// The bare USDT line numbers still carry their unit for screen readers (03 §3.6.1 读屏仍读单位).
+const lineUnitHidden = computed(() => !!order.value && commerceOrderAmount(order.value).currency === 'USDT');
+// Deduction rows read −$50.00 as on checkout (the same formatter); USDT-paid orders keep the unit like their subtotal and total rows.
+function discountMoney(value: number): string {
+  return formatCheckoutReviewAmount(value, order.value ? commerceOrderAmount(order.value).currency : 'USD', { discount: true, unit: true });
+}
 const trialRewardText = computed(() => {
   const reward = order.value?.trialReward;
   if (!reward || (reward.usdt <= 0 && reward.nex <= 0)) return "";
@@ -1100,17 +1327,16 @@ const trialRewardText = computed(() => {
 });
 const orderSaved = computed(() => {
   const current = order.value;
-  if (!current) return 0;
+  if (!current?.trialReward) return 0;
   const saved = Number(current.subtotal) - Number(current.total);
   return Number.isFinite(saved) && saved > 0 ? +saved.toFixed(2) : 0;
 });
-const resultSavings = computed(() => paymentResultAmount.value?.currency === 'USD'
-  ? `$${formatAmount(orderSaved.value)}` : usdt(orderSaved.value));
 const resultRunningText = computed(() => {
   const current = order.value;
-  const device = current ? commerceOrderTitle(current, locale.code) : "";
+  if (!current?.trialReward) return undefined;
+  const device = commerceOrderTitle(current, locale.code);
   return current?.dataCenter?.trim()
-    ? fmt(purchaseCopy.value.resultRunning, { device, dc: dataCenterLabel.value })
+    ? fmt(purchaseCopy.value.resultRunning, { device, dc: dataCenterInText.value })
     : fmt(purchaseCopy.value.resultRunningNoDc, { device });
 });
 
@@ -1155,24 +1381,43 @@ const sectionLabelStyle: CSSProperties = {
 [data-theme="light"] .order-block { box-shadow: var(--v5-glass-shadow); }
 .order-hero__top { display: flex; align-items: center; gap: 12px; }
 .order-hero__text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
-.order-hero__title { margin-top: 8px; color: var(--v5-ink); overflow-wrap: anywhere; font: var(--ui-type-hero-title-weight) var(--ui-type-hero-title)/var(--ui-type-hero-title-lh) var(--font-v5); }
-.order-hero__hint { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; color: var(--v5-ink-3); overflow-wrap: anywhere; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.order-hero__title { margin-top: 8px; color: var(--v5-ink); overflow-wrap: break-word; text-wrap: balance; font: var(--ui-type-hero-title-weight) var(--ui-type-hero-title)/var(--ui-type-hero-title-lh) var(--font-v5); }
+.order-hero__hint { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; color: var(--v5-ink-3); overflow-wrap: break-word; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .order-hero__hint--warning { color: var(--v5-warning-ink); }
 .order-hero__hint-icon { flex: none; margin-top: 3px; }
 .order-hero__art { position: relative; flex: none; width: 116px; height: 116px; margin: -8px -6px -8px 0; }
 .order-hero__art::before { content: ""; position: absolute; left: 18px; right: 18px; bottom: 12px; height: 16px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, #000 55%, transparent), transparent); }
 [data-theme="light"] .order-hero__art::before { background: radial-gradient(closest-side, rgba(20,16,8,.16), transparent); }
 .order-hero__image { position: relative; width: 116px; height: 116px; }
+/* Bundle: two models on one floor shadow, the second (back, right) 90 and the first (front, left) 82 inside the 116 box. */
+.order-hero__group { position: absolute; inset: 0; }
+.order-hero__group .order-hero__image { position: absolute; }
+.order-hero__image--back { left: 30px; top: 6px; width: 90px; height: 90px; }
+.order-hero__image--front { left: -6px; top: 34px; width: 82px; height: 82px; }
 .order-hero__icon { position: relative; display: grid; place-items: center; width: 72px; height: 72px; margin: 22px; border-radius: 50%; background: color-mix(in srgb, var(--order-tone) 12%, transparent); }
 .order-hero__note { display: block; margin-top: 20px; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 /* Buttons sit side by side while their labels fit, otherwise each takes a full row. */
 /* 40px basis = the L button's side padding, so a 1:2 pair splits the remaining width like the design. */
 .order-hero__pay { flex-grow: 2; }
 .order-sticky { position: absolute; z-index: 36; display: flex; flex-wrap: wrap; }
+/* Content clearance under the bottom actions (04 §4.0), so the last card scrolls to 16 above them, less what the chassis
+   already pads below the content (tray bottom + 18): the measured tray height − 2 (orderTrayHeight, two rows when a long
+   language wraps the pair). Until it is read: a lone button 48 + 22 + 16; two buttons share a one-row tray, 64 + 22 + 16
+   (the same two-child test as the shared tray form). */
+.order-tray-space { height: calc(48px + 16px - 18px); }
+.nx-chassis:has(> .order-sticky > :nth-child(2)) .order-tray-space { height: calc(var(--nx-tray-clearance) - var(--nx-tray-bottom) - 18px); }
+.order-end-space { height: 24px; }
 .order-sticky > * { flex: 1 1 40px; min-width: fit-content; }
-.order-sticky :deep(.nx-button__surface) { padding-inline: 16px; }
+.order-sticky:not(.order-sticky--result) :deep(.nx-button__surface) { padding-inline: 16px; }
+/* Purchase result bar (board A): the one primary takes the free width, a secondary beside it keeps its label's width
+   as a tray text button; two secondaries share the row. It slides up once when the exits appear. */
+.order-sticky--result { animation: order-result-bar-in 260ms cubic-bezier(.16, 1, .3, 1) both; }
+.order-sticky--result.is-waiting { visibility: hidden; animation: none; }
+.order-sticky--result > * { flex: 1 1 0; min-width: fit-content; }
+.order-sticky--result:has(> .nx-button--primary) > .nx-button--secondary { flex: 0 0 auto; }
+@keyframes order-result-bar-in { from { opacity: 0; transform: translateY(16px); } }
+@media (prefers-reduced-motion: reduce) { .order-sticky--result { animation: none; } }
 /* Paired buttons share a card row, so they take the M side padding (16px) to fit two labels. */
-.order-hero__cancel { --ui-button-ink: var(--v5-danger); }
 /* Progress track: 24px steps joined by 2px segments; done segments grow in (DS-29). */
 .order-track { display: grid; margin-top: 20px; }
 .order-track__step { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; text-align: center; }
@@ -1205,8 +1450,12 @@ const sectionLabelStyle: CSSProperties = {
 .order-summary__amount :deep(.checkout-amount__symbol) { font-size: 16px; }
 .order-summary__amount :deep(.checkout-amount__unit) { margin-left: 6px; font: 500 12px/16px var(--font-v5); letter-spacing: 0; }
 .order-summary__lines { margin: 4px 0; padding: 8px 0; border-top: 1px solid var(--v5-border); border-bottom: 1px solid var(--v5-border); }
-.order-summary__line { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
-.order-summary__line-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--v5-ink); font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.order-summary__line { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+/* 40px model thumbnail on the inner-block surface; the pedestal image overhangs its box like the catalog art. */
+.order-summary__line-thumb { position: relative; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: 10px; background: var(--ui-content-surface-2); }
+.order-summary__line-image { position: absolute; left: -5px; top: -7px; width: 50px; height: 50px; }
+/* The row does not open, so a long model name wraps in full instead of ending in an ellipsis (03 §3.6.1). */
+.order-summary__line-name { display: block; overflow-wrap: break-word; color: var(--v5-ink); font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .order-summary__line-meta { display: block; color: var(--v5-ink-3); font-variant-numeric: tabular-nums; font: 400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .order-summary__line-amount { flex: none; color: var(--v5-ink); font-variant-numeric: tabular-nums; font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .order-summary__note { display: block; padding: 6px 0; color: var(--v5-ink-3); font: 400 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
@@ -1215,7 +1464,8 @@ const sectionLabelStyle: CSSProperties = {
 </style>
 
 <style scoped>
-.order-payment-result { display:flex; flex-direction:column; gap:var(--v5-space-3); }
+/* The result's head sits 8 under the nav, as on the result board (A: icon 60 on 844); the page's 24 breathing is for the order view. */
+.order-payment-result { display:flex; flex-direction:column; gap:var(--v5-space-3); margin-top:calc(var(--v5-space-2) - 24px); }
 .order-summary :deep(.copy-code-button) { width:44px; height:44px; margin:-6px -12px -6px -4px; }
 .order-summary :deep(.copy-code-button svg) { width:16px; height:16px; }
 .pending-notice-error { display:block; margin-top:var(--v5-space-3); font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color:var(--v5-danger); }
@@ -1224,17 +1474,18 @@ const sectionLabelStyle: CSSProperties = {
 .trial-result-head { display:flex;flex-direction:column;align-items:center;gap:var(--v5-space-2);padding:var(--v5-space-4) 0;text-align:center; }
 .trial-result-icon { width:64px;height:64px;border-radius:var(--v5-radius-full);background:var(--v5-brand-soft);color:var(--v5-brand); }
 .trial-result-title { font-size:var(--ui-type-page-title);line-height:var(--ui-type-page-title-lh);font-weight:600;color:var(--v5-ink); }
-.trial-result-body { display:block;text-align:center;font-size:var(--ui-type-body);line-height:var(--ui-type-body-lh);color:var(--v5-ink-2);overflow-wrap:break-word; }
-.trial-result-credit { display:flex;flex-direction:column;gap:var(--v5-space-2);padding:var(--v5-space-4);border-radius:var(--v5-radius-l);background:color-mix(in srgb, var(--v5-brand) 10%, transparent);border:1px solid color-mix(in srgb, var(--v5-brand) 25%, transparent); }
-.trial-result-credit-label { font-size:var(--ui-type-list-subtitle);line-height:var(--ui-type-list-subtitle-lh);font-weight:600;color:var(--v5-ink-2); }
-.trial-result-row, .trial-result-line { display:flex;justify-content:space-between;align-items:baseline;gap:var(--v5-space-3);font-size:var(--ui-type-list-subtitle);line-height:var(--ui-type-list-subtitle-lh);color:var(--v5-ink-3); }
-.trial-result-row > text:last-child { font-size:var(--ui-type-list-title);line-height:var(--ui-type-list-title-lh);font-weight:600;font-variant-numeric:tabular-nums; }
-.trial-result-usdt, .trial-result-saved { color:var(--v5-brand); }
-.trial-result-uvt { color:var(--v5-nex); }
-.trial-result-summary { display:flex;flex-direction:column;gap:var(--v5-space-2);padding:var(--v5-space-3) var(--v5-space-4);border-radius:var(--v5-radius-l);background:var(--v5-surface); }
-.trial-result-line > text:last-child { color:var(--v5-ink-2);font-variant-numeric:tabular-nums; }
-.trial-result-actions { display:flex;flex-direction:column;gap:var(--v5-space-3);margin-top:var(--v5-space-2); }
-.trial-result-primary, .trial-result-secondary { display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:var(--v5-radius-full);font-size:var(--ui-type-button);line-height:var(--ui-type-button-lh);font-weight:600; }
+/* Credited rewards: the shared tinted card (01 §1.1.2 整体底色, soft inner rim, no hard stroke) in the reward hue, amber;
+   it is the result screen's one tinted card, 16 under the summary (board A, 试用转购). */
+.trial-result-credit { --nx-tint: var(--v5-warning); flex:none; display:flex;flex-direction:column;gap:var(--v5-space-2);margin-top:var(--v5-space-4);padding:var(--v5-space-4);border-radius:var(--ui-radius-surface); }
+/* The card's heading takes the subheading role in main ink (10.1, 01 §1.1.1); amounts stay 500 (01 §1.2), the unit is the
+   12/16 auxiliary part of the amount, joined by a no-break space (01 §1.2, 06 §6.2), and UVT text uses nex-ink (01 §1.1.1). */
+.trial-result-credit-label { font:var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5);color:var(--v5-ink); }
+.trial-result-row { display:flex;justify-content:space-between;align-items:baseline;gap:var(--v5-space-3);font-size:var(--ui-type-list-subtitle);line-height:var(--ui-type-list-subtitle-lh);color:var(--v5-ink-3); }
+.trial-result-row > text:first-child { white-space:nowrap; }
+.trial-result-row > text:last-child { font-weight:var(--ui-type-list-title-weight);font-variant-numeric:tabular-nums;white-space:nowrap; }
+.trial-result-unit { font-size:var(--ui-type-meta);line-height:var(--ui-type-meta-lh);font-weight:inherit;color:var(--v5-ink-3); }
+.trial-result-usdt { color:var(--v5-brand); }
+.trial-result-uvt { color:var(--v5-nex-ink); }
+.trial-result-primary { display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:var(--v5-radius-full);font-size:var(--ui-type-button);line-height:var(--ui-type-button-lh);font-weight:600; }
 .trial-result-primary { background:var(--v5-brand);color:var(--v5-on-brand); }
-.trial-result-secondary { border:1px solid var(--v5-border-strong);color:var(--v5-ink); }
 </style>

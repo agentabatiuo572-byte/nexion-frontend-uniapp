@@ -1,47 +1,69 @@
 <!-- Checkout review presentation. Transaction quotes, confirmation and recovery remain server-authoritative. -->
 <template>
   <AppChassis active="store" :checkout-capacity-target="promotionRoute ? promotionCheckout?.keepRecoveryTarget : keepCheckoutTarget" @checkout-capacity-cleared="resumeCheckoutAfterCapacity">
-    <template #pageTop><SubPageHeader class="checkout-header" design :no-back="checkoutResultVisible" :back="checkoutBackHref" :back-action="requestCheckoutBack" :title="checkoutResultVisible ? flowCopy.resultTitle : auditCopy.review" /></template>
-    <PromotionCheckout class="checkout-promotion" :class="{ 'checkout-promotion--result': checkoutResultVisible }" v-if="promotionRoute" :key="app.accountKey+':'+app.accountBindingEpoch" ref="promotionCheckout" :activity-id="promotionRoute.activityId" :items="promotionRoute.items" :order-no="promotionRoute.orderNo" :voucher-id="promotionRoute.voucherId" :upgrade-activity-id="promotionRoute.upgradeActivityId">
+    <template #pageTop><SubPageHeader class="checkout-header" design :no-back="checkoutResultVisible" :back="checkoutBackHref" :back-action="requestCheckoutBack" :title="checkoutResultVisible ? flowCopy.resultTitle : promotionRoute && promotionCheckout?.orderPending ? t.promotion.pending : auditCopy.review" /></template>
+    <PromotionCheckout class="checkout-promotion" :class="{ 'checkout-promotion--result': checkoutResultVisible }" v-if="promotionRoute" :key="app.accountKey+':'+app.accountBindingEpoch+':'+promotionCheckoutRevision" ref="promotionCheckout" :tray-height="promotionTrayHeight" :activity-id="promotionRoute.activityId" :items="promotionRoute.items" :order-no="promotionRoute.orderNo" :voucher-id="promotionRoute.voucherId" :upgrade-activity-id="promotionRoute.upgradeActivityId" :from-bundle="promotionRoute.fromBundle"
+      :topup-network="promotionRoute.topupNetwork" :external-order-no="cancelBlockedPayment?.orderNo" :leave-confirmation-open="leaveKeepOpen" @cancel-blocked="showCancelPaymentRefusal" @resume-external="resumeBlockedPayment" @restore-routed-order="promotionCheckoutRevision += 1">
       <template #review-footer>
         <CheckoutLegal @navigate="openCheckoutLegal" />
       </template>
     </PromotionCheckout>
     <view v-else class="checkout-content" :class="{ 'checkout-content--result': checkoutResultVisible }">
 
-      <view v-if="pendingCheckoutCreate && !createdCheckoutOrder && !paymentFlowBusy" class="checkout-exit-error" role="status">
-        <text>{{ t.store.coRecoverOriginalOrder }}</text><NxButton :label="t.store.catalogRetry" :busy="checkoutLeaving" @click="recoverCheckoutCreation" />
+      <view v-if="(originalCheckoutClosed || originalOrderNavigationFailed || pendingCreateUnresolved || pendingCreateTerms) && !paymentFlowBusy" class="checkout-original-open checkout-page-center nx-step-in" :class="{ 'checkout-original-open--action': originalCheckoutClosed || originalOrderNavigationFailed || pendingCreateTerms }">
+        <!-- A closed original order (expired, cancelled, not found) is a closed state: neutral tone (03 §3.8, 已关闭), the status
+             as the result; its way on is the floating 查看原订单 / 我的订单 below (04 §4.0). -->
+        <NxResultHead :tone="originalCheckoutClosed ? 'neutral' : 'warning'" :icon="originalCheckoutClosed === 'expired' ? 'clock' : originalCheckoutClosed === 'cancelled' ? 'failed' : originalCheckoutClosed || originalOrderNavigationFailed ? 'alert' : 'clock'" :title="originalCheckoutClosedTitle || pendingCreateTitle" :description="originalCheckoutClosed ? undefined : pendingCreateDescription" />
+        <view v-if="pendingCreateTerms" class="checkout-group checkout-fees">
+          <CheckoutRow :label="t.store.coRowTotal" :value="reviewMoney(pendingCreateTerms.amount, false, true)" class="checkout-fee" />
+          <CheckoutRow :label="t.headerTitles.storeProduct" :value="pendingCreateTerms.product" class="checkout-fee" />
+          <CheckoutRow :label="t.store.coRowQuantity" :value="pendingCreateTerms.quantity" class="checkout-fee" />
+          <CheckoutRow :label="t.voucher.checkoutRowLabel" :value="pendingCreateTerms.voucher" :code="pendingCreateTerms.voucherCode" class="checkout-fee" />
+        </view>
       </view>
-      <view v-else-if="keepCheckoutTarget" class="checkout-recovery-state nx-empty--page" role="status">
-        <text>{{ keepCheckoutReadError ? t.tradein.keepRecoveryReadError : keepRecoveryOperation === 'replace' ? (keepResumeAllowed ? t.tradein.recoveryResumable : t.tradein.recoveryChecking) : keepResumeAllowed ? t.tradein.keepRecoveryResumable : t.tradein.keepRecoveryChecking }}</text>
+      <!-- Original purchase state (03 §3.6.1 结果头): the result, which purchase it is, what not to do. No query button (03 §3.5.2). -->
+      <view v-else-if="keepCheckoutTarget" class="checkout-page-center checkout-keep-state" :class="{ 'checkout-keep-state--float': keepResumeAllowed, 'checkout-keep-state--tray': keepCheckoutReadError && !keepResumeAllowed }">
+        <NxResultHead tone="warning" :icon="keepCheckoutReadError ? 'alert' : 'clock'" :title="keepRecoveryNotice.title" :description="keepRecoveryProduct ? capacityOrderLine(keepRecoveryProduct) : keepRecoveryNotice.note">
+          <text v-if="keepRecoveryProduct" class="checkout-keep-note">{{ keepRecoveryNotice.note }}</text>
+        </NxResultHead>
       </view>
       <view v-else-if="remoteTradeinRecoveryError" class="checkout-recovery-state nx-empty--page" role="status">
         <text>{{ t.tradein.recoveryChecking }}</text>
       </view>
-      <CheckoutResult v-else-if="remoteApiEnabled && settledResultReplay && (!receiptWriteFailure || activeSession)" payment-confirmed :state="checkoutResultState" :product-name="completedOrder?.productName" :product-image="completedOrder?.imageUrl" :amount="completedOrder?.paidTotal ?? completedOrder?.total" :currency="completedOrder?.paymentMethod === 'HDPAY_BANK' ? 'USD' : 'USDT'" @devices="viewPurchasedDevices" @support="contactResultSupport" />
-      <view v-else-if="catalogStatus === 'loading'" class="text-center" style="padding: var(--v5-space-5)">
+      <CheckoutResult ref="storeResult" v-else-if="remoteApiEnabled && settledResultReplay && (!receiptWriteFailure || activeSession)" :order-no="orderId" payment-confirmed :state="checkoutResultState" :delivery="completedOrder?.deviceDelivery" :inventory-fallback-device-id="completedOrder?.status === 'inventory' ? completedOrder.deviceId : undefined" :product-name="completedOrder?.productName" :product-image="completedOrder?.imageUrl" :amount="completedOrder?.paidTotal ?? completedOrder?.total" :currency="completedOrder?.paymentMethod === 'HDPAY_BANK' ? 'USD' : 'USDT'" @devices="viewPurchasedDevices" @support="contactResultSupport" @order="goTrack" />
+      <view v-else-if="catalogStatus === 'loading' && !trialOriginal" class="text-center" style="padding: var(--v5-space-5)">
         <text class="block" style="font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3); margin-bottom: var(--v5-space-3)">{{ t.store.catalogLoadingTitle }}</text>
       </view>
 
-      <view v-else-if="catalogStatus === 'error'" class="text-center" style="padding: var(--v5-space-5)">
-        <text class="block" style="font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3); margin-bottom: var(--v5-space-3)">{{ t.store.catalogErrorTitle }}</text>
-        <view class="mb-3"><NxButton :label="t.store.catalogRetry" @click="refreshVisibleCheckout()" /></view>
-        <view class="inline-flex items-center justify-center active:opacity-90" :style="notFoundBtnStyle" role="button" tabindex="0" @click.stop="goStore">
-          <text>{{ t.store.coBackToStore }}</text>
-        </view>
+      <view v-else-if="catalogStatus === 'error' && !trialOriginal" class="checkout-page-center">
+        <text class="checkout-page-state">{{ t.store.catalogErrorTitle }}</text>
+        <NxButton variant="text" size="small" :label="t.ui.reload" @click="refreshVisibleCheckout(true)" />
       </view>
 
-      <view v-else-if="trialQuoteScreenUnavailable" class="text-center" role="status" style="padding: var(--v5-space-6) var(--v5-space-4)">
-        <text class="block" style="font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3)">{{ freeTrial.authorityStatus === 'loading' ? t.trial.entryChecking : t.trial.entryUnavailable }}</text>
-        <NxButton variant="secondary" :label="t.trial.entryRetry" :busy="freeTrial.authorityStatus === 'loading'" @click="freeTrial.refreshRemote(true)" />
+      <!-- Waiting on the trial state (03 §3.4, §3.5.2): a trial start or cancel still being confirmed is a status with no button,
+           read on its own; a first read keeps the checkout's shape; only a failed read is the page result with its one 重新加载. -->
+      <view v-else-if="trialQuoteScreenUnavailable && trialWaitReason === 'confirming'" class="checkout-page-center" role="status">
+        <NxResultHead tone="warning" icon="clock" :title="trialCopy.resultConfirming" :description="trialCopy.resultConfirmingNote" />
       </view>
+      <view v-else-if="trialQuoteScreenUnavailable && trialWaitReason === 'loading'" class="checkout-trial-wait" aria-busy="true">
+        <view class="checkout-product checkout-group">
+          <view class="checkout-product-art"><image v-if="checkoutImage" :src="checkoutImage" mode="aspectFit" aria-hidden="true" @error="checkoutImageError" /></view>
+          <view class="checkout-product-copy"><text class="checkout-product-name">{{ product?.name }}</text><view class="checkout-skeleton checkout-skeleton--price" aria-hidden="true" /></view>
+        </view>
+        <view class="checkout-section">
+          <view class="checkout-section-heading"><text>{{ t.store.coReviewOrder }}</text></view>
+          <view class="checkout-group checkout-fees">
+            <view class="checkout-fee checkout-trial-fee"><text class="checkout-trial-fee__label">{{ t.store.coRowSubtotal }}</text><view class="checkout-skeleton" aria-hidden="true" /></view>
+            <view class="checkout-fee checkout-fee--total checkout-summary-total"><text>{{ flowCopy.paymentTotal }}</text><view class="checkout-skeleton checkout-skeleton--total" aria-hidden="true" /></view>
+          </view>
+        </view>
+      </view>
+      <EmptyState v-else-if="trialQuoteScreenUnavailable" kind="recoverable-error" page :title="purchaseCopy.coLoadFailed" :cta-label="t.ui.reload" :cta-busy="freeTrial.authorityStatus === 'loading'" @cta="freeTrial.refreshRemote(true)" />
 
       <!-- Product not found -->
-      <view v-else-if="!product" class="text-center" style="padding: var(--v5-space-5)">
-        <text class="block" style="font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3); margin-bottom: var(--v5-space-3)">{{ t.store.coProductNotFound }}</text>
-        <view class="inline-flex items-center justify-center active:opacity-90" :style="notFoundBtnStyle" role="button" tabindex="0" @click.stop="goStore">
-          <text>{{ t.store.coBackToStore }}</text>
-        </view>
+      <view v-else-if="!product && !trialOriginal" class="text-center" style="padding: var(--v5-space-5)">
+        <text class="checkout-page-state">{{ t.store.coProductNotFound }}</text>
+        <NxButton :label="t.store.coBackToStore" @click="goStore" />
       </view>
 
       <template v-else>
@@ -52,13 +74,16 @@
           </view>
         </view>
 
+        <!-- P4 on the plain checkout: the original order's external payment is under way (the activity host's card). The page
+             says so on the page floor and drops its pay tray (04 §4.0: no action, no tray). -->
+        <CheckoutPaying v-if="originalExternalPaying && createdCheckoutOrder && (step === 'select-payment' || step === 'confirm')" class="checkout-paying-card" :order-no="createdCheckoutOrder.orderNo" @view="navTo('/pages/store/order-detail?id=' + encodeURIComponent(createdCheckoutOrder.orderNo))" />
         <view v-if="step === 'select-payment' || step === 'confirm'" class="checkout-product checkout-group">
           <view class="checkout-product-art"><image v-if="checkoutImage" :src="checkoutImage" mode="aspectFit" aria-hidden="true" @error="checkoutImageError" /></view>
-          <view class="checkout-product-copy"><text class="checkout-product-name">{{ (product.name) }}</text><text v-if="product.tagline" class="checkout-product-meta">{{ product.tagline }}</text><CheckoutAmount class="checkout-product-price" :value="purchaseSubtotal" currency="USD" /></view>
-          <view class="checkout-quantity"><text class="checkout-product-meta">{{ t.store.coRowQuantity }}</text><view class="checkout-quantity-controls">
-            <button class="checkout-quantity-button" disabled :aria-label="t.uiChrome.decreaseQty"><NxIcon name="minus" /></button>
-            <text class="checkout-quantity-value" aria-live="polite">1</text>
-            <view class="checkout-quantity-button" data-testid="checkout-quantity-increase" role="button" :tabindex="canIncreaseCheckoutQuantity() ? 0 : -1" :aria-disabled="!canIncreaseCheckoutQuantity()" :aria-label="t.uiChrome.increaseQty" @click.stop="increaseCheckoutQuantity" @keydown.enter.prevent.stop="onKeyboardActivate($event, increaseCheckoutQuantity)" @keydown.space.prevent.stop="onKeyboardActivate($event, increaseCheckoutQuantity)"><NxIcon name="plus" /></view>
+          <view class="checkout-product-copy"><text class="checkout-product-name">{{ checkoutProductName }}</text><text v-if="checkoutTagline && (!trialOriginal || trialOriginal.kind === 'EXTERNAL')" class="checkout-product-meta">{{ checkoutTagline }}</text><view v-if="trialQuoteLoading" class="checkout-skeleton checkout-skeleton--price" aria-hidden="true" /><CheckoutAmount v-else class="checkout-product-price" :value="shownPurchaseSubtotal" currency="USD" :precision="reviewPrecision" /><view v-if="multiTrialCheckout && !trialOriginalLocked && (trialReviewStatus !== 'terminal' || freeTrial.conversionWindowOpen)" class="checkout-change-device" role="link" tabindex="0" @click="changeTrialDevice" @keydown.enter.prevent="changeTrialDevice"><text class="nx-after-chevron">{{ purchaseCopy.coChangeDevice }}</text></view></view>
+          <view class="checkout-quantity"><text class="checkout-product-meta">{{ t.store.coRowQuantity }}</text><text v-if="multiTrialCheckout" class="checkout-quantity-value">{{ trialShare ? checkoutQuantityLabel : fmt(purchaseCopy.coQtyDevice, { n: 1 }) }}</text><view v-else class="checkout-quantity-controls">
+            <button class="checkout-quantity-button" disabled :aria-label="t.uiChrome.decreaseQty"><NxIcon name="minus" :size="20" /></button>
+            <text class="checkout-quantity-value" aria-live="polite">{{ checkoutQuantityLabel }}</text>
+            <view class="checkout-quantity-button" data-testid="checkout-quantity-increase" role="button" :tabindex="canIncreaseCheckoutQuantity() ? 0 : -1" :aria-disabled="!canIncreaseCheckoutQuantity()" :aria-label="t.uiChrome.increaseQty" @click.stop="increaseCheckoutQuantity" @keydown.enter.prevent.stop="onKeyboardActivate($event, increaseCheckoutQuantity)" @keydown.space.prevent.stop="onKeyboardActivate($event, increaseCheckoutQuantity)"><NxIcon name="plus" :size="20" /></view>
           </view></view>
         </view>
 
@@ -68,52 +93,74 @@
              不许盖住本页正在展示的活票(地址 / 金额 / 倒计时 / 取消都在被它压掉的那一支里):
              恢复行是持久行,resume 进来的票会被它整页遮蔽而全站失联(审计 R5 P0)—— 有活票先付票,
              票结清 / 作废后这张卡再露出来。 -->
-        <view v-if="receiptWriteFailure && !activeSession" class="nx-glass-card mx-4 rounded-2xl text-center nx-step-in" :style="receiptFailureCardStyle">
-          <text class="block" :style="centerTitleStyle">{{ t.errors.billMissingTitle }}</text>
-          <text class="block" style="margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--v5-ink-3)">{{ t.errors.billMissingMsg }}</text>
-          <view class="inline-flex items-center justify-center active:opacity-80" :style="doneBtnStyle" role="button" tabindex="0" style="margin-top: var(--v5-space-4)" :aria-disabled="receiptRetrying" @click.stop="retryReceiptWrite">
-            <text>{{ receiptRetrying ? t.store.catalogLoadingTitle : t.store.catalogRetry }}</text>
-          </view>
+        <view v-if="receiptWriteFailure && !activeSession" class="checkout-group checkout-receipt-failure nx-step-in" role="status">
+          <text class="checkout-receipt-failure__title">{{ t.errors.billMissingTitle }}</text>
+          <text class="checkout-receipt-failure__body">{{ t.errors.billMissingMsg }}</text>
+          <view class="checkout-receipt-failure__actions"><NxButton variant="text" size="small" :label="t.ui.retry" :busy-label="t.store.catalogLoadingTitle" :busy="receiptRetrying" @click="retryReceiptWrite" /></view>
         </view>
 
         <!-- Review uses the existing quote, redemption and explicit confirmation flow. -->
         <template v-else-if="step === 'select-payment' || step === 'confirm'">
-          <view class="checkout-section">
+          <view v-if="!trialCheckoutShown" class="checkout-section">
             <view class="checkout-section-heading"><text>{{ t.promotion.discount }}</text></view>
             <view class="checkout-group">
-              <view class="checkout-option checkout-voucher" role="button" tabindex="0" :aria-expanded="voucherDetailsOpen" @click="voucherDetailsOpen = !voucherDetailsOpen" @keydown.enter.prevent="voucherDetailsOpen = !voucherDetailsOpen" @keydown.space.prevent="voucherDetailsOpen = !voucherDetailsOpen">
-                <view class="checkout-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9a2 2 0 0 0 0 6v3a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-3a2 2 0 0 0 0-6V6a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1z" /><path d="M14 6v2m0 3v2m0 3v2" /></svg></view>
+              <view class="checkout-option checkout-voucher" role="button" :tabindex="multiTrialCheckout ? -1 : 0" :aria-disabled="multiTrialCheckout" :aria-expanded="voucherDetailsOpen" @click="toggleVoucherDetails" @keydown.enter.prevent="toggleVoucherDetails" @keydown.space.prevent="toggleVoucherDetails">
+                <NxIconTile tone="amber" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9a2 2 0 0 0 0 6v3a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-3a2 2 0 0 0 0-6V6a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1z" /><path d="M14 6v2m0 3v2m0 3v2" /></svg></NxIconTile>
                 <view class="checkout-option-copy"><text class="checkout-row-title">{{ t.voucher.checkoutRowLabel }}</text><text class="checkout-row-description">{{ remoteApiEnabled && trialConversionMode ? trialCopy.voucherUnavailable : hasVoucher ? auditCopy.autoApplyVoucher : !voucherAutomatic ? t.promotion.noVoucher : expiredVoucherForSku ? t.voucher.expiredNote : t.voucher.noneAvailable }}</text></view>
-                <text v-if="hasVoucher" class="checkout-discount">{{ reviewMoney(voucherDiscount, true) }}</text><svg class="checkout-chevron" :class="{ 'checkout-chevron--open': voucherDetailsOpen }" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+                <text v-if="hasVoucher" class="checkout-discount">{{ reviewMoney(voucherDiscount, true) }}</text><view class="checkout-chevron" :class="{ 'checkout-chevron--open': voucherDetailsOpen }" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg></view>
               </view>
-              <view v-if="voucherDetailsOpen" class="checkout-voucher-details">
+              <view v-if="voucherDetailsOpen && !multiTrialCheckout" class="checkout-voucher-details">
+                <!-- Locked group (03 §3.5 整组暂时不能改选): every row at 50% and one sentence under the group's title saying why. -->
+                <view v-if="voucherLockedByOrder" id="checkout-voucher-lock" class="checkout-voucher-lock"><svg class="checkout-voucher-lock__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg><text>{{ reviewCopy.voucherLocked }}</text></view>
                 <text v-if="voucherMatch" class="checkout-row-description checkout-voucher-match">{{ voucherMatch.def.name }}</text>
-                <view class="checkout-voucher-choices" role="radiogroup" :aria-label="t.promotion.voucher">
-                  <view v-for="choice in [{ automatic: true, label: reviewCopy.automaticVoucher }, { automatic: false, label: t.promotion.noVoucher }]" :key="String(choice.automatic)" class="checkout-voucher-choice" role="radio" :aria-checked="voucherAutomatic === choice.automatic" :aria-disabled="!canChangeVoucher()" :tabindex="canChangeVoucher() ? 0 : -1" @click="canChangeVoucher() && selectAutomaticVoucher(choice.automatic)">
-                    <text class="checkout-voucher-choice__label">{{ choice.label }}</text>
-                    <view class="checkout-voucher-radio" :class="{ 'checkout-voucher-radio--on': voucherAutomatic === choice.automatic }" aria-hidden="true"><svg v-if="voucherAutomatic === choice.automatic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7" /></svg></view>
+                <view class="checkout-voucher-choices" role="radiogroup" :aria-label="t.promotion.voucher" :aria-describedby="voucherLockedByOrder ? 'checkout-voucher-lock' : undefined">
+                  <!-- Single-select rows (03 §3.5): the checked row is the one tab stop; arrows move to the other choice and select it; Space/Enter select.
+                       Written out (no v-for) so the radio-group keyboard gate sees both members. -->
+                  <view class="checkout-voucher-choice" role="radio" data-automatic="true" :aria-checked="voucherAutomatic === true" :aria-disabled="!canChangeVoucher()" :tabindex="canChangeVoucher() && voucherAutomatic === true ? 0 : -1" @click="canChangeVoucher() && selectAutomaticVoucher(true)"
+                    @keydown.space.stop.prevent="canChangeVoucher() && selectAutomaticVoucher(true)" @keydown.enter.stop.prevent="canChangeVoucher() && selectAutomaticVoucher(true)"
+                    @keydown.down.stop.prevent="moveVoucherChoice(true)" @keydown.right.stop.prevent="moveVoucherChoice(true)" @keydown.up.stop.prevent="moveVoucherChoice(true)" @keydown.left.stop.prevent="moveVoucherChoice(true)">
+                    <view class="checkout-voucher-choice__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z" /><path d="M9 9h.01" /><path d="m15 9-6 6" /><path d="M15 15h.01" /></svg></view>
+                    <text class="checkout-voucher-choice__label">{{ reviewCopy.automaticVoucher }}</text>
+                    <view class="checkout-voucher-radio" :class="{ 'checkout-voucher-radio--on': voucherAutomatic === true }" aria-hidden="true" />
+                  </view>
+                  <view class="checkout-voucher-choice" role="radio" data-automatic="false" :aria-checked="voucherAutomatic === false" :aria-disabled="!canChangeVoucher()" :tabindex="canChangeVoucher() && voucherAutomatic === false ? 0 : -1" @click="canChangeVoucher() && selectAutomaticVoucher(false)"
+                    @keydown.space.stop.prevent="canChangeVoucher() && selectAutomaticVoucher(false)" @keydown.enter.stop.prevent="canChangeVoucher() && selectAutomaticVoucher(false)"
+                    @keydown.down.stop.prevent="moveVoucherChoice(false)" @keydown.right.stop.prevent="moveVoucherChoice(false)" @keydown.up.stop.prevent="moveVoucherChoice(false)" @keydown.left.stop.prevent="moveVoucherChoice(false)">
+                    <view class="checkout-voucher-choice__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z" /><path d="m9.5 14.5 5-5" /><path d="m9.5 9.5 5 5" /></svg></view>
+                    <text class="checkout-voucher-choice__label">{{ t.promotion.noVoucher }}</text>
+                    <view class="checkout-voucher-radio" :class="{ 'checkout-voucher-radio--on': voucherAutomatic === false }" aria-hidden="true" />
                   </view>
                 </view>
-                <view class="checkout-voucher-link" role="link" tabindex="0" @click="navTo('/pages/me/rewards-list?cat=voucher')"><text>{{ auditCopy.vouchers }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></view>
+                <view class="checkout-voucher-link" role="link" tabindex="0" @click="navTo('/pages/me/rewards-list?cat=voucher')" @keydown.enter.stop.prevent="navTo('/pages/me/rewards-list?cat=voucher')"><text>{{ auditCopy.vouchers }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></view>
               </view>
-              <view v-if="promoDiscount > 0" class="checkout-option"><view class="checkout-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12v9h16v-9M2 7h20v5H2zM12 7v14M12 7C3 8 4 0 8 2c3 1 4 5 4 5s1-4 4-5c4-2 5 6-4 5" /></svg></view><view class="checkout-option-copy"><text class="checkout-row-title">{{ promoRowLabel }}</text></view><text class="checkout-discount">{{ reviewMoney(promoDiscount, true) }}</text></view>
-              <view v-if="trialOffsetView.offsetUSD > 0" class="checkout-option"><view class="checkout-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></view><view class="checkout-option-copy"><text class="checkout-row-title">{{ t.store.coRowTrialOffset }}</text></view><text class="checkout-discount">{{ reviewMoney(trialOffsetView.offsetUSD, true) }}</text></view>
-              <view v-if="trialOffsetView.earlyDiscountUSD > 0" class="checkout-option" data-testid="checkout-trial-early-discount"><view class="checkout-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3z" /></svg></view><view class="checkout-option-copy"><text class="checkout-row-title">{{ trialCopy.earlyDiscountLabel }}</text></view><text class="checkout-discount">{{ reviewMoney(trialOffsetView.earlyDiscountUSD, true) }}</text></view>
+              <view v-if="promoDiscount > 0" class="checkout-option"><NxIconTile tone="amber" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12v9h16v-9M2 7h20v5H2zM12 7v14M12 7C3 8 4 0 8 2c3 1 4 5 4 5s1-4 4-5c4-2 5 6-4 5" /></svg></NxIconTile><view class="checkout-option-copy"><text class="checkout-row-title">{{ promoRowLabel }}</text></view><text class="checkout-discount">{{ reviewMoney(promoDiscount, true) }}</text></view>
+              <view v-if="trialOffsetView.offsetUSD > 0" class="checkout-option"><NxIconTile tone="amber" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></NxIconTile><view class="checkout-option-copy"><text class="checkout-row-title">{{ t.store.coRowTrialOffset }}</text></view><text class="checkout-discount">{{ reviewMoney(trialOffsetView.offsetUSD, true) }}</text></view>
+              <view v-if="trialOffsetView.earlyDiscountUSD > 0" class="checkout-option" data-testid="checkout-trial-early-discount"><NxIconTile tone="amber" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3z" /></svg></NxIconTile><view class="checkout-option-copy"><text class="checkout-row-title">{{ trialCopy.earlyDiscountLabel }}</text></view><text class="checkout-discount">{{ reviewMoney(trialOffsetView.earlyDiscountUSD, true) }}</text></view>
               <!-- Trade-in remains a separate, reversible action, never a payment switch. -->
-              <view v-if="hasTradein || removedTradein || tradeinAvailable" class="checkout-option checkout-tradein">
-                <view class="checkout-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 4-4 4 4 4M3 8h13m1 12 4-4-4-4M21 16H8" /></svg></view>
+              <view v-if="!trialConversionMode && !hasVoucher && (hasTradein || removedTradein || tradeinAvailable)" class="checkout-option checkout-tradein">
+                <NxIconTile tone="coral" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 4-4 4 4 4M3 8h13m1 12 4-4-4-4M21 16H8" /></svg></NxIconTile>
                 <view class="checkout-option-copy"><text class="checkout-row-title">{{ t.tradein.checkoutRowLabel }}</text><text v-if="hasTradein" class="checkout-row-description">{{ tradeinChipText }}</text></view>
-                <NxButton v-if="hasTradein && !remoteTradeinRecoveryRequired" variant="text" size="small" :label="t.tradein.checkoutRemove" @click="removeTradein" />
-                <NxButton v-else-if="!hasTradein" variant="text" size="small" :disabled="reAddingTradein || remoteTradeinRecoveryRequired" :busy="reAddingTradein" :label="t.tradein.checkoutReAdd" icon="chevron-right" @click="reAddTradein" />
+                <NxButton v-if="hasTradein && !remoteTradeinRecoveryRequired" class="nx-reverse-action" variant="text" size="small" :label="t.tradein.checkoutRemove" @click="removeTradein" />
+                <NxButton v-else-if="!hasTradein" variant="text" size="small" :disabled="reAddingTradein || remoteTradeinRecoveryRequired" :busy="reAddingTradein" :label="t.tradein.checkoutReAdd" @click="reAddTradein" />
               </view>
             </view>
+          </view>
+
+          <!-- Trial checkout payment (04 试用结算): only the wallet can pay another device, and a zero due only needs the
+               payment password, so this is a statement row, not a choice. The trial device's own three methods stay in the pay sheet. -->
+          <view v-if="!trialOriginal && (trialWalletOnly || (multiTrialCheckout && (trialZeroDue || (trialQuotePending && productId !== trialDeviceNo))))" class="checkout-section">
+            <view class="checkout-section-heading"><text>{{ t.store.coPaymentMethod }}</text></view>
+            <view class="checkout-group"><view class="checkout-option">
+              <NxIconTile tone="teal" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="WALLET_PATH" /><path :d="WALLET_PATH2" /><path d="M18 12a2 2 0 0 0 0 4h4v-4Z" /></svg></NxIconTile>
+              <view class="checkout-option-copy"><text class="checkout-row-title">{{ t.me.walletBalance }}</text><text class="checkout-row-description">{{ trialWalletRowNote }}</text></view>
+            </view></view>
           </view>
 
           <view v-if="!remoteApiEnabled" class="checkout-section">
             <view class="checkout-section-heading"><text>{{ t.store.coPaymentMethod }}</text></view>
             <view class="checkout-group" role="group" :aria-label="t.store.coPaymentMethod">
               <view v-for="m in PAYMENT_METHODS" :key="m.id" class="checkout-option checkout-payment" :class="{ 'checkout-payment--active': payment === m.id }" role="button" tabindex="0" :aria-pressed="payment === m.id" @click.stop="selectPayment(m.id)">
-                <view class="checkout-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="m.iconPath" /><path v-if="m.iconPath2" :d="m.iconPath2" /></svg></view>
+                <NxIconTile tone="teal" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="m.iconPath" /><path v-if="m.iconPath2" :d="m.iconPath2" /></svg></NxIconTile>
                 <view class="checkout-option-copy"><text class="checkout-row-title">{{ m.label }}</text><text class="checkout-row-description">{{ m.hint }}</text></view>
                 <view class="checkout-radio" :class="{ 'checkout-radio--active': payment === m.id }" aria-hidden="true" />
               </view>
@@ -123,32 +170,36 @@
           <view class="checkout-section">
             <view class="checkout-section-heading"><text>{{ t.store.coReviewOrder }}</text></view>
             <view class="checkout-group checkout-fees">
-              <CheckoutRow :label="t.store.coRowSubtotal" :value="reviewMoney(purchaseSubtotal, false, true)" class="checkout-fee" />
-              <CheckoutRow v-if="promoDiscount > 0" :label="promoRowLabel" :value="reviewMoney(promoDiscount, true)" class="checkout-fee checkout-fee--discount" />
-              <CheckoutRow v-if="trialOffsetView.offsetUSD > 0" :label="t.store.coRowTrialOffset" :value="reviewMoney(trialOffsetView.offsetUSD, true)" class="checkout-fee checkout-fee--discount" />
-              <CheckoutRow v-if="trialOffsetView.earlyDiscountUSD > 0" :label="trialCopy.earlyDiscountLabel" :value="reviewMoney(trialOffsetView.earlyDiscountUSD, true)" class="checkout-fee checkout-fee--discount" />
+              <template v-if="trialQuotePending">
+                <view v-for="label in [t.store.coRowSubtotal, purchaseCopy.coPromoShort, t.store.coRowTrialOffset, trialDetailCopy.earlyRow]" :key="label" class="checkout-fee checkout-trial-fee"><text class="checkout-trial-fee__label">{{ label }}</text><view v-if="trialQuoteLoading" class="checkout-skeleton" aria-hidden="true" /><text v-else class="checkout-trial-fee__unknown">—</text></view>
+              </template>
+              <template v-else>
+              <CheckoutRow :label="t.store.coRowSubtotal" :value="reviewMoney(shownPurchaseSubtotal, false, true, reviewPrecision)" class="checkout-fee" />
+              <CheckoutRow v-if="shownTrialDiscounts.promo === null || shownTrialDiscounts.promo > 0" :label="shownTrialDiscounts.promo === null ? purchaseCopy.coPromoShort : trialCheckoutShown ? trialPromoRowLabel : promoRowLabel" :value="reviewMoney(shownTrialDiscounts.promo, true)" class="checkout-fee checkout-fee--discount" />
+              <CheckoutRow v-if="shownTrialDiscounts.offset === null || shownTrialDiscounts.offset > 0" :label="t.store.coRowTrialOffset" :value="reviewMoney(shownTrialDiscounts.offset, true)" class="checkout-fee checkout-fee--discount" />
+              <CheckoutRow v-if="shownTrialDiscounts.early === null || shownTrialDiscounts.early > 0" :label="trialCheckoutShown ? trialDetailCopy.earlyRow : trialCopy.earlyDiscountLabel" :value="reviewMoney(shownTrialDiscounts.early, true)" class="checkout-fee checkout-fee--discount" />
               <CheckoutRow v-if="hasVoucher" :label="t.voucher.checkoutRowLabel" :value="reviewMoney(voucherDiscount, true)" class="checkout-fee checkout-fee--discount" />
-              <CheckoutRow v-if="hasTradein" :label="t.tradein.checkoutRowLabel" :value="reviewMoney(tradeinCredit, true)" class="checkout-fee checkout-fee--discount" />
-              <CheckoutRow v-if="isCard" :label="fmt(t.store.coRowCardFee, { rate: cardFeeRateLabel() })" :value="reviewMoney(cardFee)" class="checkout-fee" />
-              <CheckoutRow v-else-if="!remoteApiEnabled" :label="t.store.coRowNetworkFee" :value="t.store.coFeeFree" class="checkout-fee" />
-              <CheckoutRow v-if="!remoteApiEnabled" :label="t.store.coRowShipping" :value="t.store.coShippingValue" class="checkout-fee" />
-              <view class="checkout-fee checkout-fee--total checkout-summary-total"><text>{{ flowCopy.paymentTotal }}</text><CheckoutAmount :value="confirmationTotal" currency="USD" /></view>
+              <CheckoutRow v-if="hasTradein" :label="t.tradein.checkoutRowLabel" :value="reviewMoney(tradeinCredit, true, false, reviewPrecision)" class="checkout-fee checkout-fee--discount" />
+              <CheckoutRow v-if="!trialCheckoutShown && isCard" :label="fmt(t.store.coRowCardFee, { rate: cardFeeRateLabel() })" :value="reviewMoney(cardFee)" class="checkout-fee" />
+              <CheckoutRow v-else-if="!trialCheckoutShown && !remoteApiEnabled" :label="t.store.coRowNetworkFee" :value="t.store.coFeeFree" class="checkout-fee" />
+              <CheckoutRow v-if="!trialCheckoutShown && !remoteApiEnabled" :label="t.store.coRowShipping" :value="t.store.coShippingValue" class="checkout-fee" />
+              </template>
+              <!-- While the original order's external payment is under way, this is the order's amount, not what that payment
+                   charges (its total, fees included, lives on the payment itself). -->
+              <view class="checkout-fee checkout-fee--total checkout-summary-total" :class="{ 'checkout-fee--noted': trialCheckoutShown }"><text>{{ originalExternalPaying ? t.promotion.total : flowCopy.paymentTotal }}</text><view v-if="trialQuoteLoading" class="checkout-skeleton checkout-skeleton--total" aria-hidden="true" /><CheckoutAmount v-else :value="shownConfirmationTotal" :currency="shownTrialDueBelowCent ? 'USDT' : 'USD'" :precision="reviewPrecision" :below-cent="shownTrialDueBelowCent" /></view>
+              <text v-if="trialCheckoutShown" class="checkout-fees-note">{{ trialCopy.voucherUnavailable }}</text>
             </view>
             <view v-if="trialCreditText" class="checkout-trial-credit" data-testid="checkout-trial-credit">
               <text>{{ trialCopy.afterPurchaseLabel }}</text>
               <text class="checkout-trial-credit-value">{{ trialCreditText }}</text>
             </view>
-            <text v-if="trialZeroDue" class="checkout-note">{{ t.store.coTrialZeroNote }}</text>
             <view v-if="tradeinPlacementText" class="checkout-note"><text>{{ tradeinPlacementText }}</text></view>
-            <view v-if="(checkoutOnboardingRequired && !freeTrial.hasPendingConversion()) || (checkoutCapacityRequired && !hasTradein && !remoteCapacityGate.canConfirm(false))" class="checkout-note checkout-note--warning" role="status" data-testid="checkout-capacity-notice">
-              <text>{{ checkoutCapacityMessage }}</text>
+            <view v-if="checkoutCapacityBlocked && checkoutCapacityRefusal === 'purchase-conditions'" class="checkout-capacity-notice" data-testid="checkout-capacity-notice">
               <view class="checkout-capacity-actions">
-                <NxButton v-if="checkoutOnboardingRequired" variant="text" size="small" :label="t.trial.claimOnboardingCta" @click="openCheckoutSetup" />
-                <NxButton v-else variant="text" size="small" :label="t.store.catalogRetry" :busy="remoteCapacityGate.pending" @click="retryCheckoutCapacity" />
-                <NxButton v-if="remoteCapacityGate.decision === 'REPLACE_REQUIRED'" variant="text" size="small" :label="t.tradein.checkoutReAdd" icon="chevron-right" :busy="reAddingTradein" @click="reAddTradein" />
-                <NxButton v-if="remoteCapacityGate.decision" variant="text" size="small" :label="t.myDevices.inventoryTitle" @click="navTo('/pages/me/devices')" />
+                <NxButton variant="link" size="small" :label="t.store.coBrowseOtherDevices" @click="goStore"><text class="nx-after-chevron">{{ t.store.coBrowseOtherDevices }}</text></NxButton>
               </view>
             </view>
+            <view v-if="checkoutFullSlots && !checkoutCapacityBlocked" class="checkout-note checkout-note--warning" role="status" data-testid="checkout-inventory-notice"><text>{{ t.tradein.fullSlotsInventoryNotice }}</text></view>
             <view v-else-if="!remoteApiEnabled && capped" class="checkout-note checkout-note--warning"><text>{{ slotsFullText }}</text></view>
             <CheckoutLegal @navigate="openCheckoutLegal" />
           </view>
@@ -237,59 +288,109 @@
         <view v-for="section in [t.store.faq.location,t.store.faq.demand]" :key="section.q" class="checkout-policy-section"><text class="checkout-policy-title">{{ section.q }}</text><text>{{ section.a }}</text></view>
         <text class="checkout-policy-section">{{ policyCopy.review }}</text>
         <text v-if="promotionRoute && promotionCheckout?.hasRewardTerms" class="checkout-policy-section">{{ policyCopy.rewards }}</text>
-        <view class="checkout-policy-links"><button class="checkout-policy-link" @click="navTo('/pages/onboarding/terms')">{{ auditCopy.terms }}</button><button class="checkout-policy-link" @click="navTo('/pages/me/risk-disclosure')">{{ t.me.riskRow }}</button></view>
+        <view class="checkout-policy-links"><button class="checkout-policy-link" @click="navTo('/pages/onboarding/terms')"><text class="nx-after-chevron">{{ auditCopy.terms }}</text></button><button class="checkout-policy-link" @click="navTo('/pages/me/risk-disclosure')"><text class="nx-after-chevron">{{ t.me.riskRow }}</text></button></view>
       </view>
     </NxSheet>
     <template #pageFixed>
-      <view v-if="promotionRoute && promotionCheckout?.footer" class="checkout-sticky nx-glass-bar">
-        <view class="checkout-sticky-copy nx-tray-copy"><CheckoutAmount class="checkout-total" :value="promotionCheckout.footer.amountValue" :currency="promotionCheckout.footer.currency" /><text class="checkout-product-meta">{{ flowCopy.paymentTotal }}</text></view>
-        <NxButton variant="primary" :disabled="promotionCheckout.footer.disabled" :label="promotionCheckout.footer.label" @click="promotionCheckout.footer.action" />
+      <!-- The purchase result's exits (store or activity checkout): the one primary 查看设备 with any secondary exit as a
+           tray text button (PRD purchase payment, line 49; 04 §4.0). The bar keeps its place, hidden and untouchable,
+           until the presentation completes, so the result reserves its final height from the start. -->
+      <view v-if="resultBar && (resultBar.exits.length || promotionBuyAgain)" class="checkout-sticky checkout-sticky--result checkout-result-tray nx-glass-bar" :class="{ 'is-waiting': !resultBar.done }">
+        <NxButton v-if="promotionBuyAgain" data-testid="checkout-buy-again" variant="secondary" :label="(promotionRoute?.items.length ?? 0) > 1 ? flowCopy.buyBundleAgain : t.promotion.buyAgain" @click="promotionCheckout?.startNewPurchase()" />
+        <NxButton v-for="exit in resultBar.exits" :key="exit.key" :variant="exit.primary ? 'primary' : 'secondary'" :label="exit.label" @click="exit.run()" />
+      </view>
+      <view v-if="promotionRoute && promotionCheckout?.footer" ref="promotionTray" class="checkout-sticky checkout-promotion-tray nx-glass-bar" :class="{ 'checkout-sticky--single': promotionCheckout.footer.amountless }">
+        <!-- One note above the button: the bar's own block reason first, else the page's most pressing notice (decision ⑦). -->
+        <text v-if="promotionCheckout.footer.note || promotionCheckout.trayNotice" class="nx-tray-note w-full" role="status">{{ promotionCheckout.footer.note || promotionCheckout.trayNotice }}</text>
+        <view v-if="!promotionCheckout.footer.amountless" class="checkout-sticky-copy nx-tray-copy"><CheckoutAmount class="checkout-total" :value="promotionCheckout.footer.amountValue" :currency="promotionCheckout.footer.currency" /><text class="checkout-product-meta">{{ flowCopy.paymentTotal }}</text></view>
+        <!-- The button's name carries the total it pays (the amount beside it is not part of the button). -->
+        <NxButton variant="primary" :disabled="promotionCheckout.footer.disabled" :label="promotionCheckout.footer.amountless || promotionCheckout.footer.note || promotionCheckout.footer.amountValue == null ? promotionCheckout.footer.label : promotionCheckout.footer.label + ' · ' + flowCopy.paymentTotal + ' ' + promotionCheckout.footer.amount" @click="promotionCheckout.footer.action"><text>{{ promotionCheckout.footer.label }}</text></NxButton>
       </view>
       <!-- The server allows the original keep payment to continue with its own key: that continuation is the page's one action (03 §3.5.2, 04 §4.0). -->
       <view v-if="promotionRoute ? promotionCheckout?.keepResumeAllowed : keepResumeAllowed" class="checkout-sticky checkout-sticky--single nx-glass-bar">
-        <NxButton variant="primary" :label="purchaseRecoveryCopy(locale.code).resume" @click="promotionRoute ? promotionCheckout?.openKeepResume() : openKeepResume()" />
+        <NxButton variant="primary" :disabled="tradein.state.kind === 'keep-recovery'" :label="purchaseRecoveryCopy(locale.code).resume" @click="promotionRoute ? promotionCheckout?.openKeepResume() : openKeepResume()" />
       </view>
-      <view v-if="!promotionRoute && !keepCheckoutTarget && !pendingCheckoutCreate && !remoteTradeinRecoveryError && product && !trialQuoteScreenUnavailable && !receiptWriteFailure && (step === 'select-payment' || step === 'confirm')" class="checkout-sticky nx-glass-bar">
-        <view class="checkout-sticky-copy nx-tray-copy"><CheckoutAmount class="checkout-total" :value="confirmationTotal" currency="USD" /><text class="checkout-product-meta">{{ flowCopy.paymentTotal }}</text></view>
-        <NxButton variant="primary" :disabled="checkoutPurchaseChecking || checkoutWalletRefreshing || (remoteApiEnabled && !checkoutWalletReadable) || purchaseUnavailable || quantitySwitching || paymentFlowBusy || checkoutLeaving" :busy="checkoutPurchaseChecking || checkoutWalletRefreshing || quantitySwitching || paymentFlowBusy || checkoutLeaving" :label="isCard ? t.store.coContinueToPayment : t.store.coPayNow" @click="submitReview" />
+      <!-- The original purchase cannot be identified: payment stays blocked, the ways out are the orders list and support (04 §4.0 tray). -->
+      <view v-if="(promotionRoute ? promotionCheckout?.keepRecoveryTarget && promotionCheckout.keepRecoveryReadError && !promotionCheckout.keepResumeAllowed : keepCheckoutTarget && keepCheckoutReadError && !keepResumeAllowed)" class="checkout-sticky checkout-sticky--exits nx-glass-bar">
+        <NxButton variant="secondary" :label="t.tradein.recoveryContactSupport" :busy="recoverySupportOpening" @click="openRecoverySupport" />
+        <NxButton variant="primary" :label="t.tradein.recoveryViewOrders" @click="navTo('/pages/store/orders')" />
       </view>
+      <view v-if="!promotionRoute && (originalCheckoutClosed || originalOrderNavigationFailed || pendingCreateTerms) && !paymentFlowBusy" class="checkout-sticky checkout-sticky--single nx-glass-bar">
+        <NxButton v-if="originalCheckoutClosed" variant="primary" :label="originalCheckoutClosed === 'missing' ? t.orders.title : t.store.coOpenOriginalOrder" @click="openClosedOriginal" />
+        <NxButton v-else variant="primary" :label="originalOrderNavigationFailed ? t.store.coOpenOriginalOrder : t.store.coResubmitOrder" :disabled="!originalOrderNavigationFailed && !confirmedOrdinaryProduct" :busy="checkoutLeaving || serverOrderRecovery !== null" @click="retryOriginalCheckout" />
+      </view>
+      <!-- No tray while the original order's external payment is under way: nothing to do here, and its USD total would read
+           as the external payment's total (P4 card on the page instead). -->
+      <view v-if="!promotionRoute && !keepCheckoutTarget && !originalCheckoutClosed && !pendingCreateUnresolved && !pendingCreateTerms && !originalOrderNavigationFailed && !remoteTradeinRecoveryError && (product || trialOriginal) && (!trialQuoteScreenUnavailable || trialWaitLoading) && !receiptWriteFailure && !originalExternalPaying && (step === 'select-payment' || step === 'confirm')" class="checkout-sticky nx-glass-bar" :class="{ 'checkout-sticky--single': ownTrialOrderExit }">
+        <!-- A balance payment still confirming has nothing to press (03 §3.5.2): the tray holds only its status line. -->
+        <view v-if="trialProgressOnly" class="nx-tray-status checkout-tray-status" role="status"><text>{{ purchaseCopy.coConfirming }}</text></view>
+        <template v-else>
+          <template v-if="multiTrialCheckout">
+            <view v-if="trialTrayWarning" class="nx-tray-note w-full checkout-tray-warning" role="status"><svg class="checkout-tray-warning__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.01" /></svg><text>{{ trialTrayWarning }}</text></view>
+            <text v-if="trialTrayNote" class="nx-tray-note w-full checkout-tray-consequence" :role="trialTrayWarning ? undefined : 'status'">{{ trialTrayNote }}</text>
+          </template>
+          <text v-else-if="trayNotice || trialConversionMode" class="nx-tray-note w-full" :role="trayNotice ? 'status' : undefined">{{ trayNotice || purchaseCopy.coTrialNotice }}</text>
+          <!-- An unpaid full-price order for the device now on trial (R13): no total to pay here; the way on is the trial credit. -->
+          <NxButton v-if="ownTrialOrderExit" variant="primary" :label="t.store.buyWithTrialCredit" @click="openOwnTrialPurchase"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
+          <view v-if="!ownTrialOrderExit" class="checkout-sticky-copy nx-tray-copy"><view v-if="trialQuoteLoading || (trialWaitLoading && trialQuoteScreenUnavailable)" class="checkout-skeleton checkout-skeleton--tray" aria-hidden="true" /><CheckoutAmount v-else class="checkout-total" :value="shownConfirmationTotal" :currency="shownTrialDueBelowCent ? 'USDT' : 'USD'" :precision="reviewPrecision" :below-cent="shownTrialDueBelowCent" /><text class="checkout-product-meta">{{ flowCopy.paymentTotal }}<text v-if="trialPreviousTotal" class="checkout-total-was">{{ trialPreviousTotal }}</text></text></view>
+          <NxButton v-if="!ownTrialOrderExit" variant="primary" :disabled="trayDisabled || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :busy="trayBusy || trialWaitLoading || checkoutWalletRefreshing || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :label="trayLabel" @click="submitReview" />
+        </template>
+      </view>
+      <!-- D1 (contract P2): back on a checkout whose unpaid original order can still be cancelled stops here and asks. Keeping is
+           the quiet exit (back, Esc and H5 back all keep, the mask does not close it); cancelling is the explicit danger primary;
+           focus opens on the title so Enter does not cancel (03 §3.5). It sits with the tray, outside the scrolling content,
+           as order detail's dialogs do, so the tray can stay over the content under its mask. -->
+      <NxNoticeDialog :open="leaveKeepOpen" icon="clock" tone="warning" :title="flowCopy.leaveKeepTitle" :body="purchasePaymentCopy(locale.code).keepOrderBody"
+        :primary="flowCopy.cancelOrder" primary-tone="danger" :secondary="flowCopy.keepAndBack" focus-title @primary="leaveKeepCancel" @secondary="leaveKeepBack" />
+      <NxNoticeDialog :open="cancelBlockedOpen" icon="clock" :title="t.orders.cancelBlockedTitle" :body="t.orders.cancelBlockedBody"
+        :primary="t.orders.paymentInProgressContinue" :secondary="t.orders.cancelBlockedOk" @primary="resumeBlockedPayment" @secondary="cancelBlockedOpen = false" />
     </template>
-    <NxSheet :open="checkoutLeaveError !== ''" :title="flowCopy.cancelFailed" @close="!checkoutLeaving && (checkoutLeaveError = '')"><view class="checkout-exit-error"><text>{{ checkoutLeaveError }}</text><NxButton :label="t.store.catalogRetry" :busy="checkoutLeaving" @click="cancelCheckout" /></view></NxSheet>
-    <NxSheet :open="paymentBlocked !== ''" :title="flowCopy.cannotPay" @close="!checkoutLeaving && (paymentBlocked = '')"><view class="checkout-exit-error"><text>{{ paymentBlocked }}</text><NxButton :label="flowCopy.cancelOrder" :busy="checkoutLeaving" @click="paymentBlocked = ''; cancelCheckout()" /></view></NxSheet>
+    <NxSheet :open="checkoutLeaveError !== ''" :title="flowCopy.cancelFailed" @close="!checkoutLeaving && (checkoutLeaveError = '')"><view class="checkout-exit-error"><text>{{ checkoutLeaveError }}</text><NxButton :label="t.ui.retry" :busy="checkoutLeaving" @click="cancelCheckout(checkoutLeaveRetry)" /></view></NxSheet>
+    <NxSheet :open="paymentBlocked !== ''" :title="flowCopy.cannotPay" @close="!checkoutLeaving && (paymentBlocked = '')"><view class="checkout-exit-error"><text>{{ paymentBlocked }}</text><NxButton :label="flowCopy.cancelOrder" :busy="checkoutLeaving" @click="cancelCheckout('cancel')" /></view></NxSheet>
   </AppChassis>
 </template>
 
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { isTransientReadFailure } from "@/lib/remote-read-failure";
 import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
 import { formatAmount as formatPlainAmount, formatGroupedAmount } from "@/lib/amount-display";
 import { formatCheckoutReviewAmount } from '@/lib/checkout-review-amount';
-import { ref, reactive, shallowRef, nextTick, computed, watch, provide, onMounted, onUnmounted, type CSSProperties } from "vue";
+import { ref, reactive, shallowRef, nextTick, computed, watch, provide, onMounted, onUnmounted, getCurrentInstance, type CSSProperties } from "vue";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxResultHead from "@/components/ui/nx-result-head.vue";
+import EmptyState from "@/components/empty-state.vue";
 import NxSheet from "@/components/ui/nx-sheet.vue";
+import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
+import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
+import { useTrayHeight } from "@/composables/use-tray-height";
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
 import CheckoutPaymentSheet from '@/components/checkout/CheckoutPaymentSheet.vue';
 import CheckoutResult from '@/components/checkout/CheckoutResult.vue';
 import CheckoutLegal from '@/components/checkout/CheckoutLegal.vue';
-import { checkoutKeepResumeKey, ownsCheckoutCapacityPaymentKey, type CheckoutCapacityRecovery, type CheckoutKeepResume, type OwnsCheckoutCapacityPayment } from "@/components/checkout/checkout-keep-resume";
+import CheckoutPaying from '@/components/checkout/CheckoutPaying.vue';
+import { capacityOrderLine, capacityRecoveryNotice, checkoutCapacityUnreadableTargetKey, checkoutKeepResumeKey, describeCapacityOriginal, originalCapacityCheckoutHref, ownsCheckoutCapacityPaymentKey, showsCheckoutCapacityResumeKey, type CheckoutCapacityRecovery, type CheckoutKeepResume, type OwnsCheckoutCapacityPayment } from "@/components/checkout/checkout-keep-resume";
 import { checkoutFlowCopy } from '@/lib/checkout-flow-copy';
-import { advisorChatRoute } from '@/lib/advisor-chat-route';
+import { advisorChatRoute, openOrderAdvisorChat } from '@/lib/advisor-chat-route';
 import { useConversations } from '@/store/conversations';
 import type { CreatedOrder } from '@/api/order-api';
 import { useAuditUiCopy } from "@/i18n/audit-ui";
 import { onHide, onLoad, onShow, onUnload, onBackPress } from "@dcloudio/uni-app";
-import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { appDeviceOffline, documentReadVisible, foregroundReadAllowed } from "@/lib/foreground-read";
 import PromotionCheckout from '@/components/promotion/promotion-checkout.vue';
+import { orderTopupNetwork, trialExternalRequote, type OrderTopupNetwork } from '@/api/purchase-payment-api';
 import { capacityPaymentKind, readCapacityPending } from '@/lib/capacity-command-recovery';
-import { validatePromotionItems, type PromotionItem } from '@/api/promotion-api';
-import { takeNavigationQuery } from '@/lib/route';
+import { checkoutCreateBlock, checkoutQuoteBlock, validatePromotionItems, type PromotionItem } from '@/api/promotion-api';
+import { takeNavigationParameters } from '@/lib/route';
 import { promotionCheckoutHref,promotionStoreHref,voucherEntryContext,type VoucherEntryContext } from '@/lib/promotion-entry';
 import AppChassis from "@/components/app-chassis.vue";
 import CheckoutRow from "@/components/store/checkout-row.vue";
 import ChainPayment from "@/components/store/chain-payment.vue";
 import CardPayment from "@/components/store/card-payment.vue";
 import { useT } from "@/i18n/use-t";
+import { canSelectNewUsdtNetwork } from "@/lib/usdt-network-options";
 import { commerceCopy } from '@/lib/commerce-review';
 import { purchaseRecoveryCopy } from '@/lib/purchase-recovery-copy';
 import { useLocaleStore } from "@/store/locale";
@@ -297,7 +398,7 @@ import { deviceName } from "@/lib/device-copy";
 import { fmt } from "@/i18n/format";
 import { cardFeeRateLabel, cardFeeUsd } from "@/store/deposits-core";
 import { getProduct, type Product } from "@/mock/products";
-import { computeTradeInCredit, DEFAULT_TRADEIN_CONFIG } from "@/mock/tradein-config";
+import { computeTradeInCredit, DEFAULT_TRADEIN_CONFIG, getTradeinSourcePrice } from "@/mock/tradein-config";
 import { isDeviceTaskBlocked } from "@/mock/eligibility";
 import { getMonthsSince, tradeInEarlyWindowOk } from "@/store/product-phase";
 import { useProductPhase } from "@/composables/use-product-phase";
@@ -305,9 +406,9 @@ import { voucherAppliesToSku } from "@/mock/vouchers";
 import { useApp } from "@/store/app";
 import { useOrders, type Order } from "@/store/orders";
 import { useAuth } from "@/store/auth";
-import { acquireAccountCommandKey, readAccountRow, writeAccountRow, releaseAccountCommandKey } from "@/store/account-scoped-storage";
-import { rememberCheckoutOrder, recoverCheckoutOrder, forgetCheckoutOrder, readCheckoutTradein, finishCheckoutTradein, type CheckoutTradeinRecovery } from "@/lib/checkout-order-recovery";
-import { readCheckoutCreate, rememberCheckoutCreate, forgetCheckoutCreate, type PendingCheckoutCreate } from '@/lib/checkout-create-recovery';
+import { acquireAccountCommandKey, readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
+import { readCheckoutOrderPointer, rememberCheckoutOrder, recoverCheckoutOrder, forgetCheckoutOrder, readCheckoutTradein, finishCheckoutTradein, hasKnownCheckoutTradeinStatus, type CheckoutTradeinRecovery } from "@/lib/checkout-order-recovery";
+import { checkoutCreateRequest, confirmedOrderAmountUsdt, readCheckoutCreate, rememberCheckoutCreate, forgetCheckoutCreate, completeFailedCheckoutCreate, type PendingCheckoutCreate } from '@/lib/checkout-create-recovery';
 import { orderPaymentRejection, tradeinPaymentRejection, tradeinRejectionKey, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
 import { CheckoutRouteFence, type CheckoutRouteScope } from "@/lib/checkout-route-fence";
 import { postMoneyBill, postReceiptOnce, postReceiptOnly, reportStuckFunds, type ReceiptDraft } from "@/lib/money-receipt";
@@ -315,9 +416,13 @@ import { useVoucher } from "@/store/voucher";
 import { useTradeinSheet } from "@/store/tradein-sheet";
 import type { PurchaseEligibilitySnapshot } from "@/api/purchase-eligibility-api";
 import { trialReservesSlotNow, useFreeTrial } from "@/store/free-trial";
+import { useTrialCheckout } from "@/store/trial-checkout";
+import { trialOrderResultKey, trialRefusalResultKey, useTrialPurchaseResult } from "@/store/trial-purchase-result";
+import { trialOptionReadFailed, useTrialPurchaseOptions } from "@/store/trial-purchase-options";
 import { useTrialLifecycleCopy } from "@/i18n/trial-lifecycle";
 import { useTrialPurchaseCopy } from "@/i18n/trial-purchase";
-import { useTrialConfig, computeDiscountedPrice, computeTrialOffset, formatTrialDiscountPercent, resolveTrialCheckoutProductId } from "@/store/trial-config";
+import { useTrialDetailCopy } from "@/i18n/trial-detail";
+import { useTrialConfig, computeDiscountedPrice, computeTrialOffset, formatTrialDiscountPercent, resolveTrialCheckoutProductId, resolveTrialDeviceName } from "@/store/trial-config";
 import { resolveTrialAt, accruedShadow } from "@/store/trial-boundary";
 import { mockServerNow } from "@/store/server-time";
 import { useDeviceEligibility } from "@/composables/use-device-eligibility";
@@ -325,30 +430,44 @@ import { usePurchaseGate } from "@/composables/use-purchase-gate";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import { useProductImage } from "@/composables/use-product-image";
 import { navReplace, navReset, navBack, navTo } from "@/lib/route";
+import { clearTrialTopup, originalTrialCheckoutHref, readTrialTopup, rememberTrialTopup } from "@/lib/trial-topup-return";
 import type { DeviceKind } from "@/store/types";
 import { confirm, toast, useUI } from "@/store/ui";
+import { confirmInventoryPlacement } from "@/lib/inventory-placement-confirm";
 import { deviceE3Api, orderApi, purchaseEligibilityApi, remoteApiEnabled } from "@/api/runtime";
-import { asApiError, isApiRefusal, isSettledRejection } from "@/api/errors";
+import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal } from "@/api/errors";
 import { executeSelectedPurchase } from "@/lib/selected-purchase-payment";
-import { hasTradeinPurchaseIntent, markTradeinPurchaseExpired, onPurchaseRecordReleased, prepareTradeinPaymentRecovery, refreshPendingPayments, refusedPurchasePayment, usePurchasePayment } from "@/store/purchase-payment";
+import { executePaymentWithPassword } from "@/lib/authorized-payment";
+import { discoverOrderPayment, hasTradeinPurchaseIntent, pendingOrderPayment, markTradeinPurchaseExpired, onPurchaseRecordReleased, prepareTradeinPaymentRecovery, readTrialPurchasePayment, refreshPendingPayments, refusedPurchasePayment, resumeTrialPurchasePayment, showTerminalTrialPurchasePayment, trialExternalCreatePending, unfinishedOrderPayment, usePurchasePayment } from "@/store/purchase-payment";
 import { paidOrderReceipt } from "@/api/order-api";
-import { parseTrialConvertReceipt } from "@/api/trial-api";
+import { isCanonicalPaidOrder } from "@/api/order-readback";
+import { parseTrialConvertReceipt, trialPriceChanged as trialPriceRefused, type TrialAuthorityState, type TrialConversionQuote, type TrialOriginalPurchase, type TrialPurchaseOption } from "@/api/trial-api";
+import { trialDeviceNeedsReselection, trialPurchaseReasonMessage } from "@/lib/trial-purchase-reason";
+import type { PurchasePaymentIntent } from "@/api/purchase-payment-api";
+import { formatTrialDiscountCap, hasTrialDiscountTerms, trialDiscountDisplay, trialDiscountTerms } from "@/lib/trial-discount-display";
+import { landingCopy } from "@/i18n/promotion-landing";
 import { purchasePrincipalUsdt } from "@/api/device-e3-api";
 import { beginOrderAction, clearOrderAction, markOrderActionPaid, readOrderAction } from "@/lib/order-command-fence";
 import { readPaymentCommand } from "@/api/payment-command-api";
 import { apiClient } from "@/api/runtime";
 import { parseCanonicalTradeinResult } from "@/api/device-e3-api";
-import type { CanonicalTradeinEligibility, CanonicalTradeinResult } from "@/api/device-e3-api";
-import { resolvePurchaseEligibilityMessage } from "@/lib/purchase-eligibility-copy";
-import { completeVerifiedMutation, handleNoActiveDeviceDecision, RemoteCapacityGate, StableCommandKey } from "@/domain/e20-capacity-coordinator";
+import type { CanonicalTradeinEligibility, CanonicalTradeinQuote, CanonicalTradeinResult } from "@/api/device-e3-api";
+import { monthlyQuotaExhausted, resolvePurchaseEligibilityMessage } from "@/lib/purchase-eligibility-copy";
+import { completeVerifiedMutation, RemoteCapacityGate, StableCommandKey } from "@/domain/e20-capacity-coordinator";
 import { resolveTradeinCheckoutPreflight } from "@/domain/tradein-checkout-preflight";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
-import { productCatalogPresentation, productCatalogState, refreshProductCatalog, settleProductCatalogRefresh } from "@/store/product-catalog";
-import { refreshServerProductPhase } from "@/store/server-product-phase";
-import { isProductAvailable } from "@/store/product-availability";
+import { productCatalogLanguageReadFailed, productCatalogPresentation, productCatalogState, refreshProductCatalog, settleProductCatalogRefresh } from "@/store/product-catalog";
+import { serverTagline } from "@/lib/product-copy";
+import { productDisplayName } from "@/lib/product-display-name";
+import { ensureServerProductPhase, refreshServerProductPhase } from "@/store/server-product-phase";
+import { isProductAvailable, productHasStock, productOutOfStock } from "@/store/product-availability";
 import { usePendingCheckout } from "@/store/pending-checkout";
 import { formatCountdown, PENDING_CHECKOUT_WINDOW_MIN, reconcileInvoiceQuote, type PendingCheckoutMethod, type PendingCheckoutSession } from "@/store/pending-checkout-core";
-import { uiLocale } from "@/i18n";
+import { uiLocale, type LocaleCode } from "@/i18n";
+import { useDialogBackHeld } from "@/composables/use-dialog-a11y";
+// #ifdef H5
+import { hasOpenDialog, registerBrowserPageBack } from "@/composables/use-dialog-a11y";
+// #endif
 
 // cap applies to ACTIVE slots, not inventory (source Sprint #146-1).
 
@@ -375,11 +494,56 @@ function formatAmount(value: Parameters<typeof formatPlainAmount>[0]): string {
 }
 const locale = useLocaleStore();
 const flowCopy = computed(() => checkoutFlowCopy(locale.code));
+const leaveKeepOpen = ref(false);
+const cancelBlockedOpen = ref(false);
+const cancelBlockedPayment = shallowRef<{ orderNo: string; summary: string } | null>(null);
+let checkoutBackApproved = false;
+type CheckoutLeaveIntent = 'resume-cancel' | 'cancel' | 'confirmed-leave';
+let checkoutLeaveRetry: CheckoutLeaveIntent = 'cancel';
 const createdCheckoutOrder = ref<CreatedOrder | null>(null);
+const originalCheckoutClosed = ref<'expired' | 'cancelled' | 'missing' | null>(null);
+const originalCheckoutClosedTitle = computed(() => {
+  switch (originalCheckoutClosed.value) {
+    case 'expired': return t.value.orders.statusExpired;
+    case 'cancelled': return t.value.orders.cancelStatus;
+    case 'missing': return t.value.orders.notFound;
+    default: return '';
+  }
+});
+const failedKnownOrderNo = ref<string | null>(null);
 const pendingCheckoutCreate = ref<PendingCheckoutCreate | null>(null);
+const pendingCreatePointer = ref<ReturnType<typeof readCheckoutOrderPointer>>(null);
+const confirmedMissingCreateKey = ref<string | null>(null);
+const pendingCreateFound = ref(false);
+const pendingCreateReplayBusy = ref(false);
+const pendingCreateUnresolved = computed(() => !createdCheckoutOrder.value
+  && (!!pendingCreatePointer.value || (!!pendingCheckoutCreate.value
+    && pendingCheckoutCreate.value.request.idempotencyKey !== confirmedMissingCreateKey.value)));
+const canResubmitPendingCreate = computed(() => !createdCheckoutOrder.value && !!pendingCheckoutCreate.value
+  && confirmedMissingCreateKey.value === pendingCheckoutCreate.value.request.idempotencyKey && catalogStatus.value === 'error');
+const pendingCreateTerms = computed(() => {
+  const pending = pendingCheckoutCreate.value;
+  if (!pending || (!canResubmitPendingCreate.value && !pendingCreateReplayBusy.value)) return null;
+  const { productNo, quantity, voucherId } = pending.request;
+  const productName = productDisplayName(productNo, t.value.headerTitles.storeProduct, pending.productName);
+  const voucherName = voucherId ? (typeof pending.voucherName === 'string' && pending.voucherName)
+    || voucher.catalog.find(offer => offer.id === voucherId)?.name : t.value.promotion.noVoucher;
+  return {
+    amount: pending.amount,
+    product: productName,
+    quantity: String(quantity),
+    voucher: voucherName || String(voucherId),
+    voucherCode: !voucherName,
+  };
+});
+const pendingCreateTitle = computed(() => originalOrderNavigationFailed.value ? t.value.store.coOriginalOrderOpenFailed
+  : canResubmitPendingCreate.value ? t.value.store.coPendingCreateNotFound : t.value.store.coPendingCreateTitle);
+const pendingCreateDescription = computed(() => originalOrderNavigationFailed.value
+  ? (pendingCreateFound.value ? t.value.store.coPendingCreateFound : t.value.store.coOriginalOrderOpenHint)
+  : (canResubmitPendingCreate.value ? t.value.store.coResubmitOrderHint : t.value.store.coPendingCreateChecking));
 // A definitive server refusal of this payment: shown with its reason and a cancel-order exit.
 const paymentBlocked = ref('');
-const hasOriginalCheckout = computed(() => !!createdCheckoutOrder.value || !!pendingCheckoutCreate.value);
+const hasOriginalCheckout = computed(() => !!createdCheckoutOrder.value || !!pendingCheckoutCreate.value || !!pendingCreatePointer.value);
 const purchasePolicyOpen = ref(false);
 function openCheckoutLegal(kind: 'aftersales' | 'terms') {
   if (kind === 'aftersales') purchasePolicyOpen.value = true;
@@ -411,10 +575,20 @@ const legalCopy = computed(() => ({
   uz: { before: 'Toʻlashdan oldin oʻqing: ', join: ' va ', end: '.' },
 })[uiLocale(locale.code)]);
 const app = useApp();
-const promotionRoute=ref<({activityId:string;items:PromotionItem[];orderNo?:string}&VoucherEntryContext)|null>(null);
+const promotionRoute=ref<({activityId:string;items:PromotionItem[];orderNo?:string;fromBundle?:boolean;topupNetwork?:OrderTopupNetwork}&VoucherEntryContext)|null>(null);
 const keepCheckoutRecovery = shallowRef<(CheckoutCapacityRecovery & { accountKey: string }) | null>(null);
 const keepCheckoutTarget = computed(() => keepCheckoutRecovery.value?.target ?? null);
-const keepCheckoutReadError = computed(() => keepCheckoutRecovery.value?.commandKey === null);
+const capacityUnreadableTarget = shallowRef<string | null>(null);
+provide(checkoutCapacityUnreadableTargetKey, capacityUnreadableTarget);
+const keepCheckoutReadError = computed(() => keepCheckoutRecovery.value?.commandKey === null || (
+  keepCheckoutTarget.value !== null && keepCheckoutTarget.value === capacityUnreadableTarget.value
+));
+const keepRecoveryProduct = computed(() => {
+  const original = keepCheckoutRecovery.value;
+  return original?.accountKey === app.accountKey && original.operation && !keepCheckoutReadError.value
+    ? { productName: original.productName, payableUsdt: original.payableUsdt }
+    : null;
+});
 const keepRecoveryOperation = computed(() => keepCheckoutRecovery.value?.operation ?? null);
 const checkoutKeepResume = shallowRef<CheckoutKeepResume | null>(null);
 provide(checkoutKeepResumeKey, checkoutKeepResume);
@@ -424,21 +598,32 @@ const keepResumeAllowed = computed(() => {
   return !!resume && recovery?.accountKey === app.accountKey
     && resume.target === recovery.target && resume.commandKey === recovery.commandKey && resume.operation === recovery.operation;
 });
-defineExpose({ keepRecoveryOperation, keepResumeAllowed, openKeepResume });
+const keepRecoveryNotice = computed(() => capacityRecoveryNotice(t.value, keepCheckoutReadError.value, keepRecoveryOperation.value, keepResumeAllowed.value));
+defineExpose({ keepRecoveryOperation, keepRecoveryProduct, keepResumeAllowed, openKeepResume });
 const promotionCheckout=ref<InstanceType<typeof PromotionCheckout>|null>(null);
+const promotionCheckoutRevision = ref(0);
+// The bundle / activity tray as rendered, which the review content clears (04 §4.0).
+const promotionTray=ref<unknown>(null);
+const promotionTrayHeight=useTrayHeight(promotionTray, '.checkout-promotion-tray', () => [locale.code, promotionCheckout.value?.footer?.label,
+  promotionCheckout.value?.footer?.note, promotionCheckout.value?.trayNotice, promotionCheckout.value?.footer?.amount, promotionCheckout.value?.footer?.amountless]);
+const storeResult=ref<InstanceType<typeof CheckoutResult>|null>(null);
+const resultBar=computed(()=>promotionRoute.value?promotionCheckout.value?.resultView:storeResult.value);
+const promotionBuyAgain=computed(()=>!!promotionRoute.value&&promotionCheckout.value?.resultBuyAgain===true);
 const checkoutResultVisible = computed(() => promotionRoute.value ? promotionCheckout.value?.resultVisible === true : remoteApiEnabled && settledResultReplay.value);
 const policyHasDevice=computed(()=>promotionRoute.value ? promotionCheckout.value?.hasDevicePolicy===true : !!product.value&&product.value.productType!=='SHARE');
-// An open payment layer registers its own back handler on this page; checkout leaves that press to it.
-onBackPress(options => { if (options.from === 'navigateBack') return false; if (!purchasePayment.state.open) requestCheckoutBack(); return true; });
+// An open payment layer registers its own back handler on this page; checkout leaves that press to it. So does any
+// other dialog on the page (the trade-in recovery sheet, the policy sheet): back closes it first, the next press leaves.
+const dialogHoldsBack = useDialogBackHeld();
+onBackPress(options => { if (options.from === 'navigateBack') return false; if (!purchasePayment.state.open && !dialogHoldsBack(options)) requestCheckoutBack(); return true; });
 const auth = useAuth();
 const orders = useOrders();
 const voucher = useVoucher();
 
 // wallet icon path (lucide Wallet), credit-card path
-// 平台支付收窄裁决:USDT 三网络 + 卡。
+// 本地付款选项和原单标签使用同一份方式定义。
 const WALLET_PATH = "M21 12V7H5a2 2 0 0 1 0-4h14v4";
 const WALLET_PATH2 = "M3 5v14a2 2 0 0 0 2 2h16v-5";
-const PAYMENT_METHODS = computed<PaymentMethod[]>(() => {
+const ALL_PAYMENT_METHODS = computed<PaymentMethod[]>(() => {
   if (remoteApiEnabled) return [{
     id: "nexgrid-wallet",
     label: t.value.wallet.title,
@@ -459,6 +644,7 @@ const PAYMENT_METHODS = computed<PaymentMethod[]>(() => {
     iconPath: "M2 5h20a0 0 0 0 1 0 0v14a0 0 0 0 1 0 0H2a0 0 0 0 1 0 0V5a0 0 0 0 1 0 0z M2 10h20" });
   return methods;
 });
+const PAYMENT_METHODS = computed(() => ALL_PAYMENT_METHODS.value.filter((method) => canSelectNewUsdtNetwork(method.id)));
 
 const tradein = useTradeinSheet();
 const auditCopy = useAuditUiCopy(), tradeinAvailable = ref(false);
@@ -482,7 +668,7 @@ function mintDialogOwner(): string {
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-const productId = ref("stellarbox-s1");
+const productId = ref("");
 const checkoutRouteFence = new CheckoutRouteFence();
 let purchaseEligibilityRequestSequence = 0;
 let activeCheckoutLoad: CheckoutRouteScope | null = null;
@@ -490,6 +676,7 @@ let checkoutRouteInitialized = false;
 const checkoutRouteLoaded = ref(false);
 const ordinaryCheckoutInitialized = ref(false);
 const serverOrderRecovery = shallowRef<{ key: string; promise: Promise<boolean> } | null>(null);
+const originalOrderNavigationFailed = ref(false);
 const capacityPaymentOwner = computed(() => {
   if (!remoteApiEnabled) return null;
   const route = promotionRoute.value;
@@ -514,12 +701,35 @@ const ownsCheckoutCapacityPayment: OwnsCheckoutCapacityPayment = row => {
   return !!owner && row.commandKey === owner.commandKey && row.kind === capacityPaymentKind(owner.operation);
 };
 provide(ownsCheckoutCapacityPaymentKey, ownsCheckoutCapacityPayment);
+provide(showsCheckoutCapacityResumeKey, row => {
+  const resume = checkoutKeepResume.value;
+  const shown = promotionRoute.value ? promotionCheckout.value?.keepResumeAllowed : keepResumeAllowed.value;
+  return !!resume && !!shown && row.commandKey === resume.commandKey && row.kind === capacityPaymentKind(resume.operation);
+});
 const checkoutPurchaseChecking = computed(() => remoteApiEnabled && !createdCheckoutOrder.value
-  && (!ordinaryCheckoutInitialized.value || serverOrderRecovery.value !== null));
-type PurchaseEligibilityResult = "eligible" | "ineligible" | "stale";
-let trialCheckoutSource = false;
+  && (serverOrderRecovery.value !== null || (!ordinaryCheckoutInitialized.value && !originalOrderNavigationFailed.value)));
+type PurchaseEligibilityResult = "eligible" | "ineligible" | "outOfStock" | "productUnavailable" | "unavailable" | "stale";
+type CheckoutLoadMode = "entry" | "read-only";
+const checkoutStockRefused = ref<boolean | null>(null);
+const eligibilityCatalogUnconfirmed = ref(false);
+const recoveredCreateRefusal = ref(false);
+const foregroundEligibilityBlocked = ref(false);
+watch(productId, () => {
+  checkoutStockRefused.value = null;
+  eligibilityCatalogUnconfirmed.value = false;
+  recoveredCreateRefusal.value = false;
+  foregroundEligibilityBlocked.value = false;
+});
+const trialCheckoutSource = ref(false);
+const trialTopupId = ref<string | null>(null);
+const trialTopupWalletReady = ref(false);
+let trialResumeNo: string | undefined;
+let trialRefusalNo: string | undefined;
+let trialPaymentNo: string | undefined;
+const hasRoutedTrialIdentity = () => !!(trialResumeNo || trialRefusalNo || trialPaymentNo);
+let handledTrialRefusalNo: string | undefined;
 const remotePurchaseEligibility = ref<PurchaseEligibilitySnapshot | null>(null);
-const remotePurchaseEligibilityStatus = ref<"idle" | "loading" | "ready" | "error">("idle");
+const remotePurchaseEligibilityStatus = ref<"idle" | "loading" | "ready" | "error" | "unavailable">("idle");
 const checkoutWalletRefreshing = ref(false);
 let checkoutWalletRefreshSequence = 0;
 // The wallet payment row must state the server-confirmed available USDT before
@@ -552,6 +762,9 @@ function captureCheckoutRoute(): CheckoutRouteScope {
 
 function invalidateCheckoutRoute(keepOrdinaryInitialization = false): void {
   checkoutRouteFence.invalidate();
+  legacyTrialResultOwner.value = null;
+  trialPaymentState.value = null;
+  trialPaymentSnapshot.value = null;
   activeCheckoutLoad = null;
   serverOrderRecovery.value = null;
   if (!keepOrdinaryInitialization) ordinaryCheckoutInitialized.value = false;
@@ -564,8 +777,20 @@ function isCurrentCheckoutRoute(scope: CheckoutRouteScope): boolean {
     && checkoutRouteFence.isCurrent(scope, checkoutRouteIdentity());
 }
 
+const checkoutCatalogCheckFailed = ref(false);
+async function settleCheckoutCatalogRefresh(scope: CheckoutRouteScope, read: Promise<boolean>): Promise<boolean> {
+  const ready = await settleProductCatalogRefresh(read, { requireFresh: true });
+  if (isCurrentCheckoutRoute(scope)) {
+    checkoutCatalogCheckFailed.value = !ready && productCatalogLanguageReadFailed.value;
+  }
+  return ready;
+}
+
 function clearRemotePurchaseEligibility(): void {
   purchaseEligibilityRequestSequence += 1;
+  eligibilityCatalogUnconfirmed.value = false;
+  recoveredCreateRefusal.value = false;
+  foregroundEligibilityBlocked.value = false;
   remotePurchaseEligibility.value = null;
   remotePurchaseEligibilityStatus.value = "idle";
 }
@@ -576,28 +801,57 @@ async function refreshCheckoutWallet(): Promise<void> {
   const sequence = ++checkoutWalletRefreshSequence;
   checkoutWalletRefreshing.value = true;
   try {
-    await app.refreshRemoteFleet(request);
+    const ready = await app.refreshRemoteFleet(request);
+    if (sequence === checkoutWalletRefreshSequence && trialTopupId.value) trialTopupWalletReady.value = ready;
   } finally {
     if (sequence === checkoutWalletRefreshSequence) checkoutWalletRefreshing.value = false;
   }
 }
 
 /** A stale response is not a denial and must not drive a navigation or mutation. */
-async function refreshPurchaseEligibility(scope = captureCheckoutRoute()): Promise<PurchaseEligibilityResult> {
+async function refreshPurchaseEligibility(scope = captureCheckoutRoute(), refreshCatalogOnMissing = true): Promise<PurchaseEligibilityResult> {
   if (!remoteApiEnabled) return purchaseGate.value.blocked ? "ineligible" : "eligible";
   const sequence = ++purchaseEligibilityRequestSequence;
-  if (!isCurrentCheckoutRoute(scope)) return "stale";
+  const current = () => sequence === purchaseEligibilityRequestSequence && isCurrentCheckoutRoute(scope);
+  if (!current()) return "stale";
   remotePurchaseEligibilityStatus.value = "loading";
   try {
     const snapshot = await purchaseEligibilityApi.get(scope.productNo);
-    if (sequence !== purchaseEligibilityRequestSequence || !isCurrentCheckoutRoute(scope)) return "stale";
+    if (!current()) return "stale";
     remotePurchaseEligibility.value = snapshot;
     remotePurchaseEligibilityStatus.value = "ready";
+    eligibilityCatalogUnconfirmed.value = false;
+    if (snapshot.eligible) checkoutStockRefused.value = false;
     return snapshot.eligible ? "eligible" : "ineligible";
-  } catch {
-    if (sequence !== purchaseEligibilityRequestSequence || !isCurrentCheckoutRoute(scope)) return "stale";
+  } catch (error) {
+    if (!current()) return "stale";
     remotePurchaseEligibility.value = null;
     remotePurchaseEligibilityStatus.value = "error";
+    if (isApiRefusal(error, 409, "PRODUCT_OUT_OF_STOCK")) {
+      eligibilityCatalogUnconfirmed.value = false;
+      remotePurchaseEligibilityStatus.value = "unavailable";
+      checkoutStockRefused.value = true;
+      return "outOfStock";
+    }
+    if (refreshCatalogOnMissing && isApiRefusal(error, 404, "PRODUCT_NOT_AVAILABLE")) {
+      const ready = await settleProductCatalogRefresh(refreshProductCatalog(true), { requireFresh: true });
+      if (!current()) return "stale";
+      if (ready) {
+        const listing = productCatalogPresentation.value?.products.find(entry => entry.id === scope.productNo);
+        if (!listing?.available) {
+          eligibilityCatalogUnconfirmed.value = false;
+          return "productUnavailable";
+        }
+        if (productOutOfStock(listing)) {
+          eligibilityCatalogUnconfirmed.value = false;
+          remotePurchaseEligibilityStatus.value = "unavailable";
+          checkoutStockRefused.value = true;
+          return "outOfStock";
+        }
+      }
+      eligibilityCatalogUnconfirmed.value = true;
+    }
+    if (eligibilityCatalogUnconfirmed.value) return "unavailable";
     return "ineligible";
   }
 }
@@ -607,7 +861,7 @@ function remotePurchaseEligibilityFailureCopy(): string {
     remotePurchaseEligibilityStatus.value,
     remotePurchaseEligibility.value,
   )) {
-    case "quotaDepleted": return t.value.store.gateSoldOutToast;
+    case "quotaDepleted": return monthlyQuotaExhausted(remotePurchaseEligibility.value) ? t.value.store.purchaseMonthlyQuotaDepleted : t.value.store.gateSoldOutToast;
     case "ineligible": return t.value.store.gateBlockedToast;
     default: return t.value.store.purchaseEligibilityError;
   }
@@ -620,11 +874,32 @@ function purchaseEligibilityFailureCopy(): string {
     : t.value.store.gateBlockedToast;
 }
 
+function dropResumeInvoice(scope: CheckoutRouteScope): void {
+  if (!resumeSessionId) return;
+  // Keep the saved invoice available if the current product can no longer be bought.
+  if (pending.get(resumeSessionId)?.productId === scope.productNo) toast.warn(t.value.store.pendingResumeBlocked);
+  resumeSessionId = null;
+}
+
+function leaveUnavailableProduct(scope: CheckoutRouteScope, listing: Product | undefined): void {
+  dropResumeInvoice(scope);
+  if (listing) {
+    toast.info(t.value.store.releaseComingToast);
+    navTo("/store");
+    return;
+  }
+  const unavailableCopy = trialCheckoutSource.value ? t.value.store.trialProductUnavailable : t.value.store.productUnavailable;
+  if (trialCheckoutSource.value) navBack("/pages/me/trial");
+  else navTo("/store");
+  setTimeout(() => { toast.info(unavailableCopy, undefined, 2600); }, 120);
+}
+
 let refusedCapacityTarget: string | null = null;
 function openKeepResume(): boolean {
   const resume = checkoutKeepResume.value;
-  if (!resume || !keepResumeAllowed.value || !auth.isAuthenticated || !isCurrentCheckoutRoute(captureCheckoutRoute())) return false;
-  return recoverCapacityBeforePurchase([resume.target], false, resume);
+  if (!resume || !keepResumeAllowed.value || tradein.state.kind === "keep-recovery"
+      || !auth.isAuthenticated || !isCurrentCheckoutRoute(captureCheckoutRoute())) return false;
+  return resume.kind === "intent" ? resume.open() : recoverCapacityBeforePurchase([resume.target], false, resume);
 }
 function recoverCapacityBeforePurchase(targets: string[], explicit = false, resume?: CheckoutKeepResume): boolean {
   if (!resume) refusedCapacityTarget = null;
@@ -644,7 +919,7 @@ function recoverCapacityBeforePurchase(targets: string[], explicit = false, resu
         tradein.showCanonicalReplace(target as DeviceKind, pending.quote.payableUsdt, pending.quote);
         return true;
       }
-      recovery = { target, commandKey: pending.key, operation: pending.operation };
+      recovery = { ...describeCapacityOriginal(pending, t.value), commandKey: pending.key, operation: pending.operation };
     }
     catch {
       if (resume) return false;
@@ -652,7 +927,7 @@ function recoverCapacityBeforePurchase(targets: string[], explicit = false, resu
     }
     keepCheckoutRecovery.value = { ...recovery, accountKey };
     productId.value = target;
-    tradein.showKeepRecovery(target as DeviceKind);
+    if (resume) tradein.showKeepRecovery(target as DeviceKind);
     return true;
   }
   if (!resume) keepCheckoutRecovery.value = null;
@@ -660,23 +935,31 @@ function recoverCapacityBeforePurchase(targets: string[], explicit = false, resu
 }
 
 onLoad(async (options) => {
-  const pendingQuery=new URLSearchParams(takeNavigationQuery('/pages/store/checkout').replace(/^\?/,''));
-  const navigationQuery:Record<string,string>={};pendingQuery.forEach((value,key)=>{navigationQuery[key]=value;});
-  const o = { ...navigationQuery, ...(options || {}) } as Record<string, string>;
-  if (o.orderNo || o.items !== undefined || o.activityId || o.voucherId || o.promotion==='1') {
+  const identifiers = ["trialResume", "trialRefusal", "trialPayment", "trialTopup", "product", "id", "orderNo"];
+  const query = takeNavigationParameters("/pages/store/checkout", identifiers);
+  const o: Record<string, string | undefined> = { ...options };
+  query.forEach((value, key) => {
+    if (identifiers.includes(key) || o[key] === undefined) o[key] = value;
+  });
+  trialTopupId.value = o.trialTopup || null;
+  trialResumeNo = o.trialResume;
+  trialRefusalNo = o.trialRefusal;
+  trialPaymentNo = o.trialPayment;
+  trialCheckoutSource.value = o.source === "trial" || !!trialTopupId.value || hasRoutedTrialIdentity();
+  if (!trialCheckoutSource.value && (o.orderNo || o.items !== undefined || o.activityId || o.voucherId || o.promotion==='1')) {
     try {
       const items:PromotionItem[]=o.items ? JSON.parse(o.items.trim().startsWith('%')?decodeURIComponent(o.items):o.items) : o.product ? [{productNo:o.product,quantity:Number(o.quantity??1)}] : [];
       if(!o.orderNo)validatePromotionItems(items);
       const context=voucherEntryContext(o);
-      promotionRoute.value={activityId:context.voucherId?'':o.activityId??'',items,orderNo:o.orderNo,...context};
+      promotionRoute.value={activityId:context.voucherId?'':o.activityId??'',items,orderNo:o.orderNo,fromBundle:o.fromBundle==='1',
+        topupNetwork:o.orderNo ? orderTopupNetwork(o.topupNetwork) ?? undefined : undefined,...context};
     } catch { toast.warn(t.value.promotion.errorNote);void navTo('/store'); }
     checkoutRouteLoaded.value = true;
     return;
   }
-  trialCheckoutSource = o.source === "trial";
-  // accept ?product= (canonical) or ?id= via the one canonical product resolver.
-  if (o.product) productId.value = resolveTrialCheckoutProductId(o.product) ?? o.product;
-  else if (o.id) productId.value = resolveTrialCheckoutProductId(o.id) ?? o.id;
+  // accept ?product= (canonical) or ?id=.
+  const routedProductNo = o.product || o.id || "";
+  productId.value = resolveTrialCheckoutProductId(routedProductNo) ?? routedProductNo;
   resumeSessionId = o.resume || null;
   const routeScope = beginCheckoutRoute();
   checkoutRouteInitialized = true;
@@ -685,45 +968,47 @@ onLoad(async (options) => {
   await initialRead;
 });
 
-async function initializeCheckout(routeScope: CheckoutRouteScope, catalogRead?: Promise<boolean>): Promise<void> {
+async function initializeCheckout(routeScope: CheckoutRouteScope, mode: CheckoutLoadMode = "entry"): Promise<void> {
   let catalogReady = false;
   activeCheckoutLoad = routeScope;
   quantityReady.value = false;
   try {
+    if (!routeScope.productNo && !trialCheckoutSource.value) {
+      leaveUnavailableProduct(routeScope, undefined);
+      return;
+    }
     // A durable server order is a recovery route, never a fresh purchase. It has
     // priority over catalog/eligibility gates so a newly denied purchase cannot
     // hide an already committed original order.
-    if (remoteApiEnabled && await resumeServerOrder(routeScope)) return;
+    if (mode === "entry" && remoteApiEnabled && !trialCheckoutSource.value && await resumeServerOrder(routeScope)) return;
     if (!isCurrentCheckoutRoute(routeScope)) return;
 
-    const read = catalogRead ?? refreshProductCatalog(true);
+    const read = refreshProductCatalog(true);
+    // Keep the shared trial read running, but a known unrelated SKU does not wait for it.
+    const ordinary = isConfirmedOrdinaryProduct();
+    const trialRead = hasRoutedTrialIdentity() ? refreshTrialReviewState(routeScope, true)
+      : ordinary || !remoteApiEnabled ? freeTrial.refreshVisible() : refreshTrialReviewState(routeScope);
     await Promise.all([
       read,
       refreshServerProductPhase(true),
-      freeTrial.refreshVisible(),
+      ordinary ? undefined : trialRead,
     ]);
     if (!isCurrentCheckoutRoute(routeScope)) return;
     // A retry may have replaced the failed read while phase and trial were still loading.
-    catalogReady = await settleProductCatalogRefresh(read);
+    catalogReady = await settleCheckoutCatalogRefresh(routeScope, read);
+    if (!isCurrentCheckoutRoute(routeScope)) return;
+    if (await refreshMultiTrialReview(routeScope, false, true)) {
+      if (isCurrentCheckoutRoute(routeScope)) ordinaryCheckoutInitialized.value = true;
+      return;
+    }
+    if (trialQuoteScreenUnavailable.value) return;
     // Remote 商品授权只取 catalog.available；H1 节奏镜像失败不能跳过商城发布门。
     if (!isCurrentCheckoutRoute(routeScope) || !catalogReady) return;
     // 上架节奏门(FEAT-DEV02b,深链防线,先于购买门):未正式上架 SKU 仅当
     // 「携置换上下文 + 抢先购窗口(开关默认关)」才放行;商城正门不受抢先购影响。
     const pp = getProduct(routeScope.productNo);
-    // 三道跳转门任一命中且带 ?resume=:这张票在这个 SKU 上暂时付不了。**不销毁**它 —— 用户可能已经按地址转账,
-    // 静默删票 = 地址与金额从本地消失、资金孤儿化(审计 R9 P1;R3 曾为断「浮动条→门→弹回」循环而删票,方向反了)。
-    // 处置:票保留在册,明确告知「待支付订单已保留 / 已转账请联系客服」;到点自然作废,或用户从扫码步取消。
-    const dropResumeInvoice = () => {
-      if (!resumeSessionId) return;
-      if (pending.get(resumeSessionId)?.productId === routeScope.productNo) toast.warn(t.value.store.pendingResumeBlocked);
-      resumeSessionId = null;
-    };
     if (!pp) {
-      dropResumeInvoice();
-      const unavailableCopy = trialCheckoutSource ? t.value.store.trialProductUnavailable : t.value.store.productUnavailable;
-      if (trialCheckoutSource) navBack("/pages/me/trial");
-      else navTo("/store");
-      setTimeout(() => { toast.info(unavailableCopy, undefined, 2600); }, 120);
+      leaveUnavailableProduct(routeScope, pp);
       return;
     }
     // The existing trade-in action can read a refused original before any new-purchase gate.
@@ -731,36 +1016,41 @@ async function initializeCheckout(routeScope: CheckoutRouteScope, catalogRead?: 
       tradeinAvailable.value = true;
       return;
     }
-    if (!hasOriginalCheckout.value && pp.inventoryMode === "FINITE" && (pp.stock ?? 0) <= 0) {
-      dropResumeInvoice();
-      const unavailableCopy = trialCheckoutSource ? t.value.store.trialProductUnavailable : t.value.store.temporarilyOutOfStock;
-      if (trialCheckoutSource) navBack("/pages/me/trial");
-      else navTo("/store");
-      setTimeout(() => { toast.info(unavailableCopy, undefined, 2600); }, 120);
-      return;
-    }
     const trialConversion = trialQuoteAt(mockServerNow()).applied;
-    if (!trialConversion && pp.purchaseBlocked) {
-      dropResumeInvoice();
+    if (!trialConversion && pp.purchaseBlocked && !productOutOfStock(pp)) {
+      dropResumeInvoice(routeScope);
       toast.info(t.value.store.specUnavailable);
       navTo("/store");
       return;
     }
-    if (!trialConversion && !isProductAvailable(pp, phase.value)) {
+    if (!isProductAvailable(pp, phase.value)) {
       const viaTradeIn = tradein.appliedTradein?.targetKind === pp.id;
       const mockEarlyWindow = pp.available === undefined && pp.unlocksAtPhase
         && viaTradeIn && tradeInEarlyWindowOk(pp.unlocksAtPhase, getMonthsSince(app.user.joinedAt));
       if (!mockEarlyWindow) {
-        dropResumeInvoice();
-        toast.info(t.value.store.releaseComingToast);
-        navTo("/store");
+        leaveUnavailableProduct(routeScope, pp);
         return;
       }
     }
-    const eligibility = trialConversion ? "eligible" : await refreshPurchaseEligibility(routeScope);
+    const eligibility = checkoutOutOfStock.value ? "outOfStock"
+      : trialConversion ? "eligible" : await refreshPurchaseEligibility(routeScope);
     if (!isCurrentCheckoutRoute(routeScope) || eligibility === "stale") return;
+    if (eligibility === "productUnavailable") {
+      leaveUnavailableProduct(routeScope, product.value);
+      return;
+    }
+    if (eligibility === "outOfStock") {
+      eligibilityCatalogUnconfirmed.value = false;
+      if (resumeSessionId && resumePendingSession(resumeSessionId)) return;
+      ordinaryCheckoutInitialized.value = true;
+      return;
+    }
+    if (eligibility === "unavailable" || (eligibility === "ineligible" && recoveredCreateRefusal.value)) {
+      ordinaryCheckoutInitialized.value = true;
+      return;
+    }
     if (eligibility === "ineligible") {
-      dropResumeInvoice();
+      dropResumeInvoice(routeScope);
       toast.info(purchaseEligibilityFailureCopy());
       if (resolvePurchaseEligibilityMessage(remotePurchaseEligibilityStatus.value, remotePurchaseEligibility.value) === "quotaDepleted") {
         navTo(`/pages/store/detail?id=${routeScope.productNo}`);
@@ -779,7 +1069,7 @@ async function initializeCheckout(routeScope: CheckoutRouteScope, catalogRead?: 
       promotionRoute.value = { activityId: '', items: [{ productNo: pp.id, quantity: 1 }] };
       return;
     }
-    await fireTradeinIntercept();
+    await fireTradeinIntercept(mode === "entry" && !entryTradeinChecked ? "entry" : "review");
     if (isCurrentCheckoutRoute(routeScope)) ordinaryCheckoutInitialized.value = true;
   } finally {
     if (activeCheckoutLoad?.generation === routeScope.generation
@@ -791,12 +1081,41 @@ async function initializeCheckout(routeScope: CheckoutRouteScope, catalogRead?: 
   }
 }
 
-const catalogStatus = computed(() => productCatalogState.status);
+const catalogStatus = computed(() => checkoutCatalogCheckFailed.value && productCatalogState.status === "ready"
+  ? "error" : productCatalogState.status);
 const product = computed<Product | undefined>(() => !productId.value || (remoteApiEnabled && catalogStatus.value !== "ready") ? undefined
   : remoteApiEnabled
     ? productCatalogPresentation.value?.products.find((entry) => entry.id === productId.value)
     : getProduct(productId.value));
-const purchaseUnavailable = computed(() => product.value?.purchaseBlocked === true);
+const checkoutTagline = computed(() => {
+  if (originalTrialBreakdown.value) return originalTrialBreakdown.value.productSubtitle ?? "";
+  const listing = product.value;
+  if (!listing || (trialOriginal.value && trialOriginal.value.device.productNo !== listing.id)) return "";
+  return remoteApiEnabled ? serverTagline(t.value, listing, locale.code) : listing.tagline;
+});
+const purchaseUnavailable = computed(() => !trialConversionMode.value && product.value?.purchaseBlocked === true
+  && !productOutOfStock(product.value));
+watch(productCatalogPresentation, snapshot => {
+  const listing = snapshot?.products.find(entry => entry.id === productId.value);
+  if (productOutOfStock(listing)) checkoutStockRefused.value = true;
+  else if (productHasStock(listing)) checkoutStockRefused.value = false;
+}, { flush: "sync" });
+const checkoutStockUnavailable = computed(() => !activeSession.value
+  && (checkoutStockRefused.value ?? productOutOfStock(product.value)));
+const checkoutOutOfStock = computed(() => !hasOriginalCheckout.value && checkoutStockUnavailable.value);
+const originalCheckoutOutOfStock = computed(() => checkoutStockUnavailable.value && originalCheckoutAwaitingPayment());
+const checkoutEligibilityBlock = computed(() => {
+  if (hasOriginalCheckout.value || activeSession.value) return "";
+  if (eligibilityCatalogUnconfirmed.value) return t.value.store.purchaseEligibilityError;
+  if (!recoveredCreateRefusal.value && !foregroundEligibilityBlocked.value) return "";
+  switch (resolvePurchaseEligibilityMessage(remotePurchaseEligibilityStatus.value, remotePurchaseEligibility.value)) {
+    case "quotaDepleted": return monthlyQuotaExhausted(remotePurchaseEligibility.value) ? t.value.store.purchaseMonthlyQuotaDepleted : t.value.store.purchaseEligibilityQuotaDepleted;
+    case "ineligible": return t.value.store.coCapacityPurchaseConditions;
+    case "error": return remotePurchaseEligibilityStatus.value === "error" || remotePurchaseEligibility.value?.eligible === false
+      ? t.value.store.purchaseEligibilityError : "";
+    default: return "";
+  }
+});
 // Hard purchase gate (等级门 + 锁额) — single source via usePurchaseGate.
 const { gate: purchaseGate } = usePurchaseGate(product);
 
@@ -817,10 +1136,299 @@ const { gate: purchaseGate } = usePurchaseGate(product);
 // 都不再读原始 `freeTrial.status`。展示侧按 1s ticker 解析,越界后 ≤1s 自动收回
 // 抵扣行;支付侧按 mockServerNow() 重解一次只用于「还能不能按这份报价成交」。
 const freeTrial = useFreeTrial();
-useAutoRecovery({ failed: () => remoteApiEnabled && !useTrialClaimSheet().open && freeTrial.authorityStatus === "error", retry: () => freeTrial.refreshRemote() });
+const trialCheckout = useTrialCheckout();
+const trialResults = useTrialPurchaseResult();
+const trialOptions = useTrialPurchaseOptions();
+const trialCfg = computed(() => useTrialConfig().config);
+type TrialReviewStatus = "ordinary" | "loading" | "failed" | "legacy" | "ready" | "terminal" | "unavailable";
+const trialReviewStatus = ref<TrialReviewStatus>("ordinary");
+const trialReviewOption = shallowRef<TrialPurchaseOption | null>(null);
+const trialReviewClaimNo = ref<string | null>(null);
+const trialQuoteChange = shallowRef<{ previousAmountUSD: number; quote: TrialConversionQuote; historicalTerms?: boolean } | null>(null);
+const trialServerShortfall = ref(false);
+const trialExternalWalletOnly = ref(false);
+const trialPaymentState = shallowRef<TrialAuthorityState | null>(null);
+const trialPaymentSnapshot = shallowRef<PurchasePaymentIntent | null>(null);
+const legacyTrialResultOwner = shallowRef<{ scope: CheckoutRouteScope; claimNo: string; key: string } | null>(null);
+const routedTrialRefusal = shallowRef<Extract<Awaited<ReturnType<typeof trialCheckout.readRoutedResult>>, { status: "refused" }> | null>(null);
+function clearTrialReviewQuote() {
+  trialReviewClaimNo.value = null;
+  trialReviewOption.value = null;
+  trialQuoteChange.value = null;
+}
+watch([productId, () => trialCheckout.authority?.claimNo], clearTrialReviewQuote, { flush: "sync" });
+watch(() => app.accountBindingEpoch, () => {
+  trialReviewStatus.value = "ordinary";
+  clearTrialReviewQuote();
+  trialServerShortfall.value = false;
+  trialExternalWalletOnly.value = false;
+  trialPaymentState.value = null;
+  trialPaymentSnapshot.value = null;
+  legacyTrialResultOwner.value = null;
+  trialTopupWalletReady.value = false;
+  handledTrialRefusalNo = undefined;
+  routedTrialRefusal.value = null;
+}, { flush: "sync" });
+const trialDeviceNo = computed(() => resolveTrialCheckoutProductId(
+  freeTrial.displayState?.config.trialProductId ?? trialCfg.value.trialProductId));
+const hasLegacyTrialBalance = () => freeTrial.pendingConversion(productId.value) !== null;
+const legacyTrialResume = computed(() => freeTrial.legacyConversionResumable ? freeTrial.pendingConversion(productId.value) : null);
+const trialsCanConvert = (status: string) => status === "active" || status === "grace";
+const trialAuthorityCanConvert = computed(() => freeTrial.authorityServerState === "ACTIVE"
+  || freeTrial.authorityServerState === "GRACE" || freeTrial.authorityServerState === "EXTENDED");
+// A conversion of this claim still in progress does not make another product a trial purchase (R13).
+function isConfirmedOrdinaryProduct() {
+  return !trialCheckoutSource.value && freeTrial.canConfirmOrdinaryProduct(productId.value);
+}
+const confirmedOrdinaryProduct = computed(isConfirmedOrdinaryProduct);
+const trialRoute = computed(() => !hasOriginalCheckout.value && (trialCheckoutSource.value || hasLegacyTrialBalance()
+  || (!freeTrial.authorityResultUnknown && (remoteApiEnabled ? freeTrial.isOwnTrialDevice(productId.value)
+    : productId.value === trialDeviceNo.value && trialsCanConvert(resolveTrialAt(freeTrial.snapshot(), mockServerNow(), trialCfg.value).status)))
+  || (trialReviewStatus.value !== "ordinary" && trialReviewStatus.value !== "legacy")));
+const multiTrialCheckout = computed(() => remoteApiEnabled && trialRoute.value && trialReviewStatus.value !== "legacy");
+const activeTrialOutcome = computed(() => {
+  const state = routedTrialRefusal.value ?? trialCheckout.outcome;
+  if (state.status === "refused" && state.claimNo !== trialCheckout.authority?.claimNo) return null;
+  return multiTrialCheckout.value ? state : null;
+});
+const trialExternalConfirming = computed(() => trialExternalCreatePending(freeTrial.displayState?.claimNo ?? trialCheckout.authority?.claimNo));
+const trialOriginalLocked = computed(() => trialExternalConfirming.value
+  || ["original", "processing", "resumable", "submitting"].includes(activeTrialOutcome.value?.status ?? ""));
+const trialOriginal = computed<TrialOriginalPurchase | null>(() => {
+  const state = activeTrialOutcome.value;
+  if (!state) return null;
+  if (state.status === "original") return state.originalPurchase.kind === "BALANCE"
+    ? trialCheckout.originalPurchase ?? state.originalPurchase : state.originalPurchase;
+  return "submission" in state ? { ...state.submission, status: state.status === "resumable" ? "RESUMABLE" : "PROCESSING" } : null;
+});
+const originalTrialSnapshot = computed(() => {
+  const original = trialOriginal.value;
+  const snapshot = trialPaymentSnapshot.value;
+  if (original?.kind === "EXTERNAL" && snapshot?.intentNo === original.paymentNo
+      && snapshot.claimNo === original.claimNo && original.device.productNo === productId.value) return snapshot;
+});
+const originalTrialBreakdown = computed(() => {
+  const breakdown = originalTrialSnapshot.value?.trialPurchaseBreakdown;
+  if (breakdown?.productNo === productId.value) return breakdown;
+});
+const checkoutProductName = computed(() => {
+  const original = trialOriginal.value;
+  return productDisplayName(productId.value, t.value.headerTitles.storeProduct,
+    originalTrialBreakdown.value?.productName ?? original?.device.productName ?? activeTradeinQuote.value?.targetProductName);
+});
+const scopedTrialReviewQuote = computed(() => {
+  const option = trialReviewOption.value;
+  if (trialReviewClaimNo.value !== trialCheckout.authority?.claimNo) return;
+  return trialQuoteChange.value?.quote ?? (option?.productNo === productId.value ? option.quote : undefined);
+});
+const trialReviewQuote = computed(() => trialReviewStatus.value === "ready" && !trialOriginalLocked.value
+  ? scopedTrialReviewQuote.value : undefined);
+// A failed refresh can retain displayed amounts without authorizing a payment.
+const retainedTrialReviewQuote = computed(() => multiTrialCheckout.value && !trialOriginalLocked.value
+    && (trialReviewStatus.value === "loading" || trialReviewStatus.value === "failed")
+  ? scopedTrialReviewQuote.value : undefined);
+const trialUnavailablePrice = computed(() => multiTrialCheckout.value && !trialReviewQuote.value);
+const trialShare = computed(() => multiTrialCheckout.value
+  && (trialOriginal.value?.device.productType ?? trialReviewOption.value?.productType ?? product.value?.productType) === "SHARE");
+const checkoutQuantityLabel = computed(() => trialShare.value
+  ? fmt(landingCopy(locale.code).qtyGift, { n: 1 }).replace(/^×\s*/, "") : "1");
+
+function leaveTrialReview(message: string | null = trialDetailCopy.value.deviceGone, refusalResultKey?: string) {
+  if (trialReviewStatus.value === "unavailable") return false;
+  trialReviewStatus.value = "unavailable";
+  clearTrialReviewQuote();
+  clearTrialTopup(app.accountKey, trialTopupId.value);
+  if (message && (!refusalResultKey || trialResults.consume(refusalResultKey, true))) toast.warn(message);
+  const pages = getCurrentPages();
+  if (!paymentFlowBusy.value && pages[pages.length - 2]?.route === "pages/me/trial") navBack("/pages/me/trial");
+  else void navReplace("/pages/me/trial");
+  return true;
+}
+
+async function recoverRoutedTrialPurchase(scope: CheckoutRouteScope, state: TrialAuthorityState): Promise<boolean> {
+  const claimNo = state.claimNo;
+  if (!claimNo) return leaveTrialReview(null);
+  const key = trialResumeNo ?? trialRefusalNo;
+  const paymentNo = trialPaymentNo;
+  const handleCurrentOriginal = async () => {
+    const original = trialCheckout.originalPurchase;
+    if (!original) return trialExternalConfirming.value;
+    const matchesRoute = original.device.productNo === scope.productNo
+      && (original.kind === "EXTERNAL" ? original.paymentNo === paymentNo : original.submissionNo === key);
+    if (!matchesRoute) {
+      await navReplace(originalTrialCheckoutHref(original));
+      return true;
+    }
+    return original.kind === "BALANCE";
+  };
+  const current = () => isCurrentCheckoutRoute(scope) && trialCheckout.authority?.claimNo === claimNo;
+  if (await handleCurrentOriginal() || !current()) return true;
+  if (paymentNo) {
+    const intent = await readTrialPurchasePayment(paymentNo, claimNo);
+    if (!current() || await handleCurrentOriginal() || !current()) return true;
+    // External trial payments are limited to the original trial SKU on the server.
+    if (!intent || resolveTrialCheckoutProductId(state.config.trialProductId) !== scope.productNo)
+      return leaveTrialReview(null);
+    trialPaymentSnapshot.value = intent;
+    if (intent.status === "DELIVERED" || intent.fulfilmentStatus === "DELIVERED") {
+      const receipt = parseTrialConvertReceipt(intent.receipt);
+      if (receipt.productNo !== scope.productNo || (receipt.claimNo && receipt.claimNo !== claimNo)) return leaveTrialReview(null);
+      await openTrialOrder(receipt.orderNo, scope, true);
+      return true;
+    }
+    if (intent.trialPurchaseOutcome || intent.refundStatus === "REFUNDED") {
+      trialReviewStatus.value = "terminal";
+      const breakdown = intent.trialPurchaseBreakdown;
+      const name = productDisplayName(scope.productNo, t.value.headerTitles.storeProduct,
+        breakdown?.productNo === scope.productNo ? breakdown.productName
+          : resolveTrialCheckoutProductId(state.config.trialProductId) === scope.productNo
+            ? resolveTrialDeviceName(state.config.trialProductId, state.config.trialProductName) : undefined);
+      const shown = await showTerminalTrialPurchasePayment(intent, claimNo, scope.productNo, name, () => {
+        if (isCurrentCheckoutRoute(scope) && isTopCheckoutPage()) leaveTrialReview(null);
+      });
+      if (!current()) return true;
+      if (!shown) throw new Error("TRIAL_ORIGINAL_PAYMENT_NOT_READY");
+      return true;
+    }
+    if (trialCheckout.originalPurchase?.kind === "EXTERNAL" && trialCheckout.originalPurchase.paymentNo === paymentNo) return true;
+    // The original is absent from state and has no final result yet. Keep checking.
+    throw new Error("TRIAL_ORIGINAL_PAYMENT_NOT_READY");
+  }
+  if (!key) return false;
+  const known = trialCheckout.outcome;
+  const result = known.status === "refused" && known.claimNo === claimNo && known.submissionNo === key && known.productNo === scope.productNo
+    ? known : await trialCheckout.readRoutedResult(claimNo, scope.productNo, key);
+  if (!current() || await handleCurrentOriginal() || !current()) return true;
+  if (!result) return leaveTrialReview(null);
+  if (result.status === "settled") {
+    await openTrialOrder(result.receipt.orderNo, scope, true);
+    return true;
+  }
+  if (result.legacyRefusal || !trialsCanConvert(state.status)) {
+    return leaveTrialReview(trialRefusalCopy(result.refusal.reasonCode, locale.code), trialRefusalResultKey(claimNo, key));
+  }
+  routedTrialRefusal.value = result;
+  trialRefusalNo = key;
+  trialResumeNo = undefined;
+  const quote = result.refusal.quote;
+  if (!scopedTrialReviewQuote.value && quote && trialPriceRefused(result.refusal.reasonCode)) {
+    trialReviewClaimNo.value = claimNo;
+    trialQuoteChange.value = { previousAmountUSD: result.confirmedAmountUSD ?? quote.amountUSD, quote,
+      historicalTerms: !hasTrialDiscountTerms(quote) };
+  }
+  return false;
+}
+
+async function refreshTrialReviewState(scope: CheckoutRouteScope, force = false) {
+  if (!remoteApiEnabled) return;
+  const { state } = await freeTrial.readRemoteState(force);
+  if (isCurrentCheckoutRoute(scope)) trialPaymentState.value = state;
+}
+
+/** True means this route must stay on the trial path. A legacy A quote still uses the original flow. */
+async function refreshMultiTrialReview(scope: CheckoutRouteScope, quiet = false, reuseEntryRead = false, refusalResultKey?: string): Promise<boolean> {
+  if (!trialRoute.value) return false;
+  if (!remoteApiEnabled) {
+    if (!trialCheckoutSource.value || trialQuoteAt(mockServerNow()).applied) return false;
+    leaveTrialReview();
+    return true;
+  }
+  if (trialReviewStatus.value === "unavailable") return true;
+  if (trialReviewStatus.value === "terminal") {
+    // The result closed without its own exit (another original opened, the page was hidden): do not stay on an idle page.
+    if (!usePurchasePayment().state.open) leaveTrialReview(null);
+    return true;
+  }
+  if (!quiet || trialReviewStatus.value !== "ready") trialReviewStatus.value = "loading";
+  try {
+    if (!reuseEntryRead) await refreshTrialReviewState(scope);
+    if (!isCurrentCheckoutRoute(scope)) return true;
+    const state = freeTrial.authorityStatus === "ready" ? freeTrial.displayState : null;
+    if (!state) throw new Error("TRIAL_STATE_UNAVAILABLE");
+    const before = trialCheckout.outcome;
+    trialCheckout.adoptAuthority(state);
+    if (trialTopupId.value) {
+      const target = readTrialTopup(scope.accountKey, trialTopupId.value);
+      if (!target || target.productNo !== scope.productNo || target.claimNo !== state.claimNo) {
+        leaveTrialReview(null);
+        return true;
+      }
+    }
+    if (hasRoutedTrialIdentity()) {
+      if (await recoverRoutedTrialPurchase(scope, state)) return true;
+      if (!isCurrentCheckoutRoute(scope)) return true;
+    }
+    if (!routedTrialRefusal.value && before.status === "settled" && before.claimNo === state.claimNo) {
+      await openTrialOrder(state.conversion?.orderNo ?? before.receipt.orderNo, scope);
+      return true;
+    }
+    if (!state.originalPurchase && state.status === "converted" && state.conversion?.orderNo) {
+      await openTrialOrder(state.conversion.orderNo, scope);
+      return true;
+    }
+    if (scope.productNo === trialDeviceNo.value && hasLegacyTrialBalance()) {
+      trialReviewStatus.value = "legacy";
+      return false;
+    }
+    if (trialOriginalLocked.value) {
+      const original = trialOriginal.value;
+      if (original?.kind === "EXTERNAL" && original.device.productNo === scope.productNo && !originalTrialSnapshot.value) {
+        const snapshot = await readTrialPurchasePayment(original.paymentNo, original.claimNo);
+        if (isCurrentCheckoutRoute(scope)) trialPaymentSnapshot.value = snapshot;
+      }
+      return true;
+    }
+    if (!scope.productNo || !state.claimNo || !trialsCanConvert(state.status)) {
+      leaveTrialReview(null);
+      return true;
+    }
+    if (trialOptions.claimNo !== state.claimNo) trialOptions.bindClaim(state.claimNo);
+    if (trialOptions.current.status !== "unsupported" && trialOptions.current.status !== "not-convertible") await trialOptions.refresh();
+    if (!isCurrentCheckoutRoute(scope) || trialCheckout.authority?.claimNo !== state.claimNo || trialOptions.claimNo !== state.claimNo) return true;
+    if (trialOptions.current.status === "unsupported") {
+      if (scope.productNo !== trialDeviceNo.value) {
+        leaveTrialReview();
+        return true;
+      }
+      trialReviewStatus.value = "legacy";
+      return false;
+    }
+    if (trialOptions.current.status === "not-convertible") {
+      const latest = freeTrial.displayState;
+      if (latest?.claimNo === state.claimNo && latest.status === "converted" && latest.conversion?.orderNo)
+        await openTrialOrder(latest.conversion.orderNo, scope);
+      else leaveTrialReview(null);
+      return true;
+    }
+    if (trialOptions.current.status !== "ready") throw new Error("TRIAL_OPTIONS_NOT_READY");
+    const option = trialOptions.current.options.find(row => row.productNo === scope.productNo);
+    if (trialOptionReadFailed(option)) throw new Error("TRIAL_PRODUCT_QUOTE_UNAVAILABLE");
+    if (!option?.canBuy || !option.quote) {
+      const reason = option?.reasonCode;
+      const reselect = !option || trialDeviceNeedsReselection(reason);
+      if (reselect) trialOptions.invalidateSelection(scope.productNo);
+      leaveTrialReview(reselect ? trialDetailCopy.value.deviceGone : trialRefusalCopy(reason), refusalResultKey);
+      return true;
+    }
+    trialReviewClaimNo.value = state.claimNo;
+    trialReviewOption.value = option;
+    if (trialQuoteChange.value) trialQuoteChange.value = { previousAmountUSD: trialQuoteChange.value.previousAmountUSD, quote: option.quote };
+    trialReviewStatus.value = "ready";
+    const outcome = activeTrialOutcome.value;
+    if (trialRefusalNo && outcome?.status === "refused" && outcome.submissionNo === trialRefusalNo) {
+      trialRefusalNo = undefined;
+      applyTrialCheckoutOutcome(scope, true);
+      routedTrialRefusal.value = null;
+    }
+    return true;
+  } catch {
+    if (isCurrentCheckoutRoute(scope)) trialReviewStatus.value = "failed";
+    return true;
+  }
+}
 const trialCopy = useTrialLifecycleCopy();
 const purchaseCopy = useTrialPurchaseCopy();
-const trialCfg = computed(() => useTrialConfig().config);
+const trialDetailCopy = useTrialDetailCopy();
 // 1s ticker — the credit keeps accruing during active (display freshness).
 const nowTick = ref(mockServerNow());
 let trialTicker: ReturnType<typeof setInterval> | undefined;
@@ -846,10 +1454,12 @@ function trialQuoteAt(now: number): TrialQuote {
   const cfg = trialCfg.value;
   const r = resolveTrialAt(freeTrial.snapshot(), freeTrial.serverTimeAt(now), cfg);
   const trialProductId = resolveTrialCheckoutProductId(cfg.trialProductId);
-  if ((r.status !== "active" && r.status !== "grace") || !trialProductId || productId.value !== trialProductId) return NO_TRIAL;
+  if (!multiTrialCheckout.value
+      && ((r.status !== "active" && r.status !== "grace") || !trialProductId || productId.value !== trialProductId)) return NO_TRIAL;
   // A server quote carries every amount convert() settles, including the
   // full-term rewards and the early discount; display it verbatim.
-  const serverQuote = remoteApiEnabled ? freeTrial.authoritativeQuote ?? null : null;
+  const serverQuote = multiTrialCheckout.value ? trialReviewQuote.value
+    : remoteApiEnabled ? freeTrial.authoritativeQuote ?? null : null;
   if (serverQuote) {
     return {
       applied: true,
@@ -861,6 +1471,7 @@ function trialQuoteAt(now: number): TrialQuote {
       quoteVersion: serverQuote.quoteVersion,
     };
   }
+  if (multiTrialCheckout.value) return { ...NO_TRIAL, applied: true };
   // Remote credit is the same server projection shown by free-trial.liveShadow*.
   // Only local mode accrues by time; recomputing remote credit would quote a
   // different discount from the trial page and the conversion authority.
@@ -891,18 +1502,46 @@ const trialEarlyQuoteLapsed = computed(() => {
   return !!quote?.earlyPurchase && quote.earlyEndsAt !== null && freeTrial.serverTimeAt(nowTick.value) >= quote.earlyEndsAt;
 });
 const trialQuoteIncomplete = computed(() => trialEarlyQuoteLapsed.value
-  || ((freeTrial.status === "active" || freeTrial.status === "grace")
+  || (trialAuthorityCanConvert.value
     && (freeTrial.authoritativeOffsetUSD === null || freeTrial.authoritativeRemainderUSD === null
       || freeTrial.authoritativePriceUSD === null)));
-const trialQuoteUnavailable = computed(() => remoteApiEnabled && !hasOriginalCheckout.value && (freeTrial.authorityStatus !== "ready" || trialQuoteIncomplete.value));
+const trialQuoteUnavailable = computed(() => multiTrialCheckout.value ? !trialReviewQuote.value
+  : remoteApiEnabled && !confirmedOrdinaryProduct.value
+    && (trialReviewStatus.value !== "legacy" || freeTrial.authorityStatus !== "ready" || trialQuoteIncomplete.value));
 // While trial authority is loading, keep the last confirmed quote on
 // screen meanwhile instead of swapping the page out (which also threw the scroll back to the top);
 // every action still waits on trialQuoteUnavailable.
-const trialQuoteScreenUnavailable = computed(() => remoteApiEnabled && !hasOriginalCheckout.value && ((freeTrial.authorityStatus !== "ready"
-  && !(freeTrial.authorityStatus === "loading" && freeTrial.authorityServerState !== null)) || trialQuoteIncomplete.value));
+const trialQuoteScreenUnavailable = computed(() => !multiTrialCheckout.value && remoteApiEnabled && !hasOriginalCheckout.value
+  && !confirmedOrdinaryProduct.value
+  && !(trialRoute.value && (pendingTrialPurchase.value || legacyTrialResume.value))
+  && (trialReviewStatus.value !== "legacy" || trialQuoteIncomplete.value
+    || (freeTrial.authorityStatus !== "ready" && !(freeTrial.authorityStatus === "loading" && freeTrial.authorityServerState !== null))));
+// Why an ordinary checkout waits on the trial state, for the page and its tray only (what may be paid stays trialQuoteUnavailable):
+// a start or cancel still being confirmed, a read under way with no failure behind it (as trial.vue), else a failed read.
+const trialWaitReason = computed(() => freeTrial.authorityResultUnknown ? "confirming"
+  : hasOriginalCheckout.value && freeTrial.isOwnTrialDevice(productId.value) ? "ownTrialDeviceOrder"
+  : (freeTrial.authorityStatus === "loading" ? !freeTrial.lastReadFailed && !freeTrial.authorityIncomplete
+    : freeTrial.authorityStatus === "unknown" && freeTrial.authorityError === null && !appDeviceOffline.value) ? "loading" : "failed");
+const trialWaitLoading = computed(() => !multiTrialCheckout.value && trialQuoteUnavailable.value && trialWaitReason.value === "loading");
+// An order already created keeps its page; its disabled tray says why (03 §3.1, §3.4).
+const trialWaitNote = computed(() => multiTrialCheckout.value || !hasOriginalCheckout.value || !trialQuoteUnavailable.value
+  || trialWaitReason.value === "loading" ? ""
+  : trialWaitReason.value === "confirming" ? trialCopy.value.resultConfirming
+  : trialWaitReason.value === "ownTrialDeviceOrder" ? purchaseCopy.value.coOwnTrialOrder : purchaseCopy.value.coLoadFailed);
+// The same order's way on: buy this device with the trial credit, the trial detail preselecting it (04 普通结算与本人试用设备).
+const ownTrialOrderExit = computed(() => !multiTrialCheckout.value && hasOriginalCheckout.value && trialQuoteUnavailable.value
+  && trialWaitReason.value === "ownTrialDeviceOrder");
+function openOwnTrialPurchase() { navTo('/pages/me/trial?product=' + encodeURIComponent(productId.value)); }
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !multiTrialCheckout.value && !useTrialClaimSheet().open
+    && (freeTrial.authorityStatus === "error" || trialQuoteUnavailable.value && trialWaitReason.value === "failed"),
+  retry: () => freeTrial.refreshRemote(),
+  repeatMs: 30_000,
+});
 const trialConversionMode = computed(() => trialView.value.applied);
 const purchaseSubtotal = computed(() => createdCheckoutOrder.value?.subtotalUsdt ?? pendingCheckoutCreate.value?.subtotal
-  ?? (remoteApiEnabled && trialConversionMode.value ? freeTrial.authoritativePriceUSD ?? 0 : product.value?.price ?? 0));
+  ?? activeTradeinQuote.value?.targetPriceUsdt ?? (multiTrialCheckout.value ? trialReviewQuote.value?.priceUSD ?? 0
+    : remoteApiEnabled && trialConversionMode.value ? freeTrial.authoritativePriceUSD ?? 0 : product.value?.price ?? 0));
 const promoDiscount = computed(() => trialView.value.promo);
 const trialOffsetView = computed(() => trialView.value);
 const promoDiscountText = computed(() => formatAmount(promoDiscount.value));
@@ -910,10 +1549,12 @@ const trialOffsetText = computed(() => formatAmount(trialOffsetView.value.offset
 const trialEarlyDiscountText = computed(() => formatAmount(trialOffsetView.value.earlyDiscountUSD));
 // What the trial purchase credits right after payment (server quote convert() settles).
 const trialCreditText = computed(() => {
-  const quote = remoteApiEnabled && trialConversionMode.value ? freeTrial.authoritativeQuote : null;
+  const quote = multiTrialCheckout.value ? trialReviewQuote.value ?? retainedTrialReviewQuote.value
+    : remoteApiEnabled && trialConversionMode.value ? freeTrial.authoritativeQuote : null;
   if (!quote) return "";
-  const nex = `${formatGroupedAmount(quote.rewardNEX)} UVT`;
-  return quote.remainderUSD > 0 ? `${formatGroupedAmount(quote.remainderUSD)} USDT · ${nex}` : nex;
+  // Number and unit never split (03 §3.6.1): U+00A0 between them.
+  const nex = `${formatGroupedAmount(quote.rewardNEX)}\u00A0UVT`;
+  return quote.remainderUSD > 0 ? `${formatGroupedAmount(quote.remainderUSD)}\u00A0USDT · ${nex}` : nex;
 });
 // An empty trial discount cap means no cap: drop the "up to" clause instead of printing "0".
 const promoRowLabel = computed(() => {
@@ -927,11 +1568,8 @@ const promoRowLabel = computed(() => {
 // discount applies to the device subtotal; the card fee (if any) is then
 // computed on the discounted subtotal. The voucher is marked used once the
 // order persists (single-use). bestVoucherFor returns null when none applies.
-// Stacking/性质 policy (后台可配,见 OpsVoucher): in trial conversion mode only
-// stackWithTrial vouchers participate (bestVoucherFor filter — non-stackable
-// ones neither appear nor apply); voucher math stays on the base price, the
-// promo + trial-credit rows subtract alongside it. 不可提现 is inherent — the
-// discount only reduces price, never credits the balance; 不可拆分 is inherent —
+// Trial conversion excludes vouchers in both remote and local checkout.
+// 不可提现 is inherent — the discount only reduces price, never credits the balance; 不可拆分 is inherent —
 // one voucher applied whole, then markUsed.
 // Real backend: redemption is server-side & atomic — the checkout sends `voucherId`
 // in the POST /api/orders body; the server re-validates (claimed/unused/applicable/
@@ -940,12 +1578,15 @@ const promoRowLabel = computed(() => {
 const VOUCHER_PREFERENCE_KEY = 'nexgrid-checkout-voucher-preference-v1';
 const voucherAutomatic = ref(true);
 const voucherSelecting = ref(false);
+function toggleVoucherDetails() {
+  if (!multiTrialCheckout.value) voucherDetailsOpen.value = !voucherDetailsOpen.value;
+}
 watch([()=>app.accountKey,()=>app.accountBindingEpoch,productId],()=>{
   try { voucherAutomatic.value=readAccountRow<Record<string,boolean>>(VOUCHER_PREFERENCE_KEY,app.accountKey,true)?.[productId.value]!==false; }
   catch { voucherAutomatic.value=false; }
 },{immediate:true});
 function canChangeVoucher():boolean {
-  if (remoteApiEnabled && trialConversionMode.value) return false;
+  if (trialConversionMode.value) return false;
   return pageAlive&&pageVisible&&quantityReady.value&&checkoutRouteInitialized&&!activeCheckoutLoad
     &&!promotionRoute.value&&!!product.value&&!purchaseUnavailable.value
     &&(step.value==='select-payment'||step.value==='confirm')
@@ -953,6 +1594,8 @@ function canChangeVoucher():boolean {
     &&!remoteTradeinRecoveryRequired.value&&!activeSession.value&&!resumeSessionId&&!orderId.value
     &&!remoteOrderFailure.value&&!receiptWriteFailure.value&&!createdCheckoutOrder.value&&!pendingCheckoutCreate.value;
 }
+// A submitted order already carries its voucher: the choice stays locked and says why (03 §3.5 整组暂时不能改选).
+const voucherLockedByOrder = computed(() => !!(createdCheckoutOrder.value || pendingCheckoutCreate.value || orderId.value || activeSession.value));
 async function selectAutomaticVoucher(enabled:boolean):Promise<void> {
   if(!canChangeVoucher())return;
   const scope=captureCheckoutRoute();voucherSelecting.value=true;
@@ -964,6 +1607,11 @@ async function selectAutomaticVoucher(enabled:boolean):Promise<void> {
     }
     if(enabled&&!await voucher.refreshRemote())throw new Error('VOUCHER_STATE_UNAVAILABLE');
     if(!isCurrentCheckoutRoute(scope))return;
+    if (!enabled && hasVoucher.value && remoteApiEnabled && product.value?.productType === 'DEVICE') {
+      tradeinAvailable.value = false;
+      await retryCheckoutCapacity();
+      if (!isCurrentCheckoutRoute(scope)) return;
+    }
     const preferences=readAccountRow<Record<string,boolean>>(VOUCHER_PREFERENCE_KEY,scope.accountKey,true)??{};
     if(!writeAccountRow(VOUCHER_PREFERENCE_KEY,scope.accountKey,{...preferences,[scope.productNo]:enabled}))throw new Error('STORAGE_UNAVAILABLE');
     voucherAutomatic.value=enabled;step.value='select-payment';
@@ -971,14 +1619,14 @@ async function selectAutomaticVoucher(enabled:boolean):Promise<void> {
   finally{voucherSelecting.value=false;}
 }
 const voucherMatch = computed(() => {
-  if (remoteApiEnabled && trialConversionMode.value) return null;
+  if (trialConversionMode.value) return null;
   if(!voucherAutomatic.value)return null;
   const p = product.value;
   if (!p) return null;
   // Canonical E3 submit owns the complete quote and wallet debit. Client-side
   // voucher stacking is not part of that command and therefore fails closed.
   if (remoteApiEnabled && tradein.appliedTradein?.canonicalQuote) return null;
-  return voucher.bestVoucherFor(p.id, p.price, trialConversionMode.value ? { stackWithTrial: true } : undefined);
+  return voucher.bestVoucherFor(p.id, p.price);
 });
 const voucherDiscount = computed(() => createdCheckoutOrder.value?.discountUsdt ?? pendingCheckoutCreate.value?.discount ?? voucherMatch.value?.discountUSD ?? 0);
 const hasVoucher = computed(() => voucherDiscount.value > 0);
@@ -1004,7 +1652,7 @@ const appliedTradeinView = computed(() => {
   if (remoteApiEnabled && (!quote || quote.sourceDeviceId !== Number(device.id)
       || quote.targetProductNo !== p.id)) return null;
   const credit = quote?.discountUsdt ?? computeTradeInCredit(
-      device.paidPriceUsdt ?? 0,
+      getTradeinSourcePrice(device),
       Math.max(0, device.cumulativeEarningsUsdt ?? 0),
       p.price,
     );
@@ -1012,23 +1660,46 @@ const appliedTradeinView = computed(() => {
   // (审计 R6 P1:抵扣行因设备失效消失后,总额却仍按槽里的折后价展示、卡费仍归 0)。
   return credit > 0 ? { device, credit, canonicalQuote: quote ?? null } : null;
 });
+const activeTradeinQuote = computed(() => remoteApiEnabled ? appliedTradeinView.value?.canonicalQuote ?? null : null);
+const reviewPrecision = computed(() => activeTradeinQuote.value ? 6 : 2);
+
+function sameTradeinTerms(previous: CanonicalTradeinQuote, current: CanonicalTradeinQuote): boolean {
+  return previous.sourceDeviceId === current.sourceDeviceId
+    && previous.sourceRowVersion === current.sourceRowVersion
+    && previous.targetProductNo === current.targetProductNo
+    && previous.targetDeviceStatus === current.targetDeviceStatus
+    && previous.targetPriceUsdt === current.targetPriceUsdt
+    && previous.discountUsdt === current.discountUsdt
+    && previous.payableUsdt === current.payableUsdt;
+}
+
+async function refreshAppliedTradeinQuote(scope: CheckoutRouteScope, reviewed: CanonicalTradeinQuote) {
+  const fresh = await deviceE3Api.quote(reviewed.sourceDeviceId, reviewed.targetProductNo);
+  if (!isCurrentCheckoutRoute(scope) || activeTradeinQuote.value !== reviewed) return null;
+  if (fresh.sourceDeviceId !== reviewed.sourceDeviceId || fresh.targetProductNo !== scope.productNo)
+    throw new Error("E3_TRADEIN_QUOTE_REQUIRED");
+  if (!sameTradeinTerms(reviewed, fresh)) {
+    tradein.applyTradein(String(fresh.sourceDeviceId), fresh.targetProductNo as DeviceKind, fresh, tradeinOwner);
+    step.value = "select-payment";
+    toast.warn(t.value.store.coTotalQuoteChanged);
+  }
+  return fresh;
+}
 /** 支付时刻用:按**本页报价快照**里的那台设备解析抵扣,不看全局槽(兄弟实例 / 报价后的变化都不影响这一单)。 */
 function resolveQuotedTradeIn(): { device: (typeof app.devices)[number]; credit: number } | null {
   const p = product.value;
   if (!quotedTradeIn || !p || trialConversionMode.value) return null;
   const device = app.devices.find((d) => d.id === quotedTradeIn!.deviceId);
   if (!device || (!remoteApiEnabled && isDeviceTaskBlocked(device))) return null;
-  const credit = computeTradeInCredit(device.paidPriceUsdt ?? 0, Math.max(0, device.cumulativeEarningsUsdt ?? 0), p.price);
+  const credit = computeTradeInCredit(getTradeinSourcePrice(device), Math.max(0, device.cumulativeEarningsUsdt ?? 0), p.price);
   return credit > 0 ? { device, credit } : null;
 }
 const tradeinCredit = computed(() => appliedTradeinView.value?.credit ?? 0);
 const hasTradein = computed(() => tradeinCredit.value > 0);
-// 抵扣展示面统一使用两位小数和相同的十进制舍入。
-const tradeinCreditText = computed(() => formatAmount(tradeinCredit.value));
 const tradeinChipText = computed(() => {
   const ti = appliedTradeinView.value;
   if (!ti) return "";
-  return deviceName(t.value, ti.device) + ' · ' + reviewMoney(tradeinCredit.value, true);
+  return deviceName(t.value, ti.device) + ' · ' + reviewMoney(tradeinCredit.value, true, false, reviewPrecision.value);
 });
 const tradeinPlacementText = computed(() => !appliedTradeinView.value ? ""
   : (appliedTradeinView.value.canonicalQuote ? appliedTradeinView.value.canonicalQuote.targetDeviceStatus === "ACTIVE"
@@ -1046,34 +1717,41 @@ function removeTradein() {
 }
 // 移除后的找回入口(PR-D 债 #2:intercept 一次性,移除后本页原无恢复路径)。
 async function reAddTradein() {
-  if (reAddingTradein.value || (remoteApiEnabled && remoteCapacityGate.pending)) return;
+  if (hasVoucher.value || reAddingTradein.value) return;
   if (remoteApiEnabled && remoteTradeinRecoveryRequired.value) {
     toast.warn(t.value.tradein.errPleaseRetry);
     return;
   }
   const scope = captureCheckoutRoute();
   reAddingTradein.value = true;
-  interceptFired = false;
   try {
+    if (remoteApiEnabled && remoteCapacityGate.pending) await checkoutCapacityRead;
+    if (!isCurrentCheckoutRoute(scope) || hasVoucher.value) return;
+    interceptFired = false;
     if (recoverCapacityBeforePurchase([scope.productNo], true)) return;
     const opened = await fireTradeinIntercept('interactive');
     if (!isCurrentCheckoutRoute(scope)) return;
     if (opened) removedTradein.value = false;
-    else if (opened === false) toast.warn(t.value.tradein.errPleaseRetry);
+    else if (opened === false && checkoutFullSlots.value) toast.info(t.value.tradein.fullSlotsNoTradein);
+    else if (remoteApiEnabled && opened === undefined) {
+      toast.warn(t.value.tradein.errReplaceUnavailable, t.value.tradein.errPleaseRetry);
+    } else if (opened === false) toast.warn(t.value.tradein.errPleaseRetry);
   } finally {
     reAddingTradein.value = false;
   }
 }
 
+const ordinaryOrderAmount = computed(() => confirmedOrderAmountUsdt(purchaseSubtotal.value, voucherMatch.value?.def));
 const netPrice = computed(() => {
   if (createdCheckoutOrder.value) return createdCheckoutOrder.value.amountUsdt;
   if (pendingCheckoutCreate.value) return pendingCheckoutCreate.value.amount;
-  const canonical = remoteApiEnabled ? appliedTradeinView.value?.canonicalQuote ?? null : null;
+  const canonical = activeTradeinQuote.value;
   if (canonical) return canonical.payableUsdt;
   // The server trial quote states the six-decimal amount convert() settles.
   // Re-adding its parts here would round it in binary before confirmationTotal.
-  const trialAmount = remoteApiEnabled && trialConversionMode.value ? freeTrial.authoritativeQuote?.amountUSD : undefined;
+  const trialAmount = exactTrialDue.value;
   if (trialAmount !== undefined) return trialAmount;
+  if (remoteApiEnabled && isConfirmedOrdinaryProduct()) return Number(ordinaryOrderAmount.value);
   return Math.max(
     0,
     +(
@@ -1086,9 +1764,17 @@ const netPrice = computed(() => {
     ).toFixed(2),
   );
 });
-// 异常4: credit ≥ amount due → $0 payable, the explicit confirm step stays and
-// the page states the surplus is never refunded.
-const trialZeroDue = computed(() => trialConversionMode.value && netPrice.value === 0);
+const exactTrialDue = computed(() => multiTrialCheckout.value ? trialReviewQuote.value?.amountUSD
+  : remoteApiEnabled && trialConversionMode.value ? freeTrial.authoritativeQuote?.amountUSD : undefined);
+const trialZeroDue = computed(() => remoteApiEnabled ? exactTrialDue.value === 0
+  : trialConversionMode.value && netPrice.value === 0);
+// A positive due below one cent: channels price in cents, so only the wallet can take it (R12; 0 is the no-charge confirm).
+function trialDueBelowCent(amount: number | undefined): boolean {
+  return amount !== undefined && amount > 0 && amount < 0.01;
+}
+const trialWalletOnly = computed(() => (multiTrialCheckout.value || remoteApiEnabled && trialConversionMode.value)
+  && (trialExternalWalletOnly.value || trialDueBelowCent(exactTrialDue.value)
+    || multiTrialCheckout.value && trialReviewOption.value?.paymentMethods.every(method => method === "WALLET") === true));
 // P2-1: if the user CLAIMED a voucher that applies to this SKU but it has expired
 // (so bestVoucherFor skipped it), surface a muted "已过期" note instead of silently
 // showing no discount. Only when no active voucher applies.
@@ -1098,31 +1784,39 @@ const expiredVoucherForSku = computed(() => {
   return voucher.expiredVouchers.some((def) => voucherAppliesToSku(def, p.id));
 });
 
-// ─── Trade-in intercept (one-shot) ───────────────────────────────────────
-// FEAT-DEV02: physical catalog SKUs (v2/P2 included) use the device trade-in
-// capacity preflight. SHARE products do not support physical-device trade-in;
-// their ordinary purchase still obeys the shared activation cap. Fire on first mount only: skip when a retire
-// context already targets this SKU (arrived from the devices-page flow) →
-// choice (owns ≥1 retirable device) → slot-full replace → normal payment.
-const KNOWN_KINDS: DeviceKind[] = [
-  "phone",
-  "stellarbox-s1",
-  "stellarbox-pro",
-  "stellarbox-pro-v2",
-  "stellarrack-p1",
-  "stellarrack-p2",
-];
+// The capacity quote tells checkout whether to show the inventory notice.
+// Trade-in availability is separate from permission to pay for a regular order.
+let entryTradeinChecked = false;
+watch([() => app.accountKey, () => app.accountBindingEpoch, productId], () => { entryTradeinChecked = false; }, { flush: "sync" });
 let interceptFired = false;
 let checkoutCapacityRead: Promise<boolean | undefined> | null = null;
 const remoteCapacityGate = reactive(new RemoteCapacityGate());
-const checkoutOnboardingRequired = ref(false);
-let checkoutSetupReturn = false;
+const quotedAssignableSlots = ref<number | null>(null);
+const checkoutCapacityRefusal = ref<"product-unavailable" | "purchase-conditions" | null>(null);
+const checkoutCapacityTradeinRejection = ref<ReturnType<typeof tradeinPaymentRejection>>();
+watch(() => tradein.replacementPaymentRefusal, refusal => {
+  if (pageVisible && !promotionRoute.value && refusal?.targetProductNo === productId.value) {
+    checkoutCapacityTradeinRejection.value = refusal.reason;
+  }
+}, { flush: 'sync' });
+watch(() => tradein.appliedTradein?.canonicalQuote, quote => {
+  if (quote?.targetProductNo === productId.value) checkoutCapacityTradeinRejection.value = undefined;
+});
+watch(() => tradein.state, selection => {
+  if (selection.kind === 'replace' && selection.newKind === productId.value && selection.canonicalCapacityQuote) {
+    checkoutCapacityTradeinRejection.value = undefined;
+  }
+});
+const checkoutCapacityReadFailed = ref(false);
 watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
   interceptFired = false;
   tradeinAvailable.value = false;
+  checkoutStockRefused.value = null;
+  checkoutCapacityReadFailed.value = false;
   remoteCapacityGate.reset();
-  checkoutOnboardingRequired.value = false;
-  checkoutSetupReturn = false;
+  quotedAssignableSlots.value = null;
+  checkoutCapacityRefusal.value = null;
+  checkoutCapacityTradeinRejection.value = undefined;
   checkoutCapacityRead = null;
   checkoutWalletRefreshSequence += 1;
   checkoutWalletRefreshing.value = false;
@@ -1136,9 +1830,19 @@ watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
   orderId.value = null;
   createdCheckoutOrder.value = null;
   pendingCheckoutCreate.value = null;
+  pendingCreatePointer.value = null;
+  foregroundTradeinSignature = null;
+  originalCheckoutClosed.value = null;
+  failedKnownOrderNo.value = null;
+  confirmedMissingCreateKey.value = null;
+  pendingCreateFound.value = false;
+  pendingCreateReplayBusy.value = false;
+  originalOrderNavigationFailed.value = false;
   paymentBlocked.value = '';
   settledResultReplay.value = false;
   checkoutLeaveError.value = '';
+  cancelBlockedOpen.value = false;
+  cancelBlockedPayment.value = null;
   checkoutLeaving.value = false;
   closePaymentSheet();
   remoteOrderFailure.value = null;
@@ -1159,128 +1863,141 @@ watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
   // initializeCheckout still recovers an original command before new quotes.
   if (remoteApiEnabled && checkoutRouteInitialized && pageAlive && pageVisible) void initializeCheckout(beginCheckoutRoute());
 });
-async function fireTradeinIntercept(mode: 'review' | 'interactive' | 'capacity' = 'review'): Promise<boolean | undefined> {
-  if (interceptFired) return;
+function missingTradeinSource(eligibility: CanonicalTradeinEligibility): boolean {
+  return eligibility.eligible && eligibility.sources.some(source => source.eligible
+    && !app.devices.some(device => device.id === String(source.sourceDeviceId)));
+}
+
+function paidTradeinSourceIds(eligibility: CanonicalTradeinEligibility | null, productNo: string): string[] {
+  if (!eligibility?.eligible || eligibility.targetProductNo !== productNo) return [];
+  return eligibility.sources.filter(source => source.eligible && app.devices.some(device =>
+    device.id === String(source.sourceDeviceId) && device.kind !== "phone" && device.paidPriceUsdt > 0))
+    .map(source => String(source.sourceDeviceId));
+}
+
+async function fireTradeinIntercept(mode: 'entry' | 'review' | 'interactive' | 'foreground' = 'review'): Promise<boolean | undefined> {
+  if (interceptFired || checkoutOutOfStock.value || checkoutEligibilityBlock.value || trialConversionMode.value
+      || (remoteApiEnabled && !confirmedOrdinaryProduct.value)) return;
+  if (remoteApiEnabled && !foregroundReadAllowed()) {
+    checkoutCapacityReadFailed.value = true;
+    return;
+  }
   interceptFired = true;
-  // FEAT-TRIAL02: the trial conversion checkout doesn't intercept with trade-in —
-  // promo + credit + trade-in + voucher quad-stacking is undefined by spec, and
-  // the conversion order is the trial device itself (slot exchange), not an
-  // upgrade off an old unit. Normal (non-trial) checkouts intercept as before.
-  if (trialConversionMode.value) return;
-  const p = getProduct(productId.value);
-  if (!p) return;
-  if (p.productType === "SHARE") return;
-  if (!KNOWN_KINDS.includes(p.id as DeviceKind)) return;
+  if (mode === 'entry') entryTradeinChecked = true;
+  const p = product.value;
+  if (p?.productType !== "DEVICE") return;
   const kind = p.id as DeviceKind;
-  if (tradein.appliedTradein?.targetKind === kind) return;
+  if (tradein.appliedTradein?.targetKind === kind) {
+    const reviewed = activeTradeinQuote.value;
+    if (reviewed && p.price !== reviewed.targetPriceUsdt)
+      await refreshAppliedTradeinQuote(captureCheckoutRoute(), reviewed).catch(() => null);
+    return;
+  }
   if (remoteApiEnabled) {
-    if (checkoutOnboardingRequired.value) return;
+    if (remoteCapacityGate.pending) return checkoutCapacityRead ?? undefined;
     const requestScope = captureCheckoutRoute();
-    // Capacity is the mandatory server safety gate; trade-in eligibility is an
-    // optional enhancement. A transient eligibility failure must not reject an
-    // otherwise ordinary purchase, matching the prototype's local flow where
-    // the absence of a trade-in candidate simply continues to payment.
-    let eligibility: CanonicalTradeinEligibility | null = null;
+    if (mode === "interactive") {
+      if (!confirmedOrdinaryProduct.value || hasVoucher.value || hasOriginalCheckout.value || activeSession.value) return;
+      const eligibility = await deviceE3Api.eligibility(p.id).catch(() => null);
+      if (!isCurrentCheckoutRoute(requestScope) || !eligibility || eligibility.targetProductNo !== p.id) return;
+      if (missingTradeinSource(eligibility)) {
+        if (!await app.refreshRemoteFleet() || !isCurrentCheckoutRoute(requestScope)) return;
+      }
+      const sourceIds = paidTradeinSourceIds(eligibility, p.id);
+      if (!confirmedOrdinaryProduct.value || hasVoucher.value || hasOriginalCheckout.value || activeSession.value) return;
+      if (recoverCapacityBeforePurchase([kind], true)) return true;
+      tradeinAvailable.value = sourceIds.length > 0;
+      if (tradeinAvailable.value) tradein.showChoice(kind, p.price, sourceIds);
+      return tradeinAvailable.value;
+    }
+    checkoutCapacityRefusal.value = null;
     checkoutCapacityRead = remoteCapacityGate.resolve(
       async () => {
-        if (mode === 'capacity') return deviceE3Api.capacityQuote(kind);
-        const result = await resolveTradeinCheckoutPreflight(
-          deviceE3Api.eligibility(kind), deviceE3Api.capacityQuote(kind),
+        const { capacity, eligibility } = await resolveTradeinCheckoutPreflight(
+          deviceE3Api.eligibility(p.id), deviceE3Api.capacityQuote(p.id),
         );
-        eligibility = result.eligibility;
-        return result.capacity;
+        return { ...capacity, eligibility };
       },
       () => {},
       () => isCurrentCheckoutRoute(requestScope),
-    ).then(async (quote) => {
+    ).then(async ({ assignableSlots, eligibility }) => {
       if (!isCurrentCheckoutRoute(requestScope)) return;
-      const sourceIds = eligibility?.sources.filter((source) => source.eligible)
-        .map((source) => String(source.sourceDeviceId)) ?? [];
-      if (quote.decision === "REPLACE_REQUIRED") {
-        tradeinAvailable.value = true;
-        if (mode !== 'interactive') return true;
-        if (eligibility?.eligible && sourceIds.length > 0) {
-          tradein.showChoice(kind, p.price, sourceIds);
-        } else {
-          tradein.showCanonicalReplace(kind, quote.payableUsdt, quote);
-        }
-        return true;
-      }
-      if (quote.decision === "NO_ACTIVE_DEVICE") {
-        await handleNoActiveDeviceDecision({
-          notify: () => {
-            if (isCurrentCheckoutRoute(requestScope)) toast.warn(t.value.tradein.errNoActiveDevice);
-          },
-          refreshFleet: async () => {
-            if (!isCurrentCheckoutRoute(requestScope)) return;
-            await app.refreshRemoteFleet();
-          }, // best-effort:失败自吞
-        });
-        return;
-      }
-      // CAPACITY_AVAILABLE: server says the checkout is not capped; continue
-      // through the ordinary server order path without opening a local sheet.
-      if (eligibility?.eligible && sourceIds.length > 0) {
-        tradeinAvailable.value = true;
-        if (mode !== 'interactive') return true;
-        if (!isCurrentCheckoutRoute(requestScope)) return;
-        tradein.showChoice(kind, p.price, sourceIds);
-        return true;
-      }
-      return false;
+      quotedAssignableSlots.value = assignableSlots ?? null;
+      checkoutCapacityReadFailed.value = false;
+      checkoutCapacityTradeinRejection.value = undefined;
+      tradeinAvailable.value = paidTradeinSourceIds(eligibility, p.id).length > 0;
+      if (mode !== "entry" || !eligibility?.eligible || hasVoucher.value) return tradeinAvailable.value;
+      if (missingTradeinSource(eligibility) && !await app.refreshRemoteFleet()) return tradeinAvailable.value;
+      if (!isCurrentCheckoutRoute(requestScope)) return;
+      const sourceIds = paidTradeinSourceIds(eligibility, p.id);
+      tradeinAvailable.value = sourceIds.length > 0;
+      if (!tradeinAvailable.value) return false;
+      if (voucherAutomatic.value && voucher.remoteStatus !== "ready" && !await voucher.revalidateRemote()) return true;
+      if (!isCurrentCheckoutRoute(requestScope) || !confirmedOrdinaryProduct.value || !canPreviewPurchasePlacement.value || hasVoucher.value
+          || checkoutOutOfStock.value || checkoutEligibilityBlock.value || tradein.state.kind !== "none") return;
+      if (recoverCapacityBeforePurchase([kind]) || refusedCapacityTarget === kind) return true;
+      tradein.showChoice(kind, p.price, sourceIds);
+      return true;
     }).catch((error): undefined => {
       if (!isCurrentCheckoutRoute(requestScope)) return;
+      quotedAssignableSlots.value = null;
       const failure = asApiError(error);
-      checkoutOnboardingRequired.value = failure.kind === "http" && failure.status === 428
-        && failure.code === 428 && failure.message === "USER_ONBOARDING_REQUIRED";
-      const rejection = tradeinPaymentRejection(failure);
-      if (rejection) toast.warn(flowCopy.value.cannotPay, flowCopy.value[rejection]);
-      else toast.warn(checkoutOnboardingRequired.value ? t.value.store.coSetupRequired : t.value.store.coCapacityUnavailable);
+      if (checkoutQuoteBlock(failure) === 'outOfStock') {
+        checkoutStockRefused.value = true;
+      } else if (isApiRefusal(failure, 409, "TRADEIN_TARGET_NOT_ACTIVE", "TRADEIN_TARGET_NOT_RELEASED")) {
+        checkoutCapacityRefusal.value = "product-unavailable";
+      } else if (isApiRefusal(failure, 403, "PURCHASE_GATE_NOT_MET", "PURCHASE_GATE_SOLD_OUT")) {
+        checkoutCapacityRefusal.value = "purchase-conditions";
+      }
+      const tradeinRejection = tradeinPaymentRejection(failure);
+      checkoutCapacityReadFailed.value = !checkoutOutOfStock.value && !checkoutCapacityRefusal.value && !tradeinRejection;
+      if (!checkoutCapacityReadFailed.value) checkoutCapacityTradeinRejection.value = tradeinRejection;
+      tradeinAvailable.value = false;
     });
     return checkoutCapacityRead;
   }
   // Mock/demo keeps the isolated local eligibility composer.
-  const { canTradeIn, tradeInSources, capped } = useDeviceEligibility(kind);
+  const { canTradeIn, tradeInSources } = useDeviceEligibility(kind);
   // Local/demo mode retains its isolated composer. Remote mode above never
   // reaches browser-owned replacement or order/device writes.
   if (canTradeIn.value && tradeInSources.value.length > 0) {
     tradeinAvailable.value = true;
-    if (mode !== 'interactive') return true;
+    if (mode !== "interactive" && (mode !== "entry" || hasVoucher.value)) return true;
     tradein.showChoice(kind, p.price, tradeInSources.value.map((d) => d.id));
-    return true;
-  }
-  if (capped.value) {
-    tradeinAvailable.value = true;
-    if (mode !== 'interactive') return true;
-    tradein.showReplace(kind, p.price);
     return true;
   }
   return false;
 }
 async function retryCheckoutCapacity() {
-  if (checkoutOnboardingRequired.value) { toast.warn(t.value.store.coSetupRequired); return; }
+  if (!foregroundReadAllowed()) return;
   if (remoteCapacityGate.pending) { await checkoutCapacityRead; return; }
   interceptFired = false;
   await fireTradeinIntercept();
 }
-function openCheckoutSetup() {
-  if (!checkoutOnboardingRequired.value || freeTrial.hasPendingConversion() || !isCurrentCheckoutRoute(captureCheckoutRoute())) return;
-  checkoutSetupReturn = true;
-  // #ifdef H5
-  navTo("/pages/register/success?setup=1");
-  // #endif
-  // #ifndef H5
-  navTo("/pages/onboarding/estimator");
-  // #endif
-}
 const checkoutBackHref = computed(() => promotionRoute.value
-  ? promotionStoreHref(promotionRoute.value.activityId,promotionRoute.value)
+  ? promotionRoute.value.orderNo
+    ? '/pages/store/order-detail?id=' + encodeURIComponent(promotionRoute.value.orderNo)
+    : promotionRoute.value.fromBundle ? '/pages/store/bundle' : promotionStoreHref(promotionRoute.value.activityId,promotionRoute.value)
   : product.value ? '/pages/store/detail?id=' + encodeURIComponent(product.value.id) : '/pages/store/store');
-const { imageSrc: checkoutImage, imageError: checkoutImageError } = useProductImage(() => product.value?.imageUrl);
+const { imageSrc: checkoutImage, imageError: checkoutImageError } = useProductImage(
+  () => trialOriginal.value ? trialOriginal.value.device.imageUrl ?? undefined : product.value?.imageUrl);
 const voucherDetailsOpen = ref(false);
+/** Arrow keys on the voucher choices: two choices, so any arrow selects the other one; focus follows the choice that ends up checked (03 §3.5). */
+async function moveVoucherChoice(automatic: boolean) {
+  if (!canChangeVoucher()) return;
+  // uni-app hands handlers a normalized target: find the radio through the focused element's group.
+  const group = (document.activeElement as HTMLElement | null)?.closest('[role="radiogroup"]');
+  await selectAutomaticVoucher(!automatic);
+  await nextTick();
+  // A failed selection leaves the old choice checked: focus stays with the one tab stop. Only while focus is still in the group
+  // (or on nothing): a user who moved on during the wait keeps their place.
+  const active = document.activeElement;
+  if (group?.isConnected && (!active || active === document.body || group.contains(active)))
+    group.querySelector<HTMLElement>(`[role="radio"][data-automatic="${voucherAutomatic.value}"]`)?.focus();
+}
 
 const step = ref<Step>("select-payment");
-const payment = ref<string>(remoteApiEnabled ? "nexgrid-wallet" : "usdt-trc20");
+const payment = ref<string>(remoteApiEnabled ? "nexgrid-wallet" : "usdt-bep20");
 const quantitySwitching = ref(false);
 const quantityReady = ref(false);
 const orderId = ref<string | null>(null);
@@ -1322,12 +2039,19 @@ function presentSettledPurchase(firstHardwareOrder: boolean, onResultShown: (() 
 }
 const checkoutResultState = computed(() => completedOrder.value?.status === 'activated' ? 'activated'
   : completedOrder.value?.status === 'inventory' ? 'inventory' : completedOrder.value?.status === 'provisioning_failed' ? 'failed' : 'processing');
-// The failed result's exit, as on the order detail: copy the order number, then open support.
 const conversations = useConversations();
 function contactResultSupport() {
   const orderNo = completedOrder.value?.id;
   if (!orderNo) return;
-  uni.setClipboardData({ data: orderNo, success: async () => { if (!pageAlive) return; const route = await advisorChatRoute(conversations); if (pageAlive) void navTo(route); } });
+  void openOrderAdvisorChat(conversations, orderNo, () => pageAlive);
+}
+// Support from the unreadable original-purchase state: there is no order number to copy, only the chat to open.
+const recoverySupportOpening = ref(false);
+async function openRecoverySupport() {
+  if (recoverySupportOpening.value) return;
+  recoverySupportOpening.value = true;
+  try { const route = await advisorChatRoute(conversations); if (pageAlive) void navTo(route); }
+  finally { recoverySupportOpening.value = false; }
 }
 const checkoutResultReading = ref(false);
 async function refreshCheckoutResult() {
@@ -1396,13 +2120,22 @@ const isCard = computed(() => payment.value === "card");
 const reservedSlots = computed(() => (trialReservesSlotNow() ? 1 : 0));
 const cappedRaw = computed(() => (app.remoteSlotsUsed ?? app.activeSlotCount + reservedSlots.value) >= app.slotCap);
 const checkoutCapacityRequired = computed(() => remoteApiEnabled && !trialConversionMode.value
-  && !freeTrial.hasPendingConversion() && product.value?.productType !== "SHARE"
-  && KNOWN_KINDS.includes(productId.value as DeviceKind));
-const checkoutCapacityMessage = computed(() => remoteCapacityGate.pending || !quantityReady.value ? t.value.store.coCapacityChecking
-  : checkoutOnboardingRequired.value ? t.value.store.coSetupRequired
-  : remoteCapacityGate.decision === "REPLACE_REQUIRED" ? slotsFullText.value
-  : remoteCapacityGate.decision === "NO_ACTIVE_DEVICE" ? t.value.tradein.errNoActiveDevice
-  : t.value.store.coCapacityUnavailable);
+  && !hasLegacyTrialBalance() && product.value?.productType === "DEVICE");
+const canPreviewPurchasePlacement = computed(() => checkoutCapacityRequired.value && !hasOriginalCheckout.value
+  && !activeSession.value && !resumeSessionId && !remoteTradeinRecoveryRequired.value
+  && tradein.appliedTradein?.targetKind !== productId.value);
+const checkoutFullSlots = computed(() => canPreviewPurchasePlacement.value
+  && (remoteCapacityGate.decision === "INVENTORY_ONLY"
+    || (quotedAssignableSlots.value ?? (app.remoteSlotsUsed === null ? null : Math.max(0, app.slotCap - app.remoteSlotsUsed))) === 0));
+const checkoutCapacityBlocked = computed(() => !hasOriginalCheckout.value
+  && checkoutCapacityRequired.value && (checkoutCapacityRefusal.value === "purchase-conditions"
+    || (checkoutCapacityTradeinRejection.value && !!appliedTradeinView.value?.canonicalQuote)));
+const checkoutCapacityMessage = computed(() => checkoutCapacityRefusal.value === "purchase-conditions" ? t.value.store.coCapacityPurchaseConditions
+  : checkoutCapacityTradeinRejection.value ? flowCopy.value[checkoutCapacityTradeinRejection.value] : "");
+const pendingTrialPurchase = computed(() => trialExternalConfirming.value || freeTrial.legacyConversionPending);
+const checkoutTrayBlock = computed(() => (legacyTrialResultOwner.value || trialRoute.value && pendingTrialPurchase.value) ? purchaseCopy.value.coConfirming
+  : checkoutOutOfStock.value || originalCheckoutOutOfStock.value ? t.value.store.temporarilyOutOfStock
+  : checkoutEligibilityBlock.value || (checkoutCapacityBlocked.value ? checkoutCapacityMessage.value : ""));
 // Conversion order = the trial's own reserved slot converts into the real
 // device (slot exchange) — don't scare the user with a slots-full warning that
 // counts the very slot this purchase frees (only warn when real actives cap).
@@ -1417,7 +2150,7 @@ const priceText = computed(() => formatAmount(purchaseSubtotal.value));
 const netPriceText = computed(() => formatAmount(netPrice.value));
 // 算法也单源:整数域(cent × bps)与入金同一套。浮点直乘再 toFixed 会在半分边界
 // 被 IEEE754 压低一分(实测 14 个金额少收 1 分),同一笔费率两种算法两个答案。
-const cardFee = computed(() => (remoteApiEnabled && appliedTradeinView.value?.canonicalQuote
+const cardFee = computed(() => (trialCheckoutShown.value || remoteApiEnabled && appliedTradeinView.value?.canonicalQuote
   ? 0 : isCard.value ? cardFeeUsd(netPrice.value) : 0));
 // Trial quotes retain six decimals; convert confirms cents using decimal HALF_UP.
 // Add the existing cent-denominated card fee without changing its calculation.
@@ -1437,13 +2170,164 @@ const confirmationTotal = computed(() => {
   }
   return Number(cents) / 100;
 });
+const trialBalanceShortfallUSD = computed(() => {
+  const due = exactTrialDue.value;
+  if (due === undefined || due === 0 || !checkoutWalletReadable.value) return null;
+  return Math.max(0, Math.round(due * 1_000_000) - Math.round(app.user.usdtBalance * 1_000_000)) / 1_000_000;
+});
+const trialBalanceShortfallBelowCent = computed(() => trialBalanceShortfallUSD.value !== null
+  && trialBalanceShortfallUSD.value > 0 && trialBalanceShortfallUSD.value < 0.01);
+const trialNeedsTopup = computed(() => trialWalletOnly.value && (exactTrialDue.value ?? 0) > 0
+  && ((trialBalanceShortfallUSD.value ?? 0) > 0 || trialServerShortfall.value));
+watch(() => app.user.usdtBalance, () => { trialServerShortfall.value = false; });
+const originalTrialPrincipal = computed(() => {
+  const original = trialOriginal.value;
+  if (original?.kind !== "EXTERNAL") return;
+  const businessAmount = originalTrialSnapshot.value?.businessAmountUsdt;
+  return originalTrialBreakdown.value?.amountUSD ?? (businessAmount === undefined ? original.amountUSD : Number(businessAmount));
+});
+const originalTrialPaymentQuote = computed(() => {
+  const original = trialOriginal.value;
+  const state = trialPaymentState.value;
+  // Only this checkout's trial-state read can support the original payment's breakdown.
+  if (original?.kind === "EXTERNAL" && originalTrialSnapshot.value && !originalTrialSnapshot.value.trialPurchaseBreakdown
+      && state?.claimNo === original.claimNo
+      && resolveTrialCheckoutProductId(state.config.trialProductId) === original.device.productNo
+      && state.quote?.amountUSD === originalTrialPrincipal.value) return state.quote;
+});
+const shownTrialQuote = computed(() => trialReviewQuote.value ?? originalTrialPaymentQuote.value ?? retainedTrialReviewQuote.value);
+const shownPurchaseSubtotal = computed(() => originalTrialBreakdown.value?.priceUSD
+  ?? (trialUnavailablePrice.value ? shownTrialQuote.value?.priceUSD ?? null : purchaseSubtotal.value));
+const shownConfirmationTotal = computed(() => trialOriginal.value?.kind === "EXTERNAL" ? originalTrialPrincipal.value ?? null
+  : legacyTrialResume.value?.amount ?? trialOriginal.value?.confirmedAmountUSD
+    ?? (trialUnavailablePrice.value ? retainedTrialReviewQuote.value?.amountUSD ?? null : confirmationTotal.value));
+const shownTrialDueBelowCent = computed(() => !trialOriginal.value && !legacyTrialResume.value
+  && trialDueBelowCent(exactTrialDue.value ?? retainedTrialReviewQuote.value?.amountUSD));
+const shownTrialDiscounts = computed(() => {
+  const frozen = originalTrialBreakdown.value;
+  if (frozen) return trialDiscountDisplay(frozen);
+  if (trialOriginal.value?.kind === "EXTERNAL" && !originalTrialPaymentQuote.value)
+    return { promo: null, offset: null, early: null };
+  const quote = shownTrialQuote.value;
+  if (!quote) return { promo: promoDiscount.value, offset: trialOffsetView.value.offsetUSD, early: trialOffsetView.value.earlyDiscountUSD };
+  return trialDiscountDisplay(quote);
+});
+const trialCheckoutWorking = computed(() => pendingTrialPurchase.value || ["processing", "submitting"].includes(activeTrialOutcome.value?.status ?? ""));
+const trialCheckoutNotice = computed(() => {
+  if (activeTrialOutcome.value?.status === "storage-error") return t.value.errors.txNotSavedTitle;
+  if (trialCheckoutWorking.value) return t.value.store.coRecoverOriginalOrder;
+  if (trialReviewStatus.value === "failed" && !trialOriginalLocked.value) return t.value.trial.entryUnavailable;
+  if (trialQuoteChange.value && !trialOriginalLocked.value) return t.value.store.coTrialQuoteChanged;
+  if (trialNeedsTopup.value) {
+    const shortfall = trialBalanceShortfallUSD.value;
+    if (shortfall !== null && shortfall > 0) {
+      const amount = trialBalanceShortfallBelowCent.value ? "<0.01" : formatAmount(shortfall);
+      return `${t.value.errors.insufficientBalanceTitle} · ${amount}\u00a0USDT`;
+    }
+    return t.value.errors.insufficientBalanceTitle;
+  }
+  return "";
+});
+const trayNotice = computed(() => legacyTrialResume.value ? purchaseCopy.value.coUnfinished
+  : multiTrialCheckout.value ? trialCheckoutNotice.value : checkoutTrayBlock.value || trialWaitNote.value
+    || (trialNeedsTopup.value ? trialTrayWarning.value : ""));
+const trayBusy = computed(() => multiTrialCheckout.value
+  ? trialCheckoutWorking.value || (trialReviewStatus.value === "loading" && !trialOriginalLocked.value)
+  : checkoutPurchaseChecking.value);
+const trayDisabled = computed(() => {
+  if (trialTopupId.value && !trialTopupWalletReady.value) return true;
+  if (legacyTrialResume.value) return false;
+  if (!multiTrialCheckout.value) return trialQuoteUnavailable.value || !!checkoutTrayBlock.value || checkoutPurchaseChecking.value || checkoutWalletRefreshing.value
+    || (remoteApiEnabled && !checkoutWalletReadable.value) || purchaseUnavailable.value;
+  if (["original", "resumable"].includes(activeTrialOutcome.value?.status ?? "")) return false;
+  return trialQuoteUnavailable.value || trialCheckoutWorking.value || activeTrialOutcome.value?.status === "storage-error"
+    || (trialWalletOnly.value && !trialZeroDue.value && (!checkoutWalletReadable.value || checkoutWalletRefreshing.value));
+});
+// A balance submission or original balance payment whose result is still being read: no button (03 §3.5.2 提交结果未知).
+const trialProgressOnly = computed(() => {
+  if (!multiTrialCheckout.value || legacyTrialResume.value) return false;
+  const outcome = activeTrialOutcome.value;
+  if (outcome?.status === "resumable" || trialOriginal.value?.status === "AWAITING_PAYMENT" || trialOriginal.value?.status === "RESUMABLE") return false;
+  return outcome?.status === "processing" || (outcome?.status === "original" && trialOriginal.value?.kind === "BALANCE");
+});
+const trayLabel = computed(() => {
+  if (legacyTrialResume.value) return t.value.orders.pendingContinue;
+  if (multiTrialCheckout.value) {
+    const outcome = activeTrialOutcome.value;
+    if (outcome?.status === "resumable" || trialOriginal.value?.status === "AWAITING_PAYMENT"
+        || trialOriginal.value?.status === "RESUMABLE")
+      return t.value.orders.pendingContinue;
+    if (outcome?.status === "original") return trialDetailCopy.value.viewProgress;
+  }
+  if (trialNeedsTopup.value) return purchaseCopy.value.coTopup;
+  if (remoteApiEnabled && trialZeroDue.value) return t.value.store.coConfirmPurchase;
+  return isCard.value ? t.value.store.coContinueToPayment : t.value.store.coPayNow;
+});
 // A trial's offset grows with accrual under one quote version: a lower amount keeps the user's confirmation,
 // a higher one needs a new one (B14 item 2). Every other total must stay exactly as confirmed.
 function totalStillConfirmed(confirmed: number) {
   return trialView.value.applied ? confirmationTotal.value <= confirmed : confirmationTotal.value === confirmed;
 }
+// ── Trial checkout presentation (display only) ────────────────────────────────
+// Reads the states the trial wiring exposes; never feeds a submit, quote or recovery decision.
+// Every trial checkout (the multi-device list, the legacy trial-device path, the local mock) drops the 优惠 group and
+// lists the trial discounts once in 核对订单 under the ticket's names.
+const trialCheckoutShown = computed(() => multiTrialCheckout.value || trialConversionMode.value);
+const trialQuotePending = computed(() => multiTrialCheckout.value && !trialOriginalLocked.value && !retainedTrialReviewQuote.value
+  && (trialReviewStatus.value === "loading" || trialReviewStatus.value === "failed"));
+const trialQuoteLoading = computed(() => trialQuotePending.value && trialReviewStatus.value === "loading");
+const trialPromoRowLabel = computed(() => {
+  const original = trialOriginal.value;
+  const frozen = originalTrialBreakdown.value;
+  if ((original?.kind === "EXTERNAL" && !hasTrialDiscountTerms(frozen)) || trialQuoteChange.value?.historicalTerms)
+    return purchaseCopy.value.coPromoShort;
+  const quote = multiTrialCheckout.value ? shownTrialQuote.value : freeTrial.authoritativeQuote;
+  const { discountRate, discountCapUSD: cap } = trialDiscountTerms(frozen ?? quote, trialCfg.value);
+  const pct = formatTrialDiscountPercent(discountRate);
+  if (cap === null) return fmt(trialDetailCopy.value.promoRowNoCap, { pct });
+  return fmt(trialDetailCopy.value.promoRow, { pct, cap: formatTrialDiscountCap(cap) });
+});
+const trialWalletRowNote = computed(() => {
+  if (trialZeroDue.value) return purchaseCopy.value.coZeroPayNote;
+  const balance = checkoutWalletReadable.value ? fmt(purchaseCopy.value.coAvailable, { amount: formatAmount(app.user.usdtBalance) }) : walletBalanceHint.value;
+  return `${balance} · ${purchaseCopy.value.coBalanceOnly}`;
+});
+const trialPriceChanged = computed(() => !!trialQuoteChange.value && !trialOriginalLocked.value
+  && formatAmount(trialQuoteChange.value.previousAmountUSD) !== formatAmount(trialQuoteChange.value.quote.amountUSD));
+const trialPreviousTotal = computed(() => trialPriceChanged.value && trialQuoteChange.value ? `$${formatAmount(trialQuoteChange.value.previousAmountUSD)}` : "");
+// Tray: one warning (what blocks or changed), then the consequence line (04 试用结算).
+const trialTrayWarning = computed(() => {
+  const status = activeTrialOutcome.value?.status;
+  if (status === "storage-error") return t.value.errors.txNotSavedTitle;
+  if (multiTrialCheckout.value && !trialOriginalLocked.value && trialReviewStatus.value === "failed")
+    return !retainedTrialReviewQuote.value && (trialResumeNo || trialPaymentNo) ? purchaseCopy.value.coConfirming : purchaseCopy.value.coQuoteFailed;
+  if (trialNeedsTopup.value) {
+    const shortfall = trialBalanceShortfallUSD.value;
+    if (shortfall === null || shortfall <= 0) return t.value.errors.insufficientBalanceTitle;
+    return trialBalanceShortfallBelowCent.value ? purchaseCopy.value.coShortTiny : fmt(purchaseCopy.value.coShortBy, { amount: formatAmount(shortfall) });
+  }
+  if (trialQuoteChange.value && !trialOriginalLocked.value) {
+    return trialPriceChanged.value ? fmt(purchaseCopy.value.coPriceUpdated, { amount: `${formatAmount(trialQuoteChange.value.quote.amountUSD)}\u00A0USDT` }) : purchaseCopy.value.coPolicyUpdated;
+  }
+  return "";
+});
+const trialTrayNote = computed(() => {
+  const status = activeTrialOutcome.value?.status;
+  if (status === "storage-error" || trialNeedsTopup.value) return "";
+  if (status === "processing" || pendingTrialPurchase.value) return purchaseCopy.value.coConfirming;
+  if (status === "resumable") return purchaseCopy.value.coUnfinished;
+  if (status === "original" && trialOriginal.value?.kind === "BALANCE")
+    return trialOriginal.value.status === "RESUMABLE" ? purchaseCopy.value.coUnfinished : purchaseCopy.value.coConfirming;
+  return purchaseCopy.value.coTrialNotice;
+});
+// 更换设备 goes back to the trial detail's selection, as an unavailable trial device does (leaveTrialReview), minus its toast.
+function changeTrialDevice() {
+  const pages = getCurrentPages();
+  if (pages[pages.length - 2]?.route === "pages/me/trial") navBack("/pages/me/trial");
+  else void navReplace("/pages/me/trial");
+}
 const cardFeeText = computed(() => formatAmount(cardFee.value));
-const paymentLabel = computed(() => PAYMENT_METHODS.value.find((m) => m.id === payment.value)?.label ?? "");
+const paymentLabel = computed(() => ALL_PAYMENT_METHODS.value.find((m) => m.id === payment.value)?.label ?? "");
 const slotsFullText = computed(() => fmt(t.value.store.coSlotsFull, { max: app.slotCap }));
 const activatingSubText = computed(() => {
   const raw = completedOrder.value?.dataCenter?.trim();
@@ -1464,7 +2348,37 @@ const stepLabels = computed(() => [
 ]);
 const stepDisplay = computed(() => ['confirmed','activating','live'].includes(step.value) ? 2 : ['pay-instructions','awaiting'].includes(step.value) ? 1 : 0);
 async function submitReview() {
-  if (checkoutPurchaseChecking.value) return;
+  if (trialRoute.value && pendingTrialPurchase.value) return;
+  const original = legacyTrialResume.value;
+  if (original && original.amount !== null) {
+    if (paymentFlowBusy.value || !product.value) return;
+    const scope = captureCheckoutRoute();
+    const amount = original.amount;
+    const current = () => isCurrentCheckoutRoute(scope) && legacyTrialResume.value?.key === original.key;
+    confirming = paymentFlowBusy.value = true;
+    try {
+      const result = await executePaymentWithPassword({ amount, currency: "USDT", summary: product.value.name },
+        authorization => convertLegacyTrial(scope, amount, original.quoteVersion, authorization), current);
+      if (result?.ok && result.orderNo) await openTrialOrder(result.orderNo, scope);
+    } finally {
+      confirming = paymentFlowBusy.value = false;
+    }
+    return;
+  }
+  if (multiTrialCheckout.value) {
+    await submitMultiTrialReview();
+    return;
+  }
+  if (trialCheckoutSource.value && !trialView.value.applied) {
+    leaveTrialReview();
+    return;
+  }
+  if (dialogsOpen > 0 || reAddingTradein.value || originalCheckoutClosed.value || originalExternalPaying.value || checkoutTrayBlock.value || pendingCreateUnresolved.value
+      || checkoutPurchaseChecking.value || originalOrderNavigationFailed.value) return;
+  if (cancelBlockedPayment.value && cancelBlockedPayment.value.orderNo === createdCheckoutOrder.value?.orderNo) {
+    await resumeBlockedPayment();
+    return;
+  }
   const scope = captureCheckoutRoute();
   // A tap during a trial read waits for it, then goes on with fresh authority.
   if (trialQuoteUnavailable.value && !trialQuoteScreenUnavailable.value) {
@@ -1472,19 +2386,8 @@ async function submitReview() {
     if (!ready || !isCurrentCheckoutRoute(scope)) return;
   }
   if (trialQuoteUnavailable.value || quantitySwitching.value || (remoteApiEnabled && !checkoutWalletReadable.value)) return;
-  if (checkoutOnboardingRequired.value && !freeTrial.hasPendingConversion() && !createdCheckoutOrder.value && !pendingCheckoutCreate.value) {
-    toast.warn(t.value.store.coSetupRequired);
-    return;
-  }
-  // One tap joins the in-flight authority read (or retries its failed read),
-  // then continues only for this same checkout. No second tap or timed delay.
-  if (step.value === 'select-payment' && !createdCheckoutOrder.value && !pendingCheckoutCreate.value
-      && checkoutCapacityRequired.value && !remoteCapacityGate.canConfirm(Boolean(appliedTradeinView.value?.canonicalQuote))) {
-    await retryCheckoutCapacity();
-    if (!isCurrentCheckoutRoute(scope)) return;
-    if (!remoteCapacityGate.canConfirm(Boolean(appliedTradeinView.value?.canonicalQuote))) return;
-  }
-  if (checkoutPurchaseChecking.value) return;
+  if (trialNeedsTopup.value) { goToTrialTopup(scope); return; }
+  if (dialogsOpen > 0 || checkoutPurchaseChecking.value) return;
   if (step.value === 'select-payment') { goConfirm(); await nextTick(); if (!isCurrentCheckoutRoute(scope)) return; }
   if (step.value === 'confirm' && !checkoutPurchaseChecking.value) await requestConfirmPay();
 }
@@ -1501,22 +2404,12 @@ function goConfirm() {
     navTo("/store");
     return;
   }
-  if (checkoutOnboardingRequired.value && !freeTrial.hasPendingConversion() && !createdCheckoutOrder.value && !pendingCheckoutCreate.value) {
-    toast.warn(t.value.store.coSetupRequired);
-    step.value = "select-payment";
-    return;
-  }
   if (step.value === "pay-instructions" || step.value === "confirm") {
     step.value = "confirm";
     return;
   }
   if (step.value !== "select-payment") return;
-  const hasCanonicalTradein = Boolean(appliedTradeinView.value?.canonicalQuote);
-  if (checkoutCapacityRequired.value && !remoteCapacityGate.canConfirm(hasCanonicalTradein)) {
-    toast.warn(checkoutCapacityMessage.value);
-    if (!remoteCapacityGate.pending && !remoteCapacityGate.decision) void retryCheckoutCapacity();
-    return;
-  }
+  if (checkoutCapacityBlocked.value) return;
   step.value = "confirm";
 }
 
@@ -1567,13 +2460,291 @@ const paymentSheetOpen = ref(false);
 const paymentSheetAmount = ref(0);
 const paymentFlowBusy = ref(false);
 // The review page stays in dollars; the payment sheet shows the chosen method's currency.
-function reviewMoney(amount: Parameters<typeof formatCheckoutReviewAmount>[0], discount = false, unit = false) { return formatCheckoutReviewAmount(amount, 'USD', { discount, unit }); }
+function reviewMoney(amount: Parameters<typeof formatCheckoutReviewAmount>[0], discount = false, unit = false, precision: 2 | 6 = 2) {
+  return amount === null ? "—" : formatCheckoutReviewAmount(amount, "USD", { discount, unit, precision });
+}
 const checkoutLeaving = ref(false);
 let checkoutLeaveAttempt = 0;
 const checkoutLeaveError = ref('');
 let settlePaymentSheet: ((accepted: boolean) => void) | null = null;
 function closePaymentSheet() { paymentSheetOpen.value = false; settlePaymentSheet?.(false); settlePaymentSheet = null; }
 function confirmPaymentSheet() { paymentFlowBusy.value = true; paymentSheetOpen.value = false; settlePaymentSheet?.(true); settlePaymentSheet = null; }
+
+let trialResultOpening = false;
+async function openTrialOrder(orderNo: string, scope: CheckoutRouteScope, replay = false) {
+  const resultKey = trialOrderResultKey(orderNo);
+  if (!isCurrentCheckoutRoute(scope) || trialResultOpening || (!replay && trialResults.wasDelivered(resultKey))) return;
+  trialResultOpening = true;
+  try {
+    if (!replay) await freeTrial.refreshRemote(true);
+    if (!isCurrentCheckoutRoute(scope)) return;
+    orderId.value = orderNo;
+    if (await trialResults.deliverOrder(orderNo, () => navReplace(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}&result=trial`), replay)) {
+      clearTrialTopup(scope.accountKey, trialTopupId.value);
+      trialCheckout.clearSettled(orderNo);
+      freeTrial.clearLegacyConversionResult(orderNo);
+      legacyTrialResultOwner.value = null;
+    }
+  } finally {
+    trialResultOpening = false;
+  }
+}
+
+async function convertLegacyTrial(scope: CheckoutRouteScope, amount: number, quoteVersion: string | null,
+  authorization?: Parameters<typeof freeTrial.convert>[3]) {
+  let key: string | undefined;
+  try {
+    return await freeTrial.convert(scope.productNo, amount, quoteVersion, authorization, submission => {
+      if (!isCurrentCheckoutRoute(scope)) return;
+      key = submission.key;
+      legacyTrialResultOwner.value = { scope, claimNo: submission.claimNo, key };
+    });
+  } finally {
+    if (key && legacyTrialResultOwner.value?.key === key && freeTrial.pendingConversion(scope.productNo)?.key !== key
+        && freeTrial.confirmedLegacyConversion?.key !== key && freeTrial.deniedLegacyConversion?.key !== key)
+      legacyTrialResultOwner.value = null;
+  }
+}
+
+function applyTrialCheckoutOutcome(scope: CheckoutRouteScope, reviewAlreadyRead = false) {
+  if (!isCurrentCheckoutRoute(scope) || (hasRoutedTrialIdentity() && !routedTrialRefusal.value)) return;
+  const state = activeTrialOutcome.value;
+  if (state?.status === "settled") {
+    void openTrialOrder(state.receipt.orderNo, scope);
+    return;
+  }
+  if (state?.status !== "refused" || handledTrialRefusalNo === state.submissionNo) return;
+  const resultKey = trialRefusalResultKey(state.claimNo, state.submissionNo);
+  if (trialResults.wasDelivered(resultKey)) return;
+  const { reasonCode, quote } = state.refusal;
+  if (state.productNo !== scope.productNo) {
+    handledTrialRefusalNo = state.submissionNo;
+    void navReplace(`/pages/store/checkout?product=${encodeURIComponent(state.productNo)}&source=trial&trialRefusal=${encodeURIComponent(state.submissionNo)}`);
+    return;
+  }
+  handledTrialRefusalNo = state.submissionNo;
+  if (trialPriceRefused(reasonCode) && quote) {
+    const historicalTerms = state.recovered && !hasTrialDiscountTerms(quote);
+    const liveQuote = reviewAlreadyRead ? trialReviewOption.value?.quote : undefined;
+    trialQuoteChange.value = { previousAmountUSD: state.confirmedAmountUSD ?? quote.amountUSD,
+      quote: liveQuote ?? quote, historicalTerms: historicalTerms && !liveQuote };
+    if (!trialReviewQuote.value) toast.warn(t.value.store.coTrialQuoteChanged);
+    trialResults.consume(resultKey);
+    return;
+  }
+  if (reasonCode === "TRIAL_NOT_CONVERTIBLE") {
+    toast.warn(trialPurchaseReasonMessage(t.value, reasonCode, locale.code) ?? purchaseCopy.value.coPurchaseUnavailable);
+    trialResults.consume(resultKey, true);
+    if (!reviewAlreadyRead) void refreshMultiTrialReview(scope, true);
+    return;
+  }
+  if (trialDeviceNeedsReselection(reasonCode)) {
+    if (reselectTrialDevice(scope)) trialResults.consume(resultKey, true);
+    return;
+  }
+  if (reasonCode === "TRIAL_WALLET_INSUFFICIENT") {
+    trialServerShortfall.value = true;
+    void refreshCheckoutWallet();
+    const quote = trialReviewQuote.value;
+    if (!trialWalletOnly.value && quote) void offerWalletTopup(quote.amountUSD, scope);
+    else if (!quote) toast.warn(t.value.errors.insufficientBalanceTitle);
+    trialResults.consume(resultKey);
+    return;
+  }
+  if (reasonCode === "ZERO_PAYMENT_REQUIRES_WALLET") {
+    trialExternalWalletOnly.value = true;
+    trialResults.consume(resultKey);
+    return;
+  }
+  if (trialExternalRequote(reasonCode) || reasonCode === "TRIAL_PRODUCT_NOT_AVAILABLE" || reasonCode === "ORDER_PAYMENT_EXPIRED") {
+    void reloadTrialRefusal(scope, reasonCode, state.confirmedAmountUSD, resultKey, reviewAlreadyRead);
+    return;
+  }
+  toast.warn(trialRefusalCopy(reasonCode, locale.code));
+  trialResults.consume(resultKey, true);
+}
+
+function reselectTrialDevice(scope: CheckoutRouteScope) {
+  if (trialOptions.claimNo === trialCheckout.authority?.claimNo) trialOptions.invalidateSelection(scope.productNo);
+  return leaveTrialReview();
+}
+
+async function reloadTrialRefusal(scope: CheckoutRouteScope, reason: string, amount: number | null, resultKey?: string, reviewAlreadyRead = false) {
+  if (!reviewAlreadyRead) await refreshMultiTrialReview(scope, true, false, resultKey);
+  if (trialReviewStatus.value === "unavailable") return;
+  if (!isCurrentCheckoutRoute(scope) || (resultKey && trialResults.wasDelivered(resultKey))) return;
+  const quote = trialReviewQuote.value;
+  if (trialExternalRequote(reason) && quote) {
+    trialQuoteChange.value = { previousAmountUSD: amount ?? quote.amountUSD, quote };
+    if (resultKey) trialResults.consume(resultKey);
+  } else if (resultKey || trialExternalRequote(reason) || reason === "TRIAL_PRODUCT_NOT_AVAILABLE") {
+    toast.warn(trialExternalRequote(reason) ? t.value.store.coTrialQuoteChanged : purchaseCopy.value.coPurchaseUnavailable);
+    if (resultKey) trialResults.consume(resultKey, true);
+  }
+}
+
+function trialRefusalCopy(reason?: string, language?: LocaleCode) {
+  return reason === "ORDER_MONTHLY_QUOTA_UNAVAILABLE" ? purchaseCopy.value.coPurchaseUnavailable
+    : trialPurchaseReasonMessage(t.value, reason, language) ?? purchaseCopy.value.coPurchaseUnavailable;
+}
+
+function checkoutTrialTopupHref(scope: CheckoutRouteScope, amountUSD: number, shortfallUSD: number | null) {
+  const claimNo = trialCheckout.authority?.claimNo ?? freeTrial.authorityClaimNo;
+  const productName = trialReviewOption.value?.productName ?? product.value?.name;
+  if (!claimNo || !productName || !isCurrentCheckoutRoute(scope) || !Number.isFinite(amountUSD) || amountUSD <= 0) return;
+  try {
+    return rememberTrialTopup({ accountKey: scope.accountKey, claimNo, productNo: scope.productNo, productName, amountUSD, shortfallUSD });
+  } catch {
+    toast.error(t.value.errors.txNotSavedTitle, t.value.errors.txNotSavedMsg);
+  }
+}
+
+function goToTrialTopup(scope: CheckoutRouteScope) {
+  const due = exactTrialDue.value;
+  if (due === undefined || due <= 0) return;
+  const shortfall = trialBalanceShortfallUSD.value;
+  const href = checkoutTrialTopupHref(scope, due, shortfall !== null && shortfall > 0 ? shortfall : null);
+  if (href) void navTo(href);
+}
+
+function trialPasswordContext(confirmedAmount: number, summary: string) {
+  const due = exactTrialDue.value;
+  const belowCent = due !== undefined && trialDueBelowCent(due);
+  return { amount: belowCent ? due : confirmedAmount, currency: "USDT" as const, summary, belowCent };
+}
+
+async function submitMultiTrialReview() {
+  if (dialogsOpen > 0 || paymentFlowBusy.value || checkoutLeaving.value || trayDisabled.value) return;
+  const scope = captureCheckoutRoute();
+  const routeCurrent = () => isCurrentCheckoutRoute(scope) && multiTrialCheckout.value;
+  if (!routeCurrent()) return;
+  const original = activeTrialOutcome.value;
+  const shown = trialReviewQuote.value;
+  if (trialNeedsTopup.value) {
+    goToTrialTopup(scope);
+    return;
+  }
+  paymentFlowBusy.value = true;
+  try {
+    if (original?.status === "original" && original.originalPurchase.kind === "BALANCE") {
+      const purchase = trialOriginal.value;
+      if (purchase?.kind === "BALANCE" && purchase.status === "RESUMABLE")
+        await navReplace(`/pages/store/checkout?product=${encodeURIComponent(purchase.device.productNo)}&source=trial`);
+      return;
+    }
+    if (original?.status === "original" && original.originalPurchase.kind === "EXTERNAL") {
+      const purchase = original.originalPurchase;
+      await resumeTrialPurchasePayment(purchase.paymentNo, purchase.claimNo, purchase.device.productNo, checkoutProductName.value, routeCurrent, {
+        onDelivered: completion => {
+          if (routeCurrent()) trialCheckout.settleExternal(purchase.claimNo, parseTrialConvertReceipt(completion.receipt));
+        },
+        onExpired: () => { if (routeCurrent()) void refreshMultiTrialReview(scope, true); },
+      });
+      return;
+    }
+    if (original?.status === "resumable") {
+      const submission = original.submission;
+      await refreshMultiTrialReview(scope, true);
+      if (!routeCurrent() || activeTrialOutcome.value?.status !== "resumable"
+          || trialCheckout.workingSubmission?.submissionNo !== submission.submissionNo) return;
+      await executePaymentWithPassword({ amount: submission.confirmedAmountUSD, currency: "USDT",
+        summary: productDisplayName(submission.device.productNo, t.value.headerTitles.storeProduct, submission.device.productName) },
+        authorization => trialCheckout.submit(submission, authorization),
+        () => routeCurrent() && activeTrialOutcome.value?.status === "resumable"
+          && trialCheckout.workingSubmission?.submissionNo === submission.submissionNo);
+      return;
+    }
+    if (!shown) return;
+    const confirmedAmountUSD = Number(formatPlainAmount(shown.amountUSD));
+    const checkQuote = async () => {
+      await refreshMultiTrialReview(scope, true);
+      if (!routeCurrent() || trialOriginalLocked.value) return false;
+      const fresh = trialReviewQuote.value;
+      if (!fresh) return false;
+      if (fresh.quoteVersion !== shown.quoteVersion || Number(formatPlainAmount(fresh.amountUSD)) > confirmedAmountUSD) {
+        trialQuoteChange.value = { previousAmountUSD: shown.amountUSD, quote: fresh };
+        return false;
+      }
+      return true;
+    };
+    if (!await checkQuote()) return;
+    const option = trialReviewOption.value;
+    const claimNo = trialCheckout.authority?.claimNo;
+    if (!option || !claimNo || trialNeedsTopup.value) return;
+    const current = () => routeCurrent() && !trialOriginalLocked.value && trialCheckout.authority?.claimNo === claimNo;
+    const { productNo, productName, imageUrl, productType } = option;
+    const wallet = async (authorization: Parameters<typeof trialCheckout.submit>[1]) => {
+      if (!await checkQuote() || !current()) return;
+      if ((trialBalanceShortfallUSD.value ?? 0) > 0) {
+        if (!trialWalletOnly.value) void offerWalletTopup(trialReviewQuote.value?.amountUSD ?? shown.amountUSD, scope);
+        return;
+      }
+      trialQuoteChange.value = null;
+      await trialCheckout.submit({
+        claimNo, device: { productNo, productName, imageUrl, productType },
+        confirmedAmountUSD, quoteVersion: shown.quoteVersion,
+      }, authorization);
+    };
+    if (trialWalletOnly.value) {
+      await executePaymentWithPassword(trialPasswordContext(confirmedAmountUSD, productName), wallet, current);
+    } else {
+      const beforePayment = trialCheckout.outcome;
+      let refused = false;
+      await executeSelectedPurchase({ amount: confirmedAmountUSD, currency: "USDT", summary: productName }, wallet, current, {
+        kind: "TRIAL_CONVERT", claimNo, image: imageUrl ?? undefined, scopeCurrent: routeCurrent, paymentMethods: option.paymentMethods,
+        exactAmount: shown.amountUSD,
+        payload: { productNo, expectedAmountUsdt: confirmedAmountUSD, quoteVersion: shown.quoteVersion },
+        onTrialRefusal: refusal => {
+          if (!routeCurrent() || trialCheckout.authority?.claimNo !== claimNo) return;
+          refused = true;
+          if (refusal.action === "wallet") {
+            trialExternalWalletOnly.value = true;
+            return;
+          }
+          if (refusal.action === "review") {
+            if (refusal.quote) trialQuoteChange.value = { previousAmountUSD: confirmedAmountUSD, quote: refusal.quote };
+            else void reloadTrialRefusal(scope, refusal.reasonCode, confirmedAmountUSD);
+            return;
+          }
+          if (refusal.action === "unavailable") {
+            if (trialDeviceNeedsReselection(refusal.reasonCode)) reselectTrialDevice(scope);
+            else if (refusal.reasonCode === "TRIAL_PRODUCT_NOT_AVAILABLE" || refusal.reasonCode === "TRIAL_NOT_CONVERTIBLE"
+                || refusal.reasonCode === "ORDER_PAYMENT_EXPIRED")
+              void reloadTrialRefusal(scope, refusal.reasonCode, confirmedAmountUSD);
+            else toast.warn(trialRefusalCopy(refusal.reasonCode));
+            return;
+          }
+          const original = refusal.originalPurchase;
+          if (original.claimNo !== claimNo) return;
+          trialCheckout.adoptOriginal(original);
+          if (original.kind === "EXTERNAL") {
+            void resumeTrialPurchasePayment(original.paymentNo, original.claimNo, original.device.productNo, checkoutProductName.value, routeCurrent, {
+              onDelivered: completion => {
+                if (routeCurrent()) trialCheckout.settleExternal(claimNo, parseTrialConvertReceipt(completion.receipt));
+              },
+              onExpired: () => { if (routeCurrent()) void refreshMultiTrialReview(scope, true); },
+            }).catch(() => { if (routeCurrent()) toast.warn(purchaseCopy.value.coPurchaseUnavailable); });
+          }
+        },
+        topupHref: shortfall => checkoutTrialTopupHref(scope, trialReviewQuote.value?.amountUSD ?? shown.amountUSD, shortfall),
+        checkCurrent: async method => {
+          if (!routeCurrent()) return "abandoned";
+          if (!await checkQuote()) return "changed";
+          // A due that fell below one cent, or to exactly 0, never opens an external payment (R12).
+          return method !== "WALLET" && (trialDueBelowCent(exactTrialDue.value) || exactTrialDue.value === 0) ? "abandoned" : "current";
+        },
+        parseReceipt: raw => { trialCheckout.settleExternal(claimNo, parseTrialConvertReceipt(raw)); },
+      });
+      if (!refused && routeCurrent() && !trialOriginalLocked.value && trialCheckout.outcome === beforePayment)
+        await refreshMultiTrialReview(scope, true);
+    }
+  } catch {
+    if (routeCurrent() && !trialCheckoutWorking.value) toast.warn(t.value.store.coRecoverOriginalOrder);
+  } finally {
+    paymentFlowBusy.value = false;
+  }
+}
+
 async function requestConfirmPay() {
   if (trialQuoteUnavailable.value && !createdCheckoutOrder.value && !pendingCheckoutCreate.value) return;
   if (voucherSelecting.value || purchaseConfirmationOpen || confirming || checkoutWalletRefreshing.value || step.value !== "confirm") return;
@@ -1590,7 +2761,7 @@ async function requestConfirmPay() {
     await nextTick();
     if (!isCurrentCheckoutRoute(scope) || ((!createdCheckoutOrder.value && !pendingCheckoutCreate.value) && trialQuoteScreenUnavailable.value) || step.value !== "confirm") return;
     if (!totalStillConfirmed(amount)
-        || (!createdCheckoutOrder.value && !pendingCheckoutCreate.value && !freeTrial.hasPendingConversion() && (reviewedTrialApplied !== trialView.value.applied
+        || (!createdCheckoutOrder.value && !pendingCheckoutCreate.value && !hasLegacyTrialBalance() && (reviewedTrialApplied !== trialView.value.applied
           || reviewedTrialQuoteVersion !== trialView.value.quoteVersion))) {
       toast.warn(t.value.store.coTotalQuoteChanged);
       step.value = "select-payment";
@@ -1612,6 +2783,7 @@ async function onConfirmPay() {
   if (voucherSelecting.value || confirming || checkoutWalletRefreshing.value || step.value !== "confirm") return;
   confirming = true;
   if (remoteApiEnabled && (createdCheckoutOrder.value || pendingCheckoutCreate.value)) {
+    if (!isConfirmedOrdinaryProduct()) { confirming = false; return; }
     quotedTotal = netPrice.value;
     voucherQuote = { id: createdCheckoutOrder.value?.voucherId ?? pendingCheckoutCreate.value?.request.voucherId ?? null, discount: voucherDiscount.value };
     await submitRemoteOrder();
@@ -1619,24 +2791,26 @@ async function onConfirmPay() {
   }
   const recoveryScope = captureCheckoutRoute();
   const confirmedAmount = confirmationTotal.value;
+  const reviewedTradein = activeTradeinQuote.value;
   const confirmedTrialApplied = trialView.value.applied;
   const confirmedTrialQuoteVersion = trialView.value.quoteVersion;
   if (remoteApiEnabled) {
     const recovering = createdCheckoutOrder.value ? false : await resumeServerOrder(recoveryScope);
     if (recovering || !isCurrentCheckoutRoute(recoveryScope)) { confirming = false; return; }
-    if (checkoutOnboardingRequired.value && !freeTrial.hasPendingConversion()) {
-      confirming = false;
-      step.value = "select-payment";
-      toast.warn(t.value.store.coSetupRequired);
-      return;
+    // Only a checkout that may use trial credit needs fresh trial authority before payment.
+    if (!isConfirmedOrdinaryProduct()) {
+      const trialReady = await freeTrial.refreshRemote();
+      if (!trialReady || !isCurrentCheckoutRoute(recoveryScope)) { confirming = false; return; }
     }
-    // Background polls retain the reviewed page; only a fresh authority read can authorize payment.
-    const trialReady = await freeTrial.refreshRemote();
-    if (!trialReady || !isCurrentCheckoutRoute(recoveryScope)) { confirming = false; return; }
+  }
+  if (trialCheckoutSource.value && !trialView.value.applied) {
+    confirming = false;
+    leaveTrialReview();
+    return;
   }
   if (trialQuoteUnavailable.value) { confirming = false; return; }
-  if (!totalStillConfirmed(confirmedAmount)
-      || (!freeTrial.hasPendingConversion() && (confirmedTrialApplied !== trialView.value.applied
+  if (!totalStillConfirmed(confirmedAmount) || reviewedTradein !== activeTradeinQuote.value
+      || (!hasLegacyTrialBalance() && (confirmedTrialApplied !== trialView.value.applied
         || confirmedTrialQuoteVersion !== trialView.value.quoteVersion))) {
     confirming = false;
     toast.warn(t.value.store.coTotalQuoteChanged);
@@ -1652,7 +2826,7 @@ async function onConfirmPay() {
     // Trial conversion is already a backend transaction (trial lock + wallet
     // debit + order creation). It must run before the ordinary order path so
     // the checkout cannot create a second, permanently pending order.
-    const recoveringTrial = freeTrial.hasPendingConversion();
+    const recoveringTrial = hasLegacyTrialBalance();
     if (trialQuote.applied || recoveringTrial) {
       const confirmationScope = captureCheckoutRoute();
       const p = product.value;
@@ -1671,13 +2845,14 @@ async function onConfirmPay() {
       }
       // A replay keeps the original payload and key, so this authorization covers the original amount, never a lower one.
       // Live quotes keep the <= rule. The server settles its current amount either way, within that ceiling.
-      const replay = freeTrial.pendingConversion();
+      const replay = freeTrial.pendingConversion(p.id);
       const originalAmount = replay?.amount ?? quotedTotal, originalVersion = replay ? replay.quoteVersion : trialQuote.quoteVersion;
       quotedTotal = originalAmount;
+      if (!replay && trialNeedsTopup.value) { confirming = false; return; }
       const paymentCurrent = () => isCurrentCheckoutRoute(confirmationScope) && (!!replay || (!trialQuoteScreenUnavailable.value
         && totalStillConfirmed(confirmedAmount) && confirmedTrialApplied === trialView.value.applied
         && confirmedTrialQuoteVersion === trialView.value.quoteVersion));
-      let conversion = await freeTrial.convert(p.id, originalAmount, originalVersion);
+      let conversion = await convertLegacyTrial(confirmationScope, originalAmount, originalVersion);
       if (conversion.reason === 'payment-required') {
         if (originalAmount !== confirmedAmount) {
           const copy = purchaseRecoveryCopy(locale.code);
@@ -1685,47 +2860,84 @@ async function onConfirmPay() {
             confirmLabel: copy.resume, cancelLabel: t.value.store.coCancel, icon: "warn", owner: dialogOwner });
           if (!accepted || !isCurrentCheckoutRoute(confirmationScope)) { confirming = false; return; }
         }
-        const authorized = await executeSelectedPurchase({amount:originalAmount,currency:'USDT',summary:p.name},
+        const password = replay ? { amount: originalAmount, currency: "USDT", summary: p.name } : trialPasswordContext(originalAmount, p.name);
+        const authorized = await executeSelectedPurchase(password,
           async authorization=>{
             if (!paymentCurrent()) return null;
-            return freeTrial.convert(p.id,originalAmount,originalVersion,authorization);
+            return convertLegacyTrial(confirmationScope, originalAmount, originalVersion, authorization);
           },
           paymentCurrent,
-          {kind:'TRIAL_CONVERT',payload:{productNo:p.id,expectedAmountUsdt:originalAmount,quoteVersion:originalVersion},
-            commandKey:()=>freeTrial.conversionPaymentKey(p.id,originalAmount,originalVersion),
-            parseReceipt:async raw=>{const receipt=parseTrialConvertReceipt(raw);const result=await freeTrial.convert(p.id,originalAmount,originalVersion);if(!result.ok||result.orderNo!==receipt.orderNo)throw new Error('TRIAL_CONVERT_RESULT_UNKNOWN');return result;}});
+          {kind:'TRIAL_CONVERT',claimNo: freeTrial.authorityClaimNo ?? undefined,payload:{productNo:p.id,expectedAmountUsdt:originalAmount,quoteVersion:originalVersion},
+            exactAmount: netPrice.value,
+            legacyTrialExpiry: trialOptions.claimNo === freeTrial.authorityClaimNo && trialOptions.current.status === 'unsupported',
+            topupHref: shortfall => checkoutTrialTopupHref(confirmationScope, freeTrial.authoritativeQuote?.amountUSD ?? originalAmount, shortfall),
+            walletOnly: !!replay,
+            checkCurrent: async method => {
+              if (!isCurrentCheckoutRoute(confirmationScope)) return "abandoned";
+              if (method === "WALLET") return paymentCurrent() ? "current" : "changed";
+              const ready = await freeTrial.refreshRemote();
+              if (!isCurrentCheckoutRoute(confirmationScope)) return "abandoned";
+              if (!ready || !paymentCurrent()) return "changed";
+              return trialDueBelowCent(exactTrialDue.value) || exactTrialDue.value === 0 ? "abandoned" : "current";
+            },
+            onTrialWalletRequired: () => {
+              if (paymentCurrent()) trialExternalWalletOnly.value = true;
+            },
+            parseReceipt: raw => ({ ok: true, orderNo: parseTrialConvertReceipt(raw).orderNo })}, !replay && trialWalletOnly.value);
         if (!authorized) { confirming=false; return; }
         conversion = authorized;
       }
       if (!isCurrentCheckoutRoute(confirmationScope)) { confirming = false; return; }
       confirming = false;
       if (!conversion.ok || !conversion.orderNo) {
+        if (conversion.reason === "refusal-readback") return;
         if (conversion.reason === "insufficient-funds") {
-          await offerWalletTopup(quotedTotal, confirmationScope);
+          if (!replay && trialWalletOnly.value) {
+            trialServerShortfall.value = true;
+            void refreshCheckoutWallet();
+          } else {
+            await offerWalletTopup(quotedTotal, confirmationScope);
+          }
         } else if (conversion.reason === "unknown" || (conversion.ok && !conversion.orderNo)) {
-          toast.warn(t.value.store.coRecoverOriginalOrder);
+          if (!pendingTrialPurchase.value) toast.warn(t.value.store.coRecoverOriginalOrder);
         } else if (conversion.reason === "storage-unavailable") {
           toast.error(t.value.errors.txNotSavedTitle, t.value.errors.txNotSavedMsg);
         } else {
-          toast.warn(conversion.reason === "quote-changed" ? t.value.store.coTrialQuoteChanged : t.value.tradein.errPurchaseFailed);
+          toast.warn(conversion.reason === "quote-changed" ? t.value.store.coTrialQuoteChanged : purchaseCopy.value.coPurchaseUnavailable);
           step.value = "select-payment";
         }
         return;
       }
-      orderId.value = conversion.orderNo;
-      // Replace checkout with the canonical order URL. A browser refresh now
-      // reloads the paid server order instead of reopening a fresh purchase.
-      navReplace({ url: `/pages/store/order-detail?id=${encodeURIComponent(conversion.orderNo)}&result=trial` });
+      await openTrialOrder(conversion.orderNo, confirmationScope);
       return;
     }
-    // Existing orders/conversions recover above before capacity can reject a
-    // fresh purchase, including a confirmation retained across page hide/show.
-    if (!createdCheckoutOrder.value && checkoutCapacityRequired.value && !remoteCapacityGate.canConfirm(Boolean(appliedTradeinView.value?.canonicalQuote))) {
-      confirming = false;
-      toast.warn(checkoutCapacityMessage.value);
+    // Refresh the placement hint before a fresh order, after recovering possible originals.
+    if (canPreviewPurchasePlacement.value) {
+      await retryCheckoutCapacity();
+      if (!isCurrentCheckoutRoute(recoveryScope) || step.value !== "confirm") return;
+      if (!totalStillConfirmed(confirmedAmount) || confirmedTrialApplied !== trialView.value.applied
+          || confirmedTrialQuoteVersion !== trialView.value.quoteVersion || hasLegacyTrialBalance()) {
+        toast.warn(t.value.store.coTotalQuoteChanged);
+        step.value = "select-payment";
+        return;
+      }
+    }
+    if (checkoutOutOfStock.value) { step.value = "select-payment"; return; }
+    if (checkoutCapacityBlocked.value) {
       step.value = "select-payment";
-      if (!remoteCapacityGate.pending && !remoteCapacityGate.decision) void retryCheckoutCapacity();
       return;
+    }
+    // The device goes to inventory at the capacity just re-read (the full-slots note): the user confirms before the
+    // order is created (PRD §7.3), and the total must still be the one they tapped.
+    if (checkoutFullSlots.value) {
+      const accepted = await confirmInventoryPlacement(t.value, { count: 1, full: true }, "order", dialogOwner);
+      if (!accepted || !isCurrentCheckoutRoute(recoveryScope) || step.value !== "confirm") { confirming = false; return; }
+      if (!totalStillConfirmed(confirmedAmount)) {
+        confirming = false;
+        toast.warn(t.value.store.coTotalQuoteChanged);
+        step.value = "select-payment";
+        return;
+      }
     }
     await submitRemoteOrder();
     return;
@@ -1814,7 +3026,7 @@ async function openChainSession(): Promise<boolean> {
     const dropOld = await confirm({
       title: t.value.store.pendingCollisionTitle,
       message: fmt(t.value.store.pendingCollisionBody, {
-        name: getProduct(existing.productId)?.name ?? existing.productId,
+        name: productDisplayName(existing.productId, t.value.headerTitles.storeProduct),
         amount: formatAmount(existing.amountUsdt),
         left: formatCountdown(pending.secondsLeft(existing)),
       }),
@@ -1912,59 +3124,173 @@ function releaseSessionOnLeave() {
   }
 }
 
-function requestCheckoutBack() {
-  if (promotionRoute.value) { promotionCheckout.value?.back(); return; }
-  if (paymentSheetOpen.value) { closePaymentSheet(); return; }
-  void cancelCheckout();
+const originalExternalPaying = computed(() => {
+  const created = createdCheckoutOrder.value;
+  if (!created || settledResultReplay.value) return false;
+  return !!unfinishedOrderPayment(created.orderNo);
+});
+
+function originalCheckoutAwaitingPayment(): boolean {
+  const created = createdCheckoutOrder.value;
+  if (!created || settledResultReplay.value || created.paymentStatus !== 'PENDING'
+      || pendingCheckoutCreate.value || originalCheckoutClosed.value || originalExternalPaying.value) return false;
+  if (cancelBlockedPayment.value?.orderNo === created.orderNo) return false;
+  const original = orders.getById(created.orderNo);
+  if (original && original.status !== 'placed') return false;
+  try {
+    return !readOrderAction(app.accountKey, created.orderNo);
+  } catch {
+    return false;
+  }
 }
-async function recoverCheckoutCreation() {
+
+function canConfirmCheckoutLeave(): boolean {
+  if (checkoutBackApproved || !pageAlive || !pageVisible || !isTopCheckoutPage()
+      || purchasePayment.state.open || paymentSheetOpen.value) return false;
+  if (promotionRoute.value) return promotionCheckout.value?.canConfirmLeave() === true;
+  return !confirming && !paymentFlowBusy.value && !checkoutLeaving.value && originalCheckoutAwaitingPayment();
+}
+
+async function showCancelPaymentRefusal(orderNo: string, summary: string) {
+  const target = { orderNo, summary };
+  cancelBlockedPayment.value = target;
+  const scope = captureCheckoutRoute();
+  const current = () => isCurrentCheckoutRoute(scope) && cancelBlockedPayment.value === target;
+  await discoverOrderPayment(scope.accountKey, orderNo, summary, current);
+  if (current()) cancelBlockedOpen.value = true;
+}
+
+async function resumeBlockedPayment() {
+  const target = cancelBlockedPayment.value;
+  if (!target || purchasePayment.state.open) return;
+  const scope = captureCheckoutRoute();
+  const current = () => isCurrentCheckoutRoute(scope) && cancelBlockedPayment.value === target;
+  let payment = pendingOrderPayment(scope.accountKey, target.orderNo, true);
+  if (!payment) {
+    await discoverOrderPayment(scope.accountKey, target.orderNo, target.summary, current);
+    payment = pendingOrderPayment(scope.accountKey, target.orderNo, true);
+  }
+  if (!current()) return;
+  cancelBlockedOpen.value = !payment;
+  if (payment) void purchasePayment.resume(payment);
+}
+
+function leaveCheckout() {
+  checkoutBackApproved = true;
+  promotionCheckout.value?.approveBack();
+  navBack(checkoutBackHref.value);
+}
+
+function leaveKeepBack() {
+  if (!leaveKeepOpen.value) return;
+  leaveKeepOpen.value = false;
+  leaveCheckout();
+}
+
+async function leaveKeepCancel() {
+  if (!leaveKeepOpen.value) return;
+  leaveKeepOpen.value = false;
+  if (!canConfirmCheckoutLeave()) return;
+  if (promotionRoute.value) {
+    if (await promotionCheckout.value?.cancelForLeave()) leaveCheckout();
+  } else {
+    await cancelCheckout('confirmed-leave');
+  }
+}
+
+function requestCheckoutBack() {
+  if (purchasePayment.state.open) return;
+  if (paymentSheetOpen.value) { closePaymentSheet(); return; }
+  if (leaveKeepOpen.value) { leaveKeepBack(); return; }
+  if (canConfirmCheckoutLeave()) { leaveKeepOpen.value = true; return; }
+  if (promotionRoute.value) { promotionCheckout.value?.back(); return; }
+  if (checkoutLeaving.value || paymentFlowBusy.value || confirming) return;
+  const created = createdCheckoutOrder.value;
+  if (created && !originalCheckoutClosed.value) {
+    try {
+      if (readOrderAction(app.accountKey, created.orderNo)?.kind === 'cancel') {
+        void cancelCheckout('resume-cancel');
+        return;
+      }
+    } catch { /* An unreadable command stays with the original order. */ }
+  }
+  leaveCheckout();
+}
+// A closed original: its detail (where 再买一台 starts a new purchase), or the order list when the order is not found.
+function openClosedOriginal() {
+  const orderNo = createdCheckoutOrder.value?.orderNo;
+  void navTo(originalCheckoutClosed.value === 'missing' || !orderNo ? '/pages/store/orders' : '/pages/store/order-detail?id=' + encodeURIComponent(orderNo));
+}
+function reviewChangedOrderAmount() {
+  step.value = 'select-payment';
+  toast.warn(t.value.store.coTotalQuoteChanged);
+  refreshVisibleCheckout(true, 'read-only');
+  void voucher.refreshRemote();
+}
+
+async function retryOriginalCheckout() {
+  if (serverOrderRecovery.value || checkoutLeaving.value) return;
+  if (originalOrderNavigationFailed.value) {
+    await initializeCheckout(beginCheckoutRoute());
+    return;
+  }
   const pendingCreate = pendingCheckoutCreate.value;
-  if (!pendingCreate || checkoutLeaving.value) return;
+  if (!pendingCreate || !canResubmitPendingCreate.value || !isConfirmedOrdinaryProduct()) return;
   const scope = captureCheckoutRoute();
   const attempt = ++checkoutLeaveAttempt;
   checkoutLeaving.value = true;
+  pendingCreateReplayBusy.value = true;
   try {
-    const created = await orderApi.create(pendingCreate.request);
+    // A submitted replay is uncertain again until the server confirms its result.
+    confirmedMissingCreateKey.value = null;
+    const created = await orderApi.create(checkoutCreateRequest(pendingCreate));
     if (!isCurrentCheckoutRoute(scope)) return;
     rememberCheckoutOrder(scope.accountKey, { productNo: scope.productNo, orderNo: created.orderNo, intent: pendingCreate.intent, commandKey: pendingCreate.request.idempotencyKey });
     createdCheckoutOrder.value = created;
     orderId.value = created.orderNo;
     forgetCheckoutCreate(scope.accountKey, pendingCreate);
     pendingCheckoutCreate.value = null;
-    await navReplace(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`);
-  } catch {
-    if (isCurrentCheckoutRoute(scope)) toast.warn(t.value.store.coRecoverOriginalOrder);
+    await navigateOriginalCheckoutOrder(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`, scope);
+  } catch (error) {
+    if (!isCurrentCheckoutRoute(scope)) return;
+    if (isApiRefusal(error, 409, 'ORDER_AMOUNT_CHANGED')) {
+      retireRemoteOrderKey(pendingCreate.intent, scope.accountKey, pendingCreate.request.idempotencyKey);
+      forgetCheckoutCreate(scope.accountKey, pendingCreate);
+      pendingCheckoutCreate.value = null;
+      reviewChangedOrderAmount();
+    } else toast.warn(t.value.store.coPendingCreateTitle);
   } finally {
-    if (attempt === checkoutLeaveAttempt) checkoutLeaving.value = false;
+    if (attempt === checkoutLeaveAttempt) {
+      pendingCreateReplayBusy.value = false;
+      checkoutLeaving.value = false;
+    }
   }
 }
-async function cancelCheckout() {
+async function cancelCheckout(intent: CheckoutLeaveIntent) {
+  const explicitLeave = intent === 'confirmed-leave';
   if (checkoutLeaving.value || paymentFlowBusy.value || confirming) return;
-  let original = createdCheckoutOrder.value;
+  const created = createdCheckoutOrder.value;
+  if (!created || settledResultReplay.value) {
+    // Keep the unresolved create command for explicit recovery on the next visit.
+    navBack(checkoutBackHref.value);
+    return;
+  }
   const scope = captureCheckoutRoute();
   const attempt = ++checkoutLeaveAttempt;
   checkoutLeaving.value = true;
-  checkoutLeaveError.value = '';
+  let leaveError = '';
   try {
-    const pendingCreate = pendingCheckoutCreate.value ?? readCheckoutCreate(scope.accountKey, scope.productNo);
-    if ((!original && !pendingCreate) || settledResultReplay.value) { navBack(checkoutBackHref.value); return; }
-    pendingCheckoutCreate.value = pendingCreate;
-    if (!original && pendingCreate) {
-      // The existing API has no create-command GET. Replay only the exact
-      // persisted creation key/payload, then cancel that original order.
-      original = await orderApi.create(pendingCreate.request);
-      if (!isCurrentCheckoutRoute(scope)) return;
-      createdCheckoutOrder.value = original;
-      rememberCheckoutOrder(scope.accountKey, { productNo: scope.productNo, orderNo: original.orderNo, intent: pendingCreate.intent, commandKey: pendingCreate.request.idempotencyKey });
-      forgetCheckoutCreate(scope.accountKey, pendingCreate);
-      pendingCheckoutCreate.value = null;
-    }
-    const created = original;
-    if (!created) return;
     const action = readOrderAction(scope.accountKey, created.orderNo);
     // A bank or USDT payment already started cannot be cancelled (ORDER_EXTERNAL_PAYMENT_IN_PROGRESS): back leaves the
     // order as it is, the payment bar keeps it in reach, and an unpaid one closes at its deadline.
-    if (action?.kind === 'pay' && action.paymentMethod === 'EXTERNAL') { navBack(checkoutBackHref.value); return; }
+    if ((action?.kind === 'pay' && action.paymentMethod === 'EXTERNAL') || pendingOrderPayment(scope.accountKey, created.orderNo)
+        || cancelBlockedPayment.value?.orderNo === created.orderNo) {
+      leaveCheckout();
+      return;
+    }
+    // Only an existing command needs reconciliation on back. A fresh cancellation needs an explicit choice.
+    if (intent === 'resume-cancel' && action?.kind !== 'cancel') { leaveCheckout(); return; }
+    if (explicitLeave && action?.kind === 'pay') return;
     let unseenPaymentKey: string | null = null;
     if (action?.kind === 'pay') {
       const outcome = await readPaymentCommand(apiClient, 'order-pay', action.key);
@@ -1986,47 +3312,62 @@ async function cancelCheckout() {
     if (order.status !== 'cancelled' && order.status !== 'expired') {
       if (order.status !== 'placed') throw new Error('ORIGINAL_ORDER_COMMAND_UNRESOLVED');
       if (unseenPaymentKey) clearOrderAction(scope.accountKey, created.orderNo, unseenPaymentKey, false);
+      // After an ambiguous response, the explicit retry only reads the original until its state is settled.
+      if (explicitLeave && action?.kind === 'cancel') throw new Error('ORDER_CANCELLATION_UNCONFIRMED');
+      if (intent === 'resume-cancel' && readOrderAction(scope.accountKey, created.orderNo)?.key !== action?.key) { leaveCheckout(); return; }
       const cancellation = beginOrderAction(scope.accountKey, 'cancel', created.orderNo, null);
-      const cancelled = await orders.cancelOrderRemote(created.orderNo);
+      const outcome = await orders.cancelOrderRemoteResult(created.orderNo);
       if (!isCurrentCheckoutRoute(scope)) return;
-      if (!cancelled) {
+      if (outcome === 'payment-in-progress') {
+        const latest = await orders.ensureRemoteOrder(created.orderNo).catch(() => undefined);
+        if (!isCurrentCheckoutRoute(scope)) return;
+        if (latest && ['paid', 'provisioning', 'activated', 'inventory', 'provisioning_failed'].includes(latest.status)) {
+          orderId.value = latest.id;
+          presentSettledPurchase(false);
+          return;
+        }
+        await showCancelPaymentRefusal(order.id, order.productName);
+        return;
+      }
+      if (outcome !== 'cancelled') {
         const latest = orders.orders.find(item => item.id === created.orderNo);
         if (latest?.status === 'activated' || latest?.status === 'inventory') {
           clearOrderAction(scope.accountKey, created.orderNo, cancellation.key);
           orderId.value = created.orderNo; presentSettledPurchase(false); return;
         }
-        throw new Error('ORDER_CANCELLATION_UNCONFIRMED');
+        if (latest?.status !== 'expired') throw new Error('ORDER_CANCELLATION_UNCONFIRMED');
       }
       clearOrderAction(scope.accountKey, created.orderNo, cancellation.key);
-    } else if (unseenPaymentKey) clearOrderAction(scope.accountKey, created.orderNo, unseenPaymentKey, false);
+    } else {
+      const settledKey = action?.kind === 'cancel' ? action.key : unseenPaymentKey;
+      if (settledKey) clearOrderAction(scope.accountKey, created.orderNo, settledKey, false);
+    }
     forgetCheckoutOrder(scope.accountKey, scope.productNo, created.orderNo);
     retireRemoteOrderKey();
     createdCheckoutOrder.value = null;
-    navBack(checkoutBackHref.value);
-  } catch (error) {
-    if (!original && pendingCheckoutCreate.value && isCurrentCheckoutRoute(scope) && isSettledRejection(error)) {
-      const pendingCreate = pendingCheckoutCreate.value;
-      forgetCheckoutCreate(scope.accountKey, pendingCreate);
-      releaseAccountCommandKey(REMOTE_CHECKOUT_COMMANDS_KEY, scope.accountKey, pendingCreate.intent, pendingCreate.request.idempotencyKey);
-      pendingCheckoutCreate.value = null;
-      navBack(checkoutBackHref.value);
-      return;
-    }
-    if (isCurrentCheckoutRoute(scope)) checkoutLeaveError.value = t.value.orders.resultReadback;
+    leaveCheckout();
+  } catch {
+    leaveError = t.value.orders.resultReadback;
+    checkoutLeaveRetry = intent;
   } finally {
     // Hiding invalidates route writes, but must still release this attempt's UI.
-    if (attempt === checkoutLeaveAttempt) checkoutLeaving.value = false;
+    if (attempt === checkoutLeaveAttempt) {
+      if (isCurrentCheckoutRoute(scope)) {
+        paymentBlocked.value = '';
+        checkoutLeaveError.value = leaveError;
+      }
+      checkoutLeaving.value = false;
+    }
   }
 }
 
 function canIncreaseCheckoutQuantity(): boolean {
   if(voucherSelecting.value)return false;
-  if(app.remoteSlotsUsed != null && app.slotCap - app.remoteSlotsUsed < 2)return false;
   return pageAlive && pageVisible && quantityReady.value && checkoutRouteInitialized && !activeCheckoutLoad
     && !promotionRoute.value && !!product.value && !purchaseUnavailable.value
     && (step.value === 'select-payment' || step.value === 'confirm')
     && !quantitySwitching.value && !confirming && !purchaseConfirmationOpen && dialogsOpen === 0
-    && !trialCheckoutSource && !trialConversionMode.value && !appliedTradeinView.value
+    && !trialCheckoutSource.value && !trialConversionMode.value && !appliedTradeinView.value
     && !reAddingTradein.value && !remoteTradeinRecoveryRequired.value
     && !activeSession.value && !resumeSessionId && !orderId.value
     && !remoteOrderFailure.value && !receiptWriteFailure.value && !pendingCheckoutCreate.value;
@@ -2070,15 +3411,15 @@ function remoteOrderKey(): string {
   return acquireAccountCommandKey(REMOTE_CHECKOUT_COMMANDS_KEY, accountKey, intent, "h7-order");
 }
 
-function retireRemoteOrderKey(): void {
-  const intent = remoteOrderIntent();
-  const accountKey = orders.currentAccountKey();
-  const persisted = readAccountRow<RemoteCheckoutCommands>(REMOTE_CHECKOUT_COMMANDS_KEY, accountKey);
-  if (persisted?.commands?.[intent]) {
+function retireRemoteOrderKey(intent = remoteOrderIntent(), accountKey = orders.currentAccountKey(), expectedKey?: string): void {
+  const persisted = readAccountRow<RemoteCheckoutCommands>(REMOTE_CHECKOUT_COMMANDS_KEY, accountKey, expectedKey !== undefined);
+  const storedKey = persisted?.commands?.[intent];
+  if (persisted?.commands && storedKey && (expectedKey === undefined || storedKey === expectedKey)) {
     const commands = { ...persisted.commands };
     delete commands[intent];
     // persist-verdict-ok: 退役旧键失败只会让下一次同 intent 复用旧键(服务端幂等回同一单),不铸新单
-    writeAccountRow<RemoteCheckoutCommands>(REMOTE_CHECKOUT_COMMANDS_KEY, accountKey, { commands });
+    const saved = writeAccountRow<RemoteCheckoutCommands>(REMOTE_CHECKOUT_COMMANDS_KEY, accountKey, { commands });
+    if (expectedKey !== undefined && !saved) throw new Error("ACCOUNT_COMMAND_STORAGE_UNAVAILABLE");
   }
   remoteOrderCommandKey.clear();
 }
@@ -2106,23 +3447,18 @@ function rejectRemoteTradein(accountKey: string, recovery: CheckoutTradeinRecove
 }
 
 async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissionScope: CheckoutRouteScope, options: {
-  newSubmission?: boolean; retainRecovery?: boolean; current?: () => boolean;
+  newSubmission?: boolean; retainRecovery?: boolean; readOnly?: boolean; current?: () => boolean;
 } = {}): Promise<CanonicalTradeinResult> {
-  const { newSubmission = false, retainRecovery = false } = options;
+  const { newSubmission = false, retainRecovery = false, readOnly = false } = options;
   const scopeIsCurrent = options.current ?? (() => isCurrentCheckoutRoute(submissionScope));
   const reviewedQuote = { ...recovery.tradeinQuote };
   const authorizationIsCurrent = () => {
     if (!scopeIsCurrent()) return false;
     if (!newSubmission) return true;
-    const current = appliedTradeinView.value?.canonicalQuote;
-    return !!current && current.sourceDeviceId === reviewedQuote.sourceDeviceId
-      && current.sourceRowVersion === reviewedQuote.sourceRowVersion
-      && current.targetProductNo === reviewedQuote.targetProductNo
-      && current.targetDeviceStatus === reviewedQuote.targetDeviceStatus
-      && current.payableUsdt === reviewedQuote.payableUsdt
-      && current.discountUsdt === reviewedQuote.discountUsdt;
+    const current = activeTradeinQuote.value;
+    return !!current && sameTradeinTerms(reviewedQuote, current);
   };
-  const expectedActive = recovery.tradeinQuote.targetDeviceStatus === "ACTIVE";
+  const knownTargetStatus = hasKnownCheckoutTradeinStatus(reviewedQuote);
   const key = recovery.commandKey.replace("h7-order:", "e3-tradein:");
   const markCommandSubmitted = () => {
     if (!authorizationIsCurrent()) throw new Error('CHECKOUT_ACCOUNT_CHANGED');
@@ -2130,7 +3466,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
     rememberCheckoutOrder(submissionScope.accountKey, recovery);
     return key;
   };
-  let recoveredResult = recovery.tradeinResult;
+  let recoveredResult = knownTargetStatus ? recovery.tradeinResult : undefined;
   if (!newSubmission && !recoveredResult) {
     if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
     const result = await readPaymentCommand(apiClient, 'trade-in', key);
@@ -2139,25 +3475,38 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
       rejectRemoteTradein(submissionScope.accountKey, recovery, key, result.message);
     }
     if (result.status === 'SUCCEEDED') recoveredResult = parseCanonicalTradeinResult(result.receipt);
-    else if (result.status === 'NOT_SEEN' && result.canResumeSameKey
+    // A passive read may confirm a prior command, but only an entry or user action can resume it.
+    else if (knownTargetStatus && !readOnly && result.status === 'NOT_SEEN' && result.canResumeSameKey
         && recovery.tradeinCommandSubmitted === false && !hasTradeinPurchaseIntent(submissionScope.accountKey, key)) {
       remoteTradeinRecoveryError.value = false;
     }
     else throw new Error('PAYMENT_RESULT_UNRESOLVED');
   }
+  if (!knownTargetStatus && !recoveredResult) throw new Error('PAYMENT_RESULT_UNRESOLVED');
+  const verifiedTargetStatus = knownTargetStatus ? reviewedQuote.targetDeviceStatus : recoveredResult?.targetDeviceStatus;
+  const expectedActive = verifiedTargetStatus == null ? null : verifiedTargetStatus === "ACTIVE";
   return completeVerifiedMutation({
         submit: async () => {
           if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
           remoteTradeinRecoveryRequired.value = true;
           if (recoveredResult) return recoveredResult;
           let submitted: CanonicalTradeinResult | null = null;
-          const summary = reviewedQuote.targetProductName || t.value.store.coConfirmPurchase;
-          const paid = await executeSelectedPurchase({amount:recovery.tradeinQuote.payableUsdt,currency:'USDT',summary},
+          const summary = productDisplayName(reviewedQuote.targetProductNo, t.value.headerTitles.storeProduct, reviewedQuote.targetProductName);
+          const paid = await executeSelectedPurchase({amount:recovery.tradeinQuote.payableUsdt,currency:'USDT',summary,precision:6},
             async authorization=>{
               if (!authorizationIsCurrent()) return null;
               try {
                 return await deviceE3Api.submit(recovery.tradeinQuote.sourceDeviceId,recovery.productNo,markCommandSubmitted(),recovery.tradeinQuote,authorization);
               } catch (error) {
+                if (newSubmission && scopeIsCurrent() && (isApiRefusal(error, 409, "TRADEIN_QUOTE_CHANGED")
+                    || isApiRefusal(error, 409, "TRADEIN_SOURCE_VERSION_CONFLICT"))) {
+                  finishCheckoutTradein(submissionScope.accountKey, recovery);
+                  resetRejectedTradein(recovery, false);
+                  retireRemoteOrderKey();
+                  const current = activeTradeinQuote.value;
+                  if (current) await refreshAppliedTradeinQuote(submissionScope, current).catch(() => null);
+                  throw new Error("PAYMENT_CANCELLED");
+                }
                 if (scopeIsCurrent() && (tradeinPaymentRejection(error) || isApiRefusal(error, 503, TRADEIN_RUNTIME_RECOVERING))) {
                   rejectRemoteTradein(submissionScope.accountKey, recovery, key, asApiError(error).message);
                 }
@@ -2166,7 +3515,11 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
             },authorizationIsCurrent,
             {kind:'TRADE_IN',payload:{sourceDeviceId:reviewedQuote.sourceDeviceId,expectedSourceVersion:reviewedQuote.sourceRowVersion,targetProductNo:recovery.productNo,expectedPayableUsdt:reviewedQuote.payableUsdt,expectedDiscountUsdt:reviewedQuote.discountUsdt},
               commandKey:markCommandSubmitted,tradeinKey:key,
-              onReplacementRefused: () => { if (scopeIsCurrent()) resetRejectedTradein(recovery, true); },
+              onReplacementRefused: reason => {
+                if (!scopeIsCurrent()) return;
+                resetRejectedTradein(recovery, true);
+                checkoutCapacityTradeinRejection.value = reason;
+              },
               parseReceipt:parseCanonicalTradeinResult});
           if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
           if (!paid) {
@@ -2206,13 +3559,14 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
         },
         verifyOrder(submitted, persisted) {
           if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
+          const active = expectedActive ?? persisted?.canonicalStatus === "activated";
           if (!persisted || persisted.tradeinNo !== submitted.tradeinNo
               || persisted.sourceDeviceId !== submitted.sourceDeviceId
               || persisted.targetDeviceId !== submitted.targetDeviceId
-              || persisted.canonicalStatus !== (expectedActive ? "activated" : "inventory")
+              || persisted.canonicalStatus !== (active ? "activated" : "inventory")
               || persisted.paymentStatus.toUpperCase() !== "PAID"
               || persisted.orderStatus.toUpperCase() !== "COMPLETED"
-              || persisted.activationStatus.toUpperCase() !== (expectedActive ? "ACTIVATED" : "INVENTORY")
+              || persisted.activationStatus.toUpperCase() !== (active ? "ACTIVATED" : "INVENTORY")
               || typeof persisted.amountUsdt !== "number"
               || Math.abs(persisted.amountUsdt - purchasePrincipalUsdt(submitted)) > 0.000001
               || Math.abs(persisted.discountUsdt - submitted.discountUsdt) > 0.000001) {
@@ -2253,8 +3607,8 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
       });
 }
 
-async function resumePendingRemoteTradein(scope: CheckoutRouteScope, navigate = false, foregroundOnly = false): Promise<boolean> {
-  const current = () => isCurrentCheckoutRoute(scope) && (!foregroundOnly || foregroundReadAllowed());
+async function resumePendingRemoteTradein(scope: CheckoutRouteScope, { navigate = false, readOnly = false } = {}): Promise<boolean> {
+  const current = () => isCurrentCheckoutRoute(scope) && (!readOnly || foregroundReadAllowed());
   if (!remoteApiEnabled || !current()) return false;
   let recovery: CheckoutTradeinRecovery | null;
   try { recovery = readCheckoutTradein(scope.accountKey, scope.productNo); }
@@ -2265,7 +3619,8 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope, navigate = 
   }
   if (!recovery) return false;
   const key = recovery.commandKey.replace("h7-order:", "e3-tradein:");
-  const refused = refusedPurchasePayment(scope.accountKey, key);
+  const statusKnown = hasKnownCheckoutTradeinStatus(recovery.tradeinQuote);
+  const refused = statusKnown && refusedPurchasePayment(scope.accountKey, key);
   if (refused) {
     remoteTradeinRecoveryRequired.value = false;
     remoteTradeinRecoveryError.value = false;
@@ -2277,7 +3632,7 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope, navigate = 
   if (remoteTradeinRecoveryBusy.value) return true;
   remoteTradeinRecoveryBusy.value = true;
   try {
-    const tracking = prepareTradeinPaymentRecovery(scope.accountKey, key, recovery.tradeinCommandSubmitted === false);
+    const tracking = readOnly || !statusKnown ? null : prepareTradeinPaymentRecovery(scope.accountKey, key, recovery.tradeinCommandSubmitted === false);
     if (tracking) {
       await tracking;
       if (!current()) return true;
@@ -2286,7 +3641,7 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope, navigate = 
       if (stored.commandKey !== recovery.commandKey) return true;
       recovery = stored;
     }
-    const result = await completeRemoteTradein(recovery, scope, { retainRecovery: navigate, current });
+    const result = await completeRemoteTradein(recovery, scope, { retainRecovery: navigate, readOnly, current });
     if (navigate && current()) {
       const navigated = await navReplace(`/pages/store/order-detail?id=${encodeURIComponent(result.orderNo)}`);
       if (navigated && isCurrentAccountScope({ accountKey: scope.accountKey, epoch: scope.accountEpoch })) {
@@ -2305,9 +3660,9 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope, navigate = 
         step.value = 'select-payment';
         if (!ordinaryCheckoutInitialized.value) {
           if (activeCheckoutLoad) return false;
-          // A new scope lets initialization run the original-order check without joining this recovery.
+          // Release this recovery before reloading the ordinary checkout.
           remoteTradeinRecoveryBusy.value = false;
-          await initializeCheckout(beginCheckoutRoute());
+          await initializeCheckout(beginCheckoutRoute(), readOnly ? "read-only" : "entry");
           return true;
         }
         await retryCheckoutCapacity();
@@ -2319,21 +3674,96 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope, navigate = 
   return true;
 }
 
+async function navigateOriginalCheckoutOrder(url: string, scope: CheckoutRouteScope): Promise<boolean> {
+  if (!isCurrentCheckoutRoute(scope)) return false;
+  const navigated = await navReplace(url);
+  if (isCurrentCheckoutRoute(scope)) originalOrderNavigationFailed.value = !navigated;
+  return navigated;
+}
+
+async function readPendingCheckoutCreate() {
+  const pending = pendingCheckoutCreate.value;
+  const pointer = pendingCreatePointer.value;
+  const scope = captureCheckoutRoute();
+  if ((!pending && !pointer) || !isCurrentCheckoutRoute(scope) || !isTopCheckoutPage() || !foregroundReadAllowed()) return;
+  const result = await orderApi.createCommand(pending?.request.idempotencyKey ?? pointer!.commandKey);
+  if (!pending) {
+    if (!pointer || pendingCreatePointer.value !== pointer || !isCurrentCheckoutRoute(scope)
+        || !isTopCheckoutPage() || !foregroundReadAllowed()) return;
+    if (result.status === "SUCCEEDED" && result.orderNo === pointer.orderNo) {
+      pendingCreatePointer.value = null;
+      pendingCreateFound.value = true;
+      await navigateOriginalCheckoutOrder(`/pages/store/order-detail?id=${encodeURIComponent(result.orderNo)}&readback=1`, scope);
+    } else if (result.status === "FAILED" || result.status === "NOT_FOUND") pendingCreatePointer.value = null;
+    return;
+  }
+  if (!isCurrentCheckoutRoute(scope) || !isTopCheckoutPage() || !foregroundReadAllowed()
+      || pendingCheckoutCreate.value?.request.idempotencyKey !== pending.request.idempotencyKey) return;
+  if (result.status === 'NOT_FOUND') {
+    // Release the pending screen while retaining the original payload and key for the next explicit confirm.
+    confirmedMissingCreateKey.value = pending.request.idempotencyKey;
+    step.value = 'select-payment';
+    const reviewScope = ordinaryCheckoutInitialized.value ? scope : beginCheckoutRoute();
+    if (!ordinaryCheckoutInitialized.value) await initializeCheckout(reviewScope, "read-only");
+    if (isCurrentCheckoutRoute(reviewScope) && !canResubmitPendingCreate.value) toast.info(t.value.store.coPendingCreateNotFound);
+  } else if (result.status === 'FAILED') {
+    // The active key can be released while the original request still owns the B60 readback.
+    retireRemoteOrderKey(pending.intent, scope.accountKey, pending.request.idempotencyKey);
+    if (!completeFailedCheckoutCreate(scope.accountKey, pending, result)) {
+      pendingCheckoutCreate.value = readCheckoutCreate(scope.accountKey, scope.productNo);
+      if (!pendingCreateUnresolved.value) await initializeCheckout(beginCheckoutRoute(), "read-only");
+      return;
+    }
+    pendingCheckoutCreate.value = null;
+    step.value = 'select-payment';
+    const failure = new ApiError({ kind: 'http', status: result.code, code: result.code, message: result.message });
+    if (isApiRefusal(failure, 409, 'ORDER_AMOUNT_CHANGED')) {
+      reviewChangedOrderAmount();
+      return;
+    }
+    const outOfStock = isApiRefusal(failure, 409, 'PRODUCT_OUT_OF_STOCK');
+    recoveredCreateRefusal.value = !ordinaryCheckoutInitialized.value;
+    if (outOfStock) checkoutStockRefused.value = true;
+    const reason = outOfStock ? t.value.store.temporarilyOutOfStock
+      : isApiRefusal(failure, 409, 'F4B_MONTHLY_QUOTA_EXHAUSTED') ? t.value.store.purchaseMonthlyQuotaDepleted
+      : isApiRefusal(failure, 409, 'PURCHASE_GATE_SOLD_OUT')
+      ? t.value.store.purchaseEligibilityQuotaDepleted
+      : isApiRefusal(failure, 403, 'PURCHASE_GATE_NOT_MET', 'PURCHASE_GATE_SOLD_OUT')
+        || isApiRefusal(failure, 409, 'PURCHASE_GATE_NOT_MET', 'F4B_REQUIREMENTS_NOT_MET')
+        ? t.value.store.coCapacityPurchaseConditions
+        : isApiRefusal(failure, 404, 'PRODUCT_NOT_AVAILABLE')
+          ? t.value.store.coCapacityProductUnavailable
+          : orderPaymentRejection(failure, locale.code) ?? t.value.tradein.errPurchaseFailed;
+    toast.warn(reason);
+    if (!ordinaryCheckoutInitialized.value) await initializeCheckout(beginCheckoutRoute(), "read-only");
+  } else if (result.status === 'SUCCEEDED') {
+    rememberCheckoutOrder(scope.accountKey, { productNo: scope.productNo, orderNo: result.orderNo,
+      intent: pending.intent, commandKey: pending.request.idempotencyKey });
+    forgetCheckoutCreate(scope.accountKey, pending);
+    pendingCheckoutCreate.value = null;
+    pendingCreateFound.value = true;
+    await navigateOriginalCheckoutOrder(`/pages/store/order-detail?id=${encodeURIComponent(result.orderNo)}&readback=1`, scope);
+  }
+}
+
 function resumeServerOrder(routeScope = captureCheckoutRoute()): Promise<boolean> {
   if (!remoteApiEnabled || !isCurrentCheckoutRoute(routeScope)) return Promise.resolve(false);
   pendingCheckoutCreate.value = readCheckoutCreate(routeScope.accountKey, routeScope.productNo);
-  // Unknown creation is an original-command recovery screen, before any new
-  // catalogue/stock/eligibility gate. Recovery requires an explicit user action.
-  if (pendingCheckoutCreate.value) return Promise.resolve(true);
+  if (pendingCheckoutCreate.value) return Promise.resolve(pendingCreateUnresolved.value);
   const key = JSON.stringify([routeScope.accountKey, routeScope.accountEpoch, routeScope.productNo, routeScope.generation]);
   if (serverOrderRecovery.value?.key === key) return serverOrderRecovery.value.promise;
-  const promise = resumePendingRemoteTradein(routeScope, true).then(recovered => recovered ? true : recoverCheckoutOrder(routeScope.accountKey, routeScope.productNo, {
-    list: orderApi.list,
-    isCurrent: () => isCurrentCheckoutRoute(routeScope),
-    isCurrentAccount: () => isCurrentAccountScope({ accountKey: routeScope.accountKey, epoch: routeScope.accountEpoch }),
-    navigate: (url) => isCurrentCheckoutRoute(routeScope) ? navReplace(url) : Promise.resolve(false),
-  })).then(recovered => recovered || (isCurrentCheckoutRoute(routeScope) && recoverCapacityBeforePurchase([routeScope.productNo])))
-    .finally(() => { if (serverOrderRecovery.value?.key === key) serverOrderRecovery.value = null; });
+  const promise = (async () => {
+    if (await resumePendingRemoteTradein(routeScope, { navigate: true })) return true;
+    const result = await recoverCheckoutOrder(routeScope.accountKey, routeScope.productNo, {
+      list: orderApi.list,
+      isCurrent: () => isCurrentCheckoutRoute(routeScope),
+      isCurrentAccount: () => isCurrentAccountScope({ accountKey: routeScope.accountKey, epoch: routeScope.accountEpoch }),
+      navigate: (url) => isCurrentCheckoutRoute(routeScope) ? navReplace(url) : Promise.resolve(false),
+    });
+    if (!isCurrentCheckoutRoute(routeScope)) return true;
+    originalOrderNavigationFailed.value = result === "navigation-failed";
+    return result !== "absent" || recoverCapacityBeforePurchase([routeScope.productNo]);
+  })().finally(() => { if (serverOrderRecovery.value?.key === key) serverOrderRecovery.value = null; });
   serverOrderRecovery.value = { key, promise };
   return promise;
 }
@@ -2354,20 +3784,29 @@ async function offerWalletTopup(requiredUsdt: number, routeScope = captureChecko
     owner: dialogOwner,
   });
   dialogsOpen = Math.max(0, dialogsOpen - 1);
-  if (accepted && isCurrentCheckoutRoute(routeScope)) navTo("/pages/me/wallet-topup");
+  if (!accepted || !isCurrentCheckoutRoute(routeScope)) return;
+  const trialAmount = trialReviewQuote.value?.amountUSD ?? freeTrial.authoritativeQuote?.amountUSD ?? requiredUsdt;
+  const shortfall = Math.max(0, Math.round(trialAmount * 1_000_000) - Math.round(app.user.usdtBalance * 1_000_000)) / 1_000_000;
+  const href = trialRoute.value ? checkoutTrialTopupHref(routeScope, trialAmount, shortfall > 0 ? shortfall : null) : "/pages/me/wallet-topup";
+  if (href) void navTo(href);
 }
 
 async function submitRemoteOrder(): Promise<void> {
   const submissionScope = captureCheckoutRoute();
   const scopeIsCurrent = () => isCurrentCheckoutRoute(submissionScope);
   const reviewedTotal = confirmationTotal.value;
+  const reviewedTradein = activeTradeinQuote.value;
+  const reviewedSubtotal = purchaseSubtotal.value;
+  const reviewedDiscount = voucherDiscount.value;
+  const reviewedOrderAmount = ordinaryOrderAmount.value;
+  const reviewedVoucher = voucher.catalog.find(offer => offer.id === voucherQuote.id);
   const reviewedTrialVersion = trialView.value.quoteVersion;
   if (await resumePendingRemoteTradein(submissionScope)
       || (!hasOriginalCheckout.value && recoverCapacityBeforePurchase([submissionScope.productNo], true))) { confirming = false; return; }
   const walletReceiptScope = app.captureRemoteAccountRequest();
   const p = product.value;
   const requestedVoucherId = voucherQuote.id;
-  if (!p || (!createdCheckoutOrder.value && !pendingCheckoutCreate.value && purchaseUnavailable.value)) {
+  if (!p || originalCheckoutClosed.value || checkoutOutOfStock.value || originalCheckoutOutOfStock.value || (!hasOriginalCheckout.value && purchaseUnavailable.value)) {
     confirming = false;
     return;
   }
@@ -2380,9 +3819,10 @@ async function submitRemoteOrder(): Promise<void> {
   const eligibility = createdCheckoutOrder.value || pendingCheckoutCreate.value ? 'eligible' : await refreshPurchaseEligibility(submissionScope);
   if (eligibility !== "eligible") {
     confirming = false;
-    if (eligibility === "ineligible" && scopeIsCurrent()) {
-      toast.warn(purchaseEligibilityFailureCopy());
+    if (scopeIsCurrent() && eligibility !== "stale") {
       step.value = "select-payment";
+      if (eligibility === "productUnavailable") leaveUnavailableProduct(submissionScope, product.value);
+      else if (eligibility === "ineligible" && !checkoutEligibilityBlock.value) toast.warn(purchaseEligibilityFailureCopy());
     }
     return;
   }
@@ -2392,8 +3832,14 @@ async function submitRemoteOrder(): Promise<void> {
     confirming = false;
     return;
   }
-  if (!createdCheckoutOrder.value && !pendingCheckoutCreate.value && (trialQuoteScreenUnavailable.value || trialView.value.applied || freeTrial.hasPendingConversion()
-      || reviewedTrialVersion !== trialView.value.quoteVersion || reviewedTotal !== confirmationTotal.value)) {
+  if (!isConfirmedOrdinaryProduct()) {
+    confirming = false;
+    step.value = "select-payment";
+    return;
+  }
+  if (!createdCheckoutOrder.value && !pendingCheckoutCreate.value && (trialQuoteScreenUnavailable.value || trialView.value.applied || hasLegacyTrialBalance()
+      || reviewedTrialVersion !== trialView.value.quoteVersion || reviewedTotal !== confirmationTotal.value
+      || reviewedTradein !== activeTradeinQuote.value)) {
     confirming = false;
     toast.warn(t.value.store.coTotalQuoteChanged);
     step.value = "select-payment";
@@ -2408,8 +3854,26 @@ async function submitRemoteOrder(): Promise<void> {
       throw new Error("E3_TRADEIN_QUOTE_REQUIRED");
     }
     if (tradeinContext) {
+      const recoveryHref = originalCapacityCheckoutHref(submissionScope.accountKey);
+      if (recoveryHref) {
+        confirming = false;
+        void navReplace(recoveryHref);
+        return;
+      }
+      if (!reviewedTradein || quotedTotal !== reviewedTradein.payableUsdt) {
+        toast.warn(t.value.store.coTotalQuoteChanged);
+        step.value = "select-payment";
+        return;
+      }
+      let fresh: CanonicalTradeinQuote | null;
+      try { fresh = await refreshAppliedTradeinQuote(submissionScope, reviewedTradein); }
+      catch {
+        if (scopeIsCurrent()) toast.warn(t.value.tradein.errPleaseRetry);
+        return;
+      }
+      if (!fresh || !sameTradeinTerms(reviewedTradein, fresh)) return;
       const recovery: CheckoutTradeinRecovery = { productNo: p.id, orderNo: "", intent: remoteOrderIntent(),
-        commandKey: remoteOrderKey(), tradeinQuote: { ...tradeinContext.canonicalQuote! }, tradeinCommandSubmitted: false };
+        commandKey: remoteOrderKey(), tradeinQuote: { ...reviewedTradein }, tradeinCommandSubmitted: false };
       rememberCheckoutOrder(submissionScope.accountKey, recovery);
       remoteTradeinRecoveryRequired.value = true;
       await completeRemoteTradein(recovery, submissionScope, { newSubmission: true });
@@ -2418,13 +3882,17 @@ async function submitRemoteOrder(): Promise<void> {
     const existingOrder = createdCheckoutOrder.value;
     const creation = pendingCheckoutCreate.value ?? {
       request: { productNo: p.id, quantity: 1, voucherId: requestedVoucherId, idempotencyKey: remoteOrderKey() },
-      intent: remoteOrderIntent(), subtotal: purchaseSubtotal.value, discount: voucherDiscount.value, amount: reviewedTotal,
+      intent: remoteOrderIntent(), subtotal: reviewedSubtotal, discount: reviewedDiscount, amount: reviewedTotal,
+      expectedAmountUsdt: reviewedOrderAmount,
+      productName: p.name, voucherName: reviewedVoucher?.name,
     };
     if (!existingOrder) {
       rememberCheckoutCreate(submissionScope.accountKey, creation);
+      confirmedMissingCreateKey.value = null;
       pendingCheckoutCreate.value = creation;
     }
-    const created = existingOrder ?? await orderApi.create(creation.request);
+    const createRequest = checkoutCreateRequest(creation);
+    const created = existingOrder ?? await orderApi.create(createRequest);
     if (!scopeIsCurrent()) return;
     createdCheckoutOrder.value = created;
     canonicalOrderCommitted = true;
@@ -2451,10 +3919,8 @@ async function submitRemoteOrder(): Promise<void> {
     }
     const persisted = (await orderApi.list()).orders.find((order) => order.orderNo === created.orderNo);
     if (!scopeIsCurrent()) return;
-    const alreadySettled = persisted?.canonicalStatus === "activated"
-      && persisted.paymentStatus.toUpperCase() === "PAID"
-      && persisted.orderStatus.toUpperCase() === "COMPLETED"
-      && persisted.activationStatus.toUpperCase() === "ACTIVATED";
+    const alreadySettled = persisted && ["activated", "inventory"].includes(persisted.canonicalStatus)
+      && isCanonicalPaidOrder(persisted, created.orderNo);
     if (!persisted || persisted.productNo !== p.id || persisted.quantity !== 1
         || (!alreadySettled && (persisted.canonicalStatus !== "placed"
           || persisted.paymentStatus.toUpperCase() !== "PENDING"
@@ -2468,15 +3934,17 @@ async function submitRemoteOrder(): Promise<void> {
       throw new Error("E20_CAPACITY_AVAILABLE_ORDER_READBACK_MISMATCH");
     }
     if (alreadySettled) { await resumeServerOrder(submissionScope); return; }
-    if (created.amountUsdt !== reviewedTotal) {
+    if (created.amountUsdt !== (existingOrder ? reviewedTotal : Number(createRequest.expectedAmountUsdt))) {
       toast.warn(t.value.store.coTotalQuoteChanged);
       step.value = 'confirm';
       return;
     }
     canonicalOrderCommitted = true;
-    const paymentCurrent = () => scopeIsCurrent()&&createdCheckoutOrder.value?.orderNo===created.orderNo
+    const paymentCurrent = () => scopeIsCurrent()&&!originalCheckoutClosed.value&&createdCheckoutOrder.value?.orderNo===created.orderNo
+      &&isConfirmedOrdinaryProduct()
       &&createdCheckoutOrder.value.amountUsdt===created.amountUsdt&&reviewedTotal===netPrice.value
       &&(persisted.expiresAt===null || nowTick.value<persisted.expiresAt);
+    if (originalCheckoutOutOfStock.value) return;
     const paid = await executeSelectedPurchase({amount:created.amountUsdt,currency:'USDT',summary:p.name},
       async authorization=>{
         if (!paymentCurrent()) return null;
@@ -2511,7 +3979,7 @@ async function submitRemoteOrder(): Promise<void> {
     if (!scopeIsCurrent()) return;
     const settled = orders.orders.find((order) => order.id === created.orderNo);
     // A server-confirmed provisioning failure is a settled result shown as such, not a read-back mismatch (03 §3.5.2).
-    if (!settled || (settled.status !== "activated" && settled.status !== "provisioning_failed")) {
+    if (!settled || !["activated", "inventory", "provisioning_failed"].includes(settled.status)) {
       throw new Error("WALLET_PAYMENT_ORDER_READBACK_MISMATCH");
     }
     if (paymentKey) clearOrderAction(submissionScope.accountKey,created.orderNo,paymentKey);
@@ -2526,11 +3994,26 @@ async function submitRemoteOrder(): Promise<void> {
   } catch (error) {
     if (!scopeIsCurrent()) return;
     if (error instanceof Error && error.message === 'PAYMENT_CANCELLED') return;
-    // A definitive refusal leaves the pending order unpaid; retire its payment key
-    // so a later attempt is a new command, and say why instead of "confirming".
+    const apiError = asApiError(error);
     const rejection = orderPaymentRejection(error, locale.code);
-    const walletShort = recoveryOrderNo && asApiError(error).message === "ORDER_WALLET_INSUFFICIENT";
-    if (rejection || walletShort) {
+    // Known purchase refusals settle the create. An ambiguous response keeps the original command.
+    const amountChanged = !canonicalOrderCommitted && !remoteTradeinRecoveryRequired.value
+      && isApiRefusal(error, 409, 'ORDER_AMOUNT_CHANGED');
+    const keepForReadback = !amountChanged && !checkoutCreateBlock(error)
+      && !(rejection && isApiRefusal(error, 409, apiError.message))
+      && (isAmbiguousEnvelopeOutcome(error) || apiError.message === "IDEMPOTENCY_RESULT_UNKNOWN");
+    if (!remoteTradeinRecoveryRequired.value && !keepForReadback && !canonicalOrderCommitted) {
+      if (pendingCheckoutCreate.value) forgetCheckoutCreate(submissionScope.accountKey, pendingCheckoutCreate.value);
+      pendingCheckoutCreate.value = null;
+      retireRemoteOrderKey();
+    }
+    if (amountChanged) {
+      reviewChangedOrderAmount();
+      return;
+    }
+    // An existing order stays unpaid after a definitive payment refusal.
+    const walletShort = recoveryOrderNo && apiError.message === "ORDER_WALLET_INSUFFICIENT";
+    if ((rejection && (canonicalOrderCommitted || !keepForReadback)) || walletShort) {
       if (recoveryOrderNo && paymentKey) clearOrderAction(submissionScope.accountKey, recoveryOrderNo, paymentKey, true);
       step.value = 'confirm';
       if (walletShort) await offerWalletTopup(quotedTotal, submissionScope);
@@ -2542,31 +4025,22 @@ async function submitRemoteOrder(): Promise<void> {
       // current status and the persisted original command before allowing another action.
       toast.warn(t.value.store.coRecoverOriginalOrder);
       step.value = "awaiting";
-      if (!(await navReplace(`/pages/store/order-detail?id=${encodeURIComponent(recoveryOrderNo)}`)) && scopeIsCurrent()) {
+      if (!(await navigateOriginalCheckoutOrder(`/pages/store/order-detail?id=${encodeURIComponent(recoveryOrderNo)}`, submissionScope)) && scopeIsCurrent()) {
         step.value = "confirm";
       }
       return;
     }
-    // Keep only outcome-unknown errors: transport, malformed response, 5xx and
-    // the server's explicit unknown-result fence. Structured API facts—not text
-    // matching—decide whether a business rejection can mint a new attempt.
-    const apiError = asApiError(error);
-    const keepForReadback = apiError.kind === "network" || apiError.kind === "protocol"
-      || (apiError.kind === "http" && (apiError.status ?? 0) >= 500)
-      || apiError.message === "IDEMPOTENCY_RESULT_UNKNOWN";
-    if (!remoteTradeinRecoveryRequired.value && !keepForReadback && !canonicalOrderCommitted) {
-      if (pendingCheckoutCreate.value) forgetCheckoutCreate(submissionScope.accountKey, pendingCheckoutCreate.value);
-      pendingCheckoutCreate.value = null;
-      retireRemoteOrderKey();
-    }
     if (remoteTradeinRecoveryRequired.value) remoteTradeinRecoveryError.value = true;
-    if (apiError.message === "ACCOUNT_COMMAND_STORAGE_UNAVAILABLE") {
+    if (!remoteTradeinRecoveryRequired.value && !canonicalOrderCommitted
+        && (isApiRefusal(apiError, 409, 'PRODUCT_OUT_OF_STOCK') || checkoutQuoteBlock(apiError) === 'outOfStock')) {
+      checkoutStockRefused.value = true;
+    } else if (apiError.message === "ACCOUNT_COMMAND_STORAGE_UNAVAILABLE") {
       toast.error(t.value.errors.txNotSavedTitle, t.value.errors.txNotSavedMsg);
     } else if (apiError.message === "ORDER_WALLET_INSUFFICIENT") {
       await offerWalletTopup(quotedTotal, submissionScope);
     } else if (["ORDER_MONTHLY_QUOTA_PAUSED", "ORDER_MONTHLY_QUOTA_EXHAUSTED"].includes(apiError.message)) {
       toast.warn(t.value.quota.stockUnavailable);
-    } else {
+    } else if (!pendingCreateUnresolved.value) {
       toast.warn(remoteTradeinRecoveryRequired.value ? purchaseRecoveryCopy(locale.code).paymentPending : t.value.tradein.errPurchaseFailed);
     }
     // No local order, balance debit, or voucher redemption mirror in remote mode.
@@ -2582,7 +4056,64 @@ async function submitRemoteOrder(): Promise<void> {
 // 重新可见时把镜像挂回去(P-044 页头同款「onShow 重设」),卸载时只清自己 owner 的那份(P-116 同款)。
 const tradeinOwner = Symbol("checkout-tradein");
 let pageVisible = true;
+const checkoutPage = getCurrentInstance()?.proxy;
+function isTopCheckoutPage(): boolean {
+  const pages = getCurrentPages<{ $vm?: unknown }>();
+  const top = pages[pages.length - 1];
+  return !!checkoutPage && (top === checkoutPage || top?.$vm === checkoutPage);
+}
 const purchasePayment = usePurchasePayment();
+let releaseTrialPresenter = () => {};
+function ownsLegacyTrialResult(result: { claimNo: string; key?: string }) {
+  const owner = legacyTrialResultOwner.value;
+  return !!owner && result.claimNo === owner.claimNo && result.key === owner.key && isCurrentCheckoutRoute(owner.scope);
+}
+function registerCheckoutTrialPresenter() {
+  releaseTrialPresenter();
+  releaseTrialPresenter = trialResults.registerPresenter(result => pageVisible && pageAlive && isTopCheckoutPage()
+    && (legacyTrialResultOwner.value ? ownsLegacyTrialResult(result)
+      : trialRoute.value && (freeTrial.displayState?.claimNo ?? trialCheckout.authority?.claimNo) === result.claimNo));
+}
+registerCheckoutTrialPresenter();
+onUnmounted(() => releaseTrialPresenter());
+watch(() => freeTrial.confirmedLegacyConversion, result => {
+  if (!result || !isTopCheckoutPage()) return;
+  if (ownsLegacyTrialResult(result) || (!legacyTrialResultOwner.value && trialRoute.value && !confirming
+      && freeTrial.displayState?.claimNo === result.claimNo)) void openTrialOrder(result.orderNo, captureCheckoutRoute());
+});
+watch(() => freeTrial.deniedLegacyConversion, result => {
+  if (!result || !isTopCheckoutPage()) return;
+  const owned = ownsLegacyTrialResult(result);
+  if (!owned && (legacyTrialResultOwner.value || !trialRoute.value || freeTrial.displayState?.claimNo !== result.claimNo)) return;
+  const key = trialRefusalResultKey(result.claimNo, result.key);
+  if (trialResults.consume(key, true)) toast.warn(trialRefusalCopy(result.reason, locale.code));
+  if (owned) legacyTrialResultOwner.value = null;
+});
+watch(() => trialCheckout.outcome, state => {
+  if (!multiTrialCheckout.value || !pageVisible || !pageAlive || !isTopCheckoutPage()) return;
+  const scope = captureCheckoutRoute();
+  if (hasRoutedTrialIdentity() && (state.status === "settled" || state.status === "refused"))
+    void refreshMultiTrialReview(scope, true);
+  else applyTrialCheckoutOutcome(scope);
+  if (state.status === "processing" && foregroundReadAllowed()) void trialCheckout.readSubmission().catch(() => {});
+}, { flush: "post" });
+watch(() => trialCheckout.authority, state => {
+  if (!activeCheckoutLoad && state && !state.originalPurchase && !trialsCanConvert(state.status) && multiTrialCheckout.value && isTopCheckoutPage())
+    void refreshMultiTrialReview(captureCheckoutRoute(), true, true);
+});
+useAutoRecovery({
+  failed: () => multiTrialCheckout.value && trialReviewStatus.value === "failed"
+    && (!trialOriginalLocked.value || trialOriginal.value?.kind === "EXTERNAL" && !originalTrialSnapshot.value)
+    && !paymentFlowBusy.value && isTopCheckoutPage(),
+  retry: () => refreshMultiTrialReview(captureCheckoutRoute()),
+  repeatMs: 30_000,
+});
+useAutoRecovery({
+  failed: () => !!trialTopupId.value && !trialTopupWalletReady.value && !checkoutWalletRefreshing.value && isTopCheckoutPage(),
+  retry: refreshCheckoutWallet,
+  repeatMs: 30_000,
+});
+let foregroundTradeinSignature: string | null = null;
 function resumeCheckoutAfterCapacity(target: string) {
   if (promotionRoute.value) {
     promotionCheckout.value?.resumeAfterCapacityRecovery(target);
@@ -2592,7 +4123,7 @@ function resumeCheckoutAfterCapacity(target: string) {
   keepCheckoutRecovery.value = null;
   const sheet = tradein.state;
   if (sheet.kind === "keep-recovery" && sheet.targetKind === target) tradein.hide();
-  refreshVisibleCheckout();
+  refreshVisibleCheckout(false, "read-only");
 }
 const stopCheckoutCapacityRelease = onPurchaseRecordReleased((accountKey, commandKey) => {
   const recovery = keepCheckoutRecovery.value;
@@ -2605,19 +4136,50 @@ const stopCheckoutCapacityRelease = onPurchaseRecordReleased((accountKey, comman
   });
 });
 useAutoRecovery({
-  failed: () => remoteApiEnabled && pageAlive && pageVisible && auth.isAuthenticated
-    && !promotionRoute.value && remoteTradeinRecoveryError.value && !remoteTradeinRecoveryBusy.value
-    && !serverOrderRecovery.value && !purchasePayment.state.open && !checkoutLeaving.value,
-  retry: () => resumePendingRemoteTradein(captureCheckoutRoute(), true, true),
-  repeatMs: 15_000,
+  failed: () => eligibilityCatalogUnconfirmed.value && !hasOriginalCheckout.value
+    && !promotionRoute.value && !checkoutLeaving.value && isTopCheckoutPage(),
+  retry: async () => { if (!activeCheckoutLoad) await initializeCheckout(beginCheckoutRoute(), "read-only"); },
+  repeatMs: 30_000,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && pendingCreateUnresolved.value
+    && !paymentFlowBusy.value && !checkoutLeaving.value && isTopCheckoutPage(),
+  retry: readPendingCheckoutCreate,
+  repeatMs: 30_000,
+});
+useAutoRecovery({
+  failed: () => checkoutCapacityRequired.value && checkoutCapacityReadFailed.value && !checkoutOutOfStock.value && !pendingCreateUnresolved.value
+    && !createdCheckoutOrder.value && !promotionRoute.value && !activeSession.value && isTopCheckoutPage(),
+  retry: retryCheckoutCapacity,
+  repeatMs: 30_000,
 });
 useAutoRecovery({
   failed: () => remoteApiEnabled && pageAlive && pageVisible && auth.isAuthenticated
-    && !purchasePayment.state.open && purchasePayment.unsettledCheckoutPayments(!remoteTradeinRecoveryRequired.value).length > 0,
+    && !promotionRoute.value && remoteTradeinRecoveryError.value && !remoteTradeinRecoveryBusy.value
+    && !serverOrderRecovery.value && !purchasePayment.state.open && !checkoutLeaving.value,
+  retry: () => resumePendingRemoteTradein(captureCheckoutRoute(), { navigate: true, readOnly: true }),
+  repeatMs: 15_000,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && failedKnownOrderNo.value !== null
+    && createdCheckoutOrder.value?.orderNo === failedKnownOrderNo.value && isTopCheckoutPage()
+    && !settledResultReplay.value && !paymentFlowBusy.value && !checkoutLeaving.value,
+  retry: async () => {
+    const orderNo = failedKnownOrderNo.value;
+    if (orderNo) await refreshKnownCheckoutOrder(captureCheckoutRoute(), orderNo);
+  },
+  repeatMs: 30_000,
+});
+useAutoRecovery({
+  // The recovery show hook runs before checkout sets pageVisible for this visit.
+  // Saved external payments the user can go back to; the payment layer covers the tray while it is open.
+  failed: () => remoteApiEnabled && pageAlive && auth.isAuthenticated
+    && isTopCheckoutPage() && !purchasePayment.state.open
+    && purchasePayment.unsettledCheckoutPayments(!remoteTradeinRecoveryRequired.value).length > 0,
   retry: () => {
     const scope = captureCheckoutRoute();
     // The same read the payment bar runs: expiry, review and delivery all apply, once for both.
-    return refreshPendingPayments(scope.accountKey, () => isCurrentCheckoutRoute(scope) && foregroundReadAllowed(),
+    return refreshPendingPayments(scope.accountKey, () => isCurrentCheckoutRoute(scope) && isTopCheckoutPage() && foregroundReadAllowed(),
       row => !ownsCheckoutCapacityPayment(row));
   },
   repeatMs: 15_000,
@@ -2630,7 +4192,7 @@ useAutoRecovery({
   repeatMs: 15_000,
 });
 watch(foregroundReadAllowed, allowed => {
-  if (allowed && pageVisible && checkoutRouteInitialized && !promotionRoute.value) void freeTrial.refreshVisible();
+  if (allowed && pageVisible && checkoutRouteInitialized && !promotionRoute.value && !checkoutBrowserReturning()) void freeTrial.refreshVisible();
 });
 let tradeinMirror: NonNullable<typeof tradein.appliedTradein> | null = null;
 watch(() => tradein.appliedTradein, (v) => {
@@ -2644,33 +4206,81 @@ function reassertTradeinContext() {
   else tradein.clearApplied(tradeinOwner);
 }
 
-async function resumeReadyCheckout(scope: CheckoutRouteScope, catalogRead: Promise<boolean>) {
-  if (await resumeServerOrder(scope)) return;
-  if (await catalogRead && isCurrentCheckoutRoute(scope) && ordinaryCheckoutInitialized.value
-    && !activeSession.value && checkoutCapacityRequired.value) {
-    await fireTradeinIntercept('capacity');
-  }
-}
-
-function refreshVisibleCheckout() {
-  const catalogRead = settleProductCatalogRefresh(refreshProductCatalog(true));
-  if (checkoutSetupReturn) {
-    checkoutSetupReturn = false;
-    if (checkoutRouteInitialized) void initializeCheckout(beginCheckoutRoute(), catalogRead);
+async function resumeReadyCheckout(scope: CheckoutRouteScope, catalogRead: Promise<boolean>, mode: CheckoutLoadMode) {
+  if (trialRoute.value && await refreshMultiTrialReview(scope, true)) {
+    if (activeTrialOutcome.value?.status === "settled") applyTrialCheckoutOutcome(scope);
+    if (isCurrentCheckoutRoute(scope)) await catalogRead;
     return;
   }
-  if (!checkoutRouteInitialized || createdCheckoutOrder.value || settledResultReplay.value) return;
-  // The active load owns original-order recovery and follows the latest catalog itself.
-  if (activeCheckoutLoad) return;
-  // An original payment can finish before the ordinary checkout reaches eligibility.
-  if (!quantityReady.value || (!ordinaryCheckoutInitialized.value && !activeSession.value)) {
-    void initializeCheckout(beginCheckoutRoute(), catalogRead);
-  } else void resumeReadyCheckout(captureCheckoutRoute(), catalogRead);
+  if (mode === "entry" && await resumeServerOrder(scope)) return;
+  if (await catalogRead && isCurrentCheckoutRoute(scope) && ordinaryCheckoutInitialized.value
+    && !activeSession.value && checkoutCapacityRequired.value) {
+    await fireTradeinIntercept();
+  }
 }
 
-onShow(() => {
-  if(promotionRoute.value){promotionCheckout.value?.show();return;}
+function refreshVisibleCheckout(retryCatalog = false, mode: CheckoutLoadMode = "entry") {
+  const legacyResult = freeTrial.confirmedLegacyConversion;
+  if (legacyResult && ownsLegacyTrialResult(legacyResult)) {
+    void openTrialOrder(legacyResult.orderNo, captureCheckoutRoute());
+    return;
+  }
+  if (activeCheckoutLoad) {
+    // An explicit catalog retry may replace the read the initialization owns.
+    if (retryCatalog) void refreshProductCatalog(true);
+    return;
+  }
+  if (!checkoutRouteInitialized || createdCheckoutOrder.value || settledResultReplay.value) {
+    void refreshProductCatalog(true);
+    return;
+  }
+  // An original payment can finish before the ordinary checkout reaches eligibility.
+  if (!quantityReady.value || (!ordinaryCheckoutInitialized.value && !activeSession.value)) {
+    void initializeCheckout(beginCheckoutRoute(), mode);
+  } else {
+    const scope = captureCheckoutRoute();
+    void resumeReadyCheckout(scope, settleCheckoutCatalogRefresh(scope, refreshProductCatalog(true)), mode);
+  }
+}
+
+watch([confirmedOrdinaryProduct, trialRoute], ([ordinary, trial], [wasOrdinary, wasTrial]) => {
+  if (!remoteApiEnabled || !pageVisible || !isTopCheckoutPage() || !checkoutRouteInitialized
+      || promotionRoute.value || activeCheckoutLoad || hasOriginalCheckout.value || paymentFlowBusy.value) return;
+  if ((!wasOrdinary && ordinary && !ordinaryCheckoutInitialized.value) || (!wasTrial && trial))
+    refreshVisibleCheckout();
+});
+
+async function refreshKnownCheckoutOrder(scope: CheckoutRouteScope, orderNo: string) {
+  const current = () => isCurrentCheckoutRoute(scope) && createdCheckoutOrder.value?.orderNo === orderNo;
+  let lookup;
+  try {
+    lookup = await orders.lookupRemoteOrder(orderNo);
+  } catch (cause) {
+    // A failed read leaves the last known order in effect.
+    if (current()) failedKnownOrderNo.value = isTransientReadFailure(cause) ? orderNo : null;
+    return;
+  }
+  if (!current()) return;
+  if (!lookup?.isCurrent()) {
+    failedKnownOrderNo.value = orderNo;
+    return;
+  }
+  const { order } = lookup;
+  failedKnownOrderNo.value = null;
+  originalCheckoutClosed.value = !order ? 'missing'
+    : order.status === 'expired' || order.status === 'cancelled' ? order.status : null;
+  if (order && ['paid', 'provisioning', 'activated', 'inventory', 'provisioning_failed'].includes(order.status)) {
+    orderId.value = orderNo;
+    presentSettledPurchase(false);
+  }
+}
+
+function showCheckout() {
   pageVisible = true;
+  if(promotionRoute.value){promotionCheckout.value?.show();return;}
+  if (createdCheckoutOrder.value && !settledResultReplay.value && !paymentFlowBusy.value && !checkoutLeaving.value) {
+    void refreshKnownCheckoutOrder(captureCheckoutRoute(), createdCheckoutOrder.value.orderNo);
+  }
   void freeTrial.refreshVisible();
   refreshVisibleCheckout();
   reassertTradeinContext();
@@ -2685,20 +4295,185 @@ onShow(() => {
       pending.setViewing(activeSession.value.id); // 它展示的那张发票不需要浮动条重复提醒
     }
   }
-  void refreshServerProductPhase(true);
+  void ensureServerProductPhase();
   void refreshCheckoutWallet();
   restoreReceiptRecovery();
+}
+
+function checkoutBrowserReturning(): boolean {
+  // #ifdef H5
+  return checkoutDocumentHidden;
+  // #endif
+  // #ifndef H5
+  return false;
+  // #endif
+}
+
+// #ifdef H5
+let checkoutHistoryEntry: { href: string; position: number | undefined } | null = null;
+let checkoutShownFromHistory = false;
+const FOREGROUND_CHECKOUT_INTERVAL = 30_000;
+let checkoutDocumentHidden = false;
+let foregroundReadAt = -Infinity;
+let foregroundReadTimer: ReturnType<typeof setTimeout> | undefined;
+let foregroundReadInFlight = false;
+
+function pauseForegroundCheckout() {
+  clearTimeout(foregroundReadTimer);
+  foregroundReadTimer = undefined;
+}
+
+function refreshForegroundCheckout() {
+  if (!remoteApiEnabled || !pageVisible || !pageAlive || !foregroundReadAllowed()) return;
+  const wait = FOREGROUND_CHECKOUT_INTERVAL - (Date.now() - foregroundReadAt);
+  if (wait > 0) {
+    foregroundReadTimer ??= setTimeout(() => {
+      foregroundReadTimer = undefined;
+      refreshForegroundCheckout();
+    }, wait);
+    return;
+  }
+  const promotion = promotionCheckout.value;
+  if (promotionRoute.value) {
+    if (promotion?.refreshForegroundReview()) foregroundReadAt = Date.now();
+    return;
+  }
+  if (!checkoutRouteInitialized || activeCheckoutLoad || foregroundReadInFlight || paymentFlowBusy.value
+      || checkoutLeaving.value || purchasePayment.state.open || settledResultReplay.value) return;
+  foregroundReadAt = Date.now();
+  foregroundReadInFlight = true;
+  void refreshForegroundOrdinaryCheckout().catch(() => {
+    // Existing command and page read recovery handle unavailable storage or authority.
+  }).finally(() => { foregroundReadInFlight = false; });
+}
+
+async function refreshForegroundOrdinaryCheckout() {
+  const scope = captureCheckoutRoute();
+  if (trialRoute.value && await refreshMultiTrialReview(scope, true)) {
+    if (activeTrialOutcome.value?.status === "settled") applyTrialCheckoutOutcome(scope);
+    return;
+  }
+  const pendingCreate = readCheckoutCreate(scope.accountKey, scope.productNo);
+  if (pendingCreate && pendingCheckoutCreate.value?.request.idempotencyKey !== pendingCreate.request.idempotencyKey) {
+    pendingCheckoutCreate.value = pendingCreate;
+    pendingCreatePointer.value = null;
+  }
+  if (!pendingCheckoutCreate.value && !createdCheckoutOrder.value) {
+    const recent = readCheckoutOrderPointer(scope.accountKey, scope.productNo);
+    if (pendingCreatePointer.value?.commandKey !== recent?.commandKey) pendingCreatePointer.value = recent;
+  }
+  // The existing B60 recovery owns the read, backoff and order navigation.
+  if (pendingCreateUnresolved.value) return;
+
+  const tradeinRecord = readCheckoutTradein(scope.accountKey, scope.productNo);
+  if (tradeinRecord) {
+    const signature = JSON.stringify([tradeinRecord, hasTradeinPurchaseIntent(scope.accountKey, tradeinRecord.commandKey.replace("h7-order:", "e3-tradein:"))]);
+    if (signature !== foregroundTradeinSignature) {
+      foregroundTradeinSignature = signature;
+      await resumePendingRemoteTradein(scope, { readOnly: true });
+    }
+    return;
+  }
+  if (foregroundTradeinSignature) {
+    foregroundTradeinSignature = null;
+    remoteTradeinRecoveryRequired.value = false;
+    remoteTradeinRecoveryError.value = false;
+  }
+
+  const knownOrder = createdCheckoutOrder.value?.orderNo;
+  if (knownOrder) {
+    return refreshKnownCheckoutOrder(scope, knownOrder);
+  }
+  // Register the original with the checkout host; only its recovery reads the intent.
+  if (recoverCapacityBeforePurchase([scope.productNo])) return;
+  if (!ordinaryCheckoutInitialized.value || !product.value || activeSession.value) return;
+  const eligibility = await refreshPurchaseEligibility(scope, false);
+  if (!isCurrentCheckoutRoute(scope) || eligibility === "stale") return;
+  foregroundEligibilityBlocked.value = eligibility !== "eligible" && eligibility !== "outOfStock";
+  if (checkoutCapacityRequired.value && eligibility === "eligible") {
+    interceptFired = false;
+    await fireTradeinIntercept("foreground");
+  }
+}
+
+function restoreCheckoutFromHistory() {
+  if (!pageAlive || pageVisible || !checkoutHistoryEntry
+      || window.location.href !== checkoutHistoryEntry.href
+      || window.history.state?.position !== checkoutHistoryEntry.position
+      || !isTopCheckoutPage()) return;
+  checkoutShownFromHistory = true;
+  showCheckout();
+}
+watch([documentReadVisible, foregroundReadAllowed], ([visible, allowed]) => {
+  if (!remoteApiEnabled || !pageVisible || !pageAlive) return;
+  if (!visible) {
+    checkoutDocumentHidden = true;
+    pauseForegroundCheckout();
+    promotionCheckout.value?.pauseBrowserTab();
+  } else if (allowed && checkoutDocumentHidden) {
+    checkoutDocumentHidden = false;
+    promotionCheckout.value?.resumeBrowserTab();
+    refreshForegroundCheckout();
+  }
+}, { flush: "post" });
+let unregisterBrowserBack: (() => void) | undefined;
+function checkoutHandlesBack(): boolean {
+  return !checkoutBackApproved && pageAlive && pageVisible && isTopCheckoutPage();
+}
+function checkoutEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || hasOpenDialog()
+      || !checkoutHandlesBack()) return;
+  event.preventDefault();
+  requestCheckoutBack();
+}
+onMounted(() => {
+  window.addEventListener("popstate", restoreCheckoutFromHistory);
+  window.addEventListener("keydown", checkoutEscape);
+  unregisterBrowserBack = registerBrowserPageBack(() => {
+    if (!checkoutHandlesBack()) return;
+    if (canConfirmCheckoutLeave()) return () => { leaveKeepOpen.value = true; };
+    const busy = promotionRoute.value ? promotionCheckout.value?.backDisabled : confirming || paymentFlowBusy.value || checkoutLeaving.value;
+    if (busy) return () => {}; // The write still owns this back press.
+  });
 });
+// #endif
+
+onShow(() => {
+  registerCheckoutTrialPresenter();
+  checkoutBackApproved = false;
+  // #ifdef H5
+  // uni-app also calls page onShow when the browser tab becomes visible.
+  if (remoteApiEnabled && pageVisible && checkoutHistoryEntry) return;
+  checkoutHistoryEntry = { href: window.location.href, position: window.history.state?.position };
+  if (checkoutShownFromHistory) return;
+  // #endif
+  showCheckout();
+});
+
 onHide(() => {
+  // #ifdef H5
+  checkoutShownFromHistory = false;
+  // #endif
   closePaymentSheet();
   purchasePolicyOpen.value = false;
   tradein.hide();
-  if(promotionRoute.value){promotionCheckout.value?.hide();return;}
+  // #ifdef H5
+  // A hidden document pauses background reads through foregroundReadAllowed.
+  // Keep the checkout route and its confirmed quote for the same page.
+  pauseForegroundCheckout();
+  if (remoteApiEnabled && document.hidden) return;
+  checkoutDocumentHidden = false;
+  // #endif
+  releaseTrialPresenter();
   pageVisible = false;
+  if(promotionRoute.value){promotionCheckout.value?.hide();return;}
   invalidateCheckoutRoute(true);
   interceptFired = false;
+  checkoutCapacityReadFailed.value = false;
   remoteCapacityGate.reset();
-  checkoutOnboardingRequired.value = false;
+  quotedAssignableSlots.value = null;
+  checkoutCapacityRefusal.value = null;
+  checkoutCapacityTradeinRejection.value = undefined;
   checkoutCapacityRead = null;
   if (dialogsOpen > 0) useUI().clearConfirmsBy(dialogOwner);
   // 页面被别的页压住(前向导航)时,让浮动条在上面那页露出这张发票;回来 onShow 再收起。
@@ -2717,7 +4492,10 @@ watch(step, async (s) => {
   // 发票绑的是那份报价,报价既然要重来,票就不能活着 —— 否则下一次 Pay now 会再开一张,
   // 两个地址同时催付、落单后旧票成孤儿继续拉人二次付款(独立审计 P0 族)。单一咽喉,
   // 不在十来处回弹点各写一遍。
-  if ((s === "select-payment" || s === "confirm") && activeSession.value) dropActiveSession();
+  if (s === "select-payment" || s === "confirm") {
+    if (activeSession.value) dropActiveSession();
+    if (!canSelectNewUsdtNetwork(payment.value)) payment.value = PAYMENT_METHODS.value[0].id;
+  }
   if (settledResultReplay.value && (s === "confirmed" || s === "activating")) {
     // CheckoutResult advances its rendered phases on animationend.
     return;
@@ -2780,10 +4558,7 @@ watch(step, async (s) => {
       // 上架节奏门支付时复验(与 onLoad 同谓词):未正式上架 SKU 必须在支付
       // 瞬间仍「携有效抵扣上下文 ∧ 抢先购窗口」——堵住「过门后移除抵扣 →
       // 全价买未上架机」的旁路(对抗审查 F1)。
-      // Trial conversion is authorized by /api/trial/convert, not by the
-      // Pro/Rack hardware-quota policy used for a new store purchase. Use the
-      // confirmed quote snapshot here; the live quote is revalidated below.
-      if (!trialQuote.applied && !isProductAvailable(p, phase.value)) {
+      if (!isProductAvailable(p, phase.value)) {
         const mockEarlyWindow = p.available === undefined && p.unlocksAtPhase
           && ti && tradeInEarlyWindowOk(p.unlocksAtPhase, getMonthsSince(app.user.joinedAt));
         if (!mockEarlyWindow) {
@@ -3100,6 +4875,12 @@ function goTrack() {
 // 任何全局层都是在动别人的东西。
 function cleanup() {
   if (!pageAlive) return;
+  // #ifdef H5
+  window.removeEventListener("popstate", restoreCheckoutFromHistory);
+  window.removeEventListener("keydown", checkoutEscape);
+  unregisterBrowserBack?.();
+  pauseForegroundCheckout();
+  // #endif
   stopCheckoutCapacityRelease();
   closePaymentSheet();
   clearAdvance();
@@ -3117,20 +4898,15 @@ function cleanup() {
   // 只收本页 owner 的,别人排队中的框不动。
   if (dialogsOpen > 0) useUI().clearConfirmsBy(dialogOwner);
 }
-onUnload(() => cleanup());
+onUnload(() => {
+  // #ifdef APP-PLUS
+  clearTrialTopup(app.accountKey, trialTopupId.value);
+  // #endif
+  cleanup();
+});
 onUnmounted(() => cleanup());
 
 // ─── styles ───
-const notFoundBtnStyle: CSSProperties = {
-  minHeight: "44px",
-  padding: "0 20px",
-  borderRadius: "999px",
-  background: "var(--v5-surface-2)",
-  color: "var(--v5-ink)",
-  fontFamily: "var(--font-v5)",
-  fontSize: "13px",
-  fontWeight: 600,
-};
 function stepFillStyle(i: number): CSSProperties {
   const w = i < stepDisplay.value ? "100%" : i === stepDisplay.value ? "100%" : "0%";
   return { width: w, background: "linear-gradient(90deg, var(--v5-brand-deep), var(--ui-lime-soft))", boxShadow: i <= stepDisplay.value ? "0 0 10px var(--v5-brand-border)" : "none", transition: "width 0.5s" };
@@ -3231,10 +5007,6 @@ const doneBtnStyle: CSSProperties = {
   color: "var(--v5-ink-2)",
   fontSize: "13px",
 };
-const receiptFailureCardStyle: CSSProperties = { borderRadius: "var(--nx-glass-radius)", boxShadow: "var(--nx-glass-edge)",
-  padding: "var(--v5-space-6) var(--v5-space-5)",
-  background: "var(--nx-glass-fill)",
-};
 
 
 </script>
@@ -3276,98 +5048,173 @@ const receiptFailureCardStyle: CSSProperties = { borderRadius: "var(--nx-glass-r
 <style scoped>
 .checkout-header { margin-bottom:0; }
 .checkout-content { color:var(--v5-ink); padding-top:8px; padding-bottom:120px; }
-.checkout-content--result { padding-block: 0; }
+/* The design header row is 56 tall; the result root starts 52 down, as on the result board (A: icon 60), so its
+   full-height layout ends where the chassis foot pad starts and the page does not scroll. */
+.checkout-content--result { padding-block: 0; margin-top: calc(-1 * var(--v5-space-1)); }
 .checkout-steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--v5-space-2); margin:0 16px; }
 .checkout-step-track { height:3px; border-radius:999px; background:var(--v5-surface-3); }
 .checkout-step-fill { height:100%; border-radius:inherit; }
-.checkout-step-label { display:block; margin-top:var(--v5-space-2); font:400 12.5px/18px var(--font-v5); color:var(--v5-ink-3); }
+.checkout-step-label { display:block; margin-top:var(--v5-space-2); font:400 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color:var(--v5-ink-3); }
 .checkout-step-label--active { color:var(--v5-brand); font-weight:600; }
 .checkout-group { position:relative; overflow:hidden; border:1px solid var(--v5-border); border-radius:22px; background:var(--ui-content-surface); }
-.checkout-product { display:flex; align-items:center; gap:var(--v5-space-3); min-height:90px; margin:var(--v5-space-5) var(--v5-space-4) 0; padding:10px 16px; }
-.checkout-product-art { display:grid; place-items:center; flex:none; width:68px; height:68px; border-radius:16px; overflow:hidden; }
-.checkout-product-art image { width:74px; height:74px; }
-.checkout-product-copy { flex:1; min-width:0; }
-.checkout-product-name { display:block; font:500 var(--ui-type-list-title)/20px var(--font-v5); overflow-wrap:anywhere; }
+/* Product summary: the device image is the card's main visual, copy beside it; quantity is its own full-width row
+   (label left, stepper right) so long languages and narrow widths never leave the stepper stranded under the copy. */
+.checkout-product { --checkout-art:120px; --checkout-art-h:76px; --checkout-art-image:128px; display:grid; grid-template-columns:var(--checkout-art) minmax(0,1fr); align-items:center; column-gap:var(--v5-space-3); margin:var(--v5-space-5) var(--v5-space-4) 0; padding:var(--ui-space-inset-hero) var(--ui-space-inset-hero) var(--v5-space-1); }
+/* The pedestal art is square with wide transparent margins (device + disc ≈ 0.31–0.83 of its height): the box is
+   only as tall as the device, and the image overflows it, centred on the device rather than on the canvas. */
+.checkout-product-art { position:relative; width:var(--checkout-art); height:var(--checkout-art-h); }
+.checkout-product-art image { position:absolute; left:50%; top:50%; width:var(--checkout-art-image); height:var(--checkout-art-image); transform:translate(-50%, -57%); pointer-events:none; }
+.checkout-product:has(> .checkout-product-art:empty) { grid-template-columns:minmax(0,1fr); }
+.checkout-product-art:empty { display:none; }
+.checkout-product-copy { min-width:0; }
+.checkout-product-name { display:block; font:var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap:break-word; }
 .checkout-product-meta { display:block; margin-top:2px; font:400 var(--ui-type-list-subtitle)/18px var(--font-v5); color:var(--v5-ink-3); }
-.checkout-product-price { display:block; margin-top:var(--v5-space-1); font:600 15px/20px var(--font-v5); font-variant-numeric:tabular-nums; }
-.checkout-quantity { flex:none; text-align:center; }
-.checkout-quantity-controls { display:flex; align-items:center; margin-top:var(--v5-space-1); border:1px solid var(--v5-border); border-radius:999px; background:var(--ui-content-surface-2); }
-.checkout-quantity-button { display:grid; place-items:center; width:44px; min-height:44px; border-radius:999px; font:400 18px/20px var(--font-v5); cursor:pointer; }
-.checkout-quantity-button[aria-disabled="true"],.checkout-quantity-button[disabled] { opacity:.35; cursor:default; }
-button.checkout-quantity-button {margin:0;padding:0;background:transparent;color:inherit;border:0;}
+.checkout-product .checkout-product-meta { margin-top:var(--v5-space-1); line-height:var(--ui-type-list-subtitle-lh); overflow-wrap:break-word; }
+.checkout-product-price { display:block; margin-top:var(--v5-space-2); font-size:var(--ui-type-list-title); line-height:var(--ui-type-list-title-lh); }
+.checkout-product-price :deep(.checkout-amount__symbol) { font-size:max(12px, .55em); }
+.checkout-quantity { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; gap:var(--v5-space-3); min-height:52px; margin-top:var(--v5-space-4); border-top:1px solid var(--v5-border); }
+.checkout-product .checkout-quantity > .checkout-product-meta { margin-top:0; }
+/* 20px glyphs in 44px targets: pull the row right so the + stroke, not its hit area, meets the divider end. */
+.checkout-quantity-controls { display:flex; flex:none; align-items:center; margin-right:-16px; }
+.checkout-quantity-button { display:grid; place-items:center; width:44px; min-height:44px; border-radius:999px; color:var(--v5-ink); cursor:pointer; }
+.checkout-quantity-button[aria-disabled="true"],.checkout-quantity-button[disabled] { opacity:.5; cursor:default; }
+button.checkout-quantity-button {margin:0;padding:0;background:transparent;color:var(--v5-ink);border:0;}
 button.checkout-quantity-button::after {border:0;}
 .checkout-quantity-button:focus-visible { outline:2px solid var(--v5-brand); outline-offset:-2px; }
-.checkout-quantity-value { display:block; min-width:20px; font:600 15px/20px var(--font-v5); font-variant-numeric:tabular-nums; }
-@media(max-width:389px) {
-  .checkout-product { display:grid;grid-template-columns:68px minmax(0,1fr);gap:10px 12px; }
-  .checkout-quantity { grid-column:2;justify-self:start;text-align:left; }
+.checkout-quantity-value { display:block; min-width:24px; text-align:center; font:var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); font-variant-numeric:tabular-nums; }
+@media(max-width:374px) {
+  .checkout-product { --checkout-art:104px; --checkout-art-h:66px; --checkout-art-image:112px; }
 }
 .checkout-section { margin:var(--v5-space-5) var(--v5-space-4) 0; }
-.checkout-section-heading { display:flex; align-items:center; min-height:44px; padding:0 2px; font:600 var(--ui-type-section)/20px var(--font-v5); letter-spacing:-.012em; }
+.checkout-section-heading { display:flex; align-items:center; min-height:44px; padding:0 2px; font:600 var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); letter-spacing:-.012em; }
 .checkout-option { display:flex; align-items:center; gap:var(--v5-space-3); min-height:64px; padding:10px 16px; border-bottom:1px solid var(--v5-border); }
 .checkout-option:last-child { border-bottom:0; }
-.checkout-icon { display:grid; place-items:center; flex:none; width:36px; height:36px; border-radius:12px; color:var(--v5-ink-2); background:var(--ui-content-surface-2); }
 .checkout-option-copy { flex:1; min-width:0; }
 .checkout-row-title { display:block; font:500 var(--ui-type-list-title)/20px var(--font-v5); }
-.checkout-row-description { display:block; margin-top:2px; font:400 var(--ui-type-list-subtitle)/18px var(--font-v5); color:var(--v5-ink-3); overflow-wrap:anywhere; }
-.checkout-discount { flex:none; color:var(--v5-brand); font:600 15px/20px var(--font-v5); font-variant-numeric:tabular-nums; }
-.checkout-chevron { flex:none; width:16px; height:16px; color:var(--v5-ink-4); transition:transform 180ms ease; }
-.checkout-chevron--open { transform:rotate(90deg); }
+.checkout-row-description { display:block; margin-top:2px; font:400 var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); color:var(--v5-ink-3); overflow-wrap:break-word; }
+.checkout-discount { flex:none; color:var(--v5-brand); font:500 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); font-variant-numeric:tabular-nums; }
+.checkout-chevron { display:grid; flex:none; width:16px; height:16px; color:var(--v5-ink-4); transition:transform 180ms ease; }
+.checkout-chevron--open { transform:rotate(180deg); }
 .checkout-voucher { cursor:pointer; }
-/* Voucher choice is a single-select list aligned with the row copy, then a muted link to the voucher list. */
+/* Voucher choice is a single-select list (03 §3.5 单选行), then a muted link to the voucher list. Each row leads with its own
+   line glyph in the 36/32 leading slot (10 §10.3): a discount ticket for the best voucher, a crossed ticket for none, flat
+   and auxiliary, so the 代金券 row's raised amber tile is not repeated beneath it. The slot sits where the indent was, so
+   the labels keep their 64px start and width. */
 .checkout-voucher-details { border-bottom:1px solid var(--v5-border); }
 .checkout-voucher-match { padding:var(--v5-space-2) var(--v5-space-4) 0 64px; }
-.checkout-voucher-choices { padding:var(--v5-space-1) var(--v5-space-4) var(--v5-space-1) 64px; }
-.checkout-tradein :deep(.nx-button) { flex:none; max-width:42%; color:var(--v5-brand); font-size:13px; }
-.checkout-payment { cursor:pointer; transition:background 180ms ease; }
+.checkout-voucher-choices { display:flex; flex-direction:column; gap:var(--v5-space-1); padding:var(--v5-space-1) var(--v5-space-1) var(--v5-space-2); }
+.checkout-tradein :deep(.nx-button) { flex:none; max-width:42%; }
+/* Long trade-in labels (ru, kk) would squeeze the title into 3 lines: the action drops below, right-aligned. */
+.checkout-tradein { flex-wrap:wrap; }
+.checkout-tradein .checkout-option-copy { flex:1 1 8em; }
+.checkout-tradein :deep(.nx-button) { margin-left:auto; }.checkout-payment { cursor:pointer; transition:background 180ms ease; }
 .checkout-payment--active { background:color-mix(in srgb,var(--v5-brand) 7%,transparent); box-shadow:inset 3px 0 0 var(--v5-brand); }
-.checkout-payment--active .checkout-icon { color:var(--v5-brand); }
 .checkout-radio { flex:none; width:20px; height:20px; border-radius:50%; border:1.5px solid var(--v5-ink-4); background:var(--v5-ink); }
 .checkout-radio--active { box-sizing:border-box; padding:4px; border-color:var(--v5-brand); background:var(--v5-brand); background-clip:content-box; }
 .checkout-fees { padding:6px 0; }
 .checkout-fee { gap:var(--v5-space-4); min-height:40px; padding:6px 16px; }
 .checkout-fee :deep(uni-text),.checkout-fee :deep(text) { font-size:14px !important; line-height:20px; }
-.checkout-fee :deep(.tabular-nums) { text-align:right; flex-shrink:0; max-width:65%; overflow-wrap:anywhere; }
+.checkout-fee :deep(.tabular-nums) { text-align:right; flex-shrink:0; max-width:65%; overflow-wrap:break-word; }
 .checkout-fee--discount :deep(.tabular-nums) { color:var(--v5-brand) !important; }
 .checkout-fee--total { margin-top:var(--v5-space-1); padding-block:12px; min-height:55px; box-sizing:border-box; border-top:1px solid var(--v5-border); }
+/* Trial review: the note under the total carries the divider, so the total sits level between the rows and that line. */
+.checkout-fee--noted { min-height:0; border-top:0; }
+.checkout-fee--noted + .checkout-fees-note { margin-top:2px; }
 .checkout-fee--total > text,.checkout-fee--total > uni-text { font-weight:600; }
 .checkout-fee--total :deep(.tabular-nums) { font-size:18px !important; }
-.checkout-note { display:block; margin:var(--v5-space-3) 2px 0; font:400 12.5px/1.6 var(--font-v5); color:var(--v5-ink-3); }
+.checkout-note { display:block; margin:var(--v5-space-3) 2px 0; font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color:var(--v5-ink-3); }
 .checkout-trial-credit { display:flex; justify-content:space-between; align-items:baseline; gap:var(--v5-space-3); margin-top:var(--v5-space-3); padding:var(--v5-space-3) var(--v5-space-4); border-radius:var(--v5-radius-m); background:color-mix(in srgb, var(--v5-brand) 10%, transparent); font-size:var(--ui-type-list-subtitle); line-height:var(--ui-type-list-subtitle-lh); font-weight:600; color:var(--v5-ink-2); }
+/* Trial checkout (04 试用结算). Text link 03 §3.9: 13/18 500 ink-3 + chevron; 44px target without growing the copy. */
+.checkout-change-device { display:flex; align-items:center; width:fit-content; min-height:44px; margin:-6px 0 -10px; color:var(--v5-ink-3); font:var(--ui-type-text-link-weight) var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); white-space:nowrap; cursor:pointer; }
+.checkout-change-device:focus-visible { outline:2px solid var(--v5-brand); outline-offset:2px; border-radius:4px; }
+.checkout-change-device:active { opacity:.6; }
+/* Static placeholders while the quote loads (03 §3.4 保持原结构尺寸); no shimmer. */
+.checkout-skeleton { flex:none; width:72px; height:16px; border-radius:8px; background:var(--v5-surface-3); }
+.checkout-skeleton--price { width:96px; height:16px; margin-top:var(--v5-space-2); }
+.checkout-skeleton--total { width:88px; height:18px; align-self:center; }
+.checkout-skeleton--tray { width:104px; height:24px; }
+.checkout-trial-fee { display:flex; align-items:center; justify-content:space-between; }
+.checkout-trial-fee__label { font-size:14px; line-height:20px; color:var(--v5-ink-2); }
+.checkout-trial-fee__unknown { color:var(--v5-ink-3); font:500 14px/20px var(--font-amount); }
+.checkout-fees-note { display:block; margin:var(--v5-space-2) 0 -6px; padding:var(--v5-space-3) 16px; border-top:1px solid var(--v5-border); color:var(--v5-ink-3); font:var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
+.checkout-sticky .checkout-tray-warning { display:flex; align-items:flex-start; justify-content:center; gap:4px; color:var(--v5-warning-ink); }
+.checkout-tray-warning__icon { flex:none; margin-top:0; }
+.checkout-sticky .checkout-tray-warning + .checkout-tray-consequence { padding-top:2px; }
+.checkout-total-was { margin-left:var(--v5-space-1); color:var(--v5-ink-3); text-decoration:line-through; font-variant-numeric:tabular-nums; }
 .checkout-trial-credit-value { color:var(--v5-brand); text-align:right; font-variant-numeric:tabular-nums; }
 .checkout-note--warning { padding:10px 12px; border-radius:12px; background:var(--v5-warning-soft); color:var(--v5-warning-ink); }
 /* Text buttons are their label line; the gaps keep each 44px target clear of its neighbour's. */
-.checkout-capacity-actions { display:flex; flex-wrap:wrap; gap:26px var(--v5-space-4); margin-top:var(--v5-space-2); }
-.checkout-legal { margin:var(--v5-space-3) 2px 0; font:400 12.5px/20px var(--font-v5); color:var(--v5-ink-3); text-align:center; }
+.checkout-capacity-actions { display:flex; flex-wrap:wrap; align-items:center; gap:26px var(--v5-space-4); margin-top:var(--v5-space-2); }
+.checkout-legal { margin:var(--v5-space-3) 2px 0; font:400 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color:var(--v5-ink-3); text-align:center; }
 .checkout-legal-link { display:inline; color:var(--v5-brand); cursor:pointer; }
 .checkout-legal-link:focus-visible { outline:2px solid var(--v5-brand); outline-offset:2px; border-radius:2px; }
-.checkout-policy-notice { margin-top:var(--v5-space-3); font:400 var(--ui-type-list-subtitle)/20px var(--font-v5); color:var(--v5-ink-2); overflow-wrap:anywhere; }
-button.checkout-policy-link { display:block; width:100%; min-height:44px; margin:0; padding:var(--v5-space-2) 0; border:0; border-radius:0; background:transparent; color:var(--v5-brand); font:500 13px/20px var(--font-v5); text-align:left; overflow-wrap:anywhere; }
+.checkout-policy-notice { margin-top:var(--v5-space-3); font:400 var(--ui-type-list-subtitle)/20px var(--font-v5); color:var(--v5-ink-2); overflow-wrap:break-word; }
+button.checkout-policy-link { display:block; width:100%; min-height:44px; margin:0; padding:var(--v5-space-2) 0; border:0; border-radius:0; background:transparent; color:var(--v5-ink-3); font:var(--ui-type-text-link-weight) var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); text-align:left; overflow-wrap:break-word; }
 .checkout-policy-notice > button.checkout-policy-link { text-align:center; }
 button.checkout-policy-link::after { border:0; }
 .checkout-policy-link:focus-visible { outline:2px solid var(--v5-brand); outline-offset:2px; }
-.checkout-policy-body { color:var(--v5-ink-2); font:400 14px/22px var(--font-v5); overflow-wrap:anywhere; }
+.checkout-policy-body { color:var(--v5-ink-2); font:400 14px/22px var(--font-v5); overflow-wrap:break-word; }
 .checkout-policy-section { display:block; margin-bottom:var(--v5-space-5); }
 .checkout-policy-title { display:block; margin-bottom:6px; color:var(--v5-ink); font-weight:600; }
 .checkout-policy-links { border-top:1px solid var(--v5-border); }
+/* Bundle / activity review: the legal block sits 24 below the wallet card (board CkNew), the column's gap included. */
+.checkout-promotion .checkout-legal-group { margin-top:calc(var(--v5-space-6) - var(--ui-space-card-gap)); }
 .checkout-cancel { display:grid; place-items:center; min-height:44px; margin-top:var(--v5-space-1); font:400 var(--ui-type-list-subtitle)/18px var(--font-v5); color:var(--v5-ink-3); cursor:pointer; }
 .checkout-sticky { position:absolute; z-index:36; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+/* P4 card: the first block of the review column, with the product card's margins (16 sides, 20 to the next block). */
+.checkout-paying-card { margin:var(--v5-space-5) var(--v5-space-4) 0; }
 .checkout-sticky-copy { min-width:0; }
-.checkout-total { display:block; font:600 20px/24px var(--font-amount); font-variant-numeric:tabular-nums; color:var(--v5-ink); white-space:nowrap; }
+/* A button pushed onto its own line stays on the right (03 §3.6.1). */
+.checkout-sticky-copy + :deep(.nx-button) { margin-left:auto; }
+/* Text link (03 §3.9): 13/18, 500, muted, trailing chevron; one line; a 44px hit area that does not grow the note. */
+.checkout-total { display:block; font:500 20px/24px var(--font-amount); font-variant-numeric:tabular-nums; color:var(--v5-ink); white-space:nowrap; }
 .checkout-sticky :deep(.nx-button) { flex:0 1 auto; min-width:150px; min-height:48px; font-size:var(--ui-type-button); }
 .checkout-sticky--single :deep(.nx-button) { flex:1 1 auto; }
+/* Two exits share the row; if a long language still wraps, each button takes the full width (03 §3.6.1). */
+.checkout-sticky--exits :deep(.nx-button) { flex:1 1 auto; }
+/* Purchase result bar (board A): the one primary takes the free width, a secondary beside it keeps its label's width
+   as a tray text button; a lone exit or two secondaries share the row. It slides up once when the exits appear. */
+.checkout-sticky--result { animation: checkout-result-bar-in 260ms cubic-bezier(.16, 1, .3, 1) both; }
+.checkout-sticky--result.is-waiting { visibility: hidden; animation: none; }
+.checkout-sticky--result :deep(.nx-button) { flex:1 1 0; min-width:fit-content; }
+.checkout-sticky--result:has(> .nx-button--primary) :deep(.nx-button--secondary) { flex:0 0 auto; }
+@keyframes checkout-result-bar-in { from { opacity:0; transform:translateY(16px); } }
+@media (prefers-reduced-motion: reduce) { .checkout-sticky--result { animation:none; } }
 .checkout-summary-total { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:var(--v5-space-2); }
 .checkout-summary-total :deep(.checkout-amount) { font-size:var(--ui-type-section); }
 /* Whole-page pending result (03 §3.4, §3.5.2): one centred status, no query button; short-body role (10.1). */
 .checkout-recovery-state { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:var(--v5-space-6) var(--v5-space-5); text-align:center; }
 .checkout-recovery-state text { max-width:320px; color:var(--v5-ink-2); font:var(--ui-type-body-weight) var(--ui-type-body)/var(--ui-type-body-lh) var(--font-v5); white-space:pre-line; text-wrap:balance; }
 .checkout-exit-error { display:grid; gap:var(--v5-space-5); color:var(--v5-ink-2); line-height:1.6; }
-.checkout-promotion { padding:var(--v5-space-2) var(--v5-space-4) 120px; color:var(--v5-ink); }
-.checkout-promotion--result { padding: 0; }
+/* Unknown last-order result is a whole-page state too: centred like the catalog failure (03 §3.4). */
+.checkout-original-open { gap:var(--v5-space-2); }
+.checkout-original-open > * { width:100%; }
+/* Page states (catalog failed, product missing): one centred result line, short-body role (DS 03 §3.4, 10.1). */
+.checkout-page-state { display:block; margin-bottom:var(--v5-space-4); color:var(--v5-ink-2); font:var(--ui-type-body-weight) var(--ui-type-body)/var(--ui-type-body-lh) var(--font-v5); text-wrap:pretty; }
+/* Whole page without content (DS 03 §3.4, §3.5.2): the result and its one 重新加载 centre in the page height left
+   under the header. The chassis scroller has a definite height, so each wrapper down to this state stretches to it. */
+:global(.nx-content > :has(.checkout-page-center)) { display:flex; flex-direction:column; min-height:100%; }
+:global(.nx-page-enter:has(.checkout-page-center)) { flex:1 0 auto; display:flex; flex-direction:column; }
+.checkout-content:has(.checkout-page-center), .checkout-content:has(.nx-empty--page) { flex:1 0 auto; display:flex; flex-direction:column; padding-bottom:0; }
+.checkout-page-center { flex:1 0 auto; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:var(--v5-space-5); text-align:center; }
+/* With the floating 重新提交 button the group centres in the space above it (button 48 + offset 22 + gap 16). */
+.checkout-content:has(.checkout-original-open--action) { padding-bottom:calc(48px + var(--nx-tray-bottom, 22px) + 16px); }
+/* The original-purchase state centres above its bottom action: the lone 继续本笔支付, or the 联系客服／查看订单 tray (04 §4.0). */
+.checkout-content:has(.checkout-keep-state--float) { padding-bottom:calc(48px + var(--nx-tray-bottom, 22px) + 16px); }
+.checkout-content:has(.checkout-keep-state--tray) { padding-bottom:var(--nx-tray-clearance); }
+.checkout-keep-note { display:block; max-width:320px; margin-top:var(--v5-space-1); color:var(--v5-ink-3); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); text-wrap:pretty; }
+.checkout-capacity-notice { display:block; margin:var(--v5-space-2) 2px 0; }
+/* Receipt write failure is a solid content card: title, one caption line, in-place retry bottom-right (DS 01 §1.1.2, 03 §3.1). */
+.checkout-receipt-failure { margin:var(--ui-space-card-gap) var(--v5-space-4) 0; padding:var(--ui-space-inset); }
+.checkout-receipt-failure__title { display:block; color:var(--v5-ink); font:var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); }
+.checkout-receipt-failure__body { display:block; margin-top:var(--v5-space-1); color:var(--v5-ink-3); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.checkout-receipt-failure__actions { display:flex; justify-content:flex-end; margin:var(--v5-space-1) -8px -8px 0; }
+/* Same top offset as the single-item card (content padding 8 + card margin 20). */
+.checkout-promotion { padding:calc(var(--v5-space-2) + var(--v5-space-5)) var(--v5-space-4) 120px; color:var(--v5-ink); }
+.checkout-promotion--result { padding: 0; margin-top: calc(-1 * var(--v5-space-1)); }
 .checkout-promotion :deep(.promotion-flat) { border:1px solid var(--v5-border); border-radius:22px; background:var(--ui-content-surface); padding:var(--v5-space-4); }
 .checkout-promotion :deep(.promotion-summary) { min-height:40px; font-size:14px; }
 .checkout-promotion :deep(.promotion-summary.total) { min-height:55px; font-size:18px; }
-.checkout-promotion :deep(.promotion-image) { width:74px; height:74px; border-radius:16px; flex:none; }
 .checkout-promotion :deep(.promotion-price) { font-size:15px; font-weight:600; }
 .checkout-voucher:focus-visible,.checkout-payment:focus-visible,.checkout-cancel:focus-visible { outline:2px solid var(--v5-brand); outline-offset:-2px; }
 .checkout-voucher:active,.checkout-payment:active,.checkout-cancel:active { opacity:.8; }
@@ -3375,13 +5222,23 @@ button.checkout-policy-link::after { border:0; }
 </style>
 
 <style scoped>
-.checkout-voucher-choice { min-height:48px; display:flex; align-items:center; gap:var(--v5-space-3); border-bottom:1px solid var(--v5-border); cursor:pointer; }
-.checkout-voucher-choice:last-child { border-bottom:0; }
-.checkout-voucher-choice__label { flex:1; min-width:0; color:var(--v5-ink-2); font:400 var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); }
-.checkout-voucher-choice[aria-checked="true"] .checkout-voucher-choice__label { color:var(--v5-ink); font-weight:var(--ui-type-subheading-weight); }
-.checkout-voucher-choice[aria-disabled="true"] { opacity:.45; pointer-events:none; }
-.checkout-voucher-radio { width:22px; height:22px; flex:none; box-sizing:border-box; display:grid; place-items:center; border-radius:999px; border:1.5px solid var(--v5-ink-4); }
-.checkout-voucher-radio--on { border:0; background:var(--v5-brand); color:var(--v5-on-brand); }
+/* Single-select rows (03 §3.5): the checked row is brand 10% with a 1.5px brand inner edge; the circle is a 1.5px ink-3 ring,
+   checked a 2px brand ring with a 12px brand dot; no movement on change. A group that cannot change is 50% throughout. */
+/* Single-select row height follows 10.3: 64 standard, 56 at small widths (03 §3.5). */
+.checkout-voucher-choice { min-height:64px; display:flex; align-items:center; gap:var(--v5-space-3); padding:0 var(--v5-space-3); border-radius:12px; cursor:pointer; }
+.checkout-voucher-choice[aria-checked="true"] { background:color-mix(in srgb, var(--v5-brand) 10%, transparent); box-shadow:inset 0 0 0 1.5px var(--v5-brand); }
+/* Row title = list title role in main ink, the same in both states (03 §3.5, 10.1). */
+.checkout-voucher-choice__label { flex:1; min-width:0; color:var(--v5-ink); font:var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap:break-word; }
+.checkout-voucher-choice:active:not([aria-disabled="true"]) { opacity:.85; }
+.checkout-voucher-choice__icon { flex:none; display:grid; place-items:center; width:36px; height:36px; color:var(--v5-ink-3); }
+@media (max-width:374px) { .checkout-voucher-choice { min-height:56px; padding-left:var(--v5-space-4); } .checkout-voucher-choice__icon { width:32px; height:32px; } }
+.checkout-voucher-lock { display:flex; align-items:flex-start; gap:6px; padding:var(--v5-space-2) var(--v5-space-4) 0 64px; color:var(--v5-ink-3); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.checkout-voucher-lock__icon { flex:none; width:16px; height:16px; margin-top:2px; }
+.checkout-voucher-choice[aria-disabled="true"] { opacity:.5; pointer-events:none; }
+/* Radio per design rules: hollow 1.5px ring; selected = 2px brand ring + 12px brand dot, no checkmark. */
+.checkout-voucher-radio { width:22px; height:22px; flex:none; box-sizing:border-box; display:grid; place-items:center; border-radius:999px; border:1.5px solid var(--v5-ink-3); }
+.checkout-voucher-radio--on { border:2px solid var(--v5-brand); }
+.checkout-voucher-radio--on::after { content:""; width:12px; height:12px; border-radius:999px; background:var(--v5-brand); }
 .checkout-voucher-link { min-height:48px; display:flex; align-items:center; justify-content:space-between; padding:0 16px 0 64px; border-top:1px solid var(--v5-border); color:var(--v5-ink-3); font:500 var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); cursor:pointer; }
 .checkout-voucher-choice:focus-visible,.checkout-voucher-link:focus-visible { outline:2px solid var(--v5-brand); outline-offset:-2px; }
 </style>

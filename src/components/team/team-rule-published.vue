@@ -6,8 +6,8 @@
       <view v-if="languageFallback" class="team-rule-published__notice" role="status" aria-live="polite">
         <text>{{ t.howPublished.languageFallback }}</text>
       </view>
-      <TeamRuleHero :kind="kind" :title="copy.overview" :sections="directory" :nav-label="copy.contents" />
-      <TeamRuleDocument :blocks="content.blocks" />
+      <TeamRuleHero :kind="kind" :title="hero?.title || copy.overview" :sub="hero?.body" :sections="directory" :nav-label="copy.contents" />
+      <TeamRuleDocument :blocks="bodyBlocks" />
     </template>
     <EmptyState v-if="failureShown && !content" kind="recoverable-error" page :title="t.howPublished.unavailableTitle" :cta-label="t.ui.reload" @cta="load" />
     <view class="mx-4 mt-6"><view class="reward-cta reward-cta--wide" role="button" tabindex="0" @click="navBack(back)" @keydown.enter.prevent="navBack(back)" @keydown.space.prevent="navBack(back)"><text>{{ backLabel }}</text></view></view>
@@ -22,8 +22,10 @@ import SubPageHeader from '@/components/sub-page-header.vue';
 import TeamRuleHero from './team-rule-hero.vue';
 import TeamRuleDocument from './team-rule-document.vue';
 import { teamRuleGuideCopy } from './team-rule-guide-copy';
-import { ApiError } from '@/api/errors';
-import { howContentApi, remoteApiEnabled } from '@/api/runtime';
+import { apiRuntimeConfig, howContentApi, remoteApiEnabled } from '@/api/runtime';
+import { captureAccountScope, isCurrentAccountScope } from '@/lib/account-scope';
+import { isTransientReadFailure } from '@/lib/remote-read-failure';
+import { useApp } from '@/store/app';
 import type { HowContentDocument, HowContentKey } from '@/api/how-content-api';
 import { useLocaleStore } from '@/store/locale';
 import { useT } from '@/i18n/use-t';
@@ -33,6 +35,7 @@ import { serverLanguage } from '@/i18n';
 
 const props = defineProps<{ contentKey: HowContentKey; back: string; backLabel: string; kind: 'members' | 'balance'; heading: string }>();
 const locale = useLocaleStore(), t = useT();
+const app = useApp();
 const languageFallback = computed(() => !!content.value && content.value.locale.split(/[-_]/)[0].toLowerCase() !== locale.code.split(/[-_]/)[0].toLowerCase());
 const copy = computed(() => teamRuleGuideCopy(locale.code));
 const content = ref<HowContentDocument | null>(null);
@@ -41,8 +44,11 @@ const requestFence = new PublishedContentRequestFence();
 // View only: a shown failure stays put while an automatic re-read runs (no swap to the loading line).
 const failureShown = ref(false);
 // Directory chips only when the publication is short enough to scan (design system 04.7).
+// The published intro (id "hero") belongs in the overview card, not in the chapters (design system 04.7).
+const hero = computed(() => content.value?.blocks.find(block => block.id === "hero" && block.kind !== "callout"));
+const bodyBlocks = computed(() => (content.value?.blocks ?? []).filter(block => block !== hero.value));
 const directory = computed(() => {
-  const sections = (content.value?.blocks ?? []).filter(block => block.kind !== "callout").map(block => ({ id: block.id, title: block.title }));
+  const sections = bodyBlocks.value.filter(block => block.kind !== "callout").map(block => ({ id: block.id, title: block.title }));
   return sections.length <= 6 ? sections : [];
 });
 
@@ -51,29 +57,35 @@ const directory = computed(() => {
 async function load() {
   const generation = requestFence.begin(`${props.contentKey}:${locale.code}`);
   if (generation === null) return;
+  const owner = captureAccountScope();
+  const current = () => requestFence.isCurrent(generation) && isCurrentAccountScope(owner);
   loading.value = true; error.value = false;
   try {
     const next = await howContentApi.published(props.contentKey, serverLanguage(locale.code));
-    if (!requestFence.isCurrent(generation)) return;
+    if (!current()) return;
     if (next.blocks.some(block => [block.title, block.body, ...(block.items ?? [])].some(text => text.includes('{value}')))) throw new Error('HOW_CONTENT_RULE_VALUE_UNRESOLVED');
     if (props.contentKey === 'team-unilevel-how' && (!next.blocks.some(block => block.id === 'direct-referral-scope')
       || (next.schemaVersion === 2 && (next.templateId !== 'unilevel-v2' || !next.blocks.some(block => block.id === 'seven-layer-scope'))))) throw new Error('TEAM_PUBLICATION_REQUIRED');
     content.value = next;
     failureShown.value = false;
   } catch (failure) {
-    if (!requestFence.isCurrent(generation)) return;
-    if (!(failure instanceof ApiError && failure.kind === 'network')) content.value = null;
+    if (!current()) return;
+    if (!isTransientReadFailure(failure)) content.value = null;
     error.value = true;
     failureShown.value = true;
   } finally {
     if (requestFence.isCurrent(generation)) { loading.value = false; requestFence.settle(generation); }
   }
 }
-watch(() => [props.contentKey, locale.code], () => {
+const scope = () => [props.contentKey, locale.code, app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const;
+watch(scope, () => {
   requestFence.invalidate(); content.value = null; error.value = false; failureShown.value = false;
+  loading.value = remoteApiEnabled;
+}, { flush: 'sync' });
+watch(scope, () => {
   if (remoteApiEnabled) void load();
   else loading.value = false;
-}, { immediate: true, flush: 'sync' });
+}, { immediate: true });
 onShow(() => { if (remoteApiEnabled && !loading.value) void load(); });
 useAutoRecovery({ failed: () => remoteApiEnabled && error.value && !loading.value, retry: load });
 onUnmounted(() => requestFence.invalidate());

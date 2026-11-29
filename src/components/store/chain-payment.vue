@@ -14,9 +14,7 @@
   <view class="nx-glass-card rounded-2xl overflow-hidden" :style="cardStyle">
     <!-- Header -->
     <view class="flex items-center border-b" :style="headerStyle">
-      <view class="grid place-items-center shrink-0" :style="iconBoxStyle">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4" /><path d="M3 5v14a2 2 0 0 0 2 2h16v-5" /><path d="M18 12a2 2 0 0 0 0 4h4v-4Z" /></svg>
-      </view>
+      <view class="shrink-0" style="width: 36px; height: 36px"><UsdtCoin /></view>
       <view class="flex-1 min-w-0">
         <text class="block" :style="headerTitleStyle">{{ expired ? network : sendLabel }}</text>
         <text v-if="!expired" class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 2px">{{ t.store.coNetworkConfirms }}</text>
@@ -45,14 +43,14 @@
         <view class="rounded-xl grid place-items-center" style="width: 140px; height: 140px; background: #ffffff">
           <!-- Faux-QR: deterministic dot grid (no real encoding — pure visual).
                #fff/#000 are a B/W contrast design asset, NOT theme-tokenized. -->
-          <svg viewBox="0 0 120 120" style="width: 120px; height: 120px">
+          <svg width="120" height="120" viewBox="0 0 120 120" style="width: 120px; height: 120px">
             <rect width="120" height="120" fill="#ffffff" />
             <rect v-for="c in qrCells" :key="c.i" :x="c.x" :y="c.y" :width="cell" :height="cell" fill="#000000" />
           </svg>
         </view>
         <text class="font-mono-tabular" style="font-size: 12px; color: var(--v5-ink-3)">{{ t.store.coOrPaste }}</text>
         <view class="w-full flex items-center rounded-xl active:opacity-90" :style="addressBtnStyle" role="button" tabindex="0" :aria-label="t.store.coAddressCopied" @click.stop="copyAddress">
-          <text class="flex-1 font-mono" style="text-align: left; font-size: 12px; color: var(--v5-ink-2); word-break: break-all">{{ session.address }}</text>
+          <NxCodeValue :value="session.address" :label="t.store.coOrPaste" full :copyable="false" />
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>
         </view>
       </view>
@@ -85,10 +83,12 @@
 
 <script setup lang="ts">
 import { formatAmount } from "@/lib/amount-display";
+import UsdtCoin from "@/components/ui/usdt-coin.vue";
 import { ref, computed, onMounted, onUnmounted, type CSSProperties } from "vue";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { toast } from "@/store/ui";
+import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import { mockServerNow } from "@/store/server-time";
 import { formatCountdown, sessionSecondsLeft, type PendingCheckoutSession } from "@/store/pending-checkout-core";
 import { fnv1a, mulberry32 } from "@/store/deposits-core";
@@ -183,7 +183,6 @@ const qrCells = computed<{ i: number; x: number; y: number }[]>(() => {
 // bg-filled card → zero border(带 bg 的容器不加边框,2026-07-09 终裁);层级靠 surface 微差。
 const cardStyle: CSSProperties = { borderRadius: "var(--nx-glass-radius)", boxShadow: "var(--nx-glass-edge)", background: "var(--nx-glass-fill)" };
 const headerStyle: CSSProperties = { padding: "16px 20px", gap: "12px", borderColor: "color-mix(in srgb, var(--v5-border) 70%, transparent)" };
-const iconBoxStyle: CSSProperties = { width: "36px", height: "36px", borderRadius: "8px", background: "color-mix(in srgb, var(--v5-brand) 15%, transparent)" };
 const headerTitleStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontSize: "13px",

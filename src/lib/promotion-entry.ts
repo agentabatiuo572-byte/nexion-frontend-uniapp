@@ -1,4 +1,4 @@
-import type { PublicPromotion, PublicRewardSpec, RewardDisclosure } from '@/api/promotion-contracts';
+import type { PublicPromotion, PublicRewardSpec, RewardDisclosure, Role } from '@/api/promotion-contracts';
 
 export type EntryItem = { productNo: string; quantity: number };
 export type EntrySelectionDraft = { items: EntryItem[]; entryItems?: EntryItem[] };
@@ -20,8 +20,10 @@ export function productRewardSpecs(activity: PublicPromotion | null, productNo?:
     .flatMap(rule => rule.inviterReward ? [rule.buyerReward, rule.inviterReward] : [rule.buyerReward]);
 }
 
-export function promotionDisclosures(activity: PublicPromotion | null, productNo?: string): RewardDisclosure[] {
-  return productRewardSpecs(activity, productNo).map(reward => reward.disclosure);
+/** A reward's disclosure with who receives it, so the rules sheet can tell the buyer's reward from the inviter's. */
+export type PromotionDisclosure = RewardDisclosure & { role?: Role };
+export function promotionDisclosures(activity: PublicPromotion | null, productNo?: string): PromotionDisclosure[] {
+  return productRewardSpecs(activity, productNo).map(reward => ({ ...reward.disclosure, role: reward.beneficiaryRole }));
 }
 
 export function validEntryItems(items: EntryItem[], minimum = 1): boolean {
@@ -39,9 +41,11 @@ export function voucherEntryContext(query:Record<string,string|undefined>):Vouch
 function voucherEntryQuery(context?:VoucherEntryContext):string {
   return context?.voucherId?'&voucherId='+encodeURIComponent(context.voucherId)+(context.upgradeActivityId?'&upgradeActivityId='+encodeURIComponent(context.upgradeActivityId):''):'';
 }
+/** Where a member browses an offer: a named activity has its own activity page (promotionLandingHref);
+ *  a voucher keeps the store with its voucher context; otherwise the whole store. */
 export function promotionStoreHref(activityId?: string, context?:VoucherEntryContext): string {
   if(context?.voucherId)return '/pages/store/store?scope=all'+voucherEntryQuery(context);
-  return '/pages/store/store' + (activityId ? '?activityId=' + encodeURIComponent(activityId) : '?scope=all');
+  return activityId ? '/pages/events/promotion-detail?id=' + encodeURIComponent(activityId) : '/pages/store/store?scope=all';
 }
 
 export function promotionDetailHref(productNo: string, activityId?: string, context?:VoucherEntryContext): string {
@@ -49,10 +53,11 @@ export function promotionDetailHref(productNo: string, activityId?: string, cont
     + (activityId ? '&activityId=' + encodeURIComponent(activityId) : '')+voucherEntryQuery(context);
 }
 
-export function promotionCheckoutHref(items: EntryItem[], activityId?: string, context?:VoucherEntryContext): string {
+export function promotionCheckoutHref(items: EntryItem[], activityId?: string, context?:VoucherEntryContext & { fromBundle?: boolean }): string {
   if (!validEntryItems(items)) throw new Error('Invalid purchase selection');
   return '/pages/store/checkout?items=' + encodeURIComponent(JSON.stringify(items))
-    + (activityId ? '&activityId=' + encodeURIComponent(activityId) : '')+voucherEntryQuery(context);
+    + (activityId ? '&activityId=' + encodeURIComponent(activityId) : '')+voucherEntryQuery(context)
+    + (context?.fromBundle ? '&fromBundle=1' : '');
 }
 
 export function promotionBundleHref(activityId?: string, items?: EntryItem[]): string {

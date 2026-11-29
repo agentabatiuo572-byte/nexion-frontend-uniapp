@@ -44,13 +44,15 @@
                 <view :style="notchStyle(true)" />
                 <view :style="notchStyle(false)" />
               </view>
-              <view class="flex-1 min-w-0 flex items-center" style="padding: 14px; gap: 10px">
-                <view class="flex-1 min-w-0">
-                  <text class="block truncate" :style="ticketNameStyle">{{ v.name }}</text>
-                  <text class="block truncate" :style="rowSubStyle">{{ scopeText(v) }}</text>
+              <view class="flex-1 min-w-0 flex items-center voucher-ticket__body" style="padding: 14px; gap: 10px">
+                <view class="voucher-ticket__text">
+                  <text class="block voucher-ticket__wrap" :style="ticketNameStyle">{{ v.name }}</text>
+                  <text class="block voucher-ticket__wrap" :style="rowSubStyle">{{ scopeText(v) }}</text>
                   <text class="block" :style="rowSubTightStyle">{{ expiryText(v) }}</text>
+                  <!-- The product is no longer in the catalog: the reason ends the text beside the greyed 「去使用」, which points to it (03 §3.1 禁用). -->
+                  <text v-if="voucherTargetStatus(v) === 'unavailable'" :id="`voucher-target-${v.id}`" class="block voucher-ticket__wrap" :style="rowSubTightStyle">{{ t.voucher.targetUnavailable }}</text>
                 </view>
-                <NxButton class="shrink-0" variant="brand" size="small" :label="t.rewards.useCta" @click="onUse(v)" />
+                <NxButton :disabled="voucherTargetStatus(v) === 'unavailable'" :aria-describedby="voucherTargetStatus(v) === 'unavailable' ? `voucher-target-${v.id}` : undefined" class="shrink-0 voucher-ticket__action" variant="brand" size="small" :label="t.rewards.useCta" @click="onUse(v)" />
               </view>
             </view>
           </view>
@@ -68,12 +70,12 @@
                 <view :style="notchStyle(true)" />
                 <view :style="notchStyle(false)" />
               </view>
-              <view class="flex-1 min-w-0 flex items-center" style="padding: 14px; gap: 10px">
-                <view class="flex-1 min-w-0">
-                  <text class="block truncate" :style="ticketNameExpiredStyle">{{ v.name }}</text>
-                  <text class="block truncate" :style="rowSubStyle">{{ scopeText(v) }}</text>
+              <view class="flex-1 min-w-0 flex items-center voucher-ticket__body" style="padding: 14px; gap: 10px">
+                <view class="voucher-ticket__text">
+                  <text class="block voucher-ticket__wrap" :style="ticketNameExpiredStyle">{{ v.name }}</text>
+                  <text class="block voucher-ticket__wrap" :style="rowSubStyle">{{ scopeText(v) }}</text>
                 </view>
-                <view class="shrink-0 inline-flex" :style="expiredBadgeStyle"><text>{{ t.rewards.expiredBadge }}</text></view>
+                <NxTag class="voucher-ticket__action" tone="unavailable" :label="t.rewards.expiredBadge" />
               </view>
             </view>
           </view>
@@ -97,12 +99,12 @@
               <svg width="18.5" height="18.5" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12v10H4V12" /><path d="M2 7h20v5H2z" /><path d="M12 22V7" /><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z" /><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z" /></svg>
             </view>
             <view class="flex-1 min-w-0">
-              <text class="block" :style="rowTitleStyle">{{ rewardTypeLabel(b.type) }}</text>
-              <text v-if="b.ref && b.memoKey !== 'learningReward'" class="block truncate" :style="rowSubStyle">{{ b.memo }} · {{ b.ref }}</text>
-              <text v-else class="block" :style="rowSubStyle">{{ b.memo }}</text>
+              <text class="block" :style="rowTitleStyle">{{ rewardTypeLabel(b) }}</text>
+              <text v-if="b.ref && b.memoKey !== 'learningReward'" class="block truncate" :style="rowSubStyle">{{ b.memo ? b.memo + ' · ' : '' }}{{ b.ref }}</text>
+              <text v-else-if="b.memo" class="block" :style="rowSubStyle">{{ b.memo }}</text>
               <text v-if="courseRewardId(b)" class="block active:opacity-70 nx-after-chevron" style="color: var(--v5-brand); font-size: 12px; margin-top: var(--v5-space-1)" role="link" tabindex="0" :aria-label="t.rewards.courseDetail" @click="openCourseReward(b)">{{ t.rewards.courseDetail }}</text>
               <text v-if="b.memoKey === 'learningReward' && b.ref" class="block active:opacity-70" style="color: var(--v5-ink-3); font-size: 12px; margin-top: var(--v5-space-1)" role="button" tabindex="0" :aria-label="sourceRefOpen === b.id ? t.rewards.hideSourceId : t.rewards.showSourceId" @click="toggleSourceRef(b.id)">{{ sourceRefOpen === b.id ? t.rewards.hideSourceId : t.rewards.showSourceId }}</text>
-              <text v-if="sourceRefOpen === b.id && b.memoKey === 'learningReward'" class="block" style="color: var(--v5-ink-3); font-size: 12px; overflow-wrap: anywhere">{{ b.ref }}</text>
+              <NxCodeValue v-if="sourceRefOpen === b.id && b.memoKey === 'learningReward' && b.ref" full :value="b.ref" :label="t.bills.detailRef" :copyable="false" style="color: var(--v5-ink-3); font-size: 12px" />
             </view>
             <view class="text-right shrink-0" style="margin-left: var(--v5-space-2)">
               <text class="block tabular-nums" :style="rewardAmountStyle(b)" :aria-label="`${rewardAmountText(b)} ${platformDisplayText(b.symbol)}`">{{ rewardAmountText(b) }}</text>
@@ -129,6 +131,8 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { toast } from "@/store/ui";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxCodeValue from "@/components/ui/nx-code-value.vue";
+import NxTag from "@/components/ui/nx-tag.vue";
 import { formatDisplayDate } from "@/lib/display-date";
 import { platformDisplayText } from "@/lib/brand-copy";
 
@@ -144,11 +148,12 @@ import { useT } from "@/i18n/use-t";
 import { dateLocale, fmt } from "@/i18n/format";
 import { resolveWalletBillMemo } from "@/lib/wallet-bill-display";
 import { useCourseRewardTitles } from "@/composables/use-course-reward-titles";
+import { useVoucherTargetAvailability } from "@/composables/use-voucher-target-availability";
 import { useVoucher } from "@/store/voucher";
 import { useBills, isRewardBill, type Bill, type BillType } from "@/store/bills";
 import { courseRewardId, rewardsListCategory, type RewardsCat } from "./course-reward-link";
 import { courseRewardHref } from "@/pages/learn/course-navigation";
-import { getProduct } from "@/mock/products";
+import { voucherScopeText } from "@/lib/voucher-sheet-authority";
 import { isSingleSkuVoucher, type VoucherDef } from "@/mock/vouchers";
 import { navTo, takeNavigationQuery } from "@/lib/route";
 import { useScrollGrowProgress } from "@/composables/use-scroll-grow-progress";
@@ -202,6 +207,8 @@ const pageTitle = computed(() =>
 
 // ── vouchers ──
 const available = computed<VoucherDef[]>(() => voucher.claimedUnused);
+const voucherTargetStatus = useVoucherTargetAvailability(() =>
+  cat.value === "voucher" && remoteSessionReady.value && available.value.some(isSingleSkuVoucher));
 const expired = computed<VoucherDef[]>(() => voucher.expiredVouchers);
 const voucherInitialLoading = computed(() => remoteApiEnabled
   && (voucher.remoteStatus === "idle" || voucher.remoteStatus === "loading")
@@ -222,7 +229,8 @@ const records = computed(() => fundsServerEnabled
   : bills.bills.filter((b) => isRewardBill(b) && b.symbol === symbol.value));
 const visibleCount = ref(PAGE_SIZE);
 const visibleRecords = computed(() => (fundsServerEnabled ? records.value : records.value.slice(0, visibleCount.value))
-  .map((bill) => ({ ...bill, memo: bill.type === "refer" && bill.status !== "posted"
+  // 等级月薪的名字已在标题里，下面一行不再重复。
+  .map((bill) => ({ ...bill, memo: bill.memoKey === "vrankSalary" ? "" : bill.type === "refer" && bill.status !== "posted"
     ? t.value.rewards.typeRefer
     : resolveWalletBillMemo(bill, t.value.bills.memo as Record<string, string>, courseTitles.value) })));
 const hasMore = computed(() => fundsServerEnabled ? activePager.value.hasMore : visibleCount.value < records.value.length);
@@ -293,16 +301,14 @@ function stubLabel(v: VoucherDef): string {
   return v.type === "fixed" ? t.value.rewards.stubFixed : t.value.rewards.stubPercent;
 }
 function scopeText(v: VoucherDef): string {
-  if (isSingleSkuVoucher(v)) {
-    const name = getProduct(v.applicableSkus[0])?.name ?? v.applicableSkus[0];
-    return fmt(t.value.voucher.scopeSingle, { name });
-  }
-  return t.value.voucher.scopeAll;
+  return voucherScopeText(v, t.value.voucher);
 }
 function expiryText(v: VoucherDef): string {
   return v.endAt === 0 ? t.value.rewards.noExpiry : fmt(t.value.rewards.validUntil, { date: formatDate(v.endAt) });
 }
-function rewardTypeLabel(type: BillType): string {
+function rewardTypeLabel({ type, memoKey }: { type: BillType; memoKey?: string }): string {
+  // 等级月薪的账单行归在邀请奖励类里，按展示码单独叫名。
+  if (memoKey === "vrankSalary") return t.value.bills.memo.vrankSalary;
   if (type === "refer") return t.value.rewards.typeRefer;
   if (type === "achievement") return t.value.rewards.typeAchievement;
   return t.value.rewards.typeBonus;
@@ -319,6 +325,7 @@ function openCourseReward(bill: Bill) {
   if (id) navTo(courseRewardHref(id));
 }
 function onUse(v: VoucherDef) {
+  if (voucherTargetStatus(v) === "unavailable") return;
   if (isSingleSkuVoucher(v)) {
     navTo(`/store/detail?id=${v.applicableSkus[0]}`);
   } else {
@@ -394,8 +401,8 @@ function notchStyle(top: boolean): CSSProperties {
     background: "var(--v5-bg)",
   } as CSSProperties;
 }
-const ticketNameStyle: CSSProperties = { fontSize: "var(--ui-type-list-title)", fontWeight: 550, color: "var(--v5-ink)" };
-const ticketNameExpiredStyle: CSSProperties = { fontSize: "var(--ui-type-list-title)", fontWeight: 550, color: "var(--v5-ink-3)" };
+const ticketNameStyle: CSSProperties = { fontSize: "var(--ui-type-list-title)", fontWeight: 500, color: "var(--v5-ink)" };
+const ticketNameExpiredStyle: CSSProperties = { fontSize: "var(--ui-type-list-title)", fontWeight: 500, color: "var(--v5-ink-3)" };
 const recordGroups = computed(() => {
   const groups: {month: string; rows: Bill[]}[] = [];
   for (const bill of visibleRecords.value) {
@@ -433,8 +440,8 @@ function vIconStyle(dim: boolean): CSSProperties {
   };
 }
 const rowTitleStyle: CSSProperties = { fontSize: "15px", fontWeight: 500, color: "var(--v5-ink)" };
-const rowSubStyle: CSSProperties = { marginTop: "3px", fontSize: "12px", color: "var(--v5-ink-3)" };
-const rowSubTightStyle: CSSProperties = { marginTop: "1px", fontSize: "12px", color: "var(--v5-ink-3)", overflowWrap: "anywhere" };
+const rowSubStyle: CSSProperties = { marginTop: "3px", fontSize: "var(--ui-type-meta)", color: "var(--v5-ink-3)" };
+const rowSubTightStyle: CSSProperties = { marginTop: "1px", fontSize: "var(--ui-type-meta)", color: "var(--v5-ink-3)", overflowWrap: "break-word" };
 const rowDateStyle: CSSProperties = { fontFamily: "var(--font-metric)", marginTop: "2px", fontSize: "12px", lineHeight: "16px", color: "var(--v5-ink-3)" };
 function rewardAmountText(bill: Bill): string {
   return formatUsd(bill.amountExact ?? bill.amount, bill.symbol === 'USDT' ? 'detail' : 'overview', true).replace('$', '');
@@ -469,13 +476,6 @@ const useBtnTextStyle: CSSProperties = {
   fontWeight: 600,
   color: "var(--v5-on-brand)",
 };
-const expiredBadgeStyle: CSSProperties = {
-  padding: "3px 9px",
-  borderRadius: "var(--v5-radius-full)",
-  background: "var(--v5-surface-2)",
-  color: "var(--v5-ink-4)",
-  fontSize: "12px",
-};
 // Empty state — de-card white-list: dashed border-strong, no fill.
 const emptyStyle: CSSProperties = {
   margin: "0 16px",
@@ -492,6 +492,13 @@ const manualLoadMoreStyle: CSSProperties = { minHeight: "44px", margin: "8px 16p
 </script>
 
 <style scoped>
+/* Voucher text wraps instead of truncating (03 §3.6.1: the full name and scope are not shown anywhere else). The text
+   block's flex basis is its unwrapped width, so when it no longer fits beside the action, the action drops to its own
+   line at the right and the text takes the full width (03 §3.6.1 卡片里文字＋按钮). */
+.voucher-ticket__body { flex-wrap: wrap; }
+.voucher-ticket__text { flex: 1 1 auto; min-width: 0; }
+.voucher-ticket__wrap { overflow-wrap: break-word; }
+.voucher-ticket__action { margin-left: auto; }
 .reward-month { display:block; margin:28px 20px 8px; font:400 12px/16px var(--font-metric); color:var(--v5-ink-3); }
 .reward-list-summary { margin:var(--v5-space-1) 20px 0; font:400 12px/16px var(--font-v5); color:var(--v5-ink-3); }.reward-list-summary__amount { display:flex; align-items:baseline; gap:6px; margin-top:var(--v5-space-1); font:500 32px/40px var(--font-amount); color:var(--v5-ink); }.reward-list-summary__unit { font:500 12px/16px var(--font-v5); color:var(--v5-ink-3); }.reward-list-summary__note { margin-top:0; line-height:18px; }
 

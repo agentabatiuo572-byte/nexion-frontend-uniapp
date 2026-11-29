@@ -84,7 +84,13 @@
                 ]
             },
             /* ios打包配置 */
-            "ios" : { "urltypes": "uvel", "pushRegisterMode": "manual" }
+            "ios" : {
+                "urltypes": "uvel",
+                "pushRegisterMode": "manual",
+                "privacyDescription": {
+                    "NSPhotoLibraryAddUsageDescription": "Save the bank payment QR code to your photo library."
+                }
+            }
         }
     },
     /* 快应用特有相关 */

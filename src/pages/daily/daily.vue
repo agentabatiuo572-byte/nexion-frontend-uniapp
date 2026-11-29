@@ -22,23 +22,27 @@
       <!-- Streak energy ring -->
       <view class="dly-hero" :class="{ 'dly-hero--glow': dailyFactsVisible }" :role="dailyFactsVisible ? undefined : 'status'" :aria-label="t.daily.activeStreak">
         <view ref="ringRef" class="dly-rw" :class="{ 'nx-loops-paused': !ringLoops.running.value }">
-          <svg v-if="!dailyFactsVisible" class="dly-ring" width="248" height="248" viewBox="0 0 248 248" aria-hidden="true"><circle class="dly-ring__ph" cx="124" cy="124" r="104" /></svg>
-          <svg v-else class="dly-ring" width="248" height="248" viewBox="0 0 248 248" role="img" :aria-label="ringLabel">
-            <circle v-for="s in ringSegments" :key="`t${s.i}`" class="dly-ring__tr" cx="124" cy="124" r="104" :stroke-dasharray="s.dash" :stroke-linecap="ringCap" :transform="`rotate(${s.rotate} 124 124)`" />
-            <circle v-for="s in ringSegments.slice(0, ring.done)" :key="`d${s.i}`" class="dly-ring__dn" :class="{ 'dly-ring__dn--new': successFx && s.i === ring.done - 1 }" cx="124" cy="124" r="104" :stroke-dasharray="s.dash" :stroke-linecap="ringCap" :transform="`rotate(${s.rotate} 124 124)`" :style="{ stroke: ringDoneStroke(s.i), '--i': s.i }" />
-            <circle v-if="ringTodayIndex !== null" class="dly-ring__td" :class="{ 'dly-ring__td--breathe': ringBreathing }" cx="124" cy="124" r="104" :stroke-dasharray="ringSegments[ringTodayIndex].dash" :stroke-linecap="ringCap" :transform="`rotate(${ringSegments[ringTodayIndex].rotate} 124 124)`" />
-          </svg>
+          <view v-if="!dailyFactsVisible" class="dly-ring" aria-hidden="true"><svg width="248" height="248" viewBox="0 0 248 248"><circle class="dly-ring__ph" cx="124" cy="124" r="104" /></svg></view>
+          <view v-else class="dly-ring" :class="{ 'dly-ring--settled': ringSettled }" role="img" :aria-label="ringLabel">
+            <svg width="248" height="248" viewBox="0 0 248 248" aria-hidden="true">
+              <circle v-for="s in ringSegments" :key="`t${s.i}`" class="dly-ring__tr" cx="124" cy="124" r="104" :stroke-dasharray="s.dash" :stroke-linecap="ringCap" :transform="`rotate(${s.rotate} 124 124)`" />
+              <circle v-for="s in ringSegments.slice(0, ring.done)" :key="`d${s.i}`" class="dly-ring__dn" :class="{ 'dly-ring__dn--new': successFx && s.i === ring.done - 1 }" cx="124" cy="124" r="104" :stroke-dasharray="s.dash" :stroke-linecap="ringCap" :transform="`rotate(${s.rotate} 124 124)`" :style="{ stroke: ringDoneStroke(s.i), '--i': s.i }" />
+            </svg>
+            <view v-if="ringTodayIndex !== null" class="dly-ring__today" :class="{ 'dly-ring__today--breathe': ringBreathing }" aria-hidden="true">
+              <svg width="248" height="248" viewBox="0 0 248 248"><circle class="dly-ring__td" cx="124" cy="124" r="104" :stroke-dasharray="ringSegments[ringTodayIndex].dash" :stroke-linecap="ringCap" :transform="`rotate(${ringSegments[ringTodayIndex].rotate} 124 124)`" /></svg>
+            </view>
+          </view>
           <template v-if="dailyFactsVisible">
             <view class="dly-spk" style="left: -18px; top: 70px; width: 6px; height: 6px; background: var(--v5-warning); opacity: .7" />
             <view class="dly-spk" style="left: -4px; top: 186px; width: 4px; height: 4px; background: var(--v5-brand-2); opacity: .6" />
             <view class="dly-spk" style="right: -20px; top: 52px; width: 4px; height: 4px; background: var(--v5-brand-2); opacity: .6" />
             <view class="dly-spk" style="right: -12px; top: 170px; width: 7px; height: 7px; background: var(--v5-warning); opacity: .5" />
             <view v-if="ring.next !== null" class="dly-gift" :class="{ 'dly-gift--reached': ring.reached }" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1" /><path d="M12 8v13" /><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" /><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" /></svg>
+              <view class="dly-gift__object"><NxObjectIcon kind="gift" /></view>
             </view>
           </template>
           <view class="dly-ctr" aria-hidden="true">
-            <svg v-if="dailyFactsVisible" class="dly-flame" :class="{ 'dly-flame--off': successFx && successFx.atRing }" width="30" height="30" viewBox="0 0 24 24"><defs><linearGradient id="dly-flame" x1="0" y1="1" x2="0" y2="0"><stop offset="0" style="stop-color: var(--v5-brand-2)" /><stop offset="1" style="stop-color: var(--v5-warning)" /></linearGradient></defs><path fill="url(#dly-flame)" d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" /></svg>
+            <view class="dly-flame" :class="{ 'dly-flame--off': successFx && successFx.atRing }" v-if="dailyFactsVisible"><svg width="30" height="30" viewBox="0 0 24 24"><defs><linearGradient id="dly-flame" x1="0" y1="1" x2="0" y2="0"><stop offset="0" style="stop-color: var(--v5-brand-2)" /><stop offset="1" style="stop-color: var(--v5-warning)" /></linearGradient></defs><path fill="url(#dly-flame)" d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" /></svg></view>
             <text class="dly-num" :class="{ 'dly-num--q': !dailyFactsVisible }">{{ dailyFactsVisible ? displayStreak : '—' }}</text>
             <text class="dly-lbl">{{ t.daily.activeStreak }}</text>
           </view>
@@ -98,8 +102,8 @@
                     <text>{{ m.labelText ?? t.daily.milestones[m.labelKey] }}</text>
                     <view v-if="isMilestoneClaimed(m)" class="dly-tk__ck" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5" /></svg></view>
                     <view v-else-if="m.reward.type !== 'unknown'" class="dly-tk__ti" aria-hidden="true">
-                      <svg v-if="m.reward.type === 'uvt'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-nex-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6" /><path d="M18.09 10.37A6 6 0 1 1 10.34 18" /><path d="M7 6h1v4" /><path d="m16.71 13.88.7.71-2.82 2.82" /></svg>
-                      <svg v-else-if="m.reward.type === 'usdt'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8" /><path d="M12 18V6" /></svg>
+                      <view v-if="m.reward.type === 'uvt'" class="dly-coin"><UvtCoin /></view>
+                      <view v-else-if="m.reward.type === 'usdt'" class="dly-coin"><UsdtCoin /></view>
                       <svg v-else-if="m.reward.type === 'spin'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand-2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" /><path d="M13 5v2" /><path d="M13 17v2" /><path d="M13 11v2" /></svg>
                       <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6" /><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11" /></svg>
                     </view>
@@ -152,7 +156,7 @@
               <view v-for="p in podium" :key="p.name" class="dly-pc" :style="{ gridColumn: p.rank === 1 ? 2 : p.rank === 2 ? 1 : 3, '--t': p.rank === 1 ? 'var(--v5-warning)' : p.rank === 2 ? 'var(--v5-aura-sky)' : 'var(--v5-brand-2)' }">
                 <view class="dly-av" :class="{ 'dly-av--big': p.rank === 1 }">
                   <svg v-if="p.rank === 1" class="dly-crown" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7z" /></svg>
-                  <text>{{ p.initial }}</text>
+                  <text class="nx-avatar-letter">{{ p.initial }}</text>
                 </view>
                 <text class="dly-pn">{{ p.name }}</text>
                 <view class="dly-pd"><text>{{ p.countryCode }}</text><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" /></svg><text class="dly-pd__b">{{ p.streak }}</text></view>
@@ -171,7 +175,7 @@
       <!-- UVT -->
       <view class="dly-sec">
         <view class="dly-wl dly-card">
-          <view class="dly-wk"><text>{{ t.daily.balance }}</text><view class="dly-uvt"><text class="dly-uvt__i">U</text><text>{{ t.daily.points }}</text></view></view>
+          <view class="dly-wk"><text>{{ t.daily.balance }}</text><view class="dly-uvt"><view class="dly-uvt__i"><UvtCoin /></view><text>{{ t.daily.points }}</text></view></view>
           <view class="dly-wa">
             <template v-if="balanceParts"><text class="dly-wa__i">{{ balanceParts.whole }}</text><text class="dly-wa__c">{{ balanceParts.fraction }}</text></template>
             <text v-else class="dly-wa__i">—</text>
@@ -242,6 +246,8 @@
 </template>
 
 <script setup lang="ts">
+import UvtCoin from "@/components/ui/uvt-coin.vue";
+import UsdtCoin from "@/components/ui/usdt-coin.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useSlotActionSheet } from "@/store/slot-action-sheet";
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
@@ -254,6 +260,7 @@ import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import { useLoopsInView } from "@/composables/use-loops-in-view";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import StreakPowerUps from "@/components/daily/streak-power-ups.vue";
+import NxObjectIcon from "@/components/ui/nx-object-icon.vue";
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
 import { dateLocale, fmt } from "@/i18n/format";
@@ -767,6 +774,8 @@ function goWithdraw() {
 // ── presentation ──
 // Retained pages skip the entrance on return (uni re-shows the hidden page).
 const returned = ref(false);
+// Set by the first check-in on this page: from then on only the newly signed ring segment animates (see .dly-ring--settled).
+const ringSettled = ref(false);
 
 const RING_R = 104;
 const RING_C = 2 * Math.PI * RING_R;
@@ -861,6 +870,7 @@ function clearCheckInSuccess() {
 function playCheckInSuccess(from: number, gained: number, multiplier: number, summary: string) {
   clearCheckInSuccess();
   successFx.value = { key: Date.now(), amount: formatAmount(gained), multiplier, summary, atRing: ringLoops.running.value };
+  ringSettled.value = true;
   successTimer = setTimeout(clearCheckInSuccess, 1900);
   const to = streak.value;
   const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -905,20 +915,29 @@ watch(() => [app.accountKey, app.accountBindingEpoch], clearCheckInSuccess);
 .dly-hero { position: relative; display: flex; flex-direction: column; align-items: center; margin-top: 4px; text-align: center; animation: dly-rise 520ms cubic-bezier(.16, 1, .3, 1) both; }
 .dly-hero--glow::before { content: ""; position: absolute; left: 50%; top: -34px; width: 380px; height: 330px; margin-left: -190px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--v5-warning) var(--dly-glow), transparent), color-mix(in srgb, var(--v5-brand-2) var(--dly-glow2), transparent) 62%, transparent); filter: blur(6px); pointer-events: none; }
 .dly-rw { position: relative; width: 248px; height: 248px; }
-.dly-ring { position: absolute; inset: 0; overflow: visible; }
-.dly-ring circle { fill: none; stroke-width: 14; }
-.dly-ring__ph { stroke: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
-.dly-ring__tr { stroke: color-mix(in srgb, var(--v5-ink) 9%, transparent); }
-.dly-ring__dn { animation: dly-lit 380ms ease-out both; animation-delay: calc(var(--i) * 80ms + 260ms); }
-.dly-ring__dn--new { animation-delay: 0ms; }
-.dly-ring__td { stroke: var(--v5-brand); }
-.dly-ring__td--breathe { opacity: .35; animation: dly-breathe 2.4s ease-in-out 900ms infinite; }
+/* The App draws the ring through NxNativeSvg (v-html): circles are reached with :deep(), and anything that toggles
+   while the page is open sits on real elements, since every markup change rewrites the svg and restarts its animations.
+   Today's breathing segment is its own layer; after a check-in the segments already lit stay lit and only the new one fills. */
+.dly-ring { position: absolute; inset: 0; }
+.dly-ring :deep(svg) { display: block; overflow: visible; }
+.dly-ring :deep(circle) { fill: none; stroke-width: 14; }
+.dly-ring :deep(.dly-ring__ph) { stroke: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
+.dly-ring :deep(.dly-ring__tr) { stroke: color-mix(in srgb, var(--v5-ink) 9%, transparent); }
+.dly-ring :deep(.dly-ring__dn) { animation: dly-lit 380ms ease-out both; animation-delay: calc(var(--i) * 80ms + 260ms); }
+.dly-ring :deep(.dly-ring__dn--new) { animation-delay: 0ms; }
+.dly-ring--settled :deep(.dly-ring__dn) { animation: none; }
+.dly-ring--settled :deep(.dly-ring__dn--new) { animation: dly-lit 380ms ease-out both; }
+.dly-ring :deep(.dly-ring__td) { stroke: var(--v5-brand); }
+.dly-ring__today { position: absolute; inset: 0; }
+.dly-ring__today--breathe { opacity: .35; animation: dly-breathe 2.4s ease-in-out 900ms infinite; }
 /* Light theme: blue thinned to .35 over the beige track reads as lavender, so the low point stays at .6. */
-[data-theme="light"] .dly-ring__td--breathe { opacity: .6; animation-name: dly-breathe-light; }
-.nx-loops-paused .dly-ring__td--breathe { animation-play-state: paused; }
+[data-theme="light"] .dly-ring__today--breathe { opacity: .6; animation-name: dly-breathe-light; }
+.nx-loops-paused .dly-ring__today--breathe { animation-play-state: paused; }
 .dly-spk { position: absolute; border-radius: 50%; pointer-events: none; }
-.dly-gift.dly-gift--reached { background: var(--v5-warning); box-shadow: 0 0 0 4px var(--v5-bg); color: var(--v5-bg); }
-.dly-gift { position: absolute; left: 104px; top: 0; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--v5-warning) 18%, var(--v5-bg)); box-shadow: 0 0 0 4px var(--v5-bg), inset 0 0 0 1.5px color-mix(in srgb, var(--v5-warning) 70%, transparent); color: var(--v5-warning-ink); }
+/* The gift object sits straight on the ring (no disc behind it); an unreached milestone is a little quieter. */
+.dly-gift__object { width: 40px; height: 40px; opacity: .85; }
+.dly-gift--reached .dly-gift__object { opacity: 1; }
+.dly-gift { position: absolute; left: 104px; top: 0; display: grid; place-items: center; width: 40px; height: 40px; }
 .dly-ctr { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .dly-num { margin-top: 2px; font: 500 76px/76px var(--font-metric); letter-spacing: -.05em; color: var(--v5-ink); font-variant-numeric: tabular-nums; }
 .dly-num--q { color: var(--v5-ink-4); }
@@ -939,7 +958,7 @@ watch(() => [app.accountKey, app.accountBindingEpoch], clearCheckInSuccess);
 .dly-burst__ray { position: absolute; left: -1.5px; top: -24px; width: 3px; height: 9px; border-radius: 2px; background: var(--v5-warning); transform-origin: 1.5px 24px; }
 .dly-burst__ray:nth-child(even) { top: -22px; height: 6px; background: var(--v5-brand-2); transform-origin: 1.5px 22px; }
 /* The reward rests where the flame sits (below the gift), and the flame steps aside meanwhile. */
-.dly-flame { transition: opacity 240ms ease; }
+.dly-flame { display: grid; transition: opacity 240ms ease; }
 .dly-flame--off { opacity: 0; }
 .dly-fly { position: absolute; left: -30px; right: -30px; top: 58px; font: 500 22px/28px var(--font-metric); letter-spacing: -.01em; color: var(--v5-brand); animation: dly-fly 1900ms linear both; pointer-events: none; }
 .dly-fly--bar { left: 0; right: 0; top: auto; bottom: 100%; margin-bottom: 12px; display: flex; justify-content: center; animation-name: dly-fly-bar; }
@@ -995,7 +1014,7 @@ watch(() => [app.accountKey, app.accountBindingEpoch], clearCheckInSuccess);
 .dly-stk__a, .dly-stk__b { position: absolute; left: 8px; top: 3px; width: 38px; height: 50px; border-radius: 10px; }
 .dly-stk__a { transform: rotate(-10deg) translateX(-4px); background: color-mix(in srgb, var(--v5-brand-2) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--v5-brand-2) 26%, transparent); }
 .dly-stk__b { display: grid; place-items: center; transform: rotate(6deg) translateX(4px); background: color-mix(in srgb, var(--v5-brand-2) 20%, var(--v5-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--v5-brand-2) 45%, transparent); color: var(--v5-brand-2); }
-.dly-stk__n { position: absolute; right: -4px; bottom: -2px; display: grid; place-items: center; min-width: 22px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 999px; background: var(--v5-ink); color: var(--v5-bg); font: 500 11px/14px var(--font-metric); }
+.dly-stk__n { position: absolute; right: -4px; bottom: -2px; display: grid; place-items: center; min-width: 22px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 999px; background: var(--v5-ink); color: var(--v5-bg); font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-metric); }
 .dly-svt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font: 400 13px/18px var(--font-v5); color: var(--v5-ink-3); }
 .dly-svt__h { font: 500 15px/20px var(--font-v5); color: var(--v5-ink); }
 .dly-svb-hit { flex: none; display: flex; align-items: center; min-height: 44px; cursor: pointer; }
@@ -1016,6 +1035,9 @@ watch(() => [app.accountKey, app.accountBindingEpoch], clearCheckInSuccess);
 .dly-pc { grid-row: 1; display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .dly-av { position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--t) 22%, var(--v5-surface)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--t) 55%, transparent); font: 600 15px/20px var(--font-v5); color: var(--v5-ink); }
 .dly-av--big { width: 48px; height: 48px; }
+/* Lobster capitals are 0.75em tall: about 45% of the 40px and 48px podium circles. */
+.dly-av .nx-avatar-letter { font-size: 24px; }
+.dly-av--big .nx-avatar-letter { font-size: 29px; }
 .dly-crown { position: absolute; top: -15px; left: 50%; margin-left: -9px; color: var(--v5-warning-ink); }
 .dly-pn { max-width: 100%; margin-top: 6px; font: 500 13px/18px var(--font-v5); color: var(--v5-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dly-pd { display: flex; align-items: center; gap: 3px; margin-top: 1px; font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); }
@@ -1038,7 +1060,9 @@ watch(() => [app.accountKey, app.accountBindingEpoch], clearCheckInSuccess);
 .dly-wl { margin: 0 16px; padding: 16px 16px 0; overflow: hidden; }
 .dly-wk { display: flex; align-items: center; justify-content: space-between; font: 400 13px/18px var(--font-v5); color: var(--v5-ink-3); }
 .dly-uvt { display: inline-flex; align-items: center; gap: 5px; font: 500 12px/16px var(--font-v5); color: var(--v5-nex-ink); }
-.dly-uvt__i { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--v5-nex-ink); color: var(--v5-bg); font: 600 10px/10px var(--font-v5); }
+/* The shared token coins (uvt-coin.vue, usdt-coin.vue) fill these slots. */
+.dly-uvt__i { display: grid; place-items: center; width: 16px; height: 16px; }
+.dly-coin { width: 18px; height: 18px; }
 .dly-wa { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px; margin-top: 6px; font-family: var(--font-amount); font-weight: 600; line-height: 1; letter-spacing: -.024em; color: var(--v5-ink); }
 .dly-wa__i { font-size: 38px; }
 .dly-wa__c { font-size: 24px; color: var(--v5-ink-3); }
@@ -1051,7 +1075,7 @@ watch(() => [app.accountKey, app.accountBindingEpoch], clearCheckInSuccess);
 .dly-wlk { display: flex; align-items: center; justify-content: space-between; gap: 10px; box-sizing: content-box; min-height: 48px; margin: 0 -16px; padding: 0 16px; border-top: 1px solid var(--v5-border); font: 500 13px/18px var(--font-v5); color: var(--v5-ink); cursor: pointer; }
 .dly-wlk__l { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dly-wlk__l svg { flex: none; color: var(--v5-warning-ink); }
-.dly-wlk > svg { flex: none; color: var(--v5-ink-3); }
+.dly-wlk > svg, .dly-wlk > .nx-native-svg { flex: none; color: var(--v5-ink-3); }
 
 /* Recent */
 .dly-hs { margin: 0 18px; }
@@ -1084,8 +1108,8 @@ watch(() => [app.accountKey, app.accountBindingEpoch], clearCheckInSuccess);
   .dly-done__clk { display: none; }
 }
 
-/* Retained page shown again: no second entrance. */
-.dly--instant .dly-hero, .dly--instant .dly-ring__dn, .dly--instant .dly-rail__item > .dly-tk, .dly--instant .dly-tk__sheen > view { animation: none; }
+/* Retained page shown again: no second entrance. A segment signed now still fills in (07 签到轨道). */
+.dly--instant .dly-hero, .dly--instant .dly-ring :deep(.dly-ring__dn:not(.dly-ring__dn--new)), .dly--instant .dly-rail__item > .dly-tk, .dly--instant .dly-tk__sheen > view { animation: none; }
 
 @keyframes dly-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @keyframes dly-slidein { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
@@ -1102,8 +1126,8 @@ watch(() => [app.accountKey, app.accountBindingEpoch], clearCheckInSuccess);
 @keyframes dly-fly-fade { 0% { opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .dly-hero, .dly-ring__dn, .dly-rail__item > .dly-tk, .dly-tk__sheen > view, .dly-cta__sheen, .dly-bar, .dly-burst { animation: none; }
-  .dly-ring__td--breathe, [data-theme="light"] .dly-ring__td--breathe { opacity: 1; animation: none; }
+  .dly-hero, .dly-ring :deep(.dly-ring__dn), .dly-rail__item > .dly-tk, .dly-tk__sheen > view, .dly-cta__sheen, .dly-bar, .dly-burst { animation: none; }
+  .dly-ring__today--breathe, [data-theme="light"] .dly-ring__today--breathe { opacity: 1; animation: none; }
   .dly-tk__sheen, .dly-cta__sheen { display: none; }
   /* The reward stays readable for the full 1900ms, fading in place (overrides the global reduce catch-all). */
   .dly .dly-fly, .dly-bar .dly-fly { animation: dly-fly-fade 1900ms linear both !important; animation-delay: 0s !important; }
