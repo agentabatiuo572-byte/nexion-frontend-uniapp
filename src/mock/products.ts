@@ -26,6 +26,7 @@ export interface PurchaseGate {
 }
 
 export interface Product {
+  catalogSeriesCode?: string;
   id: string;
   name: string;
   tier: "Entry" | "Pro" | "Flagship" | "Share";
