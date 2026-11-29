@@ -151,21 +151,6 @@
       <view v-if="shownNetworkClosed && !pendingAttempt" class="wd-fee__msg">
         <NxButton v-if="NETWORKS.length > 0" variant="text" size="small" :label="t.bankWithdrawal.rechooseNetwork" @click="chooseNetworkAgain" />
       </view>
-      <view v-else-if="!feeConfigUsable" class="wd-fee__r">
-        <view class="inline-flex items-center" style="gap: 2px">
-          <text class="wd-k">{{ t.walletV3.feeConfirmRow }}</text>
-          <view class="grid place-items-center active:opacity-60" style="min-width: 44px; min-height: 44px; flex-shrink: 0" role="button" tabindex="0" :aria-label="t.walletV3.feeWhyTitle" @click="feeWhyOpen = true"  @keydown.enter.prevent="feeWhyOpen = true" @keydown.space.prevent="feeWhyOpen = true">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></svg>
-          </view>
-        </view>
-        <view v-if="!withdrawalPolicySnapshot && !withdrawalPolicyError" :style="feeSkeletonValueStyle" aria-hidden="true" />
-        <text v-else class="wd-fee__v">{{ retainedNetworkFeeText }}</text>
-      </view>
-      <!-- 空状态:金额未输入 —— 给占位说明,不留空白也不显示 $0.00 假明细 -->
-      <view v-else-if="amountNum <= 0" class="wd-fee__msg">
-        <text class="wd-line">{{ t.walletV3.feeDetailPlaceholder }}</text>
-      </view>
-      <!-- FEAT-WD02:单行网络确认费(每笔固定;$0 显示 $0.00 不藏行)。「?」打开费用说明半屏。 -->
       <view v-else class="wd-fee__r">
         <view class="inline-flex items-center" style="gap: 2px">
           <text class="wd-k">{{ t.walletV3.feeConfirmRow }}</text>
@@ -173,7 +158,8 @@
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></svg>
           </view>
         </view>
-        <text class="wd-fee__v">{{ activeQuote ? '−' + formatTruncatedAmount(activeQuote.networkFee) + '\u00A0USDT' : '—' }}</text>
+        <view v-if="!withdrawalPolicySnapshot && !withdrawalPolicyError && !pendingAttempt" :style="feeSkeletonValueStyle" aria-hidden="true" />
+        <text v-else class="wd-fee__v">{{ networkConfirmationFeeText }}</text>
       </view>
       <!-- NEX 抵扣开关(FEAT-WD02:用户自选,默认关)。🔴 费率不可用时整块隐藏:凡是吃费用数据的区块都挂 feeConfigUsable 门。 -->
       <view v-if="feeConfigUsable && amountNum > 0 && !quoteBlocked" class="wd-fee__offset">
@@ -949,16 +935,10 @@ const NETWORK_FEE_KEY = {
 // 与汇率牌价同口径:fx.ts 的 fxAvailable = !syncFailed && isFxQuoteUsable(...)。
 const feeConfigUsable = computed(() => {
   const policy = withdrawalPolicy.value;
-  // Replay still displays this network's fee; its original policyVersion remains the server's pricing authority.
+  // Replays keep their original policy version as the server's pricing authority.
   return policy !== null
     && (!!pendingAttempt.value || policy.enabledNetworks.includes(network.value))
     && policy.nexFeeOffsetRate > 0;
-});
-const retainedNetworkFeeText = computed(() => {
-  const policy = withdrawalPolicySnapshot.value;
-  if (!policy || pendingAttempt.value || amountNum.value <= 0 || !policy.enabledNetworks.includes(network.value)) return "—";
-  const networkFee = policy.networkConfirmFeeUsd[NETWORK_FEE_KEY[network.value]];
-  return "−" + formatTruncatedAmount(networkFee) + "\u00A0USDT";
 });
 // 骨架条:形状对齐真实明细行(标签窄、数值宽),非通用转圈。
 const feeSkeletonValueStyle = "width: 56px; height: 13px; border-radius: 4px; background: var(--v5-surface-3)";
@@ -966,6 +946,15 @@ const submittingQuote = ref<WithdrawalQuote | null>(null);
 const activeQuote = computed(() => submittingQuote.value ?? (pendingAttempt.value
   ? pendingAttempt.value.confirmedQuote
   : remoteEligibility.value?.quote));
+const networkConfirmationFeeText = computed(() => {
+  const policy = withdrawalPolicy.value ?? withdrawalPolicySnapshot.value;
+  const configuredFee = !pendingAttempt.value && policy?.enabledNetworks.includes(network.value)
+    ? policy.networkConfirmFeeUsd[NETWORK_FEE_KEY[network.value]]
+    : undefined;
+  const fee = activeQuote.value?.networkFee ?? configuredFee;
+  if (fee == null) return "—";
+  return (Number(fee) === 0 ? "0" : "−" + formatTruncatedAmount(fee)) + "\u00A0USDT";
+});
 const networkConfirmUsd = computed(() => Number(activeQuote.value?.networkFee ?? 0));
 const nexBurned = computed(() => Number(activeQuote.value?.nexBurned ?? 0));
 const receive = computed(() => activeQuote.value?.netReceive);

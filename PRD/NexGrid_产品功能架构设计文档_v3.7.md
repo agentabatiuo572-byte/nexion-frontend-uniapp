@@ -2624,7 +2624,7 @@ stateDiagram-v2
 
 越南盾牌价由后台单一配置派生,前端只做展示与换算,不缓存、不写死:
 
-- 牌价 = 基准价 ×(1 + 买入点差),取整到十位;点差合法区间 0 ~ 3%,越界后台拒绝写入。
+- 牌价 = 基准价 ×(1 + 买入点差),取整到十位;点差合法区间 0–50%（含上限）,越界后台拒绝写入。
 - 牌价不可用(缺字段 / 非法值 / 点差越界)时禁止下单,不猜价、不回退默认值。
 - 换算全程整数域运算(点差转基点、金额转分),避免小数进位在半分边界上偏一档。
 
@@ -5232,7 +5232,7 @@ WalletBinding = {
 ```
 {
   baseRateVndPerUsdt: number;        // 基准价,后台下发
-  buySpreadPct: number;              // 买入点差,合法区间 0 ~ 3%,越界后台拒写
+  buySpreadPct: number;              // 买入点差,合法区间 0–50%（含上限）,越界后台拒写
   lockWindowMin: number;             // 锁价窗时长(分钟)
   quoteRate: derived;                // = round(base ×(1 + spread)/10)× 10,取整到十位
   fxAvailable: derived;              // 缺字段/非法值/点差越界 → false,禁止下单
@@ -5353,7 +5353,7 @@ progressPct = avg(checks);
 | `deposit.card.feeRate` | 3.5% | 国际卡费率;**另收在用户卡上**(实扣 = 入账额 + 费)|
 | `deposit.card.min` / `.max` | $30 / $5,000 | 卡通道单笔下限与上限(与银行轨各自可配)|
 | `fx.baseRateVndPerUsdt` | 后台下发 | 越南盾基准价;拉取失败禁止下单,不回退默认值 |
-| `fx.buySpreadPct` | 后台下发,合法区间 0 ~ 3% | 买入点差;牌价 = 基准价 ×(1 + 点差),取整到十位 |
+| `fx.buySpreadPct` | 后台下发,合法区间 0–50%（含上限） | 买入点差;牌价 = 基准价 ×(1 + 点差),取整到十位 |
 | `fx.lockWindowMin` | 30 | 付款单锁价窗时长(分钟)|
 | `withdraw.rebind.verifyAmount` | $1 | 换绑提现地址的所有权回验金额(入账不退)|
 | `withdraw.rebind.freezeHours` | 24 | 换绑生效后的提现冻结时长;判定下沉风控层 |

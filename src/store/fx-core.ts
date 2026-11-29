@@ -3,8 +3,8 @@
 // 单源 = 后台 [D6] FxQuoteConfig:base/spread 由后台下发,本文件只做派生与展示,
 // 不落任何默认牌价(拉取失败禁回退写死值,失败态语义见 fx.ts syncFailed)。
 
-/** 点差合法区间上限(%)。后台 [D6] 对超 0–3 的写入 server 422;client 收到越界值视为异常数据(不可用)。 */
-export const SPREAD_MAX = 3;
+/** 买入点差上限 (%)，与后台 D6 一致。 */
+export const SPREAD_MAX = 50;
 
 /** 牌价 = round(base × (1 + spread/100) / 10) × 10,取整到十位(规格 ③ 固定靶:26,000 × 1.5% → 26,390)。
  *  整数域精确运算:点差先转基点整数(bps),base×(10000+bps) 全程整数,规避 IEEE754

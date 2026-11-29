@@ -3,6 +3,7 @@ import { ApiError, readProviderReason } from "./errors";
 import type { ApiEnvironment } from "./runtime-config";
 import { matchesRuntimeProvenance } from "./runtime-provenance";
 import { validateHostedPaymentUrl } from "@/lib/hosted-payment";
+import { SPREAD_MAX } from "@/store/fx-core";
 
 export interface VietQrPaymentConfig {
   enabled: boolean;
@@ -230,7 +231,7 @@ function parseFxQuote(value: unknown, mode: ApiEnvironment): FxQuoteSnapshot {
     || baseRateVndPerUsdt > 35_000
     || !Number.isInteger(baseRateVndPerUsdt)
     || buySpreadPct === null
-    || buySpreadPct > 3
+    || buySpreadPct > SPREAD_MAX
     || Math.abs(buySpreadPct * 100 - Math.round(buySpreadPct * 100)) > 1e-8
     || quoteRateVndPerUsdt === null
     || quoteRateVndPerUsdt !== expectedQuote
