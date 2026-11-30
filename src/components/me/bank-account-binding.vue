@@ -159,7 +159,10 @@ const state = form.state, now = ref(Date.now());
 const pageVisible = ref(true);
 let readGeneration = 0;
 const configPageActive = () => props.active && pageVisible.value;
-const configReloadDisabled = computed(() => state.busy || (state.error === "load" && now.value < form.configRetryNotBefore()));
+const configReloadDisabled = computed(() => {
+  void now.value;
+  return state.busy || (state.error === "load" && Date.now() < form.configRetryNotBefore());
+});
 function loadConfig() {
   return configPageActive() ? form.load() : Promise.resolve();
 }
