@@ -5531,6 +5531,12 @@ openSeaErrorPool: {
     creditedToast: "{amt}\u00A0USDT đã vào tài khoản",
     creditedToastMany: "{n} giao dịch nạp đã vào tài khoản",
     amountDecimals: "Có thể nạp số lẻ.",
+    bankTitle: "Nạp qua thẻ ngân hàng",
+    bankDesc: "Chuyển khoản ngân hàng",
+    usdtDesc: "Chuyển từ ví bên ngoài",
+    bankOrderOpen: "Lệnh đang xử lý",
+    orderAddrLockedTitle: "Mã QR và địa chỉ sẽ hiển thị sau khi lấy địa chỉ",
+    orderAddrLockedBody: "Địa chỉ dùng lâu dài, có thể chuyển nhiều lần.",
   },
   topupChrome: {
     // 充值说明 (USDT deposit rules notice); {min}/{fee} are filled from the selected network's policy.

@@ -5858,6 +5858,12 @@ export const fil: Messages = {
     creditedToast: "Pumasok na ang {amt}\u00A0USDT",
     creditedToastMany: "Pumasok na ang {n} deposit",
     amountDecimals: "Puwede ang decimal.",
+    bankTitle: "Top-up via card",
+    bankDesc: "Transfer mula sa card ng bangko",
+    usdtDesc: "Mula sa external wallet",
+    bankOrderOpen: "May aktibong order",
+    orderAddrLockedTitle: "Lalabas ang QR code at address pagkakuha mo ng address",
+    orderAddrLockedBody: "Pangmatagalang valid ang address; puwede kang magpadala rito nang paulit-ulit.",
   },
   topupChrome: {
     // 充值说明 (USDT deposit rules notice); {min}/{fee} are filled from the selected network's policy.

@@ -5858,6 +5858,12 @@ export const ru: Messages = {
     creditedToast: "{amt}\u00A0USDT зачислено",
     creditedToastMany: "Зачислено пополнений: {n}",
     amountDecimals: "Можно указывать дробную сумму.",
+    bankTitle: "Пополнение картой",
+    bankDesc: "Перевод с банковской карты",
+    usdtDesc: "Перевод с внешнего кошелька",
+    bankOrderOpen: "Платёж в процессе",
+    orderAddrLockedTitle: "QR-код и адрес появятся после получения адреса",
+    orderAddrLockedBody: "Адрес постоянный — на него можно переводить повторно.",
   },
   topupChrome: {
     // 充值说明 (USDT deposit rules notice); {min}/{fee} are filled from the selected network's policy.

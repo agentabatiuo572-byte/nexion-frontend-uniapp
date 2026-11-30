@@ -5537,6 +5537,12 @@ openSeaErrorPool: {
     creditedToast: "{amt}\u00A0USDT 已到账",
     creditedToastMany: "{n} 笔充值已到账",
     amountDecimals: "金额可带小数。",
+    bankTitle: "银行卡充值",
+    bankDesc: "通过银行卡转账",
+    usdtDesc: "外部钱包转入",
+    bankOrderOpen: "付款单进行中",
+    orderAddrLockedTitle: "获取后显示二维码和地址",
+    orderAddrLockedBody: "地址长期有效，可重复转入",
   },
   topupChrome: {
     // 充值说明 (USDT deposit rules notice); {min}/{fee} are filled from the selected network's policy.

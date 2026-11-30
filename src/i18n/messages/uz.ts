@@ -5858,6 +5858,12 @@ export const uz: Messages = {
     creditedToast: "{amt}\u00A0USDT hisobga tushdi",
     creditedToastMany: "{n} ta toʻldirish hisobga tushdi",
     amountDecimals: "Kasr summa ham boʻladi.",
+    bankTitle: "Karta orqali toʻldirish",
+    bankDesc: "Bank kartasidan oʻtkazma",
+    usdtDesc: "Tashqi hamyondan oʻtkazma",
+    bankOrderOpen: "Toʻlov jarayonda",
+    orderAddrLockedTitle: "Manzil olingach, QR-kod va manzil koʻrinadi",
+    orderAddrLockedBody: "Manzil uzoq muddat amal qiladi, unga qayta-qayta oʻtkazish mumkin.",
   },
   topupChrome: {
     // 充值说明 (USDT deposit rules notice); {min}/{fee} are filled from the selected network's policy.

@@ -5858,6 +5858,12 @@ export const kk: Messages = {
     creditedToast: "{amt}\u00A0USDT түсті",
     creditedToastMany: "{n} толтыру түсті",
     amountDecimals: "Бөлшек сома да болады.",
+    bankTitle: "Банк картасымен толтыру",
+    bankDesc: "Банк картасынан аударым",
+    usdtDesc: "Сыртқы әмияннан аудару",
+    bankOrderOpen: "Төлем жүріп жатыр",
+    orderAddrLockedTitle: "Мекенжайды алғаннан кейін QR-код пен мекенжай көрсетіледі",
+    orderAddrLockedBody: "Мекенжай ұзақ мерзімге жарамды, оған бірнеше рет аударуға болады.",
   },
   topupChrome: {
     // 充值说明 (USDT deposit rules notice); {min}/{fee} are filled from the selected network's policy.

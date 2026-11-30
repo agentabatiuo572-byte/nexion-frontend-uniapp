@@ -12,24 +12,16 @@
     <view class="ua-page">
       <SubPageHeader back="/pages/me/usdt-topup" :title="t.topupFlow.addrTitle" />
       <view class="ua-body">
-        <view v-if="network" class="ua-ticket" :role="addrState === 'loading' ? 'status' : undefined" :aria-label="addrState === 'loading' ? t.bankWithdrawal.loading : undefined">
-          <view class="ua-ticket__top">
-            <text class="ua-k">{{ t.topupFlow.currentNet }}</text>
-            <view class="ua-net"><UsdtNetworkTile :network="network" size="xs" /><text class="ua-net__name">{{ network }}</text><text class="ua-net__chain">{{ chainName(t, network) }}</text></view>
-
-            <template v-if="addrState === 'ready'">
-              <view v-if="creditPaused" class="ua-warn ua-warn--in" role="status">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></svg>
-                <text>{{ t.topupChrome.creditPausedNote }}</text>
-              </view>
-              <view class="ua-qr"><image class="ua-qr__img" :src="qrImage" mode="aspectFit" aria-hidden="true" /></view>
-              <text class="ua-scan">{{ t.topupChrome.scanOrCopy }}</text>
-            </template>
-            <template v-else-if="addrState === 'loading'">
-              <view class="ua-qr ua-qr--sk" aria-hidden="true" />
-              <view class="ua-sk" style="width: 132px; height: 12px; margin: 14px auto 2px" aria-hidden="true" />
-            </template>
-            <view v-else class="ua-state" role="status">
+        <DepositAddressTicket v-if="network" :network="network" :address="address" :state="addrState === 'ready' || addrState === 'loading' ? addrState : 'other'"
+          :bottom="addrState !== 'paused' && addrState !== 'verify'" :min-deposit="facts.min" :fee="facts.fee" :confirmations="facts.confirmations">
+          <template #notice>
+            <view v-if="creditPaused" class="ua-warn ua-warn--in" role="status">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></svg>
+              <text>{{ t.topupChrome.creditPausedNote }}</text>
+            </view>
+          </template>
+          <template #state>
+            <view class="ua-state" role="status">
               <view class="ua-state__ic" :class="{ 'ua-state__ic--warn': addrState === 'failed' || addrState === 'paused' }" aria-hidden="true">
                 <svg v-if="addrState === 'preparing'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
                 <svg v-else-if="addrState === 'paused'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M10 9v6M14 9v6" /></svg>
@@ -40,26 +32,8 @@
               <text class="ua-state__d">{{ stateDesc }}</text>
               <NxButton v-if="addrState === 'paused' && !otherNetworkOpen" class="ua-state__link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" />
             </view>
-          </view>
-
-          <template v-if="addrState !== 'paused' && addrState !== 'verify'">
-            <view class="ua-tear" aria-hidden="true" />
-            <view class="ua-ticket__bot">
-              <template v-if="addrState === 'ready' || addrState === 'loading'">
-                <text class="ua-k ua-k--addr">{{ t.topupFlow.addrTitle }}</text>
-                <view class="ua-addr">
-                  <NxCodeValue v-if="addrState === 'ready'" class="ua-addr__code" :value="address" :label="t.topupFlow.addrTitle" full
-                    :copy-name="t.topupChrome.copyAddress" :copied-name="t.topupChrome.addrCopied" />
-                  <view v-else class="ua-addr__sk" aria-hidden="true">
-                    <view class="ua-addr__sklines"><view class="ua-sk" style="width: 100%; height: 12px; margin: 3px 0" /><view class="ua-sk" style="width: 56%; height: 12px; margin: 9px 0 3px" /></view>
-                    <view class="ua-sk ua-addr__skbtn" />
-                  </view>
-                </view>
-              </template>
-              <DepositFacts class="ua-facts" :class="{ 'ua-facts--first': addrState !== 'ready' && addrState !== 'loading' }" :min-deposit="facts.min" :fee="facts.fee" :confirmations="facts.confirmations" />
-            </view>
           </template>
-        </view>
+        </DepositAddressTicket>
 
         <view v-if="addrState === 'ready'" class="ua-warn">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></svg>
@@ -112,14 +86,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
-import qrcode from "qrcode-generator";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxButton from "@/components/ui/nx-button.vue";
-import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
-import UsdtNetworkTile from "@/components/me/usdt-network-tile.vue";
-import DepositFacts from "@/components/me/deposit-facts.vue";
+import DepositAddressTicket from "@/components/me/deposit-address-ticket.vue";
 import DepositRecordRow from "@/components/me/deposit-record-row.vue";
 import DepositRulesDialog from "@/components/me/deposit-rules-dialog.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
@@ -128,7 +99,7 @@ import type { CregisNetworkPolicy } from "@/api/cregis-deposit-api";
 import { ApiError } from "@/api/errors";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { chainDepositRecords, type DepositListRecord } from "@/lib/deposit-records";
-import { chainName, usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
+import { usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
 import { formatTruncatedAmount } from "@/lib/amount-display";
 import { navTo } from "@/lib/route";
 import { useApp } from "@/store/app";
@@ -265,14 +236,6 @@ const facts = computed(() => ({
   fee: snapshot.value.fee ?? policy.value?.feeUsdtExact ?? null,
   confirmations: snapshot.value.confirmations ?? policy.value?.confirmations ?? null,
 }));
-const qrImage = computed(() => {
-  if (!address.value) return "";
-  const code = qrcode(0, "M");
-  code.addData(address.value);
-  code.make();
-  // Black on white with a four-module quiet zone inside the bitmap (04 §4.4 充值二维码).
-  return code.createDataURL(4, 16);
-});
 const stateTitle = computed(() => {
   const f = t.value.topupFlow;
   if (addrState.value === "preparing") return f.preparingTitle;
@@ -311,34 +274,6 @@ function goSupport() { void navTo("/pages/support/messages"); }
 <style scoped>
 .ua-page { color: var(--v5-ink); }
 .ua-body { padding: 0 16px; }
-/* Address ticket: a solid card (01 §1.1.2) with a tear line between the QR half and the address half. */
-.ua-ticket { position: relative; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
-.ua-ticket__top { padding: 20px 20px 18px; text-align: center; }
-.ua-k { display: block; color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); }
-.ua-k--addr { margin-bottom: 6px; text-align: left; }
-.ua-net { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; white-space: nowrap; }
-.ua-net__name { color: var(--v5-ink); font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); }
-.ua-net__chain { color: var(--v5-ink-3); font: 400 13px/18px var(--font-v5); }
-/* 充值二维码 (04 §4.4): white plate in both themes, dark modules, 184px, radius 18, no centre mark. */
-.ua-qr { width: 184px; height: 184px; margin: 16px auto 0; padding: 10px; box-sizing: border-box; border-radius: 18px; background: #FFFFFF; box-shadow: 0 8px 24px rgba(0,0,0,.25); animation: nx-viz-pop 420ms cubic-bezier(.2,1.4,.4,1) 260ms both; }
-[data-theme="light"] .ua-qr { box-shadow: inset 0 0 0 1px var(--v5-border), 0 6px 16px rgba(20,16,8,.08); }
-.ua-qr__img { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
-.ua-qr--sk { background: color-mix(in srgb, var(--v5-ink) 6%, transparent); box-shadow: none; animation: none; }
-[data-theme="light"] .ua-qr--sk { box-shadow: none; }
-.ua-scan { display: block; margin-top: 12px; color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); }
-.ua-tear { position: relative; height: 0; margin: 0 18px; border-top: 1.5px dashed var(--v5-border-strong); }
-.ua-tear::before, .ua-tear::after { content: ""; position: absolute; top: -11px; width: 20px; height: 20px; border-radius: 50%; background: var(--v5-bg); }
-.ua-tear::before { left: -28px; } .ua-tear::after { right: -28px; }
-.ua-ticket__bot { padding: 16px; }
-/* The address well: the full address fills each line beside its copy button (03 §3.6.1). */
-.ua-addr { padding: 10px 6px 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--v5-ink) 4%, transparent); box-shadow: inset 0 2px 8px rgba(0,0,0,.45), inset 0 0 0 1px var(--v5-border); }
-[data-theme="light"] .ua-addr { box-shadow: inset 0 1px 4px rgba(20,16,8,.10), inset 0 0 0 1px var(--v5-border); }
-.ua-addr__code { color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); letter-spacing: .01em; }
-.ua-addr__sk { display: flex; align-items: center; gap: 10px; }
-.ua-addr__sklines { flex: 1; min-width: 0; }
-.ua-addr__skbtn { flex: none; width: 83px; height: 32px; border-radius: 999px; }
-.ua-facts { margin-top: 14px; }
-.ua-facts--first { margin-top: 0; }
 .ua-sk { border-radius: 8px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
 .ua-state { display: flex; flex-direction: column; align-items: center; padding: 20px 12px 4px; text-align: center; }
 .ua-state__ic { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--v5-ink-2); background: color-mix(in srgb, var(--v5-ink-3) 16%, transparent); }
@@ -372,5 +307,4 @@ function goSupport() { void navTo("/pages/support/messages"); }
 .ua-clear--bar { height: calc(48px + var(--nx-tray-bottom, 22px) + 16px); }
 .ua-bar { position: absolute; z-index: 36; display: flex; }
 .ua-bar__btn { display: flex; flex: 1 1 0; }
-@media (prefers-reduced-motion: reduce) { .ua-qr { animation: none; } }
 </style>

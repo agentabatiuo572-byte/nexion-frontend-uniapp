@@ -5858,6 +5858,12 @@ export const ms: Messages = {
     creditedToast: "{amt}\u00A0USDT telah dikreditkan",
     creditedToastMany: "{n} deposit telah dikreditkan",
     amountDecimals: "Boleh guna perpuluhan.",
+    bankTitle: "Tambah nilai kad bank",
+    bankDesc: "Pindahan dari kad bank",
+    usdtDesc: "Pindahan dari dompet luar",
+    bankOrderOpen: "Pesanan aktif",
+    orderAddrLockedTitle: "Kod QR dan alamat dipaparkan selepas alamat diperoleh",
+    orderAddrLockedBody: "Alamat sah untuk jangka panjang dan boleh digunakan berulang kali.",
   },
   topupChrome: {
     // 充值说明 (USDT deposit rules notice); {min}/{fee} are filled from the selected network's policy.

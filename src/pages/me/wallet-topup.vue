@@ -1,16 +1,18 @@
 <!--
-  WalletTopup — 充值页(PAY-规格 [FEAT-PAY01] ⑤ 信息架构,参照 pay-vn-rails.html)。
-  正式模式提供 USDT-BEP20 与银行转账两个入口；本地非正式模式仍可展示旧卡片原型。
-
-  Wrapped in <AppChassis active="me">. Header is the shared sticky <SubPageHeader>
-  (back=/pages/me/wallet).
+  WalletTopup — 充值首页 (04 §4.4 USDT 充值, boards 01, 02, 12). The home asks one thing: how to top up. Two whole-card
+  entries, neither preselected: 银行卡支付 (with a warning tag while a bank payment order is in progress) and USDT 链上; with
+  the bank channel hidden only the USDT card is left, full width (04.0 one item). Under them 最近充值 (on-chain and bank,
+  newest first). The purchase / order banner and its countdown stay on top as before. USDT goes to the network page;
+  the bank card opens this page's bank mode (board 12: header 「银行卡充值」, DepositBankPane and its bottom bar as before),
+  kept on this page so the bank order's bar actions and the purchase return stay where they are. An order paid with USDT
+  (orderNo + network) shows only OrderUsdtTopup.
 -->
 <template>
   <AppChassis active="me">
     <view style="color: var(--v5-ink)">
-      <SubPageHeader back="/pages/me/me" :title="orderNet ? payCopy.topupFor : t.me.topup" />
+      <SubPageHeader back="/pages/me/me" :title="orderNet ? payCopy.topupFor : bankMode ? t.topupFlow.bankTitle : t.me.topup" :back-action="bankFromHome ? leaveBank : undefined" />
 
-      <!-- An ordinary order paid with USDT (plan C.2): the network is fixed by the payment sheet, so no channel switch or bank pane. -->
+      <!-- An ordinary order paid with USDT (plan C.2): the network is fixed by the payment sheet, so no channel choice or bank pane. -->
       <template v-if="orderNet">
         <OrderUsdtTopup ref="orderPane" :order-no="orderNet.orderNo" :network="orderNet.network" :name="orderNet.name" :visible="topupVisible"
           @pay="payOrder" @open-intent="openIntent" @view-order="openOrder" @support="openSupport" @disabled="returnToOrder" />
@@ -21,7 +23,7 @@
       <!-- Topping up for a purchase, with a return action when an existing order is covered. -->
       <view v-if="orderTopup" class="topup-order nx-tint" :class="{ 'is-done': topupCovered }" role="status">
         <view class="topup-order__t"><view class="topup-order__dot" aria-hidden="true" /><text>{{ topupCovered ? payCopy.topupDone : orderTopup.orderNo ? payCopy.topupFor : payCopy.topupForPurchase }}</text></view>
-        <text v-if="orderTopupLeft !== null && orderTopupLeft > 0" class="topup-order__d"><template v-if="trialReturn && orderTopupLeft < 0.01">{{ trialCopy.coShortTiny }}</template><template v-else>{{ fillCopy(payCopy.topupNeed, { name: orderTopup.name }) }}<text class="topup-order__b">{{ formatGroupedAmount(orderTopupLeft, shortfallPrecision) }} USDT</text>{{ orderTopup.orderNo ? payCopy.topupNeedTail : payCopy.topupNeedTailPurchase }}</template></text>
+        <text v-if="orderTopupLeft !== null && orderTopupLeft > 0" class="topup-order__d"><template v-if="trialReturn && orderTopupLeft < 0.01">{{ trialCopy.coShortTiny }}</template><template v-else>{{ fillCopy(payCopy.topupNeed, { name: orderTopup.name }) }}<text class="topup-order__b">{{ formatGroupedAmount(orderTopupLeft, shortfallPrecision) }}{{ '\u00A0' }}USDT</text>{{ orderTopup.orderNo ? payCopy.topupNeedTail : payCopy.topupNeedTailPurchaseShort }}</template></text>
         <text v-else-if="topupCovered" class="topup-order__d">{{ fillCopy(orderTopup.orderNo ? payCopy.topupEnough : payCopy.topupEnoughPurchase, { amt: formatGroupedAmount(app.user.usdtBalance) }) }}</text>
         <view v-if="!topupCovered && orderTopup.orderNo && orderCloseLeft !== null" class="topup-order__cd">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
@@ -29,22 +31,33 @@
         </view>
       </view>
 
-      <!-- While a bank order is open (paying, credited, expired…) the channel switch steps aside, as on the board. -->
-      <GlassSegments v-if="!bankOrderOpen" :label="t.wallet.chooseMethod" v-model="seg" :options="segmentOptions" style="margin: 15px 16px 0">
-        <template #option="{ option }">
-          <view class="topup-seg">
-            <svg v-if="option.value === 'bank'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V10M19 21V10M9 21v-7M15 21v-7M12 3 3 8h18z" /></svg>
-            <svg v-else-if="option.value === 'crypto'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M8 8h8M12 8v9M8.5 11.5c2 .8 5 .8 7 0" /></svg>
-            <text class="topup-seg__label">{{ option.label }}</text>
+      <DepositBankPane v-if="bankMode" ref="bankPane" />
+      <view v-else class="topup-home">
+        <text class="topup-sec">{{ t.wallet.chooseMethod }}</text>
+        <!-- Whole-card entries (04 §4.4: a tap goes straight to the next step, nothing is preselected). -->
+        <view class="topup-chan" :class="{ 'topup-chan--one': bankHidden }">
+          <view v-if="!bankHidden" class="topup-chan__c" role="link" tabindex="0" @click="openBank" @keydown.enter.prevent="openBank">
+            <view class="topup-chan__ic"><NxObjectIcon kind="bank-card" /></view>
+            <view class="topup-chan__body">
+              <text class="topup-chan__t">{{ t.bankPane.segBank }}</text>
+              <text class="topup-chan__d">{{ t.topupFlow.bankDesc }}</text>
+              <view class="topup-chan__tags"><NxTag v-if="bankOrderInProgress" tone="warning" :label="t.topupFlow.bankOrderOpen" /><NxTag label="VND" /></view>
+            </view>
+            <svg class="topup-chan__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
-        </template>
-      </GlassSegments>
-      <view v-if="!bankOrderOpen" style="height: 4px" />
-
-      <DepositUsdtPane v-if="seg === 'crypto'" :bank-available="visibleSegments.some((item) => item.id === 'bank')" @use-bank="useBankChannel" />
-      <DepositBankPane v-else-if="seg === 'bank'" ref="bankPane" />
-      <TopupCardForm v-else @change-channel="seg = 'crypto'" />
-      <view v-if="orderFunded || trialFunded || bankAction" :style="{ height: bankAction?.note ? '144px' : '120px' }" />
+          <view class="topup-chan__c" role="link" tabindex="0" @click="openUsdt" @keydown.enter.prevent="openUsdt">
+            <view class="topup-chan__ic"><UsdtCoin /></view>
+            <view class="topup-chan__body">
+              <text class="topup-chan__t">{{ t.topupChrome.segUsdt }}</text>
+              <text class="topup-chan__d">{{ t.topupFlow.usdtDesc }}</text>
+              <view class="topup-chan__tags"><NxTag v-for="network in USDT_DEPOSIT_NETWORKS" :key="network" :label="network" /></view>
+            </view>
+            <svg class="topup-chan__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+          </view>
+        </view>
+        <TopupRecentDeposits />
+      </view>
+      <view :style="{ height: orderFunded || trialFunded || bankAction ? (bankAction?.note ? '144px' : '120px') : '40px' }" />
       </template>
     </view>
     <!-- The page's main action sits in the thumb zone (DS-30): back to the order once it is covered, otherwise the bank pane's create action. -->
@@ -71,8 +84,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, type CSSProperties, computed, watch } from "vue";
-import { onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
+import { ref, nextTick, computed, watch } from "vue";
+import { onBackPress, onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
 import { takeNavigationParameters, navTo, navReplace } from "@/lib/route";
 import { checkTrialTopup, clearTrialTopup, markTrialTopupCheckout, readTrialTopup, trialTopupCheckoutHref } from "@/lib/trial-topup-return";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
@@ -84,8 +97,10 @@ import { purchasePaymentCopy, fillCopy } from "@/lib/purchase-payment-copy";
 import { formatGroupedAmount } from "@/lib/amount-display";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
-import TopupCardForm from "@/components/me/topup-card-form.vue";
-import DepositUsdtPane from "@/components/me/deposit-usdt-pane.vue";
+import NxObjectIcon from "@/components/ui/nx-object-icon.vue";
+import NxTag from "@/components/ui/nx-tag.vue";
+import UsdtCoin from "@/components/ui/usdt-coin.vue";
+import TopupRecentDeposits from "@/components/me/topup-recent-deposits.vue";
 import DepositBankPane from "@/components/me/deposit-bank-pane.vue";
 import OrderUsdtTopup from "@/components/me/order-usdt-topup.vue";
 import { useT } from "@/i18n/use-t";
@@ -99,12 +114,13 @@ import { orderTopupNetwork, type OrderTopupIntent, type OrderTopupNetwork } from
 import { replaceWithOrder, usePurchasePayment } from "@/store/purchase-payment";
 import { toast } from "@/store/ui";
 import { useTrialPurchaseCopy } from "@/i18n/trial-purchase";
+import { useDialogBackHeld } from "@/composables/use-dialog-a11y";
+import { USDT_DEPOSIT_NETWORKS } from "@/lib/usdt-deposit-display";
 
-// ── 通道 segmented(USDT 链上 / 银行转账 / 银行卡)──
-type Seg = "crypto" | "bank" | "card";
-const SEGMENTS: { id: Seg }[] = [{ id: "bank" }, { id: "crypto" }, { id: "card" }];
-const segments = remoteApiEnabled ? SEGMENTS.filter((item) => item.id !== "card") : SEGMENTS;
-const seg = ref<Seg>(remoteApiEnabled ? "bank" : "crypto");
+// ── Home or bank mode (the bank channel stays on this page so its bottom-bar actions keep working) ──
+const bankMode = ref(false);
+// Entered from the home's bank card: the header back (and the system back) returns to the home instead of leaving.
+const bankFromHome = ref(false);
 const trialTopupId = ref<string | null>(null);
 onLoad((query) => {
   const pending = takeNavigationParameters('/pages/me/wallet-topup', ['orderNo', 'trialTopup']);
@@ -114,9 +130,10 @@ onLoad((query) => {
     orderNet.value = { orderNo, network, name: query?.name ?? pending.get('name') ?? '' };
     return;
   }
+  // A valid channel goes straight to it (04 §4.4): bank opens the bank mode while the channel is not hidden.
+  // TODO(topup-logic): channel=crypto (usdt-guide's back target) should open the USDT network page with the purchase / order context.
   const channel = query?.channel ?? pending.get('channel');
-  const allowed = visibleSegments.value.find(item => item.id === channel);
-  if (allowed) seg.value = allowed.id;
+  if (channel === 'bank' && !bankHidden.value) bankMode.value = true;
   trialTopupId.value = pending.get('trialTopup') ?? query?.trialTopup ?? null;
   if (trialTopupId.value) return;
   const amount = Number(query?.amount ?? pending.get('amount'));
@@ -246,36 +263,24 @@ async function backToOrder() {
   const orderNo = orderTopup.value?.orderNo;
   if (orderNo && orderFunded.value) void navTo(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}&pay=1`);
 }
-// The USDT pane's way on when no network is open: switch to the bank channel and keep keyboard focus on its tab.
-function useBankChannel(): void {
-  seg.value = "bank";
-  void nextTick(() => {
-    if (typeof document !== "undefined") document.querySelector<HTMLElement>(".nx-topup-seg-bank")?.focus();
-  });
+// TODO(topup-logic): entering from 「去充值」 with a resumable bank order goes straight to the bank mode; the purchase / order
+// context goes with the USDT network page.
+function openBank() {
+  bankMode.value = true;
+  bankFromHome.value = true;
+  uni.pageScrollTo({ scrollTop: 0, duration: 0 });
 }
-function segLabel(id: Seg): string {
-  const tc = t.value.topupChrome;
-  if (id === "crypto") return tc.segUsdt;
-  if (id === "bank") return t.value.bankPane.segBank;
-  return tc.segCard;
+function leaveBank() {
+  bankMode.value = false;
+  bankFromHome.value = false;
 }
-/**
- * 通道 tablist 的左右方向键:移一格并选上,焦点跟到新选中项(roving tabindex 的标准行为)。
- *
- * 这里比别处多一道必要判断:通道切换会**卸载/挂载不同的 pane 组件**(USDT/银行/银行卡
- * 三段是 v-if/v-else-if/v-else),所以方向键移过去之后原焦点节点可能已被移除。
- * 若不在下一帧重新聚焦新选中的 tab,焦点会掉到 body,键盘用户被踢回页面开头 ——
- * 这恰恰是「方向键动了但焦点没动」那类复验失败的成因,必须在 nextTick 之后聚焦。
- */
-function moveSeg(index: number, delta: number): void {
-  const next = segments[(index + delta + segments.length) % segments.length];
-  if (!next || next.id === seg.value) return;
-  seg.value = next.id;
-  void nextTick(() => {
-    if (typeof document === "undefined") return;
-    document.querySelector<HTMLElement>('.nx-topup-seg[tabindex="0"]')?.focus();
-  });
-}
+function openUsdt() { void navTo("/pages/me/usdt-topup"); }
+const backHeld = useDialogBackHeld();
+onBackPress((event) => {
+  if (event.from !== "backbutton" || backHeld(event) || !bankFromHome.value) return false;
+  leaveBank();
+  return true;
+});
 
 const t = useT();
 const locale = useLocaleStore();
@@ -315,45 +320,16 @@ const bankOrdersRead = computed(() => bankOrdersReadFor.value === accountBinding
 const bankHidden = computed(() => remoteApiEnabled
   ? fx.configReady && !fx.vietQrEnabled && bankOrdersRead.value && !findResumablePaymentIntent(dep.intents)
   : !dep.bankRailAvailable);
-const visibleSegments = computed(() => bankHidden.value ? segments.filter((item) => item.id !== "bank") : segments);
+// A bank payment order this account can resume: the home's bank card says so (hd-design-topup2 §3.1).
+const bankOrderInProgress = computed(() => !!findResumablePaymentIntent(dep.intents));
 // The bank pane owns the create flow; the page only renders its action in the fixed bottom bar.
 const bankPane = ref<InstanceType<typeof DepositBankPane> | null>(null);
-const bankAction = computed(() => seg.value === "bank" ? bankPane.value?.primaryAction ?? null : null);
-const bankSecondary = computed(() => seg.value === "bank" ? bankPane.value?.secondaryAction ?? null : null);
-const bankOrderOpen = computed(() => seg.value === "bank" && !!bankPane.value && bankPane.value.paneView !== "form");
-// An open bank order stays on screen; otherwise a hidden bank channel hands over to USDT.
-watch([bankHidden, bankOrderOpen], ([hidden, open]) => { if (hidden && !open && seg.value === "bank") seg.value = "crypto"; }, { immediate: true });
+const bankAction = computed(() => bankMode.value ? bankPane.value?.primaryAction ?? null : null);
+const bankSecondary = computed(() => bankMode.value ? bankPane.value?.secondaryAction ?? null : null);
+const bankOrderOpen = computed(() => bankMode.value && !!bankPane.value && bankPane.value.paneView !== "form");
+// An open bank order stays on screen; otherwise a hidden bank channel hands back to the home.
+watch([bankHidden, bankOrderOpen], ([hidden, open]) => { if (hidden && !open && bankMode.value) leaveBank(); }, { immediate: true });
 
-// ── styles ──
-// Segmented pill tabs — wallet-bills / SegmentedControl idiom.
-const segWrapStyle: CSSProperties = {
-  margin: "0 16px 16px",
-  // 轨道贴页面底:surface-2 与页面底同色不可辨(亮色 ΔE 2.2),改 L1 surface;选中 pill 是 brand 实底,不撞色
-  background: "var(--v5-surface)",
-  borderRadius: "16px",
-  padding: "4px",
-  gap: "2px",
-};
-function segPillStyle(id: Seg): CSSProperties {
-  return {
-    height: "44px",
-    borderRadius: "10px",
-    background: seg.value === id ? "var(--v5-brand)" : "transparent",
-  };
-}
-function segLabelStyle(id: Seg): CSSProperties {
-  return {
-    fontFamily: "var(--font-v5)",
-    fontSize: "var(--ui-type-list-subtitle)",
-    fontWeight: seg.value === id ? 600 : 500,
-    color: seg.value === id ? "var(--v5-on-brand)" : "var(--v5-ink-3)",
-  };
-}
-
-import GlassSegments from "@/components/glass-segments.vue";
-const segmentOptions = computed(() => visibleSegments.value.map(({ id }) => ({
-  value: id, label: segLabel(id), className: `nx-topup-seg-${id}`,
-})));
 </script>
 <style scoped>
 /* The order card keeps its corner hue as one uniform tint (.nx-tint): amber while short, brand once covered. */
@@ -364,15 +340,33 @@ const segmentOptions = computed(() => visibleSegments.value.map(({ id }) => ({
 .topup-order.is-done .topup-order__dot { background: var(--v5-brand); }
 .topup-order__d { display: block; margin-top: 6px; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .topup-order__b { font-weight: 500; color: var(--v5-ink); }
-.topup-order__cd { display: flex; align-items: center; gap: 6px; margin-top: var(--v5-space-2); color: var(--v5-warning); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.topup-order__cd { display: flex; align-items: center; gap: 6px; margin-top: var(--v5-space-2); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .topup-sticky { position: absolute; z-index: 36; display: flex; }
 .topup-sticky__btn { display: flex; flex: 1 1 0; }
 .topup-sticky--note { flex-direction: column; align-items: stretch; }
 .topup-order-clear { height: calc(var(--nx-tray-clearance) + 40px); }
 .topup-sticky__label { display: inline-flex; align-items: center; gap: 8px; }
 .topup-sticky__spin { width: 16px; height: 16px; flex: none; box-sizing: border-box; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: spin 1s linear infinite; }
-.topup-seg { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; }
-.topup-seg > svg, .topup-seg > .nx-native-svg { flex: none; }
-.topup-seg__label { font: var(--ui-type-segment-weight) var(--ui-type-segment)/var(--ui-type-segment-lh) var(--font-v5); white-space: nowrap; }
+/* 充值首页 (boards 01, 02): 区块标题 then two equal solid channel cards (01 §1.1.2 纯色; 04.0 two items: two equal columns). */
+.topup-home { padding: 0 16px; }
+.topup-sec { display: block; margin: 4px 0 12px; color: var(--v5-ink); font: var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); }
+.topup-chan { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-space-card-gap, 12px); }
+.topup-chan__c { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 148px; padding: 16px; box-sizing: border-box; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+/* Cards never scale on press (07 §7.1.1); the surface steps one level instead. */
+.topup-chan__c:active { background: var(--v5-surface-2); }
+.topup-chan__c:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
+.topup-chan__ic { flex: none; width: 44px; height: 44px; }
+.topup-chan__body { flex: 1; display: flex; flex-direction: column; min-width: 0; margin-top: 12px; }
+/* Long languages wrap inside the card instead of running out of it; the tags stay pinned to the bottom. */
+.topup-chan__t { padding-right: 8px; color: var(--v5-ink); font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); overflow-wrap: break-word; }
+.topup-chan__d { margin-top: 4px; color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.topup-chan__tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 12px; }
+.topup-chan__chev, .topup-chan__c > .nx-native-svg { position: absolute; top: 16px; right: 14px; color: var(--v5-ink-4); }
+/* One channel left (bank hidden): a full-width horizontal strip (04.0 只有 1 项用整宽横条), › centred on the right. */
+.topup-chan--one { grid-template-columns: minmax(0, 1fr); }
+.topup-chan--one .topup-chan__c { flex-direction: row; align-items: center; gap: 16px; min-height: 0; }
+.topup-chan--one .topup-chan__body { margin-top: 0; }
+.topup-chan--one .topup-chan__tags { margin-top: 0; padding-top: 8px; }
+.topup-chan--one .topup-chan__chev, .topup-chan--one .topup-chan__c > .nx-native-svg { position: static; flex: none; }
 @media (prefers-reduced-motion: reduce) { .topup-sticky__spin { animation-duration: 2s; } }
 </style>

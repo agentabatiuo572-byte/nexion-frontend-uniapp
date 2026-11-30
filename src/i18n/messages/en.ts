@@ -5628,6 +5628,12 @@ openSeaErrorPool: {
     creditedToast: "{amt}\u00A0USDT credited",
     creditedToastMany: "{n} deposits credited",
     amountDecimals: "Decimals are fine.",
+    bankTitle: "Bank card top-up",
+    bankDesc: "Transfer from your bank card",
+    usdtDesc: "Send from an external wallet",
+    bankOrderOpen: "Order in progress",
+    orderAddrLockedTitle: "QR code and address appear once you get the address",
+    orderAddrLockedBody: "The address stays valid; you can send to it more than once.",
   },
   topupChrome: {
     // 充值说明 (USDT deposit rules notice); {min}/{fee} are filled from the selected network's policy.

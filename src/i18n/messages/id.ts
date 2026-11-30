@@ -5858,6 +5858,12 @@ export const id: Messages = {
     creditedToast: "{amt}\u00A0USDT sudah masuk",
     creditedToastMany: "{n} top up sudah masuk",
     amountDecimals: "Boleh pakai desimal.",
+    bankTitle: "Top up kartu bank",
+    bankDesc: "Transfer dari kartu bank",
+    usdtDesc: "Transfer dari dompet eksternal",
+    bankOrderOpen: "Pesanan berjalan",
+    orderAddrLockedTitle: "Kode QR dan alamat muncul setelah Anda mendapatkan alamat",
+    orderAddrLockedBody: "Alamat berlaku jangka panjang dan bisa dipakai berulang kali.",
   },
   topupChrome: {
     // 充值说明 (USDT deposit rules notice); {min}/{fee} are filled from the selected network's policy.
