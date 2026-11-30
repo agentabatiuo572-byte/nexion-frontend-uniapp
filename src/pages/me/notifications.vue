@@ -12,7 +12,7 @@
           <view class="message-heading-row">
             <text class="message-title" :class="{ 'message-title--hidden': !headerState.title }" :aria-hidden="!headerState.title" role="heading" aria-level="1">{{ t.notifs.drawerTitle }}</text>
             <view class="message-subtitle" role="status"><view v-if="center.unreadAvailable && center.totalUnread" class="message-status-dot" aria-hidden="true" /><text>{{ unreadLabel }}</text></view>
-            <NxButton v-if="canManageNotifications && notifs.unread > 0" class="message-mark-all" variant="text" size="small" :label="t.notifs.markAll" :busy="markingAll" :busy-label="t.wallet.processing" :disabled="clearHoldsMarkAll" :tabindex="headerState.title && !markingAll && !clearingRead ? 0 : -1" @click="markAll"><text>{{ actionCopy.markAllShort }}</text></NxButton>
+            <NxButton v-if="canManageNotifications && notifs.unread > 0" class="message-mark-all" variant="text" size="small" :label="t.notifs.markAll" :busy="markingAll" :busy-label="t.wallet.processing" :disabled="clearHoldsMarkAll" :tabindex="headerState.title && !markingAll && !clearHoldsMarkAll ? 0 : -1" @click="markAll"><text>{{ actionCopy.markAllShort }}</text></NxButton>
           </view>
         </view>
       </view>
@@ -24,9 +24,11 @@
       <GlassSegments v-if="section !== 'service'" :label="t.notifs.filterGroupLabel" semantics="radio" v-model="filter" :options="filterOptions" layout="scroll" class="message-filters">
         <template #option="{ option }"><text class="message-option-label">{{ option.label }}</text><view v-if="option.hasUnread && option.value !== 'all'" class="message-category-dot" aria-hidden="true" /></template>
       </GlassSegments>
-      <scroll-view :key="section" scroll-y class="message-scroll" :class="{ 'message-scroll--notifications': section === 'notifications' }" :show-scrollbar="false" @scroll="onMessageScroll" @wheel="onScrollInput" @touchmove="onScrollInput" @keydown.up="onScrollInput" @keydown.down="onScrollInput" @keydown.home="onScrollInput" @keydown.end="onScrollInput" @keydown.page-up="onScrollInput" @keydown.page-down="onScrollInput">
+      <scroll-view :key="section" scroll-y class="message-scroll" :scroll-top="listScrollTop" :class="{ 'message-scroll--notifications': section === 'notifications' }" :show-scrollbar="false" @scroll="onMessageScroll" @wheel="onScrollInput" @touchmove="onScrollInput" @keydown.up="onScrollInput" @keydown.down="onScrollInput" @keydown.home="onScrollInput" @keydown.end="onScrollInput" @keydown.page-up="onScrollInput" @keydown.page-down="onScrollInput">
       <ServiceMessageList v-if="section === 'service'" :retry="serviceRecovery.retry" />
-      <view v-else class="notification-feed" :class="{ 'notification-feed--failed': notifs.readFailedWithoutData }" :aria-busy="notifs.loading">
+      <view v-else class="notification-feed" :class="{ 'notification-feed--failed': notifs.readFailedWithoutData, 'notification-feed--clear-bar': showClearRead }" :aria-busy="notifs.loading">
+        <!-- A read this category already confirmed stays on screen while it is read again (03 §3.4); only a category never read
+             successfully shows the first-load placeholder. -->
         <view v-if="!notifsFirstReadDue && !notifs.readFailedWithoutData && notifs.nextCursor && filtered.length === 0" role="status" class="message-state"><text>{{ t.notifs.moreToCheck }}</text></view>
         <EmptyState v-if="!notifsFirstReadDue && !notifs.readFailedWithoutData && !notifs.nextCursor && filtered.length === 0" kind="empty-list" :title="emptyTitle" :desc="filter === 'all' ? t.notifs.emptyBody : undefined" />
         <view v-for="(n, index) in filtered" :key="n.id" class="notification-item" :class="{ 'notification-item--read': !!n.readAt, 'notification-item--last': index === filtered.length - 1, 'notification-item--expanded': expandedId === n.id, 'notification-item--group-first': index === 0 || dateHeading(n.ts) !== dateHeading(filtered[index - 1].ts), 'notification-item--group-last': index === filtered.length - 1 || dateHeading(n.ts) !== dateHeading(filtered[index + 1].ts) }">
@@ -54,10 +56,13 @@
         </view>
         <view v-if="notifs.nextCursor" class="message-more"><NxButton variant="text" size="small" :label="t.notifs.loadMore" :busy="notifs.loadingMore" :busy-label="t.help.loadingMore" :disabled="notifs.loading" @click="loadMoreNotifications()" /></view>
       </view>
-      <view class="message-scroll-compensation" :style="{ height: headerCompensation + 'px' }" aria-hidden="true" />
+      <!-- Only the service list keeps the list-end compensation; notifications read the collapse clamp in onMessageScroll. -->
+      <view v-if="section === 'service'" class="message-scroll-compensation" :style="{ height: headerCompensation + 'px' }" aria-hidden="true" />
       </scroll-view>
-      <view v-if="showClearRead" class="notification-management">
-        <NxButton variant="secondary" size="medium" :disabled="clearingRead || markingAll || clearRowWaiting" @click="confirmClearRead">{{ actionCopy.clearRead }}</NxButton>
+      <!-- 清空已读 (04 §4.5): one centred low-emphasis text row fixed at the page bottom, outside the scroll area (03 §3.1 reverse
+           action, page-bottom row). Its 44px target ends on --nx-tray-bottom; a 12px still fade sits over the scroll area's edge. -->
+      <view v-if="showClearRead" class="notification-clear">
+        <NxButton class="nx-reverse-action" variant="text" size="small" :label="actionCopy.clearRead" :busy="clearBusy" :busy-label="t.wallet.processing" :disabled="markingAll || clearRowWaiting" @click="confirmClearRead" />
       </view>
     </view>
     <ReceiptModal :receipt="earningDetail?.receipt ?? null" :state="earningDetail ? earningDetail.state : 'ready'" :title="earningCopy.detailTitle" :credited-amount="earningDetail?.earning" :view-all-label="earningCopy.viewAll" @view-all="viewAllEarnings" @close="closeEarningDetail" />
@@ -70,7 +75,7 @@ import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { displayTimestamp, formatDisplayDate } from "@/lib/display-date";
 import { platformDisplayText } from "@/lib/brand-copy";
-import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { onShow, onHide, onLoad, onResize } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxButton from "@/components/ui/nx-button.vue";
@@ -94,7 +99,7 @@ import { notificationCategory, type NotificationCategory } from "@/lib/notificat
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
 import { fmt } from "@/i18n/format";
-import { EARNING_NOTIFICATION_REMOVED, NOTIFICATION_CLEAR_UNKNOWN, useNotifications, type Notification } from "@/store/notifications";
+import { EARNING_NOTIFICATION_REMOVED, NOTIFICATION_CLEAR_REJECTED, NOTIFICATION_CLEAR_UNKNOWN, useNotifications, type Notification } from "@/store/notifications";
 import { navTo, navBack, takeNavigationQuery } from "@/lib/route";
 import { useHeaderSystemBack } from "@/composables/use-dialog-a11y";
 import { remoteApiEnabled, taskAssignmentApi } from "@/api/runtime";
@@ -116,6 +121,9 @@ const earningCopy = computed(() => earningCreditCopy[uiLocale(locale.code)]);
 const dataVisibility = useDataVisibility();
 // Hidden amounts mask only the digits on these rows; units stay (03.10). The detail sheet is not masked.
 const amountsHidden = computed(() => dataVisibility.hidden);
+// clearingRead spans the confirm and the request (mutual exclusion with 全部已读); clearRequesting is the request alone,
+// which starts the spinner: an open confirm only locks the row (guarded in confirmClearRead). The store's clearSettling
+// carries the spinner on to the end of the first list read after the clear.
 const clearingRead = ref(false);
 const clearRequesting = ref(false);
 const confirmOwner = `notification-center:${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -132,11 +140,17 @@ function isCurrentIntent(intent: ReturnType<typeof captureIntent>) {
 // store 保留机器码(SESSION_EXPIRED / NOTIFICATION_UNAVAILABLE / 服务端 envelope 原文…),
 // 视图侧统一映射成用户文案 —— 裸插值会把工程码上屏,违反「页面文案禁止错误码」。
 // 写法与 risk-disclosure.vue:108 同源。
+// This category was never read successfully and has no failure: its first read is running or waits for the session to be
+// restored (BUG-838), so the feed holds the first-load placeholder; it shows no empty state it has not confirmed (03 §3.4).
 const notifsFirstReadDue = computed(() => remoteApiEnabled ? !notifs.hasRemoteSnapshot && !notifs.readError : notifs.loading);
 const notifsErrorText = computed(() => notifs.readFailedWithoutData ? t.value.notifs.loadFailed : "");
+// 清空已读 has its own two results, each toasted once here (IMPLEMENTATION-NOTES 提示从哪里弹); other command failures keep
+// the shared sentence, and a failed read after a clear goes to read recovery without a toast.
 watch(() => notifs.commandError, error => {
-  if (!error || !pageVisible.value || error === NOTIFICATION_CLEAR_UNKNOWN) return;
+  if (!error || !pageVisible.value) return;
   if (error === EARNING_NOTIFICATION_REMOVED) toast.info(earningCopy.value.removed);
+  else if (error === NOTIFICATION_CLEAR_REJECTED) toast.error(actionCopy.value.clearRejected);
+  else if (error === NOTIFICATION_CLEAR_UNKNOWN) toast.warn(actionCopy.value.clearUnknown);
   else toast.error(t.value.notifs.loadFailed);
 }, { flush: "sync" });
 
@@ -248,29 +262,42 @@ function directNotice(n: Notification) { return !!n.earning || (!!n.ctaHref && i
 function toggle(n: Notification) {
   if (n.earning) { void openEarningDetail(n, n.earning); return; }
   if (directNotice(n)) { void onTap(n); return; }
+  const opening = expandedId.value !== n.id;
   void notifs.markRead(n.id);
-  expandedId.value = expandedId.value === n.id ? null : n.id;
+  expandedId.value = opening ? n.id : null;
+  // Only opening an unread notice can bring the 清空已读 row with its read receipt; that one open may reveal its card.
+  cancelReveal();
+  if (opening && n.readAt === null) revealOpen.value = { id: n.id, generation: pageGeneration, filter: filter.value, cancelled: false };
 }
 const canManageNotifications = computed(() => section.value === "notifications" && !notifs.readFailedWithoutData);
+// 清空已读 keeps its eligibility, its shown state and its execution guard apart from canManageNotifications, so 全部已读
+// stays in a category that only has unread rows (IMPLEMENTATION-NOTES 显示和状态).
+// Eligibility: the store's current category (it moves with the read, after the filter) has a loaded raw row the server
+// would clear; raw rows, not `filtered`, which projects earnings as read (设计报告 A 稿「显示判断」).
 const UNLISTED_EARNING_KINDS = new Set(["earning_first", "earning_realtime", "earning_daily", "earning_half_hourly"]);
-// Use the raw rows: the display-only earnings projection does not confirm that the server has marked a row read.
 const clearableHere = computed(() => (notifs.category === "all" ? notifs.items : notifs.items.filter(n => notificationCategory(n) === notifs.category))
   .some(n => n.readAt !== null && n.priority !== "critical" && !UNLISTED_EARNING_KINDS.has(n.rawKind ?? "")));
+// The category's rows are not settled: a read is running or due (never confirmed, or asked for by a clear), or a clear
+// waits for its read. A failed read settles them on whatever rows are still cached.
 const clearRowWaiting = computed(() => notifs.loading || notifs.clearSettling
   || (remoteApiEnabled && (!notifs.hasRemoteSnapshot || notifs.rereadPending) && !notifs.readError));
+// Shown state: while the rows are not settled the row keeps whether it was there before the switch or read (at 50%,
+// not clickable), then follows the settled rows. The service section, a first read failed without data and an account
+// change (reset in the account watcher below) hide it at once and drop what it kept.
 const clearRowKept = ref(false);
-// When a read is in progress, keep the previous eligibility until the replacement rows are available.
 watch([canManageNotifications, clearableHere, clearRowWaiting], ([manage, clearable, waiting]) => {
   if (!manage) clearRowKept.value = false;
   else if (!waiting) clearRowKept.value = clearable;
 }, { immediate: true });
-const showClearRead = computed(() => canManageNotifications.value
-  && (clearRequesting.value || notifs.clearSettling || clearRowKept.value));
+const clearBusy = computed(() => clearRequesting.value || notifs.clearSettling);
+const showClearRead = computed(() => canManageNotifications.value && (clearBusy.value || clearRowKept.value));
 const markingAll = ref(false);
+// Opening the confirm checks the live conditions.
 function clearReadAllowed() {
   return canManageNotifications.value && clearableHere.value && !clearRowWaiting.value && !markingAll.value;
 }
-// A read that started during confirmation is superseded by the read after the clear.
+// Submitting gives up only when the section was left, the account changed or was bound again (the intent), 全部已读 is
+// running, or settled rows show nothing to clear. A read still running does not stop it: the read after the clear settles it.
 function clearSubmitAllowed() {
   return canManageNotifications.value && !markingAll.value && (clearRowWaiting.value || clearableHere.value);
 }
@@ -286,8 +313,14 @@ async function confirmClearRead() {
     const accepted = await confirm({ owner: confirmOwner, title: copy.title, message: copy.message,
       confirmLabel: copy.confirm, cancelLabel: copy.cancel, icon: 'warn', danger: true });
     if (accepted && isCurrentIntent(intent) && clearSubmitAllowed()) {
-      clearRequesting.value = true;
-      await notifs.clearRead(() => isCurrentIntent(intent));
+      const request = notifs.clearRead(() => isCurrentIntent(intent));
+      // The closing confirm hands focus back to this row first; the row turns busy only after that, so focus stays on it
+      // (its name becomes 处理中) instead of waiting on a date heading off screen and scrolling the list there.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      // A refusal ends the spinner when the request returns; a clear or an unknown result keeps it (clearSettling) until
+      // the first list read after the clear has landed.
+      if (isCurrentIntent(intent)) clearRequesting.value = true;
+      await request;
     }
   } finally {
     if (isCurrentIntent(intent)) { clearingRead.value = false; clearRequesting.value = false; }
@@ -399,6 +432,7 @@ async function runEarningAction(n: Notification, earning: NotificationEarning, a
       navTo(route);
       return;
     }
+    cancelReveal();
     earningDetail.value = { earning, state: "loading", receipt: null };
     void readEarningDetail().catch(() => { /* The failed state starts read recovery. */ });
   } finally {
@@ -500,8 +534,10 @@ function invalidatePendingIntents() {
   pageGeneration += 1;
   clearingRead.value = false;
   clearRequesting.value = false;
+  // A clear's re-read still running belongs to the visit that sent it: a later visit neither spins nor locks 全部已读 on it.
   notifs.clearSettling = false;
   ui.clearConfirmsBy(confirmOwner);
+  cancelReveal();
   touchStarts.clear();
   suppressedClick = null;
   pendingEarningAction = null;
@@ -513,6 +549,7 @@ function invalidatePage() {
   invalidatePendingIntents();
 }
 watch(() => [app.accountKey, app.accountBindingEpoch], () => {
+  // Another account (or a rebind) never inherits this row; its first read decides it.
   clearRowKept.value = false;
   closeEarningDetail();
   earningReturnScroll = undefined;
@@ -551,6 +588,9 @@ const headerState = ref(createMessageHeaderState());
 const headerFocused = ref(false);
 const headerInstance = getCurrentInstance();
 const headerHeights = ref<{ title: number; primary: number } | null>(null);
+// The scroll view plus both collapse wrappers: constant while the header opens or closes, so the list's visible height
+// for any header layout is this minus the parts still open.
+const scrollFrameHeight = ref(0);
 const accessibleSectionOptions = computed(() => sectionOptions.value.map(option => ({ ...option, disabled: !headerState.value.primary })));
 const headerCompensation = computed(() => headerHeights.value
   ? (headerState.value.title ? 0 : headerHeights.value.title) + (headerState.value.primary ? 0 : headerHeights.value.primary) : 0);
@@ -565,25 +605,126 @@ async function measureHeader() {
   uni.createSelectorQuery().in(headerInstance.proxy)
     .select('.message-heading').boundingClientRect()
     .select('.message-primary-inner').boundingClientRect()
-    .exec((boxes: Array<{ height?: number } | null>) => {
-      const title = boxes[0]?.height, primary = boxes[1]?.height;
+    .select('.message-scroll').boundingClientRect()
+    .selectAll('.message-collapse').boundingClientRect()
+    .exec((boxes: Array<{ height?: number } | Array<{ height?: number } | null> | null>) => {
+      const [heading, inner, scroll, wrappers] = boxes as [{ height?: number } | null, { height?: number } | null, { height?: number } | null, Array<{ height?: number } | null> | null];
+      const title = heading?.height, primary = inner?.height;
       if (!disposed && typeof title === 'number' && title > 0 && typeof primary === 'number' && primary > 0) headerHeights.value = { title, primary };
+      if (!disposed && typeof scroll?.height === 'number' && Array.isArray(wrappers)) {
+        scrollFrameHeight.value = scroll.height + wrappers.reduce((sum, box) => sum + (box?.height ?? 0), 0);
+      }
     });
 }
 onMounted(measureHeader);
 onResize(measureHeader);
-watch([unreadLabel, sectionOptions, section, () => center.error], measureHeader);
+watch([unreadLabel, sectionOptions, section, () => center.error, showClearRead], measureHeader);
 let lastScrollInputAt = -Infinity;
-function onScrollInput() { lastScrollInputAt = Date.now(); }
-function onMessageScroll(event: { detail: { scrollTop: number } }) {
+// Until then a scroll the page made itself (the open card brought into view) is layout, not a header gesture.
+let layoutScrollUntil = 0;
+const listScrollTop = ref(0);
+const revealOpen = shallowRef<{ id: string; generation: number; filter: Filter; cancelled: boolean } | null>(null);
+// scroll-top only reacts to a changed value: when it is already 0, step through the tracked position first.
+function scrollListToTop() {
+  if (listScrollTop.value !== 0) { listScrollTop.value = 0; return; }
+  const top = headerState.value.top;
+  if (top <= 0) return;
+  listScrollTop.value = top;
+  void nextTick(() => { listScrollTop.value = 0; });
+}
+function cancelReveal() {
+  if (revealOpen.value) revealOpen.value.cancelled = true;
+  revealOpen.value = null;
+}
+function onScrollInput() { lastScrollInputAt = Date.now(); cancelReveal(); }
+function onMessageScroll(event: { detail: { scrollTop: number; scrollHeight?: number } }) {
   const now = Date.now();
-  headerState.value = advanceMessageHeader(headerState.value, event.detail.scrollTop, headerFocused.value, now, now - lastScrollInputAt < 160);
+  const userInput = now - lastScrollInputAt < 160;
+  const heights = headerHeights.value, frame = scrollFrameHeight.value, scrollHeight = event.detail.scrollHeight;
+  // Notifications keep no list-end compensation (IMPLEMENTATION-NOTES 位置和留白 2): the header reads scroll positions
+  // against the maximum its current layout allows, so the browser clamping scrollTop as the list grows is no back-swipe.
+  const maxTop = section.value === 'notifications' && heights && frame > 0 && typeof scrollHeight === 'number'
+    ? scrollHeight - (frame - (headerState.value.title ? heights.title : 0) - (headerState.value.primary ? heights.primary : 0))
+    : Infinity;
+  const layout = !userInput && now < layoutScrollUntil;
+  headerState.value = advanceMessageHeader(headerState.value, event.detail.scrollTop, headerFocused.value || layout, now, userInput, maxTop);
 }
 function resetHeader() { headerState.value = createMessageHeaderState(); }
-watch(section, () => { closeEarningDetail(); resetHeader(); preserveSectionInH5(); });
+// The scroll view is redrawn per section: a new one starts at the top, not at a position set for the old one.
+watch(section, () => { closeEarningDetail(); resetHeader(); listScrollTop.value = 0; preserveSectionInH5(); });
+// The row goes away while it holds focus (cleared, nothing left to clear): focus moves to the checked category, on
+// screen above the list, before the shared fallback can take a date heading off screen and scroll the list to it.
+watch(showClearRead, visible => {
+  if (visible || typeof document === 'undefined') return;
+  const row = document.querySelector('.nx-chassis[data-page-visible="true"] .notification-clear');
+  if (!row?.contains(document.activeElement)) return;
+  void nextTick(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    document.querySelector<HTMLElement>('.nx-chassis[data-page-visible="true"] .message-filters [role="radio"][aria-checked="true"]')?.focus();
+  });
+});
+// The row appearing makes the list 74px shorter. The notification the user just opened, if the row now cuts it, is
+// scrolled just into view: the whole card when it fits, else its title and the start of its body (位置和留白 5). Only for
+// the open whose read receipt brings the row: the user scrolling, switching category, leaving or opening a detail drops
+// it, and so does the receipt landing without the row, so a later background read never moves the list.
+watch(() => {
+  const open = revealOpen.value;
+  return open ? notifs.items.find(item => item.id === open.id)?.readAt ?? null : null;
+}, readAt => {
+  const open = revealOpen.value;
+  if (readAt !== null && open) void nextTick(() => { if (revealOpen.value === open) revealOpen.value = null; });
+});
+watch(showClearRead, (visible, wasVisible) => {
+  const id = expandedId.value;
+  const proxy = headerInstance?.proxy;
+  const open = revealOpen.value;
+  if (!visible || wasVisible || !id || !open || open.id !== id || open.generation !== pageGeneration || open.filter !== filter.value
+    || notifs.items.find(item => item.id === id)?.readAt == null || earningDetail.value || !proxy || typeof uni === 'undefined') return;
+  const intent = captureIntent(), shownFilter = filter.value;
+  void nextTick(() => uni.createSelectorQuery().in(proxy)
+    .select('.message-scroll').boundingClientRect()
+    .select('.notification-item--expanded .notification-card').boundingClientRect()
+    .select('.notification-clear').boundingClientRect()
+    .exec((boxes: Array<{ top?: number; bottom?: number } | null>) => {
+      const [view, card, row] = boxes;
+      // Scrolled on, switched category, left or opened a detail meanwhile: the old card is not chased.
+      if (open.cancelled || !isCurrentIntent(intent) || expandedId.value !== id || filter.value !== shownFilter || earningDetail.value) return;
+      if (view?.top === undefined || view.bottom === undefined || card?.top === undefined || card.bottom === undefined || row?.bottom === undefined) return;
+      // The card was not on screen before the row came.
+      if (card.top >= row.bottom || card.bottom <= view.top) return;
+      // Fully visible ends at the fade's top edge, 12px above the scroll area's bottom.
+      const delta = Math.min(card.bottom - (view.bottom - 12), card.top - view.top);
+      if (delta <= 0) return;
+      const target = headerState.value.top + delta;
+      layoutScrollUntil = Date.now() + 300;
+      // scroll-top only reacts to a changed value.
+      listScrollTop.value = target === listScrollTop.value ? target + 1 : target;
+    }));
+});
+// A clear that leaves less than a screen returns the list to the top (board 05a), instead of resting the few dozen px down
+// that the space kept for the row made scrollable. Measured on the remaining cards, without that space.
+watch(clearBusy, (busy, wasBusy) => {
+  const proxy = headerInstance?.proxy;
+  if (busy || !wasBusy || section.value !== 'notifications' || !proxy || typeof uni === 'undefined') return;
+  const intent = captureIntent(), shownFilter = filter.value;
+  void nextTick(() => uni.createSelectorQuery().in(proxy)
+    .select('.message-scroll').boundingClientRect()
+    .select('.notification-feed').boundingClientRect()
+    .select('.notification-item--last').boundingClientRect()
+    .exec((boxes: Array<{ top?: number; bottom?: number; height?: number } | null>) => {
+      const [view, feed, last] = boxes;
+      if (!isCurrentIntent(intent) || filter.value !== shownFilter || view?.height === undefined || feed?.top === undefined) return;
+      const content = last?.bottom === undefined ? 0 : last.bottom - feed.top;
+      if (content + 16 <= view.height) scrollListToTop();
+    }));
+});
 watch(filter, value => {
   closeEarningDetail();
   expandedId.value = null;
+  cancelReveal();
+  // Another category starts at the top of its list.
+  scrollListToTop();
   resetHeader();
   void notifs.selectCategory(value);
 }, { immediate: true });
@@ -616,7 +757,10 @@ watch(filter, value => {
 .message-center .message-filters :deep(.nx-glass-option:not(.nx-glass-option--selected)) { color:var(--v5-ink-3); }
 .message-category-dot { width:5px; height:5px; border-radius:50%; background:var(--ui-unread-dot); flex-shrink:0; align-self:center; }
 .message-center .message-scroll--notifications { width:calc(100% + 32px); margin-inline:-16px; }
-.message-center .notification-feed { padding:0 16px 100px; }
+/* List end (04 §4.5): 16px above the 清空已读 row; without the row the list keeps the row's place (16 + 52 + --nx-tray-bottom),
+   so the row coming or going moves nothing in the list. One flag swaps both in the same frame. */
+.message-center .notification-feed { padding:0 16px calc(16px + 52px + var(--nx-tray-bottom)); }
+.message-center .notification-feed--clear-bar { padding-bottom:16px; }
 .message-center .notification-item { border:0; }
 .message-center .notification-date { margin:var(--v5-space-5) 4px 8px; font-size:var(--ui-type-message-meta); line-height:var(--ui-type-message-meta-lh); font-weight:500; }
 .message-center .notification-card { background:var(--v5-surface); }
@@ -680,6 +824,13 @@ watch(filter, value => {
 .message-center .notification-earning-device { display:inline-block; max-width:100%; vertical-align:bottom; }
 /* uni-app puts the words in an inner span; the clip and ellipsis sit on it, the element that holds the text. */
 .message-center .notification-earning-device :deep(span) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.notification-management { position:absolute; right:16px; bottom:var(--nx-overlay-bottom); padding:0; }
+/* 清空已读 (04 §4.5, 03 §3.1 page-bottom reverse row): 52px below the list (8px of page floor, then the 44px target), no fill,
+   line or blur; the target's bottom sits on --nx-tray-bottom with the nav pill and the bottom bar. The page pads 16px each
+   side and the notification scroll view bleeds past it, so the row does too. */
+.message-center .notification-clear { position:relative; flex:none; display:flex; align-items:center; justify-content:center; box-sizing:border-box; height:52px; padding-top:8px; margin:0 -16px var(--nx-tray-bottom); }
+/* A 12px still fade over the scroll area's last 12px (page floor at the bottom): cards cut by the edge fade out. It takes
+   no layout and no taps, and goes with the row. */
+.message-center .notification-clear::before { content:""; position:absolute; left:0; right:0; bottom:100%; height:12px; background:linear-gradient(to bottom, transparent, var(--v5-bg)); pointer-events:none; }
+@media (forced-colors: active) { .message-center .notification-clear::before { display:none; } }
 :global([data-theme="light"] .message-center .notification-card) { box-shadow:var(--v5-glass-shadow); }
 </style>
