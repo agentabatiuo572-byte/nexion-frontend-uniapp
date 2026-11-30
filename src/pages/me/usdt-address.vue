@@ -289,8 +289,8 @@ async function loadRecords(): Promise<void> {
   } finally {
     // Only the read of this showing schedules the next one (review R06): a reply dropped after a hide leaves the immediate
     // read of the next show in place; one dropped in the background reads again as soon as the App is back.
-    if (recordsReadingGen === gen) {
-      recordsReadingGen = -1;
+    if (recordsReadingGen === gen) recordsReadingGen = -1;
+    if (gen === pageGen) {
       // About 10 s while any read deposit on this network is confirming (not only the three shown), otherwise the current
       // 30–45 s (04 §4.4 到账进度; review R05).
       const confirming = allRecords.value.some((row) => row.channel === net && row.status === "confirming");
