@@ -280,7 +280,7 @@ async function confirmClearRead() {
       confirmLabel: copy.confirm, cancelLabel: copy.cancel, icon: 'warn', danger: true });
     if (accepted && isCurrentIntent(intent) && clearSubmitAllowed()) {
       clearRequesting.value = true;
-      await notifs.clearRead();
+      await notifs.clearRead(() => isCurrentIntent(intent));
     }
   } finally {
     if (isCurrentIntent(intent)) { clearingRead.value = false; clearRequesting.value = false; }
@@ -493,6 +493,7 @@ function invalidatePendingIntents() {
   pageGeneration += 1;
   clearingRead.value = false;
   clearRequesting.value = false;
+  notifs.clearSettling = false;
   ui.clearConfirmsBy(confirmOwner);
   touchStarts.clear();
   suppressedClick = null;

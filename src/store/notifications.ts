@@ -400,7 +400,9 @@ export const useNotifications = defineStore("notifications", () => {
     }
     items.value = items.value.map((item) => item.readAt ? item : { ...item, readAt: Date.now() }); recount(); persist();
   }
-  async function clearRead() {
+  // owner: the page visit that sent the clear. Only that visit hears its result and spins; a result landing after the user
+  // left only updates this account's caches and has them read again once.
+  async function clearRead(owner: () => boolean = () => true) {
     const request = remoteAccountEpoch.snapshot();
     const foreground = foregroundGeneration;
     if (remoteApiEnabled) {
@@ -412,12 +414,14 @@ export const useNotifications = defineStore("notifications", () => {
           // A refusal changed nothing: rows and cursors stay. Without a receipt the server may have cleared: every
           // category is read again and its head page replaces the old rows; the clear itself is never sent again.
           if (!isAmbiguousOutcome(cause)) {
-            commandError.value = NOTIFICATION_CLEAR_REJECTED;
+            if (owner()) commandError.value = NOTIFICATION_CLEAR_REJECTED;
             return false;
           }
-          commandError.value = NOTIFICATION_CLEAR_UNKNOWN;
           for (const page of Object.values(pages.value)) page.rereadPending = true;
-          clearSettling.value = true;
+          if (owner()) {
+            commandError.value = NOTIFICATION_CLEAR_UNKNOWN;
+            clearSettling.value = true;
+          }
           return true;
         }
         if (!remoteAccountEpoch.isCurrent(request)) return;
@@ -431,12 +435,13 @@ export const useNotifications = defineStore("notifications", () => {
           pages.value[key] = { ...emptyRemotePage(), items: cached.items.filter(item => item.readAt === null || item.priority === "critical"),
             hasRemoteSnapshot: cached.hasRemoteSnapshot, rereadPending: true };
         }
-        clearSettling.value = true;
+        if (owner()) clearSettling.value = true;
         return true;
       });
       if (changed && remoteAccountEpoch.isCurrent(request)) {
         // A read already under way after the write is that first read; otherwise start one now.
-        if (foreground !== foregroundGeneration) clearSettling.value = false;
+        if (!owner()) { if (!loading.value) void refreshRemote(request); }
+        else if (foreground !== foregroundGeneration) clearSettling.value = false;
         else if (!loading.value) await refreshRemote(request, () => foreground === foregroundGeneration);
       }
       return changed;
