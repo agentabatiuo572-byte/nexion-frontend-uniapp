@@ -1,7 +1,8 @@
 import { runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { pointsApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { pointsApi, remoteApiEnabled } from "@/api/runtime";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import type { CanonicalTopStreaker, CanonicalDailyMilestone, CanonicalDailyPowerUp } from "@/api/points-api";
 import { createAccountRowCommit } from "./account-scoped-storage";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
@@ -150,9 +151,9 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   }
   function ensureRemote(maxAgeMs = 0): Promise<boolean> {
     const request = remoteAccountEpoch.snapshot();
-    const session = sessionVault.read();
-    if (remoteApiEnabled && (!session || request.accountKey !== `user:${session.user.userId}`)) {
-      clearRemoteFacts(); remoteReadState.value = "error"; return Promise.resolve(false);
+    if (!protectedReadReady(request.accountKey)) {
+      clearRemoteFacts();
+      return Promise.resolve(false);
     }
     if (Date.now() < retryAt) return Promise.resolve(false);
     const read = () => {
@@ -163,6 +164,7 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   }
 
   function refreshRemote(request: RemoteAccountRequest = remoteAccountEpoch.snapshot()): Promise<boolean> {
+    if (!protectedReadReady(request.accountKey) || !remoteAccountEpoch.isCurrent(request)) return Promise.resolve(false);
     invalidateBeforePassiveTabRead("points");
     if (Date.now() < retryAt) return Promise.resolve(false);
     const key = readScopeKey(request);
@@ -175,9 +177,6 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   }
   async function readRemote(request: RemoteAccountRequest): Promise<boolean> {
     if (!remoteApiEnabled) return true;
-    const session = sessionVault.read();
-    if (!session || request.accountKey !== `user:${session.user.userId}`
-        || !remoteAccountEpoch.isCurrent(request)) return false;
     const refreshGeneration = ++remoteRefreshGeneration;
     const runtime = captureRuntimeRevision();
     remoteReadState.value = "loading";
