@@ -115,7 +115,6 @@
           <text class="wd-k wd-route__k">{{ t.wallet.networkLabel }}</text>
           <NxTag v-if="remoteSessionReady" tone="brand" :label="network.slice(5)" data-testid="withdraw-network-tag" />
           <text v-else class="wd-route__a wd-route__a--empty" data-testid="withdraw-network-tag">—</text>
-          <text v-if="remoteSessionReady" class="wd-route__note">{{ networkHint(network) }}</text>
         </view>
         <view class="wd-route__r">
           <text class="wd-k wd-route__k">{{ t.wallet.withdrawAddressLabel }}</text>
@@ -1274,18 +1273,6 @@ const canSubmitAction = computed(() => remoteSessionReady.value && !withdrawalCo
 const barTray = ref<unknown>(null);
 const barTrayHeight = useTrayHeight(barTray, ".wd-bar", () => [submitDisabledReason.value, submitHintVisible.value, canSubmitAction.value, submitting.value]);
 
-function networkHint(id: CryptoNetwork): string {
-  switch (id) {
-    case "USDT-TRC20":
-      return t.value.wallet.networkHintTrc20;
-    case "USDT-BEP20":
-      return t.value.wallet.networkHintBep20;
-    case "USDT-ERC20":
-      return t.value.wallet.networkHintErc20;
-  }
-  return "";
-}
-
 function detailVal(e: Event): string {
   return (e as unknown as { detail: { value: string } }).detail.value;
 }
@@ -1751,7 +1738,6 @@ const switchHitStyle: CSSProperties = { minWidth: "56px", minHeight: "44px", mar
 /* Labels keep at least the zh width; long-language labels grow and wrap by word instead of running under the value. */
 .wd-route__k { flex: none; width: min-content; min-width: 52px; max-width: 72px; overflow-wrap: break-word; }
 .wd-manage:focus-visible, .wd-add:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
-.wd-route__note { flex: 1; min-width: 0; color: var(--v5-ink-3); font: 400 12px/18px var(--font-v5); }
 .wd-route__a { flex: 1; min-width: 0; overflow: hidden; color: var(--v5-ink); font: 500 14px/20px var(--font-metric); text-overflow: ellipsis; white-space: nowrap; }
 .wd-route__a--empty { color: var(--v5-ink-3); font: 400 13px/20px var(--font-v5); }
 .wd-manage, .wd-add { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; border-radius: var(--v5-radius-full); color: var(--v5-ink); font: 500 13px/18px var(--font-v5); cursor: pointer; }
