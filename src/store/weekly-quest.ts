@@ -63,8 +63,9 @@ export const useWeeklyQuest = defineStore("weeklyQuest", () => {
     return `${digits.slice(0, -6)}.${digits.slice(-6)}`;
   }
 
-  function confirmedRewardOf(quest: CanonicalQuest): number | undefined {
-    return confirmedRewards.value.get(rewardKey(quest));
+  // This session's claim receipt first, then the credit the quest read returns for claimed rows (B149).
+  function confirmedRewardOf(quest: CanonicalQuest): number | string | undefined {
+    return confirmedRewards.value.get(rewardKey(quest)) ?? quest.creditedRewardNex;
   }
 
   function retireClaimedCommands(next: QuestSnapshot): void {

@@ -77,6 +77,14 @@
       "style": { "navigationStyle": "custom" }
     },
     {
+      "path": "pages/me/usdt-topup",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
+      "path": "pages/me/usdt-address",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
       "path": "pages/me/wallet-withdraw",
       "style": { "navigationStyle": "custom" }
     },
