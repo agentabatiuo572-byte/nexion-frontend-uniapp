@@ -19,7 +19,7 @@ import { useTrialCheckout } from './trial-checkout';
 import { useTrialPurchaseOptions } from './trial-purchase-options';
 import { useFreeTrial } from './free-trial';
 import { orderTopupHref } from '@/lib/order-usdt-topup';
-import { readAddressConsent } from '@/lib/usdt-address-access';
+import { holdTopupEntry } from '@/lib/topup-context';
 import { appReadOnline, foregroundReadAllowed } from '@/lib/foreground-read';
 import { tradeinPaymentRejection, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
 import { getT } from '@/i18n/use-t';
@@ -729,7 +729,10 @@ function available(method: PurchaseMethod) {
     return !!state.orderNo && state.orderPayUsdtRoute === 'WALLET_TOPUP' && state.orderTopupNetworks.includes(method);
   }
   // Routed purchases follow the top-up network policy, as ordinary orders do: BEP20 and ERC20 while open, never TRC20.
-  if (purchaseTopupRouted() && method !== 'HDPAY_BANK' && method !== 'WALLET') return state.orderTopupNetworks.includes(method);
+  // A trial tops up only through its checkout's return record; a trial payment opened without one has no 去充值 to offer.
+  if (purchaseTopupRouted() && method !== 'HDPAY_BANK' && method !== 'WALLET') {
+    return (state.kind !== 'TRIAL_CONVERT' || !!context?.topupHref) && state.orderTopupNetworks.includes(method);
+  }
   return method === 'WALLET' || !state.policy || state.policy[method] === true;
 }
 function goOrderTopup(method = state.method) {
@@ -743,29 +746,32 @@ function walletShortfall(): number | null {
   if (!Number.isFinite(app.user.usdtBalance) || !app.remoteFleetHasSnapshot) return null;
   return amount > 0 ? Math.max(0, amount - app.user.usdtBalance) : 0;
 }
-/** 为本次购买充值: the top-up home, or with a network fixed by the payment sheet its address page when this account has agreed
- *  to that network on this device, otherwise its network page, which opens the confirm for it. Both carry the home's context. */
+/** 为本次购买充值: the top-up home with the purchase context. A network fixed by the payment sheet goes with a one-time entry
+ *  token; the home then forwards once to that network's address page or network page (wallet-topup forwardEntry). */
 function purchaseTopupHref(shortfall: number | null, network?: OrderTopupNetwork): string | undefined {
-  let query: string;
+  let href: string | undefined;
   // A trial tops up only through its own return record; a resumed trial with no checkout has none to go back to.
   if (state.kind === 'TRIAL_CONVERT' && (context?.topupHref || network)) {
-    const href = context?.topupHref?.(shortfall !== null && shortfall > 0 ? shortfall : null);
-    if (!href || !network) return href;
-    query = href.slice(href.indexOf('?') + 1);
+    href = context?.topupHref?.(shortfall !== null && shortfall > 0 ? shortfall : null);
   } else {
     const { orderNo, amount, deadlineAt, summary } = state;
     // An unread balance carries the whole amount; the banner reads the balance again on the top-up pages.
-    query = `amount=${Number(amount)}&shortfall=${(shortfall ?? Number(amount)).toFixed(6)}&name=${encodeURIComponent(summary)}`
+    href = `/pages/me/wallet-topup?amount=${Number(amount)}&shortfall=${(shortfall ?? Number(amount)).toFixed(6)}&name=${encodeURIComponent(summary)}`
       + (orderNo ? `&orderNo=${encodeURIComponent(orderNo)}` : '')
       + (deadlineAt ? `&deadline=${deadlineAt}` : '');
-    if (!network) return `/pages/me/wallet-topup?${query}`;
   }
-  const agreed = !!readAddressConsent(state.accountKey)[network];
-  return `/pages/me/${agreed ? 'usdt-address' : 'usdt-topup'}?network=${network}&${query}`;
+  return href && network ? `${href}&network=${network}&entry=${holdTopupEntry()}` : href;
 }
 function goPurchaseTopup(method = state.method) {
   if (!purchaseTopupRouted() || !orderTopupMethod(method) || !available(method)) return false;
-  const href = purchaseTopupHref(walletShortfall(), method === 'CREGIS_USDT_ERC20' ? 'ERC20' : 'BEP20');
+  const shortfall = walletShortfall();
+  // The balance read already covers this purchase: pay from it here instead of topping up.
+  if (shortfall !== null && shortfall <= 0) {
+    if (!context) return false;
+    choose('WALLET');
+    return true;
+  }
+  const href = purchaseTopupHref(shortfall, method === 'CREGIS_USDT_ERC20' ? 'ERC20' : 'BEP20');
   if (!href) return false;
   closeAndNavigate(href);
   return true;

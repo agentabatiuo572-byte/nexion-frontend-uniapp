@@ -1,6 +1,7 @@
 const targetProductNo = 'stellarbox-pro';
 const checkoutTable = 'nexgrid-checkout-server-order-recovery-v1';
 const capacityTable = 'nexgrid-e3-capacity-payment-accounts-v1';
+const capacityCommandTable = 'nexgrid-e3-capacity-commands-accounts-v1';
 const purchasePaymentTable = 'uvel-purchase-payment-accounts-v1';
 
 export const tradeinRecoveryStates = ['off', 'tradein-pending', 'keep-unpaid', 'replace-refused', 'replace-unpaid'];
@@ -48,5 +49,7 @@ export function demoTradeinRecovery(selection, accountId, scenario, read) {
   }
   // No completed payment exists for these originals. The existing command lookup returns NOT_SEEN with same-key resume.
   write(capacityTable, { pending: { operation, intent, key, quote } });
+  // The App holds the original keep command's key under its intent until the purchase completes (keep-command-recovery).
+  if (operation === 'keep') write(capacityCommandTable, { commands: { [intent]: key } });
   return { entries };
 }

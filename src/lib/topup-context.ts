@@ -1,4 +1,4 @@
-import { navReplace } from "@/lib/route";
+import { navBack, navReplace } from "@/lib/route";
 
 /**
  * The purchase / order / trial context of the top-up home (wallet-topup onLoad), carried through the USDT sub-pages as
@@ -35,7 +35,7 @@ export function previousRouteIs(route: string): boolean {
   return routes[routes.length - 2] === route;
 }
 
-type PendingChannel = { channel: "bank" } | { channel: "pay"; trialTopup: string };
+type PendingChannel = { channel: "bank" } | { channel: "pay"; trialTopup: string } | { channel: "leave" };
 let pendingChannel: PendingChannel | null = null;
 /** The home reads this on show: a sub-page asked it to open the bank channel, or to run its own 「返回继续支付」 for a trial. */
 export function takePendingTopupChannel(): PendingChannel | null {
@@ -90,4 +90,29 @@ export function openTopupBank(context: string): void {
  */
 export function returnThroughTopupHome(trialTopup: string): boolean {
   return backToTopupHome({ channel: "pay", trialTopup });
+}
+
+/**
+ * A trade-in or keep-old-device 「返回继续支付」 (B157): back to the top-up home under this page, which then goes back one
+ * more page to the purchase; from the home itself, or with no home under it, one ordinary back.
+ */
+export function returnToPurchase(): void {
+  if (backToTopupHome({ channel: "leave" })) return;
+  navBack("/pages/me/me");
+}
+
+/**
+ * 去充值 from the payment sheet fixes a network (B157). The sheet keeps a one-time token in memory and puts it in the home's
+ * link; the home forwards to that network once, only while the token is still held, so a reload or a later visit of the
+ * same link (the token is gone) shows the home as it is.
+ */
+let entryToken: string | null = null;
+export function holdTopupEntry(): string {
+  entryToken = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  return entryToken;
+}
+export function takeTopupEntry(token: string | null | undefined): boolean {
+  const held = !!token && token === entryToken;
+  if (held) entryToken = null;
+  return held;
 }

@@ -38,8 +38,10 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
   // B157 (PurchasePaymentService.requiresPurchaseTopup): these three kinds' BEP20/ERC20 go through a wallet top-up. "stale"
   // publishes the route only after its first quote or create refusal, as a client holding an older policy would meet it.
   const purchaseTopupKinds = ['TRIAL_CONVERT', 'TRADE_IN', 'CAPACITY_KEEP'];
-  const purchaseRoutesPublished = () => state.purchaseTopupState === 'on' || state.purchaseTopupState === 'stale' && state.purchaseTopupStaleRefused === true;
-  const purchaseUsdt = (kind, method) => ['on', 'stale'].includes(state.purchaseTopupState)
+  // "create-409" quotes as usual and refuses the create, as when the server's switch turns on between quote and create.
+  const purchaseRoutesPublished = () => state.purchaseTopupState === 'on'
+    || ['stale', 'create-409'].includes(state.purchaseTopupState) && state.purchaseTopupStaleRefused === true;
+  const purchaseUsdt = (kind, method, create = false) => (['on', 'stale'].includes(state.purchaseTopupState) || create && state.purchaseTopupState === 'create-409')
     && purchaseTopupKinds.includes(kind) && ['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20'].includes(method);
   const purchaseTopupRefusal = () => { state.purchaseTopupStaleRefused = true; return refused(409, 'PURCHASE_USDT_USE_TOPUP'); };
   const handles = path => path.startsWith(base);
@@ -508,7 +510,7 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
       if (existing) return existingIntentRefusal(existing, source.payload);
       if (subject.kind==='TRIAL_CONVERT'&&currentTrialBalance()) return balanceConflict();
       if (!historicalSeed && orderTopupEnabled() && orderUsdt(subject.kind, source.quote.paymentMethod)) return refused(409, 'ORDER_USDT_USE_TOPUP');
-      if (!historicalSeed && purchaseUsdt(subject.kind, source.quote.paymentMethod)) return purchaseTopupRefusal();
+      if (!historicalSeed && purchaseUsdt(subject.kind, source.quote.paymentMethod, true)) return purchaseTopupRefusal();
       if (!networkOpen(source.quote.paymentMethod)) return refused(409, 'CREGIS_DIRECT_PAYMENT_PAUSED');
       if (deadline <= Date.now()) return refused(409, 'ORDER_PAYMENT_EXPIRED');
       if (Date.parse(source.quote.expiresAt) <= Date.now()) return refused(409, 'PURCHASE_PAYMENT_QUOTE_EXPIRED');
