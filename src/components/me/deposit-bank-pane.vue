@@ -32,7 +32,7 @@
             <view class="nx-bank-amtrow">
               <input
                 class="nx-bank-amt"
-                :style="{ width: `calc(${Math.max(amount.length, 1)} * (1ch - .02em) + 8px)` }"
+                :style="{ marginRight: `calc(min(${Math.max(amount.length, 1)} * (1ch - .02em) + 8px, 100% - 74px) - 100%)` }"
                 type="text"
                 inputmode="numeric"
                 :value="amount"
@@ -920,9 +920,11 @@ defineExpose({ paneView, primaryAction, secondaryAction });
 .nx-bank-slab { --nx-tint: var(--v5-warning); position: relative; padding: 23px 20px 20px; border-radius: 24px; }
 .nx-bank-k { display: block; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .nx-bank-amtrow { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; }
-.nx-bank-amt { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 74px); height: 52px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--v5-ink); caret-color: var(--v5-brand);
+/* The input spans the row while its end margin keeps the unit beside the digits. */
+.nx-bank-amt { flex: none; width: 100%; min-width: 0; margin-right: -74px; height: 52px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--v5-ink); caret-color: var(--v5-brand);
   font: 500 44px/52px var(--font-amount); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.nx-bank-unit { flex: none; display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 999px; background: var(--v5-surface-3); color: var(--v5-ink-2); font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.nx-bank-amt :deep(.uni-input-input) { box-sizing: border-box; padding-right: 74px; }
+.nx-bank-unit { position: relative; pointer-events: none; flex: none; display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 999px; background: var(--v5-surface-3); color: var(--v5-ink-2); font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .nx-bank-vnd { display: block; margin-top: 2px; color: var(--v5-ink-3); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nx-bank-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 18px; }
 .nx-bank-chip { position: relative; height: 36px; display: grid; place-items: center; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent);
