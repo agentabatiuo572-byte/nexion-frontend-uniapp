@@ -559,13 +559,13 @@ watch(filter, value => {
 :global([data-theme="light"] .message-center .message-nav .nx-liquid-glass) { background-color:color-mix(in srgb,var(--v5-surface) 78%,transparent); box-shadow:var(--v5-glass-shadow),var(--ui-glass-edge-shadow); }
 .message-center .message-heading { padding:0 4px; }
 .message-center .message-heading-row { min-height:44px; gap:10px; }
-.message-center .message-title { font-size:24px; line-height:32px; }
-.message-center .message-subtitle { font-size:13px; line-height:18px; color:var(--v5-ink-3); gap:6px; }
+.message-center .message-title { font-size:var(--ui-type-page-title); line-height:var(--ui-type-page-title-lh); font-weight:var(--ui-type-page-title-weight); }
+.message-center .message-subtitle { font-size:var(--ui-type-list-subtitle); line-height:var(--ui-type-list-subtitle-lh); font-weight:var(--ui-type-list-subtitle-weight); color:var(--v5-ink-3); gap:6px; }
 .message-center .message-mark-all { font-size:13px; min-height:44px; padding-inline:0; font-weight:500; color:var(--v5-brand); }
 .message-center .message-primary-inner { padding-top:12px; }
 .message-center .message-primary { height:40px; box-sizing:border-box; padding:var(--v5-space-1); gap:var(--v5-space-1); }
 .message-center .message-primary :deep(.nx-glass-track) { --v5-liquid-shadow:none; }
-.message-center .message-primary :deep(.nx-glass-option) { min-height:32px; height:32px; padding:0 10px; gap:6px; font-size:14px; line-height:20px; font-weight:500; }
+.message-center .message-primary :deep(.nx-glass-option) { min-height:32px; height:32px; padding:0 10px; gap:6px; font-size:var(--ui-type-segment); line-height:var(--ui-type-segment-lh); font-weight:var(--ui-type-segment-weight); }
 .message-primary .message-status-dot { width:5px; height:5px; }
 .message-filters :deep(.nx-liquid-glass--selection) { background:linear-gradient(145deg,var(--ui-button-sheen),transparent 38%,transparent 66%,var(--ui-button-sheen)),color-mix(in srgb,var(--v5-brand) 14%,transparent); box-shadow:var(--ui-glass-edge-shadow); backdrop-filter:blur(12px) saturate(125%); }
 .message-filters :deep(.nx-liquid-glass--selection .nx-liquid-tint) { background:none; box-shadow:none; }
