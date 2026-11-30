@@ -81,7 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { onShow, onHide, onLoad } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -135,13 +135,14 @@ type Policy = CregisNetworkPolicy & { network: UsdtDepositNetwork };
 const policies = ref<Policy[]>([]);
 const policyState = ref<"loading" | "failed" | "ready">("loading");
 let generation = 0;
-let reading = false;
+// Reactive, so the recovery getter below sees the read end after a failure and schedules its retry (review F01).
+const reading = shallowRef(false);
 let pageVisible = true;
 async function loadPolicy(): Promise<void> {
-  if (!sessionReady.value || !pageVisible || reading) return;
+  if (!sessionReady.value || !pageVisible || reading.value) return;
   const current = ++generation;
   const account = app.accountKey;
-  reading = true;
+  reading.value = true;
   try {
     const rows = await cregisDepositApi.policy();
     if (current !== generation || account !== app.accountKey) return;
@@ -151,13 +152,13 @@ async function loadPolicy(): Promise<void> {
     // A refresh that fails keeps the rows it has (03 §3.4); only a first read shows the in-card note.
     if (current === generation && policyState.value !== "ready") policyState.value = "failed";
   } finally {
-    if (current === generation) reading = false;
+    if (current === generation) reading.value = false;
   }
 }
-useAutoRecovery({ failed: () => sessionReady.value && !reading && policyState.value === "failed", retry: loadPolicy, repeatMs: 30_000 });
+useAutoRecovery({ failed: () => sessionReady.value && !reading.value && policyState.value === "failed", retry: loadPolicy, repeatMs: 30_000 });
 watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([ready]) => {
   generation++;
-  reading = false;
+  reading.value = false;
   policies.value = [];
   policyState.value = "loading";
   if (ready) void loadPolicy();

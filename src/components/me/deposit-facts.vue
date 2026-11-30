@@ -17,8 +17,10 @@ const t = useT();
 </script>
 <style scoped>
 .dep-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); text-align: center; }
+/* A long label wraps whole words onto a second line (03 §3.6.1); the figures stay on one line, level along the bottom. */
+.dep-facts__cell { display: flex; flex-direction: column; justify-content: space-between; }
 .dep-facts__cell + .dep-facts__cell { border-left: 1px solid var(--v5-border); }
-.dep-facts__k { display: block; padding-top: 3px; color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); white-space: nowrap; }
+.dep-facts__k { display: block; padding-top: 3px; color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); overflow-wrap: break-word; }
 /* Three-column data block (10.1 统计数值): the figure in the metric face, its unit in the 辅助数值 role and secondary ink. */
 .dep-facts__v { display: block; margin-top: 2px; color: var(--v5-ink); font: var(--ui-type-metric-value-weight) var(--ui-type-metric-value)/var(--ui-type-metric-value-lh) var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dep-facts__u { color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); }
@@ -26,6 +28,8 @@ const t = useT();
 .dep-facts__v--words { padding: 3px 4px 0; font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-v5); white-space: normal; overflow-wrap: break-word; }
 .dep-facts--compact { grid-template-columns: repeat(3, minmax(min-content, 1fr)); margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--v5-border); }
 .dep-facts--compact .dep-facts__cell { padding: 0 4px; }
+/* Below 375 the side inset gives way first, so a one-word label as long as ru 「Подтверждения」 still fits the block. */
+@media (max-width: 374px) { .dep-facts--compact .dep-facts__cell { padding: 0 2px; } }
 .dep-facts--compact .dep-facts__v { font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); }
 .dep-facts--compact .dep-facts__v--words { font-family: var(--font-v5); }
 </style>

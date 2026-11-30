@@ -3,7 +3,7 @@ import { cregisDepositApi } from "@/api/runtime";
 import type { CregisAddress } from "@/api/cregis-deposit-api";
 import { ApiError } from "@/api/errors";
 import { readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
-import { formatGroupedAmount } from "@/lib/amount-display";
+import { formatTruncatedAmount } from "@/lib/amount-display";
 import { useApp } from "@/store/app";
 import { fmt } from "@/i18n/format";
 import type { Messages } from "@/i18n/messages/en";
@@ -104,14 +104,13 @@ export function refreshWalletAfterCredit(): Promise<boolean> {
 
 /**
  * One success toast for the deposits that turned credited since the last read (several in one read make one toast). A
- * single one names the exact credited amount (03 §3.5.1: amounts in full), then the wallet is read again.
+ * single one names the credited amount as the rows show it (06 §6.2: two decimals, cut), then the wallet is read again.
  */
 export function announceCreditedDeposits(t: Messages, amounts: (string | number)[]): void {
   if (amounts.length === 0) return;
   if (amounts.length === 1) {
-    // Full precision, at least two decimals, like the row's +120.00 on the same page (120 → 120.00; 1,200.123456 stays).
-    const [whole, fraction = ""] = formatGroupedAmount(amounts[0], "full").split(".");
-    toast.success(fmt(t.topupFlow.creditedToast, { amt: `${whole}.${fraction.padEnd(2, "0")}` }));
+    // Like the row's +120.00 on the same page: 120 → 120.00, 1,200.123456 → 1,200.12.
+    toast.success(fmt(t.topupFlow.creditedToast, { amt: formatTruncatedAmount(amounts[0]) }));
   } else {
     toast.success(fmt(t.topupFlow.creditedToastMany, { n: amounts.length }));
   }

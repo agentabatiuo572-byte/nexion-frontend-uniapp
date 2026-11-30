@@ -34,7 +34,8 @@
                 <svg v-else-if="addrState === 'verify'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="M12 8v4M12 16h.01" /></svg>
                 <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></svg>
               </view>
-              <text class="ua-state__t">{{ stateTitle }}</text>
+              <!-- A heading, so focus coming from the confirm lands on it when the result has no bar action (03 §3.5 模态焦点). -->
+              <text class="ua-state__t" role="heading" aria-level="2">{{ stateTitle }}</text>
               <text class="ua-state__d">{{ stateDesc }}</text>
               <NxButton v-if="(addrState === 'paused' && !otherNetworkOpen) || (addrState === 'verify' && funded)" class="ua-state__link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" />
             </view>
@@ -194,8 +195,9 @@ const addrState = ref<AddrState>("loading");
 const address = ref("");
 const creditPaused = ref(false);
 const snapshot = ref<{ min?: string | number; fee?: string | number; confirmations?: number }>({});
-let addrReadingGen = -1;
-const addrReading = () => addrReadingGen === pageGen;
+// Reactive, like policyInFlight: the recovery getters below see a read end after a failure and schedule the retry.
+const addrReadingGen = shallowRef(-1);
+const addrReading = () => addrReadingGen.value === pageGen;
 let nextAddrAt = 0;
 function applyReply(reply: AddressReply): void {
   if (reply.kind === "ready") {
@@ -227,7 +229,7 @@ async function loadAddress(): Promise<void> {
   const account = app.accountKey;
   const gen = pageGen;
   const stale = () => account !== app.accountKey || net !== network.value || gen !== pageGen;
-  addrReadingGen = gen;
+  addrReadingGen.value = gen;
   nextAddrAt = Number.POSITIVE_INFINITY;
   try {
     await loadPolicy();
@@ -241,7 +243,7 @@ async function loadAddress(): Promise<void> {
     applyReply(reply);
     if (reply.kind === "paused") void loadPolicy();
   } finally {
-    if (addrReadingGen === gen) addrReadingGen = -1;
+    if (addrReadingGen.value === gen) addrReadingGen.value = -1;
   }
 }
 watch(networkClosed, (closed) => {
@@ -258,8 +260,8 @@ watch(networkClosed, (closed) => {
 // ── 到账进度: this network's on-chain deposits, newest first, at most three ──
 const allRecords = ref<DepositListRecord[]>([]);
 const progressState = ref<"loading" | "failed" | "ready">("loading");
-let recordsReadingGen = -1;
-const recordsReading = () => recordsReadingGen === pageGen;
+const recordsReadingGen = shallowRef(-1);
+const recordsReading = () => recordsReadingGen.value === pageGen;
 let nextRecordsAt = 0;
 // Credited deposits already seen on this page; null until the first read, so what was credited before the page opened
 // never toasts.
@@ -272,7 +274,7 @@ async function loadRecords(): Promise<void> {
   const account = app.accountKey;
   const net = channel.value;
   const gen = pageGen;
-  recordsReadingGen = gen;
+  recordsReadingGen.value = gen;
   nextRecordsAt = Number.POSITIVE_INFINITY;
   try {
     const rows = chainDepositRecords(await cregisDepositApi.list());
@@ -289,7 +291,7 @@ async function loadRecords(): Promise<void> {
   } finally {
     // Only the read of this showing schedules the next one (review R06): a reply dropped after a hide leaves the immediate
     // read of the next show in place; one dropped in the background reads again as soon as the App is back.
-    if (recordsReadingGen === gen) recordsReadingGen = -1;
+    if (recordsReadingGen.value === gen) recordsReadingGen.value = -1;
     if (gen === pageGen) {
       // About 10 s while any read deposit on this network is confirming (not only the three shown), otherwise the current
       // 30–45 s (04 §4.4 到账进度; review R05).

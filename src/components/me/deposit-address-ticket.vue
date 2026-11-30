@@ -91,11 +91,11 @@ const qrImage = computed(() => {
 .dat-addr { padding: 10px 6px 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--v5-ink) 4%, transparent); box-shadow: inset 0 2px 8px rgba(0,0,0,.45), inset 0 0 0 1px var(--v5-border); }
 [data-theme="light"] .dat-addr { box-shadow: inset 0 1px 4px rgba(20,16,8,.10), inset 0 0 0 1px var(--v5-border); }
 .dat-addr__code { color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); letter-spacing: .01em; }
+.dat-sk { border-radius: 8px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
 .dat-addr__sk { display: flex; align-items: center; gap: 10px; }
 .dat-addr__sklines { flex: 1; min-width: 0; }
 .dat-addr__skbtn { flex: none; width: 83px; height: 32px; border-radius: 999px; }
 .dat-facts { margin-top: 14px; }
 .dat-facts--first { margin-top: 0; }
-.dat-sk { border-radius: 8px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
 @media (prefers-reduced-motion: reduce) { .dat-qr { animation: none; } }
 </style>
