@@ -15,7 +15,7 @@
       <!-- The home's purchase / order banner, from the context this page carries; 12px to the ticket (01 §1.3 卡片之间). -->
       <TopupOrderBanner class="ua-banner" :state="topupReturn" />
       <view class="ua-body">
-        <DepositAddressTicket v-if="network" :network="network" :address="address" :state="addrState === 'ready' || addrState === 'loading' ? addrState : 'other'"
+        <DepositAddressTicket v-if="network" :network="network" :address="address" address-heading :state="addrState === 'ready' || addrState === 'loading' ? addrState : 'other'"
           :bottom="addrState !== 'paused' && addrState !== 'verify'" :min-deposit="facts.min" :fee="facts.fee" :confirmations="facts.confirmations">
           <template #notice>
             <view v-if="creditPaused" class="ua-warn ua-warn--in" role="status">
@@ -119,6 +119,7 @@ import { chainDepositRecords, type DepositListRecord } from "@/lib/deposit-recor
 import { usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
 import { announceCreditedDeposits, readAddressConsent, requestDepositAddress, takeAddressReply, type AddressReply } from "@/lib/usdt-address-access";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { landFocusOnPage } from "@/composables/use-dialog-a11y";
 import { openTopupBank, topupContextQuery, withTopupContext } from "@/lib/topup-context";
 import { navBack, navReplace, navTo } from "@/lib/route";
 import { useApp } from "@/store/app";
@@ -362,7 +363,13 @@ function tick() {
   if (now >= nextRecordsAt) void loadRecords();
 }
 useVisibleInterval(tick, 1000, () => sessionReady.value && !!network.value);
-watch(addrState, (state) => { if (state === "ready") void loadRecords(); });
+watch(addrState, (state) => {
+  if (state !== "ready") return;
+  // 准备中 turning ready removes the state title that held focus (landed there from the confirm): focus moves on to the
+  // address heading, never to <body> (03 §3.5). A page that opens straight into ready leaves focus where it is.
+  if (typeof document !== "undefined" && document.activeElement?.closest(".ua-state")) landFocusOnPage();
+  void loadRecords();
+});
 
 useAutoRecovery({ failed: () => sessionReady.value && !policyReading() && policyFailed.value, retry: loadPolicy, repeatMs: 30_000 });
 useAutoRecovery({ failed: () => sessionReady.value && !addrReading() && addrState.value === "failed", retry: loadAddress, repeatMs: 30_000 });

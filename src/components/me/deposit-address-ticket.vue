@@ -26,7 +26,7 @@
       <view class="dat-tear" aria-hidden="true" />
       <view class="dat__bot">
         <template v-if="state === 'ready' || state === 'loading'">
-          <text class="dat-k dat-k--addr">{{ t.topupFlow.addrTitle }}</text>
+          <text class="dat-k dat-k--addr" :role="addressHeading ? 'heading' : undefined" :aria-level="addressHeading ? 2 : undefined">{{ t.topupFlow.addrTitle }}</text>
           <view class="dat-addr">
             <NxCodeValue v-if="state === 'ready'" class="dat-addr__code" :value="address" :label="t.topupFlow.addrTitle" full
               :copy-name="t.topupChrome.copyAddress" :copied-name="t.topupChrome.addrCopied" />
@@ -54,6 +54,9 @@ import { useT } from "@/i18n/use-t";
 const props = withDefaults(defineProps<{
   network: UsdtDepositNetwork; address: string; state: "ready" | "loading" | "other";
   minDeposit: string | number | null; fee: string | number | null; confirmations: number | null; bottom?: boolean;
+  /** The address label is the page's heading, where focus lands once the confirm's address shows (03 §3.5). The order
+   *  page leaves it off: its focus stays on its own title. */
+  addressHeading?: boolean;
 }>(), { bottom: true });
 const t = useT();
 const qrImage = computed(() => {
