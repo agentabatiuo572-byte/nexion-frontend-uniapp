@@ -5690,7 +5690,7 @@ export const uz: Messages = {
     clearReadAria: "Oʻqilganlarni tozalash",
     clearReadMessage: "Tozalash mumkin boʻlgan oʻqilgan bildirishnomalar oʻchiriladi. Oʻqilmagan va himoyalangan muhim bildirishnomalar qoladi.",
     emptyAllTitle: "Hali bildirishnoma yoʻq",
-    emptyFilterTitle: "{filter} hodisalari yoʻq",
+    emptyFilterTitle: "{filter} boʻlimida bildirishnoma yoʻq",
     moreToCheck: "Eski bildirishnomalar hali toʻliq yuklanmagan. Koʻrishni davom ettirish uchun yana yuklang.",
     emptyBody: "Akkaunt, qurilma va buyurtma xabarlari shu yerda koʻrinadi.",
     kindMoney: "Daromad",

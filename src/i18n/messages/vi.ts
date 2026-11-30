@@ -5359,7 +5359,7 @@ openSeaErrorPool: {
     clearReadAria: "Xóa đã đọc",
     clearReadMessage: "Xóa các thông báo đã đọc có thể xóa. Thông báo chưa đọc và thông báo quan trọng được bảo vệ vẫn được giữ lại.",
     emptyAllTitle: "Chưa có thông báo",
-    emptyFilterTitle: "Chưa có sự kiện {filter}",
+    emptyFilterTitle: "Chưa có thông báo trong mục {filter}",
     moreToCheck: "Chưa tải hết các thông báo cũ. Hãy tải thêm để tiếp tục xem.",
     emptyBody: "Sự kiện mạng lưới sẽ hiện ở đây khi chúng xảy ra.",
     kindMoney: "Thu nhập",
