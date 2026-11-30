@@ -92,6 +92,7 @@
 import { useHomeDisplay } from "@/composables/use-home-display";
 import { useDataVisibility } from "@/store/data-visibility";
 import { formatTaskReward, taskRewardUnit } from "@/lib/task-reward-display";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { navTo } from "@/lib/route";
 import { computed, inject, nextTick, onUnmounted, ref, watch } from "vue";
 import { onHide, onShow } from "@/composables/use-tab-page-lifecycle";
@@ -223,9 +224,13 @@ watch(allRecent, (tasks) => {
   if (selectedTask.value) selectedTask.value = tasks.find((task) => task.id === selectedTask.value?.id) ?? selectedTask.value;
 });
 
-const historyHintText = computed(() =>
-  t.value.taskHistory.historyHint.replace("{n}", visibility.mask(allRecent.value.length)),
-);
+const historyHintText = computed(() => {
+  void app.accountBindingEpoch;
+  const historyReady = !remoteApiEnabled || (protectedReadReady(app.accountKey)
+    && app.remoteFleetHasSnapshot && (app.remoteAssignmentStatus === "ready"
+      || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot)));
+  return t.value.taskHistory.historyHint.replace("{n}", historyReady ? visibility.mask(allRecent.value.length) : "—");
+});
 
 function goReceipts() {
   navTo("/pages/me/receipts");
