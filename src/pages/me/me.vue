@@ -37,7 +37,7 @@
         </NxListGroup>
       </NxSection>
 
-      <view v-if="remoteApiEnabled && remoteOrdersLoading && !remoteOrdersHasRead" class="mx-0 flex items-center" style="gap: 8px; min-height: 32px" data-me-orders-state="loading">
+      <view v-if="showOrdersLoading" class="mx-0 flex items-center" style="gap: 8px; min-height: 32px" data-me-orders-state="loading">
         <text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.orders.refreshing }}</text>
       </view>
 
@@ -184,6 +184,11 @@ const remoteSecurity = ref<SecurityState | null>(null);
 const remoteOrdersLoading = ref(false);
 const remoteOrdersFailed = ref(false);
 const remoteOrdersHasRead = ref(false);
+const showOrdersLoading = computed(() => {
+  void app.accountBindingEpoch;
+  return remoteApiEnabled && !remoteOrdersHasRead.value
+    && (remoteOrdersLoading.value || !protectedReadReady(orders.currentAccountKey()));
+});
 let remoteSecurityRequest = 0;
 let remoteOrdersRequest = 0;
 const remoteMeActive = ref(false);
