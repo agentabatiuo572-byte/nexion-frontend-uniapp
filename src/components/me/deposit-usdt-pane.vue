@@ -141,52 +141,20 @@
       </view>
 
       <view v-else-if="sortedRecords.length > 0" class="nx-dep-rows">
-        <view
-          v-for="r in sortedRecords"
-          :key="r.depositId"
-          class="nx-dep-record-row"
-          :role="recordClickable(r) ? 'button' : undefined"
-          :tabindex="recordClickable(r) ? 0 : undefined"
-          v-on="recordRowOn(r)"
-        >
-          <NxIconTile :tone="r.status === 'credited' ? 'teal' : 'muted'" size="m">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7" /></svg>
-          </NxIconTile>
-          <view class="nx-dep-record-row__main">
-            <text class="nx-dep-record-row__title">{{ rowTitle(r) }}</text>
-            <view class="nx-dep-record-row__sub"><text class="nx-dep-record-row__net">{{ netShort(r.channel) }} · </text><NxCodeValue class="nx-dep-record-row__id" :value="r.depositId" :label="t.bills.detailRef" :copyable="!recordClickable(r)" /></view>
-            <view v-if="isInFlight(r)" class="nx-dep-progress nx-progress" role="progressbar" :aria-label="t.topupChrome.confirmationsLabel" aria-valuemin="0" :aria-valuemax="r.requiredConfirmations ?? undefined" :aria-valuenow="confirmPct(r) === null ? undefined : r.confirmations"><view v-viz-inview class="nx-progress__fill nx-viz-grow" :style="{ width: `${confirmPct(r) ?? 0}%` }" /></view>
-            <view v-if="noteText(r)"><text class="block" :style="noteStyle">{{ noteText(r) }}</text></view>
-          </view>
-          <view class="nx-dep-record-row__side">
-            <text class="nx-dep-record-row__amt" :style="rowAmtStyle(r)">{{ r.status === "credited" ? "+" : "" }}{{ rowAmount(r) }}</text>
-            <text v-if="stateText(r)" class="nx-dep-record-row__state" :style="stateTextStyle(r)">{{ stateText(r) }}</text>
-          </view>
-        </view>
+        <DepositRecordRow v-for="r in sortedRecords" :key="r.depositId" :record="r" />
       </view>
     </view>
 
-    <!-- 充值说明: a centred notice with one exit, 确认 (user 2026-11-27). It opens by itself once per account on this device
-         when the policy has an open network; Esc / back put it away without counting it as read. -->
-    <NxNoticeDialog :open="rulesOpen && !!rulesPolicy" :title="t.topupChrome.rules.title" :primary="t.ui.confirm" icon="none" scroll-body dismissible focus-title
-      @primary="confirmRules" @dismiss="rulesOpen = false">
-      <view v-if="rulesPolicy" class="nx-dep-rules" role="list">
-        <view v-for="(item, index) in rulesItems" :key="index" class="nx-dep-rule" role="listitem">
-          <text class="nx-dep-rule__n" aria-hidden="true">{{ index + 1 }}</text>
-          <view class="nx-dep-rule__copy">
-            <text class="nx-dep-rule__t">{{ item.title }}</text>
-            <text class="nx-dep-rule__d"><text v-for="(part, i) in item.parts" :key="i" :class="{ 'nx-dep-rule__fig': part.value }">{{ part.text }}</text></text>
-          </view>
-        </view>
-      </view>
-      <view class="nx-dep-rules__foot"><NxButton variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="supportFromRules" /></view>
-    </NxNoticeDialog>
+    <!-- 充值说明: the shared read-only dialog. This pane still opens it by itself once per account on this device; 确认 counts it
+         as read, Esc / back put it away without counting. -->
+    <DepositRulesDialog :open="rulesOpen && !!rulesPolicy" :policy="rulesPolicy" :networks="visibleNets.map((nw) => nw.label)"
+      @confirm="confirmRules" @close="rulesOpen = false" @support="supportFromRules" />
   </view>
 </template>
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { formatAmount as formatBaseAmount, formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display";
+import { formatAmount as formatBaseAmount, formatTruncatedAmount } from "@/lib/amount-display";
 import { exactDepositAmount, type CregisNetworkPolicy } from "@/api/cregis-deposit-api";
 const formatAmount = (value: number | string | null | undefined) => formatBaseAmount(value, 2);
 import { ref, computed, nextTick, onMounted, onUnmounted, watch, type CSSProperties } from "vue";
@@ -201,18 +169,17 @@ import { useT } from "@/i18n/use-t";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import NxButton from "@/components/ui/nx-button.vue";
-import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
+import DepositRecordRow from "@/components/me/deposit-record-row.vue";
+import DepositRulesDialog from "@/components/me/deposit-rules-dialog.vue";
 import { fmt } from "@/i18n/format";
 import { navTo } from "@/lib/route";
 import { toast } from "@/store/ui";
 import { canSelectNewUsdtNetwork, isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { useDeposits } from "@/store/deposits";
-import { mockServerNow } from "@/store/server-time";
 import {
   CHAIN_DEPOSIT_FEE_USDT,
   CHAIN_REQUIRED_CONFIRMATIONS,
   MIN_DEPOSIT_USDT,
-  isChainChannel,
 } from "@/store/deposits-core";
 import type { ChainDepositChannel, DepositChannel, DepositRecord } from "@/store/types";
 
@@ -248,8 +215,6 @@ const CHANNEL_SHORT: Record<DepositChannel, string> = {
   "bank-vietqr": "VietQR",
   "card-intl": "Card",
 };
-/** confirming 超过 30 分钟未走满 → 「网络拥堵」提示([FEAT-PAY01] ② 异常3)。 */
-const CONFIRM_DELAY_NOTE_MS = 30 * 60 * 1000;
 
 const net = ref<ChainDepositChannel>("usdt-bep20");
 // Policy is read without allocating addresses, including before the first selection.
@@ -545,30 +510,6 @@ function netFeeText(fee: string | number | null | undefined): string {
 // ── 充值说明:只在拿到有效策略且所选网络开放时出现,金额取所选网络的这条策略(和网络行、票据同一个值)──
 const rulesPolicy = computed(() => networkPolicies.value.find((policy) => policy.enabled && policy.network === CHANNEL_SHORT[net.value]) ?? null);
 const rulesOpen = ref(false);
-// A translated sentence split around its placeholders, so each figure takes its own weight in any word order.
-function rulesParts(template: string, values: Record<string, string>): { text: string; value: boolean }[] {
-  return template.split(/(\{\w+\})/).filter(Boolean).map((part) => {
-    const key = /^\{(\w+)\}$/.exec(part)?.[1];
-    return key && key in values ? { text: values[key], value: true } : { text: part, value: false };
-  });
-}
-const rulesItems = computed(() => {
-  const policy = rulesPolicy.value;
-  if (!policy) return [];
-  const r = t.value.topupChrome.rules;
-  const usdt = (value: string) => `${formatGroupedAmount(value, "full")}\u00A0USDT`;
-  const networks = visibleNets.value.map((nw) => nw.label).join(r.networkJoin);
-  return [
-    { title: r.minTitle, parts: rulesParts(r.minBody, { min: usdt(policy.minDepositUsdtExact) }) },
-    { title: r.networkTitle, parts: rulesParts(fmt(r.networkBody, { networks }), {}) },
-    { title: r.addressTitle, parts: rulesParts(r.addressBody, {}) },
-    { title: r.etaTitle, parts: rulesParts(r.etaBody, { eta: r.eta }) },
-    { title: r.issueTitle, parts: rulesParts(r.issueBody, {}) },
-    { title: r.feeTitle, parts: isFreeFee(policy.feeUsdtExact) ? rulesParts(r.feeFreeBody, {})
-      : isSubCentFee(policy.feeUsdtExact) ? rulesParts(r.feeUnderCentBody, { fee: "0.01\u00A0USDT" })
-      : rulesParts(r.feeBody, { fee: `${feeAmountText(policy.feeUsdtExact)}\u00A0USDT` }) },
-  ];
-});
 // Seen once 确认 is pressed, per account on this device; until then it opens by itself the first time the pane has terms.
 const rulesSeenKey = () => `uvel-deposit-rules-seen-v1:${auth.accountId}`;
 let rulesAutoOpened = false;
@@ -614,85 +555,6 @@ const historyUnknown = computed(() => sortedRecords.value.length === 0
   && bankHistoryStatus.value !== "idle" && bankHistoryStatus.value !== "loading"
   && (!fundsServerEnabled || chainHistoryLoaded.value || chainHistoryFailed.value)
   && (bankHistoryStatus.value === "error" || (fundsServerEnabled && !chainHistoryLoaded.value && chainHistoryFailed.value)));
-/** 法币轨(VietQR / 银行卡)入账后与链上记录同列此区,标题按通道分流。
- *  全键 Record 而非三元表达式:新增通道时 TS 强制补齐,不会静默落进 USDT 文案 ——
- *  卡轨接入本列表时正是先踩了这个(旧写法「非银行轨即 USDT」会把卡入金标成 USDT 充值)。 */
-function rowTitle(r: PaneDepositRecord): string {
-  const tc = t.value.topupChrome;
-  const titles: Record<DepositChannel, string> = {
-    "usdt-trc20": tc.usdtDeposit,
-    "usdt-bep20": tc.usdtDeposit,
-    "usdt-erc20": tc.usdtDeposit,
-    "bank-vietqr": t.value.bankPane.bankDeposit,
-    "card-intl": tc.cardDeposit,
-  };
-  return titles[r.channel];
-}
-function isRiskHold(r: PaneDepositRecord): boolean {
-  return r.status === "reorg_investigating" || r.status === "provider_conflict_hold";
-}
-function rowAmount(r: PaneDepositRecord): string {
-  const value = r.status === "reorg_reversed" || isRiskHold(r) || r.creditedUsdt > 0 ? r.creditedUsdt : r.grossAmountUsdt;
-  return formatTruncatedAmount("grossExact" in r ? (value === r.creditedUsdt ? r.creditedExact : r.grossExact) : value);
-}
-function netShort(c: DepositChannel): string {
-  return CHANNEL_SHORT[c];
-}
-function isInFlight(r: PaneDepositRecord): boolean {
-  return r.status === "detected" || r.status === "confirming";
-}
-function stateText(r: PaneDepositRecord): string {
-  const tc = t.value.topupChrome;
-  if (r.status === "reorg_investigating") return tc.reorgInvestigating;
-  if (r.status === "provider_conflict_hold") return tc.providerConflictHold;
-  if (r.status === "reorg_reversed") return t.value.commissions.reversedTag;
-  if (r.status === "credited") return tc.depositCredited;
-  if (r.status === "returned") return tc.depositReturned;
-  if (isInFlight(r)) {
-    return fmt(tc.confirmingProgress, { n: r.confirmations ?? "—", total: r.requiredConfirmations ?? "—" });
-  }
-  return ""; // dust_hold:右侧留空,整句人工处理说明走 note 行
-}
-function noteText(r: PaneDepositRecord): string {
-  const tc = t.value.topupChrome;
-  if (isRiskHold(r)) return fmt(tc.riskHoldNote, { amount: rowAmount(r) });
-  if ("reviewHold" in r && r.reviewHold) return tc.reviewHoldNote;
-  if (r.status === "dust_hold") return fundsServerEnabled ? tc.dustHoldServerNote : tc.dustHoldNote;
-  if (r.status === "confirming" && mockServerNow() - r.createdAt > CONFIRM_DELAY_NOTE_MS) return tc.confirmDelayed;
-  return "";
-}
-/** 法币轨恒可点(跳账单页);链上轨只有已入账(credited)有交易详情可看(与 goRecord 同判据)。 */
-function recordClickable(r: PaneDepositRecord): boolean {
-  return !isChainChannel(r.channel) || (r.status === "credited" && (!("grossExact" in r) || r.grossExact !== null));
-}
-/** 不可点记录行不注册 click 监听(同 wallet-bills.billRowOn:防 tap-feedback 门判死控件)。 */
-function recordRowOn(r: PaneDepositRecord) {
-  return recordClickable(r) ? { click: () => goRecord(r) } : {};
-}
-function goRecord(r: PaneDepositRecord) {
-  // 法币轨(银行转账 / 银行卡)无链上哈希,tx 浏览器框架页语义不符 → 跳账单页
-  // (银行轨成功态的「查看账单」同口径;卡轨成功态回钱包,此处统一到账单页)。
-  // 判据取自 deposits-core 单源,新增法币轨自动排除。
-  if (!isChainChannel(r.channel)) {
-    navTo("/pages/me/wallet-bills");
-    return;
-  }
-  // 🔴 在途/灰尘/退回的链上记录不进 tx 页:tx 页状态区恒渲「已确认」,对未到账记录是编造
-  // (账单深链 P0 的入金侧同类,证伪报告 R1);行内已展示确认进度与说明,无更多详情可看。
-  if (r.status !== "credited") return;
-  // 带真实参数进交易详情:金额=链上转账额(gross,与费率行 gross−fee=credited 闭环)、
-  // 网络、确认数、专属收款地址、发生时间——tx 页入参优先,防种子假数据与本笔矛盾。
-  const p = new URLSearchParams({
-    hash: r.txHash ?? r.depositId,
-    amount: fundsServerEnabled ? (r.grossExact ?? String(r.grossAmountUsdt)) : r.grossAmountUsdt.toFixed(2),
-    net: CHANNEL_SHORT[r.channel],
-    confs: String(r.confirmations ?? 0),
-    age: String(Math.max(1, Math.round((mockServerNow() - r.createdAt) / 60_000))),
-  });
-  if (r.address) p.set("to", r.address);
-  navTo(`/pages/tx/hash?${p.toString()}`);
-}
-
 // ── styles ──
 const warnlineStyle: CSSProperties = {
   marginTop: "16px",
@@ -706,22 +568,6 @@ const warnTextStyle: CSSProperties = {
   color: "var(--v5-warning)",
   lineHeight: 1.45,
 };
-function rowAmtStyle(r: PaneDepositRecord): CSSProperties {
-  return { color: r.status === "credited" ? "var(--v5-success-ink)" : "var(--v5-ink)" };
-}
-function stateTextStyle(r: PaneDepositRecord): CSSProperties {
-  return {
-    fontSize: "12px",
-    whiteSpace: isRiskHold(r) ? "normal" : "nowrap",
-    textAlign: "right",
-    color: isRiskHold(r) ? "var(--v5-warning)" : r.status === "credited" ? "var(--v5-success-ink)" : ["returned", "reorg_reversed"].includes(r.status) ? "var(--v5-ink-4)" : "var(--v5-ink-3)",
-  };
-}
-// Confirmations as reported by the API: 0 leaves the empty track, unknown draws no fill (03 §3.6).
-function confirmPct(r: PaneDepositRecord): number | null {
-  if (r.confirmations == null || !r.requiredConfirmations) return null;
-  return Math.min(100, Math.round((r.confirmations / r.requiredConfirmations) * 100));
-}
 const historyUnknownStyle: CSSProperties = { marginTop: "8px", padding: "18px 0", textAlign: "center", fontSize: "12px", color: "var(--v5-ink-3)" };
 const noteStyle: CSSProperties = {
   marginTop: "4px",
