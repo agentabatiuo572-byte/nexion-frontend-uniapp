@@ -62,7 +62,7 @@
       <!-- 清空已读 (04 §4.5): one centred low-emphasis text row fixed at the page bottom, outside the scroll area (03 §3.1 reverse
            action, page-bottom row). Its 44px target ends on --nx-tray-bottom; a 12px still fade sits over the scroll area's edge. -->
       <view v-if="showClearRead" class="notification-clear">
-        <NxButton class="nx-reverse-action" variant="text" size="small" :label="actionCopy.clearRead" :busy="clearRequesting" :busy-label="t.wallet.processing" :disabled="markingAll || notifs.loading" @click="confirmClearRead" />
+        <NxButton class="nx-reverse-action" variant="text" size="small" :label="actionCopy.clearRead" :busy="clearBusy" :busy-label="t.wallet.processing" :disabled="markingAll || clearRowWaiting" @click="confirmClearRead" />
       </view>
     </view>
     <ReceiptModal :receipt="earningDetail?.receipt ?? null" :state="earningDetail ? earningDetail.state : 'ready'" :title="earningCopy.detailTitle" :credited-amount="earningDetail?.earning" :view-all-label="earningCopy.viewAll" @view-all="viewAllEarnings" @close="earningDetail = null" />
@@ -99,7 +99,7 @@ import { notificationCategory, type NotificationCategory } from "@/lib/notificat
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
 import { fmt } from "@/i18n/format";
-import { EARNING_NOTIFICATION_REMOVED, useNotifications, type Notification } from "@/store/notifications";
+import { EARNING_NOTIFICATION_REMOVED, NOTIFICATION_CLEAR_REJECTED, NOTIFICATION_CLEAR_UNKNOWN, useNotifications, type Notification } from "@/store/notifications";
 import { navTo, navBack, takeNavigationQuery } from "@/lib/route";
 import { useHeaderSystemBack } from "@/composables/use-dialog-a11y";
 import { remoteApiEnabled, taskAssignmentApi } from "@/api/runtime";
@@ -122,7 +122,8 @@ const dataVisibility = useDataVisibility();
 // Hidden amounts mask only the digits on these rows; units stay (03.10). The detail sheet is not masked.
 const amountsHidden = computed(() => dataVisibility.hidden);
 // clearingRead spans the confirm and the request (mutual exclusion with 全部已读); clearRequesting is the request alone,
-// the one phase that shows the spinner: an open confirm only locks the row (guarded in confirmClearRead).
+// which starts the spinner: an open confirm only locks the row (guarded in confirmClearRead). The store's clearSettling
+// carries the spinner on to the end of the first list read after the clear.
 const clearingRead = ref(false);
 const clearRequesting = ref(false);
 const confirmOwner = `notification-center:${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -140,10 +141,13 @@ function isCurrentIntent(intent: ReturnType<typeof captureIntent>) {
 // 视图侧统一映射成用户文案 —— 裸插值会把工程码上屏,违反「页面文案禁止错误码」。
 // 写法与 risk-disclosure.vue:108 同源。
 const notifsErrorText = computed(() => notifs.readFailedWithoutData ? t.value.notifs.loadFailed : "");
-// 逻辑项接手：清空自己的错误标识和按标识选提示（clearRejected / clearUnknown），IMPLEMENTATION-NOTES「提示从哪里弹」。
+// 清空已读 has its own two results, each toasted once here (IMPLEMENTATION-NOTES 提示从哪里弹); other command failures keep
+// the shared sentence, and a failed read after a clear goes to read recovery without a toast.
 watch(() => notifs.commandError, error => {
   if (!error || !pageVisible.value) return;
   if (error === EARNING_NOTIFICATION_REMOVED) toast.info(earningCopy.value.removed);
+  else if (error === NOTIFICATION_CLEAR_REJECTED) toast.error(actionCopy.value.clearRejected);
+  else if (error === NOTIFICATION_CLEAR_UNKNOWN) toast.warn(actionCopy.value.clearUnknown);
   else toast.error(t.value.notifs.loadFailed);
 }, { flush: "sync" });
 
@@ -259,30 +263,48 @@ function toggle(n: Notification) {
   expandedId.value = expandedId.value === n.id ? null : n.id;
 }
 const canManageNotifications = computed(() => section.value === "notifications" && !notifs.readFailedWithoutData);
-// 逻辑项接手：这一行的资格、读取中保持原来的去留、立即隐藏的三种情况（IMPLEMENTATION-NOTES「显示和状态」）。
-// For now: notifications can be managed and the current category's loaded raw rows (not `filtered`, which projects
-// earnings as read) hold one the server would clear (设计报告 A 稿「显示判断」). Kept out of canManageNotifications:
-// 全部已读 stays in a category that only has unread rows.
+// 清空已读 keeps its eligibility, its shown state and its execution guard apart from canManageNotifications, so 全部已读
+// stays in a category that only has unread rows (IMPLEMENTATION-NOTES 显示和状态).
+// Eligibility: the store's current category (it moves with the read, after the filter) has a loaded raw row the server
+// would clear; raw rows, not `filtered`, which projects earnings as read (设计报告 A 稿「显示判断」).
 const UNLISTED_EARNING_KINDS = new Set(["earning_first", "earning_realtime", "earning_daily", "earning_half_hourly"]);
-const showClearRead = computed(() => canManageNotifications.value
-  && (filter.value === "all" ? notifs.items : notifs.items.filter(n => notificationCategory(n) === filter.value))
-    .some(n => n.readAt !== null && n.priority !== "critical" && !UNLISTED_EARNING_KINDS.has(n.rawKind ?? "")));
+const clearableHere = computed(() => (notifs.category === "all" ? notifs.items : notifs.items.filter(n => notificationCategory(n) === notifs.category))
+  .some(n => n.readAt !== null && n.priority !== "critical" && !UNLISTED_EARNING_KINDS.has(n.rawKind ?? "")));
+// The category's rows are not settled: a read is running or due (never confirmed, or asked for by a clear), or a clear
+// waits for its read. A failed read settles them on whatever rows are still cached.
+const clearRowWaiting = computed(() => notifs.loading || notifs.clearSettling
+  || (remoteApiEnabled && (!notifs.hasRemoteSnapshot || notifs.rereadPending) && !notifs.readError));
+// Shown state: while the rows are not settled the row keeps whether it was there before the switch or read (at 50%,
+// not clickable), then follows the settled rows. The service section, a first read failed without data and an account
+// change (reset in the account watcher below) hide it at once and drop what it kept.
+const clearRowKept = ref(false);
+watch([canManageNotifications, clearableHere, clearRowWaiting], ([manage, clearable, waiting]) => {
+  if (!manage) clearRowKept.value = false;
+  else if (!waiting) clearRowKept.value = clearable;
+}, { immediate: true });
+const clearBusy = computed(() => clearRequesting.value || notifs.clearSettling);
+const showClearRead = computed(() => canManageNotifications.value && (clearBusy.value || clearRowKept.value));
 const markingAll = ref(false);
+// Opening the confirm and submitting after it both check the live conditions.
+function clearReadAllowed() {
+  return canManageNotifications.value && clearableHere.value && !clearRowWaiting.value && !markingAll.value;
+}
 async function markAll() { if (!canManageNotifications.value || markingAll.value || clearingRead.value) return; markingAll.value = true; try { await notifs.markAllRead(); } finally { markingAll.value = false; } }
 async function confirmClearRead() {
   const intent = captureIntent();
-  if (!isCurrentIntent(intent) || !canManageNotifications.value || clearingRead.value || markingAll.value || notifs.loading) return;
+  if (!isCurrentIntent(intent) || clearingRead.value || !clearReadAllowed()) return;
   clearingRead.value = true;
   try {
     const copy = actionCopy.value;
     const accepted = await confirm({ owner: confirmOwner, title: copy.title, message: copy.message,
       confirmLabel: copy.confirm, cancelLabel: copy.cancel, icon: 'warn', danger: true });
-    if (accepted && isCurrentIntent(intent) && canManageNotifications.value) {
+    if (accepted && isCurrentIntent(intent) && clearReadAllowed()) {
       const request = notifs.clearRead();
       // The closing confirm hands focus back to this row first; the row turns busy only after that, so focus stays on it
       // (its name becomes 处理中) instead of waiting on a date heading off screen and scrolling the list there.
       await new Promise(resolve => setTimeout(resolve, 0));
-      // 逻辑项接手：转圈持续到清空之后第一轮有效的列表重读结束（IMPLEMENTATION-NOTES「显示和状态」）。
+      // A refusal ends the spinner when the request returns; a clear or an unknown result keeps it (clearSettling) until
+      // the first list read after the clear has landed.
       if (isCurrentIntent(intent)) clearRequesting.value = true;
       await request;
     }
@@ -505,6 +527,8 @@ function invalidatePage() {
   invalidatePendingIntents();
 }
 watch(() => [app.accountKey, app.accountBindingEpoch], () => {
+  // Another account (or a rebind) never inherits this row; its first read decides it.
+  clearRowKept.value = false;
   earningDetail.value = null;
   earningReturnScroll = undefined;
   invalidatePendingIntents();
