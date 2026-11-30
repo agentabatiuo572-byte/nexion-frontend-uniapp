@@ -28,7 +28,7 @@ import { contentOptions, demoHasLongBillRefs } from './prototype-demo-long-conte
 import { riskDemo } from './prototype-demo-risk.mjs';
 import { trialDemo, trialPurchaseOptionSku } from './prototype-demo-trial.mjs';
 import { demoBinaryLegMembers, demoH4Account, demoH4CheckInBonus, demoH4EventResponse, demoH4Gift, demoH4GiftQuantity, demoH4PromotionWindow, demoH4Savers, demoH4TeamMembers, demoTeamBusinessDate, demoTeamNetworkMembers, wheelVoucherId } from './prototype-demo-events.mjs';
-import { demoCommissionGroups, demoStreakMilestones, demoReferralLedger, demoHasOpeningMilestone, demoSettledTasks, demoStreakFacts, demoTaskPeriods, demoWalletBills, demoWalletBillList, demoWalletBillSummary, demoWalletNex, demoWalletUsdt, initializeDemoWalletCheckpoint, postDemoActivityRewards, postDemoWalletEntries } from './prototype-demo-wallet.mjs';
+import { demoCommissionGroups, demoStreakMilestones, demoReferralLedger, demoHasOpeningMilestone, demoSettledTasks, demoStreakFacts, demoTaskPeriods, demoWalletBills, demoWalletBillList, demoWalletBillSummary, demoWalletNex, demoWalletUsdt, initializeDemoWalletCheckpoint, postDemoActivityRewards, postDemoWalletEntries, demoCreditedDeposit } from './prototype-demo-wallet.mjs';
 
 const authority = {sourceEnvironment:'PRODUCTION',runId:'',serverCanonical:true};
 const day = 86400000;
@@ -2028,7 +2028,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       const device=demoFixture(new URL('/api/devices/earnings',url.origin),locale,state,request).devices[0];
       const orders=demoAccountOrders(url,locale,state,now);
       const order=orders.find(item=>item.orderNo==='DEMO-ORDER-002')??orders.find(item=>item.paymentStatus==='PAID');
-      return demoNotifications(locale,state,now,device,order);
+      return demoNotifications(locale,state,now,device,order,demoCreditedDeposit(state));
     };
     if(pathname==='/api/notifications')return demoNotificationPage(notificationRows(),url.searchParams,{
       includeActionableUnread:state.fleetState!=='earning-credit',

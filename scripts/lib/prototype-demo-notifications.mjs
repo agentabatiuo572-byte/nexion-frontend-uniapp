@@ -138,7 +138,7 @@ export function demoEarningReceipt(sample, detail = false) {
 }
 
 // Isolated preview records; routes resolve to the same fixture's orders/devices.
-export function demoNotifications(locale, state, now, device, order) {
+export function demoNotifications(locale, state, now, device, order, deposit) {
   // Payment text shows two decimals (decimal HALF_UP) and thousands separators (06 §6.2), like the App's payment copy;
   // the order keeps full precision.
   const usdt = value => {
@@ -172,10 +172,11 @@ export function demoNotifications(locale, state, now, device, order) {
       body: text('本次服务维护已完成，消息与订单查询已恢复。\n如页面仍显示维护前的内容，请返回后重新打开；尚未完成的操作请先查看当前状态再继续。', 'Maintenance is complete. Messages and order lookups are available again.\nIf a page still shows earlier information, reopen it. Check the current status of unfinished actions before continuing.', 'Bảo trì đã hoàn tất. Tin nhắn và tra cứu đơn hàng đã hoạt động lại.\nNếu trang vẫn hiển thị nội dung cũ, hãy mở lại. Kiểm tra trạng thái thao tác chưa hoàn tất trước khi tiếp tục.'),
       ctaHref: '', createdAt: at(0) },
     // A read funds result (deposit credited): the server sends these as critical, and 清空已读 keeps them. Title and body
-    // are the backend's current deposit sentence (BusinessNotificationService "deposit").
-    { id: 906, kind: 'FUNDS_RESULT', priority: 'critical', title: text('充值已到账，请查看钱包记录。', 'Your deposit has been credited. View your wallet history.', 'Tiền nạp đã được ghi có. Vui lòng xem lịch sử ví.'),
+    // are the backend's current deposit sentence (BusinessNotificationService "deposit"). Only an account with a credited
+    // deposit gets it, as the backend only notifies a credited one.
+    ...(deposit ? [{ id: 906, kind: 'FUNDS_RESULT', priority: 'critical', title: text('充值已到账，请查看钱包记录。', 'Your deposit has been credited. View your wallet history.', 'Tiền nạp đã được ghi có. Vui lòng xem lịch sử ví.'),
       body: text('充值已到账，请查看钱包记录。', 'Your deposit has been credited. View your wallet history.', 'Tiền nạp đã được ghi có. Vui lòng xem lịch sử ví.'),
-      ctaHref: '/pages/me/wallet-bills', createdAt: at(0), readAt: now },
+      ctaHref: '/pages/me/wallet-bills', createdAt: at(0), readAt: now }] : []),
     // A long notice with a link and no label of its own: expands in place and shows the default 打开 action as the last
     // card of its date group. Paged previews number their older notices from 900 down, so it stays out of those.
     ...(state.notificationPageState === 'paginated' || state.notificationPageState === 'error' ? [] : [{ id: 900, kind: 'device',
