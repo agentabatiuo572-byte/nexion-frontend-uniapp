@@ -3,11 +3,13 @@
     <SubPageHeader back="/pages/me/me" :title="headerTitle" :back-action="headerBack" />
     <view class="binding-body">
       <text v-if="screen === 'loading'" class="hint" role="status">{{ t.bankWithdrawal.loading }}</text>
-      <view v-if="state.error && screen !== 'load-failed'" class="error-note" role="alert"><text>{{ errorMessage }}</text></view>
-      <view v-if="state.error === 'unsupported' || state.error === 'routingUnverified'" class="text-action" :class="{ 'opacity-50': configReloadDisabled }" role="button" tabindex="0" :aria-disabled="configReloadDisabled" @click="loadConfig" @keydown.enter.prevent="loadConfig" @keydown.space.prevent="loadConfig"><text>{{ c.retry }}</text></view>
+      <!-- Binding is not offered for this account: the result stays on the page with no button (03 §3.4, §3.5.2). -->
+      <view v-if="state.error === 'unsupported' || state.error === 'routingUnverified'" class="notice-line" role="status" data-testid="bank-binding-unavailable"><svg class="notice-line__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg><text>{{ errorMessage }}</text></view>
+      <!-- The result of the user's own binding is not known yet: the status stays while it is checked, never as a failure (03 §3.5.2). -->
+      <text v-else-if="state.error === 'unknown'" class="hint" role="status" data-testid="bank-binding-unknown">{{ errorMessage }}</text>
 
-      <!-- Nothing to show: one result in the middle of the page and its only 重新加载, dimmed while a Retry-After runs (03 §3.4, §3.5.2). -->
-      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page :title="c.loadError" :cta-label="t.ui.reload" :cta-disabled="configReloadDisabled && !state.busy" :cta-busy="state.busy" @cta="loadConfig" />
+      <!-- Nothing to show: one result in the middle of the page and its only 重新加载, dimmed while a Retry-After runs with a neutral reason under it (03 §3.1, §3.4, §3.5.2). -->
+      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page :title="c.loadError" :cta-label="t.ui.reload" :cta-disabled="configReloadDisabled && !state.busy" :cta-note="configReloadDisabled && !state.busy ? t.exchange.remoteUnavailableToast : undefined" :cta-busy="state.busy" @cta="loadConfig" />
 
       <!-- Saved: first binding or a completed change. -->
       <view v-if="screen === 'saved'" class="binding-done">
@@ -198,6 +200,11 @@ useAutoRecovery({
 watch(() => state.phase, (phase, previous) => {
   if (props.active && pageVisible.value && phase === "saved" && previous === "uncertain") toast.success(t.value.bankWithdrawal.bound);
 });
+// The user's own submit or SMS send failed: a toast, and the form keeps its input for the next try from the bottom bar (03 §3.5.1).
+const SUBMIT_ERRORS = ["bind", "otpSend", "otpInvalid", "otpRateLimited"];
+watch(() => state.error, error => {
+  if (props.active && pageVisible.value && SUBMIT_ERRORS.includes(error)) toast.error(errorMessage.value);
+});
 const review = ref<{ account: string; holder: string; code: string; challengeNo: string; owner: string; config: typeof state.config } | null>(null);
 // A bound account opens on its overview; changing it is an explicit two-step flow
 // (new account, then review + SMS). First binding needs no SMS.
@@ -271,6 +278,8 @@ const primaryAction = computed<BindingAction | null>(() => {
   }
   if (screen.value === "details") return { testid: "bank-change-next", label: canGoNext.value ? c.value.next : t.value.cards.formSubmitDisabled, enabled: canGoNext.value, run: goVerify };
   if (screen.value === "verify") return { testid: "bank-bind-continue", label: state.busy ? loading : state.phase === "uncertain" ? c.value.retryOriginal : c.value.confirmChange, enabled: canSubmit.value, run: submitChange };
+  // Binding is not offered: the page states it and there is nothing to submit (03 §3.4).
+  if (screen.value === "first" && state.phase !== "uncertain" && !directBankBindingAvailable(state.config)) return null;
   if (screen.value === "first") return { testid: "bank-bind-continue", label: state.busy ? loading : state.phase === "uncertain" ? c.value.retryOriginal : canSubmit.value ? c.value.continue : t.value.cards.formSubmitDisabled, enabled: canSubmit.value, run: submitBinding };
   return null;
 });
@@ -324,8 +333,9 @@ function goWithdraw() { navTo("/pages/me/wallet-withdraw-bank"); }
 .warn-text { color: var(--v5-warning-ink); }
 /* Account numbers and codes are read character by character (01 §1.2). */
 .mono { font-family: var(--font-jet-mono); font-variant-numeric: tabular-nums; letter-spacing: .03em; }
-.error-note { display: block; padding: 12px; background: color-mix(in srgb, var(--v5-danger) 10%, transparent); border-radius: 12px; color: var(--v5-danger); font-size: 12px; line-height: 1.6; }
-.text-action { min-height: 44px; display: flex; align-items: center; color: var(--v5-brand); font-size: 13px; }
+/* A blocking result line on the page floor: 16px warning icon, warning ink, description role (01 §1.1.1, 10.1). */
+.notice-line { display: flex; align-items: flex-start; gap: 8px; padding: 0 4px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.notice-line__icon { flex: none; margin-top: 2px; }
 /* Current account */
 .account-card { display: flex; flex-direction: column; gap: 12px; padding: var(--ui-space-inset-hero); border: 1px solid var(--v5-border); border-radius: var(--ui-radius-surface); background: var(--v5-surface); }
 .account-head { display: flex; align-items: center; gap: 12px; }
