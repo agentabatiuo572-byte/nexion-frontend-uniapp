@@ -498,7 +498,8 @@ onUnmounted(() => { disposed = true; invalidatePage(); });
 import GlassSegments from "@/components/glass-segments.vue";
 const filterOptions = computed(() => visibleFilterIds.value.map(value => {
   const count = value === 'all' ? notifs.unread : notifs.unreadByCategory[value];
-  return { value, label: filterLabel(value), hasUnread: count > 0 };
+  // Same rule as the section tabs: a category dot needs the notification unread authority (01 §1.2, 04 §4.5).
+  return { value, label: filterLabel(value), hasUnread: notifs.unreadAvailable && count > 0 };
 }));
 
 import { advanceMessageHeader, createMessageHeaderState } from "@/lib/message-header-scroll";
