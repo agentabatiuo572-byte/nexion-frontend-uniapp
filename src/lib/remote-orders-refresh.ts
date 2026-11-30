@@ -1,7 +1,4 @@
-export interface RemoteOrdersRefreshState {
-  loading: boolean;
-  failed: boolean;
-}
+export type RemoteOrdersRefreshState = "loading" | "confirmed" | "skipped" | "failed";
 
 /**
  * Run one account-scoped order projection refresh and expose only states the
@@ -9,16 +6,16 @@ export interface RemoteOrdersRefreshState {
  * adapter owns the user-visible loading/error contract.
  */
 export async function runRemoteOrdersRefresh(
-  refresh: () => Promise<void>,
+  refresh: () => Promise<boolean>,
   publish: (state: RemoteOrdersRefreshState) => void,
-): Promise<boolean> {
-  publish({ loading: true, failed: false });
+): Promise<void> {
+  publish("loading");
+  let confirmed: boolean;
   try {
-    await refresh();
-    publish({ loading: false, failed: false });
-    return true;
+    confirmed = await refresh();
   } catch {
-    publish({ loading: false, failed: true });
-    return false;
+    publish("failed");
+    return;
   }
+  publish(confirmed ? "confirmed" : "skipped");
 }
