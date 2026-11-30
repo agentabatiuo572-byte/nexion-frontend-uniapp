@@ -166,6 +166,7 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { hasUsdt, orderTopupPayable, usdtUnits } from "@/lib/order-usdt-topup";
+import { usdtDepositNetwork } from "@/lib/usdt-deposit-display";
 import { announceCreditedDeposits, depositFactsKey, readAddressConsent, requestDepositAddress, type AddressConsent, type AddressReply } from "@/lib/usdt-address-access";
 import type { OrderTopupIntent, OrderTopupNetwork, OrderUsdtTopupRead } from "@/api/purchase-payment-api";
 
@@ -338,9 +339,12 @@ function refresh(): Promise<void> {
   return inFlight;
 }
 
-function invalidate() {
+function dropReads() {
   generation++;
   inFlight = null;
+}
+function invalidate() {
+  dropReads();
   resetAddress();
 }
 
@@ -359,7 +363,9 @@ watch([() => app.accountKey, () => app.accountBindingEpoch, () => props.orderNo,
 }, { flush: "sync" });
 watch(readingAllowed, allowed => {
   if (allowed) { now.value = Date.now(); void refresh(); }
-  else invalidate();
+  // Hidden or in the background: replies on their way are dropped, but the card keeps what it shows (03 §3.4), so coming
+  // back from the wallet app does not flash 准备中, and a needs-review answer is not fetched again (review L09).
+  else dropReads();
 }, { immediate: true, flush: "sync" });
 watch(() => app.user.usdtBalance, () => { void refresh(); });
 watch(active, (vis, _, onCleanup) => {
@@ -504,7 +510,8 @@ const suggestDiffers = computed(() => {
 // ── Network policy for this order's network: the confirm's facts, the ticket's 确认数 and 充值说明 (read-only, never an address) ──
 const policies = ref<CregisNetworkPolicy[]>([]);
 const policy = computed(() => policies.value.find((row) => row.enabled && row.network === props.network) ?? null);
-const openNetworks = computed(() => policies.value.filter((row) => row.enabled).map((row) => row.network));
+// Only the networks a new deposit can use (BEP20, ERC20), as on the address page: an open TRC20 is never listed (review L08).
+const openNetworks = computed(() => policies.value.filter((row) => row.enabled && usdtDepositNetwork(row.network)).map((row) => row.network));
 const policyFailed = ref(false);
 // Read once the page shows, with every order read while it takes a transfer (R03, N02) and before the first request (R02).
 // A caller waits for a read already on its way instead of passing on the rows it had. Reactive, so the automatic recovery
@@ -607,6 +614,9 @@ watch(gateFactsKey, (key) => {
   gateChecked.value = false;
 });
 const rulesOpen = ref(false);
+// The 充值说明 entry goes with the policy (the network closed): a dialog left open there does not come back by itself
+// when the policy returns (review L06).
+watch(policy, (current) => { if (!current) rulesOpen.value = false; });
 function supportFromRules() {
   rulesOpen.value = false;
   emit("support");
