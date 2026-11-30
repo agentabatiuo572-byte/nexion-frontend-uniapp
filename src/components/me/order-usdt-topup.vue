@@ -130,15 +130,15 @@
       </template>
     </template>
 
-    <TopupAddressGate :open="gateOpen" :network="network" :min-deposit="policyFailed ? null : policy?.minDepositUsdtExact ?? null"
-      :fee="policyFailed ? null : policy?.feeUsdtExact ?? null" :confirmations="policyFailed ? null : policy?.confirmations ?? null" :facts-ready="gateFactsReady"
+    <TopupAddressGate :open="gateOpen" :network="network" :min-deposit="gateFactsReady ? policy?.minDepositUsdtExact ?? null : null"
+      :fee="gateFactsReady ? policy?.feeUsdtExact ?? null : null" :confirmations="gateFactsReady ? policy?.confirmations ?? null : null" :facts-ready="gateFactsReady"
       v-model:checked="gateChecked" :busy="gateBusy" :unknown="gateUnknown" @submit="submitGate" @cancel="closeGate" />
     <DepositRulesDialog :open="rulesOpen" :policy="policy" :networks="openNetworks" @confirm="rulesOpen = false" @close="rulesOpen = false" @support="supportFromRules" />
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import NxIcon from "@/components/ui/nx-icon.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
@@ -507,13 +507,14 @@ const policy = computed(() => policies.value.find((row) => row.enabled && row.ne
 const openNetworks = computed(() => policies.value.filter((row) => row.enabled).map((row) => row.network));
 const policyFailed = ref(false);
 // Read once the page shows, with every order read while it takes a transfer (R03, N02) and before the first request (R02).
-// A caller waits for a read already on its way instead of passing on the rows it had.
-let policyInFlight: Promise<void> | null = null;
+// A caller waits for a read already on its way instead of passing on the rows it had. Reactive, so the automatic recovery
+// sees a failure once its read has ended (review F02).
+const policyInFlight = shallowRef<Promise<void> | null>(null);
 // The last policy read that answered no longer opens this network (a later failed read keeps that answer, 03 §3.4).
 const networkClosed = computed(() => policies.value.length > 0 && !policy.value);
 function loadPolicy(): Promise<void> {
   if (!readingAllowed()) return Promise.resolve();
-  if (policyInFlight) return policyInFlight;
+  if (policyInFlight.value) return policyInFlight.value;
   const run = generation;
   const reading: Promise<void> = cregisDepositApi.policy().then((rows) => {
     if (run !== generation || !readingAllowed()) return;
@@ -521,8 +522,8 @@ function loadPolicy(): Promise<void> {
     policyFailed.value = false;
   }, () => {
     if (run === generation) policyFailed.value = true;
-  }).finally(() => { if (policyInFlight === reading) policyInFlight = null; });
-  policyInFlight = reading;
+  }).finally(() => { if (policyInFlight.value === reading) policyInFlight.value = null; });
+  policyInFlight.value = reading;
   return reading;
 }
 // The confirm's three facts are the selected network's current policy (review R02); the order read only decides payable,
@@ -536,7 +537,7 @@ const gateFactsKey = computed(() => policyFailed.value || !policy.value || !snap
 const gateFactsReady = computed(() => gateFactsKey.value !== null);
 watch(readingAllowed, (allowed) => { if (allowed && !policies.value.length) void loadPolicy(); }, { immediate: true });
 useAutoRecovery({
-  failed: () => readingAllowed() && !policyInFlight && (policyFailed.value || view.value === "waiting" && !snapshotsAgree.value),
+  failed: () => readingAllowed() && !policyInFlight.value && (policyFailed.value || view.value === "waiting" && !snapshotsAgree.value),
   retry: () => snapshotsAgree.value ? loadPolicy() : Promise.all([refresh(), loadPolicy()]), active, repeatMs: 30_000,
 });
 
@@ -556,7 +557,7 @@ async function submitGate() {
   // Read the order again before the first request (review R01): one already in flight may predate the tap, so a fresh read
   // follows it; the network's policy is read with it (R02).
   if (inFlight) await inFlight;
-  if (policyInFlight) await policyInFlight;
+  if (policyInFlight.value) await policyInFlight.value;
   await Promise.all([refresh(), loadPolicy()]);
   // The order and the policy read across a configuration change: read both once more before deciding.
   if (run === gateRun && !snapshotsAgree.value) await Promise.all([refresh(), loadPolicy()]);

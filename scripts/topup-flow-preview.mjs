@@ -21,12 +21,17 @@
 // has fetched BEP20 for the preview account), preparing, paused-other, paused-none, verify, unknown (connection dropped),
 // unknown-503, unknown-timeout (no answer), progress, credit-paused, policy-error, all-closed.
 // paused-none and credit-paused open first so the confirm can be reached; their closing event happens with the first
-// address request, and every later policy and address read follows the closed state. credit-paused's first address reply
-// turns credit off with the address kept; the one policy read already on its way then (the address page's first, within
-// 3 s) still answers the old open snapshot, so the credit-paused ticket shows until the page's next read (review R09).
+// address request, and every policy and address read that arrives after it follows the closed state (review F05).
+// credit-paused's first address reply turns credit off with the address kept. The device has already agreed BEP20 for the
+// preview account (as obtained-bep20), so BEP20 opens its address page directly: the page holds the open policy it read
+// before the address and shows the credit-paused ticket until its next policy read (about 30–45 s, or the next show);
+// ERC20 through the confirm reads the policy after the reply and goes straight to the closed state.
+// paused-other: ERC20's address answers network unavailable; every policy read after that refusal closes ERC20 and keeps
+// BEP20 open (backend b5eea8787 checks the provider's address asset in the policy, B160; review F06).
 // progress starts with the address page's first progress read: confirming for 25 s, then credited. The credit is posted
-// once to the shared demo wallet upstream and its row is what the list answers, so the list, the wallet and the bills read
-// the same entry (review N04).
+// once to the shared demo wallet upstream as the same deposit (id, transaction hash, the address the page shows) with the
+// actual credit time, and its row is what the list answers, so the list, the wallet and the bills read the same entry
+// (review N04, F07).
 // Order scenes use upstream's orderTopupState (/__demo/state) with scene "off"; orderEvent posts the shared demo event
 // (wallet deposit, or the order paid from the wallet), so 「查看订单」, the wallet and pay read the same story.
 import http from "node:http";
@@ -34,8 +39,8 @@ import http from "node:http";
 const upstream = new URL(process.env.UPSTREAM || "http://127.0.0.1:5238");
 const port = Number(process.env.PORT || 5239);
 let scene = "off", sceneAt = Date.now(), firstAddressAt = null, progressAt = null;
-// credit-paused: when credit turned off, and the one stale open policy reply still owed (review R09).
-let creditPausedAt = null, staleOpenPolicy = 0;
+// credit-paused: when credit turned off; paused-other: when ERC20's address was refused.
+let creditPausedAt = null, erc20RefusedAt = null;
 // progress: the credit posted upstream for this scene run (one per run).
 let progressCredit = null;
 // Live policy events for the confirm (review R02): a new fee, or policy reads failing. Live read controls for the wallet
@@ -62,9 +67,14 @@ const deposit = (id, network, gross, status, createdAt, creditedAt) => ({
 // networks, CregisDepositService networkPolicy).
 const isClosed = () => scene === "paused-none" && firstAddressAt !== null || scene === "credit-paused" && creditPausedAt !== null;
 
+// progress: the one deposit of this scene run, confirming then credited under the same identity (review F07).
+const progressDeposit = () => ({ depositId: `CR-9${String(sceneAt).slice(-6)}`, txHash: "0x" + sceneAt.toString(16).padStart(64, "0") });
+
 async function creditProgress(createdAt) {
+  const { depositId, txHash } = progressDeposit();
   const reply = await fetch(new URL("/__demo/state", upstream), { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ topupFlowDeposit: { network: "ERC20", creditedUsdt: "120", createdAt } }) });
+    body: JSON.stringify({ topupFlowDeposit: { network: "ERC20", creditedUsdt: "120", createdAt, depositId, txHash,
+      address: ADDRESS.ERC20, creditedAt: Date.now() } }) });
   const row = (await reply.json()).topupFlowDeposit;
   if (!row) throw new Error("PREVIEW_DEPOSIT_NOT_RECORDED");
   return row;
@@ -74,21 +84,21 @@ async function fixture(path, network) {
   if (path === "/api/deposits/policy") {
     if (policyFails) return { status: 503, body: { code: 503, message: "CREGIS_POLICY_UNAVAILABLE", data: null } };
     if (scene === "policy-error") return { status: 503, body: { code: 503, message: "CREGIS_POLICY_UNAVAILABLE", data: null } };
-    if (scene === "credit-paused" && creditPausedAt !== null && staleOpenPolicy > 0 && Date.now() - creditPausedAt < 3_000) {
-      staleOpenPolicy -= 1;
-      return { data: { networks: [policyRow("BEP20", true), policyRow("ERC20", true)] } };
-    }
     if (scene === "all-closed" || isClosed()) return { data: { networks: [policyRow("BEP20", false), policyRow("ERC20", false)] } };
     if (scene === "paused-none") return { data: { networks: [policyRow("BEP20", false), policyRow("ERC20", true)] } };
+    if (scene === "paused-other" && erc20RefusedAt !== null) {
+      return { data: { networks: [policyRow("BEP20", true), { ...policyRow("ERC20", false), disabledReason: "ADDRESS_ASSET_UNAVAILABLE" }] } };
+    }
     return { data: { networks: [policyRow("BEP20", true), policyRow("ERC20", true)] } };
   }
   if (path === "/api/deposits/address") {
     firstAddressAt ??= Date.now();
     if (closedNetworks.includes(network)) return { data: closed(network, "CREGIS_DEPOSIT_PAUSED") };
     if (scene === "credit-paused" && isClosed()) return { data: closed(network, "CREGIS_DEPOSIT_PAUSED") };
-    if (scene === "credit-paused") { creditPausedAt = Date.now(); staleOpenPolicy = 1; return { data: ready(network, false) }; }
+    if (scene === "credit-paused") { creditPausedAt = Date.now(); return { data: ready(network, false) }; }
     if (scene === "preparing" && Date.now() - firstAddressAt < 12_000) return { data: closed(network, "CREGIS_ADDRESS_PREPARING") };
-    if (scene === "paused-other") return { data: network === "ERC20" ? closed(network, "CREGIS_DEPOSIT_NETWORK_UNAVAILABLE") : ready(network) };
+    if (scene === "paused-other" && network === "ERC20") { erc20RefusedAt ??= Date.now(); return { data: closed(network, "CREGIS_DEPOSIT_NETWORK_UNAVAILABLE") }; }
+    if (scene === "paused-other") return { data: ready(network) };
     if (scene === "paused-none") return { data: closed(network, "CREGIS_DEPOSIT_PAUSED") };
     if (scene === "verify") return { status: 409, body: { code: 409, message: "CREGIS_ADDRESS_REQUIRES_REVIEW", data: null } };
     if (scene === "unknown") return { drop: true };
@@ -103,7 +113,7 @@ async function fixture(path, network) {
     const confirming = progressAt === null || Date.now() - progressAt < 25_000;
     const opened = sceneAt - 60_000;
     const dust = deposit("CR-9001", "ERC20", 2, "DUST_HOLD", opened);
-    if (confirming) return { data: [deposit("CR-9002", "ERC20", 120, "CONFIRMING", opened + 30_000), dust] };
+    if (confirming) return { data: [{ ...deposit("CR-9002", "ERC20", 120, "CONFIRMING", opened + 30_000), ...progressDeposit() }, dust] };
     progressCredit ??= creditProgress(opened + 30_000).catch((error) => { progressCredit = null; throw error; });
     return { data: [await progressCredit, dust] };
   }
@@ -142,8 +152,8 @@ http.createServer(async (req, res) => {
     for await (const chunk of req) raw += chunk;
     const update = JSON.parse(raw || "{}");
     if (typeof update.scene === "string") {
-      scene = update.scene; sceneAt = Date.now(); firstAddressAt = progressAt = creditPausedAt = progressCredit = null;
-      staleOpenPolicy = walletFails = holdDeposits = 0; closedNetworks = []; log.length = walletReads.length = depositReads.length = 0;
+      scene = update.scene; sceneAt = Date.now(); firstAddressAt = progressAt = creditPausedAt = erc20RefusedAt = progressCredit = null;
+      walletFails = holdDeposits = 0; closedNetworks = []; log.length = walletReads.length = depositReads.length = 0;
       feeOverride = null; policyFails = false;
     }
     if (update.fee !== undefined) feeOverride = update.fee === null ? null : String(update.fee);
@@ -170,9 +180,9 @@ http.createServer(async (req, res) => {
     depositReads.push({ at: new Date().toISOString(), held: holdDeposits });
     if (holdDeposits > 0) await new Promise((resolve) => setTimeout(resolve, holdDeposits));
   }
-  // The App page itself: new-user clears this device's address records, obtained-bep20 writes BEP20 obtained for the
-  // preview account (user:900001), before the App starts.
-  if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html") && (scene === "new-user" || scene === "obtained-bep20")) {
+  // The App page itself: new-user clears this device's address records, obtained-bep20 and credit-paused write BEP20
+  // obtained for the preview account (user:900001), before the App starts.
+  if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html") && ["new-user", "obtained-bep20", "credit-paused"].includes(scene)) {
     const key = "uvel-usdt-address-consent-accounts-v1";
     const seed = scene === "new-user" ? `localStorage.removeItem(${JSON.stringify(key)})`
       : `localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify({ type: "object", data: { "user:900001": { BEP20: "obtained" } } }))})`;

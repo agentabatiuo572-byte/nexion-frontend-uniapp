@@ -237,22 +237,27 @@ export function demoChainDeposits(state) {
   return [...(state.chainDepositEvents ?? [])].reverse().concat(history);
 }
 
-export function recordDemoChainDeposit(state, { network, grossAmountUsdt, creditedUsdt, createdAt }) {
+// An identity given by the caller (the preview's confirming deposit) is kept, and recording it again is a no-op; the
+// credit time defaults to the creation time.
+export function recordDemoChainDeposit(state, { network, grossAmountUsdt, creditedUsdt, createdAt, depositId: givenId, txHash: givenHash, address, creditedAt }) {
   const events = state.chainDepositEvents ??= [];
-  const sequence = events.length + 1, depositId = 'CR-' + (1000 + sequence);
-  const txHash = '0x' + sequence.toString(16).padStart(64, '0');
+  const recorded = givenId && events.find(row => row.depositId === givenId);
+  if (recorded) return recorded;
+  const sequence = events.length + 1, depositId = givenId ?? 'CR-' + (1000 + sequence);
+  const txHash = givenHash ?? '0x' + sequence.toString(16).padStart(64, '0');
   const credited = Number(creditedUsdt) > 0;
+  const settledAt = creditedAt ?? createdAt;
   const event = {
-    depositId, network, txHash, address: demoChainDepositAddress(state, network, true), createdAt,
+    depositId, network, txHash, address: address ?? demoChainDepositAddress(state, network, true), createdAt,
     grossAmountUsdt: Number(grossAmountUsdt), grossAmountUsdtExact: grossAmountUsdt,
     creditedUsdt: Number(creditedUsdt), creditedUsdtExact: creditedUsdt,
     confirmations: 15, requiredConfirmations: 15, status: credited ? 'CREDITED' : 'DUST_HOLD',
-    creditedAt: credited ? createdAt : null,
+    creditedAt: credited ? settledAt : null,
   };
   events.push(event);
   if (!credited) return event;
   postDemoWalletEntries(state, {
-    bizNo: depositId, bizType: 'CHAIN_TOPUP', asset: 'USDT', direction: 'IN', category: 'topup', at: createdAt,
+    bizNo: depositId, bizType: 'CHAIN_TOPUP', asset: 'USDT', direction: 'IN', category: 'topup', at: settledAt,
     amount: Number(creditedUsdt), amountExact: creditedUsdt, network,
     deposit: { network, txHash, grossAmountUsdt, feeUsdt: demoChainDepositFee, creditedUsdt },
   });

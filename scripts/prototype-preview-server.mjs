@@ -492,9 +492,14 @@ const server=http.createServer(async(req,res)=>{
         const flowDeposit=update.topupFlowDeposit;
         if(flowDeposit&&['BEP20','ERC20'].includes(flowDeposit.network)&&/^\d{1,7}(\.\d{1,6})?$/.test(String(flowDeposit.creditedUsdt))){
           const credited=String(flowDeposit.creditedUsdt);
-          topupFlowDeposit=recordDemoChainDeposit(state,{network:flowDeposit.network,
+          // The same deposit as its confirming row (review F07): its id, hash and address, credited at the actual time.
+          const identity=/^CR-\d{1,12}$/.test(String(flowDeposit.depositId))&&/^0x[0-9a-f]{64}$/.test(String(flowDeposit.txHash))
+            &&/^0x[0-9a-fA-F]{40}$/.test(String(flowDeposit.address))
+            ?{depositId:flowDeposit.depositId,txHash:flowDeposit.txHash,address:flowDeposit.address}:{};
+          topupFlowDeposit=recordDemoChainDeposit(state,{network:flowDeposit.network,...identity,
             grossAmountUsdt:(Number(credited)+Number(demoChainDepositFee)).toFixed(6),creditedUsdt:credited,
-            createdAt:Number.isSafeInteger(flowDeposit.createdAt)?flowDeposit.createdAt:Date.now()});
+            createdAt:Number.isSafeInteger(flowDeposit.createdAt)?flowDeposit.createdAt:Date.now(),
+            ...(Number.isSafeInteger(flowDeposit.creditedAt)?{creditedAt:flowDeposit.creditedAt}:{})});
         }
       }
       const supportReadbackState=selectedSupportAccount(url)?.supportReadbackState??'missing';
