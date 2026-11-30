@@ -21,7 +21,9 @@
 
 <script setup lang="ts">
 import { runPassiveTabRead } from "@/lib/passive-tab-read";
-import { computed, onMounted } from "vue";
+import { computed, onMounted, watch } from "vue";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { useApp } from "@/store/app";
 import { useConversations } from "@/store/conversations";
 import { remoteApiEnabled } from "@/api/runtime";
 import { useMessageDrawer } from "@/store/message-drawer";
@@ -31,10 +33,11 @@ import { formatUnreadBadge } from "@/lib/unread-badge";
 import { useTheme } from "@/store/theme";
 
 // lift: how far the shortcut moves up while the floating payment bar sits under it (bar height + 12, set by the chassis).
-defineProps<{ dimmed?: boolean; lift?: number }>();
+const props = defineProps<{ active: boolean; dimmed?: boolean; lift?: number }>();
 
 const t = useT();
 const theme = useTheme();
+const app = useApp();
 const conversations = useConversations();
 const messageCenter = useMessageDrawer();
 
@@ -50,11 +53,20 @@ function open() {
   messageCenter.show("service");
 }
 
-onMounted(() => {
-  if (remoteApiEnabled) {
-    void runPassiveTabRead("conversations", () => conversations.refresh(), { owner: conversations.scopeInvalidated }, () => !conversations.loading && !conversations.error).catch(() => undefined);
-  }
-});
+let readBinding: number | undefined;
+function prefetchInbox() {
+  const binding = app.accountBindingEpoch;
+  if (!props.active || !foregroundReadAllowed() || !remoteApiEnabled || readBinding === binding || !conversations.readReady()) return;
+  readBinding = binding;
+  void runPassiveTabRead(
+    "conversations",
+    () => conversations.refresh(),
+    { owner: conversations.scopeInvalidated },
+    () => conversations.inboxRead && !conversations.loading && !conversations.error,
+  ).catch(() => undefined);
+}
+onMounted(prefetchInbox);
+watch([() => props.active, () => app.accountBindingEpoch, foregroundReadAllowed], prefetchInbox);
 </script>
 
 <style scoped>
