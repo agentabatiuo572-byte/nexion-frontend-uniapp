@@ -2,11 +2,11 @@
   <view class="service-messages" :class="{ 'notification-feed--failed': failureShown && !rows.length }" :aria-busy="loading">
     <!-- First read with nothing to show yet (03 §3.4): still rows at a loaded row's size where the rows land, so the list does
          not jump when they arrive; no shimmer. Screen readers still hear 加载中. -->
-    <view v-if="loading && !rows.length && !failureShown && !conversations.inboxRead" class="service-skeleton" role="status" aria-live="polite" data-placeholder="service"><text class="nx-sr-only">{{ t.help.loadingMore }}</text>
+    <view v-if="firstReadDue && !rows.length && !failureShown && !conversations.inboxRead" class="service-skeleton" role="status" aria-live="polite" data-placeholder="service"><text class="nx-sr-only">{{ t.help.loadingMore }}</text>
       <view v-for="n in 3" :key="n" class="service-rowgroup" aria-hidden="true"><view class="service-row"><view class="service-skeleton__avatar" /><view class="service-content"><view class="service-skeleton__line service-skeleton__line--title" /><view class="service-skeleton__line service-skeleton__line--preview" /><view class="service-skeleton__line service-skeleton__line--time" /></view></view></view>
     </view>
     <!-- Same centred shared empty state as the notifications tab; 联系客服 is its neutral glass M entry (03 §3.1). -->
-    <EmptyState v-if="!rows.length && !failureShown && (conversations.inboxRead || (!loading && !failed))" kind="empty-list" :title="t.notifs.serviceEmpty" :desc="t.notifs.serviceEmptyHint"
+    <EmptyState v-if="!rows.length && !failureShown && (conversations.inboxRead || (!firstReadDue && !failed))" kind="empty-list" :title="t.notifs.serviceEmpty" :desc="t.notifs.serviceEmptyHint"
       :cta-label="advisorEntry ? actions.copy.value.contact : undefined" @cta="go('/pages/support/chat?start=advisor')" />
     <ConversationSwipeRow v-for="row in rows" :key="row.key" class="service-rowgroup" :label="row.title"
       :delete-label="actions.copy.value.delete" :open="actions.openedId.value === row.key"
@@ -40,6 +40,7 @@ import EmptyState from "@/components/empty-state.vue";
 import ConversationSwipeRow from './conversation-swipe-row.vue';
 import { useConversationDelete } from '@/composables/use-conversation-delete';
 import { useConversations } from "@/store/conversations";
+import { remoteApiEnabled } from "@/api/runtime";
 
 import { useT } from "@/i18n/use-t";
 import { fmt, dateLocale } from "@/i18n/format";
@@ -59,6 +60,9 @@ type Row = { key: string; id: string; kind: ServiceKind; title: string; preview:
 // failure keeps the confirmed counts (03 §3.4), like the header and the 服务 tab, which read the same snapshot.
 function unreadUnavailable(row: Row) { return !conversations.unreadAvailable || !Number.isSafeInteger(row.unread) || row.unread < 0; }
 const loading = computed(() => conversations.loading || conversations.categoryLoading);
+// This account's inbox was never read: its first read is running, about to start or waits for the session to be restored,
+// so the list holds the first-load placeholder; only a read inbox can be empty (03 §3.4). A failed read shows the failure.
+const firstReadDue = computed(() => remoteApiEnabled ? !conversations.inboxRead : loading.value);
 const failed = computed(() => !!(conversations.error || conversations.categoryAvailabilityStatus === "failed"));
 // View only: the store clears its error when a re-read starts, so the shown failure is held until a read
 // succeeds or rows arrive; while that re-read runs the button is disabled instead of the state flashing away.
