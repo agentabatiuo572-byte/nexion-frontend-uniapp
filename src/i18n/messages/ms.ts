@@ -5684,8 +5684,6 @@ export const ms: Messages = {
     hoursAgo: "{n} j lalu",
     daysAgo: "{n} hari lalu",
     markAll: "Tanda semua sudah dibaca",
-    clearReadAria: "Padam pemberitahuan dibaca",
-    clearReadMessage: "Buang pemberitahuan dibaca yang boleh dikosongkan. Pemberitahuan belum dibaca dan pemberitahuan penting yang dilindungi akan kekal.",
     emptyAllTitle: "Belum ada pemberitahuan",
     emptyFilterTitle: "Tiada pemberitahuan {filter}",
     moreToCheck: "Pemberitahuan lama belum dimuatkan semuanya. Muat lagi untuk terus menyemak.",

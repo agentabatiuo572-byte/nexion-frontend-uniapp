@@ -5684,8 +5684,6 @@ export const fil: Messages = {
     hoursAgo: "{n}h nakaraan",
     daysAgo: "{n}d nakaraan",
     markAll: "Markahang nabasa lahat",
-    clearReadAria: "Alisin ang nabasa",
-    clearReadMessage: "Aalisin ang mga nabasang notification na puwedeng i-clear. Mananatili ang hindi pa nabasa at protektadong mahahalagang notification.",
     emptyAllTitle: "Wala pang notification",
     emptyFilterTitle: "Walang notification sa {filter}",
     moreToCheck: "Hindi pa na-load lahat ng lumang notification. Mag-load pa para ituloy.",

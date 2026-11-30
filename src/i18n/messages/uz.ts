@@ -5684,8 +5684,6 @@ export const uz: Messages = {
     hoursAgo: "{n} soat oldin",
     daysAgo: "{n} kun oldin",
     markAll: "Hammasini oʻqilgan qilish",
-    clearReadAria: "Oʻqilganlarni tozalash",
-    clearReadMessage: "Tozalash mumkin boʻlgan oʻqilgan bildirishnomalar oʻchiriladi. Oʻqilmagan va himoyalangan muhim bildirishnomalar qoladi.",
     emptyAllTitle: "Hali bildirishnoma yoʻq",
     emptyFilterTitle: "{filter} boʻlimida bildirishnoma yoʻq",
     moreToCheck: "Eski bildirishnomalar hali toʻliq yuklanmagan. Koʻrishni davom ettirish uchun yana yuklang.",

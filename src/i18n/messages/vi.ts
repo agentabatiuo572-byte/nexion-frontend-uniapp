@@ -5353,8 +5353,6 @@ openSeaErrorPool: {
     hoursAgo: "{n} giờ trước",
     daysAgo: "{n} ngày trước",
     markAll: "Đọc hết thông báo",
-    clearReadAria: "Xóa đã đọc",
-    clearReadMessage: "Xóa các thông báo đã đọc có thể xóa. Thông báo chưa đọc và thông báo quan trọng được bảo vệ vẫn được giữ lại.",
     emptyAllTitle: "Chưa có thông báo",
     emptyFilterTitle: "Chưa có thông báo trong mục {filter}",
     moreToCheck: "Chưa tải hết các thông báo cũ. Hãy tải thêm để tiếp tục xem.",

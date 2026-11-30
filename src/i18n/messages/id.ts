@@ -5684,8 +5684,6 @@ export const id: Messages = {
     hoursAgo: "{n} jam lalu",
     daysAgo: "{n} hari lalu",
     markAll: "Tandai semua dibaca",
-    clearReadAria: "Hapus yang dibaca",
-    clearReadMessage: "Hapus notifikasi yang sudah dibaca dan bisa dihapus. Notifikasi yang belum dibaca dan notifikasi penting yang dilindungi tetap ada.",
     emptyAllTitle: "Belum ada notifikasi",
     emptyFilterTitle: "Belum ada notifikasi {filter}",
     moreToCheck: "Notifikasi lama belum termuat semua. Ketuk Muat lagi untuk melanjutkan.",

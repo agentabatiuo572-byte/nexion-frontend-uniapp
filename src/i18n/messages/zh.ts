@@ -5357,8 +5357,6 @@ openSeaErrorPool: {
     hoursAgo: "{n} 小时前",
     daysAgo: "{n} 天前",
     markAll: "全部标为已读",
-    clearReadAria: "清空已读",
-    clearReadMessage: "将移除可清理的已读通知。未读和需要保留的重要通知不受影响。",
     emptyAllTitle: "暂无通知",
     emptyFilterTitle: "暂无{filter}通知",
     moreToCheck: "较早的通知尚未读完，请继续加载查看。",
