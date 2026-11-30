@@ -51,7 +51,9 @@ const t = useT();
 const actions = useConversationDelete();
 type ServiceKind = "advisor" | "support";
 type Row = { key: string; id: string; kind: ServiceKind; title: string; preview: string; ts: number; unread: number };
-function unreadUnavailable(row: Row) { return !Number.isSafeInteger(row.unread) || row.unread < 0 || !!(conversations.error || conversations.categoryAvailabilityStatus === "failed"); }
+// A count is unknown only when the store has lost unread authority or the row's count is malformed; a transient refresh
+// failure keeps the confirmed counts (03 §3.4), like the header and the 服务 tab, which read the same snapshot.
+function unreadUnavailable(row: Row) { return !conversations.unreadAvailable || !Number.isSafeInteger(row.unread) || row.unread < 0; }
 const loading = computed(() => conversations.loading || conversations.categoryLoading);
 const failed = computed(() => !!(conversations.error || conversations.categoryAvailabilityStatus === "failed"));
 // View only: the store clears its error when a re-read starts, so the shown failure is held until a read
