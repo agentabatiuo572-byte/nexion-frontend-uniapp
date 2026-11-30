@@ -127,6 +127,14 @@ export const useNotifications = defineStore("notifications", () => {
     writeAccountRow(KEY, boundKey, { items: items.value });
   }
   function recount() { unread.value = items.value.filter((item) => !item.readAt).length; }
+  // What a clear removes from a cached category. When every loaded row went while older pages may still hold kept rows
+  // (unread or critical), the category is not confirmed empty: its re-read decides, and a failed re-read is a read failure.
+  function stripClearedRows(key: NotificationFilter) {
+    const cached = pages.value[key];
+    const items = cached.items.filter(item => item.readAt === null || item.priority === "critical");
+    const unconfirmed = items.length === 0 && cached.items.length > 0 && cached.nextCursor !== null;
+    pages.value[key] = { ...emptyRemotePage(), items, hasRemoteSnapshot: cached.hasRemoteSnapshot && !unconfirmed, rereadPending: true };
+  }
   function removeCachedEarnings(remove: (id: string) => boolean) {
     for (const key of ["all", "finance"] as const) {
       const cached = pages.value[key];
@@ -430,11 +438,7 @@ export const useNotifications = defineStore("notifications", () => {
         // Unread rows cannot be deleted. Keep their dots while invalidating every
         // category's read cache, even if the user switched filters during the write.
         // A category already read keeps that fact: its re-read does not fall back to the first-load placeholder.
-        for (const key of Object.keys(pages.value) as NotificationFilter[]) {
-          const cached = pages.value[key];
-          pages.value[key] = { ...emptyRemotePage(), items: cached.items.filter(item => item.readAt === null || item.priority === "critical"),
-            hasRemoteSnapshot: cached.hasRemoteSnapshot, rereadPending: true };
-        }
+        for (const key of Object.keys(pages.value) as NotificationFilter[]) stripClearedRows(key);
         if (owner()) clearSettling.value = true;
         return true;
       });
