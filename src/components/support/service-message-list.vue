@@ -1,8 +1,8 @@
 <template>
   <view class="service-messages" :class="{ 'notification-feed--failed': failureShown && !rows.length }" :aria-busy="loading">
-    <view v-if="loading && !rows.length && !failureShown && !conversations.inboxRead" class="service-state" role="status" aria-live="polite"><text>{{ t.help.loadingMore }}</text></view>
+    <view v-if="firstReadDue && !rows.length && !failureShown && !conversations.inboxRead" class="service-state" role="status" aria-live="polite"><text>{{ t.help.loadingMore }}</text></view>
     <!-- Same centred shared empty state as the notifications tab; 联系客服 is its neutral glass M entry (03 §3.1). -->
-    <EmptyState v-if="!rows.length && !failureShown && (conversations.inboxRead || (!loading && !failed))" kind="empty-list" :title="t.notifs.serviceEmpty" :desc="t.notifs.serviceEmptyHint"
+    <EmptyState v-if="!rows.length && !failureShown && (conversations.inboxRead || (!firstReadDue && !failed))" kind="empty-list" :title="t.notifs.serviceEmpty" :desc="t.notifs.serviceEmptyHint"
       :cta-label="advisorEntry ? actions.copy.value.contact : undefined" @cta="go('/pages/support/chat?start=advisor')" />
     <ConversationSwipeRow v-for="row in rows" :key="row.key" class="service-rowgroup" :label="row.title"
       :delete-label="actions.copy.value.delete" :open="actions.openedId.value === row.key"
@@ -36,6 +36,7 @@ import EmptyState from "@/components/empty-state.vue";
 import ConversationSwipeRow from './conversation-swipe-row.vue';
 import { useConversationDelete } from '@/composables/use-conversation-delete';
 import { useConversations } from "@/store/conversations";
+import { remoteApiEnabled } from "@/api/runtime";
 
 import { useT } from "@/i18n/use-t";
 import { fmt, dateLocale } from "@/i18n/format";
@@ -55,6 +56,8 @@ type Row = { key: string; id: string; kind: ServiceKind; title: string; preview:
 // failure keeps the confirmed counts (03 §3.4), like the header and the 服务 tab, which read the same snapshot.
 function unreadUnavailable(row: Row) { return !conversations.unreadAvailable || !Number.isSafeInteger(row.unread) || row.unread < 0; }
 const loading = computed(() => conversations.loading || conversations.categoryLoading);
+// A remote inbox has no confirmed empty state until its first read, including while the session is restoring.
+const firstReadDue = computed(() => remoteApiEnabled ? !conversations.inboxRead : loading.value);
 const failed = computed(() => !!(conversations.error || conversations.categoryAvailabilityStatus === "failed"));
 // View only: the store clears its error when a re-read starts, so the shown failure is held until a read
 // succeeds or rows arrive; while that re-read runs the button is disabled instead of the state flashing away.
