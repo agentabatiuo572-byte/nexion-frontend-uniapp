@@ -182,8 +182,9 @@ const displayEnvironmentCurrent = () => !environmentInvalidated && displayEnviro
 const ledgerPresentation = ref<NonNullable<typeof commission.eventsEvidence> | null>(null);
 let rejectedledgerSource: NonNullable<typeof commission.eventsEvidence> | null = null;
 watch(() => [commission.eventsStatus, commission.eventsEvidence] as const, ([status, value]) => {
-  if (status === 'error') { ledgerPresentation.value = null; rejectedledgerSource = value; }
-  else if (status === 'ready' && auth.isAuthenticated && displayEnvironmentCurrent() && value && value !== rejectedledgerSource) ledgerPresentation.value = value;
+  if (!value) ledgerPresentation.value = null;
+  else if ((status === 'ready' || commission.eventsTransientFailure) && auth.isAuthenticated
+    && displayEnvironmentCurrent() && value !== rejectedledgerSource) ledgerPresentation.value = value;
 }, { immediate: true, flush: 'sync' });
 let pageVisible = false;
 const ledgerOwner = () => [app.accountKey, app.accountBindingEpoch, auth.isAuthenticated, locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const;
@@ -193,7 +194,7 @@ watch(ledgerOwner, () => {
 watch(ledgerOwner, () => {
   if (pageVisible && auth.isAuthenticated && displayEnvironmentCurrent()) void commission.ensureCanonicalEvents();
 });
-const ledger = computed(() => commission.eventsStatus === 'error' ? null : ledgerPresentation.value);
+const ledger = computed(() => ledgerPresentation.value);
 
 type Filter = "all" | CommissionKind;
 const filter = ref<Filter>("all");
