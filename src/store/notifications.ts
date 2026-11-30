@@ -30,6 +30,8 @@ export interface Notification {
 export interface PushInput { id?: string; kind: NotifKind; priority?: NotifPriority; title: string; body?: string; ctaLabel?: string; ctaHref?: string; }
 
 const KEY = "nexgrid-notifications-accounts-v1";
+// Read rows of these kinds survive 清空已读 on the server (clearReadUserNotifications), like critical ones.
+const SERVER_KEPT_EARNING_KINDS = new Set(["earning_first", "earning_realtime", "earning_daily", "earning_half_hourly"]);
 const knownKind = notificationPreferenceKind;
 export const EARNING_NOTIFICATION_REMOVED = "EARNING_NOTIFICATION_REMOVED";
 // 清空已读's own command results: the server refused it (nothing cleared), or no receipt came back (it may have run).
@@ -120,6 +122,8 @@ export const useNotifications = defineStore("notifications", () => {
   let cancelGeneration = 0;
   let foregroundGeneration = 0;
   let mutations = { pending: 0, tail: Promise.resolve() };
+  // A clear without a receipt may have run: the first re-read that can tell settles it (clearProven).
+  let clearOutcomeUnknown = false;
 
   function persist() {
     if (remoteApiEnabled) return;
@@ -134,6 +138,15 @@ export const useNotifications = defineStore("notifications", () => {
     const items = cached.items.filter(item => item.readAt === null || item.priority === "critical");
     const unconfirmed = items.length === 0 && cached.items.length > 0 && cached.nextCursor !== null;
     pages.value[key] = { ...emptyRemotePage(), items, hasRemoteSnapshot: cached.hasRemoteSnapshot && !unconfirmed, rereadPending: true };
+  }
+  // After a clear without a receipt: a row the server would clear, inside the range this head page covers, is gone (it
+  // ran) or still there (it did not). No such row in range tells nothing yet.
+  function clearProven(before: Notification[], page: Awaited<ReturnType<typeof notificationApi.page>>): boolean | null {
+    const lower = notificationCursorId(page.nextCursor, -Infinity);
+    const returned = new Set(page.items.map(item => String(item.id)));
+    const inRange = before.filter(item => item.readAt !== null && item.priority !== "critical"
+      && !SERVER_KEPT_EARNING_KINDS.has(item.rawKind ?? "") && Number(item.id) >= lower);
+    return inRange.length ? inRange.some(item => !returned.has(item.id)) : null;
   }
   function removeCachedEarnings(remove: (id: string) => boolean) {
     for (const key of ["all", "finance"] as const) {
@@ -212,10 +225,16 @@ export const useNotifications = defineStore("notifications", () => {
     try {
       const page = await notificationApi.page(undefined, undefined, requestedCategory);
       if (!isCurrent()) return false;
+      const proven = clearOutcomeUnknown && pageState.value.rereadPending ? clearProven(pageState.value.items, page) : null;
       // After a clear, the head page and its cursor replace what was loaded before it; cleared rows never merge back.
       if (pageState.value.rereadPending) pageState.value.historyLoaded = false;
       appendRemote(page, requestedCategory, null);
       if (!isCurrent()) return false;
+      if (proven !== null) {
+        clearOutcomeUnknown = false;
+        // The unknown clear ran: like after a receipt, the other cached categories drop what it removed before they show.
+        if (proven) for (const key of Object.keys(pages.value) as NotificationFilter[]) if (key !== requestedCategory) stripClearedRows(key);
+      }
       hasRemoteSnapshot.value = true;
       pageState.value.readError = null;
       pageState.value.rereadPending = false;
@@ -311,6 +330,7 @@ export const useNotifications = defineStore("notifications", () => {
     cancelGeneration += 1;
     refreshGeneration += 1;
     mutations = { pending: 0, tail: Promise.resolve() };
+    clearOutcomeUnknown = false;
     unreadByKind.value = null;
     lastRemoteUnread.value = null;
     clearSettling.value = false;
@@ -426,6 +446,7 @@ export const useNotifications = defineStore("notifications", () => {
             return false;
           }
           for (const page of Object.values(pages.value)) page.rereadPending = true;
+          clearOutcomeUnknown = true;
           if (owner()) {
             commandError.value = NOTIFICATION_CLEAR_UNKNOWN;
             clearSettling.value = true;
@@ -439,6 +460,7 @@ export const useNotifications = defineStore("notifications", () => {
         // category's read cache, even if the user switched filters during the write.
         // A category already read keeps that fact: its re-read does not fall back to the first-load placeholder.
         for (const key of Object.keys(pages.value) as NotificationFilter[]) stripClearedRows(key);
+        clearOutcomeUnknown = false;
         if (owner()) clearSettling.value = true;
         return true;
       });
