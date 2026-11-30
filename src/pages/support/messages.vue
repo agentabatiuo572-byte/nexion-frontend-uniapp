@@ -17,7 +17,7 @@
         <!-- Conversation list -->
         <view class="nx-conv-listcol">
           <view
-            v-if="convStore.categoryAvailabilityStatus === 'loading' && TYPES.length === 0 && !convStore.error"
+            v-if="showInboxLoading"
             class="nx-conv-category-loading"
             role="status"
             aria-live="polite"
@@ -134,7 +134,7 @@ watch(() => [app.accountKey, app.accountBindingEpoch], () => {
 // sweep too): stale-active support sessions flip to closed here (real backend
 // closes server-side and pushes the status).
 async function refreshInbox(): Promise<void> {
-  if (!inboxVisible.value || !foregroundReadAllowed()) return;
+  if (!inboxVisible.value || !foregroundReadAllowed() || !convStore.readReady()) return;
   const tasks: Promise<unknown>[] = [convStore.refresh(), convStore.refreshCategories()];
   if (remoteApiEnabled) tasks.push(convStore.refreshAdvisor());
   await Promise.allSettled(tasks);
@@ -167,6 +167,12 @@ async function retryConversations(event?: Event) {
 const humanConversations = computed(() => convStore.humanThreads);
 const humanReadFailed = computed(() => !!(convStore.error || convStore.categoryAvailabilityStatus === "failed"));
 const inboxReadFailed = computed(() => humanReadFailed.value || convStore.advisorError);
+const showInboxLoading = computed(() => {
+  if (humanReadFailed.value) return false;
+  if (convStore.categoryAvailabilityStatus === "ready" && TYPES.value.length === 0) return false;
+  return (convStore.categoryAvailabilityStatus === "loading" && TYPES.value.length === 0)
+    || (remoteApiEnabled && !convStore.inboxRead && rows.value.length === 0);
+});
 const currentAdvisorThread = computed(() => convStore.advisor?.currentAdvisorId
   ? humanConversations.value.find(row => row.ownerAgentId === String(convStore.advisor!.currentAdvisorId))
   : undefined);
