@@ -5698,7 +5698,7 @@ export const fil: Messages = {
     clearReadAria: "Alisin ang nabasa",
     clearReadMessage: "Aalisin ang mga nabasang notification na puwedeng i-clear. Mananatili ang hindi pa nabasa at protektadong mahahalagang notification.",
     emptyAllTitle: "Wala pang notification",
-    emptyFilterTitle: "Walang event na {filter}",
+    emptyFilterTitle: "Walang notification sa {filter}",
     moreToCheck: "Hindi pa na-load lahat ng lumang notification. Mag-load pa para ituloy.",
     emptyBody: "Dito lalabas ang bagong notification sa account, device at order.",
     kindMoney: "Kita",

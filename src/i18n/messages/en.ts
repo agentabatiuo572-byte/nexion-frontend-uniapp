@@ -5463,7 +5463,7 @@ openSeaErrorPool: {
     clearReadAria: "Clear read",
     clearReadMessage: "Remove read notifications that can be cleared. Unread and protected important notifications will stay.",
     emptyAllTitle: "No notifications yet",
-    emptyFilterTitle: "No {filter} events",
+    emptyFilterTitle: "No notifications in {filter}",
     moreToCheck: "Older notifications have not all loaded yet. Load more to continue checking.",
     emptyBody: "Network events will show up here as they happen.",
     kindMoney: "Money",

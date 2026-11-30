@@ -5698,7 +5698,7 @@ export const ms: Messages = {
     clearReadAria: "Padam pemberitahuan dibaca",
     clearReadMessage: "Buang pemberitahuan dibaca yang boleh dikosongkan. Pemberitahuan belum dibaca dan pemberitahuan penting yang dilindungi akan kekal.",
     emptyAllTitle: "Belum ada pemberitahuan",
-    emptyFilterTitle: "Tiada acara {filter}",
+    emptyFilterTitle: "Tiada pemberitahuan {filter}",
     moreToCheck: "Pemberitahuan lama belum dimuatkan semuanya. Muat lagi untuk terus menyemak.",
     emptyBody: "Pemberitahuan akaun, peranti dan pesanan dipaparkan di sini.",
     kindMoney: "Pendapatan",
