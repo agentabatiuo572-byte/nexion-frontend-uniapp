@@ -52,7 +52,7 @@
               </view>
               <view v-if="shortfall > 0" class="pp-short" @click.stop>
                 <text class="pp-short__t">{{ fill(copy.short, { amt: walletAmount(shortfall) }) }}</text>
-                <NxButton :label="copy.topup" variant="brand" size="small" @click="payment.topup(shortfall)" />
+                <NxButton :label="copy.topup" variant="text" size="small" icon="arrow-right" @click="payment.topup(shortfall)" />
               </view>
             </view>
             <!-- Unconfigured channels are hidden, never shown as unavailable. -->
@@ -851,8 +851,10 @@ onUnmounted(() => { uni.offAppHide(appHide); uni.offAppShow(appShow); if (active
 .pp-opt.on .pp-radio, .pp-tab.on .pp-radio { box-shadow: inset 0 0 0 2px var(--v5-brand); }
 .pp-opt.on .pp-radio::after, .pp-tab.on .pp-radio::after { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--v5-brand); }
 .pp-short { display: flex; align-items: center; justify-content: space-between; gap: var(--v5-space-3); margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--v5-border); }
-/* The 32px pill keeps its 44px hit area without adding visible space. */
-.pp-short :deep(.nx-button) { margin: -6px 0; flex-shrink: 0; white-space: nowrap; }
+/* 「去充值 →」 is the row's own in-row action (03 §3.5 单选行, §3.9 行内可执行的文字操作): brand text 13/18 with a trailing
+   arrow, because the helper ink falls under 4.5:1 on the selected row's brand tint (4.41:1 dark). Its 18px label line keeps
+   the 44px target through the shared text-button hit area, and stays on one line. */
+.pp-short :deep(.nx-button) { flex-shrink: 0; white-space: nowrap; }
 .pp-short__t { min-width: 0; color: var(--v5-warning-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
 /* Network picker: stacked radio rows like the method rows (design-rules Controls), name left, radio right. */
 .pp-tabs { display: grid; gap: 10px; margin-top: var(--v5-space-2); }

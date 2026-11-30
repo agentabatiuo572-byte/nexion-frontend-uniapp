@@ -697,7 +697,8 @@ defineExpose({ barAction });
 
 /* In-place state (address preparing / paused / unreadable, order unreadable, deadline): icon, title, one line; no button (03 §3.5.2). */
 .out-state { display: flex; flex-direction: column; align-items: center; padding: var(--v5-space-6) var(--v5-space-5); text-align: center; }
-.out-state--inline { padding: var(--v5-space-6) var(--v5-space-1) var(--v5-space-2); }
+/* In the 充值地址 card under its title row: 20 / 8 / 8 (board 11a). */
+.out-state--inline { padding: var(--v5-space-5) var(--v5-space-2) var(--v5-space-2); }
 .out-state__ic { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--v5-ink-2); background: color-mix(in srgb, var(--v5-ink-3) 16%, transparent); }
 .out-state__ic.is-warn { color: var(--v5-warning-ink); background: color-mix(in srgb, var(--v5-warning) 16%, transparent); }
 .out-state__t { display: block; margin-top: var(--v5-space-3); color: var(--v5-ink); font: var(--ui-type-card-title-weight, 600) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); text-wrap: balance; }

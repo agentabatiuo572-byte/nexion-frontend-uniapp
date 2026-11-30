@@ -74,8 +74,10 @@ const qrImage = computed(() => {
 .dat-net { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; white-space: nowrap; }
 .dat-net__name { color: var(--v5-ink); font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); }
 .dat-net__chain { color: var(--v5-ink-3); font: 400 13px/18px var(--font-v5); }
-/* 充值二维码 (04 §4.4): white plate in both themes, dark modules, 184px, radius 18, no centre mark. */
-.dat-qr { width: 184px; height: 184px; margin: 16px auto 0; padding: 10px; box-sizing: border-box; border-radius: 18px; background: #FFFFFF; box-shadow: 0 8px 24px rgba(0,0,0,.25); animation: nx-viz-pop 420ms cubic-bezier(.2,1.4,.4,1) 260ms both; }
+/* 充值二维码 (04 §4.4): white plate in both themes, dark modules, 184px, radius 18, no centre mark. It fades in once
+   without the shared pop's overshoot, so the plate never shows larger than 184px (fidelity round 1: ~198px mid-pop). */
+.dat-qr { width: 184px; height: 184px; margin: 16px auto 0; padding: 10px; box-sizing: border-box; border-radius: 18px; background: #FFFFFF; box-shadow: 0 8px 24px rgba(0,0,0,.25); animation: dat-qr-in 420ms cubic-bezier(.16,1,.3,1) 260ms both; }
+@keyframes dat-qr-in { from { opacity: 0; transform: translateY(6px) scale(.96); } to { opacity: 1; transform: none; } }
 [data-theme="light"] .dat-qr { box-shadow: inset 0 0 0 1px var(--v5-border), 0 6px 16px rgba(20,16,8,.08); }
 .dat-qr__img { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
 .dat-qr--sk { background: color-mix(in srgb, var(--v5-ink) 6%, transparent); box-shadow: none; animation: none; }

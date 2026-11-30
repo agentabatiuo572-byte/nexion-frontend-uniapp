@@ -108,8 +108,12 @@ export function refreshWalletAfterCredit(): Promise<boolean> {
  */
 export function announceCreditedDeposits(t: Messages, amounts: (string | number)[]): void {
   if (amounts.length === 0) return;
-  toast.success(amounts.length === 1
-    ? fmt(t.topupFlow.creditedToast, { amt: formatGroupedAmount(amounts[0], "full") })
-    : fmt(t.topupFlow.creditedToastMany, { n: amounts.length }));
+  if (amounts.length === 1) {
+    // Full precision, at least two decimals, like the row's +120.00 on the same page (120 → 120.00; 1,200.123456 stays).
+    const [whole, fraction = ""] = formatGroupedAmount(amounts[0], "full").split(".");
+    toast.success(fmt(t.topupFlow.creditedToast, { amt: `${whole}.${fraction.padEnd(2, "0")}` }));
+  } else {
+    toast.success(fmt(t.topupFlow.creditedToastMany, { n: amounts.length }));
+  }
   void refreshWalletAfterCredit();
 }

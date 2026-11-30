@@ -304,7 +304,8 @@ function useBank() { openTopupBank(context.value); }
 .usdt-net-state__t { margin-top: 12px; color: var(--v5-ink); font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); }
 .usdt-net-state__d { margin-top: 4px; color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .usdt-net-closed { padding: 150px 16px calc(var(--nx-tray-clearance) + 40px); }
-.usdt-net-closed__link { margin-top: 8px; }
+/* The link's 44px target sits 8px under the line (board 04b): 8 plus the 13px above its 18px label. */
+.usdt-net-closed__link { margin-top: 21px; }
 .usdt-net-bar { position: absolute; z-index: 36; display: flex; }
 .usdt-net-bar__btn { display: flex; flex: 1 1 0; }
 @media (max-width: 374px) { .usdt-net-row { min-height: 56px; } }
