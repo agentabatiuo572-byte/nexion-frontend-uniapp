@@ -52,7 +52,7 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>
           </view>
         </view>
-        <text v-if="!covered" class="out-hero__note">{{ fill(copy.suggestNote, { fee: amt(read.depositFeeUsdt) }) }}</text>
+        <text v-if="!covered && hasUsdt(read.depositFeeUsdt)" class="out-hero__note">{{ fill(copy.suggestNote, { fee: amt(read.depositFeeUsdt) }) }}</text>
         <text v-if="!covered && minimumFloor" class="out-hero__note">{{ fill(copy.suggestMinNote, { min: amt(read.minDepositUsdt) }) }}</text>
 
         <view class="out-gauge">
@@ -63,7 +63,7 @@
           <view class="out-gauge__legend">
             <view class="out-leg"><view class="out-leg__dot is-fill" aria-hidden="true" /><text class="out-gauge__k">{{ debt ? copy.debtLabel : copy.balanceLabel }}</text><text class="out-num">{{ amt(balanceAbs) }}<text class="out-unit">{{ USDT }}</text></text></view>
             <view v-if="covered" class="out-leg out-leg--end"><NxTag tone="success" :label="copy.enoughLabel" /></view>
-            <view v-else class="out-leg out-leg--end"><text class="out-gauge__k">{{ copy.leftLabel }}</text><text class="out-num">{{ amt(read.shortfallUsdt) }}<text class="out-unit">{{ USDT }}</text></text><view class="out-leg__dot" aria-hidden="true" /></view>
+            <view v-else-if="suggestDiffers || debt" class="out-leg out-leg--end"><text class="out-gauge__k">{{ copy.leftLabel }}</text><text class="out-num">{{ amt(read.shortfallUsdt) }}<text class="out-unit">{{ USDT }}</text></text><view class="out-leg__dot" aria-hidden="true" /></view>
           </view>
           <text v-if="debt && !covered" class="out-gauge__note">{{ copy.debtIncluded }}</text>
         </view>
@@ -79,43 +79,76 @@
         </view>
       </view>
 
-      <!-- Where to send: the fixed network's QR and the full address on its own line (03 §3.6.1); no QR or copy unless the address can take deposits (plan C.3). -->
-      <view v-if="!covered" class="out-card out-addr">
-        <view class="out-addr__top"><text class="out-addr__t">{{ copy.addrTitle }}</text><NxTag tone="brand" :label="networkName" /></view>
-        <!-- On a phone the address is copied far more often than scanned: address and copy first, the QR under them. -->
-        <template v-if="address.state === 'ready'">
-          <text class="out-addr__cap">{{ copy.addrScan }}</text>
-          <NxCodeValue class="out-addr__code" :value="address.address" :label="copy.addrTitle" full :copyable="false" />
-          <view class="out-addr__act"><NxButton variant="brand" size="medium" :label="copy.addrCopy" @click="copyAddress" /></view>
-          <view class="out-qr"><image class="out-qr__img" :src="qrImage" mode="aspectFit" :aria-label="copy.addressQr" /></view>
-        </template>
-        <view v-else class="out-state out-state--inline" role="status">
-          <view class="out-state__ic" :class="{ 'is-warn': address.state !== 'preparing' }" aria-hidden="true">
-            <svg v-if="address.state === 'preparing'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
-            <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
-          </view>
-          <text class="out-state__t">{{ addressCopy.title }}</text>
-          <text class="out-state__d">{{ addressCopy.body }}</text>
+      <!-- Not fetched on this device yet (11a): the card says what comes after the fetch; the bar offers 「获取充值地址」, which
+           opens the same confirm as the network page (04 §4.4: 为订单充值同样先弹这个确认框). -->
+      <view v-if="!covered && !addressObtained" class="out-card out-addr">
+        <view class="out-addr__top"><text class="out-addr__t">{{ copy.addrTitle }}</text><NxTag :label="network" /></view>
+        <view class="out-state out-state--inline">
+          <view class="out-state__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h.01M18 14h2" /></svg></view>
+          <text class="out-state__t">{{ t.topupFlow.orderAddrLockedTitle }}</text>
+          <text class="out-state__d">{{ t.topupFlow.orderAddrLockedBody }}</text>
         </view>
       </view>
 
-      <!-- What the user can lose, exact and short (copy-rules): the network, the minimum and the external wallet's own fee. -->
-      <view v-if="!covered" class="out-warn">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
-        <view class="out-warn__tx"><text>{{ fill(copy.warnNet, { network }) }}</text><text>{{ fill(copy.warnMin, { min: amt(read.minDepositUsdt) }) }}</text></view>
-      </view>
+      <!-- Where to send (11b): the same ticket as the address page — current network, QR, the full address filling each line
+           beside its copy button (03 §3.6.1), the three facts. No QR or copy unless the address can take deposits (plan C.3). -->
+      <template v-else-if="!covered">
+        <DepositAddressTicket v-if="addrShown.state === 'ready'" class="out-ticket" :network="network" :address="addrShown.address" state="ready"
+          :min-deposit="policy?.minDepositUsdtExact ?? null" :fee="policy?.feeUsdtExact ?? null" :confirmations="policy?.confirmations ?? null" />
+        <view v-else class="out-card out-addr">
+          <view class="out-addr__top"><text class="out-addr__t">{{ copy.addrTitle }}</text><NxTag :label="network" /></view>
+          <view class="out-state out-state--inline" role="status">
+            <view class="out-state__ic" :class="{ 'is-warn': addrShown.state === 'paused' || addrShown.state === 'error' }" aria-hidden="true">
+              <svg v-if="addrShown.state === 'preparing'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+              <svg v-else-if="addrShown.state === 'paused'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M10 9v6M14 9v6" /></svg>
+              <svg v-else-if="addrShown.state === 'verify'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="M12 8v4M12 16h.01" /></svg>
+              <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+            </view>
+            <text class="out-state__t">{{ addressCopy.title }}</text>
+            <text class="out-state__d">{{ addressCopy.body }}</text>
+          </view>
+        </view>
+
+        <!-- What the user can lose, exact and short (copy-rules): the same warning as the address page. -->
+        <view class="out-warn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+          <view class="out-warn__tx"><text>{{ fmt(t.topupFlow.addressWarn, { network }) }}</text></view>
+        </view>
+
+        <view class="out-card out-links">
+          <view v-if="policy" class="out-link" role="button" tabindex="0" aria-haspopup="dialog" @click="rulesOpen = true" @keydown.enter.prevent="rulesOpen = true">
+            <NxIconTile tone="amber" size="m"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h4" /></svg></NxIconTile>
+            <text class="out-link__t">{{ t.topupChrome.rules.title }}</text>
+            <svg class="out-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+          </view>
+          <view class="out-link" role="link" tabindex="0" @click="emit('support')" @keydown.enter.prevent="emit('support')">
+            <NxIconTile tone="amber" size="m"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01" /></svg></NxIconTile>
+            <text class="out-link__t">{{ t.topupChrome.depositNotArrived }}</text>
+            <svg class="out-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+          </view>
+        </view>
+      </template>
     </template>
+
+    <TopupAddressGate :open="gateOpen" :network="network" :min-deposit="gateFactsReady ? policy?.minDepositUsdtExact ?? null : null"
+      :fee="gateFactsReady ? policy?.feeUsdtExact ?? null : null" :confirmations="gateFactsReady ? policy?.confirmations ?? null : null" :facts-ready="gateFactsReady"
+      v-model:checked="gateChecked" :busy="gateBusy" :unknown="gateUnknown" @submit="submitGate" @cancel="closeGate" />
+    <DepositRulesDialog :open="rulesOpen" :policy="policy" :networks="openNetworks" @confirm="rulesOpen = false" @close="rulesOpen = false" @support="supportFromRules" />
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
-import qrcode from "qrcode-generator";
-import NxButton from "@/components/ui/nx-button.vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import NxIcon from "@/components/ui/nx-icon.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import NxResultHead from "@/components/ui/nx-result-head.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
+import DepositAddressTicket from "@/components/me/deposit-address-ticket.vue";
+import DepositRulesDialog from "@/components/me/deposit-rules-dialog.vue";
+import TopupAddressGate from "@/components/me/topup-address-gate.vue";
+import type { CregisNetworkPolicy } from "@/api/cregis-deposit-api";
+import { fmt } from "@/i18n/format";
 import { cregisDepositApi, purchasePaymentApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { useApp } from "@/store/app";
@@ -133,11 +166,12 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { hasUsdt, orderTopupPayable, usdtUnits } from "@/lib/order-usdt-topup";
+import { announceCreditedDeposits, depositFactsKey, readAddressConsent, requestDepositAddress, type AddressConsent, type AddressReply } from "@/lib/usdt-address-access";
 import type { OrderTopupIntent, OrderTopupNetwork, OrderUsdtTopupRead } from "@/api/purchase-payment-api";
 
 const props = defineProps<{ orderNo: string; network: OrderTopupNetwork; name: string; visible: boolean }>();
 const emit = defineEmits<{
-  (event: "pay" | "support" | "view-order" | "disabled"): void;
+  (event: "pay" | "support" | "view-order" | "disabled" | "return-order"): void;
   (event: "open-intent", intent: OrderTopupIntent): void;
 }>();
 const locale = useLocaleStore();
@@ -158,8 +192,34 @@ const readingAllowed = () => active() && foregroundReadAllowed();
 const read = ref<OrderUsdtTopupRead | null>(null);
 const orderFailed = ref(false);
 const orderMissing = ref(false);
-type AddressView = { state: "ready"; address: string } | { state: "preparing" | "paused" | "error"; address: "" };
+type AddressView = { state: "ready"; address: string } | { state: "preparing" | "paused" | "verify" | "error"; address: "" };
 const address = ref<AddressView>({ state: "preparing", address: "" });
+// This device's record for the account and this network, shared with the network page (address or 准备中 → agreed).
+const consent = ref<AddressConsent | undefined>();
+function readConsent() { consent.value = sessionReady.value ? readAddressConsent(app.accountKey)[props.network] : undefined; }
+const agreed = computed(() => !!consent.value);
+// The confirm answered paused or needs-review: nothing is recorded, but the answer stays on screen until the page reads again.
+const gateAnswered = ref(false);
+// The not-yet-fetched card (11a) gives way once the device has agreed or the confirm has answered, and to the paused
+// state while the policy closes this network (N02).
+const addressObtained = computed(() => agreed.value || gateAnswered.value || networkClosed.value);
+const gateOpen = ref(false);
+const gateChecked = ref(false);
+// Busy while the address request runs (the confirm stays locked); unknown after a timeout or a lost reply (07b:
+// 「暂时无法确认地址」, 重新获取 resends to the same network).
+const gateBusy = ref(false);
+const gateUnknown = ref(false);
+let gateRun = 0;
+// The facts the user ticked against; re-read before the request (review R02).
+let gateFacts: string | null = null;
+let creditedSeen: Set<string> | null = null;
+// A deposit on this network after the order was placed is confirming: the order is read about every 10 s (review R05).
+let confirmingSeen = false;
+function closeGate() {
+  gateRun++;
+  gateOpen.value = false;
+  gateBusy.value = false;
+}
 const latest = ref<string | null>(null);
 const dust = ref<string | null>(null);
 const historyFailed = ref(false);
@@ -171,14 +231,27 @@ const now = ref(Date.now());
 const deadline = computed(() => read.value?.deadlineAt ? Date.parse(read.value.deadlineAt) : null);
 let deadlineReadAt: number | null = null;
 
+// What the address card shows: paused while the last policy read closes this network, whatever the address read said.
+const addrShown = computed<AddressView>(() => networkClosed.value ? { state: "paused", address: "" } : address.value);
 function resetAddress() {
   address.value = { state: "preparing", address: "" };
+  gateAnswered.value = false;
+}
+// The order contract (plan C.3): QR and copy only while the address can take deposits (enabled and creditEnabled=true);
+// creditEnabled missing while enabled is unreadable; 409 needs review and is not fetched again; unknown is retried.
+function addressView(reply: AddressReply): AddressView {
+  if (reply.kind === "ready") {
+    const credit = reply.snapshot.creditEnabled;
+    return credit === true ? { state: "ready", address: reply.address } : { state: credit === undefined ? "error" : "paused", address: "" };
+  }
+  return { state: reply.kind === "unknown" ? "error" : reply.kind, address: "" };
 }
 
 function refresh(): Promise<void> {
   if (inFlight || !readingAllowed() || orderMissing.value) return inFlight ?? Promise.resolve();
   const run = generation;
   const { orderNo, network } = props;
+  const account = app.accountKey;
   const current = () => run === generation && readingAllowed();
   nextReadAt = Number.POSITIVE_INFINITY;
   void app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }).catch(() => false);
@@ -203,24 +276,28 @@ function refresh(): Promise<void> {
       orderFailed.value = !orderMissing.value;
       return;
     }
+    // The address is read only while the order can take a transfer and this device has agreed for this account and
+    // network (04 §4.4 不提前取地址); before that the confirm's 「获取充值地址」 sends the first request. Needs-review is
+    // never fetched again.
     const transferring = orderTopupPayable(facts) && hasUsdt(facts.shortfallUsdt);
     if (!transferring) resetAddress();
+    readConsent();
     await Promise.all([
       transferring ? refreshAddress() : undefined,
       orderTopupPayable(facts) ? refreshHistory() : undefined,
     ]);
 
+    // The network's read-only policy first, with every read while the order takes a transfer (review R02, R03, N02): it
+    // gives the confirm's facts, and a policy known to close this network takes the QR down and stops the address reads
+    // (agreed or not, the page then offers only 返回订单). Only an agreed network's address is read after it; a read that
+    // fails leaves the policy unknown, which does not stop the agreed read. A paused reply reads the policy again.
     async function refreshAddress() {
-      try {
-        const result = await cregisDepositApi.address(network);
-        if (!current() || !orderTopupPayable(facts)) return;
-        address.value = result.enabled === true && result.creditEnabled === true && result.address
-          ? { state: "ready", address: result.address }
-          : { state: result.reason === "CREGIS_ADDRESS_PREPARING" ? "preparing"
-            : result.enabled && result.creditEnabled === undefined ? "error" : "paused", address: "" };
-      } catch {
-        if (current()) address.value = { state: "error", address: "" };
-      }
+      await loadPolicy();
+      if (!current() || networkClosed.value || !agreed.value || address.value.state === "verify") return;
+      const reply = await requestDepositAddress(account, network);
+      if (!current() || !orderTopupPayable(facts)) return;
+      address.value = addressView(reply);
+      if (reply.kind === "paused") void loadPolicy();
     }
 
     async function refreshHistory() {
@@ -235,6 +312,13 @@ function refresh(): Promise<void> {
         const credited = mine.filter(row => row.status === "CREDITED")
           .sort((a, b) => (b.creditedAt ?? b.createdAt) - (a.creditedAt ?? a.createdAt))[0];
         const held = mine.filter(row => row.status === "DUST_HOLD").sort((a, b) => b.createdAt - a.createdAt)[0];
+        // A deposit that turns credited while this page is open gets one success toast, as on the address page (several in
+        // one read make one); what was already credited at the first read never toasts.
+        const creditedNow = mine.filter(row => row.status === "CREDITED");
+        const seen = creditedSeen;
+        if (seen) announceCreditedDeposits(t.value, creditedNow.filter(row => !seen.has(row.depositId)).map(row => row.creditedUsdtExact ?? row.creditedUsdt));
+        creditedSeen = new Set(creditedNow.map(row => row.depositId));
+        confirmingSeen = mine.some(row => row.status === "CONFIRMING");
         latest.value = credited ? credited.creditedUsdtExact ?? String(credited.creditedUsdt) : null;
         dust.value = held ? held.grossAmountUsdtExact ?? String(held.grossAmountUsdt) : null;
         historyFailed.value = false;
@@ -245,8 +329,10 @@ function refresh(): Promise<void> {
   })().finally(() => {
     if (!current()) return;
     inFlight = null;
-    const preparing = view.value === "waiting" && address.value.state === "preparing";
-    nextReadAt = Date.now() + (preparing ? 5_000 + Math.random() * 5_000 : 30_000 + Math.random() * 15_000);
+    // Before the device has agreed nothing reads the address, so the 准备中 pace only applies once it has.
+    const preparing = view.value === "waiting" && agreed.value && addrShown.value.state === "preparing";
+    nextReadAt = Date.now() + (preparing ? 5_000 + Math.random() * 5_000
+      : confirmingSeen && view.value === "waiting" ? 10_000 : 30_000 + Math.random() * 15_000);
     if (deadline.value !== null && Date.now() >= deadline.value && deadlineReadAt !== deadline.value) tick();
   });
   return inFlight;
@@ -264,6 +350,10 @@ watch([() => app.accountKey, () => app.accountBindingEpoch, () => props.orderNo,
   orderMissing.value = orderFailed.value = historyFailed.value = false;
   latest.value = dust.value = null;
   placedAt = undefined;
+  creditedSeen = null;
+  confirmingSeen = false;
+  closeGate();
+  readConsent();
   deadlineReadAt = null;
   void refresh();
 }, { flush: "sync" });
@@ -276,7 +366,7 @@ watch(active, (vis, _, onCleanup) => {
   if (vis) onCleanup(registerActivePageRefresh(refresh, "pages/me/wallet-topup"));
 }, { immediate: true });
 onBeforeUnmount(invalidate);
-const failed = () => orderFailed.value || historyFailed.value || view.value === "waiting" && address.value.state === "error";
+const failed = () => orderFailed.value || historyFailed.value || view.value === "waiting" && addrShown.value.state === "error";
 function tick() {
   now.value = Date.now();
   if (!readingAllowed()) return;
@@ -378,29 +468,17 @@ const fillPct = computed(() => {
   return Number((balance * 2000n + due) / (due * 2n)) / 10;
 });
 const paidAtLabel = computed(() => read.value?.paidAt ? walletBillTimeLabel(Date.parse(read.value.paidAt), locale.code) : "—");
-const networkName = computed(() => props.network === "ERC20" ? copy.value.erc20 : copy.value.bep20);
 const addressCopy = computed(() => {
   const c = copy.value;
-  if (address.value.state === "preparing") return { title: c.addrPreparingTitle, body: c.addrPreparing };
-  if (address.value.state === "paused") return { title: fill(c.addrPausedTitle, { network: props.network }), body: c.addrPaused };
+  if (addrShown.value.state === "preparing") return { title: c.addrPreparingTitle, body: c.addrPreparing };
+  if (addrShown.value.state === "paused") return { title: fill(c.addrPausedTitle, { network: props.network }), body: c.addrPausedOrder };
+  if (addrShown.value.state === "verify") return { title: t.value.topupFlow.verifyTitle, body: t.value.topupFlow.verifyDesc };
   return { title: c.addrErrorTitle, body: c.addrError };
-});
-const qrImage = computed(() => {
-  if (address.value.state !== "ready") return "";
-  const code = qrcode(0, "M");
-  code.addData(address.value.address);
-  code.make();
-  // Dark modules on white with a four-module quiet zone, in both themes (04.3).
-  return code.createDataURL(4, 16);
 });
 function copyText(value: string, done: string) {
   uni.setClipboardData({ data: value, showToast: false, success: () => { uni.hideToast(); toast.success(done); }, fail: () => {} });
 }
 
-function copyAddress() {
-  if (!readingAllowed() || !read.value || !orderTopupPayable(read.value) || !hasUsdt(read.value.shortfallUsdt) || address.value.state !== "ready") return;
-  copyText(address.value.address, copy.value.copied);
-}
 
 async function pay() {
   const run = generation;
@@ -414,11 +492,137 @@ function openIntent() {
   if (readingAllowed() && intent) emit("open-intent", intent);
 }
 
+// 还差 is its own legend item only when the suggestion differs from it (a fee, or the minimum raised it); otherwise the
+// hero's number already says it (boards 11a, 11b).
+const suggestDiffers = computed(() => {
+  const r = read.value;
+  if (!r) return false;
+  const [suggested, shortfall] = usdtUnits(r.suggestedTransferUsdt, r.shortfallUsdt);
+  return suggested !== shortfall;
+});
+
+// ── Network policy for this order's network: the confirm's facts, the ticket's 确认数 and 充值说明 (read-only, never an address) ──
+const policies = ref<CregisNetworkPolicy[]>([]);
+const policy = computed(() => policies.value.find((row) => row.enabled && row.network === props.network) ?? null);
+const openNetworks = computed(() => policies.value.filter((row) => row.enabled).map((row) => row.network));
+const policyFailed = ref(false);
+// Read once the page shows, with every order read while it takes a transfer (R03, N02) and before the first request (R02).
+// A caller waits for a read already on its way instead of passing on the rows it had. Reactive, so the automatic recovery
+// sees a failure once its read has ended (review F02).
+const policyInFlight = shallowRef<Promise<void> | null>(null);
+// The last policy read that answered no longer opens this network (a later failed read keeps that answer, 03 §3.4).
+const networkClosed = computed(() => policies.value.length > 0 && !policy.value);
+function loadPolicy(): Promise<void> {
+  if (!readingAllowed()) return Promise.resolve();
+  if (policyInFlight.value) return policyInFlight.value;
+  const run = generation;
+  const reading: Promise<void> = cregisDepositApi.policy().then((rows) => {
+    if (run !== generation || !readingAllowed()) return;
+    policies.value = rows;
+    policyFailed.value = false;
+  }, () => {
+    if (run === generation) policyFailed.value = true;
+  }).finally(() => { if (policyInFlight.value === reading) policyInFlight.value = null; });
+  policyInFlight.value = reading;
+  return reading;
+}
+// The confirm's three facts are the selected network's current policy (review R02); the order read only decides payable,
+// the shortfall and the suggestion. The order read carries the minimum and fee of the policy it was answered under: when
+// they differ from the policy read, the two straddle a configuration change and both are read again before the facts
+// count as known.
+const snapshotsAgree = computed(() => !read.value || !policy.value
+  || Number(read.value.minDepositUsdt) === Number(policy.value.minDepositUsdtExact) && Number(read.value.depositFeeUsdt) === Number(policy.value.feeUsdtExact));
+const gateFactsKey = computed(() => policyFailed.value || !policy.value || !snapshotsAgree.value ? null
+  : depositFactsKey(policy.value.minDepositUsdtExact, policy.value.feeUsdtExact, policy.value.confirmations));
+const gateFactsReady = computed(() => gateFactsKey.value !== null);
+watch(readingAllowed, (allowed) => { if (allowed && !policies.value.length) void loadPolicy(); }, { immediate: true });
+useAutoRecovery({
+  failed: () => readingAllowed() && !policyInFlight.value && (policyFailed.value || view.value === "waiting" && !snapshotsAgree.value),
+  retry: () => snapshotsAgree.value ? loadPolicy() : Promise.all([refresh(), loadPolicy()]), active, repeatMs: 30_000,
+});
+
+// ── Getting the address (04 §4.4 为订单充值同样先弹这个确认框) ──
+function openGate() {
+  if (view.value !== "waiting" || networkClosed.value) return;
+  gateChecked.value = false;
+  gateUnknown.value = false;
+  gateFacts = gateFactsKey.value;
+  gateOpen.value = true;
+}
+async function submitGate() {
+  if (!gateChecked.value || gateBusy.value || view.value !== "waiting" || !gateFactsReady.value) return;
+  const run = ++gateRun;
+  gateBusy.value = true;
+  gateUnknown.value = false;
+  // Read the order again before the first request (review R01): one already in flight may predate the tap, so a fresh read
+  // follows it; the network's policy is read with it (R02).
+  if (inFlight) await inFlight;
+  if (policyInFlight.value) await policyInFlight.value;
+  await Promise.all([refresh(), loadPolicy()]);
+  // The order and the policy read across a configuration change: read both once more before deciding.
+  if (run === gateRun && !snapshotsAgree.value) await Promise.all([refresh(), loadPolicy()]);
+  if (run !== gateRun) return;
+  const r = read.value;
+  if (!readingAllowed() || view.value !== "waiting" || networkClosed.value || !r || !orderTopupPayable(r) || !hasUsdt(r.shortfallUsdt)) {
+    // The order's latest state takes over (paid, closed, covered, another payment, deadline, unreadable), or the network
+  // closed (N02): no request.
+    closeGate();
+    return;
+  }
+  if (!gateFactsReady.value) {
+    gateBusy.value = false;
+    return;
+  }
+  if (gateFactsKey.value !== gateFacts) {
+    // New minimum, fee or confirmations: show them and ask for a new tick.
+    gateFacts = gateFactsKey.value;
+    gateChecked.value = false;
+    gateBusy.value = false;
+    return;
+  }
+  const reply = await requestDepositAddress(app.accountKey, props.network);
+  if (run !== gateRun) return;
+  gateBusy.value = false;
+  if (reply.kind === "unknown") {
+    gateUnknown.value = true;
+    return;
+  }
+  readConsent();
+  gateOpen.value = false;
+  address.value = addressView(reply);
+  gateAnswered.value = !agreed.value;
+  // 准备中 re-reads at the current 5–10 s; an address at the current pace.
+  nextReadAt = Date.now() + (reply.kind === "preparing" ? 5_000 + Math.random() * 5_000 : 30_000 + Math.random() * 15_000);
+}
+// Paid, closed, blocked, past the deadline or covered takes over (review F3): the confirm and its way to the address step
+// aside, and a reply still on its way is not shown.
+watch(view, (next) => { if (next !== "waiting") closeGate(); });
+// The network closes while the confirm is open (N02): the confirm closes and the page shows the order's paused state.
+watch(networkClosed, (closed) => { if (closed) closeGate(); });
+// Facts that change or become known while the confirm waits for a tick replace the shown ones and ask for a new tick
+// (review R02); a submit in progress handles its own re-read.
+watch(gateFactsKey, (key) => {
+  if (!gateOpen.value || gateBusy.value || key === null || key === gateFacts) return;
+  gateFacts = key;
+  gateChecked.value = false;
+});
+const rulesOpen = ref(false);
+function supportFromRules() {
+  rulesOpen.value = false;
+  emit("support");
+}
+
 /** The page's bottom bar for this state (04.0): one primary; a disabled one says why above it (03 §3.1). */
 const barAction = computed(() => {
   const c = copy.value;
   switch (view.value) {
-    case "waiting": return { label: c.goPay, enabled: false, note: c.payWhenEnough, run: () => {} };
+    case "waiting":
+      // The network is fixed by the order: a pause, or a policy known to close it before any fetch (N02), leads back to the
+      // order, not to another network (04 §4.4).
+      if (addrShown.value.state === "paused" && addressObtained.value) return { label: c.returnOrder, enabled: true, note: "", run: () => emit("return-order") };
+      if (!addressObtained.value) return { label: t.value.topupFlow.getAddr, enabled: true, note: "", run: openGate };
+      if (addrShown.value.state === "verify") return { label: c.support, enabled: true, note: "", run: () => emit("support") };
+      return { label: c.goPay, enabled: false, note: c.payWhenEnough, run: () => {} };
     case "covered": return { label: c.goPay, enabled: true, note: c.payReady, run: pay };
     case "open-intent": return { label: read.value?.openIntent?.paymentAllowed ? c.openIntent : c.openIntentView, enabled: true, note: "", run: openIntent };
     case "review": return { label: c.support, enabled: true, note: "", run: () => emit("support") };
@@ -481,19 +685,25 @@ defineExpose({ barAction });
 .out-addr { padding: var(--ui-space-inset); }
 .out-addr__top { display: flex; align-items: center; justify-content: space-between; gap: var(--v5-space-2); }
 .out-addr__t { color: var(--v5-ink); font: var(--ui-type-card-title-weight, 600) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); }
-.out-addr__cap { display: block; margin-top: var(--v5-space-1); color: var(--v5-ink-3); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
-.out-addr__code { margin-top: var(--v5-space-3); padding: var(--v5-space-3) var(--v5-space-4); border-radius: var(--v5-radius-s); background: var(--v5-surface-2); color: var(--v5-ink); font-size: var(--ui-type-list-subtitle); line-height: var(--ui-type-list-subtitle-lh); user-select: text; }
-.out-addr__act { display: flex; justify-content: flex-end; margin-top: var(--v5-space-3); }
-.out-qr { width: 200px; height: 200px; margin: var(--v5-space-4) auto 0; padding: var(--v5-space-3); box-sizing: border-box; border-radius: var(--v5-radius-m); background: #fff; box-shadow: inset 0 0 0 1px var(--v5-border); animation: nx-viz-pop 420ms cubic-bezier(.2, 1.4, .4, 1) 200ms both; }
-.out-qr__img { display: block; width: 176px; height: 176px; image-rendering: pixelated; }
+.out-ticket { margin-top: var(--ui-space-card-gap); }
+/* 充值说明 / 充值未到账？ entries under the warning, as on the address page (board 11b). */
+.out-links { overflow: hidden; margin-top: var(--ui-space-card-gap); }
+.out-link { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 16px; box-sizing: border-box; cursor: pointer; }
+.out-link + .out-link { border-top: 1px solid var(--v5-border); }
+.out-link:active { background: var(--v5-surface-2); }
+.out-link:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: -2px; }
+.out-link__t { flex: 1; min-width: 0; color: var(--v5-ink); font: 400 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
+.out-chev, .out-link > .nx-native-svg { flex: none; color: var(--v5-ink-4); }
+@media (max-width: 374px) { .out-link { min-height: 56px; } }
 
 /* In-place state (address preparing / paused / unreadable, order unreadable, deadline): icon, title, one line; no button (03 §3.5.2). */
 .out-state { display: flex; flex-direction: column; align-items: center; padding: var(--v5-space-6) var(--v5-space-5); text-align: center; }
-.out-state--inline { padding: var(--v5-space-6) var(--v5-space-1) var(--v5-space-2); }
+/* In the 充值地址 card under its title row: 20 / 8 / 8 (board 11a). */
+.out-state--inline { padding: var(--v5-space-5) var(--v5-space-2) var(--v5-space-2); }
 .out-state__ic { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--v5-ink-2); background: color-mix(in srgb, var(--v5-ink-3) 16%, transparent); }
 .out-state__ic.is-warn { color: var(--v5-warning-ink); background: color-mix(in srgb, var(--v5-warning) 16%, transparent); }
 .out-state__t { display: block; margin-top: var(--v5-space-3); color: var(--v5-ink); font: var(--ui-type-card-title-weight, 600) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); text-wrap: balance; }
-.out-state__d { display: block; max-width: 320px; margin-top: var(--v5-space-1); color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); text-wrap: pretty; }
+.out-state__d { display: block; max-width: 320px; margin-top: var(--v5-space-1); color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 
 /* Warnings stand out: warning ink with an icon (design-rules). The light tint sits on the content surface so the
    warning ink keeps at least 4.5:1 (01 §1.1.1); on the page floor it measured about 4.2:1. */
@@ -515,5 +725,5 @@ defineExpose({ barAction });
 
 .out-sk--next { margin-top: var(--ui-space-card-gap); }
 .out-sk { border-radius: var(--ui-radius-surface); background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
-@media (prefers-reduced-motion: reduce) { .out-gauge__bar .nx-progress__fill { transition: none; } .out-qr { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .out-gauge__bar .nx-progress__fill { transition: none; } }
 </style>

@@ -24,7 +24,7 @@ import { previewPurchaseCashier } from './lib/purchase-payment-preview-fixture.m
 import { recordDemoTaskCancellation } from './lib/prototype-demo-auxiliary.mjs';
 import { createMeEntryDotsFixture } from './lib/me-entry-dots-fixture.mjs';
 import { createPaymentPinFlowFixture } from './lib/payment-pin-flow-fixture.mjs';
-import { applyDemoOrderTopupScene, demoOrderTopupResponse, planDemoOrderTopupScene } from './lib/prototype-demo-order-topup.mjs';
+import { applyDemoOrderTopupEvent, applyDemoOrderTopupScene, demoOrderTopupResponse, planDemoOrderTopupScene } from './lib/prototype-demo-order-topup.mjs';
 import { demoTradeinRecovery, tradeinRecoveryStates } from './lib/prototype-demo-tradein-recovery.mjs';
 import { demoRankSalaryCommand, isRankSalaryCommand } from './lib/prototype-demo-rank-salary.mjs';
 import { createTrialLifecyclePreview } from './lib/trial-lifecycle-preview-fixture.mjs';
@@ -252,9 +252,9 @@ const server=http.createServer(async(req,res)=>{
           : demoOptions;
         const supportReadbackState=selectedSupportAccount(url)?.supportReadbackState??'missing';
         return sendJson(res,{state,options,simulation:true,withdrawalRecoverySeed,supportReadbackState,
-          disabledLongOptions:disabledLongOptions(state),...(message?{message}:{})},status);
+          disabledLongOptions:disabledLongOptions(state),...(topupFlowDeposit?{topupFlowDeposit}:{}),...(message?{message}:{})},status);
       };
-      let withdrawalRecoverySeed, longContentUnavailable, orderTopupFailure;
+      let withdrawalRecoverySeed, longContentUnavailable, orderTopupFailure, topupFlowDeposit;
       if(req.method==='POST') {
         let body='';for await(const chunk of req)body+=chunk;
         const accountPayment=value=>['low-balance','reward-clawback-debt','urgent','late'].includes(value)?value:'';
@@ -486,6 +486,25 @@ const server=http.createServer(async(req,res)=>{
             state.orderTopupState=scene;
             state.orderTopupPreview=result?.body.data??null;
           }
+        }
+        // API-only (scripts/topup-flow-preview.mjs): the current order sample gets a covering deposit, or is then paid.
+        if(['credit','pay'].includes(update.orderTopupEvent)){
+          const result=applyDemoOrderTopupEvent(state,Date.now(),update.orderTopupEvent);
+          if(result.status!==200)orderTopupFailure={status:result.status,message:result.body.message};
+        }
+        // API-only (scripts/topup-flow-preview.mjs progress scene): one chain deposit credited to the shared demo wallet,
+        // answered as its list row, so the deposit list, the wallet and its bills read the same entry (review N04).
+        const flowDeposit=update.topupFlowDeposit;
+        if(flowDeposit&&['BEP20','ERC20'].includes(flowDeposit.network)&&/^\d{1,7}(\.\d{1,6})?$/.test(String(flowDeposit.creditedUsdt))){
+          const credited=String(flowDeposit.creditedUsdt);
+          // The same deposit as its confirming row (review F07): its id, hash and address, credited at the actual time.
+          const identity=/^CR-\d{1,12}$/.test(String(flowDeposit.depositId))&&/^0x[0-9a-f]{64}$/.test(String(flowDeposit.txHash))
+            &&/^0x[0-9a-fA-F]{40}$/.test(String(flowDeposit.address))
+            ?{depositId:flowDeposit.depositId,txHash:flowDeposit.txHash,address:flowDeposit.address}:{};
+          topupFlowDeposit=recordDemoChainDeposit(state,{network:flowDeposit.network,...identity,
+            grossAmountUsdt:(Number(credited)+Number(demoChainDepositPolicyFee(state))).toFixed(6),creditedUsdt:credited,
+            createdAt:Number.isSafeInteger(flowDeposit.createdAt)?flowDeposit.createdAt:Date.now(),
+            ...(Number.isSafeInteger(flowDeposit.creditedAt)?{creditedAt:flowDeposit.creditedAt}:{})});
         }
       }
       return reply(orderTopupFailure?.status,orderTopupFailure?.message
