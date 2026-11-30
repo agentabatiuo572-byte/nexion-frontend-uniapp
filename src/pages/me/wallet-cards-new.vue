@@ -364,5 +364,7 @@ const disclaimerStyle: CSSProperties = { marginTop: "12px", padding: "0 4px", fo
 .bind-bar__btn--on:active { transform: scale(.98); }
 .bind-bar__btn:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
 .bank-binding-layout { padding-bottom: 96px; }
+/* The whole-page read failure has no bottom bar, so its result centres in the full body (03 §3.5.2). */
+.bank-binding-layout:has(.nx-empty--page) { padding-bottom: 0; }
 @media (prefers-reduced-motion: reduce) { .bind-bar__btn--on:active { transform: none; } }
 </style>
