@@ -170,7 +170,7 @@ function isExpired(q: CanonicalQuest): boolean {
 }
 function claimedRewardText(q: CanonicalQuest): string {
   const confirmed = wq.confirmedRewardOf(q);
-  // Without a confirmed credit the row only says it was claimed (the claim-time tier is not in the read).
+  // Without a confirmed credit (claim receipt or the read's creditedRewardNex) the row only says it was claimed.
   return confirmed === undefined ? "" : `+${formatAmount(confirmed)}\u00A0UVT`;
 }
 function titleOf(q: CanonicalQuest): string {

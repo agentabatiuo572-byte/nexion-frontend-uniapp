@@ -21,6 +21,8 @@ export interface CanonicalQuest {
   eligibleFrom: string;
   eligibleUntil: string;
   eligible: boolean;
+  /** Claimed weekly rows only: the UVT actually credited for this instance, six-place decimal string (B149). */
+  creditedRewardNex?: string;
 }
 
 export interface CanonicalPromoBanner {
@@ -104,6 +106,7 @@ function parseQuest(value: unknown): CanonicalQuest {
   const eligibleFrom = instant(row?.eligibleFrom);
   const eligibleUntil = instant(row?.eligibleUntil);
   const eligible = boolean(row?.eligible);
+  const creditedRewardNex = row?.creditedRewardNex;
   if (!row || !questCode || !name
       || !["DAY_ONE", "WEEKLY_T1", "WEEKLY_T2"].includes(layer)
       || rewardNex === null
@@ -113,7 +116,9 @@ function parseQuest(value: unknown): CanonicalQuest {
       || Date.parse(eligibleUntil) <= Date.parse(eligibleFrom)
       || (layer === "DAY_ONE" ? !instanceKey.startsWith("DAY_ONE:") : !instanceKey.startsWith("WEEK:"))
       || (status === "EXPIRED" && eligible)
-      || (!eligible && !["EXPIRED", "CLAIMED"].includes(status))) {
+      || (!eligible && !["EXPIRED", "CLAIMED"].includes(status))
+      || (creditedRewardNex !== undefined && (layer === "DAY_ONE" || status !== "CLAIMED"
+        || typeof creditedRewardNex !== "string" || !/^\d{1,18}\.\d{6}$/.test(creditedRewardNex)))) {
     return invalid();
   }
   let actionRoute = "";
@@ -125,7 +130,8 @@ function parseQuest(value: unknown): CanonicalQuest {
     }
   }
   return { questCode, name, layer, rewardNex, status, category, actionRoute,
-    instanceKey, eligibleFrom, eligibleUntil, eligible };
+    instanceKey, eligibleFrom, eligibleUntil, eligible,
+    ...(creditedRewardNex === undefined ? {} : { creditedRewardNex }) };
 }
 
 function boolean(value: unknown): boolean | null {

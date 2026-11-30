@@ -1906,6 +1906,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
         status:expired?'EXPIRED':'PENDING', eligible:!expired, category:'identity',
       })));
       data.quests.push(...weekRows);
+      // B149: claimed weekly rows carry the credited amount; the multiplier here is 1, as in the claim receipt.
+      for (const row of weekRows) if (row.status === 'CLAIMED') row.creditedRewardNex = row.rewardNex.toFixed(6);
     }
     data.promoBanner={bannerCode:'demo-weekly',baseReward:300,multiplier:1,countdownDays:5,countdownHours:0,targetDevice:'UVELBox Pro',targetDaily:22.4,status:'active'};
     if(state.promoState==='hardware') Object.assign(data.promoBanner,{targetDevice:'Mobile GPU Server',productType:'DEVICE'});

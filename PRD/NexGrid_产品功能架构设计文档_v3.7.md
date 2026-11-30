@@ -4821,10 +4821,13 @@ Conversation:
 
 2026-11-06（BUG-158）任务领取的 HTTP 409、code 409 若明确为 `QUEST_ALREADY_CLAIMED`、`QUEST_INSTANCE_NOT_FOUND`、`QUEST_DEFINITION_INACTIVE`、`QUEST_EXPIRED`、`QUEST_NOT_COMPLETED`，结束对应实例的拒绝命令并读取当前任务，再显示既有本地化状态提示。周任务须先识别这五种回执，再处理其他冲突的未确认恢复。任务中心、新手任务卡及资料保存后的任务奖励共用该提示；拒绝不触发新奖励或成功庆祝。未知回执和失败读回保留原恢复路径。成功 HTTP 非零业务 envelope 的未知冲突、限流和服务错误同样按 envelope code 的歧义语义保留原键，不落入普通业务拒绝的直接收口分支。
 
+2026-11-30（B149）本周任务已领取的行显示这次实际到账的 UVT：本次会话刚领的用领取回执的金额，之后刷新、重开 App 或换设备时用任务读取返回的 `creditedRewardNex`（服务端按该账号、该任务、该周实例的入账记录给出）。两者都没有时只写「已领取」，不按当前倍率推算。新手任务不用这个字段。
+
 ```
 {
   remoteQuests: CanonicalQuest[];        // GET /api/quests/state 的任务行:新手任务(layer DAY_ONE)与每周任务(WEEKLY_T1 / WEEKLY_T2),
                                          // 含 status(PENDING/COMPLETED/CLAIMABLE/CLAIMED/EXPIRED)、eligibleFrom、eligibleUntil、rewardNex、instanceKey
+                                         // 已领取的周任务行可带 creditedRewardNex(六位小数字符串,本次实际到账 UVT,B149)
   dayOneRewardNex: number;               // 新手任务组奖励(服务端下发)
   dayOneRequiredTaskCount: number | null;// 新手任务需完成数(服务端在入组时冻结)
   dayOneSnapshotStatus: "SNAPSHOT" | "EMPTY" | "LEGACY_UNVERIFIED";
