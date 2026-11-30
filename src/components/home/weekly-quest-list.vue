@@ -1,16 +1,16 @@
 <!-- Weekly Tier 2 is server-authoritative; pending rows use PC-configured routes. -->
 <template>
-  <view v-if="!mounted && !wq.snapshot" class="nx-glass-card mx-4 mt-3 px-4 py-3" :style="cardStyle" role="status" aria-busy="true">
+  <view v-if="!mounted && !wq.snapshot" class="nx-glass-card weekly-list-card mx-4 mt-3 px-4 py-3" :style="cardStyle" role="status" aria-busy="true">
     <text :style="pendingLabelStyle">{{ w.loading }}</text>
     <view v-for="row in 3" :key="row" style="height: 46px; padding-top: 14px">
       <view :style="{ width: row === 2 ? '56%' : '72%', height: '12px', borderRadius: '4px', background: 'var(--v5-surface-2)' }" />
     </view>
   </view>
 
-  <view v-else-if="mounted && !wq.snapshot" class="nx-glass-card mx-4 mt-3 px-4 py-3" :style="cardStyle">
+  <view v-else-if="mounted && !wq.snapshot" class="nx-glass-card weekly-list-card mx-4 mt-3 px-4 py-3" :style="cardStyle">
     <text :style="pendingLabelStyle">{{ w.tier2Label }}</text><text class="block">—</text>
   </view>
-  <view v-else-if="mounted" class="nx-glass-card mx-4 mt-3 overflow-hidden" :style="cardStyle">
+  <view v-else-if="mounted" class="nx-glass-card weekly-list-card mx-4 mt-3 overflow-hidden" :style="cardStyle">
     <!-- Header -->
     <view class="weekly-list-heading px-4 py-3 flex items-center justify-between" :style="headerStyle">
       <text :style="tier2LabelStyle">{{ w.tier2Label }}</text>
@@ -44,8 +44,10 @@
           </view>
           <view class="flex-1">
             <text class="block" :style="pendingLabelStyle">{{ titleOf(q) }}</text>
-            <text class="block" :style="categoryLabelStyle">{{ t.growthUi.weekReady }}</text>
-            <text v-if="wq.error && wq.claimErrorQuestCode === q.questCode" class="block" role="status" :style="claimErrorStyle">{{ claimErrorText }}</text>
+            <!-- An unknown claim outcome takes the description slot until the server confirms it (03 §3.5.2 状态文字保留);
+                 a definite failure is a toast from onClaimRow (03 §3.5.1). -->
+            <text v-if="claimOutcomeUnknown(q)" class="block" role="status" :style="categoryLabelStyle">{{ w.claimOutcomeUnknown }}</text>
+            <text v-else class="block" :style="categoryLabelStyle">{{ t.growthUi.weekReady }}</text>
           </view>
           <!-- In-card claim is a text action, not a glass button (03 §3.1 P-67). -->
           <view class="nx-card-action weekly-claim-action" :class="{ 'weekly-claim-action--busy': wq.claiming === q.questCode }" role="button" tabindex="0" :aria-busy="wq.claiming === q.questCode" :aria-label="claimTextFor(q)" @click="onClaimRow(q)" @keydown.enter.prevent="!$event.repeat && onClaimRow(q)" @keydown.space.prevent="!$event.repeat && onClaimRow(q)">
@@ -158,8 +160,6 @@ const periodText = computed(() => {
   const minutes = totalMinutes % 60;
   return fmt(w.value.periodEndsIn, { time: `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}` });
 });
-const claimErrorText = computed(() => wq.error === "WEEKLY_QUEST_CLAIM_OUTCOME_UNKNOWN"
-  ? w.value.claimOutcomeUnknown : w.value.claimFailed);
 
 function isClaimed(q: CanonicalQuest): boolean {
   return q.status === "CLAIMED";
@@ -186,6 +186,9 @@ function categoryOf(q: CanonicalQuest): string {
     identity: t.value.home.dayOneCatIdentity,
     social: t.value.home.dayOneCatSocial,
   })[q.category];
+}
+function claimOutcomeUnknown(q: CanonicalQuest): boolean {
+  return wq.claimErrorQuestCode === q.questCode && wq.error === "WEEKLY_QUEST_CLAIM_OUTCOME_UNKNOWN";
 }
 function claimTextFor(q: CanonicalQuest): string {
   return fmt(w.value.claim, { n: formatAmount(wq.pendingRewardOf(q)) });
@@ -225,58 +228,49 @@ function onRowCta(q: CanonicalQuest) {
 async function onClaimRow(q: CanonicalQuest) {
   const claimed = await wq.claim(q);
   if (!claimed && wq.claimNotice) toast.info(t.value.questClaim[wq.claimNotice]);
+  // One toast per failed attempt; an unknown outcome stays as the row's status line instead.
+  else if (!claimed && wq.error && wq.claimErrorQuestCode === q.questCode
+    && wq.error !== "WEEKLY_QUEST_CLAIM_OUTCOME_UNKNOWN") toast.error(w.value.claimFailed);
 }
 
 // ── styles ──
-// Form-b: filled container, no border — quest rows keep their hairline dividers,
-// tinted claim states, and champion bonus row inside.
-const cardStyle: CSSProperties = { boxShadow: "var(--nx-glass-edge)",
-  background: "var(--nx-glass-fill)",
+// A list is a solid content card (01 §1.1.2 纯色): surface fill, the light shadow from the scoped .weekly-list-card rule,
+// and the same 20px radius as the weekly hero above it; rows keep their hairline dividers and tinted claim states.
+const cardStyle: CSSProperties = {
+  background: "var(--v5-surface)",
   borderRadius: "var(--nx-glass-radius)",
 };
 const headerStyle: CSSProperties = {};
+// The card's header label takes the label role (10 §10.1 12/16 500); the count beside it is a right-side summary (12/16 400).
 const tier2LabelStyle: CSSProperties = {
-  fontFamily: "var(--font-v5)",
-  fontSize: "12px",
-  fontWeight: 500,
+  font: "var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5)",
   color: "var(--v5-ink-3)",
   letterSpacing: "normal",
 };
 const countStyle: CSSProperties = {
-  fontFamily: "var(--font-v5)",
-  fontSize: "12px",
+  font: "var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5)",
   color: "var(--v5-ink-3)",
   letterSpacing: "normal",
 };
 // No row-wide opacity: the status and amount keep their own contrast (01 §1.1.1 rule 6); the struck title marks the row done.
 const claimedRowStyle: CSSProperties = { gap: "12px" };
 const checkBoxStyle: CSSProperties = { width: "22px", height: "22px", borderRadius: "var(--v5-radius-full)", background: "var(--v5-success)" };
+// A done row's title: the list-title role like the other rows (10 §10.1), secondary ink because the disabled ink carries
+// no information (01 §1.1.1); the strikethrough marks it done.
 const claimedLabelStyle: CSSProperties = {
-  fontFamily: "var(--font-v5)",
-  fontSize: "13px",
-  color: "var(--v5-ink-4)",
+  font: "var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5)",
+  color: "var(--v5-ink-3)",
   textDecoration: "line-through",
 };
 const claimedRewardStyle: CSSProperties = {
   fontFamily: "var(--font-metric)",
-  fontSize: "12px",
+  fontSize: "var(--ui-type-meta)",
+  lineHeight: "var(--ui-type-meta-lh)",
+  fontWeight: "var(--ui-type-meta-weight)",
   color: "var(--v5-nex-ink)",
 };
 const completedRowStyle: CSSProperties = { gap: "12px", minHeight: "60px", background: "color-mix(in srgb, var(--v5-warning) 10%, transparent)" };
 const sparkBoxStyle: CSSProperties = { width: "24px", height: "24px", borderRadius: "var(--v5-radius-full)", background: "var(--v5-warning)" };
-const claimLabelStyle: CSSProperties = {
-  fontFamily: "var(--font-v5)",
-  fontWeight: 600,
-  fontSize: "13px",
-  color: "var(--v5-warning)",
-  letterSpacing: "-0.005em",
-};
-const claimRewardStyle: CSSProperties = {
-  fontFamily: "var(--font-metric)",
-  fontWeight: 500,
-  fontSize: "12px",
-  color: "var(--v5-nex)",
-};
 const pendingRowStyle: CSSProperties = { gap: "12px", minHeight: "60px" };
 const numberBoxStyle: CSSProperties = {
   width: "24px",
@@ -289,10 +283,9 @@ const numberBoxStyle: CSSProperties = {
   fontWeight: 500,
   fontSize: "var(--ui-type-meta)",
 };
+// Row titles: list-title role, content-row weight (10 §10.1, 390 15/20 500).
 const pendingLabelStyle: CSSProperties = {
-  fontWeight: 500,
-  fontFamily: "var(--font-v5)",
-  fontSize: "15px",
+  font: "var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5)",
   color: "var(--v5-ink)",
 };
 const inactiveLabelStyle: CSSProperties = { ...pendingLabelStyle, color: "var(--v5-ink-3)" };
@@ -300,7 +293,9 @@ const inactiveLabelStyle: CSSProperties = { ...pendingLabelStyle, color: "var(--
 const periodStyle: CSSProperties = {
   marginTop: "2px",
   fontFamily: "var(--font-metric)",
-  fontSize: "12px",
+  fontSize: "var(--ui-type-meta)",
+  lineHeight: "var(--ui-type-meta-lh)",
+  fontWeight: "var(--ui-type-meta-weight)",
   color: "var(--v5-ink-3)",
 };
 // A row's description line (category, ready to claim): list-subtitle role (10 §10.1, 390 13/18).
@@ -316,19 +311,14 @@ const claimedStatusStyle: CSSProperties = {
   font: "var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5)",
   color: "var(--v5-success-ink)",
 };
-const claimErrorStyle: CSSProperties = { ...categoryLabelStyle, color: "var(--v5-ink)" };
-const refreshErrorStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-warning)", borderBottom: "1px solid var(--v5-border)" };
+// The reward beside a row is an inline figure (10 §10.1, 390 13/18 500).
 const pendingRewardStyle: CSSProperties = {
   fontFamily: "var(--font-metric)",
-  fontWeight: 500,
+  fontWeight: "var(--ui-type-inline-figure-weight)",
   transform: "translateX(-2px)",
-  fontSize: "13px",
+  fontSize: "var(--ui-type-inline-figure)",
+  lineHeight: "var(--ui-type-inline-figure-lh)",
   color: "var(--v5-nex-ink)",
-};
-const pendingUsdtStyle: CSSProperties = {
-  fontFamily: "var(--font-metric)",
-  fontSize: "12px",
-  color: "var(--v5-success)",
 };
 const bonusRowStyle: CSSProperties = {
   borderTop: "1px solid var(--v5-success-soft)",
@@ -338,11 +328,6 @@ const bonusDoneStyle: CSSProperties = {
   gap: "8px",
   borderTop: "1px solid var(--v5-success-soft)",
   background: "var(--v5-success-soft)",
-};
-const bonusDoneTextStyle: CSSProperties = {
-  fontSize: "12px",
-  color: "var(--v5-success)",
-  fontWeight: 500,
 };
 
 
@@ -354,7 +339,7 @@ const bonusDoneTextStyle: CSSProperties = {
 @media (prefers-reduced-motion: reduce) { .weekly-claimable::before { animation:none; display:none; } }
 
 /* Approved growth board geometry and material. */
- .weekly-completed-count { font:500 12px/16px var(--font-metric); color:var(--v5-ink); }
+ .weekly-completed-count { font:var(--ui-type-inline-figure-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-metric); color:var(--v5-ink); }
 .weekly-claimable::before { background:linear-gradient(105deg,transparent 30%,color-mix(in srgb,var(--v5-warning) 16%,transparent),transparent 70%); }
 .weekly-claimable, .weekly-claimable ~ view { min-height:60px; }
 
@@ -367,5 +352,6 @@ const bonusDoneTextStyle: CSSProperties = {
 .weekly-claim-action--busy > text { opacity: 0; }
 .weekly-claim-action__spinner { position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; box-sizing: border-box; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 800ms linear infinite; }
 @media (prefers-reduced-motion: reduce) { .weekly-claim-action__spinner { animation: none; } }
-.weekly-closed-reason { margin-top: 2px; overflow-wrap: break-word; font: 400 var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); color: var(--v5-ink-3); }
+.weekly-closed-reason { margin-top: 2px; overflow-wrap: break-word; font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); color: var(--v5-ink-3); }
+[data-theme="light"] .weekly-list-card { box-shadow: var(--v5-glass-shadow); }
 </style>

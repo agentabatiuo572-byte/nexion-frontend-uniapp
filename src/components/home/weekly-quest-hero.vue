@@ -17,24 +17,25 @@
         </view>
 
         <!-- Card title h-md 18 / 600 ink -->
-        <text class="block" :style="titleStyle">{{ titleText }}</text>
+        <text class="block weekly-title" :style="titleStyle">{{ titleText }}</text>
         <!-- Body 12.5 ink-3 -->
         <text class="block" :style="bodyStyle">{{ bodyText }}</text>
-        <text v-if="quest && wq.error && wq.claimErrorQuestCode === quest.questCode" class="block" role="status" :style="claimErrorStyle">{{ claimErrorText }}</text>
 
         <view class="mt-3 flex items-center weekly-actions">
           <view class="flex items-baseline weekly-reward" style="gap: var(--v5-space-1)">
             <!-- Page H1 24 / 600 warning amber + tabular -->
             <text class="tabular-nums" :style="rewardStyle">+{{ rewardDisplay }}</text>
             <text :style="nexUnitStyle">UVT</text>
-            <NxTag v-if="mult > 1" class="weekly-promo" tone="coral" :label="promoChipText" />
+            <NxTag v-if="mult > 1" class="weekly-promo" tone="brand" :label="promoChipText" />
           </view>
         </view>
         <view class="weekly-period"><text>{{ t.missions.weekHeading }}</text><text><template v-for="(part, i) in periodText.split(/(\d+)/)" :key="i"><text :class="{'weekly-period-number': /^\d+$/.test(part)}">{{ part }}</text></template></text></view>
         <!-- In-card actions are text actions in the card footer (03 §3.1 P-67); a paused target keeps 去完成 disabled with the
-             reason beside it at full contrast (03 §3.1 禁用原因就近). -->
+             reason beside it at full contrast (03 §3.1 禁用原因就近). A claim whose outcome is still unknown keeps its status
+             line in the same note slot; a definite failure is a toast from onClaim (03 §3.5.1, §3.5.2). -->
         <view class="nx-card-footer weekly-footer">
           <text v-if="!completed && questTargetClosed" class="nx-card-footer__note">{{ w.targetClosed }}</text>
+          <text v-else-if="claimOutcomeUnknown" class="nx-card-footer__note" role="status">{{ w.claimOutcomeUnknown }}</text>
           <view
             v-if="!completed"
             class="nx-card-action weekly-action"
@@ -160,9 +161,8 @@ const ctaDisabled = computed(() => questTargetClosed.value || periodExpired.valu
 const claimBusy = computed(() => !!quest.value && wq.claiming === quest.value.questCode);
 const promoChipText = computed(() => fmt(w.value.promoChip, { mult: mult.value.toFixed(1) }));
 const claimText = computed(() => fmt(w.value.claim, { n: rewardDisplay.value }));
-const claimErrorText = computed(() => wq.error === "WEEKLY_QUEST_CLAIM_OUTCOME_UNKNOWN"
-  ? w.value.claimOutcomeUnknown : w.value.claimFailed);
-const claimErrorStyle: CSSProperties = { marginTop: "6px", fontSize: "12px", color: "var(--v5-danger)" };
+const claimOutcomeUnknown = computed(() => !!quest.value && wq.claimErrorQuestCode === quest.value.questCode
+  && wq.error === "WEEKLY_QUEST_CLAIM_OUTCOME_UNKNOWN");
 const periodText = computed(() => {
   const remainingMs = Date.parse(quest.value?.eligibleUntil ?? "") - nowTick.value * 1000;
   if (!Number.isFinite(remainingMs)) return '';
@@ -205,6 +205,10 @@ async function onClaim() {
   if (!completed.value || !q || periodExpired.value) return;
   const claimed = await wq.claim(q);
   if (!claimed && wq.claimNotice) toast.info(t.value.questClaim[wq.claimNotice]);
+  // A definite failure has nothing to decide: one toast per attempt (03 §3.5.1). An unknown outcome stays as the
+  // footer status line until the server confirms it (03 §3.5.2).
+  else if (!claimed && wq.error && wq.claimErrorQuestCode === q.questCode
+    && wq.error !== "WEEKLY_QUEST_CLAIM_OUTCOME_UNKNOWN") toast.error(w.value.claimFailed);
 }
 
 // ── styles ──
@@ -224,55 +228,49 @@ const accentLineStyle: CSSProperties = {
   opacity: 0.7,
   pointerEvents: "none",
 };
-const labelStyle: CSSProperties = {
-  gap: "8px",
-  fontFamily: "var(--font-v5)",
-  fontSize: "12px",
-  fontWeight: 500,
-  color: "var(--v5-brand)",
-  letterSpacing: "0.06em",
-};
+// Size, weight and spacing come from the scoped .weekly-label rules.
+const labelStyle: CSSProperties = { color: "var(--v5-brand)" };
 const periodStyle: CSSProperties = {
   marginLeft: "4px",
   color: "var(--v5-ink-4)",
   letterSpacing: "normal",
   fontVariantNumeric: "tabular-nums",
 };
+// Overview-title role (10 §10.1, 390 20/28 600); letter spacing in the scoped .weekly-title rule.
 const titleStyle: CSSProperties = {
   marginTop: "10px",
   fontFamily: "var(--font-v5)",
-  fontWeight: 600,
-  fontSize: "20px",
-  letterSpacing: "-0.014em",
+  fontWeight: "var(--ui-type-hero-title-weight)",
+  fontSize: "var(--ui-type-hero-title)",
   color: "var(--v5-ink)",
-  lineHeight: "28px",
+  lineHeight: "var(--ui-type-hero-title-lh)",
 };
+// Description role (10 §10.1, 390 13/20 400).
 const bodyStyle: CSSProperties = {
   marginTop: "4px",
-  fontSize: "13px",
+  fontWeight: "var(--ui-type-description-weight)",
+  fontSize: "var(--ui-type-description)",
   color: "var(--v5-ink-3)",
-  lineHeight: "20px",
+  lineHeight: "var(--ui-type-description-lh)",
 };
+// The card's main amount has no 10 §10.1 role at 32px (card figure is for figures under 30px; the wallet cap is 36/44 at
+// 390), so it keeps the approved 32/38 in Montserrat 500 (01 §1.2) with the 24px+ figure spacing.
 const rewardStyle: CSSProperties = {
   fontFamily: "var(--font-amount)",
   fontWeight: 500,
   fontSize: "32px",
-  letterSpacing: "-0.018em",
+  letterSpacing: "-0.02em",
   color: "var(--v5-nex-ink)",
   lineHeight: "38px",
 };
+// Unit beside the amount: support-figure size (10 §10.1 12/16) at the unit weight 500 (01 §1.2).
 const nexUnitStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
-  fontSize: "12px",
+  fontSize: "var(--ui-type-meta)",
+  lineHeight: "var(--ui-type-meta-lh)",
   fontWeight: 500,
   color: "var(--v5-nex-ink)",
   marginLeft: "2px",
-};
-const usdtStyle: CSSProperties = {
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontSize: "12px",
-  color: "var(--v5-success)",
-  marginLeft: "6px",
 };
 
 
@@ -283,17 +281,20 @@ const usdtStyle: CSSProperties = {
 .weekly-actions > view { max-width:100%; box-sizing:border-box; }
 @media(max-width:350px) { .weekly-actions { align-items:flex-start; }.weekly-reward { flex-basis:100%; } }
 .weekly-hero > view { padding: 18px 16px !important; background: var(--v5-surface) !important; border-radius: var(--ui-radius-surface); box-shadow: none !important; }
-.weekly-label { font: 400 12px/16px var(--font-v5) !important; }.weekly-reward { font-family: var(--font-amount); }
+.weekly-label { font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5) !important; }.weekly-reward { font-family: var(--font-amount); }
 
 /* Approved growth board geometry and material. */
- .weekly-label { gap:8px !important; font-weight:500 !important; letter-spacing:normal !important; }.weekly-period { display:flex; justify-content:space-between; margin-top:44px; font:400 12px/16px var(--font-v5); color:var(--v5-ink-3); }
+ .weekly-label { gap:8px !important; letter-spacing:normal !important; }.weekly-period { display:flex; justify-content:space-between; margin-top:44px; font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color:var(--v5-ink-3); }
 .weekly-hero > view { box-shadow:var(--v5-glass-shadow) !important; }
 
 .weekly-actions {align-items:flex-end;margin-top:14px;}.weekly-hero > view {padding-bottom:16px !important;}
 
 .weekly-actions { margin-top:10px; }
 .weekly-reward { transform:none; }
-.weekly-period-number { font:500 12px/16px var(--font-metric); color:var(--v5-ink); }
+.weekly-period-number { font:var(--ui-type-inline-figure-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-metric); color:var(--v5-ink); }
+/* 01 §1.2: 17–23px titles -0.01em; Chinese takes no negative spacing. */
+.weekly-title { letter-spacing:-0.01em; }
+.weekly-title:lang(zh) { letter-spacing:0; }
 .weekly-promo { margin-left:8px; }
 .weekly-footer { margin-top:16px; }
 .weekly-action > text { white-space:nowrap; }
