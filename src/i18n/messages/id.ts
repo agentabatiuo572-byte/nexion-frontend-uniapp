@@ -5861,6 +5861,7 @@ export const id: Messages = {
     bankTitle: "Top up kartu bank",
     bankDesc: "Transfer dari kartu bank",
     usdtDesc: "Transfer dari dompet eksternal",
+    usdtUnavailable: "Belum dibuka",
     bankOrderOpen: "Pesanan pembayaran aktif",
     orderAddrLockedTitle: "Kode QR dan alamat muncul setelah Anda mendapatkan alamat",
     orderAddrLockedBody: "Alamat berlaku jangka panjang dan bisa dipakai berulang kali.",

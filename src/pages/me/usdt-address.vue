@@ -12,6 +12,8 @@
   <AppChassis active="me">
     <view class="ua-page">
       <SubPageHeader :back="networkPageHref" :title="t.topupFlow.addrTitle" />
+      <!-- The home's purchase / order banner, from the context this page carries; 12px to the ticket (01 §1.3 卡片之间). -->
+      <TopupOrderBanner class="ua-banner" :state="topupReturn" />
       <view class="ua-body">
         <DepositAddressTicket v-if="network" :network="network" :address="address" :state="addrState === 'ready' || addrState === 'loading' ? addrState : 'other'"
           :bottom="addrState !== 'paused' && addrState !== 'verify'" :min-deposit="facts.min" :fee="facts.fee" :confirmations="facts.confirmations">
@@ -70,14 +72,19 @@
             <svg class="ua-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
         </view>
-        <view :class="barAction ? 'ua-clear--bar' : 'ua-clear'" />
+        <view :class="barAction || orderFunded || trialFunded ? 'ua-clear--bar' : 'ua-clear'" />
       </view>
     </view>
 
     <DepositRulesDialog :open="rulesOpen" :policy="policy" :networks="openNetworks" @confirm="rulesOpen = false" @close="rulesOpen = false" @support="supportFromRules" />
 
     <template #pageFixed>
-      <view v-if="barAction" class="ua-bar nx-glass-bar">
+      <!-- Balance covers the order or the trial purchase: the home's 「返回继续支付」 takes the bar (one primary, 04.0 悬浮按钮); no copy
+           action here, the copy sits beside the address (04 §4.4). -->
+      <view v-if="orderFunded || trialFunded" class="ua-bar nx-glass-bar">
+        <NxButton class="ua-bar__btn" variant="primary" :label="payCopy.backToPay" :busy="returningToTrial" @click="backToOrder" />
+      </view>
+      <view v-else-if="barAction" class="ua-bar nx-glass-bar">
         <NxButton class="ua-bar__btn" variant="primary" :label="barAction.label" @click="barAction.run()" />
       </view>
     </template>
@@ -94,6 +101,10 @@ import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import DepositAddressTicket from "@/components/me/deposit-address-ticket.vue";
 import DepositRecordRow from "@/components/me/deposit-record-row.vue";
 import DepositRulesDialog from "@/components/me/deposit-rules-dialog.vue";
+import TopupOrderBanner from "@/components/me/topup-order-banner.vue";
+import { useTopupReturn } from "@/composables/use-topup-return";
+import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
+import { useLocaleStore } from "@/store/locale";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
 import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
@@ -126,6 +137,11 @@ const sessionReady = computed(() => {
 // over, so the page shows it without asking again.
 const network = ref<UsdtDepositNetwork | null>(null);
 const context = ref("");
+// The home's purchase / order / trial return: the banner, and 「返回继续支付」 once the balance covers it.
+const topupReturn = useTopupReturn();
+const { orderFunded, trialFunded, returningToTrial, backToOrder } = topupReturn;
+const locale = useLocaleStore();
+const payCopy = computed(() => purchasePaymentCopy(locale.code));
 const networkPageHref = computed(() => withTopupContext("/pages/me/usdt-topup", context.value));
 const consented = () => !!network.value && sessionReady.value && !!readAddressConsent(app.accountKey)[network.value];
 
@@ -264,6 +280,8 @@ let entryReply: AddressReply | null = null;
 onLoad((query) => {
   network.value = usdtDepositNetwork(query?.network);
   context.value = topupContextQuery(query);
+  const params = new URLSearchParams(context.value);
+  topupReturn.load((key) => params.get(key));
   entryReply = network.value ? takeAddressReply(app.accountKey, network.value) : null;
   if (entryReply) applyReply(entryReply);
 });
@@ -349,6 +367,7 @@ function goSupport() { void navTo("/pages/support/messages"); }
 
 <style scoped>
 .ua-page { color: var(--v5-ink); }
+.ua-page > .ua-banner { margin-bottom: var(--ui-space-card-gap, 12px); }
 .ua-body { padding: 0 16px; }
 .ua-sk { border-radius: 8px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
 .ua-state { display: flex; flex-direction: column; align-items: center; padding: 20px 12px 4px; text-align: center; }

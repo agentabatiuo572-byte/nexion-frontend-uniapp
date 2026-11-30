@@ -100,6 +100,7 @@
           <view class="out-state out-state--inline" role="status">
             <view class="out-state__ic" :class="{ 'is-warn': address.state === 'paused' || address.state === 'error' }" aria-hidden="true">
               <svg v-if="address.state === 'preparing'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+              <svg v-else-if="address.state === 'verify'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="M12 8v4M12 16h.01" /></svg>
               <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
             </view>
             <text class="out-state__t">{{ addressCopy.title }}</text>
@@ -452,7 +453,7 @@ const paidAtLabel = computed(() => read.value?.paidAt ? walletBillTimeLabel(Date
 const addressCopy = computed(() => {
   const c = copy.value;
   if (address.value.state === "preparing") return { title: c.addrPreparingTitle, body: c.addrPreparing };
-  if (address.value.state === "paused") return { title: fill(c.addrPausedTitle, { network: props.network }), body: c.addrPaused };
+  if (address.value.state === "paused") return { title: fill(c.addrPausedTitle, { network: props.network }), body: c.addrPausedOrder };
   if (address.value.state === "verify") return { title: t.value.topupFlow.verifyTitle, body: t.value.topupFlow.verifyDesc };
   return { title: c.addrErrorTitle, body: c.addrError };
 });
@@ -545,7 +546,7 @@ const barAction = computed(() => {
     case "waiting":
       if (!addressObtained.value) return { label: t.value.topupFlow.getAddr, enabled: true, note: "", run: openGate };
       // The network is fixed by the order: a pause leads back to the order, not to another network (04 §4.4).
-      if (address.value.state === "paused") return { label: c.viewOrder, enabled: true, note: "", run: () => emit("return-order") };
+      if (address.value.state === "paused") return { label: c.returnOrder, enabled: true, note: "", run: () => emit("return-order") };
       if (address.value.state === "verify") return { label: c.support, enabled: true, note: "", run: () => emit("support") };
       return { label: c.goPay, enabled: false, note: c.payWhenEnough, run: () => {} };
     case "covered": return { label: c.goPay, enabled: true, note: c.payReady, run: pay };

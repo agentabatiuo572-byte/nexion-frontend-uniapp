@@ -5540,6 +5540,7 @@ openSeaErrorPool: {
     bankTitle: "银行卡充值",
     bankDesc: "通过银行卡转账",
     usdtDesc: "外部钱包转入",
+    usdtUnavailable: "暂未开放",
     bankOrderOpen: "付款单进行中",
     orderAddrLockedTitle: "获取后显示二维码和地址",
     orderAddrLockedBody: "地址长期有效，可重复转入",

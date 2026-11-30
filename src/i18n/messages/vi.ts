@@ -5534,6 +5534,7 @@ openSeaErrorPool: {
     bankTitle: "Nạp qua thẻ ngân hàng",
     bankDesc: "Chuyển khoản ngân hàng",
     usdtDesc: "Chuyển từ ví bên ngoài",
+    usdtUnavailable: "Chưa mở",
     bankOrderOpen: "Lệnh thanh toán đang mở",
     orderAddrLockedTitle: "Mã QR và địa chỉ sẽ hiển thị sau khi lấy địa chỉ",
     orderAddrLockedBody: "Địa chỉ dùng lâu dài, có thể chuyển nhiều lần.",

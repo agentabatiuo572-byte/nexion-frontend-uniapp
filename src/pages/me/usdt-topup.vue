@@ -11,6 +11,8 @@
   <AppChassis active="me">
     <view class="usdt-net-page">
       <SubPageHeader :back="withTopupContext('/pages/me/wallet-topup', context)" :title="t.topupFlow.usdtTitle" />
+      <!-- The home's purchase / order banner, from the context this page carries. -->
+      <TopupOrderBanner :state="topupReturn" />
 
       <view v-if="closed" class="usdt-net-closed">
         <NxResultHead tone="neutral" icon="ban" :title="t.topupChrome.railsClosedTitle" :description="t.topupFlow.closedDesc">
@@ -84,6 +86,8 @@ import NxResultHead from "@/components/ui/nx-result-head.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import UsdtNetworkTile from "@/components/me/usdt-network-tile.vue";
 import TopupAddressGate from "@/components/me/topup-address-gate.vue";
+import TopupOrderBanner from "@/components/me/topup-order-banner.vue";
+import { useTopupReturn } from "@/composables/use-topup-return";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { cregisDepositApi, fundsServerEnabled, sessionVault } from "@/api/runtime";
 import type { CregisNetworkPolicy } from "@/api/cregis-deposit-api";
@@ -101,7 +105,12 @@ const t = useT();
 const app = useApp();
 // The home's purchase / order / trial context, handed on to the address page, the guide and the bank channel.
 const context = ref("");
-onLoad((query) => { context.value = topupContextQuery(query); });
+const topupReturn = useTopupReturn();
+onLoad((query) => {
+  context.value = topupContextQuery(query);
+  const params = new URLSearchParams(context.value);
+  topupReturn.load((key) => params.get(key));
+});
 const auth = useAuth();
 const sessionReady = computed(() => {
   void app.accountBindingEpoch;

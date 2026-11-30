@@ -5861,6 +5861,7 @@ export const ru: Messages = {
     bankTitle: "Пополнение картой",
     bankDesc: "Перевод с банковской карты",
     usdtDesc: "Перевод с внешнего кошелька",
+    usdtUnavailable: "Пока закрыто",
     bankOrderOpen: "Поручение в работе",
     orderAddrLockedTitle: "QR-код и адрес появятся после получения адреса",
     orderAddrLockedBody: "Адрес постоянный — на него можно переводить повторно.",

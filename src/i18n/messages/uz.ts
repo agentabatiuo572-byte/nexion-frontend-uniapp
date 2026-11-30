@@ -5861,6 +5861,7 @@ export const uz: Messages = {
     bankTitle: "Karta orqali toʻldirish",
     bankDesc: "Bank kartasidan oʻtkazma",
     usdtDesc: "Tashqi hamyondan oʻtkazma",
+    usdtUnavailable: "Hali ochilmagan",
     bankOrderOpen: "Toʻlov hujjati ochiq",
     orderAddrLockedTitle: "Manzil olingach, QR-kod va manzil koʻrinadi",
     orderAddrLockedBody: "Manzil uzoq muddat amal qiladi, unga qayta-qayta oʻtkazish mumkin.",

@@ -5631,6 +5631,7 @@ openSeaErrorPool: {
     bankTitle: "Bank card top-up",
     bankDesc: "Transfer from your bank card",
     usdtDesc: "Send from an external wallet",
+    usdtUnavailable: "Not open yet",
     bankOrderOpen: "Payment order open",
     orderAddrLockedTitle: "QR code and address appear once you get the address",
     orderAddrLockedBody: "The address stays valid; you can send to it more than once.",
