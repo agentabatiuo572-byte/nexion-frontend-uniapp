@@ -484,13 +484,13 @@ watch(remoteSessionReady, (ready, wasReady) => {
   if (ready && !wasReady && ordersPageActive.value) { void revalidateProductCatalog(); void refreshOrders(); }
 });
 
-// A later catalog response clears the shared orders without rebinding the account.
-// Coalesce synchronous invalidations; a failed source never schedules a retry.
+// A catalog response supersedes in-flight reads, while confirmed rows for the
+// same account stay visible until the replacement list arrives.
 let runtimeRefreshQueued = false;
-const unsubscribeRuntimeRevision = subscribeRuntimeRevision(() => {
+const unsubscribeRuntimeRevision = subscribeRuntimeRevision((_scope, reason) => {
   if (!remoteApiEnabled) return;
   refreshEpoch += 1;
-  remoteOrdersResolved.value = false;
+  if (reason === "authority" || !orders.visibleOrders.length) remoteOrdersResolved.value = false;
   remoteOrdersRefreshing.value = ordersPageActive.value;
   if (!ordersPageActive.value || runtimeRefreshQueued) return;
   runtimeRefreshQueued = true;

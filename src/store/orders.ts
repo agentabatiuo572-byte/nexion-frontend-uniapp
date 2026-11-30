@@ -1,5 +1,6 @@
 import { invalidateBeforePassiveTabRead } from "@/lib/passive-tab-read";
 import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
+import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
 /**
  * Ported from Nexion-prototype/lib/store/orders.ts
  * (zustand persist → Pinia + uni storage).
@@ -24,7 +25,7 @@ import { createAccountRowCommit } from "./account-scoped-storage";
 import { beginOrderAction,clearOrderAction,readOrderAction } from '@/lib/order-command-fence';
 import { asApiError,isApiRefusal,isSettledRejection } from '@/api/errors';
 import { orderApi, remoteApiEnabled } from "@/api/runtime";
-import type { CanonicalOrder, CanonicalOrderStatus, OrderCloseReasonCode, OrderDeviceDelivery, OrderRefundReasonCode } from "@/api/order-api";
+import type { CanonicalOrder, CanonicalOrderStatus, OrderCloseReasonCode, OrderDeviceDelivery, OrderRefundReasonCode, RuntimeRevisionReason } from "@/api/order-api";
 import type { OrderLineItem } from "@/lib/order-line-items";
 import {
   captureRuntimeRevision,
@@ -182,15 +183,16 @@ export const useOrders = defineStore("orders", () => {
   const loadingMore = ref(false);
   const failedOrderReadbacks = ref(new Set<string>());
 
-  function clearOrdersForCommerceRunChange() {
+  function invalidateOrdersForRuntimeChange(_scope: unknown, reason: RuntimeRevisionReason) {
     if (!remoteApiEnabled) return;
     refreshGeneration += 1;
-    orders.value = [];
+    // A new catalog supersedes in-flight reads and cursors within the same account.
+    if (reason === "authority") orders.value = [];
     nextCursor.value = null;
     loadingMore.value = false;
     failedOrderReadbacks.value.clear();
   }
-  const unsubscribeCommerceRun = subscribeRuntimeRevision(clearOrdersForCommerceRunChange);
+  const unsubscribeCommerceRun = subscribeRuntimeRevision(invalidateOrdersForRuntimeChange);
   onScopeDispose(unsubscribeCommerceRun);
 
   /**
@@ -301,6 +303,11 @@ export const useOrders = defineStore("orders", () => {
       return { visible, filteredEmpty: firstPage.length > 0 && visible.length === 0, isCurrent };
     } catch (error) {
       if (!isCurrent()) return null;
+      if (isReadAuthorizationDenial(error)) {
+        orders.value = [];
+        nextCursor.value = null;
+        failedOrderReadbacks.value.clear();
+      }
       throw error;
     }
   }

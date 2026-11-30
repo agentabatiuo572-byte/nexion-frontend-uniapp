@@ -11,6 +11,7 @@ import { runPassiveTabRead, invalidatePassiveTabRead, passiveTabReadScope } from
 import { useDataVisibility } from "@/store/data-visibility";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { onShow, onHide } from '@/composables/use-tab-page-lifecycle';
+import { useAutoRecovery } from '@/composables/use-auto-recovery';
 import { useApp } from '@/store/app';
 import { useQuest } from '@/store/quest';
 import { useOrders } from '@/store/orders';
@@ -19,6 +20,7 @@ import { useConfig } from '@/store/config';
 import { accountApi, remoteApiEnabled } from '@/api/runtime';
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision } from '@/api/order-api';
 import { protectedReadReady } from '@/lib/protected-read-ready';
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from '@/lib/remote-read-failure';
 import { foregroundReadAllowed } from '@/lib/foreground-read';
 import { navTo } from '@/lib/route';
 import { fmt } from '@/i18n/format';
@@ -36,6 +38,8 @@ import { uiLocale } from "@/i18n";
 const visibility = useDataVisibility();
 const app = useApp(), quest = useQuest(), orders = useOrders(), voucher = useVoucher(), config = useConfig(), copy = useAuditUiCopy();
 const expanded = ref(false), securityNeedsAction = ref(false), ordersReady = ref(false);
+const ordersReadFailed = ref(false);
+let ordersRetryAt = 0;
 const t = useT(), initialPending = ref(remoteApiEnabled);
 const locale = useLocaleStore(), now = useNow();
 const detailCopy = computed(() => homeActionsCopy[uiLocale(locale.code)]);
@@ -52,14 +56,37 @@ const rows = computed<HomeActionRow[]>(() => {
 });
 const shown = computed(() => expanded.value ? rows.value : rows.value.slice(0,3));
 async function refreshOrderActions() {
-  if (!remoteApiEnabled || !visible || !protectedReadReady(orders.currentAccountKey()) || !foregroundReadAllowed()) return;
+  if (!remoteApiEnabled || !visible || !protectedReadReady(orders.currentAccountKey())
+    || !foregroundReadAllowed() || Date.now() < ordersRetryAt) return;
   const epoch = app.accountBindingEpoch;
   const runtime = captureRuntimeRevision();
+  const current = () => visible && epoch === app.accountBindingEpoch && isCurrentRuntimeRevision(runtime);
   try {
     const batch = await runPassiveTabRead('orders', () => orders.refreshRemote());
-    if (visible && epoch === app.accountBindingEpoch && isCurrentRuntimeRevision(runtime) && batch?.isCurrent()) ordersReady.value = true;
-  } catch { /* Keep any previously loaded order snapshot. */ }
+    if (!current() || !batch?.isCurrent()) return;
+    ordersReady.value = true;
+    ordersReadFailed.value = false;
+    ordersRetryAt = 0;
+  } catch (cause) {
+    if (!current()) return;
+    if (isHttpReadRateLimit(cause)) ordersRetryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
+    if (isReadAuthorizationDenial(cause)) ordersReady.value = false;
+    ordersReadFailed.value = isTransientReadFailure(cause);
+  }
 }
+useAutoRecovery({
+  failed: () => ordersReadFailed.value,
+  retry: refreshOrderActions,
+  retryNotBefore: () => ordersRetryAt,
+  pullManagedByPage: true,
+});
+
+function clearOrderActions() {
+  ordersReady.value = false;
+  ordersReadFailed.value = false;
+  ordersRetryAt = 0;
+}
+
 async function refresh() {
   const request = ++generation, scope = passiveTabReadScope(false);
   if (!visible) return;
@@ -76,10 +103,8 @@ async function refresh() {
 onMounted(refresh);
 onShow(() => { visible = true; void refresh(); });
 onHide(() => { visible = false; generation++; });
-// A new catalog revision clears orders even when the signed-in account stays
-// the same. Refill the shared list through the same passive read on Home.
-const unsubscribeOrdersRevision = subscribeRuntimeRevision(() => {
-  ordersReady.value = false;
+const unsubscribeOrdersRevision = subscribeRuntimeRevision((_scope, reason) => {
+  if (reason === "authority") clearOrderActions();
   if (!remoteApiEnabled || !protectedReadReady(orders.currentAccountKey())) return;
   invalidatePassiveTabRead('orders');
   const binding = orders.currentAccountBindingRevision();
@@ -92,7 +117,13 @@ watch(foregroundReadAllowed, (allowed) => {
 });
 onUnmounted(() => { visible = false; generation++; unsubscribeOrdersRevision(); });
 defineExpose({ refresh });
-watch(() => [app.accountKey,app.accountBindingEpoch], () => { initialPending.value = remoteApiEnabled; securityNeedsAction.value = false; ordersReady.value = false; expanded.value = false; void refresh(); });
+watch(() => [app.accountKey,app.accountBindingEpoch], () => {
+  initialPending.value = remoteApiEnabled;
+  securityNeedsAction.value = false;
+  clearOrderActions();
+  expanded.value = false;
+  void refresh();
+});
 </script>
 <style scoped>
 .home-actions-skeleton > view { display:flex;align-items:center;gap:12px;min-height:64px;padding:12px 16px;box-sizing:border-box; }
