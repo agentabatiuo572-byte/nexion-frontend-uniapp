@@ -423,15 +423,17 @@ export const useNotifications = defineStore("notifications", () => {
           if (!remoteAccountEpoch.isCurrent(request)) return;
           // A refusal changed nothing: rows and cursors stay. Without a receipt the server may have cleared, and no read
           // can prove which rows it removed (a list read also runs retention; a kept row may since have been read). The
-          // current category's re-read replaces its head page and cursor; every other category drops its rows and is
-          // unconfirmed until it is entered and read. The clear itself is never sent again.
+          // current category keeps its rows and its re-read replaces its head page and cursor. Every other category loses,
+          // as on a receipt, the rows the clear would remove at this moment (read and not critical); its unread and critical
+          // rows stay, so its unread dot stays, and its next entry re-reads it. Rows a clear that did not run left on the
+          // server come back with that re-read. The clear itself is never sent again.
           if (!isAmbiguousOutcome(cause)) {
             if (owner()) commandError.value = NOTIFICATION_CLEAR_REJECTED;
             return false;
           }
           for (const key of Object.keys(pages.value) as NotificationFilter[]) {
             if (key === category.value) pages.value[key].rereadPending = true;
-            else pages.value[key] = emptyRemotePage();
+            else stripClearedRows(key);
           }
           if (owner()) {
             commandError.value = NOTIFICATION_CLEAR_UNKNOWN;
