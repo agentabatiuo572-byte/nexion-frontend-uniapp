@@ -2,7 +2,7 @@
   DepositRecordRow — one deposit in 最近充值 (top-up home) and 到账进度 (USDT address page). Moved from deposit-usdt-pane with
   every branch kept: bank rows always open the bills page; an on-chain row opens the transaction page only once credited;
   rows that open nothing carry a copy button on the id instead. Status follows 03 §3.8: pending (确认中, 未入账) warning,
-  credited success. A confirming row says only 「确认中」: the server reports 0 confirmations until credit, so no n/total and
+  credited success, reversed (已撤销) error, returned neutral. A confirming row says only 「确认中」: the server reports 0 confirmations until credit, so no n/total and
   no track. A row below the minimum says 「未入账」 and adds a line under it: the reason and 「联系客服 ›」.
   The caller puts rows in a .dep-rows card (rows are separated by a 1px line).
 -->
@@ -80,7 +80,8 @@ const state = computed(() => {
 const stateTone = computed(() => {
   const s = props.record.status;
   if (s === "credited") return "success";
-  if (s === "returned" || s === "reorg_reversed") return "muted";
+  if (s === "reorg_reversed") return "danger";
+  if (s === "returned") return "muted";
   return "warning";
 });
 const note = computed(() => {
@@ -142,7 +143,9 @@ function goSupport() {
 .dep-row__state { display: block; margin-top: 2px; font: 400 12px/16px var(--font-v5); white-space: nowrap; }
 .dep-row__state--success { color: var(--v5-success-ink); }
 .dep-row__state--warning { color: var(--v5-warning-ink); }
-.dep-row__state--muted { color: var(--v5-ink-4); }
+.dep-row__state--danger { color: var(--v5-danger); }
+/* Neutral status is read, so it takes the helper ink, not the disabled ink-4 (01 §1.1.1). */
+.dep-row__state--muted { color: var(--v5-ink-3); }
 /* Below the minimum: the reason and the support link on their own line under the row, aligned with the title. */
 .dep-row--foot { flex-wrap: wrap; row-gap: 0; }
 .dep-row__foot { flex: none; width: calc(100% - 52px); display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 -4px 52px; }

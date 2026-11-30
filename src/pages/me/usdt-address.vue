@@ -22,6 +22,9 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></svg>
               <text>{{ t.topupChrome.creditPausedNote }}</text>
             </view>
+            <!-- 「返回继续支付」 holds the bar, so support stays with the note; otherwise the bar itself is 联系客服 (04 §4.4). On the
+                 ticket surface, not inside the warning fill, where ink-3 falls just under 4.5:1 in dark (01 §1.1.1). -->
+            <view v-if="creditPaused && funded" class="ua-warn-link"><NxButton variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" /></view>
           </template>
           <template #state>
             <view class="ua-state" role="status">
@@ -33,7 +36,7 @@
               </view>
               <text class="ua-state__t">{{ stateTitle }}</text>
               <text class="ua-state__d">{{ stateDesc }}</text>
-              <NxButton v-if="addrState === 'paused' && !otherNetworkOpen" class="ua-state__link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" />
+              <NxButton v-if="(addrState === 'paused' && !otherNetworkOpen) || (addrState === 'verify' && funded)" class="ua-state__link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" />
             </view>
           </template>
         </DepositAddressTicket>
@@ -140,6 +143,8 @@ const context = ref("");
 // The home's purchase / order / trial return: the banner, and 「返回继续支付」 once the balance covers it.
 const topupReturn = useTopupReturn();
 const { orderFunded, trialFunded, returningToTrial, backToOrder } = topupReturn;
+// 「返回继续支付」 takes the bar: needs-review and credit-paused then keep 联系客服 as a link in their block.
+const funded = computed(() => orderFunded.value || trialFunded.value);
 const locale = useLocaleStore();
 const payCopy = computed(() => purchasePaymentCopy(locale.code));
 const networkPageHref = computed(() => withTopupContext("/pages/me/usdt-topup", context.value));
@@ -381,6 +386,7 @@ function goSupport() { void navTo("/pages/support/messages"); }
 [data-theme="light"] .ua-warn { background: color-mix(in srgb, var(--v5-warning) 6%, var(--v5-surface)); }
 .ua-warn > svg, .ua-warn > .nx-native-svg { flex: none; margin-top: 1px; }
 .ua-warn > text { min-width: 0; }
+.ua-warn-link { display: flex; justify-content: flex-end; margin-top: 12px; }
 .ua-warn--in { margin-top: 14px; }
 .ua-sec { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: var(--ui-space-section-gap, 32px) 0 12px; }
 .ua-sec__t { color: var(--v5-ink); font: var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); white-space: nowrap; }

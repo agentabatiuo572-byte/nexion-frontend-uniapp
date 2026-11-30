@@ -20,7 +20,7 @@
         </NxResultHead>
       </view>
 
-      <view v-else class="usdt-net-body">
+      <view v-else class="usdt-net-body" :class="{ 'usdt-net-body--bar': orderFunded || trialFunded }">
         <text class="usdt-net-sec">{{ t.topupFlow.netTitle }}</text>
         <text class="usdt-net-lead">{{ t.topupFlow.netLead }}</text>
 
@@ -67,8 +67,12 @@
       @submit="submitGate" @cancel="closeGate" />
 
     <template #pageFixed>
+      <!-- Balance covers the order or the trial purchase: the home's 「返回继续支付」, as on the address page (04.0 悬浮按钮). -->
+      <view v-if="orderFunded || trialFunded" class="usdt-net-bar nx-glass-bar">
+        <NxButton class="usdt-net-bar__btn" variant="primary" :label="payCopy.backToPay" :busy="returningToTrial" @click="backToOrder" />
+      </view>
       <!-- With no network open the page's way on sits in the thumb zone (04.0): the bank card, or support when that is off too. -->
-      <view v-if="closed" class="usdt-net-bar nx-glass-bar">
+      <view v-else-if="closed" class="usdt-net-bar nx-glass-bar">
         <NxButton class="usdt-net-bar__btn" variant="primary" :label="bankAvailable ? t.topupChrome.useBankInstead : t.help.contactSupport" @click="bankAvailable ? useBank() : goSupport()" />
       </view>
     </template>
@@ -88,6 +92,8 @@ import UsdtNetworkTile from "@/components/me/usdt-network-tile.vue";
 import TopupAddressGate from "@/components/me/topup-address-gate.vue";
 import TopupOrderBanner from "@/components/me/topup-order-banner.vue";
 import { useTopupReturn } from "@/composables/use-topup-return";
+import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
+import { useLocaleStore } from "@/store/locale";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { cregisDepositApi, fundsServerEnabled, sessionVault } from "@/api/runtime";
 import type { CregisNetworkPolicy } from "@/api/cregis-deposit-api";
@@ -106,6 +112,9 @@ const app = useApp();
 // The home's purchase / order / trial context, handed on to the address page, the guide and the bank channel.
 const context = ref("");
 const topupReturn = useTopupReturn();
+const { orderFunded, trialFunded, returningToTrial, backToOrder } = topupReturn;
+const locale = useLocaleStore();
+const payCopy = computed(() => purchasePaymentCopy(locale.code));
 onLoad((query) => {
   context.value = topupContextQuery(query);
   const params = new URLSearchParams(context.value);
@@ -233,6 +242,8 @@ function useBank() { openTopupBank(context.value); }
 <style scoped>
 .usdt-net-page { color: var(--v5-ink); }
 .usdt-net-body { padding: 0 var(--ui-space-page-x, 16px) 40px; }
+/* Content clears the floating 「返回继续支付」 (04.0: 48 + 22 + 16). */
+.usdt-net-body--bar { padding-bottom: calc(48px + var(--nx-tray-bottom, 22px) + 16px); }
 .usdt-net-sec { display: block; margin-top: 4px; color: var(--v5-ink); font: var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); }
 .usdt-net-lead { display: block; margin: 4px 0 12px; color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .usdt-net-card { overflow: hidden; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
