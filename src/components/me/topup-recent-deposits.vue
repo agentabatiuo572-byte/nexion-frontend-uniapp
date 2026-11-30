@@ -77,7 +77,7 @@ async function refreshChain(): Promise<void> {
     chainFailed.value = false;
     chainRecords.value = rows;
     const credited = rows.filter((row) => row.status === "credited").map((row) => row.depositId);
-    if (creditedSeen && credited.some((id) => !creditedSeen!.has(id))) refreshWalletAfterCredit();
+    if (creditedSeen && credited.some((id) => !creditedSeen!.has(id))) void refreshWalletAfterCredit();
     creditedSeen = new Set(credited);
     nextPollAt = Date.now() + 30_000 + Math.floor(Math.random() * 15_001);
   } catch (cause) {

@@ -5839,6 +5839,7 @@ export const fil: Messages = {
     consent: "Naiintindihan ko ang mga nasa itaas",
     getAddr: "Kunin ang address ng deposit",
     gateUnknown: "Hindi pa makumpirma ang address",
+    gateFactsFailed: "Hindi pa ma-load ang impormasyon ng network, awtomatikong sinusubukang muli",
     getAgain: "Subukan muli",
     currentNet: "Kasalukuyang network",
     addressWarn: "USDT lang sa {network} network ang tinatanggap. Kapag mali ang network o asset, walang garantiyang papasok o mababawi ito.",

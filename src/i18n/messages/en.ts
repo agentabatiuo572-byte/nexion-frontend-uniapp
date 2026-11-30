@@ -5609,6 +5609,7 @@ openSeaErrorPool: {
     consent: "I understand the above",
     getAddr: "Get deposit address",
     gateUnknown: "Can't confirm the address right now",
+    gateFactsFailed: "Network details can't load right now. Retrying automatically.",
     getAgain: "Try again",
     currentNet: "Current network",
     addressWarn: "Send only USDT via the {network} network. With the wrong network or asset, credit or recovery isn't guaranteed.",

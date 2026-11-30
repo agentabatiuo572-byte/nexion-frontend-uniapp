@@ -93,15 +93,15 @@
       <!-- Where to send (11b): the same ticket as the address page — current network, QR, the full address filling each line
            beside its copy button (03 §3.6.1), the three facts. No QR or copy unless the address can take deposits (plan C.3). -->
       <template v-else-if="!covered">
-        <DepositAddressTicket v-if="address.state === 'ready'" class="out-ticket" :network="network" :address="address.address" state="ready"
-          :min-deposit="read.minDepositUsdt" :fee="read.depositFeeUsdt" :confirmations="policy?.confirmations ?? null" />
+        <DepositAddressTicket v-if="addrShown.state === 'ready'" class="out-ticket" :network="network" :address="addrShown.address" state="ready"
+          :min-deposit="policy?.minDepositUsdtExact ?? null" :fee="policy?.feeUsdtExact ?? null" :confirmations="policy?.confirmations ?? null" />
         <view v-else class="out-card out-addr">
           <view class="out-addr__top"><text class="out-addr__t">{{ copy.addrTitle }}</text><NxTag :label="network" /></view>
           <view class="out-state out-state--inline" role="status">
-            <view class="out-state__ic" :class="{ 'is-warn': address.state === 'paused' || address.state === 'error' }" aria-hidden="true">
-              <svg v-if="address.state === 'preparing'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
-              <svg v-else-if="address.state === 'paused'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M10 9v6M14 9v6" /></svg>
-              <svg v-else-if="address.state === 'verify'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="M12 8v4M12 16h.01" /></svg>
+            <view class="out-state__ic" :class="{ 'is-warn': addrShown.state === 'paused' || addrShown.state === 'error' }" aria-hidden="true">
+              <svg v-if="addrShown.state === 'preparing'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+              <svg v-else-if="addrShown.state === 'paused'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M10 9v6M14 9v6" /></svg>
+              <svg v-else-if="addrShown.state === 'verify'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="M12 8v4M12 16h.01" /></svg>
               <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
             </view>
             <text class="out-state__t">{{ addressCopy.title }}</text>
@@ -130,8 +130,8 @@
       </template>
     </template>
 
-    <TopupAddressGate :open="gateOpen" :network="network" :min-deposit="read?.minDepositUsdt ?? policy?.minDepositUsdtExact ?? null"
-      :fee="read?.depositFeeUsdt ?? policy?.feeUsdtExact ?? null" :confirmations="policyFailed ? null : policy?.confirmations ?? null" :facts-ready="gateFactsReady"
+    <TopupAddressGate :open="gateOpen" :network="network" :min-deposit="policyFailed ? null : policy?.minDepositUsdtExact ?? null"
+      :fee="policyFailed ? null : policy?.feeUsdtExact ?? null" :confirmations="policyFailed ? null : policy?.confirmations ?? null" :facts-ready="gateFactsReady"
       v-model:checked="gateChecked" :busy="gateBusy" :unknown="gateUnknown" @submit="submitGate" @cancel="closeGate" />
     <DepositRulesDialog :open="rulesOpen" :policy="policy" :networks="openNetworks" @confirm="rulesOpen = false" @close="rulesOpen = false" @support="supportFromRules" />
   </view>
@@ -200,8 +200,9 @@ function readConsent() { consent.value = sessionReady.value ? readAddressConsent
 const agreed = computed(() => !!consent.value);
 // The confirm answered paused or needs-review: nothing is recorded, but the answer stays on screen until the page reads again.
 const gateAnswered = ref(false);
-// The not-yet-fetched card (11a) gives way once the device has agreed or the confirm has answered.
-const addressObtained = computed(() => agreed.value || gateAnswered.value);
+// The not-yet-fetched card (11a) gives way once the device has agreed or the confirm has answered, and to the paused
+// state while the policy closes this network (N02).
+const addressObtained = computed(() => agreed.value || gateAnswered.value || networkClosed.value);
 const gateOpen = ref(false);
 const gateChecked = ref(false);
 // Busy while the address request runs (the confirm stays locked); unknown after a timeout or a lost reply (07b:
@@ -230,6 +231,8 @@ const now = ref(Date.now());
 const deadline = computed(() => read.value?.deadlineAt ? Date.parse(read.value.deadlineAt) : null);
 let deadlineReadAt: number | null = null;
 
+// What the address card shows: paused while the last policy read closes this network, whatever the address read said.
+const addrShown = computed<AddressView>(() => networkClosed.value ? { state: "paused", address: "" } : address.value);
 function resetAddress() {
   address.value = { state: "preparing", address: "" };
   gateAnswered.value = false;
@@ -280,16 +283,20 @@ function refresh(): Promise<void> {
     if (!transferring) resetAddress();
     readConsent();
     await Promise.all([
-      transferring && agreed.value && address.value.state !== "verify" ? refreshAddress() : undefined,
+      transferring ? refreshAddress() : undefined,
       orderTopupPayable(facts) ? refreshHistory() : undefined,
     ]);
 
-    // The agreed network's address and the read-only policy together (review R03): a policy that no longer opens this
-    // network takes the QR down; a paused reply reads the policy again.
+    // The network's read-only policy first, with every read while the order takes a transfer (review R02, R03, N02): it
+    // gives the confirm's facts, and a policy known to close this network takes the QR down and stops the address reads
+    // (agreed or not, the page then offers only 返回订单). Only an agreed network's address is read after it; a read that
+    // fails leaves the policy unknown, which does not stop the agreed read. A paused reply reads the policy again.
     async function refreshAddress() {
-      const [reply] = await Promise.all([requestDepositAddress(account, network), loadPolicy()]);
+      await loadPolicy();
+      if (!current() || networkClosed.value || !agreed.value || address.value.state === "verify") return;
+      const reply = await requestDepositAddress(account, network);
       if (!current() || !orderTopupPayable(facts)) return;
-      address.value = networkClosed.value ? { state: "paused", address: "" } : addressView(reply);
+      address.value = addressView(reply);
       if (reply.kind === "paused") void loadPolicy();
     }
 
@@ -323,7 +330,7 @@ function refresh(): Promise<void> {
     if (!current()) return;
     inFlight = null;
     // Before the device has agreed nothing reads the address, so the 准备中 pace only applies once it has.
-    const preparing = view.value === "waiting" && agreed.value && address.value.state === "preparing";
+    const preparing = view.value === "waiting" && agreed.value && addrShown.value.state === "preparing";
     nextReadAt = Date.now() + (preparing ? 5_000 + Math.random() * 5_000
       : confirmingSeen && view.value === "waiting" ? 10_000 : 30_000 + Math.random() * 15_000);
     if (deadline.value !== null && Date.now() >= deadline.value && deadlineReadAt !== deadline.value) tick();
@@ -359,7 +366,7 @@ watch(active, (vis, _, onCleanup) => {
   if (vis) onCleanup(registerActivePageRefresh(refresh, "pages/me/wallet-topup"));
 }, { immediate: true });
 onBeforeUnmount(invalidate);
-const failed = () => orderFailed.value || historyFailed.value || view.value === "waiting" && address.value.state === "error";
+const failed = () => orderFailed.value || historyFailed.value || view.value === "waiting" && addrShown.value.state === "error";
 function tick() {
   now.value = Date.now();
   if (!readingAllowed()) return;
@@ -463,9 +470,9 @@ const fillPct = computed(() => {
 const paidAtLabel = computed(() => read.value?.paidAt ? walletBillTimeLabel(Date.parse(read.value.paidAt), locale.code) : "—");
 const addressCopy = computed(() => {
   const c = copy.value;
-  if (address.value.state === "preparing") return { title: c.addrPreparingTitle, body: c.addrPreparing };
-  if (address.value.state === "paused") return { title: fill(c.addrPausedTitle, { network: props.network }), body: c.addrPausedOrder };
-  if (address.value.state === "verify") return { title: t.value.topupFlow.verifyTitle, body: t.value.topupFlow.verifyDesc };
+  if (addrShown.value.state === "preparing") return { title: c.addrPreparingTitle, body: c.addrPreparing };
+  if (addrShown.value.state === "paused") return { title: fill(c.addrPausedTitle, { network: props.network }), body: c.addrPausedOrder };
+  if (addrShown.value.state === "verify") return { title: t.value.topupFlow.verifyTitle, body: t.value.topupFlow.verifyDesc };
   return { title: c.addrErrorTitle, body: c.addrError };
 });
 function copyText(value: string, done: string) {
@@ -499,35 +506,43 @@ const policies = ref<CregisNetworkPolicy[]>([]);
 const policy = computed(() => policies.value.find((row) => row.enabled && row.network === props.network) ?? null);
 const openNetworks = computed(() => policies.value.filter((row) => row.enabled).map((row) => row.network));
 const policyFailed = ref(false);
-let policyReading = false;
-// Read once the page shows, with every read of the agreed network's address (R03) and before the first request (R02).
-const networkClosed = computed(() => !policyFailed.value && policies.value.length > 0 && !policy.value);
-async function loadPolicy(): Promise<void> {
-  if (!readingAllowed() || policyReading) return;
+// Read once the page shows, with every order read while it takes a transfer (R03, N02) and before the first request (R02).
+// A caller waits for a read already on its way instead of passing on the rows it had.
+let policyInFlight: Promise<void> | null = null;
+// The last policy read that answered no longer opens this network (a later failed read keeps that answer, 03 §3.4).
+const networkClosed = computed(() => policies.value.length > 0 && !policy.value);
+function loadPolicy(): Promise<void> {
+  if (!readingAllowed()) return Promise.resolve();
+  if (policyInFlight) return policyInFlight;
   const run = generation;
-  policyReading = true;
-  try {
-    const rows = await cregisDepositApi.policy();
+  const reading: Promise<void> = cregisDepositApi.policy().then((rows) => {
     if (run !== generation || !readingAllowed()) return;
     policies.value = rows;
     policyFailed.value = false;
-  } catch {
+  }, () => {
     if (run === generation) policyFailed.value = true;
-  } finally {
-    policyReading = false;
-  }
+  }).finally(() => { if (policyInFlight === reading) policyInFlight = null; });
+  policyInFlight = reading;
+  return reading;
 }
-// The confirm's facts: the order read's minimum and fee (fresh with each order read), the policy's confirmations; any of
-// them unknown keeps the primary disabled while the reads recover by themselves.
-const gateFactsKey = computed(() => policyFailed.value ? null
-  : depositFactsKey(read.value?.minDepositUsdt ?? policy.value?.minDepositUsdtExact, read.value?.depositFeeUsdt ?? policy.value?.feeUsdtExact, policy.value?.confirmations));
+// The confirm's three facts are the selected network's current policy (review R02); the order read only decides payable,
+// the shortfall and the suggestion. The order read carries the minimum and fee of the policy it was answered under: when
+// they differ from the policy read, the two straddle a configuration change and both are read again before the facts
+// count as known.
+const snapshotsAgree = computed(() => !read.value || !policy.value
+  || Number(read.value.minDepositUsdt) === Number(policy.value.minDepositUsdtExact) && Number(read.value.depositFeeUsdt) === Number(policy.value.feeUsdtExact));
+const gateFactsKey = computed(() => policyFailed.value || !policy.value || !snapshotsAgree.value ? null
+  : depositFactsKey(policy.value.minDepositUsdtExact, policy.value.feeUsdtExact, policy.value.confirmations));
 const gateFactsReady = computed(() => gateFactsKey.value !== null);
 watch(readingAllowed, (allowed) => { if (allowed && !policies.value.length) void loadPolicy(); }, { immediate: true });
-useAutoRecovery({ failed: () => readingAllowed() && !policyReading && policyFailed.value, retry: loadPolicy, active, repeatMs: 30_000 });
+useAutoRecovery({
+  failed: () => readingAllowed() && !policyInFlight && (policyFailed.value || view.value === "waiting" && !snapshotsAgree.value),
+  retry: () => snapshotsAgree.value ? loadPolicy() : Promise.all([refresh(), loadPolicy()]), active, repeatMs: 30_000,
+});
 
 // ── Getting the address (04 §4.4 为订单充值同样先弹这个确认框) ──
 function openGate() {
-  if (view.value !== "waiting") return;
+  if (view.value !== "waiting" || networkClosed.value) return;
   gateChecked.value = false;
   gateUnknown.value = false;
   gateFacts = gateFactsKey.value;
@@ -541,11 +556,15 @@ async function submitGate() {
   // Read the order again before the first request (review R01): one already in flight may predate the tap, so a fresh read
   // follows it; the network's policy is read with it (R02).
   if (inFlight) await inFlight;
+  if (policyInFlight) await policyInFlight;
   await Promise.all([refresh(), loadPolicy()]);
+  // The order and the policy read across a configuration change: read both once more before deciding.
+  if (run === gateRun && !snapshotsAgree.value) await Promise.all([refresh(), loadPolicy()]);
   if (run !== gateRun) return;
   const r = read.value;
-  if (!readingAllowed() || view.value !== "waiting" || !r || !orderTopupPayable(r) || !hasUsdt(r.shortfallUsdt)) {
-    // The order's latest state takes over (paid, closed, covered, another payment, deadline, unreadable): no request.
+  if (!readingAllowed() || view.value !== "waiting" || networkClosed.value || !r || !orderTopupPayable(r) || !hasUsdt(r.shortfallUsdt)) {
+    // The order's latest state takes over (paid, closed, covered, another payment, deadline, unreadable), or the network
+  // closed (N02): no request.
     closeGate();
     return;
   }
@@ -577,6 +596,15 @@ async function submitGate() {
 // Paid, closed, blocked, past the deadline or covered takes over (review F3): the confirm and its way to the address step
 // aside, and a reply still on its way is not shown.
 watch(view, (next) => { if (next !== "waiting") closeGate(); });
+// The network closes while the confirm is open (N02): the confirm closes and the page shows the order's paused state.
+watch(networkClosed, (closed) => { if (closed) closeGate(); });
+// Facts that change or become known while the confirm waits for a tick replace the shown ones and ask for a new tick
+// (review R02); a submit in progress handles its own re-read.
+watch(gateFactsKey, (key) => {
+  if (!gateOpen.value || gateBusy.value || key === null || key === gateFacts) return;
+  gateFacts = key;
+  gateChecked.value = false;
+});
 const rulesOpen = ref(false);
 function supportFromRules() {
   rulesOpen.value = false;
@@ -588,10 +616,11 @@ const barAction = computed(() => {
   const c = copy.value;
   switch (view.value) {
     case "waiting":
+      // The network is fixed by the order: a pause, or a policy known to close it before any fetch (N02), leads back to the
+      // order, not to another network (04 §4.4).
+      if (addrShown.value.state === "paused" && addressObtained.value) return { label: c.returnOrder, enabled: true, note: "", run: () => emit("return-order") };
       if (!addressObtained.value) return { label: t.value.topupFlow.getAddr, enabled: true, note: "", run: openGate };
-      // The network is fixed by the order: a pause leads back to the order, not to another network (04 §4.4).
-      if (address.value.state === "paused") return { label: c.returnOrder, enabled: true, note: "", run: () => emit("return-order") };
-      if (address.value.state === "verify") return { label: c.support, enabled: true, note: "", run: () => emit("support") };
+      if (addrShown.value.state === "verify") return { label: c.support, enabled: true, note: "", run: () => emit("support") };
       return { label: c.goPay, enabled: false, note: c.payWhenEnough, run: () => {} };
     case "covered": return { label: c.goPay, enabled: true, note: c.payReady, run: pay };
     case "open-intent": return { label: read.value?.openIntent?.paymentAllowed ? c.openIntent : c.openIntentView, enabled: true, note: "", run: openIntent };

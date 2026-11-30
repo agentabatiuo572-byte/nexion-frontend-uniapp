@@ -5518,6 +5518,7 @@ openSeaErrorPool: {
     consent: "我已了解以上说明",
     getAddr: "获取充值地址",
     gateUnknown: "暂时无法确认地址",
+    gateFactsFailed: "网络信息暂时无法加载，正在自动重试",
     getAgain: "重新获取",
     currentNet: "当前网络",
     addressWarn: "仅支持通过 {network} 网络转入 USDT。转错网络或币种，无法保证入账或找回。",

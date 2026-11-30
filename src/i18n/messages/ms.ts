@@ -5839,6 +5839,7 @@ export const ms: Messages = {
     consent: "Saya faham maklumat di atas",
     getAddr: "Dapatkan alamat deposit",
     gateUnknown: "Alamat belum dapat disahkan buat masa ini",
+    gateFactsFailed: "Maklumat rangkaian belum dapat dimuatkan, mencuba semula secara automatik",
     getAgain: "Cuba lagi",
     currentNet: "Rangkaian semasa",
     addressWarn: "Hanya USDT melalui rangkaian {network} disokong. Jika rangkaian atau aset salah, kredit atau pemulihan tidak dijamin.",

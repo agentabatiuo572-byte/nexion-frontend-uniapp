@@ -162,28 +162,30 @@ const otherNetworkOpen = computed(() => openNetworks.value.some((name) => name !
 const networkClosed = computed(() => policyRead.value && !policy.value);
 // A failed read leaves the facts at 「—」 and hides 充值说明 until a retry succeeds (03 §3.4, §3.5.2).
 const policyFailed = ref(false);
-let policyReading = false;
 // Reads run only while this page is shown and the App is in the foreground; a reply that arrives after the page was hidden,
 // the App went to the background or the account changed is dropped (review R06; the shared signal in foreground-read.ts).
 let pageGen = 0;
 let pageVisible = true;
 const live = () => pageVisible && foregroundReadAllowed();
-async function loadPolicy(): Promise<void> {
-  if (!sessionReady.value || policyReading || !live()) return;
+// A read already on its way for this showing is shared (the address read waits for it); one from before a hide belongs to
+// an old generation and neither blocks nor delays the read of this showing.
+let policyInFlight: { gen: number; read: Promise<void> } | null = null;
+const policyReading = () => policyInFlight?.gen === pageGen;
+function loadPolicy(): Promise<void> {
+  if (!sessionReady.value || !live()) return Promise.resolve();
+  if (policyInFlight?.gen === pageGen) return policyInFlight.read;
   const account = app.accountKey;
   const gen = pageGen;
-  policyReading = true;
-  try {
-    const rows = await cregisDepositApi.policy();
-    if (account !== app.accountKey || gen !== pageGen) return;
+  const read: Promise<void> = cregisDepositApi.policy().then((rows) => {
+    if (account !== app.accountKey || gen !== pageGen || !live()) return;
     policies.value = rows;
     policyRead.value = true;
     policyFailed.value = false;
-  } catch {
+  }, () => {
     if (account === app.accountKey && gen === pageGen) policyFailed.value = true;
-  } finally {
-    policyReading = false;
-  }
+  }).finally(() => { if (policyInFlight?.read === read) policyInFlight = null; });
+  policyInFlight = { gen, read };
+  return read;
 }
 
 // ── Address (GET /api/deposits/address, only for an agreed network) ──
@@ -192,7 +194,8 @@ const addrState = ref<AddrState>("loading");
 const address = ref("");
 const creditPaused = ref(false);
 const snapshot = ref<{ min?: string | number; fee?: string | number; confirmations?: number }>({});
-let addrReading = false;
+let addrReadingGen = -1;
+const addrReading = () => addrReadingGen === pageGen;
 let nextAddrAt = 0;
 function applyReply(reply: AddressReply): void {
   if (reply.kind === "ready") {
@@ -214,26 +217,31 @@ function applyReply(reply: AddressReply): void {
     : addrState.value === "ready" || addrState.value === "paused" ? Date.now() + 30_000 + Math.random() * 15_000
     : Number.POSITIVE_INFINITY;
 }
-// The agreed network's address and the read-only policy are read together (review R03): a policy that closed the network
-// takes the address down before a reply can show it again, and a paused reply reads the policy for its way out.
+// The read-only policy first, then the agreed network's address (review R03): a policy known to close the network takes
+// the address and QR down and no address is read; the policy is then read again at the paused pace for the network to
+// reopen. A policy read that fails leaves it unknown and the agreed address is still read. A paused reply reads the policy
+// again for its way out. A reply for an older showing, another account or a backgrounded App is dropped (review R06).
 async function loadAddress(): Promise<void> {
   const net = network.value;
-  if (!net || !consented() || !live() || addrReading || networkClosed.value || addrState.value === "verify") return;
+  if (!net || !consented() || !live() || addrReading() || addrState.value === "verify") return;
   const account = app.accountKey;
   const gen = pageGen;
-  addrReading = true;
+  const stale = () => account !== app.accountKey || net !== network.value || gen !== pageGen;
+  addrReadingGen = gen;
   nextAddrAt = Number.POSITIVE_INFINITY;
   try {
-    const [reply] = await Promise.all([requestDepositAddress(account, net), loadPolicy()]);
-    if (account !== app.accountKey || net !== network.value || gen !== pageGen) {
-      if (nextAddrAt === Number.POSITIVE_INFINITY) nextAddrAt = 0;
-      return;
-    }
-    if (networkClosed.value) return;
+    await loadPolicy();
+    if (stale()) return;
+    if (!live()) { nextAddrAt = 0; return; }
+    if (networkClosed.value) { nextAddrAt = Date.now() + 30_000 + Math.random() * 15_000; return; }
+    const reply = await requestDepositAddress(account, net);
+    if (stale()) return;
+    if (!live()) { nextAddrAt = 0; return; }
+    if (networkClosed.value) { nextAddrAt = Date.now() + 30_000 + Math.random() * 15_000; return; }
     applyReply(reply);
     if (reply.kind === "paused") void loadPolicy();
   } finally {
-    addrReading = false;
+    if (addrReadingGen === gen) addrReadingGen = -1;
   }
 }
 watch(networkClosed, (closed) => {
@@ -250,7 +258,8 @@ watch(networkClosed, (closed) => {
 // ── 到账进度: this network's on-chain deposits, newest first, at most three ──
 const allRecords = ref<DepositListRecord[]>([]);
 const progressState = ref<"loading" | "failed" | "ready">("loading");
-let recordsReading = false;
+let recordsReadingGen = -1;
+const recordsReading = () => recordsReadingGen === pageGen;
 let nextRecordsAt = 0;
 // Credited deposits already seen on this page; null until the first read, so what was credited before the page opened
 // never toasts.
@@ -259,11 +268,11 @@ const channel = computed(() => network.value === "ERC20" ? "usdt-erc20" : "usdt-
 const records = computed(() => allRecords.value.filter((row) => row.channel === channel.value)
   .sort((a, b) => b.createdAt - a.createdAt).slice(0, 3));
 async function loadRecords(): Promise<void> {
-  if (!sessionReady.value || !live() || recordsReading || addrState.value !== "ready") return;
+  if (!sessionReady.value || !live() || recordsReading() || addrState.value !== "ready") return;
   const account = app.accountKey;
   const net = channel.value;
   const gen = pageGen;
-  recordsReading = true;
+  recordsReadingGen = gen;
   nextRecordsAt = Number.POSITIVE_INFINITY;
   try {
     const rows = chainDepositRecords(await cregisDepositApi.list());
@@ -278,11 +287,15 @@ async function loadRecords(): Promise<void> {
   } catch {
     if (account === app.accountKey && gen === pageGen && progressState.value !== "ready") progressState.value = "failed";
   } finally {
-    recordsReading = false;
-    // About 10 s while any read deposit on this network is confirming (not only the three shown), otherwise the current
-    // 30–45 s (04 §4.4 到账进度; review R05).
-    const confirming = allRecords.value.some((row) => row.channel === net && row.status === "confirming");
-    nextRecordsAt = Date.now() + (confirming ? 10_000 : 30_000 + Math.random() * 15_000);
+    // Only the read of this showing schedules the next one (review R06): a reply dropped after a hide leaves the immediate
+    // read of the next show in place; one dropped in the background reads again as soon as the App is back.
+    if (recordsReadingGen === gen) {
+      recordsReadingGen = -1;
+      // About 10 s while any read deposit on this network is confirming (not only the three shown), otherwise the current
+      // 30–45 s (04 §4.4 到账进度; review R05).
+      const confirming = allRecords.value.some((row) => row.channel === net && row.status === "confirming");
+      nextRecordsAt = !live() ? 0 : Date.now() + (confirming ? 10_000 : 30_000 + Math.random() * 15_000);
+    }
   }
 }
 
@@ -326,6 +339,12 @@ onShow(() => {
   void loadPolicy();
 });
 onHide(() => { pageVisible = false; pageGen++; });
+// The App back in the foreground while this page shows reads at once, as a show does.
+watch(foregroundReadAllowed, (allowed) => {
+  if (!allowed || !pageVisible) return;
+  if (addrState.value !== "verify" && addrState.value !== "failed") nextAddrAt = 0;
+  nextRecordsAt = 0;
+});
 function tick() {
   if (!sessionReady.value || !network.value || !foregroundReadAllowed()) return;
   // Opened without an agreement for this account and network (and no reply from the confirm): the network page asks first.
@@ -343,9 +362,9 @@ function tick() {
 useVisibleInterval(tick, 1000, () => sessionReady.value && !!network.value);
 watch(addrState, (state) => { if (state === "ready") void loadRecords(); });
 
-useAutoRecovery({ failed: () => sessionReady.value && !policyReading && policyFailed.value, retry: loadPolicy, repeatMs: 30_000 });
-useAutoRecovery({ failed: () => sessionReady.value && !addrReading && addrState.value === "failed", retry: loadAddress, repeatMs: 30_000 });
-useAutoRecovery({ failed: () => sessionReady.value && !recordsReading && addrState.value === "ready" && progressState.value === "failed", retry: loadRecords, repeatMs: 30_000 });
+useAutoRecovery({ failed: () => sessionReady.value && !policyReading() && policyFailed.value, retry: loadPolicy, repeatMs: 30_000 });
+useAutoRecovery({ failed: () => sessionReady.value && !addrReading() && addrState.value === "failed", retry: loadAddress, repeatMs: 30_000 });
+useAutoRecovery({ failed: () => sessionReady.value && !recordsReading() && addrState.value === "ready" && progressState.value === "failed", retry: loadRecords, repeatMs: 30_000 });
 
 // The ticket's facts follow the latest policy read; the address reply's own facts only until a policy is read (review R03).
 const facts = computed(() => ({

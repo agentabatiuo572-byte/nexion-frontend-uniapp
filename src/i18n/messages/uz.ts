@@ -5839,6 +5839,7 @@ export const uz: Messages = {
     consent: "Yuqoridagilar bilan tanishdim",
     getAddr: "Toʻldirish manzilini olish",
     gateUnknown: "Manzilni hozircha tasdiqlab boʻlmadi",
+    gateFactsFailed: "Tarmoq maʼlumotlari hozircha yuklanmadi, avtomatik qayta urinilmoqda",
     getAgain: "Qayta olish",
     currentNet: "Joriy tarmoq",
     addressWarn: "Faqat {network} tarmogʻi orqali USDT qabul qilinadi. Tarmoq yoki aktiv xato boʻlsa, tushishi yoki qaytarilishi kafolatlanmaydi.",

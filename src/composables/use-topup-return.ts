@@ -12,6 +12,8 @@ import { useDeposits } from "@/store/deposits";
 import { toast } from "@/store/ui";
 import { useT } from "@/i18n/use-t";
 import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { creditWalletPending, refreshWalletAfterCredit } from "@/lib/usdt-address-access";
 
 /**
  * The top-up home's purchase / order / trial return: what the banner says (still short, covered, the order's countdown) and
@@ -124,9 +126,11 @@ export function useTopupReturn() {
   async function backToOrder() {
     const target = trialReturn.value;
     if (target) {
-      if (!trialFunded.value || returningToTrial.value) return;
-      // From a USDT sub-page the home under it forwards, so its unload keeps the trial record (patch ND4).
-      if (returnThroughTopupHome()) return;
+      if (returningToTrial.value) return;
+      // From a USDT sub-page that read the return as funded, the home under it forwards, so its unload keeps the trial
+      // record (patch ND4). The home itself (or a sub-page with no home under it) judges on a fresh read of the trial
+      // quote and the wallet below, never on what it read before it was hidden (review N01).
+      if (trialFunded.value && returnThroughTopupHome(target.id)) return;
       const scope = trialFundingScope.value;
       returningToTrial.value = true;
       try {
@@ -152,6 +156,10 @@ export function useTopupReturn() {
   useVisibleInterval(() => { void nextTick(refreshTrialFunding); }, 10_000, () => !!trialFundingScope.value);
   watch(() => dep.records.filter(record => record.status === "credited").map(record => record.depositId).join("|"),
     () => { void refreshTrialFunding(); });
+  // A wallet read after a detected credit that failed is read again while a top-up page shows, until one succeeds
+  // (review N05); the credited toast was already shown once and is not repeated.
+  useAutoRecovery({ failed: () => creditWalletPending.value !== null && creditWalletPending.value === app.accountKey,
+    retry: refreshWalletAfterCredit, repeatMs: 30_000 });
 
   return {
     load, sessionReady, trialTopupId, trialReturn, orderTopup, orderTopupLeft, shortfallPrecision, topupCovered, orderCloseLeft,

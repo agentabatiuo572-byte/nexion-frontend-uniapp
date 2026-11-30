@@ -271,7 +271,7 @@ const server=http.createServer(async(req,res)=>{
     }
     if(url.pathname==='/preview'){res.setHeader('Content-Type',mime['.html']);return res.end(await readFile(path.join(import.meta.dirname,'prototype-preview.html')));}
     if(url.pathname==='/__demo/state') {
-      let withdrawalRecoverySeed, longContentUnavailable, orderTopupFailure;
+      let withdrawalRecoverySeed, longContentUnavailable, orderTopupFailure, topupFlowDeposit;
       if(req.method==='POST') {
         let body='';for await(const chunk of req)body+=chunk;
         const accountPayment=value=>['low-balance','reward-clawback-debt','urgent','late'].includes(value)?value:'';
@@ -487,10 +487,19 @@ const server=http.createServer(async(req,res)=>{
           const result=applyDemoOrderTopupEvent(state,Date.now(),update.orderTopupEvent);
           if(result.status!==200)orderTopupFailure={status:result.status,message:result.body.message};
         }
+        // API-only (scripts/topup-flow-preview.mjs progress scene): one chain deposit credited to the shared demo wallet,
+        // answered as its list row, so the deposit list, the wallet and its bills read the same entry (review N04).
+        const flowDeposit=update.topupFlowDeposit;
+        if(flowDeposit&&['BEP20','ERC20'].includes(flowDeposit.network)&&/^\d{1,7}(\.\d{1,6})?$/.test(String(flowDeposit.creditedUsdt))){
+          const credited=String(flowDeposit.creditedUsdt);
+          topupFlowDeposit=recordDemoChainDeposit(state,{network:flowDeposit.network,
+            grossAmountUsdt:(Number(credited)+Number(demoChainDepositFee)).toFixed(6),creditedUsdt:credited,
+            createdAt:Number.isSafeInteger(flowDeposit.createdAt)?flowDeposit.createdAt:Date.now()});
+        }
       }
       const supportReadbackState=selectedSupportAccount(url)?.supportReadbackState??'missing';
       return sendJson(res,{state,options:demoOptions,simulation:true,withdrawalRecoverySeed,supportReadbackState,
-        ...(demoLongContentAvailable(state)?{}:{longContentAvailable:false}),
+        ...(demoLongContentAvailable(state)?{}:{longContentAvailable:false}),...(topupFlowDeposit?{topupFlowDeposit}:{}),
         ...(orderTopupFailure?{message:orderTopupFailure.message}:longContentUnavailable?{message:'LONG_CONTENT_UNAVAILABLE'}:{})},
       orderTopupFailure?.status??200);
     }

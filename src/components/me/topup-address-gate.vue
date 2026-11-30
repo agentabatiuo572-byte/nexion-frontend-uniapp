@@ -4,12 +4,13 @@
   and, under a line, the network's three policy facts; three one-line hints (wrong network: warning; below the minimum:
   warning; the address stays valid: neutral); the consent checkbox; the solid 「获取充值地址」 and the text 「取消」.
   Everything is driven by props: checked (v-model:checked) enables the primary, busy spins it and locks the checkbox and
-  取消 (mask and back stay shut), unknown adds the status line 「暂时无法确认地址」 and renames the primary 「重新获取」.
+  取消 (mask and back stay shut), unknown adds the status line 「暂时无法确认地址」 and renames the primary 「重新获取」; facts not read put
+  「网络信息暂时无法加载，正在自动重试」 in that line instead (the caller re-reads by itself).
   submit fires only with the box ticked and the facts read (checked again at the entry); the caller sends the request.
 -->
 <template>
   <NxNoticeDialog class="topup-gate" :open="open" :title="t.topupFlow.gateTitle" :primary="unknown ? t.topupFlow.getAgain : t.topupFlow.getAddr"
-    :secondary="t.ui.cancel" icon="none" focus-title :busy="busy" :disabled="!checked || factsReady === false" :primary-describedby="consentId"
+    :secondary="t.ui.cancel" icon="none" focus-title :busy="busy" :disabled="!checked || factsReady === false" :primary-describedby="factsMissing ? factsStatusId : consentId"
     @primary="submit" @secondary="emit('cancel')">
     <view class="topup-gate__body">
       <view class="topup-gate__obj">
@@ -25,12 +26,15 @@
         <view class="topup-gate__hint topup-gate__hint--neutral"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 16v-4M12 8h.01" /></svg><text>{{ t.topupFlow.gateKeep }}</text></view>
       </view>
       <NxCheckbox :id="consentId" class="topup-gate__consent" :model-value="checked" :label="t.topupFlow.consent" :locked="busy" @update:model-value="emit('update:checked', $event)" />
-      <view v-if="unknown && !busy" class="topup-gate__hint topup-gate__hint--warn topup-gate__status" role="status"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></svg><text>{{ t.topupFlow.gateUnknown }}</text></view>
+      <!-- The facts could not be read: the reason and the automatic recovery sit in the status line, and the disabled
+           primary's description points at it (03 §3.1, §3.4, §3.5.2). -->
+      <view v-if="factsMissing" :id="factsStatusId" class="topup-gate__hint topup-gate__hint--warn topup-gate__status" role="status"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></svg><text>{{ t.topupFlow.gateFactsFailed }}</text></view>
+      <view v-else-if="unknown && !busy" class="topup-gate__hint topup-gate__hint--warn topup-gate__status" role="status"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></svg><text>{{ t.topupFlow.gateUnknown }}</text></view>
     </view>
   </NxNoticeDialog>
 </template>
 <script setup lang="ts">
-import { getCurrentInstance } from "vue";
+import { computed, getCurrentInstance } from "vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import NxCheckbox from "@/components/ui/nx-checkbox.vue";
 import UsdtNetworkTile from "@/components/me/usdt-network-tile.vue";
@@ -45,6 +49,9 @@ const props = defineProps<{ open: boolean; network: UsdtDepositNetwork; minDepos
 const emit = defineEmits<{ (event: "update:checked", value: boolean): void; (event: "submit"): void; (event: "cancel"): void }>();
 const t = useT();
 const consentId = `topup-gate-consent-${getCurrentInstance()?.uid}`;
+const factsStatusId = `topup-gate-facts-${getCurrentInstance()?.uid}`;
+// The network's current facts are not read (a failed policy read, or reads that disagree and are read again).
+const factsMissing = computed(() => props.factsReady === false && !props.busy);
 function submit() {
   if (props.checked && !props.busy && props.factsReady !== false) emit("submit");
 }

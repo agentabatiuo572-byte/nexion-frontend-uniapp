@@ -1,3 +1,4 @@
+import { ref } from "vue";
 import { cregisDepositApi } from "@/api/runtime";
 import type { CregisAddress } from "@/api/cregis-deposit-api";
 import { ApiError } from "@/api/errors";
@@ -81,12 +82,24 @@ export function depositFactsKey(min: string | number | null | undefined, fee: st
 }
 
 /**
- * A deposit turned credited since the last read: refresh the wallet (the shared fleet read), so the purchase banner and
- * 「返回继续支付」 on the top-up pages turn covered without waiting for another page's read (patch ND3).
+ * The account whose wallet still has to be read after a credit was detected; null once a wallet read for it succeeded.
+ * The top-up pages' shared return state (use-topup-return) recovers it with the visible-read recovery (review N05).
  */
-export function refreshWalletAfterCredit(): void {
+export const creditWalletPending = ref<string | null>(null);
+
+/**
+ * A deposit turned credited since the last read: refresh the wallet (the shared fleet read), so the purchase banner and
+ * 「返回继续支付」 on the top-up pages turn covered without waiting for another page's read (patch ND3). A read that fails
+ * stays pending until one succeeds.
+ */
+export function refreshWalletAfterCredit(): Promise<boolean> {
   const app = useApp();
-  void app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }).catch(() => false);
+  const account = app.accountKey;
+  creditWalletPending.value = account;
+  return app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }).catch(() => false).then((ok) => {
+    if (ok && creditWalletPending.value === account) creditWalletPending.value = null;
+    return ok;
+  });
 }
 
 /**
@@ -98,5 +111,5 @@ export function announceCreditedDeposits(t: Messages, amounts: (string | number)
   toast.success(amounts.length === 1
     ? fmt(t.topupFlow.creditedToast, { amt: formatGroupedAmount(amounts[0], "full") })
     : fmt(t.topupFlow.creditedToastMany, { n: amounts.length }));
-  refreshWalletAfterCredit();
+  void refreshWalletAfterCredit();
 }

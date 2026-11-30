@@ -5839,6 +5839,7 @@ export const id: Messages = {
     consent: "Saya sudah memahami ketentuan di atas",
     getAddr: "Dapatkan alamat top up",
     gateUnknown: "Alamat belum bisa dipastikan",
+    gateFactsFailed: "Info jaringan belum bisa dimuat, mencoba lagi otomatis",
     getAgain: "Coba lagi",
     currentNet: "Jaringan saat ini",
     addressWarn: "Hanya mendukung USDT lewat jaringan {network}. Jika jaringan atau aset salah, dana tidak dijamin masuk atau kembali.",

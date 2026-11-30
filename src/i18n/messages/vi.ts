@@ -5512,6 +5512,7 @@ openSeaErrorPool: {
     consent: "Tôi đã hiểu các lưu ý trên",
     getAddr: "Lấy địa chỉ nạp",
     gateUnknown: "Tạm thời chưa xác nhận được địa chỉ",
+    gateFactsFailed: "Tạm thời chưa tải được thông tin mạng, đang tự động thử lại",
     getAgain: "Lấy lại",
     currentNet: "Mạng hiện tại",
     addressWarn: "Chỉ hỗ trợ chuyển USDT qua mạng {network}. Chuyển sai mạng hoặc sai loại tiền sẽ không đảm bảo được ghi nhận hay hoàn lại.",

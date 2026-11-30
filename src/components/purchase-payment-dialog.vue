@@ -42,8 +42,10 @@
           </view>
           <text class="pp-label">{{ copy.methodLabel }}</text>
           <view class="pp-opts" role="radiogroup" :aria-label="copy.methodLabel" @keydown.down.prevent="moveFocus(1)" @keydown.right.prevent="moveFocus(1)" @keydown.up.prevent="moveFocus(-1)" @keydown.left.prevent="moveFocus(-1)">
-            <view class="pp-opt" :class="{ on: s.method === 'WALLET' }" role="radio" :tabindex="s.method === 'WALLET' ? 0 : -1" :aria-checked="s.method === 'WALLET'" @click="payment.choose('WALLET')" @keydown.enter.prevent="payment.choose('WALLET')">
-              <view class="pp-opt__row">
+            <!-- The card keeps its look; the radio is the row inside it, and 「还差 X · 去充值」 is the radio's sibling with its
+                 own focus and 44px target, so activating it never selects the wallet (03 §3.5 单选行). -->
+            <view class="pp-opt" :class="{ on: s.method === 'WALLET' }" @click="payment.choose('WALLET')">
+              <view class="pp-opt__row" role="radio" :tabindex="s.method === 'WALLET' ? 0 : -1" :aria-checked="s.method === 'WALLET'" @keydown.enter.prevent="payment.choose('WALLET')">
                 <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /></svg></view>
                 <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.wallet }}</text><text class="pp-opt__h">{{ !balanceKnown ? (payment.available('HDPAY_BANK') || usdtAvailable ? copy.walletUnavailable : copy.walletUnread) : app.user.usdtBalance < 0 ? fill(copy.walletDebt, { amt: walletAmount(-app.user.usdtBalance) }) : fill(copy.walletAvailable, { amt: walletAmount(app.user.usdtBalance) }) }}</text></view>
                 <view class="pp-radio" aria-hidden="true" />
@@ -628,6 +630,8 @@ function moveFocus(delta: number, choose = false) {
   // uni-app hands the handler a normalized currentTarget, not the element: start from the focused radio instead.
   const group = (document.activeElement as HTMLElement | null)?.closest('[role="radiogroup"]');
   const items = Array.from(group?.querySelectorAll<HTMLElement>('[role="radio"]:not([aria-disabled="true"])') ?? []);
+  // Arrow keys move between the radios only; on the wallet row's 去充值 (a sibling of the radio) they do nothing.
+  if (!items.includes(document.activeElement as HTMLElement)) return;
   const next = items[(items.indexOf(document.activeElement as HTMLElement) + delta + items.length) % items.length];
   next?.focus();
   if (choose && next) next.click();
