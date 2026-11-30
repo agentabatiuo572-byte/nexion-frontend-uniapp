@@ -5861,7 +5861,7 @@ export const ms: Messages = {
     bankTitle: "Tambah nilai kad bank",
     bankDesc: "Pindahan dari kad bank",
     usdtDesc: "Pindahan dari dompet luar",
-    bankOrderOpen: "Pesanan aktif",
+    bankOrderOpen: "Pesanan bayaran aktif",
     orderAddrLockedTitle: "Kod QR dan alamat dipaparkan selepas alamat diperoleh",
     orderAddrLockedBody: "Alamat sah untuk jangka panjang dan boleh digunakan berulang kali.",
   },

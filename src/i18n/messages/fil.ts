@@ -5861,7 +5861,7 @@ export const fil: Messages = {
     bankTitle: "Top-up via card",
     bankDesc: "Transfer mula sa card ng bangko",
     usdtDesc: "Mula sa external wallet",
-    bankOrderOpen: "May aktibong order",
+    bankOrderOpen: "May order ng bayad",
     orderAddrLockedTitle: "Lalabas ang QR code at address pagkakuha mo ng address",
     orderAddrLockedBody: "Pangmatagalang valid ang address; puwede kang magpadala rito nang paulit-ulit.",
   },

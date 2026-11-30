@@ -41,7 +41,7 @@
             <view class="topup-chan__body">
               <text class="topup-chan__t">{{ t.bankPane.segBank }}</text>
               <text class="topup-chan__d">{{ t.topupFlow.bankDesc }}</text>
-              <view class="topup-chan__tags"><NxTag v-if="bankOrderInProgress" tone="warning" :label="t.topupFlow.bankOrderOpen" /><NxTag label="VND" /></view>
+              <view class="topup-chan__tags"><NxTag v-if="bankOrderInProgress" tone="warning" wrap :label="t.topupFlow.bankOrderOpen" /><NxTag label="VND" /></view>
             </view>
             <svg class="topup-chan__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
@@ -86,7 +86,7 @@
 <script setup lang="ts">
 import { ref, nextTick, computed, watch } from "vue";
 import { onBackPress, onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
-import { takeNavigationParameters, navTo, navReplace } from "@/lib/route";
+import { takeNavigationParameters, navTo, navReplace, navBack } from "@/lib/route";
 import { checkTrialTopup, clearTrialTopup, markTrialTopupCheckout, readTrialTopup, trialTopupCheckoutHref } from "@/lib/trial-topup-return";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import NxButton from "@/components/ui/nx-button.vue";
@@ -277,9 +277,19 @@ function leaveBank() {
 function openUsdt() { void navTo("/pages/me/usdt-topup"); }
 const backHeld = useDialogBackHeld();
 onBackPress((event) => {
-  if (event.from !== "backbutton" || backHeld(event) || !bankFromHome.value) return false;
-  leaveBank();
-  return true;
+  if (event.from !== "backbutton" || backHeld(event)) return false;
+  if (bankFromHome.value) {
+    leaveBank();
+    return true;
+  }
+  // #ifdef APP-PLUS
+  // This hook takes the system back from the header's own handler: keep its fallback when the page has no back stack.
+  if (getCurrentPages().length === 1) {
+    navBack("/pages/me/me");
+    return true;
+  }
+  // #endif
+  return false;
 });
 
 const t = useT();

@@ -5861,7 +5861,7 @@ export const kk: Messages = {
     bankTitle: "Банк картасымен толтыру",
     bankDesc: "Банк картасынан аударым",
     usdtDesc: "Сыртқы әмияннан аудару",
-    bankOrderOpen: "Төлем жүріп жатыр",
+    bankOrderOpen: "Төлем тапсырысы ашық",
     orderAddrLockedTitle: "Мекенжайды алғаннан кейін QR-код пен мекенжай көрсетіледі",
     orderAddrLockedBody: "Мекенжай ұзақ мерзімге жарамды, оған бірнеше рет аударуға болады.",
   },

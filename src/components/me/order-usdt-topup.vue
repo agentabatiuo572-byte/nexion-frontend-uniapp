@@ -63,7 +63,7 @@
           <view class="out-gauge__legend">
             <view class="out-leg"><view class="out-leg__dot is-fill" aria-hidden="true" /><text class="out-gauge__k">{{ debt ? copy.debtLabel : copy.balanceLabel }}</text><text class="out-num">{{ amt(balanceAbs) }}<text class="out-unit">{{ USDT }}</text></text></view>
             <view v-if="covered" class="out-leg out-leg--end"><NxTag tone="success" :label="copy.enoughLabel" /></view>
-            <view v-else-if="suggestDiffers" class="out-leg out-leg--end"><text class="out-gauge__k">{{ copy.leftLabel }}</text><text class="out-num">{{ amt(read.shortfallUsdt) }}<text class="out-unit">{{ USDT }}</text></text><view class="out-leg__dot" aria-hidden="true" /></view>
+            <view v-else-if="suggestDiffers || debt" class="out-leg out-leg--end"><text class="out-gauge__k">{{ copy.leftLabel }}</text><text class="out-num">{{ amt(read.shortfallUsdt) }}<text class="out-unit">{{ USDT }}</text></text><view class="out-leg__dot" aria-hidden="true" /></view>
           </view>
           <text v-if="debt && !covered" class="out-gauge__note">{{ copy.debtIncluded }}</text>
         </view>
@@ -300,6 +300,7 @@ watch([() => app.accountKey, () => app.accountBindingEpoch, () => props.orderNo,
   latest.value = dust.value = null;
   placedAt = undefined;
   gateOpen.value = false;
+  addressObtained.value = false;
   deadlineReadAt = null;
   void refresh();
 }, { flush: "sync" });
