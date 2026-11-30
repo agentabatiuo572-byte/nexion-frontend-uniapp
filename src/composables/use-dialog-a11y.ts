@@ -175,7 +175,7 @@ function trackFocus(): void {
       }
       if (!left || (active && active !== document.body) || (left.isConnected && canTake(left))) return;
       if (Date.now() - restoredAt < 5_000) {
-        const landing = focusFirst(fallbacks(null, null));
+        const landing = focusFirst(fallbacks(null, null), true);
         if (landing) settleOnLanding(landing);
       }
     }, 0);
@@ -476,7 +476,7 @@ function waitForTrigger(find: () => Element | null, landing: Element | null, don
     const untouched = landing ? active === landing : !active || active === document.body;
     const el = find();
     if (!untouched || document.hidden) { clearInterval(timer); return; }
-    if (el && canTake(el)) { clearInterval(timer); el.focus(); return; }
+    if (el && canTake(el)) { clearInterval(timer); el.focus({ preventScroll: true }); return; }
     if (el?.getAttribute("aria-busy") !== "true") idle += 1;
     // A disabled trigger that is not busy gets a second; a busy one is waited for, with a cap so no timer outlives a
     // control that never comes back.
@@ -485,12 +485,13 @@ function waitForTrigger(find: () => Element | null, landing: Element | null, don
     done();
   }, 50);
 }
-/** Focus the first candidate that can take it and really does; otherwise go on down the list. */
-function focusFirst(candidates: Candidate[]): HTMLElement | SVGElement | null {
+/** Focus the first candidate that can take it and really does; otherwise go on down the list. `still`: focus handed
+ *  back after a layer closed never scrolls the page or list to its landing (03 §3.5). */
+function focusFirst(candidates: Candidate[], still = false): HTMLElement | SVGElement | null {
   for (const candidate of candidates) {
     const el = typeof candidate === "function" ? candidate() : candidate;
     if (!canTake(el)) continue;
-    el.focus();
+    el.focus(still ? { preventScroll: true } : undefined);
     if (document.activeElement === el) return el;
   }
   return null;
@@ -527,35 +528,62 @@ function settleOnLanding(landing: Element): void {
   const timer = setInterval(() => {
     tries += 1;
     if (document.activeElement !== landing || tries > 10 || document.hidden) { clearInterval(timer); return; }
-    const better = fallbacks(null, null).map((next) => () => { const el = next(); return el && el !== landing && !el.matches(MAIN_REGION) && !el.matches(PAGE_TITLE) ? el : null; });
-    if (focusFirst(better)) clearInterval(timer);
+    const better = fallbacks(null, null, true).map((next) => () => { const el = next(); return el && el !== landing && !el.matches(MAIN_REGION) && !el.matches(PAGE_TITLE) ? el : null; });
+    if (focusFirst(better, true)) clearInterval(timer);
   }, 150);
 }
 const accessibleName = (el: Element) => (el.getAttribute("aria-label") || el.textContent || "").trim();
 
+/** On screen: inside the window and inside every box around it that clips, so a heading scrolled out of its list is not. */
+function inView(el: Element): boolean {
+  const r = el.getBoundingClientRect();
+  let top = Math.max(r.top, 0), bottom = Math.min(r.bottom, window.innerHeight);
+  let left = Math.max(r.left, 0), right = Math.min(r.right, window.innerWidth);
+  for (let box = el.parentElement; box && top < bottom && left < right; box = box.parentElement) {
+    const style = getComputedStyle(box);
+    if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+    const b = box.getBoundingClientRect();
+    top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom);
+    left = Math.max(left, b.left); right = Math.min(right, b.right);
+  }
+  return top < bottom && left < right;
+}
+/** The page's landings of one kind, in document order; `spot` ones take focus through landingSpot. */
+type Landing = { el: HTMLElement; spot: boolean };
+const pageLandings = (selector: string, spot: boolean): Landing[] =>
+  Array.from(document.querySelectorAll<HTMLElement>(selector)).map((el) => ({ el, spot }));
+/** Headings and titles in their order, those on screen first (03 §3.5: a visible place in the same region); the rest
+ *  after them, or none with `onScreen`. Each is tested before landingSpot gives it a tabindex, so one passed over keeps
+ *  none. */
+function onScreenFirst(landings: Landing[], onScreen = false): Landing[] {
+  const near = landings.filter(({ el }) => inView(el));
+  return onScreen ? near : [...near, ...landings.filter((landing) => !near.includes(landing))];
+}
+const take = ({ el, spot }: Landing) => () => (spot ? landingSpot(el) : el);
+
 /** Where focus goes when the trigger cannot take it, in order: the trigger's replacement (same test id, else same role,
  *  name and first class); inside a layer still open below, its first control, else its root; with no layer left, the
- *  page's bottom-bar action, the visible heading, the page title, the main region. Never <body>. */
-function fallbacks(trace: Trace | null, scope: HTMLElement | null): (() => Element | null | undefined)[] {
+ *  page's bottom-bar action, the heading or page title (on screen first; with `onScreen` only those), the main region.
+ *  Never <body>. */
+function fallbacks(trace: Trace | null, scope: HTMLElement | null, onScreen = false): (() => Element | null | undefined)[] {
   const list: (() => Element | null | undefined)[] = replacements(trace, scope).map((el) => () => el);
   if (scope) return [...list, () => firstFocusable(scope), () => landingSpot(scope)];
-  for (const el of Array.from(document.querySelectorAll<HTMLElement>('.nx-glass-bar [role="button"]')).reverse()) list.push(() => el);
-  for (const el of Array.from(document.querySelectorAll<HTMLElement>('[role="heading"], h1, h2'))) list.push(() => landingSpot(el));
-  for (const el of Array.from(document.querySelectorAll<HTMLElement>(PAGE_TITLE))) list.push(() => landingSpot(el));
-  for (const el of Array.from(document.querySelectorAll<HTMLElement>(MAIN_REGION))) list.push(() => landingSpot(el));
-  return list;
+  return [...list, ...[
+    ...pageLandings('.nx-glass-bar [role="button"]', false).reverse(),
+    ...onScreenFirst([...pageLandings('[role="heading"], h1, h2', true), ...pageLandings(PAGE_TITLE, true)], onScreen),
+    ...pageLandings(MAIN_REGION, true),
+  ].map(take)];
 }
 
 /** Where focus waits on the page while the trigger is still busy: something that only says where the user is (the
- *  content heading, else the sub-page title), never another action such as 取消订单 that a screen reader would
- *  announce as the next step; the bar actions and the main region only when the page has no title. */
+ *  content heading, else the sub-page title, on screen first), never another action such as 取消订单 that a screen
+ *  reader would announce as the next step; the bar actions and the main region only when the page has no title. */
 function pageWaitLandings(): (() => Element | null | undefined)[] {
-  const list: (() => Element | null | undefined)[] = [];
-  for (const el of Array.from(document.querySelectorAll<HTMLElement>('[role="heading"], h1, h2'))) list.push(() => landingSpot(el));
-  for (const el of Array.from(document.querySelectorAll<HTMLElement>(PAGE_TITLE))) list.push(() => landingSpot(el));
-  for (const el of Array.from(document.querySelectorAll<HTMLElement>('.nx-glass-bar [role="button"]')).reverse()) list.push(() => el);
-  for (const el of Array.from(document.querySelectorAll<HTMLElement>(MAIN_REGION))) list.push(() => landingSpot(el));
-  return list;
+  return [
+    ...onScreenFirst([...pageLandings('[role="heading"], h1, h2', true), ...pageLandings(PAGE_TITLE, true)]),
+    ...pageLandings('.nx-glass-bar [role="button"]', false).reverse(),
+    ...pageLandings(MAIN_REGION, true),
+  ].map(take);
 }
 
 /** A control that held focus went away with no layer left to hand it back (the floating payment bar closed, the
@@ -563,15 +591,13 @@ function pageWaitLandings(): (() => Element | null | undefined)[] {
  *  the page's heading or title, one in view first (03 §3.5). Gives up after 3 s, or once something visible has focus. */
 export function landFocusOnPage(ready: () => boolean = () => true): void {
   if (typeof document === "undefined") return;
-  const inView = (el: Element | null | undefined) => { if (!el) return null; const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight ? el : null; };
   let tries = 0;
   const timer = setInterval(() => {
     tries += 1;
     if (document.hidden || tries > 60) { clearInterval(timer); return; }
     if (!ready()) return;
     if (canTake(document.activeElement)) { clearInterval(timer); return; }
-    const landings = pageWaitLandings();
-    const landing = focusFirst([...landings.map((next) => () => inView(next())), ...landings]);
+    const landing = focusFirst(pageWaitLandings(), true);
     if (landing) { clearInterval(timer); settleOnLanding(landing); }
   }, 50);
 }
@@ -706,7 +732,7 @@ export function useDialogA11y(
     const find = () => (trigger?.isConnected ? trigger : replacements(trace, scope)[0] ?? null);
     const current = settled ? null : find();
     if (!(current && !canTake(current) && onlyDisabled(current))) {
-      const back = focusFirst([() => trigger, ...(settled ? [] : fallbacks(trace, scope))]);
+      const back = focusFirst([() => trigger, ...(settled ? [] : fallbacks(trace, scope))], true);
       restoredAt = Date.now();
       if (back) settleOnLanding(back);
       return;
@@ -717,7 +743,7 @@ export function useDialogA11y(
     // On the page the wait lands on a title, not on another action; inside a layer below, its usual order applies.
     const copies = new Set<Element | null>([trigger, current, ...replacements(trace, scope)]);
     const candidates = scope ? fallbacks(trace, scope) : pageWaitLandings();
-    const landing = focusFirst(candidates.map((next) => () => { const el = next(); return el && !copies.has(el) ? el : null; }));
+    const landing = focusFirst(candidates.map((next) => () => { const el = next(); return el && !copies.has(el) ? el : null; }), true);
     restoredAt = Date.now();
     waitForTrigger(find, landing, () => { if (landing) settleOnLanding(landing); });
   }
