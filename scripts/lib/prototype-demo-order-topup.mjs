@@ -152,7 +152,7 @@ export function planDemoOrderTopupScene(url, locale, state, now, checkoutFlow, s
   const generation = !sample ? 1 : sample.generation + (reuse ? 0 : 1);
   const orderNo = generation === 1 ? defaultOrderNo : `${defaultOrderNo}-${generation}`;
   const order = reuse ? existing : newOrder(url, state, scene, orderNo, now);
-  if (!order || scene === 'partial' && micro(order.amountUsdt) <= minCredit) return rejected();
+  if (!order || scene === 'partial' && micro(order.amountUsdt) <= minCredit(state)) return rejected();
   if (!reuse && scene === 'paid-unverified' && !demoAssignablePurchaseSlots(url, locale, structuredClone(state))) return rejected();
   return { network, orderNo, order, reuse, generation };
 }
@@ -180,7 +180,7 @@ export function applyDemoOrderTopupScene(url, state, now, checkoutFlow, scene, p
     if (scene === 'provisioning-failed' || scene === 'refunded') {
       // A historical wallet settlement has an actual debit. The refund is a separate credit.
       if (micro(demoWalletUsdt(state)) < micro(order.amountUsdt))
-        creditDeposit(state, max(micro(order.amountUsdt) - micro(demoWalletUsdt(state)), minCredit), now);
+        creditDeposit(state, max(micro(order.amountUsdt) - micro(demoWalletUsdt(state)), minCredit(state)), now);
       postWalletMovement(state, orderNo, 'ORDER_PURCHASE', 'purchase', 'OUT', micro(order.amountUsdt), now);
       Object.assign(order, { paymentMethod: 'UVEL_WALLET', paymentNo: `DEMO-PAY-${orderNo}`, paidAt: now,
         paidTotalUsdt: order.amountUsdt.toFixed(2) });
