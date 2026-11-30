@@ -410,6 +410,9 @@ const barAction = computed<{ label: string; run: () => void } | null>(() => {
 });
 
 const rulesOpen = ref(false);
+// The 充值说明 entry goes with the policy (the network closed, another account): a dialog left open there does not come
+// back by itself when the policy returns (review L06).
+watch(policy, (current) => { if (!current) rulesOpen.value = false; });
 function supportFromRules() {
   rulesOpen.value = false;
   goSupport();
