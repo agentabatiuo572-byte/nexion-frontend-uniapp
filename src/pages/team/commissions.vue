@@ -423,7 +423,7 @@ const filterOptions = computed(() => [
     .filter(value => !(['peer', 'leadership', 'cultivation'] as CommissionKind[]).includes(value) || (byKind.value[value]?.count ?? 0) > 0)
     .map(value => ({ value, label: kindFilterLabel(value), fullLabel: t.value.commissions.kind[value], count: byKind.value[value].count })),
 ]);
-useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents() });
+useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents(), retryNotBefore: commission.eventsRetryNotBefore });
 </script>
 
 <style scoped>

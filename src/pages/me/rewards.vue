@@ -83,7 +83,7 @@ onUnmounted(invalidateRewardView);
 
 const voucherReadFailed = computed(() => remoteApiEnabled && voucher.remoteStatus === "error");
 const billsReadFailed = computed(() => fundsServerEnabled && bills.summaryStatus === "error");
-const voucherRecovery = useAutoRecovery({ failed: () => voucherReadFailed.value, retry: () => voucher.refreshRemote() });
+const voucherRecovery = useAutoRecovery({ failed: () => voucherReadFailed.value, retry: () => voucher.refreshRemote(), retryNotBefore: voucher.retryNotBefore });
 const billsRecovery = useAutoRecovery({ failed: () => billsReadFailed.value, retry: refreshBillsSummary });
 
 async function refreshBillsSummary() {

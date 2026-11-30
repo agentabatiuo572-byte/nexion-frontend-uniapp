@@ -632,7 +632,7 @@ const teamSummaryStatus = computed(() => remoteApiEnabled ? network.remoteStatus
 // Shared card and sheet readers recover once per source on the Team page.
 const recoveryConfig = useConfig();
 useAutoRecovery({ failed: () => remoteApiEnabled && network.remoteStatus === "error", retry: () => network.refreshCanonicalNetwork(), retryNotBefore: network.retryNotBefore });
-useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents() });
+useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents(), retryNotBefore: commission.eventsRetryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && commission.binaryStatus === "error", retry: () => commission.refreshCanonicalBinary() });
 // Every card here waits for a current catalogue proof; a cold failure must recover it, or recovered reads never show.
 useAutoRecovery({ failed: () => remoteApiEnabled && productCatalogState.status === "error", retry: () => refreshProductCatalog(true) });
@@ -641,6 +641,7 @@ const inviteRulesOpen = () => inviteCard.value?.rulesOpen === true;
 useAutoRecovery({
   failed: () => remoteApiEnabled && !!referralRewards.error && !referralRewards.loading,
   retry: () => referralRewards.refresh(),
+  retryNotBefore: referralRewards.retryNotBefore,
   // Pull is locked while the rules sheet is open; keep reading every 30 s until it closes (03 §3.5.2).
   repeatMs: 30_000, repeatWhile: inviteRulesOpen,
 });

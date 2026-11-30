@@ -95,6 +95,7 @@ export const useVoucher = defineStore("voucher", () => {
   let remoteGeneration = 0;
   let remoteAuthorityGeneration = 0;
   let retryAt = 0;
+  const retryNotBefore = () => retryAt;
   let readInFlight: { generation: number; promise: Promise<boolean> } | null = null;
   /**
    * 目录是否已到货。mock 档目录是同步字面量,恒为 true;remote 档要等 refreshRemote 落地。
@@ -461,6 +462,7 @@ export const useVoucher = defineStore("voucher", () => {
     markUsed, release,
     refreshRemote,
     revalidateRemote,
+    retryNotBefore,
     markPopupSeen,
     claimableVouchers,
     autoPopupCadence,
