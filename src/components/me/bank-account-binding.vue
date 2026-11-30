@@ -3,8 +3,11 @@
     <SubPageHeader back="/pages/me/me" :title="headerTitle" :back-action="headerBack" />
     <view class="binding-body">
       <text v-if="screen === 'loading'" class="hint" role="status">{{ t.bankWithdrawal.loading }}</text>
-      <view v-if="state.error" class="error-note" role="alert"><text>{{ errorMessage }}</text></view>
-      <view v-if="state.error === 'load' || state.error === 'unsupported' || state.error === 'routingUnverified'" class="text-action" :class="{ 'opacity-50': configReloadDisabled }" role="button" tabindex="0" :aria-disabled="configReloadDisabled" @click="loadConfig" @keydown.enter.prevent="loadConfig" @keydown.space.prevent="loadConfig"><text>{{ c.retry }}</text></view>
+      <view v-if="state.error && screen !== 'load-failed'" class="error-note" role="alert"><text>{{ errorMessage }}</text></view>
+      <view v-if="state.error === 'unsupported' || state.error === 'routingUnverified'" class="text-action" :class="{ 'opacity-50': configReloadDisabled }" role="button" tabindex="0" :aria-disabled="configReloadDisabled" @click="loadConfig" @keydown.enter.prevent="loadConfig" @keydown.space.prevent="loadConfig"><text>{{ c.retry }}</text></view>
+
+      <!-- Nothing to show: one result in the middle of the page and its only 重新加载, dimmed while a Retry-After runs (03 §3.4, §3.5.2). -->
+      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page :title="c.loadError" :cta-label="t.ui.reload" :cta-disabled="configReloadDisabled" @cta="loadConfig" />
 
       <!-- Saved: first binding or a completed change. -->
       <view v-if="screen === 'saved'" class="binding-done">
@@ -147,6 +150,7 @@ import { requireAccountPhone } from "@/lib/require-account-phone";
 import { useFinanceReviewCopy } from "@/lib/finance-review-copy";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import EmptyState from "@/components/empty-state.vue";
 import { toast } from "@/store/ui";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
 
