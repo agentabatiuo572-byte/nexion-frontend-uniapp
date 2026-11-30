@@ -418,13 +418,8 @@ export const useCommission = defineStore("commission", () => {
     if (!remoteApiEnabled) return;
     const generation = ++eventsRefreshGeneration;
     const snapshotWrite = captureTabSnapshotWrite();
-    events.value = [];
-    // Keep the last confirmed aggregate during this account's read only.
-    // Account/runtime resets and a failed read still remove its authority.
     eventsStatus.value = "loading";
     eventsLoadMoreStatus.value = "idle";
-    eventsPage.value = 0;
-    eventsTotalRows.value = 0;
     try {
       const snapshot = await teamInsightsApi.commissions(1, 20);
       if (generation !== eventsRefreshGeneration || !isCurrentScope(scope)) return;
@@ -442,13 +437,18 @@ export const useCommission = defineStore("commission", () => {
       saveTabSnapshot(snapshotWrite, "commission", { totalUSDT, contributorCount, directUSDT, extendedUSDT, monthUSDT, monthNEX, unlockedUSDT, coolingUSDT }, snapshot.generatedAt);
     } catch (cause) {
       if (generation === eventsRefreshGeneration && isCurrentScope(scope)) {
-
         eventsRateLimited.value = isHttpReadRateLimit(cause);
         eventsTransientFailure.value = isTransientReadFailure(cause);
         eventsReadFailed.value = true;
-        if (!eventsTransientFailure.value) { eventsLifetimeDisplayUSDT.value = null; invalidateTabSnapshots(["commission"], snapshotWrite); }
+        if (!eventsTransientFailure.value) {
+          events.value = [];
+          eventsEvidence.value = null;
+          eventsPage.value = 0;
+          eventsTotalRows.value = 0;
+          eventsLifetimeDisplayUSDT.value = null;
+          invalidateTabSnapshots(["commission"], snapshotWrite);
+        }
         if (isHttpReadRateLimit(cause)) eventsRetryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
-        eventsEvidence.value = null;
         eventsStatus.value = "error";
       }
     }
