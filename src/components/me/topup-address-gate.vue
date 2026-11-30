@@ -60,8 +60,8 @@ function submit() {
 .topup-gate__hint { display: flex; align-items: flex-start; gap: 8px; color: var(--v5-ink); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .topup-gate__hint > svg, .topup-gate__hint > .nx-native-svg { flex: none; margin-top: 2px; }
 .topup-gate__hint > text { min-width: 0; overflow-wrap: break-word; }
-.topup-gate__hint--warn > svg { color: var(--v5-warning); }
-.topup-gate__hint--neutral > svg { color: var(--v5-ink-3); }
+.topup-gate__hint--warn > svg, .topup-gate__hint--warn > .nx-native-svg { color: var(--v5-warning); }
+.topup-gate__hint--neutral > svg, .topup-gate__hint--neutral > .nx-native-svg { color: var(--v5-ink-3); }
 .topup-gate__consent { margin-top: 12px; }
 .topup-gate__status { margin-top: 16px; }
 /* Actions sit 16px under the consent (board 05–07b), tighter than the shared 24px. */

@@ -202,7 +202,7 @@ function useBank() { void navTo("/pages/me/wallet-topup?channel=bank"); }
 .usdt-net-row__t--menu { font-weight: 400; }
 .usdt-net-row__s { display: block; margin-top: 2px; color: var(--v5-ink-3); font: 400 var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); overflow-wrap: break-word; }
 .usdt-net-row__tag { display: flex; margin-top: 6px; }
-.usdt-net-chev { flex: none; color: var(--v5-ink-4); }
+.usdt-net-chev, .usdt-net-row > .nx-native-svg { flex: none; color: var(--v5-ink-4); }
 /* Loading rows stay still (03 §3.5 读取中用同尺寸的静止占位行). */
 .usdt-net-sk { border-radius: 8px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
 .usdt-net-state { display: flex; flex-direction: column; align-items: center; padding: 28px 20px 24px; text-align: center; }

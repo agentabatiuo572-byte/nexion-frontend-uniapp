@@ -84,7 +84,7 @@
         </template>
 
         <view v-if="addrState !== 'paused' && addrState !== 'verify'" class="ua-card ua-card--links">
-          <view class="ua-link" role="button" tabindex="0" aria-haspopup="dialog" @click="rulesOpen = true">
+          <view v-if="policy" class="ua-link" role="button" tabindex="0" aria-haspopup="dialog" @click="rulesOpen = true">
             <NxIconTile tone="amber" size="m"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h4" /></svg></NxIconTile>
             <text class="ua-link__t">{{ t.topupChrome.rules.title }}</text>
             <svg class="ua-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
@@ -162,9 +162,20 @@ const policies = ref<CregisNetworkPolicy[]>([]);
 const policy = computed(() => policies.value.find((row) => row.enabled && row.network === network.value) ?? null);
 const openNetworks = computed(() => policies.value.filter((row) => row.enabled && usdtDepositNetwork(row.network)).map((row) => row.network));
 const otherNetworkOpen = computed(() => openNetworks.value.some((name) => name !== network.value));
+// A failed read leaves the facts at 「—」 and hides 充值说明 until a retry succeeds (03 §3.4, §3.5.2).
+const policyFailed = ref(false);
+let policyReading = false;
 async function loadPolicy(): Promise<void> {
-  if (!sessionReady.value) return;
-  try { policies.value = await cregisDepositApi.policy(); } catch { /* the facts show 「—」 until a later read succeeds (03 §3.4) */ }
+  if (!sessionReady.value || policyReading) return;
+  policyReading = true;
+  try {
+    policies.value = await cregisDepositApi.policy();
+    policyFailed.value = false;
+  } catch {
+    policyFailed.value = true;
+  } finally {
+    policyReading = false;
+  }
 }
 
 // ── Address (GET /api/deposits/address, only for an agreed network) ──
@@ -235,6 +246,7 @@ function announceCredited(credited: DepositListRecord[]): void {
 }
 defineExpose({ announceCredited });
 
+useAutoRecovery({ failed: () => sessionReady.value && !policyReading && policyFailed.value, retry: loadPolicy, repeatMs: 30_000 });
 useAutoRecovery({ failed: () => sessionReady.value && !addrReading && addrState.value === "failed", retry: loadAddress, repeatMs: 30_000 });
 useAutoRecovery({ failed: () => sessionReady.value && !recordsReading && addrState.value === "ready" && progressState.value === "failed", retry: loadRecords, repeatMs: 30_000 });
 watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch, network], ([ready]) => {
@@ -355,7 +367,7 @@ function goSupport() { void navTo("/pages/support/messages"); }
 .ua-link:active { background: var(--v5-surface-2); }
 .ua-link:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: -2px; }
 .ua-link__t { flex: 1; min-width: 0; color: var(--v5-ink); font: 400 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
-.ua-chev { flex: none; color: var(--v5-ink-4); }
+.ua-chev, .ua-link > .nx-native-svg { flex: none; color: var(--v5-ink-4); }
 .ua-clear { height: 40px; }
 .ua-clear--bar { height: calc(48px + var(--nx-tray-bottom, 22px) + 16px); }
 .ua-bar { position: absolute; z-index: 36; display: flex; }

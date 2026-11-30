@@ -128,7 +128,7 @@ onUnmounted(() => {
 /* Both labels share one grid cell, so 复制 and 已复制 keep the button at the wider width and the code never reflows. */
 .nx-code__lbl { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; }
 .nx-code__lbl :deep(uni-text), .nx-code__lbl text { white-space: nowrap; }
-.nx-code__lbl > svg { flex: none; display: block; }
+.nx-code__lbl > svg, .nx-code__lbl > .nx-native-svg { flex: none; display: block; }
 .nx-code__lbl--off { visibility: hidden; }
 .nx-code__copy:active .nx-code__chip { transform: scale(.97); }
 .nx-code__copy:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; border-radius: var(--v5-radius-full); }
