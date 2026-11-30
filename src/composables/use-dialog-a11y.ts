@@ -426,7 +426,9 @@ type Candidate = Element | null | undefined | (() => Element | null | undefined)
  *  detail tray): its test id; its slot, a page class only it carried when the dialog opened (`order-hero__pay`), which
  *  holds while a busy label changes its name; else its role, name and first class. Shared component, variant and state
  *  classes (`nx-button`, `nx-button--primary`, `is-active`) never make a slot: after a redraw they match other controls. */
-type Trace = { testid: string | null; role: string | null; name: string; cls: string | null; slot: string | null; area: string };
+type Trace = { testid: string | null; role: string | null; name: string; cls: string | null; slot: string | null; area: string;
+  /** Where the trigger sat on screen (its middle, viewport y) when the dialog opened; null when it had no box. */
+  y: number | null };
 const SHARED_CLASS = /--|^is-|^nx-|^uni-/;
 /** The region a control sits in (a dialog, the bottom bar, the page), so a copy found elsewhere is not taken for it. */
 function areaOf(el: Element): string {
@@ -435,7 +437,8 @@ function areaOf(el: Element): string {
 }
 function traceOf(el: HTMLElement | SVGElement): Trace {
   const slot = Array.from(el.classList).find((c) => !SHARED_CLASS.test(c) && document.getElementsByClassName(c).length === 1) ?? null;
-  return { testid: el.getAttribute("data-testid"), role: el.getAttribute("role"), name: accessibleName(el), cls: el.classList[0] ?? null, slot, area: areaOf(el) };
+  const rect = shown(el) ? el.getBoundingClientRect() : null;
+  return { testid: el.getAttribute("data-testid"), role: el.getAttribute("role"), name: accessibleName(el), cls: el.classList[0] ?? null, slot, area: areaOf(el), y: rect ? (rect.top + rect.bottom) / 2 : null };
 }
 /** The trigger's redrawn copies inside scope (or the page), best match first. A test id or slot match counts only when
  *  it is the one control on screen with it, in the same role and region. */
@@ -464,9 +467,9 @@ const onlyDisabled = (el: Element) => el.isConnected && shown(el) && !el.closest
 /** A page may hand the trigger back only once the layer has fully closed, or after redrawing it (order detail turns
  *  「继续支付」 back on after the payment sheet is gone). Focus already sits on a fallback (`landing`); while the trigger,
  *  or its redrawn copy, is busy (aria-busy: the page is still working and will release it) or only briefly disabled,
- *  move focus to it once it can take focus, but only while focus is still on that landing: a user who moved on (Tab,
- *  a tap, a new layer) or a hidden page is left alone. If it goes away, or stays disabled without being busy, focus
- *  stays on the landing. */
+ *  move focus to it once it can take focus on screen, but only while focus is still on that landing: a user who moved
+ *  on (Tab, a tap, a new layer) or a hidden page is left alone. If it goes away, ends up off screen, or stays disabled
+ *  without being busy, focus stays on the landing. */
 function waitForTrigger(find: () => Element | null, landing: Element | null, done: () => void): void {
   let idle = 0;
   let total = 0;
@@ -476,7 +479,7 @@ function waitForTrigger(find: () => Element | null, landing: Element | null, don
     const untouched = landing ? active === landing : !active || active === document.body;
     const el = find();
     if (!untouched || document.hidden) { clearInterval(timer); return; }
-    if (el && canTake(el)) { clearInterval(timer); el.focus({ preventScroll: true }); return; }
+    if (el && canTake(el)) { clearInterval(timer); if (inView(el)) el.focus({ preventScroll: true }); else done(); return; }
     if (el?.getAttribute("aria-busy") !== "true") idle += 1;
     // A disabled trigger that is not busy gets a second; a busy one is waited for, with a cap so no timer outlives a
     // control that never comes back.
@@ -520,6 +523,8 @@ const MAIN_REGION = '[role="main"], main, uni-page-body';
 // The sub-page header title (either header component): the page's own title when the content draws no heading of its
 // own (03 §3.5).
 const PAGE_TITLE = '.spv-title, .nx-nav-title';
+const HEADING = '[role="heading"], h1, h2';
+const BAR_ACTION = '.nx-glass-bar [role="button"]';
 /** Focus that fell back to the page's main region moves on to its heading or bottom-bar action once the page draws one
  *  (a result page renders its head just after the payment dialog closes), unless the user has moved on. */
 function settleOnLanding(landing: Element): void {
@@ -528,19 +533,23 @@ function settleOnLanding(landing: Element): void {
   const timer = setInterval(() => {
     tries += 1;
     if (document.activeElement !== landing || tries > 10 || document.hidden) { clearInterval(timer); return; }
-    const better = fallbacks(null, null, true).map((next) => () => { const el = next(); return el && el !== landing && !el.matches(MAIN_REGION) && !el.matches(PAGE_TITLE) ? el : null; });
+    const better = onScreenFirst([...pageLandings(BAR_ACTION, false).reverse(), ...pageLandings(HEADING, true)], true)
+      .filter(({ el }) => el !== landing && !el.matches(MAIN_REGION) && !el.matches(PAGE_TITLE)).map(take);
     if (focusFirst(better, true)) clearInterval(timer);
   }, 150);
 }
 const accessibleName = (el: Element) => (el.getAttribute("aria-label") || el.textContent || "").trim();
 
-/** On screen: inside the window and inside every box around it that clips, so a heading scrolled out of its list is not. */
+/** On screen: inside the window and inside every box around it that clips, so a heading scrolled out of its list is not.
+ *  A fixed box (a bottom bar, a fixed page layer) is clipped by none of the boxes around it. */
 function inView(el: Element): boolean {
   const r = el.getBoundingClientRect();
   let top = Math.max(r.top, 0), bottom = Math.min(r.bottom, window.innerHeight);
   let left = Math.max(r.left, 0), right = Math.min(r.right, window.innerWidth);
-  for (let box = el.parentElement; box && top < bottom && left < right; box = box.parentElement) {
+  let fixed = getComputedStyle(el).position === "fixed";
+  for (let box = el.parentElement; box && !fixed && top < bottom && left < right; box = box.parentElement) {
     const style = getComputedStyle(box);
+    fixed = style.position === "fixed";
     if (style.overflowX === "visible" && style.overflowY === "visible") continue;
     const b = box.getBoundingClientRect();
     top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom);
@@ -552,37 +561,52 @@ function inView(el: Element): boolean {
 type Landing = { el: HTMLElement; spot: boolean };
 const pageLandings = (selector: string, spot: boolean): Landing[] =>
   Array.from(document.querySelectorAll<HTMLElement>(selector)).map((el) => ({ el, spot }));
-/** Headings and titles in their order, those on screen first (03 §3.5: a visible place in the same region); the rest
- *  after them, or none with `onScreen`. Each is tested before landingSpot gives it a tabindex, so one passed over keeps
- *  none. */
+/** Landings in their order, those on screen first (03 §3.5: a visible place in the same region); the rest after them,
+ *  or none with `onScreen`. Each is tested before landingSpot gives it a tabindex, so one passed over keeps none. */
 function onScreenFirst(landings: Landing[], onScreen = false): Landing[] {
   const near = landings.filter(({ el }) => inView(el));
   return onScreen ? near : [...near, ...landings.filter((landing) => !near.includes(landing))];
 }
 const take = ({ el, spot }: Landing) => () => (spot ? landingSpot(el) : el);
 
-/** Where focus goes when the trigger cannot take it, in order: the trigger's replacement (same test id, else same role,
- *  name and first class); inside a layer still open below, its first control, else its root; with no layer left, the
- *  page's bottom-bar action, the heading or page title (on screen first; with `onScreen` only those), the main region.
- *  Never <body>. */
-function fallbacks(trace: Trace | null, scope: HTMLElement | null, onScreen = false): (() => Element | null | undefined)[] {
-  const list: (() => Element | null | undefined)[] = replacements(trace, scope).map((el) => () => el);
-  if (scope) return [...list, () => firstFocusable(scope), () => landingSpot(scope)];
-  return [...list, ...[
-    ...pageLandings('.nx-glass-bar [role="button"]', false).reverse(),
-    ...onScreenFirst([...pageLandings('[role="heading"], h1, h2', true), ...pageLandings(PAGE_TITLE, true)], onScreen),
-    ...pageLandings(MAIN_REGION, true),
-  ].map(take)];
+/** Controls on screen in the trigger's region (the layer below; else its dialog, bottom bar or page, never a navigation
+ *  landmark such as the tab bar), nearest to where the trigger sat first: the reasonable next step once the region has
+ *  no heading on screen (03 §3.5). None when that place is not known. */
+function nearbyControls(trace: Trace | null, scope: HTMLElement | null): Landing[] {
+  if (!trace || trace.y === null) return [];
+  const { y, area } = trace;
+  const distance = (el: Element) => { const r = el.getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - y); };
+  return Array.from((scope ?? document).querySelectorAll<HTMLElement>(FOCUSABLE))
+    .filter((el) => canTake(el) && !el.closest('[role="navigation"]') && (scope || areaOf(el) === area) && inView(el))
+    .sort((a, b) => distance(a) - distance(b))
+    .map((el) => ({ el, spot: false }));
 }
 
-/** Where focus waits on the page while the trigger is still busy: something that only says where the user is (the
- *  content heading, else the sub-page title, on screen first), never another action such as 取消订单 that a screen
- *  reader would announce as the next step; the bar actions and the main region only when the page has no title. */
+/** Where focus goes when the trigger cannot take it or is off screen, in order: the trigger's replacement (same test id,
+ *  else same role, name and first class); inside a layer still open below, its control nearest the trigger, its first
+ *  control, else its root; with no layer left, the page's bottom-bar action, a heading or the page title, the control
+ *  nearest the trigger, the main region. Those on screen come first (03 §3.5: a visible place in the same region); only
+ *  when none of them can take focus, the trigger itself, then the rest off screen, focused without scrolling. Never
+ *  <body>. */
+function fallbacks(trace: Trace | null, scope: HTMLElement | null, trigger: Element | null = null): (() => Element | null | undefined)[] {
+  const copies: Landing[] = replacements(trace, scope).map((el) => ({ el, spot: false }));
+  const first = scope ? firstFocusable(scope) : null;
+  const landings: Landing[] = scope
+    ? [...copies, ...nearbyControls(trace, scope), ...(first ? [{ el: first, spot: false }] : []), { el: scope, spot: true }]
+    : [...copies, ...pageLandings(BAR_ACTION, false).reverse(), ...pageLandings(HEADING, true), ...pageLandings(PAGE_TITLE, true),
+      ...nearbyControls(trace, null), ...pageLandings(MAIN_REGION, true)];
+  const near = onScreenFirst(landings, true);
+  return [...near.map(take), () => trigger, ...landings.filter((landing) => !near.includes(landing)).map(take)];
+}
+
+/** Where focus waits on the page while the trigger is still busy: something that only says where the user is, never
+ *  another action such as 取消订单 that a screen reader would announce as the next step. A content heading or the
+ *  sub-page title on screen, else the main region; the headings off screen after those (focused without scrolling); the
+ *  bar actions only when the page has none of these. */
 function pageWaitLandings(): (() => Element | null | undefined)[] {
   return [
-    ...onScreenFirst([...pageLandings('[role="heading"], h1, h2', true), ...pageLandings(PAGE_TITLE, true)]),
-    ...pageLandings('.nx-glass-bar [role="button"]', false).reverse(),
-    ...pageLandings(MAIN_REGION, true),
+    ...onScreenFirst([...pageLandings(HEADING, true), ...pageLandings(PAGE_TITLE, true), ...pageLandings(MAIN_REGION, true)]),
+    ...pageLandings(BAR_ACTION, false).reverse(),
   ].map(take);
 }
 
@@ -731,8 +755,11 @@ export function useDialogA11y(
     if (document.hidden) return;
     const find = () => (trigger?.isConnected ? trigger : replacements(trace, scope)[0] ?? null);
     const current = settled ? null : find();
-    if (!(current && !canTake(current) && onlyDisabled(current))) {
-      const back = focusFirst([() => trigger, ...(settled ? [] : fallbacks(trace, scope))], true);
+    // The trigger takes focus back only while it is on screen (03 §3.5: 仍存在、可见且可用). One scrolled or pushed out of
+    // view gives way to a visible place and is tried only after those, without scrolling; a disabled one off screen is
+    // not waited for.
+    if (!(current && !canTake(current) && onlyDisabled(current) && inView(current))) {
+      const back = focusFirst([() => (trigger && inView(trigger) ? trigger : null), ...(settled ? [] : fallbacks(trace, scope, trigger))], true);
       restoredAt = Date.now();
       if (back) settleOnLanding(back);
       return;
