@@ -306,7 +306,7 @@ async function confirmClearRead() {
     const accepted = await confirm({ owner: confirmOwner, title: copy.title, message: copy.message,
       confirmLabel: copy.confirm, cancelLabel: copy.cancel, icon: 'warn', danger: true });
     if (accepted && isCurrentIntent(intent) && clearSubmitAllowed()) {
-      const request = notifs.clearRead();
+      const request = notifs.clearRead(() => isCurrentIntent(intent));
       // The closing confirm hands focus back to this row first; the row turns busy only after that, so focus stays on it
       // (its name becomes 处理中) instead of waiting on a date heading off screen and scrolling the list there.
       await new Promise(resolve => setTimeout(resolve, 0));
@@ -523,6 +523,8 @@ function invalidatePendingIntents() {
   pageGeneration += 1;
   clearingRead.value = false;
   clearRequesting.value = false;
+  // A clear's re-read still running belongs to the visit that sent it: a later visit neither spins nor locks 全部已读 on it.
+  notifs.clearSettling = false;
   ui.clearConfirmsBy(confirmOwner);
   touchStarts.clear();
   suppressedClick = null;
