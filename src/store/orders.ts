@@ -386,7 +386,8 @@ export const useOrders = defineStore("orders", () => {
       failedOrderReadbacks.value.delete(id);
     } catch (cause) {
       if (!currentAccount()) return;
-      failedOrderReadbacks.value.add(id);
+      if (isReadAuthorizationDenial(cause)) withdrawDeniedOrderList();
+      else failedOrderReadbacks.value.add(id);
       throw cause;
     }
   }
