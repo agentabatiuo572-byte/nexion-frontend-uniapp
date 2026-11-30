@@ -1,6 +1,6 @@
 import { invalidateBeforePassiveTabRead } from "@/lib/passive-tab-read";
 import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
-import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadAuthorizationDenial } from "@/lib/remote-read-failure";
 /**
  * Ported from Nexion-prototype/lib/store/orders.ts
  * (zustand persist → Pinia + uni storage).
@@ -182,12 +182,17 @@ export const useOrders = defineStore("orders", () => {
   const nextCursor = ref<string | null>(null);
   const loadingMore = ref(false);
   const failedOrderReadbacks = ref(new Set<string>());
+  let listRateLimit: { cause: unknown; until: number } | null = null;
+  const listRetryNotBefore = () => listRateLimit?.until ?? 0;
 
   function invalidateOrdersForRuntimeChange(_scope: unknown, reason: RuntimeRevisionReason) {
     if (!remoteApiEnabled) return;
     refreshGeneration += 1;
     // A new catalog supersedes in-flight reads and cursors within the same account.
-    if (reason === "authority") orders.value = [];
+    if (reason === "authority") {
+      orders.value = [];
+      listRateLimit = null;
+    }
     nextCursor.value = null;
     loadingMore.value = false;
     failedOrderReadbacks.value.clear();
@@ -224,6 +229,7 @@ export const useOrders = defineStore("orders", () => {
     boundAccountKey.value = boundKey;
     boundAccountRevision.value += 1;
     refreshGeneration += 1;
+    listRateLimit = null;
     orders.value = remoteApiEnabled ? [] : (rows.bind(boundKey)?.orders ?? []);
     nextCursor.value = null;
     loadingMore.value = false;
@@ -284,6 +290,7 @@ export const useOrders = defineStore("orders", () => {
   async function refreshRemote(): Promise<RemoteOrderFirstPage | null> {
     invalidateBeforePassiveTabRead("orders");
     if (!remoteApiEnabled) return null;
+    if (listRateLimit && Date.now() < listRateLimit.until) throw listRateLimit.cause;
     const requestBoundKey = boundKey;
     const requestEpoch = boundEpoch;
     const requestGeneration = ++refreshGeneration;
@@ -295,6 +302,7 @@ export const useOrders = defineStore("orders", () => {
     try {
       const canonical = await orderApi.list(null, 20);
       if (!isCurrent()) return null;
+      listRateLimit = null;
       const firstPage = canonical.orders.map(fromCanonical);
       const visible = firstPage.filter(order => isVisibleUsdtNetwork(order.paymentMethod));
       orders.value = firstPage;
@@ -303,6 +311,7 @@ export const useOrders = defineStore("orders", () => {
       return { visible, filteredEmpty: firstPage.length > 0 && visible.length === 0, isCurrent };
     } catch (error) {
       if (!isCurrent()) return null;
+      if (isHttpReadRateLimit(error)) listRateLimit = { cause: error, until: Date.now() + (error.retryAfterMs ?? 30_000) };
       if (isReadAuthorizationDenial(error)) {
         orders.value = [];
         nextCursor.value = null;
@@ -662,6 +671,7 @@ export const useOrders = defineStore("orders", () => {
     currentAccountKey,
     currentAccountBindingRevision,
     refreshRemote,
+    listRetryNotBefore,
     loadMoreRemote,
     ensureRemoteOrder, lookupRemoteOrder, reconcileRemoteOrder, failedOrderReadbacks, retryOrderReadbacks,
   };

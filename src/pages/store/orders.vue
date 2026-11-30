@@ -187,8 +187,8 @@ import {
   createRemoteOrdersRefresh,
   isInitialOrderReadLoading,
   orderListPanels,
+  orderSourceAvailability,
   remoteCommerceRequestCurrent,
-  type OrderSourceAvailability,
 } from "@/lib/remote-commerce-refresh";
 
 const t = useT();
@@ -324,20 +324,14 @@ function pendingCloseMinutes(order: OrderListItem): number | null {
   return left > 0 ? Math.ceil(left / 60000) : null;
 }
 const filterOptions = computed(() => ORDER_FILTERS.map(value => ({ value, label: t.value.orders.filters[value] })));
-const remoteOrderAvailability = ref<OrderSourceAvailability>("ready");
 const remoteOrdersRefreshing = ref(remoteApiEnabled);
 const remoteOrdersResolved = ref(false);
 const commerceOrdersUnavailable = ref(false);
 const genesisOrdersUnavailable = ref(false);
-const unavailableOrderSources = computed(() => [
-  ...(commerceOrdersUnavailable.value ? [{ label: t.value.headerTitles.storeOrders, message: t.value.orders.refreshFailed }] : []),
-  // Order history and Genesis eligibility are separate reads. An order-source
-  // failure must not display the series opening status on the orders page.
-  ...(genesisOrdersUnavailable.value ? [{
-    label: t.value.me.genesisNode,
-    message: t.value.orders.refreshFailed,
-  }] : []),
-]);
+const remoteOrderAvailability = computed(() => orderSourceAvailability({
+  commerce: !commerceOrdersUnavailable.value,
+  genesis: !genesisOrdersUnavailable.value,
+}));
 const orderPanels = computed(() => orderListPanels({
   loading: isInitialOrderReadLoading({
     loading: remoteOrdersRefreshing.value,
@@ -346,7 +340,7 @@ const orderPanels = computed(() => orderListPanels({
   availability: remoteOrderAvailability.value,
   orderCount: orderList.value.length,
 }));
-const wholeOrdersPageUnavailable = computed(() => orderPanels.value.mainPresentation === "unavailable"
+const wholeOrdersPageUnavailable = computed(() => orderPanels.value.showSourceOutage
   && !orderList.value.length && !paymentCards.value.length && !hasMoreOrders.value);
 const ordersReadFailed = ref(false);
 let refreshEpoch = 0;
@@ -395,7 +389,6 @@ async function refreshOrders() {
   // Keep the previous source outcome during recovery. A new first read must
   // not present an empty list as a confirmed result.
   if (!remoteOrdersResolved.value) {
-    remoteOrderAvailability.value = "ready";
     commerceOrdersUnavailable.value = false;
     genesisOrdersUnavailable.value = false;
   }
@@ -415,7 +408,6 @@ async function refreshOrders() {
   ordersReadFailed.value = outcome.commerceUnavailable || outcome.genesisUnavailable;
   commerceOrdersUnavailable.value = outcome.commerceUnavailable;
   genesisOrdersUnavailable.value = outcome.genesisUnavailable;
-  remoteOrderAvailability.value = outcome.availability;
   remoteOrdersResolved.value = true;
   remoteOrdersRefreshing.value = false;
   await nextTick();
@@ -427,6 +419,7 @@ async function refreshOrders() {
 const { retry: retryOrders } = useAutoRecovery({
   failed: () => remoteApiEnabled && !remoteOrdersRefreshing.value && (ordersReadFailed.value || orders.failedOrderReadbacks.size > 0),
   retry: () => ordersReadFailed.value ? refreshOrders() : orders.retryOrderReadbacks(() => ordersPageActive.value && foregroundReadAllowed()),
+  retryNotBefore: () => Math.max(orders.listRetryNotBefore(), genesis.accountRetryNotBefore()),
 });
 async function loadMoreOrders() {
   if (orders.loadingMore || !orders.nextCursor) return;
@@ -440,12 +433,10 @@ async function loadMoreOrders() {
     await orders.loadMoreRemote();
     if (!current()) return;
     commerceOrdersUnavailable.value = false;
-    remoteOrderAvailability.value = genesisOrdersUnavailable.value ? "partial" : "ready";
   } catch {
     if (!current()) return;
     toast.error(t.value.orders.refreshFailed);
     commerceOrdersUnavailable.value = true;
-    remoteOrderAvailability.value = "partial";
   }
 }
 const scrollAnchor = ref<unknown>(null);
@@ -490,7 +481,7 @@ let runtimeRefreshQueued = false;
 const unsubscribeRuntimeRevision = subscribeRuntimeRevision((_scope, reason) => {
   if (!remoteApiEnabled) return;
   refreshEpoch += 1;
-  if (reason === "authority" || !orders.visibleOrders.length) remoteOrdersResolved.value = false;
+  if (reason === "authority" || !orderList.value.length) remoteOrdersResolved.value = false;
   remoteOrdersRefreshing.value = ordersPageActive.value;
   if (!ordersPageActive.value || runtimeRefreshQueued) return;
   runtimeRefreshQueued = true;
