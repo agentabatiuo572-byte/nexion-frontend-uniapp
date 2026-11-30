@@ -247,7 +247,7 @@ const server=http.createServer(async(req,res)=>{
     if(url.pathname==='/preview'){res.setHeader('Content-Type',mime['.html']);return res.end(await readFile(path.join(import.meta.dirname,'prototype-preview.html')));}
     if(url.pathname==='/__demo/state') {
       const reply=(status=200,message,withdrawalRecoverySeed)=>{
-        const {notificationClearState: _notificationClearState, ...visibleOptions}=demoOptions;
+        const visibleOptions=demoOptions;
         const options=state.dataState==='empty'
           ? {...visibleOptions,withdrawLimitState:visibleOptions.withdrawLimitState.filter(([value])=>value==='open')}
           : visibleOptions;
