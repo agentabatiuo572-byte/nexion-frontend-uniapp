@@ -769,7 +769,7 @@ export default chassisView;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--ui-unread-badge);
+  background: var(--ui-unread-dot);
 }
 .nx-header__l {
   position: relative;
