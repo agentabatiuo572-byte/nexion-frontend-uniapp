@@ -641,6 +641,13 @@ const server=http.createServer(async(req,res)=>{
         const data=fixtureFor(url,{method:()=>req.method,postDataJSON:()=>JSON.parse(body||'{}'),headers:()=>req.headers});
         return sendJson(res,{code:0,message:'OK',data});
       }
+      // 通知 · 清空已读结果: a refusal the server answered (nothing cleared), or a clear the server ran whose receipt never came back.
+      if(req.method==='DELETE'&&url.pathname==='/api/notifications/read'&&state.notificationClearState==='rejected')
+        return sendJson(res,{code:400,message:'NOTIFICATION_CLEAR_REJECTED',data:null},400);
+      if(req.method==='DELETE'&&url.pathname==='/api/notifications/read'&&state.notificationClearState==='unknown'){
+        fixtureFor(url,{method:()=>req.method,postDataJSON:()=>({}),headers:()=>req.headers});
+        res.destroy();return;
+      }
       if(messages.matches(url,req.method)) {
         const result=await messages.request(url,{method:()=>req.method,postDataJSON:()=>JSON.parse(body||'{}'),headers:()=>req.headers});
         return sendJson(res,result.body,result.status);
