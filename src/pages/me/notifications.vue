@@ -617,6 +617,14 @@ let lastScrollInputAt = -Infinity;
 let layoutScrollUntil = 0;
 const listScrollTop = ref(0);
 const revealOpen = shallowRef<{ id: string; generation: number; filter: Filter; cancelled: boolean } | null>(null);
+// scroll-top only reacts to a changed value: when it is already 0, step through the tracked position first.
+function scrollListToTop() {
+  if (listScrollTop.value !== 0) { listScrollTop.value = 0; return; }
+  const top = headerState.value.top;
+  if (top <= 0) return;
+  listScrollTop.value = top;
+  void nextTick(() => { listScrollTop.value = 0; });
+}
 function cancelReveal() {
   if (revealOpen.value) revealOpen.value.cancelled = true;
   revealOpen.value = null;
@@ -687,9 +695,28 @@ watch(showClearRead, (visible, wasVisible) => {
       listScrollTop.value = target === listScrollTop.value ? target + 1 : target;
     }));
 });
+// A clear that leaves less than a screen returns the list to the top (board 05a), instead of resting the few dozen px down
+// that the space kept for the row made scrollable. Measured on the remaining cards, without that space.
+watch(clearBusy, (busy, wasBusy) => {
+  const proxy = headerInstance?.proxy;
+  if (busy || !wasBusy || section.value !== 'notifications' || !proxy || typeof uni === 'undefined') return;
+  const intent = captureIntent(), shownFilter = filter.value;
+  void nextTick(() => uni.createSelectorQuery().in(proxy)
+    .select('.message-scroll').boundingClientRect()
+    .select('.notification-feed').boundingClientRect()
+    .select('.notification-item--last').boundingClientRect()
+    .exec((boxes: Array<{ top?: number; bottom?: number; height?: number } | null>) => {
+      const [view, feed, last] = boxes;
+      if (!isCurrentIntent(intent) || filter.value !== shownFilter || view?.height === undefined || feed?.top === undefined) return;
+      const content = last?.bottom === undefined ? 0 : last.bottom - feed.top;
+      if (content + 16 <= view.height) scrollListToTop();
+    }));
+});
 watch(filter, value => {
   expandedId.value = null;
   cancelReveal();
+  // Another category starts at the top of its list.
+  scrollListToTop();
   resetHeader();
   void notifs.selectCategory(value);
 }, { immediate: true });
