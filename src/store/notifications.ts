@@ -128,11 +128,12 @@ export const useNotifications = defineStore("notifications", () => {
   }
   function recount() { unread.value = items.value.filter((item) => !item.readAt).length; }
   // What a clear removes from a cached category. When every loaded row went while older pages may still hold kept rows
-  // (unread or critical), the category is not confirmed empty: its re-read decides, and a failed re-read is a read failure.
-  function stripClearedRows(key: NotificationFilter) {
+  // (unread or critical), or the clear has no receipt and may not have run, the category is not confirmed empty: its
+  // re-read decides, and a failed re-read is a read failure.
+  function stripClearedRows(key: NotificationFilter, outcomeUnknown = false) {
     const cached = pages.value[key];
     const items = cached.items.filter(item => item.readAt === null || item.priority === "critical");
-    const unconfirmed = items.length === 0 && cached.items.length > 0 && cached.nextCursor !== null;
+    const unconfirmed = items.length === 0 && cached.items.length > 0 && (outcomeUnknown || cached.nextCursor !== null);
     pages.value[key] = { ...emptyRemotePage(), items, hasRemoteSnapshot: cached.hasRemoteSnapshot && !unconfirmed, rereadPending: true };
   }
   function removeCachedEarnings(remove: (id: string) => boolean) {
@@ -433,7 +434,7 @@ export const useNotifications = defineStore("notifications", () => {
           }
           for (const key of Object.keys(pages.value) as NotificationFilter[]) {
             if (key === category.value) pages.value[key].rereadPending = true;
-            else stripClearedRows(key);
+            else stripClearedRows(key, true);
           }
           if (owner()) {
             commandError.value = NOTIFICATION_CLEAR_UNKNOWN;
