@@ -285,9 +285,14 @@ watch([canManageNotifications, clearableHere, clearRowWaiting], ([manage, cleara
 const clearBusy = computed(() => clearRequesting.value || notifs.clearSettling);
 const showClearRead = computed(() => canManageNotifications.value && (clearBusy.value || clearRowKept.value));
 const markingAll = ref(false);
-// Opening the confirm and submitting after it both check the live conditions.
+// Opening the confirm checks the live conditions.
 function clearReadAllowed() {
   return canManageNotifications.value && clearableHere.value && !clearRowWaiting.value && !markingAll.value;
+}
+// Submitting gives up only when the section was left, the account changed or was bound again (the intent), 全部已读 is
+// running, or settled rows show nothing to clear. A read still running does not stop it: the read after the clear settles it.
+function clearSubmitAllowed() {
+  return canManageNotifications.value && !markingAll.value && (clearRowWaiting.value || clearableHere.value);
 }
 async function markAll() { if (!canManageNotifications.value || markingAll.value || clearingRead.value) return; markingAll.value = true; try { await notifs.markAllRead(); } finally { markingAll.value = false; } }
 async function confirmClearRead() {
@@ -298,7 +303,7 @@ async function confirmClearRead() {
     const copy = actionCopy.value;
     const accepted = await confirm({ owner: confirmOwner, title: copy.title, message: copy.message,
       confirmLabel: copy.confirm, cancelLabel: copy.cancel, icon: 'warn', danger: true });
-    if (accepted && isCurrentIntent(intent) && clearReadAllowed()) {
+    if (accepted && isCurrentIntent(intent) && clearSubmitAllowed()) {
       const request = notifs.clearRead();
       // The closing confirm hands focus back to this row first; the row turns busy only after that, so focus stays on it
       // (its name becomes 处理中) instead of waiting on a date heading off screen and scrolling the list there.
