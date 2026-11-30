@@ -103,8 +103,8 @@ function openRow(row: Row) {
 .service-unread { flex-shrink: 0; min-width: 21px; height: 21px; padding: 0 6px; box-sizing: border-box; border-radius: var(--v5-radius-full); display: grid; place-items: center; background: var(--ui-unread-badge); color: var(--ui-unread-badge-ink); font-size: 11px; font-weight: 600; line-height: 1; }
 /* Unknown unread count: a plain auxiliary — in the badge's place, no amber fill or badge shape (01 §1.2, §1.1). */
 .service-unread-unknown { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
-.service-state { gap: 12px; padding: 16px 0; color: var(--v5-ink-3); font-size: 13px; line-height: 1.6; }
-.service-state:not(.nx-inline-recovery) { display: flex; flex-direction: column; align-items: flex-start; }
+.service-state { gap: 12px; padding: 16px 0; color: var(--v5-ink-3); font: var(--ui-type-empty-note-weight) var(--ui-type-empty-note)/var(--ui-type-empty-note-lh) var(--font-v5); text-align: center; }
+.service-state:not(.nx-inline-recovery) { display: flex; flex-direction: column; align-items: center; }
 .service-avatar { --v5-liquid-shadow: inset 0 1px 0 var(--v5-border); }
 .service-retry { align-self: center; padding: 0; border: 0; background: none; box-shadow: none; }
 </style>
