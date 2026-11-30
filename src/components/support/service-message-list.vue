@@ -1,9 +1,9 @@
 <template>
   <view class="service-messages" :class="{ 'notification-feed--failed': failureShown && !rows.length }" :aria-busy="loading">
-    <view v-if="loading && !rows.length && !failureShown" class="service-state" role="status" aria-live="polite"><text>{{ t.help.loadingMore }}</text></view>
+    <view v-if="loading && !rows.length && !failureShown && !conversations.inboxRead" class="service-state" role="status" aria-live="polite"><text>{{ t.help.loadingMore }}</text></view>
     <!-- Same centred shared empty state as the notifications tab; 联系客服 is its neutral glass M entry (03 §3.1). -->
-    <EmptyState v-if="!loading && !failed && !rows.length" kind="empty-list" :title="t.notifs.serviceEmpty" :desc="t.notifs.serviceEmptyHint"
-      :cta-label="conversations.categoryEnabled('advisor') ? actions.copy.value.contact : undefined" @cta="go('/pages/support/chat?start=advisor')" />
+    <EmptyState v-if="!rows.length && !failureShown && (conversations.inboxRead || (!loading && !failed))" kind="empty-list" :title="t.notifs.serviceEmpty" :desc="t.notifs.serviceEmptyHint"
+      :cta-label="advisorEntry ? actions.copy.value.contact : undefined" @cta="go('/pages/support/chat?start=advisor')" />
     <ConversationSwipeRow v-for="row in rows" :key="row.key" class="service-rowgroup" :label="row.title"
       :delete-label="actions.copy.value.delete" :open="actions.openedId.value === row.key"
       :disabled="!conversations.deletionAvailable" :busy="actions.pending.value || conversations.deletingIds[row.id]"
@@ -59,6 +59,10 @@ const failed = computed(() => !!(conversations.error || conversations.categoryAv
 // View only: the store clears its error when a re-read starts, so the shown failure is held until a read
 // succeeds or rows arrive; while that re-read runs the button is disabled instead of the state flashing away.
 const failureShown = ref(false);
+// The retained availability is kept when a category refresh fails and is reset to false on account change; starting the
+// chat re-reads categories before it creates anything (chat.vue), so the entry stays as long as the snapshot says so.
+const advisorEntry = computed(() => conversations.categoryEnabled("advisor")
+  || (conversations.categoryAvailabilityStatus === "failed" && conversations.categoryAvailability.advisor === true));
 function reload() { if (!loading.value) void props.retry(); }
 const clean = (text: string) => text.replace(/\*\*/g, "").replace(/\s*\n+\s*/g, " ").trim();
 const rows = computed<Row[]>(() => {
@@ -74,8 +78,10 @@ const rows = computed<Row[]>(() => {
       ts: Math.max(c.lastTs, last?.ts ?? 0), unread: c.unread };
   }).sort((a, b) => b.ts - a.ts || a.key.localeCompare(b.key));
 });
-watch([failed, loading, () => rows.value.length], ([isFailed, isLoading, count]) => {
-  if (count) failureShown.value = false;
+// A confirmed inbox, empty included, is a snapshot: a later failed refresh keeps it on screen (03 §3.4). Only an
+// account that has never read its inbox gets the cold failure; reset() on account change clears inboxRead.
+watch([failed, loading, () => rows.value.length, () => conversations.inboxRead], ([isFailed, isLoading, count, read]) => {
+  if (count || read) failureShown.value = false;
   else if (isFailed) failureShown.value = true;
   else if (!isLoading) failureShown.value = false;
 }, { immediate: true });
