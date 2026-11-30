@@ -207,7 +207,9 @@ interface Row {
   tint: string;
   avatarIcon: string;
 }
-function unreadUnavailable(row: Row) { return !Number.isSafeInteger(row.unread) || row.unread < 0 || humanReadFailed.value; }
+// Unknown only when the store has lost unread authority or the count is malformed; a transient read failure keeps the
+// confirmed counts (03 §3.4), as in the message center's service list.
+function unreadUnavailable(row: Row) { return !convStore.unreadAvailable || !Number.isSafeInteger(row.unread) || row.unread < 0; }
 
 function typeLabel(key: ConversationType): string {
   const c = t.value.conversations;
@@ -217,7 +219,7 @@ function typeLabel(key: ConversationType): string {
 function typeUnread(key: ConversationType): number {
   return humanConversations.value.reduce((sum, c) => sum + c.unread, 0);
 }
-function typeUnreadBadge(key: ConversationType) { const count = typeUnread(key); return humanReadFailed.value || !Number.isSafeInteger(count) || count < 0 ? "-" : formatUnreadBadge(count) || undefined; }
+function typeUnreadBadge(key: ConversationType) { const count = typeUnread(key); return !convStore.unreadAvailable || !Number.isSafeInteger(count) || count < 0 ? "-" : formatUnreadBadge(count) || undefined; }
 
 // Rail tabs are one roving-tabindex group: arrows move the selection and carry the
 // focus ring with it (same idiom as team/leaderboard.vue and team/unilevel.vue).
