@@ -198,7 +198,9 @@ export const useNotifications = defineStore("notifications", () => {
   }
   function refreshRemote(request: RemoteAccountRequest = remoteAccountEpoch.snapshot(), active: () => boolean = () => true): Promise<void> {
     invalidateBeforePassiveTabRead("notifications");
-    if (!remoteApiEnabled || !remoteAccountEpoch.isCurrent(request)) return Promise.resolve();
+    // Before the session is restored (an H5 reload waits for /auth/users/refresh) no account is bound and the read could
+    // only fail with AUTH_SESSION_REQUIRED without being sent: it is not a read failure. bindAccount starts the first read.
+    if (!remoteApiEnabled || boundKey === "default" || !remoteAccountEpoch.isCurrent(request)) return Promise.resolve();
     let confirmed = false, resolve!: () => void, reject!: (cause: unknown) => void;
     const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
     // Register before loading notifies synchronous page watchers. Polls and page

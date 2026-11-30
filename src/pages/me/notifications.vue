@@ -29,8 +29,8 @@
       <view v-else class="notification-feed" :class="{ 'notification-feed--failed': notifs.readFailedWithoutData, 'notification-feed--clear-bar': showClearRead }" :aria-busy="notifs.loading">
         <!-- A read this category already confirmed stays on screen while it is read again (03 §3.4); only a category never read
              successfully shows the first-load placeholder. -->
-        <view v-if="(!notifs.loading || notifs.hasRemoteSnapshot) && !notifs.readFailedWithoutData && notifs.nextCursor && filtered.length === 0" role="status" class="message-state"><text>{{ t.notifs.moreToCheck }}</text></view>
-        <EmptyState v-if="(!notifs.loading || notifs.hasRemoteSnapshot) && !notifs.readFailedWithoutData && !notifs.nextCursor && filtered.length === 0" kind="empty-list" :title="emptyTitle" :desc="filter === 'all' ? t.notifs.emptyBody : undefined" />
+        <view v-if="!notifsFirstReadDue && !notifs.readFailedWithoutData && notifs.nextCursor && filtered.length === 0" role="status" class="message-state"><text>{{ t.notifs.moreToCheck }}</text></view>
+        <EmptyState v-if="!notifsFirstReadDue && !notifs.readFailedWithoutData && !notifs.nextCursor && filtered.length === 0" kind="empty-list" :title="emptyTitle" :desc="filter === 'all' ? t.notifs.emptyBody : undefined" />
         <view v-for="(n, index) in filtered" :key="n.id" class="notification-item" :class="{ 'notification-item--read': !!n.readAt, 'notification-item--last': index === filtered.length - 1, 'notification-item--expanded': expandedId === n.id, 'notification-item--group-first': index === 0 || dateHeading(n.ts) !== dateHeading(filtered[index - 1].ts), 'notification-item--group-last': index === filtered.length - 1 || dateHeading(n.ts) !== dateHeading(filtered[index + 1].ts) }">
           <text v-if="index === 0 || dateHeading(n.ts) !== dateHeading(filtered[index - 1].ts)" class="notification-date" role="heading" aria-level="2">{{ dateHeading(n.ts) }}</text>
           <!-- Title row, expanded body and action are one card: the group's corners, divider and light shadow sit on it. -->
@@ -48,7 +48,7 @@
         <view v-if="notifs.readFailedWithoutData" data-testid="notification-error" class="message-state" role="alert"><text>{{ notifsErrorText }}</text><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="notifs.loading ? -1 : 0" :aria-disabled="notifs.loading" :aria-label="t.ui.reload" @click="notificationRecovery.retry()"><text>{{ t.ui.reload }}</text></view></view>
         <!-- First read with nothing to show yet (03 §3.4): a still date line and one card group of rows at a loaded row's size,
              on the loaded feed's own classes, so the feed does not jump when it lands; no shimmer. Screen readers still hear 加载中. -->
-        <view v-if="notifs.loading && !notifs.hasRemoteSnapshot && !filtered.length && !notifs.readFailedWithoutData" class="notification-skeleton" role="status" aria-live="polite" data-placeholder="notifications"><text class="nx-sr-only">{{ t.help.loadingMore }}</text>
+        <view v-if="notifsFirstReadDue && !filtered.length && !notifs.readFailedWithoutData" class="notification-skeleton" role="status" aria-live="polite" data-placeholder="notifications"><text class="nx-sr-only">{{ t.help.loadingMore }}</text>
           <view v-for="n in 5" :key="n" class="notification-item" :class="{ 'notification-item--group-first': n === 1, 'notification-item--group-last': n === 5 }" aria-hidden="true">
             <view v-if="n === 1" class="notification-date notification-skeleton__line notification-skeleton__line--date" />
             <view class="notification-card"><view class="notification-row"><view class="notification-skeleton__tile" /><view class="notification-content"><view class="notification-skeleton__line notification-skeleton__line--title" /><view class="notification-skeleton__line notification-skeleton__line--preview" /></view><view class="notification-meta"><view class="notification-skeleton__line notification-skeleton__line--time" /></view></view></view>
@@ -140,6 +140,9 @@ function isCurrentIntent(intent: ReturnType<typeof captureIntent>) {
 // store 保留机器码(SESSION_EXPIRED / NOTIFICATION_UNAVAILABLE / 服务端 envelope 原文…),
 // 视图侧统一映射成用户文案 —— 裸插值会把工程码上屏,违反「页面文案禁止错误码」。
 // 写法与 risk-disclosure.vue:108 同源。
+// This category was never read successfully and has no failure: its first read is running or waits for the session to be
+// restored (BUG-838), so the feed holds the first-load placeholder; it shows no empty state it has not confirmed (03 §3.4).
+const notifsFirstReadDue = computed(() => remoteApiEnabled ? !notifs.hasRemoteSnapshot && !notifs.readError : notifs.loading);
 const notifsErrorText = computed(() => notifs.readFailedWithoutData ? t.value.notifs.loadFailed : "");
 // 清空已读 has its own two results, each toasted once here (IMPLEMENTATION-NOTES 提示从哪里弹); other command failures keep
 // the shared sentence, and a failed read after a clear goes to read recovery without a toast.
