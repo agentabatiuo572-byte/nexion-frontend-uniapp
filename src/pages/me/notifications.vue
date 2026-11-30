@@ -49,8 +49,8 @@
       </view>
       <view class="message-scroll-compensation" :style="{ height: headerCompensation + 'px' }" aria-hidden="true" />
       </scroll-view>
-      <view v-if="canManageNotifications" class="notification-management">
-        <NxButton variant="secondary" size="medium" :disabled="clearingRead || markingAll || notifs.loading" @click="confirmClearRead">{{ actionCopy.clearRead }}</NxButton>
+      <view v-if="showClearRead" class="notification-management">
+        <NxButton variant="secondary" size="medium" :disabled="clearingRead || markingAll || !clearableHere || notifs.loading" @click="confirmClearRead">{{ actionCopy.clearRead }}</NxButton>
       </view>
     </view>
     <ReceiptModal :receipt="earningDetail?.receipt ?? null" :state="earningDetail ? earningDetail.state : 'ready'" :title="earningCopy.detailTitle" :credited-amount="earningDetail?.earning" :view-all-label="earningCopy.viewAll" @view-all="viewAllEarnings" @close="closeEarningDetail" />
@@ -243,11 +243,16 @@ function toggle(n: Notification) {
   expandedId.value = expandedId.value === n.id ? null : n.id;
 }
 const canManageNotifications = computed(() => section.value === "notifications" && !notifs.readFailedWithoutData);
+const UNLISTED_EARNING_KINDS = new Set(["earning_first", "earning_realtime", "earning_daily", "earning_half_hourly"]);
+// Use the raw rows: the display-only earnings projection does not confirm that the server has marked a row read.
+const clearableHere = computed(() => (filter.value === "all" ? notifs.items : notifs.items.filter(n => notificationCategory(n) === filter.value))
+  .some(n => n.readAt !== null && n.priority !== "critical" && !UNLISTED_EARNING_KINDS.has(n.rawKind ?? "")));
+const showClearRead = computed(() => canManageNotifications.value && clearableHere.value);
 const markingAll = ref(false);
 async function markAll() { if (!canManageNotifications.value || markingAll.value || clearingRead.value) return; markingAll.value = true; try { await notifs.markAllRead(); } finally { markingAll.value = false; } }
 async function confirmClearRead() {
   const intent = captureIntent();
-  if (!isCurrentIntent(intent) || !canManageNotifications.value || clearingRead.value || markingAll.value || notifs.loading) return;
+  if (!isCurrentIntent(intent) || !showClearRead.value || clearingRead.value || markingAll.value || notifs.loading) return;
   clearingRead.value = true;
   try {
     const copy = actionCopy.value;
