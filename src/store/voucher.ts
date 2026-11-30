@@ -1,5 +1,6 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
 import { ref, computed, onScopeDispose } from "vue";
@@ -157,14 +158,15 @@ export const useVoucher = defineStore("voucher", () => {
 
   const passiveReadOwner = () => [remoteAccountEpoch.snapshot(), captureRuntimeRevision()];
   function revalidateRemote(): Promise<boolean> {
-    if (Date.now() < retryAt) return Promise.resolve(false);
+    if (!protectedReadReady(remoteAccountEpoch.accountKey()) || Date.now() < retryAt) return Promise.resolve(false);
     return runPassiveTabRead("voucher", () => readInFlight?.generation === remoteGeneration
       ? readInFlight.promise : refreshRemote(), passiveReadOwner());
   }
 
   function refreshRemote(): Promise<boolean> {
+    if (!protectedReadReady(remoteAccountEpoch.accountKey()) || Date.now() < retryAt) return Promise.resolve(false);
+    if (readInFlight?.generation === remoteGeneration) return readInFlight.promise;
     invalidateBeforePassiveTabRead("voucher");
-    if (Date.now() < retryAt) return Promise.resolve(false);
     const generation = remoteGeneration + 1;
     const promise = readRemote();
     rememberPassiveTabRead("voucher", promise, passiveReadOwner());

@@ -115,6 +115,7 @@ import { readTabSnapshot, tabSnapshotPeriodCurrent } from "@/lib/tab-first-scree
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useScrollGrowProgress, PROGRESS_GROW_TRANSITION, VIZ_GROW_HEIGHT_TRANSITION, VIZ_RING_TRANSITION, vizStagger } from "@/composables/use-scroll-grow-progress";
 import { runPassiveTabRead, invalidatePassiveTabRead, passiveTabReadScope } from "@/lib/passive-tab-read";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { formatUsd, formatUsdOverviewParts } from "@/lib/usd-display";
 import { formatFinanceAmount } from "@/lib/finance-amount-display";
 import { formatComputePoints, sumComputePoints } from "@/i18n/compute-points";
@@ -449,13 +450,13 @@ onShow(() => {
 });
 onHide(() => { releaseActiveRefresh(); remotePoolVisible = false; remotePoolRequest += 1; });
 async function refreshQuotaEntry() {
-  if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value) return;
+  if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value || !protectedReadReady(app.accountKey)) return;
   const request = ++quotaRead;
   const account = captureAccountScope();
   const runtime = captureRuntimeRevision();
   let visible = true;
   try {
-    await runPassiveTabRead("team-quota-entry", () => teamQuotaApi.snapshot());
+    await runPassiveTabRead("team-quota-entry", () => teamQuotaApi.snapshot(), runtime);
   } catch (error) {
     visible = !isApiRefusal(error, 503, "TEAM_QUOTA_NOT_READY");
   }
@@ -463,11 +464,11 @@ async function refreshQuotaEntry() {
     && isCurrentAccountScope(account) && isCurrentRuntimeRevision(runtime)) quotaEntryVisible.value = visible;
 }
 watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
+  quotaRead += 1;
   quotaEntryVisible.value = !remoteApiEnabled;
-  void refreshQuotaEntry();
 }, { flush: "sync" });
 async function refreshRemotePool(passive = false) {
-  if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value) return;
+  if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value || !protectedReadReady(app.accountKey)) return;
   const request = ++remotePoolRequest;
   const accountKey = app.accountKey;
   const accountScope = captureAccountScope();
@@ -488,16 +489,18 @@ async function refreshRemotePool(passive = false) {
     remotePoolState.value = leadershipPoolFailureState(cause);
   }
 }
-watch(() => app.accountKey, () => { if (remoteApiEnabled) { remotePool.value = null; void refreshRemotePool(true); } });
+const poolReadRevision = ref(0);
+watch(() => [app.accountKey, app.accountBindingEpoch, poolReadRevision.value], () => {
+  void refreshRemotePool(true);
+  void refreshQuotaEntry();
+});
 const unsubscribeRemotePoolRun = subscribeRuntimeRevision(scope => {
   invalidatePassiveTabRead("leadership-pool");
   if (!isProductCatalogDisplayCurrent(scope)) clearTeamPresentation();
   if (!remoteApiEnabled || !remotePoolMounted || !remotePoolVisible) return;
   remotePoolRequest += 1;
   if (!displayCatalogValid.value) remotePool.value = null;
-  remotePoolState.value = "loading";
-  void refreshRemotePool(true);
-  void refreshQuotaEntry();
+  poolReadRevision.value += 1;
 });
 onUnmounted(() => {
   releaseActiveRefresh();
