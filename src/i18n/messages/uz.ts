@@ -5700,7 +5700,7 @@ export const uz: Messages = {
     emptyAllTitle: "Hali bildirishnoma yoʻq",
     emptyFilterTitle: "{filter} boʻlimida bildirishnoma yoʻq",
     moreToCheck: "Eski bildirishnomalar hali toʻliq yuklanmagan. Koʻrishni davom ettirish uchun yana yuklang.",
-    emptyBody: "Akkaunt, qurilma va buyurtma xabarlari shu yerda koʻrinadi.",
+    emptyBody: "Akkaunt, qurilma va buyurtma boʻyicha yangi bildirishnomalar shu yerda koʻrinadi.",
     kindMoney: "Daromad",
     kindTeam: "Jamoa",
     kindStaking: "Steyking",
