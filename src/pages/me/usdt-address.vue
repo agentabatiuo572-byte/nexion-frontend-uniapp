@@ -95,7 +95,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -169,11 +169,11 @@ let pageVisible = true;
 const live = () => pageVisible && foregroundReadAllowed();
 // A read already on its way for this showing is shared (the address read waits for it); one from before a hide belongs to
 // an old generation and neither blocks nor delays the read of this showing.
-let policyInFlight: { gen: number; read: Promise<void> } | null = null;
-const policyReading = () => policyInFlight?.gen === pageGen;
+const policyInFlight = shallowRef<{ gen: number; read: Promise<void> } | null>(null);
+const policyReading = () => policyInFlight.value?.gen === pageGen;
 function loadPolicy(): Promise<void> {
   if (!sessionReady.value || !live()) return Promise.resolve();
-  if (policyInFlight?.gen === pageGen) return policyInFlight.read;
+  if (policyInFlight.value?.gen === pageGen) return policyInFlight.value.read;
   const account = app.accountKey;
   const gen = pageGen;
   const read: Promise<void> = cregisDepositApi.policy().then((rows) => {
@@ -183,8 +183,8 @@ function loadPolicy(): Promise<void> {
     policyFailed.value = false;
   }, () => {
     if (account === app.accountKey && gen === pageGen) policyFailed.value = true;
-  }).finally(() => { if (policyInFlight?.read === read) policyInFlight = null; });
-  policyInFlight = { gen, read };
+  }).finally(() => { if (policyInFlight.value?.read === read) policyInFlight.value = null; });
+  policyInFlight.value = { gen, read };
   return read;
 }
 
