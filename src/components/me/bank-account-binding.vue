@@ -7,7 +7,7 @@
       <view v-if="state.error === 'unsupported' || state.error === 'routingUnverified'" class="text-action" :class="{ 'opacity-50': configReloadDisabled }" role="button" tabindex="0" :aria-disabled="configReloadDisabled" @click="loadConfig" @keydown.enter.prevent="loadConfig" @keydown.space.prevent="loadConfig"><text>{{ c.retry }}</text></view>
 
       <!-- Nothing to show: one result in the middle of the page and its only 重新加载, dimmed while a Retry-After runs (03 §3.4, §3.5.2). -->
-      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page :title="c.loadError" :cta-label="t.ui.reload" :cta-disabled="configReloadDisabled" @cta="loadConfig" />
+      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page :title="c.loadError" :cta-label="t.ui.reload" :cta-disabled="configReloadDisabled && !state.busy" :cta-busy="state.busy" @cta="loadConfig" />
 
       <!-- Saved: first binding or a completed change. -->
       <view v-if="screen === 'saved'" class="binding-done">
@@ -163,6 +163,12 @@ const state = form.state, now = ref(Date.now());
 const pageVisible = ref(true);
 let readGeneration = 0;
 const configPageActive = () => props.active && pageVisible.value;
+// Display only: a reload after a failed read keeps the centred result up while it runs; the button shows it is busy (03 §3.1).
+const configLoadFailed = ref(false);
+watch(() => [state.config, state.error] as const, ([config, error]) => {
+  if (config || (error && error !== "load")) configLoadFailed.value = false;
+  else if (error === "load") configLoadFailed.value = true;
+});
 const configReloadDisabled = computed(() => {
   void now.value;
   return state.busy || (state.error === "load" && Date.now() < form.configRetryNotBefore());
@@ -201,7 +207,7 @@ const savedAfterChange = ref(false);
 const screen = computed(() => state.phase === "saved" ? "saved"
   // The server has accepted this binding, so an empty form would only invite a second one.
   : state.phase === "uncertain" && state.hasReceipt ? "confirming"
-  : !state.config ? state.error === "load" ? "load-failed" : "loading"
+  : !state.config ? state.error === "load" || configLoadFailed.value ? "load-failed" : "loading"
   : !state.config.beneficiary ? "first"
   : !changing.value ? "overview" : changeStep.value === 1 ? "details" : "verify");
 // A pending quote or withdrawal blocks a change; the server rejects one as well.
@@ -288,6 +294,7 @@ let timer: ReturnType<typeof setInterval> | undefined;
 function reset() {
   review.value = null;
   changing.value = false; changeStep.value = 1; savedAfterChange.value = false;
+  configLoadFailed.value = false;
   form.reset();
   if (timer) clearInterval(timer); timer = undefined;
   if (props.active) {
