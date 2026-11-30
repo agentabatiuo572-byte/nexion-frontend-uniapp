@@ -77,8 +77,9 @@
                 <text v-if="r.time" class="nx-conv-rowtime">{{ r.time }}</text>
               </view>
               <view class="nx-conv-rowbot">
-                <text class="nx-conv-rowprev" :style="r.typing ? { color: r.tint } : undefined">{{ r.preview }}</text>
-                <view v-if="unreadUnavailable(r) || r.unread > 0" class="nx-conv-unread"><text class="nx-conv-unread-t">{{ unreadUnavailable(r) ? '-' : formatUnreadBadge(r.unread) }}</text></view>
+                <text class="nx-conv-rowprev">{{ r.preview }}</text>
+                <text v-if="unreadUnavailable(r)" class="nx-conv-unread-unknown">—</text>
+                <view v-else-if="r.unread > 0" class="nx-conv-unread"><text class="nx-conv-unread-t">{{ formatUnreadBadge(r.unread) }}</text></view>
               </view>
             </view>
           </view>
@@ -224,7 +225,7 @@ function typeLabel(key: ConversationType): string {
 function typeUnread(key: ConversationType): number {
   return humanConversations.value.reduce((sum, c) => sum + c.unread, 0);
 }
-function typeUnreadBadge(key: ConversationType) { const count = typeUnread(key); return !convStore.unreadAvailable || !Number.isSafeInteger(count) || count < 0 ? "-" : formatUnreadBadge(count) || undefined; }
+function typeUnreadBadge(key: ConversationType) { const count = typeUnread(key); return !convStore.unreadAvailable || !Number.isSafeInteger(count) || count < 0 ? "—" : formatUnreadBadge(count) || undefined; }
 
 // Rail tabs are one roving-tabindex group: arrows move the selection and carry the
 // focus ring with it (same idiom as team/leaderboard.vue and team/unilevel.vue).
@@ -487,7 +488,6 @@ useAutoRecovery({
   font-size: var(--ui-type-message-title);
   line-height: var(--ui-type-message-title-lh);
   font-weight: 500;
-  letter-spacing: -0.008em;
   color: var(--v5-ink);
   min-width: 0;
   overflow: hidden;
@@ -498,7 +498,7 @@ useAutoRecovery({
   flex-shrink: 0;
   font-size: var(--ui-type-message-meta);
   line-height: var(--ui-type-message-meta-lh);
-  color: var(--v5-ink-4);
+  color: var(--v5-ink-3);
 }
 .nx-conv-rowbot {
   display: flex;
@@ -523,15 +523,18 @@ useAutoRecovery({
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--v5-brand);
+  background: var(--ui-unread-badge);
   display: grid;
   place-items: center;
 }
+/* Unknown unread count: a plain auxiliary — in the badge's place, no badge fill (01 §1.2), as in service-message-list. */
+.nx-conv-unread-unknown { flex-shrink: 0; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+/* Numbered unread badge: amber with its own ink in both themes (01 §1.1); 600 only at 11px (10.2 未读角标数字). */
 .nx-conv-unread-t {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   font-family: var(--font-v5);
-  color: var(--v5-on-brand);
+  color: var(--ui-unread-badge-ink);
   line-height: 1;
 }
 .nx-conv-retry-state { text-align: center; padding-bottom: 16px; }
