@@ -165,8 +165,8 @@ const paymentPasswordSummary = computed(() => {
   if (!state.configured) return t.value.paymentPin.notConfigured;
   return t.value.paymentPin.configured + (paymentPassword.displayLocked() ? ` · ${t.value.paymentPin.lockedLabel}` : "");
 });
-async function refreshPaymentPassword() {
-  if (protectedReadReady(app.accountKey)) await paymentPassword.ensureStatus();
+async function refreshPaymentPassword(fresh = false) {
+  if (protectedReadReady(app.accountKey)) await paymentPassword.ensureStatus(fresh);
 }
 const notifications = useNotifications();
 const conversations = useConversations();
@@ -518,6 +518,13 @@ const orderRecovery = useAutoRecovery({
   pullManagedByPage: true,
   eventRead: true,
 });
+useAutoRecovery({
+  active: () => remoteMeActive.value,
+  failed: () => paymentPassword.display.retryable && !paymentPassword.display.loading,
+  retry: () => refreshPaymentPassword(true),
+  retryNotBefore: paymentPassword.displayRetryNotBefore,
+  pullManagedByPage: true,
+});
 
 useAutoRecovery({
   active: () => entryRead.ready.value,
@@ -611,7 +618,7 @@ async function refreshVisibleMe(explicit = false) {
   const readOrders = explicit && remoteApiEnabled && protectedReadReady(orders.currentAccountKey());
   const [orderResult] = await Promise.allSettled([
     readOrders ? orders.remoteListFailed ? orderRecovery.retry() : refreshRemoteOrders(false, true) : true,
-    refreshPaymentPassword(),
+    refreshPaymentPassword(explicit),
     refreshRemoteMe(explicit),
   ]);
   if (readOrders && current() && (orders.remoteListDenial || orders.remoteListError
@@ -634,6 +641,7 @@ watch([remoteMeActive, foregroundReadAllowed], ([active, allowed], [, wasAllowed
     void refreshVisibleMe();
   }
   else if (remoteApiEnabled && protectedReadReady(app.accountKey)) {
+    void refreshPaymentPassword(true);
     void app.refreshRemoteWithdrawalList();
     if (!orders.remoteListDenied && !orders.remoteListFailed) void refreshRemoteOrders(true).catch(() => {});
     if (!missionReadFailed.value) void refreshMissionDots();
