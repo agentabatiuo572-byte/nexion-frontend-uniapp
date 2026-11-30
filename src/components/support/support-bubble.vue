@@ -40,12 +40,9 @@ const messageCenter = useMessageDrawer();
 
 // The floating shortcut retains only unread human advisor/support replies.
 // Notification and ticket counts belong to the unified message center.
-const humanUnread = computed(() =>
-  [...conversations.byType("advisor"), ...conversations.byType("support")]
-    .reduce((sum, row) => sum + row.unread, 0),
-);
-const totalUnread = computed(() => humanUnread.value);
-const showUnreadBadge = computed(() => totalUnread.value > 0);
+// Same count as the message entries (the inbox's authoritative rows); no unread signal while that count is unknown (01 §1.2).
+const totalUnread = computed(() => messageCenter.humanUnread);
+const showUnreadBadge = computed(() => conversations.unreadAvailable && totalUnread.value > 0);
 const unreadLabel = computed(() => formatUnreadBadge(totalUnread.value));
 
 // Human support uses the same full-page center as the bell, opening Service.
