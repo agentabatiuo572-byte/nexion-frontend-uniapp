@@ -1,7 +1,8 @@
-import { computed, reactive, watch, type Ref } from "vue";
+import { computed, reactive, shallowRef, watch, type Ref } from "vue";
 import { isApiRefusal } from "@/api/errors";
 import { purchaseEligibilityApi, remoteApiEnabled } from "@/api/runtime";
 import type { PurchaseEligibilitySnapshot } from "@/api/purchase-eligibility-api";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { remoteAccountScope, type RemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { productCatalogPresentation } from "./product-catalog";
 import { productHasStock } from "./product-availability";
@@ -37,12 +38,13 @@ export function createPurchaseEligibilityStore(
   api: PurchaseEligibilityApi,
   scope: RemoteAccountEpoch,
 ) {
+  const binding = shallowRef(scope.snapshot());
   const entries = reactive(new Map<string, PurchaseEligibilityState>());
   const inFlight = new Map<string, Promise<boolean>>();
 
   function state(productNo: string): PurchaseEligibilityState {
     const normalized = normalizeProductNo(productNo);
-    const key = keyFor(scope.accountKey(), normalized);
+    const key = keyFor(binding.value.accountKey, normalized);
     let entry = entries.get(key);
     if (!entry) {
       entry = reactive({
@@ -60,7 +62,8 @@ export function createPurchaseEligibilityStore(
     const normalized = normalizeProductNo(productNo);
     if (!normalized) return Promise.resolve(false);
 
-    const requestScope: RemoteAccountRequest = scope.snapshot();
+    const requestScope: RemoteAccountRequest = binding.value;
+    if (!scope.isCurrent(requestScope) || !protectedReadReady(requestScope.accountKey)) return Promise.resolve(false);
     const key = keyFor(requestScope.accountKey, normalized);
     const entry = state(normalized);
     if (!force && (entry.status === "ready" || entry.status === "unavailable")) {
@@ -105,9 +108,10 @@ export function createPurchaseEligibilityStore(
   function clear(): void {
     entries.clear();
     inFlight.clear();
+    binding.value = scope.snapshot();
   }
 
-  return { state, ensure, clear };
+  return { state, ensure, clear, bindingEpoch: () => binding.value.epoch };
 }
 
 export const purchaseEligibilityStore = createPurchaseEligibilityStore(
@@ -155,7 +159,7 @@ export function bindPurchaseEligibility(
   // acquire component lifecycle ownership. An account rebind clears the Map;
   // mounted pages must reload its new idle entry even if the SKU is unchanged.
   // Errors wait for an explicit retry, so persistent failures cannot poll.
-  watch([product, () => eligibility.value.status, readActive], ([value, status, visible]) => {
+  watch([product, () => eligibility.value.status, readActive, store.bindingEpoch], ([value, status, visible]) => {
     if (enabled && visible && value && status === "idle") void store.ensure(value);
   }, { immediate: true });
   watch(productCatalogPresentation, snapshot => {
