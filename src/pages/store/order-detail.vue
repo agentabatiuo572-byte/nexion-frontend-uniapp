@@ -547,7 +547,15 @@ const paymentResultReceipt = computed(() => {
   const receipt = confirmedPaymentReceipt.value;
   return receipt?.orderNo === id.value ? receipt : null;
 });
-const resultOrder = computed(() => order.value ?? paymentResultOrder.value);
+const resultOrder = computed(() => orders.remoteListDenied ? undefined : order.value ?? paymentResultOrder.value);
+watch(() => orders.remoteListDenied, denied => {
+  if (!denied) return;
+  orderPresentation.value = null;
+  paymentResultOrder.value = null;
+  paymentSheetOpen.value = false;
+  useUI().clearConfirmsBy(topupConfirmOwner);
+  remoteOrderError.value = true;
+}, { flush: 'sync', immediate: true });
 const showTrialResult = computed({
   get: () => trialResultRequested.value && !!order.value && commerceOrderIsPaid(order.value),
   set: (requested: boolean) => { trialResultRequested.value = requested; },
@@ -697,6 +705,7 @@ useAutoRecovery({
     && !orderAction.value && !orderCommandUnavailable.value
     && (remoteOrderError.value || !!resultOrder.value && ['paid','provisioning'].includes(resultOrder.value.status)),
   retry: refreshOrder,
+  retryNotBefore: orders.listRetryNotBefore,
   repeatMs: 15_000,
 });
 useAutoRecovery({

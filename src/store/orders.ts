@@ -182,6 +182,7 @@ export const useOrders = defineStore("orders", () => {
   const nextCursor = ref<string | null>(null);
   const loadingMore = ref(false);
   const failedOrderReadbacks = ref(new Set<string>());
+  const remoteListDenied = ref(false);
   let listRateLimit: { cause: unknown; until: number } | null = null;
   const listRetryNotBefore = () => listRateLimit?.until ?? 0;
 
@@ -192,6 +193,7 @@ export const useOrders = defineStore("orders", () => {
     if (reason === "authority") {
       orders.value = [];
       listRateLimit = null;
+      remoteListDenied.value = false;
     }
     nextCursor.value = null;
     loadingMore.value = false;
@@ -230,6 +232,7 @@ export const useOrders = defineStore("orders", () => {
     boundAccountRevision.value += 1;
     refreshGeneration += 1;
     listRateLimit = null;
+    remoteListDenied.value = false;
     orders.value = remoteApiEnabled ? [] : (rows.bind(boundKey)?.orders ?? []);
     nextCursor.value = null;
     loadingMore.value = false;
@@ -287,6 +290,13 @@ export const useOrders = defineStore("orders", () => {
     };
   }
 
+  function withdrawDeniedOrderList() {
+    remoteListDenied.value = true;
+    orders.value = [];
+    nextCursor.value = null;
+    failedOrderReadbacks.value.clear();
+  }
+
   async function refreshRemote(): Promise<RemoteOrderFirstPage | null> {
     invalidateBeforePassiveTabRead("orders");
     if (!remoteApiEnabled) return null;
@@ -306,17 +316,14 @@ export const useOrders = defineStore("orders", () => {
       const firstPage = canonical.orders.map(fromCanonical);
       const visible = firstPage.filter(order => isVisibleUsdtNetwork(order.paymentMethod));
       orders.value = firstPage;
+      remoteListDenied.value = false;
       nextCursor.value = canonical.nextCursor ?? null;
       failedOrderReadbacks.value.clear();
       return { visible, filteredEmpty: firstPage.length > 0 && visible.length === 0, isCurrent };
     } catch (error) {
       if (!isCurrent()) return null;
       if (isHttpReadRateLimit(error)) listRateLimit = { cause: error, until: Date.now() + (error.retryAfterMs ?? 30_000) };
-      if (isReadAuthorizationDenial(error)) {
-        orders.value = [];
-        nextCursor.value = null;
-        failedOrderReadbacks.value.clear();
-      }
+      if (isReadAuthorizationDenial(error)) withdrawDeniedOrderList();
       throw error;
     }
   }
@@ -346,6 +353,9 @@ export const useOrders = defineStore("orders", () => {
       ];
       nextCursor.value = canonical.nextCursor ?? null;
       return isCurrent;
+    } catch (error) {
+      if (isCurrent() && isReadAuthorizationDenial(error)) withdrawDeniedOrderList();
+      throw error;
     } finally {
       if (isCurrent()) loadingMore.value = false;
     }
@@ -672,6 +682,7 @@ export const useOrders = defineStore("orders", () => {
     currentAccountBindingRevision,
     refreshRemote,
     listRetryNotBefore,
+    remoteListDenied,
     loadMoreRemote,
     ensureRemoteOrder, lookupRemoteOrder, reconcileRemoteOrder, failedOrderReadbacks, retryOrderReadbacks,
   };
