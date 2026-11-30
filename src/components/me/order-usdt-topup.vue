@@ -268,6 +268,8 @@ function refresh(): Promise<void> {
         const credited = mine.filter(row => row.status === "CREDITED")
           .sort((a, b) => (b.creditedAt ?? b.createdAt) - (a.creditedAt ?? a.createdAt))[0];
         const held = mine.filter(row => row.status === "DUST_HOLD").sort((a, b) => b.createdAt - a.createdAt)[0];
+        // TODO(topup-logic): a deposit that turns credited while this page is open gets the same success toast as the address
+        // page (topupFlow.creditedToast / creditedToastMany; never on the first read).
         latest.value = credited ? credited.creditedUsdtExact ?? String(credited.creditedUsdt) : null;
         dust.value = held ? held.grossAmountUsdtExact ?? String(held.grossAmountUsdt) : null;
         historyFailed.value = false;
