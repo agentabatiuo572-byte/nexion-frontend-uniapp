@@ -75,7 +75,7 @@ import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { displayTimestamp, formatDisplayDate } from "@/lib/display-date";
 import { platformDisplayText } from "@/lib/brand-copy";
-import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { onShow, onHide, onLoad, onResize } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxButton from "@/components/ui/nx-button.vue";
@@ -259,8 +259,12 @@ function directNotice(n: Notification) { return !!n.ctaHref && isDirectNotificat
 function toggle(n: Notification) {
   if (n.earning) { void openEarningDetail(n, n.earning); return; }
   if (directNotice(n)) { void onTap(n); return; }
+  const opening = expandedId.value !== n.id;
   void notifs.markRead(n.id);
-  expandedId.value = expandedId.value === n.id ? null : n.id;
+  expandedId.value = opening ? n.id : null;
+  // Only opening an unread notice can bring the 清空已读 row with its read receipt; that one open may reveal its card.
+  cancelReveal();
+  if (opening && n.readAt === null) revealOpen.value = { id: n.id, generation: pageGeneration, filter: filter.value, cancelled: false };
 }
 const canManageNotifications = computed(() => section.value === "notifications" && !notifs.readFailedWithoutData);
 // 清空已读 keeps its eligibility, its shown state and its execution guard apart from canManageNotifications, so 全部已读
@@ -426,6 +430,7 @@ async function runEarningAction(n: Notification, earning: NotificationEarning, a
       navTo(route);
       return;
     }
+    cancelReveal();
     earningDetail.value = { notificationId: n.id, earning, state: "loading", receipt: null };
     void readEarningDetail().catch(() => { /* The failed state starts read recovery. */ });
   } finally {
@@ -526,6 +531,7 @@ function invalidatePendingIntents() {
   // A clear's re-read still running belongs to the visit that sent it: a later visit neither spins nor locks 全部已读 on it.
   notifs.clearSettling = false;
   ui.clearConfirmsBy(confirmOwner);
+  cancelReveal();
   touchStarts.clear();
   suppressedClick = null;
   pendingEarningAction = null;
@@ -610,7 +616,12 @@ let lastScrollInputAt = -Infinity;
 // Until then a scroll the page made itself (the open card brought into view) is layout, not a header gesture.
 let layoutScrollUntil = 0;
 const listScrollTop = ref(0);
-function onScrollInput() { lastScrollInputAt = Date.now(); }
+const revealOpen = shallowRef<{ id: string; generation: number; filter: Filter; cancelled: boolean } | null>(null);
+function cancelReveal() {
+  if (revealOpen.value) revealOpen.value.cancelled = true;
+  revealOpen.value = null;
+}
+function onScrollInput() { lastScrollInputAt = Date.now(); cancelReveal(); }
 function onMessageScroll(event: { detail: { scrollTop: number; scrollHeight?: number } }) {
   const now = Date.now();
   const userInput = now - lastScrollInputAt < 160;
@@ -639,11 +650,22 @@ watch(showClearRead, visible => {
   });
 });
 // The row appearing makes the list 74px shorter. The notification the user just opened, if the row now cuts it, is
-// scrolled just into view: the whole card when it fits, else its title and the start of its body (位置和留白 5).
+// scrolled just into view: the whole card when it fits, else its title and the start of its body (位置和留白 5). Only for
+// the open whose read receipt brings the row: the user scrolling, switching category, leaving or opening a detail drops
+// it, and so does the receipt landing without the row, so a later background read never moves the list.
+watch(() => {
+  const open = revealOpen.value;
+  return open ? notifs.items.find(item => item.id === open.id)?.readAt ?? null : null;
+}, readAt => {
+  const open = revealOpen.value;
+  if (readAt !== null && open) void nextTick(() => { if (revealOpen.value === open) revealOpen.value = null; });
+});
 watch(showClearRead, (visible, wasVisible) => {
   const id = expandedId.value;
   const proxy = headerInstance?.proxy;
-  if (!visible || wasVisible || !id || earningDetail.value || !proxy || typeof uni === 'undefined') return;
+  const open = revealOpen.value;
+  if (!visible || wasVisible || !id || !open || open.id !== id || open.generation !== pageGeneration || open.filter !== filter.value
+    || notifs.items.find(item => item.id === id)?.readAt == null || earningDetail.value || !proxy || typeof uni === 'undefined') return;
   const intent = captureIntent(), shownFilter = filter.value;
   void nextTick(() => uni.createSelectorQuery().in(proxy)
     .select('.message-scroll').boundingClientRect()
@@ -652,7 +674,7 @@ watch(showClearRead, (visible, wasVisible) => {
     .exec((boxes: Array<{ top?: number; bottom?: number } | null>) => {
       const [view, card, row] = boxes;
       // Scrolled on, switched category, left or opened a detail meanwhile: the old card is not chased.
-      if (!isCurrentIntent(intent) || expandedId.value !== id || filter.value !== shownFilter || earningDetail.value) return;
+      if (open.cancelled || !isCurrentIntent(intent) || expandedId.value !== id || filter.value !== shownFilter || earningDetail.value) return;
       if (view?.top === undefined || view.bottom === undefined || card?.top === undefined || card.bottom === undefined || row?.bottom === undefined) return;
       // The card was not on screen before the row came.
       if (card.top >= row.bottom || card.bottom <= view.top) return;
@@ -667,6 +689,7 @@ watch(showClearRead, (visible, wasVisible) => {
 });
 watch(filter, value => {
   expandedId.value = null;
+  cancelReveal();
   resetHeader();
   void notifs.selectCategory(value);
 }, { immediate: true });
