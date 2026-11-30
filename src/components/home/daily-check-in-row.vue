@@ -63,7 +63,8 @@ const ready = computed(() => remoteApiEnabled && (faucet.remoteReadState === 're
   || (['loading','error'].includes(faucet.remoteReadState) && faucet.remoteHasSnapshot)));
 const checked = computed(() => ready.value && faucet.remoteCheckedInToday);
 const canCheckIn = computed(() => remoteApiEnabled && faucet.remoteReadState === 'ready');
-const showUnconfirmed = computed(() => faucet.remoteReadState === 'error' && !faucet.remoteHasSnapshot);
+// A temporary first-read failure recovers on its own (03 §3.5.2): the row keeps its unknown placeholder and 查看签到.
+const showUnconfirmed = computed(() => faucet.remoteReadState === 'error' && !faucet.remoteHasSnapshot && !faucet.remoteReadRetryable);
 const baseReward = computed(() => dailyBaseReward(faucet.remoteRules));
 const checkInLabel = computed(() => !canCheckIn.value ? copy.value.viewDaily : checked.value ? copy.value.checkedIn : copy.value.checkIn);
 const days = computed(() => {
