@@ -165,7 +165,6 @@ export const useVoucher = defineStore("voucher", () => {
 
   function refreshRemote(): Promise<boolean> {
     if (!protectedReadReady(remoteAccountEpoch.accountKey()) || Date.now() < retryAt) return Promise.resolve(false);
-    if (readInFlight?.generation === remoteGeneration) return readInFlight.promise;
     invalidateBeforePassiveTabRead("voucher");
     const generation = remoteGeneration + 1;
     const promise = readRemote();
