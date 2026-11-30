@@ -22,6 +22,7 @@ export const useReferralReward = defineStore("referralReward", () => {
   const rateLimited = ref(false);
   const transientFailure = ref(false);
   let retryAt = 0;
+  const retryNotBefore = () => retryAt;
   let environmentInvalidated = false;
   let inFlight: { account: RemoteAccountRequest; runtime: RuntimeRevisionScope; limit: number; promise: Promise<boolean> } | null = null;
 
@@ -117,5 +118,5 @@ export const useReferralReward = defineStore("referralReward", () => {
     error.value = null;
     void refresh();
   }
-  return { snapshot, referralCode, loading, error, rateLimited, transientFailure, refresh, ensure, invalidateReadOwner, bindAccount };
+  return { snapshot, referralCode, loading, error, rateLimited, transientFailure, retryNotBefore, refresh, ensure, invalidateReadOwner, bindAccount };
 });
