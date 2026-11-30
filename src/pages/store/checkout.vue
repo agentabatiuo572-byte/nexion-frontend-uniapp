@@ -1611,7 +1611,11 @@ async function selectAutomaticVoucher(enabled:boolean):Promise<void> {
     if(Object.keys(commands?.commands??{}).some(intent=>intent.split('|')[0]===scope.productNo)){
       toast.warn(t.value.store.coRecoverOriginalOrder);return;
     }
-    if(enabled&&!await voucher.refreshRemote())throw new Error('VOUCHER_STATE_UNAVAILABLE');
+    if (enabled) {
+      const readback = await voucher.readBackRemote();
+      const ready = readback.status === 'cooling' ? await readback.completion : readback.status === 'ready';
+      if (!ready) throw new Error('VOUCHER_STATE_UNAVAILABLE');
+    }
     if(!isCurrentCheckoutRoute(scope))return;
     if (!enabled && hasVoucher.value && remoteApiEnabled && product.value?.productType === 'DEVICE') {
       tradeinAvailable.value = false;
@@ -4041,7 +4045,7 @@ async function submitRemoteOrder(): Promise<void> {
     confirmedCheckoutPayment.value = { receipt: paid, account: captureAccountScope(), productNo: p.id, paymentKey };
     if (orders.remoteListDenied) checkoutResultReadDenial.value = orders.remoteListDenial;
     remoteOrderFailure.value = null;
-    if (requestedVoucherId) await voucher.refreshRemote();
+    if (requestedVoucherId) await voucher.readBackRemote();
     if (!scopeIsCurrent()) return;
     const settled = await orders.ensureRemoteOrder(created.orderNo, { fresh: true });
     if (!scopeIsCurrent()) return;

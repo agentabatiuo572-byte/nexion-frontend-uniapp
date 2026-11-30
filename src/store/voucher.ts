@@ -1,10 +1,10 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
 import { ref, computed, onScopeDispose } from "vue";
-import { apiClient, remoteApiEnabled, voucherApi } from "@/api/runtime";
+import { apiClient, apiRuntimeClientOrigin, apiRuntimeConfig, remoteApiEnabled, voucherApi } from "@/api/runtime";
 import { ApiError } from "@/api/errors";
 import type { CanonicalVoucher, VoucherSnapshot } from "@/api/voucher-api";
 import {
@@ -80,6 +80,9 @@ export interface VoucherMatch {
   discountUSD: number;
 }
 
+type VoucherReadback = { status: "ready" | "failed" }
+  | { status: "cooling"; completion: Promise<boolean> };
+
 export const useVoucher = defineStore("voucher", () => {
   // 账号维度。boot 期落 "default";账号确定后由 lib/account-scope 统一重绑(P-031 store 不互 import)。
   const claimed = ref<ClaimRecord[]>([]);
@@ -96,6 +99,8 @@ export const useVoucher = defineStore("voucher", () => {
   let remoteAuthorityGeneration = 0;
   let retryAt = 0;
   const retryNotBefore = () => retryAt;
+  const environmentCurrent = () => apiRuntimeConfig.environment === apiRuntimeClientOrigin.environment
+    && apiRuntimeConfig.baseUrl === apiRuntimeClientOrigin.baseUrl;
   let readInFlight: { generation: number; promise: Promise<boolean> } | null = null;
   /**
    * 目录是否已到货。mock 档目录是同步字面量,恒为 true;remote 档要等 refreshRemote 落地。
@@ -165,7 +170,7 @@ export const useVoucher = defineStore("voucher", () => {
   }
 
   function refreshRemote(): Promise<boolean> {
-    if (!protectedReadReady(remoteAccountEpoch.accountKey()) || Date.now() < retryAt) return Promise.resolve(false);
+    if (!environmentCurrent() || !protectedReadReady(remoteAccountEpoch.accountKey()) || Date.now() < retryAt) return Promise.resolve(false);
     invalidateBeforePassiveTabRead("voucher");
     const generation = remoteGeneration + 1;
     const promise = readRemote();
@@ -174,6 +179,27 @@ export const useVoucher = defineStore("voucher", () => {
     void promise.finally(() => { if (readInFlight?.promise === promise) readInFlight = null; });
     return promise;
   }
+
+  /** Checkout read-backs need a GET initiated after the explicit action. */
+  async function readBackRemote(): Promise<VoucherReadback> {
+    const request = remoteAccountEpoch.snapshot();
+    const authority = remoteAuthorityGeneration;
+    const current = () => environmentCurrent() && authority === remoteAuthorityGeneration
+      && remoteAccountEpoch.isCurrent(request) && protectedReadReady(request.accountKey);
+
+    async function completeAfterCooldown(): Promise<boolean> {
+      while (current() && Date.now() < retryAt) {
+        await new Promise<void>(resolve => setTimeout(resolve, retryAt - Date.now()));
+      }
+      return current() && await refreshRemote() && current();
+    }
+
+    if (!current()) return { status: "failed" };
+    if (Date.now() >= retryAt && await refreshRemote() && current()) return { status: "ready" };
+    if (current() && Date.now() < retryAt) return { status: "cooling", completion: completeAfterCooldown() };
+    return { status: "failed" };
+  }
+
   async function readRemote(): Promise<boolean> {
     if (!remoteApiEnabled) return true;
     const request = remoteAccountEpoch.snapshot();
@@ -194,7 +220,7 @@ export const useVoucher = defineStore("voucher", () => {
       return true;
     } catch (cause) {
       if (!remoteRequestIsCurrent(request, runScope, generation)) return false;
-      if (cause instanceof ApiError && cause.status === 429) retryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
+      if (isHttpReadRateLimit(cause)) retryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
       if (!isTransientReadFailure(cause)) { clearRemoteFacts(); invalidateTabSnapshots(["vouchers"], snapshotWrite); }
       // 拉取失败也算「等到头了」:再等下去只会把自动弹层无限期卡住,让位给下一个候选。
       catalogReady.value = true;
@@ -461,6 +487,7 @@ export const useVoucher = defineStore("voucher", () => {
     claimingVoucherId,
     markUsed, release,
     refreshRemote,
+    readBackRemote,
     revalidateRemote,
     retryNotBefore,
     markPopupSeen,
