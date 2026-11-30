@@ -5457,8 +5457,6 @@ openSeaErrorPool: {
     hoursAgo: "{n}h ago",
     daysAgo: "{n}d ago",
     markAll: "Mark notifications read",
-    clearReadAria: "Clear read",
-    clearReadMessage: "Remove read notifications that can be cleared. Unread and protected important notifications will stay.",
     emptyAllTitle: "No notifications yet",
     emptyFilterTitle: "No notifications in {filter}",
     moreToCheck: "Older notifications have not all loaded yet. Load more to continue checking.",
