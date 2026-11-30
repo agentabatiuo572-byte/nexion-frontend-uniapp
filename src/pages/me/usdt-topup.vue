@@ -118,8 +118,11 @@ const locale = useLocaleStore();
 const payCopy = computed(() => purchasePaymentCopy(locale.code));
 // The payment sheet's 去充值 fixes a network (B157): its confirm opens once, when the policy first reads it as open.
 let entryNetwork: UsdtDepositNetwork | null = null;
+// The account and binding the sheet's network was chosen for: another account's policy read never opens that confirm.
+let entryScope = "";
 onLoad((query) => {
   entryNetwork = usdtDepositNetwork(query?.network);
+  entryScope = `${app.accountKey}|${app.accountBindingEpoch}`;
   context.value = topupContextQuery(query);
   const params = new URLSearchParams(context.value);
   topupReturn.load((key) => params.get(key));
@@ -253,6 +256,7 @@ watch(policyState, (state) => {
   if (state !== "ready" || !entryNetwork) return;
   const network = entryNetwork;
   entryNetwork = null;
+  if (entryScope !== `${app.accountKey}|${app.accountBindingEpoch}`) return;
   readConsent();
   if (openPolicies.value.some((policy) => policy.network === network) && !consent.value[network]) pick(network);
 });

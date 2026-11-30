@@ -101,6 +101,7 @@ import { useDeposits } from "@/store/deposits";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
 import { takePendingTopupChannel, takeTopupEntry, topupContextQuery, withTopupContext } from "@/lib/topup-context";
 import { readAddressConsent } from "@/lib/usdt-address-access";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { findResumablePaymentIntent } from "@/lib/hosted-payment";
 import { orderTopupNetwork, type OrderTopupIntent, type OrderTopupNetwork } from "@/api/purchase-payment-api";
 import { replaceWithOrder, usePurchasePayment } from "@/store/purchase-payment";
@@ -139,6 +140,7 @@ const orderNet = ref<{ orderNo: string; network: OrderTopupNetwork; name: string
 const topupVisible = ref(false);
 onShow(() => { topupVisible.value = true; });
 onHide(() => { topupVisible.value = false; });
+onUnload(() => { topupVisible.value = false; });
 const orderPane = ref<InstanceType<typeof OrderUsdtTopup> | null>(null);
 const orderBar = computed(() => orderNet.value ? orderPane.value?.barAction ?? null : null);
 let navigatingOrder = false;
@@ -185,14 +187,15 @@ async function forwardEntry() {
   const network = entryNetwork;
   entryNetwork = null;
   if (!network || orderNet.value || !sessionReady.value) return;
-  const account = app.accountKey;
+  const account = app.accountKey, binding = app.accountBindingEpoch;
+  // A late policy answer forwards only while this page still shows, in the foreground, for the same account (PRD §9.2).
+  const live = () => topupVisible.value && foregroundReadAllowed() && app.accountKey === account && app.accountBindingEpoch === binding;
   const networkPage = () => navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value, `network=${network}`));
   if (!readAddressConsent(account)[network]) { void networkPage(); return; }
   let open: boolean;
   try { open = (await cregisDepositApi.policy()).some(row => row.enabled && usdtDepositNetwork(row.network) === network); }
-  catch { void networkPage(); return; }
-  if (account !== app.accountKey) return;
-  if (open) void navTo(withTopupContext("/pages/me/usdt-address", homeContext.value, `network=${network}`));
+  catch { if (live()) void networkPage(); return; }
+  if (open && live()) void navTo(withTopupContext("/pages/me/usdt-address", homeContext.value, `network=${network}`));
 }
 onReady(() => { void forwardEntry(); });
 // A USDT sub-page's 改用银行卡支付 comes back here and opens the bank channel.

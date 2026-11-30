@@ -41,6 +41,8 @@ export type PurchasePaymentContext = { kind: PurchaseKind; payload: Record<strin
   /** Recheck order facts after any read already in flight. */
   checkCurrent?: (method: PurchaseMethod) => Promise<PurchaseContextCheck>;
   topupHref?: (shortfall: number | null) => string | undefined;
+  /** A trial's latest due from the checkout's own quote, for the routed top-up step (B157); undefined while unread. */
+  currentAmount?: () => number | undefined;
   claimNo?: string;
   legacyTrialExpiry?: boolean;
   onTrialRefusal?: (refusal: TrialExternalRefusal) => void;
@@ -740,9 +742,28 @@ function goOrderTopup(method = state.method) {
   closeAndNavigate(orderTopupHref(state.orderNo, method === 'CREGIS_USDT_ERC20' ? 'ERC20' : 'BEP20', state.summary));
   return true;
 }
+/** What the routed top-up step shows and tops up against: a trial's latest due when its checkout has read one, otherwise
+ *  the amount the sheet opened with (trade-in and keep quotes are frozen and rechecked by the server at payment). */
+function topupAmount(): number {
+  const latest = state.kind === 'TRIAL_CONVERT' ? context?.currentAmount?.() : undefined;
+  return latest !== undefined && Number.isFinite(latest) && latest > 0 ? latest : Number(state.amount);
+}
+/** A routed trial reads its due again through the checkout's own check; false when the sheet must not go on. */
+async function refreshTrialDue(expected: PurchasePaymentContext, method: PurchaseMethod, version: number, accountKey: string) {
+  if (expected.kind !== 'TRIAL_CONVERT' || !expected.checkCurrent) return true;
+  state.loading = true;
+  let check: PurchaseContextCheck = 'current';
+  try { check = await expected.checkCurrent(method); }
+  catch { /* An unread due keeps the amount already shown. */ }
+  if (!owns(version, accountKey)) return false;
+  state.loading = false;
+  if (check === 'abandoned') { finish(null); return false; }
+  if (check === 'changed') { state.notice = 'changed'; return false; }
+  return true;
+}
 /** The shortfall against the current wallet balance, as the wallet row's 去充值 shows it; null while the balance is unread. */
 function walletShortfall(): number | null {
-  const app = useApp(), amount = Number(state.amount);
+  const app = useApp(), amount = topupAmount();
   if (!Number.isFinite(app.user.usdtBalance) || !app.remoteFleetHasSnapshot) return null;
   return amount > 0 ? Math.max(0, amount - app.user.usdtBalance) : 0;
 }
@@ -762,8 +783,11 @@ function purchaseTopupHref(shortfall: number | null, network?: OrderTopupNetwork
   }
   return href && network ? `${href}&network=${network}&entry=${holdTopupEntry()}` : href;
 }
-function goPurchaseTopup(method = state.method) {
-  if (!purchaseTopupRouted() || !orderTopupMethod(method) || !available(method)) return false;
+async function goPurchaseTopup(method = state.method) {
+  // While an existing payment is being checked nothing new starts (PRD 核对中不显示付款按钮).
+  if (!purchaseTopupRouted() || !orderTopupMethod(method) || !available(method) || state.originalRecovery || state.loading) return false;
+  const expected = context, version = requestVersion, accountKey = state.accountKey;
+  if (expected && !await refreshTrialDue(expected, method, version, accountKey)) return true;
   const shortfall = walletShortfall();
   // The balance read already covers this purchase: pay from it here instead of topping up.
   if (shortfall !== null && shortfall <= 0) {
@@ -783,7 +807,7 @@ async function redirectUsdtTopup(method: PurchaseMethod, version: number, accoun
   state.loading = false;
   await loadPolicy();
   if (!owns(version, accountKey)) return;
-  if (!goTopup(method)) {
+  if (!await goTopup(method)) {
     if (context) choose('WALLET');
     else finish(null);
   }
@@ -830,7 +854,11 @@ async function select(method: PurchaseMethod, step?: PurchaseStep) {
   clearTimeout(quoteTimer);
   const version = ++requestVersion, accountKey = state.accountKey, expected = context;
   if (method === 'WALLET' || !available(method)) { state.loading = false; return; }
-  if (usdtTopupStep(expected.kind) && orderTopupMethod(method)) { state.loading = false; return; }
+  if (usdtTopupStep(expected.kind) && orderTopupMethod(method)) {
+    state.loading = false;
+    if (expected.kind !== 'ORDER_PAY') void refreshTrialDue(expected, method, version, accountKey);
+    return;
+  }
   state.loading = true;
   try {
     const before = expected.checkCurrent ? await expected.checkCurrent(method) : expected.current() ? 'current' : 'changed';
@@ -1402,7 +1430,7 @@ function onOrderPage(orderNo: string) {
 }
 export function usePurchasePayment() {
   return { state, select, choose, proceed, confirm, query, retryOriginal, restart, choosePaymentMethodAgain, loadPolicy, close: () => finish(null), dismissRoutedTerminalTrialPayment,
-    back: () => choose('WALLET'), available, goOrderTopup, goTopup, openOrderTopupIntent, usdtTopupStep: () => usdtTopupStep(),
+    back: () => choose('WALLET'), available, goOrderTopup, goTopup, openOrderTopupIntent, usdtTopupStep: () => usdtTopupStep(), topupAmount,
     notify: (notice: PurchaseNotice) => { state.notice = notice; },
     openCashier: () => { if (state.intent?.paymentUrl && purchasePaymentTiming(state.intent, Date.now(), state.deadlineAt).canPay) state.cashier = true; },
     closeCashier: () => { state.cashier = false; paused = false; if (!state.busy) void query(); },
