@@ -35,6 +35,13 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
   const refused = (status, message) => ({status, message, data: null});
   const orderTopupEnabled = () => state.orderTopupState !== 'disabled';
   const orderUsdt = (kind, method) => kind === 'ORDER_PAY' && ['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20'].includes(method);
+  // B157 (PurchasePaymentService.requiresPurchaseTopup): these three kinds' BEP20/ERC20 go through a wallet top-up. "stale"
+  // publishes the route only after its first quote or create refusal, as a client holding an older policy would meet it.
+  const purchaseTopupKinds = ['TRIAL_CONVERT', 'TRADE_IN', 'CAPACITY_KEEP'];
+  const purchaseRoutesPublished = () => state.purchaseTopupState === 'on' || state.purchaseTopupState === 'stale' && state.purchaseTopupStaleRefused === true;
+  const purchaseUsdt = (kind, method) => ['on', 'stale'].includes(state.purchaseTopupState)
+    && purchaseTopupKinds.includes(kind) && ['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20'].includes(method);
+  const purchaseTopupRefusal = () => { state.purchaseTopupStaleRefused = true; return refused(409, 'PURCHASE_USDT_USE_TOPUP'); };
   const handles = path => path.startsWith(base);
   // The preview models one purchasing account, including its seeded payments.
   const ownsPreviewPayments = request => previewAccountId(state, request.headers?.() ?? {}) === demoPurchasingAccountId(state);
@@ -400,6 +407,7 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
     }
     if (path === `${base}-policy` && method === 'GET') return {status: 200, message: 'OK', data: {version: 3,
       ...(orderTopupEnabled() ? {orderPayUsdtRoute: 'WALLET_TOPUP'} : {}),
+      ...(purchaseRoutesPublished() ? {purchaseUsdtRoutes: Object.fromEntries(purchaseTopupKinds.map(kind => [kind, 'WALLET_TOPUP']))} : {}),
       channels: paymentMethods.map(paymentMethod => ({paymentMethod, configured: configured(paymentMethod)}))}};
     if (path === `${base}-quotes` && method === 'POST') {
       if (!ownsPayments) return refused(404, 'PURCHASE_PAYMENT_QUOTE_NOT_FOUND');
@@ -411,6 +419,7 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
       const existing = openIntent(subject);
       if (existing) return existingIntentRefusal(existing, payload);
       if (!historicalSeed && orderTopupEnabled() && orderUsdt(kind, body.paymentMethod)) return refused(409, 'ORDER_USDT_USE_TOPUP');
+      if (!historicalSeed && purchaseUsdt(kind, body.paymentMethod)) return purchaseTopupRefusal();
       if (!paymentMethods.includes(body.paymentMethod)) return refused(503, 'PURCHASE_PAYMENT_FEES_NOT_CONFIGURED');
       if (!networkOpen(body.paymentMethod)) return refused(409, 'CREGIS_DIRECT_PAYMENT_PAUSED');
       const order = kind === 'ORDER_PAY' ? ordersOf(url.origin).find(row => row.orderNo === subject.orderNo) : null;
@@ -499,6 +508,7 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
       if (existing) return existingIntentRefusal(existing, source.payload);
       if (subject.kind==='TRIAL_CONVERT'&&currentTrialBalance()) return balanceConflict();
       if (!historicalSeed && orderTopupEnabled() && orderUsdt(subject.kind, source.quote.paymentMethod)) return refused(409, 'ORDER_USDT_USE_TOPUP');
+      if (!historicalSeed && purchaseUsdt(subject.kind, source.quote.paymentMethod)) return purchaseTopupRefusal();
       if (!networkOpen(source.quote.paymentMethod)) return refused(409, 'CREGIS_DIRECT_PAYMENT_PAUSED');
       if (deadline <= Date.now()) return refused(409, 'ORDER_PAYMENT_EXPIRED');
       if (Date.parse(source.quote.expiresAt) <= Date.now()) return refused(409, 'PURCHASE_PAYMENT_QUOTE_EXPIRED');

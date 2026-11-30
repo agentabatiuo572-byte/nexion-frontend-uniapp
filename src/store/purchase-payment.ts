@@ -2,7 +2,7 @@ import { reactive, type InjectionKey, type Ref } from 'vue';
 import { canSelectNewUsdtNetwork, isVisibleUsdtNetwork } from '@/lib/usdt-network-options';
 import { cregisDepositApi as deposits, purchasePaymentApi as api, purchaseEligibilityApi } from '@/api/runtime';
 import { asApiError, isApiRefusal, type ApiError } from '@/api/errors';
-import { trialExternalRequote, type TrialPurchaseOutcome, type ExternalPaymentMethod, type OrderTopupIntent, type PurchaseKind, type PurchaseMethod, type PurchasePaymentIntent, type PurchaseQuote, type TrialExternalRefusal } from '@/api/purchase-payment-api';
+import { trialExternalRequote, purchaseTopupKinds, type PurchaseTopupKind, type OrderTopupNetwork, type TrialPurchaseOutcome, type ExternalPaymentMethod, type OrderTopupIntent, type PurchaseKind, type PurchaseMethod, type PurchasePaymentIntent, type PurchaseQuote, type TrialExternalRefusal } from '@/api/purchase-payment-api';
 import { parseTrialConvertReceipt } from '@/api/trial-api';
 import type { PaymentCommandReceipt } from '@/api/payment-command-api';
 import { useApp } from './app';
@@ -19,6 +19,7 @@ import { useTrialCheckout } from './trial-checkout';
 import { useTrialPurchaseOptions } from './trial-purchase-options';
 import { useFreeTrial } from './free-trial';
 import { orderTopupHref } from '@/lib/order-usdt-topup';
+import { readAddressConsent } from '@/lib/usdt-address-access';
 import { appReadOnline, foregroundReadAllowed } from '@/lib/foreground-read';
 import { tradeinPaymentRejection, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
 import { getT } from '@/i18n/use-t';
@@ -39,7 +40,7 @@ export type PurchasePaymentContext = { kind: PurchaseKind; payload: Record<strin
   paymentMethods?: readonly PurchaseMethod[];
   /** Recheck order facts after any read already in flight. */
   checkCurrent?: (method: PurchaseMethod) => Promise<PurchaseContextCheck>;
-  topupHref?: (shortfall: number) => string | undefined;
+  topupHref?: (shortfall: number | null) => string | undefined;
   claimNo?: string;
   legacyTrialExpiry?: boolean;
   onTrialRefusal?: (refusal: TrialExternalRefusal) => void;
@@ -102,6 +103,7 @@ function paymentRefusalNotice(cause: ApiError, kind: PurchaseKind): DefinitePaym
 const state = reactive({ open: false, coldResume: false, accountKey: '', summary: '', amount: '' as string | number, method: 'WALLET' as PurchaseMethod, walletOnly: false,
   step: 'methods' as PurchaseStep, kind: 'ORDER_PAY' as PurchaseKind, orderNo: '', productNo: '', image: '', deadlineAt: null as number | null,
   policy: null as Partial<Record<ExternalPaymentMethod, boolean>> | null, orderPayUsdtRoute: null as string | null,
+  purchaseUsdtRoutes: {} as Partial<Record<PurchaseTopupKind, string>>,
   orderTopupNetworks: [] as ExternalPaymentMethod[], notice: '' as PurchaseNotice, cashier: false,
   retryNotice: '' as '' | EligibilityRetry,
   pausedPaymentMethod: null as ExternalPaymentMethod | null,
@@ -678,6 +680,7 @@ function loadPolicy(): Promise<void> {
 async function readPolicy() {
   const accountKey = state.accountKey, binding = useApp().accountBindingEpoch, version = ++policyVersion;
   state.orderPayUsdtRoute = null;
+  state.purchaseUsdtRoutes = {};
   state.orderTopupNetworks = [];
   const [fees, networks] = await Promise.allSettled([api.policy(), deposits.policy()]);
   if (!state.open || state.accountKey !== accountKey || account() !== accountKey || useApp().accountBindingEpoch !== binding || version !== policyVersion) return;
@@ -696,19 +699,37 @@ async function readPolicy() {
   }
   state.policy = policy;
   state.orderPayUsdtRoute = fees.status === 'fulfilled' ? fees.value.orderPayUsdtRoute : null;
+  state.purchaseUsdtRoutes = fees.status === 'fulfilled' ? fees.value.purchaseUsdtRoutes : {};
   if (networks.status === 'fulfilled') {
     state.orderTopupNetworks = networks.value.flatMap(row => !row.enabled || row.network === 'TRC20' ? []
       : [row.network === 'BEP20' ? 'CREGIS_USDT_BSC' : 'CREGIS_USDT_ERC20']);
   }
+  // A USDT quote read before the route arrived (B157) is no longer what 去充值 offers: drop it and its refresh.
+  if (purchaseTopupRouted() && !state.pending && !state.originalRecovery && !state.concluded && state.step === 'network'
+      && (state.quote || state.loading || state.retrying)) {
+    requestVersion++; clearTimeout(quoteTimer); quoteTimer = undefined;
+    reviewedQuote = confirmedQuote = null;
+    Object.assign(state, { quote: null, loading: false, retrying: false, canResubmit: false,
+      notice: state.notice === 'reminder' || state.notice === 'timeShort' ? '' : state.notice });
+  }
   reconcileChannel();
 }
 const orderTopupMethod = (method: PurchaseMethod) => method === 'CREGIS_USDT_BSC' || method === 'CREGIS_USDT_ERC20';
+const isPurchaseTopupKind = (kind: PurchaseKind): kind is PurchaseTopupKind => purchaseTopupKinds.includes(kind as PurchaseTopupKind);
+/** B157: the server sends this purchase's USDT through a wallet top-up, read for this kind alone. */
+function purchaseTopupRouted(kind = state.kind) {
+  return isPurchaseTopupKind(kind) && state.purchaseUsdtRoutes[kind] === 'WALLET_TOPUP';
+}
+/** The USDT network step is a top-up step (no quote, fees or intent): ordinary orders (B84) and routed purchases (B157). */
+const usdtTopupStep = (kind = state.kind) => kind === 'ORDER_PAY' || purchaseTopupRouted(kind);
 function available(method: PurchaseMethod) {
   if (state.walletOnly) return method === 'WALLET';
   if (!canSelectNewUsdtNetwork(method) || context?.paymentMethods && !context.paymentMethods.includes(method)) return false;
   if (state.kind === 'ORDER_PAY' && method !== 'HDPAY_BANK' && method !== 'WALLET') {
     return !!state.orderNo && state.orderPayUsdtRoute === 'WALLET_TOPUP' && state.orderTopupNetworks.includes(method);
   }
+  // Routed purchases follow the top-up network policy, as ordinary orders do: BEP20 and ERC20 while open, never TRC20.
+  if (purchaseTopupRouted() && method !== 'HDPAY_BANK' && method !== 'WALLET') return state.orderTopupNetworks.includes(method);
   return method === 'WALLET' || !state.policy || state.policy[method] === true;
 }
 function goOrderTopup(method = state.method) {
@@ -716,13 +737,56 @@ function goOrderTopup(method = state.method) {
   closeAndNavigate(orderTopupHref(state.orderNo, method === 'CREGIS_USDT_ERC20' ? 'ERC20' : 'BEP20', state.summary));
   return true;
 }
-async function redirectOrderUsdt(method: PurchaseMethod, version: number, accountKey: string) {
+/** The shortfall against the current wallet balance, as the wallet row's 去充值 shows it; null while the balance is unread. */
+function walletShortfall(): number | null {
+  const app = useApp(), amount = Number(state.amount);
+  if (!Number.isFinite(app.user.usdtBalance) || !app.remoteFleetHasSnapshot) return null;
+  return amount > 0 ? Math.max(0, amount - app.user.usdtBalance) : 0;
+}
+/** 为本次购买充值: the top-up home, or with a network fixed by the payment sheet its address page when this account has agreed
+ *  to that network on this device, otherwise its network page, which opens the confirm for it. Both carry the home's context. */
+function purchaseTopupHref(shortfall: number | null, network?: OrderTopupNetwork): string | undefined {
+  let query: string;
+  // A trial tops up only through its own return record; a resumed trial with no checkout has none to go back to.
+  if (state.kind === 'TRIAL_CONVERT' && (context?.topupHref || network)) {
+    const href = context?.topupHref?.(shortfall !== null && shortfall > 0 ? shortfall : null);
+    if (!href || !network) return href;
+    query = href.slice(href.indexOf('?') + 1);
+  } else {
+    const { orderNo, amount, deadlineAt, summary } = state;
+    // An unread balance carries the whole amount; the banner reads the balance again on the top-up pages.
+    query = `amount=${Number(amount)}&shortfall=${(shortfall ?? Number(amount)).toFixed(6)}&name=${encodeURIComponent(summary)}`
+      + (orderNo ? `&orderNo=${encodeURIComponent(orderNo)}` : '')
+      + (deadlineAt ? `&deadline=${deadlineAt}` : '');
+    if (!network) return `/pages/me/wallet-topup?${query}`;
+  }
+  const agreed = !!readAddressConsent(state.accountKey)[network];
+  return `/pages/me/${agreed ? 'usdt-address' : 'usdt-topup'}?network=${network}&${query}`;
+}
+function goPurchaseTopup(method = state.method) {
+  if (!purchaseTopupRouted() || !orderTopupMethod(method) || !available(method)) return false;
+  const href = purchaseTopupHref(walletShortfall(), method === 'CREGIS_USDT_ERC20' ? 'ERC20' : 'BEP20');
+  if (!href) return false;
+  closeAndNavigate(href);
+  return true;
+}
+const goTopup = (method = state.method) => state.kind === 'ORDER_PAY' ? goOrderTopup(method) : goPurchaseTopup(method);
+/** The server answered that this USDT goes through a top-up: read the policy again, then top up, or fall back to the wallet. */
+async function redirectUsdtTopup(method: PurchaseMethod, version: number, accountKey: string) {
+  // The refused quote is this redirect's own request: the re-read must not cancel it as a stale quote (readPolicy).
+  state.loading = false;
   await loadPolicy();
   if (!owns(version, accountKey)) return;
-  if (!goOrderTopup(method)) {
+  if (!goTopup(method)) {
     if (context) choose('WALLET');
     else finish(null);
   }
+}
+/** The server's answer that this USDT goes through a top-up (B84 ordinary orders, B157 the three purchases). */
+function usdtTopupRefusal(cause: ApiError, kind: PurchaseKind, method: PurchaseMethod | undefined) {
+  if (!method || !orderTopupMethod(method)) return false;
+  return kind === 'ORDER_PAY' ? isApiRefusal(cause, 409, 'ORDER_USDT_USE_TOPUP')
+    : isPurchaseTopupKind(kind) && isApiRefusal(cause, 409, 'PURCHASE_USDT_USE_TOPUP');
 }
 function channelUnavailable(error: unknown, method: PurchaseMethod) {
   return isApiRefusal(error, 503, 'PURCHASE_PAYMENT_FEES_NOT_CONFIGURED')
@@ -760,7 +824,7 @@ async function select(method: PurchaseMethod, step?: PurchaseStep) {
   clearTimeout(quoteTimer);
   const version = ++requestVersion, accountKey = state.accountKey, expected = context;
   if (method === 'WALLET' || !available(method)) { state.loading = false; return; }
-  if (expected.kind === 'ORDER_PAY' && orderTopupMethod(method)) { state.loading = false; return; }
+  if (usdtTopupStep(expected.kind) && orderTopupMethod(method)) { state.loading = false; return; }
   state.loading = true;
   try {
     const before = expected.checkCurrent ? await expected.checkCurrent(method) : expected.current() ? 'current' : 'changed';
@@ -794,8 +858,8 @@ async function select(method: PurchaseMethod, step?: PurchaseStep) {
       expected.onTrialWalletRequired();
       return;
     }
-    if (expected.kind === 'ORDER_PAY' && orderTopupMethod(method) && isApiRefusal(cause, 409, 'ORDER_USDT_USE_TOPUP')) {
-      await redirectOrderUsdt(method, version, accountKey);
+    if (usdtTopupRefusal(cause, expected.kind, method)) {
+      await redirectUsdtTopup(method, version, accountKey);
       return;
     }
     if (cause.purchaseIntentNo && expected.kind !== 'ORDER_PAY') {
@@ -837,7 +901,7 @@ function choose(option: 'WALLET' | 'HDPAY_BANK' | 'USDT') {
   if (state.originalRecovery) return;
   if (option === 'WALLET') { state.step = 'methods'; void select('WALLET'); return; }
   if (option === 'HDPAY_BANK') { void select('HDPAY_BANK', 'bank'); return; }
-  const methods = state.kind === 'ORDER_PAY' ? ['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20'] as const : ['CREGIS_USDT_ERC20', 'CREGIS_USDT_BSC'] as const;
+  const methods = usdtTopupStep() ? ['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20'] as const : ['CREGIS_USDT_ERC20', 'CREGIS_USDT_BSC'] as const;
   const network = methods.find(available);
   if (network || state.kind !== 'ORDER_PAY') void select(network ?? 'CREGIS_USDT_ERC20', 'network');
 }
@@ -964,7 +1028,7 @@ async function query(refreshTrialIntent = false) {
     else if (pending.useOrderTopup) {
       const method = pending.paymentMethod ?? state.method;
       releaseUncreatedPayment(pending, accountKey);
-      await redirectOrderUsdt(method, version, accountKey);
+      await redirectUsdtTopup(method, version, accountKey);
     }
     else if (pending.quotaRefusal) {
       releaseUncreatedPayment(pending, accountKey);
@@ -1028,7 +1092,7 @@ async function submitOriginal(manualRetry = false) {
       // A definite HTTP/business refusal before an intent exists permits a new review;
       // ambiguous transport outcomes keep the original key and quote for read-only query.
       const cause = asApiError(error);
-      if (pending.kind === 'ORDER_PAY' && orderTopupMethod(pending.paymentMethod ?? state.method) && isApiRefusal(cause, 409, 'ORDER_USDT_USE_TOPUP')) {
+      if (usdtTopupRefusal(cause, pending.kind, pending.paymentMethod ?? state.method)) {
         const readOnly = { ...pending, useOrderTopup: true };
         state.pending = readOnly;
         lookup = true;
@@ -1212,7 +1276,7 @@ function open(value: Pick<PurchasePaymentContext, 'summary' | 'kind' | 'payload'
   const productNo = value.kind === 'TRIAL_CONVERT' ? value.payload.productNo : value.payload.targetProductNo;
   Object.assign(state, { open: true, coldResume: context === null, accountKey, summary: value.summary, amount: value.amount ?? '', method: 'WALLET', step: 'methods', kind: value.kind,
     orderNo: value.orderNo ?? '', productNo: typeof productNo === 'string' ? productNo.trim() : '', image: value.image ?? '', deadlineAt: value.deadlineAt ?? null,
-    policy: null, walletOnly: value.walletOnly === true, orderPayUsdtRoute: null, orderTopupNetworks: [], notice: '', retryNotice: '', cashier: false,
+    policy: null, walletOnly: value.walletOnly === true, orderPayUsdtRoute: null, purchaseUsdtRoutes: {}, orderTopupNetworks: [], notice: '', retryNotice: '', cashier: false,
     pausedPaymentMethod: null, quote: null, intent: null, pending, originalRecovery: null, orderTopupIntent: null,
     loading: false, retrying: false, reading: false, busy: false, canResubmit: false, concluded: false });
 }
@@ -1332,7 +1396,7 @@ function onOrderPage(orderNo: string) {
 }
 export function usePurchasePayment() {
   return { state, select, choose, proceed, confirm, query, retryOriginal, restart, choosePaymentMethodAgain, loadPolicy, close: () => finish(null), dismissRoutedTerminalTrialPayment,
-    back: () => choose('WALLET'), available, goOrderTopup, openOrderTopupIntent,
+    back: () => choose('WALLET'), available, goOrderTopup, goTopup, openOrderTopupIntent, usdtTopupStep: () => usdtTopupStep(),
     notify: (notice: PurchaseNotice) => { state.notice = notice; },
     openCashier: () => { if (state.intent?.paymentUrl && purchasePaymentTiming(state.intent, Date.now(), state.deadlineAt).canPay) state.cashier = true; },
     closeCashier: () => { state.cashier = false; paused = false; if (!state.busy) void query(); },
@@ -1341,16 +1405,8 @@ export function usePurchasePayment() {
     pause: () => { paused = true; clearTimeout(pollTimer); pollTimer = undefined; },
     wake: () => { paused = false; if (state.open) void query(); },
     topup: (shortfall: number) => {
-      if (state.kind === 'TRIAL_CONVERT' && context?.topupHref) {
-        const href = context.topupHref(shortfall);
-        if (href) closeAndNavigate(href);
-        return;
-      }
-      const { orderNo, amount, deadlineAt, summary } = state;
-      const query = `amount=${Number(amount)}&shortfall=${shortfall.toFixed(6)}&name=${encodeURIComponent(summary)}`
-        + (orderNo ? `&orderNo=${encodeURIComponent(orderNo)}` : '')
-        + (deadlineAt ? `&deadline=${deadlineAt}` : '');
-      closeAndNavigate(`/pages/me/wallet-topup?${query}`);
+      const href = purchaseTopupHref(shortfall);
+      if (href) closeAndNavigate(href);
     },
     // Every close at the top of a payment page ends on the store home (user 2026-11-22); records and the bar stay.
     leaveToStore: () => closeAndNavigate('/pages/store/store'),

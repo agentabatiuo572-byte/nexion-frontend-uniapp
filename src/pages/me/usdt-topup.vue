@@ -116,7 +116,10 @@ const topupReturn = useTopupReturn();
 const { orderFunded, trialFunded, returningToTrial, backToOrder } = topupReturn;
 const locale = useLocaleStore();
 const payCopy = computed(() => purchasePaymentCopy(locale.code));
+// The payment sheet's 去充值 fixes a network (B157): its confirm opens once, when the policy first reads it as open.
+let entryNetwork: UsdtDepositNetwork | null = null;
 onLoad((query) => {
+  entryNetwork = usdtDepositNetwork(query?.network);
   context.value = topupContextQuery(query);
   const params = new URLSearchParams(context.value);
   topupReturn.load((key) => params.get(key));
@@ -244,6 +247,15 @@ function pick(network: UsdtDepositNetwork) {
   gateFacts = policyFacts(gatePolicy.value);
   gateOpen.value = true;
 }
+// Only the confirm opens here: an agreed network was sent to its address page by the sheet, and this page never forwards
+// on its own, so a back or a reload always lands on the list. A closed network or a failed read leaves the list as it is.
+watch(policyState, (state) => {
+  if (state !== "ready" || !entryNetwork) return;
+  const network = entryNetwork;
+  entryNetwork = null;
+  readConsent();
+  if (openPolicies.value.some((policy) => policy.network === network) && !consent.value[network]) pick(network);
+});
 // The first address request for this account and network, sent only from here and only for the network shown.
 async function submitGate() {
   const network = gatePolicy.value?.network;
