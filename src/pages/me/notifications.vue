@@ -44,7 +44,14 @@
           </view>
         </view>
         <view v-if="notifs.readFailedWithoutData" data-testid="notification-error" class="message-state" role="alert"><text>{{ notifsErrorText }}</text><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="notifs.loading ? -1 : 0" :aria-disabled="notifs.loading" :aria-label="t.ui.reload" @click="notificationRecovery.retry()"><text>{{ t.ui.reload }}</text></view></view>
-        <view v-if="notifsFirstReadDue && !filtered.length && !notifs.readFailedWithoutData" class="message-state" role="status" aria-live="polite"><text>{{ t.help.loadingMore }}</text></view>
+        <!-- First read with nothing to show yet (03 §3.4): a still date line and one card group of rows at a loaded row's size,
+             on the loaded feed's own classes, so the feed does not jump when it lands; no shimmer. Screen readers still hear 加载中. -->
+        <view v-if="notifsFirstReadDue && !filtered.length && !notifs.readFailedWithoutData" class="notification-skeleton" role="status" aria-live="polite" data-placeholder="notifications"><text class="nx-sr-only">{{ t.help.loadingMore }}</text>
+          <view v-for="n in 5" :key="n" class="notification-item" :class="{ 'notification-item--group-first': n === 1, 'notification-item--group-last': n === 5 }" aria-hidden="true">
+            <view v-if="n === 1" class="notification-date notification-skeleton__line notification-skeleton__line--date" />
+            <view class="notification-card"><view class="notification-row"><view class="notification-skeleton__tile" /><view class="notification-content"><view class="notification-skeleton__line notification-skeleton__line--title" /><view class="notification-skeleton__line notification-skeleton__line--preview" /></view><view class="notification-meta"><view class="notification-skeleton__line notification-skeleton__line--time" /></view></view></view>
+          </view>
+        </view>
         <view v-if="notifs.nextCursor" class="message-more"><NxButton variant="text" size="small" :label="t.notifs.loadMore" :busy="notifs.loadingMore" :busy-label="t.help.loadingMore" :disabled="notifs.loading" @click="loadMoreNotifications()" /></view>
       </view>
       <view class="message-scroll-compensation" :style="{ height: headerCompensation + 'px' }" aria-hidden="true" />
@@ -617,6 +624,23 @@ watch(filter, value => {
 .message-center .notification-item--group-first .notification-card { border-top-left-radius:22px; border-top-right-radius:22px; }
 .message-center .notification-item--group-last .notification-card { border-bottom-left-radius:22px; border-bottom-right-radius:22px; }
 .message-center .notification-item:not(.notification-item--group-first) .notification-card { border-top:1px solid var(--v5-border); }
+/* First-read placeholder: the loaded date heading, card, row and tile boxes with each text line on its role's line height,
+   so a row is as tall as a loaded two-line-preview row in every tier; still neutral bars (03 §3.4, 07). */
+.message-center .notification-skeleton { pointer-events:none; }
+.message-center .notification-skeleton .notification-row { cursor:default; }
+.message-center .notification-skeleton__tile { flex:none; width:40px; height:40px; border-radius:var(--ui-radius-icon); background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
+.message-center .notification-skeleton__line { display:flex; align-items:center; }
+.message-center .notification-skeleton__line::before { content:""; height:10px; border-radius:999px; background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
+.message-center .notification-skeleton__line--date { height:var(--ui-type-message-meta-lh); }
+.message-center .notification-skeleton__line--date::before { width:48px; }
+.message-center .notification-skeleton__line--title { height:var(--ui-type-message-title-lh); }
+.message-center .notification-skeleton__line--title::before { width:45%; }
+/* The preview holds two lines (10.1 摘要最多两行), as a sentence-long notification body does at 360 and 390. */
+.message-center .notification-skeleton__line--preview { flex-direction:column; justify-content:space-around; align-items:flex-start; height:calc(var(--ui-type-message-preview-lh) * 2); margin-top:4px; }
+.message-center .notification-skeleton__line--preview::before { width:75%; }
+.message-center .notification-skeleton__line--preview::after { content:""; width:50%; height:10px; border-radius:999px; background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
+.message-center .notification-skeleton__line--time { height:var(--ui-type-message-meta-lh); }
+.message-center .notification-skeleton__line--time::before { width:40px; }
 .message-center .notification-tile { margin:0; }
 .notification-glyph { display:grid; place-items:center; }
 .message-center .notification-tile :deep(svg) { width:20px; height:20px; }
