@@ -12,7 +12,7 @@
         <view class="inline-flex items-center weekly-label" :style="labelStyle">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" /></svg>
           <text>{{ w.heroLabel }}</text>
-          <text v-if="quest" :style="categoryStyle">{{ categoryText }}</text>
+          <NxTag v-if="quest" :label="categoryText" />
 
         </view>
 
@@ -22,32 +22,52 @@
         <text class="block" :style="bodyStyle">{{ bodyText }}</text>
         <text v-if="quest && wq.error && wq.claimErrorQuestCode === quest.questCode" class="block" role="status" :style="claimErrorStyle">{{ claimErrorText }}</text>
 
-        <view class="mt-3 flex items-center justify-between weekly-actions" style="gap: 10px">
+        <view class="mt-3 flex items-center weekly-actions">
           <view class="flex items-baseline weekly-reward" style="gap: var(--v5-space-1)">
             <!-- Page H1 24 / 600 warning amber + tabular -->
             <text class="tabular-nums" :style="rewardStyle">+{{ rewardDisplay }}</text>
             <text :style="nexUnitStyle">UVT</text>
-            <text v-if="mult > 1" class="inline-flex items-center" :style="promoChipStyle">{{ promoChipText }}</text>
+            <NxTag v-if="mult > 1" class="weekly-promo" tone="coral" :label="promoChipText" />
           </view>
-
-          <!-- 导航用玻璃次按钮；目标暂停时禁用并说明状态，已完成仍走真实领取分支。 -->
-          <NxButton
-            v-if="!completed"
-            variant="brand"
-            class="weekly-nav-cta"
-            size="medium"
-            :style="{ minHeight: '44px', opacity: wq.loading && wq.snapshot && !questTargetClosed && !periodExpired ? 1 : undefined }"
-            :label="questTargetClosed ? w.targetClosed : ctaText"
-            :disabled="questTargetClosed || periodExpired || wq.loading"
-            :busy="wq.loading && !wq.snapshot"
-            @click="onCta"
-          >
-            <text>{{ questTargetClosed ? w.targetClosed : ctaText }}</text>
-            <svg v-if="!questTargetClosed" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-left: 2px"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg>
-          </NxButton>
-          <NxButton v-else variant="brand" size="medium" :label="claimText" @click="onClaim" />
         </view>
         <view class="weekly-period"><text>{{ t.missions.weekHeading }}</text><text><template v-for="(part, i) in periodText.split(/(\d+)/)" :key="i"><text :class="{'weekly-period-number': /^\d+$/.test(part)}">{{ part }}</text></template></text></view>
+        <!-- In-card actions are text actions in the card footer (03 §3.1 P-67); a paused target keeps 去完成 disabled with the
+             reason beside it at full contrast (03 §3.1 禁用原因就近). -->
+        <view class="nx-card-footer weekly-footer">
+          <text v-if="!completed && questTargetClosed" class="nx-card-footer__note">{{ w.targetClosed }}</text>
+          <view
+            v-if="!completed"
+            class="nx-card-action weekly-action"
+            role="button"
+            :tabindex="ctaDisabled ? -1 : 0"
+            :aria-disabled="ctaDisabled"
+            :aria-busy="ctaBusy"
+            :aria-label="questTargetClosed ? w.targetClosed : ctaText"
+            :style="{ opacity: wq.loading && !questTargetClosed && !periodExpired ? 1 : undefined }"
+            @click="onCta"
+            @keydown.enter.prevent="!$event.repeat && onCta()"
+            @keydown.space.prevent="!$event.repeat && onCta()"
+          >
+            <text>{{ ctaText }}</text>
+            <view v-if="ctaBusy" class="weekly-action__spinner" aria-hidden="true" />
+            <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg>
+          </view>
+          <view
+            v-else
+            class="nx-card-action weekly-action"
+            :class="{ 'weekly-action--busy': claimBusy }"
+            role="button"
+            tabindex="0"
+            :aria-busy="claimBusy"
+            :aria-label="claimText"
+            @click="onClaim"
+            @keydown.enter.prevent="!$event.repeat && onClaim()"
+            @keydown.space.prevent="!$event.repeat && onClaim()"
+          >
+            <text>{{ claimText }}</text>
+            <view v-if="claimBusy" class="weekly-action__spinner weekly-action__spinner--over" aria-hidden="true" />
+          </view>
+        </view>
       </view>
     </view>
   </view>
@@ -74,7 +94,7 @@ import { useNow } from "@/composables/use-now";
 import { isCurrentQuest } from "@/lib/actionable-quest";
 import { toast } from "@/store/ui";
 import { weeklyQuestDisplayName } from "@/lib/quest-presentation";
-import NxButton from "@/components/ui/nx-button.vue";
+import NxTag from "@/components/ui/nx-tag.vue";
 
 const t = useT();
 const stakingDisplay = useConfig();
@@ -136,6 +156,9 @@ const categoryText = computed(() => quest.value ? ({
 })[quest.value.category] : "");
 const bodyText = computed(() => quest.value?.status === "PENDING" ? w.value.progressVerified : w.value.rewardReady);
 const ctaText = computed(() => w.value.goComplete);
+const ctaBusy = computed(() => wq.loading && !wq.snapshot);
+const ctaDisabled = computed(() => questTargetClosed.value || periodExpired.value || wq.loading);
+const claimBusy = computed(() => !!quest.value && wq.claiming === quest.value.questCode);
 const promoChipText = computed(() => fmt(w.value.promoChip, { mult: mult.value.toFixed(1) }));
 const claimText = computed(() => fmt(w.value.claim, { n: rewardDisplay.value }));
 const claimErrorText = computed(() => wq.error === "WEEKLY_QUEST_CLAIM_OUTCOME_UNKNOWN"
@@ -210,17 +233,6 @@ const labelStyle: CSSProperties = {
   color: "var(--v5-brand)",
   letterSpacing: "0.06em",
 };
-const categoryStyle: CSSProperties = {
-  marginLeft: "0",
-  display: "inline-flex",
-  alignItems: "center",
-  height: "24px",
-  padding: "0 8px",
-  borderRadius: "var(--v5-radius-full)",
-  background: "var(--v5-surface-3)",
-  color: "var(--v5-ink-2)",
-  letterSpacing: "normal",
-};
 const periodStyle: CSSProperties = {
   marginLeft: "4px",
   color: "var(--v5-ink-4)",
@@ -247,14 +259,14 @@ const rewardStyle: CSSProperties = {
   fontWeight: 500,
   fontSize: "32px",
   letterSpacing: "-0.018em",
-  color: "var(--v5-nex)",
+  color: "var(--v5-nex-ink)",
   lineHeight: "38px",
 };
 const nexUnitStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontSize: "12px",
   fontWeight: 500,
-  color: "var(--v5-nex)",
+  color: "var(--v5-nex-ink)",
   marginLeft: "2px",
 };
 const usdtStyle: CSSProperties = {
@@ -263,36 +275,34 @@ const usdtStyle: CSSProperties = {
   color: "var(--v5-success)",
   marginLeft: "6px",
 };
-const promoChipStyle: CSSProperties = {
-  marginLeft: "8px",
-  padding: "2px 6px",
-  borderRadius: "4px",
-  background: "var(--v5-brand-2-soft)",
-  color: "var(--v5-brand-2)",
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontSize: "12px",
-  fontWeight: 500,
-};
 
 
 </script>
 
 <style scoped>
 .weekly-label,.weekly-actions,.weekly-reward { flex-wrap: wrap; }
-.weekly-actions > view,.weekly-actions > :deep(.nx-button) { max-width:100%; box-sizing:border-box; }
+.weekly-actions > view { max-width:100%; box-sizing:border-box; }
 @media(max-width:350px) { .weekly-actions { align-items:flex-start; }.weekly-reward { flex-basis:100%; } }
 .weekly-hero > view { padding: 18px 16px !important; background: var(--v5-surface) !important; border-radius: var(--ui-radius-surface); box-shadow: none !important; }
 .weekly-label { font: 400 12px/16px var(--font-v5) !important; }.weekly-reward { font-family: var(--font-amount); }
 
 /* Approved growth board geometry and material. */
  .weekly-label { gap:8px !important; font-weight:500 !important; letter-spacing:normal !important; }.weekly-period { display:flex; justify-content:space-between; margin-top:44px; font:400 12px/16px var(--font-v5); color:var(--v5-ink-3); }
-.weekly-hero :deep(.nx-button--brand > .nx-button__surface) { --ui-button-ink:var(--v5-ink) !important; }.weekly-hero > view { box-shadow:var(--v5-glass-shadow) !important; }
+.weekly-hero > view { box-shadow:var(--v5-glass-shadow) !important; }
 
 .weekly-actions {align-items:flex-end;margin-top:14px;}.weekly-hero > view {padding-bottom:16px !important;}
 
 .weekly-actions { margin-top:10px; }
 .weekly-reward { transform:none; }
-.weekly-nav-cta { top:2px; }
-.weekly-period-number { font:600 12px/16px var(--font-metric); color:var(--v5-ink); }
+.weekly-period-number { font:500 12px/16px var(--font-metric); color:var(--v5-ink); }
+.weekly-promo { margin-left:8px; }
+.weekly-footer { margin-top:16px; }
+.weekly-action > text { white-space:nowrap; }
+/* Busy (03 §3.1): a spinner in the arrow's slot, or over the label it hides, so the width holds; busy is not disabled. */
+.weekly-action[aria-busy="true"] { opacity:1; }
+.weekly-action--busy > text { opacity:0; }
+.weekly-action__spinner { flex:none; width:16px; height:16px; box-sizing:border-box; border-radius:50%; border:2px solid currentColor; border-right-color:transparent; animation:spin 800ms linear infinite; }
+.weekly-action__spinner--over { position:absolute; left:50%; top:50%; margin:-8px 0 0 -8px; }
+@media (prefers-reduced-motion: reduce) { .weekly-action__spinner { animation:none; } }
 
 </style>
