@@ -3,13 +3,14 @@
   confirmations): no address is read or shown here, and a policy refresh never fetches an address for the user. Each open
   network is a whole-row entry (name; chain · fee; 「已获取地址」 when this device has fetched its address); a tap opens the
   confirm (TopupAddressGate) before the first address fetch. Networks that are off are not listed; with none open the page
-  says so and offers the bank card or support. Loading is still placeholder rows; a failed first read says so inside the
+  says so and offers the bank card or support. A network this device has agreed to (account + network) opens its address
+  page directly; any other opens the confirm, whose 「获取充值地址」 sends the only address request this page makes. Loading is still placeholder rows; a failed first read says so inside the
   network card and recovers by itself (03 §3.5.2), while 「如何获取 USDT」 stays usable.
 -->
 <template>
   <AppChassis active="me">
     <view class="usdt-net-page">
-      <SubPageHeader back="/pages/me/wallet-topup" :title="t.topupFlow.usdtTitle" />
+      <SubPageHeader :back="withTopupContext('/pages/me/wallet-topup', context)" :title="t.topupFlow.usdtTitle" />
 
       <view v-if="closed" class="usdt-net-closed">
         <NxResultHead tone="neutral" icon="ban" :title="t.topupChrome.railsClosedTitle" :description="t.topupFlow.closedDesc">
@@ -61,7 +62,7 @@
 
     <TopupAddressGate v-if="gatePolicy" :open="gateOpen" :network="gatePolicy.network" :min-deposit="gatePolicy.minDepositUsdtExact"
       :fee="gatePolicy.feeUsdtExact" :confirmations="gatePolicy.confirmations" v-model:checked="gateChecked" :busy="gateBusy" :unknown="gateUnknown"
-      @submit="submitGate" @cancel="gateOpen = false" />
+      @submit="submitGate" @cancel="closeGate" />
 
     <template #pageFixed>
       <!-- With no network open the page's way on sits in the thumb zone (04.0): the bank card, or support when that is off too. -->
@@ -74,7 +75,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { onShow, onHide } from "@dcloudio/uni-app";
+import { onShow, onHide, onLoad } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxButton from "@/components/ui/nx-button.vue";
@@ -89,12 +90,18 @@ import type { CregisNetworkPolicy } from "@/api/cregis-deposit-api";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { chainName, netFeeText, usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
 import { navTo } from "@/lib/route";
+import { handOffAddressReply, readAddressConsent, requestDepositAddress, type AddressConsentRow } from "@/lib/usdt-address-access";
+import { openTopupBank, topupContextQuery, withTopupContext } from "@/lib/topup-context";
+import { useBankChannelHidden } from "@/composables/use-bank-channel";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { useT } from "@/i18n/use-t";
 
 const t = useT();
 const app = useApp();
+// The home's purchase / order / trial context, handed on to the address page, the guide and the bank channel.
+const context = ref("");
+onLoad((query) => { context.value = topupContextQuery(query); });
 const auth = useAuth();
 const sessionReady = computed(() => {
   void app.accountBindingEpoch;
@@ -142,46 +149,76 @@ onHide(() => { pageVisible = false; });
 const openPolicies = computed(() => policies.value.filter((policy) => policy.enabled));
 const closed = computed(() => policyState.value === "ready" && openPolicies.value.length === 0);
 
-// TODO(topup-logic): 「已获取地址」 comes from this device's per-account record (account-scoped-storage, account + network),
-// written when the server returned an address. Placeholder: an exposed list nothing fills yet.
-const obtainedNetworks = ref<UsdtDepositNetwork[]>([]);
+// This device's record for the account (04 §4.4 本机记录): 「已获取地址」 once the server answered an address; any agreed
+// network (address or 准备中) opens its address page without the confirm.
+const consent = ref<AddressConsentRow>({});
+function readConsent() { consent.value = sessionReady.value ? readAddressConsent(app.accountKey) : {}; }
+watch([sessionReady, () => app.accountKey], readConsent, { immediate: true });
+onShow(readConsent);
 function obtained(network: UsdtDepositNetwork): boolean {
-  return obtainedNetworks.value.includes(network);
+  return consent.value[network] === "obtained";
 }
-defineExpose({ obtainedNetworks });
-// TODO(topup-logic): whether the bank channel is open (wallet-topup.vue bankHidden) decides 改用银行卡支付 or 联系客服.
-const bankAvailable = true;
+const { bankHidden } = useBankChannelHidden();
+const bankAvailable = computed(() => !bankHidden.value);
 
 // ── Confirm before the first address fetch ──
 const gateNetwork = ref<UsdtDepositNetwork | null>(null);
 const gatePolicy = computed(() => openPolicies.value.find((policy) => policy.network === gateNetwork.value) ?? null);
 const gateOpen = ref(false);
 const gateChecked = ref(false);
-// TODO(topup-logic): busy while the address request runs; unknown after a timeout or a lost reply (07b 重新获取).
+// Busy while the address request runs (the checkbox and 取消 lock, mask and back stay shut); unknown after a timeout or a
+// lost reply (07b: 「暂时无法确认地址」, 重新获取 resends to the same network).
 const gateBusy = ref(false);
 const gateUnknown = ref(false);
-// Another account's choice never stays open.
-watch(() => app.accountKey, () => { gateOpen.value = false; });
+let gateRun = 0;
+function closeGate() {
+  gateRun++;
+  gateOpen.value = false;
+  gateBusy.value = false;
+}
+// Another account's choice never stays open, and a network the policy no longer lists takes its confirm with it: the
+// user picks again, and no address is fetched for another network in its place.
+watch(() => app.accountKey, closeGate);
+watch(gatePolicy, (policy) => { if (!policy && gateOpen.value) closeGate(); });
+function addressHref(network: UsdtDepositNetwork) {
+  return withTopupContext("/pages/me/usdt-address", context.value, `network=${network}`);
+}
 function pick(network: UsdtDepositNetwork) {
-  // TODO(topup-logic): a network this device has already agreed to (account + network) opens its address page directly.
+  readConsent();
+  if (consent.value[network]) {
+    void navTo(addressHref(network));
+    return;
+  }
   gateNetwork.value = network;
   gateChecked.value = false;
   gateUnknown.value = false;
   gateOpen.value = true;
 }
-function submitGate() {
+// The first address request for this account and network, sent only from here and only for the network shown.
+async function submitGate() {
   const network = gatePolicy.value?.network;
-  if (!network || !gateChecked.value) return;
-  // TODO(topup-logic): send GET /api/deposits/address for this network from here (busy, timeout, result branches, local
-  // records). Placeholder: the address page reads it, marked as agreed by the route.
+  if (!network || !gateChecked.value || gateBusy.value) return;
+  const run = ++gateRun;
+  const account = app.accountKey;
+  gateBusy.value = true;
+  gateUnknown.value = false;
+  const reply = await requestDepositAddress(account, network);
+  if (run !== gateRun) return;
+  gateBusy.value = false;
+  if (reply.kind === "unknown") {
+    gateUnknown.value = true;
+    return;
+  }
+  readConsent();
   gateOpen.value = false;
-  void navTo(`/pages/me/usdt-address?network=${network}&consented=1`);
+  // Address, 准备中, paused and needs-review all continue on the address page, which shows this reply without asking again.
+  handOffAddressReply(account, network, reply);
+  void navTo(addressHref(network));
 }
 
-function goGuide() { void navTo("/pages/me/usdt-guide"); }
+function goGuide() { void navTo(withTopupContext("/pages/me/usdt-guide", context.value)); }
 function goSupport() { void navTo("/pages/support/messages"); }
-// TODO(topup-logic): hand over to the bank channel with the purchase / order context the top-up home carries.
-function useBank() { void navTo("/pages/me/wallet-topup?channel=bank"); }
+function useBank() { openTopupBank(context.value); }
 </script>
 
 <style scoped>

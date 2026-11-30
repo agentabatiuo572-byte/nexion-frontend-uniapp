@@ -44,7 +44,7 @@
     <template v-else-if="read">
       <!-- Hero: the amount to send (or, once covered, the amount due) and the balance → due bar. Amber while short, brand once covered (1.1.2). -->
       <view class="out-card out-hero nx-tint" :class="{ 'is-covered': covered }">
-        <view v-if="closesIn && !covered" class="out-cd"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg><text>{{ fill(copy.topupCloses, { t: closesIn }) }}</text></view>
+        <view v-if="closesIn" class="out-cd"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg><text>{{ fill(copy.topupCloses, { t: closesIn }) }}</text></view>
         <text class="out-hero__lab">{{ covered ? copy.dueLabel : copy.suggest }}</text>
         <view class="out-hero__row">
           <text class="out-hero__amt" :class="amountSize">{{ heroParts.whole }}<text v-if="heroParts.fraction" class="out-hero__frac">.{{ heroParts.fraction }}</text><text class="out-hero__unit">{{ USDT }}</text></text>
@@ -98,7 +98,7 @@
         <view v-else class="out-card out-addr">
           <view class="out-addr__top"><text class="out-addr__t">{{ copy.addrTitle }}</text><NxTag :label="network" /></view>
           <view class="out-state out-state--inline" role="status">
-            <view class="out-state__ic" :class="{ 'is-warn': address.state !== 'preparing' }" aria-hidden="true">
+            <view class="out-state__ic" :class="{ 'is-warn': address.state === 'paused' || address.state === 'error' }" aria-hidden="true">
               <svg v-if="address.state === 'preparing'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
               <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
             </view>
@@ -130,7 +130,7 @@
 
     <TopupAddressGate :open="gateOpen" :network="network" :min-deposit="policy?.minDepositUsdtExact ?? read?.minDepositUsdt ?? null"
       :fee="policy?.feeUsdtExact ?? read?.depositFeeUsdt ?? null" :confirmations="policy?.confirmations ?? null" v-model:checked="gateChecked"
-      :busy="gateBusy" :unknown="gateUnknown" @submit="submitGate" @cancel="gateOpen = false" />
+      :busy="gateBusy" :unknown="gateUnknown" @submit="submitGate" @cancel="closeGate" />
     <DepositRulesDialog :open="rulesOpen" :policy="policy" :networks="openNetworks" @confirm="rulesOpen = false" @close="rulesOpen = false" @support="supportFromRules" />
   </view>
 </template>
@@ -164,11 +164,12 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { hasUsdt, orderTopupPayable, usdtUnits } from "@/lib/order-usdt-topup";
+import { readAddressConsent, requestDepositAddress, toastCreditedDeposits, type AddressConsent, type AddressReply } from "@/lib/usdt-address-access";
 import type { OrderTopupIntent, OrderTopupNetwork, OrderUsdtTopupRead } from "@/api/purchase-payment-api";
 
 const props = defineProps<{ orderNo: string; network: OrderTopupNetwork; name: string; visible: boolean }>();
 const emit = defineEmits<{
-  (event: "pay" | "support" | "view-order" | "disabled"): void;
+  (event: "pay" | "support" | "view-order" | "disabled" | "return-order"): void;
   (event: "open-intent", intent: OrderTopupIntent): void;
 }>();
 const locale = useLocaleStore();
@@ -189,8 +190,29 @@ const readingAllowed = () => active() && foregroundReadAllowed();
 const read = ref<OrderUsdtTopupRead | null>(null);
 const orderFailed = ref(false);
 const orderMissing = ref(false);
-type AddressView = { state: "ready"; address: string } | { state: "preparing" | "paused" | "error"; address: "" };
+type AddressView = { state: "ready"; address: string } | { state: "preparing" | "paused" | "verify" | "error"; address: "" };
 const address = ref<AddressView>({ state: "preparing", address: "" });
+// This device's record for the account and this network, shared with the network page (address or 准备中 → agreed).
+const consent = ref<AddressConsent | undefined>();
+function readConsent() { consent.value = sessionReady.value ? readAddressConsent(app.accountKey)[props.network] : undefined; }
+const agreed = computed(() => !!consent.value);
+// The confirm answered paused or needs-review: nothing is recorded, but the answer stays on screen until the page reads again.
+const gateAnswered = ref(false);
+// The not-yet-fetched card (11a) gives way once the device has agreed or the confirm has answered.
+const addressObtained = computed(() => agreed.value || gateAnswered.value);
+const gateOpen = ref(false);
+const gateChecked = ref(false);
+// Busy while the address request runs (the confirm stays locked); unknown after a timeout or a lost reply (07b:
+// 「暂时无法确认地址」, 重新获取 resends to the same network).
+const gateBusy = ref(false);
+const gateUnknown = ref(false);
+let gateRun = 0;
+let creditedSeen: Set<string> | null = null;
+function closeGate() {
+  gateRun++;
+  gateOpen.value = false;
+  gateBusy.value = false;
+}
 const latest = ref<string | null>(null);
 const dust = ref<string | null>(null);
 const historyFailed = ref(false);
@@ -204,12 +226,23 @@ let deadlineReadAt: number | null = null;
 
 function resetAddress() {
   address.value = { state: "preparing", address: "" };
+  gateAnswered.value = false;
+}
+// The order contract (plan C.3): QR and copy only while the address can take deposits (enabled and creditEnabled=true);
+// creditEnabled missing while enabled is unreadable; 409 needs review and is not fetched again; unknown is retried.
+function addressView(reply: AddressReply): AddressView {
+  if (reply.kind === "ready") {
+    const credit = reply.snapshot.creditEnabled;
+    return credit === true ? { state: "ready", address: reply.address } : { state: credit === undefined ? "error" : "paused", address: "" };
+  }
+  return { state: reply.kind === "unknown" ? "error" : reply.kind, address: "" };
 }
 
 function refresh(): Promise<void> {
   if (inFlight || !readingAllowed() || orderMissing.value) return inFlight ?? Promise.resolve();
   const run = generation;
   const { orderNo, network } = props;
+  const account = app.accountKey;
   const current = () => run === generation && readingAllowed();
   nextReadAt = Number.POSITIVE_INFINITY;
   void app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }).catch(() => false);
@@ -234,26 +267,21 @@ function refresh(): Promise<void> {
       orderFailed.value = !orderMissing.value;
       return;
     }
-    // TODO(topup-logic): the address is still read here before the user has agreed on this device (04 §4.4 不提前取地址);
-    // read it only once the per-account record for this network says agreed, or from the confirm's submit.
+    // The address is read only while the order can take a transfer and this device has agreed for this account and
+    // network (04 §4.4 不提前取地址); before that the confirm's 「获取充值地址」 sends the first request. Needs-review is
+    // never fetched again.
     const transferring = orderTopupPayable(facts) && hasUsdt(facts.shortfallUsdt);
     if (!transferring) resetAddress();
+    readConsent();
     await Promise.all([
-      transferring ? refreshAddress() : undefined,
+      transferring && agreed.value && address.value.state !== "verify" ? refreshAddress() : undefined,
       orderTopupPayable(facts) ? refreshHistory() : undefined,
     ]);
 
     async function refreshAddress() {
-      try {
-        const result = await cregisDepositApi.address(network);
-        if (!current() || !orderTopupPayable(facts)) return;
-        address.value = result.enabled === true && result.creditEnabled === true && result.address
-          ? { state: "ready", address: result.address }
-          : { state: result.reason === "CREGIS_ADDRESS_PREPARING" ? "preparing"
-            : result.enabled && result.creditEnabled === undefined ? "error" : "paused", address: "" };
-      } catch {
-        if (current()) address.value = { state: "error", address: "" };
-      }
+      const reply = await requestDepositAddress(account, network);
+      if (!current() || !orderTopupPayable(facts)) return;
+      address.value = addressView(reply);
     }
 
     async function refreshHistory() {
@@ -268,8 +296,12 @@ function refresh(): Promise<void> {
         const credited = mine.filter(row => row.status === "CREDITED")
           .sort((a, b) => (b.creditedAt ?? b.createdAt) - (a.creditedAt ?? a.createdAt))[0];
         const held = mine.filter(row => row.status === "DUST_HOLD").sort((a, b) => b.createdAt - a.createdAt)[0];
-        // TODO(topup-logic): a deposit that turns credited while this page is open gets the same success toast as the address
-        // page (topupFlow.creditedToast / creditedToastMany; never on the first read).
+        // A deposit that turns credited while this page is open gets one success toast, as on the address page (several in
+        // one read make one); what was already credited at the first read never toasts.
+        const creditedNow = mine.filter(row => row.status === "CREDITED");
+        const seen = creditedSeen;
+        if (seen) toastCreditedDeposits(t.value, creditedNow.filter(row => !seen.has(row.depositId)).map(row => row.creditedUsdtExact ?? row.creditedUsdt));
+        creditedSeen = new Set(creditedNow.map(row => row.depositId));
         latest.value = credited ? credited.creditedUsdtExact ?? String(credited.creditedUsdt) : null;
         dust.value = held ? held.grossAmountUsdtExact ?? String(held.grossAmountUsdt) : null;
         historyFailed.value = false;
@@ -280,7 +312,8 @@ function refresh(): Promise<void> {
   })().finally(() => {
     if (!current()) return;
     inFlight = null;
-    const preparing = view.value === "waiting" && address.value.state === "preparing";
+    // Before the device has agreed nothing reads the address, so the 准备中 pace only applies once it has.
+    const preparing = view.value === "waiting" && agreed.value && address.value.state === "preparing";
     nextReadAt = Date.now() + (preparing ? 5_000 + Math.random() * 5_000 : 30_000 + Math.random() * 15_000);
     if (deadline.value !== null && Date.now() >= deadline.value && deadlineReadAt !== deadline.value) tick();
   });
@@ -299,8 +332,9 @@ watch([() => app.accountKey, () => app.accountBindingEpoch, () => props.orderNo,
   orderMissing.value = orderFailed.value = historyFailed.value = false;
   latest.value = dust.value = null;
   placedAt = undefined;
-  gateOpen.value = false;
-  addressObtained.value = false;
+  creditedSeen = null;
+  closeGate();
+  readConsent();
   deadlineReadAt = null;
   void refresh();
 }, { flush: "sync" });
@@ -419,6 +453,7 @@ const addressCopy = computed(() => {
   const c = copy.value;
   if (address.value.state === "preparing") return { title: c.addrPreparingTitle, body: c.addrPreparing };
   if (address.value.state === "paused") return { title: fill(c.addrPausedTitle, { network: props.network }), body: c.addrPaused };
+  if (address.value.state === "verify") return { title: t.value.topupFlow.verifyTitle, body: t.value.topupFlow.verifyDesc };
   return { title: c.addrErrorTitle, body: c.addrError };
 });
 function copyText(value: string, done: string) {
@@ -469,30 +504,34 @@ watch(readingAllowed, (allowed) => { if (allowed && !policies.value.length) void
 useAutoRecovery({ failed: () => readingAllowed() && !policyReading && policyFailed.value, retry: loadPolicy, active, repeatMs: 30_000 });
 
 // ── Getting the address (04 §4.4 为订单充值同样先弹这个确认框) ──
-// TODO(topup-logic): whether this device has agreed for this account + network (the same record as the network page);
-// placeholder: not yet, until the confirm is submitted on this page.
-const addressObtained = ref(false);
-const gateOpen = ref(false);
-const gateChecked = ref(false);
-// TODO(topup-logic): busy while the address request runs; unknown after a timeout or a lost reply (重新获取, same network).
-const gateBusy = ref(false);
-const gateUnknown = ref(false);
 function openGate() {
   if (view.value !== "waiting") return;
   gateChecked.value = false;
   gateUnknown.value = false;
   gateOpen.value = true;
 }
-function submitGate() {
-  if (!gateChecked.value || view.value !== "waiting") return;
-  // TODO(topup-logic): send GET /api/deposits/address for this network from here with every result branch (address,
-  // preparing, paused → back to the order, needs review, unknown) and the local records. Placeholder: count it as agreed
-  // and let the page's own read show the address.
-  addressObtained.value = true;
+async function submitGate() {
+  if (!gateChecked.value || gateBusy.value || view.value !== "waiting") return;
+  const run = ++gateRun;
+  gateBusy.value = true;
+  gateUnknown.value = false;
+  const reply = await requestDepositAddress(app.accountKey, props.network);
+  if (run !== gateRun) return;
+  gateBusy.value = false;
+  if (reply.kind === "unknown") {
+    gateUnknown.value = true;
+    return;
+  }
+  readConsent();
   gateOpen.value = false;
+  address.value = addressView(reply);
+  gateAnswered.value = !agreed.value;
+  // 准备中 re-reads at the current 5–10 s; an address at the current pace.
+  nextReadAt = Date.now() + (reply.kind === "preparing" ? 5_000 + Math.random() * 5_000 : 30_000 + Math.random() * 15_000);
 }
-// Paid, closed, blocked or past the deadline takes over: the confirm and its way to the address step aside.
-watch(view, (next) => { if (next !== "waiting") gateOpen.value = false; });
+// Paid, closed, blocked, past the deadline or covered takes over (review F3): the confirm and its way to the address step
+// aside, and a reply still on its way is not shown.
+watch(view, (next) => { if (next !== "waiting") closeGate(); });
 const rulesOpen = ref(false);
 function supportFromRules() {
   rulesOpen.value = false;
@@ -503,8 +542,12 @@ function supportFromRules() {
 const barAction = computed(() => {
   const c = copy.value;
   switch (view.value) {
-    case "waiting": return addressObtained.value ? { label: c.goPay, enabled: false, note: c.payWhenEnough, run: () => {} }
-      : { label: t.value.topupFlow.getAddr, enabled: true, note: "", run: openGate };
+    case "waiting":
+      if (!addressObtained.value) return { label: t.value.topupFlow.getAddr, enabled: true, note: "", run: openGate };
+      // The network is fixed by the order: a pause leads back to the order, not to another network (04 §4.4).
+      if (address.value.state === "paused") return { label: c.viewOrder, enabled: true, note: "", run: () => emit("return-order") };
+      if (address.value.state === "verify") return { label: c.support, enabled: true, note: "", run: () => emit("support") };
+      return { label: c.goPay, enabled: false, note: c.payWhenEnough, run: () => {} };
     case "covered": return { label: c.goPay, enabled: true, note: c.payReady, run: pay };
     case "open-intent": return { label: read.value?.openIntent?.paymentAllowed ? c.openIntent : c.openIntentView, enabled: true, note: "", run: openIntent };
     case "review": return { label: c.support, enabled: true, note: "", run: () => emit("support") };

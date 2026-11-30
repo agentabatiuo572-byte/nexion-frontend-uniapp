@@ -46,15 +46,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, type CSSProperties } from "vue";
+import { computed, ref, type CSSProperties } from "vue";
+import { onLoad } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import { useT } from "@/i18n/use-t";
 import { navBack, navReplace } from "@/lib/route";
+import { previousRouteIs, topupContextQuery, withTopupContext } from "@/lib/topup-context";
 
 const t = useT();
-const topupFallback = '/pages/me/wallet-topup?channel=crypto';
+// Back goes to the USDT network page it was opened from, keeping the purchase / order / trial context it carries.
+const context = ref("");
+onLoad((query) => { context.value = topupContextQuery(query); });
+const topupFallback = computed(() => withTopupContext('/pages/me/usdt-topup', context.value));
 
 const steps = computed(() => {
   const g = t.value.usdtGuide;
@@ -67,13 +72,8 @@ const steps = computed(() => {
 });
 
 function goBack() {
-  let previousRoute = '';
-  try {
-    const pages = getCurrentPages();
-    previousRoute = pages[pages.length - 2]?.route ?? '';
-  } catch { /* A direct-open guide has no prior top-up instance. */ }
-  if (previousRoute.replace(/^\//, '') === 'pages/me/wallet-topup') navBack(topupFallback);
-  else void navReplace(topupFallback);
+  if (previousRouteIs('pages/me/usdt-topup')) navBack(topupFallback.value);
+  else void navReplace(topupFallback.value);
 }
 
 // ── styles ──

@@ -5726,7 +5726,7 @@ openSeaErrorPool: {
     step2Title: "Withdraw — choose the matching network",
     step2Body: "When withdrawing from the exchange, choose the same network that is currently available on the top-up page. Fees are shown by the exchange.",
     step3Title: "Paste your dedicated deposit address",
-    step3Body: "Copy your dedicated address from the top-up page and paste it as the withdrawal address. Double-check the first and last characters before you confirm.",
+    step3Body: "On the top-up page, pick the same network. The first time, confirm to get your dedicated address; after that it opens directly. Copy it and paste it as the withdrawal address. Double-check the first and last characters before you confirm.",
     step4Title: "Wait for it to arrive",
     step4Body: "Arrival time depends on the network and the provider. Once it arrives, it appears under Recent top-ups on the top-up page.",
     noteTitle: "Before you send",

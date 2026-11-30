@@ -5,12 +5,13 @@
   and the 「充值说明」 / 「充值未到账？」 entries. No bottom copy action. Credit paused keeps the address and adds a note in the
   ticket and a floating 「联系客服」. Preparing, paused and needs-review replace the QR and address with a state block;
   a first read in flight shows still placeholders of the same size, a failed one says so in the ticket and recovers by itself.
-  The page never fetches an address on its own: the route says which network and whether the user has agreed.
+  The page reads the address only for a network this device has agreed to for this account; the confirm's first reply is
+  handed over and shown as it is.
 -->
 <template>
   <AppChassis active="me">
     <view class="ua-page">
-      <SubPageHeader back="/pages/me/usdt-topup" :title="t.topupFlow.addrTitle" />
+      <SubPageHeader :back="networkPageHref" :title="t.topupFlow.addrTitle" />
       <view class="ua-body">
         <DepositAddressTicket v-if="network" :network="network" :address="address" :state="addrState === 'ready' || addrState === 'loading' ? addrState : 'other'"
           :bottom="addrState !== 'paused' && addrState !== 'verify'" :min-deposit="facts.min" :fee="facts.fee" :confirmations="facts.confirmations">
@@ -94,17 +95,18 @@ import DepositAddressTicket from "@/components/me/deposit-address-ticket.vue";
 import DepositRecordRow from "@/components/me/deposit-record-row.vue";
 import DepositRulesDialog from "@/components/me/deposit-rules-dialog.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useBankChannelHidden } from "@/composables/use-bank-channel";
+import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import { cregisDepositApi, fundsServerEnabled, sessionVault } from "@/api/runtime";
 import type { CregisNetworkPolicy } from "@/api/cregis-deposit-api";
-import { ApiError } from "@/api/errors";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { chainDepositRecords, type DepositListRecord } from "@/lib/deposit-records";
 import { usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
-import { formatTruncatedAmount } from "@/lib/amount-display";
-import { navTo } from "@/lib/route";
+import { readAddressConsent, requestDepositAddress, takeAddressReply, toastCreditedDeposits, type AddressReply } from "@/lib/usdt-address-access";
+import { openTopupBank, topupContextQuery, withTopupContext } from "@/lib/topup-context";
+import { navBack, navReplace, navTo } from "@/lib/route";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
-import { toast } from "@/store/ui";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 
@@ -119,31 +121,38 @@ const sessionReady = computed(() => {
   });
 });
 
-// TODO(topup-logic): how this page is entered and when it reads the address. Placeholder: the route names the network, and
-// consented=1 stands for this device's per-account agreement for that network; without it the page reads nothing.
+// The route names the network and carries the home's purchase / order / trial context. The page reads the address only
+// for a network this device has agreed to for this account (04 §4.4 本机记录); the confirm's own reply arrives handed
+// over, so the page shows it without asking again.
 const network = ref<UsdtDepositNetwork | null>(null);
-const consented = ref(false);
-onLoad((query) => {
-  network.value = usdtDepositNetwork(query?.network);
-  consented.value = query?.consented === "1";
-});
+const context = ref("");
+const networkPageHref = computed(() => withTopupContext("/pages/me/usdt-topup", context.value));
+const consented = () => !!network.value && sessionReady.value && !!readAddressConsent(app.accountKey)[network.value];
 
 // ── Policy (facts, other open networks, 充值说明) ──
 const policies = ref<CregisNetworkPolicy[]>([]);
+const policyRead = ref(false);
 const policy = computed(() => policies.value.find((row) => row.enabled && row.network === network.value) ?? null);
 const openNetworks = computed(() => policies.value.filter((row) => row.enabled && usdtDepositNetwork(row.network)).map((row) => row.network));
 const otherNetworkOpen = computed(() => openNetworks.value.some((name) => name !== network.value));
+// A policy read that no longer lists this network open takes the address and QR down (review F1): the page shows the
+// network as paused and the way to pick again; it never fetches another network's address in its place.
+const networkClosed = computed(() => policyRead.value && !policy.value);
 // A failed read leaves the facts at 「—」 and hides 充值说明 until a retry succeeds (03 §3.4, §3.5.2).
 const policyFailed = ref(false);
 let policyReading = false;
 async function loadPolicy(): Promise<void> {
   if (!sessionReady.value || policyReading) return;
+  const account = app.accountKey;
   policyReading = true;
   try {
-    policies.value = await cregisDepositApi.policy();
+    const rows = await cregisDepositApi.policy();
+    if (account !== app.accountKey) return;
+    policies.value = rows;
+    policyRead.value = true;
     policyFailed.value = false;
   } catch {
-    policyFailed.value = true;
+    if (account === app.accountKey) policyFailed.value = true;
   } finally {
     policyReading = false;
   }
@@ -156,80 +165,146 @@ const address = ref("");
 const creditPaused = ref(false);
 const snapshot = ref<{ min?: string | number; fee?: string | number; confirmations?: number }>({});
 let addrReading = false;
+let nextAddrAt = 0;
 let pageVisible = true;
+function applyReply(reply: AddressReply): void {
+  if (reply.kind === "ready") {
+    const snap = reply.snapshot;
+    snapshot.value = { min: snap.minDepositUsdtExact ?? snap.minDepositUsdt, fee: snap.feeUsdtExact ?? snap.feeUsdt, confirmations: snap.confirmations };
+    address.value = reply.address;
+    creditPaused.value = snap.creditEnabled !== true;
+    addrState.value = "ready";
+  } else if (reply.kind === "unknown") {
+    // A read that fails keeps a shown address (03 §3.4); with none yet the ticket says so and recovers by itself.
+    if (addrState.value !== "ready") addrState.value = "failed";
+  } else {
+    address.value = "";
+    addrState.value = reply.kind;
+  }
+  // 准备中 re-reads at the current 5–10 s; an address or a pause at the current 30–45 s (inventory §3.7); needs-review is
+  // never fetched again, and a failure is left to the automatic recovery.
+  nextAddrAt = addrState.value === "preparing" ? Date.now() + 5_000 + Math.random() * 5_000
+    : addrState.value === "ready" || addrState.value === "paused" ? Date.now() + 30_000 + Math.random() * 15_000
+    : Number.POSITIVE_INFINITY;
+}
 async function loadAddress(): Promise<void> {
   const net = network.value;
-  if (!net || !consented.value || !sessionReady.value || !pageVisible || addrReading) return;
+  if (!net || !consented() || !pageVisible || addrReading || networkClosed.value || addrState.value === "verify") return;
   const account = app.accountKey;
   addrReading = true;
+  nextAddrAt = Number.POSITIVE_INFINITY;
   try {
-    const snap = await cregisDepositApi.address(net);
-    if (account !== app.accountKey || net !== network.value) return;
-    snapshot.value = { min: snap.minDepositUsdtExact ?? snap.minDepositUsdt, fee: snap.feeUsdtExact ?? snap.feeUsdt, confirmations: snap.confirmations };
-    if (snap.enabled && snap.address) {
-      address.value = snap.address;
-      creditPaused.value = snap.creditEnabled !== true;
-      addrState.value = "ready";
-    } else {
-      address.value = "";
-      addrState.value = snap.reason === "CREGIS_ADDRESS_PREPARING" ? "preparing" : "paused";
-    }
-  } catch (cause) {
-    if (account !== app.accountKey || net !== network.value) return;
-    // TODO(topup-logic): the full result branches (409 reasons, preparing re-reads, timeouts) and the local records.
-    if (cause instanceof ApiError && cause.status === 409) addrState.value = "verify";
-    else if (addrState.value !== "ready") addrState.value = "failed";
+    const reply = await requestDepositAddress(account, net);
+    if (account !== app.accountKey || net !== network.value || networkClosed.value) return;
+    applyReply(reply);
   } finally {
     addrReading = false;
   }
 }
+watch(networkClosed, (closed) => {
+  if (closed) {
+    address.value = "";
+    creditPaused.value = false;
+    addrState.value = "paused";
+  } else if (addrState.value === "paused" && consented()) {
+    addrState.value = "loading";
+    nextAddrAt = 0;
+  }
+});
 
 // ── 到账进度: this network's on-chain deposits, newest first, at most three ──
 const allRecords = ref<DepositListRecord[]>([]);
 const progressState = ref<"loading" | "failed" | "ready">("loading");
 let recordsReading = false;
+let nextRecordsAt = 0;
+// Credited deposits already seen on this page; null until the first read, so what was credited before the page opened
+// never toasts.
+let creditedSeen: Set<string> | null = null;
 const channel = computed(() => network.value === "ERC20" ? "usdt-erc20" : "usdt-bep20");
 const records = computed(() => allRecords.value.filter((row) => row.channel === channel.value)
   .sort((a, b) => b.createdAt - a.createdAt).slice(0, 3));
 async function loadRecords(): Promise<void> {
   if (!sessionReady.value || !pageVisible || recordsReading || addrState.value !== "ready") return;
   const account = app.accountKey;
+  const net = channel.value;
   recordsReading = true;
+  nextRecordsAt = Number.POSITIVE_INFINITY;
   try {
     const rows = chainDepositRecords(await cregisDepositApi.list());
-    if (account !== app.accountKey) return;
+    if (account !== app.accountKey || net !== channel.value) return;
     allRecords.value = rows;
     progressState.value = "ready";
+    const credited = rows.filter((row) => row.channel === net && row.status === "credited");
+    const seen = creditedSeen;
+    if (seen) toastCreditedDeposits(t.value, credited.filter((row) => !seen.has(row.depositId)).map((row) => row.creditedExact ?? row.creditedUsdt));
+    creditedSeen = new Set(credited.map((row) => row.depositId));
   } catch {
     if (account === app.accountKey && progressState.value !== "ready") progressState.value = "failed";
   } finally {
     recordsReading = false;
+    // About 10 s while a deposit on this network is confirming, otherwise the current 30–45 s (04 §4.4 到账进度).
+    const confirming = records.value.some((row) => row.status === "confirming");
+    nextRecordsAt = Date.now() + (confirming ? 10_000 : 30_000 + Math.random() * 15_000);
   }
 }
-// TODO(topup-logic): read cadence while visible (about 10 s with a confirming record, otherwise the current 30–45 s), pause
-// when hidden, and call announceCredited for records that turn credited while the page is open (never on the first read).
-function announceCredited(credited: DepositListRecord[]): void {
-  if (credited.length === 0) return;
-  const first = credited[0];
-  toast.success(credited.length === 1
-    ? fmt(t.value.topupFlow.creditedToast, { amt: formatTruncatedAmount(first.creditedExact ?? first.creditedUsdt) })
-    : fmt(t.value.topupFlow.creditedToastMany, { n: credited.length }));
+
+function resetForAccount() {
+  address.value = "";
+  creditPaused.value = false;
+  addrState.value = "loading";
+  snapshot.value = {};
+  policies.value = [];
+  policyRead.value = false;
+  allRecords.value = [];
+  progressState.value = "loading";
+  creditedSeen = null;
+  nextAddrAt = nextRecordsAt = 0;
 }
-defineExpose({ announceCredited });
+let entryReply: AddressReply | null = null;
+onLoad((query) => {
+  network.value = usdtDepositNetwork(query?.network);
+  context.value = topupContextQuery(query);
+  entryReply = network.value ? takeAddressReply(app.accountKey, network.value) : null;
+  if (entryReply) applyReply(entryReply);
+});
+watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([ready]) => {
+  entryReply = null;
+  resetForAccount();
+  if (ready) void loadPolicy();
+}, { flush: "sync" });
+
+// One clock while the page is visible (paused while hidden): the address, then the progress, each when it is due.
+// Back in the foreground both read again, except needs-review, which is never fetched again.
+let shownBefore = false;
+let leaving = false;
+onShow(() => {
+  pageVisible = true;
+  if (shownBefore && addrState.value !== "verify" && addrState.value !== "failed") nextAddrAt = 0;
+  shownBefore = true;
+  nextRecordsAt = 0;
+  void loadPolicy();
+});
+onHide(() => { pageVisible = false; });
+function tick() {
+  if (!sessionReady.value || !network.value) return;
+  // Opened without an agreement for this account and network (and no reply from the confirm): the network page asks first.
+  if (!consented() && !entryReply) {
+    if (!leaving) {
+      leaving = true;
+      void navReplace(networkPageHref.value).then((ok) => { if (!ok) leaving = false; });
+    }
+    return;
+  }
+  const now = Date.now();
+  if (now >= nextAddrAt) void loadAddress();
+  if (now >= nextRecordsAt) void loadRecords();
+}
+useVisibleInterval(tick, 1000, () => sessionReady.value && !!network.value);
+watch(addrState, (state) => { if (state === "ready") void loadRecords(); });
 
 useAutoRecovery({ failed: () => sessionReady.value && !policyReading && policyFailed.value, retry: loadPolicy, repeatMs: 30_000 });
 useAutoRecovery({ failed: () => sessionReady.value && !addrReading && addrState.value === "failed", retry: loadAddress, repeatMs: 30_000 });
 useAutoRecovery({ failed: () => sessionReady.value && !recordsReading && addrState.value === "ready" && progressState.value === "failed", retry: loadRecords, repeatMs: 30_000 });
-watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch, network], ([ready]) => {
-  address.value = "";
-  addrState.value = "loading";
-  allRecords.value = [];
-  progressState.value = "loading";
-  if (ready) { void loadPolicy(); void loadAddress(); }
-}, { flush: "sync" });
-watch(addrState, (state) => { if (state === "ready") void loadRecords(); });
-onShow(() => { pageVisible = true; void loadPolicy(); void loadAddress(); void loadRecords(); });
-onHide(() => { pageVisible = false; });
 
 const facts = computed(() => ({
   min: snapshot.value.min ?? policy.value?.minDepositUsdtExact ?? null,
@@ -251,12 +326,13 @@ const stateDesc = computed(() => {
   return f.autoRetry;
 });
 
-// TODO(topup-logic): whether the bank channel is open (wallet-topup.vue bankHidden) and the purchase / order context.
-const bankAvailable = true;
+// Paused: another open network → back to the network page; none → the bank channel (with the home's context), or support
+// when that is off too.
+const { bankHidden } = useBankChannelHidden();
 const barAction = computed<{ label: string; run: () => void } | null>(() => {
   if (addrState.value === "paused") {
-    if (otherNetworkOpen.value) return { label: t.value.topupFlow.otherNet, run: () => void navTo("/pages/me/usdt-topup") };
-    return bankAvailable ? { label: t.value.topupChrome.useBankInstead, run: () => void navTo("/pages/me/wallet-topup?channel=bank") }
+    if (otherNetworkOpen.value) return { label: t.value.topupFlow.otherNet, run: () => navBack(networkPageHref.value) };
+    return !bankHidden.value ? { label: t.value.topupChrome.useBankInstead, run: () => openTopupBank(context.value) }
       : { label: t.value.help.contactSupport, run: goSupport };
   }
   if (addrState.value === "verify" || (addrState.value === "ready" && creditPaused.value)) return { label: t.value.help.contactSupport, run: goSupport };

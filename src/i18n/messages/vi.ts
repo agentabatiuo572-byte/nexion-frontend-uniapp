@@ -5629,7 +5629,7 @@ openSeaErrorPool: {
     step2Title: "Rút tiền — chọn đúng mạng",
     step2Body: "Khi rút từ sàn, hãy chọn đúng mạng đang hiện có trên trang nạp tiền. Phí rút theo hiển thị của sàn.",
     step3Title: "Dán địa chỉ nạp chuyên biệt",
-    step3Body: "Sao chép địa chỉ chuyên biệt từ trang nạp và dán làm địa chỉ rút. Kiểm tra ký tự đầu và cuối trước khi xác nhận.",
+    step3Body: "Trên trang nạp, chọn cùng mạng. Lần đầu, hãy xác nhận để nhận địa chỉ chuyên biệt; các lần sau địa chỉ mở ngay. Sao chép và dán làm địa chỉ rút. Kiểm tra ký tự đầu và cuối trước khi xác nhận.",
     step4Title: "Chờ tiền vào tài khoản",
     step4Body: "Thời gian nhận tiền tùy thuộc vào mạng và nhà cung cấp. Khi tiền về, giao dịch sẽ hiển thị trong mục Nạp gần đây trên trang nạp tiền.",
     noteTitle: "Trước khi chuyển",

@@ -5956,7 +5956,7 @@ export const uz: Messages = {
     step2Title: "Yechishda mos tarmoqni tanlang",
     step2Body: "Birjadan yechayotganda toʻldirish sahifasida hozir mavjud boʻlgan tarmoqni tanlang. Komissiyani birja koʻrsatadi.",
     step3Title: "Shaxsiy toʻldirish manzilini joylang",
-    step3Body: "Toʻldirish sahifasidagi shaxsiy manzilingizni nusxalab, yechish manzili sifatida joylang. Tasdiqlashdan oldin manzilning birinchi va oxirgi belgilarini tekshiring.",
+    step3Body: "Toʻldirish sahifasida xuddi shu tarmoqni tanlang. Birinchi marta shaxsiy manzil olish uchun tasdiqlang, keyin u darhol ochiladi. Uni nusxalab, yechish manzili sifatida joylang. Tasdiqlashdan oldin manzilning birinchi va oxirgi belgilarini tekshiring.",
     step4Title: "Tushishini kuting",
     step4Body: "Tushish vaqti tarmoq va provayderga bogʻliq. Tushgach, u toʻldirish sahifasidagi «Soʻnggi toʻldirishlar»da koʻrinadi.",
     noteTitle: "Yuborishdan oldin",

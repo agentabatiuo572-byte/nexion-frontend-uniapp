@@ -5956,7 +5956,7 @@ export const id: Messages = {
     step2Title: "Tarik — pilih jaringan yang sama",
     step2Body: "Saat menarik dari exchange, pilih jaringan yang sama dengan yang tersedia di halaman top up. Biaya ditampilkan oleh exchange.",
     step3Title: "Tempel alamat top up khusus Anda",
-    step3Body: "Salin alamat khusus Anda dari halaman top up dan tempel sebagai alamat penarikan. Periksa lagi karakter awal dan akhirnya sebelum konfirmasi.",
+    step3Body: "Di halaman top up, pilih jaringan yang sama. Pertama kali, konfirmasi untuk mendapatkan alamat khusus Anda; setelah itu alamat langsung terbuka. Salin dan tempel sebagai alamat penarikan. Periksa lagi karakter awal dan akhirnya sebelum konfirmasi.",
     step4Title: "Tunggu dana masuk",
     step4Body: "Waktu tiba bergantung pada jaringan dan penyedia. Setelah masuk, dana tampil di Top up terbaru pada halaman top up.",
     noteTitle: "Sebelum mengirim",

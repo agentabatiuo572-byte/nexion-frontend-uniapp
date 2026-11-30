@@ -5956,7 +5956,7 @@ export const ms: Messages = {
     step2Title: "Keluarkan — pilih rangkaian yang sepadan",
     step2Body: "Semasa mengeluarkan dari bursa, pilih rangkaian yang sama yang tersedia di halaman tambah nilai. Caj dipaparkan oleh bursa.",
     step3Title: "Tampal alamat deposit khusus anda",
-    step3Body: "Salin alamat khusus anda dari halaman tambah nilai dan tampal sebagai alamat pengeluaran. Semak semula aksara pertama dan terakhir sebelum mengesahkan.",
+    step3Body: "Di halaman tambah nilai, pilih rangkaian yang sama. Kali pertama, sahkan untuk mendapatkan alamat khusus anda; selepas itu alamat terus dibuka. Salin dan tampal sebagai alamat pengeluaran. Semak semula aksara pertama dan terakhir sebelum mengesahkan.",
     step4Title: "Tunggu sehingga diterima",
     step4Body: "Masa ketibaan bergantung pada rangkaian dan penyedia. Setelah diterima, ia dipaparkan di bawah Tambah nilai terkini di halaman tambah nilai.",
     noteTitle: "Sebelum menghantar",

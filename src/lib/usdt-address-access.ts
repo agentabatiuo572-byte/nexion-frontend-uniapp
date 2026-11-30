@@ -1,0 +1,78 @@
+import { cregisDepositApi } from "@/api/runtime";
+import type { CregisAddress } from "@/api/cregis-deposit-api";
+import { ApiError } from "@/api/errors";
+import { readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
+import { formatTruncatedAmount } from "@/lib/amount-display";
+import { fmt } from "@/i18n/format";
+import type { Messages } from "@/i18n/messages/en";
+import { toast } from "@/store/ui";
+import type { UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
+
+/**
+ * This device's record per account and network (04 §4.4 本机记录). The server answering an address or 「准备中」 records
+ * 「已同意」; an address also records 「已获取」. A failure, an unknown outcome and needs-review record nothing. The plain
+ * top-up and the order top-up share the same network's record.
+ */
+const TABLE = "uvel-usdt-address-consent-accounts-v1";
+export type AddressConsent = "agreed" | "obtained";
+export type AddressConsentRow = Partial<Record<UsdtDepositNetwork, AddressConsent>>;
+
+export function readAddressConsent(accountKey: string): AddressConsentRow {
+  return accountKey ? readAccountRow<AddressConsentRow>(TABLE, accountKey) ?? {} : {};
+}
+
+function recordConsent(accountKey: string, network: UsdtDepositNetwork, consent: AddressConsent): void {
+  const row = readAddressConsent(accountKey);
+  if (!accountKey || row[network] === "obtained" || row[network] === consent) return;
+  writeAccountRow<AddressConsentRow>(TABLE, accountKey, { ...row, [network]: consent });
+}
+
+export type AddressReply =
+  | { kind: "ready"; address: string; snapshot: CregisAddress }
+  | { kind: "preparing" | "paused" | "verify" | "unknown" };
+
+/**
+ * GET /api/deposits/address is the only call that can assign an address (backend CregisDepositService.address), so it is
+ * sent only from the confirm's 「获取充值地址」 or for a network this device has agreed to. The same account and network
+ * answer the same address, so 「重新获取」 after an unknown outcome resends to the same network. The request carries the
+ * client's default timeout (12 s); a timeout, a lost reply, a 503 or an unreadable reply is unknown.
+ */
+export async function requestDepositAddress(accountKey: string, network: UsdtDepositNetwork): Promise<AddressReply> {
+  let snapshot: CregisAddress;
+  try {
+    snapshot = await cregisDepositApi.address(network);
+  } catch (cause) {
+    // CREGIS_ADDRESS_REQUIRES_REVIEW / CREGIS_PROJECT_ADDRESS_CONFLICT: support has to look, nothing is fetched again.
+    if (cause instanceof ApiError && (cause.status === 409 || cause.code === 409)) return { kind: "verify" };
+    return { kind: "unknown" };
+  }
+  if (snapshot.enabled && snapshot.address) {
+    recordConsent(accountKey, network, "obtained");
+    return { kind: "ready", address: snapshot.address, snapshot };
+  }
+  if (snapshot.reason === "CREGIS_ADDRESS_PREPARING") {
+    recordConsent(accountKey, network, "agreed");
+    return { kind: "preparing" };
+  }
+  // CREGIS_DEPOSIT_PAUSED, CREGIS_DEPOSIT_NETWORK_UNAVAILABLE and any other closed answer.
+  return { kind: "paused" };
+}
+
+// The confirm's reply is shown on the address page as it is, so the page does not ask again the moment it opens.
+let handoff: { accountKey: string; network: UsdtDepositNetwork; reply: AddressReply; at: number } | null = null;
+export function handOffAddressReply(accountKey: string, network: UsdtDepositNetwork, reply: AddressReply): void {
+  handoff = { accountKey, network, reply, at: Date.now() };
+}
+export function takeAddressReply(accountKey: string, network: UsdtDepositNetwork): AddressReply | null {
+  const taken = handoff;
+  handoff = null;
+  return taken && taken.accountKey === accountKey && taken.network === network && Date.now() - taken.at < 60_000 ? taken.reply : null;
+}
+
+/** One success toast for the deposits that turned credited since the last read (several in one read make one toast). */
+export function toastCreditedDeposits(t: Messages, amounts: (string | number)[]): void {
+  if (amounts.length === 0) return;
+  toast.success(amounts.length === 1
+    ? fmt(t.topupFlow.creditedToast, { amt: formatTruncatedAmount(amounts[0]) })
+    : fmt(t.topupFlow.creditedToastMany, { n: amounts.length }));
+}

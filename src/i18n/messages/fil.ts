@@ -5956,7 +5956,7 @@ export const fil: Messages = {
     step2Title: "Mag-withdraw — piliin ang tugmang network",
     step2Body: "Kapag nagwi-withdraw mula sa exchange, piliin ang parehong network na kasalukuyang available sa page ng top-up. Makikita ang fee sa exchange.",
     step3Title: "I-paste ang address mo para sa deposit",
-    step3Body: "Kopyahin ang dedicated address mo mula sa page ng top-up at i-paste ito bilang address ng withdrawal. Suriing mabuti ang una at huling character bago kumpirmahin.",
+    step3Body: "Sa page ng top-up, piliin ang parehong network. Sa unang beses, kumpirmahin para makuha ang dedicated address mo; pagkatapos, direkta na itong bubukas. Kopyahin ito at i-paste bilang address ng withdrawal. Suriing mabuti ang una at huling character bago kumpirmahin.",
     step4Title: "Hintaying dumating",
     step4Body: "Depende sa network at provider ang tagal ng pagdating. Pagdating, lalabas ito sa Kamakailang top-up sa page ng top-up.",
     noteTitle: "Bago magpadala",

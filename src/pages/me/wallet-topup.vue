@@ -15,7 +15,7 @@
       <!-- An ordinary order paid with USDT (plan C.2): the network is fixed by the payment sheet, so no channel choice or bank pane. -->
       <template v-if="orderNet">
         <OrderUsdtTopup ref="orderPane" :order-no="orderNet.orderNo" :network="orderNet.network" :name="orderNet.name" :visible="topupVisible"
-          @pay="payOrder" @open-intent="openIntent" @view-order="openOrder" @support="openSupport" @disabled="returnToOrder" />
+          @pay="payOrder" @open-intent="openIntent" @view-order="openOrder" @support="openSupport" @disabled="returnToOrder" @return-order="returnToOrder" />
         <view class="topup-order-clear" />
       </template>
       <template v-else>
@@ -50,7 +50,7 @@
             <view class="topup-chan__body">
               <text class="topup-chan__t">{{ t.topupChrome.segUsdt }}</text>
               <text class="topup-chan__d">{{ t.topupFlow.usdtDesc }}</text>
-              <view class="topup-chan__tags"><NxTag v-for="network in USDT_DEPOSIT_NETWORKS" :key="network" :label="network" /></view>
+              <view class="topup-chan__tags"><NxTag v-for="network in usdtTags" :key="network" :label="network" /></view>
             </view>
             <svg class="topup-chan__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
@@ -85,7 +85,7 @@
 
 <script setup lang="ts">
 import { ref, nextTick, computed, watch } from "vue";
-import { onBackPress, onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
+import { onBackPress, onHide, onLoad, onReady, onShow, onUnload } from "@dcloudio/uni-app";
 import { takeNavigationParameters, navTo, navReplace, navBack } from "@/lib/route";
 import { checkTrialTopup, clearTrialTopup, markTrialTopupCheckout, readTrialTopup, trialTopupCheckoutHref } from "@/lib/trial-topup-return";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
@@ -104,10 +104,11 @@ import TopupRecentDeposits from "@/components/me/topup-recent-deposits.vue";
 import DepositBankPane from "@/components/me/deposit-bank-pane.vue";
 import OrderUsdtTopup from "@/components/me/order-usdt-topup.vue";
 import { useT } from "@/i18n/use-t";
-import { remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { cregisDepositApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { useDeposits } from "@/store/deposits";
-import { useFx } from "@/store/fx";
 import { useAuth } from "@/store/auth";
+import { useBankChannelHidden } from "@/composables/use-bank-channel";
+import { takePendingTopupChannel, topupContextQuery, withTopupContext } from "@/lib/topup-context";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { findResumablePaymentIntent } from "@/lib/hosted-payment";
 import { orderTopupNetwork, type OrderTopupIntent, type OrderTopupNetwork } from "@/api/purchase-payment-api";
@@ -115,7 +116,7 @@ import { replaceWithOrder, usePurchasePayment } from "@/store/purchase-payment";
 import { toast } from "@/store/ui";
 import { useTrialPurchaseCopy } from "@/i18n/trial-purchase";
 import { useDialogBackHeld } from "@/composables/use-dialog-a11y";
-import { USDT_DEPOSIT_NETWORKS } from "@/lib/usdt-deposit-display";
+import { USDT_DEPOSIT_NETWORKS, usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
 
 // ── Home or bank mode (the bank channel stays on this page so its bottom-bar actions keep working) ──
 const bankMode = ref(false);
@@ -130,11 +131,14 @@ onLoad((query) => {
     orderNet.value = { orderNo, network, name: query?.name ?? pending.get('name') ?? '' };
     return;
   }
-  // A valid channel goes straight to it (04 §4.4): bank opens the bank mode while the channel is not hidden.
-  // TODO(topup-logic): channel=crypto (usdt-guide's back target) should open the USDT network page with the purchase / order context.
+  // A valid channel goes straight to it (04 §4.4): bank opens the bank mode while the channel is not hidden (a hidden
+  // bank falls back to USDT, PRD §9.2.1); crypto opens the USDT network page once this page is ready, so back returns here.
   const channel = query?.channel ?? pending.get('channel');
   if (channel === 'bank' && !bankHidden.value) bankMode.value = true;
+  usdtOnReady = channel === 'crypto' || (channel === 'bank' && bankHidden.value);
   trialTopupId.value = pending.get('trialTopup') ?? query?.trialTopup ?? null;
+  const contextSource = Object.fromEntries(['orderNo', 'amount', 'shortfall', 'name', 'deadline'].map(key => [key, pending.get(key) ?? query?.[key]]));
+  homeContext.value = topupContextQuery(trialTopupId.value ? { trialTopup: trialTopupId.value } : contextSource);
   if (trialTopupId.value) return;
   const amount = Number(query?.amount ?? pending.get('amount'));
   const deadline = Number(query?.deadline ?? pending.get('deadline'));
@@ -263,8 +267,6 @@ async function backToOrder() {
   const orderNo = orderTopup.value?.orderNo;
   if (orderNo && orderFunded.value) void navTo(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}&pay=1`);
 }
-// TODO(topup-logic): entering from 「去充值」 with a resumable bank order goes straight to the bank mode; the purchase / order
-// context goes with the USDT network page.
 function openBank() {
   bankMode.value = true;
   bankFromHome.value = true;
@@ -274,7 +276,13 @@ function leaveBank() {
   bankMode.value = false;
   bankFromHome.value = false;
 }
-function openUsdt() { void navTo("/pages/me/usdt-topup"); }
+// The USDT pages carry the purchase / order / trial context, so their way back to this page or the bank channel keeps it.
+function openUsdt() { void navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value)); }
+const homeContext = ref("");
+let usdtOnReady = false;
+onReady(() => { if (usdtOnReady && !orderNet.value) openUsdt(); });
+// A USDT sub-page's 改用银行卡支付 comes back here and opens the bank channel.
+onShow(() => { if (takePendingTopupChannel() === 'bank' && !orderNet.value && !bankHidden.value) openBank(); });
 const backHeld = useDialogBackHeld();
 onBackPress((event) => {
   if (event.from !== "backbutton" || backHeld(event)) return false;
@@ -295,7 +303,6 @@ onBackPress((event) => {
 const t = useT();
 const locale = useLocaleStore();
 const dep = useDeposits();
-const fx = useFx();
 const auth = useAuth();
 const sessionReady = computed(() => {
   void app.accountBindingEpoch;
@@ -314,31 +321,48 @@ watch([trialFundingScope, topupVisible, foregroundReadAllowed], ([scope, visible
 useVisibleInterval(() => { void nextTick(refreshTrialFunding); }, 10_000, () => !!trialFundingScope.value);
 watch(() => dep.records.filter(record => record.status === "credited").map(record => record.depositId).join("|"),
   () => { void refreshTrialFunding(); });
-// The page reads the bank channel config itself, so a channel turned back on (or another account) shows again.
-watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([ready]) => { if (ready) void fx.load(); }, { immediate: true });
-onShow(() => { if (sessionReady.value) void fx.load(); });
-// Only hide the bank channel once this account's bank orders are read and none can be resumed;
-// until then (config or orders still loading) the segment stays.
-// Latched per account binding: later background refreshes briefly report "loading" and must not bring the segment back.
-// Sync flush: a queued refresh can turn "ready" back into "loading" in the same tick.
-const bankOrdersReadFor = ref("");
-const accountBinding = computed(() => `${app.accountKey}:${app.accountBindingEpoch}`);
-watch([() => dep.remoteReceiptInitialStatus, accountBinding], ([status]) => {
-  if (status === "ready" && dep.currentAccountKey() === app.accountKey) bankOrdersReadFor.value = accountBinding.value;
-}, { immediate: true, flush: "sync" });
-const bankOrdersRead = computed(() => bankOrdersReadFor.value === accountBinding.value);
-const bankHidden = computed(() => remoteApiEnabled
-  ? fx.configReady && !fx.vietQrEnabled && bankOrdersRead.value && !findResumablePaymentIntent(dep.intents)
-  : !dep.bankRailAvailable);
+const { bankHidden, bankOrdersRead } = useBankChannelHidden();
 // A bank payment order this account can resume: the home's bank card says so (hd-design-topup2 §3.1).
 const bankOrderInProgress = computed(() => !!findResumablePaymentIntent(dep.intents));
+// Entering from 「去充值」 (a purchase, order or trial top-up) with a bank order this account can resume opens the bank
+// mode with that order once the bank orders are read (hd-design-topup2 §3.1); back still returns to the home.
+let resumeChecked = false;
+function resumeBankOrder() {
+  if (resumeChecked || !bankOrdersRead.value || orderNet.value || !homeContext.value) return;
+  resumeChecked = true;
+  if (bankOrderInProgress.value && !bankMode.value) openBank();
+}
+watch([bankOrdersRead, bankOrderInProgress], resumeBankOrder);
+onReady(resumeBankOrder);
+
+// The USDT card's network tags (read-only policy): the open networks; until read, or when the read fails, the fixed list.
+const usdtTags = ref<UsdtDepositNetwork[]>(USDT_DEPOSIT_NETWORKS);
+async function loadUsdtTags(): Promise<void> {
+  if (!sessionReady.value || orderNet.value || !remoteApiEnabled) return;
+  const account = app.accountKey;
+  try {
+    const rows = await cregisDepositApi.policy();
+    if (account !== app.accountKey) return;
+    usdtTags.value = USDT_DEPOSIT_NETWORKS.filter(network => rows.some(row => row.enabled && usdtDepositNetwork(row.network) === network));
+  } catch {
+    // The fixed list stays; the network page has its own read and recovery.
+  }
+}
+watch([sessionReady, () => app.accountKey], ([ready]) => { usdtTags.value = USDT_DEPOSIT_NETWORKS; if (ready) void loadUsdtTags(); });
+onShow(() => { void loadUsdtTags(); });
 // The bank pane owns the create flow; the page only renders its action in the fixed bottom bar.
 const bankPane = ref<InstanceType<typeof DepositBankPane> | null>(null);
 const bankAction = computed(() => bankMode.value ? bankPane.value?.primaryAction ?? null : null);
 const bankSecondary = computed(() => bankMode.value ? bankPane.value?.secondaryAction ?? null : null);
 const bankOrderOpen = computed(() => bankMode.value && !!bankPane.value && bankPane.value.paneView !== "form");
 // An open bank order stays on screen; otherwise a hidden bank channel hands back to the home.
-watch([bankHidden, bankOrderOpen], ([hidden, open]) => { if (hidden && !open && bankMode.value) leaveBank(); }, { immediate: true });
+// An entry straight into the bank channel (channel=bank) falls back to USDT (PRD §9.2.1).
+watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
+  if (!hidden || open || !bankMode.value) return;
+  const direct = !bankFromHome.value;
+  leaveBank();
+  if (direct) openUsdt();
+}, { immediate: true });
 
 </script>
 <style scoped>
