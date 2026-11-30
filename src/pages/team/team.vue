@@ -146,7 +146,9 @@ import { apiRuntimeConfig, remoteApiEnabled, teamInsightsApi, teamQuotaApi } fro
 import { productCatalogState, productCatalogDisplayProof, productCatalogPresentation, isProductCatalogDisplayCurrent, refreshProductCatalog } from "@/store/product-catalog";
 import type { CanonicalBinaryState } from "@/api/commission-config-api";
 import type { TeamCommissionSnapshot, TeamLeadershipPoolSnapshot } from "@/api/team-insights-api";
-import { leadershipPoolFailureState } from "@/lib/leadership-pool-state";
+import { leadershipPoolReadFailure } from "@/lib/leadership-pool-state";
+import { createPayoutClock } from "@/lib/payout-clock";
+import { isHttpReadRateLimit } from "@/lib/remote-read-failure";
 import { useConfig } from "@/store/config";
 import { useReferralReward } from "@/store/referral-reward";
 import { useApp } from "@/store/app";
@@ -192,10 +194,18 @@ const pool = useLeadershipPool();
 const referralRewards = useReferralReward();
 const remotePool = ref<TeamLeadershipPoolSnapshot | null>(null);
 const remotePoolState = ref<"idle" | "loading" | "ready" | "error" | "hold">(remoteApiEnabled ? "idle" : "ready");
-const remotePoolReadable = computed(() => !remoteApiEnabled || remotePoolState.value === "ready"
-  || (remotePoolState.value === "loading" && remotePool.value !== null));
+const remotePoolReadable = computed(() => !remoteApiEnabled || remotePool.value !== null);
 let remotePoolRequest = 0;
 let remotePoolMounted = true;
+let remotePoolRetryAt = 0;
+const payoutClock = createPayoutClock({
+  tick: () => {},
+  nextPayoutAt: () => Date.parse(remotePool.value?.nextPayoutAt ?? ""),
+  refresh: () => {
+    remotePool.value = null;
+    if (remotePoolState.value !== "loading") return refreshRemotePool();
+  },
+});
 const quotaEntryVisible = ref(!remoteApiEnabled);
 let quotaRead = 0;
 function clearTeamPresentation() {
@@ -442,6 +452,7 @@ onShow(() => {
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(refreshVisibleTeam);
   if (!remoteApiEnabled) return;
+  payoutClock.start();
   void vrank.ensureCanonicalVRank();
   void commission.ensureCanonicalBinary();
   void commission.ensureCanonicalEvents();
@@ -449,7 +460,7 @@ onShow(() => {
   void refreshRemotePool(true);
   void refreshQuotaEntry();
 });
-onHide(() => { releaseActiveRefresh(); remotePoolVisible = false; remotePoolRequest += 1; });
+onHide(() => { releaseActiveRefresh(); remotePoolVisible = false; remotePoolRequest += 1; payoutClock.stop(); });
 async function refreshQuotaEntry() {
   if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value || !protectedReadReady(app.accountKey)) return;
   const request = ++quotaRead;
@@ -465,11 +476,14 @@ async function refreshQuotaEntry() {
     && isCurrentAccountScope(account) && isCurrentRuntimeRevision(runtime)) quotaEntryVisible.value = visible;
 }
 watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
+  remotePoolRetryAt = 0;
   quotaRead += 1;
   quotaEntryVisible.value = !remoteApiEnabled;
 }, { flush: "sync" });
 async function refreshRemotePool(passive = false) {
   if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value || !protectedReadReady(app.accountKey)) return;
+  if (remotePool.value && Date.parse(remotePool.value.nextPayoutAt) <= Date.now()) remotePool.value = null;
+  if (Date.now() < remotePoolRetryAt) return;
   const request = ++remotePoolRequest;
   const accountKey = app.accountKey;
   const accountScope = captureAccountScope();
@@ -482,12 +496,15 @@ async function refreshRemotePool(passive = false) {
   try {
     const snapshot = await (passive ? runPassiveTabRead('leadership-pool', () => teamInsightsApi.leadershipPool()) : (invalidatePassiveTabRead('leadership-pool'), teamInsightsApi.leadershipPool()));
     if (!current()) return;
-    remotePool.value = snapshot;
+    remotePool.value = Date.parse(snapshot.nextPayoutAt) > Date.now() ? snapshot : null;
+    remotePoolRetryAt = 0;
     remotePoolState.value = "ready";
   } catch (cause) {
     if (!current()) return;
-    remotePool.value = null;
-    remotePoolState.value = leadershipPoolFailureState(cause);
+    const failure = leadershipPoolReadFailure(cause);
+    if (!failure.retainSnapshot || (remotePool.value && Date.parse(remotePool.value.nextPayoutAt) <= Date.now())) remotePool.value = null;
+    if (isHttpReadRateLimit(cause)) remotePoolRetryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
+    remotePoolState.value = failure.state;
   }
 }
 const poolReadRevision = ref(0);
@@ -505,6 +522,7 @@ const unsubscribeRemotePoolRun = subscribeRuntimeRevision(scope => {
 });
 onUnmounted(() => {
   releaseActiveRefresh();
+  payoutClock.stop();
   if (unlockTimer) clearInterval(unlockTimer);
   unsubscribeRemotePoolRun();
   remotePoolMounted = false;
@@ -653,6 +671,7 @@ const teamSummaryStatus = computed(() => remoteApiEnabled ? network.remoteStatus
 useAutoRecovery({ failed: () => remoteApiEnabled && network.remoteStatus === "error", retry: () => network.refreshCanonicalNetwork(), retryNotBefore: network.retryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents(), retryNotBefore: commission.eventsRetryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && commission.binaryStatus === "error", retry: () => commission.refreshCanonicalBinary() });
+useAutoRecovery({ failed: () => remoteApiEnabled && remotePoolState.value === "error", retry: () => refreshRemotePool(), retryNotBefore: () => remotePoolRetryAt });
 // Every card here waits for a current catalogue proof; a cold failure must recover it, or recovered reads never show.
 useAutoRecovery({ failed: () => remoteApiEnabled && productCatalogState.status === "error", retry: () => refreshProductCatalog(true) });
 useAutoRecovery({ failed: () => remoteApiEnabled && !!vrank.remoteError, retry: () => vrank.refreshCanonicalVRank() });
