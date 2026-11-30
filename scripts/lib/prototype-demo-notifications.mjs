@@ -139,11 +139,12 @@ export function demoEarningReceipt(sample, detail = false) {
 
 // Isolated preview records; routes resolve to the same fixture's orders/devices.
 export function demoNotifications(locale, state, now, device, order) {
-  // Payment text shows two decimals (decimal HALF_UP), like the App's payment copy; the order keeps full precision.
+  // Payment text shows two decimals (decimal HALF_UP) and thousands separators (06 §6.2), like the App's payment copy;
+  // the order keeps full precision.
   const usdt = value => {
     const [whole, fraction = ''] = String(value).split('.');
     const cents = BigInt(whole) * 100n + BigInt((fraction + '00').slice(0, 2)) + (fraction[2] >= '5' ? 1n : 0n);
-    return `${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`;
+    return `${String(cents / 100n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${String(cents % 100n).padStart(2, '0')}`;
   };
   const text = (zh, en, vi) => locale === 'zh' ? zh : locale === 'vi' ? vi : en;
   const at = (days, hour = 12) => {
@@ -231,7 +232,7 @@ export function demoNotificationPage(rows, params, { includeActionableUnread }) 
   }
   const limit = Math.max(1, Math.min(requestedLimit, 100));
   const category = params.get('category');
-  const categories = { order: 'finance', earning_credited: 'finance', device: 'device', NOVA_DAILYSUMMARY: 'device',
+  const categories = { order: 'finance', FUNDS_RESULT: 'finance', earning_credited: 'finance', device: 'device', NOVA_DAILYSUMMARY: 'device',
     reward: 'rewards', marketing: 'rewards', system: 'system' };
   const remaining = rows.filter(row => (cursor === null || row.id < cursor)
     && (!category || category === 'all' || categories[row.kind] === category));

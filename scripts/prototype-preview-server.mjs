@@ -247,9 +247,10 @@ const server=http.createServer(async(req,res)=>{
     if(url.pathname==='/preview'){res.setHeader('Content-Type',mime['.html']);return res.end(await readFile(path.join(import.meta.dirname,'prototype-preview.html')));}
     if(url.pathname==='/__demo/state') {
       const reply=(status=200,message,withdrawalRecoverySeed)=>{
+        const {notificationClearState: _notificationClearState, ...visibleOptions}=demoOptions;
         const options=state.dataState==='empty'
-          ? {...demoOptions,withdrawLimitState:demoOptions.withdrawLimitState.filter(([value])=>value==='open')}
-          : demoOptions;
+          ? {...visibleOptions,withdrawLimitState:visibleOptions.withdrawLimitState.filter(([value])=>value==='open')}
+          : visibleOptions;
         const supportReadbackState=selectedSupportAccount(url)?.supportReadbackState??'missing';
         return sendJson(res,{state,options,simulation:true,withdrawalRecoverySeed,supportReadbackState,
           disabledLongOptions:disabledLongOptions(state),...(topupFlowDeposit?{topupFlowDeposit}:{}),...(message?{message}:{})},status);
@@ -655,6 +656,13 @@ const server=http.createServer(async(req,res)=>{
       if(conversationDelete) {
         const data=fixtureFor(url,{method:()=>req.method,postDataJSON:()=>JSON.parse(body||'{}'),headers:()=>req.headers});
         return sendJson(res,{code:0,message:'OK',data});
+      }
+      // 通知 · 清空已读结果: a refusal the server answered (nothing cleared), or a clear the server ran whose receipt never came back.
+      if(req.method==='DELETE'&&url.pathname==='/api/notifications/read'&&state.notificationClearState==='rejected')
+        return sendJson(res,{code:400,message:'NOTIFICATION_CLEAR_REJECTED',data:null},400);
+      if(req.method==='DELETE'&&url.pathname==='/api/notifications/read'&&state.notificationClearState==='unknown'){
+        fixtureFor(url,{method:()=>req.method,postDataJSON:()=>({}),headers:()=>req.headers});
+        res.destroy();return;
       }
       if(messages.matches(url,req.method)) {
         const result=await messages.request(url,{method:()=>req.method,postDataJSON:()=>JSON.parse(body||'{}'),headers:()=>req.headers});
