@@ -199,6 +199,7 @@ const remotePoolReadable = computed(() => !remoteApiEnabled || remotePool.value 
 const remotePoolRetained = ref(false);
 const remotePoolDenied = ref(false);
 let remotePoolRequest = 0;
+let remotePoolInFlight: { scope: string; request: number; promise: Promise<void> } | null = null;
 let remotePoolMounted = true;
 let remotePoolRetryAt = 0;
 const payoutClock = createPayoutClock({
@@ -443,7 +444,8 @@ async function refreshVisibleTeam() {
     vrank.remoteError ? undefined : vrank.ensureCanonicalVRank(), commission.binaryStatus === "error" ? undefined : commission.ensureCanonicalBinary(),
     commission.eventsStatus === "error" ? undefined : commission.ensureCanonicalEvents(),
     network.remoteStatus === "error" ? undefined : network.ensureCanonicalNetwork(),
-    referralRewards.error ? undefined : referralRewards.ensure(), refreshRemotePool(), refreshQuotaEntry(),
+    referralRewards.error ? undefined : referralRewards.ensure(),
+    remotePoolState.value === "error" ? undefined : refreshRemotePool(), refreshQuotaEntry(),
   ]);
 }
 onMounted(() => {
@@ -489,23 +491,28 @@ async function refreshRemotePool(passive = false) {
   if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value || !protectedReadReady(app.accountKey)) return;
   if (remotePool.value && Date.parse(remotePool.value.nextPayoutAt) <= Date.now()) remotePool.value = null;
   if (Date.now() < remotePoolRetryAt) return;
+  // A pull invalidates the passive cache, but still joins this owner's active read.
+  const readScope = passiveTabReadScope(false);
+  if (remotePoolInFlight?.scope === readScope && remotePoolInFlight.request === remotePoolRequest) {
+    return remotePoolInFlight.promise;
+  }
   const request = ++remotePoolRequest;
   const accountKey = app.accountKey;
   const accountScope = captureAccountScope();
-  const readScope = passiveTabReadScope();
   const runScope = captureRuntimeRevision();
   if (!passive || !["error", "hold"].includes(remotePoolState.value)) remotePoolState.value = "loading";
   const current = () => remotePoolMounted && remotePoolVisible && request === remotePoolRequest
     && accountKey === app.accountKey && isCurrentAccountScope(accountScope)
-    && isCurrentRuntimeRevision(runScope) && readScope === passiveTabReadScope();
-  try {
-    const snapshot = await (passive ? runPassiveTabRead('leadership-pool', () => teamInsightsApi.leadershipPool()) : (invalidatePassiveTabRead('leadership-pool'), teamInsightsApi.leadershipPool()));
+    && isCurrentRuntimeRevision(runScope) && readScope === passiveTabReadScope(false);
+  if (!passive) invalidatePassiveTabRead('leadership-pool');
+  const read = passive ? runPassiveTabRead('leadership-pool', () => teamInsightsApi.leadershipPool()) : teamInsightsApi.leadershipPool();
+  const promise = read.then(snapshot => {
     if (!current()) return;
     remotePool.value = Date.parse(snapshot.nextPayoutAt) > Date.now() ? snapshot : null;
     remotePoolRetryAt = 0;
     remotePoolRetained.value = false; remotePoolDenied.value = false;
     remotePoolState.value = "ready";
-  } catch (cause) {
+  }).catch(cause => {
     if (!current()) return;
     const failure = leadershipPoolReadFailure(cause);
     if (!failure.retainSnapshot || (remotePool.value && Date.parse(remotePool.value.nextPayoutAt) <= Date.now())) remotePool.value = null;
@@ -513,7 +520,11 @@ async function refreshRemotePool(passive = false) {
     remotePoolRetained.value = remotePool.value !== null;
     remotePoolDenied.value = isReadAuthorizationDenial(cause);
     remotePoolState.value = failure.state;
-  }
+  }).finally(() => {
+    if (remotePoolInFlight?.request === request) remotePoolInFlight = null;
+  });
+  remotePoolInFlight = { scope: readScope, request, promise };
+  return promise;
 }
 const poolReadRevision = ref(0);
 watch(() => [app.accountKey, app.accountBindingEpoch, poolReadRevision.value], () => {
