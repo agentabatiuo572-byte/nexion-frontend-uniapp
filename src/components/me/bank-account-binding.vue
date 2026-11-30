@@ -139,7 +139,7 @@ import NxTag from "@/components/ui/nx-tag.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import { useT } from "@/i18n/use-t";
 import { useApp } from "@/store/app";
-import { apiClient } from "@/api/runtime";
+import { apiClient, apiRuntimeConfig } from "@/api/runtime";
 import { createBankWithdrawalApi } from "@/api/bank-withdrawal-api";
 import { captureRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
 import { formatBankDateTime } from "@/lib/bank-date";
@@ -291,11 +291,15 @@ watch(() => state.phase, phase => {
   if (phase === "saved") focusTestId("bank-bind-done");
 });
 let timer: ReturnType<typeof setInterval> | undefined;
+const configOwner = () => JSON.stringify([app.accountKey, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl]);
+let lastConfigOwner = configOwner();
 function reset() {
   review.value = null;
   changing.value = false; changeStep.value = 1; savedAfterChange.value = false;
-  configLoadFailed.value = false;
-  form.reset();
+  const owner = configOwner();
+  form.reset(owner === lastConfigOwner);
+  lastConfigOwner = owner;
+  configLoadFailed.value = state.error === "load";
   if (timer) clearInterval(timer); timer = undefined;
   if (props.active) {
     now.value = Date.now();
@@ -303,9 +307,9 @@ function reset() {
     void nextTick(loadConfig);
   }
 }
-watch(() => [props.active, app.accountKey, app.accountBindingEpoch] as const, reset, { immediate: true });
+watch(() => [props.active, app.accountBindingEpoch, configOwner()] as const, reset, { immediate: true });
 const stopRuntime = subscribeRuntimeRevision(reset);
-onBeforeUnmount(() => { stopRuntime(); if (timer) clearInterval(timer); form.reset(); });
+onBeforeUnmount(() => { stopRuntime(); if (timer) clearInterval(timer); form.reset(true); });
 function done() { void navReplace(props.returnTo === "/pages/me/wallet-cards" ? "/pages/me/me" : props.returnTo); }
 function goWithdraw() { navTo("/pages/me/wallet-withdraw-bank"); }
 </script>
