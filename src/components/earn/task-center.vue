@@ -227,8 +227,7 @@ watch(allRecent, (tasks) => {
 const historyHintText = computed(() => {
   void app.accountBindingEpoch;
   const historyReady = !remoteApiEnabled || (protectedReadReady(app.accountKey)
-    && app.remoteFleetHasSnapshot && (app.remoteAssignmentStatus === "ready"
-      || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot)));
+    && app.remoteFleetHasSnapshot && (app.remoteAssignmentStatus === "ready" || app.remoteAssignmentHasSnapshot));
   return t.value.taskHistory.historyHint.replace("{n}", historyReady ? visibility.mask(allRecent.value.length) : "—");
 });
 
