@@ -6,7 +6,7 @@
     <view class="daily-check-in-row__top">
       <view class="daily-check-in-row__copy" role="link" tabindex="0" :aria-label="copy.viewDaily" @click="openDaily">
         <text class="daily-check-in-row__title">{{ ready ? fmt(copy.streak, { n: faucet.signInStreak }) : copy.daily }}</text>
-        <text v-if="subtitle" class="daily-check-in-row__meta" :class="{ 'daily-check-in-row__meta--warning': faucet.remoteReadState === 'error' }">{{ subtitle.lead }}<text v-if="subtitle.reward" class="daily-check-in-row__gift-hint">{{ subtitle.reward }}</text>{{ subtitle.tail }}</text>
+        <text v-if="subtitle" class="daily-check-in-row__meta" :class="{ 'daily-check-in-row__meta--warning': showUnconfirmed }">{{ subtitle.lead }}<text v-if="subtitle.reward" class="daily-check-in-row__gift-hint">{{ subtitle.reward }}</text>{{ subtitle.tail }}</text>
       </view>
       <NxButton class="daily-check-in-row__action" :class="{ 'daily-check-in-row__action--checked': canCheckIn && checked }" :variant="!canCheckIn ? 'secondary' : checked ? 'link' : 'brand'" :label="checkInLabel" size="small" :busy="submitting" @click="checkIn">
         <template v-if="canCheckIn && checked">
@@ -62,7 +62,8 @@ let visible = true, visit = 0;
 const ready = computed(() => remoteApiEnabled && (faucet.remoteReadState === 'ready'
   || (['loading','error'].includes(faucet.remoteReadState) && faucet.remoteHasSnapshot)));
 const checked = computed(() => ready.value && faucet.remoteCheckedInToday);
-const canCheckIn = computed(() => ready.value && faucet.remoteReadState !== 'error');
+const canCheckIn = computed(() => remoteApiEnabled && faucet.remoteReadState === 'ready');
+const showUnconfirmed = computed(() => faucet.remoteReadState === 'error' && !faucet.remoteHasSnapshot);
 const baseReward = computed(() => dailyBaseReward(faucet.remoteRules));
 const checkInLabel = computed(() => !canCheckIn.value ? copy.value.viewDaily : checked.value ? copy.value.checkedIn : copy.value.checkIn);
 const days = computed(() => {
@@ -75,7 +76,7 @@ function milestoneReward(gift:CanonicalDailyMilestone){return gift.rewardType.tr
 // A reached milestone whose reward is still unclaimed comes first (with the daily "Claim" word);
 // otherwise the rail already shows today's reward, so the subtitle names the next milestone in this week.
 const subtitle = computed<{ lead: string; reward: string; tail: string } | null>(() => {
-  if (faucet.remoteReadState === 'error') return { lead: t.value.daily.checkInUnconfirmed, reward: '', tail: '' };
+  if (showUnconfirmed.value) return { lead: t.value.daily.checkInUnconfirmed, reward: '', tail: '' };
   if (!ready.value) return { lead: copy.value.viewDaily, reward: '', tail: '' };
   const claimable = faucet.remoteMilestones.filter(m => m.status === 'CLAIMABLE').sort((a, b) => a.milestoneDay - b.milestoneDay)[0];
   if (claimable) return { lead: fmt(t.value.daily.milestones.dayLabel, { n: claimable.milestoneDay }) + ' ', reward: milestoneReward(claimable), tail: ' · ' + t.value.daily.milestones.claim };

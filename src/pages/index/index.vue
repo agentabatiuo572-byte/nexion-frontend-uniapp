@@ -58,6 +58,7 @@ import { revalidateProductCatalog, settleProductCatalogRefresh } from '@/store/p
 import { useTabFirstLoad } from '@/lib/tab-first-load';
 const t = useT(), locale = useLocaleStore(), config = useConfig(), app = useApp();
 const trial = useFreeTrial(), trialSheet = useTrialClaimSheet();
+const faucet = useNexFaucet();
 useAutoRecovery({
   active: () => !trialSheet.open,
   failed: () => remoteApiEnabled && trial.lastReadFailed && !trial.stateReadDenied && !trial.authorityResultUnknown,
@@ -75,6 +76,13 @@ const fence = createPromotionReadFence();
 const visible = ref(true);
 const trialStateReadDenial = useTrialStatePermissionRecovery(() => visible.value);
 defineExpose({ trialStateReadDenial });
+useAutoRecovery({
+  active: () => visible.value,
+  failed: () => faucet.remoteReadState === 'error' && faucet.remoteReadRetryable,
+  retry: () => faucet.ensureRemote(),
+  retryNotBefore: faucet.retryNotBefore,
+  pullManagedByPage: true,
+});
 let pendingTicket:number|null=null;
 let releaseActiveRefresh = () => {};
 const homeActions = ref<{ refresh: (pull?: boolean) => Promise<boolean | undefined> } | null>(null);
@@ -83,7 +91,7 @@ const homeTrust = ref<{ refresh: () => Promise<unknown> } | null>(null);
 useTabFirstLoad(visible, async current => {
   await Promise.allSettled([
     app.ensureHomeTruth(), readVisibleTrial(),
-    useNexFaucet().ensureRemote(10_000), useProfile().ensureAvatar(),
+    faucet.ensureRemote(10_000), useProfile().ensureAvatar(),
     useVoucher().revalidateRemote(), config.revalidate(), homeActions.value?.refresh(),
     (async () => {
       const ready = await settleProductCatalogRefresh(revalidateProductCatalog());
@@ -99,7 +107,7 @@ async function refreshVisibleHome() {
     homeActions.value?.refresh(true),
     refresh(), app.ensureHomeTruth(), app.ensureRemoteFleet(),
     readVisibleTrial(),
-    useNexFaucet().ensureRemote(), useProfile().ensureAvatar(),
+    faucet.ensureRemote(), useProfile().ensureAvatar(),
     homeGrid.value?.refresh(), homeTrust.value?.refresh(),
   ]);
   if (visible.value && account === app.accountKey && epoch === app.accountBindingEpoch
