@@ -183,7 +183,8 @@ function onStartConversation() {
   const target = "advisor";
   const ongoing = currentAdvisorThread.value;
   if (ongoing) { navTo("/pages/support/chat?cid=" + encodeURIComponent(ongoing.id)); return; }
-  if (!convStore.categoryEnabled(target)) return;
+  // Same condition as the entry's rendering; the chat page reads the categories again and answers a failure.
+  if (!canStartConversation.value) return;
   navTo("/pages/support/chat?start=" + target);
 }
 
