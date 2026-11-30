@@ -1,11 +1,9 @@
 <template>
   <view class="service-messages" :class="{ 'notification-feed--failed': failureShown && !rows.length }" :aria-busy="loading">
     <view v-if="loading && !rows.length && !failureShown" class="service-state" role="status" aria-live="polite"><text>{{ t.help.loadingMore }}</text></view>
-    <view v-if="!loading && !failed && !rows.length" class="service-state service-empty">
-      <text class="service-empty-title">{{ t.notifs.serviceEmpty }}</text>
-      <text>{{ t.notifs.serviceEmptyHint }}</text>
-      <view v-if="conversations.categoryEnabled('advisor')" class="service-button" role="button" tabindex="0" @click="go('/pages/support/chat?start=advisor')"><LiquidGlass :radius="22" /><text>{{ actions.copy.value.contact }}</text></view>
-    </view>
+    <!-- Same centred shared empty state as the notifications tab; 联系客服 is its neutral glass M entry (03 §3.1). -->
+    <EmptyState v-if="!loading && !failed && !rows.length" kind="empty-list" :title="t.notifs.serviceEmpty" :desc="t.notifs.serviceEmptyHint"
+      :cta-label="conversations.categoryEnabled('advisor') ? actions.copy.value.contact : undefined" @cta="go('/pages/support/chat?start=advisor')" />
     <ConversationSwipeRow v-for="row in rows" :key="row.key" class="service-rowgroup" :label="row.title"
       :delete-label="actions.copy.value.delete" :open="actions.openedId.value === row.key"
       :disabled="!conversations.deletionAvailable" :busy="actions.pending.value || conversations.deletingIds[row.id]"
@@ -34,6 +32,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
+import EmptyState from "@/components/empty-state.vue";
 import ConversationSwipeRow from './conversation-swipe-row.vue';
 import { useConversationDelete } from '@/composables/use-conversation-delete';
 import { useConversations } from "@/store/conversations";
@@ -94,7 +93,6 @@ function openRow(row: Row) {
 .service-row { display: flex; align-items: center; gap: 12px; min-height: 88px; box-sizing: border-box; padding: 16px 0; cursor: pointer; }
 .service-row:active { opacity: .78; }
 .service-row:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: -3px; }
-.service-button:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
 .service-avatar { position: relative; width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; color: var(--v5-ink-2); }
 .service-avatar > svg, .service-avatar > .nx-native-svg { position: relative; }
 .service-content { flex: 1; min-width: 0; }
@@ -105,12 +103,6 @@ function openRow(row: Row) {
 .service-unread { flex-shrink: 0; min-width: 21px; height: 21px; padding: 0 6px; box-sizing: border-box; border-radius: var(--v5-radius-full); display: grid; place-items: center; background: var(--ui-unread-badge); color: var(--ui-unread-badge-ink); font-size: 11px; font-weight: 600; line-height: 1; }
 .service-state { gap: 12px; padding: 16px 0; color: var(--v5-ink-3); font-size: 13px; line-height: 1.6; }
 .service-state:not(.nx-inline-recovery) { display: flex; flex-direction: column; align-items: flex-start; }
-.service-empty { padding: 32px 0; }
-.service-empty-title { color: var(--v5-ink); font-size: var(--ui-type-card-title); font-weight: var(--ui-type-card-title-weight); }
-.service-button { position: relative; min-height: 44px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 22px; color: var(--v5-brand); font-size: 13px; cursor: pointer; }
-.service-button > text { position: relative; }
-.service-avatar, .service-button { --v5-liquid-shadow: inset 0 1px 0 var(--v5-border); }
+.service-avatar { --v5-liquid-shadow: inset 0 1px 0 var(--v5-border); }
 .service-retry { align-self: center; padding: 0; border: 0; background: none; box-shadow: none; }
-.service-button:active { opacity: .78; }
-.service-button[aria-disabled="true"] { opacity: .5; }
 </style>
