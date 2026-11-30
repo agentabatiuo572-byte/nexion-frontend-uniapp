@@ -4,7 +4,7 @@
     <view class="binding-body">
       <text v-if="screen === 'loading'" class="hint" role="status">{{ t.bankWithdrawal.loading }}</text>
       <view v-if="state.error" class="error-note" role="alert"><text>{{ errorMessage }}</text></view>
-      <view v-if="state.error === 'load' || state.error === 'unsupported' || state.error === 'routingUnverified'" class="text-action" role="button" tabindex="0" :aria-disabled="configReloadDisabled" @click="loadConfig" @keydown.enter.prevent="loadConfig" @keydown.space.prevent="loadConfig"><text>{{ c.retry }}</text></view>
+      <view v-if="state.error === 'load' || state.error === 'unsupported' || state.error === 'routingUnverified'" class="text-action" :class="{ 'opacity-50': configReloadDisabled }" role="button" tabindex="0" :aria-disabled="configReloadDisabled" @click="loadConfig" @keydown.enter.prevent="loadConfig" @keydown.space.prevent="loadConfig"><text>{{ c.retry }}</text></view>
 
       <!-- Saved: first binding or a completed change. -->
       <view v-if="screen === 'saved'" class="binding-done">

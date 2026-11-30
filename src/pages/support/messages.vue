@@ -16,15 +16,6 @@
 
         <!-- Conversation list -->
         <view class="nx-conv-listcol">
-          <view
-            v-if="showInboxLoading"
-            class="nx-conv-category-loading"
-            role="status"
-            aria-live="polite"
-          >
-            <text>{{ t.help.loadingMore }}</text>
-          </view>
-          <template v-else>
           <!-- A new turn opens a composer first. The authenticated user's text is the
                first durable timeline entry; this surface never invents an opening. -->
           <view
@@ -43,7 +34,10 @@
             <text class="nx-conv-contact-t">{{ contactLabel }}</text>
           </view>
 
-          <view v-if="humanReadFailed && !rows.length && !convStore.inboxRead" class="nx-conv-category-loading"><text>{{ t.conversations.title }}</text><text>—</text></view>
+          <view v-if="showInboxLoading" class="nx-conv-category-loading" role="status" aria-live="polite">
+            <text>{{ t.help.loadingMore }}</text>
+          </view>
+          <view v-else-if="humanReadFailed && !rows.length && !convStore.inboxRead" class="nx-conv-category-loading"><text>{{ t.conversations.title }}</text><text>—</text></view>
           <EmptyState
             v-else-if="convStore.categoryAvailabilityStatus === 'ready' && TYPES.length === 0"
             kind="empty-list"
@@ -84,7 +78,6 @@
             </view>
           </view>
           </ConversationSwipeRow>
-          </template>
         </view>
       </view>
     </view>
