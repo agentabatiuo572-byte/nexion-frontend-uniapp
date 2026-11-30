@@ -42,7 +42,7 @@
             :tabindex="ctaDisabled ? -1 : 0"
             :aria-disabled="ctaDisabled"
             :aria-busy="ctaBusy"
-            :aria-label="questTargetClosed ? w.targetClosed : ctaText"
+            :aria-label="ctaText"
             :style="{ opacity: wq.loading && !questTargetClosed && !periodExpired ? 1 : undefined }"
             @click="onCta"
             @keydown.enter.prevent="!$event.repeat && onCta()"
