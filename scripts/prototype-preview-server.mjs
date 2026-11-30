@@ -314,6 +314,8 @@ const server=http.createServer(async(req,res)=>{
           product.id===update.quotaProductNo&&product.productType==='DEVICE'&&product.inventoryMode==='FINITE'))
           state.quotaProductNo=update.quotaProductNo;
         if(['normal','quote-loading','error'].includes(update.tradeinReadState))state.tradeinReadState=update.tradeinReadState;
+        // A new B157 choice starts with the stale route unpublished again.
+        if(demoOptions.purchaseTopupState.some(([value])=>value===update.purchaseTopupState))delete state.purchaseTopupStaleRefused;
         if(typeof update.quotaPaused==='boolean')state.quotaPaused=update.quotaPaused;
         if(['hold-on-create','legacy-live-quota'].includes(update.quotaHoldMode))state.quotaHoldMode=update.quotaHoldMode;
         if(update.reset&&update.quotaSalesSample==='sold-out')state.quotaSalesSample=update.quotaSalesSample;

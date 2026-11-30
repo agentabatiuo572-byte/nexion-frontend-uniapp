@@ -26,6 +26,8 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
   const tradeinCommands = new Map([
     ['/api/app/trade-in/submit', 'trade-in'],
     ['/api/app/trade-in/capacity-replace', 'capacity-replace'],
+    // Keep-old-device paid from the wallet: the same PIN and command-receipt path (B157 preview).
+    ['/api/app/trade-in/capacity-keep', 'capacity-keep'],
   ]);
   const hidePath = /^\/api\/(?:app\/)?orders\/([^/]+)\/hide$/;
   const handles = path => hidePath.test(path) || /^\/api\/(orders(?:\/|$)|promotion-commands\/|app\/(security\/payment-password|payment-commands\/))/.test(path)

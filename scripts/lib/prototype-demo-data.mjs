@@ -127,6 +127,7 @@ Object.assign(demoDefaults,{
   trialPurchaseReadState:'normal',trialPurchasePriceState:'normal',trialOriginalPurchaseState:'none',trialPurchaseWindow:'follow',
   trialDefaultDiscountState:'initial',trialDeviceDiscountState:'initial',
   trialStartReceiptState:'normal',trialCancelReceiptState:'normal',purchaseCreateReceiptState:'normal',
+  purchaseTopupState:'off',
 });
 export const demoOptions = {
   accountDeletionState:[['follow','跟随原场景'],['usdt','注销·USDT 余额'],['nex','注销·UVT 余额'],['locked','注销·锁定金额'],['withdrawal','注销·提现处理中'],['clear','注销·零余额无历史'],['history','注销·有历史（CONFIRMED 提现／CREDITED 充值，完成注销目前被 BUG-409 拦下）'],['blocked-funds','注销受阻·资金或订单未结清'],['blocked-unavailable','注销受阻·当时无法核实财务状态'],['blocked-unknown','注销受阻·未知原因'],['blocked-operator','注销受阻·运营拒绝'],['read-error','注销·余额读取失败'],['withdrawal-error','注销·提现读取失败']],
@@ -136,6 +137,8 @@ export const demoOptions = {
   downloadState:[['unavailable','下载入口未发布'],['published','iOS / Android / 官网入口（示例链接）']],
   ...authDemoOptions,
   checkoutState:[['ordinary','普通结算'],['replace','容量已满·需选择替换'],['capacity-error','容量读取失败']],
+  // B157: trial conversion, trade-in and keep-old-device purchases send USDT through a wallet top-up (policy purchaseUsdtRoutes).
+  purchaseTopupState:[['off','路由关闭（照旧建外部付款单）'],['on','试用转购／以旧换新／保留旧机 USDT 走充值'],['stale','路由打开 · 报价先返回一次 PURCHASE_USDT_USE_TOPUP'],['create-409','报价照常 · 建单返回一次 PURCHASE_USDT_USE_TOPUP']],
   powerUpState:[['default','默认连签增益'],['staking','含质押活动入口（/wallet/staking）']],
   withdrawLimitState:[['open','今日仍可提现'],['used','今日提现次数已用完（1 / 1）']],
   topupChannels:[['all','充值通道均启用'],['bank-off','充值银行未配置'],['erc20-off','充值 ERC20 未配置'],['usdt-off','充值 USDT 未配置']],
@@ -1426,14 +1429,15 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     return tradeinQuote(input.sourceDeviceId,input.targetProductNo);
   }
   const paid=request.verifiedPayment;
-  const keepingCapacity=paid?.kind==='CAPACITY_KEEP'&&pathname==='/api/app/trade-in/capacity-keep';
+  // Keep-old-device: paid from the wallet, or delivered after a verified external payment.
+  const keepingCapacity=pathname==='/api/app/trade-in/capacity-keep'&&(!paid||paid.kind==='CAPACITY_KEEP');
   if(pathname==='/api/app/trade-in/submit'||pathname==='/api/app/trade-in/capacity-replace'||keepingCapacity){
     const replacingCapacity=pathname.endsWith('/capacity-replace');
     const input=request.postDataJSON();
     let quote;
     if(paid){
       quote=request.replacementQuote;
-    }else if(replacingCapacity){
+    }else if(replacingCapacity||keepingCapacity){
       const capacity=capacityQuote();
       if(keepingCapacity&&capacity.decision!=='CAPACITY_AVAILABLE')refuse('DEVICE_SLOT_CAP_EXCEEDED');
       if(replacingCapacity&&(capacity.decision!=='REPLACE_REQUIRED'||input.sourceDeviceId!==capacity.sourceDeviceId))refuse('CAPACITY_REPLACEMENT_SOURCE_CHANGED');

@@ -50,7 +50,7 @@
         </view>
         <TopupRecentDeposits />
       </view>
-      <view :style="{ height: orderFunded || trialFunded || bankAction ? (bankAction?.note ? '144px' : '120px') : '40px' }" />
+      <view :style="{ height: orderFunded || trialFunded || purchaseFunded || bankAction ? (bankAction?.note ? '144px' : '120px') : '40px' }" />
       </template>
     </view>
     <!-- The page's main action sits in the thumb zone (DS-30): back to the order once it is covered, otherwise the bank pane's create action. -->
@@ -60,7 +60,7 @@
         <text v-if="orderBar.note" class="nx-tray-note">{{ orderBar.note }}</text>
         <NxButton class="topup-sticky__btn" variant="primary" :label="orderBar.label" :disabled="!orderBar.enabled" @click="orderBar.run()" />
       </view>
-      <view v-else-if="orderFunded || trialFunded" class="topup-sticky nx-glass-bar"><NxButton class="topup-sticky__btn" variant="primary" :label="payCopy.backToPay" :busy="returningToTrial" @click="backToOrder" /></view>
+      <view v-else-if="orderFunded || trialFunded || purchaseFunded" class="topup-sticky nx-glass-bar"><NxButton class="topup-sticky__btn" variant="primary" :label="payCopy.backToPay" :busy="returningToTrial" @click="backToOrder" /></view>
       <view v-else-if="bankAction" class="topup-sticky nx-glass-bar" :class="{ 'topup-sticky--note': bankAction.note }">
         <text v-if="bankAction.note" class="nx-tray-note" role="status">{{ bankAction.note }}</text>
         <NxButton v-if="bankSecondary" :class="['topup-sticky__btn', bankSecondary.className]" variant="secondary" :label="bankSecondary.label" @click="bankSecondary.run()" />
@@ -99,7 +99,9 @@ import { useT } from "@/i18n/use-t";
 import { cregisDepositApi, remoteApiEnabled } from "@/api/runtime";
 import { useDeposits } from "@/store/deposits";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
-import { takePendingTopupChannel, topupContextQuery, withTopupContext } from "@/lib/topup-context";
+import { takePendingTopupChannel, takeTopupEntry, topupContextQuery, withTopupContext } from "@/lib/topup-context";
+import { readAddressConsent } from "@/lib/usdt-address-access";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { findResumablePaymentIntent } from "@/lib/hosted-payment";
 import { orderTopupNetwork, type OrderTopupIntent, type OrderTopupNetwork } from "@/api/purchase-payment-api";
 import { replaceWithOrder, usePurchasePayment } from "@/store/purchase-payment";
@@ -120,6 +122,11 @@ onLoad((query) => {
   }
   // A valid channel goes straight to it (04 §4.4): bank opens the bank mode while the channel is not hidden (a hidden
   // bank falls back to USDT, PRD §9.2.1); crypto opens the USDT network page once this page is ready, so back returns here.
+  // 去充值 with a network fixed by the payment sheet (B157): forward to it once, only for the sheet's own entry token.
+  if (network && takeTopupEntry(query?.entry ?? pending.get('entry'))) {
+    topupEntry = { network, account: app.accountKey, binding: app.accountBindingEpoch };
+    resumeChecked = true;
+  }
   const channel = query?.channel ?? pending.get('channel');
   if (channel === 'bank' && !bankHidden.value) bankMode.value = true;
   usdtOnReady = channel === 'crypto' || (channel === 'bank' && bankHidden.value);
@@ -133,6 +140,7 @@ const orderNet = ref<{ orderNo: string; network: OrderTopupNetwork; name: string
 const topupVisible = ref(false);
 onShow(() => { topupVisible.value = true; });
 onHide(() => { topupVisible.value = false; });
+onUnload(() => { topupVisible.value = false; });
 const orderPane = ref<InstanceType<typeof OrderUsdtTopup> | null>(null);
 const orderBar = computed(() => orderNet.value ? orderPane.value?.barAction ?? null : null);
 let navigatingOrder = false;
@@ -152,7 +160,7 @@ function openSupport() { void navTo('/pages/support/messages'); }
 const payCopy = computed(() => purchasePaymentCopy(locale.code));
 // The purchase / order / trial banner and 「返回继续支付」, shared with the USDT sub-pages that carry this page's context.
 const topupReturn = useTopupReturn();
-const { sessionReady, trialTopupId, orderFunded, trialFunded, returningToTrial, backToOrder } = topupReturn;
+const { sessionReady, trialTopupId, orderFunded, trialFunded, purchaseFunded, returningToTrial, backToOrder } = topupReturn;
 // #ifdef APP-PLUS
 onUnload(() => {
   if (!topupReturn.forwarding()) clearTrialTopup(app.accountKey, trialTopupId.value);
@@ -172,6 +180,25 @@ function openUsdt() { void navTo(withTopupContext("/pages/me/usdt-topup", homeCo
 const homeContext = ref("");
 let usdtOnReady = false;
 onReady(() => { if (usdtOnReady && !orderNet.value) openUsdt(); });
+// The sheet's network: an agreed network whose policy reads open goes to its address page; a closed one leaves the home as
+// it is; an unagreed network, or an unread policy, goes to the network page, which opens the confirm for an unagreed one.
+let topupEntry: { network: OrderTopupNetwork; account: string; binding: number } | null = null;
+async function forwardEntry() {
+  const entry = topupEntry;
+  topupEntry = null;
+  if (!entry || orderNet.value || !sessionReady.value) return;
+  const { network, account, binding } = entry;
+  // A late policy answer forwards only while this page still shows, in the foreground, for the same account (PRD §9.2).
+  const live = () => topupVisible.value && foregroundReadAllowed() && app.accountKey === account && app.accountBindingEpoch === binding;
+  if (!live()) return;
+  const networkPage = () => navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value, `network=${network}`));
+  if (!readAddressConsent(account)[network]) { void networkPage(); return; }
+  let open: boolean;
+  try { open = (await cregisDepositApi.policy()).some(row => row.enabled && usdtDepositNetwork(row.network) === network); }
+  catch { if (live()) void networkPage(); return; }
+  if (open && live()) void navTo(withTopupContext("/pages/me/usdt-address", homeContext.value, `network=${network}`));
+}
+onReady(() => { void forwardEntry(); });
 // A USDT sub-page's 改用银行卡支付 comes back here and opens the bank channel.
 onShow(() => {
   const pending = takePendingTopupChannel();
@@ -179,6 +206,8 @@ onShow(() => {
   // A trial 「返回继续支付」 from a USDT sub-page, for this page's own trial return: this page reads the new quote and wallet
   // and forwards to the checkout itself, so its unload keeps the record (review N01).
   if (pending?.channel === 'pay' && pending.trialTopup === trialTopupId.value) void nextTick(backToOrder);
+  // A trade-in or keep-old-device 「返回继续支付」 from a USDT sub-page: this page goes back one more, to the purchase.
+  if (pending?.channel === 'leave') void nextTick(() => navBack("/pages/me/me"));
 });
 const backHeld = useDialogBackHeld();
 onBackPress((event) => {
