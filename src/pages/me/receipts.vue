@@ -47,7 +47,7 @@
           emphasis
           @cta="retryRemoteReceipts"
         />
-        <EmptyState v-else-if="!remoteReceiptLoading && remoteReceiptItems.length === 0" kind="empty-list" :title="remoteReceiptEmptyTitle" :desc="remoteReceiptEmptyHint" />
+        <EmptyState v-else-if="remoteReceiptInitialStatus === 'ready' && remoteReceiptItems.length === 0" kind="empty-list" :title="remoteReceiptEmptyTitle" :desc="remoteReceiptEmptyHint" />
         <view v-else :style="listStyle">
           <template v-if="remoteReceiptKind === 'compute'">
             <view
@@ -183,6 +183,7 @@ import type { Receipt, ReceiptCategory } from "@/mock/receipt";
 import { confirm, toast } from "@/store/ui";
 import { useScrollGrowProgress } from "@/composables/use-scroll-grow-progress";
 import { ApiError } from "@/api/errors";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { remoteApiEnabled, sessionVault, taskAssignmentApi } from "@/api/runtime";
 import type { CanonicalComputeReceipt, CanonicalComputeReceiptSummary } from "@/api/task-assignment-api";
 import { useComputeV2Copy } from "@/i18n/compute-v2";
@@ -445,12 +446,12 @@ useAutoRecovery({
 
 function loadSelectedRemoteReceipts(): void {
   // After an H5 reload the session is restored after the page shows; the account watch reads once it is bound.
-  if (!remoteReceiptsMode || !receiptsPageFence.isVisible() || !sessionVault.read()) return;
+  if (!remoteReceiptsMode || !receiptsPageFence.isVisible() || !protectedReadReady(app.accountKey)) return;
   if (remoteReceiptKind.value === "compute") {
     void loadRemoteComputeReceipts(0, false);
     return;
   }
-  void depositsStore.refreshRemoteVietQrDeposits();
+  if (!remoteVietQrInitialLoading.value) void depositsStore.refreshRemoteVietQrDeposits();
 }
 
 function selectRemoteReceiptKind(kind: RemoteReceiptKind): void {
@@ -523,19 +524,20 @@ watch(
     if (previous && !(previous[0] === "default" && accountKey !== "default" && epoch === initialAccountEpoch + 1)) {
       linkedReceiptNo = null;
     }
-    invalidateRemoteReceiptsPage();
+    // The deposits store resets and starts its own read during the synchronous bind.
+    invalidateRemoteReceiptsPage(false);
     remoteComputeReceiptItems.value = [];
     remoteComputeReceiptNextOffset.value = null;
     remoteComputeReceiptNextCursor.value = null;
     if (receiptsPageFence.isVisible()) {
-      refreshRemoteReceiptsPage();
+      if (remoteReceiptKind.value === "compute") loadSelectedRemoteReceipts();
       openLinkedReceipt();
     }
   },
   { immediate: true },
 );
 
-function invalidateRemoteReceiptsPage(): void {
+function invalidateRemoteReceiptsPage(invalidateDepositReads = true): void {
   pendingReceiptSeen = null;
   closeReceiptDetail();
   receiptPageRequestEpoch += 1;
@@ -546,11 +548,7 @@ function invalidateRemoteReceiptsPage(): void {
   remoteComputeInitialLoading.value = false;
   remoteComputeReceiptStatus.value = remoteReceiptsMode ? "loading" : "ready";
   failedComputeReceiptRequest.value = null;
-  depositsStore.invalidateRemoteVietQrReceiptReads();
-}
-
-function refreshRemoteReceiptsPage(): void {
-  loadSelectedRemoteReceipts();
+  if (invalidateDepositReads) depositsStore.invalidateRemoteVietQrReceiptReads();
 }
 
 onLoad((options) => {

@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { fundsServerEnabled, paymentApi, remoteApiEnabled } from "@/api/runtime";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { createAccountRowCommit } from "./account-scoped-storage";
 import { normalizeAccountKey } from "./account-cloud";
 import { ONE_MINUTE_MS, mockServerNow } from "./server-time";
@@ -960,7 +961,7 @@ export const useDeposits = defineStore("deposits", () => {
   }
 
   async function refreshRemoteVietQrDeposits(): Promise<void> {
-    if (!remoteApiEnabled) return;
+    if (!remoteApiEnabled || !protectedReadReady(serverAccountKey)) return;
     if (remoteRefreshInFlight) {
       // Account rebinds and a visible retry may arrive while an older account
       // read is still unwinding. Run one fresh pass afterward; its page epoch
