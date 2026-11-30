@@ -45,7 +45,7 @@
         </view>
         <view v-if="notifs.readFailedWithoutData" data-testid="notification-error" class="message-state" role="alert"><text>{{ notifsErrorText }}</text><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="notifs.loading ? -1 : 0" :aria-disabled="notifs.loading" :aria-label="t.ui.reload" @click="notificationRecovery.retry()"><text>{{ t.ui.reload }}</text></view></view>
         <view v-if="notifs.loading && !filtered.length && !notifs.readFailedWithoutData" class="message-state" role="status" aria-live="polite"><text>{{ t.help.loadingMore }}</text></view>
-        <view v-if="notifs.nextCursor" class="message-more"><view class="message-button" role="button" :tabindex="notifs.loading ? -1 : 0" :aria-disabled="notifs.loading" :aria-label="t.notifs.loadMore" @click="loadMoreNotifications()"><LiquidGlass :radius="22" /><text>{{ notifs.loadingMore ? t.help.loadingMore : t.notifs.loadMore }}</text></view></view>
+        <view v-if="notifs.nextCursor" class="message-more"><NxButton variant="text" size="small" :label="t.notifs.loadMore" :busy="notifs.loadingMore" :busy-label="t.help.loadingMore" :disabled="notifs.loading" @click="loadMoreNotifications()" /></view>
       </view>
       <view class="message-scroll-compensation" :style="{ height: headerCompensation + 'px' }" aria-hidden="true" />
       </scroll-view>
