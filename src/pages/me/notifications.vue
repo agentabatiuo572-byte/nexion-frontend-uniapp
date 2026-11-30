@@ -263,6 +263,10 @@ const markingAll = ref(false);
 function clearReadAllowed() {
   return canManageNotifications.value && clearableHere.value && !clearRowWaiting.value && !markingAll.value;
 }
+// A read that started during confirmation is superseded by the read after the clear.
+function clearSubmitAllowed() {
+  return canManageNotifications.value && !markingAll.value && (clearRowWaiting.value || clearableHere.value);
+}
 async function markAll() { if (!canManageNotifications.value || markingAll.value || clearingRead.value) return; markingAll.value = true; try { await notifs.markAllRead(); } finally { markingAll.value = false; } }
 async function confirmClearRead() {
   const intent = captureIntent();
@@ -272,7 +276,7 @@ async function confirmClearRead() {
     const copy = actionCopy.value;
     const accepted = await confirm({ owner: confirmOwner, title: copy.title, message: copy.message,
       confirmLabel: copy.confirm, cancelLabel: copy.cancel, icon: 'warn', danger: true });
-    if (accepted && isCurrentIntent(intent) && clearReadAllowed()) {
+    if (accepted && isCurrentIntent(intent) && clearSubmitAllowed()) {
       clearRequesting.value = true;
       await notifs.clearRead();
     }
