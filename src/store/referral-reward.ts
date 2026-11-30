@@ -1,6 +1,7 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { runPassiveTabRead, invalidatePassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { isHttpReadRateLimit, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { ref, watch } from "vue";
 import { defineStore } from "pinia";
 import { apiRuntimeConfig, referralRewardApi, remoteApiEnabled } from "@/api/runtime";
@@ -25,14 +26,17 @@ export const useReferralReward = defineStore("referralReward", () => {
   let inFlight: { account: RemoteAccountRequest; runtime: RuntimeRevisionScope; limit: number; promise: Promise<boolean> } | null = null;
 
   function ensure(limit = 10): Promise<boolean> {
-    if (Date.now() < retryAt) return Promise.resolve(false);
+    if (!protectedReadReady(accountScope.accountKey()) || Date.now() < retryAt) return Promise.resolve(false);
     return runPassiveTabRead("referral-reward", () => inFlight && inFlight.limit === limit && accountScope.isCurrent(inFlight.account) && isCurrentRuntimeRevision(inFlight.runtime)
       ? inFlight.promise : refresh(limit), [accountScope.snapshot(), captureRuntimeRevision(), limit]);
   }
 
   function refresh(limit = 10): Promise<boolean> {
+    if (!protectedReadReady(accountScope.accountKey()) || environmentInvalidated || Date.now() < retryAt) return Promise.resolve(false);
+    if (inFlight && inFlight.limit === limit && accountScope.isCurrent(inFlight.account) && isCurrentRuntimeRevision(inFlight.runtime)) {
+      return inFlight.promise;
+    }
     invalidateBeforePassiveTabRead("referral-reward");
-    if (environmentInvalidated || Date.now() < retryAt) return Promise.resolve(false);
     const account = accountScope.snapshot(), runtime = captureRuntimeRevision();
     const promise = read(limit);
     rememberPassiveTabRead("referral-reward", promise, [account, runtime, limit]);
@@ -109,6 +113,7 @@ export const useReferralReward = defineStore("referralReward", () => {
     refreshGeneration += 1;
     inFlight = null; retryAt = 0; rateLimited.value = false; transientFailure.value = false;
     snapshot.value = null;
+    loading.value = false;
     error.value = null;
     void refresh();
   }

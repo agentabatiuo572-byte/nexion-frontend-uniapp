@@ -1,6 +1,8 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { runPassiveTabRead, invalidatePassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { isHttpReadRateLimit, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { normalizeAccountKey } from "@/store/account-cloud";
 import { defineStore } from "pinia";
 import { onScopeDispose, ref, watch } from "vue";
 import { sumComputePoints } from "@/i18n/compute-points";
@@ -153,6 +155,7 @@ export const useNetwork = defineStore("network", () => {
 
   let retryAt = 0;
   let environmentInvalidated = false;
+  let boundKey = "default";
   let accountEpoch = 0;
   let refreshSequence = 0;
   let inFlight: { epoch: number; runtime: ReturnType<typeof captureRuntimeRevision>; promise: Promise<boolean> } | null = null;
@@ -183,14 +186,15 @@ export const useNetwork = defineStore("network", () => {
   onScopeDispose(unsubscribeCommerceRun);
 
   function ensureCanonicalNetwork(): Promise<boolean> {
-    if (Date.now() < retryAt) return Promise.resolve(false);
+    if (!protectedReadReady(boundKey) || Date.now() < retryAt) return Promise.resolve(false);
     return runPassiveTabRead("network", () => inFlight && inFlight.epoch === accountEpoch && isCurrentRuntimeRevision(inFlight.runtime)
       ? inFlight.promise : refreshCanonicalNetwork(), [accountEpoch, captureRuntimeRevision()]);
   }
 
   function refreshCanonicalNetwork(): Promise<boolean> {
+    if (!protectedReadReady(boundKey) || environmentInvalidated || Date.now() < retryAt) return Promise.resolve(false);
+    if (inFlight && inFlight.epoch === accountEpoch && isCurrentRuntimeRevision(inFlight.runtime)) return inFlight.promise;
     invalidateBeforePassiveTabRead("network");
-    if (environmentInvalidated || Date.now() < retryAt) return Promise.resolve(false);
     const epoch = accountEpoch;
     const runtime = captureRuntimeRevision();
     const promise = readCanonicalNetwork();
@@ -269,7 +273,8 @@ export const useNetwork = defineStore("network", () => {
     if (Date.now() < retryAt) remoteStatus.value = "error";
   }
 
-  function bindAccount(_accountKey: string): void {
+  function bindAccount(accountKey: string): void {
+    boundKey = normalizeAccountKey(accountKey);
     accountEpoch += 1;
     if (remoteApiEnabled) clearRemoteNetwork();
     else refreshSequence += 1;
