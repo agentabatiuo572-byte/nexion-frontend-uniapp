@@ -50,7 +50,7 @@
       <view class="message-scroll-compensation" :style="{ height: headerCompensation + 'px' }" aria-hidden="true" />
       </scroll-view>
       <view v-if="showClearRead" class="notification-management">
-        <NxButton variant="secondary" size="medium" :disabled="clearingRead || markingAll || !clearableHere || notifs.loading" @click="confirmClearRead">{{ actionCopy.clearRead }}</NxButton>
+        <NxButton variant="secondary" size="medium" :disabled="clearingRead || markingAll || clearRowWaiting" @click="confirmClearRead">{{ actionCopy.clearRead }}</NxButton>
       </view>
     </view>
     <ReceiptModal :receipt="earningDetail?.receipt ?? null" :state="earningDetail ? earningDetail.state : 'ready'" :title="earningCopy.detailTitle" :credited-amount="earningDetail?.earning" :view-all-label="earningCopy.viewAll" @view-all="viewAllEarnings" @close="closeEarningDetail" />
@@ -87,7 +87,7 @@ import { notificationCategory, type NotificationCategory } from "@/lib/notificat
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
 import { fmt } from "@/i18n/format";
-import { EARNING_NOTIFICATION_REMOVED, useNotifications, type Notification } from "@/store/notifications";
+import { EARNING_NOTIFICATION_REMOVED, NOTIFICATION_CLEAR_UNKNOWN, useNotifications, type Notification } from "@/store/notifications";
 import { navTo, navBack, takeNavigationQuery } from "@/lib/route";
 import { useHeaderSystemBack } from "@/composables/use-dialog-a11y";
 import { remoteApiEnabled, taskAssignmentApi } from "@/api/runtime";
@@ -110,6 +110,7 @@ const dataVisibility = useDataVisibility();
 // Hidden amounts mask only the digits on these rows; units stay (03.10). The detail sheet is not masked.
 const amountsHidden = computed(() => dataVisibility.hidden);
 const clearingRead = ref(false);
+const clearRequesting = ref(false);
 const confirmOwner = `notification-center:${Date.now()}-${Math.random().toString(36).slice(2)}`;
 let pageGeneration = 0;
 const pageVisible = ref(false);
@@ -127,7 +128,7 @@ function isCurrentIntent(intent: ReturnType<typeof captureIntent>) {
 const notifsFirstReadDue = computed(() => notifs.loading && !notifs.hasRemoteSnapshot);
 const notifsErrorText = computed(() => notifs.readFailedWithoutData ? t.value.notifs.loadFailed : "");
 watch(() => notifs.commandError, error => {
-  if (!error || !pageVisible.value) return;
+  if (!error || !pageVisible.value || error === NOTIFICATION_CLEAR_UNKNOWN) return;
   if (error === EARNING_NOTIFICATION_REMOVED) toast.info(earningCopy.value.removed);
   else toast.error(t.value.notifs.loadFailed);
 }, { flush: "sync" });
@@ -246,22 +247,37 @@ function toggle(n: Notification) {
 const canManageNotifications = computed(() => section.value === "notifications" && !notifs.readFailedWithoutData);
 const UNLISTED_EARNING_KINDS = new Set(["earning_first", "earning_realtime", "earning_daily", "earning_half_hourly"]);
 // Use the raw rows: the display-only earnings projection does not confirm that the server has marked a row read.
-const clearableHere = computed(() => (filter.value === "all" ? notifs.items : notifs.items.filter(n => notificationCategory(n) === filter.value))
+const clearableHere = computed(() => (notifs.category === "all" ? notifs.items : notifs.items.filter(n => notificationCategory(n) === notifs.category))
   .some(n => n.readAt !== null && n.priority !== "critical" && !UNLISTED_EARNING_KINDS.has(n.rawKind ?? "")));
-const showClearRead = computed(() => canManageNotifications.value && clearableHere.value);
+const clearRowWaiting = computed(() => notifs.loading || notifs.clearSettling
+  || (remoteApiEnabled && (!notifs.hasRemoteSnapshot || notifs.rereadPending) && !notifs.readError));
+const clearRowKept = ref(false);
+// When a read is in progress, keep the previous eligibility until the replacement rows are available.
+watch([canManageNotifications, clearableHere, clearRowWaiting], ([manage, clearable, waiting]) => {
+  if (!manage) clearRowKept.value = false;
+  else if (!waiting) clearRowKept.value = clearable;
+}, { immediate: true });
+const showClearRead = computed(() => canManageNotifications.value
+  && (clearRequesting.value || notifs.clearSettling || clearRowKept.value));
 const markingAll = ref(false);
+function clearReadAllowed() {
+  return canManageNotifications.value && clearableHere.value && !clearRowWaiting.value && !markingAll.value;
+}
 async function markAll() { if (!canManageNotifications.value || markingAll.value || clearingRead.value) return; markingAll.value = true; try { await notifs.markAllRead(); } finally { markingAll.value = false; } }
 async function confirmClearRead() {
   const intent = captureIntent();
-  if (!isCurrentIntent(intent) || !showClearRead.value || clearingRead.value || markingAll.value || notifs.loading) return;
+  if (!isCurrentIntent(intent) || clearingRead.value || !clearReadAllowed()) return;
   clearingRead.value = true;
   try {
     const copy = actionCopy.value;
     const accepted = await confirm({ owner: confirmOwner, title: copy.title, message: copy.message,
       confirmLabel: copy.confirm, cancelLabel: copy.cancel, icon: 'warn', danger: true });
-    if (accepted && isCurrentIntent(intent) && canManageNotifications.value) await notifs.clearRead();
+    if (accepted && isCurrentIntent(intent) && clearReadAllowed()) {
+      clearRequesting.value = true;
+      await notifs.clearRead();
+    }
   } finally {
-    if (isCurrentIntent(intent)) clearingRead.value = false;
+    if (isCurrentIntent(intent)) { clearingRead.value = false; clearRequesting.value = false; }
   }
 }
 watch(() => [app.accountKey, app.accountBindingEpoch] as const, ([nextKey, nextEpoch], [previousKey]) => {
@@ -470,6 +486,7 @@ async function onTouchEnd(n: Notification, event: UniTouchEvent) {
 function invalidatePendingIntents() {
   pageGeneration += 1;
   clearingRead.value = false;
+  clearRequesting.value = false;
   ui.clearConfirmsBy(confirmOwner);
   touchStarts.clear();
   suppressedClick = null;
@@ -482,6 +499,7 @@ function invalidatePage() {
   invalidatePendingIntents();
 }
 watch(() => [app.accountKey, app.accountBindingEpoch], () => {
+  clearRowKept.value = false;
   closeEarningDetail();
   earningReturnScroll = undefined;
   invalidatePendingIntents();
