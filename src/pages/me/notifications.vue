@@ -12,7 +12,7 @@
           <view class="message-heading-row">
             <text class="message-title" :class="{ 'message-title--hidden': !headerState.title }" :aria-hidden="!headerState.title" role="heading" aria-level="1">{{ t.notifs.drawerTitle }}</text>
             <view class="message-subtitle" role="status"><view v-if="center.unreadAvailable && center.totalUnread" class="message-status-dot" aria-hidden="true" /><text>{{ unreadLabel }}</text></view>
-            <NxButton v-if="canManageNotifications && notifs.unread > 0" class="message-mark-all" variant="text" size="small" :label="t.notifs.markAll" :busy="markingAll" :busy-label="t.wallet.processing" :disabled="clearingRead" :tabindex="headerState.title && !markingAll && !clearingRead ? 0 : -1" @click="markAll"><text>{{ actionCopy.markAllShort }}</text></NxButton>
+            <NxButton v-if="canManageNotifications && notifs.unread > 0" class="message-mark-all" variant="text" size="small" :label="t.notifs.markAll" :busy="markingAll" :busy-label="t.wallet.processing" :disabled="clearHoldsMarkAll" :tabindex="headerState.title && !markingAll && !clearHoldsMarkAll ? 0 : -1" @click="markAll"><text>{{ actionCopy.markAllShort }}</text></NxButton>
           </view>
         </view>
       </view>
@@ -294,7 +294,9 @@ function clearReadAllowed() {
 function clearSubmitAllowed() {
   return canManageNotifications.value && !markingAll.value && (clearRowWaiting.value || clearableHere.value);
 }
-async function markAll() { if (!canManageNotifications.value || markingAll.value || clearingRead.value) return; markingAll.value = true; try { await notifs.markAllRead(); } finally { markingAll.value = false; } }
+// 全部已读 and 清空已读 exclude each other for the whole clear: from its confirm until the first read after it has landed.
+const clearHoldsMarkAll = computed(() => clearingRead.value || notifs.clearSettling);
+async function markAll() { if (!canManageNotifications.value || markingAll.value || clearHoldsMarkAll.value) return; markingAll.value = true; try { await notifs.markAllRead(); } finally { markingAll.value = false; } }
 async function confirmClearRead() {
   const intent = captureIntent();
   if (!isCurrentIntent(intent) || clearingRead.value || !clearReadAllowed()) return;
