@@ -43,7 +43,7 @@
             <text class="nx-conv-contact-t">{{ contactLabel }}</text>
           </view>
 
-          <view v-if="humanReadFailed && !rows.length" class="nx-conv-category-loading"><text>{{ t.conversations.title }}</text><text>—</text></view>
+          <view v-if="humanReadFailed && !rows.length && !convStore.inboxRead" class="nx-conv-category-loading"><text>{{ t.conversations.title }}</text><text>—</text></view>
           <EmptyState
             v-else-if="convStore.categoryAvailabilityStatus === 'ready' && TYPES.length === 0"
             kind="empty-list"
@@ -169,9 +169,13 @@ const inboxReadFailed = computed(() => humanReadFailed.value || convStore.adviso
 const currentAdvisorThread = computed(() => convStore.advisor?.currentAdvisorId
   ? humanConversations.value.find(row => row.ownerAgentId === String(convStore.advisor!.currentAdvisorId))
   : undefined);
+// A confirmed inbox, empty included, is a snapshot: a later failed refresh keeps the entry, and the retained category
+// availability keeps it when only the category read failed (as the message center's service list does, BUG-833 #17).
 const canStartConversation = computed(() =>
   !currentAdvisorThread.value
-    && !convStore.error && convStore.categoryEnabled("advisor"),
+    && (!convStore.error || convStore.inboxRead)
+    && (convStore.categoryEnabled("advisor")
+      || (convStore.categoryAvailabilityStatus === "failed" && convStore.categoryAvailability.advisor === true)),
 );
 
 function onStartConversation() {
