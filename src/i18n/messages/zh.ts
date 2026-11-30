@@ -5292,11 +5292,11 @@ openSeaErrorPool: {
     retryNetwork: "检查网络后重新加载周任务",
     noTaskAction: "本周暂无任务，无需重试",
     progressVerified: "请继续完成任务。",
-    rewardReady: "奖励已准备好,可领取。",
+    rewardReady: "奖励已准备好，可领取。",
     refreshing: "正在刷新…",
     refreshStatus: "刷新进度",
     goComplete: "去完成",
-    targetClosed: "该任务对应业务已暂停,暂不可完成",
+    targetClosed: "该任务对应业务已暂停，暂不可完成",
     bonusCta: "领取 Weekly Champion 奖 · +{n}\u00A0UVT",
     bonusClaimed: "Weekly Champion · {n}\u00A0UVT + 勋章已到账",
 
