@@ -9,18 +9,17 @@
 <script setup lang="ts">
 import { runPassiveTabRead, invalidatePassiveTabRead, passiveTabReadScope } from "@/lib/passive-tab-read";
 import { useDataVisibility } from "@/store/data-visibility";
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { onShow, onHide } from '@/composables/use-tab-page-lifecycle';
 import { useApp } from '@/store/app';
-import { useAuth } from '@/store/auth';
 import { useSession } from '@/store/session';
 import { useQuest } from '@/store/quest';
 import { useOrders } from '@/store/orders';
 import { useVoucher } from '@/store/voucher';
 import { useConfig } from '@/store/config';
-import { accountApi, remoteApiEnabled, sessionVault } from '@/api/runtime';
+import { accountApi, remoteApiEnabled } from '@/api/runtime';
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision } from '@/api/order-api';
-import { binarySessionReady } from '@/lib/binary-session-ready';
+import { protectedReadReady } from '@/lib/protected-read-ready';
 import { foregroundReadAllowed } from '@/lib/foreground-read';
 import { hasNativePhoneRuntime } from '@/lib/native-phone-runtime';
 import { navTo } from '@/lib/route';
@@ -38,16 +37,11 @@ import HomeActionRowView, { type HomeActionRow } from './home-action-row.vue';
 import { uiLocale } from "@/i18n";
 const visibility = useDataVisibility();
 const app = useApp(), session = useSession(), quest = useQuest(), orders = useOrders(), voucher = useVoucher(), config = useConfig(), copy = useAuditUiCopy();
-const auth = useAuth();
 const expanded = ref(false), securityNeedsAction = ref(false), ordersReady = ref(false);
 const t = useT(), initialPending = ref(remoteApiEnabled);
 const locale = useLocaleStore(), now = useNow();
 const detailCopy = computed(() => homeActionsCopy[uiLocale(locale.code)]);
 let visible = true, generation = 0;
-const remoteSessionReady = computed(() => binarySessionReady({
-  remote: remoteApiEnabled, authenticated: auth.isAuthenticated, accountId: auth.accountId,
-  appAccountKey: app.accountKey, sessionUserId: sessionVault.read()?.user.userId ?? null,
-}));
 // A web sign-in or the user stopped the phone bound to this installation; offer it back only while a slot is free.
 const phoneStopped = computed(() => {
   const phones = app.visibleDevices.filter(device => device.kind === 'phone');
@@ -71,18 +65,19 @@ const rows = computed<HomeActionRow[]>(() => {
 });
 const shown = computed(() => expanded.value ? rows.value : rows.value.slice(0,3));
 async function refreshOrderActions() {
-  if (!remoteApiEnabled || !visible || !remoteSessionReady.value || !foregroundReadAllowed()) return;
+  if (!remoteApiEnabled || !visible || !protectedReadReady(orders.currentAccountKey()) || !foregroundReadAllowed()) return;
   const epoch = app.accountBindingEpoch;
   const runtime = captureRuntimeRevision();
   try {
-    await runPassiveTabRead('orders', () => orders.refreshRemote());
-    if (visible && epoch === app.accountBindingEpoch && isCurrentRuntimeRevision(runtime)) ordersReady.value = true;
+    const batch = await runPassiveTabRead('orders', () => orders.refreshRemote());
+    if (visible && epoch === app.accountBindingEpoch && isCurrentRuntimeRevision(runtime) && batch?.isCurrent()) ordersReady.value = true;
   } catch { /* Keep any previously loaded order snapshot. */ }
 }
 async function refresh() {
   const request = ++generation, scope = passiveTabReadScope(false);
   if (!visible) return;
-  if (!remoteApiEnabled || app.accountKey === 'default') { initialPending.value = false; return; }
+  if (!remoteApiEnabled) { initialPending.value = false; return; }
+  if (!protectedReadReady(orders.currentAccountKey())) return;
   const current = () => visible && request === generation && scope === passiveTabReadScope(false);
   await Promise.allSettled([
     quest.ensureRemote(), voucher.revalidateRemote(),
@@ -98,11 +93,15 @@ onHide(() => { visible = false; generation++; });
 // the same. Refill the shared list through the same passive read on Home.
 const unsubscribeOrdersRevision = subscribeRuntimeRevision(() => {
   ordersReady.value = false;
+  if (!remoteApiEnabled || !protectedReadReady(orders.currentAccountKey())) return;
   invalidatePassiveTabRead('orders');
-  void refreshOrderActions();
+  const binding = orders.currentAccountBindingRevision();
+  void nextTick(() => {
+    if (binding === orders.currentAccountBindingRevision()) void refreshOrderActions();
+  });
 });
-watch([remoteSessionReady, foregroundReadAllowed], ([ready, allowed]) => {
-  if (ready && allowed) void refreshOrderActions();
+watch(foregroundReadAllowed, (allowed) => {
+  if (allowed) void refreshOrderActions();
 });
 onUnmounted(() => { visible = false; generation++; unsubscribeOrdersRevision(); });
 defineExpose({ refresh });
