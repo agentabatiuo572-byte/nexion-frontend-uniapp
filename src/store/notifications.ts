@@ -359,7 +359,8 @@ export const useNotifications = defineStore("notifications", () => {
         confirmRead(id);
         return fromAction || hasSummary;
       });
-      if (shouldRefresh && remoteAccountEpoch.isCurrent(request) && cancellation === cancelGeneration) {
+      // Entering the queue took ownership from any read in flight; a clear still settling needs a read that lands.
+      if ((shouldRefresh || clearSettling.value) && remoteAccountEpoch.isCurrent(request) && cancellation === cancelGeneration) {
         void refreshRemote(request, () => cancellation === cancelGeneration);
       }
       return;
@@ -390,8 +391,9 @@ export const useNotifications = defineStore("notifications", () => {
         unreadByKind.value = {};
         return true;
       });
-      // Reconcile only after leaving the queue: refresh waits for queued writes.
-      if (changed && remoteAccountEpoch.isCurrent(request) && cancellation === cancelGeneration) {
+      // Reconcile only after leaving the queue: refresh waits for queued writes. A clear still settling needs a read
+      // that lands, even when this write failed: entering the queue took ownership from any read in flight.
+      if ((changed || clearSettling.value) && remoteAccountEpoch.isCurrent(request) && cancellation === cancelGeneration) {
         await refreshRemote(request, () => cancellation === cancelGeneration);
       }
       return changed;
