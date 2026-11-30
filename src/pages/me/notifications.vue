@@ -125,7 +125,7 @@ function isCurrentIntent(intent: ReturnType<typeof captureIntent>) {
 // store 保留机器码(SESSION_EXPIRED / NOTIFICATION_UNAVAILABLE / 服务端 envelope 原文…),
 // 视图侧统一映射成用户文案 —— 裸插值会把工程码上屏,违反「页面文案禁止错误码」。
 // 写法与 risk-disclosure.vue:108 同源。
-const notifsFirstReadDue = computed(() => notifs.loading && !notifs.hasRemoteSnapshot);
+const notifsFirstReadDue = computed(() => remoteApiEnabled ? !notifs.hasRemoteSnapshot && !notifs.readError : notifs.loading);
 const notifsErrorText = computed(() => notifs.readFailedWithoutData ? t.value.notifs.loadFailed : "");
 watch(() => notifs.commandError, error => {
   if (!error || !pageVisible.value || error === NOTIFICATION_CLEAR_UNKNOWN) return;
