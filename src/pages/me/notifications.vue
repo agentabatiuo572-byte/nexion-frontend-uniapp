@@ -202,8 +202,9 @@ onLoad(query => {
   else preserveSectionInH5();
 });
 const sectionOptions = computed(() => [
-  { value: "notifications", label: t.value.notifs.notificationsTab, hasUnread: notifs.unread > 0 },
-  { value: "service", label: t.value.notifs.serviceTab, hasUnread: center.serviceUnread > 0 },
+  // Each tab's dot needs its own section's unread authority; a revoked count is unknown and shows no dot (01 §1.2, 04 §4.5).
+  { value: "notifications", label: t.value.notifs.notificationsTab, hasUnread: notifs.unreadAvailable && notifs.unread > 0 },
+  { value: "service", label: t.value.notifs.serviceTab, hasUnread: conversations.unreadAvailable && center.serviceUnread > 0 },
 ]);
 const unreadLabel = computed(() => {
   if (!center.unreadAvailable) return t.value.notifs.unreadUnavailable;
