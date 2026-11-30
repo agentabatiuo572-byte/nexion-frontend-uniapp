@@ -1,4 +1,4 @@
-import { navBack, navReplace } from "@/lib/route";
+import { browserRouteEntry, navBack, navBackThroughBrowserHistory, navReplace } from "@/lib/route";
 
 /**
  * The purchase / order / trial context of the top-up home (wallet-topup onLoad), carried through the USDT sub-pages as
@@ -45,6 +45,28 @@ export function takePendingTopupChannel(): PendingChannel | null {
 }
 
 const HOME = "pages/me/wallet-topup";
+const PURCHASE = "/pages/store/checkout";
+const TOPUP_ROUTES = [`/${HOME}`, "/pages/me/usdt-topup", "/pages/me/usdt-address"];
+const pathOf = (href: string | null) => href?.split("?")[0];
+let lastPurchaseTopupEntry: { current: string; checkout: string } | null = null;
+
+/** Keep the existing checkout link on each top-up history entry, outside the shareable URL. */
+export function purchaseTopupCheckoutInHistory(): string | null {
+  const entry = browserRouteEntry();
+  if (!entry?.back || !TOPUP_ROUTES.includes(pathOf(entry.current) ?? "")) return null;
+  const state = window.history.state;
+  const previous = lastPurchaseTopupEntry;
+  const checkout = pathOf(entry.current) === `/${HOME}` && pathOf(entry.back) === PURCHASE
+    ? entry.back
+    : TOPUP_ROUTES.includes(pathOf(entry.back) ?? "")
+      ? state.__nxPurchaseTopupBack ?? (previous?.current === entry.back ? previous.checkout : null)
+      : null;
+  if (typeof checkout !== "string" || pathOf(checkout) !== PURCHASE) return null;
+  lastPurchaseTopupEntry = { current: entry.current, checkout };
+  if (state.__nxPurchaseTopupBack !== checkout) window.history.replaceState({ ...state, __nxPurchaseTopupBack: checkout }, "");
+  return checkout;
+}
+
 /**
  * Back to the top-up home under this page, with the request it reads on show; false when no home is under this page. On
  * H5 a dialog closed by a navigation leaves its history entry between two pages (use-dialog-a11y layer entries), so one
@@ -93,12 +115,18 @@ export function returnThroughTopupHome(trialTopup: string): boolean {
 }
 
 /**
- * A trade-in or keep-old-device 「返回继续支付」 (B157): back to the top-up home under this page, which then goes back one
- * more page to the purchase; from the home itself, or with no home under it, one ordinary back.
+ * A trade-in or keep-old-device 「返回继续支付」 (B157): use the live stack when it still has the checkout.
+ * After reload, the same browser tab can still go back through its own top-up history.
  */
-export function returnToPurchase(): void {
-  if (backToTopupHome({ channel: "leave" })) return;
-  navBack("/pages/me/me");
+export function returnToPurchase(checkout: string): void {
+  const routes = stackRoutes();
+  const home = routes.lastIndexOf(HOME);
+  if (home > 0 && routes[home - 1] === PURCHASE.slice(1)) {
+    if (backToTopupHome({ channel: "leave" })) return;
+    navBack();
+    return;
+  }
+  navBackThroughBrowserHistory(checkout, TOPUP_ROUTES);
 }
 
 /**

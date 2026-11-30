@@ -3,7 +3,7 @@ import { onHide, onShow } from "@dcloudio/uni-app";
 import { checkTrialTopup, clearTrialTopup, markTrialTopupCheckout, readTrialTopup, trialTopupCheckoutHref } from "@/lib/trial-topup-return";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { navReplace, navTo } from "@/lib/route";
-import { returnThroughTopupHome, returnToPurchase } from "@/lib/topup-context";
+import { purchaseTopupCheckoutInHistory, returnThroughTopupHome, returnToPurchase } from "@/lib/topup-context";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { useApp } from "@/store/app";
@@ -30,6 +30,7 @@ export function useTopupReturn() {
   onHide(() => { visible.value = false; });
 
   const trialTopupId = ref<string | null>(null);
+  const purchaseCheckout = ref<string | null>(null);
   const ordinaryTopup = ref<{ orderNo: string | null; amount: number; shortfall: number | null; name: string; deadlineAt: number | null } | null>(null);
   /** Reads the context (orderNo, amount, shortfall, name, deadline, or trialTopup) from the page's parameters. */
   function load(param: (key: string) => string | null | undefined) {
@@ -41,6 +42,7 @@ export function useTopupReturn() {
     const candidate = Number(param("shortfall"));
     const shortfall = Number.isFinite(candidate) && candidate > 0 ? candidate : null;
     if (Number.isFinite(amount) && amount > 0 && (orderNo || shortfall !== null)) {
+      if (!orderNo) purchaseCheckout.value = purchaseTopupCheckoutInHistory();
       ordinaryTopup.value = {
         orderNo, amount, shortfall, name: param("name") ?? "",
         deadlineAt: Number.isFinite(deadline) && deadline > 0 ? deadline : null,
@@ -124,7 +126,7 @@ export function useTopupReturn() {
   const orderFunded = computed(() => !!orderTopup.value?.orderNo && topupCovered.value);
   const trialFunded = computed(() => !!trialReturn.value && topupCovered.value);
   /** A trade-in or keep-old-device purchase (no order, no trial record) once the balance covers it (B157). */
-  const purchaseFunded = computed(() => !!orderTopup.value && !orderTopup.value.orderNo && !trialReturn.value && topupCovered.value);
+  const purchaseFunded = computed(() => !!purchaseCheckout.value && topupCovered.value);
   async function backToOrder() {
     const target = trialReturn.value;
     if (target) {
@@ -148,7 +150,7 @@ export function useTopupReturn() {
       }
       return;
     }
-    if (purchaseFunded.value) { returnToPurchase(); return; }
+    if (purchaseCheckout.value && purchaseFunded.value) { returnToPurchase(purchaseCheckout.value); return; }
     const orderNo = orderTopup.value?.orderNo;
     if (orderNo && orderFunded.value) void navTo(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}&pay=1`);
   }
