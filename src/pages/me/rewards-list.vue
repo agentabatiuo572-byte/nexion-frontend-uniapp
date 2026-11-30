@@ -88,7 +88,7 @@
         <view class="reward-list-summary"><text class="block">{{ pageTitle }}</text><view class="reward-list-summary__amount"><text><template v-if="categoryTotal !== null"><text v-if="symbol === 'USDT'" class="amount-cur">$</text>{{ formatAmount(categoryTotal).split('.')[0] }}<text class="amount-dec">{{ '.' + formatAmount(categoryTotal).split('.')[1] }}</text></template><template v-else>—</template></text><text class="reward-list-summary__unit">{{ platformDisplayText(symbol) }}</text></view><text class="block reward-list-summary__note">{{ symbol === 'USDT' ? t.rewards.catUsdtDesc : t.rewards.catNexDesc }}</text></view>
         <view v-if="initialError" :style="loadingStyle"><text>—</text></view>
         <view v-else-if="initialLoading" :style="loadingStyle"><text>…</text></view>
-        <EmptyState v-else-if="records.length === 0" kind="empty-list" :title="t.empty.rewardsTitle" :desc="fmt(t.empty.rewardsTokenDesc, { asset: platformDisplayText(symbol) })" />
+        <EmptyState v-else-if="recordsEmpty" kind="empty-list" :title="t.empty.rewardsTitle" :desc="fmt(t.empty.rewardsTokenDesc, { asset: platformDisplayText(symbol) })" />
 
         <view v-else>
           <view v-for="group in recordGroups" :key="group.month">
@@ -139,7 +139,7 @@ import { platformDisplayText } from "@/lib/brand-copy";
 import { formatAmount } from "@/lib/amount-display";
 import { formatUsd } from "@/lib/usd-display";
 import { computed, ref, watch, watchEffect, type CSSProperties } from "vue";
-import { onLoad, onShow } from "@dcloudio/uni-app";
+import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import EmptyState from "@/components/empty-state.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -158,11 +158,10 @@ import { isSingleSkuVoucher, type VoucherDef } from "@/mock/vouchers";
 import { navTo, takeNavigationQuery } from "@/lib/route";
 import { useScrollGrowProgress } from "@/composables/use-scroll-grow-progress";
 import { useManualScrollLoadMore } from "@/composables/use-manual-scroll-load-more";
-import { fundsServerEnabled, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { fundsServerEnabled, remoteApiEnabled } from "@/api/runtime";
 import { useApp } from "@/store/app";
 import { useLocaleStore } from "@/store/locale";
-import { useAuth } from "@/store/auth";
-import { binarySessionReady } from "@/lib/binary-session-ready";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 
 // Mirrors L1's RewardsCat (pages/me/rewards.vue); unknown values fall back.
 // One screen's worth per load (receipts idiom — mock slices locally, real
@@ -172,7 +171,6 @@ const PAGE_SIZE = 10;
 const t = useT();
 const locale = useLocaleStore();
 const app = useApp();
-const auth = useAuth();
 const voucher = useVoucher();
 const bills = useBills();
 const courseTitles = useCourseRewardTitles();
@@ -181,13 +179,11 @@ watch(() => app.accountBindingEpoch, () => { sourceRefOpen.value = ""; });
 // The voucher/reward reads are protected; on a cold H5 load they must wait for
 // the cookie restore to bind this account, otherwise AUTH_REQUIRED surfaces as
 // "暂时无法确认账号状态" even though the same account's summary read succeeded.
-const remoteSessionReady = computed(() => binarySessionReady({
-  remote: remoteApiEnabled,
-  authenticated: auth.isAuthenticated,
-  accountId: auth.accountId,
-  appAccountKey: app.accountKey,
-  sessionUserId: sessionVault.read()?.user.userId ?? null,
-}));
+const remoteSessionReady = computed(() => {
+  void app.accountBindingEpoch;
+  return protectedReadReady(app.accountKey);
+});
+let pageVisible = false;
 
 const cat = ref<RewardsCat>("voucher");
 const activityId = ref("");
@@ -235,15 +231,18 @@ const visibleRecords = computed(() => (fundsServerEnabled ? records.value : reco
     : resolveWalletBillMemo(bill, t.value.bills.memo as Record<string, string>, courseTitles.value) })));
 const hasMore = computed(() => fundsServerEnabled ? activePager.value.hasMore : visibleCount.value < records.value.length);
 const scrollAnchor = ref<unknown>(null);
-const initialLoading = computed(() => fundsServerEnabled && activePager.value.status === "loading" && records.value.length === 0);
-const initialError = computed(() => fundsServerEnabled && activePager.value.status === "error" && records.value.length === 0);
+const initialLoading = computed(() => fundsServerEnabled && (!remoteSessionReady.value
+  || (activePager.value.status === "idle" || activePager.value.status === "loading") && records.value.length === 0));
+const initialError = computed(() => fundsServerEnabled && remoteSessionReady.value && activePager.value.status === "error" && records.value.length === 0);
+const recordsEmpty = computed(() => records.value.length === 0
+  && (!fundsServerEnabled || (remoteSessionReady.value && activePager.value.status === "ready")));
 const refreshErrorWithRows = computed(() => fundsServerEnabled && activePager.value.status === "error" && records.value.length > 0);
 const appendError = computed(() => fundsServerEnabled && activePager.value.status === "ready" && records.value.length > 0 && Boolean(activePager.value.error));
 const showManualLoadMore = computed(() => fundsServerEnabled && activePager.value.status === "ready" && activePager.value.hasMore && !activePager.value.loadingMore);
 
 async function refreshRecords() {
   if (!fundsServerEnabled || (cat.value !== "usdt" && cat.value !== "uvt")) return;
-  if (!remoteSessionReady.value) return;
+  if (!pageVisible || !remoteSessionReady.value) return;
   try { await activePager.value.refresh(); } catch { /* the pager retains rows and exposes the error */ }
 }
 useAutoRecovery({
@@ -260,13 +259,15 @@ async function loadMoreRecords() {
   if (hasMore.value) visibleCount.value = Math.min(records.value.length, visibleCount.value + PAGE_SIZE);
 }
 onShow(() => {
+  pageVisible = true;
   void refreshRecords();
   if (cat.value === "voucher") retryVouchers();
 });
+onHide(() => { pageVisible = false; });
 // onShow can run before the cookie restore binds the account; start the
 // deferred protected reads here so no page settles on an account-state error.
-watch(remoteSessionReady, (ready, wasReady) => {
-  if (!ready || wasReady) return;
+watch([remoteSessionReady, () => app.accountBindingEpoch], ([ready, epoch], [wasReady, previousEpoch]) => {
+  if (!pageVisible || !ready || (wasReady && epoch === previousEpoch)) return;
   void refreshRecords();
   if (cat.value === "voucher") retryVouchers();
 });

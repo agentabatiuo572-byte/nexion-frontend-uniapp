@@ -19,6 +19,7 @@ export interface WalletLedgerPager {
 export function createWalletLedgerPager(
   fetch: (page: number, cursor: string) => Promise<WalletBillsSnapshot>,
   map: (row: WalletBillsSnapshot["bills"][number]) => Bill,
+  canRefresh: () => boolean,
 ): WalletLedgerPager {
   let generation = 0;
   let nextCursor: string | null = null;
@@ -56,6 +57,7 @@ export function createWalletLedgerPager(
   }
 
   function refresh(options: { force?: boolean } = {}): Promise<void> {
+    if (!canRefresh()) return Promise.resolve();
     if (firstFlight && !options.force) return firstFlight;
     const expected = ++generation;
     seenCursors = new Set(["start"]);

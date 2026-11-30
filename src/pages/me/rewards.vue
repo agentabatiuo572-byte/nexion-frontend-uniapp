@@ -62,6 +62,7 @@ import { useVoucherTargetAvailability } from "@/composables/use-voucher-target-a
 import { isSingleSkuVoucher, type VoucherDef } from "@/mock/vouchers";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import type { RewardsCat } from "./course-reward-link";
 
 const t = useT();
@@ -69,7 +70,7 @@ const voucher = useVoucher();
 const bills = useBills();
 const rewardsSeen = useRewardsSeen();
 const app = useApp();
-let rewardViewActive = true;
+let rewardViewActive = false;
 let rewardViewRequest = 0;
 let releaseActiveRefresh = () => {};
 function invalidateRewardView() {
@@ -87,12 +88,13 @@ const billsRecovery = useAutoRecovery({ failed: () => billsReadFailed.value, ret
 
 async function refreshBillsSummary() {
   const accountKey = app.accountKey;
+  if (fundsServerEnabled && !protectedReadReady(accountKey)) return;
   const accountScope = remoteAccountScope.snapshot();
   const request = ++rewardViewRequest;
   if (fundsServerEnabled) await bills.refreshSummary();
   if (rewardViewActive && request === rewardViewRequest && remoteAccountScope.isCurrent(accountScope)
       && accountKey === app.accountKey && (!fundsServerEnabled || bills.summaryStatus === "ready")) {
-    rewardsSeen.markSeen();
+    if (!fundsServerEnabled || bills.summary?.asOf !== rewardsSeen.seenAt) rewardsSeen.markSeen();
   }
 }
 
@@ -110,6 +112,12 @@ onShow(() => {
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(() => refreshRewardSummary(false), "pages/me/rewards");
   void refreshRewardSummary();
+});
+watch(() => app.accountBindingEpoch, () => {
+  if (fundsServerEnabled && rewardViewActive) {
+    // Join the summary started by bills.bindAccount for this visible visit.
+    void refreshBillsSummary().catch(() => { /* summary recovery owns the error */ });
+  }
 });
 
 const voucherReady = computed(() => !remoteApiEnabled || voucher.remoteStatus === "ready");
@@ -230,7 +238,7 @@ function animateRewardAmounts() {
   const usdt = displayUsdtTotal.value, uvt = displayNexTotal.value;
   const started = performance.now();
   const step = (now: number) => {
-    const p = Math.min(1, (now - started) / 900), eased = 1 - Math.pow(1 - p, 3);
+    const p = Math.max(0, Math.min(1, (now - started) / 900)), eased = 1 - Math.pow(1 - p, 3);
     animatedUsdt.value = usdt * eased; animatedUvt.value = uvt * eased;
     if (p < 1) rewardFrame = requestAnimationFrame(step);
     else { animatedUsdt.value = null; animatedUvt.value = null; }
