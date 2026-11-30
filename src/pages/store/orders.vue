@@ -416,11 +416,15 @@ async function refreshOrders() {
     entrySeen.record("orders", latestMeOrders(shownPage.visible), seenRead.scope, true);
   }
 }
-const { retry: retryOrders } = useAutoRecovery({
+const { retry: retryFailedOrderRead } = useAutoRecovery({
   failed: () => remoteApiEnabled && !remoteOrdersRefreshing.value && (ordersReadFailed.value || orders.failedOrderReadbacks.size > 0),
   retry: () => ordersReadFailed.value ? refreshOrders() : orders.retryOrderReadbacks(() => ordersPageActive.value && foregroundReadAllowed()),
   retryNotBefore: () => Math.max(orders.listRetryNotBefore(), genesis.accountRetryNotBefore()),
 });
+function retryOrders() {
+  // A rejected page clears its cursor. An explicit reload starts at the first page.
+  return orders.remoteListDenied && !ordersReadFailed.value ? refreshOrders() : retryFailedOrderRead();
+}
 async function loadMoreOrders() {
   if (orders.loadingMore || !orders.nextCursor) return;
   const request = { accountKey: app.accountKey, epoch: app.accountBindingEpoch };
