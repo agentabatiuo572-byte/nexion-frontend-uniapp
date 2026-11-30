@@ -47,7 +47,11 @@
             <text class="block" :style="categoryLabelStyle">{{ t.growthUi.weekReady }}</text>
             <text v-if="wq.error && wq.claimErrorQuestCode === q.questCode" class="block" role="status" :style="claimErrorStyle">{{ claimErrorText }}</text>
           </view>
-          <NxButton variant="brand" size="small" :label="claimTextFor(q)" @click="onClaimRow(q)" />
+          <!-- In-card claim is a text action, not a glass button (03 §3.1 P-67). -->
+          <view class="nx-card-action weekly-claim-action" :class="{ 'weekly-claim-action--busy': wq.claiming === q.questCode }" role="button" tabindex="0" :aria-busy="wq.claiming === q.questCode" :aria-label="claimTextFor(q)" @click="onClaimRow(q)" @keydown.enter.prevent="!$event.repeat && onClaimRow(q)" @keydown.space.prevent="!$event.repeat && onClaimRow(q)">
+            <text>{{ claimTextFor(q) }}</text>
+            <view v-if="wq.claiming === q.questCode" class="weekly-claim-action__spinner" aria-hidden="true" />
+          </view>
         </view>
 
         <!-- pending: navigate to target route -->
@@ -81,7 +85,6 @@
 import { remoteApiEnabled } from "@/api/runtime";
 import { useApp } from "@/store/app";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import NxButton from "@/components/ui/nx-button.vue";
 import { useDataVisibility } from "@/store/data-visibility";
 import { formatAmount } from "@/lib/amount-display";
 import { computed, inject, onMounted, ref, type CSSProperties } from "vue";
@@ -245,7 +248,8 @@ const countStyle: CSSProperties = {
   color: "var(--v5-ink-3)",
   letterSpacing: "normal",
 };
-const claimedRowStyle: CSSProperties = { gap: "12px", opacity: 0.65 };
+// No row-wide opacity: the status and amount keep their own contrast (01 §1.1.1 rule 6); the struck title marks the row done.
+const claimedRowStyle: CSSProperties = { gap: "12px" };
 const checkBoxStyle: CSSProperties = { width: "22px", height: "22px", borderRadius: "var(--v5-radius-full)", background: "var(--v5-success)" };
 const claimedLabelStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
@@ -256,7 +260,7 @@ const claimedLabelStyle: CSSProperties = {
 const claimedRewardStyle: CSSProperties = {
   fontFamily: "var(--font-metric)",
   fontSize: "12px",
-  color: "var(--v5-nex)",
+  color: "var(--v5-nex-ink)",
 };
 const completedRowStyle: CSSProperties = { gap: "12px", minHeight: "60px", background: "color-mix(in srgb, var(--v5-warning) 10%, transparent)" };
 const sparkBoxStyle: CSSProperties = { width: "24px", height: "24px", borderRadius: "var(--v5-radius-full)", background: "var(--v5-warning)" };
@@ -305,11 +309,12 @@ const categoryLabelStyle: CSSProperties = {
   font: "var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5)",
   color: "var(--v5-ink-3)",
 };
-// The status under a row's amount keeps the 12/16 status size (03 §3.8).
+// The status under a row's amount keeps the 12/16 status size, coloured by the reward status map (03 §3.8): a claimed weekly
+// reward is credited, so it reads in the success ink whether or not the row shows the credited amount.
 const claimedStatusStyle: CSSProperties = {
   marginTop: "2px",
   font: "var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5)",
-  color: "var(--v5-ink-3)",
+  color: "var(--v5-success-ink)",
 };
 const claimErrorStyle: CSSProperties = { ...categoryLabelStyle, color: "var(--v5-ink)" };
 const refreshErrorStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-warning)", borderBottom: "1px solid var(--v5-border)" };
@@ -318,7 +323,7 @@ const pendingRewardStyle: CSSProperties = {
   fontWeight: 500,
   transform: "translateX(-2px)",
   fontSize: "13px",
-  color: "var(--v5-nex)",
+  color: "var(--v5-nex-ink)",
 };
 const pendingUsdtStyle: CSSProperties = {
   fontFamily: "var(--font-metric)",
@@ -349,14 +354,18 @@ const bonusDoneTextStyle: CSSProperties = {
 @media (prefers-reduced-motion: reduce) { .weekly-claimable::before { animation:none; display:none; } }
 
 /* Approved growth board geometry and material. */
- .weekly-completed-count { font:600 12px/16px var(--font-metric); color:var(--v5-ink); }
+ .weekly-completed-count { font:500 12px/16px var(--font-metric); color:var(--v5-ink); }
 .weekly-claimable::before { background:linear-gradient(105deg,transparent 30%,color-mix(in srgb,var(--v5-warning) 16%,transparent),transparent 70%); }
-.weekly-claimable :deep(.nx-button--brand > .nx-button__surface) { --ui-button-ink:var(--v5-ink); }
 .weekly-claimable, .weekly-claimable ~ view { min-height:60px; }
 
- .weekly-claimable, .weekly-pending { min-height:60px; padding-top:8px !important; padding-bottom:8px !important; box-sizing:border-box; }.weekly-claimable :deep(.nx-button__surface) { --ui-button-ink:var(--v5-ink) !important; }
+ .weekly-claimable, .weekly-pending { min-height:60px; padding-top:8px !important; padding-bottom:8px !important; box-sizing:border-box; }
 .weekly-quest-row { box-sizing:border-box; min-height:60px; padding-top:7.5px!important; padding-bottom:7.5px!important; border-bottom:var(--ui-weekly-row-border); }
 .weekly-list-heading {padding:14px 16px 6px !important;}
 .weekly-number--inactive { opacity: .5; }
+.weekly-claim-action > text { white-space: nowrap; }
+/* Busy (03 §3.1): the spinner sits over the hidden label so the width holds; busy is not disabled. */
+.weekly-claim-action--busy > text { opacity: 0; }
+.weekly-claim-action__spinner { position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; box-sizing: border-box; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 800ms linear infinite; }
+@media (prefers-reduced-motion: reduce) { .weekly-claim-action__spinner { animation: none; } }
 .weekly-closed-reason { margin-top: 2px; overflow-wrap: break-word; font: 400 var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); color: var(--v5-ink-3); }
 </style>
