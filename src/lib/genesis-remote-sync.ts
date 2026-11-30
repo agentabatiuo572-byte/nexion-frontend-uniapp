@@ -14,11 +14,11 @@ export interface GenesisRemoteReadApi {
 export interface GenesisRemoteReadScope {
   hasAuthority(): boolean;
   isCurrent(): boolean;
-  clear(): void;
+  clear(accountFailure?: unknown): void;
   /** Clears only public market facts after a failed public read while keeping a
    * separately successful account projection intact. */
   clearPublic?(): void;
-  clearAccount(): void;
+  clearAccount(failure?: unknown): void;
   applyEligibilityError?(reason: GenesisEligibilityReadError): void;
   applyPublicError?(reason: GenesisPublicReadError): void;
   applyPublicState(state: GenesisPublicState): void;
@@ -95,7 +95,7 @@ export async function readGenesisRemoteFacts(
   const accountAvailable = accountResult.status === "fulfilled";
   const eligibilityAvailable = eligibilityResult.status === "fulfilled";
   if (!publicAvailable && !accountAvailable && !eligibilityAvailable) {
-    scope.clear();
+    scope.clear(accountResult.reason);
     scope.applyPublicError?.(publicReadError(publicResult.reason));
     scope.applyEligibilityError?.(eligibilityReadError(
       accountResult.status === "rejected" ? accountResult.reason : null,
@@ -112,7 +112,7 @@ export async function readGenesisRemoteFacts(
     scope.applyPublicError?.(publicReadError(publicResult.reason));
   }
   if (accountAvailable) scope.applyAccount(accountResult.value);
-  else scope.clearAccount();
+  else scope.clearAccount(accountResult.reason);
   if (eligibilityAvailable) scope.applyEligibility(eligibilityResult.value);
   else scope.applyEligibilityError?.(eligibilityReadError(
     accountResult.status === "rejected" ? accountResult.reason : null,

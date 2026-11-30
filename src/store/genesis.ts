@@ -20,7 +20,7 @@ import { hasGenesisAuthorityForAccount } from "@/lib/genesis-auth-scope";
 import { captureRuntimeRevision, isCurrentRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
 import { resolveRemoteGenesisPurchase } from "@/lib/genesis-remote-purchase";
 import { readGenesisRemoteFacts } from "@/lib/genesis-remote-sync";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { genesisHoldingId } from "@/lib/genesis-holding-id";
 import { requireCryptoUuid } from "@/lib/secure-command-id";
 import { parseGenesisListingPrice } from "@/lib/genesis-listing-price";
@@ -288,6 +288,8 @@ export const useGenesis = defineStore("genesis", () => {
   const activityPager = createGenesisActivityPager((cursor) => genesisApi.transactionPage(cursor));
   const remoteTransactions = computed(() => activityPager.state.items);
   const orderPager = createGenesisActivityPager((cursor) => genesisApi.orderPage(cursor));
+  let accountRateLimit: { cause: unknown; until: number } | null = null;
+  const accountRetryNotBefore = () => accountRateLimit?.until ?? 0;
   const remoteOrders = computed(() => orderPager.state.items);
   const remoteMarketStats = ref<GenesisMarketStats>({
     floorUsdt: null, volume24hUsdt: null, owners: null, floorDeltaPct: null, lastSaleUsdt: null,
@@ -346,6 +348,7 @@ export const useGenesis = defineStore("genesis", () => {
   }
 
   function applyAccountState(state: GenesisAccountState): void {
+    accountRateLimit = null;
     remoteAccountSuccessRevision.value++;
     remoteAccountSuccessScope.value = remoteAccountEpoch.snapshot();
     remoteAccountReadState.value = "ready";
@@ -396,11 +399,18 @@ export const useGenesis = defineStore("genesis", () => {
     });
   }
 
-  function clearRemoteAccountFacts(): void {
+  function clearRemoteAccountFacts(failure?: unknown): void {
+    if (isHttpReadRateLimit(failure)) {
+      if (accountRateLimit?.cause !== failure) {
+        accountRateLimit = { cause: failure, until: Date.now() + (failure.retryAfterMs ?? 30_000) };
+      }
+    } else {
+      accountRateLimit = null;
+    }
     remoteAccountReadState.value = "unavailable";
     remoteHoldings.value = [];
     emissionPager.reset([], null);
-    orderPager.reset([], null);
+    orderPager.reset(isTransientReadFailure(failure) ? orderPager.state.items : [], null);
     remoteEmissionTotals.value = null;
     holdingNoByTokenId.value = {};
     ownedTokenIds.value = [];
@@ -429,9 +439,9 @@ export const useGenesis = defineStore("genesis", () => {
     remoteRoyaltyPct.value = null;
   }
 
-  function clearRemoteFacts(): void {
+  function clearRemoteFacts(accountFailure?: unknown): void {
     clearRemotePublicFacts();
-    clearRemoteAccountFacts();
+    clearRemoteAccountFacts(accountFailure);
   }
 
   function remoteScopeCurrent(request: RemoteAccountRequest, runScope: RuntimeRevisionScope): boolean {
@@ -461,7 +471,8 @@ export const useGenesis = defineStore("genesis", () => {
     const promise = readGenesisRemoteFacts({
       ...genesisApi,
       state: () => genesisApi.state(readGenesisPublicSummary),
-      account: () => genesisApi.account(readGenesisAccountSummary),
+      account: () => accountRateLimit && Date.now() < accountRateLimit.until
+        ? Promise.reject(accountRateLimit.cause) : genesisApi.account(readGenesisAccountSummary),
     }, {
       hasAuthority: () => hasGenesisAuthorityForAccount(sessionVault.read(), boundKey),
       isCurrent: () => readGeneration === remoteReadGeneration && remoteScopeCurrent(request, runScope) && readScope === passiveTabReadScope(),
@@ -993,7 +1004,7 @@ export const useGenesis = defineStore("genesis", () => {
     remotePublicReadState, remoteAccountReadState, remotePublicSuccessRevision, remoteAccountSuccessRevision, remotePublicSuccessScope, remoteAccountSuccessScope,
     captureRemoteReadBinding: remoteAccountEpoch.snapshot, remoteHalted,
     activityPage: activityPager.state, loadMoreActivity: activityPager.more,
-    orderPage: orderPager.state, loadMoreGenesisOrders: orderPager.more,
+    orderPage: orderPager.state, loadMoreGenesisOrders: orderPager.more, accountRetryNotBefore,
     emissionPage: emissionPager.state, loadMoreEmissions: emissionPager.more, remoteEmissionTotals,
     remoteHoldings, remoteEmissions, remoteOrders, syncRemote, ensureSummary,
     purchase, listNode, cancelListing, acquireSecondary, tickSales, bindAccount,
