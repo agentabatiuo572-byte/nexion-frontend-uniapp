@@ -26,19 +26,21 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useT } from "@/i18n/use-t";
 import { dateLocale } from "@/i18n/format";
 import { useBills, type Bill, type BillType } from "@/store/bills";
+import { useApp } from "@/store/app";
 import { useDataVisibility } from "@/store/data-visibility";
 import { fundsServerEnabled } from "@/api/runtime";
 import { navTo } from "@/lib/route";
 import { platformDisplayText } from "@/lib/brand-copy";
 import { runPassiveTabRead } from "@/lib/passive-tab-read";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { WALLET_BILL_TYPE_COLOR, formatWalletBillDecimal, resolveWalletBillMemo, walletBillTypeTint } from "@/lib/wallet-bill-display";
 import { walletBillShortTime } from "@/lib/wallet-bill-date";
 import { mockServerNow } from "@/store/server-time";
-import { onShow } from "@/composables/use-tab-page-lifecycle";
+import { onHide, onShow } from "@/composables/use-tab-page-lifecycle";
 import BillTypeIcon from "@/components/me/bill-type-icon.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 
@@ -46,23 +48,31 @@ const props = defineProps<{ active: boolean }>();
 const ROWS = 5;
 const t = useT();
 const visibility = useDataVisibility();
-const billsStore = useBills();
+const billsStore = useBills(), app = useApp();
 const pager = billsStore.getLedger({ direction: "IN" });
-useAutoRecovery({ failed: () => fundsServerEnabled && props.active && pager.status === "error", retry: () => runPassiveTabRead("bills-income", () => pager.refresh(), undefined, () => pager.status === "ready") });
+const pageVisible = ref(false);
+useAutoRecovery({
+  failed: () => fundsServerEnabled && pageVisible.value && props.active && pager.status === "error",
+  retry: refresh,
+});
 const rows = computed(() => (fundsServerEnabled ? pager.rows.filter(bill => !bill.hiddenNetwork) : billsStore.bills.filter(bill => bill.amount > 0)).slice(0, ROWS));
-const stateText = computed(() => fundsServerEnabled && (pager.status === "idle" || pager.status === "loading") ? t.value.home.networkStatUpdating
-  : fundsServerEnabled && pager.status === "error" ? t.value.uiChrome.unavailable : t.value.home.incomeEmpty);
+const stateText = computed(() => fundsServerEnabled && pager.status !== "ready"
+  ? t.value.home.networkStatUpdating : t.value.home.incomeEmpty);
 function typeLabel(type: BillType): string {
   return t.value.bills[`type${type.charAt(0).toUpperCase()}${type.slice(1)}` as keyof typeof t.value.bills] as string;
 }
-function refresh() {
-  if (fundsServerEnabled) void runPassiveTabRead("bills-income", () => pager.refresh(), undefined, () => pager.status === "ready").catch(() => undefined);
+function refresh(): Promise<void> {
+  if (!fundsServerEnabled || !pageVisible.value || !props.active || !protectedReadReady(app.accountKey)) return Promise.resolve();
+  return runPassiveTabRead("bills-income", () => pager.refresh(), undefined, () => pager.status === "ready");
 }
 // The bills page shows one asset at a time, so open it on the tapped row's asset.
 function goIncome(bill: Bill) {
   navTo(`/pages/me/wallet-bills?filter=in&asset=${bill.symbol}`);
 }
 // Read the bills only while the earnings tab is open, not on every home visit.
-onShow(() => { if (props.active) refresh(); });
-watch(() => props.active, active => { if (active) refresh(); });
+onShow(() => { pageVisible.value = true; });
+onHide(() => { pageVisible.value = false; });
+watch([pageVisible, () => props.active, () => app.accountBindingEpoch], () => {
+  void refresh().catch(() => { /* the pager owns read failure and recovery */ });
+});
 </script>
