@@ -12,7 +12,7 @@
           <view class="message-heading-row">
             <text class="message-title" :class="{ 'message-title--hidden': !headerState.title }" :aria-hidden="!headerState.title" role="heading" aria-level="1">{{ t.notifs.drawerTitle }}</text>
             <view class="message-subtitle" role="status"><view v-if="center.unreadAvailable && center.totalUnread" class="message-status-dot" aria-hidden="true" /><text>{{ unreadLabel }}</text></view>
-            <view v-if="canManageNotifications && notifs.unread > 0" class="message-button message-mark-all" role="button" :tabindex="headerState.title && !markingAll && !clearingRead ? 0 : -1" :aria-disabled="markingAll || clearingRead" :aria-label="t.notifs.markAll" @click="markAll"><text>{{ actionCopy.markAllShort }}</text></view>
+            <NxButton v-if="canManageNotifications && notifs.unread > 0" class="message-mark-all" variant="text" size="small" :label="t.notifs.markAll" :disabled="markingAll || clearingRead" :tabindex="headerState.title && !markingAll && !clearingRead ? 0 : -1" @click="markAll"><text>{{ actionCopy.markAllShort }}</text></NxButton>
           </view>
         </view>
       </view>
@@ -561,7 +561,6 @@ watch(filter, value => {
 .message-center .message-heading-row { min-height:44px; gap:10px; }
 .message-center .message-title { font-size:var(--ui-type-page-title); line-height:var(--ui-type-page-title-lh); font-weight:var(--ui-type-page-title-weight); }
 .message-center .message-subtitle { font-size:var(--ui-type-list-subtitle); line-height:var(--ui-type-list-subtitle-lh); font-weight:var(--ui-type-list-subtitle-weight); color:var(--v5-ink-3); gap:6px; }
-.message-center .message-mark-all { font-size:13px; min-height:44px; padding-inline:0; font-weight:500; color:var(--v5-brand); }
 .message-center .message-primary-inner { padding-top:12px; }
 .message-center .message-primary { height:40px; box-sizing:border-box; padding:var(--v5-space-1); gap:var(--v5-space-1); }
 .message-center .message-primary :deep(.nx-glass-track) { --v5-liquid-shadow:none; }
