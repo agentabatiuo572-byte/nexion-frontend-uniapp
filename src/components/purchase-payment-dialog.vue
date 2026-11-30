@@ -105,7 +105,7 @@
           <text class="pp-note">{{ s.step === 'bank' ? copy.bankNote : s.method === 'CREGIS_USDT_TRC20' ? copy.gasTrc20 : s.method === 'CREGIS_USDT_ERC20' ? copy.gasErc20 : copy.gasBep20 }}</text>
           <view v-if="s.originalRecovery || s.quote || s.loading || s.retrying" class="pp-auto" role="status"><view class="pp-auto__dot" :class="{ 'is-retry': s.retrying && !s.originalRecovery }" aria-hidden="true" /><text>{{ quoteStatus }}</text></view>
         </template>
-        <NxButton v-if="orderTopupNet" class="pp-cta" :label="copy.topup" variant="primary" :disabled="!payment.available(s.method) || !!s.originalRecovery" @click="payment.goTopup()" />
+        <NxButton v-if="orderTopupNet" class="pp-cta" :label="copy.topup" variant="primary" :busy="s.loading" :disabled="!payment.available(s.method) || !!s.originalRecovery" @click="payment.goTopup()" />
         <NxButton v-else class="pp-cta" :label="s.step === 'methods' ? copy.confirm : copy.go" variant="primary" :busy="s.busy" :disabled="!!s.originalRecovery || (s.step === 'methods' ? !walletEnough : !s.quote || s.loading)" @click="s.step === 'methods' ? payment.confirm() : payment.proceed()" />
       </view>
     </view>
