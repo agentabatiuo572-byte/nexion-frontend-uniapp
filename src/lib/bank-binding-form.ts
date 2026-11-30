@@ -71,9 +71,10 @@ export function createBankBindingForm(api: BindingApi, identity: () => string, a
     return null;
   }
   function finishSaved(config: BankConfig) { forgetReceipt(); state.config = config; clearDraft(); state.phase = "saved"; state.error = ""; }
-  function reset() {
-    configRetryAt = 0;
-    revision++; clearDraft(); state.config = null; state.phase = "details"; state.busy = false; state.error = "";
+  function reset(preserveConfigCooldown = false) {
+    if (!preserveConfigCooldown) configRetryAt = 0;
+    revision++; clearDraft(); state.config = null; state.phase = "details"; state.busy = false;
+    state.error = clock() < configRetryAt ? "load" : "";
   }
   async function load() {
     if (!protectedReadReady(accountKey()) || clock() < configRetryAt || state.busy || state.phase === "uncertain") return;
