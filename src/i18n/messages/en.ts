@@ -5465,7 +5465,7 @@ openSeaErrorPool: {
     emptyAllTitle: "No notifications yet",
     emptyFilterTitle: "No notifications in {filter}",
     moreToCheck: "Older notifications have not all loaded yet. Load more to continue checking.",
-    emptyBody: "Network events will show up here as they happen.",
+    emptyBody: "New account, device and order notifications will show up here.",
     kindMoney: "Money",
     kindTeam: "Team",
     kindStaking: "Staking",

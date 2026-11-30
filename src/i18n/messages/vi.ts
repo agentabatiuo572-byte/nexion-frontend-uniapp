@@ -5369,7 +5369,7 @@ openSeaErrorPool: {
     emptyAllTitle: "Chưa có thông báo",
     emptyFilterTitle: "Chưa có thông báo trong mục {filter}",
     moreToCheck: "Chưa tải hết các thông báo cũ. Hãy tải thêm để tiếp tục xem.",
-    emptyBody: "Sự kiện mạng lưới sẽ hiện ở đây khi chúng xảy ra.",
+    emptyBody: "Thông báo mới về tài khoản, thiết bị và đơn hàng sẽ hiện ở đây.",
     kindMoney: "Thu nhập",
     kindTeam: "Đội nhóm",
     kindStaking: "Staking",
