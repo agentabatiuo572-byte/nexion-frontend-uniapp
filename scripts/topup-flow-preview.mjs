@@ -181,8 +181,9 @@ http.createServer(async (req, res) => {
     if (holdDeposits > 0) await new Promise((resolve) => setTimeout(resolve, holdDeposits));
   }
   // The App page itself: new-user clears this device's address records, obtained-bep20 and credit-paused write BEP20
-  // obtained for the preview account (user:900001), before the App starts.
-  if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html") && ["new-user", "obtained-bep20", "credit-paused"].includes(scene)) {
+  // obtained for the preview account (user:900001), before the App starts. A Lite build made with UNI_H5_BASE=/h5-lite/ is
+  // opened by prototype-preview.html under /h5-lite/, so that entry gets the same seed.
+  if (req.method === "GET" && /^\/(h5-lite\/)?(index\.html)?$/.test(url.pathname) && ["new-user", "obtained-bep20", "credit-paused"].includes(scene)) {
     const key = "uvel-usdt-address-consent-accounts-v1";
     const seed = scene === "new-user" ? `localStorage.removeItem(${JSON.stringify(key)})`
       : `localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify({ type: "object", data: { "user:900001": { BEP20: "obtained" } } }))})`;
