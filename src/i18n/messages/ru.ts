@@ -5839,7 +5839,7 @@ export const ru: Messages = {
     netLoadFailed: "Данные о сетях временно недоступны",
     autoRetry: "Повторяем автоматически",
     closedDesc: "Пока можно пополнить банковской картой.",
-    closedDescNoBank: "Узнайте у поддержки, когда пополнение снова откроется.",
+    closedDescNoBank: "Чтобы пополнить баланс, напишите в поддержку.",
     gateTitle: "Подтвердите сеть",
     gateWrongNet: "Другая сеть или монета — зачисление и возврат не гарантированы",
     gateBelowMin: "Ниже минимума — без автозачисления",
@@ -5872,9 +5872,9 @@ export const ru: Messages = {
     bankDesc: "Перевод с банковской карты",
     usdtDesc: "Перевод с внешнего кошелька",
     usdtUnavailable: "Пока закрыто",
-    bankOrderOpen: "Поручение в работе",
-    orderAddrLockedTitle: "QR-код и адрес появятся после получения адреса",
-    orderAddrLockedBody: "Адрес постоянный — на него можно переводить повторно.",
+    bankOrderOpen: "Идёт оплата",
+    orderAddrLockedTitle: "QR-код и адрес появятся после получения",
+    orderAddrLockedBody: "Адрес сохранится — на него можно переводить повторно.",
   },
   topupChrome: {
     // 充值说明 (USDT deposit rules notice); {min}/{fee} are filled from the selected network's policy.
