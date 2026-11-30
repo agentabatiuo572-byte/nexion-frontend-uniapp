@@ -1,6 +1,8 @@
 import { reactive } from "vue";
 import type { BankConfig, BankBeneficiary, createBankWithdrawalApi } from "@/api/bank-withdrawal-api";
 import { isAmbiguousOutcome } from "@/api/errors";
+import { isHttpReadRateLimit } from "@/lib/remote-read-failure";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { requireCryptoUuid } from "@/lib/secure-command-id";
 import { BANK_HOLDER_NAME_RE } from "@/lib/native-unicode-regex";
 import { readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
@@ -40,6 +42,7 @@ export function createBankBindingForm(api: BindingApi, identity: () => string, a
   const state = reactive({ config: null as BankConfig | null, account: "", holder: "",
     busy: false, reading: false, hasReceipt: false, phase: "details" as Phase, error: "", code: "", challengeNo: "", otpExpiresAt: 0, resendAt: 0 });
   let revision = 0;
+  let configRetryAt = 0;
   let pending: { body: BindBody; key: string; receipt: BankBeneficiary | null } | null = null;
   let receiptReference: ReceiptReference | null = null;
   let outcomeRead: Promise<void> | null = null;
@@ -69,18 +72,26 @@ export function createBankBindingForm(api: BindingApi, identity: () => string, a
   }
   function finishSaved(config: BankConfig) { forgetReceipt(); state.config = config; clearDraft(); state.phase = "saved"; state.error = ""; }
   function reset() {
+    configRetryAt = 0;
     revision++; clearDraft(); state.config = null; state.phase = "details"; state.busy = false; state.error = "";
   }
   async function load() {
-    if (state.busy || state.phase === "uncertain") return;
+    if (!protectedReadReady(accountKey()) || clock() < configRetryAt || state.busy || state.phase === "uncertain") return;
     const current = scope(); state.busy = true; state.error = "";
     const saved = savedReceipt();
     if (saved) { receiptReference = saved; state.hasReceipt = true; state.phase = "uncertain"; state.error = "unknown"; }
     try {
       const config = await api.config(); if (!current()) return;
-      state.config = config; clearOtp();
+      state.config = config; configRetryAt = 0; clearOtp();
       if (!saved && !directBankBindingAvailable(config)) state.error = config.bankRoutingVerified === true ? "unsupported" : "routingUnverified";
-    } catch { if (current()) { state.config = null; if (!saved) state.error = "load"; } }
+    } catch (cause) {
+      if (!current()) return;
+      state.config = null;
+      if (!saved) {
+        if (isHttpReadRateLimit(cause)) configRetryAt = clock() + (cause.retryAfterMs ?? 30_000);
+        state.error = "load";
+      }
+    }
     finally { if (current()) state.busy = false; }
   }
   async function sendOtp() {
@@ -142,5 +153,5 @@ export function createBankBindingForm(api: BindingApi, identity: () => string, a
     outcomeRead = read;
     return read;
   }
-  return { state, readOutcome, canContinue, canSendOtp, sendOtp, load, reset, submit };
+  return { state, readOutcome, canContinue, canSendOtp, sendOtp, load, reset, submit, configRetryNotBefore: () => configRetryAt };
 }
