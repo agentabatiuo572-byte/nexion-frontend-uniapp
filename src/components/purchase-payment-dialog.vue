@@ -42,15 +42,17 @@
           </view>
           <text class="pp-label">{{ copy.methodLabel }}</text>
           <view class="pp-opts" role="radiogroup" :aria-label="copy.methodLabel" @keydown.down.prevent="moveFocus(1)" @keydown.right.prevent="moveFocus(1)" @keydown.up.prevent="moveFocus(-1)" @keydown.left.prevent="moveFocus(-1)">
-            <view class="pp-opt" :class="{ on: s.method === 'WALLET' }" role="radio" :tabindex="s.method === 'WALLET' ? 0 : -1" :aria-checked="s.method === 'WALLET'" @click="payment.choose('WALLET')" @keydown.enter.prevent="payment.choose('WALLET')">
-              <view class="pp-opt__row">
+            <!-- The card keeps its look; the radio is the row inside it, and 「还差 X · 去充值」 is the radio's sibling with its
+                 own focus and 44px target, so activating it never selects the wallet (03 §3.5 单选行). -->
+            <view class="pp-opt" :class="{ on: s.method === 'WALLET' }" @click="payment.choose('WALLET')">
+              <view class="pp-opt__row" role="radio" :tabindex="s.method === 'WALLET' ? 0 : -1" :aria-checked="s.method === 'WALLET'" @keydown.enter.prevent="payment.choose('WALLET')">
                 <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /></svg></view>
                 <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.wallet }}</text><text class="pp-opt__h">{{ !balanceKnown ? (payment.available('HDPAY_BANK') || usdtAvailable ? copy.walletUnavailable : copy.walletUnread) : app.user.usdtBalance < 0 ? fill(copy.walletDebt, { amt: walletAmount(-app.user.usdtBalance) }) : fill(copy.walletAvailable, { amt: walletAmount(app.user.usdtBalance) }) }}</text></view>
                 <view class="pp-radio" aria-hidden="true" />
               </view>
               <view v-if="shortfall > 0" class="pp-short" @click.stop>
                 <text class="pp-short__t">{{ fill(copy.short, { amt: walletAmount(shortfall) }) }}</text>
-                <NxButton :label="copy.topup" variant="brand" size="small" @click="payment.topup(shortfall)" />
+                <NxButton :label="copy.topup" variant="text" size="small" icon="arrow-right" @click="payment.topup(shortfall)" />
               </view>
             </view>
             <!-- Unconfigured channels are hidden, never shown as unavailable. -->
@@ -628,6 +630,8 @@ function moveFocus(delta: number, choose = false) {
   // uni-app hands the handler a normalized currentTarget, not the element: start from the focused radio instead.
   const group = (document.activeElement as HTMLElement | null)?.closest('[role="radiogroup"]');
   const items = Array.from(group?.querySelectorAll<HTMLElement>('[role="radio"]:not([aria-disabled="true"])') ?? []);
+  // Arrow keys move between the radios only; on the wallet row's 去充值 (a sibling of the radio) they do nothing.
+  if (!items.includes(document.activeElement as HTMLElement)) return;
   const next = items[(items.indexOf(document.activeElement as HTMLElement) + delta + items.length) % items.length];
   next?.focus();
   if (choose && next) next.click();
@@ -847,8 +851,10 @@ onUnmounted(() => { uni.offAppHide(appHide); uni.offAppShow(appShow); if (active
 .pp-opt.on .pp-radio, .pp-tab.on .pp-radio { box-shadow: inset 0 0 0 2px var(--v5-brand); }
 .pp-opt.on .pp-radio::after, .pp-tab.on .pp-radio::after { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--v5-brand); }
 .pp-short { display: flex; align-items: center; justify-content: space-between; gap: var(--v5-space-3); margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--v5-border); }
-/* The 32px pill keeps its 44px hit area without adding visible space. */
-.pp-short :deep(.nx-button) { margin: -6px 0; flex-shrink: 0; white-space: nowrap; }
+/* 「去充值 →」 is the row's own in-row action (03 §3.5 单选行, §3.9 行内可执行的文字操作): brand text 13/18 with a trailing
+   arrow, because the helper ink falls under 4.5:1 on the selected row's brand tint (4.41:1 dark). Its 18px label line keeps
+   the 44px target through the shared text-button hit area, and stays on one line. */
+.pp-short :deep(.nx-button) { flex-shrink: 0; white-space: nowrap; }
 .pp-short__t { min-width: 0; color: var(--v5-warning-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
 /* Network picker: stacked radio rows like the method rows (design-rules Controls), name left, radio right. */
 .pp-tabs { display: grid; gap: 10px; margin-top: var(--v5-space-2); }

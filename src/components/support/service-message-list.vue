@@ -1,11 +1,9 @@
 <template>
   <view class="service-messages" :class="{ 'notification-feed--failed': failureShown && !rows.length }" :aria-busy="loading">
     <view v-if="loading && !rows.length && !failureShown" class="service-state" role="status" aria-live="polite"><text>{{ t.help.loadingMore }}</text></view>
-    <view v-if="!loading && !failed && !rows.length" class="service-state service-empty">
-      <text class="service-empty-title">{{ t.notifs.serviceEmpty }}</text>
-      <text>{{ t.notifs.serviceEmptyHint }}</text>
-      <view v-if="conversations.categoryEnabled('advisor')" class="service-button" role="button" tabindex="0" @click="go('/pages/support/chat?start=advisor')"><LiquidGlass :radius="22" /><text>{{ actions.copy.value.contact }}</text></view>
-    </view>
+    <!-- Same centred shared empty state as the notifications tab; 联系客服 is its neutral glass M entry (03 §3.1). -->
+    <EmptyState v-if="!loading && !failed && !rows.length" kind="empty-list" :title="t.notifs.serviceEmpty" :desc="t.notifs.serviceEmptyHint"
+      :cta-label="conversations.categoryEnabled('advisor') ? actions.copy.value.contact : undefined" @cta="go('/pages/support/chat?start=advisor')" />
     <ConversationSwipeRow v-for="row in rows" :key="row.key" class="service-rowgroup" :label="row.title"
       :delete-label="actions.copy.value.delete" :open="actions.openedId.value === row.key"
       :disabled="!conversations.deletionAvailable" :busy="actions.pending.value || conversations.deletingIds[row.id]"
@@ -22,7 +20,7 @@
           <text class="service-preview">{{ row.preview }}</text>
           <text class="service-time">{{ activityTime(row.ts) }}</text>
         </view>
-        <view class="service-meta"><view v-if="unreadUnavailable(row) || row.unread > 0" class="service-unread"><text>{{ unreadUnavailable(row) ? '-' : formatUnreadBadge(row.unread) }}</text></view></view>
+        <view class="service-meta"><text v-if="unreadUnavailable(row)" class="service-unread-unknown">—</text><view v-else-if="row.unread > 0" class="service-unread"><text>{{ formatUnreadBadge(row.unread) }}</text></view></view>
       </view>
     </ConversationSwipeRow>
     <!-- Nothing to show after a failed first read: one result and the one 重新加载, placed and styled like the
@@ -34,6 +32,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
+import EmptyState from "@/components/empty-state.vue";
 import ConversationSwipeRow from './conversation-swipe-row.vue';
 import { useConversationDelete } from '@/composables/use-conversation-delete';
 import { useConversations } from "@/store/conversations";
@@ -52,7 +51,9 @@ const t = useT();
 const actions = useConversationDelete();
 type ServiceKind = "advisor" | "support";
 type Row = { key: string; id: string; kind: ServiceKind; title: string; preview: string; ts: number; unread: number };
-function unreadUnavailable(row: Row) { return !Number.isSafeInteger(row.unread) || row.unread < 0 || !!(conversations.error || conversations.categoryAvailabilityStatus === "failed"); }
+// A count is unknown only when the store has lost unread authority or the row's count is malformed; a transient refresh
+// failure keeps the confirmed counts (03 §3.4), like the header and the 服务 tab, which read the same snapshot.
+function unreadUnavailable(row: Row) { return !conversations.unreadAvailable || !Number.isSafeInteger(row.unread) || row.unread < 0; }
 const loading = computed(() => conversations.loading || conversations.categoryLoading);
 const failed = computed(() => !!(conversations.error || conversations.categoryAvailabilityStatus === "failed"));
 // View only: the store clears its error when a re-read starts, so the shown failure is held until a read
@@ -94,23 +95,18 @@ function openRow(row: Row) {
 .service-row { display: flex; align-items: center; gap: 12px; min-height: 88px; box-sizing: border-box; padding: 16px 0; cursor: pointer; }
 .service-row:active { opacity: .78; }
 .service-row:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: -3px; }
-.service-button:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
 .service-avatar { position: relative; width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; color: var(--v5-ink-2); }
 .service-avatar > svg, .service-avatar > .nx-native-svg { position: relative; }
 .service-content { flex: 1; min-width: 0; }
 .service-title { display: block; color: var(--v5-ink); font-size: var(--ui-type-message-title); line-height: var(--ui-type-message-title-lh); font-weight: 500; overflow-wrap: break-word; }
 .service-time { display: block; margin-top: 5px; font-size: var(--ui-type-message-meta); line-height: var(--ui-type-message-meta-lh); color: var(--v5-ink-3); white-space: normal; overflow-wrap: break-word; }
-.service-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; margin-top: 5px; color: var(--v5-ink-2); font-size: var(--ui-type-message-preview); line-height: var(--ui-type-message-preview-lh); }
+.service-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; margin-top: 5px; color: var(--v5-ink-3); font-size: var(--ui-type-message-preview); line-height: var(--ui-type-message-preview-lh); }
 .service-meta { flex-shrink: 0; align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 8px; }
-.service-unread { flex-shrink: 0; min-width: 21px; height: 21px; padding: 0 6px; box-sizing: border-box; border-radius: var(--v5-radius-full); display: grid; place-items: center; background: var(--v5-brand); color: var(--v5-on-brand); font-size: 11px; font-weight: 600; line-height: 1; }
-.service-state { gap: 12px; padding: 16px 0; color: var(--v5-ink-3); font-size: 13px; line-height: 1.6; }
-.service-state:not(.nx-inline-recovery) { display: flex; flex-direction: column; align-items: flex-start; }
-.service-empty { padding: 32px 0; }
-.service-empty-title { color: var(--v5-ink); font-size: var(--ui-type-card-title); font-weight: var(--ui-type-card-title-weight); }
-.service-button { position: relative; min-height: 44px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 22px; color: var(--v5-brand); font-size: 13px; cursor: pointer; }
-.service-button > text { position: relative; }
-.service-avatar, .service-button { --v5-liquid-shadow: inset 0 1px 0 var(--v5-border); }
+.service-unread { flex-shrink: 0; min-width: 21px; height: 21px; padding: 0 6px; box-sizing: border-box; border-radius: var(--v5-radius-full); display: grid; place-items: center; background: var(--ui-unread-badge); color: var(--ui-unread-badge-ink); font-size: 11px; font-weight: 600; line-height: 1; }
+/* Unknown unread count: a plain auxiliary — in the badge's place, no amber fill or badge shape (01 §1.2, §1.1). */
+.service-unread-unknown { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.service-state { gap: 12px; padding: 16px 0; color: var(--v5-ink-3); font: var(--ui-type-empty-note-weight) var(--ui-type-empty-note)/var(--ui-type-empty-note-lh) var(--font-v5); text-align: center; }
+.service-state:not(.nx-inline-recovery) { display: flex; flex-direction: column; align-items: center; }
+.service-avatar { --v5-liquid-shadow: inset 0 1px 0 var(--v5-border); }
 .service-retry { align-self: center; padding: 0; border: 0; background: none; box-shadow: none; }
-.service-button:active { opacity: .78; }
-.service-button[aria-disabled="true"] { opacity: .5; }
 </style>

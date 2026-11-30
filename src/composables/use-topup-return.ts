@@ -1,0 +1,172 @@
+import { computed, nextTick, ref, watch } from "vue";
+import { onHide, onShow } from "@dcloudio/uni-app";
+import { checkTrialTopup, clearTrialTopup, markTrialTopupCheckout, readTrialTopup, trialTopupCheckoutHref } from "@/lib/trial-topup-return";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { navReplace, navTo } from "@/lib/route";
+import { returnThroughTopupHome } from "@/lib/topup-context";
+import { binarySessionReady } from "@/lib/binary-session-ready";
+import { remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { useApp } from "@/store/app";
+import { useAuth } from "@/store/auth";
+import { useDeposits } from "@/store/deposits";
+import { toast } from "@/store/ui";
+import { useT } from "@/i18n/use-t";
+import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { creditWalletPending, refreshWalletAfterCredit } from "@/lib/usdt-address-access";
+
+/**
+ * The top-up home's purchase / order / trial return: what the banner says (still short, covered, the order's countdown) and
+ * 「返回继续支付」. The home and the USDT sub-pages that carry its context (topup-context.ts) each call this from their own
+ * setup and feed `load` from onLoad, so the banner and the way back read the same on every page (TopupOrderBanner).
+ */
+export function useTopupReturn() {
+  const app = useApp();
+  const auth = useAuth();
+  const dep = useDeposits();
+  const t = useT();
+  const visible = ref(false);
+  onShow(() => { visible.value = true; });
+  onHide(() => { visible.value = false; });
+
+  const trialTopupId = ref<string | null>(null);
+  const ordinaryTopup = ref<{ orderNo: string | null; amount: number; shortfall: number | null; name: string; deadlineAt: number | null } | null>(null);
+  /** Reads the context (orderNo, amount, shortfall, name, deadline, or trialTopup) from the page's parameters. */
+  function load(param: (key: string) => string | null | undefined) {
+    trialTopupId.value = param("trialTopup") ?? null;
+    if (trialTopupId.value) return;
+    const orderNo = param("orderNo") ?? null;
+    const amount = Number(param("amount"));
+    const deadline = Number(param("deadline"));
+    const candidate = Number(param("shortfall"));
+    const shortfall = Number.isFinite(candidate) && candidate > 0 ? candidate : null;
+    if (Number.isFinite(amount) && amount > 0 && (orderNo || shortfall !== null)) {
+      ordinaryTopup.value = {
+        orderNo, amount, shortfall, name: param("name") ?? "",
+        deadlineAt: Number.isFinite(deadline) && deadline > 0 ? deadline : null,
+      };
+    }
+  }
+
+  const sessionReady = computed(() => {
+    void app.accountBindingEpoch;
+    return binarySessionReady({
+      remote: remoteApiEnabled,
+      authenticated: auth.isAuthenticated,
+      accountId: auth.accountId,
+      appAccountKey: app.accountKey,
+      sessionUserId: sessionVault.read()?.user.userId ?? null,
+    });
+  });
+  const trialReturn = computed(() => sessionReady.value ? readTrialTopup(app.accountKey, trialTopupId.value) : null);
+  const trialReview = ref<{ scope: string; amountUSD: number } | null>(null);
+  const orderTopup = computed(() => {
+    const target = trialReturn.value;
+    const review = trialReview.value;
+    if (!target) return ordinaryTopup.value;
+    return review && review.scope === trialFundingScope.value
+      ? { orderNo: null, amount: review.amountUSD, shortfall: null, name: target.productName, deadlineAt: null } : null;
+  });
+  let trialFundingRead: Promise<boolean> | null = null;
+  const returningToTrial = ref(false);
+  let forwardingTrialReturn = false;
+  const trialFundingScope = computed(() => {
+    const target = trialReturn.value;
+    return target ? `${app.accountBindingEpoch}:${target.id}` : "";
+  });
+  function refreshTrialFunding(): Promise<boolean> {
+    const target = trialReturn.value, scope = trialFundingScope.value;
+    if (!target || !scope || !visible.value || !foregroundReadAllowed()) return Promise.resolve(false);
+    if (trialFundingRead) return trialFundingRead;
+    const current = () => visible.value && scope === trialFundingScope.value && !!readTrialTopup(target.accountKey, target.id);
+    const read = Promise.all([
+      checkTrialTopup(target),
+      app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }),
+    ])
+      .then(async ([review, walletReady]) => {
+        if (!current()) return false;
+        if (review.status === "redirect") {
+          trialReview.value = null;
+          clearTrialTopup(target.accountKey, target.id);
+          await navReplace(review.href);
+          return false;
+        }
+        trialReview.value = walletReady ? { scope, amountUSD: review.amountUSD } : null;
+        return walletReady;
+      })
+      .catch(() => { if (current()) trialReview.value = null; return false; })
+      .finally(() => { if (trialFundingRead === read) trialFundingRead = null; });
+    trialFundingRead = read;
+    return read;
+  }
+  const topupNow = ref(Date.now());
+  useVisibleInterval(() => { if (orderTopup.value) topupNow.value = Date.now(); }, 1000);
+  const balanceKnown = computed(() => Number.isFinite(app.user.usdtBalance) && app.remoteFleetHasSnapshot);
+  const orderTopupLeft = computed(() => {
+    const topup = orderTopup.value;
+    if (!topup) return null;
+    if (trialReturn.value) return balanceKnown.value
+      ? Math.max(0, Math.round(topup.amount * 1_000_000) - Math.round(app.user.usdtBalance * 1_000_000)) / 1_000_000 : null;
+    return balanceKnown.value ? Math.max(0, topup.amount - app.user.usdtBalance) : topup.shortfall;
+  });
+  // With no fresh balance, a carried shortfall larger than the purchase amount includes wallet debt.
+  const shortfallPrecision = computed(() => {
+    const topup = orderTopup.value;
+    const includesDebt = balanceKnown.value ? app.user.usdtBalance < 0
+      : topup && topup.shortfall !== null && topup.shortfall > topup.amount;
+    return includesDebt ? 6 : 2;
+  });
+  const topupCovered = computed(() => orderTopupLeft.value === 0);
+  const orderCloseLeft = computed(() => {
+    const left = orderTopup.value?.deadlineAt ? Math.max(0, Math.ceil((orderTopup.value.deadlineAt - topupNow.value) / 1000)) : null;
+    return left === null ? null : `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
+  });
+  const orderFunded = computed(() => !!orderTopup.value?.orderNo && topupCovered.value);
+  const trialFunded = computed(() => !!trialReturn.value && topupCovered.value);
+  async function backToOrder() {
+    const target = trialReturn.value;
+    if (target) {
+      if (returningToTrial.value) return;
+      // From a USDT sub-page that read the return as funded, the home under it forwards, so its unload keeps the trial
+      // record (patch ND4). The home itself (or a sub-page with no home under it) judges on a fresh read of the trial
+      // quote and the wallet below, never on what it read before it was hidden (review N01).
+      if (trialFunded.value && returnThroughTopupHome(target.id)) return;
+      const scope = trialFundingScope.value;
+      returningToTrial.value = true;
+      try {
+        if (!await refreshTrialFunding() || scope !== trialFundingScope.value || !trialFunded.value) return;
+        if (!markTrialTopupCheckout(target)) {
+          toast.error(t.value.errors.txNotSavedTitle, t.value.errors.txNotSavedMsg);
+          return;
+        }
+        forwardingTrialReturn = true;
+        if (!await navReplace(trialTopupCheckoutHref(target))) forwardingTrialReturn = false;
+      } finally {
+        returningToTrial.value = false;
+      }
+      return;
+    }
+    const orderNo = orderTopup.value?.orderNo;
+    if (orderNo && orderFunded.value) void navTo(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}&pay=1`);
+  }
+  watch([trialFundingScope, visible, foregroundReadAllowed], ([scope, shown, allowed]) => {
+    if (scope && shown && allowed) void refreshTrialFunding();
+  }, { immediate: true, flush: "post" });
+  // The interval ticks synchronously when the target becomes available during account binding.
+  useVisibleInterval(() => { void nextTick(refreshTrialFunding); }, 10_000, () => !!trialFundingScope.value);
+  watch(() => dep.records.filter(record => record.status === "credited").map(record => record.depositId).join("|"),
+    () => { void refreshTrialFunding(); });
+  // A wallet read after a detected credit that failed is read again while a top-up page shows, until one succeeds
+  // (review N05); the credited toast was already shown once and is not repeated.
+  useAutoRecovery({ failed: () => creditWalletPending.value !== null && creditWalletPending.value === app.accountKey,
+    retry: refreshWalletAfterCredit, repeatMs: 30_000 });
+
+  return {
+    load, sessionReady, trialTopupId, trialReturn, orderTopup, orderTopupLeft, shortfallPrecision, topupCovered, orderCloseLeft,
+    orderFunded, trialFunded, returningToTrial, backToOrder,
+    /** True once 「返回继续支付」 has handed this trial return on to the checkout (the home then keeps its record on unload). */
+    forwarding: () => forwardingTrialReturn,
+  };
+}
+
+export type TopupReturn = ReturnType<typeof useTopupReturn>;

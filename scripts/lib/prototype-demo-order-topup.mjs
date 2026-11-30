@@ -82,7 +82,8 @@ function applyWalletStory(state, scene, order, sample, now) {
       asset: 'USDT', category: 'clawback', direction: 'OUT', amount: Number(decimal(reward)), amountExact: decimal(reward),
       presentationCode: 'rewardClawback', publicReference: null, at: now });
   }
-  if (scene === 'min-floor') fundWallet(state, due - micro('10'), order.orderNo, now);
+  // The shortfall plus the fee stays under the minimum, so the suggestion is raised to it (review R16).
+  if (scene === 'min-floor') fundWallet(state, due - max(1n, (micro(MIN) - micro(FEE)) / 2n), order.orderNo, now);
   if (scene === 'covered' && balance < due) creditDeposit(state, max(due - balance, micro(MIN) - micro(FEE)), now);
   if (scene === 'partial' && sample.depositId && balance === micro('370.5')) return;
   if (scene === 'partial') {
@@ -92,8 +93,9 @@ function applyWalletStory(state, scene, order, sample, now) {
     fundWallet(state, micro('120.5'), order.orderNo, now);
   }
   if (scene === 'below-min' && !sample.depositId) {
+    // A transfer below the same minimum the page shows (review R16).
     sample.depositId = recordDemoChainDeposit(state,
-      { network: 'BEP20', grossAmountUsdt: '20', creditedUsdt: '0', createdAt: now }).depositId;
+      { network: 'BEP20', grossAmountUsdt: decimal(micro(MIN) / 2n), creditedUsdt: '0', createdAt: now }).depositId;
   }
 }
 
@@ -172,6 +174,23 @@ export function applyDemoOrderTopupScene(url, state, now, checkoutFlow, scene) {
   sample.initialOrder = structuredClone(order);
   applyWalletStory(state, scene, order, sample, now);
   return ok({ orderNo: order.orderNo, network, name: order.productName });
+}
+
+// Preview events on the current order top-up sample (scripts/topup-flow-preview.mjs): a chain deposit that covers the
+// order, or the order paid from the wallet after it. The wallet, 「查看订单」 and the pay command then read the same story
+// (review R07).
+export function applyDemoOrderTopupEvent(state, now, event) {
+  const orderNo = state.orderTopupPreview?.orderNo;
+  const order = orderNo && state.createdOrders?.find(row => row.orderNo === orderNo);
+  if (!order || order.canonicalStatus !== 'placed') return refuse(409, 'PREVIEW_ORDER_TOPUP_NOT_PENDING');
+  const due = micro(order.amountUsdt), balance = micro(demoWalletUsdt(state));
+  if (balance < due) creditDeposit(state, max(due - balance, micro(MIN) - micro(FEE)), now);
+  if (event === 'pay') {
+    postWalletMovement(state, orderNo, 'ORDER_PURCHASE', 'purchase', 'OUT', due, now);
+    Object.assign(order, paidOrder, { paymentMethod: 'UVEL_WALLET', paymentNo: `DEMO-PAY-${orderNo}`, paidAt: now,
+      paidTotalUsdt: order.amountUsdt.toFixed(2), expiresAt: null });
+  }
+  return ok({ orderNo, event });
 }
 
 function walletOrderPayment(state, order) {

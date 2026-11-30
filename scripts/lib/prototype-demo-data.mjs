@@ -1809,6 +1809,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       const eligibleFrom=new Date((endingAt===null?now:endingAt-60_000)-day).toISOString();
       const eligibleUntil=new Date(state.taskState==='expired'?now-1000:endingAt??now+5*day).toISOString();
       data.quests.push(...weekNames.map((name,i)=>({questCode:'demo-week-'+i,name,layer:i===0?'WEEKLY_T1':'WEEKLY_T2',rewardNex:100+i*25,status:state.weekClaims?.includes(i)?'CLAIMED':state.taskState==='complete'?'CLAIMABLE':state.taskState==='claimed'?'CLAIMED':state.taskState==='expired'?'EXPIRED':i===1?'CLAIMABLE':'PENDING',category:i===2?'social':'explore',actionRoute:['/pages/earn/earn','/pages/learn/courses','/pages/team/team','/pages/me/profile'][i],instanceKey:'WEEK:demo',eligibleFrom,eligibleUntil,eligible:!['claimed','expired'].includes(state.taskState)&&!state.weekClaims?.includes(i)})));
+      // B149: claimed weekly rows carry the credited amount; the multiplier here is 1, as in the claim receipt.
+      for(const row of data.quests)if(row.layer!=='DAY_ONE'&&row.status==='CLAIMED')row.creditedRewardNex=row.rewardNex.toFixed(6);
     }
     if(state.catalogState==='sku-series'&&['account','pending'].includes(state.taskState)){
       data.quests.find(row=>row.questCode==='demo-week-0').actionRoute='/pages/store/detail?id='+demoS1VariantNo;
