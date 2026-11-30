@@ -12,7 +12,7 @@
           <view class="message-heading-row">
             <text class="message-title" :class="{ 'message-title--hidden': !headerState.title }" :aria-hidden="!headerState.title" role="heading" aria-level="1">{{ t.notifs.drawerTitle }}</text>
             <view class="message-subtitle" role="status"><view v-if="center.unreadAvailable && center.totalUnread" class="message-status-dot" aria-hidden="true" /><text>{{ unreadLabel }}</text></view>
-            <NxButton v-if="canManageNotifications && notifs.unread > 0" class="message-mark-all" variant="text" size="small" :label="t.notifs.markAll" :disabled="markingAll || clearingRead" :tabindex="headerState.title && !markingAll && !clearingRead ? 0 : -1" @click="markAll"><text>{{ actionCopy.markAllShort }}</text></NxButton>
+            <NxButton v-if="canManageNotifications && notifs.unread > 0" class="message-mark-all" variant="text" size="small" :label="t.notifs.markAll" :busy="markingAll" :busy-label="t.wallet.processing" :disabled="clearingRead" :tabindex="headerState.title && !markingAll && !clearingRead ? 0 : -1" @click="markAll"><text>{{ actionCopy.markAllShort }}</text></NxButton>
           </view>
         </view>
       </view>
