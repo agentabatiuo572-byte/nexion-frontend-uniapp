@@ -329,7 +329,7 @@ const remoteOrdersResolved = ref(false);
 const commerceOrdersUnavailable = ref(false);
 const genesisOrdersUnavailable = ref(false);
 const remoteOrderAvailability = computed(() => orderSourceAvailability({
-  commerce: !commerceOrdersUnavailable.value,
+  commerce: !commerceOrdersUnavailable.value && !orders.remoteListDenied,
   genesis: !genesisOrdersUnavailable.value,
 }));
 const orderPanels = computed(() => orderListPanels({
