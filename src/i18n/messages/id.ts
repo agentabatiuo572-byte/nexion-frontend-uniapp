@@ -5831,6 +5831,7 @@ export const id: Messages = {
     netLoadFailed: "Info jaringan belum bisa dimuat",
     autoRetry: "Mencoba lagi otomatis",
     closedDesc: "Anda bisa top up pakai kartu bank dulu.",
+    closedDescNoBank: "Hubungi layanan pelanggan untuk mengetahui kapan dibuka kembali.",
     gateTitle: "Konfirmasi jaringan top up",
     gateWrongNet: "Jaringan atau aset salah: dana tidak dijamin masuk atau kembali",
     gateBelowMin: "Di bawah minimum tidak masuk otomatis",

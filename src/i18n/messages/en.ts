@@ -5601,6 +5601,7 @@ openSeaErrorPool: {
     netLoadFailed: "Network info can't be loaded right now",
     autoRetry: "Retrying automatically",
     closedDesc: "You can top up with a bank card for now.",
+    closedDescNoBank: "Contact support to find out when it reopens.",
     gateTitle: "Confirm deposit network",
     gateWrongNet: "Wrong network or asset: credit or recovery not guaranteed",
     gateBelowMin: "Deposits below the minimum aren't credited automatically",

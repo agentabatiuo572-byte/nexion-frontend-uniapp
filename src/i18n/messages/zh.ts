@@ -5510,6 +5510,7 @@ openSeaErrorPool: {
     netLoadFailed: "网络信息暂时无法加载",
     autoRetry: "正在自动重试",
     closedDesc: "可以先用银行卡充值。",
+    closedDescNoBank: "可以联系客服了解开放时间。",
     gateTitle: "确认充值网络",
     gateWrongNet: "转错网络或币种，无法保证入账或找回",
     gateBelowMin: "单笔低于最低充值额，不会自动到账",

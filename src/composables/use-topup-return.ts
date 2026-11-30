@@ -3,6 +3,7 @@ import { onHide, onShow } from "@dcloudio/uni-app";
 import { checkTrialTopup, clearTrialTopup, markTrialTopupCheckout, readTrialTopup, trialTopupCheckoutHref } from "@/lib/trial-topup-return";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { navReplace, navTo } from "@/lib/route";
+import { returnThroughTopupHome } from "@/lib/topup-context";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { useApp } from "@/store/app";
@@ -124,6 +125,8 @@ export function useTopupReturn() {
     const target = trialReturn.value;
     if (target) {
       if (!trialFunded.value || returningToTrial.value) return;
+      // From a USDT sub-page the home under it forwards, so its unload keeps the trial record (patch ND4).
+      if (returnThroughTopupHome()) return;
       const scope = trialFundingScope.value;
       returningToTrial.value = true;
       try {

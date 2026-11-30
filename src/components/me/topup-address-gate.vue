@@ -5,11 +5,11 @@
   warning; the address stays valid: neutral); the consent checkbox; the solid 「获取充值地址」 and the text 「取消」.
   Everything is driven by props: checked (v-model:checked) enables the primary, busy spins it and locks the checkbox and
   取消 (mask and back stay shut), unknown adds the status line 「暂时无法确认地址」 and renames the primary 「重新获取」.
-  submit fires only with the box ticked (checked again at the entry); the caller sends the request.
+  submit fires only with the box ticked and the facts read (checked again at the entry); the caller sends the request.
 -->
 <template>
   <NxNoticeDialog class="topup-gate" :open="open" :title="t.topupFlow.gateTitle" :primary="unknown ? t.topupFlow.getAgain : t.topupFlow.getAddr"
-    :secondary="t.ui.cancel" icon="none" focus-title :busy="busy" :disabled="!checked" :primary-describedby="consentId"
+    :secondary="t.ui.cancel" icon="none" focus-title :busy="busy" :disabled="!checked || factsReady === false" :primary-describedby="consentId"
     @primary="submit" @secondary="emit('cancel')">
     <view class="topup-gate__body">
       <view class="topup-gate__obj">
@@ -39,12 +39,14 @@ import { useT } from "@/i18n/use-t";
 import { chainName, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
 
 const props = defineProps<{ open: boolean; network: UsdtDepositNetwork; minDeposit: string | number | null; fee: string | number | null;
-  confirmations: number | null; checked: boolean; busy?: boolean; unknown?: boolean }>();
+  confirmations: number | null; checked: boolean; busy?: boolean; unknown?: boolean;
+  /** false while the network's current facts are unread or being re-read: the primary stays disabled (review R02). */
+  factsReady?: boolean }>();
 const emit = defineEmits<{ (event: "update:checked", value: boolean): void; (event: "submit"): void; (event: "cancel"): void }>();
 const t = useT();
 const consentId = `topup-gate-consent-${getCurrentInstance()?.uid}`;
 function submit() {
-  if (props.checked && !props.busy) emit("submit");
+  if (props.checked && !props.busy && props.factsReady !== false) emit("submit");
 }
 </script>
 <style scoped>

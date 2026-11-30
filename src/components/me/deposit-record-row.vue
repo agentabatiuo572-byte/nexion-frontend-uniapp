@@ -17,7 +17,7 @@
       <view v-if="note"><text class="dep-row__note">{{ note }}</text></view>
     </view>
     <view class="dep-row__side">
-      <text class="dep-row__amt" :class="{ 'dep-row__amt--credited': record.status === 'credited' }">{{ record.status === "credited" ? "+" : "" }}{{ amount }}</text>
+      <text class="dep-row__amt" :class="{ 'dep-row__amt--credited': record.status === 'credited' }" :aria-label="amountLabel">{{ record.status === "credited" ? "+" : "" }}{{ amount }}</text>
       <text v-if="state" class="dep-row__state" :class="`dep-row__state--${stateTone}`">{{ state }}</text>
     </view>
     <view v-if="isDust" class="dep-row__foot">
@@ -58,13 +58,17 @@ const title = computed(() => {
   return titles[props.record.channel];
 });
 const isRiskHold = computed(() => props.record.status === "reorg_investigating" || props.record.status === "provider_conflict_hold");
-const isDust = computed(() => props.record.status === "dust_hold");
+// Only a real DUST_HOLD is below the minimum; a REVIEW_HOLD shares the uncredited state but keeps its own review note and
+// support wording (review R04).
+const isDust = computed(() => props.record.status === "dust_hold" && !props.record.reviewHold);
 const isInFlight = computed(() => props.record.status === "detected" || props.record.status === "confirming");
 const amount = computed(() => {
   const r = props.record;
   const value = r.status === "reorg_reversed" || isRiskHold.value || r.creditedUsdt > 0 ? r.creditedUsdt : r.grossAmountUsdt;
   return formatTruncatedAmount("grossExact" in r ? (value === r.creditedUsdt ? r.creditedExact : r.grossExact) : value);
 });
+// The list writes the unit once in its header; a screen reader still hears it on every row (03 §3.6.1; review R11).
+const amountLabel = computed(() => `${props.record.status === "credited" ? "+" : ""}${amount.value}\u00A0USDT`);
 const state = computed(() => {
   const tc = t.value.topupChrome;
   const s = props.record.status;
@@ -74,7 +78,7 @@ const state = computed(() => {
   if (s === "credited") return tc.depositCredited;
   if (s === "returned") return tc.depositReturned;
   if (isInFlight.value) return t.value.topupFlow.confirming;
-  if (isDust.value) return t.value.topupFlow.notCredited;
+  if (props.record.status === "dust_hold") return t.value.topupFlow.notCredited;
   return "";
 });
 const stateTone = computed(() => {

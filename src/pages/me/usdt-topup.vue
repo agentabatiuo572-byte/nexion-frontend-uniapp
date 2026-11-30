@@ -15,8 +15,9 @@
       <TopupOrderBanner :state="topupReturn" />
 
       <view v-if="closed" class="usdt-net-closed">
-        <NxResultHead tone="neutral" icon="ban" :title="t.topupChrome.railsClosedTitle" :description="t.topupFlow.closedDesc">
-          <NxButton class="usdt-net-closed__link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" />
+        <NxResultHead tone="neutral" icon="ban" :title="t.topupChrome.railsClosedTitle" :description="bankAvailable ? t.topupFlow.closedDesc : t.topupFlow.closedDescNoBank">
+          <!-- With the bank card off too the bar is the one 联系客服 exit (review R13); 返回继续支付 holding the bar keeps it here. -->
+          <NxButton v-if="bankAvailable || orderFunded || trialFunded" class="usdt-net-closed__link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" />
         </NxResultHead>
       </view>
 
@@ -62,9 +63,9 @@
       </view>
     </view>
 
-    <TopupAddressGate v-if="gatePolicy" :open="gateOpen" :network="gatePolicy.network" :min-deposit="gatePolicy.minDepositUsdtExact"
-      :fee="gatePolicy.feeUsdtExact" :confirmations="gatePolicy.confirmations" v-model:checked="gateChecked" :busy="gateBusy" :unknown="gateUnknown"
-      @submit="submitGate" @cancel="closeGate" />
+    <TopupAddressGate v-if="gatePolicy" :open="gateOpen" :network="gatePolicy.network" :min-deposit="gateFactsFailed ? null : gatePolicy.minDepositUsdtExact"
+      :fee="gateFactsFailed ? null : gatePolicy.feeUsdtExact" :confirmations="gateFactsFailed ? null : gatePolicy.confirmations" :facts-ready="!gateFactsFailed"
+      v-model:checked="gateChecked" :busy="gateBusy" :unknown="gateUnknown" @submit="submitGate" @cancel="closeGate" />
 
     <template #pageFixed>
       <!-- Balance covers the order or the trial purchase: the home's 「返回继续支付」, as on the address page (04.0 悬浮按钮). -->
@@ -100,7 +101,7 @@ import type { CregisNetworkPolicy } from "@/api/cregis-deposit-api";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { chainName, netFeeText, usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
 import { navTo } from "@/lib/route";
-import { handOffAddressReply, readAddressConsent, requestDepositAddress, type AddressConsentRow } from "@/lib/usdt-address-access";
+import { depositFactsKey, handOffAddressReply, readAddressConsent, requestDepositAddress, type AddressConsentRow } from "@/lib/usdt-address-access";
 import { openTopupBank, topupContextQuery, withTopupContext } from "@/lib/topup-context";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
 import { useApp } from "@/store/app";
@@ -189,11 +190,39 @@ const gateChecked = ref(false);
 const gateBusy = ref(false);
 const gateUnknown = ref(false);
 let gateRun = 0;
+// The facts the user ticked against (最低充值、手续费、确认数). Before the request the network's current policy is read
+// again: changed facts replace the shown ones and the box must be ticked again; unread facts keep the primary disabled
+// while the read recovers by itself (review R02).
+let gateFacts: string | null = null;
+const gateFactsFailed = ref(false);
+const policyFacts = (policy: Policy | null) => policy ? depositFactsKey(policy.minDepositUsdtExact, policy.feeUsdtExact, policy.confirmations) : null;
 function closeGate() {
   gateRun++;
   gateOpen.value = false;
   gateBusy.value = false;
+  gateFactsFailed.value = false;
 }
+async function recheckGateFacts(): Promise<"same" | "changed" | "failed"> {
+  const account = app.accountKey;
+  let rows: CregisNetworkPolicy[];
+  try {
+    rows = await cregisDepositApi.policy();
+  } catch {
+    gateFactsFailed.value = true;
+    return "failed";
+  }
+  if (account !== app.accountKey) return "failed";
+  policies.value = rows.filter((row): row is Policy => usdtDepositNetwork(row.network) !== null);
+  policyState.value = "ready";
+  gateFactsFailed.value = false;
+  const next = policyFacts(gatePolicy.value);
+  if (next === gateFacts) return "same";
+  // A network the policy no longer opens closes the confirm (watch below); other changes ask for a new tick.
+  gateFacts = next;
+  gateChecked.value = false;
+  return "changed";
+}
+useAutoRecovery({ failed: () => gateOpen.value && !gateBusy.value && gateFactsFailed.value, retry: recheckGateFacts, repeatMs: 30_000 });
 // Another account's choice never stays open, and a network the policy no longer lists takes its confirm with it: the
 // user picks again, and no address is fetched for another network in its place.
 watch(() => app.accountKey, closeGate);
@@ -210,16 +239,24 @@ function pick(network: UsdtDepositNetwork) {
   gateNetwork.value = network;
   gateChecked.value = false;
   gateUnknown.value = false;
+  gateFactsFailed.value = false;
+  gateFacts = policyFacts(gatePolicy.value);
   gateOpen.value = true;
 }
 // The first address request for this account and network, sent only from here and only for the network shown.
 async function submitGate() {
   const network = gatePolicy.value?.network;
-  if (!network || !gateChecked.value || gateBusy.value) return;
+  if (!network || !gateChecked.value || gateBusy.value || gateFactsFailed.value) return;
   const run = ++gateRun;
   const account = app.accountKey;
   gateBusy.value = true;
   gateUnknown.value = false;
+  const facts = await recheckGateFacts();
+  if (run !== gateRun) return;
+  if (facts !== "same") {
+    gateBusy.value = false;
+    return;
+  }
   const reply = await requestDepositAddress(account, network);
   if (run !== gateRun) return;
   gateBusy.value = false;

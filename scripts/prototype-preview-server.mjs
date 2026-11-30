@@ -24,7 +24,7 @@ import { recordDemoTaskCancellation } from './lib/prototype-demo-auxiliary.mjs';
 import { createMeEntryDotsFixture } from './lib/me-entry-dots-fixture.mjs';
 import { createAuthDemo, demoAuthorizePrefix } from './lib/prototype-demo-auth.mjs';
 import { demoTradeinRecovery, tradeinRecoveryStates } from './lib/prototype-demo-tradein-recovery.mjs';
-import { applyDemoOrderTopupScene, demoOrderTopupResponse } from './lib/prototype-demo-order-topup.mjs';
+import { applyDemoOrderTopupEvent, applyDemoOrderTopupScene, demoOrderTopupResponse } from './lib/prototype-demo-order-topup.mjs';
 import { demoRankSalaryCommand, isRankSalaryCommand } from './lib/prototype-demo-rank-salary.mjs';
 import { createTrialLifecyclePreview } from './lib/trial-lifecycle-preview-fixture.mjs';
 const root=path.resolve(process.env.DEMO_BUILD_ROOT||path.join(import.meta.dirname,'../dist/build/h5'));
@@ -481,6 +481,11 @@ const server=http.createServer(async(req,res)=>{
             state.orderTopupState=scene;
             state.orderTopupPreview=result?.body.data??null;
           }
+        }
+        // API-only (scripts/topup-flow-preview.mjs): the current order sample gets a covering deposit, or is then paid.
+        if(['credit','pay'].includes(update.orderTopupEvent)){
+          const result=applyDemoOrderTopupEvent(state,Date.now(),update.orderTopupEvent);
+          if(result.status!==200)orderTopupFailure={status:result.status,message:result.body.message};
         }
       }
       const supportReadbackState=selectedSupportAccount(url)?.supportReadbackState??'missing';

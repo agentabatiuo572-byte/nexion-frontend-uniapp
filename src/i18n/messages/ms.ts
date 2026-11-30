@@ -5831,6 +5831,7 @@ export const ms: Messages = {
     netLoadFailed: "Maklumat rangkaian tidak dapat dimuatkan buat sementara",
     autoRetry: "Mencuba semula secara automatik",
     closedDesc: "Anda boleh tambah nilai dengan kad bank dahulu.",
+    closedDescNoBank: "Hubungi khidmat pelanggan untuk mengetahui bila dibuka semula.",
     gateTitle: "Sahkan rangkaian deposit",
     gateWrongNet: "Rangkaian atau aset salah: kredit atau pemulihan tidak dijamin",
     gateBelowMin: "Di bawah minimum tidak dikreditkan secara automatik",

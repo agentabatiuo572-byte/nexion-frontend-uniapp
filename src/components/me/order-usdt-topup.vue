@@ -130,9 +130,9 @@
       </template>
     </template>
 
-    <TopupAddressGate :open="gateOpen" :network="network" :min-deposit="policy?.minDepositUsdtExact ?? read?.minDepositUsdt ?? null"
-      :fee="policy?.feeUsdtExact ?? read?.depositFeeUsdt ?? null" :confirmations="policy?.confirmations ?? null" v-model:checked="gateChecked"
-      :busy="gateBusy" :unknown="gateUnknown" @submit="submitGate" @cancel="closeGate" />
+    <TopupAddressGate :open="gateOpen" :network="network" :min-deposit="read?.minDepositUsdt ?? policy?.minDepositUsdtExact ?? null"
+      :fee="read?.depositFeeUsdt ?? policy?.feeUsdtExact ?? null" :confirmations="policyFailed ? null : policy?.confirmations ?? null" :facts-ready="gateFactsReady"
+      v-model:checked="gateChecked" :busy="gateBusy" :unknown="gateUnknown" @submit="submitGate" @cancel="closeGate" />
     <DepositRulesDialog :open="rulesOpen" :policy="policy" :networks="openNetworks" @confirm="rulesOpen = false" @close="rulesOpen = false" @support="supportFromRules" />
   </view>
 </template>
@@ -166,7 +166,7 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { hasUsdt, orderTopupPayable, usdtUnits } from "@/lib/order-usdt-topup";
-import { readAddressConsent, requestDepositAddress, toastCreditedDeposits, type AddressConsent, type AddressReply } from "@/lib/usdt-address-access";
+import { announceCreditedDeposits, depositFactsKey, readAddressConsent, requestDepositAddress, type AddressConsent, type AddressReply } from "@/lib/usdt-address-access";
 import type { OrderTopupIntent, OrderTopupNetwork, OrderUsdtTopupRead } from "@/api/purchase-payment-api";
 
 const props = defineProps<{ orderNo: string; network: OrderTopupNetwork; name: string; visible: boolean }>();
@@ -209,7 +209,11 @@ const gateChecked = ref(false);
 const gateBusy = ref(false);
 const gateUnknown = ref(false);
 let gateRun = 0;
+// The facts the user ticked against; re-read before the request (review R02).
+let gateFacts: string | null = null;
 let creditedSeen: Set<string> | null = null;
+// A deposit on this network after the order was placed is confirming: the order is read about every 10 s (review R05).
+let confirmingSeen = false;
 function closeGate() {
   gateRun++;
   gateOpen.value = false;
@@ -280,10 +284,13 @@ function refresh(): Promise<void> {
       orderTopupPayable(facts) ? refreshHistory() : undefined,
     ]);
 
+    // The agreed network's address and the read-only policy together (review R03): a policy that no longer opens this
+    // network takes the QR down; a paused reply reads the policy again.
     async function refreshAddress() {
-      const reply = await requestDepositAddress(account, network);
+      const [reply] = await Promise.all([requestDepositAddress(account, network), loadPolicy()]);
       if (!current() || !orderTopupPayable(facts)) return;
-      address.value = addressView(reply);
+      address.value = networkClosed.value ? { state: "paused", address: "" } : addressView(reply);
+      if (reply.kind === "paused") void loadPolicy();
     }
 
     async function refreshHistory() {
@@ -302,8 +309,9 @@ function refresh(): Promise<void> {
         // one read make one); what was already credited at the first read never toasts.
         const creditedNow = mine.filter(row => row.status === "CREDITED");
         const seen = creditedSeen;
-        if (seen) toastCreditedDeposits(t.value, creditedNow.filter(row => !seen.has(row.depositId)).map(row => row.creditedUsdtExact ?? row.creditedUsdt));
+        if (seen) announceCreditedDeposits(t.value, creditedNow.filter(row => !seen.has(row.depositId)).map(row => row.creditedUsdtExact ?? row.creditedUsdt));
         creditedSeen = new Set(creditedNow.map(row => row.depositId));
+        confirmingSeen = mine.some(row => row.status === "CONFIRMING");
         latest.value = credited ? credited.creditedUsdtExact ?? String(credited.creditedUsdt) : null;
         dust.value = held ? held.grossAmountUsdtExact ?? String(held.grossAmountUsdt) : null;
         historyFailed.value = false;
@@ -316,7 +324,8 @@ function refresh(): Promise<void> {
     inFlight = null;
     // Before the device has agreed nothing reads the address, so the 准备中 pace only applies once it has.
     const preparing = view.value === "waiting" && agreed.value && address.value.state === "preparing";
-    nextReadAt = Date.now() + (preparing ? 5_000 + Math.random() * 5_000 : 30_000 + Math.random() * 15_000);
+    nextReadAt = Date.now() + (preparing ? 5_000 + Math.random() * 5_000
+      : confirmingSeen && view.value === "waiting" ? 10_000 : 30_000 + Math.random() * 15_000);
     if (deadline.value !== null && Date.now() >= deadline.value && deadlineReadAt !== deadline.value) tick();
   });
   return inFlight;
@@ -335,6 +344,7 @@ watch([() => app.accountKey, () => app.accountBindingEpoch, () => props.orderNo,
   latest.value = dust.value = null;
   placedAt = undefined;
   creditedSeen = null;
+  confirmingSeen = false;
   closeGate();
   readConsent();
   deadlineReadAt = null;
@@ -490,18 +500,28 @@ const policy = computed(() => policies.value.find((row) => row.enabled && row.ne
 const openNetworks = computed(() => policies.value.filter((row) => row.enabled).map((row) => row.network));
 const policyFailed = ref(false);
 let policyReading = false;
+// Read once the page shows, with every read of the agreed network's address (R03) and before the first request (R02).
+const networkClosed = computed(() => !policyFailed.value && policies.value.length > 0 && !policy.value);
 async function loadPolicy(): Promise<void> {
   if (!readingAllowed() || policyReading) return;
+  const run = generation;
   policyReading = true;
   try {
-    policies.value = await cregisDepositApi.policy();
+    const rows = await cregisDepositApi.policy();
+    if (run !== generation || !readingAllowed()) return;
+    policies.value = rows;
     policyFailed.value = false;
   } catch {
-    policyFailed.value = true;
+    if (run === generation) policyFailed.value = true;
   } finally {
     policyReading = false;
   }
 }
+// The confirm's facts: the order read's minimum and fee (fresh with each order read), the policy's confirmations; any of
+// them unknown keeps the primary disabled while the reads recover by themselves.
+const gateFactsKey = computed(() => policyFailed.value ? null
+  : depositFactsKey(read.value?.minDepositUsdt ?? policy.value?.minDepositUsdtExact, read.value?.depositFeeUsdt ?? policy.value?.feeUsdtExact, policy.value?.confirmations));
+const gateFactsReady = computed(() => gateFactsKey.value !== null);
 watch(readingAllowed, (allowed) => { if (allowed && !policies.value.length) void loadPolicy(); }, { immediate: true });
 useAutoRecovery({ failed: () => readingAllowed() && !policyReading && policyFailed.value, retry: loadPolicy, active, repeatMs: 30_000 });
 
@@ -510,13 +530,36 @@ function openGate() {
   if (view.value !== "waiting") return;
   gateChecked.value = false;
   gateUnknown.value = false;
+  gateFacts = gateFactsKey.value;
   gateOpen.value = true;
 }
 async function submitGate() {
-  if (!gateChecked.value || gateBusy.value || view.value !== "waiting") return;
+  if (!gateChecked.value || gateBusy.value || view.value !== "waiting" || !gateFactsReady.value) return;
   const run = ++gateRun;
   gateBusy.value = true;
   gateUnknown.value = false;
+  // Read the order again before the first request (review R01): one already in flight may predate the tap, so a fresh read
+  // follows it; the network's policy is read with it (R02).
+  if (inFlight) await inFlight;
+  await Promise.all([refresh(), loadPolicy()]);
+  if (run !== gateRun) return;
+  const r = read.value;
+  if (!readingAllowed() || view.value !== "waiting" || !r || !orderTopupPayable(r) || !hasUsdt(r.shortfallUsdt)) {
+    // The order's latest state takes over (paid, closed, covered, another payment, deadline, unreadable): no request.
+    closeGate();
+    return;
+  }
+  if (!gateFactsReady.value) {
+    gateBusy.value = false;
+    return;
+  }
+  if (gateFactsKey.value !== gateFacts) {
+    // New minimum, fee or confirmations: show them and ask for a new tick.
+    gateFacts = gateFactsKey.value;
+    gateChecked.value = false;
+    gateBusy.value = false;
+    return;
+  }
   const reply = await requestDepositAddress(app.accountKey, props.network);
   if (run !== gateRun) return;
   gateBusy.value = false;

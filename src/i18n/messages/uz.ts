@@ -5831,6 +5831,7 @@ export const uz: Messages = {
     netLoadFailed: "Tarmoq maʼlumotlarini vaqtincha yuklab boʻlmaydi",
     autoRetry: "Avtomatik qayta urinilmoqda",
     closedDesc: "Hozircha bank kartasi bilan toʻldirishingiz mumkin.",
+    closedDescNoBank: "Qachon qayta ochilishini qoʻllab-quvvatlash xizmatidan bilib oling.",
     gateTitle: "Toʻldirish tarmogʻini tasdiqlang",
     gateWrongNet: "Tarmoq yoki aktiv xato boʻlsa, tushishi yoki qaytarilishi kafolatlanmaydi",
     gateBelowMin: "Eng kam summadan past boʻlsa, avtomatik tushmaydi",

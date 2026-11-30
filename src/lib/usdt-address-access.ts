@@ -2,7 +2,8 @@ import { cregisDepositApi } from "@/api/runtime";
 import type { CregisAddress } from "@/api/cregis-deposit-api";
 import { ApiError } from "@/api/errors";
 import { readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
-import { formatTruncatedAmount } from "@/lib/amount-display";
+import { formatGroupedAmount } from "@/lib/amount-display";
+import { useApp } from "@/store/app";
 import { fmt } from "@/i18n/format";
 import type { Messages } from "@/i18n/messages/en";
 import { toast } from "@/store/ui";
@@ -69,10 +70,33 @@ export function takeAddressReply(accountKey: string, network: UsdtDepositNetwork
   return taken && taken.accountKey === accountKey && taken.network === network && Date.now() - taken.at < 60_000 ? taken.reply : null;
 }
 
-/** One success toast for the deposits that turned credited since the last read (several in one read make one toast). */
-export function toastCreditedDeposits(t: Messages, amounts: (string | number)[]): void {
+/**
+ * The confirm's three facts (最低充值、手续费、确认数) as one comparable value, numbers compared as numbers ("5" = "5.00");
+ * null while any is unknown, which keeps the confirm from submitting (review R02).
+ */
+export function depositFactsKey(min: string | number | null | undefined, fee: string | number | null | undefined,
+  confirmations: number | null | undefined): string | null {
+  if (min == null || fee == null || confirmations == null) return null;
+  return `${Number(min)}|${Number(fee)}|${confirmations}`;
+}
+
+/**
+ * A deposit turned credited since the last read: refresh the wallet (the shared fleet read), so the purchase banner and
+ * 「返回继续支付」 on the top-up pages turn covered without waiting for another page's read (patch ND3).
+ */
+export function refreshWalletAfterCredit(): void {
+  const app = useApp();
+  void app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }).catch(() => false);
+}
+
+/**
+ * One success toast for the deposits that turned credited since the last read (several in one read make one toast). A
+ * single one names the exact credited amount (03 §3.5.1: amounts in full), then the wallet is read again.
+ */
+export function announceCreditedDeposits(t: Messages, amounts: (string | number)[]): void {
   if (amounts.length === 0) return;
   toast.success(amounts.length === 1
-    ? fmt(t.topupFlow.creditedToast, { amt: formatTruncatedAmount(amounts[0]) })
+    ? fmt(t.topupFlow.creditedToast, { amt: formatGroupedAmount(amounts[0], "full") })
     : fmt(t.topupFlow.creditedToastMany, { n: amounts.length }));
+  refreshWalletAfterCredit();
 }

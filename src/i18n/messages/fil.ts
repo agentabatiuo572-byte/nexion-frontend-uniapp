@@ -5831,6 +5831,7 @@ export const fil: Messages = {
     netLoadFailed: "Pansamantalang hindi ma-load ang impormasyon ng network",
     autoRetry: "Awtomatikong sinusubukan muli",
     closedDesc: "Puwede ka munang mag-top up gamit ang card ng bangko.",
+    closedDescNoBank: "Makipag-ugnayan sa support para malaman kung kailan ito magbubukas ulit.",
     gateTitle: "Kumpirmahin ang network",
     gateWrongNet: "Maling network o asset: walang garantiyang papasok o mababawi",
     gateBelowMin: "Hindi awtomatikong papasok ang mas mababa sa minimum",

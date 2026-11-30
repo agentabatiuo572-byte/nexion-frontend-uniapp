@@ -5504,6 +5504,7 @@ openSeaErrorPool: {
     netLoadFailed: "Tạm thời không tải được thông tin mạng",
     autoRetry: "Đang tự động thử lại",
     closedDesc: "Bạn có thể nạp bằng thẻ ngân hàng trước.",
+    closedDescNoBank: "Liên hệ CSKH để biết khi nào mở lại.",
     gateTitle: "Xác nhận mạng nạp",
     gateWrongNet: "Sai mạng hoặc sai loại tiền: không đảm bảo ghi nhận hay hoàn lại",
     gateBelowMin: "Dưới mức tối thiểu không tự động ghi nhận",

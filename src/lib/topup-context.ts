@@ -35,9 +35,9 @@ export function previousRouteIs(route: string): boolean {
   return routes[routes.length - 2] === route;
 }
 
-let pendingChannel: "bank" | null = null;
-/** The home reads this on show: a sub-page asked it to open the bank channel. */
-export function takePendingTopupChannel(): "bank" | null {
+let pendingChannel: "bank" | "pay" | null = null;
+/** The home reads this on show: a sub-page asked it to open the bank channel, or to run its own 「返回继续支付」. */
+export function takePendingTopupChannel(): "bank" | "pay" | null {
   const channel = pendingChannel;
   pendingChannel = null;
   return channel;
@@ -56,4 +56,19 @@ export function openTopupBank(context: string): void {
     return;
   }
   void navReplace(withTopupContext("/pages/me/wallet-topup", context, "channel=bank"));
+}
+
+/**
+ * A trial 「返回继续支付」 from a USDT sub-page goes back to the top-up home under it and lets the home forward to the
+ * checkout itself (patch ND4): the home replaces itself with the checkout and marks the return as forwarded, so its
+ * APP-PLUS unload keeps the trial record. False when no home is under this page (the caller forwards directly; a
+ * sub-page clears nothing on unload).
+ */
+export function returnThroughTopupHome(): boolean {
+  const routes = stackRoutes();
+  const home = routes.lastIndexOf("pages/me/wallet-topup");
+  if (home < 0 || home === routes.length - 1) return false;
+  pendingChannel = "pay";
+  uni.navigateBack({ delta: routes.length - 1 - home, fail: () => { pendingChannel = null; } });
+  return true;
 }

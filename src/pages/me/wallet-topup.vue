@@ -77,7 +77,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from "vue";
+import { ref, computed, watch, nextTick } from "vue";
 import { onBackPress, onHide, onLoad, onReady, onShow, onUnload } from "@dcloudio/uni-app";
 import { takeNavigationParameters, navTo, navBack } from "@/lib/route";
 import { clearTrialTopup } from "@/lib/trial-topup-return";
@@ -173,7 +173,12 @@ const homeContext = ref("");
 let usdtOnReady = false;
 onReady(() => { if (usdtOnReady && !orderNet.value) openUsdt(); });
 // A USDT sub-page's 改用银行卡支付 comes back here and opens the bank channel.
-onShow(() => { if (takePendingTopupChannel() === 'bank' && !orderNet.value && !bankHidden.value) openBank(); });
+onShow(() => {
+  const pending = takePendingTopupChannel();
+  if (pending === 'bank' && !orderNet.value && !bankHidden.value) openBank();
+  // A trial 「返回继续支付」 from a USDT sub-page: this page forwards to the checkout itself, so its unload keeps the record.
+  if (pending === 'pay') void nextTick(backToOrder);
+});
 const backHeld = useDialogBackHeld();
 onBackPress((event) => {
   if (event.from !== "backbutton" || backHeld(event)) return false;

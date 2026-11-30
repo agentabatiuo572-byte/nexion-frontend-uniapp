@@ -36,6 +36,7 @@ import { isTransientReadFailure } from "@/lib/remote-read-failure";
 import { chainDepositRecords, type DepositListRecord } from "@/lib/deposit-records";
 import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { useApp } from "@/store/app";
+import { refreshWalletAfterCredit } from "@/lib/usdt-address-access";
 import { useAuth } from "@/store/auth";
 import { useDeposits } from "@/store/deposits";
 import { useT } from "@/i18n/use-t";
@@ -61,6 +62,9 @@ let generation = 0;
 let nextPollAt = 0;
 let pageVisible = true;
 let pollTimer: ReturnType<typeof setInterval> | undefined;
+// Credited on-chain deposits seen by this list (null until the first read): a newly credited one refreshes the wallet, so
+// the purchase banner and 「返回继续支付」 turn covered (patch ND3).
+let creditedSeen: Set<string> | null = null;
 async function refreshChain(): Promise<void> {
   if (!fundsServerEnabled || !sessionReady.value || !pageVisible || chainReading.value) return;
   const run = generation;
@@ -72,6 +76,9 @@ async function refreshChain(): Promise<void> {
     chainLoaded.value = true;
     chainFailed.value = false;
     chainRecords.value = rows;
+    const credited = rows.filter((row) => row.status === "credited").map((row) => row.depositId);
+    if (creditedSeen && credited.some((id) => !creditedSeen!.has(id))) refreshWalletAfterCredit();
+    creditedSeen = new Set(credited);
     nextPollAt = Date.now() + 30_000 + Math.floor(Math.random() * 15_001);
   } catch (cause) {
     if (!current()) return;
@@ -102,6 +109,7 @@ watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([rea
   if (!fundsServerEnabled) return;
   generation++;
   chainReading.value = false;
+  creditedSeen = null;
   chainRecords.value = [];
   chainLoaded.value = false;
   chainFailed.value = false;
