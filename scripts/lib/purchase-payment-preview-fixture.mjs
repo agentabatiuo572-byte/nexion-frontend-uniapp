@@ -4,7 +4,7 @@
 // reply for an unknown order; no payment is created anywhere.
 import {demoAccountOrders,demoAssignablePurchaseSlots,demoCapacityReplacementSource,demoFixture,demoFleetFacts,demoHasAccountOrder,demoOrderDelivery,demoOrderPaymentDeadline,demoPaidOrderDelivery,demoProducts,demoReplacementSourceCheck,demoTimedOutOrder,paymentWindow,addDemoPaymentQuotaHold,removeDemoPaymentQuotaHold,requireDemoExternalPaymentQuota,requireDemoExternalOrderGate,requireDemoPurchase,requireDemoQuoteStock,reserveDemoPaymentQuotaHold} from './prototype-demo-data.mjs';
 import {demoPurchasingAccountId,previewAccountId} from './prototype-demo-identity.mjs';
-import {demoPaymentIntentMissing,demoPaymentScenario} from './prototype-demo-payment-mode.mjs';
+import {demoPaymentIntentMissing,demoPaymentScenario,purchaseRoutesPublished} from './prototype-demo-payment-mode.mjs';
 import {trialPurchaseDevice,trialPurchaseOptionsEnabled,wireTrialQuote} from './prototype-demo-trial.mjs';
 
 export const previewPurchaseCashier = new URL('/__demo/purchase-cashier/', 'https://api.hdpayadmin.com');
@@ -39,8 +39,6 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
   // publishes the route only after its first quote or create refusal, as a client holding an older policy would meet it.
   const purchaseTopupKinds = ['TRIAL_CONVERT', 'TRADE_IN', 'CAPACITY_KEEP'];
   // "create-409" quotes as usual and refuses the create, as when the server's switch turns on between quote and create.
-  const purchaseRoutesPublished = () => state.purchaseTopupState === 'on'
-    || ['stale', 'create-409'].includes(state.purchaseTopupState) && state.purchaseTopupStaleRefused === true;
   const purchaseUsdt = (kind, method, create = false) => (['on', 'stale'].includes(state.purchaseTopupState) || create && state.purchaseTopupState === 'create-409')
     && purchaseTopupKinds.includes(kind) && ['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20'].includes(method);
   const purchaseTopupRefusal = () => { state.purchaseTopupStaleRefused = true; return refused(409, 'PURCHASE_USDT_USE_TOPUP'); };
@@ -409,7 +407,7 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
     }
     if (path === `${base}-policy` && method === 'GET') return {status: 200, message: 'OK', data: {version: 3,
       ...(orderTopupEnabled() ? {orderPayUsdtRoute: 'WALLET_TOPUP'} : {}),
-      ...(purchaseRoutesPublished() ? {purchaseUsdtRoutes: Object.fromEntries(purchaseTopupKinds.map(kind => [kind, 'WALLET_TOPUP']))} : {}),
+      ...(purchaseRoutesPublished(state) ? {purchaseUsdtRoutes: Object.fromEntries(purchaseTopupKinds.map(kind => [kind, 'WALLET_TOPUP']))} : {}),
       channels: paymentMethods.map(paymentMethod => ({paymentMethod, configured: configured(paymentMethod)}))}};
     if (path === `${base}-quotes` && method === 'POST') {
       if (!ownsPayments) return refused(404, 'PURCHASE_PAYMENT_QUOTE_NOT_FOUND');

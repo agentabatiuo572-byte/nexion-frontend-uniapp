@@ -759,6 +759,7 @@ async function refreshTrialDue(expected: PurchasePaymentContext, method: Purchas
   state.loading = false;
   if (check === 'abandoned') { finish(null); return false; }
   if (check === 'changed') { state.notice = 'changed'; return false; }
+  state.amount = topupAmount();
   return true;
 }
 /** The shortfall against the current wallet balance, as the wallet row's 去充值 shows it; null while the balance is unread. */
