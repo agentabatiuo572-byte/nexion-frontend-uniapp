@@ -5460,6 +5460,7 @@ openSeaErrorPool: {
     openFailedCopied: "Không mở được {channel} — đã sao chép lời mời, hãy dán vào đó",
     schemeCopied: "Đã sao chép lời mời — mở {channel} rồi dán để gửi",
     noCodeYet: "Mã mời của bạn đang được chuẩn bị — thử lại sau ít phút",
+    codeRetrying: "Chưa tải được mã mời, đang thử lại.",
     linkUnavailable: "Chưa thể tải link mời — hãy kiểm tra kết nối rồi thử lại",
     copyFailed: "Sao chép thất bại — vui lòng thử lại",
     shareText: "Mình đang dùng UVEL để tham gia nhiệm vụ tính toán AI. Đăng ký qua liên kết của mình để nhận quà chào mừng ${usd} + {nex} UVT → {link}",

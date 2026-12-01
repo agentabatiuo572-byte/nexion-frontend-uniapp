@@ -5787,6 +5787,7 @@ export const id: Messages = {
     openFailedCopied: "{channel} gagal dibuka — teks undangan disalin, tempel di sana",
     schemeCopied: "Teks undangan disalin — buka {channel} lalu tempel untuk mengirim",
     noCodeYet: "Kode undangan Anda sedang disiapkan — coba lagi sebentar lagi",
+    codeRetrying: "Kode undangan gagal dimuat, sedang mencoba lagi.",
     linkUnavailable: "Tautan undangan tidak tersedia — periksa koneksi, lalu coba lagi",
     copyFailed: "Gagal menyalin — coba lagi",
     shareText: "Saya ikut tugas komputasi AI di UVEL. Daftar lewat tautan saya untuk dapat hadiah selamat datang ${usd} + {nex} UVT → {link}",

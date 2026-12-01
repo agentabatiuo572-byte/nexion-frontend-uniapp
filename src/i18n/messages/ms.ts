@@ -5787,6 +5787,7 @@ export const ms: Messages = {
     openFailedCopied: "Gagal membuka {channel} — teks jemputan disalin, tampal di sana",
     schemeCopied: "Teks jemputan disalin — buka {channel} dan tampal untuk hantar",
     noCodeYet: "Kod jemputan anda sedang disediakan — cuba lagi sebentar",
+    codeRetrying: "Kod jemputan gagal dimuatkan, sedang mencuba semula.",
     linkUnavailable: "Pautan jemputan tidak tersedia — semak sambungan anda dan cuba lagi",
     copyFailed: "Gagal disalin — cuba lagi",
     shareText: "Saya menggunakan UVEL untuk menyertai tugasan pengkomputeran AI. Daftar dengan pautan saya untuk mendapat hadiah alu-aluan ${usd} + {nex} UVT → {link}",

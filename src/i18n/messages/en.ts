@@ -5555,6 +5555,7 @@ openSeaErrorPool: {
     openFailedCopied: "Couldn't open {channel} — invite text copied, paste it there",
     schemeCopied: "Invite text copied — open {channel} and paste to send",
     noCodeYet: "Your invite code is being prepared — try again shortly",
+    codeRetrying: "Couldn't load your invite code. Retrying.",
     linkUnavailable: "Invite link unavailable — check your connection and try again",
     copyFailed: "Copy failed — try again",
     shareText: "I'm using UVEL to take part in AI compute tasks. Sign up with my link to get a ${usd} + {nex} UVT welcome gift → {link}",

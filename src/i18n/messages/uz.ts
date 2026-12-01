@@ -5787,6 +5787,7 @@ export const uz: Messages = {
     openFailedCopied: "Ilova ({channel}) ochilmadi — taklif matni nusxalandi, uni oʻsha yerga joylang",
     schemeCopied: "Taklif matni nusxalandi — ilovani ({channel}) ochib, joylang",
     noCodeYet: "Taklif kodingiz tayyorlanmoqda — birozdan keyin urining",
+    codeRetrying: "Taklif kodi yuklanmadi, qayta urinilmoqda.",
     linkUnavailable: "Taklif havolasi mavjud emas — internetni tekshirib, qayta urining",
     copyFailed: "Nusxalab boʻlmadi — qayta urining",
     shareText: "Men UVEL orqali AI hisoblash vazifalarida qatnashyapman. Havolam orqali roʻyxatdan oʻting va ${usd} + {nex} UVT xush kelibsiz sovgʻasini oling → {link}",

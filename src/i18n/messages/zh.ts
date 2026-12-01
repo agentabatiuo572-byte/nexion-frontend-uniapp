@@ -5464,6 +5464,7 @@ openSeaErrorPool: {
     openFailedCopied: "未能打开 {channel},邀请文案已复制,粘贴即可发送",
     schemeCopied: "邀请文案已复制,打开 {channel} 粘贴发送",
     noCodeYet: "邀请码生成中,请稍后再试",
+    codeRetrying: "邀请码暂时无法加载，正在重试",
     linkUnavailable: "邀请链接暂不可用，请检查网络后重试",
     copyFailed: "复制失败,请重试",
     shareText: "我在用 UVEL 参与 AI 算力任务。用我的链接注册，可领 ${usd} + {nex} UVT 新人礼 → {link}",

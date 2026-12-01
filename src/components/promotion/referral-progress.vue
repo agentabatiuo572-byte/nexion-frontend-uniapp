@@ -68,9 +68,8 @@ const visibility=useDataVisibility();
 const copy=computed(()=>teamRedesignCopy(locale.code)),expandedActivity=ref<string|null>(null);
 const termsActivity=ref<PublicPromotion|null>(null);
 const referralRewards=useReferralReward();
-const inviteWaitCopy={zh:'邀请码暂时无法加载，正在重试',en:"Couldn't load your invite code. Retrying.",vi:'Chưa tải được mã mời, đang thử lại.',id:'Kode undangan gagal dimuat, sedang mencoba lagi.',ms:'Kod jemputan gagal dimuatkan, sedang mencuba semula.',fil:'Hindi ma-load ang invite code, sinusubukang muli.',ru:'Не удалось загрузить код приглашения, пробуем снова.',kk:'Шақыру коды жүктелмеді, қайта әрекет жасалуда.',uz:'Taklif kodi yuklanmadi, qayta urinilmoqda.'};
 const inviteWaitText=computed(()=>props.shareReady ? '' : referralRewards.codeReadDenied ? t.value.rewards.readDenied
-  : referralRewards.transientFailure ? inviteWaitCopy[uiLocale(locale.code)] : referralRewards.loading ? t.value.share.noCodeYet : t.value.share.linkUnavailable);
+  : referralRewards.transientFailure ? t.value.share.codeRetrying : referralRewards.loading ? t.value.share.noCodeYet : t.value.share.linkUnavailable);
 const inviteSheetOpen = computed(() => !!expandedActivity.value || !!termsActivity.value);
 defineExpose({ inviteSheetOpen });
 // A short end-date chip from the activity's own window.
