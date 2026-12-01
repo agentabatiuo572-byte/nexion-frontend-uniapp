@@ -29,7 +29,7 @@
         <view class="trial-read-skeleton__body" aria-hidden="true" />
         <text class="nx-sr-only">{{ lifecycle.loading }}</text>
       </view>
-      <EmptyState v-else-if="authorityScreenUnavailable" kind="recoverable-error" page :title="lifecycle.pageUnavailable" :cta-label="t.ui.reload" :cta-busy="freeTrial.authorityStatus === 'loading'" @cta="freeTrial.refreshRemote(false, undefined, true)" />
+      <EmptyState v-else-if="authorityScreenUnavailable" kind="recoverable-error" page :title="trialStateDeniedText || lifecycle.pageUnavailable" :cta-label="t.ui.reload" :cta-busy="freeTrial.authorityStatus === 'loading'" @cta="freeTrial.refreshRemote(false, undefined, true)" />
 
       <!-- ═══ active / grace — running cycle ═══ -->
       <view v-else-if="isActiveCycle" class="trial-state" :class="{ 'trial-state--grace': isGrace }">
@@ -411,6 +411,9 @@ provide(TRIAL_PAYMENT_CARD_KEY, () => {
   return pageVisible.value && !authorityScreenUnavailable.value && original?.kind === "EXTERNAL" ? original.paymentNo : null;
 });
 const hasScopedOptions = computed(() => purchaseClaim.value !== null && purchaseClaim.value === trialOptions.claimNo);
+// The trial state read was refused (R4): the page result says so instead of "page unavailable".
+const trialStateDeniedText = computed(() => freeTrial.stateAccess.status === "denied"
+  ? geoPolicyUserMessage(freeTrial.stateAccess.cause, t.value.geoPolicy) || t.value.rewards.readDenied : "");
 const purchaseOptionsView = computed(() => hasScopedOptions.value ? trialOptions.current : { status: "idle" as const, options: [] });
 const devicePickerOptions = computed(() => purchaseOptionsView.value.options.map(option => {
   if (option.imageUrl || productCatalogState.status !== "ready") return option;
@@ -652,6 +655,9 @@ const barNote = computed(() => {
         : trialPurchaseReasonMessage(t.value, only.reasonCode) ?? detail.value.optionUnavailable;
     }
     if (waitingForReselection.value) return "";
+    // A refused options read (R4) is a result, not a load that retries by itself.
+    const optionsAccess = trialOptions.current.access;
+    if (purchaseOptionsFailed.value && optionsAccess.status === "denied") return geoPolicyUserMessage(optionsAccess.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
     if (purchaseOptionsFailed.value) return detail.value.listFailed;
     if (purchaseOptionsView.value.status === "not-convertible") return detail.value.optionUnavailable;
     if (noBuyableDevices.value) return isGrace.value ? detail.value.noneBuyableGrace : detail.value.noneBuyable;

@@ -5803,6 +5803,7 @@ export const fil: Messages = {
     openFailedCopied: "Hindi mabuksan ang {channel} — nakopya ang text ng imbita, i-paste mo roon",
     schemeCopied: "Nakopya ang text ng imbita — buksan ang {channel} at i-paste para ipadala",
     noCodeYet: "Inihahanda pa ang code ng imbita mo — subukan ulit mamaya",
+    codeRetrying: "Hindi ma-load ang invite code, sinusubukang muli.",
     linkUnavailable: "Hindi available ang link ng imbita — suriin ang koneksyon at subukan ulit",
     copyFailed: "Hindi nakopya — subukan ulit",
     shareText: "Gumagamit ako ng UVEL para sumali sa AI compute tasks. Mag-sign up gamit ang link ko para makakuha ng ${usd} + {nex} UVT na regalo sa pagsali → {link}",
