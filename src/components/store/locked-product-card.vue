@@ -43,9 +43,9 @@
 
       <!-- Card footer: the notify action is a text action (03 §3.1 P-67 .nx-card-action), kept on the solid card. -->
       <view v-if="detailsOpen" class="nx-card-footer locked-card__footer">
-        <view class="nx-card-action locked-card__notify" role="button" tabindex="0" :aria-pressed="serverSubscribed" :aria-disabled="notifyBusy || notificationStatus === 'loading'" :aria-busy="notifyBusy || notificationStatus === 'loading'" :aria-label="t.store.lockedNotifyMe" @click.stop="handleNotify">
+        <view class="nx-card-action locked-card__notify" role="button" tabindex="0" :aria-pressed="serverSubscribed" :aria-disabled="notifyBusy || notificationStatus !== 'ready'" :aria-busy="notifyBusy || notificationStatus === 'loading'" :aria-label="t.store.lockedNotifyMe" @click.stop="handleNotify">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="serverSubscribed ? 'm5 12 4 4L19 6' : 'M18 8A6 6 0 1 0 6 8c0 7-3 9-3 9h18s-3-2-3-9'" /><path v-if="!serverSubscribed" d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
-          <text>{{ notifyBusy ? t.store.coLoading : t.store.lockedNotifyMe }}</text>
+          <text>{{ notifyBusy ? t.store.coLoading : notificationDenialLabel || t.store.lockedNotifyMe }}</text>
         </view>
       </view>
     </view>
@@ -59,14 +59,20 @@ import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
 import { fmt } from "@/i18n/format";
 import { toast } from "@/store/ui";
-import { productNotificationApi, remoteApiEnabled } from "@/api/runtime";
+import { apiClient, productNotificationApi, remoteApiEnabled } from "@/api/runtime";
 import { useApp } from "@/store/app";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
-import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
+import { subscribeRuntimeRevision } from "@/api/order-api";
 import { useLoopsInView } from "@/composables/use-loops-in-view";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useScrollGrowProgress, PROGRESS_GROW_TRANSITION } from "@/composables/use-scroll-grow-progress";
 import { productCopy, specText } from "@/lib/product-copy";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { registerPageRecovery } from "@/lib/active-page-refresh";
+import { onHide, onShow } from "@/composables/use-tab-page-lifecycle";
 
 const props = defineProps<{ product: Product }>();
 const app = useApp();
@@ -86,6 +92,14 @@ const detailsOpen = ref(false);
 const notifyBusy = ref(false);
 const serverSubscribed = ref(false);
 const notificationStatus = ref<"idle" | "loading" | "ready" | "error">("idle");
+const notificationDenied = ref<GeoPolicyErrorKind | "unknown" | null>(null);
+const notificationRetryable = ref(false);
+const notificationRetryNotBefore = () => apiClient.readCooldownUntil?.(`/api/store/notifications/${encodeURIComponent(props.product.id)}`) ?? 0;
+const notificationDenialLabel = computed(() => {
+  if (notificationDenied.value === "unknown") return t.value.rewards.readDenied;
+  if (notificationDenied.value === "unavailable") return t.value.bankBinding.regionUnavailable;
+  return notificationDenied.value ? t.value.geoPolicy[notificationDenied.value] : "";
+});
 let notificationEpoch = 0;
 let notificationMounted = true;
 let lastToggleAt = 0;
@@ -105,43 +119,67 @@ const { elRef: cardRef, inView: cardInView } = useScrollGrowProgress({ threshold
 const auroraLoop = useLoopsInView(".locked-card__aurora");
 const auroraRef = auroraLoop.elRef;
 
-function requestIsCurrent(scope: ReturnType<typeof captureAccountScope>, epoch: number, accountKey: string, runScope: RuntimeRevisionScope, productNo: string): boolean {
+function requestIsCurrent(scope: ReturnType<typeof captureAccountScope>, epoch: number, accountKey: string, productNo: string): boolean {
   return notificationMounted
     && epoch === notificationEpoch
     && isCurrentAccountScope(scope)
     && String(app.accountKey) === accountKey
-    && props.product.id === productNo
-    && isCurrentRuntimeRevision(runScope);
+    && props.product.id === productNo;
 }
 
-async function reloadNotificationState(): Promise<void> {
-  if (notifyBusy.value || notificationStatus.value === "loading") return;
+async function reloadNotificationState(recoverDenied = false): Promise<boolean> {
+  if (!protectedReadReady(app.accountKey) || !foregroundReadAllowed() || (notificationDenied.value && !recoverDenied)
+    || Date.now() < notificationRetryNotBefore() || notifyBusy.value || notificationStatus.value === "loading") return false;
   const epoch = ++notificationEpoch;
   const scope = captureAccountScope();
-  const runScope = captureRuntimeRevision();
   const accountKey = scope.accountKey;
   const productNo = props.product.id;
   notificationStatus.value = "loading";
   try {
     const result = await productNotificationApi.status(productNo);
-    if (!requestIsCurrent(scope, epoch, accountKey, runScope, productNo)) return;
+    if (!requestIsCurrent(scope, epoch, accountKey, productNo)) return false;
     if (result.serverCanonical && result.productNo === productNo) {
       serverSubscribed.value = result.subscribed;
       notificationStatus.value = "ready";
+      notificationDenied.value = null;
+      notificationRetryable.value = false;
+      return true;
     } else {
       notificationStatus.value = "error";
     }
-  } catch {
-    if (requestIsCurrent(scope, epoch, accountKey, runScope, productNo)) notificationStatus.value = "error";
+  } catch (cause) {
+    if (requestIsCurrent(scope, epoch, accountKey, productNo)) {
+      if (isReadAuthorizationDenial(cause)) notificationDenied.value = geoPolicyErrorKind(cause) ?? "unknown";
+      notificationRetryable.value = !notificationDenied.value && isTransientReadFailure(cause);
+      if (!notificationRetryable.value) serverSubscribed.value = false;
+      notificationStatus.value = "error";
+    }
   }
+  return false;
 }
 
 useAutoRecovery({
   active: () => cardInView.value || detailsOpen.value,
-  failed: () => notificationStatus.value === "error",
+  failed: () => notificationRetryable.value && notificationStatus.value !== "loading",
   retry: reloadNotificationState,
+  retryNotBefore: notificationRetryNotBefore,
   repeatMs: 30_000,
   quiet: false,
+});
+let releaseNotificationRead = () => {};
+onShow(() => {
+  releaseNotificationRead();
+  releaseNotificationRead = registerPageRecovery({
+    failed: () => !!notificationDenied.value && (cardInView.value || detailsOpen.value),
+    pending: () => false,
+    quiet: () => false,
+    retry: () => reloadNotificationState(true),
+  });
+  if (notificationDenied.value && (cardInView.value || detailsOpen.value)) void reloadNotificationState(true);
+});
+onHide(() => releaseNotificationRead());
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && (cardInView.value || detailsOpen.value) && !notificationRetryable.value) void reloadNotificationState(true);
 });
 
 async function handleNotify() {
@@ -151,7 +189,6 @@ async function handleNotify() {
     return;
   }
   const scope = captureAccountScope();
-  const runScope = captureRuntimeRevision();
   const accountKey = scope.accountKey;
   const productNo = props.product.id;
   // A mutation also advances the local request epoch so an older GET (or a
@@ -163,7 +200,7 @@ async function handleNotify() {
     const result = nextSubscribed
       ? await productNotificationApi.subscribe(productNo)
       : await productNotificationApi.unsubscribe(productNo);
-    if (!requestIsCurrent(scope, epoch, accountKey, runScope, productNo)) return;
+    if (!requestIsCurrent(scope, epoch, accountKey, productNo)) return;
     if (result.serverCanonical && result.productNo === productNo && result.subscribed === nextSubscribed) {
       serverSubscribed.value = nextSubscribed;
       if (nextSubscribed) toast.success(fmt(t.value.store.notifyToast, { name: (props.product.name) }));
@@ -171,12 +208,12 @@ async function handleNotify() {
       toast.error(t.value.authOtp.errorServiceUnavailable);
     }
   } catch {
-    if (!requestIsCurrent(scope, epoch, accountKey, runScope, productNo)) return;
+    if (!requestIsCurrent(scope, epoch, accountKey, productNo)) return;
     // A failed request is not a subscription. Keep the CTA available for a
     // retry and avoid claiming success from stale UI state.
     toast.error(t.value.authOtp.errorServiceUnavailable);
   } finally {
-    if (requestIsCurrent(scope, epoch, accountKey, runScope, productNo)) notifyBusy.value = false;
+    if (requestIsCurrent(scope, epoch, accountKey, productNo)) notifyBusy.value = false;
   }
 }
 
@@ -185,16 +222,21 @@ function resetNotificationState() {
   // next GET is fenced by the new account scope/epoch before it may restore it.
   notificationEpoch += 1;
   serverSubscribed.value = false;
+  notificationDenied.value = null;
+  notificationRetryable.value = false;
   notifyBusy.value = false;
   notificationStatus.value = "idle";
 }
-watch(() => String(app.accountKey), resetNotificationState, { flush: "sync" });
+watch([() => app.accountKey, () => app.accountBindingEpoch], resetNotificationState, { flush: "sync" });
 watch(() => props.product.id, resetNotificationState, { flush: "sync" });
 watch([cardInView, notificationStatus], ([visible, status]) => {
   if (visible && status === "idle") void reloadNotificationState();
 }, { immediate: true });
-const stopRuntime = subscribeRuntimeRevision(resetNotificationState);
+const stopRuntime = subscribeRuntimeRevision((_scope, reason) => {
+  if (reason === "authority") resetNotificationState();
+});
 onUnmounted(() => {
+  releaseNotificationRead();
   stopRuntime();
   notificationMounted = false;
   notificationEpoch += 1;
@@ -204,7 +246,7 @@ function toggleDetails() {
   if (now - lastToggleAt < 120) return;
   lastToggleAt = now;
   detailsOpen.value = !detailsOpen.value;
-  if (detailsOpen.value && notificationStatus.value === "idle") void reloadNotificationState();
+  if (detailsOpen.value && !notificationRetryable.value) void reloadNotificationState();
 }
 
 // A solid content card (01 §1.1.2): surface fill, the default surface radius; light adds the light shadow (scoped CSS).

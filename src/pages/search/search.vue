@@ -123,9 +123,11 @@ import { deviceName, deviceGpuLabel } from "@/lib/device-copy";
 import { deviceE3Api, remoteApiEnabled } from "@/api/runtime";
 import type { SupportFaq } from "@/domain/support";
 import { readPublishedFaqs } from "@/store/published-content";
+import { isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { productCatalogState, productCatalogPresentation, refreshProductCatalog } from "@/store/product-catalog";
 import { bindPageVisibilityRefresh, createPageVisibilityRefresh } from "@/lib/page-visibility-refresh";
-import { runPassiveTabRead } from "@/lib/passive-tab-read";
+import { passiveTabReadScope, runPassiveTabRead } from "@/lib/passive-tab-read";
+import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import { searchStakingRateSummary } from "@/lib/search-staking-rate";
 import { resolveSearchResultState, type SearchRemoteStatus } from "@/lib/search-source-state";
 import { beginNavigationAttempt, completeNavigationAttempt } from "@/lib/navigation-attempt";
@@ -157,25 +159,45 @@ const publishedFaqs = ref<SupportFaq[]>([]);
 const publishedFaqStatus = ref<SearchRemoteStatus>("idle");
 const tradeinSearchEnabled = ref(false);
 const searchReading = ref(false);
-useAutoRecovery({ failed: () => remoteApiEnabled && !searchReading.value && [productCatalogState.status, network.remoteStatus, app.remoteFleetStatus, publishedFaqStatus.value].includes("error"), retry: retrySearchSources });
+const faqRetryable = ref(false);
+let faqRetryAt = 0;
+let faqDisplayScope = "";
+useAutoRecovery({ failed: () => remoteApiEnabled && !searchReading.value && [network.remoteStatus, app.remoteFleetStatus].includes("error"), retry: retrySearchSources });
+useAutoRecovery({ failed: () => faqRetryable.value && publishedFaqStatus.value !== "loading",
+  retry: () => refreshPublishedFaqs(true), retryNotBefore: () => faqRetryAt, repeatMs: 30_000,
+  repeatWhile: () => !hasVisiblePullRefresh() });
 let publishedFaqReadEpoch = 0;
 
 async function refreshPublishedFaqs(force = false): Promise<void> {
+  const scope = passiveTabReadScope(false);
+  if (scope !== faqDisplayScope) {
+    publishedFaqs.value = [];
+    faqDisplayScope = scope;
+    faqRetryAt = 0;
+    faqRetryable.value = false;
+  }
+  if (Date.now() < faqRetryAt) return;
   const readEpoch = ++publishedFaqReadEpoch;
   const accountKey = app.accountKey;
   const accountEpoch = app.accountBindingEpoch;
   const language = locale.code;
   const isCurrent = () => readEpoch === publishedFaqReadEpoch && accountKey === app.accountKey
-    && accountEpoch === app.accountBindingEpoch && language === locale.code;
-  publishedFaqs.value = [];
+    && accountEpoch === app.accountBindingEpoch && language === locale.code && scope === passiveTabReadScope(false);
   publishedFaqStatus.value = "loading";
   try {
     const items = await readPublishedFaqs(serverLanguage(language), isCurrent, force);
     if (!isCurrent()) return;
     publishedFaqs.value = items;
     publishedFaqStatus.value = "ready";
-  } catch {
-    if (isCurrent()) publishedFaqStatus.value = "error";
+    faqRetryAt = 0;
+    faqRetryable.value = false;
+  } catch (cause) {
+    if (isCurrent()) {
+      publishedFaqStatus.value = "error";
+      faqRetryAt = readRateLimitDeadline(cause);
+      faqRetryable.value = isTransientReadFailure(cause);
+      if (!faqRetryable.value) publishedFaqs.value = [];
+    }
   }
 }
 
@@ -188,7 +210,7 @@ async function refreshTradeinSearchAvailability(isCurrent: () => boolean): Promi
   }
 }
 
-async function refreshSearchSources(force = false, forceFaqs = false): Promise<void> {
+async function refreshSearchSources(force = false, includeFaqs = true): Promise<void> {
   if (!remoteApiEnabled) return;
   const readEpoch = ++searchSourceReadEpoch;
   tradeinSearchEnabled.value = false;
@@ -203,7 +225,7 @@ async function refreshSearchSources(force = false, forceFaqs = false): Promise<v
     await refreshProductCatalog(force);
     if (!isCurrent()) return;
     await Promise.allSettled([
-      refreshPublishedFaqs(forceFaqs), network.refreshCanonicalNetwork(),
+      includeFaqs ? refreshPublishedFaqs(force) : undefined, network.refreshCanonicalNetwork(),
       force ? app.refreshRemoteFleet() : app.ensureRemoteFleet(), staking.syncRemote(),
       refreshTradeinSearchAvailability(isCurrent),
     ]);
@@ -220,7 +242,7 @@ bindPageVisibilityRefresh(searchVisibility, {
 watch([() => String(app.accountKey), () => app.accountBindingEpoch, () => locale.code], () => refreshSearchSources(true));
 
 function retrySearchSources() {
-  return refreshSearchSources(true, true);
+  return refreshSearchSources(true, false);
 }
 
 const devices = computed(() => !remoteApiEnabled

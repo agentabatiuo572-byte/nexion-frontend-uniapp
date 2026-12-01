@@ -95,7 +95,7 @@ import { useQuest } from "@/store/quest";
 import { meEntryLocalDay, useMeEntrySeen, type SeenOrders } from "@/store/me-entry-seen";
 import { hasNewMeOrders, isShownInventoryDevice, latestMeOrders, meMissionFacts } from "@/lib/me-entry-facts";
 import { readMeReceiptSummary, meReceiptSummaryRetryNotBefore } from "@/lib/me-receipt-summary";
-import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { useLocaleStore } from "@/store/locale";
 import { trialReservesSlotNow, useFreeTrial } from "@/store/free-trial";
 import { useSecurity } from "@/store/security";
@@ -115,7 +115,7 @@ import { useTheme } from "@/store/theme";
 import { useBills } from "@/store/bills";
 import { useMarket } from "@/store/market";
 import { confirm as uiConfirm, toast } from "@/store/ui";
-import { accountApi, authApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { accountApi, apiClient, authApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import type { SecurityState } from "@/api/contracts";
 import { subscribeRuntimeRevision } from "@/api/order-api";
 import { binarySessionReady } from "@/lib/binary-session-ready";
@@ -180,6 +180,8 @@ const commission = useCommission();
 const market = useMarket();
 const themePickerOpen = ref(false);
 const remoteSecurity = ref<SecurityState | null>(null);
+const securityReadRetryable = ref(false);
+const securityRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/app/security") ?? 0;
 const remoteOrdersLoading = ref(false);
 
 const remoteOrdersHasRead = ref(false);
@@ -525,6 +527,18 @@ useAutoRecovery({
   retryNotBefore: paymentPassword.displayRetryNotBefore,
   pullManagedByPage: true,
 });
+useAutoRecovery({
+  active: () => entryRead.ready.value,
+  failed: () => profile.profileRetryable,
+  retry: () => profile.refreshAvatar(),
+  retryNotBefore: profile.profileRetryNotBefore,
+});
+useAutoRecovery({
+  active: () => entryRead.ready.value,
+  failed: () => securityReadRetryable.value,
+  retry: () => refreshRemoteSecurity(true),
+  retryNotBefore: securityRetryNotBefore,
+});
 
 useAutoRecovery({
   active: () => entryRead.ready.value,
@@ -533,12 +547,12 @@ useAutoRecovery({
   retryNotBefore: bills.summaryRetryNotBefore,
 });
 
-async function refreshRemoteSecurity() {
+async function refreshRemoteSecurity(fresh = false) {
   if (!remoteApiEnabled || !remoteMeActive.value || !binarySessionReady({
     remote: remoteApiEnabled, authenticated: auth.isAuthenticated,
     accountId: auth.accountId, appAccountKey: app.accountKey,
     sessionUserId: sessionVault.read()?.user.userId ?? null,
-  })) return;
+  }) || Date.now() < securityRetryNotBefore()) return;
   const request = ++remoteSecurityRequest;
   const accountKey = app.accountKey;
   const binding = app.accountBindingEpoch;
@@ -547,11 +561,14 @@ async function refreshRemoteSecurity() {
   const current = () => remoteMeActive.value && request === remoteSecurityRequest
     && accountKey === app.accountKey && binding === app.accountBindingEpoch && isCurrentAccountScope(scope) && readScope === passiveTabReadScope();
   try {
-    const snapshot = await runPassiveTabRead('security-overview', () => accountApi.securityOverview());
+    const snapshot = await runPassiveTabRead('security-overview', () => accountApi.securityOverview(), undefined, undefined, fresh ? 0 : undefined);
     if (!current()) return;
     remoteSecurity.value = snapshot;
-  } catch {
-    if (current()) remoteSecurity.value = null;
+    securityReadRetryable.value = false;
+  } catch (cause) {
+    if (!current()) return;
+    securityReadRetryable.value = isTransientReadFailure(cause);
+    if (!securityReadRetryable.value) remoteSecurity.value = null;
   }
 }
 
@@ -559,7 +576,8 @@ async function refreshRemoteMe(explicit = false) {
   if (!remoteApiEnabled || !remoteMeActive.value || !foregroundReadAllowed()) return;
   await settleRemoteMeLoaders([
     ...(protectedReadReady(app.accountKey) ? [
-      ["profile-avatar", () => profile.ensureAvatar()],
+      ["profile-avatar", () => profile.profileRetryable ? undefined
+        : explicit || profile.profileDenied ? profile.refreshRemoteProfile(true) : profile.ensureAvatar()],
       ["home", () => app.homeTruthStatus === "error" ? undefined : app.ensureHomeTruth()],
       ["commission", () => commission.eventsStatus === "error" ? undefined : commission.ensureCanonicalEvents()],
       ["withdrawals", () => app.remoteWithdrawalListStatus === "error" ? undefined : runPassiveTabRead('withdrawals', () => app.refreshRemoteWithdrawalList())],
@@ -575,7 +593,7 @@ async function refreshRemoteMe(explicit = false) {
       ["orders", () => explicit ? undefined : refreshRemoteOrders(true)],
       ["missions", () => missionReadFailed.value ? undefined : refreshMissionDots(explicit)],
       ["receipt-summary", () => receiptSummaryFailed.value ? undefined : refreshReceiptDots()],
-      ["security", refreshRemoteSecurity],
+      ["security", () => securityReadRetryable.value ? undefined : refreshRemoteSecurity(explicit)],
       ["notifications", () => runPassiveTabRead('notifications', () => notifications.refreshRemote(), undefined, () => notifications.hasRemoteSnapshot && !notifications.loading && !notifications.readError)],
       ["conversations", () => conversations.readReady() ? runPassiveTabRead(
         'conversations', () => conversations.refresh(), { owner: conversations.scopeInvalidated },
@@ -595,6 +613,7 @@ async function refreshRemoteMe(explicit = false) {
 watch([() => app.accountKey, () => app.accountBindingEpoch, () => auth.accountId, () => auth.isAuthenticated], () => {
   remoteSecurityRequest += 1;
   remoteSecurity.value = null;
+  securityReadRetryable.value = false;
   remoteOrdersHasRead.value = false;
   remoteOrdersLoading.value = false;
   remoteOrdersRequest += 1;
@@ -641,6 +660,8 @@ watch([remoteMeActive, foregroundReadAllowed], ([active, allowed], [, wasAllowed
     void refreshVisibleMe();
   } else if (remoteApiEnabled && protectedReadReady(app.accountKey)) {
     void refreshPaymentPassword(true);
+    if (!securityReadRetryable.value) void refreshRemoteSecurity(true);
+    if (profile.profileDenied) void profile.refreshRemoteProfile(true).catch(() => {});
     if (!orders.remoteListDenied && !orders.remoteListFailed) void refreshRemoteOrders(true).catch(() => {});
     if (!missionReadFailed.value) void refreshMissionDots();
     if (!receiptSummaryFailed.value) void refreshReceiptDots().catch(() => {});

@@ -28,6 +28,7 @@
             :key="k"
             :label="w.notifKinds[k]"
             :value="prefs.remoteReady ? prefs.notifPrefs[k] : null"
+            :locked="!prefs.canWrite"
             :unknown-label="w.notifUnknown"
             :last="i === notifKinds.length - 1"
             @toggle="saveNotificationPreference(k)"
@@ -38,7 +39,7 @@
           </ToggleRow>
         </view>
         <!-- Until the server answers, the switches show "—"; one line under the card says why, so the card itself never moves (03 §3.4). -->
-        <text v-if="!prefs.remoteReady" class="block mx-1 pref-notif-status" role="status" aria-live="polite">{{ prefs.readFailedWithoutData ? w.notifUnavailable : w.loading }}</text>
+        <text v-if="!prefs.remoteReady || prefs.readError" class="block mx-1 pref-notif-status" role="status" aria-live="polite">{{ notificationStatus }}</text>
         <text class="block mx-1" :style="footerStyle">{{ w.notifFooter }}</text>
       </view>
     </view>
@@ -46,7 +47,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, type CSSProperties } from "vue";
+import { computed, onUnmounted, watch, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -56,18 +57,27 @@ import { remoteApiEnabled } from "@/api/runtime";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { isMandatoryNotifKind, usePreferences, type NotifKind } from "@/store/preferences";
 import { toast } from "@/store/ui";
 
 const t = useT();
 const w = computed(() => t.value.preferences);
 const prefs = usePreferences();
-useAutoRecovery({
-  failed: () => remoteApiEnabled && !!prefs.readError,
-  retry: () => prefs.refreshRemote(),
+const notificationStatus = computed(() => {
+  if (prefs.readDenied) {
+    if (prefs.readDenial === "unavailable") return t.value.bankBinding.regionUnavailable;
+    return prefs.readDenial ? t.value.geoPolicy[prefs.readDenial] : t.value.rewards.readDenied;
+  }
+  return prefs.readError ? w.value.notifUnavailable : w.value.loading;
 });
-function refreshHealthyPreferences() {
-  if (remoteApiEnabled && !prefs.readError && !prefs.loading) return prefs.refreshRemote();
+useAutoRecovery({
+  failed: () => remoteApiEnabled && prefs.readRetryable && !prefs.loading,
+  retry: () => prefs.refreshRemote(),
+  retryNotBefore: prefs.readRetryNotBefore,
+});
+function refreshPreferencesOnEvent() {
+  if (remoteApiEnabled && !prefs.readRetryable && foregroundReadAllowed()) return prefs.refreshRemote(true);
 }
 let pageVisit = 0;
 let pageVisible = false;
@@ -75,8 +85,13 @@ let releaseActiveRefresh = () => {};
 onShow(() => {
   pageVisible = true;
   releaseActiveRefresh();
-  releaseActiveRefresh = registerActivePageRefresh(refreshHealthyPreferences, "pages/me/preferences");
-  void refreshHealthyPreferences();
+  releaseActiveRefresh = registerActivePageRefresh(async () => {
+    if (await refreshPreferencesOnEvent() === false) throw new Error("NOTIFICATION_PREFERENCES_READ_UNAVAILABLE");
+  }, "pages/me/preferences");
+  void refreshPreferencesOnEvent();
+});
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && pageVisible) void refreshPreferencesOnEvent();
 });
 function leavePreferences() {
   pageVisible = false;
@@ -87,7 +102,7 @@ onHide(leavePreferences);
 onUnmounted(leavePreferences);
 
 async function saveNotificationPreference(kind: NotifKind) {
-  if (!pageVisible || !prefs.remoteReady) return;
+  if (!pageVisible || !prefs.canWrite) return;
   const visit = pageVisit;
   const account = remoteAccountScope.snapshot();
   const result = await prefs.toggleNotifKind(kind);

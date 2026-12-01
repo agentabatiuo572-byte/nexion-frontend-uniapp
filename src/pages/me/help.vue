@@ -99,6 +99,9 @@ import { useApp } from "@/store/app";
 import { navTo } from "@/lib/route";
 import { passiveTabReadScope } from "@/lib/passive-tab-read";
 import { readPublishedFaqPage, readPublishedFaqs } from "@/store/published-content";
+import { apiClient } from "@/api/runtime";
+import { supportFaqPagePath } from "@/api/support-api";
+import { isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { serverLanguage } from "@/i18n";
 
 const t = useT();
@@ -122,6 +125,9 @@ onLoad((options) => {
 const cat = ref<FaqCategory | "all">("all");
 const openId = ref<string | null>(null);
 const faqLoadError = ref(false);
+const faqRetryable = ref(false);
+let faqRetryAt = 0;
+const faqRetryNotBefore = () => faqRetryAt;
 const faqAppendFailed = ref(false);
 let faqRequestGeneration = 0;
 let faqDisplayScope = "";
@@ -134,11 +140,11 @@ const faqLanguageFallback = computed(() => faqs.value.length > 0
 async function loadFaqs(force = false) {
   const displayScope = passiveTabReadScope(false);
   if (faqDisplayScope !== displayScope) resetFaqProjection();
+  faqDisplayScope = displayScope;
+  if (Date.now() < faqRetryAt) return;
   const requestGeneration = ++faqRequestGeneration;
   const requestedLanguage = locale.code;
   const requestScope = remoteAccountScope.snapshot();
-  faqLoadError.value = false;
-  faqAppendFailed.value = false;
   faqLoading.value = true;
   try {
     const targetId = requestedFaqId.value;
@@ -148,6 +154,10 @@ async function loadFaqs(force = false) {
     const next = allItems ? { items: allItems, total: allItems.length, pageNum: 1 }
       : await readPublishedFaqPage(serverLanguage(requestedLanguage), 1, FAQ_PAGE_SIZE, force);
     if (isCurrent()) {
+      faqRetryAt = 0;
+      faqRetryable.value = false;
+      faqLoadError.value = false;
+      faqAppendFailed.value = false;
       faqs.value = next.items;
       faqDisplayScope = displayScope;
       faqPageNum.value = next.pageNum;
@@ -159,11 +169,14 @@ async function loadFaqs(force = false) {
       }
     }
   } catch (cause) {
-    if (requestGeneration === faqRequestGeneration && requestedLanguage === locale.code && remoteAccountScope.isCurrent(requestScope)) {
+    if (requestGeneration === faqRequestGeneration && requestedLanguage === locale.code
+      && remoteAccountScope.isCurrent(requestScope) && displayScope === passiveTabReadScope(false)) {
       if (cause instanceof ApiError && (cause.kind === "auth" || cause.status === 401 || cause.status === 403 || cause.code === 401 || cause.code === 403)) {
         faqs.value = []; faqPageNum.value = 0; faqTotal.value = 0;
       }
       faqLoadError.value = true;
+      faqRetryable.value = isTransientReadFailure(cause);
+      faqRetryAt = readRateLimitDeadline(cause);
     }
   } finally {
     if (requestGeneration === faqRequestGeneration && remoteAccountScope.isCurrent(requestScope)) faqLoading.value = false;
@@ -179,6 +192,11 @@ async function loadMoreFaqs() {
   const displayScope = faqDisplayScope;
   const force = faqLoadError.value;
   const nextPage = faqPageNum.value + 1;
+  const path = supportFaqPagePath(serverLanguage(requestedLanguage), undefined, "Help Center", nextPage, FAQ_PAGE_SIZE);
+  if (Date.now() < (apiClient.readCooldownUntil?.(path) ?? 0)) {
+    toast.error(t.value.empty.errorDesc);
+    return;
+  }
   faqLoadError.value = false;
   faqAppendFailed.value = false;
   faqLoading.value = true;
@@ -208,7 +226,8 @@ async function retryFaqs() {
   if (faqLoading.value) return;
   await loadFaqs(true);
 }
-useAutoRecovery({ failed: () => faqLoadError.value && !faqAppendFailed.value && !faqLoading.value, retry: retryFaqs });
+useAutoRecovery({ failed: () => faqRetryable.value && !faqAppendFailed.value && !faqLoading.value,
+  retry: retryFaqs, retryNotBefore: faqRetryNotBefore });
 
 function resetFaqProjection() {
   faqDisplayScope = "";
@@ -218,6 +237,8 @@ function resetFaqProjection() {
   faqTotal.value = 0;
   openId.value = null;
   faqLoadError.value = false;
+  faqRetryable.value = false;
+  faqRetryAt = 0;
   faqAppendFailed.value = false;
   faqLoading.value = false;
 }
@@ -227,12 +248,14 @@ let helpVisible = false;
 onShow(() => {
   helpVisible = true;
   releaseActiveRefresh();
-  releaseActiveRefresh = registerActivePageRefresh(() => faqLoadError.value ? undefined : loadFaqs(true));
+  releaseActiveRefresh = registerActivePageRefresh(() => faqRetryable.value ? undefined : loadFaqs(true));
   void loadFaqs();
 });
 onHide(() => { helpVisible = false; releaseActiveRefresh(); });
 onUnmounted(() => { helpVisible = false; releaseActiveRefresh(); });
-const stopRuntimeRefresh = subscribeRuntimeRevision(() => { resetFaqProjection(); if (helpVisible) void loadFaqs(); });
+const stopRuntimeRefresh = subscribeRuntimeRevision((_scope, reason) => {
+  if (reason === "authority") { resetFaqProjection(); if (helpVisible) void loadFaqs(); }
+});
 onUnmounted(stopRuntimeRefresh);
 
 function detailVal(e: Event): string {

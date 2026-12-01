@@ -201,16 +201,21 @@ function requiredKey(value: string): string {
   return normalized;
 }
 
+export function notificationPagePath(cursor?: string | null, limit = 100, category: NotificationFilter = "all"): string {
+  const params = new URLSearchParams({ limit: String(Math.max(1, Math.min(limit, 100))) });
+  if (category !== "all") params.set("category", category);
+  const normalizedCursor = cursor?.trim();
+  if (normalizedCursor) params.set("cursor", normalizedCursor);
+  return `/api/notifications?${params.toString()}`;
+}
+
 export function createNotificationApi(client: ApiClient): NotificationApi {
   return {
     page: async (cursor, limit = 100, category = "all") => {
-      const params = new URLSearchParams({ limit: String(Math.max(1, Math.min(limit, 100))) });
-      if (category !== "all") params.set("category", category);
       const normalizedCursor = cursor?.trim() || "";
-      if (normalizedCursor) params.set("cursor", normalizedCursor);
       const page = parsePage(await client.request({
         method: "GET",
-        path: `/api/notifications?${params.toString()}`,
+        path: notificationPagePath(cursor, limit, category),
       }));
       if (category === "all" && !normalizedCursor && page.nextCursor === null
           && page.unread > page.items.filter((item) => item.readAt === null).length) {

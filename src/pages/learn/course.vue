@@ -98,10 +98,14 @@ import {
 import { learningApi } from "@/api/learning-runtime";
 import { invalidateLearningContent, projectStartedLearningCourse, readLearningCourse, readLearningCourses } from "@/store/published-content";
 import { passiveTabReadScope } from "@/lib/passive-tab-read";
-import { remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
+import { apiClient, remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
 import { captureRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
 import type { LearningCourse, LearningQuizReceiptStatus, LearningResult } from "@/api/learning-api";
 import { ApiError } from "@/api/errors";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { navTo, navBack, navReplace, takeNavigationQuery } from "@/lib/route";
 import { courseDurationText } from "@/lib/course-duration";
 import { preserveCourseSourceInH5, resolveCourseNavigation } from "./course-navigation";
@@ -141,8 +145,17 @@ const startState = ref<CourseStartState>("idle");
 const startFailure = ref<LearningCourseStartFailure>();
 const loading = ref(true);
 const error = ref<CourseError>("");
+const courseReadCurrent = ref(false);
+const courseRetryable = ref(false);
+const courseDenial = ref<GeoPolicyErrorKind | "unknown" | null>(null);
+let answersVersion = "";
 
-const errorText = computed(() => error.value ? t.value.learning[error.value] : "");
+const errorText = computed(() => {
+  if (courseDenial.value === "unknown") return t.value.rewards.readDenied;
+  if (courseDenial.value === "unavailable") return t.value.bankBinding.regionUnavailable;
+  if (courseDenial.value) return t.value.geoPolicy[courseDenial.value];
+  return error.value ? t.value.learning[error.value] : "";
+});
 const startFailureText = computed(() => startFailure.value?.reason === "network"
   ? t.value.learning.courseStartNetwork : t.value.learning.courseStartUnconfirmed);
 const allAnswered = computed(() => !!course.value
@@ -155,16 +168,23 @@ const pendingAnswersValid = computed(() => !!course.value
   && !!pendingAttempt.value
   && validAnswersForCourse(course.value, pendingAttempt.value.answers));
 const startConfirmed = computed(() => startState.value === "confirmed");
-const interactionLocked = computed(() => !startConfirmed.value || !!pendingAttempt.value);
+const interactionLocked = computed(() => !courseReadCurrent.value || !startConfirmed.value || !!pendingAttempt.value);
 // 失败结果允许重新作答；已通过的服务端结果才禁止重复提交。
 const canSubmit = computed(() => !!course.value
   && !loading.value
+  && courseReadCurrent.value
   && startConfirmed.value
   && !serverCompleted.value
   && (!course.value.questions.length || (pendingAttempt.value
     ? pendingAnswersValid.value && ["ABSENT", "FAILED"].includes(String(pendingReceiptStatus.value))
     : allAnswered.value)));
 const language = computed(() => serverLanguage(locale.code));
+const courseRetryNotBefore = () => apiClient.readCooldownUntil?.(
+  `/api/content/learning/courses/${encodeURIComponent(courseId.value)}?language=${encodeURIComponent(language.value)}`,
+) ?? 0;
+const nextRetryNotBefore = () => apiClient.readCooldownUntil?.(
+  `/api/content/learning/courses?language=${encodeURIComponent(language.value)}`,
+) ?? 0;
 const versionLine = computed(() => displayCourse.value
   ? fmt(t.value.learning.courseVersionMeta, { version: displayCourse.value.version, nex: formatAmount(displayCourse.value.rewardNex) })
   : "");
@@ -294,97 +314,99 @@ async function recoverPendingReceipt(scope: LearningPageFence, expectedCourse: L
 
 let courseEnvironmentInvalidated = false;
 watch(() => apiRuntimeConfig?.environment, () => { courseEnvironmentInvalidated = true; generation += 1; coursePresentation.value = null; resetLoadCoalescer(); resetCourseState(); error.value = 'courseUnavailable'; }, { flush: 'sync' });
-async function performLoad() {
-  if (courseEnvironmentInvalidated) return;
+async function performLoad(allowStart: boolean, recoverDenied = false) {
+  if (courseEnvironmentInvalidated || (remoteApiEnabled && !protectedReadReady(app.accountKey))
+    || (courseDenial.value && !recoverDenied) || Date.now() < courseRetryNotBefore()) return;
   if (coursePresentationScope !== passiveTabReadScope(false)) coursePresentation.value = null;
   generation += 1;
   const scope = fence();
   const requestedCourseId = courseId.value;
   warmCourseRead.value = coursePresentation.value !== null;
   loading.value = true;
-  error.value = "";
-  course.value = null;
-  answers.value = [];
-  result.value = null;
-  answeringAgain.value = false;
-  confirmedAttempts.value = 0;
-  pendingAttempt.value = null;
-  pendingReceiptStatus.value = null;
-  startState.value = "idle";
-  startFailure.value = undefined;
-  // 🔴 zentao #240:缺课程 ID 与「没有网络」是两件事,此前共用一条分支 ——
-  //   深链没带 courseId(或参数丢失)时报的是「课程需要在受信任网络中获取」,
-  //   把用户引向检查网络这个错误方向,而真正该做的是从教程中心重新进入。
-  if (!requestedCourseId.trim()) {
+  courseReadCurrent.value = false;
+  if (!requestedCourseId.trim() || !remoteApiEnabled) {
     if (!current(scope)) return;
     loading.value = false;
-    error.value = "courseIdMissing";
+    error.value = requestedCourseId.trim() ? "courseOffline" : "courseIdMissing";
     return;
   }
-  if (!remoteApiEnabled) {
+  function publish(published: LearningCourse, start: CourseStartState, failure?: LearningCourseStartFailure) {
     if (!current(scope)) return;
-    loading.value = false;
-    error.value = "courseOffline";
-    return;
-  }
-  try {
-    const loaded = await loadPublishedCourseWithStart({
-      courseId: requestedCourseId,
-      language: language.value,
-      read: readLearningCourse,
-      start: (...args) => learningApi.start(...args).then(started => {
-        if (current(scope) && started.id === args[0] && started.version === args[2]) projectStartedLearningCourse(started, args[1]);
-        return started;
-      }),
-      isCurrent: () => current(scope),
-      publish: (published, start, failure) => {
-        if (!current(scope)) return;
-        if (failure?.kind === "auth" || failure?.status === 401 || failure?.status === 403 || failure?.code === 401 || failure?.code === 403) {
-          course.value = null; coursePresentation.value = null; startState.value = 'unconfirmed';
-          startFailure.value = failure; loading.value = false; error.value = 'courseUnavailable'; return;
-        }
-        course.value = published;
-        coursePresentation.value = published;
-        coursePresentationScope = passiveTabReadScope(false);
-        confirmedAttempts.value = published.attempts;
-        answers.value = initialQuizAnswers(published);
-        startState.value = start;
-        startFailure.value = failure;
-        loading.value = false;
-      },
-    });
-    if (loaded.kind === "stale" || !current(scope)) return;
-    if (loaded.kind === "invalid") {
+    if (failure?.kind === "auth" || failure?.status === 401 || failure?.status === 403 || failure?.code === 401 || failure?.code === 403) {
+      courseDenial.value = "unknown";
+      course.value = null;
       coursePresentation.value = null;
+      courseRetryable.value = false;
       error.value = "courseUnavailable";
       return;
     }
-    startState.value = loaded.start;
-    if (startConfirmed.value) await recoverPendingReceipt(scope, loaded.course);
+    const version = `${published.id}:${published.version}`;
+    if (version !== answersVersion) {
+      answersVersion = version;
+      result.value = null;
+      answeringAgain.value = false;
+      pendingAttempt.value = null;
+      pendingReceiptStatus.value = null;
+      confirmedAttempts.value = published.attempts;
+      answers.value = initialQuizAnswers(published);
+    } else confirmedAttempts.value = Math.max(confirmedAttempts.value, published.attempts);
+    course.value = published;
+    coursePresentation.value = published;
+    coursePresentationScope = passiveTabReadScope(false);
+    courseReadCurrent.value = true;
+    courseRetryable.value = false;
+    courseDenial.value = null;
+    error.value = "";
+    startState.value = start;
+    startFailure.value = failure;
+  }
+  try {
+    const published = await readLearningCourse(requestedCourseId, language.value, !allowStart);
+    if (!current(scope)) return;
+    if (published.id !== requestedCourseId) throw new Error("LEARNING_COURSE_SCOPE_MISMATCH");
+    if (published.completed || published.progress > 0 || !allowStart) {
+      publish(published, published.completed || published.progress > 0 ? "confirmed" : "unconfirmed");
+    } else {
+      await loadPublishedCourseWithStart({
+        courseId: requestedCourseId,
+        language: language.value,
+        read: () => Promise.resolve(published),
+        start: (...args) => learningApi.start(...args).then(started => {
+          if (current(scope) && started.id === args[0] && started.version === args[2]) projectStartedLearningCourse(started, args[1]);
+          return started;
+        }),
+        isCurrent: () => current(scope),
+        publish,
+      });
+    }
+    if (current(scope) && courseReadCurrent.value && startConfirmed.value && course.value) await recoverPendingReceipt(scope, course.value);
   } catch (cause) {
-    if (current(scope)) {
-      if (cause instanceof ApiError && cause.kind === "network" && coursePresentation.value) {
-        startState.value = "unconfirmed";
-        startFailure.value = { reason: "network", kind: "network" };
-      } else {
-        course.value = null;
-        coursePresentation.value = null;
-        error.value = cause instanceof ApiError && cause.kind === "network" ? "courseOffline" : "courseUnavailable";
-      }
+    if (!current(scope)) return;
+    if (isReadAuthorizationDenial(cause)) courseDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
+    courseRetryable.value = !courseDenial.value && isTransientReadFailure(cause);
+    if (!courseRetryable.value || !coursePresentation.value) {
+      course.value = null;
+      coursePresentation.value = null;
+      error.value = cause instanceof ApiError && cause.kind === "network" ? "courseOffline" : "courseUnavailable";
     }
   } finally {
     if (current(scope)) loading.value = false;
   }
 }
 
-let startLoad = createLearningCourseStartLoadCoalescer(performLoad);
+let startLoad = createLearningCourseStartLoadCoalescer(() => performLoad(true));
+let displayLoad = createLearningCourseStartLoadCoalescer(() => performLoad(false, true));
 function load(): Promise<void> { return startLoad(); }
-function resetLoadCoalescer() { startLoad = createLearningCourseStartLoadCoalescer(performLoad); }
-function retryCourse() { invalidateLearningContent(); return load(); }
+function resetLoadCoalescer() {
+  startLoad = createLearningCourseStartLoadCoalescer(() => performLoad(true));
+  displayLoad = createLearningCourseStartLoadCoalescer(() => performLoad(false, true));
+}
+function retryCourse() { return displayLoad(); }
 
 function recoverStart() {
   if (!mounted || loading.value || startState.value !== "unconfirmed" || !displayCourse.value) return;
-  return retryCourse();
+  invalidateLearningContent();
+  return load();
 }
 
 // 回读服务端课程快照。completed、lastScore、attempts、rewardGranted 都是当前
@@ -469,11 +491,8 @@ async function finish() {
           return;
         }
 
-        // ABSENT/FAILED proves there is no committed in-flight result. Replaying
-        // the immutable body with the same key cannot create a second attempt.
-        const replay = await learningApi.submitQuiz(submittedCourse.id, submittedCourse.version, submittedAnswers, attemptKey).finally(invalidateLearningContent);
-        if (acceptResult(scope, submittedCourse, identity, attemptKey, replay)) return;
-        throw new Error("LEARNING_RESULT_SCOPE_MISMATCH");
+        // ABSENT/FAILED permits the user to retry the original attempt with its frozen body.
+        return;
       } catch (recoveryCause) {
         if (isCourseVersionConflict(recoveryCause)) {
           retireAttempt(identity, attemptKey);
@@ -501,6 +520,10 @@ async function finish() {
 
 function resetCourseState() {
   course.value = null;
+  courseReadCurrent.value = false;
+  courseRetryable.value = false;
+  courseDenial.value = null;
+  answersVersion = "";
   result.value = null;
   answeringAgain.value = false;
   confirmedAttempts.value = 0;
@@ -531,7 +554,10 @@ onLoad((options) => {
   resetCourseState();
   if (mounted) void load();
 });
-const courseVisibility = createPageVisibilityRefresh(() => { void load(); });
+const courseVisibility = createPageVisibilityRefresh(reason => {
+  if (reason === "initial") void load();
+  else void displayLoad();
+});
 let releaseActiveRefresh = () => {};
 bindPageVisibilityRefresh(courseVisibility, {
   mounted: (callback) => onMounted(() => { mounted = true; callback(); }),
@@ -539,9 +565,8 @@ bindPageVisibilityRefresh(courseVisibility, {
     mounted = true;
     releaseActiveRefresh();
     releaseActiveRefresh = registerActivePageRefresh(() => {
-      invalidateLearningContent();
-      resetLoadCoalescer();
-      return load();
+      if (courseRetryable.value) return;
+      return displayLoad();
     });
     preserveCourseSourceInH5(courseId.value, courseSource.value);
     callback();
@@ -551,7 +576,7 @@ bindPageVisibilityRefresh(courseVisibility, {
     mounted = false;
     generation += 1;
     resetLoadCoalescer();
-    resetCourseState();
+    courseReadCurrent.value = false;
     callback();
   }),
 });
@@ -559,7 +584,11 @@ onUnmounted(() => { releaseActiveRefresh(); mounted = false; generation += 1; re
 watch(() => String(app.accountKey), refreshForScopeChange, { flush: "sync" });
 watch(() => app.accountBindingEpoch, refreshForScopeChange, { flush: "sync" });
 watch(() => language.value, refreshForScopeChange, { flush: "sync" });
-const stopRuntimeRefresh = subscribeRuntimeRevision(() => {
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && mounted && courseDenial.value) void displayLoad();
+});
+const stopRuntimeRefresh = subscribeRuntimeRevision((_scope, reason) => {
+  if (reason !== "authority") return;
   coursePresentation.value = null;
   accountEpoch += 1; generation += 1; resetLoadCoalescer(); resetCourseState();
   if (mounted) void load();
@@ -570,6 +599,7 @@ const auditCopy = useAuditUiCopy();
 const nextOverview = ref<LearningOverview | null>(null);
 const nextLoading = ref(false);
 const nextError = ref(false);
+const nextRetryable = ref(false);
 const completionCopy = computed(() => ({
   zh: { quizPassed: "测验通过", progress: "已学完 {done}/{total} 课", credited: "+{n} UVT 已到账", questions: "{n} 道小测", reward: "奖励", startNext: "开始下一课", backToCenter: "返回教程中心", nextLoading: "正在读取下一课…", nextUnavailable: "下一课暂不可用，请重试。" },
   en: { quizPassed: "Quiz passed", progress: "{done}/{total} courses completed", credited: "+{n} UVT credited", questions: "{n} quiz questions", reward: "Reward", startNext: "Start next course", backToCenter: "Back to learning center", nextLoading: "Loading next course…", nextUnavailable: "The next course is unavailable. Please retry." },
@@ -600,18 +630,30 @@ function openNextCourse() {
   if (next) navTo(`/pages/learn/course?id=${encodeURIComponent(next.id)}`);
 }
 let nextRequest = 0;
-function resetNextCourses(keepPresentation = false) { nextRequest++; if (!keepPresentation) nextOverview.value = null; nextLoading.value = false; nextError.value = false; }
+function resetNextCourses(keepPresentation = false) {
+  nextRequest++;
+  if (!keepPresentation) { nextOverview.value = null; nextError.value = false; nextRetryable.value = false; }
+  nextLoading.value = false;
+}
 async function loadNextCourses(force = false) {
+  if (!serverCompleted.value || !remoteApiEnabled || !mounted || Date.now() < nextRetryNotBefore()) return;
   resetNextCourses(true);
-  if (!serverCompleted.value || !remoteApiEnabled || !mounted) return;
   const request = nextRequest;
   const scope = fence();
   nextLoading.value = true;
   try {
     const next = await readLearningCourses(language.value, force);
-    if (request === nextRequest && current(scope) && serverCompleted.value) nextOverview.value = next;
-  } catch {
-    if (request === nextRequest && current(scope)) { nextOverview.value = null; nextError.value = true; }
+    if (request === nextRequest && current(scope) && serverCompleted.value) {
+      nextOverview.value = next;
+      nextError.value = false;
+      nextRetryable.value = false;
+    }
+  } catch (cause) {
+    if (request === nextRequest && current(scope)) {
+      nextRetryable.value = isTransientReadFailure(cause);
+      if (!nextRetryable.value) nextOverview.value = null;
+      nextError.value = true;
+    }
   } finally {
     if (request === nextRequest && current(scope)) nextLoading.value = false;
   }
@@ -622,7 +664,9 @@ watch(() => [courseId.value, app.accountKey, app.accountBindingEpoch, language.v
 watch(() => displayCourse.value, value => { if (!value) resetNextCourses(); }, { flush: "sync" });
 onHide(() => resetNextCourses(true));
 onUnmounted(resetNextCourses);
-useAutoRecovery({ failed: () => remoteApiEnabled && serverCompleted.value && nextError.value && !nextLoading.value, retry: () => loadNextCourses(true) });
+useAutoRecovery({ failed: () => courseRetryable.value && !loading.value, retry: retryCourse, retryNotBefore: courseRetryNotBefore });
+useAutoRecovery({ failed: () => remoteApiEnabled && serverCompleted.value && nextRetryable.value && !nextLoading.value,
+  retry: () => loadNextCourses(true), retryNotBefore: nextRetryNotBefore });
 </script>
 
 <style scoped>

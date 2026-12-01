@@ -40,14 +40,14 @@ export const useMessageDrawer = defineStore("messageDrawer", () => {
       .finally(() => { opening = undefined; });
   }
 
-  async function refreshService(): Promise<void> {
+  async function refreshService(recoverDenied = false): Promise<void> {
     // Before the session is restored (an H5 reload waits for /auth/users/refresh) no account is bound and the read could
     // only fail with AUTH_SESSION_REQUIRED without being sent: it is not a read failure. Binding the account starts it.
     if (remoteApiEnabled && !remoteAccountScope.accountKey().startsWith("user:")) return;
     if (inFlight) return inFlight;
     const requestEpoch = epoch;
     const active = () => requestEpoch === epoch;
-    const job = Promise.allSettled([conversations.refresh(active), conversations.refreshCategories(active)])
+    const job = Promise.allSettled([conversations.refresh(active, false, recoverDenied), conversations.refreshCategories(active, recoverDenied)])
       .then(() => undefined);
     inFlight = job;
     try { await job; }

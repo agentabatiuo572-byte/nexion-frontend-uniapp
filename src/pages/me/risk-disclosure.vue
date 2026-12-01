@@ -106,7 +106,7 @@
           </template>
           <text v-else>{{ readingSecondsRemaining > 0 ? fmt(w.minimumReadingWait, { n: readingSecondsRemaining }) : w.acceptCta }}</text>
         </view>
-        <text v-if="risk.error && disclosure && !accepted" class="block text-center" :style="hintTextStyle" role="alert">{{ w.acknowledgmentError }}</text>
+        <text v-if="risk.error && disclosure && !accepted" class="block text-center" :style="hintTextStyle" role="alert">{{ risk.readRetryable ? w.loadErrorRegion : w.acknowledgmentError }}</text>
         <text class="block text-center" :style="disclaimerStyle">{{ w.disclaimer }}</text>
       </view>
     </view>
@@ -116,6 +116,8 @@
 </template>
 
 <script setup lang="ts">
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { computed, nextTick, ref, onMounted, onUnmounted, watch, type CSSProperties } from "vue";
 import { navBack } from "@/lib/route";
 import { onLoad, onHide, onShow } from "@dcloudio/uni-app";
@@ -148,6 +150,9 @@ const accepted = computed(() => !!disclosure.value && risk.accepted);
 // real, diagnosable cause behind a network-style message.
 const loadError = computed(() => {
   if (disclosure.value) return "";
+  if (risk.readDenial === "unknown") return t.value.rewards.readDenied;
+  if (risk.readDenial === "unavailable") return t.value.bankBinding.regionUnavailable;
+  if (risk.readDenial) return t.value.geoPolicy[risk.readDenial];
   if (risk.current || risk.publicationUnavailable) return w.value.publicationUnavailable;
   if (!risk.error) return "";
   return risk.jurisdictionUnmapped ? w.value.jurisdictionUnmapped : w.value.loadErrorRegion;
@@ -296,7 +301,7 @@ watch(documentIdentity, (nextIdentity, previousIdentity) => {
   if (pageActive) void armReading(nextIdentity, generation);
 }, { flush: "sync" });
 
-onMounted(reload);
+onMounted(() => void reload());
 onHide(() => {
   pageActive = false;
   pageGeneration += 1;
@@ -310,6 +315,15 @@ onShow(async () => {
   if (disposed || pageActive) return;
   pageActive = true;
   await reload();
+});
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && pageActive && risk.readDenial) void reload();
+});
+useAutoRecovery({
+  failed: () => risk.readRetryable && !risk.loading,
+  retry: () => risk.refresh(publicCountry.value),
+  retryNotBefore: () => risk.readRetryNotBefore(publicCountry.value),
+  repeatMs: 30_000,
 });
 onUnmounted(() => {
   disposed = true;
@@ -334,7 +348,7 @@ function sectionSelectedLabel(n: number): string {
   return fmt(w.value.sectionSelected, { n: String(n).padStart(2, "0") });
 }
 
-const canAccept = computed(() => readingSecondsRemaining.value === 0 && canAcknowledgeRiskDisclosure({
+const canAccept = computed(() => risk.readCurrent && readingSecondsRemaining.value === 0 && canAcknowledgeRiskDisclosure({
   disclosure: disclosure.value,
   documentIdentity: documentIdentity.value,
   readingIdentity: readingIdentity.value,
@@ -375,11 +389,7 @@ async function onAccept() {
 async function reload() {
   if (disposed || !pageActive) return;
   const generation = ++pageGeneration;
-  nativeGeneration += 1;
-  stopBottomObserver();
-  scrollEventIdentity.value = null;
-  setReadingState();
-  await risk.refresh(publicCountry.value);
+  await risk.refresh(publicCountry.value, true);
   if (disposed || !pageActive || generation !== pageGeneration) return;
   const identity = documentIdentity.value;
   readingIdentity.value = identity;
