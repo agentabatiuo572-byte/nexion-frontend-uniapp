@@ -1741,6 +1741,9 @@ const sectionLabelStyle: CSSProperties = {
 /* A dialog's hint line (10.2 弹层提示行): 16px warning icon, description size, ink. */
 .pending-notice-reason { align-self:stretch; display:flex; align-items:flex-start; justify-content:center; gap:8px; margin-top:var(--v5-space-3); text-align:left; color:var(--v5-ink); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
 .pending-notice-reason__icon { flex:none; margin-top:2px; color:var(--v5-warning); }
+/* Focus lands on the refusal note after the payment page is withdrawn; it is a result, not a control, so no focus ring
+   (as the shared non-control landings). */
+#order-payment-denied-note:focus { outline: none; }
 .pending-notice-error { display:block; margin-top:var(--v5-space-3); font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color:var(--v5-danger); }
 
 .trial-result { display:flex;flex-direction:column;gap:var(--v5-space-3); }

@@ -39,7 +39,7 @@
         </view>
         <view class="nx-action-sheet__group" role="group" :aria-label="displayName">
           <view v-if="canControlDevice(device) && device.activatedAt !== null" class="nx-device-quick-deactivate nx-action-sheet__row" role="button" :tabindex="device.pendingDeactivate ? -1 : 0" :aria-disabled="!!device.pendingDeactivate" @click="goDeactivateMenu" @keydown.enter.stop.prevent="goDeactivateMenu" @keydown.space.stop.prevent="goDeactivateMenu">
-            <view class="nx-action-sheet__icon nx-action-sheet__icon--warning" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10" /><path d="M6.3 5.3a9 9 0 1 0 11.4 0" /></svg></view>
+            <view class="nx-action-sheet__icon nx-action-sheet__icon--neutral" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10" /><path d="M6.3 5.3a9 9 0 1 0 11.4 0" /></svg></view>
             <text class="nx-action-sheet__label">{{ device.pendingDeactivate ? t.myDevices.inventoryPendingDeactivateChip : t.myDevices.inventoryRowDeactivate }}</text>
           </view>
           <view v-if="phoneFactsReady && !detailPage" class="nx-device-quick-stats nx-action-sheet__row" role="button" tabindex="0" @click="goStatsMenu" @keydown.enter.stop.prevent="goStatsMenu" @keydown.space.stop.prevent="goStatsMenu">
@@ -864,7 +864,8 @@ import JobGauge from "@/components/earn/job-gauge.vue";
 .nx-action-sheet__row:active { opacity: .75; }
 .nx-action-sheet__row[aria-disabled="true"] { opacity: .5; pointer-events: none; }
 .nx-action-sheet__icon { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 10px; }
-.nx-action-sheet__icon--warning { background: var(--v5-warning-soft); color: var(--v5-warning-ink); }
+/* 取消激活 is a reverse action in a 更多 menu: neutral icon and text (03 §3.1). */
+.nx-action-sheet__icon--neutral { background: color-mix(in srgb, var(--v5-ink) 8%, transparent); color: var(--v5-ink-3); }
 .nx-action-sheet__icon--brand { background: var(--v5-brand-soft); color: var(--v5-brand); }
 .nx-action-sheet__icon--info { background: color-mix(in srgb, var(--v5-tech-cyan) 16%, transparent); color: var(--v5-tech-cyan-ink); }
 .nx-action-sheet__copy { flex: 1; min-width: 0; display: flex; flex-direction: column; }
