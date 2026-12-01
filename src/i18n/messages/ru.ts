@@ -1307,7 +1307,7 @@ export const ru: Messages = {
       boostCta: "В стейкинг",
     },
     post: {
-      emissionLabel: "Мои разблокировки UVT",
+      emissionLabel: "Мои разблокировки",
       released: "Разблокировано",
       locked: "Ожидает",
       disc: "Разблокировка по опубликованному графику",

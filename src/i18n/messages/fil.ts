@@ -1307,7 +1307,7 @@ export const fil: Messages = {
       boostCta: "Pumunta sa staking",
     },
     post: {
-      emissionLabel: "Aking UVT release",
+      emissionLabel: "Aking mga release",
       released: "Na-release",
       locked: "Pending",
       disc: "Ire-release ayon sa inilathalang iskedyul",

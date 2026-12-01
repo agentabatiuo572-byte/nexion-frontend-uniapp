@@ -1307,7 +1307,7 @@ export const kk: Messages = {
       boostCta: "Стейкингке өту",
     },
     post: {
-      emissionLabel: "UVT үлесімнің босатылуы",
+      emissionLabel: "Менің босатуларым",
       released: "Босатылды",
       locked: "Күтілуде",
       disc: "Жарияланған кесте бойынша босатылады",

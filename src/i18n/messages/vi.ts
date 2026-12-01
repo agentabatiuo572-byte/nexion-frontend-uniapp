@@ -972,7 +972,7 @@ trustReserve: "Chưa có thông tin dự trữ có thể xác minh.",
     },
     // ── Post-listing state (after $UVT lists) ──
     post: {
-      emissionLabel: "UVT của tôi đã phát hành",
+      emissionLabel: "Khoản phát hành của tôi",
       released: "Đã mở",
       locked: "Chờ phát hành",
       disc: "Phát hành theo lịch nền tảng công bố",

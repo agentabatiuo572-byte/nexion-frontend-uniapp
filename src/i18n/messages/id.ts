@@ -1307,7 +1307,7 @@ export const id: Messages = {
       boostCta: "Ke staking",
     },
     post: {
-      emissionLabel: "Rilis UVT saya",
+      emissionLabel: "Rilis saya",
       released: "Dirilis",
       locked: "Menunggu",
       disc: "Dirilis sesuai jadwal yang diumumkan",

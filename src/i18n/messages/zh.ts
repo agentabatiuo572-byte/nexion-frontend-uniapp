@@ -957,7 +957,7 @@ trustReserve: "暂无可核验的储备资料。",
     },
     // ── 上所后(UVT 上所后)──
     post: {
-      emissionLabel: "我的 UVT 释放",
+      emissionLabel: "我的释放",
       released: "已释放",
       locked: "待释放",
       disc: "按平台公布的安排释放",

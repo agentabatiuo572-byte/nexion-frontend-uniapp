@@ -118,27 +118,32 @@
           <!-- Emission hero -->
           <view class="gh-hero gh-surface" :style="heroCardStyle">
             <GenesisArtwork context="holding" class="gh-hero-art" />
-            <text class="block" :style="heroLabelStyle">{{ t.genesisHolder.post.emissionLabel }}</text>
+            <!-- Post-listing hero (01 §1.1.1, §1.2; 10.1): labels in the auxiliary-number role and ink-3; the ring holds the
+                 percentage alone in the statistic role with its caption under the ring, so a long word (ru) never runs past the
+                 circle (03 §3.6.1); amounts in the card-figure role at 500, unit 12/16 muted after a no-break space. -->
+            <text class="gh-post-label">{{ t.genesisHolder.post.emissionLabel }}</text>
             <view class="flex items-center" style="gap: var(--v5-space-4); margin-top: 12px">
-              <view class="shrink-0 grid place-items-center nx-viz-sweep" :style="ringStyle">
-                <view class="grid place-items-center" :style="ringInnerStyle">
-                  <text class="tabular-nums" :style="ringPctStyle">{{ pctText }}%</text>
-                  <text :style="ringLabelStyle">{{ t.genesisHolder.post.released }}</text>
+              <view class="gh-post-ring">
+                <view class="grid place-items-center nx-viz-sweep" :style="ringStyle">
+                  <view class="grid place-items-center" :style="ringInnerStyle">
+                    <text class="gh-post-ring__pct">{{ pctText === "—" ? pctText : `${pctText}%` }}</text>
+                  </view>
                 </view>
+                <text class="gh-post-ring__caption">{{ t.genesisHolder.post.released }}</text>
               </view>
               <view class="flex-1 min-w-0" style="display: flex; flex-direction: column; gap: 10px">
                 <view>
-                  <text class="block" :style="cellLabelStyle">{{ t.genesisHolder.post.released }}</text>
-                  <text class="block tabular-nums" :style="emitValStyle">{{ emittedText }} {{ emissionUnit }}</text>
+                  <text class="gh-post-label">{{ t.genesisHolder.post.released }}</text>
+                  <text class="gh-post-amount gh-post-amount--released">{{ emittedText }}<text class="gh-post-amount__unit">&nbsp;{{ emissionUnit }}</text></text>
                   <text v-if="!remoteApiEnabled" class="block tabular-nums" :style="refStyle">≈ {{ refUsdText }}</text>
                 </view>
                 <view>
-                  <text class="block" :style="cellLabelStyle">{{ t.genesisHolder.post.locked }}</text>
-                  <text class="block tabular-nums" :style="lockValStyle">{{ lockedText }} {{ emissionUnit }}</text>
+                  <text class="gh-post-label">{{ t.genesisHolder.post.locked }}</text>
+                  <text class="gh-post-amount">{{ lockedText }}<text class="gh-post-amount__unit">&nbsp;{{ emissionUnit }}</text></text>
                 </view>
               </view>
             </view>
-            <text class="block" :style="discStyle">{{ t.genesisHolder.post.disc }}</text>
+            <text class="gh-post-disc">{{ t.genesisHolder.post.disc }}</text>
           </view>
 
           <!-- Emission log — de-carded: header + hairline row group on the floor. The section title names it; the unit is written
@@ -185,7 +190,7 @@
                 </view>
                 <view class="holder-feed-row__side">
                   <!-- The unit sits once in the head; each amount still reads with it (03 §3.6.1). -->
-                  <text class="holder-feed-amt" :aria-label="f.label">{{ f.amt }}</text>
+                  <text class="holder-feed-amt">{{ f.amt }}<text v-if="f.unit" class="nx-sr-only">&nbsp;{{ f.unit }}</text></text>
                   <text v-if="f.status" class="holder-feed-row__status">{{ f.status }}</text>
                 </view>
               </view>
@@ -469,14 +474,14 @@ const emissionFeed = computed(() => {
       meta: entry.paidAt ? formatDisplayDate(entry.paidAt, dateLocale()) : "",
       status: entry.status === "PAID" ? "" : entry.status === "FAILED" ? t.value.genesisHolder.post.statusDelayed : t.value.genesisHolder.post.locked,
       amt: `+${formatAmount(entry.amountUsdt)}`,
-      label: `+${formatAmount(entry.amountUsdt)}\u00a0${emissionUnit.value}`,
+      unit: emissionUnit.value,
     }));
   }
   const daily = Math.max(1, Math.round((snap.value.emittedNEX * 0.008) || 142));
   return [
-    { code: "", meta: t.value.genesisHolder.post.feedToday, status: "", amt: `+${formatAmount(daily)}`, label: `+${formatAmount(daily)}\u00a0${emissionUnit.value}` },
-    { code: "", meta: t.value.genesisHolder.post.feedNext, status: "", amt: "T-18h", label: undefined },
-    { code: "", meta: t.value.genesisHolder.post.feedPool, status: "", amt: `+${formatAmount(Math.round(daily * 0.27))}`, label: `+${formatAmount(Math.round(daily * 0.27))}\u00a0${emissionUnit.value}` },
+    { code: "", meta: t.value.genesisHolder.post.feedToday, status: "", amt: `+${formatAmount(daily)}`, unit: emissionUnit.value },
+    { code: "", meta: t.value.genesisHolder.post.feedNext, status: "", amt: "T-18h", unit: "" },
+    { code: "", meta: t.value.genesisHolder.post.feedPool, status: "", amt: `+${formatAmount(Math.round(daily * 0.27))}`, unit: emissionUnit.value },
   ];
 });
 
@@ -695,40 +700,11 @@ const ringInnerStyle: CSSProperties = {
   background: "var(--v5-surface)",
   textAlign: "center",
 };
-const ringPctStyle: CSSProperties = {
-  fontFamily: "var(--font-v5)",
-  fontWeight: 600,
-  fontSize: "20px",
-  color: "var(--v5-ink)",
-  lineHeight: 1,
-};
-const ringLabelStyle: CSSProperties = {
-  fontSize: "12px",
-  color: "var(--v5-ink-3)",
-  marginTop: "2px",
-};
-const emitValStyle: CSSProperties = {
-  marginTop: "3px",
-  fontFamily: "var(--font-v5)",
-  fontWeight: 600,
-  fontSize: "20px",
-  letterSpacing: "-0.014em",
-  color: "var(--v5-brand)",
-  lineHeight: 1.1,
-};
 const refStyle: CSSProperties = {
   marginTop: "2px",
   fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
   fontSize: "12px",
-  color: "var(--v5-ink-4)",
-};
-const lockValStyle: CSSProperties = {
-  marginTop: "3px",
-  fontFamily: "var(--font-v5)",
-  fontWeight: 500,
-  fontSize: "var(--ui-type-list-title)",
-  color: "var(--v5-ink)",
-  lineHeight: 1.1,
+  color: "var(--v5-ink-3)",
 };
 // feed — de-carded: header on the floor + hairline row group
 const feedListStyle: CSSProperties = { padding: "0 2px", borderTop: "1px solid var(--v5-border)" };
@@ -863,6 +839,14 @@ const noteStyle: CSSProperties = {
 /* Kept rows after a failed read: the batch's retained line (warning icon and one line, as the bank top-up's .nx-bank-retained). */
 .holder-feed-retained { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .holder-feed-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
+.gh-post-label { display: block; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.gh-post-ring { flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.gh-post-ring__pct { color: var(--v5-ink); font: 500 var(--ui-type-metric-value)/var(--ui-type-metric-value-lh) var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gh-post-ring__caption { display: block; max-width: 120px; text-align: center; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); overflow-wrap: break-word; }
+.gh-post-amount { display: block; margin-top: 2px; color: var(--v5-ink); font: 500 var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); font-variant-numeric: tabular-nums; }
+.gh-post-amount--released { color: var(--v5-brand); }
+.gh-post-amount__unit { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.gh-post-disc { display: block; margin-top: var(--v5-space-3); color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); overflow-wrap: break-word; }
 /* Section title role (10.1 区块标题), the unit once at its right in the auxiliary-number role over the amount column. */
 .holder-feed-head { display: flex; align-items: center; gap: 6px; padding: 0 2px 12px; }
 .holder-feed-head__title { flex: 1; min-width: 0; color: var(--v5-ink); font: var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); }
