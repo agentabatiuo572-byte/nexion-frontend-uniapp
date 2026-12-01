@@ -910,9 +910,12 @@ watch(() => !!readDenialMessage.value, (denied) => {
 }, { flush: "sync" });
 // Back from the bank payment page (H5 rebuilds the page on the original order, BUG-861): once the order's state is read,
 // focus left on the page lands on its result. The direct bank entry mounts the pane first and fills the original order
-// from history afterwards, so the return is armed whenever that number arrives.
+// from history afterwards, so the return is armed whenever that number arrives. Settled means that order's own read
+// came back (or a denial or list failure took its place), not just the list: a list 200 before a same-number 403
+// would otherwise spend the return before the denied result shows.
 let returnFocusFor = "";
-watch(() => [props.originalIntentNo, visible() && (!!readDenialMessage.value || dep.paymentListConfirmedAt !== null || !!dep.paymentListFailure)] as const,
+watch(() => [props.originalIntentNo, visible() && (!!readDenialMessage.value || !!dep.paymentListFailure || !!props.originalIntentNo
+    && (!!dep.remoteVietQrDetail(props.originalIntentNo) || dep.paymentDetailFailures.has(props.originalIntentNo)))] as const,
   ([no, settled], prev) => {
     if (no && no !== prev?.[0]) returnFocusFor = no;
     if (!settled || !returnFocusFor) return;
