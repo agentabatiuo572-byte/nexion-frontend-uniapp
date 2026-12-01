@@ -20,11 +20,15 @@
           <template v-if="item.to !== null"><view class="route-arrow" /><text :class="['route-to', { 'route-to--empty': !item.to }]">{{ item.to || t.bankWithdrawal.noAddress }}</text></template>
         </view>
       </view>
-      <text v-if="!policy && loading" class="status" role="status">{{ t.bankWithdrawal.loading }}</text>
-      <text v-else-if="readFailed && !policy" class="status" role="status">{{ policyDenied ? t.rewards.readDenied : t.bankWithdrawal.recoveryUnavailable }}</text>
+      <text v-if="!policy && loading && !readFailed" class="status" role="status">{{ t.bankWithdrawal.loading }}</text>
+      <!-- Nothing confirmed and the read failed: the page has nothing to show, so one page-centre result with the only 重新加载
+           (03 §3.4 整页没有可显示内容, §3.5.2), as the bank pages. A temporary failure greys the button until the shared
+           cooldown ends and says why; a refusal says so with no cooldown note. -->
+      <EmptyState v-else-if="readFailed && !policy" kind="recoverable-error" page role="status" title-id="withdraw-networks-result"
+        :title="policyDenied ? t.rewards.readDenied : t.empty.errorTitle" :cta-label="t.ui.reload" :cta-disabled="cooling"
+        :cta-note="cooling && !policyDenied ? t.bankBinding.reloadLater : undefined" :cta-busy="loading" @cta="load" />
       <!-- 全部网络关闭:共享整页结果居中(03 §3.4、§3.5.2),一个出口回到提现方式选择,银行卡提现可能仍可用 -->
       <EmptyState v-else-if="policy && cards.length === 0" kind="locked-or-no-permission" page role="status" :title="t.bankWithdrawal.usdtClosedTitle" :cta-label="t.bankWithdrawal.otherMethodCta" @cta="toMethods" />
-      <view v-if="readFailed && !policy && !loading" class="reload" role="button" tabindex="0" @click="load" @keydown.enter.prevent="load" @keydown.space.prevent="load"><text>{{ t.bankWithdrawal.reload }}</text></view>
     </view>
   </AppChassis>
 </template>
@@ -77,6 +81,14 @@ const cards = computed(() => {
 });
 let revision = 0, visible = false;
 const policyRetryNotBefore = () => withdrawalApi.policyRetryNotBefore?.() ?? 0;
+// Display only: while the failed result shows, re-check the shared cooldown each second so 重新加载 comes back on time.
+const now = ref(Date.now());
+let clock: ReturnType<typeof setInterval> | undefined;
+watch(readFailed, (failed) => {
+  clearInterval(clock);
+  clock = failed ? setInterval(() => { now.value = Date.now(); }, 1000) : undefined;
+});
+const cooling = computed(() => { void now.value; void loading.value; return Date.now() < policyRetryNotBefore(); });
 async function load() {
   if (!visible || !foregroundReadAllowed() || loading.value || (remoteApiEnabled && !protectedReadReady(app.accountKey))) return;
   if (Date.now() < policyRetryNotBefore()) {
@@ -137,7 +149,7 @@ watch(foregroundReadAllowed, (allowed, previous) => {
 });
 function hide() { visible = false; revision++; loading.value = false; releaseDeniedRecheck(); }
 onHide(hide);
-onUnload(hide);
+onUnload(() => { hide(); clearInterval(clock); });
 function toMethods() { navBack("/pages/me/wallet-withdraw-method"); }
 function open(id: SupportedWithdrawalNetwork) {
   if (!loading.value && !policyDenied.value && cards.value.some(card => card.id === id)) {
@@ -168,8 +180,7 @@ function open(id: SupportedWithdrawalNetwork) {
 .retained { display: flex; align-items: flex-start; gap: var(--v5-space-2); margin: 0 var(--v5-space-1) var(--v5-space-3); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .retained-icon { flex: none; margin-top: 2px; }
 .status { display: block; margin: var(--v5-space-1) var(--v5-space-1) 0; color: var(--v5-ink-3); font: 400 12px/18px var(--font-v5); }
-.reload { display: inline-flex; align-items: center; min-height: 44px; margin-left: var(--v5-space-1); color: var(--v5-brand); font: 500 13px/18px var(--font-v5); cursor: pointer; }
 .method[aria-disabled="true"] { opacity: .5; cursor: default; }
 .method[aria-disabled="true"]:active { transform: none; }
-.method:focus-visible, .reload:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
+.method:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
 </style>
