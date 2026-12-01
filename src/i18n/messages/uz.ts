@@ -3199,7 +3199,6 @@ export const uz: Messages = {
     preferenceSyncFailed: "Til bu qurilmada oʻzgardi, lekin akkauntingizga sinxronlanmadi. Qayta urining.",
     preferenceSyncRetry: "Qayta urinish",
     pageTitle: "Til",
-    intro: "UVEL interfeysi tilini tanlang.",
     backToAccount: "Profilga qaytish",
     countLine: "{n} ta interfeys tili mavjud",
     autoDetect: "avtomatik aniqlash tez orada",

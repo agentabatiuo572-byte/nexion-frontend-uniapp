@@ -2803,7 +2803,6 @@ rankBenefits: "View rank benefits",
     preferenceSyncFailed: "Language changed on this device but has not synced to your account. Please retry.",
     preferenceSyncRetry: "Retry sync",
     pageTitle: "Language",
-    intro: "Choose the interface language for UVEL.",
     backToAccount: "Back to Account",
     countLine: "Available in {n} interface languages",
 

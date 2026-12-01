@@ -1632,7 +1632,7 @@ export const ms: Messages = {
       },
       language: {
         label: "Bahasa",
-        sub: "Bahasa paparan",
+        sub: "Bahasa antara muka",
       },
       help: {
         label: "Bantuan & FAQ",
@@ -3199,7 +3199,6 @@ export const ms: Messages = {
     preferenceSyncFailed: "Bahasa ditukar pada peranti ini tetapi belum disegerakkan ke akaun anda. Sila cuba lagi.",
     preferenceSyncRetry: "Segerak semula",
     pageTitle: "Bahasa",
-    intro: "Pilih bahasa antara muka untuk UVEL.",
     backToAccount: "Kembali ke Akaun",
     countLine: "Tersedia dalam {n} bahasa antara muka",
     autoDetect: "kesan automatik akan datang",

@@ -3199,7 +3199,6 @@ export const ru: Messages = {
     preferenceSyncFailed: "Язык изменён на этом устройстве, но не синхронизирован с аккаунтом. Повторите попытку.",
     preferenceSyncRetry: "Повторить",
     pageTitle: "Язык",
-    intro: "Выберите язык интерфейса UVEL.",
     backToAccount: "В профиль",
     countLine: "Доступно языков интерфейса: {n}",
     autoDetect: "автоопределение скоро",

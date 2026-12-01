@@ -8,8 +8,6 @@
     <view style="padding-bottom: 24px">
       <SubPageHeader back="/pages/me/me" :title="t.language.pageTitle" />
 
-      <text class="block mx-4" :style="introStyle">{{ t.language.intro }}</text>
-
       <view class="mx-4">
         <!-- 语言是互斥单选(选一个,其余取消)。原先 role="button" + aria-pressed 被浏览器
              当 toggle button,读屏按复选框朗读,用户以为能同时选多个(zentao #94)。
@@ -97,14 +95,6 @@ function goAccount() {
   navTo("/pages/me/me");
 }
 
-// Intro caption — header already provides the 24px breathing (no top margin).
-const introStyle: CSSProperties = {
-  marginBottom: "14px",
-  fontSize: "var(--ui-type-description)",
-  lineHeight: "var(--ui-type-description-lh)",
-  fontWeight: "var(--ui-type-description-weight)",
-  color: "var(--v5-ink-3)",
-};
 // Transparent hairline group — border-top opens the group, rows carry dividers
 // (first row = no top border); the active row keeps its brand selection tint.
 const groupStyle: CSSProperties = { padding: "0 2px", borderTop: "1px solid var(--v5-border)" };

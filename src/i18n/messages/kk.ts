@@ -3199,7 +3199,6 @@ export const kk: Messages = {
     preferenceSyncFailed: "Тіл осы құрылғыда өзгерді, бірақ аккаунтпен синхрондалмады. Қайталап көріңіз.",
     preferenceSyncRetry: "Қайталау",
     pageTitle: "Тіл",
-    intro: "UVEL интерфейсінің тілін таңдаңыз.",
     backToAccount: "Аккаунтқа оралу",
     countLine: "Қолжетімді интерфейс тілдері: {n}",
     autoDetect: "автоматты анықтау жақында",

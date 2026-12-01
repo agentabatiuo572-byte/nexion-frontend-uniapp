@@ -3199,7 +3199,6 @@ export const fil: Messages = {
     preferenceSyncFailed: "Napalitan ang wika sa device na ito pero hindi pa naka-sync sa account mo. Subukan ulit.",
     preferenceSyncRetry: "I-sync ulit",
     pageTitle: "Wika",
-    intro: "Piliin ang wika ng UVEL.",
     backToAccount: "Bumalik sa account",
     countLine: "Available sa {n} wika",
     autoDetect: "malapit na ang auto-detect",

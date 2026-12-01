@@ -2766,7 +2766,6 @@ rankBenefits: "查看等级权益",
     preferenceSyncFailed: "语言已在本机切换，但尚未同步到账户。请重试。",
     preferenceSyncRetry: "重试同步",
     pageTitle: "语言",
-    intro: "选择 UVEL 的界面语言。",
     backToAccount: "返回个人中心",
     countLine: "现可用 {n} 种界面语言",
 

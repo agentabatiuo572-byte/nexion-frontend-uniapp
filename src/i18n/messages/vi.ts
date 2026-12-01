@@ -2744,7 +2744,6 @@ rankBenefits: "Xem quyền lợi cấp bậc",
     preferenceSyncFailed: "Ngôn ngữ đã đổi trên thiết bị nhưng chưa đồng bộ với tài khoản. Vui lòng thử lại.",
     preferenceSyncRetry: "Đồng bộ lại",
     pageTitle: "Ngôn ngữ",
-    intro: "Chọn ngôn ngữ giao diện cho UVEL.",
     backToAccount: "Về Tài khoản",
     countLine: "Có {n} ngôn ngữ giao diện",
 

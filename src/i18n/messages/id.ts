@@ -1632,7 +1632,7 @@ export const id: Messages = {
       },
       language: {
         label: "Bahasa",
-        sub: "Bahasa tampilan",
+        sub: "Bahasa antarmuka",
       },
       help: {
         label: "Bantuan & FAQ",
@@ -3199,7 +3199,6 @@ export const id: Messages = {
     preferenceSyncFailed: "Bahasa sudah diganti di perangkat ini, tetapi belum tersinkron ke akun Anda. Coba lagi.",
     preferenceSyncRetry: "Sinkron lagi",
     pageTitle: "Bahasa",
-    intro: "Pilih bahasa antarmuka UVEL.",
     backToAccount: "Kembali ke Akun",
     countLine: "Tersedia dalam {n} bahasa antarmuka",
     autoDetect: "deteksi otomatis segera hadir",
