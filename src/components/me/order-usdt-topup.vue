@@ -157,7 +157,7 @@ import { useAuth } from "@/store/auth";
 import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { paymentAccessForReadFailure, paymentAccessReady, isReadAuthorizationDenial, type PaymentAccess } from "@/lib/remote-read-failure";
-import { originalPurchaseReadDenied, recoverOriginalPurchaseRead, type PurchasePaymentAccess } from "@/store/purchase-payment";
+import { originalPurchaseReadDenied, recoverOriginalPurchaseRead, type OrderTopupPaymentAccess } from "@/store/purchase-payment";
 import { isApiRefusal } from "@/api/errors";
 import { formatGroupedAmount } from "@/lib/amount-display";
 import { walletBillTimeLabel } from "@/lib/wallet-bill-date";
@@ -178,7 +178,7 @@ import type { OrderTopupIntent, OrderTopupNetwork, OrderUsdtTopupRead } from "@/
 const props = defineProps<{ orderNo: string; network: OrderTopupNetwork; name: string; visible: boolean }>();
 const emit = defineEmits<{
   (event: "pay" | "support" | "view-order" | "disabled" | "return-order"): void;
-  (event: "open-intent", intent: OrderTopupIntent, access: PurchasePaymentAccess): void;
+  (event: "open-intent", intent: OrderTopupIntent, access: OrderTopupPaymentAccess): void;
 }>();
 const locale = useLocaleStore();
 const t = useT();
@@ -298,6 +298,7 @@ function refresh(recoverDenied = false): Promise<void> {
       if (current()) intentDenial.value = intentNo ? originalPurchaseReadDenied("ORDER_PAY", intentNo) : undefined;
     } catch (error) {
       if (!current()) return;
+      const wasDenied = factsDenied.value;
       const access = paymentAccessForReadFailure(error, factsRetryNotBefore());
       if (!factsDenied.value || access.status === "denied") factsAccess.value = access;
       if (factsDenied.value && read.value?.state !== "PAID") {
@@ -311,6 +312,7 @@ function refresh(recoverDenied = false): Promise<void> {
       orderMissing.value = isApiRefusal(error, 404, "ORDER_NOT_FOUND");
       if (orderMissing.value) read.value = null;
       orderFailed.value = !orderMissing.value;
+      if (!wasDenied && factsDenied.value && placedAt === undefined) void refreshHistory();
       return;
     }
     // The address is read only while the order can take a transfer and this device has agreed for this account and
@@ -359,15 +361,23 @@ function refreshHistory(recoverDenied = false): Promise<boolean> {
   const { orderNo, network } = props;
   const current = () => run === generation && readingAllowed();
   const request = (async () => {
+    let readingHistory = false;
     try {
-      if (placedAt === undefined && orders.remoteListDenied) return false;
-      const placed = placedAt ?? (orders.getById(orderNo) ?? await orders.ensureRemoteOrder(orderNo))?.placedAt;
-      if (!current() || placedAt === undefined && orders.remoteListDenied) return false;
+      let placed = placedAt;
+      if (placed === undefined) {
+        if (orders.remoteListDenied) return false;
+        const cached = factsDenied.value ? undefined : orders.getById(orderNo);
+        const lookup = cached ? null : await orders.lookupRemoteOrder(orderNo);
+        if (!current() || orders.remoteListDenied) return false;
+        placed = (cached ?? (lookup?.isCurrent() ? lookup.order : undefined))?.placedAt;
+      }
       if (!placed) throw new Error("ORDER_PLACEMENT_UNAVAILABLE");
-      placedAt = placed;
+      const orderPlacedAt = placed;
+      placedAt = orderPlacedAt;
+      readingHistory = true;
       const records = await cregisDepositApi.list();
       if (!current()) return true;
-      const mine = records.filter(row => row.network === network && row.createdAt > placed);
+      const mine = records.filter(row => row.network === network && row.createdAt > orderPlacedAt);
       const credited = mine.filter(row => row.status === "CREDITED")
         .sort((a, b) => (b.creditedAt ?? b.createdAt) - (a.creditedAt ?? a.createdAt))[0];
       const held = mine.filter(row => row.status === "DUST_HOLD").sort((a, b) => b.createdAt - a.createdAt)[0];
@@ -384,8 +394,8 @@ function refreshHistory(recoverDenied = false): Promise<boolean> {
       historyDenied.value = false;
     } catch (cause) {
       if (current()) {
-        historyDenied.value = isReadAuthorizationDenial(cause) || historyDenied.value;
-        historyFailed.value = !historyDenied.value;
+        if (readingHistory && isReadAuthorizationDenial(cause)) historyDenied.value = true;
+        historyFailed.value = !historyDenied.value && !orders.remoteListDenied;
         if (historyDenied.value) latest.value = dust.value = null;
       }
     }
@@ -429,7 +439,7 @@ watch(readingAllowed, allowed => {
   if (allowed) {
     now.value = Date.now();
     void refresh(true);
-    if (placedAt !== undefined) void refreshHistory(true);
+    if (placedAt !== undefined || factsDenied.value) void refreshHistory(true);
   }
   // Hidden or in the background: replies on their way are dropped, but the card keeps what it shows (03 §3.4), so coming
   // back from the wallet app does not flash 准备中, and a needs-review answer is not fetched again (review L09).
@@ -439,7 +449,7 @@ watch(() => app.user.usdtBalance, () => { void refresh(); });
 watch(active, (vis, _, onCleanup) => {
   if (!vis) return;
   const releasePull = registerActivePageRefresh(() => Promise.all([
-    refresh(true), placedAt !== undefined ? refreshHistory(true) : undefined,
+    refresh(true), placedAt !== undefined || factsDenied.value ? refreshHistory(true) : undefined,
   ]), "pages/me/wallet-topup");
   const releasePermission = registerPageRecovery({
     failed: () => factsDenied.value || !!intentDenial.value || !!addressDenial.value || historyDenied.value,
@@ -454,7 +464,8 @@ const failed = () => !factsDenied.value && (orderFailed.value
 function tick() {
   now.value = Date.now();
   if (!readingAllowed()) return;
-  if (placedAt !== undefined && (factsDenied.value || read.value && orderTopupPayable(read.value, now.value))
+  if ((factsDenied.value || placedAt !== undefined && read.value && orderTopupPayable(read.value, now.value))
+    && (placedAt !== undefined || !orders.remoteListDenied)
     && !historyDenied.value && !historyFailed.value && now.value >= nextHistoryAt)
     void refreshHistory();
   if (factsDenied.value || Date.now() < factsRetryNotBefore()) return;
@@ -585,9 +596,11 @@ function openIntent() {
   if (intent.paymentMethod !== "HDPAY_BANK" && depositPolicy.value.access.status !== "ready") return;
   const { orderNo, network } = props;
   const account = app.captureRemoteAccountRequest();
+  const sameOrderNetwork = () => app.accountKey === account.accountKey && app.accountBindingEpoch === account.epoch
+    && props.orderNo === orderNo && props.network === network;
   emit("open-intent", intent, {
-    canAccess: () => app.accountKey === account.accountKey && app.accountBindingEpoch === account.epoch
-      && props.orderNo === orderNo && props.network === network ? factsAccess.value : { status: "changed" },
+    canAccess: () => sameOrderNetwork() ? factsAccess.value : { status: "changed" },
+    currentIntent: () => sameOrderNetwork() && factsAccess.value.status === "ready" ? read.value?.openIntent ?? null : null,
     onReadDenied: denial => {
       if (factsDenied.value || originalPurchaseReadDenied("ORDER_PAY", intent.intentNo)) intentDenial.value = denial.cause;
     },
@@ -722,7 +735,8 @@ const barAction = computed(() => {
 useAutoRecovery({ failed, retry: () => refresh(), active, retryNotBefore: factsRetryNotBefore,
   repeatMs: 30_000, quiet: false, pullManagedByPage: true });
 useAutoRecovery({ failed: () => historyFailed.value && !historyDenied.value, retry: () => refreshHistory(),
-  active, retryNotBefore: depositRecordsRetryNotBefore, eventRead: true, repeatMs: 30_000, quiet: false,
+  active, retryNotBefore: () => Math.max(depositRecordsRetryNotBefore(), placedAt === undefined ? orders.lookupRetryNotBefore(props.orderNo) : 0),
+  eventRead: true, repeatMs: 30_000, quiet: false,
   pullManagedByPage: true });
 defineExpose({ barAction });
 </script>
