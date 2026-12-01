@@ -151,11 +151,10 @@ useAutoRecovery({
 const linkedReadBlocksLinking = computed(() => linkedFailed.value && (linked.value === null || !linkedRetryable.value));
 const providerUnavailableReason = computed(() => {
   const denied = linkedDenied.value;
-  // Nothing beside this line leads to support, so a refusal keeps its full sentence; when the page shows its own refusal
+  // Short sentence: 「请联系客服」 with no support entry beside it is what BUG-874 removes. When the page shows its own refusal
   // with 联系客服 above (reasonShownBy), the line is not drawn at all.
-  if (denied === "unknown") return t.value.rewards.readDenied;
-  if (denied === "unavailable") return t.value.bankBinding.regionUnavailable;
-  if (denied) return t.value.geoPolicy[denied];
+  if (denied === "unknown") return t.value.rewards.readDeniedShort;
+  if (denied) return t.value.geoPolicyShort[denied];
   return props.unavailableReason ?? (linkedReadBlocksLinking.value ? t.value.wallet.syncFailedTitle : undefined);
 });
 defineExpose({ refreshLinked, providerUnavailableReason });

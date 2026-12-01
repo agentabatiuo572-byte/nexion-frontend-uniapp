@@ -5889,7 +5889,7 @@ openSeaErrorPool: {
     courseUnavailable: "课程暂时无法加载",
     courseStartConfirming: "课程内容已加载，正在确认开始记录；答题和奖励暂不可用。",
     courseStartUnconfirmed: "开始记录尚未确认，暂不能提交答案或领取奖励。",
-    courseStartNetwork: "网络异常，课程开始尚未确认。可先阅读正文，暂不能答题或领取奖励。",
+    courseStartNetwork: "网络异常，课程开始未确认，暂不能答题或领奖",
     submitQuiz: "提交测验",
     answerAllFirst: "全部答完才能提交。",
     completeCourse: "完成课程",

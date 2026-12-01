@@ -718,7 +718,8 @@ const deniedReceipt = computed(() => {
     currency: receipt.paymentMethod === 'HDPAY_BANK' ? 'USD' as const : 'USDT' as const,
   };
 });
-const deniedDataMessage = computed(() => geoPolicyUserMessage(remoteOrderDenied.value, t.value.geoPolicy) || pendingCopy.value.orderDataDenied);
+// The description sits right above 联系客服 (order-denied-paid__actions), so it is the short sentence (no 请联系客服).
+const deniedDataMessage = computed(() => geoPolicyUserMessage(remoteOrderDenied.value, t.value.geoPolicyShort) || t.value.orders.storeDenied);
 const showTrialResult = computed({
   get: () => trialResultRequested.value && !!order.value && commerceOrderIsPaid(order.value),
   set: (requested: boolean) => { trialResultRequested.value = requested; },

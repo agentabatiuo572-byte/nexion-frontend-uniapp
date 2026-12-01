@@ -6207,7 +6207,7 @@ export const id: Messages = {
     courseUnavailable: "Kursus belum dapat dimuat",
     courseStartConfirming: "Konten kursus sudah dimuat. Konfirmasi dimulainya kursus sedang diproses; Anda belum bisa menjawab kuis atau mengklaim hadiah.",
     courseStartUnconfirmed: "Mulainya kursus belum terkonfirmasi. Anda belum bisa mengirim jawaban atau mengklaim hadiah.",
-    courseStartNetwork: "Mulainya kursus belum terkonfirmasi karena gangguan jaringan. Anda bisa membaca materinya, tetapi belum bisa menjawab kuis atau mengklaim hadiah.",
+    courseStartNetwork: "Mulainya kursus belum terkonfirmasi karena gangguan jaringan. Belum bisa menjawab kuis atau mengklaim hadiah.",
     submitQuiz: "Kirim kuis",
     answerAllFirst: "Jawab semua pertanyaan sebelum mengirim.",
     completeCourse: "Selesaikan kursus",

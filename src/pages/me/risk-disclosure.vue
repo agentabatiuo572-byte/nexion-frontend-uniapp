@@ -74,7 +74,7 @@
         <!-- 反馈走 scale:同 P-058,inline style 里已有 opacity(未读完时 0.55),写 opacity 反馈会被压掉 -->
         <view
           class="risk-ack-toggle flex items-start active:scale-[0.98] transition-transform"
-          :style="{ gap: '10px', minHeight: '44px', alignItems: 'center', opacity: scrolledToBottom && !accepted ? 1 : 0.55 }"
+          :style="{ gap: '10px', minHeight: '44px', alignItems: 'center', opacity: scrolledToBottom && !accepted ? 1 : 0.5 }"
           role="checkbox"
           tabindex="0"
           :aria-checked="checked || accepted"
@@ -475,13 +475,14 @@ const ackCardStyle: CSSProperties = {
   paddingTop: "16px",
   borderTop: "1px solid var(--v5-border)",
 };
+// 03 §3.3 勾选框: 22px, 7px corners; unticked a 1.5px auxiliary-ink inner stroke, ticked a brand fill.
 const checkboxStyle = computed<CSSProperties>(() => ({
-  width: "20px",
-  height: "20px",
-  borderRadius: "6px",
-  marginTop: "2px",
+  width: "22px",
+  height: "22px",
+  boxSizing: "border-box",
+  borderRadius: "7px",
   background: checked.value || accepted.value ? "var(--v5-brand)" : "transparent",
-  border: checked.value || accepted.value ? "1px solid var(--v5-brand)" : "1px solid var(--v5-border-strong)",
+  boxShadow: checked.value || accepted.value ? "none" : "inset 0 0 0 1.5px var(--v5-ink-3)",
 }));
 const checkLabelStyle: CSSProperties = { fontSize: "var(--ui-type-long-form)", color: "var(--v5-ink-2)", lineHeight: "var(--ui-type-long-form-lh)" };
 // A consequence the user reads, so auxiliary ink in the note role, not the disabled ink-4 (01 §1.1.1; 10.1 注释).
