@@ -549,8 +549,9 @@ export const useConversations = defineStore("conversations", () => {
       ticket: signal => apiClient.request({ method: "POST", path: "/api/app/support/realtime-ticket", signal }), socket: createUniRealtimeSocket,
       reconcile: async signal => {
         const active = () => current() && !signal.aborted;
-        if (!active()) return;
-        await refresh(active, true);
+        // A queued reconciliation also yields if the preceding inbox read enters recovery.
+        const canRefreshInbox = () => active() && !inboxRetryable.value;
+        if (canRefreshInbox()) await refresh(canRefreshInbox, true);
         await readWatchedDetail(watchedId, active);
       },
       state: (ready, _terminal, unavailable) => { if (current()) { realtimeReady.value = ready; realtimeFallback.value = unavailable; } },
