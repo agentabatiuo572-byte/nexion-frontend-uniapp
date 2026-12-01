@@ -305,11 +305,18 @@ const app = useApp(), locale = useLocaleStore(), t = useT();
 const c = computed(() => landingCopy(locale.code));
 const activity = ref<PublicPromotion | null>(null), status = ref<'loading' | 'ready' | 'error'>('loading');
 const reading = ref(false);
+import { useReferralReward } from "@/store/referral-reward";
+import { useConfig } from "@/store/config";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { buildShareLink } from "@/lib/share";
 const readAt = ref(0), now = ref(0), pageVisible = ref(false), termsOpen = ref(false);
 const firstOfferId = ref<string | null>(null);
 const fence = createPromotionReadFence();
 let activityId = '';
 
+const inviteRewards = useReferralReward(), inviteConfig = useConfig();
+const inviteSourceActive = () => pageVisible.value && kind.value === 'referral' && protectedReadReady(app.accountKey);
+const inviteReady = computed(() => !!buildShareLink());
 const kind = computed(() => activity.value ? activityPageKind(activity.value) : null);
 const posterOpen = ref(false), referral = ref<ReferralProgress | null>(null), referralFailed = ref(false);
 const visibility = useDataVisibility();
@@ -551,7 +558,7 @@ const bar = computed<Bar | null>(() => {
     if (k !== 'repurchase' || repurchaseInterval.value !== null) return { wide: true, label: copy.otherOffers, variant: 'primary', href: '/pages/events/events' };
     return firstOfferId.value ? { hint: copy.firstHint, label: copy.seeFirst, variant: 'primary', href: promotionLandingHref(firstOfferId.value) } : { wide: true, label: copy.goStore, variant: 'primary', href: promotionStoreHref() };
   }
-  if (k === 'referral') return signInNeeded.value ? { wide: true, label: c.value.signInInvite, variant: 'primary', href: '/pages/login/login?return=' + encodeURIComponent(promotionLandingHref(a.activityId)) } : { wide: true, label: c.value.invite, variant: 'primary', share: true };
+  if (k === 'referral') return signInNeeded.value ? { wide: true, label: c.value.signInInvite, variant: 'primary', href: '/pages/login/login?return=' + encodeURIComponent(promotionLandingHref(a.activityId)) } : { wide: true, label: c.value.invite, variant: 'primary', share: true, disabled: !inviteReady.value };
   if (k === 'bundle' && !signInNeeded.value) return { wide: true, label: c.value.buyBundle, variant: 'primary', href: promotionBundleHref(a.activityId) };
   if (a.productNos.length === 1 && productOutOfStock(landingProduct(a.productNos[0]))) {
     return { label: t.value.store.temporarilyOutOfStock, variant: 'primary', disabled: true };
@@ -584,7 +591,7 @@ function scrollToDevices() {
 function closePoster() { posterOpen.value = false; void loadReferral(); }
 function act() {
   if (!bar.value || bar.value.disabled) return;
-  if (bar.value.share) { posterOpen.value = true; return; }
+  if (bar.value.share) { if (inviteReady.value) posterOpen.value = true; return; }
   // Several devices: the list on this page is where one is picked.
   if (bar.value.devices) { scrollToDevices(); return; }
   if (bar.value.href) navTo(bar.value.href);
@@ -659,6 +666,19 @@ watch([activity, readAt, pageVisible], () => {
 });
 onShow(() => { pageVisible.value = true; void load(); });
 onHide(() => { pageVisible.value = false; fence.invalidate(); termsOpen.value = false; });
+watch(inviteSourceActive, active => {
+  if (!active) return;
+  void inviteRewards.ensure();
+  void inviteConfig.ensureLoaded();
+});
+useAutoRecovery({
+  active: inviteSourceActive, failed: () => !!inviteRewards.error && !inviteRewards.loading,
+  retry: () => inviteRewards.refresh(), retryNotBefore: () => inviteRewards.retryNotBefore(), repeatMs: 30_000,
+});
+useAutoRecovery({
+  active: inviteSourceActive, failed: () => inviteConfig.configStatus === 'failed' && !inviteConfig.loading,
+  retry: () => inviteConfig.recover(), retryNotBefore: () => inviteConfig.recoveryNotBefore(), repeatMs: 30_000,
+});
 useAutoRecovery({ failed: () => remoteApiEnabled && kind.value === 'referral' && referralFailed.value, retry: loadReferral });
 onBeforeUnmount(() => { pageVisible.value = false; fence.invalidate(); if (ticker !== null) clearInterval(ticker); if (boundary !== null) clearTimeout(boundary); });
 useAutoRecovery({ failed: () => remoteApiEnabled && !!activityId && status.value === 'error' && !reading.value, retry: load });

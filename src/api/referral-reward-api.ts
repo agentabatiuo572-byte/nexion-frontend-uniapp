@@ -103,10 +103,12 @@ export function parseReferralRewardSnapshot(value: unknown, mode: ApiEnvironment
 }
 
 export function createReferralRewardApi(client: ApiClient, mode: ApiEnvironment = "prod") {
+  const snapshotPath = (limit: number) => `/api/app/referral-rewards?limit=${Math.max(1, Math.min(Math.trunc(limit), 20))}`;
   return {
+    retryNotBefore: (limit = 10) => client.readCooldownUntil?.(snapshotPath(limit)) ?? 0,
     snapshot: async (limit = 10): Promise<ReferralRewardSnapshot> => parseReferralRewardSnapshot(await client.request({
       method: "GET",
-      path: `/api/app/referral-rewards?limit=${Math.max(1, Math.min(Math.trunc(limit), 20))}`,
+      path: snapshotPath(limit),
     }), mode),
   };
 }

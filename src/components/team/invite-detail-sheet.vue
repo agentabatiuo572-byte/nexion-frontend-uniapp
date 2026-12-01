@@ -67,7 +67,10 @@ let environmentInvalidated = false;
 watch(() => apiRuntimeConfig?.environment, () => { environmentInvalidated = true; recordsPresentation.value = null; }, { flush: 'sync' });
 watch(() => [app.accountKey, app.accountBindingEpoch, locale.code], () => { recordsPresentation.value = null; }, { flush: 'sync' });
 watch([() => rewards.snapshot, () => rewards.loading, () => rewards.error], () => {
-  if (rewards.error) { recordsPresentation.value = null; return; }
+  if (rewards.error) {
+    if (!rewards.transientFailure) recordsPresentation.value = null;
+    return;
+  }
   if (!environmentInvalidated && !rewards.loading && rewards.snapshot) {
     const { lifetimeInviterNex, settledCount, pendingCount, recentRewards } = rewards.snapshot;
     recordsPresentation.value = { lifetimeInviterNex, settledCount, pendingCount, recentRewards };

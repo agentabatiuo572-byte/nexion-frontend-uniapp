@@ -1,6 +1,6 @@
 import { effectScope, reactive, watch, type InjectionKey, type Ref } from 'vue';
 import { canSelectNewUsdtNetwork, isVisibleUsdtNetwork } from '@/lib/usdt-network-options';
-import { apiClient, apiRuntimeConfig, cregisDepositApi as deposits, purchasePaymentApi as api, purchaseEligibilityApi, orderApi } from '@/api/runtime';
+import { apiClient, apiRuntimeConfig, purchasePaymentApi as api, purchaseEligibilityApi, orderApi } from '@/api/runtime';
 import { ApiError, asApiError, isApiRefusal } from '@/api/errors';
 import { trialExternalRequote, purchaseTopupKinds, type PurchaseTopupKind, type OrderTopupNetwork, type TrialPurchaseOutcome, type ExternalPaymentMethod, type OrderTopupIntent, type PurchaseKind, type PurchaseMethod, type PurchasePaymentIntent, type PurchaseQuote, type TrialExternalRefusal } from '@/api/purchase-payment-api';
 import { parseTrialConvertReceipt } from '@/api/trial-api';
@@ -19,6 +19,7 @@ import { useTrialCheckout } from './trial-checkout';
 import { useTrialPurchaseOptions } from './trial-purchase-options';
 import { useFreeTrial } from './free-trial';
 import { orderTopupHref } from '@/lib/order-usdt-topup';
+import { depositPolicy, readDepositPolicy } from '@/lib/usdt-address-access';
 import { holdTopupEntry } from '@/lib/topup-context';
 import { foregroundReadAllowed } from '@/lib/foreground-read';
 import { tradeinPaymentRejection, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
@@ -151,7 +152,6 @@ const PAYMENT_API = '/api/app/purchase-payment';
 const INTENTS = PAYMENT_API + '-intents';
 const QUOTES = PAYMENT_API + '-quotes';
 const CHANNEL_POLICY = PAYMENT_API + '-policy';
-const DEPOSIT_POLICY = '/api/deposits/policy';
 type ReadFailure = { access: PaymentAccess; cause: unknown; until: number; scope: string };
 const readFailures = reactive(new Map<string, ReadFailure>());
 const lastPermissionRead = new Map<string, number>();
@@ -336,7 +336,12 @@ function sourceAccess(phase: AccessPhase, method = state.method): PaymentAccess 
   if (context?.scopeCurrent?.() === false) return { status: 'changed' };
   const source = context?.canAccess?.(phase, method) ?? resumeAccess?.canAccess?.(phase, method) ?? paymentAccessReady;
   if (source.status !== 'ready') return source;
-  return phase === 'intent' ? originalAccess() : paymentAccessReady;
+  if (phase !== 'intent') return paymentAccessReady;
+  if (method !== 'WALLET' && method !== 'HDPAY_BANK') {
+    const policy = depositPolicy().access;
+    if (policy.status === 'denied') return policy;
+  }
+  return originalAccess();
 }
 function operationAccess(phase: AccessPhase, method = state.method): PaymentAccess {
   const source = sourceAccess(phase, method);
@@ -829,14 +834,13 @@ function schedule(version: number, accountKey: string, failed: boolean) {
     Math.max(wait, inReview ? REVIEW_POLL_MS : failed ? POLL_BACKOFF[Math.min(pollFailures - 1, POLL_BACKOFF.length - 1)]! : POLL_MS));
 }
 let feePolicy: Awaited<ReturnType<typeof api.policy>> | null = null;
-let networkPolicy: Awaited<ReturnType<typeof deposits.policy>> | null = null;
 const refusedMethods = new Set<ExternalPaymentMethod>();
 
 function channelAccess(method: ExternalPaymentMethod): PaymentAccess {
   const feeFailure = readFailures.get(CHANNEL_POLICY)?.access;
   if (feeFailure || !feePolicy) return feeFailure ?? { status: 'pending' };
   if (method === 'HDPAY_BANK') return paymentAccessReady;
-  return readFailures.get(DEPOSIT_POLICY)?.access ?? (networkPolicy ? paymentAccessReady : { status: 'pending' });
+  return depositPolicy().access;
 }
 function loadPolicy(force = false, recoverDenied = false): Promise<void> {
   if (state.walletOnly || paused || !foregroundReadAllowed() || !protectedReadReady(state.accountKey)) return Promise.resolve();
@@ -860,15 +864,11 @@ async function readPolicy(force: boolean, recoverDenied: boolean) {
   }).catch(cause => {
     if (current()) rememberReadFailure(CHANNEL_POLICY, CHANNEL_POLICY, cause);
   }));
-  if (shouldRead(DEPOSIT_POLICY, !!networkPolicy)) reads.push(deposits.policy().then(value => {
-    if (!current()) return;
-    readFailures.delete(DEPOSIT_POLICY); networkPolicy = value; projectPolicy();
-  }).catch(cause => {
-    if (current()) rememberReadFailure(DEPOSIT_POLICY, DEPOSIT_POLICY, cause);
-  }));
+  if (force || depositPolicy().access.status === 'pending' || recoverDenied)
+    reads.push(readDepositPolicy(recoverDenied).then(() => { if (current()) projectPolicy(); }));
   await Promise.all(reads);
   if (!current()) return;
-  const failed = [CHANNEL_POLICY, DEPOSIT_POLICY].filter(path => {
+  const failed = [CHANNEL_POLICY].filter(path => {
     const access = readFailures.get(path)?.access;
     return access && access.status !== 'denied';
   });
@@ -882,6 +882,7 @@ async function readPolicy(force: boolean, recoverDenied: boolean) {
 }
 function projectPolicy() {
   if (!feePolicy) return;
+  const networkPolicy = depositPolicy().rows;
   const policy = { ...feePolicy.channels };
   policy.CREGIS_USDT_TRC20 = policy.CREGIS_USDT_TRC20 === true
     && networkPolicy?.some(row => row.network === 'TRC20' && row.enabled) === true;
@@ -915,6 +916,7 @@ function purchaseTopupRouted(kind = state.kind) {
 const usdtTopupStep = (kind = state.kind) => kind === 'ORDER_PAY' || purchaseTopupRouted(kind);
 function available(method: PurchaseMethod) {
   if (state.walletOnly) return method === 'WALLET';
+  if (method !== 'WALLET' && method !== 'HDPAY_BANK' && depositPolicy().access.status === 'denied') return false;
   if (!canSelectNewUsdtNetwork(method) || context?.paymentMethods && !context.paymentMethods.includes(method)) return false;
   if (state.kind === 'ORDER_PAY' && method !== 'HDPAY_BANK' && method !== 'WALLET') {
     return !!state.orderNo && state.orderPayUsdtRoute === 'WALLET_TOPUP' && state.orderTopupNetworks.includes(method);
@@ -1592,7 +1594,7 @@ function open(value: Pick<PurchasePaymentContext, 'summary' | 'kind' | 'payload'
   stopTimers(); requestVersion++; policyVersion++; quoteFailures = pollFailures = 0; paused = false; openCashierOnReady = false;
   activeTrialRefreshPending = false;
   policyRead = null; policyFailures = 0;
-  feePolicy = networkPolicy = null; refusedMethods.clear();
+  feePolicy = null; refusedMethods.clear();
   activeReadScope = pending ? originalScope(pending) : '';
   reviewedQuote = confirmedQuote = null;
   const productNo = value.kind === 'TRIAL_CONVERT' ? value.payload.productNo : value.payload.targetProductNo;
@@ -1666,7 +1668,8 @@ function openOrderTopupIntent(orderNo: string, summary: string, intent: OrderTop
   if (state.open || frozenOrderPayment('ORDER_PAY', account())) return;
   const scope = intentScope('ORDER_PAY', intent.intentNo);
   const permission = access?.canAccess?.('intent', intent.paymentMethod) ?? paymentAccessReady;
-  if (permission.status !== 'ready' || deniedSource(scope)) return;
+  if (permission.status !== 'ready' || deniedSource(scope)
+    || intent.paymentMethod !== 'HDPAY_BANK' && depositPolicy().access.status === 'denied') return;
   resumeAccess = access;
   const payload = { orderNo };
   const value = { summary, kind: 'ORDER_PAY' as const, payload, orderNo };
@@ -1810,6 +1813,7 @@ function enforceDenial(cause = activeDenial()?.cause, deniedPath?: string) {
     }
   });
 }
+watch(() => state.open ? depositPolicy() : null, policy => { if (policy && state.open) projectPolicy(); });
 watch(activeDenial, denied => { if (denied) enforceDenial(denied.cause); }, { flush: 'sync' });
 let watchingReadOwner = false;
 const readOwnerScope = effectScope(true);

@@ -81,7 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { onShow, onHide, onLoad } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -95,13 +95,12 @@ import TopupOrderBanner from "@/components/me/topup-order-banner.vue";
 import { useTopupReturn } from "@/composables/use-topup-return";
 import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
 import { useLocaleStore } from "@/store/locale";
-import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { cregisDepositApi, fundsServerEnabled, sessionVault } from "@/api/runtime";
+import { fundsServerEnabled, sessionVault } from "@/api/runtime";
 import type { CregisNetworkPolicy } from "@/api/cregis-deposit-api";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { chainName, netFeeText, usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
 import { navTo } from "@/lib/route";
-import { depositFactsKey, handOffAddressReply, readAddressConsent, requestDepositAddress, type AddressConsentRow } from "@/lib/usdt-address-access";
+import { depositAddressRetryNotBefore, depositFactsKey, handOffAddressReply, readDepositPolicy, useDepositPolicyRecovery, readAddressConsent, requestDepositAddress, type AddressConsentRow } from "@/lib/usdt-address-access";
 import { openTopupBank, topupContextQuery, withTopupContext } from "@/lib/topup-context";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
 import { useApp } from "@/store/app";
@@ -138,56 +137,16 @@ const sessionReady = computed(() => {
 
 // ── Network policy (GET /api/deposits/policy, never the address) ──
 type Policy = CregisNetworkPolicy & { network: UsdtDepositNetwork };
-const policies = ref<Policy[]>([]);
-const policyState = ref<"loading" | "failed" | "ready">("loading");
-let generation = 0;
-// Reactive, so the recovery getter below sees the read end after a failure and schedules its retry (review F01).
-const reading = shallowRef(false);
-const policyReadFailed = ref(false);
-let pageVisible = true;
-async function loadPolicy(): Promise<void> {
-  if (!sessionReady.value || !pageVisible || reading.value) return;
-  if (Date.now() < cregisDepositApi.policyRetryNotBefore()) {
-    policyReadFailed.value = true;
-    if (policyState.value !== "ready") policyState.value = "failed";
-    return;
-  }
-  const current = ++generation;
-  const account = app.accountKey;
-  reading.value = true;
-  try {
-    const rows = await cregisDepositApi.policy();
-    if (current !== generation || account !== app.accountKey) return;
-    policies.value = rows.filter((row): row is Policy => usdtDepositNetwork(row.network) !== null);
-    policyState.value = "ready";
-    policyReadFailed.value = false;
-  } catch {
-    // A refresh that fails keeps the rows it has (03 §3.4); only a first read shows the in-card note.
-    if (current === generation && account === app.accountKey) {
-      policyReadFailed.value = true;
-      if (policyState.value !== "ready") policyState.value = "failed";
-    }
-  } finally {
-    if (current === generation) reading.value = false;
-  }
-}
-useAutoRecovery({
-  active: () => !gateOpen.value,
-  failed: () => sessionReady.value && !reading.value && policyReadFailed.value,
-  retry: loadPolicy, retryNotBefore: cregisDepositApi.policyRetryNotBefore, repeatMs: 30_000,
-});
-watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([ready]) => {
-  generation++;
-  reading.value = false;
-  policies.value = [];
-  policyReadFailed.value = false;
-  policyState.value = "loading";
-  if (ready) void loadPolicy();
-}, { immediate: true, flush: "sync" });
-onShow(() => { pageVisible = true; void loadPolicy(); });
-onHide(() => { pageVisible = false; });
-
-const openPolicies = computed(() => policies.value.filter((policy) => policy.enabled));
+const pageVisible = ref(true);
+const policyActive = () => sessionReady.value && pageVisible.value;
+const depositPolicy = useDepositPolicyRecovery(policyActive);
+const policyState = computed(() => depositPolicy.value.access.status === "pending" ? "loading"
+  : depositPolicy.value.access.status === "ready" || depositPolicy.value.rows.length ? "ready" : "failed");
+const openPolicies = computed(() => depositPolicy.value.rows
+  .filter((row): row is Policy => row.enabled && usdtDepositNetwork(row.network) !== null));
+watch(policyActive, active => { if (active) void readDepositPolicy(); }, { immediate: true });
+onShow(() => { pageVisible.value = true; void readDepositPolicy(true); });
+onHide(() => { pageVisible.value = false; });
 const closed = computed(() => policyState.value === "ready" && openPolicies.value.length === 0);
 
 // This device's record for the account (04 §4.4 本机记录): 「已获取地址」 once the server answered an address; any agreed
@@ -225,22 +184,14 @@ function closeGate() {
   gateFactsFailed.value = false;
 }
 async function recheckGateFacts(): Promise<"same" | "changed" | "failed"> {
-  if (Date.now() < cregisDepositApi.policyRetryNotBefore()) {
+  const run = gateRun;
+  const account = app.accountKey;
+  const ready = await readDepositPolicy();
+  if (run !== gateRun || account !== app.accountKey || !policyActive()) return "failed";
+  if (!ready) {
     gateFactsFailed.value = true;
     return "failed";
   }
-  const account = app.accountKey;
-  const run = gateRun;
-  let rows: CregisNetworkPolicy[];
-  try {
-    rows = await cregisDepositApi.policy();
-  } catch {
-    if (run === gateRun && account === app.accountKey) gateFactsFailed.value = true;
-    return "failed";
-  }
-  if (run !== gateRun || account !== app.accountKey) return "failed";
-  policies.value = rows.filter((row): row is Policy => usdtDepositNetwork(row.network) !== null);
-  policyState.value = "ready";
   gateFactsFailed.value = false;
   const next = policyFacts(gatePolicy.value);
   if (next === gateFacts) return "same";
@@ -249,7 +200,13 @@ async function recheckGateFacts(): Promise<"same" | "changed" | "failed"> {
   gateChecked.value = false;
   return "changed";
 }
-useAutoRecovery({ failed: () => gateOpen.value && !gateBusy.value && gateFactsFailed.value, retry: recheckGateFacts, retryNotBefore: cregisDepositApi.policyRetryNotBefore, repeatMs: 30_000 });
+watch(depositPolicy, ({ access }) => {
+  if (access.status === "ready" && gateOpen.value && gateFactsFailed.value) {
+    const next = policyFacts(gatePolicy.value);
+    if (next !== gateFacts) { gateFacts = next; gateChecked.value = false; }
+    gateFactsFailed.value = false;
+  }
+});
 // Another account's choice never stays open, and a network the policy no longer lists takes its confirm with it: the
 // user picks again, and no address is fetched for another network in its place.
 watch(() => app.accountKey, closeGate);
@@ -258,6 +215,7 @@ function addressHref(network: UsdtDepositNetwork) {
   return withTopupContext("/pages/me/usdt-address", context.value, `network=${network}`);
 }
 function pick(network: UsdtDepositNetwork) {
+  if (depositPolicy.value.access.status !== "ready" || !openPolicies.value.some(row => row.network === network)) return;
   readConsent();
   if (consent.value[network]) {
     void navTo(addressHref(network));
@@ -283,7 +241,7 @@ watch(policyState, (state) => {
 // The first address request for this account and network, sent only from here and only for the network shown.
 async function submitGate() {
   const network = gatePolicy.value?.network;
-  if (!network || !gateChecked.value || gateBusy.value || gateFactsFailed.value) return;
+  if (!network || !gateChecked.value || gateBusy.value || gateFactsFailed.value || Date.now() < depositAddressRetryNotBefore(network)) return;
   const run = ++gateRun;
   const account = app.accountKey;
   gateBusy.value = true;
@@ -297,7 +255,7 @@ async function submitGate() {
   const reply = await requestDepositAddress(account, network);
   if (run !== gateRun) return;
   gateBusy.value = false;
-  if (reply.kind === "unknown") {
+  if (reply.kind === "unknown" || reply.kind === "denied") {
     gateUnknown.value = true;
     return;
   }

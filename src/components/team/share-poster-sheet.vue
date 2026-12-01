@@ -60,10 +60,10 @@
           class="ps-ch"
 
 
-          :aria-disabled="genState !== 'ready'"
-          :class="{ 'ps-ch--off': genState !== 'ready' }"
+          :aria-disabled="genState !== 'ready' || !shareChannelAllowed(c)"
+          :class="{ 'ps-ch--off': genState !== 'ready' || !shareChannelAllowed(c) }"
           role="button"
-          :tabindex="genState === 'ready' ? 0 : -1"
+          :tabindex="genState === 'ready' && shareChannelAllowed(c) ? 0 : -1"
           @click="onChannel(c)"
 
           @keydown.enter.prevent="onChannel(c)" @keydown.space.prevent="onChannel(c)"
@@ -105,7 +105,7 @@ import { useApp } from "@/store/app";
 import { useConfig } from "@/store/config";
 import { useProfile } from "@/store/profile";
 import { toast } from "@/store/ui";
-import { activateChannel, buildShareLink, copyText, currentShareReferralCode, notifyUnavailableShareLink, visibleChannels } from "@/lib/share";
+import { activateChannel, buildShareLink, copyText, currentShareReferralCode, notifyUnavailableShareLink, shareChannelAllowed, visibleChannels } from "@/lib/share";
 import type { ShareChannelDef, ShareChannelKey } from "@/store/config-types";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
 import { canvasFontStack, canvasFontsReady } from "@/lib/canvas-font";
@@ -634,7 +634,7 @@ async function copyLinkAction() {
 }
 
 async function onChannel(c: ShareChannelDef) {
-  if (!posterLinkReady()) return;
+  if (!posterLinkReady() || !shareChannelAllowed(c)) return;
   await activateChannel(c, "poster_sheet", channelLabel(c.key));
 }
 

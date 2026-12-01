@@ -1,5 +1,5 @@
 import { reactive, watch } from "vue";
-import { apiClient, apiRuntimeConfig, deviceE3Api, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { apiClient, apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { runPassiveTabRead, invalidatePassiveTabRead } from "@/lib/passive-tab-read";
 import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure, paymentAccessForReadFailure, paymentAccessReady, type PaymentAccess } from "@/lib/remote-read-failure";
 import { createPaymentPasswordApi, validPaymentPassword, type PaymentPasswordApi, type PaymentPasswordAuthorization, type PaymentPasswordChallenge, type PaymentPasswordChangeCommand, type PaymentPasswordChangeVerification, type PaymentPasswordProof, type PaymentPasswordReceipt, type PaymentPasswordState } from "@/api/payment-password-api";
@@ -8,7 +8,6 @@ import { requireCryptoUuid } from "@/lib/secure-command-id";
 import { projectServerNow, readTrustedMonotonicNowMs } from "@/lib/server-deadline-clock";
 import { readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
 import { appReadOnline } from "@/lib/foreground-read";
-import { geoPolicyErrorKind } from "@/api/geo-policy-error";
 import { useApp } from "./app";
 
 export { paymentAccessReady, type PaymentAccess } from "@/lib/remote-read-failure";
@@ -20,12 +19,7 @@ export function paymentReadFailure(cause: unknown, path: string, method: "GET" |
 
 export function walletPaymentAccess(amount: string | number): PaymentAccess {
   if (!remoteApiEnabled || Number(amount) === 0) return paymentAccessReady;
-  const app = useApp();
-  if (app.remoteFleetStatus === "ready" && app.remoteFleetHasSnapshot) return paymentAccessReady;
-  if (geoPolicyErrorKind(app.remoteFleetError)) return { status: "denied", cause: app.remoteFleetError };
-  const until = deviceE3Api.fleetReadCooldownUntil() ?? 0;
-  if (Date.now() < until) return { status: "limited", retryNotBefore: until };
-  return { status: app.remoteFleetStatus === "error" ? "transient" : "pending" };
+  return useApp().remoteWalletAccess;
 }
 
 const STATUS_PATH = "/api/app/security/payment-password";

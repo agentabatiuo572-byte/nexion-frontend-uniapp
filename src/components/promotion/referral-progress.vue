@@ -31,7 +31,7 @@
             <text>{{ !progress[activity.activityId] ? progressBusy[activity.activityId] ? t.promotion.loading : '—' : copy.noRewardRecords }}</text>
           </view>
           <view class="referral-rule-link" role="button" tabindex="0" @click="termsActivity=activity" @keydown.enter.prevent="termsActivity=activity" @keydown.space.prevent="termsActivity=activity"><text>{{ t.promotion.rulesLink }}</text><NxIcon name="chevron-right" /></view>
-          <NxButton class="referral-share" variant="primary" :label="copy.inviteFriends" @click="emit('share')" />
+          <NxButton class="referral-share" variant="primary" :label="copy.inviteFriends" :disabled="!shareReady" @click="share" />
         </view>
       </NxSheet>
     </view>
@@ -67,6 +67,8 @@ import CatalogMachineImage from '@/components/catalog-machine-image.vue';
 import { promotionMachineSlots } from '@/components/catalog-machine-image';
 import { getProduct } from '@/mock/products';
 import { productCatalogState,refreshProductCatalog,revalidateProductCatalog } from '@/store/product-catalog';
+const props = defineProps<{ shareReady: boolean }>();
+function share() { if (props.shareReady) emit('share'); }
 const emit=defineEmits<{(e:'share'):void}>(),t=useT(),app=useApp(),auth=useAuth(),locale=useLocaleStore();const activities=ref<PublicPromotion[]>([]),progress=ref<Record<string,ReferralProgress>>({}),loading=ref(false),error=ref(false),hasMore=ref(false),listRead=ref(false);let cursor:string|null=null,generation=0,alive=true,visible=true;
 const visibility=useDataVisibility();
 const copy=computed(()=>teamRedesignCopy(locale.code)),expandedActivity=ref<string|null>(null);
@@ -74,6 +76,8 @@ const termsActivity=ref<PublicPromotion|null>(null);
 const recordActivities=ref<PublicPromotion[]>([]);
 // A failed first read has no records to show yet, so its section carries the error and a retry instead.
 const earnedRecords=computed(()=>recordActivities.value.filter(p=>progress.value[p.activityId]?.ownRewards.length||(!progress.value[p.activityId]&&progressErrors.value[p.activityId])));
+const inviteSheetOpen = computed(() => !!expandedActivity.value || !!termsActivity.value);
+defineExpose({ inviteSheetOpen });
 // A short end-date chip from the activity's own window.
 const deadlineCopy={zh:'{date} 截止',en:'Ends {date}',vi:'Hết hạn {date}',id:'Berakhir {date}',ms:'Tamat {date}',fil:'Hanggang {date}',ru:'До {date}',kk:'Аяқталуы: {date}',uz:'Tugaydi: {date}'};
 function deadlineText(activity:PublicPromotion){const end=new Date(activity.endsAt);if(Number.isNaN(end.getTime()))return'';return deadlineCopy[uiLocale(locale.code)].replace('{date}',formatDayMonth(end.getMonth()+1,end.getDate(),locale.code));}

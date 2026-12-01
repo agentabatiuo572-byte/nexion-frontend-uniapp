@@ -23,8 +23,8 @@
       <view class="out-state__ic is-warn" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg></view>
       <!-- B08: the original order's data is refused: one line with that result and its next step (a recognised region rule
            replaces it, as the paid head does); the way back to the original order is the bar's 返回订单 (04 §4.0). -->
-      <text class="out-state__t">{{ originalOrderDenied ? orderDenialRegion || orderDataDeniedMessage : copy.orderErrorTitle }}</text>
-      <text v-if="!originalOrderDenied" class="out-state__d">{{ copy.orderError }}</text>
+      <text class="out-state__t">{{ fundingDenied ? fundingDenialMessage : copy.orderErrorTitle }}</text>
+      <text v-if="!fundingDenied" class="out-state__d">{{ copy.orderError }}</text>
     </view>
 
     <!-- The deadline has passed and the order is re-read: no transfer or pay entry, the result follows (plan C.3 截止). -->
@@ -50,7 +50,7 @@
         <text class="out-hero__lab">{{ covered ? copy.dueLabel : copy.suggest }}</text>
         <view class="out-hero__row">
           <text class="out-hero__amt" :class="amountSize">{{ heroParts.whole }}<text v-if="heroParts.fraction" class="out-hero__frac">.{{ heroParts.fraction }}</text><text class="out-hero__unit">{{ USDT }}</text></text>
-          <view v-if="!covered" class="out-copy" role="button" tabindex="0" :aria-label="copy.copySuggest" @click="copyText(read.suggestedTransferUsdt, copy.suggestCopied)" @keydown.enter.prevent="copyText(read.suggestedTransferUsdt, copy.suggestCopied)">
+          <view v-if="!covered && factsAccess.status === 'ready' && depositPolicy.access.status === 'ready' && !addressDenial" class="out-copy" role="button" tabindex="0" :aria-label="copy.copySuggest" @click="copyText(read.suggestedTransferUsdt, copy.suggestCopied)" @keydown.enter.prevent="copyText(read.suggestedTransferUsdt, copy.suggestCopied)">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>
           </view>
         </view>
@@ -112,7 +112,7 @@
         </view>
 
         <!-- What the user can lose, exact and short (copy-rules): the same warning as the address page. -->
-        <view class="out-warn">
+        <view v-if="addrShown.state === 'ready' || !addressObtained" class="out-warn">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
           <view class="out-warn__tx"><text>{{ fmt(t.topupFlow.addressWarn, { network }) }}</text></view>
         </view>
@@ -149,14 +149,15 @@ import NxTag from "@/components/ui/nx-tag.vue";
 import DepositAddressTicket from "@/components/me/deposit-address-ticket.vue";
 import DepositRulesDialog from "@/components/me/deposit-rules-dialog.vue";
 import TopupAddressGate from "@/components/me/topup-address-gate.vue";
-import type { CregisNetworkPolicy } from "@/api/cregis-deposit-api";
 import { fmt } from "@/i18n/format";
-import { cregisDepositApi, purchasePaymentApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { apiRuntimeConfig, apiRuntimeClientOrigin, cregisDepositApi, purchasePaymentApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { paymentAccessForReadFailure, paymentAccessReady, isReadAuthorizationDenial, type PaymentAccess } from "@/lib/remote-read-failure";
+import { originalPurchaseReadDenied, recoverOriginalPurchaseRead, type PurchasePaymentAccess } from "@/store/purchase-payment";
 import { isApiRefusal } from "@/api/errors";
 import { formatGroupedAmount } from "@/lib/amount-display";
 import { walletBillTimeLabel } from "@/lib/wallet-bill-date";
@@ -167,17 +168,17 @@ import { toast } from "@/store/ui";
 import { useOrders } from "@/store/orders";
 import { useT } from "@/i18n/use-t";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
-import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { registerActivePageRefresh, registerPageRecovery } from "@/lib/active-page-refresh";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { hasUsdt, orderTopupPayable, usdtUnits } from "@/lib/order-usdt-topup";
 import { usdtDepositNetwork } from "@/lib/usdt-deposit-display";
-import { announceCreditedDeposits, depositFactsKey, readAddressConsent, requestDepositAddress, type AddressConsent, type AddressReply } from "@/lib/usdt-address-access";
+import { announceCreditedDeposits, depositAddressRetryNotBefore, depositFactsKey, depositRecordsRetryNotBefore, readAddressConsent, readDepositPolicy, requestDepositAddress, useDepositPolicyRecovery, type AddressConsent, type AddressReply } from "@/lib/usdt-address-access";
 import type { OrderTopupIntent, OrderTopupNetwork, OrderUsdtTopupRead } from "@/api/purchase-payment-api";
 
 const props = defineProps<{ orderNo: string; network: OrderTopupNetwork; name: string; visible: boolean }>();
 const emit = defineEmits<{
   (event: "pay" | "support" | "view-order" | "disabled" | "return-order"): void;
-  (event: "open-intent", intent: OrderTopupIntent): void;
+  (event: "open-intent", intent: OrderTopupIntent, access: PurchasePaymentAccess): void;
 }>();
 const locale = useLocaleStore();
 const t = useT();
@@ -195,10 +196,24 @@ const sessionReady = computed(() => {
     appAccountKey: app.accountKey, sessionUserId: sessionVault.read()?.user.userId ?? null });
 });
 const active = () => props.visible && sessionReady.value;
-const readingAllowed = () => active() && foregroundReadAllowed();
+const readingAllowed = () => active() && foregroundReadAllowed()
+  && apiRuntimeConfig.environment === apiRuntimeClientOrigin.environment && apiRuntimeConfig.baseUrl === apiRuntimeClientOrigin.baseUrl;
 
 const read = ref<OrderUsdtTopupRead | null>(null);
 const orderFailed = ref(false);
+const factsAccess = shallowRef<PaymentAccess>({ status: "pending" });
+const intentDenial = shallowRef<unknown>();
+const factsDenied = computed(() => factsAccess.value.status === "denied");
+const fundingDenied = computed(() => originalOrderDenied.value || factsDenied.value || !!intentDenial.value);
+const fundingDenialMessage = computed(() => {
+  const access = factsAccess.value;
+  return geoPolicyUserMessage(access.status === "denied" ? access.cause : intentDenial.value, t.value.geoPolicy)
+    || orderDenialRegion.value || orderDataDeniedMessage.value;
+});
+const factsRetryNotBefore = () => purchasePaymentApi.orderTopupRetryNotBefore(props.orderNo, props.network);
+const addressDenial = shallowRef<unknown>();
+const historyDenied = ref(false);
+
 const orderMissing = ref(false);
 type AddressView = { state: "ready"; address: string } | { state: "preparing" | "paused" | "verify" | "error"; address: "" };
 const address = ref<AddressView>({ state: "preparing", address: "" });
@@ -232,6 +247,8 @@ const latest = ref<string | null>(null);
 const dust = ref<string | null>(null);
 const historyFailed = ref(false);
 let placedAt: number | undefined;
+let nextHistoryAt = 0;
+let historyInFlight: Promise<boolean> | null = null;
 let generation = 0;
 let inFlight: Promise<void> | null = null;
 let nextReadAt = 0;
@@ -240,7 +257,9 @@ const deadline = computed(() => read.value?.deadlineAt ? Date.parse(read.value.d
 let deadlineReadAt: number | null = null;
 
 // What the address card shows: paused while the last policy read closes this network, whatever the address read said.
-const addrShown = computed<AddressView>(() => networkClosed.value ? { state: "paused", address: "" } : address.value);
+const addrShown = computed<AddressView>(() => networkClosed.value && depositPolicy.value.access.status !== "denied" ? { state: "paused", address: "" }
+  : depositPolicy.value.access.status !== "ready" || factsAccess.value.status !== "ready" || addressDenial.value
+    ? { state: "error", address: "" } : address.value);
 function resetAddress() {
   address.value = { state: "preparing", address: "" };
   gateAnswered.value = false;
@@ -252,11 +271,20 @@ function addressView(reply: AddressReply): AddressView {
     const credit = reply.snapshot.creditEnabled;
     return credit === true ? { state: "ready", address: reply.address } : { state: credit === undefined ? "error" : "paused", address: "" };
   }
-  return { state: reply.kind === "unknown" ? "error" : reply.kind, address: "" };
+  return { state: reply.kind === "unknown" || reply.kind === "denied" ? "error" : reply.kind, address: "" };
 }
 
-function refresh(): Promise<void> {
-  if (inFlight || !readingAllowed() || orderMissing.value) return inFlight ?? Promise.resolve();
+function refresh(recoverDenied = false): Promise<void> {
+  if (inFlight || !readingAllowed() || orderMissing.value || factsDenied.value && !recoverDenied)
+    return inFlight ?? Promise.resolve();
+  const retryNotBefore = factsRetryNotBefore();
+  if (Date.now() < retryNotBefore) {
+    if (!factsDenied.value) {
+      factsAccess.value = { status: "limited", retryNotBefore };
+      orderFailed.value = true;
+    }
+    return Promise.resolve();
+  }
   const run = generation;
   const { orderNo, network } = props;
   const account = app.accountKey;
@@ -270,16 +298,26 @@ function refresh(): Promise<void> {
       if (!current()) return;
       now.value = Date.now();
       read.value = facts;
+      factsAccess.value = paymentAccessReady;
       orderFailed.value = false;
+      const intentNo = facts.openIntent?.intentNo;
+      if (recoverDenied && intentNo && originalPurchaseReadDenied("ORDER_PAY", intentNo))
+        await recoverOriginalPurchaseRead("ORDER_PAY", intentNo, current);
+      if (current()) intentDenial.value = intentNo ? originalPurchaseReadDenied("ORDER_PAY", intentNo) : undefined;
     } catch (error) {
       if (!current()) return;
-      read.value = null;
-      resetAddress();
+      const access = paymentAccessForReadFailure(error, factsRetryNotBefore());
+      if (!factsDenied.value || access.status === "denied") factsAccess.value = access;
+      if (factsDenied.value && read.value?.state !== "PAID") {
+        read.value = null;
+        resetAddress();
+      }
       if (isApiRefusal(error, 409, "ORDER_USDT_TOPUP_DISABLED")) {
         emit("disabled");
         return;
       }
       orderMissing.value = isApiRefusal(error, 404, "ORDER_NOT_FOUND");
+      if (orderMissing.value) read.value = null;
       orderFailed.value = !orderMissing.value;
       return;
     }
@@ -289,32 +327,25 @@ function refresh(): Promise<void> {
     const transferring = orderTopupPayable(facts) && hasUsdt(facts.shortfallUsdt);
     if (!transferring) resetAddress();
     readConsent();
-    await Promise.all([
-      transferring ? refreshAddress() : undefined,
-      orderTopupPayable(facts) && !historyFailed.value ? refreshOrderHistory() : undefined,
-    ]);
+    if (orderTopupPayable(facts) && !historyFailed.value) void refreshHistory(recoverDenied);
+    if (transferring) await refreshAddress();
 
     // The network's read-only policy first, with every read while the order takes a transfer (review R02, R03, N02): it
     // gives the confirm's facts, and a policy known to close this network takes the QR down and stops the address reads
-    // (agreed or not, the page then offers only 返回订单). Only an agreed network's address is read after it; a read that
-    // fails leaves the policy unknown, which does not stop the agreed read. A paused reply reads the policy again.
+    // (agreed or not, the page then offers only 返回订单). An agreed network still needs a current policy before
+    // reading the address. A paused address reply reads the policy again.
     async function refreshAddress() {
-      await loadPolicy();
-      if (!current() || originalOrderDenied.value || networkClosed.value || !agreed.value || address.value.state === "verify") return;
+      const status = depositPolicy.value.access.status;
+      if (status === "ready" || status === "pending") await loadPolicy();
+      if (!current() || originalOrderDenied.value || networkClosed.value || !agreed.value || address.value.state === "verify"
+        || depositPolicy.value.access.status !== "ready" || addressDenial.value && !recoverDenied
+        || Date.now() < depositAddressRetryNotBefore(network)) return;
       const reply = await requestDepositAddress(account, network);
-      if (!current() || originalOrderDenied.value || !orderTopupPayable(facts)) return;
+      if (!current() || originalOrderDenied.value || !orderTopupPayable(facts) || depositPolicy.value.access.status !== "ready") return;
+      if (reply.kind === "denied") addressDenial.value = reply.cause;
+      else if (reply.kind !== "unknown") addressDenial.value = undefined;
       address.value = addressView(reply);
       if (reply.kind === "paused") void loadPolicy();
-    }
-
-    async function refreshOrderHistory() {
-      if (placedAt === undefined) {
-        if (originalOrderDenied.value) return;
-        const order = orders.getById(orderNo) ?? await orders.ensureRemoteOrder(orderNo).catch(() => undefined);
-        if (!current() || originalOrderDenied.value || !order?.placedAt) return;
-        placedAt = order.placedAt;
-      }
-      await refreshHistory();
     }
   })().finally(() => {
     if (!current()) return;
@@ -328,57 +359,77 @@ function refresh(): Promise<void> {
   return inFlight;
 }
 
-function historyReadAllowed(): boolean {
-  return readingAllowed() && read.value !== null && orderTopupPayable(read.value);
-}
-
-async function refreshHistory(): Promise<void> {
-  const placed = placedAt;
-  if (placed === undefined || !historyReadAllowed()) return;
-  if (Date.now() < cregisDepositApi.listRetryNotBefore()) {
-    historyFailed.value = true;
-    return;
+function refreshHistory(recoverDenied = false): Promise<boolean> {
+  if (!readingAllowed() || historyDenied.value && !recoverDenied) return Promise.resolve(false);
+  if (historyInFlight) return historyInFlight;
+  if (Date.now() < depositRecordsRetryNotBefore()) {
+    if (!historyDenied.value) historyFailed.value = true;
+    return Promise.resolve(false);
   }
   const run = generation;
-  const { network } = props;
-  const current = () => run === generation && historyReadAllowed();
-  try {
-    const records = await cregisDepositApi.list();
-    if (!current()) return;
-    const mine = records.filter(row => row.network === network && row.createdAt > placed);
-    const credited = mine.filter(row => row.status === "CREDITED")
-      .sort((a, b) => (b.creditedAt ?? b.createdAt) - (a.creditedAt ?? a.createdAt))[0];
-    const held = mine.filter(row => row.status === "DUST_HOLD").sort((a, b) => b.createdAt - a.createdAt)[0];
-    // Only credits first observed after the initial read get a toast.
-    const creditedNow = mine.filter(row => row.status === "CREDITED");
-    const seen = creditedSeen;
-    if (seen) announceCreditedDeposits(t.value, creditedNow.filter(row => !seen.has(row.depositId)).map(row => row.creditedUsdtExact ?? row.creditedUsdt));
-    creditedSeen = new Set(creditedNow.map(row => row.depositId));
-    confirmingSeen = mine.some(row => row.status === "CONFIRMING");
-    if (confirmingSeen && view.value === "waiting") nextReadAt = Math.min(nextReadAt, Date.now() + 10_000);
-    latest.value = credited ? credited.creditedUsdtExact ?? String(credited.creditedUsdt) : null;
-    dust.value = held ? held.grossAmountUsdtExact ?? String(held.grossAmountUsdt) : null;
-    historyFailed.value = false;
-  } catch {
-    if (current()) historyFailed.value = true;
-  }
+  const { orderNo, network } = props;
+  const current = () => run === generation && readingAllowed();
+  const request = (async () => {
+    try {
+      if (placedAt === undefined && orders.remoteListDenied) return false;
+      const placed = placedAt ?? (orders.getById(orderNo) ?? await orders.ensureRemoteOrder(orderNo))?.placedAt;
+      if (!current() || placedAt === undefined && orders.remoteListDenied) return false;
+      if (!placed) throw new Error("ORDER_PLACEMENT_UNAVAILABLE");
+      placedAt = placed;
+      const records = await cregisDepositApi.list();
+      if (!current()) return true;
+      const mine = records.filter(row => row.network === network && row.createdAt > placed);
+      const credited = mine.filter(row => row.status === "CREDITED")
+        .sort((a, b) => (b.creditedAt ?? b.createdAt) - (a.creditedAt ?? a.createdAt))[0];
+      const held = mine.filter(row => row.status === "DUST_HOLD").sort((a, b) => b.createdAt - a.createdAt)[0];
+      // A deposit that turns credited while this page is open gets one success toast, as on the address page (several in
+      // one read make one); what was already credited at the first read never toasts.
+      const creditedNow = mine.filter(row => row.status === "CREDITED");
+      const seen = creditedSeen;
+      if (seen) announceCreditedDeposits(t.value, creditedNow.filter(row => !seen.has(row.depositId)).map(row => row.creditedUsdtExact ?? row.creditedUsdt));
+      creditedSeen = new Set(creditedNow.map(row => row.depositId));
+      confirmingSeen = mine.some(row => row.status === "CONFIRMING");
+      if (confirmingSeen && view.value === "waiting") nextReadAt = Math.min(nextReadAt, Date.now() + 10_000);
+      latest.value = credited ? credited.creditedUsdtExact ?? String(credited.creditedUsdt) : null;
+      dust.value = held ? held.grossAmountUsdtExact ?? String(held.grossAmountUsdt) : null;
+      historyFailed.value = false;
+      historyDenied.value = false;
+    } catch (cause) {
+      if (current()) {
+        historyDenied.value = isReadAuthorizationDenial(cause) || historyDenied.value;
+        historyFailed.value = !historyDenied.value;
+        if (historyDenied.value) latest.value = dust.value = null;
+      }
+    }
+    return true;
+  })().finally(() => {
+    if (historyInFlight === request) historyInFlight = null;
+    if (current()) nextHistoryAt = Date.now() + (confirmingSeen ? 10_000 : 30_000 + Math.random() * 15_000);
+  });
+  historyInFlight = request;
+  return request;
 }
 
 function dropReads() {
   generation++;
-  inFlight = null;
+  inFlight = historyInFlight = null;
 }
 function invalidate() {
   dropReads();
   resetAddress();
 }
 
-watch([() => app.accountKey, () => app.accountBindingEpoch, () => props.orderNo, () => props.network, sessionReady], () => {
+watch([() => app.accountKey, () => app.accountBindingEpoch, () => props.orderNo, () => props.network, sessionReady,
+  () => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl], () => {
   invalidate();
   read.value = null;
   orderMissing.value = orderFailed.value = historyFailed.value = false;
+  factsAccess.value = { status: "pending" };
+  intentDenial.value = addressDenial.value = undefined;
+  historyDenied.value = false;
   latest.value = dust.value = null;
   placedAt = undefined;
+  nextHistoryAt = 0;
   creditedSeen = null;
   confirmingSeen = false;
   closeGate();
@@ -387,20 +438,39 @@ watch([() => app.accountKey, () => app.accountBindingEpoch, () => props.orderNo,
   void refresh();
 }, { flush: "sync" });
 watch(readingAllowed, allowed => {
-  if (allowed) { now.value = Date.now(); void refresh(); }
+  if (allowed) {
+    now.value = Date.now();
+    void refresh(true);
+    if (placedAt !== undefined) void refreshHistory(true);
+  }
   // Hidden or in the background: replies on their way are dropped, but the card keeps what it shows (03 §3.4), so coming
   // back from the wallet app does not flash 准备中, and a needs-review answer is not fetched again (review L09).
   else dropReads();
 }, { immediate: true, flush: "sync" });
 watch(() => app.user.usdtBalance, () => { void refresh(); });
 watch(active, (vis, _, onCleanup) => {
-  if (vis) onCleanup(registerActivePageRefresh(refresh, "pages/me/wallet-topup"));
+  if (!vis) return;
+  const releasePull = registerActivePageRefresh(() => Promise.all([
+    refresh(true), placedAt !== undefined ? refreshHistory(true) : undefined,
+  ]), "pages/me/wallet-topup");
+  const releasePermission = registerPageRecovery({
+    failed: () => factsDenied.value || !!intentDenial.value || !!addressDenial.value || historyDenied.value,
+    pending: () => inFlight !== null || historyInFlight !== null,
+    quiet: () => false,
+  });
+  onCleanup(() => { releasePull(); releasePermission(); });
 }, { immediate: true });
 onBeforeUnmount(invalidate);
-const failed = () => orderFailed.value || view.value === "waiting" && addrShown.value.state === "error";
+const failed = () => !factsDenied.value && (orderFailed.value
+  || view.value === "waiting" && !addressDenial.value
+    && (address.value.state === "error" || depositPolicy.value.access.status === "ready" && !snapshotsAgree.value));
 function tick() {
   now.value = Date.now();
   if (!readingAllowed()) return;
+  if (placedAt !== undefined && (factsDenied.value || read.value && orderTopupPayable(read.value, now.value))
+    && !historyDenied.value && !historyFailed.value && now.value >= nextHistoryAt)
+    void refreshHistory();
+  if (factsDenied.value || Date.now() < factsRetryNotBefore()) return;
   if (!inFlight && deadline.value !== null && now.value >= deadline.value && deadlineReadAt !== deadline.value) {
     deadlineReadAt = deadline.value;
     resetAddress();
@@ -408,12 +478,7 @@ function tick() {
   } else if (!failed() && now.value >= nextReadAt) void refresh();
 }
 useVisibleInterval(tick, 1000, readingAllowed);
-useAutoRecovery({ failed, retry: refresh, active, repeatMs: 30_000, quiet: false });
-useAutoRecovery({
-  active,
-  failed: () => historyFailed.value && historyReadAllowed(),
-  retry: refreshHistory, retryNotBefore: cregisDepositApi.listRetryNotBefore, repeatMs: 30_000,
-});
+
 
 const closesIn = computed(() => {
   if (deadline.value === null) return "";
@@ -424,7 +489,7 @@ const closesIn = computed(() => {
 // Order facts first (plan C.3, contract state): paid, closed, blocked, past the deadline, then the balance.
 const view = computed(() => {
   const r = read.value;
-  if (originalOrderDenied.value && r?.state !== "PAID") return "order-error";
+  if (fundingDenied.value && r?.state !== "PAID") return "order-error";
   if (!r) return orderMissing.value ? "missing" : orderFailed.value ? "order-error" : "loading";
   if (r.state === "PAID") return "paid";
   if (r.state === "CLOSED") return "closed";
@@ -507,6 +572,9 @@ const fillPct = computed(() => {
 const paidAtLabel = computed(() => read.value?.paidAt ? walletBillTimeLabel(Date.parse(read.value.paidAt), locale.code) : "—");
 const addressCopy = computed(() => {
   const c = copy.value;
+  const access = depositPolicy.value.access;
+  const denial = access.status === "denied" ? access.cause : addressDenial.value;
+  if (denial) return { title: geoPolicyUserMessage(denial, t.value.geoPolicy) || t.value.rewards.readDenied, body: "" };
   if (addrShown.value.state === "preparing") return { title: c.addrPreparingTitle, body: c.addrPreparing };
   if (addrShown.value.state === "paused") return { title: fill(c.addrPausedTitle, { network: props.network }), body: c.addrPausedOrder };
   if (addrShown.value.state === "verify") return { title: t.value.topupFlow.verifyTitle, body: t.value.topupFlow.verifyDesc };
@@ -520,13 +588,23 @@ function copyText(value: string, done: string) {
 async function pay() {
   const run = generation;
   await refresh();
-  if (run === generation && readingAllowed() && !originalOrderDenied.value && read.value && orderTopupPayable(read.value)
+  if (run === generation && readingAllowed() && !fundingDenied.value && factsAccess.value.status === "ready" && read.value && orderTopupPayable(read.value)
       && !hasUsdt(read.value.shortfallUsdt)) emit("pay");
 }
 
 function openIntent() {
   const intent = read.value?.openIntent;
-  if (readingAllowed() && intent && !originalOrderDenied.value) emit("open-intent", intent);
+  if (!readingAllowed() || !intent || fundingDenied.value || factsAccess.value.status !== "ready") return;
+  if (intent.paymentMethod !== "HDPAY_BANK" && depositPolicy.value.access.status !== "ready") return;
+  const { orderNo, network } = props;
+  const account = app.captureRemoteAccountRequest();
+  emit("open-intent", intent, {
+    canAccess: () => app.accountKey === account.accountKey && app.accountBindingEpoch === account.epoch
+      && props.orderNo === orderNo && props.network === network ? factsAccess.value : { status: "changed" },
+    onReadDenied: denial => {
+      if (factsDenied.value || originalPurchaseReadDenied("ORDER_PAY", intent.intentNo)) intentDenial.value = denial.cause;
+    },
+  });
 }
 
 // 还差 is its own legend item only when the suggestion differs from it (a fee, or the minimum raised it); otherwise the
@@ -539,70 +617,48 @@ const suggestDiffers = computed(() => {
 });
 
 // ── Network policy for this order's network: the confirm's facts, the ticket's 确认数 and 充值说明 (read-only, never an address) ──
-const policies = ref<CregisNetworkPolicy[]>([]);
-const policy = computed(() => policies.value.find((row) => row.enabled && row.network === props.network) ?? null);
-// Only the networks a new deposit can use (BEP20, ERC20), as on the address page: an open TRC20 is never listed (review L08).
-const openNetworks = computed(() => policies.value.filter((row) => row.enabled && usdtDepositNetwork(row.network)).map((row) => row.network));
-const policyFailed = ref(false);
-// Read once the page shows, with every order read while it takes a transfer (R03, N02) and before the first request (R02).
-// A caller waits for a read already on its way instead of passing on the rows it had. Reactive, so the automatic recovery
-// sees a failure once its read has ended (review F02).
-const policyInFlight = shallowRef<Promise<void> | null>(null);
-// The last policy read that answered no longer opens this network (a later failed read keeps that answer, 03 §3.4).
-const networkClosed = computed(() => policies.value.length > 0 && !policy.value);
-function loadPolicy(): Promise<void> {
-  if (!readingAllowed() || Date.now() < cregisDepositApi.policyRetryNotBefore()) return Promise.resolve();
-  if (policyInFlight.value) return policyInFlight.value;
-  const run = generation;
-  const reading: Promise<void> = cregisDepositApi.policy().then((rows) => {
-    if (run !== generation || !readingAllowed()) return;
-    policies.value = rows;
-    policyFailed.value = false;
-  }, () => {
-    if (run === generation) policyFailed.value = true;
-  }).finally(() => { if (policyInFlight.value === reading) policyInFlight.value = null; });
-  policyInFlight.value = reading;
-  return reading;
-}
+const depositPolicy = useDepositPolicyRecovery(active);
+const policy = computed(() => depositPolicy.value.rows.find(row => row.enabled && row.network === props.network) ?? null);
+const openNetworks = computed(() => depositPolicy.value.rows.filter(row => row.enabled && usdtDepositNetwork(row.network)).map(row => row.network));
+const networkClosed = computed(() => depositPolicy.value.access.status === "denied"
+  || depositPolicy.value.access.status === "ready" && !policy.value);
+const loadPolicy = () => readingAllowed() ? readDepositPolicy() : Promise.resolve(false);
+watch(readingAllowed, allowed => { if (allowed) void readDepositPolicy(true); }, { immediate: true });
+watch(() => depositPolicy.value.access.status, (status, previous) => {
+  if (status === "denied") resetAddress();
+  if (status === "ready" && previous !== "ready") nextReadAt = 0;
+});
 // The confirm's three facts are the selected network's current policy (review R02); the order read only decides payable,
 // the shortfall and the suggestion. The order read carries the minimum and fee of the policy it was answered under: when
 // they differ from the policy read, the two straddle a configuration change and both are read again before the facts
 // count as known.
 const snapshotsAgree = computed(() => !read.value || !policy.value
   || Number(read.value.minDepositUsdt) === Number(policy.value.minDepositUsdtExact) && Number(read.value.depositFeeUsdt) === Number(policy.value.feeUsdtExact));
-const gateFactsKey = computed(() => policyFailed.value || !policy.value || !snapshotsAgree.value ? null
+const gateFactsKey = computed(() => depositPolicy.value.access.status !== "ready" || !policy.value || !snapshotsAgree.value ? null
   : depositFactsKey(policy.value.minDepositUsdtExact, policy.value.feeUsdtExact, policy.value.confirmations));
 const gateFactsReady = computed(() => gateFactsKey.value !== null);
-watch(readingAllowed, (allowed) => { if (allowed && !policies.value.length) void loadPolicy(); }, { immediate: true });
-useAutoRecovery({
-  failed: () => readingAllowed() && !policyInFlight.value && (policyFailed.value || view.value === "waiting" && !snapshotsAgree.value),
-  retry: () => snapshotsAgree.value ? loadPolicy() : Promise.all([refresh(), loadPolicy()]),
-  active, retryNotBefore: cregisDepositApi.policyRetryNotBefore, repeatMs: 30_000,
-});
-
 // ── Getting the address (04 §4.4 为订单充值同样先弹这个确认框) ──
 function openGate() {
-  if (view.value !== "waiting" || networkClosed.value) return;
+  if (view.value !== "waiting" || networkClosed.value || factsAccess.value.status !== "ready" || depositPolicy.value.access.status !== "ready") return;
   gateChecked.value = false;
   gateUnknown.value = false;
   gateFacts = gateFactsKey.value;
   gateOpen.value = true;
 }
 async function submitGate() {
-  if (!gateChecked.value || gateBusy.value || view.value !== "waiting" || !gateFactsReady.value) return;
+  if (!gateChecked.value || gateBusy.value || view.value !== "waiting" || !gateFactsReady.value || Date.now() < depositAddressRetryNotBefore(props.network)) return;
   const run = ++gateRun;
   gateBusy.value = true;
   gateUnknown.value = false;
   // Read the order again before the first request (review R01): one already in flight may predate the tap, so a fresh read
   // follows it; the network's policy is read with it (R02).
   if (inFlight) await inFlight;
-  if (policyInFlight.value) await policyInFlight.value;
   await Promise.all([refresh(), loadPolicy()]);
   // The order and the policy read across a configuration change: read both once more before deciding.
   if (run === gateRun && !snapshotsAgree.value) await Promise.all([refresh(), loadPolicy()]);
   if (run !== gateRun) return;
   const r = read.value;
-  if (!readingAllowed() || view.value !== "waiting" || networkClosed.value || !r || !orderTopupPayable(r) || !hasUsdt(r.shortfallUsdt)) {
+  if (!readingAllowed() || view.value !== "waiting" || networkClosed.value || factsAccess.value.status !== "ready" || !r || !orderTopupPayable(r) || !hasUsdt(r.shortfallUsdt)) {
     // The order's latest state takes over (paid, closed, covered, another payment, deadline, unreadable), or the network
   // closed (N02): no request.
     closeGate();
@@ -626,6 +682,7 @@ async function submitGate() {
     gateUnknown.value = true;
     return;
   }
+  if (reply.kind === "denied") addressDenial.value = reply.cause;
   readConsent();
   gateOpen.value = false;
   address.value = addressView(reply);
@@ -659,22 +716,27 @@ watch(originalOrderDenied, denied => { if (denied) closeGate(); }, { flush: "syn
 
 const barAction = computed(() => {
   const c = copy.value;
-  if (originalOrderDenied.value) return { label: c.returnOrder, enabled: true, note: "", run: () => emit("return-order") };
+  if (fundingDenied.value) return { label: c.returnOrder, enabled: true, note: "", run: () => emit("return-order") };
   switch (view.value) {
     case "waiting":
       // The network is fixed by the order: a pause, or a policy known to close it before any fetch (N02), leads back to the
       // order, not to another network (04 §4.4).
-      if (addrShown.value.state === "paused" && addressObtained.value) return { label: c.returnOrder, enabled: true, note: "", run: () => emit("return-order") };
-      if (!addressObtained.value) return { label: t.value.topupFlow.getAddr, enabled: true, note: "", run: openGate };
+      if (networkClosed.value || addrShown.value.state === "paused" && addressObtained.value) return { label: c.returnOrder, enabled: true, note: "", run: () => emit("return-order") };
+      if (!addressObtained.value) return { label: t.value.topupFlow.getAddr, enabled: factsAccess.value.status === "ready" && depositPolicy.value.access.status === "ready", note: "", run: openGate };
       if (addrShown.value.state === "verify") return { label: c.support, enabled: true, note: "", run: () => emit("support") };
       return { label: c.goPay, enabled: false, note: c.payWhenEnough, run: () => {} };
-    case "covered": return { label: c.goPay, enabled: true, note: c.payReady, run: pay };
-    case "open-intent": return { label: read.value?.openIntent?.paymentAllowed ? c.openIntent : c.openIntentView, enabled: true, note: "", run: openIntent };
+    case "covered": return { label: c.goPay, enabled: factsAccess.value.status === "ready", note: factsAccess.value.status === "ready" ? c.payReady : c.orderError, run: pay };
+    case "open-intent": return { label: read.value?.openIntent?.paymentAllowed ? c.openIntent : c.openIntentView, enabled: factsAccess.value.status === "ready" && (read.value?.openIntent?.paymentMethod === "HDPAY_BANK" || depositPolicy.value.access.status === "ready"), note: "", run: openIntent };
     case "review": return { label: c.support, enabled: true, note: "", run: () => emit("support") };
     case "paid": case "closed": return { label: c.viewOrder, enabled: true, note: "", run: () => emit("view-order") };
     default: return null;
   }
 });
+useAutoRecovery({ failed, retry: () => refresh(), active, retryNotBefore: factsRetryNotBefore,
+  repeatMs: 30_000, quiet: false, pullManagedByPage: true });
+useAutoRecovery({ failed: () => historyFailed.value && !historyDenied.value, retry: () => refreshHistory(),
+  active, retryNotBefore: depositRecordsRetryNotBefore, eventRead: true, repeatMs: 30_000, quiet: false,
+  pullManagedByPage: true });
 defineExpose({ barAction });
 </script>
 

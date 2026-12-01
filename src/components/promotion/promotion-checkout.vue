@@ -134,7 +134,7 @@
         <view class="promotion-grow checkout-wallet-details"><text class="checkout-item-name">{{ p.wallet }}</text>
           <view class="checkout-wallet-balance" aria-live="polite" :aria-busy="walletState==='loading'">
             <text class="checkout-wallet-label">{{ t.wallet.usdtBalance }}</text>
-            <text v-if="walletState==='ready' || (walletState==='loading' && app.remoteFleetHasSnapshot)" class="checkout-wallet-amount">{{ formatAmount(app.user.usdtBalance) }}</text>
+            <text v-if="app.remoteFleetHasSnapshot" class="checkout-wallet-amount">{{ formatAmount(app.user.usdtBalance) }}</text>
             <text v-else class="checkout-wallet-state">{{ walletState==='loading' ? reviewCopy.walletLoading : '—' }}</text>
           </view>
         </view>
@@ -187,11 +187,11 @@ import { capacityOrderLine, capacityRecoveryNotice, checkoutCapacityUnreadableTa
 // #ifdef H5
 import { onBeforeRouteLeave } from 'vue-router';
 // #endif
-import { orderApi,promotionApi,deviceE3Api,purchaseEligibilityApi,purchasePaymentApi,sessionVault } from '@/api/runtime';
+import { orderApi,promotionApi,purchaseEligibilityApi,purchasePaymentApi,sessionVault } from '@/api/runtime';
 import { captureRuntimeRevision,isCurrentRuntimeRevision } from '@/api/order-api';
 import type { PublicPromotion,ExpectedReward } from '@/api/promotion-api';
 import type { PromotionItem, PromotionOrder } from '@/api/promotion-api';
-import { checkoutQuoteBlock, validatePromotionItems, type CheckoutCreateBlock, type CheckoutQuoteBlock } from '@/api/promotion-api';
+import { checkoutQuoteBlock, validatePromotionItems, type CheckoutCreateBlock, type CheckoutQuoteBlock, type PromotionQuoteInput } from '@/api/promotion-api';
 import type { Quote } from '@/api/promotion-api';
 import { useT } from '@/i18n/use-t';import { useLocaleStore } from '@/store/locale';import { useApp } from '@/store/app';import { useAuth } from '@/store/auth';
 import { readCapacityPending } from '@/lib/capacity-command-recovery';
@@ -246,7 +246,8 @@ function selectedItemName(item:{productNo:string;productName?:string}){return (i
 const reviewCopy=computed(()=>commerceCopy(locale.code));
 const flowCopy=computed(()=>checkoutFlowCopy(locale.code));
 const walletState=ref<'idle'|'loading'|'ready'|'error'>('idle');
-useAutoRecovery({ failed: () => walletState.value === "error", retry: () => refreshWallet(true) });
+useAutoRecovery({ failed: () => walletState.value === "error" && app.remoteWalletAccess.status !== "denied",
+  retry: () => refreshWallet(true), retryNotBefore: app.fleetRetryNotBefore, repeatMs: 30_000 });
 let walletGeneration=0;
 let walletTimer:ReturnType<typeof setInterval>|undefined;
 let catalogRefresh:Promise<boolean>|null=null;
@@ -259,7 +260,7 @@ async function refreshWallet(coalesce=false,background=false){
     if(catalogRefresh)await catalogRefresh;
     if(!current()||!visible.value||generation!==walletGeneration)return;
     const ok=await app.refreshRemoteFleet(app.captureRemoteAccountRequest(),{coalesce});
-    if(current()&&visible.value&&generation===walletGeneration)walletState.value=ok&&app.remoteFleetHasSnapshot?'ready':'error';
+    if(current()&&visible.value&&generation===walletGeneration)walletState.value=ok&&app.remoteWalletAccess.status==='ready'?'ready':'error';
   }catch{if(current()&&visible.value&&generation===walletGeneration)walletState.value='error';}
 }
 const visible=ref(true);
@@ -366,7 +367,8 @@ const otherOrderShown = computed(() => !!routedOrderNo.value && !!presentedOrder
   && order.value?.paymentStatus === 'PENDING');
 function viewRoutedOrder(){if(routedOrderNo.value)void navTo('/pages/store/order-detail?id='+encodeURIComponent(routedOrderNo.value));}
 // Display memory never enters the executable session; refresh still invalidates that quote.
-const displayQuote=computed(()=>current()&&visible.value&&auth.isAuthenticated ? quote.value??(quotePresentation.value?.key===quotePresentationKey()?quotePresentation.value.quote:null):null);
+const displayQuote=computed(()=>current()&&visible.value&&auth.isAuthenticated ? quote.value??(!quoteSourceDenied() ? quotePresentation.value?.key===quotePresentationKey() ? quotePresentation.value.quote
+    : selection.value.length > 1 ? quoteSource.value.quote : null : null):null);
 const coldOriginalReadFailed = computed(() => !!props.orderNo && recoveryReadFailed.value
   && !originalReadDenied.value && !order.value && !resultOrderNo.value);
 const coldOriginalReloadBusy = computed(() => coldOriginalReadFailed.value && !!recoveryRead.value);
@@ -607,12 +609,17 @@ function updateClock(){
   // Display only, for the state line's 剩 N 分钟自动关闭: minutes left on the same trusted projection as payWindow.
   payMinutesLeft.value=payWindow.value===true&&now!==null&&sample?Math.max(1,Math.ceil((deadline-projectServerNow(sample.serverNow,sample.at,now))/60000)):null;
 }
-async function loadOrderClock(){
-  updateClock();if(!current()||order.value?.paymentStatus!=='PENDING'||payWindow.value!==null)return;
+async function loadOrderClock(markDispatched?: () => void){
+  updateClock();
+  if (!current() || order.value?.paymentStatus !== 'PENDING' || payWindow.value !== null
+    || app.remoteWalletAccess.status === 'denied' || Date.now() < app.fleetRetryNotBefore()) return;
   const generation=++clockGeneration,read=readGeneration,sampledAt=readTrustedMonotonicNowMs();if(sampledAt===null)return;
   // Persisted quotes have no live monotonic anchor; an empty fleet still carries validated server time.
-  const fleet=await deviceE3Api.fleet();if(!readCurrent(read)||generation!==clockGeneration)return;
-  orderClock={serverNow:fleet.serverNow,at:sampledAt};updateClock();
+  const clockCurrent=()=>readCurrent(read)&&generation===clockGeneration;
+  markDispatched?.();
+  const serverNow=await app.readRemoteFleetClock(clockCurrent);
+  if(serverNow===null||!clockCurrent())return;
+  orderClock={serverNow,at:sampledAt};updateClock();
 }
 watch(()=>productCatalogState.status,status=>{
   if(status==='error'&&current()&&visible.value&&freshQuoteReady.value&&!order.value&&!openedOriginal&&!session.record.pending&&!quoteBlock.value){
@@ -620,7 +627,7 @@ watch(()=>productCatalogState.status,status=>{
   }
 });
 const canCreate=computed(()=>current()&&visible.value&&auth.isAuthenticated&&!busy.value&&!createBlock.value&&!quoteBlock.value
-  &&!voucherQuoteBlocked.value&&(session.retryOriginal||productCatalogState.status==='ready')&&!unknown.value&&!keepRecoveryTarget.value&&(liteSelectionAllowed.value||session.retryOriginal)
+  &&!voucherQuoteBlocked.value&&(session.retryOriginal || quoteSource.value.access.status==='ready' && productCatalogState.status==='ready')&&!unknown.value&&!keepRecoveryTarget.value&&(liteSelectionAllowed.value||session.retryOriginal)
   &&completeTerms.value&&(quoteFresh.value||session.retryOriginal)&&quote.value?.eligibility==='ELIGIBLE'&&session.canExecute(quote.value.items.length>1?'createBundle':'createOrder'));
 const canPay=computed(()=>!originalReadDenied.value&&!busy.value&&!recoveryRead.value&&!recoveryReadFailed.value&&!paymentEligibilityRecoveryBusy.value&&!externalPaying.value&&!unknown.value&&completeTerms.value&&session.confirmed&&order.value?.paymentStatus==='PENDING'&&payWindow.value===true&&session.canExecute('payOrder'));
 const canCancel=computed(()=>{revision.value;return !originalReadDenied.value&&!busy.value&&!unknown.value&&session.confirmed&&order.value?.paymentStatus==='PENDING'
@@ -647,10 +654,29 @@ function readCheckoutPromotion(activityId:string,generation:number,orderVersion?
     if(orderVersion===undefined){promotionReceivedAt=sampledAt;updateClock();}
   }).catch(()=>{});
 }
-async function loadQuote(recheckCapacity=false,foreground=false,recoverVoucherDenied=false){
+const quoteAttempt = shallowRef<{ presentation: string; input: PromotionQuoteInput }>();
+const defaultQuoteInput = (): PromotionQuoteInput => ({
+  items: selection.value, activityId: props.activityId || null, locale: locale.code,
+  voucherId: manualVoucher() ? voucherId.value : null,
+});
+const quoteSource = computed(() => {
+  void app.accountBindingEpoch;
+  const attempt = quoteAttempt.value;
+  return promotionApi.quoteRead(attempt?.presentation === quotePresentationKey() ? attempt.input : defaultQuoteInput());
+});
+const quoteSourceDenied = () => quoteSource.value.access.status === 'denied';
+const quoteSourceRetryAt = () => quoteSource.value.retryNotBefore;
+
+async function loadQuote(recheckCapacity=false,foreground=false,recoverVoucherDenied=false,recoverQuoteDenied=false){
   const block=quoteBlock.value;
   if(block&&block!=='unavailable'&&!(recheckCapacity&&block==='capacity'))return;
-  if(busy.value||!visible.value||!current()||openedOriginal||props.orderNo||session.record.pending||session.record.order||!auth.isAuthenticated)return;
+  if(busy.value||quoteRead.value!==null||!visible.value||!current()||openedOriginal||props.orderNo||session.record.pending||session.record.order||!auth.isAuthenticated)return false;
+  if (quoteSourceDenied() && !recoverQuoteDenied || Date.now() < quoteSourceRetryAt()) {
+    freshQuoteReady.value = false;
+    quoteFresh.value = false;
+    quoteBlock.value = 'unavailable';
+    return false;
+  }
   if (voucherSourceRequired() && (voucher.remoteDenial && !recoverVoucherDenied
     || Date.now() < voucher.retryNotBefore())) return;
   if(foreground&&createBlock.value)return;
@@ -661,6 +687,14 @@ async function loadQuote(recheckCapacity=false,foreground=false,recoverVoucherDe
   if(productCatalogState.status==='error')catalogRefresh=null;
   const generation=++readGeneration,inputKey=quotePresentationKey();
   quoteRead.value=generation;error.value='';activityConflict.value=false;
+  let dispatched = false;
+  const readQuote = (input: Omit<PromotionQuoteInput, 'locale'>) => {
+    const scopedInput = { ...input, locale: locale.code };
+    quoteAttempt.value = { presentation: inputKey, input: scopedInput };
+    const source = promotionApi.quoteRead(scopedInput);
+    if (Date.now() >= source.retryNotBefore && (source.access.status !== 'denied' || recoverQuoteDenied)) dispatched = true;
+    return promotionApi.quote(scopedInput, recoverQuoteDenied);
+  };
   if(quotePresentation.value?.key!==inputKey){quotePresentation.value=null;promotion.value=null;}
   if(!foreground){voucherOpen.value=false;freshQuoteReady.value=false;promotionReceivedAt=null;termsOpen.value=false;receivedAt=null;quoteFresh.value=false;}
   try{
@@ -689,7 +723,7 @@ async function loadQuote(recheckCapacity=false,foreground=false,recoverVoucherDe
         let best=base,id:string|null=null;
         for(const option of eligibleVouchers(Number(base.subtotalUsdt))){
           try{
-            const candidate=await promotionApi.quote(requestedItems,activity,option.def.id,autoSelectPromotion);
+            const candidate=await readQuote({ items: requestedItems, activityId: activity, voucherId: option.def.id, autoSelectPromotion });
             if(!readCurrent(generation))return null;
             if(candidate.eligibility==='ELIGIBLE'&&(best.eligibility!=='ELIGIBLE'||Number(candidate.amountUsdt)<Number(best.amountUsdt))){
               best=candidate;id=option.def.id;
@@ -719,10 +753,10 @@ async function loadQuote(recheckCapacity=false,foreground=false,recoverVoucherDe
         }
       }
       if(eventVoucherId){
-        result=await promotionApi.quote(requestedItems,activityId,voucherId.value,false);
+        result=await readQuote({ items: requestedItems, activityId, voucherId: voucherId.value, autoSelectPromotion: false });
         selectedId=eventVoucherId;
       }else{
-        result=await promotionApi.quote(requestedItems,props.activityId||null,manualVoucher()?voucherId.value:null);
+        result=await readQuote({ items: requestedItems, activityId: props.activityId || null, voucherId: manualVoucher() ? voucherId.value : null });
         if(!readCurrent(generation))return;
         selectedId=manualVoucher()?voucherId.value:null;
         if(!manualVoucher()&&requestedItems.length===1){
@@ -738,7 +772,7 @@ async function loadQuote(recheckCapacity=false,foreground=false,recoverVoucherDe
       if(quoteIncludesPhoneGift(result)&&!eventVoucherId&&!props.activityId){
         // A chosen voucher stays; otherwise the vouchers are weighed again, since one that lost to the campaign may now be best.
         const autoVoucher=!manualVoucher()&&requestedItems.length===1;
-        result=await promotionApi.quote(requestedItems,null,autoVoucher?null:selectedId,false);
+        result=await readQuote({ items: requestedItems, activityId: null, voucherId: autoVoucher?null:selectedId, autoSelectPromotion: false });
         if(!readCurrent(generation)||inputKey!==quotePresentationKey())return;
         if(autoVoucher){
           const picked=await pickVoucher(result,null,false);if(!picked||inputKey!==quotePresentationKey())return;
@@ -754,25 +788,34 @@ async function loadQuote(recheckCapacity=false,foreground=false,recoverVoucherDe
       }
       quotedVoucherTerms = readsVoucher ? voucherTerms(Number(result.subtotalUsdt), selectedId) : undefined;
       voucherId.value=selectedId;
+      if (!eventVoucherId) quoteAttempt.value = { presentation: quotePresentationKey(),
+        input: { ...defaultQuoteInput(), voucherId: selectedId } };
       quoteBlock.value=null;
       session.setQuote(result,selectedId);quotePresentation.value={key:quotePresentationKey(),quote:result};freshQuoteReady.value=true;receivedAt=sampledAt;revision.value++;updateClock();
     }catch(cause){
       if(!readCurrent(generation))return;
-      if(!(cause instanceof ApiError&&cause.kind==='network')){quotePresentation.value=null;promotion.value=null;}
-      quoteBlock.value=checkoutQuoteBlock(cause);
-      if(quoteBlock.value){if(foreground){freshQuoteReady.value=false;quoteFresh.value=false;}return;}
-      throw cause;
+      const access = quoteSource.value.access.status;
+      if (access === 'denied' || !isTransientReadFailure(cause) && checkoutQuoteBlock(cause) !== 'unavailable') {
+        quotePresentation.value = null;
+      }
+      freshQuoteReady.value = false;
+      quoteFresh.value = false;
+      quoteBlock.value = ['transient', 'limited', 'denied'].includes(access) ? 'unavailable' : checkoutQuoteBlock(cause);
+      if (!quoteBlock.value) throw cause;
     }
   }catch(cause){
     if(readCurrent(generation))showOperationError(cause);
   }finally{
     if(quoteRead.value===generation)quoteRead.value=null;
   }
+  return dispatched;
 }
 useAutoRecovery({
   active:()=>visible.value&&current()&&auth.isAuthenticated,
-  failed:()=>quoteBlock.value==='unavailable',
-  retry:loadQuote,
+  failed:()=>!quoteSourceDenied()&&quoteBlock.value==='unavailable',
+  retry:()=>loadQuote(),
+  retryNotBefore: quoteSourceRetryAt,
+  eventRead: true,
   repeatMs:30_000,
   quiet:false,
 });
@@ -977,6 +1020,7 @@ async function confirmPayment(topup?:OrderUsdtTopupRead){
     &&order.value?.orderNo===orderNo&&order.value?.amountUsdt===amountUsdt&&orderItemSignature(order.value?.items)===lines&&order.value?.payBy===payBy
     &&order.value?.paymentStatus==='PENDING'&&payWindow.value===true&&!session.unknown&&(!topup||orderTopupPayable(topup));
   paymentConfirming.value=true;paymentSheetOpen.value=false;
+  if (!topup && app.remoteWalletAccess.status === 'pending' && walletState.value !== 'loading') void refreshWallet(true, true);
   let rejection='',paymentDestination='',paymentReplace=false,topupChanged=false,deniedOrderTarget='';paymentLeaveApproved=false;
   try{
     await run(async()=>{
@@ -1097,7 +1141,7 @@ async function readCheckout(foreground=false, firstPage?: RemoteOrderFirstPage, 
   const clockOnly=!requireCurrentOrder&&order.value?.paymentStatus==='PENDING'&&payWindow.value===null&&session.confirmed
     &&!session.record.pending&&!unknown.value&&!recoveryReadFailed.value;
   try{
-    recoveryDispatched = true;
+    recoveryDispatched = !clockOnly;
     if(routedOrderToRead){
       const receipt=await promotionApi.findOrder(routedOrderToRead);
       if(!readCurrent(generation))return false;
@@ -1135,13 +1179,14 @@ async function readCheckout(foreground=false, firstPage?: RemoteOrderFirstPage, 
     if (!foreground && reopenPurchase) {
       // The replacement quote has its own read generation.
       recoveryGeneration=null;
-      await Promise.all([startNewPurchase(),refreshWallet(true)]);
+      void refreshWallet(true);
+      await startNewPurchase();
       return current()&&visible.value&&!unknown.value;
     }
-    await loadOrderClock();
+    await loadOrderClock(clockOnly ? () => { recoveryDispatched = true; } : undefined);
     if(!readCurrent(generation))return false;
     if(order.value?.paymentStatus==='PAID')await readActivation(firstPage);
-    else if(!clockOnly&&(!foreground||routedOrderToRead))await refreshWallet(true,true);
+    else if(!clockOnly&&(!foreground||routedOrderToRead))void refreshWallet(true,true);
     return readCurrent(generation)&&!unknown.value;
   }catch(cause){
     if(readCurrent(generation)){
@@ -1208,8 +1253,11 @@ async function readActivation(firstPage?: RemoteOrderFirstPage, fresh = false){
 }
 const purchaseReadBusy=()=>loading.value||busy.value||session.busy||!!recoveryRead.value||resultReading.value
   ||deniedReloadBusy.value
-  ||walletState.value==='loading'||paymentConfirming.value||paymentEntryChecking.value||paymentEligibilityRecoveryBusy.value
+  ||paymentConfirming.value||paymentEntryChecking.value||paymentEligibilityRecoveryBusy.value
   ||paymentSheetOpen.value||leaving.value||voucherLoading.value;
+const clockPending = () => order.value?.paymentStatus === 'PENDING' && payWindow.value === null;
+const checkoutRetryNotBefore = () => Math.max(orderLookupRetryAt(), commandRetryNotBefore(),
+  clockPending() ? app.fleetRetryNotBefore() : 0);
 useAutoRecovery({
   failed:()=>current()&&visible.value&&auth.isAuthenticated&&!originalReadDenied.value&&!purchaseReadBusy()&&paymentEligibilityReadFailed.value
     &&session.confirmed&&!unknown.value&&order.value?.paymentStatus==='PENDING'&&payWindow.value===true,
@@ -1227,14 +1275,15 @@ useAutoRecovery({
 useAutoRecovery({
   failed:()=>current()&&visible.value&&auth.isAuthenticated&&!originalReadDenied.value&&!purchaseReadBusy()&&!session.retryOriginal
     &&(unknown.value || !resultOrderNo.value) && (unknown.value||recoveryReadFailed.value||!!order.value&&!session.confirmed
-      ||order.value?.paymentStatus==='PENDING'&&payWindow.value!==true),
+      || order.value?.paymentStatus === 'PENDING' && (payWindow.value === false
+        || clockPending() && app.remoteWalletAccess.status !== 'denied')),
   retry: async () => {
-    if (!foregroundReadAllowed() || originalReadDenied.value || Date.now() < Math.max(orderLookupRetryAt(), commandRetryNotBefore())) return false;
+    if (!foregroundReadAllowed() || originalReadDenied.value || Date.now() < checkoutRetryNotBefore()) return false;
     const generation = readGeneration;
     await recover();
     return readCurrent(generation) && recoveryDispatched;
   },
-  retryNotBefore: () => Math.max(orderLookupRetryAt(), commandRetryNotBefore()),
+  retryNotBefore: checkoutRetryNotBefore,
   eventRead: true,
   repeatMs:15_000,
 });
@@ -1249,7 +1298,8 @@ async function startNewPurchase(){if(!canStartNew.value||props.orderNo||openedOr
 async function reopenConfirmedPaidCheckout(walletRead?: Promise<void>) {
   // The new quote has its own read generation.
   recoveryGeneration = null;
-  await Promise.all([startNewPurchase(), walletRead ?? refreshWallet(true)]);
+  if (!walletRead) void refreshWallet(true);
+  await startNewPurchase();
   reopenPaidOnEntry.value = false;
 }
 async function cancelOrder(explicitLeave=false):Promise<boolean|'payment-in-progress'>{
@@ -1299,7 +1349,13 @@ function registerCheckoutGuards() {
     failed: () => current() && visible.value && voucherSourceRequired() && !!voucher.remoteDenial,
     pending: () => false, retry: recoverDeniedVoucher, quiet: () => false,
   });
-  return () => { releaseLeave(); releasePull(); releaseVoucherPull(); };
+  const releaseQuotePull = registerPageRecovery({
+    failed: () => visible.value && current() && !session.record.order && !session.record.pending && quoteSourceDenied(),
+    pending: () => quoteRead.value !== null,
+    retry: async () => { await loadQuote(false, true, false, true); return !quoteSourceDenied(); },
+    quiet: () => false,
+  });
+  return () => { releaseLeave(); releasePull(); releaseVoucherPull(); releaseQuotePull(); };
 }
 // A leave the user confirmed inside the payment flow keeps the order for later; it is not a checkout cancel.
 let paymentLeaveApproved=false;
@@ -1431,7 +1487,7 @@ function refreshForegroundReview():boolean{
     if(props.orderNo&&recoveryReadFailed.value&&!session.record.order)void recover(true);
     if(session.record.pending||session.record.order||props.orderNo)return true;
     // The checkout host automatically reads any original command found here.
-    if(!recoverKeepBeforeNewPurchase())void loadQuote(true,true);
+    if(!recoverKeepBeforeNewPurchase())void loadQuote(true,true,false,true);
   }catch{recoveryReadFailed.value=true;}
   return true;
 }
@@ -1458,7 +1514,7 @@ function show(){
   else if(!props.orderNo){
     void refreshWallet(true);
     if(voucher.remoteDenial)void recoverDeniedVoucher();
-    else if(!quoteBlock.value||recheckCapacity)void loadQuote(recheckCapacity);
+    else if(!quoteBlock.value||recheckCapacity||quoteSourceDenied())void loadQuote(recheckCapacity,false,false,true);
   }
 }
 watch(busy,value=>{if(!value&&refreshOnIdle){refreshOnIdle=false;if(visible.value&&current())show();}});
@@ -1483,7 +1539,9 @@ const footer = computed(() => {
     label: t.value.myDevices.inventoryTitle, disabled: !visible.value||leaving.value,
     action: () => navTo('/pages/me/devices'), note: checkoutQuoteBlockCopy(quoteBlock.value,t.value) };
   if (!order.value) return { amount, amountValue, currency, label: p.value.confirmOrder, disabled: rawAmount==null||!canCreate.value||leaving.value, action: createOrder,
-    note: voucherQuoteBlocked.value && voucher.remoteStatus === 'error' ? voucherDenialMessage.value || t.value.store.purchaseEligibilityError : checkoutQuoteBlockCopy(quoteBlock.value,t.value) };
+    note: voucherQuoteBlocked.value && voucher.remoteStatus === 'error' ? voucherDenialMessage.value || t.value.store.purchaseEligibilityError
+      : quoteSourceDenied() ? geoPolicyUserMessage(quoteSource.value.cause, t.value.geoPolicy) || t.value.rewards.readDenied
+      : checkoutQuoteBlockCopy(quoteBlock.value,t.value) };
   // Original order refunded, cancelled or expired: 再买一单 is the page's main action, so it sits in the bottom bar (04 §4.0)
   // as a lone floating button; the old order's amount is not this purchase's total, so the bar shows no amount.
   if (order.value.paymentStatus !== 'PAID' && !openedOriginal && !props.orderNo && props.items.length && canStartNew.value)
@@ -1531,8 +1589,9 @@ defineExpose({originalReadDenied, reloadDeniedOrder, deniedReloadBusy, deniedRel
 function startWalletTimer(){
   if(walletTimer)return;
   walletTimer=setInterval(()=>{
-    if(!visible.value||!current()||loading.value||busy.value||paymentConfirming.value||paymentSheetOpen.value||leaving.value||termsOpen.value||voucherOpen.value||voucherLoading.value)return;
-    if(walletState.value!=='loading')void refreshWallet(true);
+    if(!visible.value||!current())return;
+    if(walletState.value!=='loading')void refreshWallet(true, true);
+    if(loading.value||busy.value||paymentConfirming.value||paymentSheetOpen.value||leaving.value||termsOpen.value||voucherOpen.value||voucherLoading.value)return;
     if(Date.now()-foregroundQuoteAt>=30_000&&!createBlock.value&&!quoteBlock.value&&!session.record.order&&!session.record.pending&&!voucherQuoteBlocked.value)void loadQuote();
   },30000);
 }
@@ -1546,7 +1605,10 @@ onMounted(async()=>{
     if(auth.isAuthenticated){
       if(originalReadDenied.value)await reloadDeniedOrder();
       else if(props.orderNo||session.record.pending||session.record.order)await recover();
-      else await Promise.all([voucher.remoteDenial ? recoverDeniedVoucher() : loadQuote(),refreshWallet(true)]);
+      else {
+        void refreshWallet(true);
+        await (voucher.remoteDenial ? recoverDeniedVoucher() : loadQuote());
+      }
     }
   }catch{if(current())error.value=p.value.error;}finally{if(current())loading.value=false;}
 });

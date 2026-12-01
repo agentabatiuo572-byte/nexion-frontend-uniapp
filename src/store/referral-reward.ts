@@ -1,12 +1,11 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { runPassiveTabRead, invalidatePassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
-import { isHttpReadRateLimit, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { ref, watch } from "vue";
 import { defineStore } from "pinia";
 import { apiRuntimeConfig, referralRewardApi, remoteApiEnabled } from "@/api/runtime";
 import type { ReferralRewardSnapshot } from "@/api/referral-reward-api";
-import { captureRuntimeRevision, isCurrentRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
 
@@ -20,28 +19,31 @@ export const useReferralReward = defineStore("referralReward", () => {
   const accountScope = createRemoteAccountEpoch();
   let refreshGeneration = 0;
   const rateLimited = ref(false);
+  const codeReadDenied = ref(false);
   const transientFailure = ref(false);
-  let retryAt = 0;
-  const retryNotBefore = () => retryAt;
+  const retryNotBefore = (limit = 10) => referralRewardApi.retryNotBefore(limit);
   let environmentInvalidated = false;
-  let inFlight: { account: RemoteAccountRequest; runtime: RuntimeRevisionScope; limit: number; promise: Promise<boolean> } | null = null;
+  let inFlight: { account: RemoteAccountRequest; limit: number; promise: Promise<boolean> } | null = null;
 
   function ensure(limit = 10): Promise<boolean> {
-    if (!protectedReadReady(accountScope.accountKey()) || Date.now() < retryAt) return Promise.resolve(false);
-    return runPassiveTabRead("referral-reward", () => inFlight && inFlight.limit === limit && accountScope.isCurrent(inFlight.account) && isCurrentRuntimeRevision(inFlight.runtime)
-      ? inFlight.promise : refresh(limit), [accountScope.snapshot(), captureRuntimeRevision(), limit]);
+    if (!protectedReadReady(accountScope.accountKey()) || Date.now() < retryNotBefore(limit)) return Promise.resolve(false);
+    return runPassiveTabRead("referral-reward", () => inFlight && inFlight.limit === limit && accountScope.isCurrent(inFlight.account)
+      ? inFlight.promise : refresh(limit), [accountScope.snapshot(), limit]);
   }
 
   function refresh(limit = 10): Promise<boolean> {
-    if (!protectedReadReady(accountScope.accountKey()) || environmentInvalidated || Date.now() < retryAt) return Promise.resolve(false);
-    if (inFlight && inFlight.limit === limit && accountScope.isCurrent(inFlight.account) && isCurrentRuntimeRevision(inFlight.runtime)) {
+    if (!protectedReadReady(accountScope.accountKey()) || environmentInvalidated || Date.now() < retryNotBefore(limit)) return Promise.resolve(false);
+    if (inFlight && inFlight.limit === limit && accountScope.isCurrent(inFlight.account)) {
       return inFlight.promise;
     }
     invalidateBeforePassiveTabRead("referral-reward");
-    const account = accountScope.snapshot(), runtime = captureRuntimeRevision();
-    const promise = read(limit);
-    rememberPassiveTabRead("referral-reward", promise, [account, runtime, limit]);
-    inFlight = { account, runtime, limit, promise };
+    const account = accountScope.snapshot();
+    const owner = refreshGeneration;
+    // The referral snapshot is independent of catalog publishes.
+    const promise = Promise.resolve().then(() =>
+      owner === refreshGeneration && accountScope.isCurrent(account) && !environmentInvalidated ? read(limit) : false);
+    rememberPassiveTabRead("referral-reward", promise, [account, limit]);
+    inFlight = { account, limit, promise };
     const clear = () => { if (inFlight?.promise === promise) inFlight = null; };
     void promise.then(clear, clear);
     return promise;
@@ -54,7 +56,6 @@ export const useReferralReward = defineStore("referralReward", () => {
       return false;
     }
     const request: RemoteAccountRequest = accountScope.snapshot();
-    const runScope: RuntimeRevisionScope = captureRuntimeRevision();
     const generation = ++refreshGeneration;
     const snapshotWrite = captureTabSnapshotWrite();
     loading.value = true;
@@ -64,20 +65,20 @@ export const useReferralReward = defineStore("referralReward", () => {
     //   改成「成功才清」:重试期间错误态原样留着,请求回来才翻页;失败由 catch 覆写。
     try {
       const next = await referralRewardApi.snapshot(limit);
-      if (generation !== refreshGeneration || !accountScope.isCurrent(request) || !isCurrentRuntimeRevision(runScope)) return false;
+      if (generation !== refreshGeneration || !accountScope.isCurrent(request)) return false;
       snapshot.value = next;
       referralCode.value = request.accountKey === "default" ? "" : next.referralCode;
       if (request.accountKey !== "default" && savedReferralCode !== next.referralCode
           && writeAccountRow(codeCacheKey, request.accountKey, { code: next.referralCode })) savedReferralCode = next.referralCode;
-      error.value = null; retryAt = 0; rateLimited.value = false; transientFailure.value = false;
+      error.value = null; codeReadDenied.value = false; rateLimited.value = false; transientFailure.value = false;
       saveTabSnapshot(snapshotWrite, "referral", { enabled: next.rewardEnabled, amount: next.inviterRewardNex, invited: next.invitedCount }, next.refreshedAt);
       return true;
     } catch (cause) {
-      if (generation === refreshGeneration && accountScope.isCurrent(request) && isCurrentRuntimeRevision(runScope)) {
+      if (generation === refreshGeneration && accountScope.isCurrent(request)) {
         rateLimited.value = isHttpReadRateLimit(cause);
         transientFailure.value = isTransientReadFailure(cause);
         if (!transientFailure.value) { snapshot.value = null; invalidateTabSnapshots(["referral"], snapshotWrite); }
-        if (isHttpReadRateLimit(cause)) retryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
+        if (isReadAuthorizationDenial(cause)) codeReadDenied.value = true;
         error.value = cause instanceof Error ? cause.message : "REFERRAL_REWARD_LOAD_FAILED";
       } else if (generation === refreshGeneration) {
         snapshot.value = null;
@@ -91,7 +92,7 @@ export const useReferralReward = defineStore("referralReward", () => {
 
   watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
     invalidatePassiveTabRead("referral-reward");
-    environmentInvalidated = true; refreshGeneration += 1; inFlight = null; retryAt = 0;
+    environmentInvalidated = true; refreshGeneration += 1; inFlight = null; codeReadDenied.value = false;
     snapshot.value = null; error.value = null; loading.value = false; rateLimited.value = false; transientFailure.value = false;
     referralCode.value = "";
     savedReferralCode = "";
@@ -102,7 +103,7 @@ export const useReferralReward = defineStore("referralReward", () => {
 
     transientFailure.value = false;
     refreshGeneration += 1; inFlight = null; snapshot.value = null; loading.value = false;
-    if (Date.now() >= retryAt) { error.value = null; rateLimited.value = false; }
+    if (Date.now() >= retryNotBefore()) { error.value = null; rateLimited.value = false; }
   }
 
   function bindAccount(accountKey: string) {
@@ -112,11 +113,11 @@ export const useReferralReward = defineStore("referralReward", () => {
     referralCode.value = typeof cached?.code === "string" ? cached.code.trim() : "";
     savedReferralCode = referralCode.value;
     refreshGeneration += 1;
-    inFlight = null; retryAt = 0; rateLimited.value = false; transientFailure.value = false;
+    inFlight = null; codeReadDenied.value = false; rateLimited.value = false; transientFailure.value = false;
     snapshot.value = null;
     loading.value = false;
     error.value = null;
     void refresh();
   }
-  return { snapshot, referralCode, loading, error, rateLimited, transientFailure, retryNotBefore, refresh, ensure, invalidateReadOwner, bindAccount };
+  return { snapshot, referralCode, loading, error, codeReadDenied, rateLimited, transientFailure, retryNotBefore, refresh, ensure, invalidateReadOwner, bindAccount };
 });
