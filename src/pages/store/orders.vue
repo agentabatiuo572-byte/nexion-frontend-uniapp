@@ -33,7 +33,7 @@
       <!-- An empty claim requires every order source to have loaded successfully. -->
       <EmptyState
         v-if="wholeOrdersPageUnavailable || orderPanels.mainPresentation === 'empty' && !paymentCards.length && !hasMoreOrders"
-        :kind="wholeOrdersPageUnavailable ? 'recoverable-error' : 'empty-list'" :page="wholeOrdersPageUnavailable"
+        :kind="wholeOrdersPageUnavailable ? 'recoverable-error' : 'empty-list'" :page="wholeOrdersPageUnavailable" :title-id="wholeOrdersPageUnavailable ? 'orders-result' : undefined"
         :title="wholeOrdersPageUnavailable ? orderDenialMessage || t.orders.loadFailed : t.empty.ordersTitle"
         :desc="wholeOrdersPageUnavailable ? undefined : t.empty.ordersDesc"
         :cta-label="wholeOrdersPageUnavailable ? t.ui.reload : t.empty.ordersCta"
@@ -407,11 +407,16 @@ watch(() => Boolean(orders.remoteListDenied || genesis.orderDenial), (denied, wa
   if (!denied || was || typeof document === "undefined") return;
   const focused = document.activeElement;
   if (!(focused instanceof HTMLElement) || !focused.closest(".orders-list")) return;
-  void nextTick(() => {
-    if (focused.isConnected) return;
-    const heading = document.querySelector<HTMLElement>(".orders-denied__title");
-    if (heading) heading.focus({ preventScroll: true }); else landFocusOnPage();
-  });
+  // The cards leave over the next renders; follow until that card is gone (or focus moved on by itself), up to ~1s.
+  let tries = 0;
+  const land = () => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== focused) return;
+    if (focused.isConnected && active === focused) { if (++tries < 20) setTimeout(land, 50); return; }
+    const result = document.querySelector<HTMLElement>(".orders-denied__title") ?? document.getElementById("orders-result");
+    if (result) result.focus({ preventScroll: true }); else landFocusOnPage();
+  };
+  void nextTick(land);
 }, { flush: "sync" });
 const ordersEntryRead = useMeEntryRead(() => ordersPageActive.value);
 const entrySeen = useMeEntrySeen();

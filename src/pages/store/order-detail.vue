@@ -29,7 +29,7 @@
           <NxButton variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
         </view>
       </view>
-      <EmptyState v-else-if="remoteOrderError && !resultOrder" kind="recoverable-error" page
+      <EmptyState v-else-if="remoteOrderError && !resultOrder" kind="recoverable-error" page title-id="order-detail-result"
         :title="detailDenialMessage || t.orders.loadFailed" :cta-label="t.ui.reload"
         :cta-busy="remoteOrderRefreshing" :cta-disabled="detailReloadCooling" :cta-note="detailReloadCooling && !detailDenialMessage ? t.ui.refreshFailed : undefined"
         @cta="reloadDetail" />
