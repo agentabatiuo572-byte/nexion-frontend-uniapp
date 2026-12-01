@@ -383,7 +383,7 @@ const notHolderBodyText = computed(() =>
 );
 
 // ── 上所前：额度 + 优先级（mock，backend-replaceable）──
-const remoteHolderFact = computed(() => remoteApiEnabled && genesis.remoteAccountReadState !== "ready" ? null : genesis.remoteEligibility);
+const remoteHolderFact = computed(() => remoteApiEnabled && genesis.remoteAccountReadState !== "ready" ? null : genesis.remoteHolderEligibility);
 const holderFactStale = computed(() => {
   const fact = remoteHolderFact.value;
   if (!remoteApiEnabled || !fact) return false;

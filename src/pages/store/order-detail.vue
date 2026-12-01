@@ -104,7 +104,7 @@
 
         <!-- Pending remote orders can retry only the idempotent UVEL wallet debit. -->
         <view v-if="(orderAction || orderCommandUnavailable) && !externalPayment && !refusedPayment" class="order-block" role="status">
-          <text class="block">{{ orderAction?.kind==='cancel' ? recoveryCopy.cancelPending : recoveryCopy.paymentPending }}</text>
+          <text class="block">{{ orderCommandDenial ? orderCommandDenialMessage : orderAction?.kind==='cancel' ? recoveryCopy.cancelPending : recoveryCopy.paymentPending }}</text>
           <!-- The same-key wallet recovery is the tray's 继续付款 (04 §4.0: the card keeps only the state). -->
           <view v-if="orderAction?.kind==='cancel'" class="flex flex-wrap gap-2 mt-3">
             <NxButton variant="secondary" size="small" :label="recoveryCopy.retryCancel" :disabled="orderCommandQuerying || cancellingOrder" @click="recoverOrderAction(true)" />
@@ -196,8 +196,8 @@
           <NxButton v-else-if="remoteApiEnabled && (!paymentExpired || externalPayment)" class="order-hero__pay" data-testid="order-continue-payment" variant="primary"
             :label="t.orders.paymentInProgressContinue + ' · ' + paymentCopy.payable + ' ' + formatCheckoutReviewAmount(commerceOrderAmount(order).value, commerceOrderAmount(order).currency, { unit: true })"
             :busy-label="pendingPaymentChecking || trialOrderWaitReason === 'loading' ? pendingCopy.checking : undefined" :busy="pendingPaymentChecking || payingFromWallet || trialOrderWaitReason === 'loading'"
-            :disabled="trialOrderWaitReason === 'failed' || !detailPaymentReadAuthorized" :aria-describedby="orderReadFailed ? 'order-read-wait-note' : trialOrderWaitNote ? 'order-trial-wait-note' : undefined"
-            @click="requestPendingPayment(false, 'tray')"><text>{{ t.orders.paymentInProgressContinue }}</text></NxButton>
+            :disabled="trialOrderWaitReason === 'failed' || !detailPaymentReadAuthorized || (!!orderCommandDenial && !externalPayment)" :aria-describedby="orderReadFailed ? 'order-read-wait-note' : trialOrderWaitNote ? 'order-trial-wait-note' : undefined"
+            @click="requestPendingPayment()"><text>{{ t.orders.paymentInProgressContinue }}</text></NxButton>
         </template>
         <template v-else-if="needsRecovery">
           <NxButton v-if="canBuyAgain" variant="secondary" :label="buyAgainLabel" @click="goStore" />
@@ -271,7 +271,7 @@ import { useConversations } from "@/store/conversations";
 import { ApiError, asApiError, isApiRefusal } from "@/api/errors";
 import { executeSelectedPurchase } from "@/lib/selected-purchase-payment";
 import { paidOrderReceipt, type PaidOrderReceipt } from "@/api/order-api";
-import { readPaymentCommand } from '@/api/payment-command-api';
+import { paymentCommandRetryNotBefore, readPaymentCommand } from '@/api/payment-command-api';
 import { beginOrderAction,readOrderAction,markOrderActionPaid,clearOrderAction,type PendingOrderAction } from '@/lib/order-command-fence';
 import { purchaseRecoveryCopy } from '@/lib/purchase-recovery-copy';
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
@@ -280,7 +280,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { usePaymentPassword } from "@/store/payment-password";
 import EmptyState from "@/components/empty-state.vue";
@@ -501,7 +501,8 @@ async function readVisibleDetail(recoverDenied = false) {
       && !pendingOrderPayment(scope.accountScope.accountKey, scope.orderNo, true)) {
       lookupOrderPayment(scope, liveOrder.value);
     }
-    await recoverOrderAction(false, true);
+    await recoverOrderAction(false, true, recoverDenied);
+    if (isCurrentDetailScope(scope)) startRequestedPayment();
   }
   return read;
 }
@@ -509,7 +510,8 @@ async function pullDetail() {
   if (!canReadDetail()) return;
   const scope = captureDetailScope();
   const read = remoteOrderTransient.value ? await orderRecovery.retry() : await readVisibleDetail(true);
-  if (isCurrentDetailScope(scope) && (!read || remoteOrderError.value)) throw new Error("ORDER_DETAIL_PULL_UNAVAILABLE");
+  if (isCurrentDetailScope(scope) && (!read || remoteOrderError.value || orderCommandUnavailable.value))
+    throw new Error("ORDER_DETAIL_PULL_UNAVAILABLE");
 }
 function reloadDetail() {
   if (remoteOrderRefreshing.value || Date.now() < detailRetryNotBefore()) return;
@@ -526,7 +528,7 @@ onShow(() => {
   releaseActiveRefresh = registerActivePageRefresh(pullDetail);
   restoreOrderAction();
   preserveOrderOriginInH5();
-  if (!remoteOrderTransient.value && !remoteOrderDenied.value) void readVisibleDetail();
+  if (!remoteOrderTransient.value && !remoteOrderDenied.value) void readVisibleDetail(!!orderCommandDenial.value);
   void refreshOrderWallet();
 });
 onHide(() => {
@@ -626,8 +628,8 @@ const unsubscribeRuntimeRevision = subscribeRuntimeRevision((_scope, reason) => 
 });
 watch(foregroundReadAllowed, allowed => {
   if (!allowed || !canReadDetail()) return;
-  if (!remoteOrderTransient.value && (remoteOrderDenied.value || !remoteOrderAttempted.value)) {
-    void readVisibleDetail(Boolean(orders.remoteListDenied));
+  if (!remoteOrderTransient.value && (remoteOrderDenied.value || orderCommandDenial.value || !remoteOrderAttempted.value)) {
+    void readVisibleDetail(true);
   }
 });
 const fullyVoucherSettled = computed(() => order.value != null
@@ -738,6 +740,10 @@ const payingFromWallet = ref(false);
 const cancellingOrder = ref(false);
 const orderAction = ref<PendingOrderAction|null>(null);
 const orderCommandUnavailable = ref(false);
+const orderCommandDenial = shallowRef<unknown>();
+const orderCommandDenialMessage = computed(() => geoPolicyUserMessage(orderCommandDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied);
+const orderCommandRetryAt = () => orderAction.value?.kind === 'pay'
+  ? paymentCommandRetryNotBefore(apiClient, 'order-pay', orderAction.value.key) : 0;
 const orderCommandQuerying = ref(false);
 const orderCommandReading = ref(false);
 const resumePaymentAllowed = ref(false);
@@ -790,21 +796,28 @@ function canCancelCurrentOrder():boolean {return currentOrderPayable()&&!orderAc
 function restoreOrderAction():void {
   resumePaymentAllowed.value=false;
   try {
-    orderAction.value=remoteApiEnabled?readOrderAction(orders.currentAccountKey(),id.value):null;
+    const next = remoteApiEnabled ? readOrderAction(orders.currentAccountKey(), id.value) : null;
+    if (next?.key !== orderAction.value?.key || next?.phase === 'paid') orderCommandDenial.value = undefined;
+    orderAction.value = next;
     walletPaymentConfirmed.value=orderAction.value?.phase==='paid';
-    orderCommandUnavailable.value=false;
+    if (next?.receipt) confirmedPaymentReceipt.value = next.receipt;
+    orderCommandUnavailable.value=!!orderCommandDenial.value;
   } catch { orderCommandUnavailable.value=true; }
 }
-watch(()=>[auth.accountId,id.value],restoreOrderAction,{flush:'sync'});
+watch(() => [auth.accountId, app.accountBindingEpoch, id.value, apiRuntimeConfig?.environment], () => {
+  orderCommandDenial.value = undefined;
+  restoreOrderAction();
+}, { flush: 'sync' });
 const stopPurchaseRelease = onPurchaseRecordReleased((accountKey, key) => {
   // The release event precedes lock cleanup in the same turn; read it after that work finishes.
   void nextTick(() => {
     if (detailMounted && accountKey === orders.currentAccountKey() && orderAction.value?.key === key) restoreOrderAction();
   });
 });
-async function recoverOrderAction(retryCancel=false, justRead=false):Promise<void> {
+async function recoverOrderAction(retryCancel=false, justRead=false, recoverDenied=false):Promise<void> {
   if (!canReadDetail() || remoteOrderDenied.value || remoteOrderTransient.value || remoteOrderAsOf.value === null
       || orderCommandQuerying.value || orderCommandReading.value || payingFromWallet.value || cancellingOrder.value) return;
+  if (orderCommandDenial.value && !recoverDenied || Date.now() < orderCommandRetryAt()) return;
   const scope=captureDetailScope(),accountKey=orders.currentAccountKey();
   const sourceCurrent = orderApi.captureListRead();
   const current = () => isCurrentDetailScope(scope) && sourceCurrent() && !remoteOrderDenied.value;
@@ -812,8 +825,10 @@ async function recoverOrderAction(retryCancel=false, justRead=false):Promise<voi
   if (retryCancel) orderCommandQuerying.value=true;
   else orderCommandReading.value=true;
   try {
-    const action=readOrderAction(accountKey,id.value);orderAction.value=action;orderCommandUnavailable.value=false;
+    restoreOrderAction();
+    const action = orderAction.value;
     if (!action || refusedPayment.value) { resumePaymentAllowed.value=false;return; }
+    const sameAction = () => isCurrentDetailScope(scope) && readOrderAction(accountKey, action.orderNo)?.key === action.key;
     if (action.kind==='cancel') {
       const outcome = retryCancel ? await orders.cancelOrderRemoteResult(action.orderNo) : null;
       if (!current()) return;
@@ -828,13 +843,28 @@ async function recoverOrderAction(retryCancel=false, justRead=false):Promise<voi
       orderAction.value=readOrderAction(accountKey,action.orderNo);return;
     }
     if (action.phase!=='paid') {
-      const result=await readPaymentCommand(apiClient,'order-pay',action.key);
-      if (!current()) return;
+      let result;
+      try {
+        if (Date.now() < orderCommandRetryAt()) return;
+        result = await readPaymentCommand(apiClient, 'order-pay', action.key);
+      } catch (cause) {
+        if (sameAction() && isReadAuthorizationDenial(cause)) {
+          orderCommandDenial.value = cause;
+          paymentSheetOpen.value = false;
+          useUI().clearConfirmsBy(topupConfirmOwner);
+          const password = usePaymentPassword();
+          if (password.ui.context?.owner === topupConfirmOwner) password.cancel();
+        }
+        throw cause;
+      }
+      if (!sameAction() || !current()) return;
+      orderCommandDenial.value = undefined;
+      orderCommandUnavailable.value = false;
       if (result.status==='SUCCEEDED') {
         resumePaymentAllowed.value=false;
         const receipt=paidOrderReceipt(result.receipt);
         if (receipt.orderNo!==action.orderNo||receipt.amountUsdt!==action.amount) throw new Error('PAYMENT_COMMAND_RECEIPT_MISMATCH');
-        markOrderActionPaid(accountKey,action.orderNo);walletPaymentConfirmed.value=true;
+        markOrderActionPaid(accountKey,action.orderNo,receipt);walletPaymentConfirmed.value=true;
         orderAction.value=readOrderAction(accountKey,action.orderNo);
         if (receipt.paymentMethod==='WALLET') {
           if (receipt.walletBalanceAfterUsdt===null || !app.adoptCommerceWallet(receipt.walletBalanceAfterUsdt,receiptScope))
@@ -890,11 +920,13 @@ const orderRecovery = useAutoRecovery({
 });
 useAutoRecovery({
   active: () => detailVisible.value && !!remoteOrderBoundAccount.value,
-  failed: () => !remoteOrderDenied.value && !remoteOrderTransient.value && remoteOrderAsOf.value !== null
+  failed: () => !orderCommandDenial.value && !remoteOrderDenied.value && !remoteOrderTransient.value && remoteOrderAsOf.value !== null
     && !purchaseReadBusy() && !resumePaymentAllowed.value
     && !refusedPayment.value && (orderCommandUnavailable.value || !!orderAction.value)
     && (!liveOrder.value || liveOrder.value.status === 'placed' || ['paid','provisioning'].includes(liveOrder.value.status)),
   retry: () => recoverOrderAction(false),
+  retryNotBefore: orderCommandRetryAt,
+  eventRead: true,
   pullManagedByPage: true,
   repeatMs: 15_000,
 });
@@ -1209,7 +1241,9 @@ async function requestPendingPayment(confirmedRead: false | (() => boolean) = fa
     const stop = watch(orderCommandReading, reading => { if (!reading) { stop(); resolve(); } });
   });
   if (confirmedRead && !confirmedRead()) return;
-  if (!remoteApiEnabled || !detailVisible.value || !detailPaymentReadAuthorized.value || pendingPaymentChecking.value || payingFromWallet.value || cancellingOrder.value || orderCommandQuerying.value || orderCommandReading.value) return;
+  if (!remoteApiEnabled || !detailVisible.value || !detailPaymentReadAuthorized.value
+    || orderCommandDenial.value && !externalPayment.value
+    || pendingPaymentChecking.value || payingFromWallet.value || cancellingOrder.value || orderCommandQuerying.value || orderCommandReading.value) return;
   if (source === 'tray' && canResumeWalletPayment.value) {
     await handleWalletPayment();
     return;
@@ -1410,7 +1444,7 @@ async function handleWalletPayment(topupDeadline?: string, topupAmount?: string)
     return items.length === requestItems.length && items.every((item, index) => item.productNo === requestItems[index].productNo && item.quantity === requestItems[index].quantity);
   }
   function paymentOrderCurrent(): boolean {
-    return paymentOrderScopeCurrent() && !remoteOrderRefreshing.value && !remoteOrderError.value && !orders.remoteListError
+    return paymentOrderScopeCurrent() && !orderCommandDenial.value && !remoteOrderRefreshing.value && !remoteOrderError.value && !orders.remoteListError
       && trialOrderWaitReason.value !== 'ownTrialDeviceOrder' && paymentOrderMatches();
   }
   async function checkPaymentOrder(): Promise<PurchaseContextCheck> {

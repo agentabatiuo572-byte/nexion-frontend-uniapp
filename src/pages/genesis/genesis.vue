@@ -43,7 +43,7 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
 import { navTo } from "@/lib/route";
-import { ref, computed, onMounted, onUnmounted, type CSSProperties } from "vue";
+import { ref, computed, onMounted, onUnmounted, watch, type CSSProperties } from "vue";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
@@ -59,7 +59,7 @@ import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useGenesis, GENESIS_ELIGIBILITY_POLICY } from "@/store/genesis";
 import { useGenesisConfig } from "@/store/genesis-config";
 import { useLocaleStore } from "@/store/locale";
-import { useGenesisEligibility } from "@/composables/use-genesis-eligibility";
+import { useGenesisEligibility, useGenesisEligibilityRecovery } from "@/composables/use-genesis-eligibility";
 import { useGenesisSaleGate } from "@/composables/use-genesis-sale-gate";
 import { toast } from "@/store/ui";
 import { useScrollGrowProgress, PROGRESS_GROW_TRANSITION } from "@/composables/use-scroll-grow-progress";
@@ -135,11 +135,17 @@ onUnmounted(() => {
 const locale = useLocaleStore();
 const remainderCopy = useRemainderUiCopy();
 const { eligible, gate } = useGenesisEligibility();
+useGenesisEligibilityRecovery();
 const { block, marketClosed, secondaryBlock, showUrgency, blockText, preSale, showTime, countdownDays, countdownClock } =
   useGenesisSaleGate();
 
 const sheetOpen = ref(false);
 const eligSheetOpen = ref(false);
+const eligibilityDenialText = computed(() => genesis.remoteEligibilityDenial
+  ? geoPolicyUserMessage(genesis.remoteEligibilityDenial, t.value.geoPolicy) || t.value.rewards.readDenied : null);
+watch(() => genesis.remoteEligibilityDenial, denial => {
+  if (denial) sheetOpen.value = false;
+}, { flush: "sync" });
 
 // Value props — 运营可配（admin G4 权益配置）覆盖优先，未配置回退现 i18n 文案。
 // config.perks[i] 空字段 → 用 i18n 缺省；四项图标固定。
@@ -208,6 +214,7 @@ function ageText(ts: number): string {
 // 顺序由 genesisPurchaseBlock 定:配置未知 > 市场关闭 > 熔断 > 售罄 > 预售;
 // 资格门仍在 openSheet 和服务端执行；主售文案不用账号资格覆盖。
 const dockCtaText = computed(() => {
+  if (block.value === null && eligibilityDenialText.value) return eligibilityDenialText.value;
   return resolveGenesisPrimaryCta({
     block: block.value,
     blockedText: blockText.value,
@@ -216,12 +223,12 @@ const dockCtaText = computed(() => {
     reserve: t.value.genesis.ctaReserve,
   });
 });
-const dockShowsPrice = computed(() => showGenesisPrimaryPrice(block.value));
+const dockShowsPrice = computed(() => !eligibilityDenialText.value && showGenesisPrimaryPrice(block.value));
 /** 主按钮是否处于「可购买」外观(金色高光)。任一阻断态都退到中性面 —— 复用原本
  *  只给售罄用的那套中性样式,不另造 disabled 皮。 */
-const dockActive = computed(() => block.value === null);
+const dockActive = computed(() => block.value === null && !eligibilityDenialText.value);
 /** 是否置灰不可点。售罄**可点**(引导去二级市场),其余阻断态点了只给说明不开 sheet。 */
-const dockDisabled = computed(() => block.value !== null && block.value !== "soldOut");
+const dockDisabled = computed(() => block.value === null ? !!eligibilityDenialText.value : block.value !== "soldOut");
 /** 阻断态的副说明(toast 第二行)。配置未知给「可重试」,其余给「持仓不受影响」定心。 */
 const blockHintSub = computed(() => {
   if (block.value === "configUnavailable") return genesis.remotePublicError === "GENESIS_SERIES_UNAVAILABLE"
@@ -298,6 +305,7 @@ async function openSheet() {
     return;
   }
   // 服务端资格未通过 → 展示原因，不打开购买 sheet。
+  if (eligibilityDenialText.value) return;
   if (!eligible.value) {
     eligSheetOpen.value = true;
     return;
@@ -317,7 +325,7 @@ async function openSheet() {
 function onEligSubscribe() {
   eligSheetOpen.value = false;
   setTimeout(() => {
-    sheetOpen.value = true;
+    if (genesisPageVisible && eligible.value && !gate.value.capReached && block.value === null) sheetOpen.value = true;
   }, 260);
 }
 function goHowItWorks() {

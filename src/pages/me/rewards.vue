@@ -94,7 +94,7 @@ onUnmounted(invalidateRewardView);
 
 const voucherReadFailed = computed(() => remoteApiEnabled && voucher.remoteStatus === "error");
 const billsReadFailed = computed(() => fundsServerEnabled && bills.summaryStatus === "error");
-const voucherRecovery = useAutoRecovery({ failed: () => voucherReadFailed.value && !voucher.remoteReadDenied, retry: () => voucher.refreshRemote(), retryNotBefore: voucher.retryNotBefore });
+const voucherRecovery = useAutoRecovery({ failed: () => voucherReadFailed.value && !voucher.remoteDenial, retry: () => voucher.refreshRemote(), retryNotBefore: voucher.retryNotBefore });
 const billsRecovery = useAutoRecovery({ failed: () => billsReadFailed.value && !bills.summaryDenied, retry: refreshBillsSummary, retryNotBefore: bills.summaryRetryNotBefore });
 
 async function refreshBillsSummary() {
@@ -110,7 +110,7 @@ async function refreshBillsSummary() {
 }
 
 function refreshRewardSummary(retryFailed = true) {
-  const voucherRead = voucher.remoteReadDenied ? voucher.refreshRemote() : voucherReadFailed.value
+  const voucherRead = voucher.remoteDenial ? undefined : voucherReadFailed.value
     ? retryFailed ? voucherRecovery.retry() : undefined
     : remoteApiEnabled && voucher.remoteStatus !== "loading" ? voucher.refreshRemote() : undefined;
   const billsRead = bills.summaryDenied ? refreshBillsSummary() : billsReadFailed.value
@@ -161,7 +161,7 @@ const displayNexTotal = computed(() =>
 
 watch([
   () => app.accountKey, () => app.accountBindingEpoch,
-  () => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl, () => voucher.remoteReadDenied,
+  () => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl,
 ], () => {
   lastClaimedVouchers.value = null;
   lastExpiredCount.value = null;

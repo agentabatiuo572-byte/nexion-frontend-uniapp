@@ -18,7 +18,8 @@ export interface PaymentPasswordContext {
   summary: string;
   details?: { name: string; quantity?: number; amount?: number | string }[];
   readDetailAmounts?: () => Promise<(number | string | undefined)[]>;
-  /** Display only: six places for trade-ins, or 'full' for exact order top-ups. */
+  detailAmountsRetryNotBefore?: () => number;
+  /** Display precision for the authorized quote. Defaults to two decimal places. */
   precision?: 6 | 'full';
   belowCent?: boolean;
 }

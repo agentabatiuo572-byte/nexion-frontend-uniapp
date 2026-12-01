@@ -19,7 +19,7 @@ import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remot
 import { hasGenesisAuthorityForAccount } from "@/lib/genesis-auth-scope";
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
 import { resolveRemoteGenesisPurchase } from "@/lib/genesis-remote-purchase";
-import { readGenesisRemoteFacts } from "@/lib/genesis-remote-sync";
+import { eligibilityReadError, readGenesisRemoteFacts } from "@/lib/genesis-remote-sync";
 import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
@@ -313,6 +313,11 @@ export const useGenesis = defineStore("genesis", () => {
   const remoteRoyaltyPct = ref<number | null>(null);
   const remoteEligibility = ref<GenesisEligibility | null>(null);
   const remoteEligibilityError = ref<string | null>(null);
+  const remoteEligibilityDenial = shallowRef<unknown>();
+  const remoteEligibilityReadFailed = ref(false);
+  const remoteEligibilityAuthorized = ref(false);
+  const remoteHolderEligibility = ref<GenesisEligibility | null>(null);
+  let eligibilityRead: { owner: string; promise: Promise<boolean> } | null = null;
   const remotePublicError = ref<string | null>(null);
   const remotePublicReadState = ref<GenesisRemoteReadState>(remoteApiEnabled ? "loading" : "ready");
   const remoteAccountReadState = ref<GenesisRemoteReadState>(remoteApiEnabled ? "loading" : "ready");
@@ -354,6 +359,7 @@ export const useGenesis = defineStore("genesis", () => {
 
   onScopeDispose(subscribeRuntimeRevision((_scope, reason) => {
     if (reason === "authority") {
+      clearEligibility();
       clearOrderHistory();
       clearEmissionHistory();
       accountSummaryFailure = undefined;
@@ -501,8 +507,7 @@ export const useGenesis = defineStore("genesis", () => {
     remoteEmissionTotals.value = state.emissionTotals ?? null;
     ownedTokenIds.value = ids;
     myOwned.value = ids.length;
-    remoteEligibility.value = state.eligibility;
-    remoteEligibilityError.value = null;
+    remoteHolderEligibility.value = state.eligibility;
     myListings.value = state.holdings
       .filter((holding) => holding.status === "LISTED" && holding.listingPriceUsdt !== null)
       .map((holding) => ({ tokenId: tokenIdFor(holding.holdingNo), askPriceUSDT: holding.listingPriceUsdt!, listedAt: holding.listedAt ?? Date.now() }));
@@ -543,8 +548,7 @@ export const useGenesis = defineStore("genesis", () => {
     ownedTokenIds.value = [];
     myListings.value = [];
     myOwned.value = 0;
-    remoteEligibility.value = null;
-    remoteEligibilityError.value = null;
+    remoteHolderEligibility.value = null;
   }
 
   function clearRemotePublicFacts(): void {
@@ -575,12 +579,64 @@ export const useGenesis = defineStore("genesis", () => {
     return remoteAccountEpoch.isCurrent(request) && isCurrentRuntimeRevision(runScope);
   }
 
+  function refreshEligibility(recoverDenied = false): Promise<boolean> {
+    const request = remoteAccountEpoch.snapshot();
+    const runScope = captureRuntimeRevision();
+    const hasAuthority = () => hasGenesisAuthorityForAccount(sessionVault.read(), boundKey);
+    if (!remoteApiEnabled || !hasAuthority() || !foregroundReadAllowed()
+      || remoteEligibilityDenial.value && !recoverDenied
+      || Date.now() < genesisApi.eligibilityRetryNotBefore()) return Promise.resolve(false);
+    const owner = JSON.stringify([request.accountKey, request.epoch, runScope.epoch]);
+    if (eligibilityRead?.owner === owner) return eligibilityRead.promise;
+    const current = () => eligibilityRead?.promise === promise && remoteScopeCurrent(request, runScope) && hasAuthority();
+    const promise = genesisApi.eligibility().then(eligibility => {
+      if (!current()) return false;
+      remoteEligibility.value = eligibility;
+      remoteEligibilityError.value = null;
+      remoteEligibilityDenial.value = undefined;
+      remoteEligibilityReadFailed.value = false;
+      remoteEligibilityAuthorized.value = true;
+      return true;
+    }).catch(cause => {
+      if (!current()) return false;
+      remoteEligibilityAuthorized.value = false;
+      if (isReadAuthorizationDenial(cause)) {
+        remoteEligibilityDenial.value = cause;
+        remoteEligibility.value = null;
+      } else if (!remoteEligibilityDenial.value && !isTransientReadFailure(cause)) {
+        remoteEligibility.value = null;
+      }
+      if (!remoteEligibilityDenial.value || isReadAuthorizationDenial(cause)) {
+        remoteEligibilityError.value = eligibilityReadError(cause);
+      }
+      remoteEligibilityReadFailed.value = !remoteEligibilityDenial.value
+        && isTransientReadFailure(cause) && remoteEligibilityError.value !== "GENESIS_SERIES_UNAVAILABLE";
+      return true;
+    }).finally(() => {
+      if (eligibilityRead?.promise === promise) eligibilityRead = null;
+    });
+    eligibilityRead = { owner, promise };
+    return promise;
+  }
+
+  function clearEligibility() {
+    eligibilityRead = null;
+    remoteEligibility.value = null;
+    remoteEligibilityError.value = null;
+    remoteEligibilityDenial.value = undefined;
+    remoteEligibilityReadFailed.value = false;
+    remoteEligibilityAuthorized.value = false;
+  }
+
   function syncRemote(
     request: RemoteAccountRequest = remoteAccountEpoch.snapshot(),
     runScope: RuntimeRevisionScope = captureRuntimeRevision(),
   ): Promise<boolean> {
     if (!remoteApiEnabled) return Promise.resolve(true);
     if (!remoteScopeCurrent(request, runScope)) return Promise.resolve(false);
+    const hasAuthority = hasGenesisAuthorityForAccount(sessionVault.read(), boundKey);
+    if (hasAuthority) void refreshEligibility();
+    else clearEligibility();
     const readScope = passiveTabReadScope();
     const owner = JSON.stringify([readScope, request.accountKey, request.epoch, runScope.epoch]);
     if (remotePending?.scope === owner) return remotePending.promise;
@@ -604,19 +660,9 @@ export const useGenesis = defineStore("genesis", () => {
       clear: clearRemoteFacts,
       clearPublic: clearRemotePublicFacts,
       clearAccount: clearRemoteAccountFacts,
-      applyEligibilityError: (reason) => {
-        // BUG 174: 资格不可用 ≠ 账号投影不可用。把前者写进
-        // remoteAccountReadState 会让持仓页/订单页把「Genesis 未开放」
-        // 误报成「账号数据读取失败」,并连带清空已经读到的订单。
-        remoteEligibilityError.value = reason;
-      },
       applyPublicError: (reason) => { remotePublicError.value = reason; },
       applyPublicState,
       applyAccount: applyAccountState,
-      applyEligibility: (eligibility) => {
-        remoteEligibility.value = eligibility;
-        remoteEligibilityError.value = null;
-      },
     }).then(loaded => {
       if (readGeneration === remoteReadGeneration && remoteScopeCurrent(request, runScope) && readScope === passiveTabReadScope()) {
         if (remotePublicReadState.value === "loading") remotePublicReadState.value = "unavailable";
@@ -624,7 +670,6 @@ export const useGenesis = defineStore("genesis", () => {
       }
       return loaded;
     });
-    const hasAuthority = hasGenesisAuthorityForAccount(sessionVault.read(), boundKey);
     if (hasAuthority) void refreshOrders().catch(() => {});
     else clearEmissionHistory();
     // Wait for the independent emissions read for this refresh without letting
@@ -721,6 +766,7 @@ export const useGenesis = defineStore("genesis", () => {
     boundKey = normalizeAccountKey(rawAccountKey);
     if (remoteApiEnabled) {
       remoteAccountEpoch.bind(boundKey);
+      clearEligibility();
       clearOrderHistory();
       clearEmissionHistory();
       const hydrated = hydrateUser(boundKey, 0);
@@ -911,6 +957,7 @@ export const useGenesis = defineStore("genesis", () => {
             await syncRemote(request, runScope);
             return current() && remoteAccountReadState.value === "ready" ? "recovered" : false;
           }
+          if (operation === "buy" && (!remoteEligibilityAuthorized.value || !remoteEligibility.value?.eligible)) return false;
           const command = claimMarketCommand(operation, holdingNo, priceUsdt);
           if (!command) return false;
           const state = await execute(command.key);
@@ -941,6 +988,8 @@ export const useGenesis = defineStore("genesis", () => {
         if (!remoteScopeCurrent(request, runScope) || !reloadCommandJournal()) return { ok: false, cost: 0, reason: "unavailable" as const };
         commandStorageOwned = true;
         try {
+          if (!remoteEligibilityAuthorized.value || !remoteEligibility.value?.eligible)
+            return { ok: false, cost: 0, reason: "not-eligible" as const };
           const beforePrice = unitPriceUSDT.value;
           const idempotencyKey = purchaseIdempotencyKey(n, tokenIds);
           if (!idempotencyKey) return { ok: false, cost: 0, reason: "unavailable" as const };
@@ -1137,6 +1186,8 @@ export const useGenesis = defineStore("genesis", () => {
     nexListed, nexListedAt, dividendsOpen, currentTier,
     remaining, soldPct, tierRemaining, setNexListed, emissionSnapshot, reservedAllocationNEX,
     remoteListings, remoteTransactions, remoteMarketStats, remoteRoyaltyPct, remoteEligibility, remoteEligibilityError, remotePublicError,
+    remoteEligibilityAuthorized, remoteEligibilityDenial, remoteEligibilityReadFailed, remoteHolderEligibility,
+    refreshEligibility, eligibilityRetryNotBefore: genesisApi.eligibilityRetryNotBefore,
     remotePublicReadState, remoteAccountReadState, remotePublicSuccessRevision, remoteAccountSuccessRevision, remotePublicSuccessScope, remoteAccountSuccessScope,
     captureRemoteReadBinding: remoteAccountEpoch.snapshot, remoteHalted,
     activityPage: activityPager.state, loadMoreActivity: activityPager.more,

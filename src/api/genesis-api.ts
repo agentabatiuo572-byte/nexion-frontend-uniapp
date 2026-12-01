@@ -529,6 +529,7 @@ export function createGenesisApi(client: ApiClient, mode: ApiEnvironment = "prod
     eligibility: async () => parseEligibility(await client.request({
       method: "GET", path: "/api/genesis/eligibility", authenticated: true,
     }), mode),
+    eligibilityRetryNotBefore: () => client.readCooldownUntil?.("/api/genesis/eligibility") ?? 0,
     commandStatus: async (operation: "list" | "cancel" | "buy", holdingNo: string, idempotencyKey: string,
       priceUsdt: number | null): Promise<GenesisCommandStatus> => {
       const row = record(await client.request({ method: "GET", authenticated: true, idempotencyKey,

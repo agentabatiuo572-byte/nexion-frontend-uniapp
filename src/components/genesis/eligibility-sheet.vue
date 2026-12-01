@@ -68,6 +68,7 @@ import { fmt } from "@/i18n/format";
 import { GENESIS_ELIGIBILITY_POLICY, useGenesis } from "@/store/genesis";
 import { useGenesisEligibility } from "@/composables/use-genesis-eligibility";
 import { remoteApiEnabled } from "@/api/runtime";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
 
 const props = defineProps<{ open: boolean }>();
@@ -93,6 +94,9 @@ const visibleReasons = computed(() => [...new Set(gate.value.reasons)]);
 const capNoteText = computed(() => fmt(t.value.genesisEligibility.capReachedNote, { n: maxPerUser.value }));
 
 function reasonText(reason: string): string {
+  if (genesis.remoteEligibilityDenial) {
+    return geoPolicyUserMessage(genesis.remoteEligibilityDenial, t.value.geoPolicy) || t.value.rewards.readDenied;
+  }
   const copy = t.value.genesisEligibility;
   const byCode: Record<string, string> = {
     SALE_POLICY_UNAVAILABLE: copy.reasonPolicyUnavailable,

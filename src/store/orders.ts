@@ -163,6 +163,7 @@ type DeviceSpawnApp = {
 export interface RemoteOrderFirstPage {
   visible: Order[];
   orders: Order[];
+  canonicalOrders: CanonicalOrder[];
   nextCursor: string | null;
   filteredEmpty: boolean;
   isCurrent: () => boolean;
@@ -357,7 +358,7 @@ export const useOrders = defineStore("orders", () => {
       nextCursor.value = canonical.nextCursor ?? null;
       remoteListAsOf.value = Date.now();
       remoteListError.value = undefined;
-      return { visible, orders: firstPage, nextCursor: nextCursor.value, filteredEmpty: firstPage.length > 0 && visible.length === 0,
+      return { visible, orders: firstPage, canonicalOrders: canonical.orders, nextCursor: nextCursor.value, filteredEmpty: firstPage.length > 0 && visible.length === 0,
         isCurrent: () => current() && readCurrent() };
     }).catch(error => {
       if (!current() || error?.message === "ORDER_LIST_READ_SUPERSEDED") return null;
@@ -462,7 +463,7 @@ export const useOrders = defineStore("orders", () => {
   }
 
   /** A null lookup was invalidated or incomplete. Only a current, exhausted lookup confirms absence. */
-  type OrderLookup = { order: Order | undefined; isCurrent: () => boolean } | null;
+  type OrderLookup = { order: Order | undefined; canonicalOrder?: CanonicalOrder; isCurrent: () => boolean } | null;
   function lookupRemoteOrder(id: string, options: LookupOptions = {}): Promise<OrderLookup> {
     const inFlight = orderLookups.get(id);
     if (inFlight && !options.fresh && !options.firstPage) return inFlight;
@@ -480,6 +481,7 @@ export const useOrders = defineStore("orders", () => {
     if (!first?.isCurrent()) return null;
     const { isCurrent } = first;
     let order = first.orders.find(row => row.id === id);
+    let canonicalOrder = first.canonicalOrders.find(row => row.orderNo === id);
     let cursor = first.nextCursor;
     const visited = new Set<string>();
     while (!order && cursor) {
@@ -493,8 +495,8 @@ export const useOrders = defineStore("orders", () => {
       try {
         const page = await orderApi.list(pageCursor);
         if (!isCurrent()) return null;
-        const found = page.orders.find(row => row.orderNo === id);
-        if (found) order = fromCanonical(found);
+        canonicalOrder = page.orders.find(row => row.orderNo === id);
+        if (canonicalOrder) order = fromCanonical(canonicalOrder);
         cursor = page.nextCursor ?? null;
       } catch (cause) {
         if (isCurrent() && isHttpReadRateLimit(cause)) lookupRateLimits.set(id, pageCursor);
@@ -506,7 +508,7 @@ export const useOrders = defineStore("orders", () => {
     if (order && !first.orders.some(row => row.id === id)) {
       orders.value = [...orders.value.filter(row => row.id !== id), order];
     }
-    return { order, isCurrent };
+    return { order, canonicalOrder, isCurrent };
   }
 
   async function ensureRemoteOrder(id: string, options?: LookupOptions): Promise<Order | undefined> {

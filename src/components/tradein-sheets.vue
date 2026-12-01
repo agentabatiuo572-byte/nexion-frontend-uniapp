@@ -525,12 +525,15 @@ if (reportCheckoutKeepResume) {
 }
 useAutoRecovery({
   failed: () => remoteApiEnabled && !!props.checkoutCapacityTarget && props.active && capacityPageShown.value
+    && !(capacityRecovery.value?.receipt && orders.remoteListDenied)
     && !capacityReadBusy.value && !capacityRecoveryBusy.value && !confirming.value
     && !capacityResumeAllowed.value && !viewingCheckoutCapacityPayment.value,
   retry: () => recoverCapacityPurchase(false),
   // Reopening the browser tab must not restart the original payment lookup.
-  retryNotBefore: () => checkoutCapacityRead?.target === props.checkoutCapacityTarget
-    && checkoutCapacityRead?.accountKey === app.accountKey ? checkoutCapacityRead.at + 30_000 : 0,
+  retryNotBefore: () => capacityRecovery.value?.receipt
+    ? orders.lookupRetryNotBefore(capacityRecovery.value.receipt.orderNo)
+    : checkoutCapacityRead?.target === props.checkoutCapacityTarget
+      && checkoutCapacityRead?.accountKey === app.accountKey ? checkoutCapacityRead.at + 30_000 : 0,
   repeatMs: 15_000,
 });
 const quoteRequestGeneration = ref(0);
@@ -1368,6 +1371,14 @@ async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requested
       }
     }
     if (!original) throw new Error("CAPACITY_ORIGINAL_UNRESOLVED");
+    if (original.receipt) {
+      savedCapacity.value = original;
+      if (orders.remoteListDenied) return;
+      const receipt = original.operation === 'replace'
+        ? parseCanonicalTradeinResult(original.receipt) : parseCanonicalCapacityKeepResult(original.receipt);
+      await completeCapacityPurchase(original, receipt, readOnlyCurrent);
+      return;
+    }
     const command = original;
     let receipt:CanonicalTradeinResult|CanonicalCapacityKeepResult|null=null;
     const refused = refusedPurchasePayment(scope.accountKey, command.key);
@@ -1460,6 +1471,8 @@ async function completeCapacityPurchase(original: CapacityPending, receipt: Cano
   if (Math.abs(purchasePrincipalUsdt(receipt) - payable) > 0.000001
       || (original.operation === 'replace' && (receipt as CanonicalTradeinResult).sourceDeviceId !== original.quote.sourceDeviceId))
     throw new Error('CAPACITY_RECEIPT_QUOTE_MISMATCH');
+  if (!original.receipt) writeCapacityPending(app.accountKey, { ...original, receipt });
+  if (orders.remoteListDenied) return;
   if (original.operation === 'replace') {
     await submitCanonicalCapacityReplacement(original.quote, original.quote.targetProductNo as DeviceKind,
       { key: original.key, receipt: receipt as CanonicalTradeinResult }, current);
@@ -1584,6 +1597,7 @@ async function submitCanonicalCapacityReplacement(
     }
     commandKey = recovered.key;
     const receipt = recovered.receipt;
+    let orderSourceCurrent = () => false;
     await completeVerifiedMutation({
       submit: async () => {
         requireCurrentAccount();
@@ -1591,10 +1605,11 @@ async function submitCanonicalCapacityReplacement(
       },
       readback: async (submitted) => {
         requireCurrentAccount();
-        const persisted = (await orderApi.list()).orders
-          .find((order) => order.orderNo === submitted.orderNo);
+        const lookup = await orders.lookupRemoteOrder(submitted.orderNo, { fresh: true });
         requireCurrentAccount();
-        return persisted;
+        if (!lookup?.isCurrent()) return;
+        orderSourceCurrent = orderApi.captureListRead();
+        return lookup.canonicalOrder;
       },
       verifyOrder(submitted, persisted) {
         requireCurrentAccount();
@@ -1610,11 +1625,6 @@ async function submitCanonicalCapacityReplacement(
             || Math.abs(persisted.discountUsdt - submitted.discountUsdt) > 0.000001) {
           throw new Error("CAPACITY_REPLACEMENT_READBACK_MISMATCH");
         }
-      },
-      refreshOrders: async () => {
-        requireCurrentAccount();
-        await orders.refreshRemote({ fresh: true });
-        requireCurrentAccount();
       },
       // refreshRemoteFleet 自吞不 reject(resilience 门);适配层升回 throw 保住验证链语义。
       refreshFleet: async () => {
@@ -1632,6 +1642,7 @@ async function submitCanonicalCapacityReplacement(
       },
       commit() {
         requireCurrentAccount();
+        if (!orderSourceCurrent()) throw new Error("CAPACITY_ORDER_READ_UNAVAILABLE");
         if (!releaseAccountCommandKey(CAPACITY_COMMAND_TABLE, requestScope.accountKey, intent, commandKey)) {
           throw new Error("CAPACITY_COMMAND_RELEASE_FAILED");
         }
@@ -1751,6 +1762,7 @@ async function submitCanonicalKeepBuy(
     key = recovered.key;
     const receipt = recovered.receipt;
     const activeAtPurchase = receipt.deviceStatus === "ACTIVE";
+    let orderSourceCurrent = () => false;
     await completeVerifiedMutation({
       submit: async () => {
         requireCurrentAccount();
@@ -1758,10 +1770,11 @@ async function submitCanonicalKeepBuy(
       },
       readback: async (submitted) => {
         requireCurrentAccount();
-        const persisted = (await orderApi.list()).orders
-          .find((order) => order.orderNo === submitted.orderNo);
+        const lookup = await orders.lookupRemoteOrder(submitted.orderNo, { fresh: true });
         requireCurrentAccount();
-        return persisted;
+        if (!lookup?.isCurrent()) return;
+        orderSourceCurrent = orderApi.captureListRead();
+        return lookup.canonicalOrder;
       },
       verifyOrder(submitted, persisted) {
         requireCurrentAccount();
@@ -1779,11 +1792,6 @@ async function submitCanonicalKeepBuy(
           throw new Error("CAPACITY_KEEP_ORDER_READBACK_MISMATCH");
         }
       },
-      refreshOrders: async () => {
-        requireCurrentAccount();
-        await orders.refreshRemote({ fresh: true });
-        requireCurrentAccount();
-      },
       refreshFleet: async () => {
         requireCurrentAccount();
         if (!(await app.refreshRemoteFleet())) throw new Error("E3_FLEET_REFRESH_UNAVAILABLE");
@@ -1798,6 +1806,7 @@ async function submitCanonicalKeepBuy(
       },
       commit() {
         requireCurrentAccount();
+        if (!orderSourceCurrent()) throw new Error("CAPACITY_ORDER_READ_UNAVAILABLE");
         if (!releaseAccountCommandKey(CAPACITY_COMMAND_TABLE, requestScope.accountKey, intent, key)) {
           throw new Error("CAPACITY_COMMAND_RELEASE_FAILED");
         }
