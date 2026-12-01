@@ -47,8 +47,8 @@
             <text class="nx-action-sheet__label">{{ t.earn.quickMenu.stats }}</text>
             <svg class="nx-action-sheet__chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
-          <!-- 升级置换 says which kind of no (S10): a quote read that is limited or failing retries by itself; no quote at all is its
-               own sentence; a refusal names it. The reason is the row's description. -->
+          <!-- 升级置换 says which kind of no (S10): a quote read that is limited or failing retries by itself; a refusal names it; a
+               device with no trade-in target has no row. The reason is the row's description. -->
           <view v-if="canControlDevice(device) && (tradeinRow.tradeinCtaLabel || tradeinMenuReason)" class="nx-device-quick-tradein nx-action-sheet__row" role="button" :tabindex="tradeinRow.tradeinCtaLabel ? 0 : -1" :aria-disabled="!tradeinRow.tradeinCtaLabel" :aria-describedby="tradeinMenuReason ? 'nx-device-tradein-why' : undefined" @click="goTradeinMenu" @keydown.enter.stop.prevent="goTradeinMenu" @keydown.space.stop.prevent="goTradeinMenu">
             <view class="nx-action-sheet__icon nx-action-sheet__icon--brand" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4-4 4" /><path d="M3 7h18" /><path d="M7 21l-4-4 4-4" /><path d="M21 17H3" /></svg></view>
             <view class="nx-action-sheet__copy"><text class="nx-action-sheet__label">{{ t.earn.quickMenu.tradein }}</text><text v-if="tradeinMenuReason" id="nx-device-tradein-why" class="nx-action-sheet__desc">{{ tradeinMenuReason }}</text></view>
@@ -756,13 +756,13 @@ const deactivation = useDeviceDeactivation();
 const tradein = useTradeinStrip(() => menuOpen.value);
 const tradeinRow = computed(() => tradein.tradeinStrip(props.device));
 const trialPurchaseCopy = useTrialPurchaseCopy();
-// Display only: the quote read's own status picks the words (limited / failing vs truly none vs refused).
+// Display only: the quote read's own status picks the words (limited / failing vs refused); a device with no trade-in
+// target ('unavailable') has no reason, so its row stays hidden.
 const tradeinMenuReason = computed(() => {
   const row = tradeinRow.value;
   if (row.tradeinCtaLabel) return "";
   const status = row.tradeinQuoteRead?.access.status;
   if (status === "limited" || status === "transient") return trialPurchaseCopy.value.coQuoteFailed;
-  if (status === "unavailable") return t.value.tradein.quoteUnavailable;
   if (status === "denied") return row.tradeinDisabledText
     || geoPolicyUserMessage(row.tradeinQuoteRead?.access.status === "denied" ? row.tradeinQuoteRead.access.cause : undefined, t.value.geoPolicy) || t.value.rewards.readDenied;
   return row.tradeinDisabledText ?? "";
