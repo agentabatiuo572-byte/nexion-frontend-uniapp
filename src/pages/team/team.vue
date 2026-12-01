@@ -92,6 +92,10 @@
               </view>
             </view>
           </view>
+          <!-- The pool kept from the last same-week read while a refresh fails (03 §3.4, R2/R3): one warning line under the card,
+               no button. A refused read is a result in place with its next step (R4): the line and 联系客服 ›. -->
+          <view v-if="remotePoolRetained && remotePoolReadable" class="team-pool-note" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedPool }}</text></view>
+          <view v-else-if="remotePoolDenied && !remotePoolReadable" class="team-pool-note team-pool-note--result" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text class="team-pool-note__text">{{ t.rewards.readDenied }}</text><NxButton class="team-pool-note__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="go('/pages/me/support')" /></view>
         </view>
 
         <view>
@@ -111,6 +115,7 @@
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import { readTabSnapshot, tabSnapshotPeriodCurrent } from "@/lib/tab-first-screen-snapshot";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useScrollGrowProgress, PROGRESS_GROW_TRANSITION, VIZ_GROW_HEIGHT_TRANSITION, VIZ_RING_TRANSITION, vizStagger } from "@/composables/use-scroll-grow-progress";
@@ -397,7 +402,7 @@ const leadershipPoolPrimary = computed(() =>
 );
 const poolAmountParts = computed(() => !remotePoolReadable.value ? null : formatUsdOverviewParts(leadershipPoolUnlocked.value ? projectedPayout.value : leadershipPoolTotal.value));
 const leadershipPoolLineA = computed(() =>
-  !remotePoolReadable.value ? (remotePoolState.value === "hold" ? t.value.pool.settlementHoldShort : remotePoolDenied.value ? t.value.rewards.readDenied : remotePoolState.value === "loading" ? t.value.pool.loading : "—") : leadershipPoolUnlocked.value ? `${visibility.mask(myVotes.value)}\u00A0${t.value.teamV3.votes}` : `V${leadershipUnlockRank.value}`,
+  !remotePoolReadable.value ? (remotePoolState.value === "hold" ? t.value.pool.settlementHoldShort : remotePoolState.value === "loading" ? t.value.pool.loading : "—") : leadershipPoolUnlocked.value ? `${visibility.mask(myVotes.value)}\u00A0${t.value.teamV3.votes}` : `V${leadershipUnlockRank.value}`,
 );
 const poolThisWeekText = computed(() => {
   const rate = remoteApiEnabled ? remotePool.value?.injectRate : 0.05;
@@ -779,6 +784,13 @@ useAutoRecovery({
 .team-estimate { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .team-estimate__label { font: 400 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 /* Reward cards (P-41): flat surface with a faint accent tint, accent icon and a mini visual. */
+/* Same form as the records pages' retained and refused lines (03 §3.4): warning icon, description type, link on the right. */
+.team-pool-note { display: flex; align-items: flex-start; gap: 8px; margin-top: var(--ui-space-inline); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.team-pool-note > .nx-retained__icon { flex: none; margin-top: 2px; }
+.team-pool-note--result { align-items: center; min-height: 44px; }
+.team-pool-note--result > .nx-retained__icon { margin-top: 0; }
+.team-pool-note__text { flex: 1; min-width: 0; color: var(--v5-ink); }
+.team-pool-note__support { flex: none; }
 .team-bento { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-space-inline); }
 .team-bento__card { --accent: var(--v5-brand); position: relative; display: flex; flex-direction: column; gap: var(--ui-space-inline); min-width: 0; min-height: 168px; box-sizing: border-box; padding: var(--ui-space-inset); overflow: hidden; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
 .team-bento__card--wide { grid-column: span 2; min-height: 132px; }

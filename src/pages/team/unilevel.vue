@@ -4,7 +4,7 @@
     <view class="pb-6" style="color: var(--v5-ink)">
       <SubPageHeader back="/pages/team/team" :title="t.directReferral.title" :action-label="t.unilevel.howItWorksEntry" :action="openRules" plain />
       <view class="px-4" style="display: flex; flex-direction: column; gap: 16px">
-        <EmptyState v-if="remoteState === 'error' && !remoteSnapshot" kind="recoverable-error" page :title="updateRequired ? t.directReferral.updateRequired : t.network.projectionErrorTitle" :desc="updateRequired ? undefined : t.network.projectionErrorDesc" :cta-label="updateRequired ? t.directReferral.refreshPage : t.ui.reload" @cta="updateRequired ? reloadPage() : retryRemote()" />
+        <EmptyState v-if="remoteState === 'error' && !remoteSnapshot" kind="recoverable-error" page title-id="unilevel-result" :title="updateRequired ? t.directReferral.updateRequired : t.network.projectionErrorTitle" :cta-label="updateRequired ? t.directReferral.refreshPage : t.ui.reload" :cta-busy="historyReloading" :cta-disabled="historyCooling && !historyReloading" :cta-note="historyCooling && !historyReloading && !updateRequired ? t.ui.refreshFailed : undefined" @cta="updateRequired ? reloadPage() : reloadHistory()" />
         <template v-else>
         <!-- 首次加载（03 §3.4）：合计卡和记录卡按真实尺寸的静止占位，不闪烁。 -->
         <view v-if="remoteState !== 'ready' && !remoteSnapshot" class="nx-unilevel-loading" role="status" aria-busy="true" :aria-label="t.network.projectionLoadingTitle">
@@ -18,6 +18,8 @@
               <view><text class="block font-display tabular-nums nx-direct-amount" :style="{ fontSize: amount(remoteTotalNEX).length > 18 ? '20px' : '26px', fontWeight: 500, color: 'var(--v5-ink)' }">{{ visibility.mask(((remoteTotalNEX ?? 0) > 0 ? '+' : '') + formatAmount(remoteTotalNEX)) }}</text><text>UVT</text></view>
             </view>
           </RewardHero>
+          <!-- A refresh failed after the totals were confirmed: they stay with one warning line, no button (03 §3.4, R2/R3). -->
+          <view v-if="remoteState === 'error'" class="nx-unilevel-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedTotals }}</text></view>
         </template>
         <view class="nx-unilevel-filters">
           <GlassSegments :label="t.directReferral.period" v-model="period" :options="periodOptions" layout="equal" surface="glass" selection="flat" />
@@ -96,6 +98,7 @@ import RewardHero from "@/components/team/reward-compact-hero.vue";
 import RewardPageSurface from "@/components/team/reward-page-surface.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import GlassSegments from "@/components/glass-segments.vue";
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
@@ -216,6 +219,14 @@ async function loadMoreRemote() {
     remoteSnapshot.value = { ...next, events } as TeamUnilevelSnapshot | DirectReferralSnapshot;
     remoteLoadMoreStatus.value = "idle";
   } catch (cause) { if (current()) { historyRetryAt = readRateLimitDeadline(cause); remoteLoadMoreStatus.value = "error"; toast.error(t.value.network.projectionErrorDesc); } }
+}
+// The page result's 重新加载: busy while it reads, grey with the reason inside the history read's cooldown (03 §3.4, R5).
+const historyReloading = ref(false);
+const historyClock = useNow();
+const historyCooling = computed(() => { void historyClock.value; return Date.now() < historyRetryAt; });
+function reloadHistory() {
+  historyReloading.value = true;
+  void retryRemote().finally(() => { historyReloading.value = false; });
 }
 function retryRemote(failedOnly = false) {
   if (!remoteSessionReady.value || !mounted) return Promise.resolve();
@@ -366,6 +377,8 @@ useAutoRecovery({
 </script>
 
 <style scoped>
+.nx-unilevel-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: -4px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.nx-unilevel-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .nx-direct-amount { overflow-wrap: break-word; }
 /* Hero (P-41): flat surface with a faint brand tint; USDT total in the amount font, UVT in metric. */
 :deep(.nx-unilevel-hero) { --nx-tint: var(--v5-brand); padding: var(--v5-space-5); border: 0; border-radius: 28px; }

@@ -6,12 +6,16 @@
 
       <view class="px-4" style="display: flex; flex-direction: column; gap: 12px">
         <EmptyState
-          v-if="remoteApiEnabled && !ledger && commission.eventsStatus === 'error'"
+          v-if="remoteApiEnabled && !ledger && (commission.eventsStatus === 'error' || ledgerReloading)"
           kind="recoverable-error"
           page
+          title-id="commissions-result"
           :title="t.network.projectionErrorTitle"
           :cta-label="t.ui.reload"
-          @cta="commission.refreshCanonicalEvents()"
+          :cta-busy="ledgerReloading"
+          :cta-disabled="ledgerCooling && !ledgerReloading"
+          :cta-note="ledgerCooling && !ledgerReloading ? t.ui.refreshFailed : undefined"
+          @cta="reloadLedger"
         />
         <!-- No ledger yet (first read or a re-read): a still placeholder in the loaded layout, not the empty art (03 §3.4).
              The empty state below is only for a read that succeeded with no rows. -->
@@ -60,8 +64,8 @@
           <view class="reward-income-lifetime"><text>{{ designCopy.totalEarned }}</text><view class="reward-income-lifetime__amounts"><text>{{ assetTotal(lifetimeTotals.usdt, 'usdt') }}</text><text>{{ assetTotal(lifetimeTotals.nex, 'uvt') }}</text></view></view>
           <template #footer><view class="commission-overview__rules nx-commissions-focusable" role="link" tabindex="0" :aria-label="t.commissions.howItWorksEntry" @click="go('/pages/team/commissions-how')" @keydown.enter.prevent="go('/pages/team/commissions-how')"><text>{{ t.commissions.howItWorksEntry }}</text><NxIcon name="chevron-right" /></view></template>
         </RewardHero>
-        <!-- A refresh failed after the ledger was confirmed: amounts and groups stay, with one quiet line (03 §3.4). -->
-        <text v-if="ledgerRetained" class="block commission-retained" role="status">{{ t.rewards.retainedTotals }}</text>
+        <!-- A refresh failed after the ledger was confirmed: amounts and groups stay, with the warning line the records pages use (03 §3.4). -->
+        <view v-if="ledgerRetained" class="commission-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedTotals }}</text></view>
 
         <view class="commission-filter-bar">
           <text>{{ filterCopy.title }}</text>
@@ -153,6 +157,7 @@ import AppChassis from "@/components/app-chassis.vue";
 import RewardHero from "@/components/team/reward-compact-hero.vue";
 import RewardPageSurface from "@/components/team/reward-page-surface.vue";
 import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxSheet from "@/components/ui/nx-sheet.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
@@ -197,6 +202,15 @@ watch(ledgerOwner, () => {
 });
 const ledger = computed(() => ledgerPresentation.value);
 // The store keeps the confirmed ledger through a temporary failure until a fresh read succeeds.
+// The page result's 重新加载 keeps the result with a busy state while it reads, and is grey with the reason inside the
+// ledger read's cooldown (03 §3.4, R5).
+const ledgerReloading = ref(false);
+const ledgerClock = useNow();
+const ledgerCooling = computed(() => { void ledgerClock.value; return Date.now() < commission.eventsRetryNotBefore(); });
+function reloadLedger() {
+  ledgerReloading.value = true;
+  void Promise.resolve(commission.refreshCanonicalEvents()).finally(() => { ledgerReloading.value = false; });
+}
 const ledgerRetained = computed(() => remoteApiEnabled && ledger.value !== null && commission.eventsReadFailed && commission.eventsTransientFailure);
 
 type Filter = "all" | CommissionKind;
@@ -432,7 +446,8 @@ useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === 
 
 <style scoped>
 /* Retained-ledger line: note role, auxiliary ink, 8px under the hero (03 §3.4, 10.1). */
-.commission-retained { margin-top: calc(-1 * var(--v5-space-1)); padding: 0 var(--v5-space-1); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
+.commission-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: calc(-1 * var(--v5-space-1)); padding: 0 var(--v5-space-1); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.commission-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .commission-overview.reward-hero--panel { --nx-tint: var(--v5-brand); position: relative; box-sizing: border-box; border: 0; padding: 20px; border-radius: 28px; }
 .commission-overview :deep(.reward-hero__art) { display: none; }
 .commission-overview__rules { position: absolute; right: 12px; top: 10px; display: flex; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box; min-width: 44px; min-height: 44px; padding: 0 10px; color: var(--v5-ink-2); font: 600 12px/16px var(--font-v5); isolation: isolate; }

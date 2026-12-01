@@ -20,7 +20,9 @@
         </view>
         <!-- No invite code because its read failed or was refused: why 分享海报 and 复制链接 are grey (03 §3.1), its own line. -->
         <!-- A share link's poster still waiting (team page, S14) uses the same line when the card itself has nothing to say. -->
-        <text v-if="waitLine" id="invite-card-code-wait" class="invite-card__code-wait" role="status">{{ waitLine }}</text>
+        <!-- A refused code read is a result in place with its next step (R4): the line, then 联系客服 › as the card's text link. -->
+        <view v-if="waitLine && codeDenied" class="invite-card__code-result" role="status"><text id="invite-card-code-wait" class="invite-card__code-wait">{{ waitLine }}</text><view class="invite-card__support nx-card-link" role="link" tabindex="0" @click="openSupport" @keydown.enter.prevent="openSupport"><text>{{ t.help.contactSupport }}</text><NxIcon class="nx-card-link__chevron" name="chevron-right" :size="16" /></view></view>
+        <text v-else-if="waitLine" id="invite-card-code-wait" class="invite-card__code-wait" role="status">{{ waitLine }}</text>
       </view>
       <view class="invite-card__code">
         <text class="invite-card__code-label">{{ t.team.inviteShareCode }}</text>
@@ -40,6 +42,7 @@
 </template>
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
+import { navTo } from "@/lib/route";
 import { readTabSnapshot } from "@/lib/tab-first-screen-snapshot";
 import { formatAmount } from '@/lib/amount-display';
 import { ref, computed, onUnmounted, watch } from 'vue';
@@ -144,6 +147,8 @@ const props = defineProps<{ shareWaitText?: string }>();
 const codeWaitText = computed(() => referralCode.value || !rewards.error ? "" : rewards.codeReadDenied ? t.value.rewards.readDenied
   : rewards.transientFailure ? t.value.share.codeRetrying : "");
 const waitLine = computed(() => codeWaitText.value || props.shareWaitText || "");
+const codeDenied = computed(() => !referralCode.value && rewards.error && rewards.codeReadDenied);
+function openSupport() { navTo('/pages/me/support'); }
 function openPoster() {
   if (!guardCode() || !guardLink()) return;
   posterOpen.value = true;
@@ -167,6 +172,9 @@ const stopRuntimeRefresh=subscribeRuntimeRevision(scope=>{
 onUnmounted(stopRuntimeRefresh);
 </script>
 <style scoped>
+.invite-card__code-result { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; margin-top: 4px; }
+.invite-card__code-result > .invite-card__code-wait { flex: 1 1 140px; margin-top: 0; }
+.invite-card__support { flex: none; min-height: 44px; }
 .invite-card__code-wait { display: block; margin-top: 4px; color: var(--v5-ink-3); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); overflow-wrap: break-word; }
 .invite-card__descriptions > .invite-card__retained.is-active { display: flex; align-items: flex-start; gap: 8px; margin-top: 0; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .invite-card__descriptions > .invite-card__retained.is-active > .nx-retained__icon { flex: none; margin-top: 2px; }

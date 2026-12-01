@@ -4,7 +4,7 @@
       <SubPageHeader back="/pages/team/team" :title="t.network.pageTitle" />
 
       <view class="network-content">
-        <EmptyState v-if="remoteApiEnabled && network.remoteStatus === 'error' && !network.hasRemoteSnapshot" kind="recoverable-error" page :title="t.network.projectionErrorTitle" :desc="t.network.projectionErrorDesc" :cta-label="t.ui.reload" @cta="network.refreshCanonicalNetwork()" />
+        <EmptyState v-if="remoteApiEnabled && (network.remoteStatus === 'error' || networkReloading) && !network.hasRemoteSnapshot" kind="recoverable-error" page title-id="network-result" :title="t.network.projectionErrorTitle" :cta-label="t.ui.reload" :cta-busy="networkReloading" :cta-disabled="networkCooling && !networkReloading" :cta-note="networkCooling && !networkReloading ? t.ui.refreshFailed : undefined" @cta="reloadNetwork" />
         <template v-else>
         <view class="network-overview nx-tint">
           <view class="network-overview__head">
@@ -95,6 +95,7 @@ import { networkReauditCopy } from "@/i18n/network-reaudit";
 import { formatComputePoints } from "@/i18n/compute-points";
 import { computed, ref, watch, onMounted, onUnmounted, type CSSProperties } from "vue";
 import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import GlassSegments from "@/components/glass-segments.vue";
@@ -249,6 +250,15 @@ useDialogA11y(computed(() => selected.value !== null), ".nx-net-sheet-wrap", () 
 
 
 useAutoRecovery({ failed: () => remoteApiEnabled && network.remoteStatus === "error", retry: () => network.refreshCanonicalNetwork(), retryNotBefore: network.retryNotBefore });
+// The page result's 重新加载 keeps the result with a busy state while it reads, and is grey with the reason inside the
+// network read's cooldown (03 §3.4, R5).
+const networkReloading = ref(false);
+const networkClock = useNow();
+const networkCooling = computed(() => { void networkClock.value; return Date.now() < network.retryNotBefore(); });
+function reloadNetwork() {
+  networkReloading.value = true;
+  void Promise.resolve(network.refreshCanonicalNetwork()).finally(() => { networkReloading.value = false; });
+}
 </script>
 
 <style scoped>

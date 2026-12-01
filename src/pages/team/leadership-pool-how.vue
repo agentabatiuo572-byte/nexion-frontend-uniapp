@@ -6,7 +6,7 @@
       <HowHero kind="balance" :title="w.heroTitle" :sub="w.heroSub" :sections="remoteState === 'ready' || remotePool || ruleFacts ? directory : []" :nav-label="guide.contents" />
 
       <view v-if="remoteState === 'loading' && !remotePool && !ruleFacts" class="text-center" style="padding: 48px 20px" role="status" aria-busy="true"><text>{{ t.pool.loading }}</text></view>
-      <EmptyState v-else-if="remoteState !== 'ready' && !remotePool && !ruleFacts" kind="recoverable-error" page :title="remoteState === 'hold' ? t.pool.settlementHold : t.pool.loadError" :cta-label="remoteState === 'hold' ? t.pool.retry : t.ui.reload" @cta="loadRemotePool" />
+      <EmptyState v-else-if="remoteState !== 'ready' && !remotePool && !ruleFacts" kind="recoverable-error" page title-id="pool-rules-result" :title="remoteState === 'hold' ? t.pool.settlementHold : t.pool.loadError" :cta-label="remoteState === 'hold' ? t.pool.retry : t.ui.reload" :cta-busy="rulesReloading" :cta-disabled="rulesCooling && !rulesReloading" :cta-note="rulesCooling && !rulesReloading && remoteState === 'error' ? t.ui.refreshFailed : undefined" @cta="reloadRules" />
 
       <template v-else>
         <HowSection anchor="rules" :title="w.currentRulesTitle">
@@ -61,6 +61,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import AppChassis from "@/components/app-chassis.vue";
 import RewardPageSurface from "@/components/team/reward-page-surface.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -134,6 +135,14 @@ const nextPayoutText = computed(() => {
   if (!remotePool.value) return "";
   return fmt(w.value.nextPayout, { time: formatDisplayDateTime(remotePool.value.nextPayoutAt, locale.code, true) });
 });
+// The page result's 重新加载: busy while it reads, grey with the reason inside the shared cooldown (03 §3.4, R5).
+const rulesReloading = ref(false);
+const rulesClock = useNow();
+const rulesCooling = computed(() => { void rulesClock.value; return Date.now() < poolRetryAt; });
+function reloadRules() {
+  rulesReloading.value = true;
+  void loadRemotePool().finally(() => { rulesReloading.value = false; });
+}
 async function loadRemotePool(refreshRank = true) {
   if (!remoteApiEnabled || !pageVisible || !auth.isAuthenticated || !environmentCurrent()
     || !protectedReadReady(app.accountKey) || poolReading || Date.now() < poolRetryAt) return;

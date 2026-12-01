@@ -7,7 +7,7 @@
       <view class="pool-content">
 
 
-        <EmptyState v-if="remoteApiEnabled && !remotePool && (remoteState === 'error' || remoteState === 'hold')" kind="recoverable-error" page :title="remoteState === 'hold' ? t.pool.settlementHold : t.pool.loadError" :cta-label="remoteState === 'hold' ? t.pool.retry : t.ui.reload" @cta="retryRemotePool" />
+        <EmptyState v-if="remoteApiEnabled && !remotePool && (remoteState === 'error' || remoteState === 'hold')" kind="recoverable-error" page title-id="pool-result" :title="remoteState === 'hold' ? t.pool.settlementHold : t.pool.loadError" :cta-label="remoteState === 'hold' ? t.pool.retry : t.ui.reload" :cta-busy="poolReloading" :cta-disabled="poolCooling && !poolReloading" :cta-note="poolCooling && !poolReloading && remoteState === 'error' ? t.ui.refreshFailed : undefined" @cta="retryRemotePool" />
         <template v-else>
         <view class="pool-hero nx-tint">
           <view class="pool-share">
@@ -20,6 +20,8 @@
           </view>
           <view class="pool-payout"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><text>{{ payoutParts[0] }}</text><text v-if="payoutParts[1]" class="pool-payout__days nx-num-metric">{{ payoutParts[1] }}</text><text>{{ payoutParts[2] }}</text></view>
         </view>
+        <!-- A refresh failed after this week's pool was confirmed: the amounts stay with one warning line, no button (03 §3.4, R2/R3). -->
+        <view v-if="remoteApiEnabled && remotePool && remoteState === 'error'" class="pool-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
 
         <view class="pool-personal" :style="statusStyle">
           <template v-if="remoteApiEnabled && !remotePool">
@@ -87,6 +89,7 @@ import { navTo } from "@/lib/route";
 import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import AppChassis from "@/components/app-chassis.vue";
 import RewardPageSurface from "@/components/team/reward-page-surface.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -249,9 +252,14 @@ function historyAmount(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—';
   return `${value > 0 ? '+' : ''}$${formatFinanceAmount(value)}`;
 }
+// 重新加载 shows its own busy state and stays grey with the reason until the shared cooldown ends (03 §3.4, R5).
+const poolReloading = ref(false);
+const poolClock = useNow();
+const poolCooling = computed(() => { void poolClock.value; return Date.now() < poolRetryAt; });
 function retryRemotePool() {
   if (remoteState.value === 'loading') return;
-  void loadRemotePool();
+  poolReloading.value = true;
+  void loadRemotePool().finally(() => { poolReloading.value = false; });
 }
 
 async function loadRemotePool(refreshRank = true, passive = false) {
@@ -360,6 +368,8 @@ useAutoRecovery({
 </script>
 
 <style scoped>
+.pool-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: var(--ui-space-inline); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.pool-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .pool-content { display: flex; flex-direction: column; gap: var(--v5-space-4); padding: var(--v5-space-3) var(--v5-space-5) var(--v5-space-6); }
 .pool-hero { --nx-tint: var(--v5-warning); position: relative; padding: var(--v5-space-5); border-radius: 28px; }
 .pool-label { color: var(--v5-ink); font-size: 13px; line-height: 18px; font-weight: 600; }

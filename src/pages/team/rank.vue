@@ -137,7 +137,7 @@
           </view>
         </view>
         </template>
-        <EmptyState v-else-if="vState.remoteError" kind="recoverable-error" page :title="rankReadTitle" :cta-label="t.ui.reload" @cta="retryRank" />
+        <EmptyState v-else-if="vState.remoteError" kind="recoverable-error" page title-id="rank-result" :title="rankReadTitle" :cta-label="t.ui.reload" :cta-busy="rankReloading" :cta-disabled="rankCooling && !rankReloading" :cta-note="rankCooling && !rankReloading && !vState.readDenial ? t.ui.refreshFailed : undefined" @cta="retryRank" />
         <!-- 首次加载（03 §3.4）：焦点卡、月薪卡、横条按各自尺寸的静止占位，不闪烁；读到数据后换成真实内容。 -->
         <view v-else class="rank-loading" role="status" aria-busy="true" :aria-label="t.rank.loading">
           <view class="rank-focus nx-tint rank-loading__focus" aria-hidden="true">
@@ -200,6 +200,7 @@ import { isEntitlementVRankReward } from "@/lib/rank-entitlement-label";
 import { RANK_ASSETS, rankAsset, rankTierStyle, rankTierVars, type RankPerk } from "@/lib/rank-tier-style";
 import { computed, getCurrentInstance, inject, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import TeamRankEmblem from '@/components/team/team-rank-emblem.vue';
@@ -561,8 +562,15 @@ onShow(() => {
 onHide(() => releaseRankRefresh());
 onUnmounted(() => releaseRankRefresh());
 
+// The page result's 重新加载: busy while it reads, grey with the reason inside the shared cooldown; a refusal gets no
+// cooldown note (03 §3.4, R4′, R5).
+const rankReloading = ref(false);
+const rankClock = useNow();
+const rankCooling = computed(() => { void rankClock.value; return Date.now() < vState.retryNotBefore(); });
 function retryRank() {
-  if (remoteApiEnabled) void vState.recoverDeniedRead();
+  if (!remoteApiEnabled) return;
+  rankReloading.value = true;
+  void Promise.resolve(vState.recoverDeniedRead()).finally(() => { rankReloading.value = false; });
 }
 
 function rowStatus(v: VRank): "done" | "current" | "next" | "locked" {
