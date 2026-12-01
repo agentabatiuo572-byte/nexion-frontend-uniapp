@@ -22,7 +22,7 @@
       </view>
 
       <view v-else class="usdt-net-body" :class="{ 'usdt-net-body--bar': orderFunded || trialFunded || purchaseFunded }">
-        <text class="usdt-net-sec">{{ t.topupFlow.netTitle }}</text>
+        <text class="usdt-net-sec" role="heading" aria-level="2">{{ t.topupFlow.netTitle }}</text>
         <text class="usdt-net-lead">{{ t.topupFlow.netLead }}</text>
 
         <view v-if="policyState === 'loading'" class="usdt-net-card" role="status" :aria-label="t.bankWithdrawal.loading">
@@ -44,15 +44,22 @@
         </view>
 
         <view v-else class="usdt-net-card">
-          <view v-for="policy in openPolicies" :key="policy.network" class="usdt-net-row usdt-net-row--entry" role="button" tabindex="0" aria-haspopup="dialog" :aria-disabled="addressRequestBlocked(policy.network)" @click="pick(policy.network)">
-            <UsdtNetworkTile :network="policy.network" />
+          <!-- A network whose address read was refused (F06, R4) stays in the list but cannot be entered: tile 50%, name ink-3, the
+               refusal in the description's place (03 §3.5, reason before other description), no chevron; its way on is the
+               sibling 联系客服 link under it, outside the row. -->
+          <template v-for="policy in openPolicies" :key="policy.network">
+          <view class="usdt-net-row usdt-net-row--entry" :class="{ 'usdt-net-row--blocked': addressRequestBlocked(policy.network) }" role="button" :tabindex="addressRequestBlocked(policy.network) ? -1 : 0" aria-haspopup="dialog" :aria-disabled="addressRequestBlocked(policy.network)" :aria-describedby="addressRequestBlocked(policy.network) ? `usdt-net-denied-${policy.network}` : undefined" @click="pick(policy.network)">
+            <UsdtNetworkTile class="usdt-net-row__tile" :network="policy.network" />
             <view class="usdt-net-row__main">
               <text class="usdt-net-row__t">{{ policy.network }}</text>
-              <text class="usdt-net-row__s">{{ chainName(t, policy.network) }}{{ '\u00A0·\u00A0' }}{{ netFeeText(t, policy.feeUsdtExact) }}</text>
+              <text v-if="addressRequestBlocked(policy.network)" :id="`usdt-net-denied-${policy.network}`" class="usdt-net-row__s">{{ addressDeniedText(policy.network) }}</text>
+              <text v-else class="usdt-net-row__s">{{ chainName(t, policy.network) }}{{ '\u00A0·\u00A0' }}{{ netFeeText(t, policy.feeUsdtExact) }}</text>
               <view v-if="obtained(policy.network)" class="usdt-net-row__tag"><NxTag :label="t.topupFlow.netObtained" /></view>
             </view>
-            <svg class="usdt-net-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+            <svg v-if="!addressRequestBlocked(policy.network)" class="usdt-net-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
+          <view v-if="addressRequestBlocked(policy.network)" class="usdt-net-row-exit"><NxButton variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" /></view>
+          </template>
         </view>
 
         <view class="usdt-net-card usdt-net-card--gap">
@@ -194,6 +201,11 @@ const policyFacts = (policy: Policy | null) => policy ? depositFactsKey(policy.m
 type AddressDenial = { cause: unknown; facts: string; needsConsent?: boolean };
 const addressDenials = shallowReactive(new Map<UsdtDepositNetwork, AddressDenial>());
 const addressRecovery = new Map<UsdtDepositNetwork, Promise<void>>();
+function addressDeniedText(network: UsdtDepositNetwork) {
+  const cause = addressDenials.get(network)?.cause;
+  return geoPolicyErrorKind(cause) === "unavailable" ? t.value.topupChrome.regionUnavailable
+    : geoPolicyUserMessage(cause, t.value.geoPolicy) || t.value.rewards.readDenied;
+}
 function addressRequestBlocked(network: UsdtDepositNetwork) {
   const denial = addressDenials.get(network);
   return !!denial && !denial.needsConsent;
@@ -355,6 +367,12 @@ function useBank() { openTopupBank(context.value); }
 .usdt-net-row--entry { cursor: pointer; }
 .usdt-net-row--entry:active { background: var(--v5-surface-2); }
 .usdt-net-row--entry:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: -2px; }
+.usdt-net-row--blocked { cursor: default; }
+.usdt-net-row--blocked:active { background: none; }
+.usdt-net-row--blocked .usdt-net-row__tile { opacity: .5; }
+.usdt-net-row--blocked .usdt-net-row__t { color: var(--v5-ink-3); }
+.usdt-net-row-exit { display: flex; justify-content: flex-end; padding: 0 16px 8px; }
+.usdt-net-row-exit + .usdt-net-row { border-top: 1px solid var(--v5-border); }
 .usdt-net-row__main { flex: 1; min-width: 0; }
 .usdt-net-row__t { display: block; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
 .usdt-net-row__t--menu { font-weight: 400; }

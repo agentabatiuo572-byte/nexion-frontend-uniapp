@@ -49,10 +49,11 @@
           aria-haspopup="dialog" :aria-expanded="quoteInfoOpen"
           @click.stop="emit('quote-info', !quoteInfoOpen)" @keydown.enter.stop.prevent="emit('quote-info', !quoteInfoOpen)" @keydown.space.stop.prevent="emit('quote-info', !quoteInfoOpen)" @keydown.tab="emit('quote-info', false)" @keydown.esc.stop="emit('quote-info', false)">
           <text v-if="tradeinQuoteAmount !== undefined">{{ t.tradein.inventoryCreditLabel }}</text>
-          <text v-if="tradeinQuoteAmount !== undefined" class="device-inventory-row__credit" :data-tradein-amount-from-last-read="tradeinQuoteRead?.fromLastRead || undefined">{{ visibility.mask(fmtMoney(tradeinQuoteAmount)) }}</text>
-          <text v-else class="device-inventory-row__tradein-disabled">{{ tradeinDisabledText || t.tradein.quoteUnavailable }}</text>
+          <text v-if="tradeinQuoteAmount !== undefined" class="device-inventory-row__credit" :data-tradein-amount-from-last-read="tradeinQuoteRead?.fromLastRead || undefined">{{ visibility.mask(fmtMoney(tradeinQuoteAmount)) }}</text>          <text v-else class="device-inventory-row__tradein-disabled">{{ tradeinDisabledText || t.tradein.quoteUnavailable }}</text>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-9h.01" /></svg>
         </view>
+        <!-- The credit kept from the last confirmed quote while its re-read fails (R2, S10): one warning line, no button. -->
+        <text v-if="tradeinQuoteAmount !== undefined && tradeinQuoteRead?.fromLastRead" class="device-inventory-row__retained" role="status">{{ t.rewards.retainedData }}</text>
       </view>
       <view v-if="showAction" class="device-inventory-row__actions" :class="{ 'device-inventory-row__actions--full': !active && $slots['inventory-action-note'] }">
         <!-- An activated card keeps one 更多 control; trade-in and deactivation live in its bottom sheet (03 §3.5.1 选择). -->
@@ -331,6 +332,8 @@ async function chooseMenu(action: "toggle" | "tradein") {
 .device-inventory-row__earned { margin-left: 4px; color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
 .device-inventory-row__quote { position: relative; align-self: flex-start; display: flex; align-items: center; gap: 4px; color: var(--v5-ink-3); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); white-space: nowrap; }
 .device-inventory-row__credit { color: var(--v5-ink); font-variant-numeric: tabular-nums; }
+/* A credit kept from the last confirmed quote (R2): a short warning-ink mark beside it, no button. */
+.device-inventory-row__retained { display: block; margin-top: 4px; color: var(--v5-warning-ink); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); overflow-wrap: break-word; }
 .device-inventory-row__info--open { color: var(--v5-brand); }
 /* A 44px tap target without spacing the two money lines apart (01 §1.3). It grows over the plain 收益 line above and
    only 6px down: wrapped buttons start 8px below, and their own hit boxes stay theirs. */
