@@ -63,9 +63,12 @@
       </view>
       <view v-else-if="orderFunded || trialFunded || purchaseFunded" class="topup-sticky nx-glass-bar"><NxButton class="topup-sticky__btn" variant="primary" :label="payCopy.backToPay" :busy="returningToTrial" @click="backToOrder" /></view>
       <view v-else-if="bankAction" class="topup-sticky nx-glass-bar" :class="{ 'topup-sticky--note': bankAction.note }">
-        <text v-if="bankAction.note" class="nx-tray-note" role="status">{{ bankAction.note }}</text>
+        <text v-if="bankAction.note" id="topup-bank-note" class="nx-tray-note" role="status">{{ bankAction.note }}</text>
         <NxButton v-if="bankSecondary" :class="['topup-sticky__btn', bankSecondary.className]" variant="secondary" :label="bankSecondary.label" @click="bankSecondary.run()" />
-        <NxButton :class="['topup-sticky__btn', bankAction.className]" variant="primary" :label="bankAction.label" :disabled="!bankAction.enabled" @click="bankAction.run()">
+        <!-- A grey action's screen-reader description is its reason above it, then the pane's result when it names one (03 §3.1). -->
+        <NxButton :class="['topup-sticky__btn', bankAction.className]" variant="primary" :label="bankAction.label" :disabled="!bankAction.enabled"
+          :aria-describedby="bankAction.enabled ? undefined : [bankAction.note ? 'topup-bank-note' : '', bankAction.describedBy ?? ''].filter(Boolean).join(' ') || undefined"
+          @click="bankAction.run()">
           <view class="topup-sticky__label">
             <view v-if="bankAction.busy" class="topup-sticky__spin" />
             <text>{{ bankAction.label }}</text>

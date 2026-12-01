@@ -9,13 +9,27 @@
 <template>
   <view class="trd">
     <view class="trd-sec"><text class="trd-sec__t">{{ t.topupChrome.recentDeposits }}</text><text v-if="rows.length" class="trd-sec__u">{{ t.topupFlow.unitHead }}</text></view>
+    <!-- Bank rows kept from the last confirmed read while a re-read fails: one line under the title naming them, so fresh
+         on-chain rows are not read as stale; no button (03 §3.4, R2). -->
+    <view v-if="bankRetained && rows.some(row => row.channel === 'bank-vietqr')" class="trd-note" role="status">
+      <svg class="trd-note__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+      <text>{{ t.topupChrome.bankRetained }}</text>
+    </view>
     <view class="trd-card">
+      <!-- Bank history withdrawn by a denied read (R4): the result in place, first, with the support exit in the row (04 §4.4,
+           as the below-minimum row); on-chain rows follow as usual, and it never reads as "no bank top-ups". -->
+      <view v-if="bankDenialMessage" class="trd-denied" role="status">
+        <svg class="trd-note__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+        <text class="trd-denied__t">{{ bankDenialMessage }}</text>
+        <NxButton class="trd-denied__support" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="openBankSupport" />
+      </view>
       <DepositRecordRow v-for="record in rows" :key="record.depositId" :record="record" />
       <view v-if="loading && rows.length === 0" class="trd-sk" role="status" :aria-label="t.bankWithdrawal.loading">
         <view class="trd-sk__b" style="width: 40px; height: 40px; border-radius: 12px" /><view class="trd-sk__main"><view class="trd-sk__b" style="width: 96px; height: 14px" /><view class="trd-sk__b" style="width: 168px; height: 12px; margin-top: 8px" /></view><view class="trd-sk__b" style="width: 56px; height: 16px" />
       </view>
       <!-- A failed history read is unknown, not empty: 「—」 that recovers on its own (03 §3.4, §3.5.2). -->
-      <text v-else-if="bankDenialMessage || unknown" class="trd-unknown">{{ bankDenialMessage || "—" }}</text>
+      <!-- With the bank part answered by the denial row, 「—」 stays only for an unknown on-chain list. -->
+      <text v-else-if="bankDenialMessage ? rows.length === 0 && chainFailed && !chainLoaded : unknown" class="trd-unknown">—</text>
       <view v-else-if="empty" class="trd-empty" role="status">
         <NxIconTile tone="muted" size="m"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7" /></svg></NxIconTile>
         <text class="trd-empty__t">{{ t.topupChrome.noDepositsYet }}</text>
@@ -28,6 +42,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import DepositRecordRow from "@/components/me/deposit-record-row.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { cregisDepositApi, fundsServerEnabled, sessionVault } from "@/api/runtime";
@@ -133,7 +148,8 @@ onUnmounted(() => {
 const bankDenialMessage = computed(() => sessionReady.value && dep.paymentDenial
   ? geoPolicyUserMessage(dep.paymentDenial.cause, t.value.geoPolicy) ?? t.value.rewards.readDenied : "");
 const bankRetained = computed(() => dep.paymentListConfirmedAt !== null && !!dep.paymentListFailure);
-defineExpose({ bankRetained, bankDenialMessage, openBankSupport: () => navTo("/pages/support/messages") });
+function openBankSupport() { void navTo("/pages/support/messages"); }
+defineExpose({ bankRetained, bankDenialMessage, openBankSupport });
 const rows = computed<DepositListRecord[]>(() => {
   if (!fundsServerEnabled) return dep.records.filter((row) => isVisibleUsdtNetwork(row.channel)).sort((a, b) => b.createdAt - a.createdAt);
   if (!sessionReady.value) return [];
@@ -158,9 +174,18 @@ const empty = computed(() => rows.value.length === 0 && !loading.value && !unkno
 .trd-card > :deep(.dep-row) + .trd-sk { border-top: 1px solid var(--v5-border); }
 .trd-sk__main { flex: 1; min-width: 0; }
 .trd-sk__b { border-radius: 8px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
+/* Notice lines (design rules: incomplete-read notices in the warning colour with an icon): 辅助说明 role, warning ink. */
+.trd-note { display: flex; align-items: flex-start; gap: 8px; margin: -8px 4px 12px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.trd-note__icon { flex: none; margin-top: 2px; }
+/* The denial row sits in the card at a row's height; the support link keeps one line and moves under the text when it cannot fit. */
+.trd-denied { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; min-height: 64px; padding: 10px 8px 10px 16px; box-sizing: border-box; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.trd-denied .trd-note__icon { align-self: flex-start; margin-top: 12px; }
+.trd-denied__t { flex: 1 1 160px; min-width: 0; padding: 10px 0; overflow-wrap: break-word; }
+.trd-denied__support { flex: none; margin-left: auto; }
+.trd-denied + :deep(.dep-row) { border-top: 1px solid var(--v5-border); }
 .trd-unknown { display: block; padding: 22px 0; text-align: center; color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); }
 .trd-empty { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 16px; box-sizing: border-box; }
 /* 10.1 空态说明: 13/18, 400, 辅助色 at every width. */
 .trd-empty__t { flex: 1; min-width: 0; color: var(--v5-ink-3); font: 400 13px/18px var(--font-v5); }
-@media (max-width: 374px) { .trd-sk, .trd-empty { min-height: 56px; } }
+@media (max-width: 374px) { .trd-sk, .trd-empty, .trd-denied { min-height: 56px; } }
 </style>

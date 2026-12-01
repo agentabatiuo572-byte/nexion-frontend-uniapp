@@ -8,7 +8,7 @@
   换算 vndForUsdt 精确到盾、fmtVnd 千分位;牌价未返回换算位「—」不显示 0。
 -->
 <template>
-  <view class="mx-4" style="padding: 0 2px">
+  <view class="nx-bank-pane mx-4" style="padding: 0 2px">
     <FxRateLine v-if="paymentSessionReady && paneView === 'form'" :key="app.accountBindingEpoch" />
     <!-- A failed read of the rate or the order list leaves the form in place with 「—」 for what it could not read; 生成付款单
          stays grey with the reason above it in the bar while the page re-reads by itself (03 §3.4, §3.5.2). -->
@@ -78,10 +78,13 @@
         <template v-if="createPending || hostedRejected || intent?.paymentMode === 'hosted'">
           <!-- Create outcome unknown (BUG-819): the page reads it back by itself, so the result head in the waiting tone
                (03 §3.5.2, §3.8) and no countdown, payable, credit or payment link, even when a row for it has been read back. -->
-          <view v-if="createPending" class="nx-bank-state"><NxResultHead tone="warning" :title="t.bankPane.createPendingTitle" :description="t.bankPane.createPendingBody" /></view>
+          <view v-if="createPending" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead tone="warning" :title="t.bankPane.createPendingTitle" :description="t.bankPane.createPendingBody" /></view>
+          <!-- Read denied (R4): the payment guidance is withdrawn and the order's result is not known from here, so a neutral
+               unavailable head (03 §3.8 暂未开放 → neutral), never a failure; the blocked action stays grey in the bar. -->
+          <view v-else-if="readDenialMessage" id="nx-bank-denied" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead tone="neutral" icon="alert" :title="readDenialMessage" /></view>
           <!-- Rejected before it was created: the shared result head (03 §3.6.1), not the countdown stage, and no payable summary:
                no payment order exists, so there is nothing to pay or to credit. -->
-          <view v-else-if="hostedRejected" class="nx-bank-state"><NxResultHead tone="danger" :title="unavailableTitle" /></view>
+          <view v-else-if="hostedRejected" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead tone="danger" :title="unavailableTitle" /></view>
           <view v-else-if="intent" class="nx-bank-stage">
             <view class="nx-bank-stage__aura" aria-hidden="true"><view /><view /></view>
             <view class="nx-bank-slab nx-bank-pay nx-tint">
@@ -100,6 +103,11 @@
             <view class="nx-bank-sum__r"><text class="nx-bank-k">{{ t.bankPane.creditLabel }}</text><text class="nx-bank-sum__v">{{ formatAmount(intent.usdtAmount) + '\u00A0USDT' }}</text></view>
             <view class="nx-bank-sum__r"><text class="nx-bank-k">{{ t.fx.rateLabel }}</text><text class="nx-bank-sum__v">1 USDT ≈ {{ fmtVnd(intent.fxRate) }}</text></view>
           </view>
+          <!-- Same-number read failed while the locked VND, USDT and rate stay on screen: one line beside them, no button (R2, 03 §3.4). -->
+          <view v-if="retainedPayment && !createPending && !hostedRejected" class="nx-bank-retained" role="status">
+            <svg class="nx-bank-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+            <text>{{ t.rewards.retainedData }}</text>
+          </view>
           <view v-if="!createPending && !hostedRejected" class="nx-bank-hint">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" /></svg>
             <text>{{ hostedCanOpen ? t.bankPane.hostedSecureNote : t.bankPane.hostedPendingNote }}</text>
@@ -111,6 +119,10 @@
         <view><text class="nx-bank-manual__cd">{{ fmt(t.bankPane.countdown, { time: countdownText }) }}</text></view>
         <view><text class="nx-bank-manual__amt">{{ fmtVnd(intent.vndAmount) }}</text></view>
         <view><text class="nx-bank-manual__line">{{ creditLineText }}</text></view>
+        <view v-if="retainedPayment" class="nx-bank-retained" role="status">
+          <svg class="nx-bank-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+          <text>{{ t.rewards.retainedData }}</text>
+        </view>
         </template>
 
         <template v-if="intent && intent.paymentMode !== 'hosted' && paymentAllowed">
@@ -175,13 +187,13 @@
     <!-- ── 等待回调(仅 UI 等待提示,单仍 awaiting;到点过期由 store 引擎翻面)── -->
     <template v-else-if="paneView === 'waiting'">
       <!-- Waiting, both checks, expired and mismatch open with the shared result head (03 §3.6.1), as credited does. -->
-      <view class="nx-bank-state nx-step-in"><NxResultHead tone="warning" :title="t.bankPane.waitingTitle" :description="t.bankPane.waitingBody" /></view>
+      <view class="nx-bank-state nx-step-in" tabindex="-1" data-pane-result><NxResultHead tone="warning" :title="t.bankPane.waitingTitle" :description="t.bankPane.waitingBody" /></view>
       <view class="nx-bank-link-row"><NxButton class="nx-bank-support-link" variant="link" icon="chevron-right" :label="t.topupChrome.depositNotArrived" @click="goSupport" /></view>
     </template>
 
     <!-- ── 回单核对中(receipt_review)/ 过期后到账核对中(late_review):同等待态,底栏不放主操作;「重新发起充值」只给真正的金额不符 ── -->
     <template v-else-if="paneView === 'receipt_review' || paneView === 'late_review' || paneView === 'return_pending' || paneView === 'returned' || paneView === 'cancelled'">
-      <view class="nx-bank-state nx-step-in"><NxResultHead :tone="paneView === 'returned' || paneView === 'cancelled' ? 'neutral' : 'warning'"
+      <view class="nx-bank-state nx-step-in" tabindex="-1" data-pane-result><NxResultHead :tone="paneView === 'returned' || paneView === 'cancelled' ? 'neutral' : 'warning'"
         :title="reviewTitle" :description="reviewDescription" /></view>
       <view class="nx-bank-link-row"><NxButton class="nx-bank-support-link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" /></view>
     </template>
@@ -190,7 +202,7 @@
     <template v-else-if="paneView === 'credited' && intent">
       <!-- Credited: the shared result head (03 §3.6.1: 56px success circle, its one-time pop), the credited amount and its line
            in the head's slot, then a details card; actions sit in the bottom bar. -->
-      <view class="nx-bank-done nx-step-in">
+      <view class="nx-bank-done nx-step-in" tabindex="-1" data-pane-result>
         <NxResultHead tone="success" :title="t.bankPane.successTitle">
           <text class="nx-bank-done__amt">+{{ formatTruncatedAmount(creditedUsdt).replace(/\.\d*$/, "") }}<text class="nx-bank-done__dec">{{ formatTruncatedAmount(creditedUsdt).replace(/^[^.]*/, "") }}</text><text class="nx-bank-done__unit">{{ '\u00A0' }}USDT</text></text>
           <text class="nx-bank-done__line">{{ fmt(t.bankPane.successLine, { rate: fmtVnd(intent.fxRate) }) }}</text>
@@ -201,12 +213,16 @@
         <view class="nx-bank-sum__r"><text class="nx-bank-k">{{ t.bankPane.expectedLabel }}</text><text class="nx-bank-sum__v">{{ fmtVnd(intent.vndAmount) }}</text></view>
         <view v-if="creditedAtText" class="nx-bank-sum__r"><text class="nx-bank-k">{{ t.bankPane.creditedAtLabel }}</text><text class="nx-bank-sum__v">{{ creditedAtText }}</text></view>
       </view>
+      <view v-if="retainedPayment" class="nx-bank-retained" role="status">
+        <svg class="nx-bank-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+        <text>{{ t.rewards.retainedData }}</text>
+      </view>
     </template>
 
     <!-- ── 过期(expired;迟到转账已登记时加人工核对行)── -->
     <template v-else-if="paneView === 'expired' && intent">
       <!-- Closed by timeout: neutral with the clock glyph, as the checkout's expired order (03 §3.8). -->
-      <view class="nx-bank-state nx-step-in"><NxResultHead tone="neutral" icon="clock" :title="t.bankPane.expiredTitle" :description="fmt(t.bankPane.expiredBody, { min: lockMinText })" /></view>
+      <view class="nx-bank-state nx-step-in" tabindex="-1" data-pane-result><NxResultHead tone="neutral" icon="clock" :title="t.bankPane.expiredTitle" :description="fmt(t.bankPane.expiredBody, { min: lockMinText })" /></view>
       <view v-if="intent.receivedVnd" class="flex" :style="warnRowStyle">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 3px" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
         <view class="flex-1 min-w-0"><text :style="warnTextStyle">{{ t.bankPane.lateNote }}</text></view>
@@ -222,7 +238,7 @@
     <!-- ── 金额不符(mismatch_review 黄警示态)── -->
     <template v-else-if="paneView === 'mismatch' && intent">
       <!-- The check that follows is the head's line, so no second warning row repeats the head's warning (03 §3.6.1). -->
-      <view class="nx-bank-state nx-step-in"><NxResultHead tone="warning" icon="alert" :title="t.bankPane.mismatchTitle" :description="t.bankPane.mismatchBody" /></view>
+      <view class="nx-bank-state nx-step-in" tabindex="-1" data-pane-result><NxResultHead tone="warning" icon="alert" :title="t.bankPane.mismatchTitle" :description="t.bankPane.mismatchBody" /></view>
       <view style="margin-top: 10px">
         <view class="flex items-center justify-between" :style="bankRowStyle">
           <view class="shrink-0"><text :style="bankKeyStyle">{{ t.bankPane.expectedLabel }}</text></view>
@@ -232,6 +248,10 @@
           <view class="shrink-0"><text :style="bankKeyStyle">{{ t.bankPane.receivedLabel }}</text></view>
           <view class="min-w-0"><text class="nx-bank-fig">{{ fmtVnd(intent.receivedVnd ?? 0) }}</text></view>
         </view>
+      </view>
+      <view v-if="retainedPayment" class="nx-bank-retained" role="status">
+        <svg class="nx-bank-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+        <text>{{ t.rewards.retainedData }}</text>
       </view>
       <view class="nx-bank-link-row"><NxButton class="nx-bank-support-link" variant="link" icon="chevron-right" :label="t.topupChrome.depositNotArrived" @click="goSupport" /></view>
     </template>
@@ -244,7 +264,7 @@ import { formatFinanceAmount as formatAmount } from "@/lib/finance-amount-displa
 import { formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { useLocaleStore } from "@/store/locale";
-import { ref, computed, watch, onBeforeUnmount, type CSSProperties } from "vue";
+import { ref, computed, watch, nextTick, onBeforeUnmount, type CSSProperties } from "vue";
 import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import FxRateLine from "@/components/me/fx-rate-line.vue";
 import NxResultHead from "@/components/ui/nx-result-head.vue";
@@ -831,7 +851,7 @@ const warnTextStyle: CSSProperties = {
 };
 
 // ── Main actions for the page's fixed bottom bar (DS-30): one per stage, plus the credited stage's bills link. ──
-type PaneAction = { className: string; label: string; enabled: boolean; busy: boolean; external: boolean; note?: string; run: () => void };
+type PaneAction = { className: string; label: string; enabled: boolean; busy: boolean; external: boolean; note?: string; describedBy?: string; run: () => void };
 // Why 生成付款单 is grey, said once above it in the bar (03 §3.1 bottom bar). A failed rate read says the page is re-reading
 // it (03 §3.5.2); a remaining capacity above 0 but under the minimum says so, as the warning above the amount does.
 const createReason = computed(() => {
@@ -848,7 +868,13 @@ const primaryAction = computed<PaneAction | null>(() => {
   const it = intent.value, copy = t.value.bankPane;
   // Outcome unknown: the retried action is this page's main action and it sat in the bar, so it stays the bar's primary
   // (03 §3.1 提交动作重试 exception, 04.0), with what it does said once above it.
-  if (readDenialMessage.value) return null;
+  // Read denied (R4): the blocked action keeps its name, grey, with a short reason above it; its screen-reader description
+  // also reads the pane's result (03 §3.1). Named from what survives the withdrawal: an order in view, or a create in flight.
+  if (readDenialMessage.value) {
+    const order = !!selectedIntentNo.value || dep.remoteBankCreatePending;
+    return { className: "nx-bank-denied-cta", label: order ? copy.hostedContinueCta : copy.createCta, enabled: false, busy: false,
+      external: false, note: copy.deniedNote, describedBy: "nx-bank-denied", run: () => {} };
+  }
   if (createPending.value) return { className: "nx-bank-replay-create-cta", label: copy.createPendingReplayCta, enabled: !replayingCreate.value && paymentAllowed.value && !replayRefusalNote.value,
     busy: replayingCreate.value, external: false, note: replayRefusalNote.value || readError.value || copy.createPendingReplayNote, run: () => { void replayPendingCreate(); } };
   const regenAction = (usdt: number): PaneAction => ({ className: "nx-bank-regen-cta", label: creating.value ? copy.creating : copy.regenCta,
@@ -871,6 +897,30 @@ const primaryAction = computed<PaneAction | null>(() => {
 });
 const secondaryAction = computed<PaneAction | null>(() => paneView.value === "credited" && intent.value
   ? { className: "nx-bank-bills-link", label: t.value.bankPane.viewBills, enabled: true, busy: false, external: false, run: goBills } : null);
+// Focus that sat on a withdrawn or now-disabled control, or was lost to the page, lands on the pane's visible result rather
+// than <body> (03 §3.5). The App's logic layer has no DOM; there the platform keeps focus.
+function landPaneFocus(held: Element | null) {
+  if (typeof document === "undefined") return;
+  void nextTick(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body && (active !== held || held.isConnected && held.getAttribute("aria-disabled") !== "true")) return;
+    document.querySelector<HTMLElement>(".nx-bank-pane [data-pane-result]")?.focus();
+  });
+}
+// A denial withdraws the payment guidance (R4): move focus only when it was inside the pane or on its bottom-bar action.
+watch(() => !!readDenialMessage.value, (denied) => {
+  if (!denied || typeof document === "undefined") return;
+  const held = document.activeElement;
+  if (held && held !== document.body && held.closest(".nx-bank-pane, .topup-sticky") && !held.closest("[aria-modal='true']")) landPaneFocus(held);
+}, { flush: "sync" });
+// Back from the bank payment page (H5 rebuilds the page on the original order, BUG-861): once the order's state is read,
+// focus left on the page lands on its result.
+let returnFocusPending = !!props.originalIntentNo;
+watch(() => visible() && (!!readDenialMessage.value || dep.paymentListConfirmedAt !== null || !!dep.paymentListFailure), (settled) => {
+  if (!settled || !returnFocusPending) return;
+  returnFocusPending = false;
+  landPaneFocus(null);
+}, { immediate: true, flush: "post" });
 defineExpose({ paneView, primaryAction, secondaryAction, selectedIntentNo, pullReceipts, retainedPayment });
 </script>
 
@@ -971,6 +1021,10 @@ defineExpose({ paneView, primaryAction, secondaryAction, selectedIntentNo, pullR
 .nx-bank-done__unit { margin-left: 2px; color: var(--v5-ink-3); font: 500 max(12px, .4em)/16px var(--font-v5); letter-spacing: 0; }
 .nx-bank-done__line { position: relative; display: block; margin-top: 8px; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .nx-bank-sum--done { margin-top: 24px; }
+/* Kept-amounts line, the same notice line as 最近充值 and receipts (03 §3.4 一行说明; design rules: incomplete-read notices in
+   the warning colour with an icon): 辅助说明 role in warning ink, 16px icon, beside the amounts it qualifies. */
+.nx-bank-retained { display: flex; align-items: flex-start; gap: 8px; margin: 12px 2px 0; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.nx-bank-retained__icon { flex: none; margin-top: 2px; }
 /* Result-state entries to the next layer: the shared text link (03 §3.9), centred under the head, 44px target row. */
 .nx-bank-link-row { display: flex; justify-content: center; align-items: center; min-height: 44px; margin-top: 6px; }
 /* The pending-payment link's composed label wraps inside the row instead of running past it. */
