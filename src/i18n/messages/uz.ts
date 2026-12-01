@@ -1317,7 +1317,7 @@ export const uz: Messages = {
       boostCta: "Steykingga oʻtish",
     },
     post: {
-      emissionLabel: "Chiqarishlarim",
+      emissionLabel: "Ulushimning chiqarilishi",
       released: "Chiqarildi",
       locked: "Kutilmoqda",
       disc: "Eʼlon qilingan jadval boʻyicha chiqariladi",
