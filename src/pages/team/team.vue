@@ -733,8 +733,10 @@ useAutoRecovery({
 });
 const inviteSheetOpen = () => inviteCard.value?.inviteSheetOpen === true || referralProgress.value?.inviteSheetOpen === true;
 useAutoRecovery({
-  failed: () => remoteApiEnabled && !!referralRewards.error && !referralRewards.loading,
+  failed: () => remoteApiEnabled && !!referralRewards.error && !referralRewards.loading && !referralRewards.codeReadDenied,
+  denied: () => referralRewards.codeReadDenied,
   retry: () => referralRewards.refresh(),
+  retryOnPullOrReconnect: referralRewards.recoverRead,
   retryNotBefore: () => referralRewards.retryNotBefore(),
   // Pull is locked while the rules sheet is open; keep reading every 30 s until it closes (03 §3.5.2).
   repeatMs: 30_000, repeatWhile: inviteSheetOpen,

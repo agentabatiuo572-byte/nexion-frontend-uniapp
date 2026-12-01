@@ -91,7 +91,7 @@ import { useT } from "@/i18n/use-t";
 import { isStakingVisibilityRoute, navTo, takeNavigationQuery } from '@/lib/route';
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
-import { eventsApi, remoteApiEnabled,sessionVault } from "@/api/runtime";
+import { apiRuntimeConfig, eventsApi, remoteApiEnabled,sessionVault } from "@/api/runtime";
 import type { CanonicalEvent } from "@/api/events-api";
 import { postMoneyBillsOnce } from "@/lib/money-receipt";
 import { useEventQuest } from "@/store/event-quest";
@@ -100,7 +100,7 @@ import { useConfig } from "@/store/config";
 import { useLocaleStore } from "@/store/locale";
 import { createRemoteAccountEpoch } from "@/lib/remote-account-epoch";
 import { bindPageVisibilityRefresh, createPageVisibilityRefresh } from "@/lib/page-visibility-refresh";
-import { createRemotePageRequestFence } from "@/lib/remote-page-request-fence";
+import { createRemotePageRequestFence, type RemotePageRequestScope } from "@/lib/remote-page-request-fence";
 import { createRemotePageCommandFence } from "@/lib/remote-page-command-fence";
 import { useLuckySpin } from "@/store/lucky-spin";
 import { toast } from "@/store/ui";
@@ -141,7 +141,7 @@ const remoteEvents = ref<CanonicalEvent[] | null>(null);
 const remoteEventsError = ref(false);
 const eventListDenial = ref<unknown>();
 let eventListRetryAt = 0;
-let eventListReading = false;
+let eventListRead: RemotePageRequestScope | null = null;
 const eventListDeniedText = computed(() => geoPolicyUserMessage(eventListDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied);
 const remoteEventsLoading = ref(remoteApiEnabled);
 const commandBusy = ref<string | null>(null);
@@ -167,10 +167,11 @@ const eventActionLabels = computed<EventActionLabels>(() => ({
 }));
 
 async function loadRemoteEvents(allowDenied = false) {
-  if (!remoteApiEnabled || !mounted || !sessionVault.read() || eventListReading || Date.now() < eventListRetryAt
+  if (!remoteApiEnabled || !mounted || !sessionVault.read() || Date.now() < eventListRetryAt
     || eventListDenial.value && !allowDenied) return;
-  eventListReading = true;
+  if (eventListRead && remoteRequestFence.isCurrent(eventListRead)) return;
   const scope = remoteRequestFence.capture();
+  eventListRead = scope;
   remoteEventsLoading.value = true;
   try {
     const snapshot = await eventsApi.state(language.value);
@@ -185,7 +186,10 @@ async function loadRemoteEvents(allowDenied = false) {
       remoteEventsError.value = true;
     }
   } finally {
-    if (remoteRequestFence.isCurrent(scope)) { eventListReading = false; remoteEventsLoading.value = false; }
+    if (eventListRead === scope) {
+      eventListRead = null;
+      if (remoteRequestFence.isCurrent(scope)) remoteEventsLoading.value = false;
+    }
   }
 }
 const stopRuntimeRefresh = subscribeRuntimeRevision(() => {
@@ -198,7 +202,7 @@ const eventVisibility = createPageVisibilityRefresh((reason) => {
   remoteAccountEpoch.bind(app.accountKey);
   if (reason === "initial") {
     remoteEvents.value = null;
-    remoteEventsError.value = false; eventListDenial.value = undefined; eventListRetryAt = 0; eventListReading = false;
+    remoteEventsError.value = false; eventListDenial.value = undefined; eventListRetryAt = 0; eventListRead = null;
     remoteEventsLoading.value = true;
   }
   void loadRemoteEvents(true);
@@ -215,7 +219,7 @@ bindPageVisibilityRefresh(eventVisibility, {
     callback();
   }),
   hidden: (callback) => onHide(() => {
-    mounted = false; eventListReading = false;
+    mounted = false; eventListRead = null;
     releaseActiveRefresh();
     remoteRequestFence.invalidate();
     remoteCommandFence.invalidate();
@@ -231,13 +235,14 @@ onUnmounted(() => {
 watch(() => luckySpin.open, (open, wasOpen) => {
   if (remoteApiEnabled && mounted && wasOpen && !open) void loadRemoteEvents();
 });
-watch([() => String(app.accountKey), () => app.accountBindingEpoch, () => language.value], ([accountKey]) => {
+watch([() => String(app.accountKey), () => app.accountBindingEpoch, () => language.value,
+  () => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl], ([accountKey]) => {
   remoteCommandFence.invalidate();
   if (!remoteApiEnabled) return;
   remoteAccountEpoch.bind(accountKey);
   remoteRequestFence.invalidate();
   remoteEvents.value = null;
-  remoteEventsError.value = false; eventListDenial.value = undefined; eventListRetryAt = 0; eventListReading = false;
+  remoteEventsError.value = false; eventListDenial.value = undefined; eventListRetryAt = 0; eventListRead = null;
   remoteEventsLoading.value = true;
   void loadRemoteEvents();
 });

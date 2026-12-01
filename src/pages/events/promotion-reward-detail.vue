@@ -102,7 +102,7 @@ function hide() {
 }
 onHide(hide);
 onBeforeUnmount(hide);
-useAutoRecovery({ failed: () => !!id && error.value, retry: load, retryNotBefore: () => retryAt.value });
+useAutoRecovery({ failed: () => error.value && !!id, retry: load, retryNotBefore: () => retryAt.value });
 useAutoRecovery({ failed: () => progressFailed.value, retry: loadProgress, retryNotBefore: () => progressRetryAt });
 </script>
 <style src="../../components/promotion/promotion.css"></style>
