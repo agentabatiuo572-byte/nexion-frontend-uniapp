@@ -749,7 +749,8 @@ const emptyStateStyle: CSSProperties = {
 .goal-device-well { margin-top:14px!important; }
 .goal-recommendation { padding-top:20px!important; }
 
-/* The shared text button keeps its 44px target; it sits right, under the read result (03 §3.1 提交动作重试 靠右). */
-.goal-reload.goal-reload { display: flex; width: fit-content; margin: 8px 0 0 auto; }
-.goal-reload-note { display: block; margin-top: 4px; text-align: right; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
+/* The shared text button keeps its 44px target; it sits centred under the centred read result, as the page result does
+   (03 §3.4), with the cooldown reason under it. */
+.goal-reload.goal-reload { display: flex; width: fit-content; margin: 8px auto 0; }
+.goal-reload-note { display: block; margin-top: 4px; text-align: center; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 </style>
