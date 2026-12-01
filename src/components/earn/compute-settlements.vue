@@ -140,7 +140,7 @@ watch(listDenied, (denied) => {
   void nextTick(() => requestAnimationFrame(() => {
     const active = document.activeElement;
     if (active && active !== document.body && active.isConnected && !active.closest("[data-compute-settlements]")) return;
-    document.querySelector<HTMLElement>("[data-compute-settlements] [data-settlements-result]")?.focus();
+    document.querySelector<HTMLElement>("[data-compute-settlements] [data-settlements-result]")?.focus({ preventScroll: true });
   }));
 }, { flush: "sync" });
 function scope() {
