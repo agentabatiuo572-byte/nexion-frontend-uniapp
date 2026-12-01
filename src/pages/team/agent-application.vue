@@ -419,6 +419,10 @@ function failMaterialRead(causes: unknown[]) {
   if (refused) denial.value = refused;
   retryAt.value = Math.max(...causes.map(readRateLimitDeadline));
   if (denial.value || !causes.every(isTransientReadFailure)) {
+    // A refusal that withdraws the editor while one of its fields has focus: focus lands on the page result that
+    // replaced it, as for a withdrawn preview above, not on the document body.
+    const focused = denial.value && typeof document !== "undefined" ? document.activeElement : null;
+    if (focused) void nextTick(() => { if (!focused.isConnected) document.getElementById("agent-application-result")?.focus({ preventScroll: true }); });
     rememberMaterialDraft();
     previewController?.abort(); previewController = null; previewBusy.value = false;
     closePreview();
