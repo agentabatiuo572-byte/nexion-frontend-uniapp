@@ -521,6 +521,19 @@ function installForegroundReadSignals() {
 }
 
 if (remoteApiEnabled) {
+  const app = useApp();
+  const walletDenied = () => app.remoteWalletAccess.status === "denied";
+  const recoverWalletPermission = () => app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true, recoverDenied: true });
+  const releaseWalletPermission = registerPageRecovery({
+    failed: walletDenied, pending: () => false, retry: recoverWalletPermission, quiet: () => false,
+  });
+  onBeforeUnmount(releaseWalletPermission);
+  watch(foregroundReadAllowed, (allowed, previous) => {
+    if (allowed && !previous && walletDenied()) void recoverWalletPermission();
+  });
+}
+
+if (remoteApiEnabled) {
   const trial = useFreeTrial();
   const trialCheckout = useTrialCheckout();
   const trialResults = useTrialPurchaseResult();

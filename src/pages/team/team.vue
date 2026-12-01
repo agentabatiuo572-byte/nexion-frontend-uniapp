@@ -48,7 +48,7 @@
 
         </view>
 
-        <ReferralProgress @share="inviteCard?.openPoster()" />
+        <ReferralProgress ref="referralProgress" :share-ready="inviteCard?.shareReady === true" @share="inviteCard?.openPoster()" />
 
         <!-- Rewards: one card per reward with its own accent and mini visual (P-41) -->
         <view>
@@ -610,6 +610,7 @@ const toolSubStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink-3)"
 
 import TeamSummaryCard from "@/components/team/team-summary-card.vue";
 const inviteCard = ref<InstanceType<typeof InviteEarnCard> | null>(null);
+const referralProgress = ref<InstanceType<typeof ReferralProgress> | null>(null);
 // Consume an explicit invitation intent once the invite card has its code and share link.
 const pendingShareIntent = ref(false);
 const invitePageVisible = ref(false);
@@ -620,11 +621,8 @@ onLoad((query) => {
 onShow(() => { invitePageVisible.value = true; });
 onHide(() => { invitePageVisible.value = false; pendingShareIntent.value = false; });
 watch(() => app.accountKey, () => { pendingShareIntent.value = false; });
-watch([pendingShareIntent, invitePageVisible, inviteCard, () => referralRewards.referralCode, () => useConfig().configStatus], () => {
-  if (!pendingShareIntent.value || !invitePageVisible.value || !inviteCard.value) return;
-  if (remoteApiEnabled && !referralRewards.referralCode) return;
-  // The poster needs the share link, which waits for the share config to settle.
-  if (remoteApiEnabled && ['idle', 'loading'].includes(useConfig().configStatus)) return;
+watch([pendingShareIntent, invitePageVisible, () => inviteCard.value?.shareReady], () => {
+  if (!pendingShareIntent.value || !invitePageVisible.value || !inviteCard.value?.shareReady) return;
   pendingShareIntent.value = false;
   inviteCard.value.openPoster();
 }, { flush: 'post' });
@@ -637,20 +635,20 @@ useAutoRecovery({ failed: () => remoteApiEnabled && commission.binaryStatus === 
 // Every card here waits for a current catalogue proof; a cold failure must recover it, or recovered reads never show.
 useAutoRecovery({ failed: () => remoteApiEnabled && productCatalogState.status === "error", retry: () => refreshProductCatalog(true) });
 useAutoRecovery({ failed: () => remoteApiEnabled && !!vrank.remoteError, retry: () => vrank.refreshCanonicalVRank() });
-const inviteRulesOpen = () => inviteCard.value?.rulesOpen === true;
+const inviteSheetOpen = () => inviteCard.value?.inviteSheetOpen === true || referralProgress.value?.inviteSheetOpen === true;
 useAutoRecovery({
   failed: () => remoteApiEnabled && !!referralRewards.error && !referralRewards.loading,
   retry: () => referralRewards.refresh(),
-  retryNotBefore: referralRewards.retryNotBefore,
+  retryNotBefore: () => referralRewards.retryNotBefore(),
   // Pull is locked while the rules sheet is open; keep reading every 30 s until it closes (03 §3.5.2).
-  repeatMs: 30_000, repeatWhile: inviteRulesOpen,
+  repeatMs: 30_000, repeatWhile: inviteSheetOpen,
 });
 useAutoRecovery({
   failed: () => recoveryConfig.configStatus === "failed" && !recoveryConfig.loading,
   retry: () => recoveryConfig.recover(),
   retryNotBefore: () => recoveryConfig.recoveryNotBefore(),
   // Pull is locked while the rules sheet is open; keep reading every 30 s until it closes (03 §3.5.2).
-  repeatMs: 30_000, repeatWhile: inviteRulesOpen,
+  repeatMs: 30_000, repeatWhile: inviteSheetOpen,
 });
 </script>
 

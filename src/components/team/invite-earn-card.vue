@@ -132,14 +132,14 @@ async function copyLink() {
   // 同上:复制链接只是把文本放进剪贴板,不构成分享事件。
   setTimeout(() => (copiedLink.value = false), 1500);
 }
+const shareReady = computed(() => !!buildShareLink(referralCode.value));
 function openPoster() {
-  if (!guardCode()) return;
-  if (!guardLink()) return;
+  if (!guardCode() || !guardLink()) return;
   posterOpen.value = true;
 }
 // Other invitation entries (rank, quota, leaderboard, referral campaign) open the poster.
-const rulesOpen = computed(() => detailOpen.value && detailMode.value === "rules");
-defineExpose({ openPoster, rulesOpen });
+const inviteSheetOpen = computed(() => detailOpen.value || posterOpen.value);
+defineExpose({ openPoster, inviteSheetOpen, shareReady });
 
 
 let visible = false;

@@ -101,18 +101,18 @@ import { useTopupReturn } from "@/composables/use-topup-return";
 import DepositBankPane from "@/components/me/deposit-bank-pane.vue";
 import OrderUsdtTopup from "@/components/me/order-usdt-topup.vue";
 import { useT } from "@/i18n/use-t";
-import { cregisDepositApi, remoteApiEnabled } from "@/api/runtime";
+import { remoteApiEnabled } from "@/api/runtime";
 import { useDeposits } from "@/store/deposits";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
 import { takePendingTopupChannel, takeTopupEntry, topupContextQuery, withTopupContext } from "@/lib/topup-context";
-import { readAddressConsent } from "@/lib/usdt-address-access";
+import { readAddressConsent, readDepositPolicy, useDepositPolicyRecovery } from "@/lib/usdt-address-access";
 import { clearVietQrHostedReturn, readVietQrHostedReturn, recordVietQrHostedReturn } from "@/lib/vietqr-hosted-return";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { findResumablePaymentIntent } from "@/lib/hosted-payment";
 import { orderTopupNetwork, type OrderTopupIntent, type OrderTopupNetwork } from "@/api/purchase-payment-api";
-import { replaceWithOrder, usePurchasePayment } from "@/store/purchase-payment";
+import { replaceWithOrder, usePurchasePayment, type PurchasePaymentAccess } from "@/store/purchase-payment";
 import { useDialogBackHeld } from "@/composables/use-dialog-a11y";
-import { USDT_DEPOSIT_NETWORKS, usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
+import { USDT_DEPOSIT_NETWORKS } from "@/lib/usdt-deposit-display";
 
 // ── Home or bank mode (the bank channel stays on this page so its bottom-bar actions keep working) ──
 const bankMode = ref(false);
@@ -161,9 +161,9 @@ async function payOrder() {
   try { await navTo(`${orderHref()}&pay=1&topupNetwork=${orderNet.value.network}`); }
   finally { navigatingOrder = false; }
 }
-function openIntent(intent: OrderTopupIntent) {
+function openIntent(intent: OrderTopupIntent, access: PurchasePaymentAccess) {
   if (orderNet.value && orders.remoteListDenied) { returnToOrder(); return; }
-  if (orderNet.value) usePurchasePayment().openOrderTopupIntent(orderNet.value.orderNo, orderNet.value.name, intent);
+  if (orderNet.value) usePurchasePayment().openOrderTopupIntent(orderNet.value.orderNo, orderNet.value.name, intent, access, orderNet.value.network);
 }
 function openOrder() { if (orderNet.value) void navTo(orderHref()); }
 function returnToOrder() { if (orderNet.value) void replaceWithOrder(orderHref()); }
@@ -188,7 +188,7 @@ function leaveBank() {
   bankFromHome.value = false;
 }
 // The USDT pages carry the purchase / order / trial context, so their way back to this page or the bank channel keeps it.
-function openUsdt() { void navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value)); }
+function openUsdt() { if (depositPolicy.value.access.status === "denied") return; void navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value)); }
 const homeContext = ref("");
 let usdtOnReady = false;
 onReady(() => { if (usdtOnReady && !orderNet.value && !originalIntentNo.value) openUsdt(); });
@@ -204,10 +204,12 @@ async function forwardEntry() {
   const live = () => topupVisible.value && foregroundReadAllowed() && app.accountKey === account && app.accountBindingEpoch === binding;
   const networkPage = () => navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value, `network=${network}`));
   if (!readAddressConsent(account)[network]) { void networkPage(); return; }
-  let open: boolean;
-  try { open = (await cregisDepositApi.policy()).some(row => row.enabled && usdtDepositNetwork(row.network) === network); }
-  catch { if (live()) void networkPage(); return; }
-  if (open && live()) void navTo(withTopupContext("/pages/me/usdt-address", homeContext.value, `network=${network}`));
+  const read = await readDepositPolicy();
+  if (!read) {
+    if (live() && depositPolicy.value.access.status !== "denied") void networkPage();
+    return;
+  }
+  if (live() && depositPolicy.value.rows.some(row => row.enabled && row.network === network)) void navTo(withTopupContext("/pages/me/usdt-address", homeContext.value, `network=${network}`));
 }
 onReady(() => { void forwardEntry(); });
 // A USDT sub-page's 改用银行卡支付 comes back here and opens the bank channel.
@@ -289,21 +291,14 @@ function resumeBankOrder() {
 watch([bankOrdersRead, bankOrderInProgress], resumeBankOrder);
 onReady(resumeBankOrder);
 
-// The USDT card's network tags (read-only policy): the open networks; until read, or when the read fails, the fixed list.
-const usdtTags = ref<UsdtDepositNetwork[]>(USDT_DEPOSIT_NETWORKS);
-async function loadUsdtTags(): Promise<void> {
-  if (!sessionReady.value || orderNet.value || !remoteApiEnabled) return;
-  const account = app.accountKey;
-  try {
-    const rows = await cregisDepositApi.policy();
-    if (account !== app.accountKey) return;
-    usdtTags.value = USDT_DEPOSIT_NETWORKS.filter(network => rows.some(row => row.enabled && usdtDepositNetwork(row.network) === network));
-  } catch {
-    // The fixed list stays; the network page has its own read and recovery.
-  }
-}
-watch([sessionReady, () => app.accountKey], ([ready]) => { usdtTags.value = USDT_DEPOSIT_NETWORKS; if (ready) void loadUsdtTags(); });
-onShow(() => { void loadUsdtTags(); });
+const policyActive = () => sessionReady.value && topupVisible.value && !orderNet.value && !bankMode.value && remoteApiEnabled;
+const depositPolicy = useDepositPolicyRecovery(policyActive);
+const usdtTags = computed(() => {
+  const { access, rows } = depositPolicy.value;
+  if (access.status === "pending") return remoteApiEnabled ? [] : USDT_DEPOSIT_NETWORKS;
+  return USDT_DEPOSIT_NETWORKS.filter(network => rows.some(row => row.enabled && row.network === network));
+});
+watch(policyActive, (active, previous) => { if (active) void readDepositPolicy(previous !== undefined); }, { immediate: true });
 // The bank pane owns the create flow; the page only renders its action in the fixed bottom bar.
 const bankPane = ref<InstanceType<typeof DepositBankPane> | null>(null);
 const bankAction = computed(() => bankMode.value ? bankPane.value?.primaryAction ?? null : null);

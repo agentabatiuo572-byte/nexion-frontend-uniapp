@@ -1,7 +1,12 @@
-import { ref } from "vue";
-import { cregisDepositApi } from "@/api/runtime";
-import type { CregisAddress } from "@/api/cregis-deposit-api";
+import { computed, shallowRef, watch } from "vue";
+import { apiClient, apiRuntimeConfig, apiRuntimeClientOrigin, cregisDepositApi } from "@/api/runtime";
+import type { CregisAddress, CregisNetworkPolicy } from "@/api/cregis-deposit-api";
 import { ApiError } from "@/api/errors";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { registerPageRecovery } from "@/lib/active-page-refresh";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { paymentAccessForReadFailure, paymentAccessReady, type PaymentAccess } from "@/lib/remote-read-failure";
 import { readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
 import { formatTruncatedAmount } from "@/lib/amount-display";
 import { useApp } from "@/store/app";
@@ -9,6 +14,70 @@ import { fmt } from "@/i18n/format";
 import type { Messages } from "@/i18n/messages/en";
 import { toast } from "@/store/ui";
 import type { UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
+
+const POLICY_PATH = "/api/deposits/policy";
+const pendingPolicy = { access: { status: "pending" } as PaymentAccess, rows: [] as CregisNetworkPolicy[] };
+const policyState = shallowRef<{ scope: string; access: PaymentAccess; rows: CregisNetworkPolicy[] }>();
+let policyRead: { scope: string; request: Promise<boolean> } | undefined;
+function depositScope() {
+  const app = useApp();
+  const { environment, baseUrl } = apiRuntimeConfig;
+  return environment === apiRuntimeClientOrigin.environment && baseUrl === apiRuntimeClientOrigin.baseUrl
+    ? JSON.stringify([app.accountKey, app.accountBindingEpoch, environment, baseUrl]) : "";
+}
+
+export function depositPolicy() {
+  const scope = depositScope();
+  return policyState.value?.scope === scope ? policyState.value : pendingPolicy;
+}
+export const depositPolicyRetryNotBefore = () => apiClient.readCooldownUntil?.(POLICY_PATH) ?? 0;
+
+export function readDepositPolicy(recoverDenied = false): Promise<boolean> {
+  const scope = depositScope();
+  if (!scope || !foregroundReadAllowed() || !protectedReadReady() || Date.now() < depositPolicyRetryNotBefore()
+    || depositPolicy().access.status === "denied" && !recoverDenied) return Promise.resolve(false);
+  if (policyRead?.scope === scope) return policyRead.request;
+  const request = cregisDepositApi.policy().then(rows => {
+    if (depositScope() !== scope) return false;
+    policyState.value = { scope, access: paymentAccessReady, rows };
+    return true;
+  }, cause => {
+    if (depositScope() !== scope) return false;
+    const failure = paymentAccessForReadFailure(cause, depositPolicyRetryNotBefore());
+    const previous = depositPolicy();
+    if (previous.access.status !== "denied" || failure.status === "denied")
+      policyState.value = { scope, access: failure, rows: failure.status === "denied" ? [] : previous.rows };
+    return false;
+  }).finally(() => { if (policyRead?.request === request) policyRead = undefined; });
+  policyRead = { scope, request };
+  return request;
+}
+
+export function useDepositPolicyRecovery(active: () => boolean) {
+  const denied = () => depositPolicy().access.status === "denied";
+  const read = (recoverDenied = false) => active() ? readDepositPolicy(recoverDenied) : Promise.resolve(false);
+  useAutoRecovery({
+    active, failed: () => ["transient", "limited"].includes(depositPolicy().access.status),
+    retry: async () => {
+      if (Date.now() < depositPolicyRetryNotBefore()) return false;
+      await read();
+      return true;
+    },
+    retryNotBefore: depositPolicyRetryNotBefore, eventRead: true, repeatMs: 30_000,
+  });
+  watch(active, (visible, _, onCleanup) => {
+    if (visible) onCleanup(registerPageRecovery({
+      failed: denied, pending: () => policyRead?.scope === depositScope(),
+      retry: () => read(true), quiet: () => false,
+    }));
+  }, { immediate: true });
+  watch(foregroundReadAllowed, (allowed, previous) => { if (allowed && !previous && denied()) void read(true); });
+  return computed(depositPolicy);
+}
+
+export const depositAddressRetryNotBefore = (network: UsdtDepositNetwork) =>
+  apiClient.readCooldownUntil?.(`/api/deposits/address?network=${network}`) ?? 0;
+export const depositRecordsRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/deposits") ?? 0;
 
 /**
  * This device's record per account and network (04 §4.4 本机记录). The server answering an address or 「准备中」 records
@@ -31,7 +100,8 @@ function recordConsent(accountKey: string, network: UsdtDepositNetwork, consent:
 
 export type AddressReply =
   | { kind: "ready"; address: string; snapshot: CregisAddress }
-  | { kind: "preparing" | "paused" | "verify" | "unknown" };
+  | { kind: "preparing" | "paused" | "verify" | "unknown" }
+  | { kind: "denied"; cause: unknown };
 
 /**
  * GET /api/deposits/address is the only call that can assign an address (backend CregisDepositService.address), so it is
@@ -40,14 +110,19 @@ export type AddressReply =
  * client's default timeout (12 s); a timeout, a lost reply, a 503 or an unreadable reply is unknown.
  */
 export async function requestDepositAddress(accountKey: string, network: UsdtDepositNetwork): Promise<AddressReply> {
+  const scope = depositScope();
+  if (!scope || !protectedReadReady(accountKey) || depositPolicy().access.status !== "ready"
+    || Date.now() < depositAddressRetryNotBefore(network)) return { kind: "unknown" };
   let snapshot: CregisAddress;
   try {
     snapshot = await cregisDepositApi.address(network);
   } catch (cause) {
     // CREGIS_ADDRESS_REQUIRES_REVIEW / CREGIS_PROJECT_ADDRESS_CONFLICT: support has to look, nothing is fetched again.
     if (cause instanceof ApiError && (cause.status === 409 || cause.code === 409)) return { kind: "verify" };
-    return { kind: "unknown" };
+    const failure = paymentAccessForReadFailure(cause);
+    return failure.status === "denied" ? { kind: "denied", cause } : { kind: "unknown" };
   }
+  if (depositScope() !== scope || depositPolicy().access.status !== "ready") return { kind: "unknown" };
   if (snapshot.enabled && snapshot.address) {
     recordConsent(accountKey, network, "obtained");
     return { kind: "ready", address: snapshot.address, snapshot };
@@ -85,21 +160,23 @@ export function depositFactsKey(min: string | number | null | undefined, fee: st
  * The account whose wallet still has to be read after a credit was detected; null once a wallet read for it succeeded.
  * The top-up pages' shared return state (use-topup-return) recovers it with the visible-read recovery (review N05).
  */
-export const creditWalletPending = ref<string | null>(null);
+export const creditWalletPending = shallowRef<{ account: string; epoch: number } | null>(null);
+let creditRead: { event: NonNullable<typeof creditWalletPending.value>; read: Promise<boolean> } | null = null;
 
-/**
- * A deposit turned credited since the last read: refresh the wallet (the shared fleet read), so the purchase banner and
- * 「返回继续支付」 on the top-up pages turn covered without waiting for another page's read (patch ND3). A read that fails
- * stays pending until one succeeds.
- */
 export function refreshWalletAfterCredit(): Promise<boolean> {
   const app = useApp();
-  const account = app.accountKey;
-  creditWalletPending.value = account;
-  return app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }).catch(() => false).then((ok) => {
-    if (ok && creditWalletPending.value === account) creditWalletPending.value = null;
-    return ok;
-  });
+  const event = creditWalletPending.value;
+  if (!event || event.account !== app.accountKey || event.epoch !== app.accountBindingEpoch
+    || !foregroundReadAllowed() || Date.now() < app.fleetRetryNotBefore()
+    || app.remoteWalletAccess.status === "denied") return Promise.resolve(false);
+  if (creditRead?.event === event) return creditRead.read;
+  const read = app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { force: true })
+    .catch(() => false).then(ok => {
+      if (ok && creditWalletPending.value === event) creditWalletPending.value = null;
+      return ok;
+    }).finally(() => { if (creditRead?.read === read) creditRead = null; });
+  creditRead = { event, read };
+  return read;
 }
 
 /**
@@ -114,5 +191,7 @@ export function announceCreditedDeposits(t: Messages, amounts: (string | number)
   } else {
     toast.success(fmt(t.topupFlow.creditedToastMany, { n: amounts.length }));
   }
+  const app = useApp();
+  creditWalletPending.value = { account: app.accountKey, epoch: app.accountBindingEpoch };
   void refreshWalletAfterCredit();
 }

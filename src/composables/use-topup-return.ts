@@ -6,6 +6,7 @@ import { navReplace, navTo } from "@/lib/route";
 import { returnThroughTopupHome, returnToPurchase } from "@/lib/topup-context";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { useOrders } from "@/store/orders";
 import { useApp } from "@/store/app";
 import { useFreeTrial } from "@/store/free-trial";
 import { useTrialPurchaseOptions } from "@/store/trial-purchase-options";
@@ -27,6 +28,7 @@ export function useTopupReturn() {
   const auth = useAuth();
   const trial = useFreeTrial(), options = useTrialPurchaseOptions();
   const dep = useDeposits();
+  const orders = useOrders();
   const t = useT();
   const visible = ref(false);
   onShow(() => { visible.value = true; });
@@ -135,10 +137,14 @@ export function useTopupReturn() {
     const left = orderTopup.value?.deadlineAt ? Math.max(0, Math.ceil((orderTopup.value.deadlineAt - topupNow.value) / 1000)) : null;
     return left === null ? null : `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
   });
-  const orderFunded = computed(() => !!orderTopup.value?.orderNo && topupCovered.value);
-  const trialFunded = computed(() => !!trialReturn.value && trialFundingReady.value && !trialFundingDenied.value && topupCovered.value);
+  const creditPending = () => creditWalletPending.value?.account === app.accountKey
+    && creditWalletPending.value?.epoch === app.accountBindingEpoch;
+  const walletAllowed = () => app.remoteWalletAccess.status === "ready" && !creditPending();
+  const orderFunded = computed(() => !!orderTopup.value?.orderNo && !orders.remoteListDenied && walletAllowed() && topupCovered.value
+    && (orderTopup.value.deadlineAt === null || topupNow.value < orderTopup.value.deadlineAt));
+  const trialFunded = computed(() => !!trialReturn.value && trialFundingReady.value && !trialFundingDenied.value && walletAllowed() && topupCovered.value);
   /** A trade-in or keep-old-device purchase (no order, no trial record) once the balance covers it (B157). */
-  const purchaseFunded = computed(() => !!orderTopup.value && !orderTopup.value.orderNo && !trialReturn.value && topupCovered.value);
+  const purchaseFunded = computed(() => !!orderTopup.value && !orderTopup.value.orderNo && !trialReturn.value && walletAllowed() && topupCovered.value);
   async function backToOrder() {
     const target = trialReturn.value;
     if (target) {
@@ -164,7 +170,15 @@ export function useTopupReturn() {
     }
     if (purchaseFunded.value) { returnToPurchase(); return; }
     const orderNo = orderTopup.value?.orderNo;
-    if (orderNo && orderFunded.value) void navTo(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}&pay=1`);
+    if (!orderNo || !orderFunded.value) return;
+    const scope = app.captureRemoteAccountRequest();
+    const lookup = await orders.lookupRemoteOrder(orderNo, { fresh: true }).catch(() => null);
+    if (!visible.value || app.accountKey !== scope.accountKey || app.accountBindingEpoch !== scope.epoch
+      || orderTopup.value?.orderNo !== orderNo || !orderFunded.value || !lookup?.isCurrent()) return;
+    const original = lookup.canonicalOrder;
+    if (original?.orderNo !== orderNo || lookup.order?.status !== "placed" || original.expiresAt == null
+      || original.expiresAt <= Date.now() || original.amountUsdt > app.user.usdtBalance) return;
+    void navTo(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}&pay=1`);
   }
   watch([trialFundingScope, visible, foregroundReadAllowed], ([scope, shown, allowed], previous) => {
     if (scope && shown && allowed) void refreshTrialFunding(previous?.[0] === scope && (!previous[1] || !previous[2]));
@@ -183,8 +197,11 @@ export function useTopupReturn() {
   });
   // A wallet read after a detected credit that failed is read again while a top-up page shows, until one succeeds
   // (review N05); the credited toast was already shown once and is not repeated.
-  useAutoRecovery({ failed: () => creditWalletPending.value !== null && creditWalletPending.value === app.accountKey,
-    retry: refreshWalletAfterCredit, repeatMs: 30_000 });
+  useAutoRecovery({
+    failed: () => creditPending() && app.remoteWalletAccess.status !== "denied",
+    active: () => visible.value, retry: () => refreshWalletAfterCredit(), retryNotBefore: app.fleetRetryNotBefore, repeatMs: 30_000,
+  });
+
 
   return {
     load, sessionReady, trialTopupId, trialReturn, orderTopup, orderTopupLeft, shortfallPrecision, topupCovered, orderCloseLeft,

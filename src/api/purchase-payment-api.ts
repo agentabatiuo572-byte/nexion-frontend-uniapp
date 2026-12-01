@@ -204,6 +204,10 @@ function parseOrderTopup(value: unknown, orderNo: string, network: OrderTopupNet
     amountDueUsdt: decimal(raw.amountDueUsdt), walletAvailableUsdt: decimal(raw.walletAvailableUsdt, true), shortfallUsdt: decimal(raw.shortfallUsdt),
     minDepositUsdt: decimal(raw.minDepositUsdt), depositFeeUsdt: decimal(raw.depositFeeUsdt), suggestedTransferUsdt: decimal(raw.suggestedTransferUsdt) };
 }
+function orderTopupPath(orderNo: string, network: OrderTopupNetwork) {
+  return `/api/app/orders/${encodeURIComponent(orderNo)}/usdt-topup?network=${network}`;
+}
+
 export function createPurchasePaymentApi(client: ApiClient) {
   const base = '/api/app/purchase-payment';
   const processing = { status: 'processing' } as const;
@@ -247,8 +251,11 @@ export function createPurchasePaymentApi(client: ApiClient) {
       }
       return { channels, orderPayUsdtRoute: typeof raw.orderPayUsdtRoute === 'string' ? raw.orderPayUsdtRoute : null, purchaseUsdtRoutes };
     },
+    orderTopupRetryNotBefore(orderNo: string, network: OrderTopupNetwork) {
+      return client.readCooldownUntil?.(orderTopupPath(orderNo, network)) ?? 0;
+    },
     async orderTopup(orderNo: string, network: OrderTopupNetwork) {
-      return parseOrderTopup(await client.request({ path: `/api/app/orders/${encodeURIComponent(orderNo)}/usdt-topup?network=${network}` }), orderNo, network);
+      return parseOrderTopup(await client.request({ path: orderTopupPath(orderNo, network) }), orderNo, network);
     },
     async quote(kind: PurchaseKind, paymentMethod: ExternalPaymentMethod, payload: Record<string, unknown>) {
       return parsePurchaseQuote(await client.request({ method: 'POST', path: `${base}-quotes`, body: { kind, paymentMethod, payload } }));

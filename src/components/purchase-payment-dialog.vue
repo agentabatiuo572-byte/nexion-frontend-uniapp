@@ -253,6 +253,7 @@
     :icon="notice.icon" :tone="notice.tone" :busy="s.busy" @primary="notice.onPrimary" @secondary="notice.onSecondary" />
 </template>
 <script setup lang="ts">
+import { useDepositPolicyRecovery } from "@/lib/usdt-address-access";
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
 import { openCheckoutCapacityProgressKey, ownsCheckoutCapacityPaymentKey, showsCheckoutCapacityResumeKey, type OwnsCheckoutCapacityPayment } from '@/components/checkout/checkout-keep-resume';
 import { onShow, onHide, useVisibleInterval } from '@/composables/use-tab-page-lifecycle';
@@ -414,6 +415,7 @@ watch(() => barShown.value && s.revision, shown => { if (shown !== false) setTim
 useVisibleInterval(placeBar, 2000, () => barShown.value);
 const statusBar = (() => { try { return uni.getSystemInfoSync().statusBarHeight || h5DevicePreviewStatusBarHeight(); } catch { return h5DevicePreviewStatusBarHeight(); } })();
 
+useDepositPolicyRecovery(() => active.value && s.open && !s.walletOnly && !s.pending);
 const balanceKnown = computed(() => Number.isFinite(app.user.usdtBalance) && app.remoteFleetHasSnapshot);
 const walletAllowed = computed(() => payment.canOperate('method', 'WALLET'));
 const topupBlocked = computed(() => !payment.canOperate('topup'));

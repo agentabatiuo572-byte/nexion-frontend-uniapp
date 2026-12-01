@@ -203,7 +203,8 @@ export const teamNetworkApi = createTeamNetworkApi(apiClient, expectedApiEnviron
 export const developerAccessApi = createDeveloperAccessApi(apiClient, expectedApiEnvironment);
 export const developerResourcesApi = createDeveloperResourcesApi(apiClient, expectedApiEnvironment);
 export const bundleOrderApi = createBundleOrderApi(apiClient);
-export const promotionApi = createPromotionApi(apiClient, orderApi);
+export const promotionApi = createPromotionApi(apiClient, orderApi,
+  () => apiRuntimeConfig.environment === apiRuntimeClientOrigin.environment && apiRuntimeConfig.baseUrl === apiRuntimeClientOrigin.baseUrl);
 export const bundleDiscountApi = createBundleDiscountApi(apiClient);
 export const ambassadorApplicationApi = createAmbassadorApplicationApi(
   apiClient, "PRODUCTION",
