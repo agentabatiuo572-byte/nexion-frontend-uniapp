@@ -919,8 +919,9 @@ const humanPresence = computed(() => {
   };
 });
 const headerRole = computed(() => {
-  // A refusal is said once, by the locked input (inputNotes); the capsule keeps only the name (05 §5.1).
-  if (humanReadDenial.value) return "";
+  // The refusal's sentence is said by the locked input (inputNotes); the capsule holds only its short state, as a
+  // read-only session's 「已断开」 (05 §5.1).
+  if (humanReadDenial.value) return humanReadDenial.value === "unknown" ? t.value.rewards.readDeniedShort : t.value.geoPolicyShort[humanReadDenial.value];
   if (humanDetailInterrupted.value && awaitingHumanDetail.value) return t.value.conversations.loadError;
   if (!supportSessionReady.value || awaitingHumanDetail.value) return t.value.conversations.connecting;
   if (advisorApplies.value && convStore.advisorError) return "";

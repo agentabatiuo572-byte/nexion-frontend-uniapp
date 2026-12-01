@@ -1471,6 +1471,9 @@ function onKeyboardActivate(event: KeyboardEvent, action: () => void) {
 .nx-conv-compose-field :deep(textarea:focus-within),
 .nx-conv-compose-field .nx-conv-input:focus-within { outline: none; }
 .nx-conv-input-note { display:flex; flex-direction:column; padding:10px 0 0; margin-bottom:-6px; color:var(--v5-ink-3); font:400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
+/* Focus lands here when a refusal locks the input: the shared brand ring, rounded like the field, not the browser's box. */
+.nx-conv-input-note:focus { outline:none; }
+.nx-conv-input-note:focus-visible { outline:2px solid var(--v5-brand); outline-offset:2px; border-radius:8px; }
 .nx-conv-length { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px 8px; padding:0 0 4px; overflow-wrap:break-word; color:var(--v5-ink-3); font-size:var(--ui-type-meta); line-height:var(--ui-type-meta-lh); }
 .nx-conv-length--over { color:var(--v5-danger); }
 /* Transparent host in the composer's place; the tray itself sits 12 from the sides and --nx-tray-bottom from the
