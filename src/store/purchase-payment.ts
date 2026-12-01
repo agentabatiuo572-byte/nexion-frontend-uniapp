@@ -2097,6 +2097,10 @@ export function orderPaymentReadDenial(orderNo: string) {
   }
 }
 
+export function orderPaymentDiscoveryRetryNotBefore(orderNo: string): number {
+  return cooldown(orderIntentPath(orderNo));
+}
+
 function orderReadDeniedFor(row: PendingExternal) {
   if (row.kind !== 'ORDER_PAY') return false;
   const orderNo = purchaseRecordPayload(row).orderNo;
