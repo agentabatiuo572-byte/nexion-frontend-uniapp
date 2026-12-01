@@ -2307,6 +2307,8 @@ export const fil: Messages = {
     checkoutRowLabel: "Voucher",
     expiredNote: "Nag-expire ang na-claim na voucher para sa device na ito",
     noneAvailable: "Walang available na voucher",
+    loadRetrying: "Hindi ma-load ang mga voucher, sinusubukang muli.",
+    deniedTitle: "Hindi pa makikita ang mga voucher",
     quoteChanged: "Nagbago ang diskwento ng voucher — suriin ang bagong total bago magbayad",
   },
   rewards: {
@@ -4396,6 +4398,9 @@ export const fil: Messages = {
     reasonMarketDisabled: "Hindi pa bukas ang trading ng Genesis Node.",
     reasonServiceUnavailable: "Pansamantalang hindi maabot ang serbisyo ng eligibility. Subukan ulit mamaya.",
     reasonUnavailable: "Hindi pa natutugunan ng account na ito ang mga kondisyon sa pagbili.",
+    deniedTitle: "Hindi pa makumpirma ang eligibility sa pagbili",
+    deniedNote: "Hindi pa makumpirma ang eligibility sa pagbili. Makipag-ugnayan sa support.",
+    loadRetrying: "Hindi ma-load ang eligibility sa pagbili, sinusubukang muli.",
     unlockedTitle: "May access ka na",
     unlockedSub: "Puwede ka nang bumili ng Genesis Node.",
     unlockedCta: "Bumili na",

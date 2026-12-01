@@ -15,7 +15,7 @@
         <text class="tabular-nums" :style="deltaStyle">{{ deltaPct === null ? "—" : `${isUp ? "+" : ""}${deltaPct}%` }}</text>
       </view>
       <view class="flex justify-end" style="margin-top: 10px">
-        <view class="inline-flex items-center" :class="{ 'active:scale-[0.95]': !disabled }" :style="buyBtnStyleComputed" role="button" tabindex="0" :aria-disabled="disabled ? 'true' : 'false'" :aria-label="t.marketplace.buyCta" @click="!disabled && emit('buy')">
+        <view class="inline-flex items-center" :class="{ 'active:scale-[0.95]': !disabled }" :style="buyBtnStyleComputed" role="button" tabindex="0" :aria-disabled="disabled ? 'true' : 'false'" :aria-label="t.marketplace.buyCta" :aria-describedby="describedBy" @click="!disabled && emit('buy')">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 5px; pointer-events: none"><circle cx="8" cy="21" r="1" /><circle cx="19" cy="21" r="1" /><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12" /></svg>
           <text style="pointer-events: none">{{ t.marketplace.buyCta }}</text>
         </view>
@@ -41,7 +41,8 @@ export interface Listing {
   traits: { tier: string; boost: string; mintYear: number };
 }
 
-const props = defineProps<{ l: Listing; disabled?: boolean }>();
+// describedBy: the id of the reason the page shows for a grey Buy (03 §3.1 禁用原因, 读屏描述指向它).
+const props = defineProps<{ l: Listing; disabled?: boolean; describedBy?: string }>();
 const emit = defineEmits<{ buy: [] }>();
 
 const t = useT();

@@ -187,6 +187,8 @@
                It comes first: a trial-eligibility reason only shows when the order itself is readable (review F04). -->
           <text v-if="orderReadFailed" id="order-read-wait-note" class="nx-tray-note w-full" role="status">{{ pendingCopy.continueAfterRefresh }}</text>
           <text v-else-if="trialOrderWaitNote" id="order-trial-wait-note" class="nx-tray-note w-full" role="status">{{ trialOrderWaitNote }}</text>
+          <!-- The original wallet payment is not settled or its read was refused: why pay is grey, above it (03 §3.1 底部操作栏). -->
+          <text v-else-if="walletCommandWaitReason" id="order-wallet-wait-note" class="nx-tray-note w-full" role="status">{{ walletCommandWaitReason }}</text>
           <!-- Cancel looks the way its guard decides (I03): dimmed whenever handleCancel would stop, so it never looks usable and does
                nothing; an external payment keeps it usable to say why (cancelBlocked). -->
           <NxButton v-if="!order.promotionQuoteId" class="order-hero__cancel nx-reverse-action" variant="secondary" :label="t.orders.cancelOrder" :busy="cancellingOrder"
@@ -196,7 +198,7 @@
           <NxButton v-else-if="remoteApiEnabled && (!paymentExpired || externalPayment)" class="order-hero__pay" data-testid="order-continue-payment" variant="primary"
             :label="t.orders.paymentInProgressContinue + ' · ' + paymentCopy.payable + ' ' + formatCheckoutReviewAmount(commerceOrderAmount(order).value, commerceOrderAmount(order).currency, { unit: true })"
             :busy-label="pendingPaymentChecking || trialOrderWaitReason === 'loading' ? pendingCopy.checking : undefined" :busy="pendingPaymentChecking || payingFromWallet || trialOrderWaitReason === 'loading'"
-            :disabled="trialOrderWaitReason === 'failed' || !detailPaymentReadAuthorized || walletCommandBlocksPayment" :aria-describedby="orderReadFailed ? 'order-read-wait-note' : trialOrderWaitNote ? 'order-trial-wait-note' : undefined"
+            :disabled="trialOrderWaitReason === 'failed' || !detailPaymentReadAuthorized || walletCommandBlocksPayment" :aria-describedby="orderReadFailed ? 'order-read-wait-note' : trialOrderWaitNote ? 'order-trial-wait-note' : walletCommandWaitReason ? 'order-wallet-wait-note' : undefined"
             @click="requestPendingPayment()"><text>{{ t.orders.paymentInProgressContinue }}</text></NxButton>
         </template>
         <template v-else-if="needsRecovery">

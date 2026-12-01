@@ -2307,6 +2307,8 @@ export const uz: Messages = {
     checkoutRowLabel: "Vaucher",
     expiredNote: "Bu qurilma uchun olingan vaucher muddati oʻtdi",
     noneAvailable: "Mavjud vaucher yoʻq",
+    loadRetrying: "Vaucherlar yuklanmadi, qayta urinilmoqda.",
+    deniedTitle: "Vaucherlarni hozircha koʻrib boʻlmaydi",
     quoteChanged: "Vaucher chegirmasi oʻzgardi — toʻlashdan oldin yangi summani tekshiring",
   },
   rewards: {
@@ -4396,6 +4398,9 @@ export const uz: Messages = {
     reasonMarketDisabled: "Genesis Node savdosi ochiq emas.",
     reasonServiceUnavailable: "Xarid huquqi xizmatiga vaqtincha ulanib boʻlmayapti. Keyinroq qayta urinib koʻring.",
     reasonUnavailable: "Bu akkaunt hozircha xarid shartlariga mos emas.",
+    deniedTitle: "Hozircha xarid huquqini tasdiqlab boʻlmadi",
+    deniedNote: "Hozircha xarid huquqini tasdiqlab boʻlmadi. Yordam xizmatiga murojaat qiling.",
+    loadRetrying: "Xarid huquqi yuklanmadi, qayta urinilmoqda.",
     unlockedTitle: "Huquq berildi",
     unlockedSub: "Endi Genesis Node xarid qilishingiz mumkin.",
     unlockedCta: "Xarid qilish",

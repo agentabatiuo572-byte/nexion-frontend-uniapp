@@ -2307,6 +2307,8 @@ export const kk: Messages = {
     checkoutRowLabel: "Ваучер",
     expiredNote: "Бұл құрылғыға алған ваучеріңіздің мерзімі өтті",
     noneAvailable: "Қолжетімді ваучер жоқ",
+    loadRetrying: "Ваучерлер жүктелмеді, қайта әрекет жасалуда.",
+    deniedTitle: "Ваучерлер қазір қолжетімсіз",
     quoteChanged: "Ваучер жеңілдігі өзгерді — төлемес бұрын жаңа соманы қараңыз",
   },
   rewards: {
@@ -4396,6 +4398,9 @@ export const kk: Messages = {
     reasonMarketDisabled: "Genesis түйіндерімен сауда ашық емес.",
     reasonServiceUnavailable: "Сатып алу құқығын тексеру сервисі уақытша қолжетімсіз. Кейінірек қайталап көріңіз.",
     reasonUnavailable: "Бұл аккаунт қазір сатып алу саясатына сай емес.",
+    deniedTitle: "Қазір сатып алу құқығы расталмады",
+    deniedNote: "Қазір сатып алу құқығы расталмады. Қолдау қызметіне жазыңыз.",
+    loadRetrying: "Сатып алу құқығы жүктелмеді, қайта әрекет жасалуда.",
     unlockedTitle: "Құқық берілді",
     unlockedSub: "Енді Genesis түйінін сатып ала аласыз.",
     unlockedCta: "Қазір сатып алу",

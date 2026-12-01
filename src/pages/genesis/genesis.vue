@@ -33,7 +33,7 @@
       <view class="genesis-section"><text>{{ t.genesis.faq.title }}</text></view>
       <view class="genesis-faq"><view v-for="k in faqKeys" :key="k" class="genesis-faq-row"><view class="genesis-faq-question" role="button" tabindex="0" :aria-expanded="expandedFaq === k" @click="expandedFaq = expandedFaq === k ? null : k"><text>{{ t.genesis.faq[k] }}</text><view :style="{ display: 'grid', flex: 'none', transform: expandedFaq === k ? 'rotate(180deg)' : 'none' }"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></view></view><text v-if="expandedFaq === k" class="genesis-faq-answer">{{ faqAnswer(k) }}</text></view></view>
     </view>
-    <template #pageFixed><view class="nx-genesis-dock nx-glass-bar"><NxButton variant="primary" :disabled="dockDisabled" @click="openSheet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m2 7 5 5 5-8 5 8 5-5-2 12H4z"/></svg><text>{{ dockCtaText }}</text><text v-if="preSale && showTime" class="genesis-dock-number"> · {{ countdownDisplay }}</text><text v-else-if="dockShowsPrice" class="genesis-dock-number"> · ${{ priceText }}</text></NxButton></view></template>
+    <template #pageFixed><view class="nx-genesis-dock nx-glass-bar"><text v-if="dockDeniedNote" id="genesis-dock-reason" class="nx-tray-note w-full" role="status">{{ dockDeniedNote }}</text><NxButton variant="primary" :disabled="dockDisabled" :aria-describedby="dockDeniedNote ? 'genesis-dock-reason' : undefined" @click="openSheet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m2 7 5 5 5-8 5 8 5-5-2 12H4z"/></svg><text>{{ dockCtaText }}</text><text v-if="preSale && showTime" class="genesis-dock-number"> · {{ countdownDisplay }}</text><text v-else-if="dockShowsPrice" class="genesis-dock-number"> · ${{ priceText }}</text></NxButton></view></template>
     <GenesisPurchaseSheet v-model:open="sheetOpen" />
     <GenesisEligibilitySheet v-model:open="eligSheetOpen" @subscribe="onEligSubscribe" />
   </AppChassis>
@@ -143,6 +143,10 @@ useGenesisEligibilityRecovery(() => sheetOpen.value);
 const eligSheetOpen = ref(false);
 const eligibilityDenialText = computed(() => genesis.remoteEligibilityDenial
   ? geoPolicyUserMessage(genesis.remoteEligibilityDenial, t.value.geoPolicy) || t.value.rewards.readDenied : null);
+// A refused eligibility read keeps the dock's action name; the reason is one line above the grey button (03 §3.1 底部操作栏,
+// 04 托盘 .nx-tray-note): a recognised region rule, else the eligibility result with its next step.
+const dockDeniedNote = computed(() => block.value === null && genesis.remoteEligibilityDenial
+  ? geoPolicyUserMessage(genesis.remoteEligibilityDenial, t.value.geoPolicy) || t.value.genesisEligibility.deniedNote : "");
 watch(() => genesis.remoteEligibilityDenial, denial => {
   if (denial) sheetOpen.value = false;
 }, { flush: "sync" });
@@ -214,7 +218,6 @@ function ageText(ts: number): string {
 // 顺序由 genesisPurchaseBlock 定:配置未知 > 市场关闭 > 熔断 > 售罄 > 预售;
 // 资格门仍在 openSheet 和服务端执行；主售文案不用账号资格覆盖。
 const dockCtaText = computed(() => {
-  if (block.value === null && eligibilityDenialText.value) return eligibilityDenialText.value;
   return resolveGenesisPrimaryCta({
     block: block.value,
     blockedText: blockText.value,
@@ -396,7 +399,8 @@ function goMarketplace() {
 .genesis-faq-question { display:flex; align-items:center; justify-content:space-between; gap:var(--v5-space-3); min-height:52px; padding:0 16px; font-size:15px; line-height:22px; font-weight:500; }
 .genesis-faq-question svg { flex:none; }
 .genesis-faq-answer { display:block; padding:0 16px 14px; font-size:13px; line-height:20px; color:var(--v5-ink-2); }
-.nx-genesis-dock { position:fixed; display:flex; }
+.nx-genesis-dock { position:fixed; display:flex; flex-wrap:wrap; }
+.nx-genesis-dock > .nx-tray-note { flex:1 0 100%; min-width:0; }
 .nx-genesis-dock .nx-button { flex:1; }
 .genesis-dock-number { font-family:var(--font-metric); }
 @media(prefers-reduced-motion:reduce) { .genesis-meter > view > view { transition:none; } }

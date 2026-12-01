@@ -109,11 +109,16 @@
                 <view class="checkout-option-copy"><text class="checkout-row-title">{{ t.voucher.checkoutRowLabel }}</text><text class="checkout-row-description">{{ remoteApiEnabled && trialConversionMode ? trialCopy.voucherUnavailable : hasVoucher ? auditCopy.autoApplyVoucher : !voucherAutomatic ? t.promotion.noVoucher : voucherAmountUnknown ? '' : expiredVoucherForSku ? t.voucher.expiredNote : t.voucher.noneAvailable }}</text></view>
                 <text v-if="hasVoucher" class="checkout-discount">{{ reviewMoney(voucherDiscount, true) }}</text><view class="checkout-chevron" :class="{ 'checkout-chevron--open': voucherDetailsOpen }" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg></view>
               </view>
+              <!-- The discount kept from the last voucher read while a refresh fails (R2/R3): one warning line, no button (03 §3.4). -->
+              <view v-if="voucherAmountFromLastRead && hasVoucher" class="checkout-voucher-note checkout-voucher-note--retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
+              <!-- A refused voucher read (R4, 03 §3.4 无权限): the result under the voucher row, its next step support. -->
+              <view v-if="voucherDeniedText" id="checkout-voucher-denied" class="checkout-voucher-note checkout-voucher-note--denied" role="status"><svg class="checkout-voucher-note__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><text class="checkout-voucher-note__text">{{ voucherDeniedText }}</text><NxButton class="checkout-voucher-note__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" :busy="recoverySupportOpening" @click="openRecoverySupport" /></view>
               <view v-if="voucherDetailsOpen && !multiTrialCheckout" class="checkout-voucher-details">
                 <!-- Locked group (03 §3.5 整组暂时不能改选): every row at 50% and one sentence under the group's title saying why. -->
+                <view v-if="!voucherLockedByOrder && voucherChoiceWaitText" id="checkout-voucher-wait" class="checkout-voucher-lock" role="status"><svg class="checkout-voucher-lock__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ voucherChoiceWaitText }}</text></view>
                 <view v-if="voucherLockedByOrder" id="checkout-voucher-lock" class="checkout-voucher-lock"><svg class="checkout-voucher-lock__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg><text>{{ reviewCopy.voucherLocked }}</text></view>
                 <text v-if="voucherMatch" class="checkout-row-description checkout-voucher-match">{{ voucherMatch.def.name }}</text>
-                <view class="checkout-voucher-choices" role="radiogroup" :aria-label="t.promotion.voucher" :aria-describedby="voucherLockedByOrder ? 'checkout-voucher-lock' : undefined">
+                <view class="checkout-voucher-choices" role="radiogroup" :aria-label="t.promotion.voucher" :aria-describedby="voucherLockedByOrder ? 'checkout-voucher-lock' : voucherChoiceWaitText ? 'checkout-voucher-wait' : voucherDeniedText ? 'checkout-voucher-denied' : undefined">
                   <!-- Single-select rows (03 §3.5): the checked row is the one tab stop; arrows move to the other choice and select it; Space/Enter select.
                        Written out (no v-for) so the radio-group keyboard gate sees both members. -->
                   <view class="checkout-voucher-choice" role="radio" data-automatic="true" :aria-checked="voucherAutomatic === true" :aria-disabled="!canChangeVoucher()" :tabindex="canChangeVoucher() && voucherAutomatic === true ? 0 : -1" @click="canChangeVoucher() && selectAutomaticVoucher(true)"
@@ -187,6 +192,8 @@
               <!-- While the original order's external payment is under way, this is the order's amount, not what that payment
                    charges (its total, fees included, lives on the payment itself). -->
               <view class="checkout-fee checkout-fee--total checkout-summary-total" :class="{ 'checkout-fee--noted': trialCheckoutShown }"><text>{{ originalExternalPaying ? t.promotion.total : flowCopy.paymentTotal }}</text><view v-if="trialQuoteLoading" class="checkout-skeleton checkout-skeleton--total" aria-hidden="true" /><CheckoutAmount v-else :value="shownConfirmationTotal" :currency="shownTrialDueBelowCent ? 'USDT' : 'USD'" :precision="reviewPrecision" :below-cent="shownTrialDueBelowCent" /></view>
+              <!-- The amounts above are the last confirmed quote while its refresh fails (R2/R3): one warning line, no button. -->
+              <view v-if="trialUnavailablePrice && retainedTrialReviewQuote" class="checkout-fees-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
               <text v-if="trialCheckoutShown" class="checkout-fees-note">{{ trialCopy.voucherUnavailable }}</text>
             </view>
             <view v-if="trialCreditText" class="checkout-trial-credit" data-testid="checkout-trial-credit">
@@ -755,6 +762,11 @@ const checkoutWalletReadable = computed(() => !remoteApiEnabled
   || app.remoteFleetHasSnapshot || app.remoteWalletReceiptHasSnapshot);
 const walletBalanceHint = computed(() => {
   if (!remoteApiEnabled) return "";
+  // A refused wallet read is a result, not a refresh that will come back by itself (R4).
+  const walletAccess = app.remoteWalletAccess;
+  if (!checkoutWalletReadable.value && walletAccess.status === "denied") {
+    return geoPolicyUserMessage(walletAccess.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
+  }
   if (!checkoutWalletReadable.value) {
     return checkoutWalletRefreshing.value || app.remoteFleetStatus === "idle" || app.remoteFleetStatus === "loading"
       ? t.value.help.loadingMore : t.value.wallet.fundsUnavailableTitle;
@@ -1670,8 +1682,8 @@ const voucherAmountUnknown = computed(() => voucherAuthorityRequired.value && !v
 const voucherAmountFromLastRead = computed(() => voucherAuthorityRequired.value && !voucherAmountUnknown.value
   && voucher.remoteStatus === "error" && !voucher.remoteDenial);
 const voucherWaitNote = computed(() => !voucherPurchaseBlocked.value ? "" : voucher.remoteDenial
-  ? geoPolicyUserMessage(voucher.remoteDenial, t.value.geoPolicy) || t.value.rewards.readDenied
-  : voucher.remoteStatus === "error" ? t.value.store.purchaseEligibilityError : "");
+  ? geoPolicyUserMessage(voucher.remoteDenial, t.value.geoPolicy) || t.value.voucher.deniedTitle
+  : voucher.remoteStatus === "error" ? t.value.voucher.loadRetrying : "");
 const voucherCooling = computed(() => {
   void nowTick.value;
   return Date.now() < voucher.retryNotBefore();
@@ -1711,6 +1723,15 @@ function finishAutomaticVoucherSelection() {
   try { saveVoucherPreference(scope, true); }
   catch { toast.warn(t.value.store.coRecoverOriginalOrder); }
 }
+// Why the voucher choice is locked for now, in words (03 §3.5 整组暂时不能改选): a read cooling down or failed retries by
+// itself; a read still on its way says so; a refusal is the result under the voucher row, not repeated here.
+const voucherChoiceWaitText = computed(() => {
+  const reason = voucherChoiceWaitReason.value;
+  if (!reason || reason === "denied") return "";
+  return reason === "rate-limited" || voucher.remoteStatus === "error" ? t.value.voucher.loadRetrying : t.value.help.loadingMore;
+});
+const voucherDeniedText = computed(() => voucherAuthorityRequired.value && voucher.remoteDenial
+  ? geoPolicyUserMessage(voucher.remoteDenial, t.value.geoPolicy) || t.value.voucher.deniedTitle : "");
 defineExpose({ keepRecoveryOperation, keepRecoveryProduct, keepResumeAllowed, openKeepResume,
   voucherChoiceWaitReason, voucherAmountFromLastRead, voucherAmountUnknown });
 async function selectAutomaticVoucher(enabled:boolean):Promise<void> {
@@ -5929,6 +5950,15 @@ button.checkout-policy-link::after { border:0; }
 .checkout-voucher-choice:active:not([aria-disabled="true"]) { opacity:.85; }
 .checkout-voucher-choice__icon { flex:none; display:grid; place-items:center; width:36px; height:36px; color:var(--v5-ink-3); }
 @media (max-width:374px) { .checkout-voucher-choice { min-height:56px; padding-left:var(--v5-space-4); } .checkout-voucher-choice__icon { width:32px; height:32px; } }
+.checkout-fees-retained { display:flex; align-items:flex-start; gap:8px; padding:var(--v5-space-2) var(--v5-space-4) var(--v5-space-3); color:var(--v5-warning-ink); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
+.checkout-fees-retained > .nx-retained__icon { flex:none; margin-top:2px; }
+.checkout-voucher-note { display:flex; flex-wrap:wrap; align-items:flex-start; gap:4px 8px; padding:0 var(--v5-space-4) var(--v5-space-3) 64px; font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
+.checkout-voucher-note--retained { color:var(--v5-warning-ink); }
+.checkout-voucher-note--retained > .nx-retained__icon, .checkout-voucher-note__icon { flex:none; margin-top:2px; }
+.checkout-voucher-note--denied { color:var(--v5-ink); }
+.checkout-voucher-note--denied > .checkout-voucher-note__icon { color:var(--v5-warning-ink); }
+.checkout-voucher-note__text { flex:1 1 140px; min-width:0; }
+.checkout-voucher-note__link { flex:none; margin-left:auto; }
 .checkout-voucher-lock { display:flex; align-items:flex-start; gap:6px; padding:var(--v5-space-2) var(--v5-space-4) 0 64px; color:var(--v5-ink-3); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .checkout-voucher-lock__icon { flex:none; width:16px; height:16px; margin-top:2px; }
 .checkout-voucher-choice[aria-disabled="true"] { opacity:.5; pointer-events:none; }
