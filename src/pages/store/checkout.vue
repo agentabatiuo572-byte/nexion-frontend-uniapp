@@ -345,7 +345,8 @@
       <!-- The 409 result's one way on (04 §4.0): the original order, or support when its number is not confirmed. -->
       <view v-if="remoteTradeinRecoveryError && !settledResultReplay && !tradeinRefusalView && tradeinConflictView" class="checkout-sticky checkout-sticky--single nx-glass-bar">
         <NxButton v-if="tradeinInputConflict?.orderHref" variant="primary" :label="t.store.coOpenOriginalOrder" @click="navTo(tradeinInputConflict.orderHref)" />
-        <NxButton v-else variant="primary" :label="t.tradein.recoveryContactSupport" :busy="recoverySupportOpening" @click="openRecoverySupport" />
+        <!-- While the original is still being checked the page updates by itself, so support is a secondary way out, not the main action. -->
+        <NxButton v-else :variant="tradeinConflictView.checking ? 'secondary' : 'primary'" :label="t.tradein.recoveryContactSupport" :busy="recoverySupportOpening" @click="openRecoverySupport" />
       </view>
       <!-- No tray while the original order's external payment is under way: nothing to do here, and its USD total would read
            as the external payment's total (P4 card on the page instead). -->
@@ -353,15 +354,15 @@
         <!-- A balance payment still confirming has nothing to press (03 §3.5.2): the tray holds only its status capsule (04 §4.0). -->
         <view v-if="trialProgressOnly" class="nx-tray-status checkout-tray-status" role="status"><text>{{ purchaseCopy.coConfirming }}</text></view>
         <template v-else>
-        <template v-if="multiTrialCheckout">
-          <view v-if="trialTrayWarning" class="nx-tray-note w-full checkout-tray-warning" role="status"><svg class="checkout-tray-warning__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.01" /></svg><text>{{ trialTrayWarning }}</text></view>
-          <text v-if="trialTrayNote" class="nx-tray-note w-full checkout-tray-consequence" :role="trialTrayWarning ? undefined : 'status'">{{ trialTrayNote }}</text>
-        </template>
-        <text v-else-if="trayNotice || trialConversionMode" id="checkout-tray-note" class="nx-tray-note w-full" :role="trayNotice ? 'status' : undefined">{{ trayNotice || purchaseCopy.coTrialNotice }}</text>
-        <!-- An unpaid full-price order for the device now on trial (R13): no total to pay here; the way on is the trial credit. -->
-        <NxButton v-if="ownTrialOrderExit" variant="primary" :label="t.store.buyWithTrialCredit" @click="openOwnTrialPurchase"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
-        <view v-if="!ownTrialOrderExit" class="checkout-sticky-copy nx-tray-copy"><view v-if="trialQuoteLoading || (trialWaitLoading && trialQuoteScreenUnavailable)" class="checkout-skeleton checkout-skeleton--tray" aria-hidden="true" /><CheckoutAmount v-else class="checkout-total" :value="shownConfirmationTotal" :currency="shownTrialDueBelowCent ? 'USDT' : 'USD'" :precision="tradeinQuotePrecision" :below-cent="shownTrialDueBelowCent" /><text class="checkout-product-meta">{{ flowCopy.paymentTotal }}<text v-if="trialPreviousTotal" class="checkout-total-was">{{ trialPreviousTotal }}</text></text></view>
-        <NxButton v-if="!ownTrialOrderExit" variant="primary" :disabled="trayDisabled || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :busy="trayBusy || trialWaitLoading || checkoutWalletRefreshing || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :label="trayLabel" :aria-describedby="!multiTrialCheckout && (trayNotice || trialConversionMode) ? 'checkout-tray-note' : undefined" @click="submitReview" />
+          <template v-if="multiTrialCheckout">
+            <view v-if="trialTrayWarning" class="nx-tray-note w-full checkout-tray-warning" role="status"><svg class="checkout-tray-warning__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.01" /></svg><text>{{ trialTrayWarning }}</text></view>
+            <text v-if="trialTrayNote" class="nx-tray-note w-full checkout-tray-consequence" :role="trialTrayWarning ? undefined : 'status'">{{ trialTrayNote }}</text>
+          </template>
+          <text v-else-if="trayNotice || trialConversionMode" id="checkout-tray-note" class="nx-tray-note w-full" :role="trayNotice ? 'status' : undefined">{{ trayNotice || purchaseCopy.coTrialNotice }}</text>
+          <!-- An unpaid full-price order for the device now on trial (R13): no total to pay here; the way on is the trial credit. -->
+          <NxButton v-if="ownTrialOrderExit" variant="primary" :label="t.store.buyWithTrialCredit" @click="openOwnTrialPurchase"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
+          <view v-if="!ownTrialOrderExit" class="checkout-sticky-copy nx-tray-copy"><view v-if="trialQuoteLoading || (trialWaitLoading && trialQuoteScreenUnavailable)" class="checkout-skeleton checkout-skeleton--tray" aria-hidden="true" /><CheckoutAmount v-else class="checkout-total" :value="shownConfirmationTotal" :currency="shownTrialDueBelowCent ? 'USDT' : 'USD'" :precision="tradeinQuotePrecision" :below-cent="shownTrialDueBelowCent" /><text class="checkout-product-meta">{{ flowCopy.paymentTotal }}<text v-if="trialPreviousTotal" class="checkout-total-was">{{ trialPreviousTotal }}</text></text></view>
+          <NxButton v-if="!ownTrialOrderExit" variant="primary" :disabled="trayDisabled || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :busy="trayBusy || trialWaitLoading || checkoutWalletRefreshing || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :label="trayLabel" :aria-describedby="!multiTrialCheckout && (trayNotice || trialConversionMode) ? 'checkout-tray-note' : voucherPurchaseBlocked && voucherDeniedText ? 'checkout-voucher-denied' : undefined" @click="submitReview" />
         </template>
       </view>
       <!-- D1 (contract P2): back on a checkout whose unpaid original order can still be cancelled stops here and asks. Keeping is
@@ -1745,7 +1746,7 @@ const voucherAmountUnknown = computed(() => voucherAuthorityRequired.value && !v
 const voucherAmountFromLastRead = computed(() => voucherAuthorityRequired.value && !voucherAmountUnknown.value
   && voucher.remoteStatus === "error" && !voucher.remoteDenial);
 const voucherWaitNote = computed(() => !voucherPurchaseBlocked.value ? "" : voucher.remoteDenial
-  ? geoPolicyUserMessage(voucher.remoteDenial, t.value.geoPolicy) || t.value.voucher.deniedTitle
+  ? geoPolicyUserMessage(voucher.remoteDenial, t.value.geoPolicy) || t.value.voucher.deniedNote
   : voucher.remoteStatus === "error" ? t.value.voucher.loadRetrying : "");
 const voucherCooling = computed(() => {
   void nowTick.value;
@@ -1909,7 +1910,7 @@ const tradeinRefusalView = computed(() => {
   const reason = tradeinReviewRefusal.value?.reason;
   if (!reason) return null;
   if (reason === "TRADEIN_SOURCE_NOT_ACTIVE_OR_NOT_OWNED")
-    return { title: flowCopy.value.rejectTradeinBusyTitle, note: flowCopy.value.noCharge, exitLabel: t.value.store.coBrowseOtherDevices, exit: () => void navTo("/pages/me/devices") };
+    return { title: flowCopy.value.rejectTradeinBusyTitle, note: flowCopy.value.noCharge, exitLabel: t.value.store.coChooseOtherDevice, exit: () => void navTo("/pages/me/devices") };
   return { title: reason === "TRADEIN_DISABLED" ? t.value.tradein.errReplaceUnavailable : flowCopy.value.rejectConditionsUnmetTitle,
     note: flowCopy.value.noCharge, exitLabel: t.value.store.coBackToStore, exit: goStore };
 });
@@ -2622,7 +2623,9 @@ const trialCheckoutNotice = computed(() => {
 const trayNotice = computed(() => legacyTrialResume.value ? purchaseCopy.value.coUnfinished
   : multiTrialCheckout.value ? trialCheckoutNotice.value : checkoutTrayBlock.value
     // The original order's current status is not confirmed yet (R2/R3 例外): the disabled pay says why (03 §3.1).
-    || (failedKnownOrderNo.value && !originalOrderReadDenied.value ? flowCopy.value.continueAfterRefresh : "") || voucherWaitNote.value || trialWaitNote.value
+    || (failedKnownOrderNo.value && !originalOrderReadDenied.value ? flowCopy.value.continueAfterRefresh : "")
+    // A voucher refusal already stands above the voucher group (#checkout-voucher-denied): the tray does not repeat it (03 §3.1).
+    || (voucherDeniedText.value ? "" : voucherWaitNote.value) || trialWaitNote.value
     || (trialNeedsTopup.value ? trialTrayWarning.value : ""));
 const trayBusy = computed(() => multiTrialCheckout.value
   ? trialCheckoutWorking.value || (trialReviewStatus.value === "loading" && !trialOriginalLocked.value)

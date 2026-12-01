@@ -197,7 +197,7 @@ const reasonLine = computed(() => !!readDeniedText.value || !!freeTrial.pendingS
 // Only a failed read with nothing to show leaves the result block alone; a reason or status line keeps its state (A09 order).
 const readFailView = computed(() => !reasonLine.value && !activated.value && !claiming.value && stateReadFailed.value);
 // Nothing left to decide once the claim is refused for now: the exit closes the sheet instead of 「我再想想」.
-const dismissLabel = computed(() => activated.value || claimDenied.value ? copy.value.close : t.value.trial.sheetDismissCta);
+const dismissLabel = computed(() => activated.value || claimDenied.value || !!readDeniedText.value ? copy.value.close : t.value.trial.sheetDismissCta);
 const eligibilityNeedsRead = () => ["limited", "transient"].includes(freeTrial.eligibilityAccess.status);
 useAutoRecovery({
   active: () => sheet.open && !claiming.value,
