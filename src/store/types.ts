@@ -443,7 +443,8 @@ export type DepositIntentStatus =
   | "mismatch_review"
   | "late_review"
   | "cancelled"
-  | "return_pending";
+  | "return_pending"
+  | "returned";
 
 /** 入金意向单(VietQR 银行轨专用;入账时生成 DepositRecord 并互相关联)。 */
 export interface DepositIntent {

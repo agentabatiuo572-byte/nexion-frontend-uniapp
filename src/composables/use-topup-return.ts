@@ -159,8 +159,9 @@ export function useTopupReturn() {
   }, { immediate: true, flush: "post" });
   // The interval ticks synchronously when the target becomes available during account binding.
   useVisibleInterval(() => { void nextTick(refreshTrialFunding); }, 10_000, () => !!trialFundingScope.value);
-  watch(() => dep.records.filter(record => record.status === "credited").map(record => record.depositId).join("|"),
-    () => { void refreshTrialFunding(); });
+  watch(() => dep.paymentCreditRevision, (revision, previous) => {
+    if (revision > previous) void refreshTrialFunding();
+  });
   // A wallet read after a detected credit that failed is read again while a top-up page shows, until one succeeds
   // (review N05); the credited toast was already shown once and is not repeated.
   useAutoRecovery({ failed: () => creditWalletPending.value !== null && creditWalletPending.value === app.accountKey,

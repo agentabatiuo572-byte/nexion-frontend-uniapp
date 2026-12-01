@@ -1,22 +1,28 @@
-import { computed, ref, watch } from "vue";
-import { onShow } from "@dcloudio/uni-app";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { onHide, onShow } from "@dcloudio/uni-app";
 import { remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { findResumablePaymentIntent } from "@/lib/hosted-payment";
+import { hasVisiblePullRefresh, registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { useAutoRecovery } from "./use-auto-recovery";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { useDeposits } from "@/store/deposits";
 import { useFx } from "@/store/fx";
 
-/**
- * Whether the bank top-up channel is hidden (the top-up home, and the USDT pages' 改用银行卡支付 or 联系客服). The page
- * reads the bank channel config itself, so a channel turned back on (or another account) shows again.
- */
-export function useBankChannelHidden() {
+export function useBankChannelHidden(route: string, options: {
+  active?: () => boolean;
+  bankMode?: () => boolean;
+  originalIntentNo?: () => string | undefined;
+  selectedIntentNo?: () => string | undefined;
+  additionalPull?: () => Promise<boolean>;
+} = {}) {
   const app = useApp();
   const auth = useAuth();
   const dep = useDeposits();
   const fx = useFx();
+  const shown = ref(false);
   const sessionReady = computed(() => {
     void app.accountBindingEpoch;
     return binarySessionReady({
@@ -24,18 +30,54 @@ export function useBankChannelHidden() {
       appAccountKey: app.accountKey, sessionUserId: sessionVault.read()?.user.userId ?? null,
     });
   });
-  watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([ready]) => { if (ready) void fx.load(); }, { immediate: true });
-  onShow(() => { if (sessionReady.value) void fx.load(); });
-  // Only hide the bank channel once this account's bank orders are read and none can be resumed;
-  // until then (config or orders still loading) the channel stays.
-  // Latched per account binding: later background refreshes briefly report "loading" and must not bring the segment back.
-  // Sync flush: a queued refresh can turn "ready" back into "loading" in the same tick.
-  const bankOrdersReadFor = ref("");
-  const accountBinding = computed(() => `${app.accountKey}:${app.accountBindingEpoch}`);
-  watch([() => dep.remoteReceiptInitialStatus, accountBinding], ([status]) => {
-    if (status === "ready" && dep.currentAccountKey() === app.accountKey) bankOrdersReadFor.value = accountBinding.value;
-  }, { immediate: true, flush: "sync" });
-  const bankOrdersRead = computed(() => bankOrdersReadFor.value === accountBinding.value);
+  const visible = () => shown.value && sessionReady.value && (options.active?.() ?? true);
+  const dispatch = (reauthorize = false) => dep.refreshRemoteVietQrDeposits({
+    visible, reauthorize, intentNo: options.originalIntentNo?.() ?? options.selectedIntentNo?.(),
+  });
+
+  async function refreshPayments(pull = false): Promise<boolean> {
+    const original = options.originalIntentNo?.();
+    const selected = options.selectedIntentNo?.();
+    const denied = !!dep.paymentDenial;
+    if (original) dep.requireRemoteVietQrIntentCheck(original);
+    const result = await dispatch(true);
+    if (result !== "confirmed" || !visible()) return false;
+    const detailNo = original ?? (selected && dep.paymentDetailFailures.has(selected) ? selected : undefined);
+    if (!detailNo || (denied && dep.canUseRemoteVietQrPayment(detailNo) && dep.remoteVietQrDetail(detailNo))) return true;
+    if (!pull && !original) return true;
+    return await dep.refreshRemoteVietQrIntent(detailNo, visible, true) === "confirmed";
+  }
+
+  let release = () => {};
+  onShow(() => { shown.value = true; });
+  const hide = () => { shown.value = false; release(); };
+  onHide(hide);
+  onBeforeUnmount(hide);
+  watch([visible, () => app.accountBindingEpoch], ([active]) => {
+    release();
+    if (!active || !remoteApiEnabled) return;
+    release = registerActivePageRefresh(async () => {
+      const [payment, additional] = await Promise.all([refreshPayments(true), options.additionalPull?.()]);
+      if (!payment || additional === false) throw new Error("VIETQR_TOPUP_READ_FAILED");
+    }, route);
+  }, { flush: "post" });
+  watch([visible, foregroundReadAllowed, () => app.accountBindingEpoch], ([active, allowed]) => {
+    if (!active || !allowed || !remoteApiEnabled) return;
+    void fx.load();
+    void refreshPayments();
+  }, { immediate: true, flush: "post" });
+  useAutoRecovery({
+    active: visible,
+    failed: () => !!dep.paymentListFailure && !dep.paymentDenial && !dep.paymentListReading,
+    retry: () => dispatch(),
+    retryNotBefore: () => dep.paymentListFailure?.retryAt ?? 0,
+    repeatMs: 30_000,
+    repeatWhile: () => !hasVisiblePullRefresh() || !!options.bankMode?.()
+      && (!!options.originalIntentNo?.() || dep.hasPendingRemoteVietQrWork()),
+    pullManagedByPage: true,
+  });
+  const bankOrdersRead = computed(() => dep.currentAccountKey() === app.accountKey
+    && dep.paymentListSuccessRevision > 0 && dep.canUseRemoteVietQrPayment());
   const bankHidden = computed(() => remoteApiEnabled
     ? fx.configReady && !fx.vietQrEnabled && bankOrdersRead.value && !findResumablePaymentIntent(dep.intents)
     : !dep.bankRailAvailable);

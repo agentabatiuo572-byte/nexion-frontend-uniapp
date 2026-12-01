@@ -15,7 +15,7 @@
         <view class="trd-sk__b" style="width: 40px; height: 40px; border-radius: 12px" /><view class="trd-sk__main"><view class="trd-sk__b" style="width: 96px; height: 14px" /><view class="trd-sk__b" style="width: 168px; height: 12px; margin-top: 8px" /></view><view class="trd-sk__b" style="width: 56px; height: 16px" />
       </view>
       <!-- A failed history read is unknown, not empty: 「—」 that recovers on its own (03 §3.4, §3.5.2). -->
-      <text v-else-if="unknown" class="trd-unknown">—</text>
+      <text v-else-if="bankDenialMessage || unknown" class="trd-unknown">{{ bankDenialMessage || "—" }}</text>
       <view v-else-if="empty" class="trd-empty" role="status">
         <NxIconTile tone="muted" size="m"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7" /></svg></NxIconTile>
         <text class="trd-empty__t">{{ t.topupChrome.noDepositsYet }}</text>
@@ -32,6 +32,8 @@ import DepositRecordRow from "@/components/me/deposit-record-row.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { cregisDepositApi, fundsServerEnabled, sessionVault } from "@/api/runtime";
 import { binarySessionReady } from "@/lib/binary-session-ready";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { navTo } from "@/lib/route";
 import { isTransientReadFailure } from "@/lib/remote-read-failure";
 import { chainDepositRecords, type DepositListRecord } from "@/lib/deposit-records";
 import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
@@ -91,19 +93,10 @@ async function refreshChain(): Promise<void> {
     if (current()) chainReading.value = false;
   }
 }
-// ── Bank history (the deposits store's own read of this account's bank top-ups) ──
-async function refreshBank(): Promise<void> {
-  if (fundsServerEnabled && sessionReady.value && dep.currentAccountKey() === app.accountKey
-      && dep.remoteReceiptInitialStatus !== "loading") await dep.refreshRemoteVietQrDeposits();
-}
 useAutoRecovery({
   failed: () => fundsServerEnabled && sessionReady.value && !chainReading.value && chainFailed.value,
   retry: refreshChain,
   repeatMs: 30_000,
-});
-useAutoRecovery({
-  failed: () => fundsServerEnabled && sessionReady.value && dep.remoteReceiptInitialStatus === "error",
-  retry: refreshBank,
 });
 watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([ready]) => {
   if (!fundsServerEnabled) return;
@@ -113,7 +106,7 @@ watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([rea
   chainRecords.value = [];
   chainLoaded.value = false;
   chainFailed.value = false;
-  if (ready) { void refreshChain(); void refreshBank(); }
+  if (ready) void refreshChain();
 }, { immediate: true, flush: "sync" });
 onMounted(() => {
   if (fundsServerEnabled) pollTimer = setInterval(() => {
@@ -123,7 +116,7 @@ onMounted(() => {
 });
 onShow(() => {
   pageVisible = true;
-  if (fundsServerEnabled) { void refreshChain(); void refreshBank(); }
+  if (fundsServerEnabled) void refreshChain();
 });
 onHide(() => {
   pageVisible = false;
@@ -137,22 +130,22 @@ onUnmounted(() => {
 });
 
 // ── One list: on-chain rows and this account's bank rows, newest first ──
-const bankStatus = computed(() => {
-  if (!fundsServerEnabled) return "ready";
-  return sessionReady.value && dep.currentAccountKey() === app.accountKey ? dep.remoteReceiptInitialStatus : "idle";
-});
+const bankDenialMessage = computed(() => sessionReady.value && dep.paymentDenial
+  ? geoPolicyUserMessage(dep.paymentDenial.cause, t.value.geoPolicy) ?? t.value.rewards.readDenied : "");
+const bankRetained = computed(() => dep.paymentListConfirmedAt !== null && !!dep.paymentListFailure);
+defineExpose({ bankRetained, bankDenialMessage, openBankSupport: () => navTo("/pages/support/messages") });
 const rows = computed<DepositListRecord[]>(() => {
   if (!fundsServerEnabled) return dep.records.filter((row) => isVisibleUsdtNetwork(row.channel)).sort((a, b) => b.createdAt - a.createdAt);
   if (!sessionReady.value) return [];
   const bank = dep.currentAccountKey() === app.accountKey ? dep.records.filter((row) => row.channel === "bank-vietqr") : [];
   return [...chainRecords.value, ...bank].sort((a, b) => b.createdAt - a.createdAt);
 });
-const loading = computed(() => bankStatus.value === "idle" || bankStatus.value === "loading"
-  || (fundsServerEnabled && !chainLoaded.value && !chainFailed.value));
-// No row to show, nothing still loading, and a history read failed: the list is unknown, not empty.
+const bankUnknown = computed(() => fundsServerEnabled && dep.paymentListConfirmedAt === null);
+const loading = computed(() => !bankDenialMessage.value
+  && (bankUnknown.value && !dep.paymentListFailure || fundsServerEnabled && !chainLoaded.value && !chainFailed.value));
 const unknown = computed(() => rows.value.length === 0 && !loading.value
-  && (bankStatus.value === "error" || (fundsServerEnabled && !chainLoaded.value && chainFailed.value)));
-const empty = computed(() => rows.value.length === 0 && !loading.value && !unknown.value);
+  && (bankUnknown.value || fundsServerEnabled && !chainLoaded.value && chainFailed.value));
+const empty = computed(() => rows.value.length === 0 && !loading.value && !unknown.value && !bankDenialMessage.value);
 </script>
 
 <style scoped>
