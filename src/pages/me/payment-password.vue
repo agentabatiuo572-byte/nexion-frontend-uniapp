@@ -332,7 +332,7 @@ onMounted(() => { if (typeof document !== "undefined") document.addEventListener
 onUnmounted(() => { clear(); unsubscribe?.(); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", visibility); });
 </script>
 <style scoped>
-.payment-pin-page { padding: var(--v5-space-4) var(--v5-space-5) calc(var(--v5-space-6) + var(--v5-space-1) + env(safe-area-inset-bottom)); max-width: 480px; margin: 0 auto; color: var(--v5-ink); }
+.payment-pin-page { box-sizing: border-box; width: 100%; padding: var(--v5-space-4) var(--v5-space-5) calc(var(--v5-space-6) + var(--v5-space-1) + env(safe-area-inset-bottom)); max-width: 480px; margin: 0 auto; color: var(--v5-ink); }
 .payment-pin-page__note { display: block; font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-2); line-height: 1.65; margin-bottom: var(--v5-space-4); }
 /* Whole page unreadable (03 §3.4): one centred sentence (empty-state line, 10 §10.1: 13/18, ink-3) and the one reload. */
 /* Step screen: progress, heading (overview title role), one 4px-close hint, then the six digits. */
