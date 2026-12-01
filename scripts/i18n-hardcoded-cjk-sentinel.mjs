@@ -69,7 +69,7 @@ const VALUE_EXEMPTIONS = [
     id: "published-pro-tagline-source-token",
     why: "已发布商品中文标语只在此处与服务端原值精确比对；用户看到的是按 locale 选取的英文、越文或服务端中文",
     files: ["src/lib/product-copy.ts"],
-    strip: (line) => line.replace(/^(\s*const PRO_PUBLISHED_TAGLINE = )("中端主力·AI 推理 \+ 挖掘")(\s*;\s*)$/, (_m, prefix, _value, suffix) => `${prefix}""${suffix}`),
+    strip: (line) => line.replace(/^(\s*const PRO_PUBLISHED_TAGLINE = )("全托管设备")(\s*;\s*)$/, (_m, prefix, _value, suffix) => `${prefix}""${suffix}`),
   },
   {
     id: "virginia-datacenter-source-token",
@@ -123,6 +123,12 @@ const VALUE_EXEMPTIONS = [
       line.replace(/(["'])([^"']*)\1/g, (m, q, inner) =>
         LEGACY_CONFIG_TOKENS.includes(inner) ? `${q}${q}` : m
       ),
+  },
+  {
+    id: "support-link-default-body-token",
+    why: "后端给无正文 LINK 消息填的默认正文，只在此处严格比对以按无正文显示；展示文案从多语言词典读取，授权范围限于该比较字面量",
+    files: ["src/lib/support-link-body.ts"],
+    strip: (line) => line.replace(/^(\s*return !text \|\| text === )"打开链接"(;\s*)$/, (_m, prefix, suffix) => `${prefix}""${suffix}`),
   },
   {
     id: "support-idle-close-source-token",
