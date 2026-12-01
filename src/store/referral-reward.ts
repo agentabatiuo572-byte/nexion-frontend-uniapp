@@ -26,13 +26,13 @@ export const useReferralReward = defineStore("referralReward", () => {
   let inFlight: { account: RemoteAccountRequest; limit: number; promise: Promise<boolean> } | null = null;
 
   function ensure(limit = 10): Promise<boolean> {
-    if (!protectedReadReady(accountScope.accountKey()) || Date.now() < retryNotBefore(limit)) return Promise.resolve(false);
+    if (codeReadDenied.value || !protectedReadReady(accountScope.accountKey()) || Date.now() < retryNotBefore(limit)) return Promise.resolve(false);
     return runPassiveTabRead("referral-reward", () => inFlight && inFlight.limit === limit && accountScope.isCurrent(inFlight.account)
       ? inFlight.promise : refresh(limit), [accountScope.snapshot(), limit]);
   }
 
-  function refresh(limit = 10): Promise<boolean> {
-    if (!protectedReadReady(accountScope.accountKey()) || environmentInvalidated || Date.now() < retryNotBefore(limit)) return Promise.resolve(false);
+  function refresh(limit = 10, allowDenied = false): Promise<boolean> {
+    if (codeReadDenied.value && !allowDenied || !protectedReadReady(accountScope.accountKey()) || environmentInvalidated || Date.now() < retryNotBefore(limit)) return Promise.resolve(false);
     if (inFlight && inFlight.limit === limit && accountScope.isCurrent(inFlight.account)) {
       return inFlight.promise;
     }
@@ -75,11 +75,12 @@ export const useReferralReward = defineStore("referralReward", () => {
       return true;
     } catch (cause) {
       if (generation === refreshGeneration && accountScope.isCurrent(request)) {
-        rateLimited.value = isHttpReadRateLimit(cause);
-        transientFailure.value = isTransientReadFailure(cause);
+        const denied = isReadAuthorizationDenial(cause);
+        if (denied) codeReadDenied.value = true;
+        rateLimited.value = !codeReadDenied.value && isHttpReadRateLimit(cause);
+        transientFailure.value = !codeReadDenied.value && isTransientReadFailure(cause);
         if (!transientFailure.value) { snapshot.value = null; invalidateTabSnapshots(["referral"], snapshotWrite); }
-        if (isReadAuthorizationDenial(cause)) codeReadDenied.value = true;
-        error.value = cause instanceof Error ? cause.message : "REFERRAL_REWARD_LOAD_FAILED";
+        if (denied || !codeReadDenied.value) error.value = cause instanceof Error ? cause.message : "REFERRAL_REWARD_LOAD_FAILED";
       } else if (generation === refreshGeneration) {
         snapshot.value = null;
         error.value = null;
@@ -103,7 +104,7 @@ export const useReferralReward = defineStore("referralReward", () => {
 
     transientFailure.value = false;
     refreshGeneration += 1; inFlight = null; snapshot.value = null; loading.value = false;
-    if (Date.now() >= retryNotBefore()) { error.value = null; rateLimited.value = false; }
+    if (!codeReadDenied.value && Date.now() >= retryNotBefore()) { error.value = null; rateLimited.value = false; }
   }
 
   function bindAccount(accountKey: string) {
@@ -119,5 +120,6 @@ export const useReferralReward = defineStore("referralReward", () => {
     error.value = null;
     void refresh();
   }
-  return { snapshot, referralCode, loading, error, codeReadDenied, rateLimited, transientFailure, retryNotBefore, refresh, ensure, invalidateReadOwner, bindAccount };
+  const recoverRead = () => refresh(10, true);
+  return { snapshot, referralCode, loading, error, codeReadDenied, rateLimited, transientFailure, retryNotBefore, refresh, recoverRead, ensure, invalidateReadOwner, bindAccount };
 });

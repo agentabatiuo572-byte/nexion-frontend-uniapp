@@ -692,12 +692,14 @@ onShow(() => { pageVisible.value = true; void load(true); });
 onHide(() => { pageVisible.value = false; fence.invalidate(); reading.value = false; referralGeneration++; referralReading = false; termsOpen.value = false; });
 watch(inviteSourceActive, active => {
   if (!active) return;
-  void inviteRewards.ensure();
+  void (inviteRewards.codeReadDenied ? inviteRewards.recoverRead() : inviteRewards.ensure());
   void inviteConfig.ensureLoaded();
 });
 useAutoRecovery({
-  active: inviteSourceActive, failed: () => !!inviteRewards.error && !inviteRewards.loading,
-  retry: () => inviteRewards.refresh(), retryNotBefore: () => inviteRewards.retryNotBefore(), repeatMs: 30_000,
+  active: inviteSourceActive, failed: () => !!inviteRewards.error && !inviteRewards.loading && !inviteRewards.codeReadDenied,
+  denied: () => inviteRewards.codeReadDenied,
+  retry: () => inviteRewards.refresh(), retryOnPullOrReconnect: inviteRewards.recoverRead,
+  retryNotBefore: () => inviteRewards.retryNotBefore(), repeatMs: 30_000,
 });
 useAutoRecovery({
   active: inviteSourceActive, failed: () => inviteConfig.configStatus === 'failed' && !inviteConfig.loading,
@@ -706,7 +708,7 @@ useAutoRecovery({
 useAutoRecovery({ failed: () => remoteApiEnabled && kind.value === 'referral' && referralFailed.value, retry: loadReferral, retryNotBefore: () => referralRetryAt });
 onBeforeUnmount(() => { pageVisible.value = false; fence.invalidate(); if (ticker !== null) clearInterval(ticker); if (boundary !== null) clearTimeout(boundary); });
 useAutoRecovery({
-  failed: () => remoteApiEnabled && !!activityId && status.value === 'error' && !detailDenial.value,
+  failed: () => remoteApiEnabled && status.value === 'error' && !!activityId && !detailDenial.value,
   denied: () => !!detailDenial.value,
   retry: () => load(), retryOnPullOrReconnect: () => load(true), retryNotBefore: () => detailRetryAt.value,
 });
