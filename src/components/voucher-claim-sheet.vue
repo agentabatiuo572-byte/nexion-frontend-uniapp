@@ -64,7 +64,7 @@
 <script setup lang="ts">
 import { formatDisplayDate } from "@/lib/display-date";
 import { formatAmount } from "@/lib/amount-display";
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import { useVoucherClaimSheet } from "@/store/voucher-claim-sheet";
 import { useVoucher } from "@/store/voucher";
 import { isSingleSkuVoucher, listVouchers, type VoucherDef } from "@/mock/vouchers";
@@ -82,6 +82,9 @@ import NxIcon from "@/components/ui/nx-icon.vue";
 const sheet = useVoucherClaimSheet();
 const voucher = useVoucher();
 const t = useT();
+watch(() => voucher.remoteDenial, denial => {
+  if (denial && sheet.open) sheet.hide();
+}, { immediate: true, flush: 'sync' });
 
 // Showable = claimable (unclaimed) ∪ claimed-unused (ready to use), in stable
 // catalog order so a card never jumps position when its CTA flips claim→use.
@@ -142,7 +145,7 @@ async function onClaim(v: VoucherDef) {
   }
 }
 function onUse(v: VoucherDef) {
-  if (voucherTargetRestriction(v)) return;
+  if (voucher.remoteDenial || voucherTargetRestriction(v)) return;
   sheet.hide();
   if (isSingleSkuVoucher(v)) {
     // navTo() per project convention (maps /store/detail → /pages/store/detail).

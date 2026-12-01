@@ -143,6 +143,11 @@ const availableCount = computed(() => claimedVouchers.value?.filter(row => !vouc
 const lastExpiredCount = ref<number | null>(null);
 watch(remoteExpiredCount, (value) => { if (value !== null) lastExpiredCount.value = value; }, { immediate: true });
 const expiredCount = computed(() => remoteExpiredCount.value ?? lastExpiredCount.value);
+watch(() => voucher.remoteDenial, denial => {
+  if (!denial) return;
+  lastClaimedVouchers.value = null;
+  lastExpiredCount.value = null;
+}, { immediate: true, flush: "sync" });
 
 // Reward totals per symbol — same reward-family predicate as the dot and
 // the L2 records (bills.ts isRewardBill, single source).

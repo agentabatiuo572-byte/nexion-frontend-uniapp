@@ -77,9 +77,9 @@
         <view
           v-else
           class="w-full inline-flex items-center justify-center"
-          :class="{ 'active:opacity-85': !purchasing }"
+          :class="{ 'active:opacity-85': !submitDisabled }"
           role="button" tabindex="0"
-          :aria-disabled="purchasing ? 'true' : 'false'"
+          :aria-disabled="submitDisabled ? 'true' : 'false'"
           :style="submitStyle"
           @click="handlePurchase"
         >
@@ -161,6 +161,12 @@ watch(showSuccess, async (open) => {
  * 所有创世购买永久锁死。复位交给 finally + 下面的 open watcher 兜底。
  */
 const purchasing = ref(false);
+const submitDisabled = computed(() => purchasing.value
+  || remoteApiEnabled && (!gate.value.eligible || qty.value > gate.value.capRemaining));
+const eligibilityWaitReason = computed(() => !remoteApiEnabled || gate.value.eligible ? ''
+  : geoPolicyUserMessage(genesis.remoteEligibilityDenial, t.value.geoPolicy)
+    || (genesis.remoteEligibilityDenial ? t.value.rewards.readDenied : gate.value.reasons[0] ?? 'GENESIS_ELIGIBILITY_UNAVAILABLE'));
+defineExpose({ eligibilityWaitReason });
 
 /** 半屏是否已被阻断(市场关闭 / 熔断 / 配置未知)。**售罄与预售不在此列** ——
  *  半屏只在可购买时才被打开,那两态由调用方拦在门外;这里管的是「开着的时候翻脸」。 */
@@ -205,7 +211,7 @@ function emitClose() {
 }
 
 async function handlePurchase() {
-  if (purchasing.value) return;
+  if (submitDisabled.value) return;
   if (sheetBlocked.value) {
     toast.error(sheetBlockText.value, t.value.genesis.marketClosed.holdingsSafe);
     return;
@@ -438,9 +444,9 @@ const submitStyle = computed<CSSProperties>(() => ({
   padding: "0 28px",
   borderRadius: "999px",
   gap: "8px",
-  background: purchasing.value ? "var(--v5-surface-2)" : "var(--v5-brand)",
-  boxShadow: purchasing.value ? "none" : "var(--v5-spotlight-brand)",
-  color: purchasing.value ? "var(--v5-ink-4)" : "var(--v5-on-brand)",
+  background: submitDisabled.value ? "var(--v5-surface-2)" : "var(--v5-brand)",
+  boxShadow: submitDisabled.value ? "none" : "var(--v5-spotlight-brand)",
+  color: submitDisabled.value ? "var(--v5-ink-4)" : "var(--v5-on-brand)",
   fontFamily: "var(--font-v5)",
   fontWeight: 500,
   fontSize: "var(--ui-type-button)",

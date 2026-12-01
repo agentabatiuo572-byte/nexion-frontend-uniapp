@@ -49,7 +49,7 @@ export function useGenesisEligibility(): UseGenesisEligibilityResult {
   return { gate, eligible, gatesSecondary };
 }
 
-export function useGenesisEligibilityRecovery() {
+export function useGenesisEligibilityRecovery(pullBlocked?: () => boolean) {
   const genesis = useGenesis();
   const denied = () => !!genesis.remoteEligibilityDenial;
   const recover = () => genesis.refreshEligibility(true);
@@ -58,6 +58,8 @@ export function useGenesisEligibilityRecovery() {
     retry: () => genesis.refreshEligibility(),
     retryNotBefore: genesis.eligibilityRetryNotBefore,
     eventRead: true,
+    repeatMs: pullBlocked ? 30_000 : undefined,
+    repeatWhile: pullBlocked,
   });
   let visible = false;
   let release = () => {};

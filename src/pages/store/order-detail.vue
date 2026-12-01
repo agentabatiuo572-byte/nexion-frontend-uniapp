@@ -22,7 +22,7 @@
            one 重新加载 sits under it with its cooldown reason (03 §3.1 禁用). -->
       <view v-if="deniedReceipt" class="order-denied-paid">
         <NxResultHead id="order-denied-result" tone="success" :title="deniedReceipt.paymentMethod === 'VOUCHER' ? pendingCopy.voucherSettledTitle : pendingCopy.paidDeniedTitle" :description="deniedDataMessage">
-          <view class="order-denied-paid__amount"><text class="order-denied-paid__label">{{ pendingCopy.paidAmount }}</text><CheckoutAmount class="order-denied-paid__value" :value="deniedReceipt.amountUsdt" currency="USDT" precision="full" /></view>
+          <view class="order-denied-paid__amount"><text class="order-denied-paid__label">{{ pendingCopy.paidAmount }}</text><CheckoutAmount class="order-denied-paid__value" :value="deniedReceipt.amount" :currency="deniedReceipt.currency" precision="full" /></view>
         </NxResultHead>
         <view class="order-denied-paid__actions">
           <NxButton variant="text" size="small" :label="t.ui.reload" :busy="remoteOrderRefreshing" :disabled="detailReloadCooling" :aria-describedby="detailReloadCooling ? 'order-denied-result' : undefined" @click="reloadDetail" />
@@ -196,7 +196,7 @@
           <NxButton v-else-if="remoteApiEnabled && (!paymentExpired || externalPayment)" class="order-hero__pay" data-testid="order-continue-payment" variant="primary"
             :label="t.orders.paymentInProgressContinue + ' · ' + paymentCopy.payable + ' ' + formatCheckoutReviewAmount(commerceOrderAmount(order).value, commerceOrderAmount(order).currency, { unit: true })"
             :busy-label="pendingPaymentChecking || trialOrderWaitReason === 'loading' ? pendingCopy.checking : undefined" :busy="pendingPaymentChecking || payingFromWallet || trialOrderWaitReason === 'loading'"
-            :disabled="trialOrderWaitReason === 'failed' || !detailPaymentReadAuthorized || (!!orderCommandDenial && !externalPayment)" :aria-describedby="orderReadFailed ? 'order-read-wait-note' : trialOrderWaitNote ? 'order-trial-wait-note' : undefined"
+            :disabled="trialOrderWaitReason === 'failed' || !detailPaymentReadAuthorized || walletCommandBlocksPayment" :aria-describedby="orderReadFailed ? 'order-read-wait-note' : trialOrderWaitNote ? 'order-trial-wait-note' : undefined"
             @click="requestPendingPayment()"><text>{{ t.orders.paymentInProgressContinue }}</text></NxButton>
         </template>
         <template v-else-if="needsRecovery">
@@ -687,11 +687,15 @@ const detailDenialMessage = computed(() => {
   const cause = remoteOrderDenied.value;
   return cause ? geoPolicyUserMessage(cause, t.value.geoPolicy) || t.value.rewards.readDenied : "";
 });
-// D16: the wallet debit uses amountUsdt (paidTotalUsdt rounds the receipt for display). A zero-amount voucher receipt for
-// this order is the same kind of result: covered in full, paid 0, no wallet debit (B07, AppOrderCommandService).
+// Wallet and voucher receipts give the exact debit, including a valid zero for vouchers.
 const deniedReceipt = computed(() => {
   const receipt = paymentResultReceipt.value;
-  return remoteOrderDenied.value && (receipt?.paymentMethod === "WALLET" || receipt?.paymentMethod === "VOUCHER") ? receipt : null;
+  if (!remoteOrderDenied.value || !receipt) return null;
+  return {
+    paymentMethod: receipt.paymentMethod,
+    amount: receipt.paymentMethod === 'WALLET' || receipt.paymentMethod === 'VOUCHER' ? receipt.amountUsdt : receipt.paidTotalUsdt,
+    currency: receipt.paymentMethod === 'HDPAY_BANK' ? 'USD' as const : 'USDT' as const,
+  };
 });
 const deniedDataMessage = computed(() => geoPolicyUserMessage(remoteOrderDenied.value, t.value.geoPolicy) || pendingCopy.value.orderDataDenied);
 const showTrialResult = computed({
@@ -742,6 +746,11 @@ const orderAction = ref<PendingOrderAction|null>(null);
 const orderCommandUnavailable = ref(false);
 const orderCommandDenial = shallowRef<unknown>();
 const orderCommandDenialMessage = computed(() => geoPolicyUserMessage(orderCommandDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied);
+const walletCommandBlocksPayment = computed(() => !externalPayment.value && (!!orderCommandDenial.value
+  || orderCommandUnavailable.value || orderAction.value?.kind === 'pay' && !resumePaymentAllowed.value));
+const walletCommandWaitReason = computed(() => !walletCommandBlocksPayment.value ? ''
+  : orderCommandDenial.value ? orderCommandDenialMessage.value : recoveryCopy.value.paymentPending);
+defineExpose({ walletCommandWaitReason });
 const orderCommandRetryAt = () => orderAction.value?.kind === 'pay'
   ? paymentCommandRetryNotBefore(apiClient, 'order-pay', orderAction.value.key) : 0;
 const orderCommandQuerying = ref(false);
@@ -814,7 +823,7 @@ const stopPurchaseRelease = onPurchaseRecordReleased((accountKey, key) => {
     if (detailMounted && accountKey === orders.currentAccountKey() && orderAction.value?.key === key) restoreOrderAction();
   });
 });
-async function recoverOrderAction(retryCancel=false, justRead=false, recoverDenied=false):Promise<void> {
+async function recoverOrderAction(retryCancel=false, justRead=false, recoverDenied=false, confirmedOrder?: Order):Promise<void> {
   if (!canReadDetail() || remoteOrderDenied.value || remoteOrderTransient.value || remoteOrderAsOf.value === null
       || orderCommandQuerying.value || orderCommandReading.value || payingFromWallet.value || cancellingOrder.value) return;
   if (orderCommandDenial.value && !recoverDenied || Date.now() < orderCommandRetryAt()) return;
@@ -866,10 +875,10 @@ async function recoverOrderAction(retryCancel=false, justRead=false, recoverDeni
         if (receipt.orderNo!==action.orderNo||receipt.amountUsdt!==action.amount) throw new Error('PAYMENT_COMMAND_RECEIPT_MISMATCH');
         markOrderActionPaid(accountKey,action.orderNo,receipt);walletPaymentConfirmed.value=true;
         orderAction.value=readOrderAction(accountKey,action.orderNo);
+        confirmedPaymentReceipt.value = receipt;
         if (receipt.paymentMethod==='WALLET') {
           if (receipt.walletBalanceAfterUsdt===null || !app.adoptCommerceWallet(receipt.walletBalanceAfterUsdt,receiptScope))
             throw new Error('PAYMENT_COMMAND_WALLET_UNAVAILABLE');
-          confirmedPaymentReceipt.value = receipt;
         }
       } else if (result.status==='REJECTED') {
         resumePaymentAllowed.value=false;
@@ -881,9 +890,10 @@ async function recoverOrderAction(retryCancel=false, justRead=false, recoverDeni
         if (current()) orderAction.value=readOrderAction(accountKey,action.orderNo);
         return;
       } else if (result.status==='NOT_SEEN'&&result.canResumeSameKey) {
-        if (!justRead || retryCancel) await refreshOrder();
+        if (!confirmedOrder && (!justRead || retryCancel)) await refreshOrder();
+        const original = confirmedOrder ?? liveOrder.value;
         if (current()) resumePaymentAllowed.value=!remoteOrderError.value&&!remoteOrderRefreshing.value
-          &&liveOrder.value?.status==='placed'&&liveOrder.value.total===action.amount;
+          &&original?.id===action.orderNo&&original.status==='placed'&&original.total===action.amount;
         return;
       } else { resumePaymentAllowed.value=false;return; }
     }
@@ -1242,7 +1252,7 @@ async function requestPendingPayment(confirmedRead: false | (() => boolean) = fa
   });
   if (confirmedRead && !confirmedRead()) return;
   if (!remoteApiEnabled || !detailVisible.value || !detailPaymentReadAuthorized.value
-    || orderCommandDenial.value && !externalPayment.value
+    || walletCommandBlocksPayment.value
     || pendingPaymentChecking.value || payingFromWallet.value || cancellingOrder.value || orderCommandQuerying.value || orderCommandReading.value) return;
   if (source === 'tray' && canResumeWalletPayment.value) {
     await handleWalletPayment();
@@ -1291,7 +1301,7 @@ async function requestPendingPayment(confirmedRead: false | (() => boolean) = fa
       return;
     }
     if ((orderAction.value || orderCommandUnavailable.value) && !externalPayment.value) {
-      await recoverOrderAction(false);
+      await recoverOrderAction(false, false, false, original);
       if (!current() || orderCommandUnavailable.value || orderAction.value
           && !(orderAction.value.paymentMethod === 'WALLET' && resumePaymentAllowed.value)) return;
       if (!liveOrder.value) throw new Error('ORDER_READ_UNAVAILABLE');

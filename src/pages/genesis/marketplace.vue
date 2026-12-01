@@ -92,7 +92,7 @@
             </scroll-view>
 
             <view class="grid grid-cols-2" style="gap: var(--ui-space-row-y)">
-              <ListingCard v-for="l in sortedListings" :key="l.tokenId" :l="l" :disabled="secondaryBlock !== null || buyPending || !marketplaceCommandsReady || !!genesis.remoteEligibilityDenial" @buy="handleBuy(l)" />
+              <ListingCard v-for="l in sortedListings" :key="l.tokenId" :l="l" :disabled="secondaryBlock !== null || buyPending || !marketplaceCommandsReady || !!eligibilityDenialText" @buy="handleBuy(l)" />
             </view>
           </template>
           <!-- 一条挂单都没有 ——《06 缺省页规范》禁空容器/白屏。排序 pill 一并撤:
@@ -318,6 +318,9 @@ onUnmounted(() => {
 });
 const { gate, eligible, gatesSecondary } = useGenesisEligibility();
 useGenesisEligibilityRecovery();
+const eligibilityDenialText = computed(() => genesis.remoteEligibilityDenial
+  ? geoPolicyUserMessage(genesis.remoteEligibilityDenial, t.value.geoPolicy) || t.value.rewards.readDenied : '');
+defineExpose({ eligibilityDenialText });
 const { block, marketClosed, secondaryBlock, blockText } = useGenesisSaleGate();
 const primaryAvailable = computed(() => block.value === null && secondaryBlock.value === null);
 const primaryEntryLabel = computed(() => primaryAvailable.value ? t.value.marketplace.reservePrimary : consumerCopy.value.learn);

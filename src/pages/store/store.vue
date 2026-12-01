@@ -342,13 +342,14 @@ const upgradeBaseDailyRange = computed(() => upgradeBaseProduct.value
   ? productPublishedDailyUsdtRange(upgradeBaseProduct.value) : null);
 const voucherClaimable = computed(() => (remoteApiEnabled ? voucher.presentationClaimable : voucher.claimableVouchers).filter(offer => voucherSupportsSurface(offer, 'store')));
 const voucherOffers = computed(() => remoteApiEnabled
-  ? voucher.remoteStatus === "ready" || voucher.presentationOffers.length ? voucher.presentationOffers.filter(offer => !voucher.presentationClaimable.some(item => item.id === offer.id) || voucherSupportsSurface(offer, 'store'))
+  ? voucher.remoteDenial ? [] : voucher.remoteStatus === "ready" || voucher.presentationOffers.length ? voucher.presentationOffers.filter(offer => !voucher.presentationClaimable.some(item => item.id === offer.id) || voucherSupportsSurface(offer, 'store'))
     : (readTabSnapshot("vouchers") ?? []).map(offer => ({ ...offer, amountUSD: offer.amountUSD ?? undefined, percent: offer.percent ?? undefined, maxDiscountUSD: offer.maxDiscountUSD ?? undefined }))
   : [...new Map([...voucherClaimable.value, ...voucher.claimedUnused].map(offer => [offer.id, offer])).values()]);
 const voucherBenefit = computed(() => voucherBenefitSummary(voucherOffers.value));
-const voucherClaimHint = computed(() => !remoteApiEnabled || voucher.remoteStatus === "ready" || voucher.presentationOffers.length
-  ? voucherClaimable.value.length > 0 : readTabSnapshot("vouchers")?.some(offer => offer.claimableOnStore) ?? false);
+const voucherClaimHint = computed(() => !voucher.remoteDenial && (!remoteApiEnabled || voucher.remoteStatus === "ready" || voucher.presentationOffers.length
+  ? voucherClaimable.value.length > 0 : readTabSnapshot("vouchers")?.some(offer => offer.claimableOnStore) ?? false));
 async function openStoreVouchers() {
+  if (voucher.remoteDenial) return;
   if (remoteApiEnabled && voucher.remoteStatus !== "ready") await voucher.refreshRemote();
   if (voucher.remoteStatus === 'ready' && voucher.claimableVouchers.some(offer => voucherSupportsSurface(offer, 'store'))) voucherClaimSheet.show('store');
   else if (voucherOffers.value.length) navTo('/pages/me/rewards-list?cat=voucher');

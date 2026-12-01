@@ -190,7 +190,8 @@ import { isCurrentNativeTab } from "@/lib/native-tab-navigation";
 import { isStaticReviewRoute } from "@/lib/static-review-routes";
 import { h5DevicePreviewStatusBarHeight } from "@/lib/device-preview";
 import { resolveChassisScrollElement, scrollCurrentTabToTop, scrollNativeCurrentTabToTop } from "@/lib/chassis-scroll";
-import { registerVisiblePullRefresh } from "@/lib/active-page-refresh";
+import { registerPageRecovery, registerVisiblePullRefresh } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { createVoucherPopupScheduler } from "@/lib/voucher-popup-scheduler";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
@@ -585,6 +586,21 @@ import GlassSegments from "@/components/glass-segments.vue";
 
 const chassisHostId = `nx-chassis-host-${getCurrentInstance()!.uid}`;
 const pageVisible = ref(true);
+const voucherReadHost = computed(() => pageVisible.value && props.hostVisible && [
+  "pages/index/index", "pages/store/store", "pages/me/me", "pages/me/rewards", "pages/me/rewards-list",
+].includes(route.value.split("?")[0]));
+function recoverVisibleVoucher() {
+  return voucherReadHost.value && voucher.remoteDenial ? voucher.refreshRemote(true) : Promise.resolve(false);
+}
+watch(voucherReadHost, (visible, _previous, onCleanup) => {
+  if (!visible) return;
+  onCleanup(registerPageRecovery({
+    failed: () => !!voucher.remoteDenial, pending: () => false, retry: recoverVisibleVoucher, quiet: () => false,
+  }));
+}, { immediate: true });
+watch(() => voucherReadHost.value && foregroundReadAllowed(), visible => {
+  if (visible) void recoverVisibleVoucher();
+}, { immediate: true, flush: "post" });
 const canPullRefresh = computed(() => pageVisible.value && props.hostVisible && scrollLocks.value === 0);
 watch(canPullRefresh, (available, _previous, onCleanup) => {
   if (available) onCleanup(registerVisiblePullRefresh());

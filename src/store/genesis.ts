@@ -513,6 +513,14 @@ export const useGenesis = defineStore("genesis", () => {
       .map((holding) => ({ tokenId: tokenIdFor(holding.holdingNo), askPriceUSDT: holding.listingPriceUsdt!, listedAt: holding.listedAt ?? Date.now() }));
   }
 
+  function recheckEligibilityAfterPurchase() {
+    if (remoteEligibilityDenial.value) return;
+    eligibilityRead = null;
+    remoteEligibilityAuthorized.value = false;
+    remoteEligibilityReadFailed.value = true;
+    void refreshEligibility();
+  }
+
   /** A successful mutation response is the canonical committed receipt. Apply
    * both its account facts and supply before any later readback can fail. */
   function applyCommittedPurchaseReceipt(state: GenesisAccountState): void {
@@ -521,6 +529,7 @@ export const useGenesis = defineStore("genesis", () => {
       soldSlots.value = state.series.soldSupply;
     }
     applyAccountState(state);
+    recheckEligibilityAfterPurchase();
     recordOrderReceipt(state, state.billNo, "PRIMARY");
   }
 
@@ -530,7 +539,10 @@ export const useGenesis = defineStore("genesis", () => {
     // holding/listing that the successful command has just confirmed.
     const generation = ++remoteReadGeneration;
     applyAccountState(state);
-    if (operation === "buy") recordOrderReceipt(state, state.tradeOrderNo, "SECONDARY");
+    if (operation === "buy") {
+      recheckEligibilityAfterPurchase();
+      recordOrderReceipt(state, state.tradeOrderNo, "SECONDARY");
+    }
     remotePublicReadState.value = "loading";
     void genesisApi.state(readGenesisPublicSummary).then((publicState) => {
       if (generation === remoteReadGeneration && remoteScopeCurrent(request, runScope)) applyPublicState(publicState);
@@ -988,7 +1000,7 @@ export const useGenesis = defineStore("genesis", () => {
         if (!remoteScopeCurrent(request, runScope) || !reloadCommandJournal()) return { ok: false, cost: 0, reason: "unavailable" as const };
         commandStorageOwned = true;
         try {
-          if (!remoteEligibilityAuthorized.value || !remoteEligibility.value?.eligible)
+          if (!remoteEligibilityAuthorized.value || !remoteEligibility.value?.eligible || n > remoteEligibility.value.remainingCap)
             return { ok: false, cost: 0, reason: "not-eligible" as const };
           const beforePrice = unitPriceUSDT.value;
           const idempotencyKey = purchaseIdempotencyKey(n, tokenIds);

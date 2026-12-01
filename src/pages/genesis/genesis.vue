@@ -135,11 +135,11 @@ onUnmounted(() => {
 const locale = useLocaleStore();
 const remainderCopy = useRemainderUiCopy();
 const { eligible, gate } = useGenesisEligibility();
-useGenesisEligibilityRecovery();
 const { block, marketClosed, secondaryBlock, showUrgency, blockText, preSale, showTime, countdownDays, countdownClock } =
   useGenesisSaleGate();
 
 const sheetOpen = ref(false);
+useGenesisEligibilityRecovery(() => sheetOpen.value);
 const eligSheetOpen = ref(false);
 const eligibilityDenialText = computed(() => genesis.remoteEligibilityDenial
   ? geoPolicyUserMessage(genesis.remoteEligibilityDenial, t.value.geoPolicy) || t.value.rewards.readDenied : null);
