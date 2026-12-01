@@ -249,7 +249,9 @@ function cleanPreview(s: string): string {
 
 function msgText(m: ConvMessage, c: Conversation): string {
   if (m.kind === "IMAGE" && !m.text) return t.value.conversations.image.message;
-  if (m.kind === "LINK" && m.linkTarget && isDefaultLinkBody(m.text)) return linkActionLabel(m.linkTarget.type, t.value.conversations.recommendation);
+  if (m.kind === "LINK" && m.linkTarget && isDefaultLinkBody(m.text)) {
+    return m.targetAvailability === "AVAILABLE" ? linkActionLabel(m.linkTarget.type, t.value.conversations.recommendation) : "";
+  }
   return m.sender === "system" && c.lastMessageKind === "IDLE_TIMEOUT_CLOSE"
     ? localizedIdleClose(m.text, t.value.conversations) ?? m.text : m.text;
 }
@@ -287,7 +289,7 @@ const rows = computed<Row[]>(() => {
     const latestText = idleClose ?? (last && last.ts >= c.lastTs ? msgText(last, c) : isDefaultLinkBody(c.lastMessage) ? "" : c.lastMessage);
     return {
       id: c.id,
-      name: c.ownerAgentId ? c.agentName : remoteApiEnabled && c.type === "advisor" && (c.status === "open" || c.status === "resolved")
+      name: c.ownerAgentId && !isWaitingForAgent(c.agentName) ? c.agentName : remoteApiEnabled && c.type === "advisor" && (c.status === "open" || c.status === "resolved")
         ? convStore.advisorLoading ? t.value.conversations.image.loadingAdvisor
           : convStore.advisorError || !convStore.advisor ? t.value.conversations.image.advisorUnavailable
             : convStore.advisor.assignmentState === "UNBOUND" ? t.value.conversations.image.unassigned
