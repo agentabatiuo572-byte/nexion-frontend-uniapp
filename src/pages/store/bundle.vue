@@ -562,23 +562,21 @@ async function offerBundleWalletTopup(requiredUsdt: number): Promise<void> {
   if (accepted && isCurrentAccountScope(accountScope)) navTo("/pages/me/wallet-topup");
 }
 
-let confirmedBundleOriginal: { accountKey: string; accountEpoch: number; commandKey: string; orderNo: string } | null = null;
-
-function openDeniedLegacyBundle(list: Product[]) {
-  const account = captureAccountScope();
+function openLegacyBundleOriginal(list: Product[]): boolean {
+  const accountKey = orders.currentAccountKey();
   let command: ReturnType<typeof restoreBundleCommand> = null;
   try {
-    const row = readAccountRow<PendingBundleCommands>(BUNDLE_COMMAND_KEY, account.accountKey, true);
+    const row = readAccountRow<PendingBundleCommands>(BUNDLE_COMMAND_KEY, accountKey, true);
     command = restoreBundleCommand(row?.commands?.[bundleFingerprint(list)]);
   } catch { /* The original command remains in storage. */ }
-  const original = confirmedBundleOriginal;
-  if (original && original.accountKey === account.accountKey && original.accountEpoch === account.epoch
-    && command && "command" in command && original.commandKey === command.command.key) {
-    void navTo(`/pages/store/order-detail?id=${encodeURIComponent(original.orderNo)}`);
-    return;
+  if (command && "command" in command && command.command.orderNo) {
+    void navTo(`/pages/store/order-detail?id=${encodeURIComponent(command.command.orderNo)}`);
+    return true;
   }
+  if (!orders.remoteListDenied) return false;
   toast.warn(geoPolicyUserMessage(orders.remoteListDenial, t.value.geoPolicy) || t.value.rewards.readDenied);
   void navTo("/pages/store/orders");
+  return true;
 }
 
 type BundleReviewTarget = "new" | "checkout-original" | "legacy-inline" | "orders" | "storage-error";
@@ -612,9 +610,7 @@ async function openBundleReview(list: Product[], target: BundleReviewTarget): Pr
     return true;
   }
   if (target === "legacy-inline") {
-    if (!orders.remoteListDenied) return false;
-    openDeniedLegacyBundle(list);
-    return true;
+    return openLegacyBundleOriginal(list);
   }
   submitting.value = true;
   try {
@@ -671,7 +667,7 @@ async function onCheckout() {
         return;
       }
       if (orders.remoteListDenied) {
-        openDeniedLegacyBundle(list);
+        openLegacyBundleOriginal(list);
         return;
       }
       const command = acquireBundleCommand(list, accountKey, quotedTotal);
@@ -688,20 +684,21 @@ async function onCheckout() {
         if (!matchesBundleQuote(created, command.productNos, command.expectedAmountUsdt)) {
           throw new ApiError({ kind: "protocol", message: "BUNDLE_QUOTE_RECEIPT_MISMATCH" });
         }
-        confirmedBundleOriginal = { accountKey, accountEpoch: submissionScope.epoch, commandKey: command.key, orderNo: created.orderNo };
+        const commands = readAccountRow<PendingBundleCommands>(BUNDLE_COMMAND_KEY, accountKey, true)?.commands;
+        if (!commands || !writeAccountRow(BUNDLE_COMMAND_KEY, accountKey, {
+          commands: { ...commands, [bundleFingerprint(list)]: { ...command, orderNo: created.orderNo } },
+        })) throw new Error("ACCOUNT_COMMAND_STORAGE_UNAVAILABLE");
         if (readOrderAction(accountKey,created.orderNo)) {
           navTo(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`);
           return;
         }
-        const persisted = await orders.ensureRemoteOrder(created.orderNo, { fresh: true }).catch(cause => {
-          if (!orders.remoteListDenied) throw cause;
-          return undefined;
-        });
+        const lookup = await orders.lookupRemoteOrder(created.orderNo, { fresh: true }).catch(() => null);
         if (!scopeIsCurrent()) return;
-        if (orders.remoteListDenied) {
+        if (!lookup?.isCurrent()) {
           navTo(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`);
           return;
         }
+        const persisted = lookup.order;
         if (!persisted || persisted.total!==created.amountUsdt) throw new Error('BUNDLE_WALLET_PAYMENT_READBACK_MISMATCH');
         if (persisted.status!=='placed') {
           navTo(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`);
@@ -709,7 +706,7 @@ async function onCheckout() {
         }
         let paymentKey:string|null=null;
         const sourceCurrent=orderApi.captureListRead();
-        const paymentCurrent=()=>scopeIsCurrent()&&sourceCurrent()&&bundleFingerprint(products.value)===bundleFingerprint(list)
+        const paymentCurrent=()=>scopeIsCurrent()&&sourceCurrent()&&!orders.remoteListError&&bundleFingerprint(products.value)===bundleFingerprint(list)
           &&normalizeBundleExpectedAmountUsdt(total.value)===command.expectedAmountUsdt
           &&policy.value?.policyVersion===latestPolicy.policyVersion;
         const paid = await executeSelectedPurchase({
@@ -731,7 +728,7 @@ async function onCheckout() {
         if (!paid) return;
         if (!scopeIsCurrent()) return;
         if (paid.orderNo !== created.orderNo) throw new Error("BUNDLE_WALLET_PAYMENT_RECEIPT_INVALID");
-        markOrderActionPaid(accountKey,created.orderNo);
+        markOrderActionPaid(accountKey,created.orderNo,paid);
         if (paid.paymentMethod === "WALLET"
               && (paid.walletBalanceAfterUsdt === null
                 || !app.adoptCommerceWallet(paid.walletBalanceAfterUsdt, walletReceiptScope))) {
@@ -790,6 +787,10 @@ async function onCheckout() {
           toast.warn(t.value.bundle.checkoutOutcomeUnknown);
           if (createdOrderNo) navTo(`/pages/store/order-detail?id=${encodeURIComponent(createdOrderNo)}`);
           else navTo("/pages/store/orders");
+          return;
+        }
+        if (createdOrderNo && apiError.message !== "ORDER_WALLET_INSUFFICIENT") {
+          navTo(`/pages/store/order-detail?id=${encodeURIComponent(createdOrderNo)}`);
           return;
         }
         if (apiError.message === "ACCOUNT_COMMAND_STORAGE_UNAVAILABLE") {

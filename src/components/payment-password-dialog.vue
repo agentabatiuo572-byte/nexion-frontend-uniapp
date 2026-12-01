@@ -102,7 +102,7 @@ useAutoRecovery({
 useAutoRecovery({
   active: () => open.value,
   failed: () => !!ui.context?.readDetailAmounts && ui.context.details?.some(item => item.amount === undefined) === true,
-  retry: pin.recoverDetailAmounts, repeatMs: 30_000,
+  retry: pin.recoverDetailAmounts, retryNotBefore: () => ui.context?.detailAmountsRetryNotBefore?.() ?? 0, repeatMs: 30_000,
 });
 useAutoRecovery({
   failed: () => open.value && ui.stage === "pending" && !!ui.pendingOperation && !ui.busy && !ui.reading,

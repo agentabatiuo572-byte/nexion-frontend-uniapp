@@ -92,7 +92,7 @@
             </scroll-view>
 
             <view class="grid grid-cols-2" style="gap: var(--ui-space-row-y)">
-              <ListingCard v-for="l in sortedListings" :key="l.tokenId" :l="l" :disabled="secondaryBlock !== null || buyPending || !marketplaceCommandsReady" @buy="handleBuy(l)" />
+              <ListingCard v-for="l in sortedListings" :key="l.tokenId" :l="l" :disabled="secondaryBlock !== null || buyPending || !marketplaceCommandsReady || !!genesis.remoteEligibilityDenial" @buy="handleBuy(l)" />
             </view>
           </template>
           <!-- 一条挂单都没有 ——《06 缺省页规范》禁空容器/白屏。排序 pill 一并撤:
@@ -171,7 +171,7 @@ import { genesisConsumerCopyFor } from "./genesis-consumer-copy";
 import { fmt } from "@/i18n/format";
 import { useGenesis, GENESIS_ELIGIBILITY_POLICY } from "@/store/genesis";
 import { useGenesisConfig } from "@/store/genesis-config";
-import { useGenesisEligibility } from "@/composables/use-genesis-eligibility";
+import { useGenesisEligibility, useGenesisEligibilityRecovery } from "@/composables/use-genesis-eligibility";
 import { useGenesisSaleGate } from "@/composables/use-genesis-sale-gate";
 import { toast } from "@/store/ui";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
@@ -317,6 +317,7 @@ onUnmounted(() => {
   stopMarketplaceRevision();
 });
 const { gate, eligible, gatesSecondary } = useGenesisEligibility();
+useGenesisEligibilityRecovery();
 const { block, marketClosed, secondaryBlock, blockText } = useGenesisSaleGate();
 const primaryAvailable = computed(() => block.value === null && secondaryBlock.value === null);
 const primaryEntryLabel = computed(() => primaryAvailable.value ? t.value.marketplace.reservePrimary : consumerCopy.value.learn);
@@ -441,7 +442,7 @@ const mergedActivity = computed<ActivityEvent[]>(() => {
 
 const buyPending = ref(false);
 async function handleBuy(listing: Listing) {
-  if (!marketplaceCommandsReady.value) return;
+  if (!marketplaceCommandsReady.value || genesis.remoteEligibilityDenial) return;
   if (buyPending.value || !marketplacePageVisible) return;
   if (secondaryBlock.value !== null) {
     toast.error(secondaryBlockText.value, secondaryBlockSub.value);
@@ -506,7 +507,7 @@ function goGenesis() {
 /** 资格 sheet 达标态「立即认购」→ 关 sheet 去预售页(资格已解锁,留本页承接亦可)。 */
 function onEligSubscribe() {
   eligSheetOpen.value = false;
-  goGenesis();
+  if (eligible.value && !gate.value.capReached) goGenesis();
 }
 
 // ── styles ──

@@ -18,6 +18,7 @@ export interface PaymentPasswordContext {
   summary: string;
   details?: { name: string; quantity?: number; amount?: number | string }[];
   readDetailAmounts?: () => Promise<(number | string | undefined)[]>;
+  detailAmountsRetryNotBefore?: () => number;
   /** Display precision for the authorized quote. Defaults to two decimal places. */
   precision?: 6 | 'full';
   belowCent?: boolean;

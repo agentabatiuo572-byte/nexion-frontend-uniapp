@@ -27,7 +27,7 @@
           <text v-if="keepRecoveryProduct" class="checkout-keep-note">{{ keepRecoveryNotice.note }}</text>
         </NxResultHead>
       </view>
-      <view v-else-if="remoteTradeinRecoveryError" class="checkout-recovery-state nx-empty--page" role="status">
+      <view v-else-if="remoteTradeinRecoveryError && !settledResultReplay" class="checkout-recovery-state nx-empty--page" role="status">
         <text>{{ t.tradein.recoveryChecking }}</text>
       </view>
       <CheckoutResult ref="storeResult" v-else-if="remoteApiEnabled && settledResultReplay && (!receiptWriteFailure || activeSession)" :order-no="orderId" payment-confirmed :state="checkoutResultState" :delivery="checkoutResultReadDenied ? undefined : completedOrder?.deviceDelivery" :inventory-fallback-device-id="!checkoutResultReadDenied && completedOrder?.status === 'inventory' ? completedOrder.deviceId : undefined" :product-name="checkoutResultReadDenied ? undefined : completedOrder?.productName" :product-image="checkoutResultReadDenied ? undefined : completedOrder?.imageUrl" :amount="checkoutResultAmount" :currency="checkoutResultCurrency" :amount-precision="checkoutResultReadDenied ? 'full' : undefined" :order-denied="checkoutResultReadDenied" :voucher-settled="checkoutResultReadDenied && verifiedCheckoutPayment?.receipt.paymentMethod === 'VOUCHER'" :error="checkoutResultDenialMessage" @devices="viewPurchasedDevices" @support="contactResultSupport" @order="goTrack" />
@@ -354,7 +354,8 @@
 import NxIcon from "@/components/ui/nx-icon.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { registerPageRecovery } from "@/lib/active-page-refresh";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
 import { formatAmount as formatPlainAmount, formatGroupedAmount } from "@/lib/amount-display";
@@ -449,7 +450,7 @@ import { formatTrialDiscountCap, hasTrialDiscountTerms, trialDiscountDisplay, tr
 import { landingCopy } from "@/i18n/promotion-landing";
 import { purchasePrincipalUsdt } from "@/api/device-e3-api";
 import { beginOrderAction, clearOrderAction, markOrderActionPaid, readOrderAction } from "@/lib/order-command-fence";
-import { readPaymentCommand } from "@/api/payment-command-api";
+import { paymentCommandRetryNotBefore, readPaymentCommand } from "@/api/payment-command-api";
 import { apiClient } from "@/api/runtime";
 import { parseCanonicalTradeinResult } from "@/api/device-e3-api";
 import type { CanonicalTradeinEligibility, CanonicalTradeinQuote, CanonicalTradeinResult } from "@/api/device-e3-api";
@@ -514,6 +515,12 @@ const originalCheckoutClosedTitle = computed(() => {
 const failedKnownOrderNo = ref<string | null>(null);
 const pendingCheckoutCreate = ref<PendingCheckoutCreate | null>(null);
 const pendingCreatePointer = ref<ReturnType<typeof readCheckoutOrderPointer>>(null);
+const pendingCreateReadDenial = shallowRef<{ key: string; cause: unknown }>();
+const currentCreateKey = () => pendingCheckoutCreate.value?.request.idempotencyKey ?? pendingCreatePointer.value?.commandKey;
+const pendingCreateDenied = computed(() => pendingCreateReadDenial.value?.key === currentCreateKey()
+  ? pendingCreateReadDenial.value?.cause : undefined);
+const checkoutPaymentCommandDenial = shallowRef<{ orderNo: string; key: string; cause: unknown }>();
+const checkoutPaymentCommandReading = ref(false);
 const originalOrderReadDenied = computed(() => orders.remoteListDenied
   && Boolean(createdCheckoutOrder.value || pendingCreatePointer.value) && !settledResultReplay.value);
 const originalOrderDenialMessage = computed(() => originalOrderReadDenied.value
@@ -546,7 +553,8 @@ const pendingCreateTitle = computed(() => originalOrderNavigationFailed.value ? 
   : canResubmitPendingCreate.value ? t.value.store.coPendingCreateNotFound : t.value.store.coPendingCreateTitle);
 const pendingCreateDescription = computed(() => originalOrderNavigationFailed.value
   ? (pendingCreateFound.value ? t.value.store.coPendingCreateFound : t.value.store.coOriginalOrderOpenHint)
-  : (canResubmitPendingCreate.value ? t.value.store.coResubmitOrderHint : t.value.store.coPendingCreateChecking));
+  : pendingCreateDenied.value ? geoPolicyUserMessage(pendingCreateDenied.value, t.value.geoPolicy) || t.value.rewards.readDenied
+    : (canResubmitPendingCreate.value ? t.value.store.coResubmitOrderHint : t.value.store.coPendingCreateChecking));
 // A definitive server refusal of this payment: shown with its reason and a cancel-order exit.
 const paymentBlocked = ref('');
 const hasOriginalCheckout = computed(() => !!createdCheckoutOrder.value || !!pendingCheckoutCreate.value || !!pendingCreatePointer.value);
@@ -1584,6 +1592,16 @@ const promoRowLabel = computed(() => {
 const VOUCHER_PREFERENCE_KEY = 'nexgrid-checkout-voucher-preference-v1';
 const voucherAutomatic = ref(true);
 const voucherSelecting = ref(false);
+const voucherAuthorityRequired = computed(() => remoteApiEnabled && !promotionRoute.value && !trialCheckoutSource.value
+  && !trialConversionMode.value && !hasOriginalCheckout.value && voucherAutomatic.value);
+const voucherPurchaseBlocked = computed(() => voucherAuthorityRequired.value && voucher.remoteStatus !== "ready");
+const voucherWaitNote = computed(() => !voucherPurchaseBlocked.value ? "" : voucher.remoteDenial
+  ? geoPolicyUserMessage(voucher.remoteDenial, t.value.geoPolicy) || t.value.rewards.readDenied
+  : voucher.remoteStatus === "error" ? t.value.store.purchaseEligibilityError : "");
+const voucherCooling = computed(() => {
+  void nowTick.value;
+  return Date.now() < voucher.retryNotBefore();
+});
 function toggleVoucherDetails() {
   if (!multiTrialCheckout.value) voucherDetailsOpen.value = !voucherDetailsOpen.value;
 }
@@ -1597,6 +1615,7 @@ function canChangeVoucher():boolean {
     &&!promotionRoute.value&&!!product.value&&!purchaseUnavailable.value
     &&(step.value==='select-payment'||step.value==='confirm')
     &&!voucherSelecting.value&&!quantitySwitching.value&&!confirming&&!purchaseConfirmationOpen&&dialogsOpen===0
+    &&!voucherCooling.value
     &&!remoteTradeinRecoveryRequired.value&&!activeSession.value&&!resumeSessionId&&!orderId.value
     &&!remoteOrderFailure.value&&!receiptWriteFailure.value&&!createdCheckoutOrder.value&&!pendingCheckoutCreate.value;
 }
@@ -1611,13 +1630,14 @@ async function selectAutomaticVoucher(enabled:boolean):Promise<void> {
     if(Object.keys(commands?.commands??{}).some(intent=>intent.split('|')[0]===scope.productNo)){
       toast.warn(t.value.store.coRecoverOriginalOrder);return;
     }
-    if (enabled) {
-      const readback = await voucher.readBackRemote();
-      const ready = readback.status === 'cooling' ? await readback.completion : readback.status === 'ready';
-      if (!ready) throw new Error('VOUCHER_STATE_UNAVAILABLE');
+    if (enabled && remoteApiEnabled) {
+      if (!await voucher.readBackRemote(() => isCurrentCheckoutRoute(scope))) {
+        if (isCurrentCheckoutRoute(scope) && voucherWaitNote.value) toast.warn(voucherWaitNote.value);
+        return;
+      }
     }
     if(!isCurrentCheckoutRoute(scope))return;
-    if (!enabled && hasVoucher.value && remoteApiEnabled && product.value?.productType === 'DEVICE') {
+    if (!enabled && (hasVoucher.value || voucher.remoteDenial) && remoteApiEnabled && product.value?.productType === 'DEVICE') {
       tradeinAvailable.value = false;
       await retryCheckoutCapacity();
       if (!isCurrentCheckoutRoute(scope)) return;
@@ -1841,6 +1861,8 @@ watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
   createdCheckoutOrder.value = null;
   pendingCheckoutCreate.value = null;
   pendingCreatePointer.value = null;
+  pendingCreateReadDenial.value = undefined;
+  checkoutPaymentCommandDenial.value = undefined;
   foregroundTradeinSignature = null;
   originalCheckoutClosed.value = null;
   failedKnownOrderNo.value = null;
@@ -1851,6 +1873,7 @@ watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
   paymentBlocked.value = '';
   settledResultReplay.value = false;
   confirmedCheckoutPayment.value = null;
+  confirmedCheckoutTradein.value = null;
   checkoutResultReadDenial.value = undefined;
   checkoutLeaveError.value = '';
   cancelBlockedOpen.value = false;
@@ -2041,12 +2064,19 @@ const firstOrderCelebrating = ref(false);
 const settledResultReplay = ref(false);
 const confirmedCheckoutPayment = shallowRef<{ receipt: PaidOrderReceipt; account: ReturnType<typeof captureAccountScope>;
   productNo: string; paymentKey: string | null } | null>(null);
+const confirmedCheckoutTradein = shallowRef<{ receipt: CanonicalTradeinResult; account: ReturnType<typeof captureAccountScope>; productNo: string } | null>(null);
 const checkoutResultReadDenial = shallowRef<unknown>();
 const verifiedCheckoutPayment = computed(() => {
   void app.accountBindingEpoch;
   const payment = confirmedCheckoutPayment.value;
   return payment && payment.productNo === productId.value && isCurrentAccountScope(payment.account)
     && payment.receipt.orderNo === orderId.value ? payment : null;
+});
+const verifiedCheckoutTradein = computed(() => {
+  void app.accountBindingEpoch;
+  const purchase = confirmedCheckoutTradein.value;
+  return purchase && purchase.productNo === productId.value && isCurrentAccountScope(purchase.account)
+    && purchase.receipt.orderNo === orderId.value ? purchase.receipt : null;
 });
 const checkoutResultReadDenied = computed(() => settledResultReplay.value && Boolean(checkoutResultReadDenial.value || orders.remoteListDenied));
 const checkoutResultDenialMessage = computed(() => checkoutResultReadDenied.value
@@ -2055,9 +2085,11 @@ const checkoutResultAmount = computed(() => {
   const receipt = verifiedCheckoutPayment.value?.receipt;
   if (!checkoutResultReadDenied.value && completedOrder.value) return completedOrder.value.paidTotal ?? completedOrder.value.total;
   if (receipt) return receipt.paymentMethod === "WALLET" ? receipt.amountUsdt : receipt.paidTotalUsdt ?? receipt.amountUsdt;
+  const replacement = verifiedCheckoutTradein.value;
+  if (replacement) return purchasePrincipalUsdt(replacement);
 });
-const checkoutResultCurrency = computed(() => (checkoutResultReadDenied.value ? verifiedCheckoutPayment.value?.receipt.paymentMethod
-  : completedOrder.value?.paymentMethod ?? verifiedCheckoutPayment.value?.receipt.paymentMethod) === "HDPAY_BANK" ? "USD" : "USDT");
+const checkoutResultCurrency = computed(() => ((!checkoutResultReadDenied.value ? completedOrder.value?.paymentMethod : undefined)
+  ?? verifiedCheckoutPayment.value?.receipt.paymentMethod ?? verifiedCheckoutTradein.value?.paymentMethod) === "HDPAY_BANK" ? "USD" : "USDT");
 watch(() => orders.remoteListDenial, denial => {
   if (denial && (settledResultReplay.value || verifiedCheckoutPayment.value)) checkoutResultReadDenial.value = denial;
 }, { flush: "sync" });
@@ -2071,11 +2103,12 @@ function presentSettledPurchase(firstHardwareOrder: boolean, onResultShown: (() 
   // presentation timing; the order status alone decides success.
   void nextTick(() => { if (pageAlive && settledResultReplay.value) { forgetSettledOrder?.(); forgetSettledOrder = null; } });
 }
-const checkoutResultState = computed(() => checkoutResultReadDenied.value ? 'error' : completedOrder.value?.status === 'activated' ? 'activated'
+const checkoutResultState = computed(() => checkoutResultReadDenied.value ? 'error'
+  : verifiedCheckoutTradein.value && remoteTradeinRecoveryRequired.value ? 'processing' : completedOrder.value?.status === 'activated' ? 'activated'
   : completedOrder.value?.status === 'inventory' ? 'inventory' : completedOrder.value?.status === 'provisioning_failed' ? 'failed' : 'processing');
 const conversations = useConversations();
 function contactResultSupport() {
-  const orderNo = completedOrder.value?.id ?? verifiedCheckoutPayment.value?.receipt.orderNo;
+  const orderNo = completedOrder.value?.id ?? verifiedCheckoutPayment.value?.receipt.orderNo ?? verifiedCheckoutTradein.value?.orderNo;
   if (!orderNo) return;
   void openOrderAdvisorChat(conversations, orderNo, () => pageAlive);
 }
@@ -2275,13 +2308,13 @@ const trialCheckoutNotice = computed(() => {
 const trayNotice = computed(() => legacyTrialResume.value ? purchaseCopy.value.coUnfinished
   : multiTrialCheckout.value ? trialCheckoutNotice.value : checkoutTrayBlock.value
     // The original order's current status is not confirmed yet (R2/R3 例外): the disabled pay says why (03 §3.1).
-    || (failedKnownOrderNo.value && !originalOrderReadDenied.value ? flowCopy.value.continueAfterRefresh : "") || trialWaitNote.value
+    || (failedKnownOrderNo.value && !originalOrderReadDenied.value ? flowCopy.value.continueAfterRefresh : "") || voucherWaitNote.value || trialWaitNote.value
     || (trialNeedsTopup.value ? trialTrayWarning.value : ""));
 const trayBusy = computed(() => multiTrialCheckout.value
   ? trialCheckoutWorking.value || (trialReviewStatus.value === "loading" && !trialOriginalLocked.value)
   : checkoutPurchaseChecking.value);
 const trayDisabled = computed(() => {
-  if (originalOrderReadDenied.value || failedKnownOrderNo.value) return true;
+  if (originalOrderReadDenied.value || failedKnownOrderNo.value || voucherPurchaseBlocked.value || checkoutPaymentCommandDenial.value) return true;
   if (trialTopupId.value && !trialTopupWalletReady.value) return true;
   if (legacyTrialResume.value) return false;
   if (!multiTrialCheckout.value) return trialQuoteUnavailable.value || !!checkoutTrayBlock.value || checkoutPurchaseChecking.value || checkoutWalletRefreshing.value
@@ -2395,7 +2428,7 @@ const stepLabels = computed(() => [
 ]);
 const stepDisplay = computed(() => ['confirmed','activating','live'].includes(step.value) ? 2 : ['pay-instructions','awaiting'].includes(step.value) ? 1 : 0);
 async function submitReview() {
-  if (originalOrderReadDenied.value || failedKnownOrderNo.value) return;
+  if (originalOrderReadDenied.value || failedKnownOrderNo.value || voucherPurchaseBlocked.value || checkoutPaymentCommandDenial.value) return;
   if (trialRoute.value && pendingTrialPurchase.value) return;
   const original = legacyTrialResume.value;
   if (original && original.amount !== null) {
@@ -2805,6 +2838,7 @@ async function submitMultiTrialReview() {
 }
 
 async function requestConfirmPay() {
+  if (voucherPurchaseBlocked.value) return;
   if (trialQuoteUnavailable.value && !createdCheckoutOrder.value && !pendingCheckoutCreate.value) return;
   if (voucherSelecting.value || purchaseConfirmationOpen || confirming || checkoutWalletRefreshing.value || step.value !== "confirm") return;
   const scope = captureCheckoutRoute();
@@ -2838,6 +2872,7 @@ async function requestConfirmPay() {
 }
 
 async function onConfirmPay() {
+  if (voucherPurchaseBlocked.value) return;
   if (trialQuoteScreenUnavailable.value && !createdCheckoutOrder.value && !pendingCheckoutCreate.value) return;
   if (voucherSelecting.value || confirming || checkoutWalletRefreshing.value || step.value !== "confirm") return;
   confirming = true;
@@ -2851,6 +2886,8 @@ async function onConfirmPay() {
   const recoveryScope = captureCheckoutRoute();
   const confirmedAmount = confirmationTotal.value;
   const reviewedTradein = activeTradeinQuote.value;
+  const reviewedVoucherId = voucherMatch.value?.def.id ?? null;
+  const reviewedVoucherDiscount = voucherDiscount.value;
   const confirmedTrialApplied = trialView.value.applied;
   const confirmedTrialQuoteVersion = trialView.value.quoteVersion;
   if (remoteApiEnabled) {
@@ -2869,6 +2906,7 @@ async function onConfirmPay() {
   }
   if (trialQuoteUnavailable.value) { confirming = false; return; }
   if (!totalStillConfirmed(confirmedAmount) || reviewedTradein !== activeTradeinQuote.value
+      || reviewedVoucherId !== (voucherMatch.value?.def.id ?? null) || reviewedVoucherDiscount !== voucherDiscount.value
       || (!hasLegacyTrialBalance() && (confirmedTrialApplied !== trialView.value.applied
         || confirmedTrialQuoteVersion !== trialView.value.quoteVersion))) {
     confirming = false;
@@ -2879,7 +2917,7 @@ async function onConfirmPay() {
   trialQuote = trialView.value;
   // The amount the user confirmed is the ceiling sent to the server, which settles its current, possibly lower, quote.
   quotedTotal = remoteApiEnabled ? confirmedAmount : +(netPrice.value + cardFee.value).toFixed(2);
-  voucherQuote = { id: voucherMatch.value?.def.id ?? null, discount: voucherDiscount.value };
+  voucherQuote = { id: reviewedVoucherId, discount: reviewedVoucherDiscount };
   quotedTradeIn = appliedTradeinView.value ? { deviceId: appliedTradeinView.value.device.id } : null;
   if (remoteApiEnabled) {
     // Trial conversion is already a backend transaction (trial lock + wallet
@@ -3263,6 +3301,7 @@ function requestCheckoutBack() {
   if (purchasePayment.state.open) return;
   if (paymentSheetOpen.value) { closePaymentSheet(); return; }
   if (originalOrderReadDenied.value || promotionCheckout.value?.originalReadDenied) { leaveCheckout(); return; }
+  if (checkoutPaymentCommandReading.value || checkoutPaymentCommandDenial.value) { leaveCheckout(); return; }
   if (leaveKeepOpen.value) { leaveKeepBack(); return; }
   if (canConfirmCheckoutLeave()) { leaveKeepOpen.value = true; return; }
   if (promotionRoute.value) { promotionCheckout.value?.back(); return; }
@@ -3329,6 +3368,42 @@ async function retryOriginalCheckout() {
     }
   }
 }
+
+async function readCheckoutPaymentCommand(scope: CheckoutRouteScope, orderNo: string, key: string, recoverDenied = false) {
+  if (checkoutPaymentCommandReading.value || orders.remoteListDenied || orders.remoteListLoading
+    || checkoutPaymentCommandDenial.value?.key === key && !recoverDenied
+    || Date.now() < paymentCommandRetryNotBefore(apiClient, 'order-pay', key)) return;
+  const sourceCurrent = orderApi.captureListRead();
+  const current = () => isCurrentCheckoutRoute(scope) && sourceCurrent()
+    && createdCheckoutOrder.value?.orderNo === orderNo && readOrderAction(scope.accountKey, orderNo)?.key === key;
+  checkoutPaymentCommandReading.value = true;
+  try {
+    const result = await readPaymentCommand(apiClient, 'order-pay', key);
+    if (!current()) return;
+    checkoutPaymentCommandDenial.value = undefined;
+    return result;
+  } catch (cause) {
+    if (isReadAuthorizationDenial(cause) && isCurrentCheckoutRoute(scope)
+      && readOrderAction(scope.accountKey, orderNo)?.key === key) checkoutPaymentCommandDenial.value = { orderNo, key, cause };
+    throw cause;
+  } finally { checkoutPaymentCommandReading.value = false; }
+}
+
+async function recoverCheckoutPaymentCommand() {
+  const denied = checkoutPaymentCommandDenial.value;
+  if (!denied || !isTopCheckoutPage() || !foregroundReadAllowed()) return false;
+  const scope = captureCheckoutRoute();
+  const result = await readCheckoutPaymentCommand(scope, denied.orderNo, denied.key, true).catch(() => undefined);
+  if (result?.status === 'SUCCEEDED' && isCurrentCheckoutRoute(scope)) {
+    const receipt = paidOrderReceipt(result.receipt);
+    markOrderActionPaid(scope.accountKey, denied.orderNo, receipt);
+    confirmedCheckoutPayment.value = { receipt, account: captureAccountScope(), productNo: scope.productNo, paymentKey: denied.key };
+    orderId.value = denied.orderNo;
+    presentSettledPurchase(false);
+  }
+  return !!result;
+}
+
 async function cancelCheckout(intent: CheckoutLeaveIntent) {
   if (originalOrderReadDenied.value) { leaveCheckout(); return; }
   const explicitLeave = intent === 'confirmed-leave';
@@ -3340,6 +3415,7 @@ async function cancelCheckout(intent: CheckoutLeaveIntent) {
     return;
   }
   const scope = captureCheckoutRoute();
+  const sourceCurrent = orderApi.captureListRead();
   const attempt = ++checkoutLeaveAttempt;
   checkoutLeaving.value = true;
   let leaveError = '';
@@ -3357,15 +3433,23 @@ async function cancelCheckout(intent: CheckoutLeaveIntent) {
     if (explicitLeave && action?.kind === 'pay') return;
     let unseenPaymentKey: string | null = null;
     if (action?.kind === 'pay') {
-      const outcome = await readPaymentCommand(apiClient, 'order-pay', action.key);
-      if (!isCurrentCheckoutRoute(scope) || originalOrderReadDenied.value) return;
+      const outcome = await readCheckoutPaymentCommand(scope, created.orderNo, action.key);
+      if (!isCurrentCheckoutRoute(scope) || !sourceCurrent()) return;
+      if (!outcome) throw new Error('ORIGINAL_ORDER_COMMAND_UNRESOLVED');
       if (outcome.status === 'REJECTED') clearOrderAction(scope.accountKey, created.orderNo, action.key, true);
       else if (outcome.status === 'NOT_SEEN' && outcome.canResumeSameKey && action.paymentMethod === 'WALLET') unseenPaymentKey = action.key;
-      else if (outcome.status !== 'SUCCEEDED') throw new Error('ORIGINAL_ORDER_COMMAND_UNRESOLVED');
+      else if (outcome.status === 'SUCCEEDED') {
+        const receipt = paidOrderReceipt(outcome.receipt);
+        markOrderActionPaid(scope.accountKey, created.orderNo, receipt);
+        confirmedCheckoutPayment.value = { receipt, account: captureAccountScope(), productNo: scope.productNo, paymentKey: action.key };
+        orderId.value = created.orderNo;
+        presentSettledPurchase(false);
+        return;
+      } else throw new Error('ORIGINAL_ORDER_COMMAND_UNRESOLVED');
     }
-    await orders.ensureRemoteOrder(created.orderNo);
-    if (!isCurrentCheckoutRoute(scope) || originalOrderReadDenied.value) return;
-    const order = orders.orders.find(item => item.id === created.orderNo);
+    const lookup = await orders.lookupRemoteOrder(created.orderNo, { fresh: true });
+    if (!isCurrentCheckoutRoute(scope) || !sourceCurrent()) return;
+    const order = lookup?.isCurrent() ? lookup.order : undefined;
     if (!order) throw new Error('ORDER_READBACK_UNAVAILABLE');
     if (order.status === 'activated' || order.status === 'inventory') {
       if (action?.kind === 'pay') clearOrderAction(scope.accountKey, created.orderNo, action.key);
@@ -3412,7 +3496,9 @@ async function cancelCheckout(intent: CheckoutLeaveIntent) {
     leaveCheckout();
   } catch {
     if (!isCurrentCheckoutRoute(scope) || originalOrderReadDenied.value) return;
-    leaveError = t.value.orders.resultReadback;
+    const denial = checkoutPaymentCommandDenial.value?.cause;
+    leaveError = denial ? geoPolicyUserMessage(denial, t.value.geoPolicy) || t.value.rewards.readDenied
+      : t.value.orders.resultReadback;
     checkoutLeaveRetry = intent;
   } finally {
     // Hiding invalidates route writes, but must still release this attempt's UI.
@@ -3512,9 +3598,9 @@ function rejectRemoteTradein(accountKey: string, recovery: CheckoutTradeinRecove
 }
 
 async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissionScope: CheckoutRouteScope, options: {
-  newSubmission?: boolean; retainRecovery?: boolean; readOnly?: boolean; current?: () => boolean;
+  newSubmission?: boolean; retainRecovery?: boolean; readOnly?: boolean; recoverDenied?: boolean; current?: () => boolean;
 } = {}): Promise<CanonicalTradeinResult> {
-  const { newSubmission = false, retainRecovery = false, readOnly = false } = options;
+  const { newSubmission = false, retainRecovery = false, readOnly = false, recoverDenied = false } = options;
   const scopeIsCurrent = options.current ?? (() => isCurrentCheckoutRoute(submissionScope));
   const reviewedQuote = { ...recovery.tradeinQuote };
   const authorizationIsCurrent = () => {
@@ -3550,11 +3636,27 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
   if (!knownTargetStatus && !recoveredResult) throw new Error('PAYMENT_RESULT_UNRESOLVED');
   const verifiedTargetStatus = knownTargetStatus ? reviewedQuote.targetDeviceStatus : recoveredResult?.targetDeviceStatus;
   const expectedActive = verifiedTargetStatus == null ? null : verifiedTargetStatus === "ACTIVE";
+  let orderSourceCurrent = () => false;
+  const retainReceipt = (receipt: CanonicalTradeinResult) => {
+    if (receipt.sourceDeviceId !== reviewedQuote.sourceDeviceId
+      || Math.abs(purchasePrincipalUsdt(receipt) - reviewedQuote.payableUsdt) > 0.000001)
+      throw new Error("E3_TRADEIN_RECEIPT_QUOTE_MISMATCH");
+    if (recovery.tradeinResult?.orderNo !== receipt.orderNo) {
+      recovery = { ...recovery, orderNo: receipt.orderNo, tradeinResult: receipt };
+      rememberCheckoutOrder(submissionScope.accountKey, recovery);
+    }
+    if (!retainRecovery) {
+      confirmedCheckoutTradein.value = { receipt, account: captureAccountScope(), productNo: recovery.productNo };
+      orderId.value = receipt.orderNo;
+      presentSettledPurchase(false);
+    }
+    return receipt;
+  };
   return completeVerifiedMutation({
         submit: async () => {
           if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
           remoteTradeinRecoveryRequired.value = true;
-          if (recoveredResult) return recoveredResult;
+          if (recoveredResult) return retainReceipt(recoveredResult);
           let submitted: CanonicalTradeinResult | null = null;
           const summary = productDisplayName(reviewedQuote.targetProductNo, t.value.headerTitles.storeProduct, reviewedQuote.targetProductName);
           const paid = await executeSelectedPurchase({amount:recovery.tradeinQuote.payableUsdt,currency:'USDT',summary,precision:6},
@@ -3614,15 +3716,15 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
             }
           } else submitted = paid;
           if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
-          recovery = { ...recovery, orderNo: submitted.orderNo, tradeinResult: submitted };
-          rememberCheckoutOrder(submissionScope.accountKey, recovery);
-          return submitted;
+          return retainReceipt(submitted);
         },
         readback: async (submitted) => {
           if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
-          const rows = (await orderApi.list()).orders;
+          const lookup = await orders.lookupRemoteOrder(submitted.orderNo, { fresh: true, recoverDenied });
           if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
-          return rows.find((order) => order.orderNo === submitted.orderNo);
+          if (!lookup?.isCurrent()) return;
+          orderSourceCurrent = orderApi.captureListRead();
+          return lookup.canonicalOrder;
         },
         verifyOrder(submitted, persisted) {
           if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
@@ -3639,11 +3741,6 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
               || Math.abs(persisted.discountUsdt - submitted.discountUsdt) > 0.000001) {
             throw new Error("E3_TRADEIN_READBACK_MISMATCH");
           }
-        },
-        refreshOrders: async () => {
-          if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
-          await orders.refreshRemote({ fresh: true });
-          if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
         },
         // refreshRemoteFleet 自吞不 reject(resilience 门);verified mutation 靠 reject
         // 中断验证链,适配层把 false 升回 throw,保住「fleet 刷新失败 ≠ READBACK_MISMATCH」的语义。
@@ -3663,6 +3760,8 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
         },
         commit(submitted) {
           if (!scopeIsCurrent()) return;
+          if (!orderSourceCurrent()) throw new Error("E3_TRADEIN_ORDER_READ_UNAVAILABLE");
+          checkoutResultReadDenial.value = undefined;
           if (!retainRecovery) finishCheckoutTradein(submissionScope.accountKey, recovery);
           orderId.value = submitted.orderNo;
           if (tradein.appliedTradein?.canonicalQuote?.sourceDeviceId === recovery.tradeinQuote.sourceDeviceId
@@ -3674,7 +3773,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
       });
 }
 
-async function resumePendingRemoteTradein(scope: CheckoutRouteScope, { navigate = false, readOnly = false } = {}): Promise<boolean> {
+async function resumePendingRemoteTradein(scope: CheckoutRouteScope, { navigate = false, readOnly = false, recoverDenied = false } = {}): Promise<boolean> {
   const current = () => isCurrentCheckoutRoute(scope) && (!readOnly || foregroundReadAllowed());
   if (!remoteApiEnabled || !current()) return false;
   let recovery: CheckoutTradeinRecovery | null;
@@ -3685,6 +3784,14 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope, { navigate 
     return true;
   }
   if (!recovery) return false;
+  if (recovery.tradeinResult && orders.remoteListDenied && !recoverDenied) {
+    remoteTradeinRecoveryRequired.value = true;
+    remoteTradeinRecoveryError.value = true;
+    confirmedCheckoutTradein.value = { receipt: recovery.tradeinResult, account: captureAccountScope(), productNo: scope.productNo };
+    orderId.value = recovery.tradeinResult.orderNo;
+    presentSettledPurchase(false);
+    return true;
+  }
   const key = recovery.commandKey.replace("h7-order:", "e3-tradein:");
   const statusKnown = hasKnownCheckoutTradeinStatus(recovery.tradeinQuote);
   const refused = statusKnown && refusedPurchasePayment(scope.accountKey, key);
@@ -3708,7 +3815,7 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope, { navigate 
       if (stored.commandKey !== recovery.commandKey) return true;
       recovery = stored;
     }
-    const result = await completeRemoteTradein(recovery, scope, { retainRecovery: navigate, readOnly, current });
+    const result = await completeRemoteTradein(recovery, scope, { retainRecovery: navigate, readOnly, recoverDenied, current });
     if (navigate && current()) {
       const navigated = await navReplace(`/pages/store/order-detail?id=${encodeURIComponent(result.orderNo)}`);
       if (navigated && isCurrentAccountScope({ accountKey: scope.accountKey, epoch: scope.accountEpoch })) {
@@ -3748,12 +3855,36 @@ async function navigateOriginalCheckoutOrder(url: string, scope: CheckoutRouteSc
   return navigated;
 }
 
-async function readPendingCheckoutCreate() {
+let pendingCreateRead: Promise<void> | null = null;
+function readPendingCheckoutCreate(recoverDenied = false) {
+  if (pendingCreateRead) return pendingCreateRead;
+  const read = checkPendingCheckoutCreate(recoverDenied).finally(() => {
+    if (pendingCreateRead === read) pendingCreateRead = null;
+  });
+  pendingCreateRead = read;
+  return read;
+}
+const createCommandRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/orders/commands") ?? 0;
+async function checkPendingCheckoutCreate(recoverDenied: boolean) {
   const pending = pendingCheckoutCreate.value;
   const pointer = pendingCreatePointer.value;
   const scope = captureCheckoutRoute();
-  if ((!pending && !pointer) || !isCurrentCheckoutRoute(scope) || !isTopCheckoutPage() || !foregroundReadAllowed()) return;
-  const result = await orderApi.createCommand(pending?.request.idempotencyKey ?? pointer!.commandKey);
+  const key = currentCreateKey();
+  if (!key || !isCurrentCheckoutRoute(scope) || !isTopCheckoutPage() || !foregroundReadAllowed()
+    || pendingCreateDenied.value && !recoverDenied || Date.now() < createCommandRetryNotBefore()) return;
+  const sourceCurrent = orderApi.captureListRead();
+  const associated = !pending && !!pointer;
+  if (associated && (!sourceCurrent() || orders.remoteListLoading)) return;
+  const current = () => isCurrentCheckoutRoute(scope) && isTopCheckoutPage() && foregroundReadAllowed() && currentCreateKey() === key;
+  let result;
+  try {
+    result = await orderApi.createCommand(key);
+  } catch (cause) {
+    if (current() && isReadAuthorizationDenial(cause)) pendingCreateReadDenial.value = { key, cause };
+    return;
+  }
+  if (!current() || associated && !sourceCurrent()) return;
+  pendingCreateReadDenial.value = undefined;
   if (!pending) {
     if (!pointer || pendingCreatePointer.value !== pointer || !isCurrentCheckoutRoute(scope)
         || !isTopCheckoutPage() || !foregroundReadAllowed()) return;
@@ -3821,6 +3952,7 @@ function resumeServerOrder(routeScope = captureCheckoutRoute()): Promise<boolean
   if (serverOrderRecovery.value?.key === key) return serverOrderRecovery.value.promise;
   const promise = (async () => {
     if (await resumePendingRemoteTradein(routeScope, { navigate: true })) return true;
+    if (pendingCreatePointer.value && pendingCreateDenied.value) return true;
     const orderSourceCurrent = orderApi.captureListRead();
     const result = await recoverCheckoutOrder(routeScope.accountKey, routeScope.productNo, {
       list: orderApi.list,
@@ -3860,7 +3992,7 @@ async function offerWalletTopup(requiredUsdt: number, routeScope = captureChecko
 }
 
 async function submitRemoteOrder(): Promise<void> {
-  if (originalOrderReadDenied.value || failedKnownOrderNo.value) { confirming = false; return; }
+  if (originalOrderReadDenied.value || failedKnownOrderNo.value || checkoutPaymentCommandDenial.value) { confirming = false; return; }
   const submissionScope = captureCheckoutRoute();
   const scopeIsCurrent = () => isCurrentCheckoutRoute(submissionScope);
   const reviewedTotal = confirmationTotal.value;
@@ -3949,6 +4081,17 @@ async function submitRemoteOrder(): Promise<void> {
       return;
     }
     const existingOrder = createdCheckoutOrder.value;
+    const pendingCreate = pendingCheckoutCreate.value;
+    if (!existingOrder && (pendingCreate ? pendingCreate.request.voucherId : voucherAuthorityRequired.value)) {
+      if (!await voucher.readBackRemote(scopeIsCurrent) || !scopeIsCurrent() || voucher.remoteStatus !== "ready") return;
+      const match = pendingCreate
+        ? voucher.bestVoucherFor(p.id, pendingCreate.subtotal) : voucherMatch.value;
+      if ((match?.def.id ?? null) !== requestedVoucherId || (match?.discountUSD ?? 0) !== voucherQuote.discount
+        || (!pendingCreate && (ordinaryOrderAmount.value !== reviewedOrderAmount || !totalStillConfirmed(quotedTotal)))) {
+        reviewChangedOrderAmount();
+        return;
+      }
+    }
     const creation = pendingCheckoutCreate.value ?? {
       request: { productNo: p.id, quantity: 1, voucherId: requestedVoucherId, idempotencyKey: remoteOrderKey() },
       intent: remoteOrderIntent(), subtotal: reviewedSubtotal, discount: reviewedDiscount, amount: reviewedTotal,
@@ -3986,8 +4129,22 @@ async function submitRemoteOrder(): Promise<void> {
       : receipt !== null) {
       throw new Error("H7_VOUCHER_REDEMPTION_RECEIPT_INVALID");
     }
-    const persisted = (await orderApi.list()).orders.find((order) => order.orderNo === created.orderNo);
+    let lookup;
+    try {
+      lookup = await orders.lookupRemoteOrder(created.orderNo, { fresh: true });
+    } catch (cause) {
+      if (scopeIsCurrent() && (orders.remoteListDenied || isTransientReadFailure(cause))) {
+        failedKnownOrderNo.value = created.orderNo;
+        return;
+      }
+      throw cause;
+    }
     if (!scopeIsCurrent()) return;
+    if (!lookup?.isCurrent()) {
+      failedKnownOrderNo.value = created.orderNo;
+      return;
+    }
+    const persisted = lookup.canonicalOrder;
     const alreadySettled = persisted && ["activated", "inventory"].includes(persisted.canonicalStatus)
       && isCanonicalPaidOrder(persisted, created.orderNo);
     if (!persisted || persisted.productNo !== p.id || persisted.quantity !== 1
@@ -4008,12 +4165,16 @@ async function submitRemoteOrder(): Promise<void> {
       step.value = 'confirm';
       return;
     }
+    if (readOrderAction(submissionScope.accountKey, created.orderNo)) {
+      await navigateOriginalCheckoutOrder(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`, submissionScope);
+      return;
+    }
     canonicalOrderCommitted = true;
     const sourceCurrent = orderApi.captureListRead();
     const paymentCurrent = () => scopeIsCurrent()&&sourceCurrent()&&!originalCheckoutClosed.value&&createdCheckoutOrder.value?.orderNo===created.orderNo
-      &&isConfirmedOrdinaryProduct()
+      &&isConfirmedOrdinaryProduct() && !orders.remoteListError && !failedKnownOrderNo.value
       &&createdCheckoutOrder.value.amountUsdt===created.amountUsdt&&reviewedTotal===netPrice.value
-      &&(persisted.expiresAt===null || nowTick.value<persisted.expiresAt);
+      &&persisted.expiresAt!==null&&nowTick.value<persisted.expiresAt;
     if (originalCheckoutOutOfStock.value) return;
     const paid = await executeSelectedPurchase({amount:created.amountUsdt,currency:'USDT',summary:p.name},
       async authorization=>{
@@ -4035,7 +4196,7 @@ async function submitRemoteOrder(): Promise<void> {
     if (paid.orderNo !== created.orderNo) {
       throw new Error("WALLET_PAYMENT_RECEIPT_ORDER_MISMATCH");
     }
-    markOrderActionPaid(submissionScope.accountKey,created.orderNo);
+    markOrderActionPaid(submissionScope.accountKey,created.orderNo,paid);
     if (paid.paymentMethod === "WALLET"
         && (paid.walletBalanceAfterUsdt === null
           || !app.adoptCommerceWallet(paid.walletBalanceAfterUsdt, walletReceiptScope))) {
@@ -4045,13 +4206,13 @@ async function submitRemoteOrder(): Promise<void> {
     confirmedCheckoutPayment.value = { receipt: paid, account: captureAccountScope(), productNo: p.id, paymentKey };
     if (orders.remoteListDenied) checkoutResultReadDenial.value = orders.remoteListDenial;
     remoteOrderFailure.value = null;
-    if (requestedVoucherId) await voucher.readBackRemote();
-    if (!scopeIsCurrent()) return;
-    const settled = await orders.ensureRemoteOrder(created.orderNo, { fresh: true });
+    if (requestedVoucherId) void voucher.readBackRemote(scopeIsCurrent);
+    presentSettledPurchase(false);
+    const settled = await orders.ensureRemoteOrder(created.orderNo, { fresh: true }).catch(() => undefined);
     if (!scopeIsCurrent()) return;
     // A server-confirmed provisioning failure is a settled result shown as such, not a read-back mismatch (03 §3.5.2).
     if (!settled || !["activated", "inventory", "provisioning_failed"].includes(settled.status)) {
-      throw new Error("WALLET_PAYMENT_ORDER_READBACK_MISMATCH");
+      return;
     }
     if (paymentKey) clearOrderAction(submissionScope.accountKey,created.orderNo,paymentKey);
     // Fleet refresh is best effort after the authoritative paid receipt and
@@ -4064,6 +4225,10 @@ async function submitRemoteOrder(): Promise<void> {
     presentSettledPurchase(isFirstHardwareOrder(created.orderNo), () => forgetCheckoutOrder(accountKey, p.id, created.orderNo));
   } catch (error) {
     if (!scopeIsCurrent()) return;
+    if (verifiedCheckoutTradein.value) {
+      remoteTradeinRecoveryError.value = true;
+      return;
+    }
     if (verifiedCheckoutPayment.value && (orders.remoteListDenied || checkoutResultReadDenial.value)) {
       presentSettledPurchase(false);
       return;
@@ -4211,17 +4376,58 @@ const stopCheckoutCapacityRelease = onPurchaseRecordReleased((accountKey, comman
   });
 });
 useAutoRecovery({
+  active: () => !promotionRoute.value && isTopCheckoutPage(),
+  failed: () => voucherAuthorityRequired.value && !voucher.remoteDenial && voucher.remoteStatus === "error",
+  retry: () => voucher.refreshRemote(),
+  retryNotBefore: voucher.retryNotBefore,
+  eventRead: true,
+  repeatMs: 30_000,
+});
+let releaseVoucherPermissionPull = () => {};
+function recoverCheckoutVoucher() {
+  return voucherAuthorityRequired.value && voucher.remoteDenial && isTopCheckoutPage()
+    ? voucher.refreshRemote(true) : Promise.resolve(false);
+}
+function registerCheckoutVoucherPermission() {
+  releaseVoucherPermissionPull();
+  releaseVoucherPermissionPull = registerPageRecovery({
+    failed: () => voucherAuthorityRequired.value && !!voucher.remoteDenial,
+    pending: () => false, retry: recoverCheckoutVoucher, quiet: () => false,
+  });
+}
+useAutoRecovery({
   failed: () => eligibilityCatalogUnconfirmed.value && !hasOriginalCheckout.value
     && !promotionRoute.value && !checkoutLeaving.value && isTopCheckoutPage(),
   retry: async () => { if (!activeCheckoutLoad) await initializeCheckout(beginCheckoutRoute(), "read-only"); },
   repeatMs: 30_000,
 });
 useAutoRecovery({
-  failed: () => remoteApiEnabled && pendingCreateUnresolved.value
+  failed: () => remoteApiEnabled && pendingCreateUnresolved.value && !pendingCreateDenied.value
+    && (!pendingCreatePointer.value || !orders.remoteListDenied && !orders.remoteListLoading)
     && !paymentFlowBusy.value && !checkoutLeaving.value && isTopCheckoutPage(),
-  retry: readPendingCheckoutCreate,
+  retry: () => readPendingCheckoutCreate(),
+  retryNotBefore: createCommandRetryNotBefore,
   repeatMs: 30_000,
 });
+let releaseCheckoutCommandPull = () => {};
+function recoverCheckoutCommands() {
+  if (promotionRoute.value || !isTopCheckoutPage()) return;
+  if (pendingCreateDenied.value) void readPendingCheckoutCreate(true).catch(() => {});
+  if (checkoutPaymentCommandDenial.value) void recoverCheckoutPaymentCommand().catch(() => {});
+}
+function registerCheckoutCommandPull() {
+  releaseCheckoutCommandPull();
+  releaseCheckoutCommandPull = registerPageRecovery({
+    failed: () => !!(pendingCreateDenied.value || checkoutPaymentCommandDenial.value),
+    pending: () => checkoutPaymentCommandReading.value,
+    retry: async () => {
+      if (pendingCreateDenied.value) await readPendingCheckoutCreate(true);
+      if (checkoutPaymentCommandDenial.value) await recoverCheckoutPaymentCommand();
+      return !pendingCreateDenied.value && !checkoutPaymentCommandDenial.value;
+    },
+    quiet: () => false,
+  });
+}
 useAutoRecovery({
   failed: () => checkoutCapacityRequired.value && checkoutCapacityReadFailed.value && !checkoutOutOfStock.value && !pendingCreateUnresolved.value
     && !createdCheckoutOrder.value && !promotionRoute.value && !activeSession.value && isTopCheckoutPage(),
@@ -4231,8 +4437,10 @@ useAutoRecovery({
 useAutoRecovery({
   failed: () => remoteApiEnabled && pageAlive && pageVisible && auth.isAuthenticated
     && !promotionRoute.value && remoteTradeinRecoveryError.value && !remoteTradeinRecoveryBusy.value
+    && !(verifiedCheckoutTradein.value && orders.remoteListDenied)
     && !serverOrderRecovery.value && !purchasePayment.state.open && !checkoutLeaving.value,
-  retry: () => resumePendingRemoteTradein(captureCheckoutRoute(), { navigate: true, readOnly: true }),
+  retry: () => resumePendingRemoteTradein(captureCheckoutRoute(), { navigate: !verifiedCheckoutTradein.value, readOnly: true }),
+  retryNotBefore: () => verifiedCheckoutTradein.value ? orders.lookupRetryNotBefore(verifiedCheckoutTradein.value.orderNo) : 0,
   repeatMs: 15_000,
 });
 useAutoRecovery({
@@ -4262,6 +4470,7 @@ useAutoRecovery({
 });
 useAutoRecovery({
   failed: () => remoteApiEnabled && settledResultReplay.value && !!orderId.value
+    && !remoteTradeinRecoveryRequired.value
     && !orders.remoteListDenied && !checkoutResultReading.value && !checkoutWalletRefreshing.value && !paymentFlowBusy.value && !checkoutLeaving.value && !confirming
     && (checkoutResultReadDenied.value || !completedOrder.value || ['paid', 'provisioning'].includes(completedOrder.value.status)),
   retry: () => refreshCheckoutResult(),
@@ -4286,6 +4495,8 @@ async function recoverDeniedCheckoutOrder() {
       : null;
     if (promotionRoute.value) {
       await promotion?.reloadDeniedOrder();
+    } else if (paidOrder && verifiedCheckoutTradein.value && remoteTradeinRecoveryRequired.value) {
+      await resumePendingRemoteTradein(scope, { readOnly: true, recoverDenied: true });
     } else if (paidOrder) {
       await refreshCheckoutResult(orders.remoteListDenied);
     } else if (knownOrder) {
@@ -4293,7 +4504,10 @@ async function recoverDeniedCheckoutOrder() {
     } else if (pointer) {
       const first = await orders.refreshRemote({ recoverDenied: true });
       if (first?.isCurrent() && isCurrentCheckoutRoute(scope)
-        && readCheckoutOrderPointer(scope.accountKey, scope.productNo)?.orderNo === pointer.orderNo) await resumeServerOrder(scope);
+        && readCheckoutOrderPointer(scope.accountKey, scope.productNo)?.orderNo === pointer.orderNo) {
+        pendingCreatePointer.value = pointer;
+        await readPendingCheckoutCreate(true);
+      }
     }
   } catch { /* The order remains unavailable until an allowed read succeeds. */ }
   finally { checkoutPermissionReading = false; }
@@ -4302,6 +4516,8 @@ watch(foregroundReadAllowed, allowed => {
   checkoutPermissionPending = allowed && isTopCheckoutPage() && (orders.remoteListDenied
     || checkoutResultReadDenied.value || promotionCheckout.value?.originalReadDenied === true);
   if (checkoutPermissionPending) void recoverDeniedCheckoutOrder();
+  else if (allowed && pageVisible) recoverCheckoutCommands();
+  if (allowed && pageVisible) void recoverCheckoutVoucher();
   if (allowed && pageVisible && checkoutRouteInitialized && !promotionRoute.value && !checkoutBrowserReturning()) void freeTrial.refreshVisible();
 }, { flush: "post" });
 let tradeinMirror: NonNullable<typeof tradein.appliedTradein> | null = null;
@@ -4387,6 +4603,13 @@ async function refreshKnownCheckoutOrder(scope: CheckoutRouteScope, orderNo: str
 
 function showCheckout() {
   pageVisible = true;
+  registerCheckoutVoucherPermission();
+  registerCheckoutCommandPull();
+  if (!checkoutPermissionPending) recoverCheckoutCommands();
+  if (voucherAuthorityRequired.value) {
+    if (voucher.remoteDenial) void recoverCheckoutVoucher();
+    else void voucher.refreshRemote();
+  }
   if (checkoutPermissionPending) void nextTick(recoverDeniedCheckoutOrder);
   if(promotionRoute.value){promotionCheckout.value?.show();return;}
   if (!orders.remoteListDenied && !checkoutPermissionPending && !checkoutPermissionReading && createdCheckoutOrder.value && !settledResultReplay.value && !paymentFlowBusy.value && !checkoutLeaving.value) {
@@ -4578,6 +4801,8 @@ onHide(() => {
   checkoutDocumentHidden = false;
   // #endif
   releaseTrialPresenter();
+  releaseVoucherPermissionPull();
+  releaseCheckoutCommandPull();
   pageVisible = false;
   if(promotionRoute.value){promotionCheckout.value?.hide();return;}
   invalidateCheckoutRoute(true);
@@ -4995,6 +5220,8 @@ function cleanup() {
   pauseForegroundCheckout();
   // #endif
   stopCheckoutCapacityRelease();
+  releaseVoucherPermissionPull();
+  releaseCheckoutCommandPull();
   closePaymentSheet();
   clearAdvance();
   pageVisible = false;

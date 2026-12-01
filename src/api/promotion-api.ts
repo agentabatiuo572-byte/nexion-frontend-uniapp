@@ -1,6 +1,6 @@
 import type { ApiClient } from './api-client';
 import { ApiError, isApiRefusal } from './errors';
-import { readPaymentCommand } from './payment-command-api';
+import { paymentCommandRetryNotBefore, readPaymentCommand } from './payment-command-api';
 import { productMediaUrl } from './product-catalog-contract';
 import { parseServerTimestamp } from './server-time';
 import { createOrderApi, type OrderApi } from './order-api';
@@ -167,6 +167,9 @@ export function parsePromotedOrder(value: unknown): OrderReceipt {
 }
 function page<T>(value:unknown,parse:(value:unknown)=>T):{items:T[];nextCursor:string|null;hasMore:boolean}{const p=object(value);if(typeof p.hasMore!=='boolean'||(p.nextCursor!==null&&typeof p.nextCursor!=='string'))return invalid();return {items:array(p.items).map(parse),nextCursor:p.nextCursor as string|null,hasMore:p.hasMore};}
 function query(fields:Record<string,unknown>):string{return Object.entries(fields).filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>encodeURIComponent(k)+'='+encodeURIComponent(String(v))).join('&');}
+function promotionCommandPath(key: string, operation: PromotionOperation, targetId: string): string {
+  return '/api/promotion-commands/' + encodeURIComponent(key) + '?' + query({ operation, targetId });
+}
 export class PromotionOrderReadLimited extends ApiError {
   constructor(readonly orderNo: string, readonly dispatched: boolean, cause?: ApiError) {
     super({ kind: "http", status: 429, message: cause?.message ?? "ORDER_LIST_COOLDOWN", code: cause?.code });
@@ -191,6 +194,7 @@ export function createPromotionApi(client:ApiClient, orders: Pick<OrderApi, "rea
   async create(quote:Quote,key:string,voucherId:string|null=null):Promise<OrderReceipt>{const items=quote.items.map(({productNo,quantity})=>({productNo,quantity}));validatePromotionItems(items);const bundle=items.length>1;return parsePromotedOrder(await client.request({method:'POST',path:bundle?'/api/orders/bundle':'/api/orders',idempotencyKey:key,body:bundle?{items,policyVersion:quote.bundlePolicyVersion,expectedAmountUsdt:quote.amountUsdt,promotionQuoteId:quote.quoteId}:{...items[0],voucherId,promotionQuoteId:quote.quoteId}}));},
   async pay(orderNo:string,key:string,authorization?:import('./payment-password-api').PaymentPasswordAuthorization):Promise<OrderReceipt>{const denial=orders.listDenial();if(denial)throw denial;return parsePromotedOrder(await client.request({method:'POST',path:'/api/orders/'+encodeURIComponent(orderNo)+'/pay',idempotencyKey:key,body:authorization,retryAfterAuth:false}));},
   async paymentCommand(key:string){const result=await readPaymentCommand(client,'order-pay',key);return {...result,...(result.status==='SUCCEEDED'?{order:parsePromotedOrder(result.receipt)}:{})};},
+  paymentCommandRetryNotBefore: (key: string) => paymentCommandRetryNotBefore(client, 'order-pay', key),
   async cancel(orderNo:string,key:string):Promise<OrderReceipt>{const denial=orders.listDenial();if(denial)throw denial;return parsePromotedOrder(await client.request({method:'POST',path:'/api/orders/'+encodeURIComponent(orderNo)+'/cancel',idempotencyKey:key,retryAfterAuth:false}));},
   orderLookupRetryNotBefore,
   async findOrder(orderNo:string):Promise<PromotionOrder|null>{
@@ -229,7 +233,9 @@ export function createPromotionApi(client:ApiClient, orders: Pick<OrderApi, "rea
     failedPages.delete(orderNo);
     return null;
   },
-  async command(key:string,operation:PromotionOperation,targetId:string):Promise<CommandReceipt>{const r=object(await client.request({path:'/api/promotion-commands/'+encodeURIComponent(key)+'?'+query({operation,targetId})}));if(r.operation!==operation||r.targetId!==targetId||r.idempotencyKey!==key||!['PROCESSING','SUCCEEDED','FAILED','OUTCOME_UNKNOWN','NOT_FOUND'].includes(string(r.status)))return invalid();if(r.order!==null)parsePromotedOrder(r.order);return r as CommandReceipt;},
+  commandRetryNotBefore: (key: string, operation: PromotionOperation, targetId: string) =>
+    client.readCooldownUntil?.(promotionCommandPath(key, operation, targetId)) ?? 0,
+  async command(key:string,operation:PromotionOperation,targetId:string):Promise<CommandReceipt>{const r=object(await client.request({path:promotionCommandPath(key,operation,targetId)}));if(r.operation!==operation||r.targetId!==targetId||r.idempotencyKey!==key||!['PROCESSING','SUCCEEDED','FAILED','OUTCOME_UNKNOWN','NOT_FOUND'].includes(string(r.status)))return invalid();if(r.order!==null)parsePromotedOrder(r.order);return r as CommandReceipt;},
   rewardsRetryNotBefore: (filters: RewardFilters) => client.readCooldownUntil?.(rewardListPath(filters)) ?? 0,
   async rewards(filters:RewardFilters={}):Promise<RewardPage>{return page(await client.request({path:rewardListPath(filters)}),reward);},
   async reward(id:string):Promise<Reward>{return reward(await client.request({path:'/api/promotion-rewards/'+encodeURIComponent(id)}));},
