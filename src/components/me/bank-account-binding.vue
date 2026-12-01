@@ -76,7 +76,7 @@
         </view>
         <view class="field-block">
         <view class="group">
-          <view class="field-row">
+          <view class="field-row field-row--otp">
             <text class="field-label">{{ t.bankWithdrawal.code }}</text>
             <input v-model="state.code" class="field mono" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" :disabled="fieldsDisabled" :placeholder="c.otpPlaceholder" placeholder-style="color: var(--v5-ink-4)" :aria-label="`${t.bankWithdrawal.code} · ${c.required}`" aria-required="true" data-testid="bank-otp" />
             <view class="otp-send nx-frosted-button" role="button" tabindex="0" data-testid="bank-send-otp" :aria-disabled="!canSendOtp" :aria-describedby="canSendOtp ? undefined : blockReasonId" @click="sendOtp" @keydown.enter.prevent="sendOtp" @keydown.space.prevent="sendOtp"><text>{{ resendSeconds > 0 ? c.otpResendIn.replace('{s}', String(resendSeconds)) : t.bankWithdrawal.sendCode }}</text></view>
@@ -243,21 +243,26 @@ const bindingNotice = computed(() => {
   }
   return "";
 });
-// Which confirmation the blocked main action is missing (R2/R3 exception): the configuration read, or whether a withdrawal is
-// still open. Keyed on the read state, not on a disabled button, so a re-read or a submit in flight adds no line (03 §3.1).
+// Why the blocked main action cannot run, shown above it in the tray (03 §3.1 bottom bar): a denied read or an open withdrawal
+// (short, beside the page's own result line, R4), the configuration read not confirmed (R2/R3 exception), or whether a
+// withdrawal is still open. Keyed on the state, not on a disabled button, so a re-read or a submit in flight adds no line.
 const actionReason = computed(() => {
+  if (state.configRead === "denied") return c.value.deniedNote;
   if (state.configRead === "temporary" || state.configRead === "rateLimited" || state.configRead === "failed") return c.value.configUnconfirmed;
+  if (withdrawalBlock.value) return c.value.lockedNote;
   if (state.configRead === "ready" && state.config && state.config.unresolvedIntent === undefined) return c.value.intentUnknown;
   return "";
 });
-// The element that says why the binding actions are blocked, for their screen-reader description (03 §3.1).
-const blockReasonId = computed(() => actionReason.value ? "bank-action-reason"
-  : screen.value === "overview" && withdrawalBlock.value ? "bank-binding-locked"
+// The page's own result line for a denied read or a withdrawal block, read after the tray reason (03 §3.1, R4).
+const resultId = computed(() => screen.value === "overview" && withdrawalBlock.value ? "bank-binding-locked"
   : bindingNotice.value ? "bank-binding-result" : undefined);
+// The SMS button sits on the page: its description is the page result, else the tray reason.
+const blockReasonId = computed(() => resultId.value ?? (actionReason.value ? "bank-action-reason" : undefined));
 const accountNotice = computed(() => state.config?.beneficiary ? bankAccountNotice(state.config.beneficiary) : "ready");
 const accountStatus = computed(() => state.config?.beneficiary ? t.value.bankWithdrawal.accountStatus[accountNotice.value] : "");
+// Before a read lands (loading, or the whole-page failure) the header names the page without presuming bound or not.
 const headerTitle = computed(() => screen.value === "details" || screen.value === "verify" || (screen.value === "saved" && savedAfterChange.value)
-  ? c.value.changeTitle : screen.value === "overview" ? c.value.overviewTitle : t.value.cards.newTitle);
+  ? c.value.changeTitle : screen.value === "overview" || screen.value === "loading" || screen.value === "load-failed" ? c.value.overviewTitle : t.value.cards.newTitle);
 const rules = computed(() => [c.value.rule1, c.value.rule2, c.value.rule3, c.value.rule4]);
 const fieldsDisabled = computed(() => state.busy || state.phase !== "details" || !directBankBindingAvailable(state.config));
 const canSubmit = computed(() => { void now.value; return form.canContinue() || form.canRetry(); });
@@ -311,15 +316,16 @@ type BindingAction = { testid: string; label: string; enabled: boolean; run: () 
 const primaryAction = computed<BindingAction | null>(() => {
   const action = mainAction();
   if (!action || action.enabled) return action;
-  return { ...action, note: actionReason.value || undefined, describedBy: blockReasonId.value };
+  const describedBy = [actionReason.value ? "bank-action-reason" : "", resultId.value ?? ""].filter(Boolean).join(" ") || undefined;
+  return { ...action, note: actionReason.value || undefined, describedBy };
 });
 function mainAction(): BindingAction | null {
   if (state.phase === "uncertain" && state.hasReceipt) return null;
   const loading = t.value.bankWithdrawal.loading;
   if (screen.value === "overview" && state.config?.beneficiary) {
     if (!directBankBindingAvailable(state.config)) return null;
-    // 暂不可变更账户 only for a withdrawal block; any other wait keeps the action's name, greyed, with its reason (03 §3.4).
-    return { testid: "bank-change", label: withdrawalBlock.value ? c.value.locked : c.value.changeAccount, enabled: form.canStartBinding(), run: startChange };
+    // The action keeps its name, greyed, with its reason above it in the tray (03 §3.1, §3.4).
+    return { testid: "bank-change", label: c.value.changeAccount, enabled: form.canStartBinding(), run: startChange };
   }
   // 填写完整信息 only while the details are incomplete; a complete form blocked by its read keeps the action's name.
   if (screen.value === "details") return { testid: "bank-change-next", label: validBankRecipient(state) ? c.value.next : t.value.cards.formSubmitDisabled, enabled: canGoNext.value, run: goVerify };
@@ -403,7 +409,7 @@ function viewWithdrawalProgress() {
 .link-row { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 4px; color: var(--v5-ink-3); font: var(--ui-type-text-link-weight) var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); }
 /* Steps and sections */
 .steps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.step { padding-top: 9px; border-top: 3px solid var(--v5-surface-3); color: var(--v5-ink-3); font: 500 12px/16px var(--font-v5); }
+.step { padding-top: 9px; border-top: 3px solid var(--v5-surface-3); color: var(--v5-ink-3); font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5); }
 .step--on { border-top-color: var(--v5-brand); color: var(--v5-brand); }
 .section-head { display: flex; flex-direction: column; gap: 4px; padding: 4px 4px 0; }
 .section-head .hint, .first-head .hint, .sheet-head .hint { font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
@@ -418,12 +424,14 @@ function viewWithdrawalProgress() {
 .field-row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 16px; border-bottom: 1px solid var(--v5-border); }
 .field-row:last-child { border-bottom: 0; }
 /* At least 72px so zh labels align; longer en/vi labels keep one line. */
-.field-label { flex: none; min-width: 72px; max-width: 45%; color: var(--v5-ink-3); font: 400 14px/20px var(--font-v5); }
+.field-label { flex: none; min-width: 72px; max-width: 45%; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .field { flex: 1; min-width: 0; box-sizing: border-box; height: 44px; min-height: 44px; padding: 0; background: transparent; border: 0; font-size: var(--ui-type-input); line-height: var(--ui-type-input-lh); color: var(--v5-ink); }
 /* Brand glass S (03 §3.1): frosted material with a 14% brand fill. */
-.otp-send { --ui-button-fill: color-mix(in srgb, var(--v5-brand) 14%, transparent); --ui-button-ink: var(--v5-brand); flex: none; display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: 999px; font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); white-space: nowrap; }
+.otp-send { --ui-button-fill: color-mix(in srgb, var(--v5-brand) 14%, transparent); --ui-button-ink: var(--v5-brand); position: relative; flex: none; display: inline-flex; align-items: center; height: 32px; padding: 0 12px; box-sizing: border-box; border-radius: 999px; font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); white-space: nowrap; }
+/* S is 32 visible; the hit area reaches 44 (03 §3.1). */
+.otp-send::before { content: ""; position: absolute; inset: -6px 0; }
 .otp-send[aria-disabled="true"] { opacity: .5; }
-.review-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 0 16px; border-bottom: 1px solid var(--v5-border); color: var(--v5-ink-3); font: 400 14px/20px var(--font-v5); overflow-wrap: break-word; }
+.review-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 0 16px; border-bottom: 1px solid var(--v5-border); color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .review-row:last-child { border-bottom: 0; }
 /* The holder name gives way first and wraps; the label keeps its own width (up to 60% of the row) so it stays on one line beside a long name. */
 .review-row:not(.review-row--code) > text:first-child { flex: none; max-width: 100%; }
@@ -436,7 +444,7 @@ function viewWithdrawalProgress() {
 /* The new account is checked digit by digit: its own full line under the label, wrapping evenly (03 §3.6.1). */
 .review-row--code { flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; padding-block: 12px; }
 .review-code { color: var(--v5-ink); font-size: var(--ui-type-body); line-height: var(--ui-type-body-lh); font-weight: 500; letter-spacing: .03em; }
-.strong { color: var(--v5-ink); font-size: 15px; font-weight: 500; text-align: right; }
+.strong { color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); text-align: right; }
 .muted { color: var(--v5-ink-3); }
 .group-link { display: flex; align-items: center; justify-content: center; min-height: 44px; color: var(--v5-brand); font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); }
 /* Actions */
@@ -458,7 +466,7 @@ function viewWithdrawalProgress() {
 .done-notes { display: flex; flex-direction: column; padding: 0 16px; }
 .done-icon { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 999px; background: color-mix(in srgb, var(--v5-brand) 16%, transparent); color: var(--v5-brand); }
 .done-title { font: 600 var(--ui-type-hero-title)/var(--ui-type-hero-title-lh) var(--font-v5); }
-.done-account { font-size: 17px; line-height: 24px; font-weight: 500; letter-spacing: .06em; }
+.done-account { font-size: var(--ui-type-card-figure); line-height: var(--ui-type-card-figure-lh); font-weight: var(--ui-type-card-figure-weight); letter-spacing: .06em; }
 .done-actions { align-self: stretch; display: flex; flex-direction: column; gap: 8px; margin-top: 24px; }
 /* First-binding review sheet */
 .review-sheet-root { position: fixed; inset: 0; z-index: 790; display: flex; align-items: flex-end; }
@@ -505,7 +513,7 @@ function viewWithdrawalProgress() {
 .rule-num { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-top: -1px; border-radius: 50%; background: var(--v5-brand-soft); color: var(--v5-brand); font: 500 12px/1 var(--font-metric); }
 .rule-text { color: var(--v5-ink-2); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .steps2 { display: flex; align-items: center; gap: 10px; margin: -4px 4px 0; }
-.steps2__on { display: inline-flex; align-items: center; gap: 8px; color: var(--v5-brand); font: 500 13px/18px var(--font-v5); }
+.steps2__on { display: inline-flex; align-items: center; gap: 8px; color: var(--v5-brand); font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5); }
 .steps2__i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--v5-brand); color: var(--v5-on-brand); font: 500 var(--ui-type-meta)/1 var(--font-metric); }
 .steps2__ln { flex: 1; height: 2px; border-radius: 2px; background: var(--v5-surface-3); }
 .steps2__off { width: 10px; height: 10px; border-radius: 50%; background: var(--v5-ink-4); }
@@ -513,7 +521,13 @@ function viewWithdrawalProgress() {
 .field-block .group { border: 0; background: transparent; overflow: visible; }
 .field-block .field-row { flex-direction: column; align-items: stretch; gap: 8px; min-height: 0; padding: 0; margin-top: 16px; border-bottom: 0; }
 .field-block .field-row:first-child { margin-top: 0; }
-.field-block .field-label { min-width: 0; max-width: none; padding: 3px 4px 0; font: 400 12px/16px var(--font-v5); }
+.field-block .field-label { min-width: 0; max-width: none; padding: 3px 4px 0; font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+/* SMS code: the field and 获取验证码 (brand glass S) share the row, the button at its end; when both cannot fit, the
+   button takes the next line, right-aligned, and never wraps its words (03 §3.1 S, §3.6.1). */
+.field-block .field-row--otp { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 8px; }
+.field-block .field-row--otp > .field-label { flex: 1 1 100%; }
+.field-block .field-row--otp > .field { flex: 1 1 160px; min-width: 0; }
+.field-block .field-row--otp > .otp-send { margin-left: auto; }
 .field-block .field-row > .field { display: flex; align-items: center; min-height: 52px; height: 52px; padding: 0 14px; border-radius: 14px; background: color-mix(in srgb, var(--v5-ink) 4%, transparent); box-shadow: inset 0 2px 8px rgba(0,0,0,.45), inset 0 0 0 1px var(--v5-border); font: 500 16px/24px var(--font-v5); }
 [data-theme="light"] .field-block .field-row > .field { box-shadow: inset 0 1px 4px rgba(20,16,8,.10), inset 0 0 0 1px var(--v5-border); }
 .field-block .field-row > .field.mono { font-family: var(--font-metric); letter-spacing: .04em; }
