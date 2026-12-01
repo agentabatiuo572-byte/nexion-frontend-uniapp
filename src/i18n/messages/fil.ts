@@ -3193,6 +3193,7 @@ export const fil: Messages = {
   },
   ui: {
     refreshFailed: "Hindi ma-refresh. Subukan ulit mamaya.",
+    loadMoreFailed: "Hindi ma-load ang iba pa. Subukan ulit mamaya.",
     networkDisconnected: "Nawala ang koneksyon sa network.",
     confirm: "Kumpirmahin",
     cancel: "I-cancel",

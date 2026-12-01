@@ -151,24 +151,32 @@
             <!-- C05: kept rows after a failed refresh are the last confirmed amounts (03 §3.4): one quiet line, no button. -->
             <text v-if="emissionRetained" class="holder-feed-retained" role="status">{{ t.rewards.retainedData }}</text>
             <view :style="feedListStyle">
-              <!-- Refused: the result in the log's place (R4). Not read yet, reading or a first failure that recovers by itself:
-                   still rows in the log's shape, no banner (03 §3.4, §3.5.2). 暂无释放记录 only once a read confirms the log empty. -->
-              <view v-if="emissionDenied" class="flex items-center" :style="feedRowStyle(true)" role="status">
-                <text class="flex-1 min-w-0 holder-feed-denied">{{ emissionDeniedMessage }}</text>
+              <!-- Refused (R4), or a read that failed in a way that does not recover by itself (e.g. an unreadable reply): one result
+                   line in the log's place, warning icon and main ink (design-rules Warnings stand out), kept until a read succeeds.
+                   Not read yet, reading or a temporary first failure: still rows in the log's shape, no banner (03 §3.4, §3.5.2).
+                   暂无释放记录 only once a read confirms the log empty. -->
+              <view v-if="emissionDenied" class="holder-feed-result" role="status">
+                <svg class="holder-feed-result__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+                <text class="holder-feed-result__text">{{ emissionDeniedMessage }}</text>
+              </view>
+              <view v-else-if="emissionUnreadable" class="holder-feed-result" role="status">
+                <svg class="holder-feed-result__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+                <text class="holder-feed-result__text">{{ t.empty.errorTitle }}</text>
               </view>
               <view v-else-if="emissionPending" role="status" aria-busy="true" :aria-label="t.store.catalogLoadingTitle">
                 <view v-for="n in 3" :key="n" class="flex items-center" :style="feedRowStyle(n === 3)" aria-hidden="true"><view class="holder-feed-sk holder-feed-sk--label" /><view class="holder-feed-sk holder-feed-sk--amt" /></view>
               </view>
               <view v-else-if="emissionFeedConfirmedEmpty" class="flex items-center" :style="feedRowStyle(true)">
-                <text class="flex-1 min-w-0" style="color: var(--v5-ink-3); font-size: 12px">{{ t.genesisHolder.post.noEmissions }}</text>
-                <text class="tabular-nums" :style="feedAmtStyle">—</text>
+                <text class="flex-1 min-w-0 holder-feed-empty">{{ t.genesisHolder.post.noEmissions }}</text>
+                <text class="holder-feed-amt">—</text>
               </view>
               <view v-for="(f, i) in emissionFeed" :key="i" class="flex items-center" :style="feedRowStyle(i === emissionFeed.length - 1)">
-                <text class="flex-1 min-w-0 truncate" style="color: var(--v5-ink); font-size: 12px">{{ f.label }}</text>
-                <text class="tabular-nums" :style="feedAmtStyle">{{ f.amt }}</text>
+                <text class="flex-1 min-w-0 truncate holder-feed-label">{{ f.label }}</text>
+                <text class="holder-feed-amt">{{ f.amt }}</text>
               </view>
-              <view v-if="genesis.emissionPage.cursor" class="active:opacity-70" role="button" tabindex="0" :aria-disabled="genesis.emissionPage.busy ? 'true' : 'false'" :aria-busy="genesis.emissionPage.busy ? 'true' : 'false'" style="padding:var(--v5-space-3);text-align:center;color:var(--v5-brand)" @click="loadMoreEmissionPage()">
-                <text>{{ t.orders.loadMore }}</text>
+              <!-- Load more: the shared in-place text button (03 §3.1); a failure is one toast (03 §3.5.2 分页). -->
+              <view v-if="genesis.emissionPage.cursor" class="holder-feed-more">
+                <NxButton variant="text" size="small" :label="t.orders.loadMore" :busy="genesis.emissionPage.busy" :busy-label="t.help.loadingMore" @click="loadMoreEmissionPage()" />
               </view>
             </view>
           </view>
@@ -259,6 +267,7 @@ import { onHide, onShow } from "@dcloudio/uni-app";
 import GenesisArtwork from "@/components/genesis/genesis-artwork.vue";
 import AppChassis from "@/components/app-chassis.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
@@ -284,7 +293,7 @@ async function loadMoreEmissionPage() {
   if (genesis.emissionPage.busy) return;
   const epoch = useApp().accountBindingEpoch;
   await genesis.loadMoreEmissions();
-  if (epoch === useApp().accountBindingEpoch && genesis.emissionPage.error) toast.error(t.value.ui.refreshFailed);
+  if (epoch === useApp().accountBindingEpoch && genesis.emissionPage.error) toast.error(t.value.ui.loadMoreFailed);
 }
 const config = useConfig();
 onShow(() => { void config.load(); });
@@ -406,6 +415,9 @@ const emissionUnit = computed(() => remoteApiEnabled ? "USDT" : "UVT");
 const refUsdText = computed(() => formatAmount(snap.value.emittedNEX * NEX_REF_USDT));
 const emissionDenied = computed(() => remoteApiEnabled && isReadAuthorizationDenial(genesis.emissionError));
 const emissionDeniedMessage = computed(() => geoPolicyUserMessage(genesis.emissionError, t.value.geoPolicy) || t.value.rewards.readDenied);
+// Neither temporary (auto-recovered, R2/R3) nor refused (R4): the log cannot show rows until a later read succeeds.
+const emissionUnreadable = computed(() => remoteApiEnabled && genesis.emissionError !== undefined
+  && !genesis.emissionReadFailed && !emissionDenied.value);
 const emissionPending = computed(() => remoteApiEnabled && emissionFeed.value.length === 0 && genesis.emissionAsOf === null);
 const emissionRetained = computed(() => emissionFeed.value.length > 0 && genesis.emissionReadFailed);
 const emissionFeedConfirmedEmpty = computed(() => emissionFeed.value.length === 0
@@ -693,16 +705,9 @@ function feedRowStyle(isLast: boolean): CSSProperties {
     paddingTop: "8px",
     paddingBottom: "8px",
     gap: "10px",
-    fontSize: "12px",
     borderBottom: isLast ? "none" : "1px solid var(--v5-border)",
   };
 }
-const feedAmtStyle: CSSProperties = {
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontSize: "12px",
-  fontWeight: 600,
-  color: "var(--v5-brand)",
-};
 // cta / preview (empty state)
 const ctaCardStyle: CSSProperties = { padding: "var(--v5-space-4)", borderRadius: "var(--v5-radius-m)", background: "var(--v5-brand-2-soft)" };
 const ctaTitleStyle: CSSProperties = {
@@ -823,7 +828,16 @@ const noteStyle: CSSProperties = {
 <style scoped>
 /* C05 emission log states (03 §3.4): the retained line in the note role; still placeholder rows; the refused result in auxiliary ink. */
 .holder-feed-retained { display: block; margin-bottom: 8px; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
-.holder-feed-denied { color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+/* Emission rows (10.1): the row label is a content-row list title; the paid amount is the row's figure in the amount face
+   (01 §1.2, 10.1 卡内主数值), brand as the one key number per row (01 §1.1.1). */
+.holder-feed-label { color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
+.holder-feed-amt { flex: none; color: var(--v5-brand); font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.holder-feed-empty { color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+/* A refused or unreadable log: the same in-place result as the order list's (warning icon, main ink). */
+.holder-feed-result { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; }
+.holder-feed-result__icon { flex: none; margin-top: 2px; color: var(--v5-warning-ink); }
+.holder-feed-result__text { flex: 1; min-width: 0; color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.holder-feed-more { display: flex; justify-content: center; padding: 14px 0 6px; }
 .holder-feed-sk { height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
 .holder-feed-sk--label { flex: 1; max-width: 55%; }
 .holder-feed-sk--amt { width: 64px; margin-left: auto; }

@@ -133,21 +133,12 @@
       </view>
       <view v-if="orderPanels.mainPresentation === 'list' || hasMoreOrders" class="orders-pagination mx-4">
         <view ref="scrollAnchor" style="height: 1px" />
-        <view
-          v-if="remoteApiEnabled && orders.nextCursor"
-          class="grid place-items-center active:opacity-80"
-          :style="loadMoreBtnStyle"
-          role="button"
-          tabindex="0"
-          :aria-disabled="commerceMoreAllowed ? 'false' : 'true'"
-          @click.stop="loadMoreOrders"
-          @keydown.enter.prevent.stop="loadMoreOrders"
-          @keydown.space.prevent.stop="loadMoreOrders"
-        >
-          <text>{{ t.orders.loadMore }}{{ orders.loadingMore ? '…' : '' }}</text>
+        <!-- Load more is an in-place text button (03 §3.1), busy while its page reads; a failure is one toast (03 §3.5.2 分页). -->
+        <view v-if="remoteApiEnabled && orders.nextCursor" class="orders-pagination__more">
+          <NxButton variant="text" size="small" :label="t.orders.loadMore" :busy="orders.loadingMore" :busy-label="t.help.loadingMore" :disabled="!commerceMoreAllowed" @click="loadMoreOrders" />
         </view>
-        <view v-if="remoteApiEnabled && genesis.orderPage.cursor" class="active:opacity-70" :style="loadMoreBtnStyle" role="button" tabindex="0" :aria-disabled="genesis.orderPage.busy ? 'true' : 'false'" :aria-busy="genesis.orderPage.busy ? 'true' : 'false'" @click="loadMoreOrderPage()">
-          <text>{{ t.orders.loadMore }} · {{ t.me.genesisNode }}</text>
+        <view v-if="remoteApiEnabled && genesis.orderPage.cursor" class="orders-pagination__more">
+          <NxButton variant="text" size="small" :label="`${t.orders.loadMore} · ${t.me.genesisNode}`" :busy="genesis.orderPage.busy" :busy-label="t.help.loadingMore" @click="loadMoreOrderPage()" />
         </view>
       </view>
     </view>
@@ -225,7 +216,7 @@ async function loadMoreOrderPage() {
   if (genesis.orderPage.busy) return;
   const epoch = useApp().accountBindingEpoch;
   await genesis.loadMoreGenesisOrders();
-  if (epoch === useApp().accountBindingEpoch && genesis.orderPage.error) toast.error(t.value.orders.refreshFailed);
+  if (epoch === useApp().accountBindingEpoch && genesis.orderPage.error) toast.error(t.value.ui.loadMoreFailed);
 }
 // Cold H5 loads restore the bearer through the refresh cookie. A protected
 // order read started before that returns AUTH_REQUIRED, which is what left the
@@ -492,7 +483,7 @@ async function loadMoreOrders() {
   } catch {
     if (ordersPageActive.value && activeVisit === visit && !orders.remoteListDenied && remoteCommerceRequestCurrent(request, {
       accountKey: app.accountKey, epoch: app.accountBindingEpoch,
-    })) toast.error(t.value.orders.refreshFailed);
+    })) toast.error(t.value.ui.loadMoreFailed);
   }
 }
 const scrollAnchor = ref<unknown>(null);
@@ -642,16 +633,6 @@ function goOrderPayment(order: OrderListItem) {
   navTo(`/pages/store/order-detail?id=${encodeURIComponent(order.id)}&from=${ordersBackHref.value === "/me" ? "me" : "store"}&pay=1`);
 }
 
-const loadMoreBtnStyle: CSSProperties = {
-  minHeight: "44px",
-  marginTop: "8px",
-  borderRadius: "12px",
-  background: "var(--v5-surface-2)",
-  color: "var(--v5-ink-2)",
-  fontSize: "13px",
-  fontWeight: 600,
-};
-
 // ─── styles ───
 // Empty state — dashed outline on the page floor, no fill (whitelist idiom).
 const emptyCardStyle: CSSProperties = {
@@ -746,6 +727,8 @@ const browseBtnStyle: CSSProperties = {
 .order-swipe--live .order-card:focus-visible { outline-offset: -2px; }
 .orders-list .order-swipe--live :deep(.conversation-swipe__delete) { inset: 0 0 0 auto; }
 /* Refused source (R4): a hint line on the page floor (design-rules: warning icon, ink text), support link right, wrapping under it when narrow. */
+/* Each load-more text button centred on its own line; the padding keeps its 44px target clear of the next one. */
+.orders-pagination__more { display: flex; justify-content: center; padding: 14px 0; }
 .orders-denied { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; margin-bottom: 12px; }
 .orders-denied__icon { flex: none; margin-top: 2px; color: var(--v5-warning-ink); }
 .orders-denied__copy { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }

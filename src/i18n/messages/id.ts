@@ -3193,6 +3193,7 @@ export const id: Messages = {
   },
   ui: {
     refreshFailed: "Gagal memuat ulang. Coba lagi nanti.",
+    loadMoreFailed: "Gagal memuat lebih banyak. Coba lagi nanti.",
     networkDisconnected: "Koneksi jaringan terputus.",
     confirm: "Konfirmasi",
     cancel: "Batal",

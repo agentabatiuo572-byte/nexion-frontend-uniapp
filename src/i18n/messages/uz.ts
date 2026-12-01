@@ -3193,6 +3193,7 @@ export const uz: Messages = {
   },
   ui: {
     refreshFailed: "Yangilab boʻlmadi. Keyinroq qayta urinib koʻring.",
+    loadMoreFailed: "Yana yuklab boʻlmadi. Keyinroq qayta urinib koʻring.",
     networkDisconnected: "Tarmoq aloqasi uzildi.",
     confirm: "Tasdiqlash",
     cancel: "Bekor",
