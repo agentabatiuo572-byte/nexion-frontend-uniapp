@@ -658,6 +658,7 @@ function invalidateWithdrawalFacts(): void {
   withdrawalPolicyError.value = "";
   withdrawalPolicyLoading.value = false;
   remoteEligibilityEpoch += 1;
+  eligibilityInFlight = null;
   remoteEligibility.value = null;
   remoteEligibilityFailed.value = false;
   remoteEligibilityDenial.value = null;
@@ -856,7 +857,11 @@ const remoteEligibilityDenial = ref<ApiError | null>(null);
 const eligibilityRetryNotBefore = ref(0);
 let refreshedConflictVersion = "";
 let remoteEligibilityEpoch = 0;
-let eligibilityInFlight: number | null = null;
+let eligibilityInFlight: {
+  isCurrent: () => boolean;
+  confirm: boolean;
+  result: Promise<WithdrawalEligibility | null>;
+} | null = null;
 let eligibilityPreviewPending = false;
 
 // ── 地址管理入口 + 换址后 24h 冻结(RM01a ⑤)──────────────────────
@@ -1347,11 +1352,16 @@ async function readRemoteEligibility(
 ): Promise<WithdrawalEligibility | null | false> {
   const policyVersion = withdrawalPolicy.value?.policyVersion;
   if (remoteApiEnabled && (!policyVersion || !eligibilityReadReady())) return false;
-  if (!eligibilityPageActive() || pendingAttempt.value || (!confirm && (withdrawalCommandBusy.value || eligibilityInFlight !== null))
+  if (!eligibilityPageActive() || pendingAttempt.value || (!confirm && withdrawalCommandBusy.value)
     || (remoteEligibilityDenial.value && !recoverDenied) || Date.now() < eligibilityRetryNotBefore.value) return false;
 
+  if (eligibilityInFlight?.isCurrent()) {
+    if (!confirm) return false;
+    eligibilityInFlight.confirm = true;
+    return eligibilityInFlight.result;
+  }
+
   const epoch = ++remoteEligibilityEpoch;
-  eligibilityInFlight = epoch;
   eligibilityPreviewPending = false;
   const account = app.accountKey;
   const binding = app.accountBindingEpoch;
@@ -1359,44 +1369,51 @@ async function readRemoteEligibility(
   const inputs = quoteInputs.value;
   const address = boundAddress.value;
   const isCurrent = () => eligibilityPageActive() && boundAddress.value === address
-    && quoteInputs.value === inputs
+    && quoteInputs.value.every((input, index) => input === inputs[index])
     && isCurrentWithdrawalFactsScope(account, binding, scope.epoch, epoch, remoteEligibilityEpoch);
-  try {
-    const snapshot = await requestWithdrawalEligibility(account, network.value, address,
-      maxWithdrawable.value, dailyFacts.value, amountNum.value, policyVersion ?? "", offsetWithNex.value);
-    if (!isCurrent()) return null;
-    remoteEligibility.value = snapshot;
-    remoteEligibilityFailed.value = false;
-    remoteEligibilityDenial.value = null;
-    eligibilityRetryNotBefore.value = 0;
-    return snapshot;
-  } catch (cause) {
-    if (!isCurrent()) return null;
-    if (isHttpReadRateLimit(cause)) {
-      eligibilityRetryNotBefore.value = Date.now() + (cause.retryAfterMs ?? 30_000);
-    }
-    if (cause instanceof ApiError && !cause.sessionEndedReason && isReadAuthorizationDenial(cause)) {
-      remoteEligibility.value = null;
+  const read = { isCurrent, confirm, result: Promise.resolve().then(fetchEligibility) };
+  eligibilityInFlight = read;
+  return read.result;
+
+  async function fetchEligibility(): Promise<WithdrawalEligibility | null> {
+    try {
+      if (!isCurrent()) return null;
+      const snapshot = await requestWithdrawalEligibility(account, network.value, address,
+        maxWithdrawable.value, dailyFacts.value, amountNum.value, policyVersion ?? "", offsetWithNex.value);
+      if (!isCurrent()) return null;
+      remoteEligibility.value = snapshot;
       remoteEligibilityFailed.value = false;
-      remoteEligibilityDenial.value = cause;
-      return null;
-    }
-    if (remoteEligibilityDenial.value) return null;
-    remoteEligibilityFailed.value = true;
-    if (!isTransientReadFailure(cause)) remoteEligibility.value = null;
-    if (cause instanceof ApiError && cause.message === "WITHDRAWAL_POLICY_VERSION_CONFLICT") {
-      // A changed version starts a new read. Do not keep reloading an unchanged policy.
-      if (refreshedConflictVersion !== policyVersion) {
-        refreshedConflictVersion = policyVersion ?? "";
-        await loadWithdrawalPolicy();
+      remoteEligibilityDenial.value = null;
+      eligibilityRetryNotBefore.value = 0;
+      return snapshot;
+    } catch (cause) {
+      if (!isCurrent()) return null;
+      if (isHttpReadRateLimit(cause)) {
+        eligibilityRetryNotBefore.value = Date.now() + (cause.retryAfterMs ?? 30_000);
       }
-      if (confirm && eligibilityPageActive()) toast.info(t.value.walletV3.withdrawFeeStale);
-    } else if (confirm && !remoteApiEnabled) {
-      toast.error(t.value.wallet.riskCheckTimeoutTitle, t.value.wallet.riskCheckTimeoutBody);
+      if (cause instanceof ApiError && !cause.sessionEndedReason && isReadAuthorizationDenial(cause)) {
+        remoteEligibility.value = null;
+        remoteEligibilityFailed.value = false;
+        remoteEligibilityDenial.value = cause;
+        return null;
+      }
+      if (remoteEligibilityDenial.value) return null;
+      remoteEligibilityFailed.value = true;
+      if (!isTransientReadFailure(cause)) remoteEligibility.value = null;
+      if (cause instanceof ApiError && cause.message === "WITHDRAWAL_POLICY_VERSION_CONFLICT") {
+        // A changed version starts a new read. Do not keep reloading an unchanged policy.
+        if (refreshedConflictVersion !== policyVersion) {
+          refreshedConflictVersion = policyVersion ?? "";
+          await loadWithdrawalPolicy();
+        }
+        if (read.confirm && eligibilityPageActive()) toast.info(t.value.walletV3.withdrawFeeStale);
+      } else if (read.confirm && !remoteApiEnabled) {
+        toast.error(t.value.wallet.riskCheckTimeoutTitle, t.value.wallet.riskCheckTimeoutBody);
+      }
+      return null;
+    } finally {
+      if (eligibilityInFlight === read) eligibilityInFlight = null;
     }
-    return null;
-  } finally {
-    if (eligibilityInFlight === epoch) eligibilityInFlight = null;
   }
 }
 
