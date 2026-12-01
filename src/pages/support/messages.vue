@@ -37,7 +37,22 @@
           <view v-if="showInboxLoading" class="nx-conv-category-loading" role="status" aria-live="polite">
             <text>{{ t.help.loadingMore }}</text>
           </view>
-          <view v-else-if="inboxUnavailable" class="nx-conv-category-loading"><text>{{ t.conversations.title }}</text><text>{{ inboxFailureMessage }}</text></view>
+          <!-- The inbox's first read failed and nothing is on screen: the page's one result and its one 重新加载, centred in the
+               page body (03 §3.4, §3.5.2, BUG-847 #20). Busy while a read runs; inside a 429 window it is dimmed with the reason
+               under it. A refusal keeps its result with no cooldown line, and the title then describes the dimmed button
+               (PLAN R4′, R5; 03 §3.1). -->
+          <EmptyState
+            v-else-if="inboxUnavailable"
+            kind="recoverable-error"
+            page
+            title-id="support-inbox-result"
+            :title="inboxFailureMessage"
+            :cta-label="t.ui.reload"
+            :cta-busy="reloadBusy"
+            :cta-disabled="reloadCooling"
+            :cta-note="reloadCooling && !inboxDenied ? t.ui.refreshFailed : undefined"
+            @cta="retryConversations()"
+          />
           <EmptyState
             v-else-if="convStore.categoryAvailabilityStatus === 'ready' && TYPES.length === 0"
             kind="empty-list"
@@ -106,6 +121,8 @@ import { useApp } from "@/store/app";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { formatUnreadBadge } from "@/lib/unread-badge";
+import { useNow } from "@/composables/use-now";
+import { landFocusOnPage } from "@/composables/use-dialog-a11y";
 
 const t = useT();
 const convStore = useConversations();
@@ -171,6 +188,33 @@ const inboxFailureMessage = computed(() => {
   if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
   return denial ? t.value.geoPolicy[denial] : t.value.conversations.loadError;
 });
+const inboxDenied = computed(() => !!(convStore.inboxDenial || convStore.categoryDenial));
+const reloadBusy = computed(() => retrying.value || convStore.loading || convStore.categoryLoading);
+// Neither deadline is reactive, so the clock re-reads them each second. Only a source that failed counts; 重新加载 is dimmed
+// while every failed source is still inside its window (as the orders page's whole-page reload).
+const now = useNow();
+const reloadCooling = computed(() => {
+  void now.value;
+  const deadlines = [convStore.error && !convStore.inboxRead ? convStore.inboxRetryNotBefore() : Infinity,
+    convStore.categoryAvailabilityStatus === "failed" ? convStore.categoryRetryNotBefore() : Infinity];
+  return Math.min(...deadlines) > Date.now();
+});
+// A refusal that empties the inbox turns the page into its result (R4): focus that sat on a removed row or entry, or on the
+// page root, moves to that result instead of being lost (03 §3.5); focus on a control that is still there stays.
+watch(inboxDenied, (denied, was) => {
+  if (!denied || was || typeof document === "undefined") return;
+  const focused = document.activeElement;
+  if (focused !== document.body && !(focused instanceof HTMLElement && focused.closest(".nx-conv-listcol"))) return;
+  let tries = 0;
+  const land = () => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== focused) return;
+    if (focused !== document.body && focused?.isConnected && active === focused) { if (++tries < 20) setTimeout(land, 50); return; }
+    const result = document.getElementById("support-inbox-result");
+    if (result) result.focus({ preventScroll: true }); else if (focused !== document.body) landFocusOnPage();
+  };
+  void nextTick(land);
+}, { flush: "sync" });
 const showInboxLoading = computed(() => {
   if (humanReadFailed.value) return false;
   if (convStore.categoryAvailabilityStatus === "ready" && TYPES.value.length === 0) return false;

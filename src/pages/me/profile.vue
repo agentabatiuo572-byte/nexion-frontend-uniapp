@@ -27,10 +27,11 @@
             </view>
             <view
               class="grid place-items-center active:opacity-80"
-              :style="[regenBtnStyle, avatarLocked ? { opacity: 0.5 } : {}]"
+              :style="[regenBtnStyle, avatarLocked || avatarDenied ? { opacity: 0.5 } : {}]"
               role="button"
               tabindex="0"
-              aria-disabled="false"
+              :aria-disabled="avatarDenied ? 'true' : 'false'"
+              :aria-describedby="avatarDenied ? 'profile-denied-reason' : undefined"
               :aria-label="t.profile.avatarRegenerate"
               @click="handleRegen"
             >
@@ -59,17 +60,25 @@
           </view>
           <view
             class="flex items-center active:opacity-80"
-            :style="nameRowStyle"
+            :style="[nameRowStyle, profileEditDenied ? { opacity: 0.5 } : {}]"
             role="button"
             tabindex="0"
-            aria-disabled="false"
+            :aria-disabled="profileEditDenied ? 'true' : 'false'"
+            :aria-describedby="profileEditDenied ? 'profile-denied-reason' : undefined"
             :aria-label="t.profile.nicknameChange"
             @click="openNicknameSheet"
           >
             <text class="flex-1 truncate" :style="nameValueStyle">{{ displayNickname(name) }}</text>
             <text class="shrink-0" :style="[nameChangeStyle, nicknameLocked ? { color: 'var(--v5-ink-4)' } : {}]">{{ t.profile.nicknameChange }}</text>
           </view>
-          <text class="block" :style="fieldHintStyle">{{ nicknameHint }}</text>
+          <!-- The server refused the profile or its nickname choices (R4): the result in the hint's place, with support as the
+               next step; changing the nickname and the avatar wait until a read is allowed again (03 §3.1, §3.4). -->
+          <view v-if="profileEditDenied" class="profile-denied">
+            <svg class="profile-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+            <text id="profile-denied-reason" class="profile-denied__title" role="status">{{ t.rewards.readDenied }}</text>
+            <NxButton class="profile-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+          </view>
+          <text v-else class="block" :style="fieldHintStyle">{{ nicknameHint }}</text>
         </view>
 
       </view>
@@ -100,7 +109,7 @@
       <view style="padding: 0 16px; margin-top: var(--ui-space-section)">
         <!-- 未改动时这个按钮点了没用,原先只是「不给按下反馈」—— 那是把禁用态藏起来。
              显式 aria-disabled 让读屏用户也知道现在按不动(《05》§6.1 disabled 公式)。 -->
-        <view class="w-full flex items-center justify-center" :class="dirty ? 'active:opacity-90' : ''" :style="saveBtnStyle" role="button" tabindex="0" :aria-disabled="dirty ? 'false' : 'true'" :aria-label="t.profile.saveChanges" @click="handleSave">
+        <view class="w-full flex items-center justify-center" :class="saveEnabled ? 'active:opacity-90' : ''" :style="saveBtnStyle" role="button" tabindex="0" :aria-disabled="saveEnabled ? 'false' : 'true'" :aria-describedby="dirty && profileEditDenied ? 'profile-denied-reason' : undefined" :aria-label="t.profile.saveChanges" @click="handleSave">
           <text :style="saveLabelStyle">{{ t.profile.saveChanges }}</text>
         </view>
         <text v-if="saveFeedback" class="block text-center" :style="saveFeedbackStyle">{{ saveFeedback }}</text>
@@ -124,6 +133,7 @@ import { registerActivePageRefresh, hasVisiblePullRefresh } from "@/lib/active-p
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import ProfileUid from "@/components/me/profile-uid.vue";
 import { navTo } from "@/lib/route";
+import NxButton from "@/components/ui/nx-button.vue";
 import { displayNickname } from "@/lib/brand-copy";
 import { computed, onMounted, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
@@ -347,7 +357,11 @@ const tierProgressLine = computed(() => {
 const joinedDate = computed(() => formatJoinedDate(app.user.joinedAt, dateLocale()));
 
 const dirty = computed(() => name.value !== profile.displayName);
+// A refused profile read also blocks saving (handleSave waits for a permitted read): the button shows it.
+const saveEnabled = computed(() => dirty.value && !profileEditDenied.value);
 
+const profileEditDenied = computed(() => remoteApiEnabled && (profile.profileDenied || profile.candidatesDenied));
+const avatarDenied = computed(() => remoteApiEnabled && profile.profileDenied);
 const nicknameLocked = computed(() => (nicknameChangeAvailableAt.value ?? 0) > Date.now());
 const avatarLocked = computed(() => (avatarChangeAvailableAt.value ?? 0) > Date.now());
 const nicknameHint = computed(() => {
@@ -735,7 +749,8 @@ const fieldHintStyle: CSSProperties = {
   marginTop: "4px",
   fontFamily: "var(--font-v5)",
   fontSize: "12px",
-  color: "var(--v5-ink-4)",
+  // The rule it states is read, so auxiliary ink, never the disabled ink (01 §1.1.1).
+  color: "var(--v5-ink-3)",
 };
 const readOnlyHoldStyle: CSSProperties = {
   marginTop: "6px",
@@ -804,13 +819,13 @@ const walletActionStyle = computed<CSSProperties>(() => ({
 const saveBtnStyle = computed<CSSProperties>(() => ({
   height: "44px",
   borderRadius: "12px",
-  background: dirty.value ? "var(--v5-brand)" : "var(--v5-surface-2)",
+  background: saveEnabled.value ? "var(--v5-brand)" : "var(--v5-surface-2)",
 }));
 const saveLabelStyle = computed<CSSProperties>(() => ({
   fontFamily: "var(--font-v5)",
   fontSize: "13px",
   fontWeight: 600,
-  color: dirty.value ? "var(--v5-on-brand)" : "var(--v5-ink-4)",
+  color: saveEnabled.value ? "var(--v5-on-brand)" : "var(--v5-ink-4)",
 }));
 const saveFeedbackStyle: CSSProperties = {
   marginTop: "8px",
@@ -821,3 +836,12 @@ const saveFeedbackStyle: CSSProperties = {
 
 
 </script>
+
+<style scoped>
+/* Refused profile read (R4): warning icon, the result in the description role, support as a text link on the right,
+   as the orders page's refused source (03 §3.4). */
+.profile-denied { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; margin-top: 4px; }
+.profile-denied__icon { flex: none; margin-top: 2px; color: var(--v5-warning-ink); }
+.profile-denied__title { flex: 1 1 160px; min-width: 0; color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.profile-denied__link { flex: none; margin-left: auto; }
+</style>

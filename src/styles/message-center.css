@@ -47,6 +47,8 @@
 /* The one 重新加载 uses the shared recovery text button (03 §3.1); here it only sits centred under the sentence. */
 .message-center .message-state > .nx-card-recovery-action { margin: 0; align-self: center; }
 .message-center .message-state > .nx-card-recovery-action[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+/* Why 重新加载 is dimmed: one note-role line 4px under it (03 §3.1 禁用, 10.1), as the shared EmptyState's ctaNote. */
+.message-center .message-state > .message-state__note { margin-top: -10px; max-width: 260px; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 .message-center .notification-feed--failed { min-height: 100%; display: flex; flex-direction: column; justify-content: center; }
 .message-center .message-state--inline { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 12px 0; text-align: start; }
 .message-center .message-state--inline > text { min-width: 0; overflow-wrap: break-word; }
