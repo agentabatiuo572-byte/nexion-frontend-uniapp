@@ -79,9 +79,9 @@ const deltaTone = computed(() => visibility.hidden || vsYesterday.value === null
 // one-time entrance count from 0 to that snapshot (07 首页收益入场), played in the view layer and
 // skipped for reduced motion; the text below is always the final figure.
 const display = useTicker(() => remoteToday.value ?? Math.max(todayTotal.value, 0.06), 0.0009, 1100, !remoteApiEnabled);
-const todayCount = useViewCountUp(remoteToday, "grouped");
+const todayCount = useViewCountUp(remoteToday, "fixed-4");
 
-const amountParts = computed(() => formatGroupedAmount(remoteToday.value ?? display.value).split("."));
+const amountParts = computed(() => formatGroupedAmount(remoteToday.value ?? display.value, "fixed-4").split("."));
 const intPart = computed(() => amountParts.value[0]);
 const cents = computed(() => amountParts.value[1]);
 // The masked amount keeps the 64px size so it does not reveal the magnitude.

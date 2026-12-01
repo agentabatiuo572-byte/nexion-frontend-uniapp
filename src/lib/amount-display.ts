@@ -1,6 +1,8 @@
 /** Display only: keep API, ledger and command amounts at their original precision. */
-export function formatGroupedAmount(value: number | string | null | undefined, precision: 2 | 4 | 6 | "full" = 2): string {
-  const fixed = formatAmount(value, precision), [whole, fraction] = fixed.split('.');
+export function formatGroupedAmount(value: number | string | null | undefined, precision: 2 | 4 | 6 | "full" | "fixed-4" = 2): string {
+  const fixed = formatAmount(value, precision === "fixed-4" ? 4 : precision);
+  const [whole, digits] = fixed.split('.');
+  const fraction = precision === "fixed-4" ? digits?.padEnd(4, "0") : digits;
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction === undefined ? '' : '.' + fraction);
 }
 /** One line per asset that was actually credited, USDT first; a zero credit still reads "0 USDT". Display only. */
