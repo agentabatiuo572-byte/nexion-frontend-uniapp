@@ -1,14 +1,22 @@
 <template>
   <view v-if="available" class="compute-settlements" data-compute-settlements="true">
     <view v-if="app.remoteComputeProtocolVersion === 2 || pendingAvailable">
+    <view class="compute-settlements__pending">
     <text class="block compute-settlements__title">{{ copy.pending }}</text>
     <template v-if="assignmentsReady && app.remotePendingEarned">
-      <text v-for="row in app.remotePendingEarned" :key="row.asset" class="block font-mono-tabular">{{ visibility.mask(formatAmount(row.amount, 6)) }} {{ row.asset === 'NEX' ? 'UVT' : row.asset }} · {{ taskCount(row.taskCount) }}</text>
+      <!-- One line per asset: its task count, then the amount right-aligned in the 01 §1.2 composition (units are mixed, so
+           each line writes its own). -->
+      <view v-for="row in pendingRows" :key="row.asset" class="compute-settlements__line">
+        <text class="compute-settlements__sub">{{ row.count }}</text>
+        <text class="compute-settlements__amount">{{ row.money.whole }}<text v-if="row.money.decimals" class="compute-settlements__dec">{{ row.money.decimals }}</text>&nbsp;<text class="compute-settlements__unit">{{ row.money.unit }}</text></text>
+      </view>
     </template>
     <text v-else class="block">{{ copy.unknown }}</text>
     <text class="block compute-settlements__sub" style="margin-top:4px">{{ copy.pendingHint }}</text>
     </view>
-    <text class="block compute-settlements__title" style="margin-top:16px">{{ copy.batch }}</text>
+    </view>
+    <!-- The entry row above already reads 发放批次 (06 §6.1: no repeated title), so the list keeps its name for screen readers only. -->
+    <text class="nx-sr-only" role="heading" aria-level="3">{{ copy.batch }}</text>
     <!-- A refused list is a result in place with its next step (R4; as 最近充值's refused bank rows): icon, one line, 联系客服 ›. -->
     <view v-if="listDenied" class="compute-settlements__result" role="status" tabindex="-1" data-settlements-result>
       <svg class="compute-settlements__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
@@ -23,10 +31,17 @@
     </view>
     <text v-if="!listDenied && listStatus === 'idle' && !error" class="block" role="status">{{ copy.loading }}</text>
     <text v-else-if="!listDenied && listStatus === 'ready' && !batches.length" class="block">{{ copy.empty }}</text>
-    <view v-for="batch in batches" :key="batch.batchNo" class="compute-settlements__row" role="button" tabindex="0" @click="openBatch(batch.batchNo)" @keydown.enter.stop.prevent="openBatch(batch.batchNo)" @keydown.space.stop.prevent="openBatch(batch.batchNo)">
-      <text class="block">#{{ visibility.mask(batch.batchNo) }} · {{ copy.statuses[batch.status] }}</text>
-      <text class="block font-mono-tabular">{{ visibility.mask(formatAmount(batch.amount, 6)) }} {{ batch.asset === 'NEX' ? 'UVT' : batch.asset }} · {{ taskCount(batch.taskCount) }}</text>
-      <text class="block compute-settlements__sub">{{ copy.window }} {{ date(batch.windowStart) }} – {{ date(batch.windowEnd) }}</text>
+    <!-- A batch row as the receipts list: the batch number as a long code (03 §3.6.1, no copy inside the row's button) over its task
+         count and window; the amount on the right in the 01 §1.2 composition with the status under it (03 §3.8 list-row status). -->
+    <view v-for="batch in batchRows" :key="batch.batchNo" class="compute-settlements__row" role="button" tabindex="0" @click="openBatch(batch.batchNo)" @keydown.enter.stop.prevent="openBatch(batch.batchNo)" @keydown.space.stop.prevent="openBatch(batch.batchNo)">
+      <view class="compute-settlements__main">
+        <NxCodeValue class="compute-settlements__code" :value="visibility.mask(batch.batchNo)" label="" :copyable="false" />
+        <text class="block compute-settlements__sub">{{ batch.count }}<text class="compute-settlements__sep" aria-hidden="true">·</text>{{ copy.window }} {{ date(batch.windowStart) }} – {{ date(batch.windowEnd) }}</text>
+      </view>
+      <view class="compute-settlements__end">
+        <text class="compute-settlements__amount">{{ batch.money.whole }}<text v-if="batch.money.decimals" class="compute-settlements__dec">{{ batch.money.decimals }}</text>&nbsp;<text class="compute-settlements__unit">{{ batch.money.unit }}</text></text>
+        <text class="compute-settlements__status" :style="{ color: statusInk(batch.status) }">{{ copy.statuses[batch.status] }}</text>
+      </view>
     </view>
     <view v-if="nextCursor" role="button" :tabindex="loading ? -1 : 0" :aria-disabled="loading" @click="load(true)" @keydown.enter.stop.prevent="load(true)" @keydown.space.stop.prevent="load(true)" class="compute-settlements__text-action"><text>{{ copy.more }}</text></view>
     <text v-if="detailOpen && !detail && detailLoading && !detailDenied" class="block" role="status">{{ copy.loading }}</text>
@@ -39,8 +54,11 @@
       <NxButton v-if="detailDenied" class="compute-settlements__support" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
     </view>
     <view v-if="detailOpen && detail" class="compute-settlements__detail">
-      <view class="flex items-center justify-between"><text>{{ copy.batch }} #{{ visibility.mask(detail.batchNo) }}</text><view class="compute-settlements__text-action" role="button" tabindex="0" @click="detailOpen = false" @keydown.enter.stop.prevent="detailOpen = false" @keydown.space.stop.prevent="detailOpen = false"><text>{{ copy.close }}</text></view></view>
-      <text class="block">{{ copy.statuses[detail.status] }} · {{ visibility.mask(formatAmount(detail.amount, 6)) }} {{ detail.asset === 'NEX' ? 'UVT' : detail.asset }}</text>
+      <view class="flex items-center justify-between" style="gap:8px"><view class="compute-settlements__main"><text class="nx-sr-only">{{ copy.batch }}</text><NxCodeValue class="compute-settlements__code" :value="visibility.mask(detail.batchNo)" label="" :copyable="false" /></view><view class="compute-settlements__text-action" role="button" tabindex="0" @click="detailOpen = false" @keydown.enter.stop.prevent="detailOpen = false" @keydown.space.stop.prevent="detailOpen = false"><text>{{ copy.close }}</text></view></view>
+      <view class="compute-settlements__line">
+        <text class="compute-settlements__status" :style="{ color: statusInk(detail.status) }">{{ copy.statuses[detail.status] }}</text>
+        <text v-if="detailView" class="compute-settlements__amount">{{ detailView.money.whole }}<text v-if="detailView.money.decimals" class="compute-settlements__dec">{{ detailView.money.decimals }}</text>&nbsp;<text class="compute-settlements__unit">{{ detailView.money.unit }}</text></text>
+      </view>
       <!-- The same batch kept after a temporary failure: the retained line while it recovers (03 §3.4), unless the list above already says it. -->
       <view v-if="detailRetained && !listRetained" class="compute-settlements__retained" role="status">
         <svg class="compute-settlements__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
@@ -48,7 +66,17 @@
       </view>
       <text class="block">{{ copy.postedAt }} {{ detail.postedAt == null ? copy.unknown : date(detail.postedAt) }}</text>
       <text class="block">{{ copy.accountBatchHint }}</text>
-      <view v-for="item in detail.items" :key="item.taskNo" class="compute-settlements__row"><text class="block">#{{ visibility.mask(item.taskNo) }} · {{ item.taskType }}</text><text class="block font-mono-tabular">{{ visibility.mask(formatAmount(item.amount, 6)) }} {{ detail.asset === 'NEX' ? 'UVT' : detail.asset }} · {{ date(item.completedAt) }}</text><text v-if="item.receiptNo" class="block">{{ copy.receipt }} #{{ visibility.mask(item.receiptNo) }}</text></view>
+      <!-- Each task: its number and receipt number as long codes (03 §3.6.1), the job name in full with its time, the amount right. -->
+      <view v-for="item in detailView?.items ?? []" :key="item.taskNo" class="compute-settlements__row">
+        <view class="compute-settlements__main">
+          <NxCodeValue class="compute-settlements__code" :value="visibility.mask(item.taskNo)" label="" :copyable="false" />
+          <text class="block compute-settlements__sub">{{ item.taskType }}<text class="compute-settlements__sep" aria-hidden="true">·</text>{{ date(item.completedAt) }}</text>
+          <view v-if="item.receiptNo" class="compute-settlements__receipt compute-settlements__sub"><text class="compute-settlements__receipt-label">{{ copy.receipt }}</text><NxCodeValue class="compute-settlements__subcode" :value="visibility.mask(item.receiptNo)" label="" :copyable="false" /></view>
+        </view>
+        <view class="compute-settlements__end">
+          <text class="compute-settlements__amount">{{ item.money.whole }}<text v-if="item.money.decimals" class="compute-settlements__dec">{{ item.money.decimals }}</text>&nbsp;<text class="compute-settlements__unit">{{ item.money.unit }}</text></text>
+        </view>
+      </view>
     </view>
   </view>
 </template>
@@ -72,6 +100,7 @@ import { useT } from "@/i18n/use-t";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { navTo } from "@/lib/route";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxCodeValue from "@/components/ui/nx-code-value.vue";
 
 const props = defineProps<{ pageVisible: boolean; expanded: boolean }>();
 const app = useApp();
@@ -131,6 +160,22 @@ const taskCount = (count: number) => `${visibility.mask(count)} ${!visibility.hi
 const listRetained = computed(() => error.value && !listDenied.value && batches.value.length > 0);
 const detailRetained = computed(() => detailOpen.value && detail.value !== null && detailError.value && detailTransientFailure.value);
 function openSupport() { void navTo("/pages/support/messages"); }
+// Display only. 01 §1.2 amount composition: the integer in main ink, the decimals and the unit in the auxiliary colour; a masked
+// amount has no point and stays whole.
+function money(amount: number | string, asset: string) {
+  const text = visibility.mask(formatAmount(amount, 6));
+  const point = text.indexOf(".");
+  return { whole: point < 0 ? text : text.slice(0, point), decimals: point < 0 ? "" : text.slice(point), unit: asset === "NEX" ? "UVT" : asset };
+}
+// 03 §3.8 status mapping for list-row status text: posted → success, pending or on hold → warning, anything else neutral.
+const STATUS_INK: Record<string, string> = { POSTED: "var(--v5-success-ink)", PENDING: "var(--v5-warning-ink)", BLOCKED: "var(--v5-warning-ink)" };
+const statusInk = (status: string) => STATUS_INK[status] ?? "var(--v5-ink-3)";
+const pendingRows = computed(() => (app.remotePendingEarned ?? []).map(row => ({ asset: row.asset, count: taskCount(row.taskCount), money: money(row.amount, row.asset) })));
+const batchRows = computed(() => batches.value.map(batch => ({ ...batch, count: taskCount(batch.taskCount), money: money(batch.amount, batch.asset) })));
+const detailView = computed(() => detail.value && {
+  money: money(detail.value.amount, detail.value.asset),
+  items: detail.value.items.map(item => ({ ...item, money: money(item.amount, detail.value!.asset) })),
+});
 // A refused list withdraws the batches and any open detail (R4). Focus that sat in them, or was lost to the page, lands on the
 // result in their place rather than <body> (03 §3.5), as the bank pane's result; focus elsewhere on the page stays put.
 watch(listDenied, (denied) => {
@@ -261,6 +306,24 @@ onUnmounted(reset);
 .compute-settlements__support { flex:none; }
 .compute-settlements__result:focus { outline:none; }
 .compute-settlements__result:focus-visible { outline:2px solid var(--v5-brand); outline-offset:2px; border-radius:8px; }
-.compute-settlements__row { padding:10px 0; border-bottom:1px solid var(--v5-border); min-height:44px; }
+/* The pending block ends on a divider; the batch rows follow under it without a repeated title. */
+.compute-settlements__pending { padding-bottom:12px; border-bottom:1px solid var(--v5-border); }
+.compute-settlements__line { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:24px; margin-top:4px; }
+.compute-settlements__row { display:flex; align-items:center; gap:8px; padding:10px 0; border-bottom:1px solid var(--v5-border); min-height:44px; }
+.compute-settlements__main { flex:1; min-width:0; }
+.compute-settlements__end { flex:none; text-align:right; }
+/* Codes: JetBrains Mono from NxCodeValue at the list-title size (10.1 列表主标题); the receipt number at the subtitle size. */
+.compute-settlements__code { font-size:var(--ui-type-list-title); line-height:var(--ui-type-list-title-lh); font-weight:var(--ui-type-list-title-weight); color:var(--v5-ink); }
+.compute-settlements__receipt { display:flex; align-items:center; gap:4px; min-width:0; }
+.compute-settlements__receipt-label { flex:none; white-space:nowrap; }
+.compute-settlements__subcode { font-size:var(--ui-type-list-subtitle); line-height:var(--ui-type-list-subtitle-lh); color:var(--v5-ink-3); }
+.compute-settlements__sep { margin:0 4px; color:var(--v5-ink-4); }
+/* Amount (01 §1.2, 10.1 卡内主数值): Montserrat 500, integer in main ink, decimals and unit (辅助数值 12/16) in the auxiliary ink. */
+.compute-settlements__amount { font:var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); font-variant-numeric:tabular-nums; color:var(--v5-ink); white-space:nowrap; }
+.compute-settlements__dec { color:var(--v5-ink-3); }
+.compute-settlements__unit { font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color:var(--v5-ink-3); }
+/* Status under the amount: 12/16 status text, coloured by the 03 §3.8 mapping, no pill. */
+.compute-settlements__status { display:block; margin-top:4px; font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); white-space:nowrap; }
+.compute-settlements__line .compute-settlements__status { margin-top:0; }
 .compute-settlements__detail { margin-top:12px; padding:12px; background:var(--v5-surface-2); border-radius:12px; }
 </style>

@@ -20,8 +20,18 @@
       <SubPageHeader back="/pages/me/me" :title="t.rewards.title" />
 
       <text class="block" :style="heroStyle">{{ t.rewards.heroTitle }}</text>
-      <!-- A refresh failed after totals were confirmed: the money stays, with one quiet line 4px under the title (03 §3.4, 01 §1.3). -->
-      <text v-if="bills.summaryDenied || (bills.summaryShowingRetained && displayUsdtTotal !== null)" class="block reward-retained" role="status">{{ bills.summaryDenied ? t.rewards.readDenied : t.rewards.retainedTotals }}</text>
+      <!-- A refused summary is a result in place with its next step (R4), as the records page: warning icon, the line, 联系客服 ›. -->
+      <view v-if="bills.summaryDenied" class="reward-retained reward-retained--result" role="status">
+        <svg class="reward-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+        <text class="reward-retained__text">{{ t.rewards.readDenied }}</text>
+        <NxButton class="reward-retained__support" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
+      </view>
+      <!-- A refresh failed after totals were confirmed: the money stays, with the retained line (03 §3.4, R2) in the records page's
+           form: warning icon and one line, no button. -->
+      <view v-else-if="bills.summaryShowingRetained && displayUsdtTotal !== null" class="reward-retained" role="status">
+        <svg class="reward-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+        <text>{{ t.rewards.retainedTotals }}</text>
+      </view>
 
       <view class="reward-grid">
         <view v-for="c in displayCats" :key="c.key" class="reward-tile" :class="[`reward-tile--${c.key}`, {'nx-tint': c.key === 'usdt'}]" role="button" tabindex="0" :aria-label="c.label" @click="openCat(c.key)">
@@ -49,6 +59,7 @@ import { onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxObjectIcon from "@/components/ui/nx-object-icon.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { useVoucher } from "@/store/voucher";
@@ -203,6 +214,7 @@ const cats = computed<CatCard[]>(() => [
   },
 ]);
 
+function openSupport() { void navTo("/pages/support/messages"); }
 function openCat(cat: RewardsCat) {
   navTo(`/me/rewards/list?cat=${cat}`);
 }
@@ -314,7 +326,14 @@ const hintStyle: CSSProperties = {
 </script>
 
 <style scoped>
-.reward-retained { margin: calc(-1 * var(--v5-space-3)) var(--v5-space-5) var(--v5-space-4); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
+/* Retained line (03 §3.4; design rules: incomplete-read notices in the warning colour with an icon), as the records page: 辅助说明 role. */
+.reward-retained { display: flex; align-items: flex-start; gap: 8px; margin: calc(-1 * var(--v5-space-3)) var(--v5-space-5) var(--v5-space-4); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.reward-retained__icon { flex: none; margin-top: 2px; }
+/* The refused result keeps the icon, puts the line in main ink and 联系客服 › at the right (03 §3.1 文字链接). */
+.reward-retained--result { align-items: center; min-height: 44px; }
+.reward-retained--result .reward-retained__icon { margin-top: 0; }
+.reward-retained__text { flex: 1; min-width: 0; color: var(--v5-ink); }
+.reward-retained__support { flex: none; }
 .reward-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--v5-space-3); margin: 0 16px; }
 .reward-tile { position: relative; padding: var(--v5-space-4); border-radius: var(--ui-radius-surface); color: var(--v5-ink); cursor: pointer; animation: reward-enter 480ms cubic-bezier(.16,1,.3,1) both; }
 .reward-tile:not(.nx-tint) { background: var(--v5-surface); }
