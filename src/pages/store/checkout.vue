@@ -4271,7 +4271,6 @@ async function recoverDeniedCheckoutOrder() {
     || !isTopCheckoutPage() || !foregroundReadAllowed()) return;
   const promotion = promotionCheckout.value;
   const scope = captureCheckoutRoute();
-  const promotionRecoveryTarget = promotion?.orderRecoveryTarget;
   const paidOrder = settledResultReplay.value ? orderId.value : null;
   const knownOrder = createdCheckoutOrder.value?.orderNo;
   if (promotionRoute.value && !promotion) return;
@@ -4281,11 +4280,8 @@ async function recoverDeniedCheckoutOrder() {
     const pointer = !promotionRoute.value && !paidOrder && !knownOrder
       ? pendingCreatePointer.value ?? readCheckoutOrderPointer(scope.accountKey, scope.productNo)
       : null;
-    if (promotionRoute.value && promotion && promotionRecoveryTarget) {
-      const first = await orders.refreshRemote({ recoverDenied: true });
-      if (first?.isCurrent() && promotionCheckout.value === promotion && isCurrentCheckoutRoute(scope)) {
-        await promotion.resumeOrderAfterPermission(promotionRecoveryTarget, first);
-      }
+    if (promotionRoute.value) {
+      await promotion?.reloadDeniedOrder();
     } else if (paidOrder) {
       await refreshCheckoutResult(orders.remoteListDenied);
     } else if (knownOrder) {

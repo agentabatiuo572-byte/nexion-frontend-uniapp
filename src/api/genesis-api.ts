@@ -517,9 +517,9 @@ export function createGenesisApi(client: ApiClient, mode: ApiEnvironment = "prod
     accountSummaryRetryNotBefore: () => client.readCooldownUntil?.(summaryPath) ?? 0,
     transactionPage,
     orderPage: (cursor?: string) => accountHistoryPage("orders", parseTransaction, cursor),
-    orderRetryNotBefore: () => client.readCooldownUntil?.(accountHistoryPath("orders")) ?? 0,
+    orderRetryNotBefore: (cursor?: string) => client.readCooldownUntil?.(accountHistoryPath("orders", cursor)) ?? 0,
     emissionPage: (cursor?: string) => accountHistoryPage("emissions", parseEmission, cursor),
-    emissionRetryNotBefore: () => client.readCooldownUntil?.(accountHistoryPath("emissions")) ?? 0,
+    emissionRetryNotBefore: (cursor?: string) => client.readCooldownUntil?.(accountHistoryPath("emissions", cursor)) ?? 0,
     state: async (readSummary = stateSummary) => {
       const [state, listings, transactions] = await Promise.all([
         readSummary(), history("listings", parseListing), transactionPage(),

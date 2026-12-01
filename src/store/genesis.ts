@@ -323,6 +323,7 @@ export const useGenesis = defineStore("genesis", () => {
   const emissionLoading = ref(false);
   const emissionAsOf = ref<number | null>(null);
   const emissionError = shallowRef<unknown>();
+  const emissionDenied = computed(() => isReadAuthorizationDenial(emissionError.value));
   const emissionReadFailed = computed(() => isTransientReadFailure(emissionError.value));
   let emissionRead: Promise<boolean> | null = null;
   const remoteEmissionTotals = ref<GenesisAccountState["emissionTotals"]>(null);
@@ -394,16 +395,24 @@ export const useGenesis = defineStore("genesis", () => {
     return read;
   }
 
-  function clearEmissionHistory() {
+  function clearEmissionHistory(cause?: unknown) {
     emissionRead = null;
     emissionLoading.value = false;
     emissionAsOf.value = null;
-    emissionError.value = undefined;
+    emissionError.value = cause;
     emissionPager.reset([], null);
   }
 
-  function refreshEmissions(): Promise<boolean> {
+  function loadMoreEmissions() {
+    if (emissionDenied.value || emissionLoading.value) return;
+    return emissionPager.more(cause => {
+      if (isReadAuthorizationDenial(cause)) clearEmissionHistory(cause);
+    });
+  }
+
+  function refreshEmissions(recoverDenied = false): Promise<boolean> {
     if (!remoteApiEnabled || !protectedReadReady(boundKey) || !foregroundReadAllowed()
+      || (emissionDenied.value && !recoverDenied)
       || Date.now() < genesisApi.emissionRetryNotBefore()) return Promise.resolve(false);
     if (emissionRead) return emissionRead;
     const owner = remoteAccountEpoch.snapshot();
@@ -417,6 +426,7 @@ export const useGenesis = defineStore("genesis", () => {
       return true;
     }).catch(cause => {
       if (!sameOwner()) return false;
+      if (emissionDenied.value && !isReadAuthorizationDenial(cause)) throw cause;
       emissionError.value = cause;
       if (!emissionReadFailed.value) {
         emissionAsOf.value = null;
@@ -1124,8 +1134,8 @@ export const useGenesis = defineStore("genesis", () => {
     activityPage: activityPager.state, loadMoreActivity: activityPager.more,
     orderPage: orderPager.state, loadMoreGenesisOrders: () => orderDenial.value ? undefined : orderPager.more(),
     refreshOrders, orderAsOf, orderLoading, orderError, orderDenial, orderFailed, orderRetryNotBefore: genesisApi.orderRetryNotBefore,
-    emissionPage: emissionPager.state, loadMoreEmissions: emissionPager.more, remoteEmissionTotals,
-    refreshEmissions, emissionLoading, emissionAsOf, emissionError, emissionReadFailed, emissionRetryNotBefore: genesisApi.emissionRetryNotBefore,
+    emissionPage: emissionPager.state, loadMoreEmissions, remoteEmissionTotals,
+    refreshEmissions, emissionLoading, emissionAsOf, emissionError, emissionDenied, emissionReadFailed, emissionRetryNotBefore: genesisApi.emissionRetryNotBefore,
     remoteHoldings, remoteEmissions, remoteOrders, syncRemote, ensureSummary,
     purchase, listNode, cancelListing, acquireSecondary, tickSales, bindAccount,
   };

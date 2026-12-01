@@ -269,14 +269,13 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useApp } from "@/store/app";
 import { toast } from "@/store/ui";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
-import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
 import { formatDisplayDate } from "@/lib/display-date";
 import { platformDisplayText } from "@/lib/brand-copy";
 
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
 import { formatGenesisPrice } from "@/lib/genesis-marketplace-presentation";
 import { navTo } from "@/lib/route";
-import { computed, onUnmounted, type CSSProperties } from "vue";
+import { computed, onUnmounted, watch, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import GenesisArtwork from "@/components/genesis/genesis-artwork.vue";
 import AppChassis from "@/components/app-chassis.vue";
@@ -294,7 +293,8 @@ import { useConfig } from "@/store/config";
 import { useGenesisSaleGate } from "@/composables/use-genesis-sale-gate";
 import { remoteApiEnabled } from "@/api/runtime";
 import { useGenesisPoints } from "@/store/genesis-points";
-import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { registerActivePageRefresh, registerPageRecovery } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 
 const DAY = 86400_000;
 // mock 参考价：真后台提供平台 NEX 结算价（GET /api/market），此处仅用于「≈$」参考展示（非保证）。
@@ -305,7 +305,12 @@ const locale = useLocaleStore();
 const consumerCopy = computed(() => genesisConsumerCopyFor(locale.code));
 const genesis = useGenesis();
 async function loadMoreEmissionPage() {
-  if (genesis.emissionPage.busy) return;
+  const cursor = genesis.emissionPage.cursor;
+  if (genesis.emissionPage.busy || genesis.emissionLoading || !cursor || genesis.emissionDenied) return;
+  if (Date.now() < genesis.emissionRetryNotBefore(cursor)) {
+    toast.error(t.value.ui.loadMoreFailed);
+    return;
+  }
   const epoch = useApp().accountBindingEpoch;
   await genesis.loadMoreEmissions();
   if (epoch === useApp().accountBindingEpoch && genesis.emissionPage.error) toast.error(t.value.ui.loadMoreFailed);
@@ -335,16 +340,34 @@ const dividendsOpen = computed(() => genesis.dividendsOpen);
 
 const { blockText } = useGenesisSaleGate();
 let releaseActiveRefresh = () => {};
+let holderVisible = false;
+const readDeniedEmissions = () => genesis.refreshEmissions(true).catch(() => false);
 // 页面每次露出重读配置(hydrate-once 修复;理由同 genesis.vue)。
 onShow(() => {
+  holderVisible = true;
   releaseActiveRefresh();
-  releaseActiveRefresh = registerActivePageRefresh(() => genesis.syncRemote());
+  const releaseRefresh = registerActivePageRefresh(() => genesis.syncRemote());
+  const releaseEmissionPull = registerPageRecovery({
+    failed: () => genesis.emissionDenied,
+    pending: () => genesis.emissionDenied && genesis.emissionLoading,
+    retry: readDeniedEmissions,
+    quiet: () => false,
+  });
+  releaseActiveRefresh = () => { releaseRefresh(); releaseEmissionPull(); };
   void useGenesisConfig().refresh();
   void genesis.syncRemote();
+  if (genesis.emissionDenied) void readDeniedEmissions();
   void genesisPoints.refresh();
 });
-onHide(() => releaseActiveRefresh());
-onUnmounted(() => releaseActiveRefresh());
+function hideHolder() {
+  holderVisible = false;
+  releaseActiveRefresh();
+}
+onHide(hideHolder);
+onUnmounted(hideHolder);
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && holderVisible && genesis.emissionDenied) void readDeniedEmissions();
+});
 const notHolderBodyText = computed(() =>
   blockText.value ?? consumerCopy.value.holderIntro,
 );
@@ -428,7 +451,7 @@ const lockedText = computed(() => remoteApiEnabled
   : formatAmount(snap.value.lockedNEX));
 const emissionUnit = computed(() => remoteApiEnabled ? "USDT" : "UVT");
 const refUsdText = computed(() => formatAmount(snap.value.emittedNEX * NEX_REF_USDT));
-const emissionDenied = computed(() => remoteApiEnabled && isReadAuthorizationDenial(genesis.emissionError));
+const emissionDenied = computed(() => genesis.emissionDenied);
 const emissionDeniedMessage = computed(() => geoPolicyUserMessage(genesis.emissionError, t.value.geoPolicy) || t.value.rewards.readDenied);
 // Neither temporary (auto-recovered, R2/R3) nor refused (R4): the log cannot show rows until a later read succeeds.
 const emissionUnreadable = computed(() => remoteApiEnabled && genesis.emissionError !== undefined
