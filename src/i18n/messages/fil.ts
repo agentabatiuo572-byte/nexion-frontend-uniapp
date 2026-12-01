@@ -2334,7 +2334,7 @@ export const fil: Messages = {
     emptyHint: "Lalabas dito ang mga na-claim na voucher at reward sa aktibidad.",
     retainedTotals: "Ipinapakita ng USDT at UVT rewards ang huling nakumpirmang halaga.",
     retainedPool: "Ipinapakita ng lingguhang incentive pool ang huling nakumpirmang datos.",
-    retainedAsOf: "Detalye at aktibidad hanggang {time}",
+    retainedAsOf: "Hati ng hawak at aktibidad hanggang {time}",
     readDenied: "Hindi pa ito makikita. Makipag-ugnayan sa support.",
     readDeniedShort: "Hindi pa ito makikita",
     retainedTotal: "Ipinapakita ng {asset} rewards ang huling nakumpirmang halaga.",

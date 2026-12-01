@@ -72,7 +72,7 @@
       <!-- Scroll hint -->
       <view v-if="disclosure?.acknowledgmentToken && !scrolledToBottom && !accepted" class="mx-4 flex items-center" :style="hintStyle">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 8px"><path d="M12 5v14" /><path d="m19 12-7 7-7-7" /></svg>
-        <text :style="hintTextStyle">{{ w.scrollHint }}</text>
+        <text id="risk-scroll-hint" :style="hintTextStyle">{{ w.scrollHint }}</text>
       </view>
 
       <!-- Acknowledge -->
@@ -93,16 +93,16 @@
           <view class="grid place-items-center shrink-0" :style="checkboxStyle">
             <svg v-if="checked || accepted" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--v5-on-brand)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
           </view>
-          <text :style="checkLabelStyle" style="flex: 1">{{ w.checkboxLabel }}</text>
+          <text id="risk-check-label" :style="checkLabelStyle" style="flex: 1">{{ w.checkboxLabel }}</text>
         </view>
 
         <!-- The shared primary L at full width (03 §3.1): disabled at 50% until it can be used; the tick box right above it and
              the reading countdown in its label say why (03 §3.3). A failure is one neutral auxiliary line under it (03 §3.1 禁用). -->
-        <NxButton v-if="accepted" class="risk-accept" variant="primary" size="large" :label="w.alreadyAcceptedCta" @click="onAccept">
+        <NxButton v-if="accepted" class="risk-accept" variant="primary" size="large" :label="w.alreadyAcceptedCta" disabled>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
           <text>{{ w.alreadyAcceptedCta }}</text>
         </NxButton>
-        <NxButton v-else class="risk-accept" variant="primary" size="large" :label="readingSecondsRemaining > 0 ? fmt(w.minimumReadingWait, { n: readingSecondsRemaining }) : w.acceptCta" :disabled="!canAccept" :aria-describedby="risk.error && disclosure ? 'risk-accept-note' : undefined" @click="onAccept" />
+        <NxButton v-else class="risk-accept" variant="primary" size="large" :label="readingSecondsRemaining > 0 ? fmt(w.minimumReadingWait, { n: readingSecondsRemaining }) : w.acceptCta" :disabled="!canAccept" :aria-describedby="acceptReasonId" @click="onAccept" />
         <text v-if="risk.error && disclosure && !accepted" id="risk-accept-note" class="block text-center" :style="ackNoteStyle" role="alert">{{ risk.readRetryable ? w.loadErrorRegion : w.acknowledgmentError }}</text>
         <text class="block text-center" :style="disclaimerStyle">{{ w.disclaimer }}</text>
       </view>
@@ -475,6 +475,9 @@ const hintTextStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-warnin
 const failStyle: CSSProperties = { marginTop: "12px" };
 const failTextStyle: CSSProperties = { fontSize: "var(--ui-type-description)", lineHeight: "var(--ui-type-description-lh)", fontWeight: 400, color: "var(--v5-ink-3)" };
 const ackNoteStyle: CSSProperties = { ...failTextStyle, marginTop: "4px" };
+// What the disabled 确认 is waiting for, for screen readers: the failure under it, else the scroll hint or the tick box above it.
+const acceptReasonId = computed(() => risk.error && disclosure.value ? "risk-accept-note"
+  : canAccept.value ? undefined : !scrolledToBottom.value && disclosure.value?.acknowledgmentToken ? "risk-scroll-hint" : !checked.value ? "risk-check-label" : undefined);
 // Acknowledgment gate — de-carded onto the page floor; a hairline opens the
 // action group (checkbox control + brand CTA pill are whitelisted as-is).
 const ackCardStyle: CSSProperties = {

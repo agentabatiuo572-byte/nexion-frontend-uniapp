@@ -2334,7 +2334,7 @@ export const id: Messages = {
     emptyHint: "Voucher dan hadiah aktivitas yang diklaim akan muncul di sini.",
     retainedTotals: "Hadiah USDT dan UVT menampilkan jumlah yang terakhir dikonfirmasi.",
     retainedPool: "Pool insentif tim minggu ini menampilkan data yang terakhir dikonfirmasi.",
-    retainedAsOf: "Rincian dan aktivitas per {time}",
+    retainedAsOf: "Rincian aset dan aktivitas per {time}",
     readDenied: "Belum bisa dilihat. Hubungi layanan pelanggan.",
     readDeniedShort: "Belum bisa dilihat",
     retainedTotal: "Hadiah {asset} menampilkan jumlah yang terakhir dikonfirmasi.",

@@ -2334,7 +2334,7 @@ export const ms: Messages = {
     emptyHint: "Baucar dan ganjaran aktiviti yang dituntut dipaparkan di sini.",
     retainedTotals: "Ganjaran USDT dan UVT memaparkan jumlah yang terakhir disahkan.",
     retainedPool: "Dana insentif minggu ini memaparkan data yang terakhir disahkan.",
-    retainedAsOf: "Butiran dan aktiviti setakat {time}",
+    retainedAsOf: "Pecahan pegangan dan aktiviti setakat {time}",
     readDenied: "Belum boleh dilihat. Sila hubungi khidmat pelanggan.",
     readDeniedShort: "Belum boleh dilihat",
     retainedTotal: "Ganjaran {asset} memaparkan jumlah yang terakhir disahkan.",
