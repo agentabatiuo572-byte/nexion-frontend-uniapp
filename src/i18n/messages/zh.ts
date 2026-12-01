@@ -47,7 +47,7 @@ export const zh: Messages = {
   },
   bankBinding: {
     otpHint: "换卡需验证当前账号绑定手机号。",
-    otpPlaceholder: "6 位短信验证码",
+    otpPlaceholder: "6 位数字",
     otpResendIn: "{s} 秒后可重新发送",
     otpExpired: "验证码已过期，请重新获取。",
     otpSendError: "短信发送失败，请稍后重试或联系客服。",

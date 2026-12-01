@@ -369,7 +369,7 @@ export const ms: Messages = {
   },
   bankBinding: {
     otpHint: "Sahkan nombor telefon yang dipautkan pada akaun anda untuk menukar akaun bank.",
-    otpPlaceholder: "Kod SMS 6 digit",
+    otpPlaceholder: "6 digit",
     otpResendIn: "Hantar semula dalam {s}s",
     otpExpired: "Kod tamat tempoh. Minta kod baharu.",
     otpSendError: "SMS gagal dihantar. Cuba lagi nanti atau hubungi khidmat pelanggan.",

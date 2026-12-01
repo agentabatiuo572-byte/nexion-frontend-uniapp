@@ -369,7 +369,7 @@ export const uz: Messages = {
   },
   bankBinding: {
     otpHint: "Bank hisobini almashtirish uchun akkauntingizga ulangan telefon raqamini tasdiqlang.",
-    otpPlaceholder: "6 xonali SMS kod",
+    otpPlaceholder: "6 ta raqam",
     otpResendIn: "Qayta yuborish: {s} son.",
     otpExpired: "Kod eskirdi. Yangi kod soʻrang.",
     otpSendError: "SMS yuborib boʻlmadi. Keyinroq urining yoki yordam xizmatiga yozing.",

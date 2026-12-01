@@ -369,7 +369,7 @@ export const id: Messages = {
   },
   bankBinding: {
     otpHint: "Verifikasi nomor ponsel yang tertaut ke akun Anda untuk mengganti rekening bank.",
-    otpPlaceholder: "Kode SMS 6 digit",
+    otpPlaceholder: "6 digit",
     otpResendIn: "Kirim ulang ({s} dtk)",
     otpExpired: "Kode kedaluwarsa. Minta kode baru.",
     otpSendError: "SMS gagal dikirim. Coba lagi nanti atau hubungi layanan pelanggan.",

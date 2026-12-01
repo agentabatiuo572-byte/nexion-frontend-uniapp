@@ -46,7 +46,7 @@ export const en = {
   },
   bankBinding: {
     otpHint: "Verify the phone number linked to your account to change your bank account.",
-    otpPlaceholder: "6-digit SMS code",
+    otpPlaceholder: "6 digits",
     otpResendIn: "Resend in {s}s",
     otpExpired: "Code expired. Request a new code.",
     otpSendError: "Unable to send SMS. Try later or contact support.",

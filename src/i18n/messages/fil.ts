@@ -369,7 +369,7 @@ export const fil: Messages = {
   },
   bankBinding: {
     otpHint: "I-verify ang numero ng phone na naka-link sa account mo para mapalitan ang account sa bangko.",
-    otpPlaceholder: "6-digit na code sa SMS",
+    otpPlaceholder: "6 na digit",
     otpResendIn: "Ipadala ulit sa {s}s",
     otpExpired: "Nag-expire ang code. Humiling ng bago.",
     otpSendError: "Hindi maipadala ang SMS. Subukan mamaya o makipag-ugnayan sa support.",

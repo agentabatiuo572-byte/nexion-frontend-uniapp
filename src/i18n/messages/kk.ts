@@ -369,7 +369,7 @@ export const kk: Messages = {
   },
   bankBinding: {
     otpHint: "Банк шотын өзгерту үшін аккаунтқа байланыстырылған телефон нөмірін растаңыз.",
-    otpPlaceholder: "6 таңбалы SMS-код",
+    otpPlaceholder: "6 цифр",
     otpResendIn: "Қайта жіберу: {s} сек",
     otpExpired: "Кодтың мерзімі өтті. Жаңа код сұраңыз.",
     otpSendError: "SMS жіберілмеді. Кейінірек қайталаңыз немесе қолдауға жазыңыз.",

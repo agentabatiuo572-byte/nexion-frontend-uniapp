@@ -369,7 +369,7 @@ export const ru: Messages = {
   },
   bankBinding: {
     otpHint: "Чтобы сменить банковский счёт, подтвердите номер телефона, привязанный к аккаунту.",
-    otpPlaceholder: "Код из SMS (6 цифр)",
+    otpPlaceholder: "6 цифр",
     otpResendIn: "Повтор через {s} с",
     otpExpired: "Срок действия кода истёк. Запросите новый.",
     otpSendError: "Не удалось отправить SMS. Повторите позже или напишите в поддержку.",
