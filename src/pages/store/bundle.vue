@@ -182,9 +182,10 @@ const pending = usePendingCheckout();
 const catalogStatus = computed(() => productCatalogState.status);
 const catalogReady = computed(() => bundleCatalogReady(remoteApiEnabled, catalogStatus.value));
 const hasCatalog = computed(() => catalogReady.value || !!productCatalogPresentation.value?.products.length);
-const { policy, failed: policyReadFailed, denied: policyDenial, refresh: refreshBundlePolicy } = useBundleDiscountPolicy();
+const { policy, failed: policyReadFailed, denied: policyDenial, retryable: policyRetryable, refresh: refreshBundlePolicy } = useBundleDiscountPolicy();
 const reviewVisit = ref(0);
-const policyRetained = computed(() => policyReadFailed.value && !policyDenial.value && policy.value !== null);
+// Only a failed read that recovers by itself keeps the last tiers with 「恢复后自动更新」 (a failed checkout re-read does not).
+const policyRetained = computed(() => policyRetryable.value && !policyDenial.value && policy.value !== null);
 let releaseBundleRefresh = () => {};
 
 onLoad((options) => {
