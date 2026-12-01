@@ -34,6 +34,8 @@
           <NxButton class="referral-share" variant="primary" :label="copy.inviteFriends" :disabled="!shareReady" :aria-describedby="inviteWaitText ? 'referral-share-wait' : undefined" @click="share" />
           <!-- Why 邀请好友 is grey, one line under it (03 §3.1): the invite code read refused, retrying, or still on its way. -->
           <text v-if="inviteWaitText" id="referral-share-wait" class="referral-share-wait" role="status">{{ inviteWaitText }}</text>
+          <!-- A refused invite code read also gives its next step under the reason (R4). -->
+          <NxButton v-if="inviteWaitText && !shareReady && referralRewards.codeReadDenied" class="referral-share-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
         </view>
       </NxSheet>
     </view>
@@ -44,6 +46,7 @@
 </template>
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
+import { navTo } from "@/lib/route";
 import { toast } from "@/store/ui";
 import { readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
@@ -72,6 +75,7 @@ const termsActivity=ref<PublicPromotion|null>(null);
 const referralRewards=useReferralReward();
 const inviteWaitText=computed(()=>props.shareReady ? '' : referralRewards.codeReadDenied ? t.value.rewards.readDenied
   : referralRewards.transientFailure ? t.value.share.codeRetrying : referralRewards.loading ? t.value.share.noCodeYet : t.value.share.linkUnavailable);
+function openSupport() { expandedActivity.value = null; navTo('/pages/me/support'); }
 const inviteSheetOpen = computed(() => !!expandedActivity.value || !!termsActivity.value);
 defineExpose({ inviteSheetOpen });
 // A short end-date chip from the activity's own window.
@@ -165,6 +169,7 @@ function noteBasis(text: string): string {
 </script>
 <style src="./promotion.css"></style>
 <style scoped>
+.referral-share-support { display: flex; width: fit-content; margin: 0 auto; }
 .referral-share-wait { display: block; margin-top: 8px; text-align: center; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .referral-progress { min-width: 0; }
 .referral-refresh-status { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

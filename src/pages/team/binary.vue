@@ -5,12 +5,17 @@
         <SubPageHeader back="/pages/team/team" :title="t.headerTitles.teamBinary" :subtitle="t.headerSubtitles.teamBinary" />
         <view class="binary-content">
           <view ref="comparisonRef">
-          <EmptyState v-if="remoteApiEnabled && pageState.primary === 'error'" kind="recoverable-error"
-            :title="t.network.projectionErrorTitle" :cta-label="t.ui.reload"
+          <EmptyState v-if="remoteApiEnabled && (pageState.primary === 'error' || (binaryReloading && !snapshot))" kind="recoverable-error"
+            title-id="binary-result" :title="t.network.projectionErrorTitle" :cta-label="t.ui.reload"
+            :cta-busy="binaryReloading" :cta-disabled="binaryCooling && !binaryReloading"
+            :cta-note="binaryCooling && !binaryReloading ? t.ui.refreshFailed : undefined"
             page @cta="retryCanonicalData" />
           <view v-else-if="remoteApiEnabled && pageState.primary === 'loading' && !snapshot" class="binary-loading"
             role="status" aria-live="polite" aria-busy="true" />
             <view v-if="pageState.primary === 'ready' || (pageState.primary === 'loading' && snapshot !== null)" class="binary-comparison-section">
+            <!-- Both groups' volumes, the estimate and the recent rewards come from one kept snapshot while a refresh fails:
+                 one warning line above them, no button (03 §3.4, R2/R3). -->
+            <view v-if="recentStale" class="binary-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
             <view class="binary-hero nx-tint">
               <view class="binary-hero-heading">
                 <text class="binary-label">{{ binaryCopy.contributions }}</text>
@@ -73,7 +78,6 @@
 
             <view v-if="recentBinaries.length > 0" class="binary-recent" :style="recentBlockStyle">
               <text class="binary-section-title" :style="recentCapStyle">{{ t.binary.recentMatches }}</text>
-              <view v-if="recentStale" class="binary-recent-stale" role="status"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v5" /><path d="M12 16.5v.01" /></svg><text>{{ t.exchange.staleSnapshot }}</text></view>
               <view class="binary-recent-card" :style="recentGroupStyle">
                 <view v-if="!visibility.hidden" class="binary-recent-unit" aria-hidden="true"><text>USDT</text></view>
                 <view v-for="(e, i) in recentBinaries" :key="e.id" class="binary-recent-row" :style="recentRowStyle(i === recentBinaries.length - 1)">
@@ -103,6 +107,7 @@ import AppChassis from "@/components/app-chassis.vue";
 import RewardPageSurface from "@/components/team/reward-page-surface.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import VBadge from "@/components/team/v-badge.vue";
 import { useT } from "@/i18n/use-t";
 import { dateLocale, fmt } from "@/i18n/format";
@@ -357,8 +362,13 @@ function binaryAmountColor(status?: string): string {
   return "var(--v5-brand)";
 }
 
+// 重新加载: busy while it reads, grey with the reason inside the binary read's cooldown (03 §3.4, R5).
+const binaryReloading = ref(false);
+const binaryClock = useNow();
+const binaryCooling = computed(() => { void binaryClock.value; return Date.now() < commission.binaryRetryNotBefore(); });
 function retryCanonicalData(): void {
   if (!remoteSessionReady.value) return;
+  binaryReloading.value = true;
   const scope = {
     accountKey: app.accountKey,
     accountBindingEpoch: app.accountBindingEpoch,
@@ -367,7 +377,7 @@ function retryCanonicalData(): void {
   void canonicalReadCoalescer.run(scope, () => Promise.all([
     commission.refreshCanonicalBinary(),
     network.refreshCanonicalNetwork(),
-  ]).then(() => undefined));
+  ]).then(() => undefined)).finally(() => { binaryReloading.value = false; });
 }
 
 
@@ -459,8 +469,8 @@ useAutoRecovery({ failed: () => remoteSessionReady.value && network.remoteStatus
 .reward-wing-member__rank :deep(.nx-vbadge__level) { display: none; }
 .reward-wing-member__points { display: block; max-width: 100%; overflow-wrap: break-word; color: var(--v5-ink-3); font-size: var(--ui-type-meta); line-height: var(--ui-type-meta-lh); }
 /* Stale-data line: warning colour with an icon, auxiliary description role; 4px under the title, 12px above the list. */
-.binary-recent-stale { display: flex; align-items: flex-start; gap: var(--v5-space-1); margin: -8px 0 var(--v5-space-3); color: var(--v5-warning-ink); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
-.binary-recent-stale > svg, .binary-recent-stale > .nx-native-svg { flex: 0 0 16px; margin-top: calc((var(--ui-type-description-lh) - 16px) / 2); }
+.binary-retained { display: flex; align-items: flex-start; gap: 8px; margin-bottom: var(--ui-space-inline); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.binary-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .binary-recent-card { padding: 0 var(--v5-space-4); border-radius: 24px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
 .binary-recent-unit { display: flex; justify-content: flex-end; padding-top: var(--v5-space-3); font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); letter-spacing: .04em; color: var(--v5-ink-3); }
 .binary-recent-row { display: flex; align-items: center; min-height: 64px; }

@@ -4,7 +4,7 @@
       <SubPageHeader back="/pages/team/team" :title="pointsCopy.title" />
       <view class="leader-content">
         <GlassSegments class="nx-leader-periods" surface="glass" selection="flat" :label="pointsCopy.title" :model-value="period" @select="selectPeriod" :options="periodOptions" />
-        <EmptyState v-if="remoteApiEnabled && remoteState === 'error' && !remoteSnapshot" kind="recoverable-error" page :title="t.leaderboard.loadError" :cta-label="t.ui.reload" @cta="loadRemote()" />
+        <EmptyState v-if="remoteApiEnabled && remoteState === 'error' && !remoteSnapshot" kind="recoverable-error" page title-id="leaderboard-result" :title="t.leaderboard.loadError" :cta-label="t.ui.reload" :cta-busy="boardReloading" :cta-disabled="boardCooling && !boardReloading" :cta-note="boardCooling && !boardReloading ? t.ui.refreshFailed : undefined" @cta="reloadBoard" />
         <view v-else-if="remoteApiEnabled && remoteState === 'loading' && !remoteSnapshot" class="leader-state" role="status" aria-busy="true"><text>{{ t.leaderboard.loading }}</text></view>
         <template v-if="!remoteApiEnabled || remoteSnapshot !== null">
           <view v-if="paused" role="status" aria-live="polite" class="leader-state">
@@ -88,6 +88,7 @@ import type { TeamLeaderboardSnapshot } from "@/api/team-insights-api";
 import { asApiError } from "@/api/errors";
 import { toast } from "@/store/ui";
 import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import { useAuth } from '@/store/auth';
 import { useApp } from "@/store/app";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
@@ -159,6 +160,14 @@ function loadMore() {
   visibleCount.value = Math.min(rows.value.length, visibleCount.value + PAGE_SIZE);
 }
 
+// The page result's 重新加载: busy while it reads, grey with the reason inside the board read's cooldown (03 §3.4, R5).
+const boardReloading = ref(false);
+const boardClock = useNow();
+const boardCooling = computed(() => { void boardClock.value; return Date.now() < leaderboardRetryAt; });
+function reloadBoard() {
+  boardReloading.value = true;
+  void loadRemote().finally(() => { boardReloading.value = false; });
+}
 async function loadRemote(page = 1, append = false) {
   if (!pageVisible || !auth.isAuthenticated || !environmentCurrent() || !protectedReadReady(app.accountKey)) return;
   if (Date.now() < leaderboardRetryAt) {
