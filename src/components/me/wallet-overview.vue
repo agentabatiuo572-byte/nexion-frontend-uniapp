@@ -110,7 +110,6 @@ if (props.section !== "recovery") {
   useAutoRecovery({ failed: () => fundsAuthorityUnavailable.value, retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }), retryNotBefore: app.fleetRetryNotBefore });
   useAutoRecovery({ failed: () => releaseAuthorityUnavailable.value, retry: () => refreshEarningsReleaseStatus(), retryNotBefore: earningsReleaseRetryNotBefore });
   useAutoRecovery({ failed: () => remoteApiEnabled && app.homeTruthStatus === "error", retry: () => app.refreshHomeTruth(), retryNotBefore: app.homeTruthRetryNotBefore });
-  useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents(), retryNotBefore: commission.eventsRetryNotBefore });
   useAutoRecovery({ failed: () => remoteApiEnabled && app.remoteWithdrawalListStatus === "error", retry: () => app.refreshRemoteWithdrawalList(), retryNotBefore: app.withdrawalListRetryNotBefore });
 }
 

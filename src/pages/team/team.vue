@@ -197,7 +197,11 @@ const networkReadable = computed(() => !remoteApiEnabled || network.remoteStatus
     || (network.remoteStatus === "error" && network.remoteTransientFailure))));
 const pool = useLeadershipPool();
 const referralRewards = useReferralReward();
-const remotePool = ref<TeamLeadershipPoolSnapshot | null>(null);
+const poolSnapshotScope = () => `${app.accountBindingEpoch}:${passiveTabReadScope(false)}`;
+const remotePool = computed<TeamLeadershipPoolSnapshot | null>({
+  get: () => pool.readTeamSnapshot(poolSnapshotScope()),
+  set: snapshot => pool.saveTeamSnapshot(poolSnapshotScope(), snapshot),
+});
 const remotePoolState = ref<"idle" | "loading" | "ready" | "error" | "hold">(remoteApiEnabled ? "idle" : "ready");
 const remotePoolReadable = computed(() => !remoteApiEnabled || remotePool.value !== null);
 // Display flags only: the card says when it shows a kept same-week snapshot, and when the read was refused (03 §3.4).
@@ -576,7 +580,6 @@ onUnmounted(() => {
   unsubscribeRemotePoolRun();
   remotePoolMounted = false;
   remotePoolRequest += 1;
-  remotePool.value = null;
 });
 
 // ─── styles ───
@@ -718,7 +721,6 @@ watch([pendingShareIntent, invitePageVisible, () => inviteCard.value?.shareReady
 const teamSummaryStatus = computed(() => remoteApiEnabled ? network.remoteStatus : "ready");
 // Shared card and sheet readers recover once per source on the Team page.
 useAutoRecovery({ failed: () => remoteApiEnabled && network.remoteStatus === "error", retry: () => network.refreshCanonicalNetwork(), retryNotBefore: network.retryNotBefore });
-useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents(), retryNotBefore: commission.eventsRetryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && commission.binaryStatus === "error", retry: () => commission.refreshCanonicalBinary(), retryNotBefore: commission.binaryRetryNotBefore });
 useAutoRecovery({
   failed: () => quotaEntryFailed.value && !quotaEntryDenied.value,
