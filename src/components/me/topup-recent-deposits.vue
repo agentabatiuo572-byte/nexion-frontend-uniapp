@@ -47,7 +47,7 @@ import DepositRecordRow from "@/components/me/deposit-record-row.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { cregisDepositApi, fundsServerEnabled, sessionVault } from "@/api/runtime";
 import { binarySessionReady } from "@/lib/binary-session-ready";
-import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { navTo } from "@/lib/route";
 import { isTransientReadFailure } from "@/lib/remote-read-failure";
 import { chainDepositRecords, type DepositListRecord } from "@/lib/deposit-records";
@@ -145,8 +145,14 @@ onUnmounted(() => {
 });
 
 // ── One list: on-chain rows and this account's bank rows, newest first ──
-const bankDenialMessage = computed(() => sessionReady.value && dep.paymentDenial
-  ? geoPolicyUserMessage(dep.paymentDenial.cause, t.value.geoPolicy) ?? t.value.rewards.readDenied : "");
+// The denial row sits beside on-chain rows, so its own result names the bank channel; a region that cannot be confirmed is a
+// result only (no retry here). Other region results keep their geoPolicy copy (R4 order).
+const bankDenialMessage = computed(() => {
+  const cause = sessionReady.value ? dep.paymentDenial?.cause : undefined;
+  if (cause === undefined) return "";
+  return geoPolicyErrorKind(cause) === "unavailable" ? t.value.topupChrome.regionUnavailable
+    : geoPolicyUserMessage(cause, t.value.geoPolicy) ?? t.value.topupChrome.bankDenied;
+});
 const bankRetained = computed(() => dep.paymentListConfirmedAt !== null && !!dep.paymentListFailure);
 function openBankSupport() { void navTo("/pages/support/messages"); }
 defineExpose({ bankRetained, bankDenialMessage, openBankSupport });

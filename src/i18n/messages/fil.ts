@@ -5941,6 +5941,8 @@ export const fil: Messages = {
     recentDeposits: "Kamakailang top-up",
     noDepositsYet: "Wala pang deposit",
     bankRetained: "Huling nakumpirmang datos ang ipinapakita para sa top-up via card.",
+    bankDenied: "Hindi pa makikita ang history ng top-up via card.",
+    regionUnavailable: "Hindi makumpirma ang kasalukuyang rehiyon",
     usdtDeposit: "Deposit na USDT",
     cardDeposit: "Top-up via card",
     confirmingProgress: "Kinukumpirma {n}/{total}",

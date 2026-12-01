@@ -5941,6 +5941,8 @@ export const ms: Messages = {
     recentDeposits: "Tambah nilai terkini",
     noDepositsYet: "Belum ada deposit",
     bankRetained: "Tambah nilai kad bank memaparkan data yang terakhir disahkan.",
+    bankDenied: "Sejarah tambah nilai kad bank belum boleh dilihat.",
+    regionUnavailable: "Wilayah semasa tidak dapat disahkan",
     usdtDeposit: "Deposit USDT",
     cardDeposit: "Deposit kad",
     confirmingProgress: "Mengesahkan {n}/{total}",

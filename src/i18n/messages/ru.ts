@@ -5941,6 +5941,8 @@ export const ru: Messages = {
     recentDeposits: "Последние пополнения",
     noDepositsYet: "Пополнений пока нет",
     bankRetained: "Пополнения картой показаны по последним подтверждённым данным.",
+    bankDenied: "История пополнений картой сейчас недоступна.",
+    regionUnavailable: "Не удалось определить регион",
     usdtDeposit: "Пополнение USDT",
     cardDeposit: "Пополнение картой",
     confirmingProgress: "Подтверждения {n}/{total}",
