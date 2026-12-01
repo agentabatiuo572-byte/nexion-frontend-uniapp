@@ -263,6 +263,11 @@ export function supportDemo(url,locale,state,request) {
       delete state.supportTransferSample;
       state.supportReadbackState='missing';
     }
+    // Leaving the BUG-864 sample drops its waiting support conversation; the linked one stays with the demo advisor.
+    if(scenario!=='unassigned-link'&&state.supportUnassignedLinkSample) {
+      state.supportConversations=state.supportConversations.filter(row=>row.conversation.conversationNo!==state.supportUnassignedLinkSample);
+      delete state.supportUnassignedLinkSample;
+    }
     const detail=state.supportConversations[0];
     // Transferred with no writable successor: the thread is read-only and the user starts a new conversation.
     if(scenario==='transferred-restart')detail.writeState={canReply:false,writableConversationNo:null};
@@ -364,6 +369,21 @@ export function supportDemo(url,locale,state,request) {
       state.supportConversations=[{conversation:{id,conversationNo:'DEMO-SUPPORT-'+id,conversationType:'advisor',status:'OPEN',version:1,
         ownerAgentId:assigned?'1':null,ownerAgentName:assigned?advisor:'待分配',unreadCount:1,lastMessage:welcome,lastMessageAt:now,lastPublicMessageId:message.id},
         messages:[message],historyTruncated:false,nextCursor:null}];
+    } else if(scenario==='unassigned-link') {
+      // BUG-864: the server's Chinese defaults. An ongoing support conversation with no agent
+      // carries the owner name 待分配; a LINK sent without text carries the body 打开链接.
+      const at=minutes=>new Date(Date.now()-minutes*60000).toISOString(),agent={senderType:'agent',senderName:'Demo support'};
+      const greeting={id:nextMessageId(),...agent,content:text('你好，点下面的入口回到首页查看今天的收益。','Hi, use the link below to go back to Home and check today\'s earnings.','Xin chào, bấm vào liên kết bên dưới để về trang chủ xem thu nhập hôm nay.'),createdAt:at(3)};
+      const link={id:nextMessageId(),...agent,kind:'LINK',content:'打开链接',linkTarget:{type:'HOME',params:{}},targetAvailability:'AVAILABLE',createdAt:at(2)};
+      const question={id:nextMessageId(),senderType:'user',content:text('充值还没到账，请帮我看一下。','My deposit has not arrived yet, please check.','Khoản nạp của tôi chưa về, vui lòng kiểm tra giúp.'),createdAt:at(5),receiptStatus:'sent'};
+      const assignedId=nextConversationId(),waitingId=nextConversationId();
+      state.supportUnassignedLinkSample='DEMO-SUPPORT-'+waitingId;
+      state.supportConversations=[
+        {conversation:{id:assignedId,conversationNo:'DEMO-SUPPORT-'+assignedId,conversationType:'advisor',status:'OPEN',version:1,ownerAgentId:'1',ownerAgentName:'Demo support',
+          unreadCount:1,lastMessage:link.content,lastMessageAt:link.createdAt,lastPublicMessageId:link.id},messages:[greeting,link],historyTruncated:false,nextCursor:null},
+        {conversation:{id:waitingId,conversationNo:'DEMO-SUPPORT-'+waitingId,conversationType:'support',status:'OPEN',version:1,ownerAgentId:null,ownerAgentName:'待分配',
+          unreadCount:0,lastMessage:question.content,lastMessageAt:question.createdAt,lastPublicMessageId:question.id},messages:[question],historyTruncated:false,nextCursor:null},
+      ];
     } else if(scenario==='transferred') addTransferSample(state,nextConversationId,nextMessageId,now);
     else detail.conversation.unreadCount=scenario==='long-count'?1298:scenario==='read'?0:1;
     detail.conversation.version++;

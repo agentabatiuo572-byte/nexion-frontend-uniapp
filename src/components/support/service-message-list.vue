@@ -47,6 +47,7 @@ import { fmt, dateLocale } from "@/i18n/format";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { navTo } from "@/lib/route";
 import { localizedIdleClose } from "@/lib/support-idle-message";
+import { isDefaultLinkBody, linkActionLabel } from "@/lib/support-link-body";
 import { formatUnreadBadge } from "@/lib/unread-badge";
 
 const props = defineProps<{ retry: () => Promise<unknown> }>();
@@ -77,11 +78,18 @@ const rows = computed<Row[]>(() => {
   return conversations.humanThreads.map<Row>(c => {
     const last = c.messages[c.messages.length - 1];
     const useLoaded = !!last && last.ts >= c.lastTs;
-    const text = useLoaded ? last.kind === "IMAGE" && !last.text ? t.value.conversations.image.message : last.text : c.lastMessage;
+    // A LINK without text previews as its action; a header alone has no kind and shows like an empty preview (BUG-864).
+    const text = useLoaded
+      ? last.kind === "IMAGE" && !last.text ? t.value.conversations.image.message
+        : last.kind === "LINK" && last.linkTarget && isDefaultLinkBody(last.text)
+          ? last.targetAvailability === "AVAILABLE" ? linkActionLabel(last.linkTarget.type, t.value.conversations.recommendation) : ""
+          : last.text
+      : isDefaultLinkBody(c.lastMessage) ? "" : c.lastMessage;
     const preview = c.lastMessageKind === "IDLE_TIMEOUT_CLOSE" && (!useLoaded || last.sender === "system")
       ? localizedIdleClose(text, t.value.conversations) ?? text : text;
     return { key: c.peerKey, id: c.id, kind: "advisor",
-      title: c.ownerAgentId ? c.agentName : t.value.conversations.typeAdvisor,
+      // A transfer returned to the standby pool keeps owner id standby-pool with the pool's Chinese name (BUG-864).
+      title: c.ownerAgentId && c.ownerAgentId !== "standby-pool" ? c.agentName : t.value.conversations.typeAdvisor,
       preview: c.conversationIds.some(id => conversations.typingIds[id]) ? t.value.conversations.agentTyping : clean(preview) || t.value.conversations[c.roleKey],
       ts: Math.max(c.lastTs, last?.ts ?? 0), unread: c.unread };
   }).sort((a, b) => b.ts - a.ts || a.key.localeCompare(b.key));
