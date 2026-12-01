@@ -1738,7 +1738,9 @@ const voucherChoiceWaitText = computed(() => {
   if (!reason || reason === "denied") return "";
   return reason === "rate-limited" || voucher.remoteStatus === "error" ? t.value.voucher.loadRetrying : t.value.help.loadingMore;
 });
-const voucherDeniedText = computed(() => voucherAuthorityRequired.value && voucher.remoteDenial
+// Shown whichever choice is selected: a tap on 自动 that the refusal stops then has its result in place (R4), not silence.
+const voucherDeniedText = computed(() => remoteApiEnabled && !promotionRoute.value && !trialCheckoutSource.value && !trialConversionMode.value
+  && !hasOriginalCheckout.value && voucher.remoteDenial
   ? geoPolicyUserMessage(voucher.remoteDenial, t.value.geoPolicy) || t.value.voucher.deniedTitle : "");
 async function selectAutomaticVoucher(enabled:boolean):Promise<void> {
   if (!canChangeVoucher(enabled)) return;

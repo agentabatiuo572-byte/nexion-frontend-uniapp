@@ -80,7 +80,7 @@
           :class="{ 'active:opacity-85': !submitDisabled }"
           role="button" tabindex="0"
           :aria-disabled="submitDisabled ? 'true' : 'false'"
-          :aria-describedby="eligibilityWaitText ? 'genesis-purchase-wait' : undefined"
+          :aria-describedby="submitWaitText ? 'genesis-purchase-wait' : undefined"
           :style="submitStyle"
           @click="handlePurchase"
         >
@@ -88,7 +88,7 @@
           <text>{{ t.genesis.confirmCta }}</text>
         </view>
         <!-- Why the confirm is grey while the eligibility read is out (03 §3.1: one line under the button, the button described by it). -->
-        <text v-if="!sheetBlocked && eligibilityWaitText" id="genesis-purchase-wait" class="genesis-purchase-wait" role="status">{{ eligibilityWaitText }}</text>
+        <text v-if="!sheetBlocked && submitWaitText" id="genesis-purchase-wait" class="genesis-purchase-wait" role="status">{{ submitWaitText }}</text>
       </view>
     </transition>
   </view>
@@ -189,6 +189,9 @@ const eligibilityWaitText = computed(() => {
   };
   return byCode[reason] ?? copy.reasonUnavailable;
 });
+// An eligible account asking for more than it may still hold: the cap is the reason (a purchase in flight needs none, 03 §3.1).
+const submitWaitText = computed(() => eligibilityWaitText.value
+  || (remoteApiEnabled && !purchasing.value && qty.value > gate.value.capRemaining ? t.value.genesisEligibility.toastCapReached : ""));
 
 /** 半屏是否已被阻断(市场关闭 / 熔断 / 配置未知)。**售罄与预售不在此列** ——
  *  半屏只在可购买时才被打开,那两态由调用方拦在门外;这里管的是「开着的时候翻脸」。 */
