@@ -9,6 +9,8 @@ import { useApp } from "@/store/app";
 /** READS only. retry must use the store's account/generation guards and read window. */
 export function useAutoRecovery(options: {
   failed: () => boolean;
+  /** A refused source is read only through pull or a newly available foreground connection. */
+  denied?: () => boolean;
   retry: () => Promise<unknown>;
   retryOnPullOrReconnect?: () => Promise<unknown>;
   pullManagedByPage?: boolean;
@@ -59,10 +61,10 @@ export function useAutoRecovery(options: {
     }, Math.max(delay === options.repeatMs ? delay : delay * (0.85 + Math.random() * 0.3), retryWait()));
   }
 
-  function attempt(read = options.retry, count = false): Promise<boolean> {
+  function attempt(read = options.retry, count = false, permissionRead = false): Promise<boolean> {
     if (inFlight) return inFlight;
     if (disposed || !isActive() || !foregroundReadAllowed()) return Promise.resolve(false);
-    if (!options.failed()) return Promise.resolve(true);
+    if (!options.failed() && !(permissionRead && options.denied?.())) return Promise.resolve(true);
     const wait = retryWait();
     if (wait > 0) { schedule(wait); return Promise.resolve(false); }
     const epoch = app.accountBindingEpoch;
@@ -75,7 +77,7 @@ export function useAutoRecovery(options: {
       try {
         const result = await read();
         if (current() && count && budget === budgetRevision && result !== false) attempts += 1;
-        return current() && !options.failed();
+        return current() && !options.failed() && !options.denied?.();
       } catch (cause) {
         // This boundary owns read recovery; commands must never be passed here.
         if (current() && count && budget === budgetRevision) attempts += 1;
@@ -100,7 +102,7 @@ export function useAutoRecovery(options: {
       budgetRevision += 1;
     }
     attempts = 0;
-    return attempt(options.retryOnPullOrReconnect);
+    return attempt(options.retryOnPullOrReconnect, false, true);
   }
 
   /** A newly confirmed command can require a readback after a previous read exhausted its budget. */
@@ -120,7 +122,7 @@ export function useAutoRecovery(options: {
       return;
     }
     release = registerPageRecovery({
-      failed: options.failed, pending: () => inFlight !== null, retry: options.pullManagedByPage ? undefined : retry,
+      failed: () => options.failed() || !!options.denied?.(), pending: () => inFlight !== null, retry: options.pullManagedByPage ? undefined : retry,
       // Conditional repeats also serve ordinary failed reads when pull is available.
       quiet: () => typeof options.quiet === "function" ? options.quiet()
         : options.quiet ?? (options.repeatMs !== undefined && options.repeatWhile === undefined),
@@ -155,6 +157,7 @@ export function useAutoRecovery(options: {
     if (allowed === wasAllowed) return;
     clearTimer();
     if (allowed) {
+      if (options.denied?.()) { void retry(); return; }
       if (options.eventRead) {
         clearTimeout(settleTimer);
         budgetRevision += 1;

@@ -229,7 +229,7 @@
             <text v-if="countdownParts.after">{{ countdownParts.after }}</text>
           </view>
         </view>
-        <view v-else-if="!checkInStateConfirmed" class="dly-cta dly-cta--sync" role="status"><text>{{ t.daily.checkInUnconfirmed }}</text></view>
+        <view v-else-if="!checkInStateConfirmed" class="dly-cta dly-cta--sync" role="status"><text>{{ checkInUnavailableText }}</text></view>
         <view v-else class="dly-cta active:opacity-90" role="button" tabindex="0" :aria-busy="checkInSubmitting ? 'true' : 'false'" :aria-disabled="lastSignedToday || remoteRefreshing || checkInSubmitting || !checkInStateConfirmed ? 'true' : 'false'" @click="handleCheckIn" @keydown.enter.prevent="handleCheckIn" @keydown.space.prevent="handleCheckIn">
           <view class="dly-cta__sheen" aria-hidden="true" />
           <view v-if="checkInSubmitting" class="dly-cta__spin" aria-hidden="true" />
@@ -320,14 +320,7 @@ const app = useApp();
 const locale = useLocaleStore();
 const auth = useAuth();
 // Presentation never authorizes check-in, milestone claims or saver commands.
-const dailyHasRead = ref(faucet.remoteReadState === 'ready');
-watch(() => faucet.remoteReadState, state => {
-  if (state === 'ready') dailyHasRead.value = true;
-  else if (state === 'idle' || state === 'error') dailyHasRead.value = false;
-}, { flush: 'sync' });
-watch(() => [app.accountKey, app.accountBindingEpoch, locale.code], () => { dailyHasRead.value = false; }, { flush: 'sync' });
-watch(() => apiRuntimeConfig?.environment, () => { dailyHasRead.value = false; }, { flush: 'sync' });
-const dailyFactsVisible = computed(() => !remoteApiEnabled || (!summaryEnvironmentInvalidated.value && dailyHasRead.value));
+const dailyFactsVisible = computed(() => !remoteApiEnabled || faucet.remoteHasSnapshot);
 const remoteSessionReady = computed(() => accountSessionReady({
   remote: remoteApiEnabled, authenticated: auth.isAuthenticated,
   accountId: auth.accountId, appAccountKey: app.accountKey,
@@ -393,10 +386,18 @@ const remoteInitialLoading = ref(remoteApiEnabled);
 // 冷会话围栏复用 lib/binary-session-ready,不另造第二套。
 const checkInStateConfirmed = computed(() => !remoteApiEnabled
   || (remoteSessionReady.value && faucet.remoteReadState === 'ready' && !remoteRefreshError.value));
+const checkInUnavailableText = computed(() => faucet.remoteReadDenial
+  ? geoPolicyUserMessage(faucet.remoteReadDenial, t.value.geoPolicy) || t.value.rewards.readDenied
+  : t.value.daily.checkInUnconfirmed);
 let dailyRefreshRequest = 0;
 useAutoRecovery({ failed: () => remoteApiEnabled && bills.summaryStatus === "error" && !bills.summaryDenied, retry: () => refreshLedger(true), retryNotBefore: bills.summaryRetryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && app.remoteFleetStatus === "error", retry: () => refreshBalance(false) });
-useAutoRecovery({ failed: () => remoteApiEnabled && !remoteRefreshing.value && (remoteRefreshError.value || faucet.remoteReadState === "error"), retry: refreshDaily });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !remoteRefreshing.value && faucet.remoteReadState === "error" && faucet.remoteReadRetryable,
+  denied: () => !!faucet.remoteReadDenial,
+  retry: refreshDaily,
+  retryNotBefore: faucet.retryNotBefore,
+});
 async function refreshDaily() {
   if (!remoteApiEnabled || !remoteSessionReady.value || !pageActive || remoteRefreshing.value) return;
   const request = ++dailyRefreshRequest;
@@ -448,7 +449,7 @@ function startTick() {
   if (timer) return;
   timer = setInterval(() => {
     tick.value += 1;
-    if (remoteApiEnabled && faucet.remoteNextResetAt > 0
+    if (remoteApiEnabled && !faucet.remoteReadDenial && faucet.remoteNextResetAt > 0
         && Date.now() >= faucet.remoteNextResetAt && tick.value % 30 === 0 && !remoteRefreshing.value) {
       void refreshDaily();
     }
