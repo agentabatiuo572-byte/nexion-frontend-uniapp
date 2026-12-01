@@ -13,7 +13,7 @@
       <view v-if="(originalOrderReadDenied || originalCheckoutClosed || originalOrderNavigationFailed || pendingCreateUnresolved || pendingCreateTerms) && !paymentFlowBusy" class="checkout-original-open checkout-page-center nx-step-in" :class="{ 'checkout-original-open--action': originalOrderReadDenied || originalCheckoutClosed || originalOrderNavigationFailed || pendingCreateTerms }">
         <!-- A closed original order (expired, cancelled, not found) is a closed state: neutral tone (03 §3.8, 已关闭), the status
              as the result; its way on is the floating 查看原订单 / 我的订单 below (04 §4.0). -->
-        <NxResultHead :tone="originalCheckoutClosed ? 'neutral' : 'warning'" :icon="originalCheckoutClosed === 'expired' ? 'clock' : originalCheckoutClosed === 'cancelled' ? 'failed' : originalCheckoutClosed || originalOrderNavigationFailed ? 'alert' : 'clock'" :title="originalOrderDenialMessage || originalCheckoutClosedTitle || pendingCreateTitle" :description="originalOrderReadDenied || originalCheckoutClosed ? undefined : pendingCreateDescription" />
+        <NxResultHead :tone="originalCheckoutClosed ? 'neutral' : 'warning'" :icon="originalCheckoutClosed === 'expired' ? 'clock' : originalCheckoutClosed === 'cancelled' ? 'failed' : originalCheckoutClosed || originalOrderNavigationFailed || originalOrderReadDenied ? 'alert' : 'clock'" :title="originalOrderDenialMessage || originalCheckoutClosedTitle || pendingCreateTitle" :description="originalOrderReadDenied || originalCheckoutClosed ? undefined : pendingCreateDescription" />
         <view v-if="pendingCreateTerms && !originalOrderReadDenied" class="checkout-group checkout-fees">
           <CheckoutRow :label="t.store.coRowTotal" :value="reviewMoney(pendingCreateTerms.amount, false, true)" class="checkout-fee" />
           <CheckoutRow :label="t.headerTitles.storeProduct" :value="pendingCreateTerms.product" class="checkout-fee" />
@@ -30,7 +30,7 @@
       <view v-else-if="remoteTradeinRecoveryError" class="checkout-recovery-state nx-empty--page" role="status">
         <text>{{ t.tradein.recoveryChecking }}</text>
       </view>
-      <CheckoutResult ref="storeResult" v-else-if="remoteApiEnabled && settledResultReplay && (!receiptWriteFailure || activeSession)" :order-no="orderId" payment-confirmed :state="checkoutResultState" :delivery="checkoutResultReadDenied ? undefined : completedOrder?.deviceDelivery" :inventory-fallback-device-id="!checkoutResultReadDenied && completedOrder?.status === 'inventory' ? completedOrder.deviceId : undefined" :product-name="checkoutResultReadDenied ? undefined : completedOrder?.productName ?? product?.name" :product-image="checkoutResultReadDenied ? undefined : completedOrder?.imageUrl ?? checkoutImage ?? undefined" :amount="checkoutResultAmount" :currency="checkoutResultCurrency" :amount-precision="checkoutResultReadDenied ? 'full' : undefined" :error="checkoutResultDenialMessage" @devices="viewPurchasedDevices" @support="contactResultSupport" @order="goTrack" />
+      <CheckoutResult ref="storeResult" v-else-if="remoteApiEnabled && settledResultReplay && (!receiptWriteFailure || activeSession)" :order-no="orderId" payment-confirmed :state="checkoutResultState" :delivery="checkoutResultReadDenied ? undefined : completedOrder?.deviceDelivery" :inventory-fallback-device-id="!checkoutResultReadDenied && completedOrder?.status === 'inventory' ? completedOrder.deviceId : undefined" :product-name="checkoutResultReadDenied ? undefined : completedOrder?.productName ?? product?.name" :product-image="checkoutResultReadDenied ? undefined : completedOrder?.imageUrl ?? checkoutImage ?? undefined" :amount="checkoutResultAmount" :currency="checkoutResultCurrency" :amount-precision="checkoutResultReadDenied ? 'full' : undefined" :order-denied="checkoutResultReadDenied" :error="checkoutResultDenialMessage" @devices="viewPurchasedDevices" @support="contactResultSupport" @order="goTrack" />
       <view v-else-if="catalogStatus === 'loading' && !trialOriginal" class="text-center" style="padding: var(--v5-space-5)">
         <text class="block" style="font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3); margin-bottom: var(--v5-space-3)">{{ t.store.catalogLoadingTitle }}</text>
       </view>
@@ -301,10 +301,10 @@
       </view>
       <view v-if="promotionRoute && promotionCheckout?.footer" ref="promotionTray" class="checkout-sticky checkout-promotion-tray nx-glass-bar" :class="{ 'checkout-sticky--single': promotionCheckout.footer.amountless }">
         <!-- One note above the button: the bar's own block reason first, else the page's most pressing notice (decision ⑦). -->
-        <text v-if="promotionCheckout.footer.note || promotionCheckout.trayNotice" class="nx-tray-note w-full" role="status">{{ promotionCheckout.footer.note || promotionCheckout.trayNotice }}</text>
+        <text v-if="promotionCheckout.footer.note || promotionCheckout.trayNotice" id="checkout-promotion-tray-note" class="nx-tray-note w-full" role="status">{{ promotionCheckout.footer.note || promotionCheckout.trayNotice }}</text>
         <view v-if="!promotionCheckout.footer.amountless" class="checkout-sticky-copy nx-tray-copy"><CheckoutAmount class="checkout-total" :value="promotionCheckout.footer.amountValue" :currency="promotionCheckout.footer.currency" /><text class="checkout-product-meta">{{ flowCopy.paymentTotal }}</text></view>
         <!-- The button's name carries the total it pays (the amount beside it is not part of the button). -->
-        <NxButton variant="primary" :disabled="promotionCheckout.footer.disabled" :label="promotionCheckout.footer.amountless || promotionCheckout.footer.note || promotionCheckout.footer.amountValue == null ? promotionCheckout.footer.label : promotionCheckout.footer.label + ' · ' + flowCopy.paymentTotal + ' ' + promotionCheckout.footer.amount" @click="promotionCheckout.footer.action"><text>{{ promotionCheckout.footer.label }}</text></NxButton>
+        <NxButton variant="primary" :disabled="promotionCheckout.footer.disabled" :aria-describedby="promotionCheckout.footer.note || promotionCheckout.trayNotice ? 'checkout-promotion-tray-note' : undefined" :label="promotionCheckout.footer.amountless || promotionCheckout.footer.note || promotionCheckout.footer.amountValue == null ? promotionCheckout.footer.label : promotionCheckout.footer.label + ' · ' + flowCopy.paymentTotal + ' ' + promotionCheckout.footer.amount" @click="promotionCheckout.footer.action"><text>{{ promotionCheckout.footer.label }}</text></NxButton>
       </view>
       <!-- The server allows the original keep payment to continue with its own key: that continuation is the page's one action (03 §3.5.2, 04 §4.0). -->
       <view v-if="promotionRoute ? promotionCheckout?.keepResumeAllowed : keepResumeAllowed" class="checkout-sticky checkout-sticky--single nx-glass-bar">
@@ -329,11 +329,11 @@
           <view v-if="trialTrayWarning" class="nx-tray-note w-full checkout-tray-warning" role="status"><svg class="checkout-tray-warning__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.01" /></svg><text>{{ trialTrayWarning }}</text></view>
           <text v-if="trialTrayNote" class="nx-tray-note w-full checkout-tray-consequence" :role="trialTrayWarning ? undefined : 'status'">{{ trialTrayNote }}</text>
         </template>
-        <text v-else-if="trayNotice || trialConversionMode" class="nx-tray-note w-full" :role="trayNotice ? 'status' : undefined">{{ trayNotice || purchaseCopy.coTrialNotice }}</text>
+        <text v-else-if="trayNotice || trialConversionMode" id="checkout-tray-note" class="nx-tray-note w-full" :role="trayNotice ? 'status' : undefined">{{ trayNotice || purchaseCopy.coTrialNotice }}</text>
         <!-- An unpaid full-price order for the device now on trial (R13): no total to pay here; the way on is the trial credit. -->
         <NxButton v-if="ownTrialOrderExit" variant="primary" :label="t.store.buyWithTrialCredit" @click="openOwnTrialPurchase"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
         <view v-if="!ownTrialOrderExit" class="checkout-sticky-copy nx-tray-copy"><view v-if="trialQuoteLoading || (trialWaitLoading && trialQuoteScreenUnavailable)" class="checkout-skeleton checkout-skeleton--tray" aria-hidden="true" /><CheckoutAmount v-else class="checkout-total" :value="shownConfirmationTotal" :currency="shownTrialDueBelowCent ? 'USDT' : 'USD'" :precision="tradeinQuotePrecision" :below-cent="shownTrialDueBelowCent" /><text class="checkout-product-meta">{{ flowCopy.paymentTotal }}<text v-if="trialPreviousTotal" class="checkout-total-was">{{ trialPreviousTotal }}</text></text></view>
-        <NxButton v-if="!ownTrialOrderExit" variant="primary" :disabled="trayDisabled || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :busy="trayBusy || trialWaitLoading || checkoutWalletRefreshing || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :label="trayLabel" @click="submitReview" />
+        <NxButton v-if="!ownTrialOrderExit" variant="primary" :disabled="trayDisabled || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :busy="trayBusy || trialWaitLoading || checkoutWalletRefreshing || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :label="trayLabel" :aria-describedby="!multiTrialCheckout && (trayNotice || trialConversionMode) ? 'checkout-tray-note' : undefined" @click="submitReview" />
         </template>
       </view>
       <!-- D1 (contract P2): back on a checkout whose unpaid original order can still be cancelled stops here and asks. Keeping is
@@ -2041,7 +2041,7 @@ const verifiedCheckoutPayment = computed(() => {
 });
 const checkoutResultReadDenied = computed(() => settledResultReplay.value && Boolean(checkoutResultReadDenial.value || orders.remoteListDenied));
 const checkoutResultDenialMessage = computed(() => checkoutResultReadDenied.value
-  ? geoPolicyUserMessage(checkoutResultReadDenial.value || orders.remoteListDenial, t.value.geoPolicy) || t.value.rewards.readDenied : undefined);
+  ? geoPolicyUserMessage(checkoutResultReadDenial.value || orders.remoteListDenial, t.value.geoPolicy) || flowCopy.value.orderDataDenied : undefined);
 const checkoutResultAmount = computed(() => {
   const receipt = verifiedCheckoutPayment.value?.receipt;
   if (!checkoutResultReadDenied.value && completedOrder.value) return completedOrder.value.paidTotal ?? completedOrder.value.total;
@@ -2265,7 +2265,9 @@ const trialCheckoutNotice = computed(() => {
   return "";
 });
 const trayNotice = computed(() => legacyTrialResume.value ? purchaseCopy.value.coUnfinished
-  : multiTrialCheckout.value ? trialCheckoutNotice.value : checkoutTrayBlock.value || trialWaitNote.value
+  : multiTrialCheckout.value ? trialCheckoutNotice.value : checkoutTrayBlock.value
+    // The original order's current status is not confirmed yet (R2/R3 例外): the disabled pay says why (03 §3.1).
+    || (failedKnownOrderNo.value && !originalOrderReadDenied.value ? flowCopy.value.continueAfterRefresh : "") || trialWaitNote.value
     || (trialNeedsTopup.value ? trialTrayWarning.value : ""));
 const trayBusy = computed(() => multiTrialCheckout.value
   ? trialCheckoutWorking.value || (trialReviewStatus.value === "loading" && !trialOriginalLocked.value)

@@ -73,7 +73,7 @@ import { useTrialPurchaseCopy } from '@/i18n/trial-purchase';
 import { h5DevicePreviewStatusBarHeight } from '@/lib/device-preview';
 import CheckoutAmount from './CheckoutAmount.vue';
 // 'failed' is a server-confirmed provisioning failure (order PAID + PROVISIONING_FAILED); 'error' is only a read-back that has not succeeded yet.
-const props = defineProps<{ orderNo: string | null; state: 'activated' | 'inventory' | 'processing' | 'error' | 'failed'; paymentConfirmed: boolean; productName?: string; productImage?: string; productImages?: string[]; amount?: string | number | null; delivery?: OrderDeviceDelivery; inventoryFallbackDeviceId?: string; currency?: 'USD' | 'USDT'; error?: string; completeLine?: string; saved?: string | number; amountPrecision?: 'full'; amountBelowCent?: boolean }>();
+const props = defineProps<{ orderNo: string | null; state: 'activated' | 'inventory' | 'processing' | 'error' | 'failed'; paymentConfirmed: boolean; productName?: string; productImage?: string; productImages?: string[]; amount?: string | number | null; delivery?: OrderDeviceDelivery; inventoryFallbackDeviceId?: string; currency?: 'USD' | 'USDT'; error?: string; completeLine?: string; saved?: string | number; amountPrecision?: 'full'; amountBelowCent?: boolean; orderDenied?: boolean }>();
 // order: 查看订单 on a provisioning failure (PRD purchase payment, line 72). A host without an order view leaves it unwired.
 const emit = defineEmits<{ (event: 'devices'): void; (event: 'support'): void; (event: 'order'): void }>();
 const app = useApp();
@@ -82,6 +82,9 @@ const copy = computed(() => checkoutFlowCopy(locale.code));
 const paymentCopy = computed(() => purchasePaymentCopy(locale.code));
 const trialCopy = useTrialPurchaseCopy();
 const showPaidAmount = computed(() => props.paymentConfirmed && props.amount !== undefined);
+// BUG-847 B07/D16: the payment's own receipt confirms the debit while the order's data is refused. The debit is the result
+// (success, the receipt amount below); error carries the refused data and its next step; support is the way on.
+const deniedPaid = computed(() => !!props.orderDenied && showPaidAmount.value);
 const inventoryDescription = computed(() => {
   const delivery = props.delivery;
   if (!delivery) return copy.value.inventoryHint;
@@ -125,19 +128,19 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let preference: MediaQueryList | undefined;
 const presentable = computed(() => props.state === 'activated' || props.state === 'inventory');
 
-const title = computed(() => phase.value === 'confirmed' ? copy.value.paid
+const title = computed(() => deniedPaid.value ? copy.value.paidDeniedTitle : phase.value === 'confirmed' ? copy.value.paid
   : props.state === 'activated' ? phase.value === 'activating' ? copy.value.activating
     : (props.delivery?.activatedQuantity ?? 0) > 1 ? fmt(copy.value.activatedCount, { n: props.delivery!.activatedQuantity }) : copy.value.activated
   : props.state === 'inventory' ? copy.value.inventory : props.state === 'processing' ? copy.value.processing
   : props.state === 'failed' ? paymentCopy.value.deliveryTitle : copy.value.resultError);
-const description = computed(() => phase.value === 'confirmed' ? props.state === 'activated' ? copy.value.paidHint : copy.value.paidInventoryHint
+const description = computed(() => deniedPaid.value ? props.error || copy.value.orderDataDenied : phase.value === 'confirmed' ? props.state === 'activated' ? copy.value.paidHint : copy.value.paidInventoryHint
   : props.state === 'activated' ? phase.value === 'activating' ? copy.value.activatingHint : copy.value.activatedHint
   : props.state === 'inventory' ? inventoryDescription.value : props.state === 'processing' ? copy.value.processingHint
   : props.state === 'failed' ? paymentCopy.value.delivery : props.error || copy.value.resultErrorHint);
 // Head tone follows the status map (03 §3.8): paid and done are success; activating, processing and a paid order whose
 // read-back has not succeeded yet are in progress (03 §3.5.2: no failure before the server confirms one); only the
 // server-confirmed provisioning failure is danger.
-const headTone = computed(() => props.state === 'failed' ? 'danger' : phase.value === 'confirmed' ? 'success'
+const headTone = computed(() => deniedPaid.value ? 'success' : props.state === 'failed' ? 'danger' : phase.value === 'confirmed' ? 'success'
   : props.state === 'processing' || props.state === 'error' || phase.value === 'activating' ? 'warning' : 'success');
 const productLine = computed(() => phase.value === 'complete' && props.completeLine ? props.completeLine : props.productName);
 
@@ -146,7 +149,8 @@ const productLine = computed(() => phase.value === 'complete' && props.completeL
 // the start, hidden and untouchable until done (PRD purchase payment, line 49: no exit before the presentation completes;
 // a provisioning failure is done at once, line 72), so the stage keeps one height from ① to ③.
 type ResultExit = { key: string; label: string; primary: boolean; run: () => void };
-const exits = computed<ResultExit[]>(() => props.state === 'failed'
+const exits = computed<ResultExit[]>(() => deniedPaid.value ? [{ key: 'support', label: paymentCopy.value.support, primary: true, run: () => emit('support') }]
+  : props.state === 'failed'
   ? [{ key: 'order', label: paymentCopy.value.viewOrder, primary: false, run: () => emit('order') }, { key: 'support', label: paymentCopy.value.support, primary: true, run: () => emit('support') }]
   : props.state === 'inventory' ? [{ key: 'later', label: copy.value.replaceLater, primary: false, run: finishPurchase }, { key: 'replace', label: copy.value.replaceOnlineDevice, primary: true, run: startReplacement }]
   : presentable.value ? [{ key: 'devices', label: copy.value.devices, primary: true, run: () => emit('devices') }]
@@ -191,7 +195,7 @@ const COMET_PATH = `M ${RING.rx} 0 A ${RING.rx} ${RING.rx} 0 0 1 ${(RING.rx * Ma
 const COMET_HEAD = `M ${RING.rx} 0 l 0 .01`;
 const halves = ['back', 'front'] as const;
 const uid = 'checkout-ring-' + Math.random().toString(36).slice(2, 8) + '-';
-const spinning = computed(() => props.state === 'processing' || props.state === 'error');
+const spinning = computed(() => !deniedPaid.value && (props.state === 'processing' || props.state === 'error'));
 const haloShown = computed(() => phase.value === 'confirmed' ? celebrating.value : phase.value === 'complete' && presentable.value);
 const sparks = Array.from({ length: 26 }, (_, index) => ({ index, style: {
   '--x': `${34 + (index * 29) % 33}%`, '--dx': `${(index * 73) % 221 - 110}px`,

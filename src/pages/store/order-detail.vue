@@ -17,8 +17,21 @@
     <!-- Chassis-nav pages (useSetPageHeader) don't get sub-page-header.vue's global
          24px .spv gap, so the nav→content breathing is supplied here once. -->
     <view style="color: var(--v5-ink); padding-top: 24px">
-      <EmptyState v-if="remoteOrderError && !resultOrder" kind="recoverable-error" page
-        :title="detailDenialMessage || t.orders.refreshFailed" :desc="deniedPaymentResult" :cta-label="t.ui.reload"
+      <!-- D16: this order's own wallet receipt confirms the debit while the order's data is refused. The debit is the result,
+           with the receipt's exact amount (03 §3.6.1 结果头); the refused data and its next step are said apart (R4). The page's
+           one 重新加载 sits under it with its cooldown reason (03 §3.1 禁用). -->
+      <view v-if="deniedReceipt" class="order-denied-paid">
+        <NxResultHead tone="success" :title="pendingCopy.paidDeniedTitle" :description="deniedDataMessage">
+          <view class="order-denied-paid__amount"><text class="order-denied-paid__label">{{ pendingCopy.paidAmount }}</text><CheckoutAmount class="order-denied-paid__value" :value="deniedReceipt.amountUsdt" currency="USDT" precision="full" /></view>
+        </NxResultHead>
+        <view class="order-denied-paid__actions">
+          <NxButton variant="text" size="small" :label="t.ui.reload" :busy="remoteOrderRefreshing" :disabled="detailReloadCooling" :aria-describedby="detailReloadCooling ? 'order-denied-reload-note' : undefined" @click="reloadDetail" />
+          <NxButton variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </view>
+        <text v-if="detailReloadCooling" id="order-denied-reload-note" class="order-denied-paid__note">{{ t.ui.refreshFailed }}</text>
+      </view>
+      <EmptyState v-else-if="remoteOrderError && !resultOrder" kind="recoverable-error" page
+        :title="detailDenialMessage || t.orders.loadFailed" :cta-label="t.ui.reload"
         :cta-busy="remoteOrderRefreshing" :cta-disabled="detailReloadCooling" :cta-note="detailReloadCooling ? t.ui.refreshFailed : undefined"
         @cta="reloadDetail" />
 
@@ -106,6 +119,8 @@
             <text class="order-summary__total-label">{{ summaryPaid ? purchaseCopy.orderPaid : paymentCopy.payable }}</text>
             <CheckoutAmount class="order-summary__amount" :value="orderSummaryAmount?.value" :currency="orderSummaryAmount?.currency" :below-cent="subCentTrialWalletPaid !== undefined" />
           </view>
+          <!-- The order read failed for now and the kept amounts are the last confirmed ones (R3 I09): one quiet line, no button. -->
+          <text v-if="remoteOrderTransient" class="order-summary__retained" role="status">{{ t.rewards.retainedData }}</text>
           <DetailRow :label="t.orders.quantity" :value="`${orderQuantity}`" />
           <view v-if="order.lineItems?.length" class="order-summary__lines">
             <view v-for="item in order.lineItems" :key="item.sku" class="order-summary__line">
@@ -170,13 +185,16 @@
           <!-- A full-price order for the device now on trial (R13) cannot be paid: the reason above the tray, cancel stays, and the
                way on is the trial credit with this device preselected (04 普通结算与本人试用设备). -->
           <text v-if="trialOrderWaitNote" id="order-trial-wait-note" class="nx-tray-note w-full" role="status">{{ trialOrderWaitNote }}</text>
-          <NxButton v-if="!order.promotionQuoteId" class="order-hero__cancel nx-reverse-action" variant="secondary" :label="t.orders.cancelOrder" :busy="cancellingOrder" @click="handleCancel" />
+          <!-- The order's current status is not confirmed (R2/R3 例外): pay and cancel wait for it, the reason above them (03 §3.1). -->
+          <text v-else-if="orderReadBlocksActions" id="order-read-wait-note" class="nx-tray-note w-full" role="status">{{ pendingCopy.continueAfterRefresh }}</text>
+          <NxButton v-if="!order.promotionQuoteId" class="order-hero__cancel nx-reverse-action" variant="secondary" :label="t.orders.cancelOrder" :busy="cancellingOrder"
+            :disabled="orderReadBlocksActions && !externalPayment" :aria-describedby="orderReadBlocksActions && !externalPayment && !trialOrderWaitNote ? 'order-read-wait-note' : undefined" @click="handleCancel" />
           <!-- One verb for paying an open order on every surface (结算页, 外付中, 钱包待付): 继续付款; the name also says the amount. -->
           <NxButton v-if="ownTrialOrderProduct" variant="primary" :label="t.store.buyWithTrialCredit" @click="navTo('/pages/me/trial?product=' + encodeURIComponent(ownTrialOrderProduct))"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
           <NxButton v-else-if="remoteApiEnabled && (!paymentExpired || externalPayment)" class="order-hero__pay" data-testid="order-continue-payment" variant="primary"
             :label="t.orders.paymentInProgressContinue + ' · ' + paymentCopy.payable + ' ' + formatCheckoutReviewAmount(commerceOrderAmount(order).value, commerceOrderAmount(order).currency, { unit: true })"
             :busy-label="pendingPaymentChecking || trialOrderWaitReason === 'loading' ? pendingCopy.checking : undefined" :busy="pendingPaymentChecking || payingFromWallet || trialOrderWaitReason === 'loading'"
-            :disabled="trialOrderWaitReason === 'failed' || !detailPaymentReadAuthorized" :aria-describedby="trialOrderWaitNote ? 'order-trial-wait-note' : undefined"
+            :disabled="trialOrderWaitReason === 'failed' || !detailPaymentReadAuthorized" :aria-describedby="trialOrderWaitNote ? 'order-trial-wait-note' : orderReadBlocksActions ? 'order-read-wait-note' : undefined"
             @click="requestPendingPayment(false, 'tray')"><text>{{ t.orders.paymentInProgressContinue }}</text></NxButton>
         </template>
         <template v-else-if="needsRecovery">
@@ -216,6 +234,7 @@ import { ref, shallowRef, computed, watch, nextTick, onUnmounted, type CSSProper
 import { onLoad, onShow, onHide, onUnload } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxResultHead from "@/components/ui/nx-result-head.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import { useTrayHeight } from "@/composables/use-tray-height";
@@ -262,7 +281,6 @@ import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { isTransientReadFailure } from "@/lib/remote-read-failure";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { usePaymentPassword } from "@/store/payment-password";
-import { formatGroupedAmount } from "@/lib/amount-display";
 import EmptyState from "@/components/empty-state.vue";
 
 const t = useT();
@@ -647,12 +665,12 @@ const detailDenialMessage = computed(() => {
   const cause = remoteOrderDenied.value;
   return cause ? geoPolicyUserMessage(cause, t.value.geoPolicy) || t.value.rewards.readDenied : "";
 });
-const deniedPaymentResult = computed(() => {
+// D16: the wallet debit uses amountUsdt (paidTotalUsdt rounds the receipt for display).
+const deniedReceipt = computed(() => {
   const receipt = paymentResultReceipt.value;
-  if (!remoteOrderDenied.value || receipt?.paymentMethod !== "WALLET") return;
-  // The wallet debit uses amountUsdt. paidTotalUsdt rounds the receipt for display.
-  return `${t.value.orders.statusPaid} · ${formatGroupedAmount(receipt.amountUsdt, "full")}\u00A0USDT`;
+  return remoteOrderDenied.value && receipt?.paymentMethod === "WALLET" ? receipt : null;
 });
+const deniedDataMessage = computed(() => geoPolicyUserMessage(remoteOrderDenied.value, t.value.geoPolicy) || pendingCopy.value.orderDataDenied);
 const showTrialResult = computed({
   get: () => trialResultRequested.value && !!order.value && commerceOrderIsPaid(order.value),
   set: (requested: boolean) => { trialResultRequested.value = requested; },
@@ -732,6 +750,7 @@ watch(() => orders.remoteListDenial, denial => {
   if (password.ui.context?.owner === topupConfirmOwner) password.cancel();
   remoteOrderError.value = true;
 }, { flush: 'sync', immediate: true });
+const orderReadBlocksActions = computed(() => remoteApiEnabled && !detailPaymentReadAuthorized.value);
 const detailPaymentReadAuthorized = computed(() => !remoteApiEnabled || (
   remoteOrderAsOf.value !== null && !remoteOrderDenied.value && !remoteOrderError.value
   && !orders.remoteListError && !orders.failedOrderReadbacks.has(id.value)));
@@ -1616,6 +1635,16 @@ const sectionLabelStyle: CSSProperties = {
 .order-summary__line-meta { display: block; color: var(--v5-ink-3); font-variant-numeric: tabular-nums; font: 400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .order-summary__line-amount { flex: none; color: var(--v5-ink); font-variant-numeric: tabular-nums; font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .order-summary__note { display: block; padding: 6px 0; color: var(--v5-ink-3); font: 400 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
+/* I09: under the kept total, the note role in auxiliary ink (03 §3.4, 10.1). */
+.order-summary__retained { display: block; margin-bottom: 4px; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
+/* D16: result head, the debit on its own line (Montserrat via CheckoutAmount), then the page's reload and support side by side. */
+.order-denied-paid { display: flex; flex-direction: column; align-items: center; padding: 32px 16px 0; text-align: center; }
+.order-denied-paid__amount { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 4px 8px; margin-top: 16px; }
+.order-denied-paid__label { color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.order-denied-paid__value { color: var(--v5-ink); font-size: 24px; line-height: 32px; letter-spacing: -.02em; }
+.order-denied-paid__value :deep(.checkout-amount__unit) { font: 500 12px/16px var(--font-v5); letter-spacing: 0; }
+.order-denied-paid__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 24px; margin-top: 24px; }
+.order-denied-paid__note { display: block; margin-top: 4px; max-width: 260px; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
 .order-summary__settled { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--v5-brand-soft); color: var(--v5-ink); font: 400 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
 .order-summary__divider { height: 1px; margin: 8px 0; background: var(--v5-border); }
 </style>
