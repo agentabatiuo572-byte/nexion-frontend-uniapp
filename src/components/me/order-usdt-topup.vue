@@ -711,7 +711,9 @@ const barAction = computed(() => {
       // The network is fixed by the order: a pause, or a policy known to close it before any fetch (N02), leads back to the
       // order, not to another network (04 §4.4).
       if (networkClosed.value || addrShown.value.state === "paused" && addressObtained.value) return { label: c.returnOrder, enabled: true, note: "", run: () => emit("return-order") };
-      if (!addressObtained.value) return { label: t.value.topupFlow.getAddr, enabled: factsAccess.value.status === "ready" && depositPolicy.value.access.status === "ready", note: "", run: openGate };
+      // A failed or cooling facts read greys 获取充值地址 with the page's own reason above it (03 §3.1); a read still on its way does not.
+      if (!addressObtained.value) return { label: t.value.topupFlow.getAddr, enabled: factsAccess.value.status === "ready" && depositPolicy.value.access.status === "ready",
+        note: factsAccess.value.status === "transient" || factsAccess.value.status === "limited" ? c.orderError : "", run: openGate };
       if (addrShown.value.state === "verify") return { label: c.support, enabled: true, note: "", run: () => emit("support") };
       return { label: c.goPay, enabled: false, note: c.payWhenEnough, run: () => {} };
     case "covered": return { label: c.goPay, enabled: factsAccess.value.status === "ready", note: factsAccess.value.status === "ready" ? c.payReady : c.orderError, run: pay };
@@ -730,6 +732,7 @@ defineExpose({ barAction });
 </script>
 
 <style scoped>
+.out-retained + .out-card { margin-top: var(--ui-space-card-gap); }
 .out-retained { display: flex; align-items: flex-start; gap: 8px; margin: 8px 4px 0; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .out-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .out { padding: 0 var(--v5-space-4); }

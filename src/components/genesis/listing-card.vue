@@ -119,11 +119,11 @@ const deltaStyle = computed<CSSProperties>(() => ({
   fontWeight: 600,
   color: isUp.value ? "var(--v5-success)" : "var(--v5-brand-2)",
 }));
-// 🔴 阻断态走《05》§6.1 disabled 派生(文字降 ink-4 + 填充降 surface 系),**不新造灰色**。
+// 🔴 阻断态:同一按钮面降到 50%(03 §3.1 禁用为 50% 不透明),不新造灰色;原因由页面写在旁边并作读屏描述。
 //   独立验收 P2-13:此前关闭态下每条挂单的按钮外观全活、可点,点了才弹提示 ——
 //   规格 ⑥ 要的是「一并锁闭**并**说明」,不是「看起来能买、点了才说不行」。
 const buyBtnStyleComputed = computed<CSSProperties>(() => (props.disabled
-  ? { ...buyBtnStyle, background: "var(--v5-surface-2)", color: "var(--v5-ink-4)" }
+  ? { ...buyBtnStyle, opacity: 0.5 }
   : buyBtnStyle));
 const buyBtnStyle: CSSProperties = {
   // 右下角小按钮:实心柠檬绿保留(醒目),但缩面积——不再满宽横条,auto 宽。
