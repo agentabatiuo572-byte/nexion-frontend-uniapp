@@ -184,7 +184,8 @@
                   <text v-if="f.meta" :class="f.code ? 'holder-feed-row__meta' : 'holder-feed-label'">{{ f.meta }}</text>
                 </view>
                 <view class="holder-feed-row__side">
-                  <text class="holder-feed-amt">{{ f.amt }}</text>
+                  <!-- The unit sits once in the head; each amount still reads with it (03 §3.6.1). -->
+                  <text class="holder-feed-amt" :aria-label="f.label">{{ f.amt }}</text>
                   <text v-if="f.status" class="holder-feed-row__status">{{ f.status }}</text>
                 </view>
               </view>
@@ -468,13 +469,14 @@ const emissionFeed = computed(() => {
       meta: entry.paidAt ? formatDisplayDate(entry.paidAt, dateLocale()) : "",
       status: entry.status === "PAID" ? "" : entry.status === "FAILED" ? t.value.genesisHolder.post.statusDelayed : t.value.genesisHolder.post.locked,
       amt: `+${formatAmount(entry.amountUsdt)}`,
+      label: `+${formatAmount(entry.amountUsdt)}\u00a0${emissionUnit.value}`,
     }));
   }
   const daily = Math.max(1, Math.round((snap.value.emittedNEX * 0.008) || 142));
   return [
-    { code: "", meta: t.value.genesisHolder.post.feedToday, status: "", amt: `+${formatAmount(daily)}` },
-    { code: "", meta: t.value.genesisHolder.post.feedNext, status: "", amt: "T-18h" },
-    { code: "", meta: t.value.genesisHolder.post.feedPool, status: "", amt: `+${formatAmount(Math.round(daily * 0.27))}` },
+    { code: "", meta: t.value.genesisHolder.post.feedToday, status: "", amt: `+${formatAmount(daily)}`, label: `+${formatAmount(daily)}\u00a0${emissionUnit.value}` },
+    { code: "", meta: t.value.genesisHolder.post.feedNext, status: "", amt: "T-18h", label: undefined },
+    { code: "", meta: t.value.genesisHolder.post.feedPool, status: "", amt: `+${formatAmount(Math.round(daily * 0.27))}`, label: `+${formatAmount(Math.round(daily * 0.27))}\u00a0${emissionUnit.value}` },
   ];
 });
 

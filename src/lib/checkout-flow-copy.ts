@@ -94,7 +94,7 @@ const vi: CheckoutFlowCopy = {
   processing: 'Đang thiết lập thiết bị', processingHint: 'Đang kiểm tra trạng thái thiết bị. Trang sẽ tự động cập nhật.',
   resultError: 'Chưa thể tải trạng thái thiết bị', resultErrorHint: 'Đang đọc lại trạng thái thiết bị. Không thanh toán lại.',
   devices: 'Xem thiết bị', paidAmount: 'Đã thanh toán', orderAmount: 'Số tiền đơn hàng',
-  paidDeniedTitle: "Đã xác nhận thanh toán", voucherSettledTitle: "Phiếu ưu đãi đã thanh toán toàn bộ", orderDataDenied: "Hiện chưa thể xem thông tin đơn hàng. Vui lòng liên hệ hỗ trợ.", continueAfterRefresh: "Tiếp tục sau khi cập nhật trạng thái đơn",
+  paidDeniedTitle: "Đã xác nhận thanh toán", voucherSettledTitle: "Voucher đã khấu trừ toàn bộ đơn", orderDataDenied: "Hiện chưa thể xem thông tin đơn hàng. Vui lòng liên hệ hỗ trợ.", continueAfterRefresh: "Tiếp tục sau khi cập nhật trạng thái đơn",
   cannotPay: 'Chưa thể thanh toán', retry: 'Thử lại', queryFailed: 'Chưa thể kiểm tra. Vui lòng thử lại.',
   checking: 'Đang kiểm tra…', cancelOrder: 'Hủy đơn hàng', cancelFailed: 'Đơn hàng chưa bị hủy. Vui lòng thử lại.',
   expiredPending: 'Đã quá hạn thanh toán. Đang cập nhật trạng thái đơn hàng.', viewDetails: 'Xem chi tiết', closed: 'Đơn hàng đã kết thúc và không thể thanh toán tiếp.',
