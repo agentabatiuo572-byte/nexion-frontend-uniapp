@@ -39,11 +39,14 @@
         <view v-if="quoteHeld" id="bank-quote-held" class="held" role="status" tabindex="-1" data-testid="bank-quote-held">
           <svg class="held__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
           <view class="held__copy">
-            <text class="held__title">{{ error }}</text>
+            <text id="bank-quote-held-title" class="held__title">{{ error }}</text>
             <text class="held__desc">{{ c.confirmHeld }}</text>
             <text class="held__desc">{{ c.recheckOnReturn }}</text>
           </view>
         </view>
+        <!-- The result's next step (03 §3.4, R4): a text link under it, as on the orders and bank top-up denials; outside the live
+             region so it is not re-announced, described by the denial it answers. Leaving does not wait on reads (03 §3.5.2). -->
+        <NxButton v-if="quoteHeld" class="held__link" variant="link" size="small" icon="chevron-right" :label="useTranslations.help.contactSupport" aria-describedby="bank-quote-held-title" data-testid="bank-quote-held-support" @click="navTo('/pages/me/support')" />
         <view v-else-if="!busy || !uncertain" class="notice" role="alert"><text>{{ displayIntents.length ? c.multipleIntents : uncertain ? c.unknown : c.recoveryUnavailable }}</text></view>
         <NxButton v-for="intent in displayIntents" :key="intent.quoteNo" class="page-action page-action--intent" variant="secondary" :disabled="busy" @click="openIntent(intent)"><NxCodeValue class="intent-code" :value="intent.withdrawalNo || intent.quoteNo" :label="c.orderNumber" :copyable="false" /></NxButton>
         <NxButton v-if="!uncertain" class="page-text-action" variant="text" size="small" :label="c.reload" data-testid="bank-refresh" :disabled="busy" @click="load" />
@@ -925,12 +928,15 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 .danger { color: var(--v5-danger); }
 /* Denied read while the original quote is held (R4′): warning icon, the result in main ink 500, then what it means for the
    original and when it is checked again in secondary ink; one group, 4px between lines (01 §1.1.1, 01.3, design-rules). */
-.held { display: flex; align-items: flex-start; gap: 8px; margin: 20px 0; padding: 0 4px; }
+.held { display: flex; align-items: flex-start; gap: 8px; margin: 20px 0 0; padding: 0 4px; }
 .held:focus { outline: none; }
 .held__icon { flex: none; margin-top: 2px; color: var(--v5-warning-ink); }
 .held__copy { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .held__title { color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .held__desc { color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+/* 联系客服 under the result's text column (4 inset + 16 icon + 8 gap), 8px below it as a related element (01.3); the shared
+   text link (03 §3.9: 13/18, 500, secondary ink, chevron) keeps its 44px target. */
+.bank-withdraw .held__link { display: flex; width: max-content; margin: 8px 0 20px 28px; }
 .warn { color: var(--v5-warning); }
 /* In-page buttons are the shared NxButton (03 §3.1); the page sets only layout. Full-width: the USDT entry and the intent
    rows (neutral glass L). Text buttons sit centred on their label
