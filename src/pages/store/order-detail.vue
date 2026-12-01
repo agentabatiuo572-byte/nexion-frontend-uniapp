@@ -187,7 +187,7 @@
                It comes first: a trial-eligibility reason only shows when the order itself is readable (review F04). -->
           <text v-if="orderReadFailed" id="order-read-wait-note" class="nx-tray-note w-full" role="status">{{ pendingCopy.continueAfterRefresh }}</text>
           <!-- The original payment's read was refused (F01, R4): why pay and cancel are grey, above them (03 §3.1 底部操作栏). -->
-          <text v-else-if="originalPaymentDenialText" id="order-payment-denied-note" class="nx-tray-note w-full" role="status">{{ originalPaymentDenialText }}</text>
+          <text v-else-if="originalPaymentDenialText" id="order-payment-denied-note" class="nx-tray-note w-full" role="status" tabindex="-1">{{ originalPaymentDenialText }}</text>
           <text v-else-if="trialOrderWaitNote" id="order-trial-wait-note" class="nx-tray-note w-full" role="status">{{ trialOrderWaitNote }}</text>
           <!-- The original wallet payment is not settled or its read was refused: why pay is grey, above it (03 §3.1 底部操作栏). -->
           <text v-else-if="walletCommandWaitReason" id="order-wallet-wait-note" class="nx-tray-note w-full" role="status">{{ walletCommandWaitReason }}</text>
@@ -1045,6 +1045,12 @@ const pendingExternalPayment = computed(() => {
   return order.value?.status === 'placed' ? pendingOrderPayment(app.accountKey, id.value) : null;
 });
 const externalPayment = computed(() => !!pendingExternalPayment.value);
+// The payment page withdrawn by the original payment's refusal (F01): focus lands on the refusal note above the grey
+// 继续付款, the result in place, not on 取消订单 that the shared fallback takes from the bar (03 §3.5).
+watch(() => purchasePaymentState.open, (open, wasOpen) => {
+  if (open || !wasOpen || !originalPaymentDenialText.value || typeof document === 'undefined') return;
+  void nextTick(() => document.getElementById('order-payment-denied-note')?.focus({ preventScroll: true }));
+});
 watch(() => purchasePaymentState.notice, notice => {
   if (notice === 'existing' && purchasePaymentState.orderNo === id.value) paymentLookupScope = null;
 });
@@ -1358,7 +1364,7 @@ async function requestPendingPayment(originalJustRead = false): Promise<void> {
     }
     if (facts) {
       const confirmed = await confirmOrderTopupPayment(facts.amountDueUsdt, topupConfirmOwner,
-        { name: original.productName ?? t.value.store.coConfirmPurchase, image: heroImage.value });
+        { name: original.productName ?? t.value.headerTitles.storeProduct, image: heroImage.value });
       if (!current()) return;
       autoPayRequested.value = false;
       if (!confirmed) return;
@@ -1735,6 +1741,9 @@ const sectionLabelStyle: CSSProperties = {
 /* A dialog's hint line (10.2 弹层提示行): 16px warning icon, description size, ink. */
 .pending-notice-reason { align-self:stretch; display:flex; align-items:flex-start; justify-content:center; gap:8px; margin-top:var(--v5-space-3); text-align:left; color:var(--v5-ink); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
 .pending-notice-reason__icon { flex:none; margin-top:2px; color:var(--v5-warning); }
+/* Focus lands on the refusal note after the payment page is withdrawn; it is a result, not a control, so no focus ring
+   (as the shared non-control landings). */
+#order-payment-denied-note:focus { outline: none; }
 .pending-notice-error { display:block; margin-top:var(--v5-space-3); font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color:var(--v5-danger); }
 
 .trial-result { display:flex;flex-direction:column;gap:var(--v5-space-3); }

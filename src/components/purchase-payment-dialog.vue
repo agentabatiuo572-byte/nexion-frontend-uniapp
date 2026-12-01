@@ -274,7 +274,7 @@
            a sentence (the USDT amount is the exact transfer, same digits as the sheet's total); the instruction stays as one
            neutral note under them. -->
       <template v-if="reminderOpen">
-        <NxPayObject :name="s.summary" :image="s.image" :label="copy.total" :amount="s.quote?.totalUsdt ?? null" :currency="reminderBank ? 'USD' : 'USDT'" />
+        <NxPayObject :name="s.summary" :image="s.image" :label="copy.payable" :amount="s.quote?.totalUsdt ?? null" :currency="reminderBank ? 'USD' : 'USDT'" />
         <text class="pp-remind-note">{{ notice.body }}</text>
       </template>
       <!-- An open reminder whose quote refresh fails (review F04): the amount shown is the last confirmed one, and the
@@ -483,12 +483,7 @@ const confirmWhy = computed(() => {
   if (access.status === 'denied') return geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
   return access.status === 'transient' || access.status === 'limited' ? c.retrying : '';
 });
-// The refused USDT row only where USDT would otherwise be offered (display only; available() without the refusal): not a
-// wallet-only sheet, and the order's top-up route or the payment policy opens a USDT network.
-const usdtRefusedOffered = computed(() => networkPolicyDenied.value && !s.walletOnly
-  && (s.kind === 'ORDER_PAY' ? !!s.orderNo && s.orderPayUsdtRoute === 'WALLET_TOPUP'
-    : Object.keys(s.purchaseUsdtRoutes).length > 0
-      || (['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20', 'CREGIS_USDT_TRC20'] as const).some(method => s.policy?.[method] === true)));
+const usdtRefusedOffered = computed(() => networkPolicyDenied.value && payment.usdtOffered());
 const walletEnough = computed(() => Number(s.amount) === 0 || balanceKnown.value && app.user.usdtBalance >= Number(s.amount));
 const shortfall = computed(() => balanceKnown.value && Number(s.amount) > 0 ? Math.max(0, Number(s.amount) - app.user.usdtBalance) : 0);
 const networks = computed(() => {

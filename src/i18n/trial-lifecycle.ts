@@ -43,7 +43,7 @@ export const trialLifecycleCopy = {
     afterPurchaseLabel: 'Credited after purchase',
     rulesEarly: "Buy during the trial to keep your full trial benefits and get {discount}\u00A0USDT off. Buying after the trial ends doesn't include this discount.",
     rulesRefund: 'If the order is refunded, the full amount paid is returned and trial rewards paid at purchase are taken back.',
-    retry: 'Retry', unavailable: 'Unable to load your trial. Please retry.', stateDenied: "Your trial details can't be viewed right now. Please contact support.", pageUnavailable: "Your trial couldn't be loaded", resultConfirming: 'Confirming your trial', resultConfirmingNote: 'This page updates once confirmed', autoRetrying: 'Retrying automatically', loading: 'Loading your trial…', close: 'Close',
+    retry: 'Retry', unavailable: 'Unable to load your trial. Please retry.', stateDenied: "Trial details can't be viewed right now. Please contact support.", pageUnavailable: "Your trial couldn't be loaded", resultConfirming: 'Confirming your trial', resultConfirmingNote: 'This page updates once confirmed', autoRetrying: 'Retrying automatically', loading: 'Loading your trial…', close: 'Close',
   },
   vi: {
     cardActiveTitle: 'Dùng thử', cardGraceTitle: 'Khấu trừ',
@@ -127,7 +127,7 @@ export const trialLifecycleCopy = {
     afterPurchaseLabel: 'Papasok pagkatapos bumili',
     rulesEarly: "Bumili habang naka-trial para makuha ang buong benepisyo ng trial at {discount}\u00A0USDT na bawas. Walang ganitong discount kapag bumili pagkatapos ng trial.",
     rulesRefund: 'Kapag na-refund ang order, ibabalik ang buong halagang ibinayad at babawiin ang reward sa trial na ibinigay sa pagbili.',
-    retry: 'Subukan ulit', unavailable: 'Hindi ma-load ang trial mo. Subukan ulit.', stateDenied: 'Hindi pa makikita ang detalye ng trial mo. Makipag-ugnayan sa support.', pageUnavailable: 'Hindi pa ma-load ang trial mo', resultConfirming: 'Kinukumpirma ang trial mo', resultConfirmingNote: 'Kusang mag-a-update ang page kapag nakumpirma', autoRetrying: 'Awtomatikong sinusubukang muli', loading: 'Nilo-load ang trial mo…', close: 'Isara',
+    retry: 'Subukan ulit', unavailable: 'Hindi ma-load ang trial mo. Subukan ulit.', stateDenied: 'Hindi makita ang detalye ng trial ngayon. Makipag-ugnayan sa support.', pageUnavailable: 'Hindi pa ma-load ang trial mo', resultConfirming: 'Kinukumpirma ang trial mo', resultConfirmingNote: 'Kusang mag-a-update ang page kapag nakumpirma', autoRetrying: 'Awtomatikong sinusubukang muli', loading: 'Nilo-load ang trial mo…', close: 'Isara',
   },
   ru: {
     cardActiveTitle: 'Пробный период', cardGraceTitle: 'Бонус',

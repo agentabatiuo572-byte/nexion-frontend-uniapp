@@ -981,7 +981,8 @@ function projectPolicy() {
   // A read still in progress cannot make a configured channel unavailable.
   if (networkPolicy || state.step === 'bank') reconcileChannel();
 }
-const orderTopupMethod = (method: PurchaseMethod) => method === 'CREGIS_USDT_BSC' || method === 'CREGIS_USDT_ERC20';
+const orderTopupMethods = ['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20'] as const;
+const orderTopupMethod = (method: PurchaseMethod) => orderTopupMethods.some(network => network === method);
 const isPurchaseTopupKind = (kind: PurchaseKind): kind is PurchaseTopupKind => purchaseTopupKinds.includes(kind as PurchaseTopupKind);
 /** B157: the server sends this purchase's USDT through a wallet top-up, read for this kind alone. */
 function purchaseTopupRouted(kind = state.kind) {
@@ -989,19 +990,28 @@ function purchaseTopupRouted(kind = state.kind) {
 }
 /** The USDT network step is a top-up step (no quote, fees or intent): ordinary orders (B84) and routed purchases (B157). */
 const usdtTopupStep = (kind = state.kind) => kind === 'ORDER_PAY' || purchaseTopupRouted(kind);
-function available(method: PurchaseMethod) {
+function methodOffered(method: PurchaseMethod, topupNetworks: readonly ExternalPaymentMethod[]) {
   if (state.walletOnly) return method === 'WALLET';
-  if (method !== 'WALLET' && method !== 'HDPAY_BANK' && depositPolicy().access.status === 'denied') return false;
   if (!canSelectNewUsdtNetwork(method) || context?.paymentMethods && !context.paymentMethods.includes(method)) return false;
   if (state.kind === 'ORDER_PAY' && method !== 'HDPAY_BANK' && method !== 'WALLET') {
-    return !!state.orderNo && state.orderPayUsdtRoute === 'WALLET_TOPUP' && state.orderTopupNetworks.includes(method);
+    return !!state.orderNo && state.orderPayUsdtRoute === 'WALLET_TOPUP' && topupNetworks.includes(method);
   }
   // Routed purchases follow the top-up network policy, as ordinary orders do: BEP20 and ERC20 while open, never TRC20.
   // A trial tops up only through its checkout's return record; a trial payment opened without one has no 去充值 to offer.
   if (purchaseTopupRouted() && method !== 'HDPAY_BANK' && method !== 'WALLET') {
-    return (state.kind !== 'TRIAL_CONVERT' || !!context?.topupHref) && state.orderTopupNetworks.includes(method);
+    return (state.kind !== 'TRIAL_CONVERT' || !!context?.topupHref) && topupNetworks.includes(method);
   }
   return method === 'WALLET' || state.policy?.[method] === true;
+}
+function available(method: PurchaseMethod) {
+  if (method !== 'WALLET' && method !== 'HDPAY_BANK' && depositPolicy().access.status === 'denied') return false;
+  return methodOffered(method, state.orderTopupNetworks);
+}
+/** A denial clears the deposit networks. The refused row only needs the context's possible routes. */
+function usdtOffered() {
+  if (!state.open) return false;
+  const topupNetworks = depositPolicy().access.status === 'denied' ? orderTopupMethods : state.orderTopupNetworks;
+  return orderTopupMethods.some(method => methodOffered(method, topupNetworks));
 }
 function goOrderTopup(method = state.method) {
   if (state.kind !== 'ORDER_PAY' || frozenOrderPayment(state.kind, state.accountKey)
@@ -1873,8 +1883,11 @@ function enforceDenial(cause = activeDenial()?.cause, deniedPath?: string) {
   Object.assign(state, { intent: null, orderTopupIntent: null, pending: null, quote: null, originalRecovery: null });
   if (onReadDenied) { onReadDenied(denial); return; }
   if (orderNo && onOrderReadDenied && (orderApi.listDenial() || orderPaymentReadDenial(orderNo))) { onOrderReadDenied(orderNo); return; }
-  const copy = getT();
-  if (!orderApi.listDenial()) toast.warn(geoPolicyUserMessage(cause, copy.geoPolicy) || copy.rewards.readDenied);
+  const hasOrderDetailDenial = orderNo && orderPaymentReadDenial(orderNo)?.cause === cause && onOrderPage(orderNo);
+  if (!orderApi.listDenial() && !hasOrderDetailDenial) {
+    const copy = getT();
+    toast.warn(geoPolicyUserMessage(cause, copy.geoPolicy) || copy.rewards.readDenied);
+  }
   queueMicrotask(() => {
     if (account() !== accountKey || useApp().accountBindingEpoch !== binding) return;
     if (orderNo && !orderTopupIntent && !onOrderPage(orderNo))
@@ -1938,7 +1951,7 @@ export function usePurchasePayment() {
       if (!state.open || state.originalRecovery || state.pending || state.busy) return;
       requestVersion++; clearTimeout(quoteTimer); quoteTimer = undefined;
       Object.assign(state, { step: 'methods', method: 'WALLET', quote: null, loading: false, confirming: false, retrying: false });
-    }, available, operationAccess, sourceAccess, canOperate,
+    }, available, usdtOffered, operationAccess, sourceAccess, canOperate,
     resumeAllowed, goOrderTopup, goTopup, openOrderTopupIntent, usdtTopupStep: () => usdtTopupStep(), topupAmount,
     notify: (notice: PurchaseNotice) => { state.notice = notice; },
     openCashier: () => { if (state.open && canOperate('intent')
