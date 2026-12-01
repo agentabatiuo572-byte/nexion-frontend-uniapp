@@ -342,13 +342,13 @@ export const useGenesis = defineStore("genesis", () => {
   const remotePublicSuccessScope = ref<RemoteAccountRequest | null>(null);
   const remoteAccountSuccessScope = ref<RemoteAccountRequest | null>(null);
 
-  function clearOrderHistory() {
+  function clearOrderHistory(denial?: unknown) {
     orderRead = null;
     orderAsOf.value = null;
     orderLoading.value = false;
     orderError.value = undefined;
-    orderDenial.value = undefined;
-    receiptOrders.value.clear();
+    orderDenial.value = denial;
+    if (denial === undefined) receiptOrders.value.clear();
     orderPager.reset([], null);
   }
 
@@ -359,6 +359,14 @@ export const useGenesis = defineStore("genesis", () => {
       accountSummaryFailure = undefined;
     }
   }));
+
+  function loadMoreGenesisOrders() {
+    if (orderDenial.value) return;
+    return orderPager.more(cause => {
+      // Revoking the source also invalidates any first page that was already in flight.
+      if (isReadAuthorizationDenial(cause)) clearOrderHistory(cause);
+    });
+  }
 
   function refreshOrders(recoverDenied = false): Promise<boolean> {
     if (!remoteApiEnabled || !protectedReadReady(boundKey) || !foregroundReadAllowed()
@@ -1132,7 +1140,7 @@ export const useGenesis = defineStore("genesis", () => {
     remotePublicReadState, remoteAccountReadState, remotePublicSuccessRevision, remoteAccountSuccessRevision, remotePublicSuccessScope, remoteAccountSuccessScope,
     captureRemoteReadBinding: remoteAccountEpoch.snapshot, remoteHalted,
     activityPage: activityPager.state, loadMoreActivity: activityPager.more,
-    orderPage: orderPager.state, loadMoreGenesisOrders: () => orderDenial.value ? undefined : orderPager.more(),
+    orderPage: orderPager.state, loadMoreGenesisOrders,
     refreshOrders, orderAsOf, orderLoading, orderError, orderDenial, orderFailed, orderRetryNotBefore: genesisApi.orderRetryNotBefore,
     emissionPage: emissionPager.state, loadMoreEmissions, remoteEmissionTotals,
     refreshEmissions, emissionLoading, emissionAsOf, emissionError, emissionDenied, emissionReadFailed, emissionRetryNotBefore: genesisApi.emissionRetryNotBefore,
