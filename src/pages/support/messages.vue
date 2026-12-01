@@ -97,7 +97,7 @@ import { useConversationDelete } from '@/composables/use-conversation-delete';
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { localizedIdleClose } from "@/lib/support-idle-message";
-import { isDefaultLinkBody } from "@/lib/support-link-body";
+import { isDefaultLinkBody, linkActionLabel } from "@/lib/support-link-body";
 import { navTo } from "@/lib/route";
 import { useConversations } from "@/store/conversations";
 import type { Conversation, ConversationType, ConvMessage } from "@/domain/support";
@@ -249,10 +249,7 @@ function cleanPreview(s: string): string {
 
 function msgText(m: ConvMessage, c: Conversation): string {
   if (m.kind === "IMAGE" && !m.text) return t.value.conversations.image.message;
-  if (m.kind === "LINK" && m.linkTarget && isDefaultLinkBody(m.text)) {
-    const copy = t.value.conversations.recommendation;
-    return { HOME: copy.home, WALLET: copy.wallet, SUPPORT: copy.support }[m.linkTarget.type];
-  }
+  if (m.kind === "LINK" && m.linkTarget && isDefaultLinkBody(m.text)) return linkActionLabel(m.linkTarget.type, t.value.conversations.recommendation);
   return m.sender === "system" && c.lastMessageKind === "IDLE_TIMEOUT_CLOSE"
     ? localizedIdleClose(m.text, t.value.conversations) ?? m.text : m.text;
 }
