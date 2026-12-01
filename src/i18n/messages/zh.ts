@@ -5612,6 +5612,8 @@ openSeaErrorPool: {
     recentDeposits: "最近充值",
     noDepositsYet: "还没有充值记录",
     bankRetained: "银行卡充值显示的是上次确认的数据",
+    bankDenied: "暂时无法查看银行卡充值记录",
+    regionUnavailable: "暂时无法确认所在地区",
     usdtDeposit: "USDT 充值",
     cardDeposit: "银行卡充值",
     confirmingProgress: "确认中 {n}/{total}",

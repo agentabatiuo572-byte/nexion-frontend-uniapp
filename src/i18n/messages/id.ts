@@ -5933,6 +5933,8 @@ export const id: Messages = {
     recentDeposits: "Top up terbaru",
     noDepositsYet: "Belum ada top up",
     bankRetained: "Top up kartu bank menampilkan data yang terakhir dikonfirmasi.",
+    bankDenied: "Riwayat top up kartu bank belum bisa dilihat.",
+    regionUnavailable: "Wilayah Anda saat ini belum dapat dikonfirmasi",
     usdtDeposit: "Top up USDT",
     cardDeposit: "Top up kartu",
     confirmingProgress: "Mengonfirmasi {n}/{total}",

@@ -5933,6 +5933,8 @@ export const kk: Messages = {
     recentDeposits: "Соңғы толтырулар",
     noDepositsYet: "Әзірге толтыру жоқ",
     bankRetained: "Банк картасымен толтырулар соңғы расталған деректер бойынша көрсетілген.",
+    bankDenied: "Банк картасымен толтыру тарихы қазір қолжетімсіз.",
+    regionUnavailable: "Ағымдағы өңір расталмады",
     usdtDeposit: "USDT толтыру",
     cardDeposit: "Картамен толтыру",
     confirmingProgress: "Расталуда {n}/{total}",

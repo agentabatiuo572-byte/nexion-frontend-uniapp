@@ -5933,6 +5933,8 @@ export const uz: Messages = {
     recentDeposits: "Soʻnggi toʻldirishlar",
     noDepositsYet: "Hali toʻldirish yoʻq",
     bankRetained: "Karta orqali toʻldirishlar oxirgi tasdiqlangan maʼlumotlar boʻyicha koʻrsatilgan.",
+    bankDenied: "Karta orqali toʻldirishlar tarixini hozircha koʻrib boʻlmaydi.",
+    regionUnavailable: "Hududingizni aniqlab boʻlmadi",
     usdtDeposit: "USDT toʻldirish",
     cardDeposit: "Karta orqali toʻldirish",
     confirmingProgress: "Tasdiqlanmoqda {n}/{total}",

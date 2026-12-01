@@ -5703,6 +5703,8 @@ openSeaErrorPool: {
     recentDeposits: "Recent top-ups",
     noDepositsYet: "No deposits yet",
     bankRetained: "Bank card top-ups show the last confirmed data.",
+    bankDenied: "Bank card top-up history is unavailable right now.",
+    regionUnavailable: "The current region could not be confirmed",
     usdtDeposit: "USDT deposit",
     cardDeposit: "Card deposit",
     confirmingProgress: "Confirming {n}/{total}",

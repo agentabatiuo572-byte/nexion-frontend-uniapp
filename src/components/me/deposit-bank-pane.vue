@@ -285,7 +285,7 @@ import { BANK_MAX_DEPOSIT_USDT, MIN_DEPOSIT_USDT } from "@/store/deposits-core";
 import type { DepositIntent } from "@/store/types";
 import { remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { ApiError, isApiRefusal } from "@/api/errors";
-import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import { runRecoverableFundsOperation } from "@/lib/recoverable-funds-operation";
@@ -322,8 +322,12 @@ const selectedIntentNo = computed(() => viewIntentId.value ?? dep.remoteBankCrea
 const canDispatch = () => visible() && foregroundReadAllowed();
 const confirmedCreateRejection = ref(false);
 const replayingCreate = ref(false);
+// A region that cannot be confirmed is said as a result only: this pane offers no retry for 「请重试」 (06 §6.1).
+function geoResult(cause: unknown): string | null {
+  return geoPolicyErrorKind(cause) === "unavailable" ? t.value.topupChrome.regionUnavailable : geoPolicyUserMessage(cause, t.value.geoPolicy);
+}
 const readDenialMessage = computed(() => dep.paymentDenial
-  ? geoPolicyUserMessage(dep.paymentDenial.cause, t.value.geoPolicy) ?? t.value.rewards.readDenied : "");
+  ? geoResult(dep.paymentDenial.cause) ?? t.value.rewards.readDenied : "");
 const bankSnapshot = computed(() => selectedIntentNo.value ? dep.currentBankSnapshot(selectedIntentNo.value) : undefined);
 const originalUnconfirmed = computed(() => !!props.originalIntentNo && !dep.remoteVietQrDetail(props.originalIntentNo));
 const paymentAllowed = computed(() => !remoteApiEnabled || (canDispatch() && !originalUnconfirmed.value
@@ -333,7 +337,7 @@ const readError = computed(() => readDenialMessage.value
     || originalUnconfirmed.value || !!selectedIntentNo.value && !dep.canUseRemoteVietQrPayment(selectedIntentNo.value)
     ? t.value.topupChrome.depositReadRetrying : ""));
 const replayRefusalNote = computed(() => dep.remoteBankCreateRefusal
-  ? geoPolicyUserMessage(dep.remoteBankCreateRefusal, t.value.geoPolicy)
+  ? geoResult(dep.remoteBankCreateRefusal)
     ?? (dep.remoteBankCreateRefusal === "HDPAY_ORDER_NOT_PAYABLE" ? t.value.bankPane.hostedPendingNote : t.value.rewards.readDenied)
   : "");
 const createPending = computed(() => paymentSessionReady.value && !readDenialMessage.value && dep.remoteBankCreatePending
