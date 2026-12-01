@@ -18,7 +18,7 @@
         />
 
         <!-- Invite hero -->
-        <InviteEarnCard ref="inviteCard" />
+        <InviteEarnCard ref="inviteCard" :share-wait-text="shareWaitText" />
 
         <view class="team-overview-grid">
         <TeamSummaryCard
@@ -128,6 +128,7 @@ import { takeNavigationQuery } from "@/lib/route";
 import AppChassis from "@/components/tab-page-frame.vue";
 import { teamRedesignCopy } from '@/i18n/team-redesign';
 import InviteEarnCard from "@/components/team/invite-earn-card.vue";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import TeamLedgerCard from "@/components/team/team-ledger-card.vue";
 import TeamRankEmblem from "@/components/team/team-rank-emblem.vue";
 import { teamRankProgress } from "@/lib/team-rank-progress";
@@ -625,6 +626,14 @@ const shareIntentWait = computed(() => {
   }
   const status = recoveryConfig.configStatus !== 'failed' ? 'pending' : recoveryConfig.transientFailure ? 'transient' : 'failed';
   return { waitingFor: 'share-config' as const, status, cause: null, retryAt: recoveryConfig.recoveryNotBefore() };
+});
+// Why the poster a share link asked for has not opened (S14): the invite card says it in its wait line. A read still on its
+// way says nothing (03 §3.1 临时互斥); a refused code read gives the refusal, a failing one or the share config the retry line.
+const shareWaitText = computed(() => {
+  const wait = shareIntentWait.value;
+  if (!wait || wait.status === 'pending') return '';
+  if (wait.waitingFor === 'share-config') return t.value.share.linkUnavailable;
+  return wait.status === 'denied' ? geoPolicyUserMessage(wait.cause, t.value.geoPolicy) || t.value.rewards.readDenied : t.value.share.codeRetrying;
 });
 defineExpose({ shareIntentWait });
 onLoad((query) => {

@@ -63,6 +63,15 @@
                 <view class="pp-radio" aria-hidden="true" />
               </view>
             </view>
+            <!-- The deposit policy read was refused (F05, R4): USDT stays listed but cannot be chosen, the refusal in its
+                 description's place (03 §3.5 单选行); arrows and Tab skip it like any unchoosable row. -->
+            <view v-if="!usdtAvailable && networkPolicyDenied" class="pp-opt" role="radio" tabindex="-1" aria-checked="false" aria-disabled="true" aria-describedby="pp-usdt-denied">
+              <view class="pp-opt__row">
+                <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M8 8h8" /><path d="M12 8v9" /><path d="M7.5 12c0 1 2 1.6 4.5 1.6s4.5-.6 4.5-1.6" /></svg></view>
+                <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.usdt }}</text><text id="pp-usdt-denied" class="pp-opt__h">{{ networkPolicyDeniedText }}</text></view>
+                <view class="pp-radio" aria-hidden="true" />
+              </view>
+            </view>
             <view v-if="usdtAvailable" class="pp-opt" role="radio" :tabindex="methodTabStop === 'USDT' ? 0 : -1" aria-checked="false" @click="payment.choose('USDT')" @keydown.enter.prevent="payment.choose('USDT')" @keydown.space.prevent="payment.choose('USDT')">
               <view class="pp-opt__row">
                 <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M8 8h8" /><path d="M12 8v9" /><path d="M7.5 12c0 1 2 1.6 4.5 1.6s4.5-.6 4.5-1.6" /></svg></view>
@@ -100,13 +109,17 @@
           <CheckoutAmount class="pp-total__v" :value="orderTopupNet ? payment.topupAmount() : s.step === 'methods' ? s.amount : s.quote?.totalUsdt ?? null" :currency="s.step === 'bank' ? 'USD' : 'USDT'" :precision="orderTopupNet ? 'full' : s.step === 'methods' ? walletQuotePrecision : 2" />
         </view>
         <!-- An ordinary order's USDT goes to the balance first: no quote, fees or confirmation here (plan C.4). -->
-        <text v-if="orderTopupNet && !networkPolicyDenied" class="pp-note">{{ topupBlocked ? copy.walletUnread : s.kind === 'ORDER_PAY' ? copy.topupNetNote : copy.topupNetNotePurchase }}</text>
+        <!-- 确认支付 grey on the methods step: its own reason above it (03 §3.1). -->
+        <text v-if="confirmWhy" id="pp-confirm-why" class="pp-note" role="status">{{ confirmWhy }}</text>
+        <!-- The network step with the deposit policy refused (F05): the refusal where the network note was. -->
+        <text v-if="s.step === 'network' && networkPolicyDenied" id="pp-net-denied" class="pp-note" role="status">{{ networkPolicyDeniedText }}</text>
+        <text v-else-if="orderTopupNet" class="pp-note">{{ topupBlocked ? copy.walletUnread : s.kind === 'ORDER_PAY' ? copy.topupNetNote : copy.topupNetNotePurchase }}</text>
         <template v-else-if="s.step !== 'methods'">
           <text v-if="s.step === 'bank' || !networkPolicyDenied" class="pp-note">{{ s.step === 'bank' ? copy.bankNote : s.method === 'CREGIS_USDT_TRC20' ? copy.gasTrc20 : s.method === 'CREGIS_USDT_ERC20' ? copy.gasErc20 : copy.gasBep20 }}</text>
           <view v-if="s.originalRecovery || s.quote || s.loading || s.retrying" class="pp-auto" role="status"><view class="pp-auto__dot" :class="{ 'is-retry': s.retrying && !s.originalRecovery }" aria-hidden="true" /><text>{{ quoteStatus }}</text></view>
         </template>
-        <NxButton v-if="orderTopupNet" class="pp-cta" :label="copy.topup" variant="primary" :busy="s.loading" :disabled="!payment.available(s.method) || topupBlocked || !!s.originalRecovery" @click="payment.goTopup()" />
-        <NxButton v-else class="pp-cta" :label="s.step === 'methods' ? copy.confirm : copy.go" variant="primary" :busy="s.busy || s.confirming" :disabled="confirmationBlocked || (s.step === 'methods' ? !walletEnough : !s.quote)" @click="s.step === 'methods' ? payment.confirm() : payment.proceed()" />
+        <NxButton v-if="orderTopupNet" class="pp-cta" :label="copy.topup" variant="primary" :busy="s.loading" :disabled="!payment.available(s.method) || topupBlocked || !!s.originalRecovery" :aria-describedby="networkPolicyDenied ? 'pp-net-denied' : undefined" @click="payment.goTopup()" />
+        <NxButton v-else class="pp-cta" :label="s.step === 'methods' ? copy.confirm : copy.go" variant="primary" :busy="s.busy || s.confirming" :disabled="confirmationBlocked || (s.step === 'methods' ? !walletEnough : !s.quote)" :aria-describedby="confirmWhy ? 'pp-confirm-why' : s.step === 'network' && networkPolicyDenied ? 'pp-net-denied' : undefined" @click="s.step === 'methods' ? payment.confirm() : payment.proceed()" />
       </view>
     </view>
   </view>
@@ -154,19 +167,22 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
           <text>{{ fill(urgent ? (isBank ? copy.urgentBank : copy.urgent) : (isBank ? copy.payWithinBank : copy.payWithin), { t: clock(payLeft) }) }}</text>
         </view>
-        <text v-if="confirming && !trialReviewPending" class="pp-note" role="status">{{ copy.confirmWait }}</text>
+        <text v-if="confirming && !trialReviewPending && !guidanceWithdrawn" class="pp-note" role="status">{{ copy.confirmWait }}</text>
         <text class="pp-hero__meta">{{ s.summary }}<template v-if="s.orderNo"> · {{ copy.orderNo }} <text class="pp-mono">{{ s.orderNo }}</text></template></text>
       </view>
 
       <view class="pp-card">
-        <view class="pp-wait" :class="{ 'is-alone': isBank || conclusion, 'is-concluded': conclusion, 'is-paused': networkPaused }" role="status" :style="{ '--pp-st': waitTone }">
+        <!-- The live permit took the guidance away (F02/F05): a refused deposit policy shows the refusal (R4), a withdrawn
+             card permit says payments are paused; neither reads as a paused network or as the after-deadline check. -->
+        <view class="pp-wait" :class="{ 'is-alone': isBank || conclusion || guidanceWithdrawn, 'is-concluded': conclusion || guidanceWithdrawn, 'is-paused': networkPaused || guidanceWithdrawn }" role="status" :style="{ '--pp-st': waitTone }">
           <view class="pp-wait__head">
             <!-- Nothing runs while the page waits for the user to resend, so the spinner stays only for live checks (07 §7.1). -->
-            <view v-if="!conclusion && !s.canResubmit" class="pp-wait__spin" aria-hidden="true" />
-            <text class="pp-wait__t">{{ conclusion ? conclusion.title : waitTitle }}<template v-if="urgent && ready"> · <text class="pp-wait__em">{{ copy.urgentTag }}</text></template></text>
+            <view v-if="!conclusion && !guidanceWithdrawn && !s.canResubmit" class="pp-wait__spin" aria-hidden="true" />
+            <text class="pp-wait__t">{{ guidanceWithdrawn ? guidanceWithdrawn.title : conclusion ? conclusion.title : waitTitle }}<template v-if="urgent && ready"> · <text class="pp-wait__em">{{ copy.urgentTag }}</text></template></text>
           </view>
-          <text v-if="conclusion" class="pp-wait__s">{{ conclusion.body }}</text>
-          <text v-else-if="ready && !appDeviceOffline" class="pp-wait__s">{{ urgent ? copy.urgentHint : isBank ? copy.waitingBank : copy.waitingUsdt }}</text>
+          <text v-if="guidanceWithdrawn?.body" class="pp-wait__s">{{ guidanceWithdrawn.body }}</text>
+          <text v-else-if="conclusion && !guidanceWithdrawn" class="pp-wait__s">{{ conclusion.body }}</text>
+          <text v-else-if="ready && !appDeviceOffline && !guidanceWithdrawn" class="pp-wait__s">{{ urgent ? copy.urgentHint : isBank ? copy.waitingBank : copy.waitingUsdt }}</text>
         </view>
         <template v-if="!isBank && ready">
           <view class="pp-card__top"><text class="pp-card__t">{{ copy.address }}</text><NxTag tone="brand" :label="networkName" /></view>
@@ -249,15 +265,16 @@
     </view>
   </view>
 
-  <NxNoticeDialog v-if="active && s.open && notice && !acknowledgementOnly" :open="true" :title="notice.title" :body="reminderBank ? undefined : notice.body" :primary="notice.primary" :secondary="notice.secondary"
+  <NxNoticeDialog v-if="active && s.open && notice && !acknowledgementOnly" :open="true" :title="notice.title" :body="reminderOpen ? undefined : notice.body" :primary="notice.primary" :secondary="notice.secondary"
     :icon="notice.icon" :tone="notice.tone" :busy="s.busy || s.confirming || reminderReading" :secondary-while-busy="(reminderReading || s.confirming) && !s.busy"
     :disabled="reminderBlocked" :secondary-disabled="s.notice === 'timeShort' && confirmationBlocked"
     :primary-describedby="reminderWait ? 'pp-remind-wait' : undefined" @primary="notice.onPrimary" @secondary="notice.onSecondary">
     <template v-if="s.notice === 'reminder'">
-      <!-- The bank payment being confirmed (03 §3.5, review I04): the object once and its own amount line instead of a
-           sentence; the payment-page instruction stays as one neutral line under them. -->
-      <template v-if="reminderBank">
-        <NxPayObject :name="s.summary" :image="s.image" :label="copy.total" :amount="s.quote?.totalUsdt ?? null" currency="USD" />
+      <!-- The payment being confirmed, bank or USDT (03 §3.5, review I04): the object once and its own amount line instead of
+           a sentence (the USDT amount is the exact transfer, same digits as the sheet's total); the instruction stays as one
+           neutral note under them. -->
+      <template v-if="reminderOpen">
+        <NxPayObject :name="s.summary" :image="s.image" :label="copy.total" :amount="s.quote?.totalUsdt ?? null" :currency="reminderBank ? 'USD' : 'USDT'" />
         <text class="pp-remind-note">{{ notice.body }}</text>
       </template>
       <!-- An open reminder whose quote refresh fails (review F04): the amount shown is the last confirmed one, and the
@@ -290,6 +307,7 @@ import { useApp } from '@/store/app';
 import { useLocaleStore } from '@/store/locale';
 import { useT } from '@/i18n/use-t';
 import { purchasePaymentCopy, fillCopy as fill } from '@/lib/purchase-payment-copy';
+import { geoPolicyUserMessage } from '@/api/geo-policy-error';
 import { checkoutFlowCopy } from '@/lib/checkout-flow-copy';
 import { isTrialPaymentReviewPending, purchasePaymentTiming } from '@/lib/purchase-payment-timing';
 import { formatGroupedAmount } from '@/lib/amount-display';
@@ -449,6 +467,22 @@ const methodTabStop = computed(() => {
 const guidanceAllowed = computed(payment.intentGuidanceAllowed);
 const confirmationBlocked = computed(payment.confirmationBlocked);
 const networkPolicyDenied = computed(() => depositPolicy().access.status === 'denied');
+const networkPolicyDeniedText = computed(() => {
+  const policy = depositPolicy().access;
+  return policy.status === 'denied' ? geoPolicyUserMessage(policy.cause, t.value.geoPolicy) || t.value.rewards.readDenied : '';
+});
+// Why 确认支付 (wallet only on this step) is grey, display only: the wallet cannot be used, the balance is short, or this
+// moment's submit permit is not there (03 §3.1). Busy states are not a reason.
+const confirmWhy = computed(() => {
+  if (s.step !== 'methods' || s.busy || s.confirming || s.loading) return '';
+  const c = copy.value;
+  if (!walletAllowed.value || !balanceKnown.value) return payment.available('HDPAY_BANK') || usdtAvailable.value ? c.walletUnavailable : c.walletUnread;
+  if (!walletEnough.value) return c.payWhenEnough;
+  if (s.pending || s.originalRecovery) return c.checkingOriginalPayment;
+  const access = payment.confirmationAccess();
+  if (access.status === 'denied') return geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
+  return access.status === 'ready' ? '' : c.retrying;
+});
 const walletEnough = computed(() => Number(s.amount) === 0 || balanceKnown.value && app.user.usdtBalance >= Number(s.amount));
 const shortfall = computed(() => balanceKnown.value && Number(s.amount) > 0 ? Math.max(0, Number(s.amount) - app.user.usdtBalance) : 0);
 const networks = computed(() => {
@@ -492,7 +526,7 @@ const payLeft = computed(() => timing.value.left);
 const confirming = computed(() => timing.value.confirming);
 const networkPaused = computed(() => timing.value.networkPaused);
 const urgent = computed(() => payLeft.value !== null && payLeft.value < URGENT_MS);
-const waitTone = computed(() => appDeviceOffline.value || conclusion.value ? 'var(--v5-warning)' : urgent.value && ready.value ? 'var(--v5-danger)' : 'var(--v5-brand)');
+const waitTone = computed(() => appDeviceOffline.value || conclusion.value || guidanceWithdrawn.value ? 'var(--v5-warning)' : urgent.value && ready.value ? 'var(--v5-danger)' : 'var(--v5-brand)');
 // The pre-payment reminder (review F04): its primary follows this moment's submit permit and quote (busy while the quote is
 // read again, grey with the reason while it cannot be paid), and a quote kept over a failed refresh is marked as such.
 const reminderOpen = computed(() => s.notice === 'reminder');
@@ -582,7 +616,7 @@ function noticeFor(kind: PurchaseNotice): Notice | null {
     case 'keepOrder': return { icon: 'info', tone: 'warning', title: c.keepOrderTitle, body: c.keepOrderBody, primary: c.continuePay, secondary: c.leave, onPrimary: dismiss, onSecondary: leaveToStore };
     case 'reminder': return s.method === 'HDPAY_BANK'
       ? { icon: 'shield', tone: 'brand', title: c.remindBankTitle, body: c.remindBank, primary: c.remindOk, secondary: c.back, onPrimary: payment.confirm, onSecondary: dismiss }
-      : { icon: 'shield', tone: 'brand', title: c.remindUsdtTitle, body: fill(s.method === 'CREGIS_USDT_TRC20' ? c.remindTrc20 : s.method === 'CREGIS_USDT_ERC20' ? c.remindErc20 : c.remindBep20, { amt: s.quote ? amount(s.quote.totalUsdt) : '—' }), primary: c.remindOk, secondary: c.back, onPrimary: payment.confirm, onSecondary: dismiss };
+      : { icon: 'shield', tone: 'brand', title: c.remindUsdtTitle, body: s.method === 'CREGIS_USDT_TRC20' ? c.remindTrc20 : s.method === 'CREGIS_USDT_ERC20' ? c.remindErc20 : c.remindBep20, primary: c.remindOk, secondary: c.back, onPrimary: payment.confirm, onSecondary: dismiss };
     case 'timeShort': return { icon: 'clock', tone: 'warning', title: c.timeShortTitle, body: fill(c.timeShort, { n: Math.max(1, Math.ceil((deadlineLeft.value ?? 0) / 60000)) }), primary: c.useWallet, secondary: c.continueAnyway, onPrimary: () => { dismiss(); payment.back(); }, onSecondary: payment.continueAfterTimeWarning };
     case 'timeout': return order
       ? s.coldResume
@@ -669,6 +703,14 @@ watch(() => active.value && s.open && acknowledgementOnly.value, show => {
   toast.warn(title, body);
 }, { immediate: true });
 // Both final results and a reversible network pause hide all instructions to send funds.
+// Display only (F02/F05): which live permit took the payment guidance away while the intent itself still awaits payment.
+const guidanceWithdrawn = computed(() => {
+  if (guidanceAllowed.value || s.intent?.status !== 'AWAITING_PAYMENT' || s.intent.paymentAllowed === false) return null;
+  const policy = depositPolicy().access;
+  if (!isBank.value && policy.status === 'denied')
+    return { title: geoPolicyUserMessage(policy.cause, t.value.geoPolicy) || t.value.rewards.readDenied, body: '' };
+  return isBank.value ? { title: copy.value.bankPausedTitle, body: copy.value.bankPaused } : null;
+});
 const conclusion = computed(() => networkPaused.value
   ? { title: fill(copy.value.networkPausedTitle, { network: networkName.value }), body: copy.value.networkPaused }
   : noticeFor(purchaseConclusion(s.intent)));

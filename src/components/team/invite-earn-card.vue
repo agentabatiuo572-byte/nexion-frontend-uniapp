@@ -4,8 +4,8 @@
     <view class="invite-card__header">
       <text class="invite-card__title">{{ copy.inviteHeadline }}</text>
       <view class="invite-card__header-actions">
-      <view class="invite-card__history" role="button" tabindex="0" :aria-label="copy.rewardRecords" @click="detailMode='records'; detailOpen=true" @keydown.enter.prevent="detailMode='records'; detailOpen=true" @keydown.space.prevent="detailMode='records'; detailOpen=true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z"/><path d="M9 8h6M9 12h6"/></svg><text>{{ copy.rewardRecords }}</text></view>
-      <view class="invite-card__rules" role="button" tabindex="0" @click="detailMode='rules'; detailOpen=true" @keydown.enter.prevent="detailMode='rules'; detailOpen=true" @keydown.space.prevent="detailMode='rules'; detailOpen=true"><text>{{ copy.rules }}</text><NxIcon name="chevron-right" /></view>
+      <view class="invite-card__history nx-card-link" role="button" tabindex="0" @click="detailMode='records'; detailOpen=true" @keydown.enter.prevent="detailMode='records'; detailOpen=true" @keydown.space.prevent="detailMode='records'; detailOpen=true"><text>{{ copy.rewardRecords }}</text><NxIcon class="nx-card-link__chevron" name="chevron-right" :size="16" /></view>
+      <view class="invite-card__rules nx-card-link" role="button" tabindex="0" @click="detailMode='rules'; detailOpen=true" @keydown.enter.prevent="detailMode='rules'; detailOpen=true" @keydown.space.prevent="detailMode='rules'; detailOpen=true"><text>{{ copy.rules }}</text><NxIcon class="nx-card-link__chevron" name="chevron-right" :size="16" /></view>
       </view>
     </view>
     <view class="nx-invite-body">
@@ -19,7 +19,8 @@
           <view v-if="rewards.error && rewards.transientFailure && displayedReward !== null" class="invite-card__description invite-card__retained is-active"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
         </view>
         <!-- No invite code because its read failed or was refused: why 分享海报 and 复制链接 are grey (03 §3.1), its own line. -->
-        <text v-if="codeWaitText" id="invite-card-code-wait" class="invite-card__code-wait">{{ codeWaitText }}</text>
+        <!-- A share link's poster still waiting (team page, S14) uses the same line when the card itself has nothing to say. -->
+        <text v-if="waitLine" id="invite-card-code-wait" class="invite-card__code-wait" role="status">{{ waitLine }}</text>
       </view>
       <view class="invite-card__code">
         <text class="invite-card__code-label">{{ t.team.inviteShareCode }}</text>
@@ -29,8 +30,8 @@
       <!-- Two in-place actions on the tinted card (03 §3.1, P-67): text actions in the card's footer row, brand ink with their
            icons, no fill, rim or private skin; 44px targets, 50% when grey, each described by the reason above. -->
       <view class="invite-card__actions nx-invite-actions nx-card-footer">
-        <view class="invite-card__action nx-card-action nx-team-share-poster" role="button" :tabindex="referralCode ? 0 : -1" :aria-disabled="!referralCode" :aria-describedby="codeWaitText ? 'invite-card-code-wait' : undefined" :aria-label="t.share.posterTitle" @click="openPoster" @keydown.enter.prevent="openPoster" @keydown.space.prevent="openPoster"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m4 17 5-6 4 4 3-3 5 6"/></svg><text>{{ t.share.posterTitle }}</text></view>
-        <view class="invite-card__action nx-card-action nx-team-copy-link" role="button" :tabindex="referralCode ? 0 : -1" :aria-disabled="!referralCode" :aria-describedby="codeWaitText ? 'invite-card-code-wait' : undefined" :aria-label="t.share.copyLink" @click="copyLink" @keydown.enter.prevent="copyLink" @keydown.space.prevent="copyLink"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8"/></svg><text>{{ copiedLink ? t.team.copied : t.share.copyLink }}</text></view>
+        <view class="invite-card__action nx-card-action nx-team-share-poster" role="button" :tabindex="referralCode ? 0 : -1" :aria-disabled="!referralCode" :aria-describedby="waitLine ? 'invite-card-code-wait' : undefined" :aria-label="t.share.posterTitle" @click="openPoster" @keydown.enter.prevent="openPoster" @keydown.space.prevent="openPoster"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m4 17 5-6 4 4 3-3 5 6"/></svg><text>{{ t.share.posterTitle }}</text></view>
+        <view class="invite-card__action nx-card-action nx-team-copy-link" role="button" :tabindex="referralCode ? 0 : -1" :aria-disabled="!referralCode" :aria-describedby="waitLine ? 'invite-card-code-wait' : undefined" :aria-label="t.share.copyLink" @click="copyLink" @keydown.enter.prevent="copyLink" @keydown.space.prevent="copyLink"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8"/></svg><text>{{ copiedLink ? t.team.copied : t.share.copyLink }}</text></view>
       </view>
     </view>
   </view>
@@ -139,8 +140,10 @@ async function copyLink() {
   setTimeout(() => (copiedLink.value = false), 1500);
 }
 const shareReady = computed(() => !!buildShareLink(referralCode.value));
+const props = defineProps<{ shareWaitText?: string }>();
 const codeWaitText = computed(() => referralCode.value || !rewards.error ? "" : rewards.codeReadDenied ? t.value.rewards.readDenied
   : rewards.transientFailure ? t.value.share.codeRetrying : "");
+const waitLine = computed(() => codeWaitText.value || props.shareWaitText || "");
 function openPoster() {
   if (!guardCode() || !guardLink()) return;
   posterOpen.value = true;
@@ -171,13 +174,12 @@ onUnmounted(stopRuntimeRefresh);
 .invite-card { --nx-tint: var(--v5-brand); position: relative; overflow: hidden; display: flex; flex-direction: column; gap: var(--v5-space-4); padding: var(--v5-space-5); border-radius: 28px; }
 .invite-card__art { position: absolute; top: 6px; right: -8px; width: 150px; pointer-events: none; }
 .invite-card__art :deep(.team-art) { width: 100%; height: auto; aspect-ratio: 4 / 3; }
-/* Pills sit above the title; each keeps a 44px hit area around a 28px pill. */
+/* The two secondary entries sit above the title as card text links (03 §3.1 P-67 .nx-card-link: 13/18, 500, ink-3 with a
+   chevron, no pill); the shared class gives the 44px hit area. */
 .invite-card__header { position: relative; display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 12px; margin-top: -8px; }
 .invite-card__title { min-width: 0; max-width: 62%; font: 600 17px/24px var(--font-v5); overflow-wrap: break-word; }
-.invite-card__header-actions { display: flex; align-items: center; gap: var(--v5-space-2); }
-.invite-card__history,.invite-card__rules { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; min-height: 44px; padding: 0 10px; color: var(--v5-ink-2); font: 600 12px/16px var(--font-v5); cursor: pointer; white-space: nowrap; }
-.invite-card__history::before,.invite-card__rules::before { content: ''; position: absolute; inset: 8px 0; z-index: -1; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
-.invite-card__history svg { flex: 0 0 18px; }
+.invite-card__header-actions { display: flex; align-items: center; gap: var(--v5-space-4); min-height: 44px; }
+.invite-card__history,.invite-card__rules { white-space: nowrap; }
 .nx-invite-body { display: flex; flex-direction: column; gap: var(--v5-space-4); margin-top: -12px; }
 .invite-card__reward { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: var(--v5-space-1); max-width: 62%; }
 .invite-card__reward-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; max-width: 100%; }
@@ -191,7 +193,7 @@ onUnmounted(stopRuntimeRefresh);
 .invite-card__code { display: flex; align-items: center; gap: var(--ui-space-inline); min-height: 48px; padding: 0 var(--v5-space-1) 0 var(--v5-space-4); border-radius: 16px; background: var(--v5-surface-2); box-shadow: inset 0 0 0 1px var(--v5-border); }
 .invite-card__code-label { flex: none; font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); }
 .invite-card__code-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 17px/22px var(--font-metric); letter-spacing: 2px; }
-.invite-card__copy { flex: none; display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; color: var(--v5-brand); font: 600 12px/16px var(--font-v5); cursor: pointer; }
+.invite-card__copy { flex: none; display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; color: var(--v5-brand); font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5); cursor: pointer; }
 /* The footer's actions sit right with the shared gap; only the first takes the auto margin, so both stay together. The labels
    stay on one line; when both do not fit (uz) the row wraps and the second goes under the first, still right-aligned. */
 .invite-card__actions { justify-content: flex-end; }
@@ -200,5 +202,5 @@ onUnmounted(stopRuntimeRefresh);
 .invite-card__actions > .invite-card__action > text { white-space: nowrap; }
 .invite-card__copy[aria-disabled='true'] { cursor: default; opacity: .5; }
 .invite-card [tabindex='0']:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
-.invite-card__action:active,.invite-card__copy:active,.invite-card__rules:active,.invite-card__history:active { opacity: .75; }
+.invite-card__action:active,.invite-card__copy:active { opacity: .75; }
 </style>

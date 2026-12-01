@@ -69,10 +69,12 @@
           </view>
           <text v-if="debt && !covered" class="out-gauge__note">{{ copy.debtIncluded }}</text>
         </view>
-        <view v-if="latest" class="out-latest"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><text>{{ fill(copy.latestIn, { amt: amt(latest), network }) }}</text></view>
+        <!-- The independent deposit history read was refused (F09, R4): the arrival line's place says so instead of going blank. -->
+        <view v-if="historyDenied" id="out-history-denied" class="out-latest out-latest--denied" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.readDenied }}</text></view>
+        <view v-else-if="latest" class="out-latest"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><text>{{ fill(copy.latestIn, { amt: amt(latest), network }) }}</text></view>
       </view>
       <!-- The amounts above are from the last read while this order's facts fail to refresh (R2/R3): one warning line, no button. -->
-      <view v-if="factsAccess.status === 'transient' || factsAccess.status === 'limited'" class="out-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
+      <view v-if="factsAccess.status === 'transient' || factsAccess.status === 'limited' || historyFailed && !historyDenied && (latest || dust)" class="out-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
 
       <!-- A transfer below the minimum: one line and the next step (plan C.3 低于最低额的转账). -->
       <view v-if="dust && !covered" class="out-dust" role="status">
@@ -735,7 +737,15 @@ const barAction = computed(() => {
       if (addrShown.value.state === "verify") return { label: c.support, enabled: true, note: "", run: () => emit("support") };
       return { label: c.goPay, enabled: false, note: c.payWhenEnough, run: () => {} };
     case "covered": return { label: c.goPay, enabled: factsAccess.value.status === "ready", note: factsAccess.value.status === "ready" ? c.payReady : c.orderError, run: pay };
-    case "open-intent": return { label: read.value?.openIntent?.paymentAllowed ? c.openIntent : c.openIntentView, enabled: factsAccess.value.status === "ready" && (read.value?.openIntent?.paymentMethod === "HDPAY_BANK" || depositPolicy.value.access.status === "ready"), note: "", run: openIntent };
+    case "open-intent": {
+      const bank = read.value?.openIntent?.paymentMethod === "HDPAY_BANK";
+      const policy = depositPolicy.value.access;
+      const enabled = factsAccess.value.status === "ready" && (bank || policy.status === "ready");
+      // A grey 继续付款 says why above it (03 §3.1): a failed facts read, or a refused deposit policy for a USDT intent (F02/F05).
+      const note = enabled ? "" : factsAccess.value.status === "transient" || factsAccess.value.status === "limited" ? c.orderError
+        : !bank && policy.status === "denied" ? geoPolicyUserMessage(policy.cause, t.value.geoPolicy) || t.value.rewards.readDenied : "";
+      return { label: read.value?.openIntent?.paymentAllowed ? c.openIntent : c.openIntentView, enabled, note, run: openIntent };
+    }
     case "review": return { label: c.support, enabled: true, note: "", run: () => emit("support") };
     case "paid": case "closed": return { label: c.viewOrder, enabled: true, note: "", run: () => emit("view-order") };
     default: return null;
@@ -800,6 +810,9 @@ defineExpose({ barAction });
 .out-gauge__note { display: block; margin-top: var(--v5-space-1); color: var(--v5-ink-3); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); text-align: right; }
 .out-latest { display: flex; align-items: center; gap: var(--v5-space-1); margin-top: var(--v5-space-3); color: var(--v5-success-ink); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .out-latest > svg, .out-latest > .nx-native-svg { flex: none; }
+/* Refused history (F09): the arrival line's place, warning icon, text in ink (10.2 提示行 colours on a meta line). */
+.out-latest--denied { align-items: flex-start; color: var(--v5-ink); overflow-wrap: break-word; }
+.out-latest--denied > svg, .out-latest--denied > .nx-native-svg { margin-top: 1px; color: var(--v5-warning); }
 
 /* Address card: solid content card (1.1.2), its own copy action as brand glass M (03 §3.1 卡片内次操作). */
 .out-addr { padding: var(--ui-space-inset); }

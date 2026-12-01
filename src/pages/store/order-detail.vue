@@ -186,19 +186,21 @@
           <!-- The order's current status is not confirmed (R2/R3 例外): pay and cancel wait for it, one reason above them (03 §3.1).
                It comes first: a trial-eligibility reason only shows when the order itself is readable (review F04). -->
           <text v-if="orderReadFailed" id="order-read-wait-note" class="nx-tray-note w-full" role="status">{{ pendingCopy.continueAfterRefresh }}</text>
+          <!-- The original payment's read was refused (F01, R4): why pay and cancel are grey, above them (03 §3.1 底部操作栏). -->
+          <text v-else-if="originalPaymentDenialText" id="order-payment-denied-note" class="nx-tray-note w-full" role="status">{{ originalPaymentDenialText }}</text>
           <text v-else-if="trialOrderWaitNote" id="order-trial-wait-note" class="nx-tray-note w-full" role="status">{{ trialOrderWaitNote }}</text>
           <!-- The original wallet payment is not settled or its read was refused: why pay is grey, above it (03 §3.1 底部操作栏). -->
           <text v-else-if="walletCommandWaitReason" id="order-wallet-wait-note" class="nx-tray-note w-full" role="status">{{ walletCommandWaitReason }}</text>
           <!-- Cancel looks the way its guard decides (I03): dimmed whenever handleCancel would stop, so it never looks usable and does
                nothing; an external payment keeps it usable to say why (cancelBlocked). -->
           <NxButton v-if="!order.promotionQuoteId" class="order-hero__cancel nx-reverse-action" variant="secondary" :label="t.orders.cancelOrder" :busy="cancellingOrder"
-            :disabled="!externalPayment && !cancellingOrder && !canCancelCurrentOrder()" :aria-describedby="orderReadFailed && !externalPayment ? 'order-read-wait-note' : undefined" @click="handleCancel" />
+            :disabled="!externalPayment && !cancellingOrder && !canCancelCurrentOrder()" :aria-describedby="externalPayment ? undefined : orderReadFailed ? 'order-read-wait-note' : originalPaymentDenialText ? 'order-payment-denied-note' : undefined" @click="handleCancel" />
           <!-- One verb for paying an open order on every surface (结算页, 外付中, 钱包待付): 继续付款; the name also says the amount. -->
           <NxButton v-if="ownTrialOrderProduct" variant="primary" :label="t.store.buyWithTrialCredit" @click="navTo('/pages/me/trial?product=' + encodeURIComponent(ownTrialOrderProduct))"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
           <NxButton v-else-if="remoteApiEnabled && (!paymentExpired || externalPayment)" class="order-hero__pay" data-testid="order-continue-payment" variant="primary"
             :label="t.orders.paymentInProgressContinue + ' · ' + paymentCopy.payable + ' ' + formatCheckoutReviewAmount(commerceOrderAmount(order).value, commerceOrderAmount(order).currency, { unit: true })"
             :busy-label="pendingPaymentChecking || trialOrderWaitReason === 'loading' ? pendingCopy.checking : undefined" :busy="pendingPaymentChecking || payingFromWallet || trialOrderWaitReason === 'loading'"
-            :disabled="trialOrderWaitReason === 'failed' || !detailPaymentReadAuthorized || walletCommandBlocksPayment" :aria-describedby="orderReadFailed ? 'order-read-wait-note' : trialOrderWaitNote ? 'order-trial-wait-note' : walletCommandWaitReason ? 'order-wallet-wait-note' : undefined"
+            :disabled="trialOrderWaitReason === 'failed' || !detailPaymentReadAuthorized || walletCommandBlocksPayment" :aria-describedby="orderReadFailed ? 'order-read-wait-note' : originalPaymentDenialText ? 'order-payment-denied-note' : trialOrderWaitNote ? 'order-trial-wait-note' : walletCommandWaitReason ? 'order-wallet-wait-note' : undefined"
             @click="requestPendingPayment()"><text>{{ t.orders.paymentInProgressContinue }}</text></NxButton>
         </template>
         <template v-else-if="needsRecovery">
@@ -212,8 +214,13 @@
         </template>
         <NxButton v-else-if="canBuyAgain" variant="primary" :label="buyAgainLabel" @click="goStore" />
       </view>
+      <!-- 继续付款 stops while the original payment's read is refused (requestPendingPayment returns on it): grey here too, with
+           the refusal as its reason under the body (F01, 03 §3.1); 稍后再说 stays the exit. -->
       <NxNoticeDialog :open="cancelBlocked" icon="clock" :title="t.orders.cancelBlockedTitle" :body="t.orders.cancelBlockedBody"
-        :primary="t.orders.paymentInProgressContinue" :secondary="t.orders.cancelBlockedOk" @primary="cancelBlocked = false; requestPendingPayment()" @secondary="cancelBlocked = false" />
+        :primary="t.orders.paymentInProgressContinue" :secondary="t.orders.cancelBlockedOk" :disabled="!!originalPaymentReadDenial"
+        :primary-describedby="originalPaymentDenialText ? 'order-cancel-blocked-denied' : undefined" @primary="cancelBlocked = false; requestPendingPayment()" @secondary="cancelBlocked = false">
+        <view v-if="originalPaymentDenialText" id="order-cancel-blocked-denied" class="pending-notice-reason" role="status"><svg class="pending-notice-reason__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><text>{{ originalPaymentDenialText }}</text></view>
+      </NxNoticeDialog>
       <NxNoticeDialog class="pending-order-notice" :open="!!paymentNotice" :title="paymentNotice === 'query' ? pendingCopy.queryFailed : pendingCopy.cannotPay" :body="paymentNoticeReason === pendingCopy.queryFailed ? '' : paymentNoticeReason"
         :icon="paymentNotice === 'query' ? 'alert' : 'info'" :primary="paymentNotice === 'query' ? pendingCopy.retry : orderAction?.kind === 'cancel' ? recoveryCopy.retryCancel : orderAction || orderCommandUnavailable || liveOrder?.promotionQuoteId ? pendingCopy.viewDetails : liveOrder?.status === 'placed' ? pendingCopy.cancelOrder : pendingCopy.viewDetails"
         :secondary="t.store.coCancel" :busy="pendingPaymentChecking || cancellingOrder || orderCommandQuerying" @primary="runPaymentNoticeAction" @secondary="paymentNotice = ''">
@@ -674,6 +681,10 @@ const paymentResultReceipt = computed(() => {
   return receipt?.orderNo === id.value ? receipt : null;
 });
 const resultOrder = computed(() => remoteOrderDenied.value || orders.remoteListDenied ? undefined : order.value ?? paymentResultOrder.value);
+const originalPaymentDenialText = computed(() => {
+  const denial = originalPaymentReadDenial.value;
+  return denial ? geoPolicyUserMessage(denial.cause, t.value.geoPolicy) || t.value.rewards.readDenied : "";
+});
 const detailDenialMessage = computed(() => {
   const cause = remoteOrderDenied.value;
   return cause ? geoPolicyUserMessage(cause, t.value.geoPolicy) || t.value.rewards.readDenied : "";
@@ -1721,6 +1732,9 @@ const sectionLabelStyle: CSSProperties = {
 .order-payment-result { display:flex; flex-direction:column; gap:var(--v5-space-3); margin-top:calc(var(--v5-space-2) - 24px); }
 .order-summary :deep(.copy-code-button) { width:44px; height:44px; margin:-6px -12px -6px -4px; }
 .order-summary :deep(.copy-code-button svg) { width:16px; height:16px; }
+/* A dialog's hint line (10.2 弹层提示行): 16px warning icon, description size, ink. */
+.pending-notice-reason { align-self:stretch; display:flex; align-items:flex-start; justify-content:center; gap:8px; margin-top:var(--v5-space-3); text-align:left; color:var(--v5-ink); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
+.pending-notice-reason__icon { flex:none; margin-top:2px; color:var(--v5-warning); }
 .pending-notice-error { display:block; margin-top:var(--v5-space-3); font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color:var(--v5-danger); }
 
 .trial-result { display:flex;flex-direction:column;gap:var(--v5-space-3); }

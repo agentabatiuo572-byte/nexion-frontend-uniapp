@@ -1548,7 +1548,9 @@ const footer = computed(() => {
   const currency='USD' as const,amount=formatCheckoutReviewAmount(rawAmount,currency,{unit:true}),amountValue=rawAmount;
   // A failed original-order read keeps 继续支付 disabled until the status is confirmed (R2/R3 例外): its reason above it (03 §3.1).
   if (order.value?.paymentStatus === 'PENDING') return { amount, amountValue, currency, label: t.value.orders.paymentInProgressContinue, disabled: rawAmount==null||!canPay.value||leaving.value||paymentConfirming.value||paymentEntryChecking.value, action: () => pay(),
-    note: recoveryReadFailed.value ? flowCopy.value.continueAfterRefresh : undefined };
+    note: recoveryReadFailed.value ? flowCopy.value.continueAfterRefresh
+      // The original payment's read was refused (F01, R4): the refusal is why 继续支付 is grey (03 §3.1).
+      : originalPaymentReadDenial.value ? geoPolicyUserMessage(originalPaymentReadDenial.value.cause, t.value.geoPolicy) || t.value.rewards.readDenied : undefined };
   if (!order.value && createBlock.value) {
     const block=createBlock.value;
     return { amount, amountValue, currency, disabled:busy.value||leaving.value,

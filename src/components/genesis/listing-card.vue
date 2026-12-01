@@ -8,11 +8,13 @@
     </view>
     <!-- Meta -->
     <view style="padding: 12px">
-      <text class="block" :style="priceLabelStyle">{{ t.marketplace.price }}</text>
-      <text class="block tabular-nums" :style="priceStyle">${{ priceText }}</text>
+      <!-- Field name in ink-3 over the price as the card's main figure (01 §1.1.1 字段名与数值, §1.2 主金额; 10.1 卡内主数值);
+           last sale is a meta line and the change a semantic inline figure (10.1 辅助数值, 行内数值). -->
+      <text class="listing-card__label">{{ t.marketplace.price }}</text>
+      <text class="listing-card__price nx-num-amount">${{ priceText }}</text>
       <view class="flex items-center justify-between" style="margin-top: 6px">
-        <text :style="lastSaleStyle">{{ lastSaleText }}</text>
-        <text class="tabular-nums" :style="deltaStyle">{{ deltaPct === null ? "—" : `${isUp ? "+" : ""}${deltaPct}%` }}</text>
+        <text class="listing-card__meta">{{ lastSaleText }}</text>
+        <text class="listing-card__delta nx-num-metric" :class="deltaPct === null || delta === 0 ? '' : isUp ? 'listing-card__delta--up' : 'listing-card__delta--down'">{{ deltaPct === null ? "—" : `${isUp ? "+" : ""}${deltaPct}%` }}</text>
       </view>
       <!-- Buy repeats in every listing on a soft-glass card (03 §3.1, P-67): the card's text action in its footer row, brand
            ink, no fill or rim, 44px target, 50% when grey; the page's reason describes it. -->
@@ -92,33 +94,13 @@ const dotStyle: CSSProperties = {
   borderRadius: "999px",
   background: "var(--v5-success)",
 };
-const priceLabelStyle: CSSProperties = {
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontSize: "12px",
-  fontWeight: 500,
-  color: "var(--v5-ink-3)",
-  letterSpacing: "0.04em",
-};
-const priceStyle: CSSProperties = {
-  marginTop: "2px",
-  fontFamily: "var(--font-v5)",
-  fontWeight: 600,
-  fontSize: "15px",
-  letterSpacing: "-0.014em",
-  color: "var(--v5-ink)",
-};
-const lastSaleStyle: CSSProperties = {
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontSize: "12px",
-  fontWeight: 500,
-  color: "var(--v5-ink-3)",
-};
-const deltaStyle = computed<CSSProperties>(() => ({
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontSize: "12px",
-  fontWeight: 600,
-  color: isUp.value ? "var(--v5-success)" : "var(--v5-brand-2)",
-}));
-
 import GenesisArtwork from "@/components/genesis/genesis-artwork.vue";
 </script>
+<style scoped>
+.listing-card__label { display: block; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.listing-card__price { display: block; margin-top: 4px; color: var(--v5-ink); font-weight: var(--ui-type-card-figure-weight); font-size: var(--ui-type-card-figure); line-height: var(--ui-type-card-figure-lh); }
+.listing-card__meta { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.listing-card__delta { color: var(--v5-ink-3); font-weight: var(--ui-type-inline-figure-weight); font-size: var(--ui-type-inline-figure); line-height: var(--ui-type-inline-figure-lh); }
+.listing-card__delta--up { color: var(--v5-success-ink); }
+.listing-card__delta--down { color: var(--v5-danger); }
+</style>

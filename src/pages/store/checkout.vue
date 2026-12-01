@@ -31,6 +31,11 @@
       <view v-else-if="remoteTradeinRecoveryError && !settledResultReplay && tradeinRefusalView" class="checkout-page-center" role="status">
         <NxResultHead tone="warning" icon="alert" :title="tradeinRefusalView.title" :description="tradeinRefusalView.note" />
       </view>
+      <!-- 409 订单信息已更新 on a trade-in (S09): the result in words; the way on is the tray (the original order when its number is
+           confirmed, else support). -->
+      <view v-else-if="remoteTradeinRecoveryError && !settledResultReplay && tradeinConflictView" class="checkout-page-center" role="status">
+        <NxResultHead tone="warning" :icon="tradeinConflictView.checking ? 'clock' : 'alert'" :title="tradeinConflictView.title" :description="tradeinConflictView.note" />
+      </view>
       <view v-else-if="remoteTradeinRecoveryError && !settledResultReplay" class="checkout-recovery-state nx-empty--page" role="status">
         <text>{{ tradeinRecoveryText }}</text>
       </view>
@@ -125,13 +130,14 @@
                 <view class="checkout-voucher-choices" role="radiogroup" :aria-label="t.promotion.voucher" :aria-describedby="voucherLockedByOrder ? 'checkout-voucher-lock' : voucherChoiceWaitText ? 'checkout-voucher-wait' : voucherDeniedText ? 'checkout-voucher-denied' : undefined">
                   <!-- Single-select rows (03 §3.5): the checked row is the one tab stop; arrows move to the other choice and select it; Space/Enter select.
                        Written out (no v-for) so the radio-group keyboard gate sees both members. -->
-                  <view class="checkout-voucher-choice" :class="{ 'checkout-voucher-choice--refused': voucherAutomaticRefused }" role="radio" data-automatic="true" :aria-checked="voucherAutomatic === true && !voucherAutomaticRefused" :aria-disabled="!canChangeVoucher(true)" :aria-describedby="voucherAutomaticRefused ? 'checkout-voucher-auto-why' : undefined" :tabindex="canChangeVoucher(true) && voucherAutomatic === true ? 0 : -1" @click="selectAutomaticVoucher(true)"
+                  <view class="checkout-voucher-choice" :class="{ 'checkout-voucher-choice--refused': voucherAutomaticRefused }" role="radio" data-automatic="true" :aria-checked="voucherAutomatic === true && !voucherAutomaticRefused" :aria-disabled="!canChangeVoucher(true)" :aria-describedby="voucherAutomaticRefused ? 'checkout-voucher-denied' : undefined" :tabindex="canChangeVoucher(true) && voucherAutomatic === true ? 0 : -1" @click="selectAutomaticVoucher(true)"
                     @keydown.space.stop.prevent="selectAutomaticVoucher(true)" @keydown.enter.stop.prevent="selectAutomaticVoucher(true)"
                     @keydown.down.stop.prevent="moveVoucherChoice(true)" @keydown.right.stop.prevent="moveVoucherChoice(true)" @keydown.up.stop.prevent="moveVoucherChoice(true)" @keydown.left.stop.prevent="moveVoucherChoice(true)">
                     <view class="checkout-voucher-choice__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z" /><path d="M9 9h.01" /><path d="m15 9-6 6" /><path d="M15 15h.01" /></svg></view>
-                    <!-- Refused (review V01, 03 §3.5 单选行): this row alone cannot be chosen, so it is not shown checked and its reason
-                         takes the description's place; 不用券 stays the group's tab stop. -->
-                    <view class="checkout-voucher-choice__copy"><text class="checkout-voucher-choice__label">{{ reviewCopy.automaticVoucher }}</text><text v-if="voucherAutomaticRefused" id="checkout-voucher-auto-why" class="checkout-voucher-choice__why">{{ voucherDeniedText }}</text></view>
+                    <!-- Refused (review V01, 03 §3.5 单选行): this row alone cannot be chosen, so it is not shown checked and 不用券 stays the
+                         group's tab stop. Its reason is the refusal line right above the group (#checkout-voucher-denied), which the row's
+                         description points at instead of repeating it in the row (brief 1c-3). -->
+                    <view class="checkout-voucher-choice__copy"><text class="checkout-voucher-choice__label">{{ reviewCopy.automaticVoucher }}</text></view>
                     <view class="checkout-voucher-radio" :class="{ 'checkout-voucher-radio--on': voucherAutomatic === true && !voucherAutomaticRefused }" aria-hidden="true" />
                   </view>
                   <view class="checkout-voucher-choice" role="radio" data-automatic="false" :aria-checked="voucherAutomatic === false" :aria-disabled="!canChangeVoucher(false)" :tabindex="canChangeVoucher(false) && (voucherAutomatic === false || voucherAutomaticRefused) ? 0 : -1" @click="selectAutomaticVoucher(false)"
@@ -199,7 +205,7 @@
                    charges (its total, fees included, lives on the payment itself). -->
               <view class="checkout-fee checkout-fee--total checkout-summary-total" :class="{ 'checkout-fee--noted': trialCheckoutShown }"><text>{{ originalExternalPaying ? t.promotion.total : flowCopy.paymentTotal }}</text><view v-if="trialQuoteLoading" class="checkout-skeleton checkout-skeleton--total" aria-hidden="true" /><CheckoutAmount v-else :value="shownConfirmationTotal" :currency="shownTrialDueBelowCent ? 'USDT' : 'USD'" :precision="reviewPrecision" :below-cent="shownTrialDueBelowCent" /></view>
               <!-- The amounts above are the last confirmed quote while its refresh fails (R2/R3): one warning line, no button. -->
-              <view v-if="trialUnavailablePrice && retainedTrialReviewQuote" class="checkout-fees-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
+              <view v-if="trialUnavailablePrice && retainedTrialReviewQuote || trialPrincipalFromLastRead" class="checkout-fees-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
               <text v-if="trialCheckoutShown" class="checkout-fees-note">{{ trialCopy.voucherUnavailable }}</text>
             </view>
             <view v-if="trialCreditText" class="checkout-trial-credit" data-testid="checkout-trial-credit">
@@ -336,6 +342,11 @@
       <view v-if="remoteTradeinRecoveryError && !settledResultReplay && tradeinRefusalView" class="checkout-sticky checkout-sticky--single nx-glass-bar">
         <NxButton variant="primary" :label="tradeinRefusalView.exitLabel" @click="tradeinRefusalView.exit()" />
       </view>
+      <!-- The 409 result's one way on (04 §4.0): the original order, or support when its number is not confirmed. -->
+      <view v-if="remoteTradeinRecoveryError && !settledResultReplay && !tradeinRefusalView && tradeinConflictView" class="checkout-sticky checkout-sticky--single nx-glass-bar">
+        <NxButton v-if="tradeinInputConflict?.orderHref" variant="primary" :label="t.store.coOpenOriginalOrder" @click="navTo(tradeinInputConflict.orderHref)" />
+        <NxButton v-else variant="primary" :label="t.tradein.recoveryContactSupport" :busy="recoverySupportOpening" @click="openRecoverySupport" />
+      </view>
       <!-- No tray while the original order's external payment is under way: nothing to do here, and its USD total would read
            as the external payment's total (P4 card on the page instead). -->
       <view v-if="!promotionRoute && !keepCheckoutTarget && !originalOrderReadDenied && !originalCheckoutClosed && !pendingCreateUnresolved && !pendingCreateTerms && !originalOrderNavigationFailed && !remoteTradeinRecoveryError && (product || trialOriginal) && (!trialQuoteScreenUnavailable || trialWaitLoading) && !receiptWriteFailure && !originalExternalPaying && (step === 'select-payment' || step === 'confirm')" class="checkout-sticky nx-glass-bar" :class="{ 'checkout-sticky--single': ownTrialOrderExit }">
@@ -359,9 +370,14 @@
            as order detail's dialogs do, so the tray can stay over the content under its mask. -->
       <NxNoticeDialog :open="leaveKeepOpen" icon="clock" tone="warning" :title="flowCopy.leaveKeepTitle" :body="purchasePaymentCopy(locale.code).keepOrderBody"
         :primary="flowCopy.cancelOrder" primary-tone="danger" :secondary="flowCopy.keepAndBack" focus-title @primary="leaveKeepCancel" @secondary="leaveKeepBack" />
+      <!-- The original payment's read was refused (F01, R4): 继续付款 stays grey with the refusal as its reason under the body
+           (03 §3.1); 稍后再说 stays the exit. -->
       <NxNoticeDialog :open="cancelBlockedOpen" icon="clock" :title="t.orders.cancelBlockedTitle" :body="t.orders.cancelBlockedBody"
         :primary="t.orders.paymentInProgressContinue" :secondary="t.orders.cancelBlockedOk" :disabled="!!cancelBlockedPaymentDenial"
-        @primary="resumeBlockedPayment" @secondary="cancelBlockedOpen = false" />
+        :primary-describedby="cancelBlockedDenialText ? 'checkout-cancel-blocked-denied' : undefined"
+        @primary="resumeBlockedPayment" @secondary="cancelBlockedOpen = false">
+        <view v-if="cancelBlockedDenialText" id="checkout-cancel-blocked-denied" class="checkout-notice-reason" role="status"><svg class="checkout-notice-reason__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><text>{{ cancelBlockedDenialText }}</text></view>
+      </NxNoticeDialog>
     </template>
     <NxSheet :open="!originalOrderReadDenied && checkoutLeaveError !== ''" :title="flowCopy.cancelFailed" @close="!checkoutLeaving && (checkoutLeaveError = '')"><view class="checkout-exit-error"><text>{{ checkoutLeaveError }}</text><NxButton v-if="!checkoutPaymentCommandDenial" :label="t.ui.retry" :busy="checkoutLeaving" @click="cancelCheckout(checkoutLeaveRetry)" /></view></NxSheet>
     <NxSheet :open="paymentBlocked !== ''" :title="flowCopy.cannotPay" @close="!checkoutLeaving && (paymentBlocked = '')"><view class="checkout-exit-error"><text>{{ paymentBlocked }}</text><NxButton :label="flowCopy.cancelOrder" :busy="checkoutLeaving" @click="cancelCheckout('cancel')" /></view></NxSheet>
@@ -2402,6 +2418,15 @@ const tradeinInputConflict = computed(() => {
     cause,
   };
 });
+// The 409 result in words (S09): which original it waits on, or the refusal, or the check still under way.
+const tradeinConflictView = computed(() => {
+  const conflict = tradeinInputConflict.value;
+  if (!conflict) return null;
+  const changedTitle = purchasePaymentCopy(locale.code).changedTitle;
+  if (conflict.orderHref) return { title: changedTitle, note: purchaseRecoveryCopy(locale.code).original, checking: false };
+  if (conflict.cause) return { title: changedTitle, note: geoPolicyUserMessage(conflict.cause, t.value.geoPolicy) || t.value.rewards.readDenied, checking: false };
+  return { title: changedTitle, note: t.value.tradein.recoveryCheckingNote, checking: true };
+});
 const checkoutResultReading = ref(false);
 async function refreshCheckoutResult(recoverDenied = false) {
   const orderNo = orderId.value;
@@ -2565,6 +2590,8 @@ const originalTrialPaymentQuote = computed(() => {
 const shownTrialQuote = computed(() => trialReviewQuote.value ?? originalTrialPaymentQuote.value ?? retainedTrialReviewQuote.value);
 const shownPurchaseSubtotal = computed(() => originalTrialBreakdown.value?.priceUSD
   ?? (trialUnavailablePrice.value ? shownTrialQuote.value?.priceUSD ?? null : purchaseSubtotal.value));
+// The original payment's amount shown above is the last confirmed one while its re-read fails (R2): one retained line.
+const trialPrincipalFromLastRead = computed(() => trialOriginal.value?.kind === "EXTERNAL" && originalTrialPrincipal.value?.status === "last-confirmed");
 const shownConfirmationTotal = computed(() => trialOriginal.value?.kind === "EXTERNAL" ? originalTrialPrincipal.value?.amount ?? null
   : legacyTrialResume.value?.amount ?? trialOriginal.value?.confirmedAmountUSD
     ?? (trialUnavailablePrice.value ? retainedTrialReviewQuote.value?.amountUSD ?? null : voucherAmountUnknown.value ? null : confirmationTotal.value));
@@ -3593,6 +3620,8 @@ const cancelBlockedPaymentDenial = computed(() => {
   const orderNo = cancelBlockedPayment.value?.orderNo;
   return orderNo ? orderPaymentReadDenial(orderNo) : undefined;
 });
+const cancelBlockedDenialText = computed(() => cancelBlockedPaymentDenial.value
+  ? geoPolicyUserMessage(cancelBlockedPaymentDenial.value.cause, t.value.geoPolicy) || t.value.rewards.readDenied : "");
 function recoverBlockedPayment() {
   const target = cancelBlockedPayment.value;
   if (!target || !cancelBlockedPaymentDenial.value) return Promise.resolve(true);
@@ -6099,7 +6128,9 @@ button.checkout-policy-link::after { border:0; }
 /* One refused row (review V01, 03 §3.5 单选行): circle and icon at 50%, title in secondary ink, the reason in its description
    place at normal contrast; the whole-group lock above keeps every row at 50%. */
 .checkout-voucher-choice__copy { flex:1; min-width:0; display:flex; flex-direction:column; padding:var(--v5-space-2) 0; }
-.checkout-voucher-choice__why { margin-top:2px; color:var(--v5-ink-3); font:var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); overflow-wrap:break-word; }
+/* A dialog's hint line (10.2 弹层提示行): 16px warning icon, description size, ink. */
+.checkout-notice-reason { align-self:stretch; display:flex; align-items:flex-start; justify-content:center; gap:8px; margin-top:var(--v5-space-3); text-align:left; color:var(--v5-ink); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
+.checkout-notice-reason__icon { flex:none; margin-top:2px; color:var(--v5-warning); }
 .checkout-voucher-choice--refused[aria-disabled="true"] { opacity:1; }
 .checkout-voucher-choice--refused .checkout-voucher-choice__icon, .checkout-voucher-choice--refused .checkout-voucher-radio { opacity:.5; }
 .checkout-voucher-choice--refused .checkout-voucher-choice__label { color:var(--v5-ink-3); }
