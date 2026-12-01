@@ -559,6 +559,8 @@ export const ms: Messages = {
     intentClosed: "Sebut harga ini tidak lagi aktif.",
     reload: "Muat semula",
     unknown: "Keputusan penghantaran sedang disahkan secara automatik. Jangan mulakan pengeluaran lain.",
+    confirmHeld: "Pengeluaran asal belum disahkan. Jangan mulakan pengeluaran lain.",
+    recheckOnReturn: "Ia akan disemak semula apabila anda kembali ke aplikasi, sambungan pulih atau anda tarik ke bawah untuk muat semula.",
     review: "Menunggu semakan",
     processing: "Pindahan bank diproses",
     paid: "Diterima oleh bank",

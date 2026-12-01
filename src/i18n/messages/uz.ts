@@ -559,6 +559,8 @@ export const uz: Messages = {
     intentClosed: "Bu kotirovka endi amal qilmaydi.",
     reload: "Yangilash",
     unknown: "Yuborish natijasi avtomatik tasdiqlanmoqda. Boshqa yechish soʻrovini boshlamang.",
+    confirmHeld: "Asl yechish soʻrovi hali tasdiqlanmagan. Boshqa yechish soʻrovini boshlamang.",
+    recheckOnReturn: "Ilovaga qaytganingizda, aloqa tiklanganda yoki yangilash uchun pastga tortganingizda qayta tekshiriladi.",
     review: "Kutilmoqda",
     processing: "Bank oʻtkazmasi bajarilmoqda",
     paid: "Bankka tushdi",

@@ -3,8 +3,9 @@
     <SubPageHeader back="/pages/me/wallet-withdraw-method" :title="c.title" :back-action="goBack" />
     <view class="bank-withdraw" :aria-busy="!remoteSessionReady || busy">
       <template v-if="remoteSessionReady">
-      <!-- Not on the first-read failure below: its centred result already says it once. -->
-      <view v-if="error && (order || uncertain || displayIntents.length || displayConfig || (requestedOrder === null && pendingAttempt))" class="notice danger" role="alert"><text>{{ error }}</text></view>
+      <!-- Not on the first-read failure below: its centred result already says it once; not while the original quote is held
+           below, which says the denial once with it. A denied read is a result, not a failed action: warning, not error tone. -->
+      <view v-if="error && !quoteHeld && (order || uncertain || displayIntents.length || displayConfig || (requestedOrder === null && pendingAttempt))" class="notice" :class="{ danger: !quoteReadDenial }" role="alert"><text>{{ error }}</text></view>
       <!-- Not while a still placeholder below stands in: it already carries the loading status in the loaded layout's place. -->
       <text v-if="busy && !silentRead && !stillPlaceholder()" class="muted loading" role="status">{{ c.loading }}</text>
       <!-- A pending USDT withdrawal: where the quote tray already gives the reason (03 §3.1, one sentence once) only the way to
@@ -30,8 +31,20 @@
       </template>
 
       <template v-else-if="uncertain || displayIntents.length || (displayConfig && displayConfig.unresolvedIntent === undefined)">
-        <text class="screen-title">{{ c.title }}</text>
-        <view v-if="!busy || !uncertain" class="notice" role="alert"><text>{{ displayIntents.length ? c.multipleIntents : uncertain ? c.unknown : c.recoveryUnavailable }}</text></view>
+        <!-- No in-page title: the header already shows it (06 §6.1), and focus that loses its trigger lands on that title (03 §3.5). -->
+        <!-- R4′: the original quote's read is denied while it is unconfirmed. One result: the denial (geo copy, else the generic
+             one), the original still pending and not to be repeated, and when the one permitted check comes (foreground,
+             reconnect, pull-down). Nothing confirms on its own meanwhile, so no 「正在自动确认」; submit, give-up and consent
+             are gone with the quote (03 §3.4, §3.5.2). -->
+        <view v-if="quoteHeld" id="bank-quote-held" class="held" role="status" tabindex="-1" data-testid="bank-quote-held">
+          <svg class="held__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+          <view class="held__copy">
+            <text class="held__title">{{ error }}</text>
+            <text class="held__desc">{{ c.confirmHeld }}</text>
+            <text class="held__desc">{{ c.recheckOnReturn }}</text>
+          </view>
+        </view>
+        <view v-else-if="!busy || !uncertain" class="notice" role="alert"><text>{{ displayIntents.length ? c.multipleIntents : uncertain ? c.unknown : c.recoveryUnavailable }}</text></view>
         <NxButton v-for="intent in displayIntents" :key="intent.quoteNo" class="page-action page-action--intent" variant="secondary" :disabled="busy" @click="openIntent(intent)"><NxCodeValue class="intent-code" :value="intent.withdrawalNo || intent.quoteNo" :label="c.orderNumber" :copyable="false" /></NxButton>
         <NxButton v-if="!uncertain" class="page-text-action" variant="text" size="small" :label="c.reload" data-testid="bank-refresh" :disabled="busy" @click="load" />
       </template>
@@ -300,6 +313,8 @@ const displayConfig = computed(() => {
   return config.value ?? (busy.value && !error.value ? snapshot.value : null);
 });
 const uncertain = ref(false);
+// The original quote is unconfirmed and its read is denied (R4′): the page shows one held result instead of the auto-confirm status.
+const quoteHeld = computed(() => uncertain.value && !!quoteReadDenial.value && !order.value);
 // Which loaded layout a still placeholder stands in for while nothing can show yet (03 §3.4): the ?order= receipt, else the
 // account step; none once there is content or a failure to show. A function, not a computed: requestedOrder is a plain let.
 function stillPlaceholder(): "receipt" | "account" | null {
@@ -886,7 +901,6 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 
 <style scoped>
 .bank-withdraw { padding: 0 16px 40px; color: var(--v5-ink); font-family: var(--font-v5); }
-.screen-title { display: block; font-size: 26px; line-height: 1.3; font-weight: 600; letter-spacing: -.5px; overflow-wrap: break-word; }
 .muted { display: block; color: var(--v5-ink-3); font-size: 12px; line-height: 1.6; overflow-wrap: break-word; }
 .loading { margin-bottom: 12px; }
 .account-card, .amount-card { border-radius: 16px; background: var(--v5-surface-2); padding: 18px; margin: 20px 0; }
@@ -901,6 +915,14 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 .notice.danger::before { background: var(--v5-danger); }
 @media (forced-colors: active) { .notice::before { forced-color-adjust: none; background: CanvasText; } }
 .danger { color: var(--v5-danger); }
+/* Denied read while the original quote is held (R4′): warning icon, the result in main ink 500, then what it means for the
+   original and when it is checked again in secondary ink; one group, 4px between lines (01 §1.1.1, 01.3, design-rules). */
+.held { display: flex; align-items: flex-start; gap: 8px; margin: 20px 0; padding: 0 4px; }
+.held:focus { outline: none; }
+.held__icon { flex: none; margin-top: 2px; color: var(--v5-warning-ink); }
+.held__copy { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.held__title { color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.held__desc { color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .warn { color: var(--v5-warning); }
 /* In-page buttons are the shared NxButton (03 §3.1); the page sets only layout. Full-width: the USDT entry and the intent
    rows (neutral glass L). Text buttons sit centred on their label

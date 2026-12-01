@@ -559,6 +559,8 @@ export const id: Messages = {
     intentClosed: "Penawaran ini sudah tidak aktif.",
     reload: "Muat ulang",
     unknown: "Hasil pengiriman sedang dikonfirmasi otomatis. Jangan buat penarikan lain.",
+    confirmHeld: "Penarikan awal belum terkonfirmasi. Jangan buat penarikan lain.",
+    recheckOnReturn: "Akan diperiksa lagi saat Anda kembali ke aplikasi, koneksi pulih, atau Anda menarik layar ke bawah untuk memuat ulang.",
     review: "Menunggu peninjauan",
     processing: "Transfer bank diproses",
     paid: "Masuk ke rekening",

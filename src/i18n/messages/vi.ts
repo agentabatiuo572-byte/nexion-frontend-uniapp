@@ -188,6 +188,8 @@ export const vi: Messages = {
     notSubmitted: "Báo giá chưa được gửi.",
     intentClosed: "Báo giá này không còn hiệu lực.",
     reload: "Tải lại", unknown: "Hệ thống đang tự động xác nhận kết quả gửi. Không tạo lệnh rút khác.",
+    confirmHeld: "Lệnh rút ban đầu chưa được xác nhận. Không tạo lệnh rút khác.",
+    recheckOnReturn: "Hệ thống sẽ kiểm tra lại khi bạn quay lại ứng dụng, có mạng trở lại hoặc kéo xuống để làm mới.",
     review: "Đang chờ xử lý", processing: "Đang chuyển tiền ngân hàng", paid: "Tiền đã đến tài khoản", failed: "Rút tiền thất bại",
     held: "Đang xác nhận kết quả", error: "Chưa thể hoàn tất yêu cầu. Vui lòng thử lại hoặc liên hệ hỗ trợ.",
     otpSent: "Đã gửi mã", bound: "Đã lưu tài khoản", newWithdrawal: "Tạo lệnh rút mới", loading: "Đang tải…",

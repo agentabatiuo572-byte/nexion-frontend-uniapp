@@ -199,6 +199,9 @@
           <text v-if="activeQuote" class="wd-fee__net">{{ amountParts(formatTruncatedAmount(receive))[0] }}<text class="wd-dec">{{ amountParts(formatTruncatedAmount(receive))[1] }}</text><text class="wd-unit">{{ '\u00A0USDT' }}</text></text>
           <text v-else class="wd-fee__net">—</text>
         </view>
+        <!-- R2/R3: a failed or rate-limited eligibility re-read, or a failed policy refresh, keeps the last confirmed fee and net,
+             and says so here, where they show (03 §3.4); the bar keeps why 提交 is grey. Gone once a read succeeds. -->
+        <view v-if="(remoteEligibilityFailed && !!activeQuote && !pendingAttempt) || retainedFeeDetailReady" class="wd-retained" role="status" data-testid="withdraw-retained"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
       </template>
       </view>
 
@@ -1250,7 +1253,8 @@ function disabledReasonFor(amount: number, decision: WithdrawalEligibility, forQ
     return fmt(t.value.walletV3.submitReasonMinAmount, { n: formatTruncatedAmount(minWithdrawable.value) });
   }
   if (!forQuoteDisplay && remoteEligibilityFailed.value) {
-    return activeQuote.value ? t.value.rewards.retainedData : t.value.walletV3.withdrawReadRetrying;
+    // The kept fee and net say they are the last confirmed ones in the fee card; the bar says why 提交 waits (03 §3.1, §3.4).
+    return t.value.walletV3.withdrawReadRetrying;
   }
   if (remoteApiEnabled && decision.configVersion === "remote-pending") {
     return forQuoteDisplay ? "" : t.value.help.loadingMore;
@@ -1821,6 +1825,9 @@ const switchHitStyle: CSSProperties = { minWidth: "56px", minHeight: "44px", mar
 .wd-fee__msg { padding: 12px 0; }
 /* The earn link sits just under the hint and keeps the next row clear of its 44px target. */
 .wd-fee__act { margin: -2px 0 12px; }
+/* Kept fee and net after a failed eligibility read: the batch's retained line (warning icon and one line, as the bank top-up's .nx-bank-retained). */
+.wd-retained { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.wd-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .wd-quota { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; margin-top: 14px; padding: 0 4px; color: var(--v5-ink-3); font: 400 12px/18px var(--font-v5); }
 .wd-quota__use { display: flex; align-items: center; gap: 8px; }
 /* The link keeps the row's right end; when it does not fit beside the quota line it moves whole to the next line, still right. */
