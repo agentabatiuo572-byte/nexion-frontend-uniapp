@@ -4125,6 +4125,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
               }
             },authorizationIsCurrent,
             {kind:'TRADE_IN',payload:{sourceDeviceId:reviewedQuote.sourceDeviceId,expectedSourceVersion:reviewedQuote.sourceRowVersion,targetProductNo:recovery.productNo,expectedPayableUsdt:reviewedQuote.payableUsdt,expectedDiscountUsdt:reviewedQuote.discountUsdt},
+              image:product.value?.id === recovery.productNo ? product.value.imageUrl : undefined,
               commandKey:markCommandSubmitted,tradeinKey:key,canAccess: phase => {
                 const access = canAccess();
                 return phase === "intent" && recovery.tradeinCommandSubmitted && access.status !== "denied" ? paymentAccessReady : access;
