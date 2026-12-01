@@ -68,7 +68,7 @@
 
         <view v-if="!courseTrayVisible && pendingAttempt" class="course-lesson__status-row">
           <text class="course-lesson__status" role="status">{{ pendingStatusText }}</text>
-          <NxButton v-if="!canSubmit" variant="text" size="small" :label="t.ui.reload" :busy="loading" @click="retryCourse" />
+          <NxButton v-if="!canSubmit && !confirmingQuizResult" variant="text" size="small" :label="t.ui.reload" :busy="loading" @click="retryCourse" />
         </view>
         <view v-if="displayResultDetails" data-testid="learning-result-details" class="course-quiz-result" role="status"><text class="course-quiz-result__title">{{ displayResultDetails.passed ? t.learning.resultPassed : t.learning.resultFailed }}</text><text class="course-quiz-result__score">{{ scoreLine }}</text><text class="course-quiz-result__meta">{{ attemptsLine }} · {{ rewardStatusLine }}</text>
           <NxButton v-if="!displayResultDetails.passed && !interactionLocked" class="course-quiz-result__retry" variant="primary" :label="retryQuizLabel" @click="restartQuiz" />
@@ -76,8 +76,7 @@
       </view>
     </view>
     <template #pageFixed>
-      <!-- 04 §4.0 tray: why submitting waits (or what it will do) above the button; when the wait has its own way out (start
-           not confirmed: 重试; last result unknown: 重新加载 re-reads it), that is the tray's text button beside it (03 §3.1). -->
+      <!-- 04 §4.0 tray: why submitting waits above the button. An unconfirmed course start retains its recovery action. -->
       <view v-if="courseTrayVisible && displayCourse" class="course-sticky nx-glass-bar">
         <text v-if="submitNote" id="course-submit-note" class="nx-tray-note" role="status">{{ submitNote }}</text>
         <NxButton v-if="submitRecovery" class="course-tray-recovery" variant="secondary" size="large" :label="submitRecovery.label" :busy="submitRecovery.busy" :data-testid="submitRecovery.testid" @click="submitRecovery.run" />
@@ -117,7 +116,7 @@ import { apiClient, remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
 import { captureRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
 import type { LearningCourse, LearningQuizReceiptStatus, LearningResult } from "@/api/learning-api";
 import { ApiError } from "@/api/errors";
-import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
@@ -156,11 +155,12 @@ const confirmedAttempts = ref(0);
 const answers = ref<number[]>([]);
 const pendingAttempt = ref<LearningPendingAttempt | null>(null);
 const pendingReceiptStatus = ref<LearningQuizReceiptStatus | null>(null);
+const quizReceiptDenied = ref(false);
+const quizReceiptRetryAt = ref(0);
 const startState = ref<CourseStartState>("idle");
 const startFailure = ref<LearningCourseStartFailure>();
 const loading = ref(true);
 const error = ref<CourseError>("");
-const courseReadCurrent = ref(false);
 const courseRetryable = ref(false);
 const courseDenial = ref<GeoPolicyErrorKind | "unknown" | null>(null);
 let answersVersion = "";
@@ -173,11 +173,14 @@ const errorText = computed(() => {
 });
 const startFailureText = computed(() => startFailure.value?.reason === "network"
   ? t.value.learning.courseStartNetwork : t.value.learning.courseStartUnconfirmed);
+const confirmingQuizResult = computed(() => pendingAttempt.value !== null
+  && (pendingReceiptStatus.value === "PENDING" || pendingReceiptStatus.value === "UNKNOWN"));
 const allAnswered = computed(() => !!course.value
   && validAnswersForCourse(course.value, answers.value));
 const resultDetails = computed(() => answeringAgain.value && !result.value ? null : learningResultDetails(course.value, result.value));
-const displayResultDetails = computed(() => answeringAgain.value && !result.value ? null : resultDetails.value ?? learningResultDetails(displayCourse.value, null));
-const displayCompleted = computed(() => !!displayCourse.value?.completed || serverCompleted.value);
+const displayResultDetails = computed(() => confirmingQuizResult.value || (answeringAgain.value && !result.value)
+  ? null : resultDetails.value ?? learningResultDetails(displayCourse.value, null));
+const displayCompleted = computed(() => !confirmingQuizResult.value && (!!displayCourse.value?.completed || serverCompleted.value));
 const serverCompleted = computed(() => !!course.value?.completed || !!result.value?.completed);
 const pendingAnswersValid = computed(() => !!course.value
   && !!pendingAttempt.value
@@ -217,7 +220,7 @@ const rewardStatusLine = computed(() => {
   if (details.rewardGranted) return fmt(t.value.learning.rewardGranted, { nex: formatAmount(details.rewardNex) });
   return Number(details.rewardNex) > 0 ? t.value.learning.rewardNotGranted : t.value.learning.rewardNone;
 });
-const pendingStatusText = computed(() => pendingReceiptStatus.value === "UNKNOWN"
+const pendingStatusText = computed(() => confirmingQuizResult.value
   ? t.value.learning.submissionResultUnknown
   : t.value.learning.pendingSubmission);
 const courseTrayVisible = computed(() => !!displayCourse.value && !displayCompleted.value && !error.value
@@ -234,7 +237,6 @@ const submitNote = computed(() => {
 });
 const submitRecovery = computed(() => {
   if (startState.value === "unconfirmed") return { label: t.value.ui.retry, busy: loading.value, testid: "learning-start-recovery", run: recoverStart };
-  if (pendingAttempt.value && !canSubmit.value) return { label: t.value.ui.reload, busy: loading.value, testid: undefined, run: retryCourse };
   return null;
 });
 
@@ -305,44 +307,60 @@ function moveAnswer(questionIndex: number, optionIndex: number, delta: number) {
 function isCourseVersionConflict(cause: unknown): boolean {
   return cause instanceof ApiError && cause.message === "LEARNING_COURSE_VERSION_CONFLICT";
 }
-function retireAttempt(identity: LearningAttemptIdentity | null, attemptKey: string) {
-  if (identity) finishPendingLearningAttempt(identity, attemptKey);
+function clearQuizReceiptState() {
   pendingAttempt.value = null;
   pendingReceiptStatus.value = null;
+  quizReceiptDenied.value = false;
+  quizReceiptRetryAt.value = 0;
 }
 
-async function recoverPendingReceipt(scope: LearningPageFence, expectedCourse: LearningCourse): Promise<boolean> {
+function retireAttempt(identity: LearningAttemptIdentity | null, attemptKey: string) {
+  if (identity) finishPendingLearningAttempt(identity, attemptKey);
+  clearQuizReceiptState();
+}
+
+function restorePendingAttempt(expectedCourse: LearningCourse) {
   const identity = attemptIdentity(expectedCourse);
-  if (!identity) return false;
+  if (!identity || pendingAttempt.value) return;
   const pending = currentPendingLearningAttempt(identity);
-  if (!pending) return false;
+  if (!pending) return;
   pendingAttempt.value = pending;
+  pendingReceiptStatus.value = "UNKNOWN";
   if (validAnswersForCourse(expectedCourse, pending.answers)) answers.value = [...pending.answers!];
+}
+
+async function readPendingQuizReceipt(recoverDenied = false) {
+  const expectedCourse = course.value;
+  const pending = pendingAttempt.value;
+  if (!expectedCourse || !pending || !confirmingQuizResult.value || courseDenial.value
+    || (quizReceiptDenied.value && !recoverDenied) || Date.now() < quizReceiptRetryAt.value
+    || !foregroundReadAllowed() || !protectedReadReady(app.accountKey)) return;
+  const scope = fence();
+  const identity = attemptIdentity(expectedCourse);
+  const stillCurrent = () => current(scope) && pendingAttempt.value?.key === pending.key;
   try {
     const receipt = await learningApi.quizReceipt(expectedCourse.id, expectedCourse.version, pending.key);
-    if (!current(scope)) return false;
+    if (!stillCurrent()) return;
+    quizReceiptDenied.value = false;
+    quizReceiptRetryAt.value = 0;
     pendingReceiptStatus.value = receipt.status;
     const action = learningAttemptRecoveryAction(pending, receipt.status);
-    const recovered = matchingReceiptResult(expectedCourse, receipt);
     if (action === "RESTORE") {
-      if (!recovered) {
-        pendingReceiptStatus.value = "UNKNOWN";
-        return false;
-      }
-      result.value = recovered;
-      confirmedAttempts.value = Math.max(confirmedAttempts.value, recovered.attempts);
-      retireAttempt(identity, pending.key);
-      return true;
-    }
-    if (action === "RETIRE" || (action === "REPLAY" && !validAnswersForCourse(expectedCourse, pending.answers))) {
+      const recovered = matchingReceiptResult(expectedCourse, receipt);
+      if (!recovered || !acceptResult(scope, expectedCourse, identity, pending.key, recovered)) pendingReceiptStatus.value = "UNKNOWN";
+    } else if (action === "RETIRE" || (action === "REPLAY" && !validAnswersForCourse(expectedCourse, pending.answers))) {
       retireAttempt(identity, pending.key);
     }
-    return false;
-  } catch {
-    // Older backend versions cannot distinguish an absent receipt from an
-    // in-flight request. Hold the original key until a later refresh resolves it.
+  } catch (cause) {
+    if (!stillCurrent()) return;
+    if (isCourseVersionConflict(cause)) {
+      retireAttempt(identity, pending.key);
+      error.value = "courseUpdated";
+      return;
+    }
+    if (isReadAuthorizationDenial(cause)) quizReceiptDenied.value = true;
+    quizReceiptRetryAt.value = readRateLimitDeadline(cause);
     pendingReceiptStatus.value = "UNKNOWN";
-    return false;
   }
 }
 
@@ -357,7 +375,6 @@ async function performLoad(allowStart: boolean, recoverDenied = false) {
   const requestedCourseId = courseId.value;
   warmCourseRead.value = coursePresentation.value !== null;
   loading.value = true;
-  courseReadCurrent.value = false;
   if (!requestedCourseId.trim() || !remoteApiEnabled) {
     if (!current(scope)) return;
     loading.value = false;
@@ -379,15 +396,13 @@ async function performLoad(allowStart: boolean, recoverDenied = false) {
       answersVersion = version;
       result.value = null;
       answeringAgain.value = false;
-      pendingAttempt.value = null;
-      pendingReceiptStatus.value = null;
+      clearQuizReceiptState();
       confirmedAttempts.value = published.attempts;
       answers.value = initialQuizAnswers(published);
     } else confirmedAttempts.value = Math.max(confirmedAttempts.value, published.attempts);
     course.value = published;
     coursePresentation.value = published;
     coursePresentationScope = passiveTabReadScope(false);
-    courseReadCurrent.value = true;
     courseRetryable.value = false;
     courseDenial.value = null;
     error.value = "";
@@ -413,7 +428,10 @@ async function performLoad(allowStart: boolean, recoverDenied = false) {
         publish,
       });
     }
-    if (current(scope) && courseReadCurrent.value && startConfirmed.value && course.value) await recoverPendingReceipt(scope, course.value);
+    if (current(scope) && startConfirmed.value && course.value) {
+      restorePendingAttempt(course.value);
+      if (quizReceiptDenied.value) await readPendingQuizReceipt(true);
+    }
   } catch (cause) {
     if (!current(scope)) return;
     if (isReadAuthorizationDenial(cause)) courseDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
@@ -490,7 +508,7 @@ async function finish() {
       return;
     }
     pendingAttempt.value = pending;
-    pendingReceiptStatus.value = pendingReceiptStatus.value ?? "ABSENT";
+    pendingReceiptStatus.value = "PENDING";
     attemptKey = pending.key;
     submittedAnswers = [...pending.answers];
   }
@@ -509,39 +527,8 @@ async function finish() {
       return;
     }
     if (submittedCourse.questions.length) {
-      try {
-        const receipt = await learningApi.quizReceipt(submittedCourse.id, submittedCourse.version, attemptKey);
-        if (!current(scope)) return;
-        pendingReceiptStatus.value = receipt.status;
-        const recovered = matchingReceiptResult(submittedCourse, receipt);
-        if (recovered && acceptResult(scope, submittedCourse, identity, attemptKey, recovered)) return;
-        const action = learningAttemptRecoveryAction(
-          pendingAttempt.value ?? { key: attemptKey, answers: submittedAnswers },
-          receipt.status,
-        );
-        if (action === "HOLD" || action === "RESTORE") return;
-        if (action === "RETIRE") {
-          retireAttempt(identity, attemptKey);
-          return;
-        }
-
-        // ABSENT/FAILED permits the user to retry the original attempt with its frozen body.
-        return;
-      } catch (recoveryCause) {
-        if (isCourseVersionConflict(recoveryCause)) {
-          retireAttempt(identity, attemptKey);
-          error.value = "courseUpdated";
-          return;
-        }
-        try {
-          if (await recoverAuthoritative(scope, submittedCourse)) {
-            retireAttempt(identity, attemptKey);
-            return;
-          }
-        } catch { /* Preserve the unresolved attempt below. */ }
-        pendingReceiptStatus.value = "UNKNOWN";
-        return;
-      }
+      pendingReceiptStatus.value = "UNKNOWN";
+      return;
     }
     try {
       if (await recoverAuthoritative(scope, submittedCourse)) return;
@@ -554,7 +541,6 @@ async function finish() {
 
 function resetCourseState() {
   course.value = null;
-  courseReadCurrent.value = false;
   courseRetryable.value = false;
   courseDenial.value = null;
   answersVersion = "";
@@ -562,8 +548,7 @@ function resetCourseState() {
   answeringAgain.value = false;
   confirmedAttempts.value = 0;
   answers.value = [];
-  pendingAttempt.value = null;
-  pendingReceiptStatus.value = null;
+  clearQuizReceiptState();
   startState.value = "idle";
   startFailure.value = undefined;
   error.value = "";
@@ -610,7 +595,6 @@ bindPageVisibilityRefresh(courseVisibility, {
     mounted = false;
     generation += 1;
     resetLoadCoalescer();
-    courseReadCurrent.value = false;
     callback();
   }),
 });
@@ -619,7 +603,9 @@ watch(() => String(app.accountKey), refreshForScopeChange, { flush: "sync" });
 watch(() => app.accountBindingEpoch, refreshForScopeChange, { flush: "sync" });
 watch(() => language.value, refreshForScopeChange, { flush: "sync" });
 watch(foregroundReadAllowed, allowed => {
-  if (allowed && mounted && courseDenial.value) void displayLoad();
+  if (!allowed || !mounted) return;
+  if (courseDenial.value) void displayLoad();
+  else if (quizReceiptDenied.value && !loading.value) void readPendingQuizReceipt(true);
 });
 const stopRuntimeRefresh = subscribeRuntimeRevision((_scope, reason) => {
   if (reason !== "authority") return;
@@ -699,6 +685,13 @@ watch(() => displayCourse.value, value => { if (!value) resetNextCourses(); }, {
 onHide(() => resetNextCourses(true));
 onUnmounted(resetNextCourses);
 useAutoRecovery({ failed: () => courseRetryable.value && !loading.value, retry: retryCourse, retryNotBefore: courseRetryNotBefore });
+useAutoRecovery({
+  failed: () => confirmingQuizResult.value && !!course.value && !loading.value && !courseDenial.value && !quizReceiptDenied.value,
+  retry: readPendingQuizReceipt,
+  retryNotBefore: () => quizReceiptRetryAt.value,
+  repeatMs: 30_000,
+  pullManagedByPage: true,
+});
 useAutoRecovery({ failed: () => remoteApiEnabled && serverCompleted.value && nextRetryable.value && !nextLoading.value,
   retry: () => loadNextCourses(true), retryNotBefore: nextRetryNotBefore });
 </script>
