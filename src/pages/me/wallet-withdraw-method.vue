@@ -8,7 +8,7 @@
          unresolved USDT withdrawal stored here (pending) the cards stay as they are, so its original command can still be resumed. -->
     <EmptyState v-if="pageResult" kind="recoverable-error" page role="status" title-id="withdraw-methods-result"
       :title="configDenied ? t.rewards.readDenied : t.empty.errorTitle" :cta-label="t.ui.reload" :cta-disabled="cooling"
-      :cta-note="cooling && !configDenied ? t.bankBinding.reloadLater : undefined" :cta-busy="checking" @cta="load" />
+      :cta-note="cooling && !configDenied ? t.ui.refreshFailed : undefined" :cta-busy="checking" @cta="load" />
     <view v-else class="withdraw-methods">
       <text class="intro">{{ t.bankWithdrawal.chooseMethodHint }}</text>
       <view class="method" role="button" tabindex="0" data-testid="withdraw-method-usdt" :aria-disabled="!canOpenUsdt" @click="openUsdt" @keydown.enter.prevent="openUsdt" @keydown.space.prevent="openUsdt">

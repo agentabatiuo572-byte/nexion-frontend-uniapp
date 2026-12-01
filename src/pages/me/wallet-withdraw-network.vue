@@ -26,7 +26,7 @@
            cooldown ends and says why; a refusal says so with no cooldown note. -->
       <EmptyState v-else-if="readFailed && !policy" kind="recoverable-error" page role="status" title-id="withdraw-networks-result"
         :title="policyDenied ? t.rewards.readDenied : t.empty.errorTitle" :cta-label="t.ui.reload" :cta-disabled="cooling"
-        :cta-note="cooling && !policyDenied ? t.bankBinding.reloadLater : undefined" :cta-busy="loading" @cta="load" />
+        :cta-note="cooling && !policyDenied ? t.ui.refreshFailed : undefined" :cta-busy="loading" @cta="load" />
       <!-- 全部网络关闭:共享整页结果居中(03 §3.4、§3.5.2),一个出口回到提现方式选择,银行卡提现可能仍可用 -->
       <EmptyState v-else-if="policy && cards.length === 0" kind="locked-or-no-permission" page role="status" :title="t.bankWithdrawal.usdtClosedTitle" :cta-label="t.bankWithdrawal.otherMethodCta" @cta="toMethods" />
     </view>

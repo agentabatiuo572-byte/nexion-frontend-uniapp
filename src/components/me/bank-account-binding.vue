@@ -33,7 +33,7 @@
       <!-- Nothing to show: one result in the middle of the page and its only 重新加载, dimmed while a Retry-After runs with a short reason under it (03 §3.1, §3.4, §3.5.2). -->
       <!-- A denied read keeps its result through a Retry-After on the one permitted re-read: no cooldown line, the dimmed
            重新加载 is described by the result above it (PLAN R4′, 03 §3.1). -->
-      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page title-id="bank-binding-result" :title="bindingNotice || c.loadError" :cta-label="t.ui.reload" :cta-disabled="configCoolingDown" :cta-note="configCoolingDown && state.configRead !== 'denied' ? c.reloadLater : undefined" :cta-busy="state.reading" @cta="reloadConfig" />
+      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page title-id="bank-binding-result" :title="bindingNotice || c.loadError" :cta-label="t.ui.reload" :cta-disabled="configCoolingDown" :cta-note="configCoolingDown && state.configRead !== 'denied' ? t.ui.refreshFailed : undefined" :cta-busy="state.reading" @cta="reloadConfig" />
 
       <!-- Saved: first binding or a completed change. -->
       <view v-if="screen === 'saved'" class="binding-done">

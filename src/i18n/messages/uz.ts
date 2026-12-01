@@ -2324,7 +2324,7 @@ export const uz: Messages = {
     emptyHint: "Olingan vaucherlar va aksiya mukofotlari shu yerda koʻrinadi.",
     retainedTotals: "USDT va UVT mukofotlari oxirgi tasdiqlangan summada koʻrsatilgan.",
     retainedPool: "Haftalik ragʻbat fondi oxirgi tasdiqlangan maʼlumotlar boʻyicha koʻrsatilgan.",
-    retainedAsOf: "Tafsilotlar va amallar {time} holatiga koʻra",
+    retainedAsOf: "Aktivlar tarkibi va amallar {time} holatiga koʻra",
     readDenied: "Hozircha koʻrib boʻlmaydi. Yordam xizmatiga murojaat qiling.",
     readDeniedShort: "Hozircha koʻrib boʻlmaydi",
     retainedTotal: "{asset} mukofotlari oxirgi tasdiqlangan summada koʻrsatilgan.",
