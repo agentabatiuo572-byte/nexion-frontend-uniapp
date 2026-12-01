@@ -2319,6 +2319,8 @@ export const ru: Messages = {
     checkoutRowLabel: "Купон",
     expiredNote: "Срок действия вашего купона на это устройство истёк",
     noneAvailable: "Купонов нет",
+    loadRetrying: "Не удалось загрузить купоны, пробуем снова.",
+    deniedTitle: "Купоны сейчас недоступны",
     quoteChanged: "Скидка по купону изменилась — проверьте новую сумму перед оплатой",
   },
   rewards: {
@@ -4411,6 +4413,9 @@ export const ru: Messages = {
     reasonMarketDisabled: "Торговля узлами Genesis не открыта.",
     reasonServiceUnavailable: "Сервис проверки доступа временно недоступен. Повторите попытку позже.",
     reasonUnavailable: "Аккаунт сейчас не соответствует условиям покупки.",
+    deniedTitle: "Сейчас не удаётся подтвердить право на покупку",
+    deniedNote: "Сейчас не удаётся подтвердить право на покупку. Обратитесь в поддержку.",
+    loadRetrying: "Не удалось загрузить право на покупку, пробуем снова.",
     unlockedTitle: "Доступ открыт",
     unlockedSub: "Теперь вы можете купить узел Genesis.",
     unlockedCta: "Купить",

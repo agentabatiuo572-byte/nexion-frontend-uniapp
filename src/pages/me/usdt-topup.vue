@@ -36,8 +36,10 @@
         <view v-else-if="policyState === 'failed'" class="usdt-net-card">
           <view class="usdt-net-state" role="status">
             <view class="usdt-net-state__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></svg></view>
-            <text class="usdt-net-state__t">{{ t.topupFlow.netLoadFailed }}</text>
-            <text class="usdt-net-state__d">{{ t.topupFlow.autoRetry }}</text>
+            <!-- A refused policy read (R4) is a result with its next step, not a load that retries by itself. -->
+            <text class="usdt-net-state__t">{{ policyDenied ? policyDeniedText : t.topupFlow.netLoadFailed }}</text>
+            <text v-if="!policyDenied" class="usdt-net-state__d">{{ t.topupFlow.autoRetry }}</text>
+            <NxButton v-else class="usdt-net-closed__link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" />
           </view>
         </view>
 
@@ -100,6 +102,7 @@ import type { CregisNetworkPolicy } from "@/api/cregis-deposit-api";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { chainName, netFeeText, usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
 import { navTo } from "@/lib/route";
+import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { depositAddressRetryNotBefore, depositFactsKey, handOffAddressReply, readDepositPolicy, useDepositPolicyRecovery, readAddressConsent, requestDepositAddress, type AddressConsentRow } from "@/lib/usdt-address-access";
 import { openTopupBank, topupContextQuery, withTopupContext } from "@/lib/topup-context";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
@@ -142,6 +145,14 @@ const policyActive = () => sessionReady.value && pageVisible.value;
 const depositPolicy = useDepositPolicyRecovery(policyActive);
 const policyState = computed(() => depositPolicy.value.access.status === "pending" ? "loading"
   : depositPolicy.value.access.status === "ready" || depositPolicy.value.rows.length ? "ready" : "failed");
+// A refused read names its region rule when it has one; otherwise the plain result, since 联系客服 sits right under it.
+const policyDenied = computed(() => depositPolicy.value.access.status === "denied");
+const policyDeniedText = computed(() => {
+  const access = depositPolicy.value.access;
+  if (access.status !== "denied") return "";
+  return geoPolicyErrorKind(access.cause) === "unavailable" ? t.value.topupChrome.regionUnavailable
+    : geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.topupFlow.netLoadFailed;
+});
 const openPolicies = computed(() => depositPolicy.value.rows
   .filter((row): row is Policy => row.enabled && usdtDepositNetwork(row.network) !== null));
 watch(policyActive, active => { if (active) void readDepositPolicy(); }, { immediate: true });

@@ -74,6 +74,7 @@
 <script setup lang="ts">
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import CatalogMachineImage from "@/components/catalog-machine-image.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxIcon from "@/components/ui/nx-icon.vue";
@@ -185,7 +186,13 @@ const staleRead = computed(() => freeTrial.transientReadFailure && trialView.dis
 // unknown-eligibility hint stands above the off primary, so it is never grey without a reason (03 §3.4 无权限／不可用).
 const eligibilityUnknown = computed(() => !activated.value && !claiming.value && !freeTrial.pendingStart && !claimError.value && !staleRead.value
   && freeTrial.authorityStatus === "ready" && !freeTrial.canStart() && freeTrial.eligibility().reason === "unknown");
-const reasonLine = computed(() => !!freeTrial.pendingStart || startNotSeen.value || claimError.value || retryHeld.value || !!standingReason.value || staleRead.value
+// A refused trial state or eligibility read (R4): the claim is off and the line above it says so, a region rule first.
+const readDeniedText = computed(() => {
+  if (activated.value || claiming.value || freeTrial.pendingStart) return "";
+  const access = freeTrial.stateAccess.status === "denied" ? freeTrial.stateAccess : freeTrial.eligibilityAccess;
+  return access.status === "denied" ? geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.rewards.readDenied : "";
+});
+const reasonLine = computed(() => !!readDeniedText.value || !!freeTrial.pendingStart || startNotSeen.value || claimError.value || retryHeld.value || !!standingReason.value || staleRead.value
   || checkingEligibility.value || eligibilityUnknown.value);
 // Only a failed read with nothing to show leaves the result block alone; a reason or status line keeps its state (A09 order).
 const readFailView = computed(() => !reasonLine.value && !activated.value && !claiming.value && stateReadFailed.value);
@@ -219,7 +226,8 @@ const confirmingStart = computed(() => !!freeTrial.pendingStart && !freeTrial.st
 const primaryBusy = computed(() => claiming.value || confirmingStart.value);
 const primaryLabel = computed(() => showRetry.value ? t.value.trial.claimRetryCta : claimCtaLabel.value);
 const primaryLeaves = computed(() => !showRetry.value && claimOpensAnotherPage.value);
-const claimErrorText = computed(() => termsChanged.value && !confirmingStart.value ? sheet.failureText("terms-changed")
+const claimErrorText = computed(() => readDeniedText.value ? readDeniedText.value
+  : termsChanged.value && !confirmingStart.value ? sheet.failureText("terms-changed")
   : startNotSeen.value ? t.value.trial.claimNotStartedInline
   : freeTrial.startRetryable ? t.value.trial.claimUnconfirmedRetryInline
   : freeTrial.pendingStart ? t.value.trial.claimUnknownInline

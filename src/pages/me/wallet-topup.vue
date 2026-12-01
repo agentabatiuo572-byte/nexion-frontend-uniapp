@@ -38,15 +38,17 @@
             </view>
             <svg class="topup-chan__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
-          <view class="topup-chan__c" role="link" tabindex="0" @click="openUsdt" @keydown.enter.prevent="openUsdt">
+          <view class="topup-chan__c" role="link" :tabindex="usdtDeniedText ? -1 : 0" :aria-disabled="usdtDeniedText ? 'true' : undefined" :aria-describedby="usdtDeniedText ? 'topup-usdt-denied' : undefined" @click="openUsdt" @keydown.enter.prevent="openUsdt">
             <view class="topup-chan__ic"><UsdtCoin /></view>
             <view class="topup-chan__body">
               <text class="topup-chan__t">{{ t.topupChrome.segUsdt }}</text>
               <text class="topup-chan__d">{{ t.topupFlow.usdtDesc }}</text>
               <!-- Every network closed (policy read, none open): one neutral 「暂未开放」; the card still opens the network page, which offers the way on. -->
-              <view class="topup-chan__tags"><NxTag v-for="network in usdtTags" :key="network" :label="network" /><NxTag v-if="!usdtTags.length" tone="unavailable" :label="t.topupFlow.usdtUnavailable" /></view>
+              <!-- A refused policy read (R4) is not "暂未开放": the result in the tag's place; the card no longer opens anything. -->
+              <text v-if="usdtDeniedText" id="topup-usdt-denied" class="topup-chan__why" role="status">{{ usdtDeniedText }}</text>
+              <view v-else class="topup-chan__tags"><NxTag v-for="network in usdtTags" :key="network" :label="network" /><NxTag v-if="!usdtTags.length" tone="unavailable" :label="t.topupFlow.usdtUnavailable" /></view>
             </view>
-            <svg class="topup-chan__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+            <svg v-if="!usdtDeniedText" class="topup-chan__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
         </view>
         <TopupRecentDeposits />
@@ -58,8 +60,8 @@
     <template #pageFixed>
       <!-- One primary per state; a disabled one carries its reason above it (03 §3.1, 04.0). -->
       <view v-if="orderBar" class="topup-sticky nx-glass-bar" :class="{ 'topup-sticky--note': orderBar.note }">
-        <text v-if="orderBar.note" class="nx-tray-note">{{ orderBar.note }}</text>
-        <NxButton class="topup-sticky__btn" variant="primary" :label="orderBar.label" :disabled="!orderBar.enabled" @click="orderBar.run()" />
+        <text v-if="orderBar.note" id="topup-order-note" class="nx-tray-note" role="status">{{ orderBar.note }}</text>
+        <NxButton class="topup-sticky__btn" variant="primary" :label="orderBar.label" :disabled="!orderBar.enabled" :aria-describedby="orderBar.note ? 'topup-order-note' : undefined" @click="orderBar.run()" />
       </view>
       <view v-else-if="orderFunded || trialFunded || purchaseFunded" class="topup-sticky nx-glass-bar"><NxButton class="topup-sticky__btn" variant="primary" :label="payCopy.backToPay" :busy="returningToTrial" @click="backToOrder" /></view>
       <view v-else-if="bankAction" class="topup-sticky nx-glass-bar" :class="{ 'topup-sticky--note': bankAction.note }">
@@ -101,6 +103,7 @@ import { useTopupReturn } from "@/composables/use-topup-return";
 import DepositBankPane from "@/components/me/deposit-bank-pane.vue";
 import OrderUsdtTopup from "@/components/me/order-usdt-topup.vue";
 import { useT } from "@/i18n/use-t";
+import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { remoteApiEnabled } from "@/api/runtime";
 import { useDeposits } from "@/store/deposits";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
@@ -294,6 +297,12 @@ onReady(resumeBankOrder);
 
 const policyActive = () => sessionReady.value && topupVisible.value && !orderNet.value && !bankMode.value && remoteApiEnabled;
 const depositPolicy = useDepositPolicyRecovery(policyActive);
+const usdtDeniedText = computed(() => {
+  const access = depositPolicy.value.access;
+  if (access.status !== "denied") return "";
+  return geoPolicyErrorKind(access.cause) === "unavailable" ? t.value.topupChrome.regionUnavailable
+    : geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
+});
 const usdtTags = computed(() => {
   const { access, rows } = depositPolicy.value;
   if (access.status === "pending") return remoteApiEnabled ? [] : USDT_DEPOSIT_NETWORKS;
@@ -335,6 +344,7 @@ watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
 /* Long languages wrap inside the card instead of running out of it; the tags stay pinned to the bottom. */
 .topup-chan__t { padding-right: 8px; color: var(--v5-ink); font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); overflow-wrap: break-word; }
 .topup-chan__d { margin-top: 4px; color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.topup-chan__why { display: block; margin-top: auto; padding-top: 12px; color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .topup-chan__tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 12px; }
 .topup-chan__chev, .topup-chan__c > .nx-native-svg { position: absolute; top: 16px; right: 14px; color: var(--v5-ink-4); }
 /* One channel left (bank hidden): a full-width horizontal strip (04.0 只有 1 项用整宽横条), › centred on the right. */

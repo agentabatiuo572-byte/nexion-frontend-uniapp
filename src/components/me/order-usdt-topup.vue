@@ -71,6 +71,8 @@
         </view>
         <view v-if="latest" class="out-latest"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><text>{{ fill(copy.latestIn, { amt: amt(latest), network }) }}</text></view>
       </view>
+      <!-- The amounts above are from the last read while this order's facts fail to refresh (R2/R3): one warning line, no button. -->
+      <view v-if="factsAccess.status === 'transient' || factsAccess.status === 'limited'" class="out-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
 
       <!-- A transfer below the minimum: one line and the next step (plan C.3 低于最低额的转账). -->
       <view v-if="dust && !covered" class="out-dust" role="status">
@@ -741,6 +743,8 @@ defineExpose({ barAction });
 </script>
 
 <style scoped>
+.out-retained { display: flex; align-items: flex-start; gap: 8px; margin: 8px 4px 0; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.out-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .out { padding: 0 var(--v5-space-4); }
 .out-order { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--v5-space-1) var(--v5-space-3); margin: var(--v5-space-1) var(--v5-space-1) var(--v5-space-3); }
 .out-order__name { min-width: 0; color: var(--v5-ink); font: 500 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap: break-word; }

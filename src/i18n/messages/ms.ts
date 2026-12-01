@@ -2319,6 +2319,8 @@ export const ms: Messages = {
     checkoutRowLabel: "Baucar",
     expiredNote: "Baucar yang dituntut untuk peranti ini telah tamat tempoh",
     noneAvailable: "Tiada baucar tersedia",
+    loadRetrying: "Baucar gagal dimuatkan, sedang mencuba semula.",
+    deniedTitle: "Baucar belum boleh dilihat buat masa ini",
     quoteChanged: "Diskaun baucar berubah — semak jumlah terkini sebelum membayar",
   },
   rewards: {
@@ -4411,6 +4413,9 @@ export const ms: Messages = {
     reasonMarketDisabled: "Dagangan Nod Genesis belum dibuka.",
     reasonServiceUnavailable: "Perkhidmatan kelayakan langganan tidak dapat dihubungi buat sementara. Sila cuba lagi nanti.",
     reasonUnavailable: "Akaun ini belum memenuhi dasar langganan.",
+    deniedTitle: "Kelayakan pembelian belum boleh disahkan",
+    deniedNote: "Kelayakan pembelian belum boleh disahkan. Sila hubungi khidmat pelanggan.",
+    loadRetrying: "Kelayakan pembelian gagal dimuatkan, sedang mencuba semula.",
     unlockedTitle: "Akses diberikan",
     unlockedSub: "Anda boleh melanggan Nod Genesis sekarang.",
     unlockedCta: "Langgan sekarang",

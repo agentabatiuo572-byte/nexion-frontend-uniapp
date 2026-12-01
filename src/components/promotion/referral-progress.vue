@@ -31,7 +31,9 @@
             <text>{{ !progress[activity.activityId] ? progressBusy[activity.activityId] ? t.promotion.loading : '—' : copy.noRewardRecords }}</text>
           </view>
           <view class="referral-rule-link" role="button" tabindex="0" @click="termsActivity=activity" @keydown.enter.prevent="termsActivity=activity" @keydown.space.prevent="termsActivity=activity"><text>{{ t.promotion.rulesLink }}</text><NxIcon name="chevron-right" /></view>
-          <NxButton class="referral-share" variant="primary" :label="copy.inviteFriends" :disabled="!shareReady" @click="share" />
+          <NxButton class="referral-share" variant="primary" :label="copy.inviteFriends" :disabled="!shareReady" :aria-describedby="inviteWaitText ? 'referral-share-wait' : undefined" @click="share" />
+          <!-- Why 邀请好友 is grey, one line under it (03 §3.1): the invite code read refused, retrying, or still on its way. -->
+          <text v-if="inviteWaitText" id="referral-share-wait" class="referral-share-wait" role="status">{{ inviteWaitText }}</text>
         </view>
       </NxSheet>
     </view>
@@ -55,6 +57,7 @@ import { onHide,onShow } from '@/composables/use-tab-page-lifecycle';
 import { useDataVisibility } from '@/store/data-visibility';
 import { teamRedesignCopy } from '@/i18n/team-redesign';
 import { uiLocale } from '@/i18n';
+import { useReferralReward } from '@/store/referral-reward';
 import { formatDayMonth } from '@/lib/display-date';
 import NxButton from '@/components/ui/nx-button.vue';
 import NxTag from '@/components/ui/nx-tag.vue';
@@ -76,6 +79,10 @@ const termsActivity=ref<PublicPromotion|null>(null);
 const recordActivities=ref<PublicPromotion[]>([]);
 // A failed first read has no records to show yet, so its section carries the error and a retry instead.
 const earnedRecords=computed(()=>recordActivities.value.filter(p=>progress.value[p.activityId]?.ownRewards.length||(!progress.value[p.activityId]&&progressErrors.value[p.activityId])));
+const referralRewards=useReferralReward();
+const inviteWaitCopy={zh:'邀请码暂时无法加载，正在重试',en:"Couldn't load your invite code. Retrying.",vi:'Chưa tải được mã mời, đang thử lại.',id:'Kode undangan gagal dimuat, sedang mencoba lagi.',ms:'Kod jemputan gagal dimuatkan, sedang mencuba semula.',fil:'Hindi ma-load ang invite code, sinusubukang muli.',ru:'Не удалось загрузить код приглашения, пробуем снова.',kk:'Шақыру коды жүктелмеді, қайта әрекет жасалуда.',uz:'Taklif kodi yuklanmadi, qayta urinilmoqda.'};
+const inviteWaitText=computed(()=>props.shareReady ? '' : referralRewards.codeReadDenied ? t.value.rewards.readDenied
+  : referralRewards.transientFailure ? inviteWaitCopy[uiLocale(locale.code)] : referralRewards.loading ? t.value.share.noCodeYet : t.value.share.linkUnavailable);
 const inviteSheetOpen = computed(() => !!expandedActivity.value || !!termsActivity.value);
 defineExpose({ inviteSheetOpen });
 // A short end-date chip from the activity's own window.
@@ -166,6 +173,7 @@ function noteBasis(text: string): string {
 </script>
 <style src="./promotion.css"></style>
 <style scoped>
+.referral-share-wait { display: block; margin-top: 8px; text-align: center; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .referral-progress { min-width: 0; }
 .referral-refresh-status { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Both cards keep their original brand-2 hue as a tinted solid with its shared rim (01 §1.1.2). */

@@ -6,6 +6,12 @@
          cooldown adds no note: the grey reload is described by the result (PLAN R4′, 03 §3.1). -->
     <EmptyState v-else-if="!confirmedPaidReceipt && !capacityPaidReceipt && originalReadDenied" kind="recoverable-error" page title-id="promotion-denied-result"
       :title="orderDenialMessage" :cta-label="t.ui.reload" :cta-busy="deniedReloadBusy" :cta-disabled="deniedReloadCooling" @cta="reloadDeniedOrder" />
+    <!-- Only the original order number is known and its first read failed for now (R5): one result in the middle and the page's
+         one 重新加载, busy while it reads, and while it cools down grey with why (03 §3.4, §3.5.2). Automatic recovery keeps this
+         result in place rather than flashing the first-read placeholder. -->
+    <EmptyState v-else-if="!confirmedPaidReceipt && !capacityPaidReceipt && coldOriginalReadFailed" kind="recoverable-error" page title-id="promotion-cold-result"
+      :title="t.orders.loadFailed" :cta-label="t.ui.reload" :cta-busy="coldOriginalReloadBusy" :cta-disabled="coldOriginalReloadCooling"
+      :cta-note="coldOriginalReloadCooling ? t.ui.refreshFailed : undefined" @cta="reloadColdOriginal" />
     <view v-else-if="!confirmedPaidReceipt && !capacityPaidReceipt && (loading || reopenPaidOnEntry)" class="promotion-flat" role="status" aria-live="polite"><text>{{ p.loading }}</text></view>
     <!-- The result's exits (查看设备, and 再买一台 via resultBuyAgain) sit in the page's bottom bar (checkout.vue #pageFixed, 04 §4.0). -->
     <CheckoutResult ref="resultView" v-else-if="resultOrderNo" :order-no="resultOrderNo" payment-confirmed :state="shownResultState" :delivery="originalReadDenied ? undefined : orders.getById(resultOrderNo)?.deviceDelivery" :product-name="originalReadDenied ? undefined : capacityPaidReceipt ? keepRecoveryProduct?.productName : items.map(selectedItemName).join(' · ')" :product-image="!originalReadDenied && !capacityPaidReceipt && items[0] ? getProduct(items[0].productNo)?.imageUrl : undefined" :product-images="originalReadDenied || capacityPaidReceipt ? undefined : resultImages" :amount="resultExactAmount ?? (originalReadDenied ? receiptResultAmount?.value : resultAmount?.value ?? receiptResultAmount?.value)" :currency="originalReadDenied ? receiptResultAmount?.currency : resultAmount?.currency ?? receiptResultAmount?.currency" :amount-precision="resultExactAmount || originalReadDenied ? 'full' : undefined" :saved="originalReadDenied || capacityPaidReceipt ? undefined : bundleDiscount" :order-denied="originalReadDenied" :voucher-settled="originalReadDenied && confirmedPaidReceipt?.paymentMethod === 'VOUCHER'" :error="originalReadDenied ? orderDataDeniedMessage : resultError" @devices="viewDevices" @support="contactResultSupport" @order="viewOrder" />
@@ -126,6 +132,8 @@
           <view class="promotion-summary" data-testid="checkout-total-discount"><text>{{ bundleDiscountOnly ? flowCopy.bundleDiscount : p.discount }}</text><text class="checkout-discount-value">{{ formatDiscount(summary.discountUsdt) }}</text></view>
           <view class="promotion-summary total"><text>{{ p.total }}</text><CheckoutAmount :value="summary.amountUsdt" currency="USD" /></view>
         </view>
+        <!-- The amounts kept from the last read of the original order or its voucher while a refresh fails (R2/R3): one warning line, no button. -->
+        <view v-if="originalAmountFromLastRead || voucherAmountFromLastRead" class="checkout-fees-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
         <view v-if="!order&&promotion?.endsAt" class="promotion-row"><NxIcon class="promotion-row__icon" name="clock" :size="18" /><view class="promotion-grow"><text class="promotion-copy">{{ p.deadline }}</text><text class="promotion-copy">{{ displayDeadline(promotion.endsAt,locale.code) }}</text></view></view>
       </view>
       <!-- The wallet card names itself (UVEL 钱包), so it carries no section heading of its own. -->
@@ -137,6 +145,9 @@
             <text v-if="app.remoteFleetHasSnapshot" class="checkout-wallet-amount">{{ formatAmount(app.user.usdtBalance) }}</text>
             <text v-else class="checkout-wallet-state">{{ walletState==='loading' ? reviewCopy.walletLoading : '—' }}</text>
           </view>
+          <!-- The wallet read: a refusal says so in place of a balance (R4); a failed refresh keeps the last balance with its note (R2/R3). -->
+          <text v-if="walletDeniedText" class="checkout-wallet-note checkout-wallet-note--denied" role="status">{{ walletDeniedText }}</text>
+          <view v-else-if="walletState==='error' && app.remoteFleetHasSnapshot" class="checkout-wallet-note" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
         </view>
         <view class="checkout-wallet-topup" role="link" tabindex="0" @click="openWalletTopup" @keydown.enter.prevent="openWalletTopup"><text>{{ p.topup }}</text><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></view>
       </view>
@@ -144,7 +155,8 @@
       <text v-if="!footer&&inventoryNotice" class="promotion-notice" role="status" data-testid="checkout-inventory-notice">{{ inventoryNotice }}</text>
       <view v-if="!footer&&displayQuote?.warnings.length" class="promotion-notice"><text v-for="(warning,index) in displayQuote.warnings" :key="index" class="promotion-copy">{{ localized(warning,locale.code) }}</text></view>
     </template>
-    <slot v-if="order?.paymentStatus!=='PAID'&&(confirmedPaidReceipt||!originalReadDenied)" name="review-footer" />
+    <!-- Pre-payment terms belong to the review only: a paid result (including a capacity receipt with no order loaded) has none. -->
+    <slot v-if="order?.paymentStatus!=='PAID'&&!resultOrderNo&&(confirmedPaidReceipt||!originalReadDenied)&&!(coldOriginalReadFailed&&!confirmedPaidReceipt&&!capacityPaidReceipt)" name="review-footer" />
     <!-- In-flow clearance for the host's bottom tray (04 §4.0), so the last line scrolls to 16 above it: the tray's own
          height + 38, whatever its rows (a long language wraps the button under the price). With the measured height the
          spacer takes it as is; without it, a lone button 48 + 22 + 16, a one-row tray 64 + 22 + 16, and an invisible copy
@@ -246,6 +258,8 @@ function selectedItemName(item:{productNo:string;productName?:string}){return (i
 const reviewCopy=computed(()=>commerceCopy(locale.code));
 const flowCopy=computed(()=>checkoutFlowCopy(locale.code));
 const walletState=ref<'idle'|'loading'|'ready'|'error'>('idle');
+const walletDeniedText=computed(()=>app.remoteWalletAccess.status==='denied'
+  ? geoPolicyUserMessage(app.remoteWalletAccess.cause,t.value.geoPolicy)||t.value.rewards.readDenied : '');
 useAutoRecovery({ failed: () => walletState.value === "error" && app.remoteWalletAccess.status !== "denied",
   retry: () => refreshWallet(true), retryNotBefore: app.fleetRetryNotBefore, repeatMs: 30_000 });
 let walletGeneration=0;
@@ -1623,6 +1637,9 @@ onBeforeUnmount(()=>{hide();alive=false;stopReleaseWatch();if(timer)clearInterva
 <style src="./promotion.css"></style>
 
 <style scoped>
+.checkout-fees-retained, .checkout-wallet-note { display:flex; align-items:flex-start; gap:8px; margin-top:8px; color:var(--v5-warning-ink); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
+.checkout-fees-retained > .nx-retained__icon, .checkout-wallet-note > .nx-retained__icon { flex:none; margin-top:2px; }
+.checkout-wallet-note--denied { display:block; color:var(--v5-ink-3); }
 .promotion-main { padding-bottom:140px; }
 /* The whole-page refused result has no tray below it: no tray foot, so it centres between the header and the screen bottom. */
 .promotion-main:has(> .nx-empty--page) { padding-bottom:0; }

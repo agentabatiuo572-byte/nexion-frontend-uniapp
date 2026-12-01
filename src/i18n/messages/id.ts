@@ -2319,6 +2319,8 @@ export const id: Messages = {
     checkoutRowLabel: "Voucher",
     expiredNote: "Voucher yang Anda klaim untuk perangkat ini sudah kedaluwarsa",
     noneAvailable: "Tidak ada voucher tersedia",
+    loadRetrying: "Voucher gagal dimuat, sedang mencoba lagi.",
+    deniedTitle: "Voucher belum bisa dilihat saat ini",
     quoteChanged: "Potongan voucher berubah — tinjau total terbaru sebelum membayar",
   },
   rewards: {
@@ -4411,6 +4413,9 @@ export const id: Messages = {
     reasonMarketDisabled: "Perdagangan Node Genesis belum dibuka.",
     reasonServiceUnavailable: "Layanan kelayakan pembelian sementara tidak dapat dihubungi. Coba lagi nanti.",
     reasonUnavailable: "Akun ini saat ini belum memenuhi kebijakan pembelian.",
+    deniedTitle: "Kelayakan pembelian belum bisa dikonfirmasi",
+    deniedNote: "Kelayakan pembelian belum bisa dikonfirmasi. Hubungi layanan pelanggan.",
+    loadRetrying: "Kelayakan pembelian gagal dimuat, sedang mencoba lagi.",
     unlockedTitle: "Akses diberikan",
     unlockedSub: "Anda sekarang bisa membeli Node Genesis.",
     unlockedCta: "Beli sekarang",
