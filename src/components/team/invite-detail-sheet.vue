@@ -17,6 +17,8 @@
             </view>
             <!-- The total and records kept from the last read while a refresh fails (R2/R3): one warning line, no button. -->
             <view v-if="rewards.error && rewards.transientFailure && recordsPresentation" class="invite-detail__retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
+            <!-- A refused read leaves the total and counts unknown: say so in place with the next step (R4). -->
+            <view v-else-if="rewards.error && rewards.codeReadDenied" class="invite-detail__denied" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text class="invite-detail__denied-text">{{ t.rewards.readDenied }}</text><NxButton class="invite-detail__denied-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="contactSupport" /></view>
             <text class="invite-detail__caption">{{ copy.recentRewards }}</text>
             <view class="invite-detail__records"><view v-for="row in (recordsPresentation?.recentRewards ?? [])" :key="row.settlementNo" class="invite-detail__record"><view class="invite-detail__record-icon" :class="{ 'invite-detail__record-icon--pending': row.releaseBucket !== 'withdrawable' }" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path v-if="row.releaseBucket === 'withdrawable'" d="M9 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8M2 21v-2a6 6 0 0 1 12 0v2M19 8v6M16 11h6" /><path v-else d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2" /></svg></view><view class="invite-detail__record-copy"><text>{{ date(row.settledAt) }}</text><text class="invite-detail__muted">{{ referralSettlementStatus(locale.code,row.releaseBucket) }}</text></view><text class="invite-detail__record-amount">{{ visibility.mask('+' + formatAmount(row.amountNex)) }} UVT</text></view></view>
             <text v-if="recordsPresentation && !recordsPresentation.recentRewards.length" class="invite-detail__paragraph">{{ t.team.noSettledRewards }}</text>
@@ -84,6 +86,10 @@ function date(value: string) { return formatDisplayDate(value, dateLocale()); }
 useDialogA11y(computed(() => props.open), '.invite-detail', () => emit('close'));
 </script>
 <style scoped>
+.invite-detail__denied { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.invite-detail__denied > .nx-retained__icon { flex: none; }
+.invite-detail__denied-text { flex: 1; min-width: 0; color: var(--v5-ink); }
+.invite-detail__denied-support { flex: none; }
 .invite-detail__retained { display: flex; align-items: flex-start; gap: 8px; margin: 12px 4px 8px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .invite-detail__retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .invite-detail { position: fixed; inset: 0; z-index: 8100; color: var(--v5-ink); }

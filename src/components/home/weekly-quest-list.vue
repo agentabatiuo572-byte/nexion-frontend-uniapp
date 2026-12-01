@@ -8,7 +8,10 @@
   </view>
 
   <view v-else-if="mounted && !wq.snapshot" class="nx-glass-card weekly-list-card mx-4 mt-3 px-4 py-3" :style="cardStyle">
-    <text :style="pendingLabelStyle">{{ w.tier2Label }}</text><text class="block">—</text>
+    <text :style="pendingLabelStyle">{{ w.tier2Label }}</text>
+    <!-- A refused task read is a result in place with its next step (R4): the line, then 联系客服 ›. -->
+    <view v-if="wq.readDenial" class="weekly-denied" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text class="weekly-denied__text">{{ geoPolicyUserMessage(wq.readDenial, t.geoPolicy) || t.rewards.readDenied }}</text><NxButton class="weekly-denied__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view>
+    <text v-else class="block">—</text>
   </view>
   <view v-else-if="mounted" class="nx-glass-card weekly-list-card mx-4 mt-3 overflow-hidden" :style="cardStyle">
     <!-- Header -->
@@ -85,6 +88,8 @@
 
 <script setup lang="ts">
 import { remoteApiEnabled } from "@/api/runtime";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import NxButton from "@/components/ui/nx-button.vue";
 import { useApp } from "@/store/app";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useDataVisibility } from "@/store/data-visibility";
@@ -338,6 +343,10 @@ const bonusDoneStyle: CSSProperties = {
 </script>
 
 <style scoped>
+.weekly-denied { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 4px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.weekly-denied > .nx-retained__icon { flex: none; }
+.weekly-denied__text { flex: 1; min-width: 0; color: var(--v5-ink); }
+.weekly-denied__support { flex: none; }
 .weekly-claimable { position: relative; overflow: hidden; }.weekly-claimable::before { content:''; position: absolute; inset:0; background: linear-gradient(105deg,transparent 30%,color-mix(in srgb,var(--v5-brand) 16%,transparent),transparent 70%); transform: translateX(-100%); animation: weekly-sheen 800ms ease-out 200ms both; pointer-events:none; }
 @keyframes weekly-sheen { to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .weekly-claimable::before { animation:none; display:none; } }
