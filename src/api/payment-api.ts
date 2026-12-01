@@ -101,15 +101,16 @@ export interface VietQrReceiptPage {
 export interface PaymentApi {
   config(): Promise<PaymentConfig>;
   fxQuote(): Promise<FxQuoteSnapshot>;
-  createVietQrIntent(usdtAmount: number, idempotencyKey: string, retryAfterAuth?: boolean): Promise<VietQrIntentSnapshot>;
-  listVietQrIntents(limit?: number): Promise<VietQrIntentSnapshot[]>;
-  getVietQrIntent(intentNo: string): Promise<VietQrIntentSnapshot>;
+  createVietQrIntent(usdtAmount: number, idempotencyKey: string, retryAfterAuth?: boolean, beforeAuthRetry?: () => void): Promise<VietQrIntentSnapshot>;
+  listVietQrIntents(limit?: number, beforeAuthRetry?: () => void): Promise<VietQrIntentSnapshot[]>;
+  getVietQrIntent(intentNo: string, beforeAuthRetry?: () => void): Promise<VietQrIntentSnapshot>;
   cancelVietQrIntent(
     intentNo: string,
     expectedVersion: number,
     idempotencyKey: string,
+    beforeAuthRetry?: () => void,
   ): Promise<VietQrIntentSnapshot>;
-  listVietQrReceipts(limit?: number, offset?: number): Promise<VietQrReceiptPage>;
+  listVietQrReceipts(limit?: number, offset?: number, beforeAuthRetry?: () => void): Promise<VietQrReceiptPage>;
 }
 
 const INTENT_STATUSES = new Set<VietQrIntentStatus>([
@@ -254,7 +255,7 @@ function parseFxQuote(value: unknown, mode: ApiEnvironment): FxQuoteSnapshot {
   };
 }
 
-function parseIntent(value: unknown): VietQrIntentSnapshot {
+function parseIntent(value: unknown, readOnly = false): VietQrIntentSnapshot {
   const source = record(value);
   const account = record(source?.bankAccount);
   const intentNo = text(source?.intentNo);
@@ -299,7 +300,7 @@ function parseIntent(value: unknown): VietQrIntentSnapshot {
     && Boolean(providerStatus)
     && hostedSensitiveFieldsAbsent
     && (providerStatus === "created"
-      ? (status === "awaiting_payment" ? Boolean(paymentUrl) : !paymentUrl)
+      ? (status === "awaiting_payment" ? (readOnly || Boolean(paymentUrl)) : !paymentUrl)
       : !paymentUrl);
   if (
     !source
@@ -397,8 +398,15 @@ function parseIntentList(value: unknown): VietQrIntentSnapshot[] {
   if (!source || !Array.isArray(source.items)) {
     throw new ApiError({ kind: "protocol", message: "VIETQR_INTENT_RESPONSE_INVALID" });
   }
-  return source.items.map(parseIntent);
+  return source.items.map(item => parseIntent(item, true));
 }
+
+const VIETQR_INTENTS = "/api/app/deposits/vietqr/intents";
+const vietQrLimit = (limit: number) => Math.max(1, Math.min(50, Math.trunc(limit)));
+export const vietQrIntentsPath = (limit: number) => `${VIETQR_INTENTS}?limit=${vietQrLimit(limit)}`;
+export const vietQrIntentPath = (intentNo: string) => `${VIETQR_INTENTS}/${encodeURIComponent(intentNo)}`;
+export const vietQrReceiptsPath = (limit: number, offset: number) =>
+  `/api/app/deposits/vietqr/receipts?limit=${vietQrLimit(limit)}&offset=${Math.max(0, Math.trunc(offset))}`;
 
 export function createPaymentApi(client: ApiClient, mode: ApiEnvironment = "prod"): PaymentApi {
   return {
@@ -410,32 +418,37 @@ export function createPaymentApi(client: ApiClient, mode: ApiEnvironment = "prod
       method: "GET",
       path: "/api/app/payments/fx-quote?fiat=VND&asset=USDT",
     }), mode),
-    createVietQrIntent: async (usdtAmount, idempotencyKey, retryAfterAuth) =>
+    createVietQrIntent: async (usdtAmount, idempotencyKey, retryAfterAuth, beforeAuthRetry) =>
       parseIntent(await client.request({
         method: "POST",
-        path: "/api/app/deposits/vietqr/intents",
+        path: VIETQR_INTENTS,
         body: { usdtAmount },
         idempotencyKey,
         retryAfterAuth,
+        beforeAuthRetry,
       })),
-    listVietQrIntents: async (limit = 20) => parseIntentList(await client.request({
+    listVietQrIntents: async (limit = 20, beforeAuthRetry) => parseIntentList(await client.request({
       method: "GET",
-      path: `/api/app/deposits/vietqr/intents?limit=${Math.max(1, Math.min(50, Math.trunc(limit)))}`,
+      path: vietQrIntentsPath(limit),
+      beforeAuthRetry,
     })),
-    getVietQrIntent: async (intentNo) => parseIntent(await client.request({
+    getVietQrIntent: async (intentNo, beforeAuthRetry) => parseIntent(await client.request({
       method: "GET",
-      path: `/api/app/deposits/vietqr/intents/${encodeURIComponent(intentNo)}`,
-    })),
-    cancelVietQrIntent: async (intentNo, expectedVersion, idempotencyKey) =>
+      path: vietQrIntentPath(intentNo),
+      beforeAuthRetry,
+    }), true),
+    cancelVietQrIntent: async (intentNo, expectedVersion, idempotencyKey, beforeAuthRetry) =>
       parseIntent(await client.request({
         method: "POST",
-        path: `/api/app/deposits/vietqr/intents/${encodeURIComponent(intentNo)}/cancel`,
+        path: `${vietQrIntentPath(intentNo)}/cancel`,
+        beforeAuthRetry,
         body: { expectedVersion },
         idempotencyKey,
       })),
-    listVietQrReceipts: async (limit = 20, offset = 0) => parseReceiptPage(await client.request({
+    listVietQrReceipts: async (limit = 20, offset = 0, beforeAuthRetry) => parseReceiptPage(await client.request({
       method: "GET",
-      path: `/api/app/deposits/vietqr/receipts?limit=${Math.max(1, Math.min(50, Math.trunc(limit)))}&offset=${Math.max(0, Math.trunc(offset))}`,
+      path: vietQrReceiptsPath(limit, offset),
+      beforeAuthRetry,
     })),
   };
 }

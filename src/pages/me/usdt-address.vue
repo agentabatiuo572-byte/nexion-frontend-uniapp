@@ -398,7 +398,7 @@ const stateDesc = computed(() => {
 
 // Paused: another open network → back to the network page; none → the bank channel (with the home's context), or support
 // when that is off too.
-const { bankHidden } = useBankChannelHidden();
+const { bankHidden } = useBankChannelHidden("pages/me/usdt-address");
 const barAction = computed<{ label: string; run: () => void } | null>(() => {
   if (addrState.value === "paused") {
     if (otherNetworkOpen.value) return { label: t.value.topupFlow.otherNet, run: () => navBack(networkPageHref.value) };

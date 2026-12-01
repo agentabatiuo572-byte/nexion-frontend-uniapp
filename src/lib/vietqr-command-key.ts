@@ -7,10 +7,12 @@ export interface VietQrCommandIdentity {
 interface PendingVietQrCommand extends VietQrCommandIdentity {
   key: string;
   intentNo?: string;
+  responseIntentNo?: string;
+  replayRefusal?: string;
 }
 
 interface VietQrCommandState {
-  schema: 2;
+  schema: 3;
   clientNonce: string;
   pending: Record<string, PendingVietQrCommand>;
   generations: Record<string, number>;
@@ -61,7 +63,7 @@ function freshClientNonce(createClientNonce: () => string): string {
 }
 
 const empty = (clientNonce: string): VietQrCommandState => ({
-  schema: 2,
+  schema: 3,
   clientNonce,
   pending: {},
   generations: {},
@@ -76,6 +78,11 @@ function identityScope(identity: VietQrCommandIdentity): string {
   return JSON.stringify([accountKey, identity.action, fingerprint]);
 }
 
+function commandScope(command: PendingVietQrCommand): string {
+  const scope = identityScope(command);
+  return command.action === "CREATE" && command.intentNo ? JSON.stringify([scope, command.intentNo]) : scope;
+}
+
 function parse(value: unknown, createClientNonce: () => string): VietQrCommandState {
   const source = value && typeof value === "object"
     ? value as {
@@ -85,12 +92,13 @@ function parse(value: unknown, createClientNonce: () => string): VietQrCommandSt
         generations?: unknown;
       }
     : null;
-  if (!source || (source.schema !== 1 && source.schema !== 2) || !source.pending || !source.generations) {
+  if (!source || (source.schema !== 1 && source.schema !== 2 && source.schema !== 3) || !source.pending || !source.generations) {
     return empty(freshClientNonce(createClientNonce));
   }
   const storedNonce = typeof source.clientNonce === "string" ? source.clientNonce.trim() : "";
   const clientNonce = CLIENT_NONCE_PATTERN.test(storedNonce) ? storedNonce : freshClientNonce(createClientNonce);
   const pending: Record<string, PendingVietQrCommand> = {};
+  const movedScopes: string[] = [];
   for (const [scope, raw] of Object.entries(source.pending as Record<string, unknown>)) {
     const candidate = raw && typeof raw === "object" ? raw as Partial<PendingVietQrCommand> : null;
     if (!candidate || typeof candidate.accountKey !== "string" || typeof candidate.fingerprint !== "string"
@@ -101,12 +109,20 @@ function parse(value: unknown, createClientNonce: () => string): VietQrCommandSt
       action: candidate.action,
       fingerprint: candidate.fingerprint.trim(),
       key: candidate.key,
-      ...(typeof candidate.intentNo === "string" && candidate.intentNo.trim().length <= 64
+      ...(typeof candidate.intentNo === "string" && candidate.intentNo.trim() && candidate.intentNo.trim().length <= 64
         ? { intentNo: candidate.intentNo.trim() }
         : {}),
+      ...(typeof candidate.responseIntentNo === "string" && candidate.responseIntentNo.trim()
+        && candidate.responseIntentNo.trim().length <= 64 ? { responseIntentNo: candidate.responseIntentNo.trim() } : {}),
+      ...(typeof candidate.replayRefusal === "string" ? { replayRefusal: candidate.replayRefusal } : {}),
     };
     try {
-      if (identityScope(normalized) === scope) pending[scope] = normalized;
+      const target = commandScope(normalized);
+      if (target === scope) pending[target] = normalized;
+      else if (source.schema !== 3 && identityScope(normalized) === scope) {
+        pending[target] = normalized;
+        movedScopes.push(scope);
+      }
     } catch {
       // Local persistence is untrusted input. Invalid entries are retired
       // instead of being sent as payment commands.
@@ -118,12 +134,9 @@ function parse(value: unknown, createClientNonce: () => string): VietQrCommandSt
       generations[scope] = Number(generation);
     }
   }
-  return {
-    schema: 2,
-    clientNonce,
-    pending,
-    generations,
-  };
+  const state: VietQrCommandState = { schema: 3, clientNonce, pending, generations };
+  for (const scope of movedScopes) advanceGeneration(state, scope, createClientNonce);
+  return state;
 }
 
 function hash(value: string): string {
@@ -154,10 +167,11 @@ export class VietQrCommandKeyRegistry {
     private readonly createClientNonce: () => string = defaultClientNonce,
   ) {}
 
-  hasPending(accountKey: string): boolean {
+  boundIntentNos(accountKey: string): string[] {
     const normalizedAccount = accountKey.trim().toLowerCase();
     return Object.values(parse(this.storage.read(), this.createClientNonce).pending)
-      .some(command => command.accountKey === normalizedAccount);
+      .filter(command => command.accountKey === normalizedAccount && command.intentNo)
+      .map(command => command.intentNo!);
   }
 
   readUnboundCreate(accountKey: string) {
@@ -165,10 +179,14 @@ export class VietQrCommandKeyRegistry {
     const commands = Object.values(parse(this.storage.read(), this.createClientNonce).pending)
       .filter(command => command.accountKey === normalizedAccount && command.action === "CREATE" && !command.intentNo);
     if (commands.length !== 1) return null;
-    const { key, intentNo, ...command } = commands[0];
+    const { key, intentNo, responseIntentNo, replayRefusal, ...command } = commands[0];
     const amount = Number(command.fingerprint);
     if (!Number.isFinite(amount) || amount <= 0 || amount.toFixed(6) !== command.fingerprint) return null;
-    return { command, key, amount };
+    return {
+      command, key, amount,
+      ...(responseIntentNo ? { responseIntentNo } : {}),
+      ...(replayRefusal ? { replayRefusal } : {}),
+    };
   }
 
   getOrCreate(identity: VietQrCommandIdentity): string {
@@ -194,7 +212,25 @@ export class VietQrCommandKeyRegistry {
     const state = parse(this.storage.read(), this.createClientNonce);
     const pending = state.pending[scope];
     if (!pending || pending.key !== key || !intentNo.trim()) throw new Error("VIETQR_COMMAND_KEY_MISMATCH");
-    state.pending[scope] = { ...pending, intentNo: intentNo.trim() };
+    const linked = { ...pending, intentNo: intentNo.trim() };
+    const target = commandScope(linked);
+    if (target !== scope) {
+      delete state.pending[scope];
+      advanceGeneration(state, scope, this.createClientNonce);
+    }
+    state.pending[target] = linked;
+    this.storage.write(state);
+  }
+
+  retainCreate(identity: VietQrCommandIdentity, key: string, changes: {
+    responseIntentNo?: string;
+    replayRefusal?: string;
+  }): void {
+    const scope = identityScope(identity);
+    const state = parse(this.storage.read(), this.createClientNonce);
+    const pending = state.pending[scope];
+    if (pending?.key !== key) return;
+    state.pending[scope] = { ...pending, ...changes };
     this.storage.write(state);
   }
 
@@ -215,7 +251,7 @@ export class VietQrCommandKeyRegistry {
     for (const [scope, pending] of Object.entries(state.pending)) {
       if (pending.accountKey !== normalizedAccount || pending.intentNo !== intentNo) continue;
       delete state.pending[scope];
-      advanceGeneration(state, scope, this.createClientNonce);
+      if (pending.action === "CANCEL") advanceGeneration(state, scope, this.createClientNonce);
       changed = true;
     }
     if (changed) this.storage.write(state);
@@ -229,10 +265,13 @@ const registry = new VietQrCommandKeyRegistry({
 });
 
 export const vietQrCommandKey = (identity: VietQrCommandIdentity) => registry.getOrCreate(identity);
-export const hasPendingVietQrCommand = (accountKey: string) => registry.hasPending(accountKey);
+export const boundVietQrIntentNos = (accountKey: string) => registry.boundIntentNos(accountKey);
 export const readUnboundVietQrCreate = (accountKey: string) => registry.readUnboundCreate(accountKey);
 export const bindVietQrIntent = (identity: VietQrCommandIdentity, key: string, intentNo: string) =>
   registry.bindIntent(identity, key, intentNo);
+export const retainVietQrCreate = (
+  identity: VietQrCommandIdentity, key: string, changes: { responseIntentNo?: string; replayRefusal?: string },
+) => registry.retainCreate(identity, key, changes);
 export const finishVietQrCommand = (identity: VietQrCommandIdentity, key: string) => registry.finish(identity, key);
 export const finishVietQrCommandByIntent = (accountKey: string, intentNo: string) =>
   registry.finishByIntent(accountKey, intentNo);

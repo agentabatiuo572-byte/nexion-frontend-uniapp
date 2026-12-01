@@ -46,11 +46,11 @@ export function beginVietQrReceiptPageRead<T extends { receiptNo: string }>(
 ): VietQrReceiptPageReadRequest | null {
   // Both operations advance the same cursor. Serializing them prevents a
   // late initial refresh from replacing a newer page append (or vice versa).
-  if (state.initial.status === "loading" || state.more.status === "loading") return null;
+  if (state.activeInitialRequestId !== null || state.activeMoreRequestId !== null) return null;
   if (kind === "more") {
     if (state.nextOffset === null) return null;
     state.more = { status: "loading", error: "" };
-  } else {
+  } else if (state.initial.status === "idle") {
     state.initial = { status: "loading", error: "" };
   }
 
@@ -75,6 +75,7 @@ export function succeedVietQrReceiptPageRead<T extends { receiptNo: string }>(
   if (request.kind === "initial") {
     state.items = [...items];
     state.initial = { status: "ready", error: "" };
+    state.more = { status: "idle", error: "" };
     state.activeInitialRequestId = null;
   } else {
     state.items = appendByReceiptNo(state.items, items);
@@ -113,7 +114,7 @@ export function invalidateVietQrReceiptPageReads<T extends { receiptNo: string }
   if (state.more.status === "loading") state.more = { status: "idle", error: "" };
 }
 
-function isCurrentVietQrReceiptPageRead<T extends { receiptNo: string }>(
+export function isCurrentVietQrReceiptPageRead<T extends { receiptNo: string }>(
   state: VietQrReceiptPageState<T>,
   request: VietQrReceiptPageReadRequest,
 ): boolean {
