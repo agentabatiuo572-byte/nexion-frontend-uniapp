@@ -21,10 +21,10 @@
     <!-- The order read failed: it blocks this page's action, so the reason stays in place; recovery is automatic, no button (03 §3.5.2). -->
     <view v-else-if="view === 'order-error'" class="out-card out-state" role="status">
       <view class="out-state__ic is-warn" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg></view>
-      <!-- B08: the original order's data is refused: that result and its next step, a recognised region rule as its own line;
-           the way back to the original order is the bar's 返回订单 (04 §4.0). -->
-      <text class="out-state__t">{{ originalOrderDenied ? orderDataDeniedMessage : copy.orderErrorTitle }}</text>
-      <text v-if="!originalOrderDenied || orderDenialRegion" class="out-state__d">{{ originalOrderDenied ? orderDenialRegion : copy.orderError }}</text>
+      <!-- B08: the original order's data is refused: one line with that result and its next step (a recognised region rule
+           replaces it, as the paid head does); the way back to the original order is the bar's 返回订单 (04 §4.0). -->
+      <text class="out-state__t">{{ originalOrderDenied ? orderDenialRegion || orderDataDeniedMessage : copy.orderErrorTitle }}</text>
+      <text v-if="!originalOrderDenied" class="out-state__d">{{ copy.orderError }}</text>
     </view>
 
     <!-- The deadline has passed and the order is re-read: no transfer or pay entry, the result follows (plan C.3 截止). -->
