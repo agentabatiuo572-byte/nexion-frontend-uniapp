@@ -57,8 +57,8 @@
         :title="recoveryCopy.unavailable"
         :cta-label="t.ui.reload"
         :cta-busy="searchReading"
-        :cta-disabled="searchReloadCooling"
-        :cta-note="searchReloadCooling ? t.ui.refreshFailed : undefined"
+        :cta-disabled="searchReloadCooling && !searchReading"
+        :cta-note="searchReloadCooling && !searchReading ? t.ui.refreshFailed : undefined"
         @cta="retrySearchSources"
       />
 

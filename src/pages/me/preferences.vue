@@ -201,11 +201,12 @@ const cardStyle: CSSProperties = { boxShadow: "var(--nx-glass-edge)",
   background: "var(--nx-glass-fill)",
   overflow: "hidden",
 };
+// The note states a rule, so it is read: auxiliary ink in the note role, never the disabled ink (01 §1.1.1, 10.1 注释).
 const footerStyle: CSSProperties = {
   marginTop: "8px",
-  fontSize: "12px",
-  color: "var(--v5-ink-4)",
-  lineHeight: 1.625,
+  fontSize: "var(--ui-type-note)",
+  lineHeight: "var(--ui-type-note-lh)",
+  color: "var(--v5-ink-3)",
 };
 
 
