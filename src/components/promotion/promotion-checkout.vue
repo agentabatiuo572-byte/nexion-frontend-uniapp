@@ -678,7 +678,7 @@ const quoteSource = computed(() => {
 const quoteSourceDenied = () => quoteSource.value.access.status === 'denied';
 const quoteSourceRetryAt = () => quoteSource.value.retryNotBefore;
 
-async function loadQuote(recheckCapacity=false,foreground=false,recoverVoucherDenied=false,recoverQuoteDenied=false){
+async function loadQuote(recheckCapacity=false,foreground=false,recoverVoucherDenied=false,recoverQuoteDenied=false,reuseVoucherRead=false){
   const block=quoteBlock.value;
   if(block&&block!=='unavailable'&&!(recheckCapacity&&block==='capacity'))return;
   if(busy.value||quoteRead.value!==null||!visible.value||!current()||openedOriginal||props.orderNo||session.record.pending||session.record.order||!auth.isAuthenticated)return false;
@@ -729,7 +729,9 @@ async function loadQuote(recheckCapacity=false,foreground=false,recoverVoucherDe
       let selectedId:string|null=voucherId.value;
       let activityId=props.activityId||null;
       const readsVoucher = voucherSourceRequired();
-      if (readsVoucher && (!await voucher.refreshRemote(recoverVoucherDenied) || !readCurrent(generation))) return;
+      if (readsVoucher && (!readCurrent(generation)
+          || !(reuseVoucherRead ? voucher.remoteStatus === 'ready' : await voucher.refreshRemote(recoverVoucherDenied))
+          || !readCurrent(generation))) return;
       if(eventVoucherId){
         const available=voucher.claimedUnused.some(offer=>offer.id===eventVoucherId);
         const claimable=voucher.claimableVouchers.some(offer=>offer.id===eventVoucherId&&(!offer.claimSurfaces.length||offer.claimSurfaces.includes('store')));
@@ -905,7 +907,7 @@ async function createOrder(){
     orderRequested=true;
   });
   if (refreshVoucherQuote && current() && visible.value) {
-    await loadQuote();
+    await loadQuote(false, false, false, false, true);
     if (current() && visible.value) toast.warn(t.value.store.coTotalQuoteChanged);
   }
   if (orderRequested && current() && visible.value && session.record.order?.paymentStatus === 'PENDING') {

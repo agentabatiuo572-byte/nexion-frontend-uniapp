@@ -66,8 +66,14 @@ export function useTopupReturn() {
   const trialReturn = computed(() => sessionReady.value ? readTrialTopup(app.accountKey, trialTopupId.value) : null);
   const trialReview = ref<{ scope: string; amountUSD: number } | null>(null);
   const trialFundingReady = ref(false);
-  const trialFundingDenied = computed(() => trial.stateReadDenied
-    || (!!trialReturn.value && options.forClaim(trialReturn.value.claimNo).access.status === "denied"));
+  const trialFundingDenial = computed(() => {
+    const target = trialReturn.value;
+    if (!target) return undefined;
+    if (trial.stateAccess.status === "denied") return trial.stateAccess.cause;
+    const access = options.forClaim(target.claimNo).access;
+    return access.status === "denied" ? access.cause : undefined;
+  });
+  const trialFundingDenied = computed(() => !!trialFundingDenial.value);
   watch(trialFundingDenied, denied => {
     if (denied) {
       trialReview.value = null;
@@ -121,7 +127,7 @@ export function useTopupReturn() {
   const orderTopupLeft = computed(() => {
     const topup = orderTopup.value;
     if (!topup) return null;
-    if (trialReturn.value) return balanceKnown.value
+    if (trialReturn.value) return balanceKnown.value && trialFundingCurrent.value
       ? Math.max(0, Math.round(topup.amount * 1_000_000) - Math.round(app.user.usdtBalance * 1_000_000)) / 1_000_000 : null;
     return balanceKnown.value ? Math.max(0, topup.amount - app.user.usdtBalance) : topup.shortfall;
   });
@@ -140,9 +146,16 @@ export function useTopupReturn() {
   const creditPending = () => creditWalletPending.value?.account === app.accountKey
     && creditWalletPending.value?.epoch === app.accountBindingEpoch;
   const walletAllowed = () => app.remoteWalletAccess.status === "ready" && !creditPending();
+  const trialFundingCurrent = computed(() => {
+    const target = trialReturn.value;
+    return !!target && trialFundingReady.value && trial.authorityClaimNo === target.claimNo
+      && trial.stateAccess.status === "ready" && options.forClaim(target.claimNo).access.status === "ready" && walletAllowed();
+  });
+  const trialFundingFromLastRead = computed(() => !!trialReturn.value && !!orderTopup.value
+    && !trialFundingCurrent.value && !trialFundingDenied.value);
   const orderFunded = computed(() => !!orderTopup.value?.orderNo && !orders.remoteListDenied && walletAllowed() && topupCovered.value
     && (orderTopup.value.deadlineAt === null || topupNow.value < orderTopup.value.deadlineAt));
-  const trialFunded = computed(() => !!trialReturn.value && trialFundingReady.value && !trialFundingDenied.value && walletAllowed() && topupCovered.value);
+  const trialFunded = computed(() => trialFundingCurrent.value && topupCovered.value);
   /** A trade-in or keep-old-device purchase (no order, no trial record) once the balance covers it (B157). */
   const purchaseFunded = computed(() => !!orderTopup.value && !orderTopup.value.orderNo && !trialReturn.value && walletAllowed() && topupCovered.value);
   async function backToOrder() {
@@ -205,7 +218,7 @@ export function useTopupReturn() {
 
   return {
     load, sessionReady, trialTopupId, trialReturn, orderTopup, orderTopupLeft, shortfallPrecision, topupCovered, orderCloseLeft,
-    orderFunded, trialFunded, purchaseFunded, returningToTrial, backToOrder,
+    orderFunded, trialFunded, purchaseFunded, returningToTrial, backToOrder, trialFundingDenied, trialFundingDenial, trialFundingFromLastRead,
     /** True once 「返回继续支付」 has handed this trial return on to the checkout (the home then keeps its record on unload). */
     forwarding: () => forwardingTrialReturn,
   };

@@ -73,7 +73,7 @@ import { useTrialPurchaseCopy } from '@/i18n/trial-purchase';
 import { h5DevicePreviewStatusBarHeight } from '@/lib/device-preview';
 import CheckoutAmount from './CheckoutAmount.vue';
 // 'failed' is a server-confirmed provisioning failure (order PAID + PROVISIONING_FAILED); 'error' is only a read-back that has not succeeded yet.
-const props = defineProps<{ orderNo: string | null; state: 'activated' | 'inventory' | 'processing' | 'error' | 'failed'; paymentConfirmed: boolean; productName?: string; productImage?: string; productImages?: string[]; amount?: string | number; delivery?: OrderDeviceDelivery; inventoryFallbackDeviceId?: string; currency?: 'USD' | 'USDT'; error?: string; completeLine?: string; saved?: string | number; amountPrecision?: 'full'; amountBelowCent?: boolean; orderDenied?: boolean; voucherSettled?: boolean }>();
+const props = defineProps<{ orderNo: string | null; state: 'activated' | 'inventory' | 'processing' | 'error' | 'failed'; paymentConfirmed: boolean; productName?: string; productImage?: string; productImages?: string[]; amount?: string | number | null; delivery?: OrderDeviceDelivery; inventoryFallbackDeviceId?: string; currency?: 'USD' | 'USDT'; error?: string; completeLine?: string; saved?: string | number; amountPrecision?: 'full'; amountBelowCent?: boolean; orderDenied?: boolean; voucherSettled?: boolean }>();
 // order: 查看订单 on a provisioning failure (PRD purchase payment, line 72). A host without an order view leaves it unwired.
 const emit = defineEmits<{ (event: 'devices'): void; (event: 'support'): void; (event: 'order'): void }>();
 const app = useApp();
@@ -81,11 +81,11 @@ const locale = useLocaleStore();
 const copy = computed(() => checkoutFlowCopy(locale.code));
 const paymentCopy = computed(() => purchasePaymentCopy(locale.code));
 const trialCopy = useTrialPurchaseCopy();
-const showPaidAmount = computed(() => props.paymentConfirmed && props.amount !== undefined);
 // BUG-847 B07/D16: the payment's own receipt confirms the payment while the order's data is refused. The payment is the result
 // (success, the receipt amount below): "payment confirmed" for any paid receipt, or "covered in full by voucher" when the receipt's
 // paymentMethod is VOUCHER (nothing was charged, review F01); error carries the refused data and its next step; support is the way on.
-const deniedPaid = computed(() => !!props.orderDenied && showPaidAmount.value);
+const deniedPaid = computed(() => !!props.orderDenied && props.paymentConfirmed);
+const showPaidAmount = computed(() => props.paymentConfirmed && (deniedPaid.value || props.amount !== undefined));
 const inventoryDescription = computed(() => {
   const delivery = props.delivery;
   if (!delivery) return copy.value.inventoryHint;

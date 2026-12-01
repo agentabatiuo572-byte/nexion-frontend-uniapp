@@ -203,6 +203,7 @@ import { useMessageDrawer } from "@/store/message-drawer";
 import { formatUnreadBadge } from "@/lib/unread-badge";
 import { useRefresh } from "@/store/refresh";
 import { DIALOG_SCROLL_LOCK } from "@/composables/use-dialog-a11y";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
 import { usePageHeader } from "@/store/page-header";
 import { useFreeTrial } from "@/store/free-trial";
@@ -624,6 +625,14 @@ const pageVisible = ref(true);
 const voucherReadHost = computed(() => pageVisible.value && props.hostVisible && [
   "pages/index/index", "pages/store/store", "pages/me/me", "pages/me/rewards", "pages/me/rewards-list",
 ].includes(route.value.split("?")[0]));
+useAutoRecovery({
+  active: () => voucherReadHost.value && voucherClaimSheet.open,
+  failed: () => voucher.remoteStatus === "error" && !voucher.remoteDenial,
+  retry: voucher.retryRemoteRead,
+  retryNotBefore: voucher.retryNotBefore,
+  eventRead: true,
+  repeatMs: 30_000,
+});
 function recoverVisibleVoucher() {
   return voucherReadHost.value && voucher.remoteDenial ? voucher.refreshRemote(true) : Promise.resolve(false);
 }
