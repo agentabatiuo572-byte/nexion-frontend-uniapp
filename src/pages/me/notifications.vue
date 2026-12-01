@@ -25,7 +25,7 @@
         <template #option="{ option }"><text class="message-option-label">{{ option.label }}</text><view v-if="option.hasUnread && option.value !== 'all'" class="message-category-dot" aria-hidden="true" /></template>
       </GlassSegments>
       <scroll-view :key="section" scroll-y class="message-scroll" :scroll-top="listScrollTop" :class="{ 'message-scroll--notifications': section === 'notifications' }" :show-scrollbar="false" @scroll="onMessageScroll" @wheel="onScrollInput" @touchmove="onScrollInput" @keydown.up="onScrollInput" @keydown.down="onScrollInput" @keydown.home="onScrollInput" @keydown.end="onScrollInput" @keydown.page-up="onScrollInput" @keydown.page-down="onScrollInput">
-      <ServiceMessageList v-if="section === 'service'" :retry="serviceRecovery.retry" />
+      <ServiceMessageList v-if="section === 'service'" :retry="() => center.refreshService(true)" />
       <view v-else class="notification-feed" :class="{ 'notification-feed--failed': notifs.readFailedWithoutData, 'notification-feed--clear-bar': showClearRead }" :aria-busy="notifs.loading">
         <!-- A read this category already confirmed stays on screen while it is read again (03 §3.4); only a category never read
              successfully shows the first-load placeholder. -->
@@ -45,7 +45,7 @@
           <view v-if="expandedId === n.id" class="notification-detail"><text v-if="n.body" class="notification-body">{{ keepUnits(platformDisplayText(n.body)) }}</text><view v-if="n.ctaHref" class="nx-card-footer notification-footer"><view class="nx-card-action" role="button" tabindex="0" :aria-label="platformDisplayText(n.ctaLabel || t.me.open)" @click.stop="onTap(n)"><text>{{ platformDisplayText(n.ctaLabel || t.me.open) }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view></view></view>
           </view>
         </view>
-        <view v-if="notifs.readFailedWithoutData" data-testid="notification-error" class="message-state" role="alert"><text>{{ notifsErrorText }}</text><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="notifs.loading ? -1 : 0" :aria-disabled="notifs.loading" :aria-label="t.ui.reload" @click="notificationRecovery.retry()"><text>{{ t.ui.reload }}</text></view></view>
+        <view v-if="notifs.readFailedWithoutData" data-testid="notification-error" class="message-state" role="alert"><text>{{ notifsErrorText }}</text><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="notifs.loading ? -1 : 0" :aria-disabled="notifs.loading" :aria-label="t.ui.reload" @click="retryNotifications"><text>{{ t.ui.reload }}</text></view></view>
         <!-- First read with nothing to show yet (03 §3.4): a still date line and one card group of rows at a loaded row's size,
              on the loaded feed's own classes, so the feed does not jump when it lands; no shimmer. Screen readers still hear 加载中. -->
         <view v-if="notifsFirstReadDue && !filtered.length && !notifs.readFailedWithoutData" class="notification-skeleton" role="status" aria-live="polite" data-placeholder="notifications"><text class="nx-sr-only">{{ t.help.loadingMore }}</text>
@@ -143,7 +143,12 @@ function isCurrentIntent(intent: ReturnType<typeof captureIntent>) {
 // This category was never read successfully and has no failure: its first read is running or waits for the session to be
 // restored (BUG-838), so the feed holds the first-load placeholder; it shows no empty state it has not confirmed (03 §3.4).
 const notifsFirstReadDue = computed(() => remoteApiEnabled ? !notifs.hasRemoteSnapshot && !notifs.readError : notifs.loading);
-const notifsErrorText = computed(() => notifs.readFailedWithoutData ? t.value.notifs.loadFailed : "");
+const notifsErrorText = computed(() => {
+  if (notifs.readDenial === "unknown") return t.value.rewards.readDenied;
+  if (notifs.readDenial === "unavailable") return t.value.bankBinding.regionUnavailable;
+  if (notifs.readDenial) return t.value.geoPolicy[notifs.readDenial];
+  return notifs.readFailedWithoutData ? t.value.notifs.loadFailed : "";
+});
 // 清空已读 has its own two results, each toasted once here (IMPLEMENTATION-NOTES 提示从哪里弹); other command failures keep
 // the shared sentence, and a failed read after a clear goes to read recovery without a toast.
 watch(() => notifs.commandError, error => {
@@ -176,25 +181,38 @@ const section = computed({ get: () => center.section, set: (value: MessageSectio
   preserveSectionInH5();
 } });
 const notificationRecovery = useAutoRecovery({
-  failed: () => remoteApiEnabled && !!notifs.readError,
+  failed: () => remoteApiEnabled && notifs.readRetryable,
   retry: () => notifs.loading ? Promise.resolve() : notifs.refreshRemote(),
+  retryNotBefore: () => notifs.retryNotBefore(),
   // The fixed message feed has its own scroller outside the chassis pull surface.
   repeatMs: 30_000,
 });
-const serviceRecovery = useAutoRecovery({
-  failed: () => remoteApiEnabled && !conversations.loading && !conversations.categoryLoading
-    && (!!center.serviceReadError || conversations.managementUnavailable
-      || (app.accountKey.startsWith("user:") && !conversations.unreadAvailable)),
-  retry: () => center.refreshService(),
+function retryNotifications() {
+  if (notifs.loading || Date.now() < notifs.retryNotBefore()) return;
+  if (notifs.readRetryable) return notificationRecovery.retry();
+  return notifs.refreshRemote(undefined, undefined, true);
+}
+useAutoRecovery({
+  active: () => pageVisible.value,
+  failed: () => conversations.inboxRetryable && !conversations.loading,
+  retry: () => conversations.refresh(() => pageVisible.value),
+  retryNotBefore: conversations.inboxRetryNotBefore,
+  repeatMs: 30_000,
+});
+useAutoRecovery({
+  active: () => pageVisible.value,
+  failed: () => conversations.categoryRetryable && !conversations.categoryLoading,
+  retry: () => conversations.refreshCategories(() => pageVisible.value),
+  retryNotBefore: conversations.categoryRetryNotBefore,
   repeatMs: 30_000,
 });
 function refreshHealthyNotifications() {
-  if (remoteApiEnabled && !notifs.loading && !notifs.readError) {
-    return notifs.refreshRemote();
+  if (remoteApiEnabled && !notifs.loading && !notifs.readRetryable) {
+    return notifs.refreshRemote(undefined, undefined, true);
   }
 }
 function refreshHealthyService() {
-  if (!center.serviceReadError) return center.refreshService();
+  return center.refreshService(true);
 }
 let releaseActiveRefresh = () => {};
 function preserveSectionInH5() {
@@ -269,7 +287,7 @@ function toggle(n: Notification) {
   cancelReveal();
   if (opening && n.readAt === null) revealOpen.value = { id: n.id, generation: pageGeneration, filter: filter.value, cancelled: false };
 }
-const canManageNotifications = computed(() => section.value === "notifications" && !notifs.readFailedWithoutData);
+const canManageNotifications = computed(() => section.value === "notifications" && notifs.canWrite);
 // 清空已读 keeps its eligibility, its shown state and its execution guard apart from canManageNotifications, so 全部已读
 // stays in a category that only has unread rows (IMPLEMENTATION-NOTES 显示和状态).
 // Eligibility: the store's current category (it moves with the read, after the filter) has a loaded raw row the server
@@ -553,6 +571,12 @@ function invalidatePage() {
   releaseActiveRefresh();
   invalidatePendingIntents();
 }
+watch(() => notifs.readDenial, denial => {
+  if (!denial) return;
+  earningDetail.value = null;
+  expandedId.value = null;
+  invalidatePendingIntents();
+});
 watch(() => [app.accountKey, app.accountBindingEpoch], () => {
   // Another account (or a rebind) never inherits this row; its first read decides it.
   clearRowKept.value = false;
@@ -564,7 +588,15 @@ onShow(() => {
   if (disposed) return;
   pageVisible.value = true;
   releaseActiveRefresh();
-  releaseActiveRefresh = registerActivePageRefresh(refreshHealthyNotifications, "pages/me/notifications");
+  releaseActiveRefresh = registerActivePageRefresh(async () => {
+    if (section.value === "service") {
+      await refreshHealthyService();
+      if (conversations.inboxDenial || conversations.categoryDenial || conversations.managementDenial) throw new Error("SUPPORT_READ_UNAVAILABLE");
+      return;
+    }
+    await refreshHealthyNotifications();
+    if (notifs.readDenial) throw new Error("NOTIFICATION_READ_UNAVAILABLE");
+  }, "pages/me/notifications");
   preserveSectionInH5();
   restoreEarningReturnScroll();
 });

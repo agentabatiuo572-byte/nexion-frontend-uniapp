@@ -18,6 +18,7 @@ export function useConversationDelete() {
   onHide(close);
   onUnmounted(close);
   watch(() => app.accountBindingEpoch, close);
+  watch(() => store.inboxDenial || store.managementDenial, denied => { if (denied) close(); });
 
   async function remove(id: string) {
     if (pending.value || !store.deletionAvailable || store.deletingIds[id]) return;

@@ -26,7 +26,7 @@
       </view>
 
       <view v-if="remoteApiEnabled && !editorDisplayReady" class="mx-4" :style="emptyStateStyle" role="status" :aria-busy="goalsStore.status !== 'error'">
-        <text>{{ goalsStore.status === 'error' ? t.goals.serverUnavailable : t.goals.loading }}</text>
+        <text>{{ goalReadMessage }}</text>
         <view v-if="goalsStore.status === 'error'" class="inline-flex items-center active:opacity-80" :style="recCtaStyle" role="button" tabindex="0" :aria-label="t.ui.retry" @click="retryGoals"><text :style="[recCtaLabelStyle, { font: '600 13px/20px var(--font-v5)' }]">{{ t.ui.retry }}</text></view>
       </view>
 
@@ -87,7 +87,7 @@
       <view v-else-if="editorHasSnapshot && target > 0 && remoteApiEnabled && goalsStore.recommendationStatus === 'error'" class="mx-4" :style="recCardStyle">
         <text class="block" :style="recHeaderStyle">{{ t.goals.recHeader }}</text>
         <text class="block" :style="recReasonStyle">{{ goalsStore.recommendationError === 'GOAL_NO_ELIGIBLE_PRODUCT' ? t.goals.noEligibleProduct : t.goals.serverUnavailable }}</text>
-        <view v-if="goalsStore.recommendationError !== 'GOAL_NO_ELIGIBLE_PRODUCT'" class="inline-flex items-center active:opacity-80" :style="recCtaStyle" role="button" tabindex="0" :aria-label="t.ui.retry" @click="retryGoals">
+        <view v-if="goalsStore.recommendationError !== 'GOAL_NO_ELIGIBLE_PRODUCT'" class="inline-flex items-center active:opacity-80" :style="recCtaStyle" role="button" tabindex="0" :aria-label="t.ui.retry" @click="goalsStore.retryRecommendation">
           <text :style="[recCtaLabelStyle, { font: '600 13px/20px var(--font-v5)' }]">{{ t.ui.retry }}</text>
         </view>
       </view>
@@ -139,6 +139,9 @@ import { useGoals, type Goal } from "@/store/goals";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
 import { remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 
 const PRESET_TARGETS = [500, 1000, 5000, 10000];
 const PRESET_DEADLINES_DAYS = [30, 90, 180, 365];
@@ -160,7 +163,16 @@ const savedCustomDeadline = computed(() => restoredGoal.value && !PRESET_DEADLIN
 const editorDisplayReady = ref(!remoteApiEnabled);
 let editorEnvironmentInvalidated = false;
 watch(() => apiRuntimeConfig?.environment, () => { editorEnvironmentInvalidated = true; editorDisplayReady.value = false; editorReadEpoch += 1; }, { flush: 'sync' });
-watch(() => goalsStore.status, status => { if (status === 'error') editorDisplayReady.value = false; }, { flush: 'sync' });
+watch(() => goalsStore.status, status => {
+  if (status === "error" && !goalsStore.readRetryable) editorDisplayReady.value = false;
+}, { flush: "sync" });
+const goalReadMessage = computed(() => {
+  const denial = goalsStore.readDenied;
+  if (denial === "unknown") return t.value.rewards.readDenied;
+  if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
+  if (denial) return t.value.geoPolicy[denial];
+  return goalsStore.error ? t.value.goals.serverUnavailable : t.value.goals.loading;
+});
 const editorReadPending = ref(remoteApiEnabled && goalsStore.status !== "ready");
 const editorHasSnapshot = computed(() => !remoteApiEnabled || (!editorReadPending.value && goalsStore.status === "ready"));
 const editorBlocked = computed(() => savePending.value || !editorHasSnapshot.value || !editorDisplayReady.value);
@@ -170,6 +182,7 @@ type GoalSaveIntent = { targetUSDT: number; days: number; deadlineMs: number; id
 const retryableSaveIntents = new Map<string, GoalSaveIntent>();
 let saveEpoch = 0;
 let editorReadEpoch = 0;
+let editorWasConfirmed = false;
 let restoringEditor = false;
 let deleteFeedbackVisible = true;
 let deleteFeedbackGeneration = 0;
@@ -203,15 +216,16 @@ const recPathLine = computed(() =>
 
 const recommendationPresentation = ref<{ target: number; days: number; path: string } | null>(null);
 const recommendationWarmDisplay = computed(() => editorDisplayReady.value && recommendationPresentation.value?.target === target.value
-  && recommendationPresentation.value.days === days.value && (editorReadPending.value || goalsStore.recommendationStatus === 'loading')
+  && recommendationPresentation.value.days === days.value && (editorReadPending.value || goalsStore.recommendationStatus === 'loading' || goalsStore.recommendationRetryable)
   ? recommendationPresentation.value.path : '');
 watch(() => goalsStore.recommendationStatus, status => {
-  if (status === 'error') recommendationPresentation.value = null;
+  if (status === 'error' && !goalsStore.recommendationRetryable) recommendationPresentation.value = null;
   if (status === 'ready' && editorDisplayReady.value && goalsStore.recommendation?.purchaseRequired
     && goalsStore.recommendation.targetUsdt === target.value)
     recommendationPresentation.value = {target: target.value, days: days.value, path: recPathLine.value};
 }, {flush:'sync'});
 watch(() => [app.accountKey, app.accountBindingEpoch, t.value] as const, () => {
+  editorWasConfirmed = false;
   editorReadEpoch += 1; editorDisplayReady.value = false; recommendationPresentation.value = null;
   void refreshRemoteGoals();
 }, {flush:'sync'});
@@ -275,6 +289,7 @@ watch(() => goalsStore.accountEpoch, () => {
 
 // A same-account bind also replaces the store's pending read.
 watch(() => goalsStore.readBindingEpoch, () => {
+  editorWasConfirmed = false;
   editorDisplayReady.value = false; recommendationPresentation.value = null;
   void refreshRemoteGoals();
 }, { flush: 'sync' });
@@ -295,7 +310,7 @@ function latestActiveGoal(): Goal | undefined {
 
 if (remoteApiEnabled && goalsStore.status === "ready") restoreEditorFromGoal(latestActiveGoal());
 
-async function refreshRemoteGoals(force = false): Promise<void> {
+async function refreshRemoteGoals(force = false, recoverDenied = false): Promise<void> {
   if (!remoteApiEnabled || editorEnvironmentInvalidated) return;
   const expectedReadEpoch = ++editorReadEpoch;
   const expectedAccountEpoch = goalsStore.accountEpoch;
@@ -304,7 +319,7 @@ async function refreshRemoteGoals(force = false): Promise<void> {
   const binding = goalsStore.captureReadBinding();
   if (binding.accountKey !== String(app.accountKey).trim().toLowerCase()) { editorReadPending.value = false; return; }
   const successRevision = goalsStore.readSuccessRevision;
-  const list = force ? goalsStore.refresh() : goalsStore.ensure();
+  const list = force ? goalsStore.refresh(undefined, recoverDenied) : goalsStore.ensure();
   await list;
   if (expectedReadEpoch !== editorReadEpoch || expectedAccountEpoch !== goalsStore.accountEpoch
     || owner[0] !== app.accountKey || owner[1] !== app.accountBindingEpoch || owner[2] !== t.value
@@ -314,32 +329,50 @@ async function refreshRemoteGoals(force = false): Promise<void> {
     editorReadPending.value = false;
     return;
   }
+  const wasReady = editorWasConfirmed;
+  editorWasConfirmed = true;
   editorDisplayReady.value = true;
   const latestActive = latestActiveGoal();
-  restoreEditorFromGoal(latestActive);
+  if (!wasReady) restoreEditorFromGoal(latestActive);
   editorReadPending.value = false;
-  await goalsStore.refreshRecommendation(target.value, latestActive?.deadlineMs ?? Date.now() + days.value * ONE_DAY_MS);
+  if (!wasReady || goalsStore.recommendationStatus === "idle") {
+    await goalsStore.refreshRecommendation(target.value, latestActive?.deadlineMs ?? Date.now() + days.value * ONE_DAY_MS);
+  } else if (!goalsStore.recommendationRetryable) await goalsStore.retryRecommendation();
 }
 
 function retryGoals() {
-  void refreshRemoteGoals(true);
+  return refreshRemoteGoals(true, true);
 }
 
 onMounted(() => {
   void refreshRemoteGoals();
 });
 
+let releaseGoalRefresh = () => {};
 onShow(() => {
   deleteFeedbackVisible = true;
-  void refreshRemoteGoals();
+  releaseGoalRefresh();
+  releaseGoalRefresh = registerActivePageRefresh(async () => {
+    await retryGoals();
+    if (goalsStore.error) throw new Error("GOALS_READ_UNAVAILABLE");
+  });
+  void refreshRemoteGoals(true, true);
+});
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && deleteFeedbackVisible && goalsStore.readDenied) void retryGoals();
 });
 
 function invalidateDeleteFeedback(): void {
+  releaseGoalRefresh();
   deleteFeedbackVisible = false;
   deleteFeedbackGeneration += 1;
 }
 onHide(invalidateDeleteFeedback);
 onUnmounted(invalidateDeleteFeedback);
+useAutoRecovery({ failed: () => goalsStore.readRetryable && !editorReadPending.value,
+  retry: () => refreshRemoteGoals(true), retryNotBefore: goalsStore.readRetryNotBefore, pullManagedByPage: true });
+useAutoRecovery({ failed: () => goalsStore.recommendationRetryable && goalsStore.recommendationStatus !== "loading",
+  retry: goalsStore.retryRecommendation, retryNotBefore: goalsStore.recommendationRetryNotBefore });
 
 watch([target, days], () => {
   if (!restoringEditor && remoteApiEnabled && goalsStore.status === "ready" && target.value >= 100 && days.value > 0) {
@@ -394,7 +427,7 @@ async function onSave() {
 }
 
 async function remove(id: string) {
-  if (!deleteFeedbackVisible) return;
+  if (!deleteFeedbackVisible || editorBlocked.value) return;
   const removedGoal = goalsStore.goals.find((goal) => goal.id === id);
   const expectedAccountKey = app.accountKey;
   const expectedBindingEpoch = app.accountBindingEpoch;

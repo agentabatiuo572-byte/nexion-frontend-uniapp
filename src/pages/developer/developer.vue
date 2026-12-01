@@ -76,7 +76,7 @@
             <text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 4px">{{ latestRequestStatusDetail }}</text>
             <text v-if="requestReviewReason" class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 4px">{{ developerCopy[requestReviewReason] }}</text>
           </view>
-          <view v-if="remoteApiEnabled && latestLoadFailed" class="rounded-xl" :style="requestStatusStyle"><text>—</text></view>
+          <view v-if="remoteApiEnabled && latestLoadFailed && !latestRequest" class="rounded-xl" :style="requestStatusStyle"><text>{{ developerReadDenialLabel(latestDenial) || '—' }}</text></view>
           <view v-if="!latestLoadFailed && (requestState?.canReapply ?? true)" class="space-y-2">
             <input v-model="company" :disabled="!canSubmitAccessRequest" :maxlength="120" :placeholder="t.developer.formCompany" :style="formInputStyle" placeholder-class="nx-dev-ph"
               :aria-label="t.developer.formCompany" :aria-invalid="accessIssue === ISSUE_COMPANY ? 'true' : 'false'"
@@ -136,7 +136,7 @@
             <view v-if="resourcesNotReleased" class="rounded-xl" :style="requestStatusStyle">
               <text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.apiCapabilityUnavailable }}</text>
             </view>
-            <view v-else-if="resourcesLoadFailed" class="rounded-xl" :style="requestStatusStyle"><text>—</text></view>
+            <view v-else-if="resourcesLoadFailed && !resourcesReady" class="rounded-xl" :style="requestStatusStyle"><text>{{ developerReadDenialLabel(resourcesDenial) || '—' }}</text></view>
             <view v-for="item in (resourcesReady ? apiKeys : [])" :key="item.id" class="flex items-center" :style="resourceRowStyle">
               <view class="flex-1"><text class="block" style="font-size: 13px; font-weight: 600">{{ item.name }}</text><text class="block font-mono-tabular" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 3px">{{ item.prefix }}••••{{ item.last4 }} · {{ item.status }}</text></view>
               <view v-if="item.status === 'ACTIVE'" class="rounded-lg" :style="resourceActionStyle(dangerBtnStyle, `revoke-key:${item.id}`)" role="button" tabindex="0" @click="revokeApiKey(item.id)"><text style="font-size: 12px">{{ t.developer.revoke }}</text></view>
@@ -160,7 +160,7 @@
             <view v-if="resourcesNotReleased" class="rounded-xl" :style="requestStatusStyle">
               <text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.apiCapabilityUnavailable }}</text>
             </view>
-            <view v-else-if="resourcesLoadFailed" class="rounded-xl" :style="requestStatusStyle"><text>—</text></view>
+            <view v-else-if="resourcesLoadFailed && !resourcesReady" class="rounded-xl" :style="requestStatusStyle"><text>{{ developerReadDenialLabel(resourcesDenial) || '—' }}</text></view>
             <view v-for="item in (resourcesReady ? webhooks : [])" :key="item.id" :style="resourceRowStyle">
               <view style="display: flex; flex-direction: column; gap: 8px">
                 <view class="min-w-0" style="overflow-wrap: break-word"><text class="block" style="font-size: 13px; font-weight: 600">{{ item.name }}</text><text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 3px">{{ item.url }} · {{ item.deliveryStatus }}</text></view>
@@ -215,7 +215,11 @@ import { createDeveloperDocsApi, type DeveloperDocs } from "@/api/developer-docs
 import { useLocaleStore } from "@/store/locale";
 import { validateDeveloperAccess, validateDeveloperWebhook, type DeveloperFormIssue } from "./developer-form-validation";
 import { developerAccessReviewReasonKey, developerAccessState, isDeveloperApprovalRequired, isDeveloperCapabilityUnavailable, isDeveloperDocsNotReleased, type DeveloperAccessCopyKey } from "./developer-access-state";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 
 type Tab = "overview" | "docs" | "keys" | "webhooks";
 
@@ -245,6 +249,10 @@ const submitting = ref(false);
 const latestRequest = ref<DeveloperAccessReceipt | null>(null);
 const latestLoadFailed = ref(false);
 const latestLoading = ref(false);
+const latestRetryable = ref(false);
+type DeveloperReadDenial = GeoPolicyErrorKind | "unknown" | null;
+const latestDenial = ref<DeveloperReadDenial>(null);
+const latestRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/app/developer/access-requests/latest") ?? 0;
 const apiKeys = ref<DeveloperApiKey[]>([]);
 const webhooks = ref<DeveloperWebhook[]>([]);
 const webhookDeliveries = ref<Record<number, DeveloperWebhookDelivery[]>>({});
@@ -253,7 +261,20 @@ const resourcesReady = ref(false);
 const resourcesLoadFailed = ref(false);
 const resourcesApprovalRequired = ref(false);
 const resourcesNotReleased = ref(false);
-const canManageResources = computed(() => resourcesReady.value && !resourcesLoading.value && !resourcesApprovalRequired.value && !resourcesNotReleased.value);
+const resourcesDenial = ref<DeveloperReadDenial>(null);
+const resourcesRetryable = ref(false);
+const resourcesRetryNotBefore = () => Math.max(apiClient.readCooldownUntil?.("/api/app/developer/api-keys") ?? 0,
+  apiClient.readCooldownUntil?.("/api/app/developer/webhooks") ?? 0);
+const deliveriesRetryAt = new Map<number, number>();
+const deliveryDenials = new Set<number>();
+const canManageResources = computed(() => resourcesReady.value && !resourcesLoading.value && !resourcesLoadFailed.value
+  && !resourcesApprovalRequired.value && !resourcesNotReleased.value);
+function developerReadDenialLabel(denial: DeveloperReadDenial): string {
+  if (!denial) return "";
+  if (denial === "unknown") return t.value.rewards.readDenied;
+  if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
+  return t.value.geoPolicy[denial];
+}
 const resourceBusyKeys = ref(new Set<string>());
 const resourceIntentKeys = new Map<string, string>();
 const webhookName = ref("");
@@ -431,6 +452,10 @@ function resetResourceScope(): void {
   resourcesLoadFailed.value = false;
   resourcesApprovalRequired.value = false;
   resourcesNotReleased.value = false;
+  resourcesDenial.value = null;
+  resourcesRetryable.value = false;
+  deliveriesRetryAt.clear();
+  deliveryDenials.clear();
   resourceBusyKeys.value = new Set();
   resourceIntentKeys.clear();
   rotationRecovery.value = {};
@@ -513,13 +538,14 @@ async function submitRequest() {
   email.value = "";
   useCase.value = "";
 }
-function loadLatestRequest(): Promise<void> {
-  if (!remoteApiEnabled || developerEnvironmentInvalidated) return Promise.resolve();
+function loadLatestRequest(recoverDenied = false): Promise<boolean> {
+  if (!remoteApiEnabled || developerEnvironmentInvalidated || !protectedReadReady(app.accountKey)
+    || submitting.value || (latestDenial.value && !recoverDenied)
+    || Date.now() < latestRetryNotBefore()) return Promise.resolve(false);
   const accountKey = String(app.accountKey);
   const accountScope = captureAccountScope();
   const runScope = captureRuntimeRevision();
   const generation = ++requestGeneration;
-  latestLoadFailed.value = false;
   latestLoading.value = true;
   const current = () => generation === requestGeneration && accountKey === String(app.accountKey)
     && isCurrentAccountScope(accountScope) && isCurrentRuntimeRevision(runScope);
@@ -527,48 +553,75 @@ function loadLatestRequest(): Promise<void> {
     if (current()) {
       latestRequest.value = value;
       latestLoadFailed.value = false;
+      latestDenial.value = null;
+      latestRetryable.value = false;
       if (requestKey && value?.idempotencyKey === requestKey) {
         requestKey = null;
       }
     }
-  }).catch(() => {
-    if (current()) { latestRequest.value = null; latestLoadFailed.value = true; }
-    else if (generation === requestGeneration) { latestRequest.value = null; latestLoadFailed.value = false; }
+    return current();
+  }).catch(cause => {
+    if (current()) {
+      latestLoadFailed.value = true;
+      if (isReadAuthorizationDenial(cause)) latestDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
+      latestRetryable.value = !latestDenial.value && isTransientReadFailure(cause);
+      if (!latestRetryable.value) latestRequest.value = null;
+    }
+    return false;
   }).finally(() => { if (current()) latestLoading.value = false; });
 }
-async function loadResources(fence = resourceFence()) {
-  if (!remoteApiEnabled || developerEnvironmentInvalidated || !resourceFenceCurrent(fence)) return;
+async function loadResources(fence = resourceFence(), recoverDenied = false) {
+  if (!remoteApiEnabled || developerEnvironmentInvalidated || !protectedReadReady(app.accountKey)
+    || !resourceFenceCurrent(fence) || (resourcesDenial.value && !recoverDenied)
+    || Date.now() < resourcesRetryNotBefore()) return false;
   // A mutation must start a fresh read even if an older list request is pending.
   const readVersion = ++resourceReadVersion;
   const current = () => resourceFenceCurrent(fence) && readVersion === resourceReadVersion;
   setResourceBusy("load", true);
   resourcesLoading.value = true;
-  resourcesLoadFailed.value = false;
   try {
-    const [keys, hooks] = await Promise.all([developerResourcesApi.listKeys(), developerResourcesApi.listWebhooks()]);
-    if (!current()) return;
+    const [keyResult, hookResult] = await Promise.allSettled([developerResourcesApi.listKeys(), developerResourcesApi.listWebhooks()]);
+    if (!current()) return false;
+    if (keyResult.status === "rejected" || hookResult.status === "rejected") {
+      const failures = [keyResult, hookResult].flatMap(result => result.status === "rejected" ? [result.reason] : []);
+      throw failures.find(isDeveloperApprovalRequired) ?? failures.find(isReadAuthorizationDenial)
+        ?? failures.find(isDeveloperCapabilityUnavailable) ?? failures[0];
+    }
+    const keys = keyResult.value;
+    const hooks = hookResult.value;
     apiKeys.value = keys.map(({ secret: _secret, ...key }) => key);
     webhooks.value = hooks.map(({ secret: _secret, ...hook }) => hook);
     refreshRotationRecovery(hooks);
     resourcesLoadFailed.value = false;
     resourcesApprovalRequired.value = false;
     resourcesNotReleased.value = false;
+    resourcesDenial.value = null;
+    resourcesRetryable.value = false;
     resourcesReady.value = true;
+    return true;
   } catch (cause) {
     if (current()) {
-      resourcesReady.value = false;
+      if (isReadAuthorizationDenial(cause)) resourcesDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
+      if (resourcesDenial.value && !isReadAuthorizationDenial(cause)) return false;
       resourcesApprovalRequired.value = isDeveloperApprovalRequired(cause);
       // A capability the server has not deployed (503 DEVELOPER_*) is a product
       // state, not a failed load: it must not render as a retryable error next
       // to the not-released copy.
       resourcesNotReleased.value = isDeveloperCapabilityUnavailable(cause);
       resourcesLoadFailed.value = !resourcesApprovalRequired.value && !resourcesNotReleased.value;
-      apiKeys.value = [];
-      webhooks.value = [];
-      webhookDeliveries.value = {};
-      if ((cause instanceof ApiError && (cause.status === 401 || cause.status === 403))
-        || resourcesApprovalRequired.value || resourcesNotReleased.value) newWebhookSecret.value = null;
+      resourcesRetryable.value = resourcesLoadFailed.value && isTransientReadFailure(cause);
+      if (!resourcesRetryable.value) {
+        resourcesReady.value = false;
+        apiKeys.value = [];
+        webhooks.value = [];
+        webhookDeliveries.value = {};
+      }
+      if (resourcesDenial.value || resourcesApprovalRequired.value || resourcesNotReleased.value) {
+        newWebhookSecret.value = null;
+        clearDeveloperConfirms();
+      }
     }
+    return false;
   } finally {
     if (current()) {
       resourcesLoading.value = false;
@@ -624,14 +677,26 @@ async function loadWebhookDeliveries(item: DeveloperWebhook) {
   if (!canManageResources.value) return;
   const intent = `deliveries-webhook:${item.id}`;
   if (resourceBusy(intent)) return;
+  if (Date.now() < (deliveriesRetryAt.get(item.id) ?? 0)) {
+    toast.warn(t.value.developer.resourceActionFailed);
+    return;
+  }
   const fence = resourceFence();
   setResourceBusy(intent, true);
   try {
     const deliveries = await developerResourcesApi.listWebhookDeliveries(item.id);
-    if (!resourceFenceCurrent(fence)) return;
+    if (!resourceFenceCurrent(fence) || resourcesDenial.value) return;
+    deliveriesRetryAt.delete(item.id);
+    deliveryDenials.delete(item.id);
     webhookDeliveries.value = { ...webhookDeliveries.value, [item.id]: deliveries };
-  } catch {
-    if (resourceFenceCurrent(fence)) toast.warn(t.value.developer.resourceActionFailed);
+  } catch (cause) {
+    if (!resourceFenceCurrent(fence) || resourcesDenial.value) return;
+    if (isHttpReadRateLimit(cause)) deliveriesRetryAt.set(item.id, Date.now() + (cause.retryAfterMs ?? 30_000));
+    if (isReadAuthorizationDenial(cause)) {
+      deliveryDenials.add(item.id);
+      delete webhookDeliveries.value[item.id];
+      toast.warn(developerReadDenialLabel(geoPolicyErrorKind(cause) ?? "unknown"));
+    } else if (!deliveryDenials.has(item.id)) toast.warn(t.value.developer.resourceActionFailed);
   } finally {
     if (resourceFenceCurrent(fence)) setResourceBusy(intent, false);
   }
@@ -810,21 +875,33 @@ const unsubscribeDeveloperRuntime = subscribeRuntimeRevision(() => {
   void loadResources();
   void loadDocs();
 });
+let releaseDeveloperRefresh = () => {};
+async function recheckDeveloperReads() {
+  const results = await Promise.all([
+    latestRetryable.value ? true : loadLatestRequest(true),
+    resourcesRetryable.value ? true : loadResources(resourceFence(), true),
+  ]);
+  if (results.includes(false)) throw new Error("DEVELOPER_READ_UNAVAILABLE");
+}
 onShow(() => {
   developerPageVisible = true;
-  loadLatestRequest();
-  void loadResources();
+  releaseDeveloperRefresh();
+  releaseDeveloperRefresh = registerActivePageRefresh(recheckDeveloperReads);
+  void recheckDeveloperReads().catch(() => {});
   void loadDocs();
+});
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && developerPageVisible) void recheckDeveloperReads().catch(() => {});
 });
 onHide(() => {
   developerPageVisible = false;
+  releaseDeveloperRefresh();
   clearDeveloperConfirms();
   requestGeneration += 1;
-  latestLoadFailed.value = false;
-  latestLoading.value = true;
+  latestLoading.value = false;
   resourceGeneration += 1;
   resourceReadVersion += 1;
-  resourcesLoading.value = true;
+  resourcesLoading.value = false;
   newWebhookSecret.value = null;
   resourceBusyKeys.value = new Set();
   resourceIntentKeys.clear();
@@ -832,6 +909,7 @@ onHide(() => {
 });
 onUnmounted(() => {
   developerPageVisible = false;
+  releaseDeveloperRefresh();
   unsubscribeDeveloperRuntime();
   clearDeveloperConfirms();
   requestGeneration += 1;
@@ -845,6 +923,7 @@ watch([() => String(app.accountKey), () => app.accountBindingEpoch], () => {
   submitting.value = false;
   latestRequest.value = null;
   latestLoadFailed.value = false;
+  latestDeniedReset();
   resetDocsScope();
   loadLatestRequest();
   resetResourceScope();
@@ -1028,9 +1107,15 @@ const smallBtnStyle: CSSProperties = {
 };
 
 import GlassSegments from "@/components/glass-segments.vue";
-useAutoRecovery({ failed: () => remoteApiEnabled && latestLoadFailed.value && !latestLoading.value, retry: loadLatestRequest });
+function latestDeniedReset() {
+  latestDenial.value = null;
+  latestRetryable.value = false;
+}
+useAutoRecovery({ failed: () => remoteApiEnabled && latestRetryable.value && !latestLoading.value,
+  retry: loadLatestRequest, retryNotBefore: latestRetryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && docsLoadFailed.value, retry: loadDocs });
-useAutoRecovery({ failed: () => remoteApiEnabled && resourcesLoadFailed.value && !resourcesLoading.value, retry: () => loadResources() });
+useAutoRecovery({ failed: () => remoteApiEnabled && resourcesRetryable.value && !resourcesLoading.value,
+  retry: () => loadResources(), retryNotBefore: resourcesRetryNotBefore });
 </script>
 
 <style scoped>

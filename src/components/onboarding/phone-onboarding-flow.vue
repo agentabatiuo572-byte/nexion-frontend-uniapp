@@ -165,6 +165,9 @@ import { calibrationBelongsTo, createPhoneCalibrationFlow } from "@/lib/phone-ca
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import type { RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { ApiError } from "@/api/errors";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { phoneActivationFeedback, confirmedPhoneActivationRejection } from "@/lib/phone-activation-feedback";
 import { confirmDeferredPhoneActivation, syncDeferredPhoneActivation } from "@/lib/defer-phone-activation";
 import { isCurrentOnboardingCalibrationScope, type OnboardingCalibrationScope } from "@/lib/onboarding-calibration-scope";
@@ -210,7 +213,20 @@ const phase = ref<Phase>(isEstimate.value ? "calibrating" : "intro");
 const failedAction = ref<FailedAction>("calibration");
 const failureCode = ref("");
 const activationOutcome = ref<"idle" | "preflight-unconfirmed" | "unconfirmed" | "active">("idle");
-const canDefer = computed(() => activationOutcome.value !== "unconfirmed" && activationOutcome.value !== "active"
+type PhoneRead = "calibration" | "receipt" | "eligibility" | "binding";
+const phoneReads = ref<Partial<Record<PhoneRead, { retryAt: number; denied: GeoPolicyErrorKind | "unknown" | null; retryable: boolean }>>>({});
+const phoneReadDenial = computed(() => Object.values(phoneReads.value).find(state => state?.denied)?.denied ?? null);
+const phoneReadDeniedLabel = computed(() => {
+  const denial = phoneReadDenial.value;
+  if (denial === "unknown") return t.value.rewards.readDenied;
+  if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
+  return denial ? t.value.geoPolicy[denial] : "";
+});
+const phoneRetryAt = (...sources: PhoneRead[]) => Math.max(0, ...sources.map(source => phoneReads.value[source]?.retryAt ?? 0));
+const phoneReadAvailable = (source: PhoneRead, recoverDenied = false) =>
+  Date.now() >= phoneRetryAt(source) && (recoverDenied || !phoneReads.value[source]?.denied);
+const canDefer = computed(() => !phoneReadDenial.value && !phoneReads.value.binding?.retryable && !resultReadRecovering.value
+  && activationOutcome.value !== "unconfirmed" && activationOutcome.value !== "active"
   && deferOutcome.value !== "unknown" && !deferSyncPending.value && !currentPhoneActive.value && canonical.value?.activationStatus !== "ACTIVE"
   && (phase.value !== "result" || iosPhone || inFlight.value === "defer"
     || deferCalibrationRetry.value));
@@ -241,6 +257,34 @@ function scopeIsCurrent(scope: RequestScope): boolean {
 function acceptCurrentCanonical(scope: RequestScope, result: OnboardingCalibration): boolean {
   return scopeIsCurrent(scope) && calibrationBelongsTo(result, accountKey(), getDeviceId());
 }
+
+function rejectPhoneRead(source: PhoneRead, cause: unknown) {
+  const denied = isReadAuthorizationDenial(cause)
+    ? geoPolicyErrorKind(cause) ?? "unknown"
+    : phoneReads.value[source]?.denied ?? null;
+  phoneReads.value[source] = { denied, retryAt: readRateLimitDeadline(cause), retryable: !denied && isTransientReadFailure(cause) };
+  if (!denied) return;
+  if (source === "calibration") {
+    canonical.value = null;
+    currentPhoneActive.value = false;
+  }
+  if (source === "receipt") receiptNotFound.value = false;
+  replacementSource.value = null;
+  useUI().clearConfirmsBy(confirmOwner);
+  phase.value = "error";
+}
+
+async function readPhoneSource<T>(source: PhoneRead, read: () => Promise<T>): Promise<T> {
+  const scope = currentScope();
+  try {
+    const snapshot = await read();
+    if (scopeIsCurrent(scope)) delete phoneReads.value[source];
+    return snapshot;
+  } catch (cause) {
+    if (scopeIsCurrent(scope)) rejectPhoneRead(source, cause);
+    throw cause;
+  }
+}
 const authenticatedAccountKey = computed(() => auth.isAuthenticated ? accountKey() : "");
 const confirmOwner = `phone-activation-${Date.now()}-${Math.random()}`;
 watch(authenticatedAccountKey, (next, previous) => {
@@ -266,6 +310,7 @@ watch(authenticatedAccountKey, (next, previous) => {
   currentPhoneActive.value = false;
   activationIntent = null;
   activationOutcome.value = "idle"; activationCompleted = false;
+  phoneReads.value = {};
   receiptNotFound.value = false;
   resultReadRecovering.value = false;
   calibrationWritePending.value = false;
@@ -360,6 +405,7 @@ async function openFlow() {
   if (!nativePhoneAvailable) return;
   const options = calibrationOptions();
   try {
+    if (phoneReadDenial.value) { await recheckPhoneReads(); return; }
     if (restorePhoneWrite(options)) return;
     if (loginCheckNeeded.value) {
       motionRun.value += 1;
@@ -403,12 +449,12 @@ function beginCalibrationScan() {
   scanState.value = { kind: "scan" };
 }
 
-async function startCalibration({ force = false, resend = false, preflight }: {
+async function startCalibration({ force = false, resend = false }: {
   force?: boolean;
   resend?: boolean;
-  preflight?: { current: OnboardingCalibration | null; active: boolean };
 } = {}) {
-  if (isEstimate.value || !nativePhoneAvailable || !pageVisible.value || calibrationBusy.value || activationBusy.value
+  if (isEstimate.value || !nativePhoneAvailable || !pageVisible.value || phoneReadDenial.value || !phoneReadAvailable("calibration")
+      || calibrationBusy.value || activationBusy.value
       || activationOutcome.value !== "idle" || deferOutcome.value === "unknown" || deferSyncPending.value) return;
   if (loginCheckNeeded.value) { void openFlow(); return; }
   calibrationBusy.value = true;
@@ -423,16 +469,16 @@ async function startCalibration({ force = false, resend = false, preflight }: {
   recalibrationRequested ||= force || isRecal.value || canonical.value?.activationStatus === "DEFERRED";
   try {
     if (!resend && restorePhoneWrite(options)) return;
-    currentPhoneActive.value = false;
-    canonical.value = null;
     readOnlyWait.value = isLogin && !recalibrationRequested && !resend;
     phase.value = "calibrating";
     if (!readOnlyWait.value) beginCalibrationScan();
     let current: OnboardingCalibration | null;
     let active: boolean;
     try {
-      current = preflight ? preflight.current : await calibrationFlow.read(options);
-      active = preflight ? preflight.active : !!current && await readCurrentPhoneActive(current);
+      [current, active] = await readPhoneSource("calibration", async () => {
+        const result = await calibrationFlow.read(options);
+        return [result, !!result && await readCurrentPhoneActive(result)] as const;
+      });
       if (!options.isCurrent()) return;
     } catch {
       if (!options.isCurrent()) return;
@@ -440,7 +486,10 @@ async function startCalibration({ force = false, resend = false, preflight }: {
       if (!options.isCurrent()) return;
       calibrationReadback.reset();
       readOnlyWait.value = true;
-      if (!resend) resultReadRecovering.value = true;
+      if (!resend && !phoneReadDenial.value) {
+        resultReadRecovering.value = true;
+        if (canonical.value) phase.value = "result";
+      }
       return;
     }
     let result = resend ? calibrationFlow.reconcile(current) : current && (active || !recalibrationRequested) ? current : null;
@@ -480,27 +529,34 @@ async function startCalibration({ force = false, resend = false, preflight }: {
   }
 }
 
-async function recoverCalibration() {
+async function recoverCalibration(recoverDenied = false) {
+  if (!phoneReadAvailable("calibration", recoverDenied)) return;
   const options = calibrationOptions();
   const pending = calibrationWritePending.value;
   try {
-    const current = await calibrationFlow.read(options);
+    const { current, active } = await readPhoneSource("calibration", async () => {
+      const current = await calibrationFlow.read(options);
+      return { current, active: !!current && await readCurrentPhoneActive(current) };
+    });
     if (!options.isCurrent()) return;
     const result = pending ? calibrationFlow.reconcile(current) : current;
     if (pending && !result) { calibrationReadback.observe(); return; }
-    const active = result ? await readCurrentPhoneActive(result) : false;
-    if (!options.isCurrent()) return;
     if (!pending && recalibrationRequested && !active) {
       calibrationReadback.reset();
-      await startCalibration({ preflight: { current, active } });
+      resultReadRecovering.value = false;
+      canonical.value = current;
+      currentPhoneActive.value = false;
+      phase.value = "intro";
       return;
     }
     recalibrationRequested = false;
     if (result && (pending || active || !isRecal.value)) {
       await acceptCalibration(result, options, active);
     } else if (isEstimate.value) {
+      canonical.value = null;
       goToCalibration();
     } else {
+      canonical.value = null;
       phase.value = "intro";
     }
     if (!options.isCurrent()) return;
@@ -510,7 +566,7 @@ async function recoverCalibration() {
   } catch (cause) {
     if (!options.isCurrent()) return;
     calibrationReadback.reset();
-    if (!calibrationFlow.hasPendingWrite()) {
+    if (!calibrationFlow.hasPendingWrite() && !phoneReadDenial.value) {
       calibrationWritePending.value = false;
       resultReadRecovering.value = true;
     }
@@ -572,14 +628,14 @@ const deferNeedsCalibration = ref(false);
 const deferCalibrationRetry = computed(() => deferOutcome.value === "rejected" && deferNeedsCalibration.value);
 let leaveAfterDeferral = false;
 
-const calibrationResendAvailable = computed(() => calibrationWritePending.value && calibrationReadback.resendAvailable.value);
-const deferResendAvailable = computed(() => deferOutcome.value === "unknown" && deferReadback.resendAvailable.value && !activationBusy.value);
+const calibrationResendAvailable = computed(() => !phoneReadDenial.value && calibrationWritePending.value && calibrationReadback.resendAvailable.value);
+const deferResendAvailable = computed(() => !phoneReadDenial.value && deferOutcome.value === "unknown" && deferReadback.resendAvailable.value && !activationBusy.value);
 
 const resultRecovery = useAutoRecovery({
-  failed: () => !calibrationBusy.value && readOnlyWait.value && (resultReadRecovering.value || calibrationWritePending.value),
+  failed: () => !phoneReadDenial.value && !calibrationBusy.value && readOnlyWait.value && (resultReadRecovering.value || calibrationWritePending.value),
   active: () => nativePhoneAvailable && pageVisible.value,
   retry: recoverCalibration,
-  retryNotBefore: calibrationReadback.notBefore,
+  retryNotBefore: () => Math.max(calibrationReadback.notBefore(), phoneRetryAt("calibration")),
   repeatMs: 30_000,
 });
 
@@ -617,6 +673,7 @@ type Head = { tone: "success" | "warning" | "neutral" | "danger"; icon: HeadIcon
 const head = computed<Head>(() => {
   const o = t.value.onboarding;
   if (!nativePhoneAvailable) return { tone: "neutral", icon: "alert", title: o.nonNativeTitle };
+  if (phoneReadDeniedLabel.value) return { tone: "warning", icon: "alert", title: phoneReadDeniedLabel.value };
   if (canonical.value?.activationStatus === "DEFERRED") return { tone: "neutral", icon: "return", title: o.activationDeferredTitle, body: o.activationLaterBody };
   if (activationOutcome.value === "active") return { tone: "success", icon: "check", title: o.phoneActivationSyncTitle, body: o.phoneActivationSync };
   if (activationOutcome.value === "unconfirmed") return receiptNotFound.value
@@ -659,6 +716,7 @@ const bar = computed<Bar>(() => {
   const main = (label: string, run: BarButton["run"], arrow = false): BarButton => ({ label, run, arrow, off: busy, busy: inFlight.value === "activate" });
   const pair = (primary: BarButton): Bar => { const secondary = later(); return secondary ? { kind: "tray", primary, secondary } : { kind: "float", primary }; };
   if (!nativePhoneAvailable) return { kind: "float", primary: { label: t.value.login.back, run: leave, glass: true } };
+  if (phoneReadDenial.value) return { kind: "float", primary: { label: t.value.login.back, run: leave, glass: true } };
   // A write the server never confirmed, after three read-backs: the user may send the same command again (03 §3.5.2).
   const deferResending = inFlight.value === "defer" && deferOutcome.value === "unknown";
   if (deferResendAvailable.value || deferResending) return {
@@ -895,30 +953,39 @@ type ActivationReadOutcome =
   | { kind: "pending" | "unconfirmed" | "not-found" };
 
 /** Only a fresh, successful null receipt paired with a scoped non-ACTIVE phone authorizes replay. */
-async function readActivationOutcome(command: ActivationIntent, scope: RequestScope): Promise<ActivationReadOutcome> {
-  let receipt;
+async function readActivationOutcome(command: ActivationIntent, scope: RequestScope, recoverDenied = false): Promise<ActivationReadOutcome> {
+  if (!phoneReadAvailable("receipt", recoverDenied) || !phoneReadAvailable("calibration", recoverDenied)) return { kind: "unconfirmed" };
+  let receipt: Awaited<ReturnType<typeof onboardingCalibrationApi.activationReceipt>> | undefined;
   try {
-    receipt = await onboardingCalibrationApi.activationReceipt(command.idempotencyKey);
-  } catch { /* The current phone facts can still confirm activation. */ }
+    receipt = await readPhoneSource("receipt", () => onboardingCalibrationApi.activationReceipt(command.idempotencyKey));
+  } catch {
+    if (phoneReads.value.receipt?.denied || phoneReads.value.receipt?.retryAt) return { kind: "unconfirmed" };
+  }
   if (!scopeIsCurrent(scope)) return { kind: "unconfirmed" };
   if (receipt?.status === "PENDING") return { kind: "pending" };
 
   let calibration: OnboardingCalibration | null = null;
   try {
     if (receipt?.status === "SUCCEEDED") {
-      if (!acceptCurrentCanonical(scope, receipt.result)) return { kind: "unconfirmed" };
-      const active = await readCurrentPhoneActive(receipt.result);
-      if (active) return { kind: "active", result: receipt.result };
-      const current = await calibrationFlow.read({ ...calibrationOptions(scope), deviceId: command.deviceId });
+      const activated = receipt.result;
+      if (!acceptCurrentCanonical(scope, activated)) return { kind: "unconfirmed" };
+      const active = await readPhoneSource("calibration", () => readCurrentPhoneActive(activated));
+      if (active) return { kind: "active", result: activated };
+      const current = await readPhoneSource("calibration", () => calibrationFlow.read({ ...calibrationOptions(scope), deviceId: command.deviceId }));
       return { kind: "completed-inactive", result: current };
     }
-    const result = await calibrationFlow.read({ ...calibrationOptions(scope), deviceId: command.deviceId });
-    if (result && await readCurrentPhoneActive(result)) return { kind: "active", result };
+    const { result, active } = await readPhoneSource("calibration", async () => {
+      const result = await calibrationFlow.read({ ...calibrationOptions(scope), deviceId: command.deviceId });
+      return { result, active: !!result && await readCurrentPhoneActive(result) };
+    });
+    if (result && active) return { kind: "active", result };
     if (receipt === null && result) return { kind: "not-found" };
     if (result?.activationStatus === "CALIBRATED" && result.calibrationAvailable && result.calibrationStatus === "MATCHED") {
       calibration = result;
     }
-  } catch { /* A failed result read cannot authorize replay. */ }
+  } catch {
+    if (phoneReads.value.calibration?.denied) return { kind: "unconfirmed" };
+  }
   return receipt?.status === "FAILED" ? { kind: "rejected", reason: receipt.reason, calibration } : { kind: "unconfirmed" };
 }
 
@@ -972,16 +1039,17 @@ async function applyActivationRead(outcome: ActivationReadOutcome, scope: Reques
 }
 
 let activationRead: Promise<void> | null = null;
-function recoverActivation(): Promise<void> {
+function recoverActivation(recoverDenied = false): Promise<void> {
   if (activationRead) return activationRead;
   const command = activationIntent;
-  if (!pageVisible.value || activationBusy.value || activationOutcome.value !== "unconfirmed" || !command) return Promise.resolve();
+  if (!pageVisible.value || activationBusy.value || activationOutcome.value !== "unconfirmed" || !command
+    || (!recoverDenied && phoneReadDenial.value) || Date.now() < phoneRetryAt("receipt", "calibration")) return Promise.resolve();
   const scope = currentScope(), runtime = captureRuntimeRevision();
   const current = () => pageVisible.value && scopeIsCurrent(scope) && isCurrentRuntimeRevision(runtime) && activationIntent === command;
   const read = Promise.resolve().then(async () => {
     if (!current()) return;
-    const outcome = await readActivationOutcome(command, scope);
-    if (!current()) return;
+    const outcome = await readActivationOutcome(command, scope, recoverDenied);
+    if (!current() || phoneReadDenial.value) return;
     try { await applyActivationRead(outcome, scope); }
     catch (cause) {
       failActivation(cause);
@@ -994,10 +1062,42 @@ function recoverActivation(): Promise<void> {
   return read;
 }
 useAutoRecovery({
-  failed: () => activationOutcome.value === "unconfirmed" && !activationBusy.value,
+  failed: () => !phoneReadDenial.value && activationOutcome.value === "unconfirmed" && !activationBusy.value,
   active: () => pageVisible.value,
   retry: recoverActivation,
+  retryNotBefore: () => phoneRetryAt("receipt", "calibration"),
   repeatMs: 15_000,
+});
+
+async function recoverEligibility(recoverDenied = false) {
+  if (!phoneReadAvailable("eligibility", recoverDenied)) return;
+  try {
+    await readPhoneSource("eligibility", onboardingCalibrationApi.activationEligibility);
+    if (activationOutcome.value === "preflight-unconfirmed") activationOutcome.value = "idle";
+    if (canonical.value && !phoneReadDenial.value) phase.value = "result";
+  } catch { /* Read recovery preserves the existing outcome. */ }
+}
+async function recoverBinding(recoverDenied = false) {
+  if (!phoneReadAvailable("binding", recoverDenied)) return;
+  try {
+    await readPhoneSource("binding", onboardingCalibrationApi.bindingStatus);
+    if (canonical.value && !phoneReadDenial.value) phase.value = "result";
+    else if (!phoneReadDenial.value) phase.value = "intro";
+  } catch { /* A failed check does not say the installation is unbound. */ }
+}
+useAutoRecovery({
+  active: () => nativePhoneAvailable && pageVisible.value,
+  failed: () => !!phoneReads.value.eligibility?.retryable && !activationBusy.value,
+  retry: recoverEligibility,
+  retryNotBefore: () => phoneRetryAt("eligibility"),
+  repeatMs: 30_000,
+});
+useAutoRecovery({
+  active: () => nativePhoneAvailable && pageVisible.value,
+  failed: () => !!phoneReads.value.binding?.retryable && !activationBusy.value,
+  retry: recoverBinding,
+  retryNotBefore: () => phoneRetryAt("binding"),
+  repeatMs: 30_000,
 });
 
 // The busy iOS bar can unmount the tapped control before the global dialog opens.
@@ -1017,6 +1117,7 @@ function replacementTrigger(event?: Event) {
 async function activate(event?: Event) {
   const before = canonical.value;
   if (!pageVisible.value || activationCompleted || !nativePhoneAvailable || !mounted || activationBusy.value
+      || phoneReadDenial.value || phoneReads.value.eligibility?.retryable || resultReadRecovering.value
       || (!isEstimate.value && !standalone.value && !currentPhoneActive.value)
       || deferOutcome.value === "unknown" || deferSyncPending.value
       || (!activationIntent && (!before?.calibrationAvailable || before.calibrationStatus !== "MATCHED"))) return;
@@ -1044,7 +1145,7 @@ async function activate(event?: Event) {
       if (!before) return;
       activationOutcome.value = "preflight-unconfirmed";
       let eligibility;
-      try { eligibility = await onboardingCalibrationApi.activationEligibility(); }
+      try { eligibility = await readPhoneSource("eligibility", onboardingCalibrationApi.activationEligibility); }
       catch (cause) {
         if (scopeIsCurrent(scope) && confirmedPhoneActivationRejection(cause)) activationOutcome.value = "idle";
         throw cause;
@@ -1058,7 +1159,7 @@ async function activate(event?: Event) {
         || failureCode.value === "PHONE_REPLACEMENT_CONFIRMATION_REQUIRED");
       if (replacing) {
         replacementSource.value = await readReplacementSourceDevice(eligibility.binding?.userDeviceId ?? null);
-        if (!scopeIsCurrent(scope)) return;
+        if (!scopeIsCurrent(scope) || phoneReadDenial.value) return;
         // 03 §3.5: with the bound phone's own facts the sentence becomes its device row (art, name, number, where it goes)
         // and the cancelled jobs a consequence line; without them the general sentence stays.
         const source = replacementSource.value, o = t.value.onboarding;
@@ -1100,7 +1201,7 @@ async function activate(event?: Event) {
     try {
       activated = await onboardingCalibrationApi.activate(command.deviceId, command.revision, command.idempotencyKey,
         command.versions, phoneRecoveryCredential(apiRuntimeConfig.baseUrl, scope.accountKey));
-      if (!scopeIsCurrent(scope)) return;
+      if (!scopeIsCurrent(scope) || phoneReadDenial.value) return;
       if (!acceptCurrentCanonical(scope, activated) || !activated.calibrationAvailable || activated.activationStatus !== "ACTIVE")
         throw new ApiError({ kind: "protocol", message: "PHONE_ACTIVATION_NOT_CONFIRMED" });
     } catch (cause) {
@@ -1113,7 +1214,7 @@ async function activate(event?: Event) {
     }
     acceptActivation(activated, scope);
   } catch (cause) {
-    if (scopeIsCurrent(scope)) failActivation(cause);
+    if (scopeIsCurrent(scope) && !phoneReadDenial.value) failActivation(cause);
   } finally {
     if (isCurrentOnboardingCalibrationScope(scope, currentScope())) activationBusy.value = false;
     if (replacementCancelled && restoreTrigger) {
@@ -1148,13 +1249,11 @@ function finishDeferral(result: OnboardingCalibration) {
   }
 }
 
-const deferRecovery = useAutoRecovery({
-  failed: () => !activationBusy.value && (deferOutcome.value === "unknown" || deferSyncPending.value),
-  active: () => nativePhoneAvailable && pageVisible.value,
-  async retry() {
+async function recoverDeferral(recoverDenied = false) {
+    if (!phoneReadAvailable("calibration", recoverDenied)) return;
     const options = calibrationOptions();
     try {
-      const result = await calibrationFlow.read(options);
+      const result = await readPhoneSource("calibration", () => calibrationFlow.read(options));
       if (!options.isCurrent() || activationBusy.value) return;
       if (result?.activationStatus === "DEFERRED") finishDeferral(result);
       else if (deferIntent) {
@@ -1169,8 +1268,12 @@ const deferRecovery = useAutoRecovery({
       deferReadback.reset();
       throw cause;
     }
-  },
-  retryNotBefore: deferReadback.notBefore,
+}
+const deferRecovery = useAutoRecovery({
+  failed: () => !phoneReadDenial.value && !activationBusy.value && (deferOutcome.value === "unknown" || deferSyncPending.value),
+  active: () => nativePhoneAvailable && pageVisible.value,
+  retry: recoverDeferral,
+  retryNotBefore: () => Math.max(deferReadback.notBefore(), phoneRetryAt("calibration")),
   repeatMs: 30_000,
 });
 
@@ -1180,8 +1283,10 @@ function resendDeferral() {
 
 async function deferPhoneActivation(resend = false) {
   if (!pageVisible.value || activationCompleted || !nativePhoneAvailable || !mounted || activationBusy.value
+      || phoneReadDenial.value || !phoneReadAvailable("calibration") || !phoneReadAvailable("binding")
       || (resend ? !deferResendAvailable.value : !canDefer.value)) return;
-  const current = deferOutcome.value === "rejected" ? null : canonical.value;
+  let current: OnboardingCalibration | null | undefined = deferOutcome.value === "rejected" || !canonical.value
+    ? undefined : canonical.value;
   if (isEstimate.value && hasCalibration.value) phase.value = "result";
   if (!resend) deferOutcome.value = null;
   busyAction.value = "defer";
@@ -1193,7 +1298,7 @@ async function deferPhoneActivation(resend = false) {
   try {
     if (resend) {
       deferReadback.reset();
-      const latest = await calibrationFlow.read(options);
+      const latest = await readPhoneSource("calibration", () => calibrationFlow.read(options));
       if (!options.isCurrent()) return;
       if (latest?.activationStatus === "DEFERRED") { finishDeferral(latest); return; }
       checking = false;
@@ -1204,12 +1309,16 @@ async function deferPhoneActivation(resend = false) {
         void navReset({ url: "/pages/index/index", fail: () => {} });
         return;
       }
-      const hasBinding = await onboardingCalibrationApi.bindingStatus();
+      const hasBinding = await readPhoneSource("binding", onboardingCalibrationApi.bindingStatus);
       if (!scopeIsCurrent(scope)) return;
       if (hasBinding) {
         void navReset({ url: "/pages/index/index", fail: () => {} });
         return;
       }
+    }
+    if (!resend && current === undefined) {
+      current = await readPhoneSource("calibration", () => calibrationFlow.read(options));
+      if (!options.isCurrent() || phoneReadDenial.value) return;
     }
     leaveAfterDeferral = true;
     const result = await confirmDeferredPhoneActivation({
@@ -1221,6 +1330,12 @@ async function deferPhoneActivation(resend = false) {
     else deferOutcome.value = "unknown";
   } catch (cause) {
     if (!options.isCurrent()) return;
+    if (phoneReadDenial.value || phoneReads.value.binding?.retryable) return;
+    if (phoneReads.value.calibration?.retryable && !deferIntent) {
+      readOnlyWait.value = true;
+      resultReadRecovering.value = true;
+      return;
+    }
     if (checking) {
       deferOutcome.value = "unknown";
       return;
@@ -1258,6 +1373,32 @@ function leave() {
   else navReset({ url: "/pages/onboarding/intro", fail: () => {} });
 }
 
+let recheckingPhone = false;
+async function recheckPhoneReads() {
+  if (!nativePhoneAvailable || !pageVisible.value || recheckingPhone || !phoneReadDenial.value) return;
+  recheckingPhone = true;
+  try {
+    if (activationIntent && (phoneReads.value.receipt?.denied || phoneReads.value.calibration?.denied)) {
+      await recoverActivation(true);
+    } else if (phoneReads.value.calibration?.denied) {
+      if (deferIntent) await recoverDeferral(true);
+      else await recoverCalibration(true);
+    }
+    if (phoneReads.value.eligibility?.denied) await recoverEligibility(true);
+    if (phoneReads.value.binding?.denied) await recoverBinding(true);
+  } catch { /* A permission check can leave the original result held. */ }
+  finally { recheckingPhone = false; }
+}
+watch([pageVisible, foregroundReadAllowed], ([visible, allowed]) => {
+  if (visible && allowed) void recheckPhoneReads();
+});
+watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
+  requestGeneration += 1;
+  phoneReads.value = {};
+  canonical.value = null;
+  currentPhoneActive.value = false;
+  useUI().clearConfirmsBy(confirmOwner);
+}, { flush: "sync" });
 onMounted(() => { void openFlow(); });
 const dialogHoldsBack = useDialogBackHeld();
 defineExpose({

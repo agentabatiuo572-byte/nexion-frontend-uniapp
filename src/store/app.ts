@@ -70,7 +70,7 @@ import { toCanonicalWithdrawal, type WithdrawalQuote } from "@/api/withdrawal-ap
 import { isCanonicalDeviceActiveLifecycle, type CanonicalE3Device } from "@/api/device-e3-api";
 import type { CanonicalTaskAssignment, CanonicalTaskAssignments } from "@/api/task-assignment-api";
 import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal } from "@/api/errors";
-import { READ_RECOVERY_DELAYS_MS, isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { READ_RECOVERY_DELAYS_MS, isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import type { UserSession } from "@/api/contracts";
 import { captureRuntimeRevision, isCurrentRuntimeRevision } from "@/api/order-api";
@@ -489,6 +489,8 @@ export const useApp = defineStore("app", () => {
   const remotePendingEarned = ref<import("@/api/task-assignment-api").PendingComputeEarning[] | null>(null);
   const remoteComputeProtocolVersion = ref<1 | 2 | 3>(1);
   let nativePhoneBinding: { accountKey: string; epoch: number; deviceId: number } | null = null;
+  let nativeBindingDenied = false;
+  let nativeBindingRetryAt = 0;
   /** The account's phone device when the server says this installation is bound to it; null until read or when another phone is bound. */
   const nativeBoundPhoneId = ref<string | null>(null);
   let phoneRecovery: { sessionKey: string; retryAfter: number } | null = null;
@@ -515,7 +517,7 @@ export const useApp = defineStore("app", () => {
     remoteTaskForegroundEpoch += 1;
     if (foreground) {
       remoteTaskSyncAfter = 0;
-      void syncRemoteTaskAssignments();
+      void syncRemoteTaskAssignments(true);
       if (remoteAssignmentDenied.value) void refreshVisibleTaskAssignments(true);
     }
   }
@@ -527,6 +529,8 @@ export const useApp = defineStore("app", () => {
     nativePhoneConfigWaitDeviceId.value = null;
     nativePhoneTaskRecoveryDeviceId.value = null;
     nativePhoneBinding = null;
+    nativeBindingDenied = false;
+    nativeBindingRetryAt = 0;
     phoneRecovery = null;
     invalidateRemoteTaskAssignments();
     void syncRemoteTaskAssignments();
@@ -1064,13 +1068,13 @@ export const useApp = defineStore("app", () => {
     }
   }
 
-  async function syncRemoteTaskAssignments(): Promise<void> {
+  async function syncRemoteTaskAssignments(recoverBindingDenied = false): Promise<void> {
     const calledAt = Date.now();
     if (!remoteApiEnabled || !remoteTaskForeground) return;
     const request = remoteAccountEpoch.snapshot();
     const activeSession = sessionVault.read();
     if (!activeSession || request.accountKey !== `user:${activeSession.user.userId}`) return;
-    if (hasNativePhoneRuntime()) void checkPhoneRecovery(request, activeSession.appSessionVersion);
+    if (hasNativePhoneRuntime() && !nativeBindingDenied) void checkPhoneRecovery(request, activeSession.appSessionVersion);
     if (miningPaused.value || calledAt < remoteTaskSyncAfter) return;
     const foregroundEpoch = remoteTaskForegroundEpoch;
     const syncKey = `${request.accountKey}:${request.epoch}:${foregroundEpoch}`;
@@ -1084,12 +1088,30 @@ export const useApp = defineStore("app", () => {
             if (!remoteTaskForeground || foregroundEpoch !== remoteTaskForegroundEpoch
               || !remoteAccountEpoch.isCurrent(request)) return;
             if (nativePhoneBinding?.accountKey !== request.accountKey || nativePhoneBinding.epoch !== request.epoch) {
+              if ((nativeBindingDenied && !recoverBindingDenied) || Date.now() < nativeBindingRetryAt) return;
               const installationId = getDeviceId();
-              const binding = await onboardingCalibrationApi.result(installationId);
+              let binding;
+              try {
+                binding = await onboardingCalibrationApi.result(installationId);
+              } catch (cause) {
+                if (remoteTaskForeground && foregroundEpoch === remoteTaskForegroundEpoch && remoteAccountEpoch.isCurrent(request)) {
+                  nativeBindingRetryAt = readRateLimitDeadline(cause);
+                  if (isReadAuthorizationDenial(cause)) {
+                    nativeBindingDenied = true;
+                    nativeBoundPhoneId.value = null;
+                    nativePhoneConfigWaitDeviceId.value = null;
+                    nativePhoneTaskRecoveryDeviceId.value = null;
+                    remotePhoneBindingInvalid.value = false;
+                  }
+                }
+                throw cause;
+              }
               if (!remoteTaskForeground || foregroundEpoch !== remoteTaskForegroundEpoch
                 || !remoteAccountEpoch.isCurrent(request)) return;
               if (`user:${binding.userId}` !== request.accountKey || binding.deviceId !== installationId)
                 throw new Error("PHONE_BINDING_IDENTITY_MISMATCH");
+              nativeBindingDenied = false;
+              nativeBindingRetryAt = 0;
               const boundPhoneId = binding.activationStatus === "ACTIVE" ? binding.userDeviceId : null;
               nativeBoundPhoneId.value = boundPhoneId == null ? null : String(boundPhoneId);
               // Calibrated here before, but the server no longer binds this installation (replaced, or calibrated
@@ -1421,6 +1443,8 @@ export const useApp = defineStore("app", () => {
       nativePhoneConfigWaitDeviceId.value = null;
       nativePhoneTaskRecoveryDeviceId.value = null;
       nativePhoneBinding = null;
+      nativeBindingDenied = false;
+      nativeBindingRetryAt = 0;
       nativeBoundPhoneId.value = null;
       remoteAssignmentError.value = "";
       remoteAssignmentHasSnapshot.value = false;

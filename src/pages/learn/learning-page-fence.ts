@@ -1,4 +1,4 @@
-import { isCurrentRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
+import type { RuntimeRevisionScope } from "@/api/order-api";
 
 export interface LearningPageFence {
   accountKey: string;
@@ -32,7 +32,7 @@ export function createLearningPageFenceReader(
         && scope.accountEpoch === getAccountEpoch()
         && scope.routeKey === getRouteKey()
         && scope.generation === getGeneration()
-        && isCurrentRuntimeRevision(scope.runScope);
+        && scope.runScope.runId === getRunScope().runId;
     },
   };
 }

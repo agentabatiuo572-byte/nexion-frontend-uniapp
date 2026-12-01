@@ -120,6 +120,8 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { registerActivePageRefresh, hasVisiblePullRefresh } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import ProfileUid from "@/components/me/profile-uid.vue";
 import { navTo } from "@/lib/route";
 import { displayNickname } from "@/lib/brand-copy";
@@ -225,7 +227,7 @@ function refreshProfileForCurrentAccount() {
   // The account-binding watcher refreshes after successful session restore.
   if (!sessionVault.read()?.accessToken) return;
   void refreshPayoutForCurrentAccount();
-  void loadProfileCandidates();
+  if (!profile.candidatesRetryable) void profile.refreshNicknameCandidates(true);
   void loadRemoteProfile(true);
   void refreshVRankForCurrentAccount();
 }
@@ -262,9 +264,18 @@ useAutoRecovery({
   retryNotBefore: payout.retryNotBefore,
 });
 
+let releaseProfileRefresh = () => {};
 onShow(() => {
   profilePageVisible = true;
+  releaseProfileRefresh();
+  releaseProfileRefresh = registerActivePageRefresh(async () => {
+    const results = await Promise.all([loadRemoteProfile(false, true), profile.refreshNicknameCandidates(true)]);
+    if (results.includes(false)) throw new Error("PROFILE_READ_UNAVAILABLE");
+  });
   refreshProfileForCurrentAccount();
+});
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && profilePageVisible && (profile.profileDenied || profile.candidatesDenied)) refreshProfileForCurrentAccount();
 });
 const unsubscribeProfileRankRuntime = subscribeRuntimeRevision(() => {
   if (!profilePageVisible || !remoteApiEnabled) return;
@@ -272,10 +283,12 @@ const unsubscribeProfileRankRuntime = subscribeRuntimeRevision(() => {
 });
 onHide(() => {
   profilePageVisible = false;
+  releaseProfileRefresh();
   clearProfileAccountState();
 });
 onUnmounted(() => {
   unsubscribeProfileRankRuntime();
+  releaseProfileRefresh();
   profilePageVisible = false;
   clearProfileAccountState();
 });
@@ -375,7 +388,7 @@ async function openNicknameSheet() {
   const pageScope = profilePageFence.capture("nickname-sheet");
   const accountScope = captureAccountScope();
   const accountKey = auth.accountId;
-  if (!isCurrentProfileRequest(pageScope, accountScope, accountKey)) return;
+  if (!isCurrentProfileRequest(pageScope, accountScope, accountKey) || (remoteApiEnabled && !profileWriteReady())) return;
   if (remoteApiEnabled && nicknameLocked.value) {
     showChangeLocked("nickname");
     return;
@@ -436,6 +449,7 @@ async function handleSave() {
     });
     if (!ok || !isCurrentProfileRequest(pageScope, accountScope, accountKey) || isSaving.value) return;
   }
+  if (remoteApiEnabled && !profileWriteReady()) return;
   isSaving.value = true;
   try {
     let outcome: { saved: boolean; questPending: boolean; claimNotice: typeof quest.claimNotice };
@@ -476,31 +490,58 @@ async function handleSave() {
 
 const profileReadFailed = ref(false);
 const profileReadPending = ref(false);
-async function loadRemoteProfile(passive = false) {
+function profileWriteReady() {
+  return !!profile.profileSnapshot && !profileReadPending.value && !profileReadFailed.value
+    && !profile.profileDenied && !profile.candidatesDenied && !profile.candidatesRetryable;
+}
+async function loadRemoteProfile(passive = false, recoverDenied = false) {
   const pageScope = profilePageFence.capture("profile");
   const scope = captureAccountScope();
   const accountKey = auth.accountId;
-  if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return;
-  profileReadFailed.value = false;
+  if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return false;
   profileReadPending.value = true;
+  let projection = null;
   try {
-    const projection = await (passive ? profile.ensureRemoteProfile() : profile.refreshRemoteProfile());
-    if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return;
-    if (!projection) { profileReadFailed.value = true; return; }
+    projection = await (passive && !profile.profileDenied ? profile.ensureRemoteProfile()
+      : profile.refreshRemoteProfile(passive || recoverDenied));
+  } catch {
+    // The store retains the last confirmation for the current account.
+  }
+  if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return false;
+  profileReadPending.value = false;
+  profileReadFailed.value = !projection;
+  const display = projection ?? profile.profileSnapshot;
+  if (projection) {
     name.value = reconcileProfileEdit(profile.displayName, name.value, projection.nickname);
     profile.projectServerNickname(projection.nickname);
-    avatarUrl.value = projection.avatarUrl;
-    avatarRevision.value = projection.avatarRevision;
-    changeIntervalDays.value = projection.changeIntervalDays;
-    nicknameChangeAvailableAt.value = projection.nicknameChangeAvailableAt;
-    avatarChangeAvailableAt.value = projection.avatarChangeAvailableAt;
-  } catch {
-    if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return;
-    profileReadFailed.value = true;
-  } finally { profileReadPending.value = false; }
+  }
+  avatarUrl.value = display?.avatarUrl ?? "";
+  avatarRevision.value = display?.avatarRevision ?? "";
+  changeIntervalDays.value = display?.changeIntervalDays ?? null;
+  nicknameChangeAvailableAt.value = display?.nicknameChangeAvailableAt ?? null;
+  avatarChangeAvailableAt.value = display?.avatarChangeAvailableAt ?? null;
+  return !!projection;
 }
 
-useAutoRecovery({ failed: () => remoteApiEnabled && profileReadFailed.value && !profileReadPending.value, retry: loadRemoteProfile });
+watch(() => profile.profileDenied || profile.candidatesDenied, denied => {
+  if (!denied) return;
+  nicknameSheetOpen.value = false;
+  ui.clearConfirmsBy(confirmOwner);
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && profile.profileRetryable && !profileReadPending.value,
+  retry: loadRemoteProfile,
+  retryNotBefore: profile.profileRetryNotBefore,
+  pullManagedByPage: true,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && profile.candidatesRetryable,
+  retry: () => profile.refreshNicknameCandidates(),
+  retryNotBefore: profile.candidatesRetryNotBefore,
+  repeatMs: 30_000,
+  repeatWhile: () => !hasVisiblePullRefresh(),
+  pullManagedByPage: true,
+});
 
 async function handleRegen() {
   if (avatarUploading.value) return;
@@ -509,6 +550,7 @@ async function handleRegen() {
   const accountKey = auth.accountId;
   if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return;
   if (remoteApiEnabled) {
+    if (!profile.profileSnapshot || profileReadPending.value || profileReadFailed.value || profile.profileDenied) return;
     if (avatarLocked.value) {
       showChangeLocked("avatar");
       return;
@@ -549,6 +591,7 @@ async function handleRegen() {
       if (!head.startsWith("89504e470d0a1a0a") && !head.startsWith("ffd8ff")
           && !(head.startsWith("52494646") && head.slice(16, 24) === "57454250")) { showAvatarRejected("type"); return; }
       // #endif
+      if (profileReadPending.value || profileReadFailed.value || profile.profileDenied) return;
       avatarUploading.value = true;
       const key = `app-profile:avatar:${requireCryptoUuid()}`;
       const before = avatarRevision.value;

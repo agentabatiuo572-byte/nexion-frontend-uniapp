@@ -187,7 +187,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatDisplayDate } from "@/lib/display-date";
 import { formatAmount } from "@/lib/amount-display";
 import { computed, nextTick, onUnmounted, ref, watch, type CSSProperties } from "vue";
-import { onShow, onUnload } from "@dcloudio/uni-app";
+import { onHide, onShow, onUnload } from "@dcloudio/uni-app";
 import qrcode from "qrcode-generator";
 import EmptyState from "@/components/empty-state.vue";
 import AppChassis from "@/components/app-chassis.vue";
@@ -211,7 +211,9 @@ import { useConfig } from "@/store/config";
 import { proofRecoveryCopyFor } from "./proof-recovery-copy";
 import { useNetwork } from "@/store/network";
 import { useNexFaucet } from "@/store/nex-faucet";
-import { proofApi, remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
+import { apiClient, proofApi, remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import type { ProofSnapshot } from "@/api/proof-api";
 import { proofStreakFacts } from "@/lib/proof-streak";
 import { proofPosterText } from "@/lib/proof-poster-values";
@@ -248,38 +250,40 @@ function moveVariant(index: number, delta: number): void {
 const exportingPoster = ref(false);
 const remoteSnapshot = ref<ProofSnapshot | null>(null);
 const remoteError = ref(false);
+const remoteRetryable = ref(false);
+const proofRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/app/proof") ?? 0;
 const remoteLoading = ref(remoteApiEnabled);
 let remoteRequest = 0;
 let remoteMounted = true;
 let proofEnvironmentInvalidated = false;
-watch(() => apiRuntimeConfig?.environment, () => { proofEnvironmentInvalidated = true; clearRemoteProof(); }, { flush: 'sync' });
+let releaseProofRefresh = () => {};
+watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => { proofEnvironmentInvalidated = true; clearRemoteProof(); }, { flush: 'sync' });
 watch(() => locale.code, () => { if (remoteApiEnabled) { clearRemoteProof(); void refreshRemoteProof(); } }, { flush: 'sync' });
 
 function clearRemoteProof(): void {
   remoteRequest += 1;
   remoteSnapshot.value = null;
   remoteError.value = false;
+  remoteRetryable.value = false;
   remoteLoading.value = false;
 }
 
 function invalidateRemoteProof(): void {
   if (!remoteMounted) return;
+  releaseProofRefresh();
   remoteMounted = false;
   clearRemoteProof();
 }
 
 async function refreshRemoteProof() {
-  if (!remoteMounted || proofEnvironmentInvalidated) return;
+  if (!remoteMounted || proofEnvironmentInvalidated || !protectedReadReady(app.accountKey) || Date.now() < proofRetryNotBefore()) return;
   const request = ++remoteRequest;
-  remoteError.value = false;
   remoteLoading.value = true;
   const expectedAccount = app.accountKey;
   const accountScope = captureAccountScope();
-  const runScope = captureRuntimeRevision();
   const current = () => remoteMounted && request === remoteRequest
     && expectedAccount === app.accountKey
-    && isCurrentAccountScope(accountScope)
-    && isCurrentRuntimeRevision(runScope);
+    && isCurrentAccountScope(accountScope);
   try {
     // Both facts and the published link base are required for sharing. Their
     // failures stay distinct: a missing base does not invalidate proof facts.
@@ -287,9 +291,12 @@ async function refreshRemoteProof() {
     if (!current()) return;
     if (facts.status === "rejected") throw facts.reason;
     remoteSnapshot.value = facts.value;
+    remoteError.value = false;
+    remoteRetryable.value = false;
   } catch (cause) {
     if (current()) {
-      if (!isTransientReadFailure(cause)) remoteSnapshot.value = null;
+      remoteRetryable.value = isTransientReadFailure(cause);
+      if (!remoteRetryable.value) remoteSnapshot.value = null;
       remoteError.value = true;
     }
   } finally {
@@ -298,8 +305,13 @@ async function refreshRemoteProof() {
 }
 
 useAutoRecovery({
-  failed: () => remoteApiEnabled && !remoteLoading.value && (remoteError.value || config.configStatus === "failed"),
+  failed: () => remoteApiEnabled && !remoteLoading.value && remoteRetryable.value,
   retry: refreshRemoteProof,
+  retryNotBefore: proofRetryNotBefore,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && config.configStatus === "failed",
+  retry: () => config.load(),
 });
 
 watch([() => String(app.accountKey), () => app.accountBindingEpoch], () => {
@@ -307,18 +319,26 @@ watch([() => String(app.accountKey), () => app.accountBindingEpoch], () => {
   remoteRequest += 1;
   remoteSnapshot.value = null;
   remoteError.value = false;
+  remoteRetryable.value = false;
   void refreshRemoteProof();
 }, { flush: "sync" });
-const unsubscribeProofRun = subscribeRuntimeRevision(() => {
-  if (!remoteApiEnabled || !remoteMounted) return;
+const unsubscribeProofRun = subscribeRuntimeRevision((_scope, reason) => {
+  if (!remoteApiEnabled || !remoteMounted || reason !== "authority") return;
   remoteRequest += 1;
   void refreshRemoteProof();
 });
 onUnload(invalidateRemoteProof);
+onHide(() => releaseProofRefresh());
 onUnmounted(invalidateRemoteProof);
 onUnmounted(unsubscribeProofRun);
 onShow(() => {
   if (remoteApiEnabled) {
+    releaseProofRefresh();
+    releaseProofRefresh = registerActivePageRefresh(async () => {
+      if (remoteRetryable.value) return;
+      await refreshRemoteProof();
+      if (remoteError.value) throw new Error("PROOF_READ_UNAVAILABLE");
+    });
     void refreshRemoteProof();
     void vRank.refreshCanonicalVRank();
   }

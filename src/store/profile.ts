@@ -5,10 +5,10 @@ import { normalizeAccountKey } from "./account-cloud";
 import { readAccountRow, writeAccountRow } from "./account-scoped-storage";
 import { defaultNickname } from "@/lib/nickname";
 import { remoteApiEnabled } from "@/api/runtime";
-import { apiRuntimeConfig, profileApi, sessionVault } from "@/api/runtime";
-import { captureRuntimeRevision, isCurrentRuntimeRevision } from "@/api/order-api";
+import { apiClient, apiRuntimeConfig, profileApi, sessionVault } from "@/api/runtime";
 import { isAmbiguousOutcome } from "@/api/errors";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import type { UserSession } from "@/api/contracts";
 import { acquireProfileCommandKey, finishProfileCommand } from "@/lib/profile-command-key";
 import { createRemoteAccountEpoch } from "@/lib/remote-account-epoch";
@@ -51,21 +51,36 @@ export const useProfile = defineStore("profile", () => {
   const avatarRevision = ref("");
   let avatarReadEpoch = 0;
   let avatarHasSnapshot = false;
+  const profileSnapshot = ref<ProfileProjection | null>(null);
+  const profileDenied = ref(false);
+  const profileRetryable = ref(false);
+  const profileRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/app/profile") ?? 0;
   let profileInFlight: Promise<ProfileProjection | null> | null = null;
   let environmentInvalidated = false;
   const phoneE164 = ref("");
   const uid = ref("");
   const nicknameCandidates = ref<string[]>([]);
+  const candidatesDenied = ref(false);
+  const candidatesRetryable = ref(false);
+  const candidatesRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/app/profile/nickname-candidates") ?? 0;
+  let candidatesInFlight: Promise<boolean> | null = null;
 
   function clearAvatar() {
     invalidatePassiveTabRead("profile-avatar");
     clearAvatarProjection();
+    profileDenied.value = false;
+    profileRetryable.value = false;
+    nicknameCandidates.value = [];
+    candidatesDenied.value = false;
+    candidatesRetryable.value = false;
+    candidatesInFlight = null;
   }
 
   function clearAvatarProjection() {
     avatarReadEpoch += 1;
     profileInFlight = null;
     avatarHasSnapshot = false;
+    profileSnapshot.value = null;
     avatarUrl.value = "";
     avatarRevision.value = "";
   }
@@ -134,6 +149,7 @@ export const useProfile = defineStore("profile", () => {
   }
 
   function ensureRemoteProfile(): Promise<ProfileProjection | null> {
+    if (profileDenied.value || Date.now() < profileRetryNotBefore()) return Promise.resolve(null);
     return runForegroundStoreRead("profile-avatar", () => profileInFlight ?? refreshRemoteProfile(), undefined,
       () => avatarHasSnapshot, 60_000);
   }
@@ -146,7 +162,10 @@ export const useProfile = defineStore("profile", () => {
     return !remoteApiEnabled || !!await refreshRemoteProfile();
   }
 
-  function refreshRemoteProfile(): Promise<ProfileProjection | null> {
+  function refreshRemoteProfile(recoverDenied = false): Promise<ProfileProjection | null> {
+    if (!protectedReadReady(boundKey) || (profileDenied.value && !recoverDenied)
+      || Date.now() < profileRetryNotBefore()) return Promise.resolve(null);
+    if (profileInFlight) return profileInFlight;
     invalidateBeforePassiveTabRead("profile-avatar");
     const promise = readRemoteProfile();
     profileInFlight = promise;
@@ -159,38 +178,54 @@ export const useProfile = defineStore("profile", () => {
   async function readRemoteProfile(): Promise<ProfileProjection | null> {
     if (!remoteApiEnabled || environmentInvalidated) return null;
     const account = remoteAccountEpoch.snapshot();
-    const runtime = captureRuntimeRevision();
     const readEpoch = ++avatarReadEpoch;
     try {
       const projection = await profileApi.profile();
-      if (!remoteAccountEpoch.isCurrent(account) || readEpoch !== avatarReadEpoch || !isCurrentRuntimeRevision(runtime)) return null;
+      if (!remoteAccountEpoch.isCurrent(account) || readEpoch !== avatarReadEpoch) return null;
       avatarUrl.value = projection.avatarUrl;
       avatarRevision.value = projection.avatarRevision;
       avatarHasSnapshot = true;
+      profileSnapshot.value = projection;
+      profileDenied.value = false;
+      profileRetryable.value = false;
       return projection;
     } catch (cause) {
-      if (remoteAccountEpoch.isCurrent(account) && readEpoch === avatarReadEpoch && !isTransientReadFailure(cause)) clearAvatarProjection();
+      if (remoteAccountEpoch.isCurrent(account) && readEpoch === avatarReadEpoch) {
+        if (isReadAuthorizationDenial(cause)) profileDenied.value = true;
+        profileRetryable.value = !profileDenied.value && isTransientReadFailure(cause);
+        if (!profileRetryable.value) clearAvatarProjection();
+      }
       throw cause;
     }
   }
 
-  async function refreshNicknameCandidates(): Promise<boolean> {
-    if (!remoteApiEnabled) return true;
+  function refreshNicknameCandidates(recoverDenied = false): Promise<boolean> {
+    if (!remoteApiEnabled) return Promise.resolve(true);
+    if (environmentInvalidated || !protectedReadReady(boundKey) || (candidatesDenied.value && !recoverDenied)
+      || Date.now() < candidatesRetryNotBefore()) return Promise.resolve(false);
+    if (candidatesInFlight) return candidatesInFlight;
     const request = remoteAccountEpoch.snapshot();
-    try {
-      const candidates = await profileApi.nicknameCandidates();
-      if (!remoteAccountEpoch.isCurrent(request)) return true;
+    const current = () => remoteAccountEpoch.isCurrent(request) && candidatesInFlight === promise;
+    const promise = profileApi.nicknameCandidates().then(candidates => {
+      if (!current()) return false;
       nicknameCandidates.value = candidates;
+      candidatesDenied.value = false;
+      candidatesRetryable.value = false;
       return true;
-    } catch {
-      if (!remoteAccountEpoch.isCurrent(request)) return true;
-      nicknameCandidates.value = [];
+    }).catch(cause => {
+      if (!current()) return false;
+      if (isReadAuthorizationDenial(cause)) candidatesDenied.value = true;
+      candidatesRetryable.value = !candidatesDenied.value && isTransientReadFailure(cause);
+      if (!candidatesRetryable.value) nicknameCandidates.value = [];
       return false;
-    }
+    }).finally(() => { if (candidatesInFlight === promise) candidatesInFlight = null; });
+    candidatesInFlight = promise;
+    return promise;
   }
 
   async function setDisplayName(v: string): Promise<boolean> {
     if (remoteApiEnabled) {
+      if (profileDenied.value || candidatesDenied.value) return false;
       const expected = displayName.value;
       const desired = v.trim();
       if (!expected || !desired || desired === expected) return false;
@@ -220,6 +255,8 @@ export const useProfile = defineStore("profile", () => {
 
   return {
     displayName, avatarSeed, avatarUrl, avatarRevision, phoneE164, uid, nicknameCandidates,
+    profileSnapshot, profileDenied, profileRetryable, profileRetryNotBefore,
+    candidatesDenied, candidatesRetryable, candidatesRetryNotBefore,
     setDisplayName, regenerateAvatar, bindAccount, projectServerIdentity, projectServerNickname,
     refreshNicknameCandidates, projectServerAvatar, refreshAvatar, ensureAvatar, ensureRemoteProfile, refreshRemoteProfile,
   };

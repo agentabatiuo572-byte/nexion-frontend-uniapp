@@ -29,8 +29,8 @@
         <text class="block" style="font-size: var(--ui-type-list-subtitle); line-height: 1.5">{{ t.topupChrome.flowRetired }}</text>
       </view>
 
-      <view v-if="remoteApiEnabled" class="mx-4 security-providers"><ThirdPartyAuth :key="app.accountKey + ':' + app.accountBindingEpoch" intent="LINK" sheet :disabled="oauthLinkDisabled"
-        :unavailable-reason="remoteSecurityReadFailed ? t.wallet.syncFailedTitle : undefined" @busy="oauthBusy = $event" /></view>
+      <view v-if="remoteApiEnabled" class="mx-4 security-providers"><ThirdPartyAuth ref="linkedProviders" :key="app.accountKey + ':' + app.accountBindingEpoch" intent="LINK" sheet :disabled="oauthLinkDisabled"
+        :unavailable-reason="securityDenialLabel('overview') || (remoteSecurityReadFailed ? t.wallet.syncFailedTitle : undefined)" @busy="oauthBusy = $event" /></view>
       <view v-if="phoneBound === false" class="mx-4 nx-glass-card" style="padding: var(--v5-space-4); margin-bottom: 16px" role="status">
         <text class="block">{{ t.security.phoneBindingRequired }}</text>
         <view role="button" tabindex="0" style="min-height: 44px; color: var(--v5-brand); display: flex; align-items: center" @click="navTo('/pages/me/phone-binding')"><text class="nx-after-arrow">{{ t.security.phoneBindingTitle }}</text></view>
@@ -53,7 +53,7 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
           </NxIconTile>
           <view class="flex-1 min-w-0">
-            <text class="block" :style="rowLabelStyle">{{ t.security.twoFactorTitle }}</text><text class="block" :style="rowSubStyle">{{ t.security.twoFactorHint }}</text>
+            <text class="block" :style="rowLabelStyle">{{ t.security.twoFactorTitle }}</text><text class="block" :style="rowSubStyle">{{ securityDenialLabel('overview') || t.security.twoFactorHint }}</text>
           </view>
           <text v-if="displayTwoFactorEnabled === null" :style="unavailableValueStyle">{{ unknownMark(remoteSecurityReadFailed) }}</text>
           <view v-else class="shrink-0 flex items-center justify-center transition-opacity" :class="sessionWriteDimmed ? 'opacity-50' : 'active:opacity-70'" style="width: 44px; height: 44px" role="switch"
@@ -67,12 +67,12 @@
 
       <view v-if="phoneBound === true" class="nx-glass-card mx-4 security-phone" :style="[cardStyle, groupGap]">
         <view class="flex items-center active:opacity-90" :style="rowStyle" role="button" tabindex="0"
-          :aria-expanded="phoneEditing ? 'true' : 'false'" @click="phoneEditing = !phoneEditing">
+          :aria-expanded="phoneEditing ? 'true' : 'false'" @click="togglePhoneEditing">
           <NxIconTile tone="teal" size="m"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg></NxIconTile><view class="flex-1 min-w-0">
             <text class="block" :style="rowLabelStyle">{{ t.security.phoneChangeTitle }}</text>
             <text class="block" :style="rowSubStyle">{{ phonePolicy
               ? fmt(t.security.phoneChangeSummary, { days: phonePolicy.windowDays, max: phonePolicy.maxChanges, used: phonePolicy.usedChanges })
-              : unknownMark(phonePolicyReadFailed) }}</text>
+              : securityDenialLabel('phone-policy') || unknownMark(phonePolicyReadFailed) }}</text>
           </view>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
         </view>
@@ -83,7 +83,7 @@
       <text class="block mx-4 security-section-head" :style="sectionHeadStyle">{{ t.security.sessionsTitle }}</text>
       <view class="nx-glass-card mx-4" :style="[cardStyle, groupGap]">
         <view v-if="remoteApiEnabled && !securityPresentation" class="flex items-center" :style="rowStyle">
-          <text :style="unavailableValueStyle">{{ unknownMark(remoteSecurityReadFailed) }}</text>
+          <text :style="unavailableValueStyle">{{ securityDenialLabel('overview') || unknownMark(remoteSecurityReadFailed) }}</text>
         </view>
         <view v-for="(s, i) in displaySessions" :key="s.id" class="flex items-center" :style="i === 0 ? rowStyle : rowBorderedStyle">
           <NxIconTile :tone="s.current ? 'teal' : 'muted'" size="m">
@@ -148,7 +148,7 @@
             @click="handleCancelAccountDeletion"><text>{{ t.security.cancelDeletionRequest }}</text></NxButton>
         </view>
       </view>
-      <text class="block mx-4" :style="footerStyle">{{ remoteApiEnabled && !deletionStatus ? unknownMark(deletionStatusReadFailed) : deletionStatus?.status === 'BLOCKED' ? fmt(t.security.deleteAccountBlocked, { reason: deletionBlockedReason }) : deletionPending ? t.security.deleteAccountPending : t.security.deleteAccountHint }}</text>
+      <text class="block mx-4" :style="footerStyle">{{ securityDenialLabel('deletion') || (remoteApiEnabled && !deletionStatus ? unknownMark(deletionStatusReadFailed) : deletionStatus?.status === 'BLOCKED' ? fmt(t.security.deleteAccountBlocked, { reason: deletionBlockedReason }) : deletionPending ? t.security.deleteAccountPending : t.security.deleteAccountHint) }}</text>
     </view>
     <!-- The four input sheets share one structure (03 §3.3, §3.5): every field has a visible label with its error under it,
          ✕ is the close exit, and the footer holds one full-width primary L. -->
@@ -276,7 +276,10 @@ import { confirm as uiConfirm, toast, useUI } from "@/store/ui";
 import { isPasswordOk, PASSWORD_MAX_LENGTH } from "@/auth/password-rules";
 import { dialCodeForLocale, validateNationalPhone } from "@/auth/phone-number";
 import { useLocaleStore } from "@/store/locale";
-import { accountApi, authApi, apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { accountApi, apiClient, authApi, apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { requireAccountPhone } from "@/lib/require-account-phone";
 import { apiEnvironmentBadgeLabel } from "@/api/runtime-config";
 import { deleteMockAuthAccount } from "@/api/mock-auth-api";
@@ -316,14 +319,30 @@ const securityPageFence = createP318AccountPageFence(
 const securityConfirmOwner = `p3-18-security:${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`;
 const securityPageVisible = ref(false);
 let releaseActiveRefresh = () => {};
+const linkedProviders = ref<InstanceType<typeof ThirdPartyAuth> | null>(null);
 
 const remoteSecurity = ref<SecurityState | null>(null);
 const securityPresentation = ref<SecurityState | null>(null);
 const securityLocale = useLocaleStore();
 type SecurityRead = "overview" | "deletion" | "phone-policy";
+const securityReadPaths: Record<SecurityRead, string> = {
+  overview: "/api/app/security",
+  deletion: "/api/app/security/account-deletion",
+  "phone-policy": "/api/app/security/phone-number",
+};
+const securityDenials = ref<Partial<Record<SecurityRead, GeoPolicyErrorKind | "unknown">>>({});
+const securityRetryable = ref<Partial<Record<SecurityRead, boolean>>>({});
+const securityRetryNotBefore = (lane: SecurityRead) => apiClient.readCooldownUntil?.(securityReadPaths[lane]) ?? 0;
+function securityDenialLabel(lane: SecurityRead): string {
+  const denial = securityDenials.value[lane];
+  if (!denial) return "";
+  if (denial === "unknown") return t.value.rewards.readDenied;
+  if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
+  return t.value.geoPolicy[denial];
+}
 const securityReadsInFlight = new Map<SecurityRead, Promise<boolean>>();
 let securityEnvironmentInvalidated = false;
-watch(() => apiRuntimeConfig?.environment, () => { securityEnvironmentInvalidated = true; clearSecurityAccountState(); }, { flush: 'sync' });
+watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => { securityEnvironmentInvalidated = true; clearSecurityAccountState(); }, { flush: 'sync' });
 // Account locale hydration only affects presentation. Keep the existing reset for a deliberate language change.
 watch([() => securityLocale.code, () => securityLocale.explicitRevision], ([code, revision], [oldCode, oldRevision]) => {
   if (code === oldCode || revision === oldRevision) return;
@@ -344,6 +363,9 @@ const phonePolicyReadFailed = ref(false);
 const phonePolicyCurrent = ref(false);
 const phoneChangeAllowed = computed(() => phonePolicyCurrent.value && !!phonePolicy.value && phonePolicy.value.remainingChanges > 0);
 const phoneEditing = ref(false);
+function togglePhoneEditing() {
+  if (!securityDenials.value["phone-policy"]) phoneEditing.value = !phoneEditing.value;
+}
 const showPhoneCountries = ref(false);
 function selectPhoneCountry(value: string) { phoneCountry.value = value.slice(1); }
 const phoneCountry = ref(dialCodeForLocale(useLocaleStore().code).slice(1));
@@ -591,8 +613,9 @@ function canReadRemoteSecurity(): boolean {
 }
 
 function createSecurityRead(lane: SecurityRead, read: (isCurrent: () => boolean, accountKey: string) => Promise<boolean>) {
-  return () => {
-    if (!canReadRemoteSecurity()) return Promise.resolve(false);
+  return (recoverDenied = false) => {
+    if (!canReadRemoteSecurity() || !foregroundReadAllowed() || (securityDenials.value[lane] && !recoverDenied)
+      || Date.now() < securityRetryNotBefore(lane)) return Promise.resolve(false);
     const existing = securityReadsInFlight.get(lane);
     if (existing) return existing;
     const pageScope = securityPageFence.capture(lane);
@@ -609,12 +632,37 @@ function createSecurityRead(lane: SecurityRead, read: (isCurrent: () => boolean,
   };
 }
 
+function rejectSecurityRead(lane: SecurityRead, cause: unknown) {
+  if (isReadAuthorizationDenial(cause)) {
+    securityDenials.value[lane] = geoPolicyErrorKind(cause) ?? "unknown";
+    if (lane === "overview") {
+      remoteSecurity.value = null;
+      securityPresentation.value = null;
+      twoFactorSheetOpen.value = false;
+      deletionSheetOpen.value = false;
+      deletionDebtOpen.value = false;
+      ui.clearConfirmsBy(securityConfirmOwner);
+    } else if (lane === "deletion") {
+      deletionStatus.value = null;
+      deletionSheetOpen.value = false;
+      deletionDebtOpen.value = false;
+    } else {
+      phonePolicy.value = null;
+      phoneEditing.value = false;
+      showPhoneCountries.value = false;
+    }
+  }
+  securityRetryable.value[lane] = !securityDenials.value[lane] && isTransientReadFailure(cause);
+}
+
 function clearSecurityAccountState(keepPresentation = false) {
   if (!securityPageVisible.value && securityCommandToastId) {
     ui.dismissToast(securityCommandToastId);
     securityCommandToastId = undefined;
   }
   if (!keepPresentation) {
+    securityDenials.value = {};
+    securityRetryable.value = {};
     securityPresentation.value = null;
     remoteSecurityReadFailed.value = false;
     deletionStatus.value = null;
@@ -665,10 +713,11 @@ function clearSecurityAccountState(keepPresentation = false) {
 
 function refreshSecurityForCurrentAccount() {
   if (canReadRemoteSecurity()) {
-    void loadRemoteSecurity();
-    void loadRemoteDeletionStatus();
-    void loadPhonePolicy();
-    if (!overviewReadback.value && !restoredPasswordReceipt.value) {
+    void loadRemoteSecurity(true);
+    void loadRemoteDeletionStatus(true);
+    void loadPhonePolicy(true);
+    void linkedProviders.value?.refreshLinked();
+    if (!securityDenials.value.overview && !overviewReadback.value && !restoredPasswordReceipt.value) {
       const key = readAccountRow<AccountCommandRow>(SECURITY_COMMAND_TABLE, auth.accountId)?.commands?.[PASSWORD_CHANGE_INTENT];
       if (key) void checkRestoredPasswordReceipt(key);
     }
@@ -678,11 +727,13 @@ function refreshSecurityForCurrentAccount() {
 async function refreshVisibleSecurity() {
   if (!canReadRemoteSecurity()) return;
   // The shared recovery registry already handles any failed sections on this pull.
-  await Promise.all([
-    !remoteSecurityReadFailed.value && loadRemoteSecurity(),
-    !deletionStatusReadFailed.value && loadRemoteDeletionStatus(),
-    !phonePolicyReadFailed.value && loadPhonePolicy(),
+  const results = await Promise.all([
+    securityRetryable.value.overview ? true : loadRemoteSecurity(true),
+    securityRetryable.value.deletion ? true : loadRemoteDeletionStatus(true),
+    securityRetryable.value["phone-policy"] ? true : loadPhonePolicy(true),
+    linkedProviders.value?.refreshLinked(),
   ]);
+  if (results.includes(false)) throw new Error("SECURITY_READ_UNAVAILABLE");
 }
 
 const loadPhonePolicy = createSecurityRead("phone-policy", async (isCurrent) => {
@@ -694,14 +745,13 @@ const loadPhonePolicy = createSecurityRead("phone-policy", async (isCurrent) => 
     phonePolicy.value = policy;
     phonePolicyCurrent.value = true;
     phonePolicyReadFailed.value = false;
+    delete securityDenials.value["phone-policy"];
+    securityRetryable.value["phone-policy"] = false;
     return true;
   } catch (cause) {
     if (!isCurrent()) return false;
-    if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
-      clearSecurityAccountState();
-    } else {
-      phonePolicyReadFailed.value = true;
-    }
+    rejectSecurityRead("phone-policy", cause);
+    phonePolicyReadFailed.value = true;
     return false;
   } finally {
     if (isCurrent()) phonePolicyLoading.value = false;
@@ -709,8 +759,9 @@ const loadPhonePolicy = createSecurityRead("phone-policy", async (isCurrent) => 
 });
 
 const { retry: retryPhonePolicy } = useAutoRecovery({
-  failed: () => remoteApiEnabled && phonePolicyReadFailed.value && !phonePolicyLoading.value,
+  failed: () => remoteApiEnabled && !!securityRetryable.value["phone-policy"] && !phonePolicyLoading.value,
   retry: loadPhonePolicy,
+  retryNotBefore: () => securityRetryNotBefore("phone-policy"),
   repeatMs: 30_000,
   repeatWhile: () => phoneEditing.value,
 });
@@ -763,7 +814,7 @@ async function startPhoneChange() {
 }
 
 async function confirmPhoneChange() {
-  if (securityBusy.value || !phoneChallenge.value) return;
+  if (securityBusy.value || !phoneChallenge.value || !phonePolicyCurrent.value || securityDenials.value["phone-policy"]) return;
   phoneError.value = "";
   if (!/^[0-9]{6}$/.test(phoneOldCode.value) || !/^[0-9]{6}$/.test(phoneNewCode.value)) {
     phoneError.value = t.value.security.phoneChangeInvalidCode;
@@ -819,6 +870,9 @@ watch(securityAccountSources, () => {
 }, { flush: "sync" });
 // Page entry and sign-in share one trigger, after the synchronous account rebind.
 watch([securityPageVisible, ...securityAccountSources], refreshSecurityForCurrentAccount);
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && canReadRemoteSecurity()) void refreshVisibleSecurity().catch(() => {});
+});
 
 const passwordHintLine = computed(() => {
   if (remoteApiEnabled && !securityPresentation.value) return unknownMark(remoteSecurityReadFailed.value);
@@ -895,16 +949,15 @@ const loadRemoteSecurity = createSecurityRead("overview", async (isCurrent, acco
     remoteSecurity.value = securityState;
     securityPresentation.value = { ...securityState, sessions: [...securityState.sessions] };
     remoteSecurityReadFailed.value = false;
+    delete securityDenials.value.overview;
+    securityRetryable.value.overview = false;
     if (overviewReadback.value === readback) settleSecurityReadback(overviewReadback);
     settleRestoredPasswordReceipt(accountKey);
     return true;
   } catch (cause) {
     if (!isCurrent()) return false;
-    if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
-      clearSecurityAccountState();
-    } else {
-      remoteSecurityReadFailed.value = true;
-    }
+    rejectSecurityRead("overview", cause);
+    remoteSecurityReadFailed.value = true;
     console.warn("[security] overview load failed:", cause);
     return false;
   } finally {
@@ -922,6 +975,8 @@ const loadRemoteDeletionStatus = createSecurityRead("deletion", async (isCurrent
     deletionStatus.value = status;
     deletionStatusCurrent.value = true;
     deletionStatusReadFailed.value = false;
+    delete securityDenials.value.deletion;
+    securityRetryable.value.deletion = false;
     // The acknowledged request reads back CANCELLED, or a newer application has replaced it (one active
     // application at a time, PRD §4.5.3): either way the old cancellation is over and its own keys are released.
     const cancelledRequestNo = readback?.cancelledRequestNo;
@@ -932,11 +987,8 @@ const loadRemoteDeletionStatus = createSecurityRead("deletion", async (isCurrent
     return true;
   } catch (cause) {
     if (!isCurrent()) return false;
-    if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
-      clearSecurityAccountState();
-    } else {
-      deletionStatusReadFailed.value = true;
-    }
+    rejectSecurityRead("deletion", cause);
+    deletionStatusReadFailed.value = true;
     return false;
   } finally {
     if (isCurrent()) deletionStatusLoading.value = false;
@@ -952,14 +1004,16 @@ const deletionSubmitDisabled = computed(() => !!deletionWriteUnavailableReason.v
   || (deletionSubmittedReason.value === null && !deletionReasonValidation.value.ok));
 const repeatBlockedDeletionReads = () => deletionSheetOpen.value && deletionReadBlocked.value;
 const overviewRecovery = useAutoRecovery({
-  failed: () => remoteApiEnabled && remoteSecurityReadFailed.value && !remoteSecurityLoading.value,
+  failed: () => remoteApiEnabled && !!securityRetryable.value.overview && !remoteSecurityLoading.value,
   retry: loadRemoteSecurity,
+  retryNotBefore: () => securityRetryNotBefore("overview"),
   repeatMs: 30_000,
   repeatWhile: repeatBlockedDeletionReads,
 });
 const deletionRecovery = useAutoRecovery({
-  failed: () => remoteApiEnabled && deletionStatusReadFailed.value && !deletionStatusLoading.value,
+  failed: () => remoteApiEnabled && !!securityRetryable.value.deletion && !deletionStatusLoading.value,
   retry: loadRemoteDeletionStatus,
+  retryNotBefore: () => securityRetryNotBefore("deletion"),
   repeatMs: 30_000,
   repeatWhile: repeatBlockedDeletionReads,
 });
@@ -978,6 +1032,11 @@ const securityReadbacks = {
 async function loadMoreSessions(): Promise<void> {
   const snapshot = remoteSecurity.value;
   if (!snapshot?.nextCursor || sessionPageLoading.value || remoteSecurityLoading.value) return;
+  const path = `${securityReadPaths.overview}?cursor=${encodeURIComponent(snapshot.nextCursor)}`;
+  if (Date.now() < (apiClient.readCooldownUntil?.(path) ?? 0)) {
+    toast.error(t.value.empty.errorTitle);
+    return;
+  }
   const pageScope = securityPageFence.capture("security-sessions-page");
   const scope = captureAccountScope();
   const accountKey = auth.accountId;
@@ -992,9 +1051,10 @@ async function loadMoreSessions(): Promise<void> {
     securityPresentation.value = { ...remoteSecurity.value, sessions: [...remoteSecurity.value.sessions] };
   } catch (cause) {
     if (!isCurrentSecurityRequest(pageScope, scope, accountKey) || remoteSecurity.value !== snapshot) return;
-    const unauthorized = cause instanceof ApiError && (cause.status === 401 || cause.status === 403);
-    if (unauthorized) clearSecurityAccountState();
-    toast.error(unauthorized ? securityErrorMessage(cause) : t.value.empty.errorTitle);
+    if (isReadAuthorizationDenial(cause)) {
+      rejectSecurityRead("overview", cause);
+      remoteSecurityReadFailed.value = true;
+    } else toast.error(t.value.empty.errorTitle);
   } finally {
     if (isCurrentSecurityRequest(pageScope, scope, accountKey)) sessionPageLoading.value = false;
   }
@@ -1214,7 +1274,8 @@ async function toggleTwoFactor(value: boolean, resend = false) {
 }
 
 async function confirmTwoFactorChallenge() {
-  if (securityBusy.value || overviewReadback.value || twoFactorTarget.value === null || !twoFactorChallengeNo.value) return;
+  if (securityBusy.value || overviewReadback.value || sessionWriteUnavailableReason.value
+    || twoFactorTarget.value === null || !twoFactorChallengeNo.value) return;
   // A sheet reopened on a kept challenge starts with an empty password, as the send step does.
   if (!twoFactorPassword.value) {
     twoFactorPasswordError.value = t.value.security.twoFactorPasswordRequired;
@@ -1599,7 +1660,7 @@ function closeDeletionSheet() {
   deletionReason.value = "";
 }
 function openDeletionSheet() {
-  if (securityBusy.value || deletionPending.value) return;
+  if (securityBusy.value || deletionPending.value || securityDenials.value.overview || securityDenials.value.deletion) return;
   if (remoteApiEnabled) syncDeletionSubmittedReason(auth.accountId);
   deletionSheetOpen.value = true;
 }

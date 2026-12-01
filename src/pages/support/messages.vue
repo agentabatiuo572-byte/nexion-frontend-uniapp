@@ -37,7 +37,7 @@
           <view v-if="showInboxLoading" class="nx-conv-category-loading" role="status" aria-live="polite">
             <text>{{ t.help.loadingMore }}</text>
           </view>
-          <view v-else-if="humanReadFailed && !rows.length && !convStore.inboxRead" class="nx-conv-category-loading"><text>{{ t.conversations.title }}</text><text>—</text></view>
+          <view v-else-if="inboxUnavailable" class="nx-conv-category-loading"><text>{{ t.conversations.title }}</text><text>{{ inboxFailureMessage }}</text></view>
           <EmptyState
             v-else-if="convStore.categoryAvailabilityStatus === 'ready' && TYPES.length === 0"
             kind="empty-list"
@@ -129,7 +129,8 @@ watch(() => [app.accountKey, app.accountBindingEpoch], () => {
 // closes server-side and pushes the status).
 async function refreshInbox(): Promise<void> {
   if (!inboxVisible.value || !convStore.readReady()) return;
-  const tasks: Promise<unknown>[] = [convStore.refresh(), convStore.refreshCategories()];
+  const active = () => inboxVisible.value;
+  const tasks: Promise<unknown>[] = [convStore.refresh(active, false, true), convStore.refreshCategories(active, true)];
   if (remoteApiEnabled) tasks.push(convStore.refreshAdvisor());
   await Promise.allSettled(tasks);
 }
@@ -138,9 +139,12 @@ let releaseActiveRefresh = () => {};
 onShow(() => {
   inboxVisible.value = true;
   releaseActiveRefresh();
-  releaseActiveRefresh = registerActivePageRefresh(() => inboxReadFailed.value ? undefined : refreshInbox(), "pages/support/messages");
+  releaseActiveRefresh = registerActivePageRefresh(async () => {
+    await retryConversations();
+    if (humanReadFailed.value || convStore.managementDenial) throw new Error("SUPPORT_INBOX_UNAVAILABLE");
+  }, "pages/support/messages");
 });
-watch(() => inboxVisible.value && foregroundReadAllowed(), (allowed) => { if (allowed && !inboxReadFailed.value) void refreshInbox(); });
+watch(() => inboxVisible.value && foregroundReadAllowed(), (allowed) => { if (allowed) void refreshInbox(); });
 function leaveInbox() {
   inboxVisible.value = false;
   cancelRetry();
@@ -160,7 +164,13 @@ async function retryConversations(event?: Event) {
 
 const humanConversations = computed(() => convStore.humanThreads);
 const humanReadFailed = computed(() => !!(convStore.error || convStore.categoryAvailabilityStatus === "failed"));
-const inboxReadFailed = computed(() => humanReadFailed.value || convStore.advisorError);
+const inboxUnavailable = computed(() => humanReadFailed.value && !rows.value.length && !convStore.inboxRead);
+const inboxFailureMessage = computed(() => {
+  const denial = convStore.inboxDenial || convStore.categoryDenial;
+  if (denial === "unknown") return t.value.rewards.readDenied;
+  if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
+  return denial ? t.value.geoPolicy[denial] : t.value.conversations.loadError;
+});
 const showInboxLoading = computed(() => {
   if (humanReadFailed.value) return false;
   if (convStore.categoryAvailabilityStatus === "ready" && TYPES.value.length === 0) return false;
@@ -347,8 +357,22 @@ function avaStyle(tint: string): CSSProperties {
 import GlassSegments from "@/components/glass-segments.vue";
 const typeOptions = computed(() => TYPES.value.map(type => ({ value: type.key, label: typeLabel(type.key), icon: type.icon, tint: type.tint, count: typeUnreadBadge(type.key), className: "nx-conv-rail-item" })));
 useAutoRecovery({
-  failed: () => remoteApiEnabled && inboxReadFailed.value && !retrying.value && !convStore.loading && !convStore.categoryLoading && !convStore.advisorLoading,
-  retry: () => retryConversations(),
+  failed: () => convStore.inboxRetryable && !convStore.loading,
+  retry: () => convStore.refresh(() => inboxVisible.value),
+  retryNotBefore: convStore.inboxRetryNotBefore,
+  pullManagedByPage: true,
+});
+useAutoRecovery({
+  failed: () => convStore.categoryRetryable && !convStore.categoryLoading,
+  retry: () => convStore.refreshCategories(() => inboxVisible.value),
+  retryNotBefore: convStore.categoryRetryNotBefore,
+  pullManagedByPage: true,
+});
+useAutoRecovery({
+  failed: () => convStore.advisorRetryable && !convStore.advisorLoading,
+  retry: convStore.refreshAdvisor,
+  retryNotBefore: convStore.advisorRetryNotBefore,
+  pullManagedByPage: true,
 });
 </script>
 

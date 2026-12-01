@@ -89,11 +89,11 @@ import { completeSignIn } from "@/auth/complete-sign-in";
 import { sessionEndReason } from "@/auth/session-end";
 import { maintainRemoteSession } from "@/auth/remote-session-maintenance";
 import { preserveRouteDuringSessionRestore } from '@/auth/session-restore-route';
-import { prepareProductCatalog, productCatalogLanguageReadFailed, productCatalogRetryAt, refreshProductCatalog, refreshProductCatalogLanguage } from "@/store/product-catalog";
+import { prepareProductCatalog, productCatalogReadRetryable, productCatalogRetryAt, refreshProductCatalog, refreshProductCatalogLanguage } from "@/store/product-catalog";
 import { installKeyboardActivation } from "@/lib/a11y-activate";
 import { installFieldNaming } from "@/lib/a11y-field-label";
 import { ensureEarnConfig } from "@/store/earn-config";
-import { ensureServerProductPhase, refreshServerProductPhase, serverProductPhaseState } from "@/store/server-product-phase";
+import { ensureServerProductPhase, refreshServerProductPhase, serverProductPhaseRetryNotBefore, serverProductPhaseState } from "@/store/server-product-phase";
 import { useI18nRuntime } from "@/store/i18n-runtime";
 import { useLocaleStore } from "@/store/locale";
 import { useMarket } from "@/store/market";
@@ -593,7 +593,7 @@ if (remoteApiEnabled) {
     void orderReadbacks.refreshRemote({ recoverDenied: true }).catch(() => {});
   });
   useAutoRecovery({
-    failed: () => productCatalogLanguageReadFailed.value,
+    failed: () => productCatalogReadRetryable.value,
     retry: refreshProductCatalogLanguage,
     retryNotBefore: productCatalogRetryAt,
     repeatMs: 30_000,
@@ -603,6 +603,7 @@ if (remoteApiEnabled) {
   useAutoRecovery({
     failed: () => serverProductPhaseState.retryableError,
     retry: () => refreshServerProductPhase(true),
+    retryNotBefore: serverProductPhaseRetryNotBefore,
     repeatMs: 30_000,
     repeatWhile: repeatWithoutPull,
   });

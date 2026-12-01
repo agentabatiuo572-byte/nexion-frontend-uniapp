@@ -58,7 +58,7 @@
       <!-- Numbered sections -->
       <view v-if="loadError" class="tos-fail" role="alert">
         <text class="tos-fail__message">{{ loadError }}</text>
-        <view class="tos-fail__retry nx-card-recovery-action active:opacity-70" role="button" tabindex="0" :aria-disabled="loadingTerms ? 'true' : 'false'" @click="retryTerms" @keydown.enter.prevent="retryTerms($event)" @keydown.space.prevent="retryTerms($event)">
+        <view class="tos-fail__retry nx-card-recovery-action active:opacity-70" role="button" tabindex="0" :aria-disabled="loadingTerms || termsCoolingDown ? 'true' : 'false'" @click="retryTerms" @keydown.enter.prevent="retryTerms($event)" @keydown.space.prevent="retryTerms($event)">
           <text :class="{ 'tos-fail__retry-label': !loadingTerms }">{{ loadingTerms ? "…" : t.ui.retry }}</text>
         </view>
       </view>
@@ -81,7 +81,7 @@
       </view>
 
       <!-- Acknowledge & return -->
-      <view v-if="!loadError && loaded" class="tos-cta active:opacity-90 active:scale-[0.98]" role="button" tabindex="0" data-system-chrome-primary @click="confirmTerms" @keydown.enter.prevent="confirmTerms($event)" @keydown.space.prevent="confirmTerms($event)">
+      <view v-if="!loadError && loaded" class="tos-cta active:opacity-90 active:scale-[0.98]" role="button" tabindex="0" data-system-chrome-primary :aria-disabled="exitBlocked" @click="confirmTerms" @keydown.enter.prevent="confirmTerms($event)" @keydown.space.prevent="confirmTerms($event)">
         <text class="tos-cta__t">{{ t.terms.gotIt }}</text>
       </view>
     </view>
@@ -101,10 +101,11 @@ import { formatLegalEffectiveDate } from "@/lib/legal-effective-date";
 import { platformDisplayText } from "@/lib/brand-copy";
 import { useT } from "@/i18n/use-t";
 import { navBack, navTo } from "@/lib/route";
-import { legalTermsApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { apiClient, apiRuntimeConfig, legalTermsApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { useLocaleStore } from "@/store/locale";
 import { serverLanguage, type LocaleCode } from "@/i18n";
 import { useConfig } from "@/store/config";
+import { useApp } from "@/store/app";
 import type { LegalTermsCurrent } from "@/api/legal-terms-api";
 import {
   buildLegalTermsRoute,
@@ -118,21 +119,39 @@ import { pendingProfileLocaleHydration, isProfileLocaleHydrationError } from "@/
 import { retryCurrentProfileLocale } from "@/lib/locale-profile-sync-runtime";
 import { captureRuntimeRevision } from "@/api/order-api";
 import { createLegalTermsRequestFence } from "@/lib/legal-terms-request-fence";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useNow } from "@/composables/use-now";
+import { remoteAccountScope } from "@/lib/remote-account-epoch";
 
 const t = useT();
 const locale = useLocaleStore();
 const platformConfig = useConfig();
+const app = useApp();
 const serverTerms = ref<LegalTermsCurrent | null>(null);
+const termsCurrent = ref(false);
+const termsRetryable = ref(false);
+const termsDenied = ref<GeoPolicyErrorKind | "unknown" | null>(null);
+const termsRetryNotBefore = () => apiClient.readCooldownUntil?.(`/api/legal/terms/current?locale=${encodeURIComponent(serverLanguage(locale.code))}&jurisdiction=GLOBAL`) ?? 0;
+const now = useNow();
+const termsCoolingDown = computed(() => { void now.value; return Date.now() < termsRetryNotBefore(); });
 const effectiveDate = computed(() => formatLegalEffectiveDate(serverTerms.value?.effectiveAt, dateLocale()));
 type TermsErrorKey = "loadFailed" | "sessionChanged" | "runChanged" | "loginRequired" | "ackFailed" | "languageSyncFailed";
 const loadErrorKey = ref<TermsErrorKey | null>(null);
-const loadError = computed(() => loadErrorKey.value ? t.value.terms[loadErrorKey.value] : null);
+const loadError = computed(() => {
+  if (termsDenied.value === "unknown") return t.value.rewards.readDenied;
+  if (termsDenied.value === "unavailable") return t.value.bankBinding.regionUnavailable;
+  if (termsDenied.value) return t.value.geoPolicy[termsDenied.value];
+  return !serverTerms.value && loadErrorKey.value ? t.value.terms[loadErrorKey.value] : null;
+});
 const confirming = ref(false);
 const loadingTerms = ref(false);
 const loaded = ref(!remoteApiEnabled);
 const returnTo = ref("/pages/onboarding/intro");
 const explicitReturn = ref(false);
-const exitBlocked = computed(() => shouldBlockLegalTermsExit(remoteApiEnabled, !!currentSessionFence(), serverTerms.value));
+const exitBlocked = computed(() => shouldBlockLegalTermsExit(remoteApiEnabled, !!currentSessionFence(), termsCurrent.value ? serverTerms.value : null));
 const termsRequests = createLegalTermsRequestFence();
 let termsPageVisible = true;
 let confirmationGeneration = 0;
@@ -165,20 +184,38 @@ function hideTermsPage() {
   confirmationGeneration += 1;
   confirming.value = false;
   termsRequests.invalidate();
-  serverTerms.value = null;
-  loaded.value = !remoteApiEnabled;
+  termsCurrent.value = false;
   loadingTerms.value = false;
 }
 onMounted(showTermsPage);
 onShow(showTermsPage);
 onHide(hideTermsPage);
 onUnmounted(hideTermsPage);
+function clearTerms() {
+  termsRequests.invalidate();
+  serverTerms.value = null;
+  termsCurrent.value = false;
+  termsDenied.value = null;
+  termsRetryable.value = false;
+  loadErrorKey.value = null;
+  loaded.value = !remoteApiEnabled;
+  loadingTerms.value = false;
+}
+const stopTermsSessionWatch = sessionVault.subscribe?.((_previous, _next, continuation) => {
+  if (continuation) return;
+  clearTerms();
+  void loadTerms();
+});
+onUnmounted(() => stopTermsSessionWatch?.());
+watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => { clearTerms(); void loadTerms(); }, { flush: "sync" });
+watch(() => app.accountBindingEpoch, () => { clearTerms(); void loadTerms(); });
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && termsPageVisible && !termsRetryable.value) void loadTerms();
+});
 watch(() => locale.code, () => {
   // Clear synchronously: an acknowledgement for the previous language must not
   // briefly unlock the back button while this locale's server read is in flight.
-  serverTerms.value = null;
-  loadErrorKey.value = null;
-  loaded.value = !remoteApiEnabled;
+  clearTerms();
   void loadTerms();
 }, { flush: "sync" });
 onBackPress(() => {
@@ -193,7 +230,7 @@ function currentSessionFence(): LegalTermsSessionFence | null {
 }
 
 async function loadTerms(retryRotation = true) {
-  if (!remoteApiEnabled || !termsPageVisible) return;
+  if (!remoteApiEnabled || !termsPageVisible || Date.now() < termsRetryNotBefore()) return;
   // A duplicate retry for the same language must share the in-flight read. A
   // language switch intentionally starts a fresh request so the new gate can
   // replace the previous locale without waiting for it to settle. Terms are
@@ -202,10 +239,11 @@ async function loadTerms(retryRotation = true) {
   confirmationGeneration += 1;
   confirming.value = false;
   const request = termsRequests.start(serverLanguage(locale.code));
+  const owner = remoteAccountScope.snapshot();
+  const current = () => termsPageVisible && remoteAccountScope.isCurrent(owner)
+    && termsRequests.isCurrent(request, serverLanguage(locale.code));
   loadingTerms.value = true;
-  loaded.value = false;
-  loadErrorKey.value = null;
-  serverTerms.value = null;
+  termsCurrent.value = false;
   const requestFence = currentSessionFence();
   try {
     const authenticated = !!requestFence;
@@ -215,14 +253,16 @@ async function loadTerms(retryRotation = true) {
     if (requestFence) {
       const hydration = pendingProfileLocaleHydration({ accountId: `user:${requestFence.userId}`, revision: requestFence.sessionRevision ?? 0 });
       if (hydration) await hydration;
-      if (!termsRequests.isCurrent(request, serverLanguage(locale.code)) || !termsPageVisible) return;
+      if (!current()) return;
       if (!sameLegalTermsSession(requestFence, currentSessionFence())) throw new Error("LEGAL_TERMS_SESSION_CHANGED");
     }
     const snapshot = await legalTermsApi.current(request.locale, "GLOBAL", authenticated);
+    if (!current()) return;
     if (!termsRequests.isCurrent(request, serverLanguage(locale.code), snapshot.requestedLocale)) {
       // A current response that claims a different requested locale is not an
       // acknowledgement for this screen. Keep the gate closed and retryable.
-      if (termsRequests.isCurrent(request, serverLanguage(locale.code))) loadErrorKey.value = "loadFailed";
+      serverTerms.value = null;
+      loadErrorKey.value = "loadFailed";
       return;
     }
     if (requestFence && !sameLegalTermsSession(requestFence, currentSessionFence())) {
@@ -241,8 +281,12 @@ async function loadTerms(retryRotation = true) {
       return;
     }
     serverTerms.value = snapshot;
+    termsCurrent.value = true;
+    termsRetryable.value = false;
+    termsDenied.value = null;
+    loadErrorKey.value = null;
   } catch (error) {
-    if (!termsRequests.isCurrent(request, serverLanguage(locale.code))) return;
+    if (!current()) return;
     if (requestFence && !sameLegalTermsSession(requestFence, currentSessionFence())) {
       if (retryRotation && isCurrentRefreshContinuation(requestFence)) {
         loadingTerms.value = false;
@@ -253,7 +297,9 @@ async function loadTerms(retryRotation = true) {
       loadErrorKey.value = "sessionChanged";
       return;
     }
-    serverTerms.value = null;
+    if (isReadAuthorizationDenial(error)) termsDenied.value = geoPolicyErrorKind(error) ?? "unknown";
+    termsRetryable.value = !termsDenied.value && isTransientReadFailure(error);
+    if (!termsRetryable.value) serverTerms.value = null;
     loadErrorKey.value = isProfileLocaleHydrationError(error) ? "languageSyncFailed" : "loadFailed";
   } finally {
     if (termsRequests.isCurrent(request, serverLanguage(locale.code))) {
@@ -262,6 +308,13 @@ async function loadTerms(retryRotation = true) {
     }
   }
 }
+
+useAutoRecovery({
+  failed: () => termsRetryable.value && !loadingTerms.value,
+  retry: () => loadTerms(),
+  retryNotBefore: termsRetryNotBefore,
+  repeatMs: 30_000,
+});
 
 function isCurrentRefreshContinuation(expected: LegalTermsSessionFence | null): boolean {
   const current = currentSessionFence();
@@ -288,7 +341,7 @@ function repeatedKeyboardActivation(event?: Event): boolean {
 }
 
 function retryTerms(event?: Event) {
-  if (repeatedKeyboardActivation(event) || loadingTerms.value) return;
+  if (repeatedKeyboardActivation(event) || loadingTerms.value || Date.now() < termsRetryNotBefore()) return;
   if (loadErrorKey.value === "languageSyncFailed") retryCurrentProfileLocale();
   void loadTerms();
 }
@@ -299,7 +352,7 @@ function pad(n: number): string {
 
 let lastRequiredExitNotice = Number.NEGATIVE_INFINITY;
 function blockRequiredExit(): boolean {
-  if (!shouldBlockLegalTermsExit(remoteApiEnabled, !!currentSessionFence(), serverTerms.value)) return false;
+  if (!shouldBlockLegalTermsExit(remoteApiEnabled, !!currentSessionFence(), termsCurrent.value ? serverTerms.value : null)) return false;
   const now = Date.now();
   if (now - lastRequiredExitNotice >= 3_000) {
     lastRequiredExitNotice = now;

@@ -207,6 +207,14 @@ function parseCurrentAdvisor(value: unknown): CurrentAdvisor {
     return { items, total, pageNum, pageSize };
   }
 
+export function supportFaqPagePath(language: string, category?: string, surface: "Help Center" = "Help Center", pageNum = 1, pageSize = 20): string {
+  const params = new URLSearchParams({ language: language.trim() || "en-US", surface });
+  if (category?.trim()) params.set("category", category.trim());
+  params.set("pageNum", String(pageNum));
+  params.set("pageSize", String(pageSize));
+  return `/api/app/support/faqs/page?${params.toString()}`;
+}
+
 export function createSupportApi(client: ApiClient): SupportApi {
   const supportRoot = "/api/app/support";
   async function supportPath(path: string): Promise<string> { return `${supportRoot}${path}`; }
@@ -243,11 +251,7 @@ export function createSupportApi(client: ApiClient): SupportApi {
   }
   async function faqPage(language: string, category?: string, surface: "Help Center" = "Help Center", pageNum = 1, pageSize = 20): Promise<SupportFaqPage> {
     if (!Number.isSafeInteger(pageNum) || pageNum < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 50) invalid("SUPPORT_FAQ_PAGE_INVALID");
-    const params = new URLSearchParams({ language: language.trim() || "en-US", surface });
-    if (category?.trim()) params.set("category", category.trim());
-    params.set("pageNum", String(pageNum));
-    params.set("pageSize", String(pageSize));
-    const page = parseFaqPage(await client.request({ method: "GET", path: `/api/app/support/faqs/page?${params.toString()}` }));
+    const page = parseFaqPage(await client.request({ method: "GET", path: supportFaqPagePath(language, category, surface, pageNum, pageSize) }));
     if (page.pageNum !== pageNum || page.pageSize !== pageSize) invalid("SUPPORT_FAQ_RESPONSE_INVALID");
     return page;
   }
