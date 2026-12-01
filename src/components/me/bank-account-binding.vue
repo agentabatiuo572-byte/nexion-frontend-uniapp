@@ -4,12 +4,13 @@
     <view class="binding-body">
       <text v-if="screen === 'loading'" class="hint" role="status">{{ t.bankWithdrawal.loading }}</text>
       <!-- Binding is not offered for this account: the result stays on the page with no button (03 §3.4, §3.5.2). -->
-      <view v-if="state.error === 'unsupported' || state.error === 'routingUnverified'" class="notice-line" role="status" data-testid="bank-binding-unavailable"><svg class="notice-line__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg><text>{{ errorMessage }}</text></view>
+      <view v-if="screen !== 'load-failed' && bindingNotice" class="notice-line" role="status" data-testid="bank-binding-unavailable"><svg class="notice-line__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg><text>{{ bindingNotice }}</text></view>
+      <view v-if="screen !== 'overview' && withdrawalBlock" class="link-row" role="link" tabindex="0" @click="viewWithdrawalProgress" @keydown.enter.prevent="viewWithdrawalProgress"><text>{{ c.viewWithdrawal }}</text><NxIcon name="chevron-right" /></view>
       <!-- The result of the user's own binding is not known yet: the status stays while it is checked, never as a failure (03 §3.5.2). -->
-      <text v-else-if="state.error === 'unknown'" class="hint" role="status" data-testid="bank-binding-unknown">{{ errorMessage }}</text>
+      <text v-if="state.phase === 'uncertain'" class="hint" role="status" data-testid="bank-binding-unknown">{{ state.hasReceipt ? c.confirming : c.unknown }}</text>
 
       <!-- Nothing to show: one result in the middle of the page and its only 重新加载, dimmed while a Retry-After runs with a neutral reason under it (03 §3.1, §3.4, §3.5.2). -->
-      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page :title="c.loadError" :cta-label="t.ui.reload" :cta-disabled="configReloadDisabled && !state.busy" :cta-note="configReloadDisabled && !state.busy ? t.exchange.remoteUnavailableToast : undefined" :cta-busy="state.busy" @cta="loadConfig" />
+      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page :title="bindingNotice || c.loadError" :cta-label="t.ui.reload" :cta-disabled="configCoolingDown" :cta-note="configCoolingDown ? t.exchange.remoteUnavailableToast : undefined" :cta-busy="state.reading" @cta="reloadConfig" />
 
       <!-- Saved: first binding or a completed change. -->
       <view v-if="screen === 'saved'" class="binding-done">
@@ -42,9 +43,9 @@
           </view>
         </view>
         <text v-if="accountNotice !== 'ready'" class="hint warn-text" data-testid="bank-binding-status">{{ accountStatus }}</text>
-        <template v-if="changeLocked">
+        <template v-if="withdrawalBlock">
           <text class="hint">{{ c.lockedReason }}</text>
-          <view class="link-row" role="link" tabindex="0" @click="goWithdraw" @keydown.enter.prevent="goWithdraw"><text>{{ c.viewWithdrawal }}</text><NxIcon name="chevron-right" /></view>
+          <view class="link-row" role="link" tabindex="0" @click="viewWithdrawalProgress" @keydown.enter.prevent="viewWithdrawalProgress"><text>{{ c.viewWithdrawal }}</text><NxIcon name="chevron-right" /></view>
         </template>
         <text class="sec-title">{{ copy.bankRules }}</text>
         <view class="rules-card" role="group" :aria-label="copy.bankRules">
@@ -53,11 +54,11 @@
       </template>
 
       <!-- Change step 2: review the new account and confirm with the SMS code. -->
-      <template v-else-if="screen === 'verify' && state.config?.beneficiary">
+      <template v-else-if="screen === 'verify'">
         <view class="steps" aria-hidden="true"><text class="step step--on">1 {{ c.stepNew }}</text><text class="step step--on">2 {{ c.stepVerify }}</text></view>
         <view class="section-head"><text class="section-title">{{ c.verifyTitle }}</text><text class="hint">{{ c.verifyHint }}</text></view>
         <view class="group" role="group" :aria-label="c.reviewTitle" data-testid="bank-binding-review">
-          <view class="review-row"><text>{{ c.oldAccount }}</text><text class="mono muted">{{ state.config.beneficiary.maskedAccount }}</text></view>
+          <view v-if="state.phase === 'details' && state.config?.beneficiary" class="review-row"><text>{{ c.oldAccount }}</text><text class="mono muted">{{ state.config.beneficiary.maskedAccount }}</text></view>
           <view class="review-row review-row--code"><text>{{ c.newAccount }}</text><NxCodeValue class="review-code" full data-testid="bank-review-account" :value="state.account.trim()" :label="c.newAccount" :copyable="false" /></view>
           <view class="review-row"><text>{{ c.holderLabel }}</text><text class="strong" data-testid="bank-review-holder">{{ state.holder.trim() }}</text></view>
           <view v-if="state.phase === 'details'" class="group-link" role="button" tabindex="0" data-testid="bank-bind-edit" @click="changeStep = 1" @keydown.enter.prevent="changeStep = 1" @keydown.space.prevent="changeStep = 1"><text>{{ c.editDetails }}</text></view>
@@ -123,7 +124,7 @@
         </view>
         <text class="hint">{{ c.effectiveNote }}</text>
         <view class="sheet-actions">
-          <view class="submit ready" role="button" tabindex="0" data-testid="bank-bind-confirm" @click="confirmBinding" @keydown.enter.prevent="confirmBinding" @keydown.space.prevent="confirmBinding"><text>{{ c.confirmSave }}</text></view>
+          <view class="submit ready" role="button" tabindex="0" data-testid="bank-bind-confirm" :aria-disabled="!canConfirmBinding" @click="confirmBinding" @keydown.enter.prevent="confirmBinding" @keydown.space.prevent="confirmBinding"><text>{{ c.confirmSave }}</text></view>
           <view class="glass-action" role="button" tabindex="0" data-testid="bank-bind-edit" @click="cancelReview" @keydown.enter.prevent="cancelReview" @keydown.space.prevent="cancelReview"><LiquidGlass :radius="24" tone="control" /><text>{{ c.editDetails }}</text></view>
         </view>
       </view>
@@ -141,16 +142,16 @@ import NxTag from "@/components/ui/nx-tag.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import { useT } from "@/i18n/use-t";
 import { useApp } from "@/store/app";
-import { apiClient, apiRuntimeConfig } from "@/api/runtime";
+import { apiClient, apiRuntimeClientOrigin, apiRuntimeConfig } from "@/api/runtime";
 import { createBankWithdrawalApi } from "@/api/bank-withdrawal-api";
-import { captureRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { formatBankDateTime } from "@/lib/bank-date";
 import { createBankBindingForm, directBankBindingAvailable, validBankRecipient } from "@/lib/bank-binding-form";
 import { bankAccountNotice } from "@/lib/bank-withdrawal-state";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { navBack, navReplace, navTo } from "@/lib/route";
 import { requireAccountPhone } from "@/lib/require-account-phone";
 import { useFinanceReviewCopy } from "@/lib/finance-review-copy";
-import { onShow, onHide } from "@dcloudio/uni-app";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import EmptyState from "@/components/empty-state.vue";
 import { toast } from "@/store/ui";
@@ -159,85 +160,99 @@ import { useDialogA11y } from "@/composables/use-dialog-a11y";
 const props = defineProps<{ active: boolean; returnTo: string }>();
 const t = useT(), c = computed(() => t.value.bankBinding), app = useApp();
 const copy = useFinanceReviewCopy();
-const identity = () => `${app.accountKey}:${app.accountBindingEpoch}:${captureRuntimeRevision().epoch}`;
-const form = createBankBindingForm(createBankWithdrawalApi(apiClient), identity, () => app.accountKey);
+const identity = () => JSON.stringify([app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl]);
+const configPageActive = computed(() => props.active && foregroundReadAllowed()
+  && apiRuntimeConfig.environment === apiRuntimeClientOrigin.environment && apiRuntimeConfig.baseUrl === apiRuntimeClientOrigin.baseUrl);
+const form = createBankBindingForm(createBankWithdrawalApi(apiClient), {
+  identity,
+  accountKey: () => app.accountKey,
+  origin: JSON.stringify([apiRuntimeClientOrigin.environment, apiRuntimeClientOrigin.baseUrl]),
+  canAccess: () => configPageActive.value,
+});
 const state = form.state, now = ref(Date.now());
-const pageVisible = ref(true);
-let readGeneration = 0;
-const configPageActive = () => props.active && pageVisible.value;
-// Display only: a reload after a failed read keeps the centred result up while it runs; the button shows it is busy (03 §3.1).
-const configLoadFailed = ref(false);
-watch(() => [state.config, state.error] as const, ([config, error]) => {
-  if (config || (error && error !== "load")) configLoadFailed.value = false;
-  else if (error === "load") configLoadFailed.value = true;
+const configCoolingDown = computed(() => {
+  void now.value; void state.reading;
+  return Date.now() < form.configRetryNotBefore();
 });
-const configReloadDisabled = computed(() => {
-  void now.value;
-  return state.busy || (state.error === "load" && Date.now() < form.configRetryNotBefore());
-});
-function loadConfig() {
-  return configPageActive() ? form.load() : Promise.resolve();
+function reloadConfig() {
+  if (!configCoolingDown.value) void form.load(true);
 }
-onShow(() => {
-  pageVisible.value = true;
-  if (!state.config && !state.error) void loadConfig();
-});
-onHide(() => { pageVisible.value = false; readGeneration++; });
+const waitingForReceiptMatch = () => state.phase === "uncertain" && state.hasReceipt;
 useAutoRecovery({
-  active: configPageActive,
-  failed: () => !state.config && state.error === "load",
-  retry: loadConfig,
+  active: () => configPageActive.value,
+  failed: () => !state.busy && state.configRead !== "denied"
+    && (state.configRead === "temporary" || state.configRead === "rateLimited" || waitingForReceiptMatch()),
+  retry: () => form.load(),
   retryNotBefore: form.configRetryNotBefore,
-  repeatMs: 30_000,
-});
-useAutoRecovery({
-  failed: () => props.active && pageVisible.value && state.phase === "uncertain" && state.hasReceipt && !state.busy && !state.reading,
-  retry: () => {
-    const generation = readGeneration;
-    return form.readOutcome(() => props.active && pageVisible.value && generation === readGeneration);
-  }, repeatMs: 15_000,
+  pullManagedByPage: true,
+  quiet: true,
+  repeatMs: 15_000,
+  repeatWhile: waitingForReceiptMatch,
 });
 watch(() => state.phase, (phase, previous) => {
-  if (props.active && pageVisible.value && phase === "saved" && previous === "uncertain") toast.success(t.value.bankWithdrawal.bound);
+  if (configPageActive.value && phase === "saved" && previous === "uncertain") toast.success(t.value.bankWithdrawal.bound);
 });
 // The user's own submit or SMS send failed: a toast, and the form keeps its input for the next try from the bottom bar (03 §3.5.1).
 const SUBMIT_ERRORS = ["bind", "otpSend", "otpInvalid", "otpRateLimited"];
 watch(() => state.error, error => {
-  if (props.active && pageVisible.value && SUBMIT_ERRORS.includes(error)) toast.error(errorMessage.value);
+  if (configPageActive.value && SUBMIT_ERRORS.includes(error)) toast.error(errorMessage.value);
 });
-const review = ref<{ account: string; holder: string; code: string; challengeNo: string; owner: string; config: typeof state.config } | null>(null);
+const review = ref<{ account: string; holder: string; owner: string } | null>(null);
 // A bound account opens on its overview; changing it is an explicit two-step flow
 // (new account, then review + SMS). First binding needs no SMS.
 const changing = ref(false);
 const changeStep = ref<1 | 2>(1);
 const savedAfterChange = ref(false);
-const screen = computed(() => state.phase === "saved" ? "saved"
-  // The server has accepted this binding, so an empty form would only invite a second one.
-  : state.phase === "uncertain" && state.hasReceipt ? "confirming"
-  : !state.config ? state.error === "load" || configLoadFailed.value ? "load-failed" : "loading"
-  : !state.config.beneficiary ? "first"
-  : !changing.value ? "overview" : changeStep.value === 1 ? "details" : "verify");
-// A pending quote or withdrawal blocks a change; the server rejects one as well.
-const changeLocked = computed(() => !!state.config?.unresolvedIntent);
+const screen = computed(() => {
+  if (waitingForReceiptMatch()) return "confirming";
+  if (state.phase === "uncertain") return savedAfterChange.value ? "verify" : "first";
+  if (state.config) {
+    if (state.phase === "saved") return "saved";
+    if (!state.config.beneficiary) return "first";
+    return changing.value ? (changeStep.value === 1 ? "details" : "verify") : "overview";
+  }
+  if (state.configRead === "denied" && (state.account || state.holder)) {
+    return changing.value ? (changeStep.value === 1 ? "details" : "verify") : "first";
+  }
+  return state.configRead === "idle" ? "loading" : "load-failed";
+});
+const withdrawalBlock = computed(() => {
+  if (state.configRead !== "ready") return null;
+  return state.withdrawalBlock ?? (state.config?.unresolvedIntent ? "bankIntent" : null);
+});
+const bindingNotice = computed(() => {
+  if (state.configRead === "denied") {
+    return state.denial ? t.value.geoPolicy[state.denial] : t.value.rewards.readDenied;
+  }
+  if (state.configRead === "rateLimited") return screen.value === "load-failed" ? c.value.loadError : t.value.exchange.remoteUnavailableToast;
+  if (state.configRead === "temporary" || state.configRead === "failed") return c.value.loadError;
+  if (withdrawalBlock.value && screen.value !== "overview") return c.value.lockedReason;
+  if (state.config && !directBankBindingAvailable(state.config)) {
+    return state.config.bankRoutingVerified ? c.value.unsupported : c.value.routingUnverified;
+  }
+  if (state.config && state.config.unresolvedIntent === undefined) return c.value.loadError;
+  return "";
+});
 const accountNotice = computed(() => state.config?.beneficiary ? bankAccountNotice(state.config.beneficiary) : "ready");
 const accountStatus = computed(() => state.config?.beneficiary ? t.value.bankWithdrawal.accountStatus[accountNotice.value] : "");
 const headerTitle = computed(() => screen.value === "details" || screen.value === "verify" || (screen.value === "saved" && savedAfterChange.value)
   ? c.value.changeTitle : screen.value === "overview" ? c.value.overviewTitle : t.value.cards.newTitle);
 const rules = computed(() => [c.value.rule1, c.value.rule2, c.value.rule3, c.value.rule4]);
 const fieldsDisabled = computed(() => state.busy || state.phase !== "details" || !directBankBindingAvailable(state.config));
-const canSubmit = computed(() => { void now.value; return !state.busy && (state.phase === "uncertain" || form.canContinue()); });
+const canSubmit = computed(() => { void now.value; return form.canContinue() || form.canRetry(); });
 const canSendOtp = computed(() => { void now.value; return form.canSendOtp(); });
-const canGoNext = computed(() => !fieldsDisabled.value && validBankRecipient(state));
+const canGoNext = computed(() => form.canStartBinding() && validBankRecipient(state));
+const canConfirmBinding = computed(() => state.config?.beneficiary === null && canSubmit.value);
 const resendSeconds = computed(() => Math.max(0, Math.ceil((state.resendAt - now.value) / 1000)));
 const otpMinutesLeft = computed(() => Math.max(1, Math.ceil((state.otpExpiresAt - now.value) / 60000)));
 function sendOtp() { if (canSendOtp.value && requireAccountPhone()) void form.sendOtp(); }
-const errorMessage = computed(() => ({ load: c.value.loadError, unsupported: c.value.unsupported, routingUnverified: c.value.routingUnverified, bind: c.value.bindError, unknown: state.hasReceipt ? c.value.confirming : c.value.unknown, otpSend: c.value.otpSendError, otpInvalid: c.value.otpInvalid, otpRateLimited: c.value.otpRateLimited }[state.error] || c.value.bindError));
+const errorMessage = computed(() => ({ bind: c.value.bindError, otpSend: c.value.otpSendError, otpInvalid: c.value.otpInvalid, otpRateLimited: c.value.otpRateLimited }[state.error] || c.value.bindError));
 const displayDate = (value: string) => formatBankDateTime(value, dateLocale());
 function focusTestId(id: string) {
   void nextTick(() => { if (typeof document !== "undefined") document.querySelector<HTMLElement>(`[data-testid="${id}"]`)?.focus(); });
 }
 function startChange() {
-  if (changeLocked.value || !directBankBindingAvailable(state.config)) return;
+  if (!state.config?.beneficiary || !form.canStartBinding()) return;
   changing.value = true; changeStep.value = 1;
 }
 function goVerify() {
@@ -253,16 +268,18 @@ const headerBack = computed(() => {
 });
 function submitBinding() {
   if (!canSubmit.value) return;
-  if (state.phase === "uncertain") { void form.submit(); return; }
-  review.value = { account: state.account.trim(), holder: state.holder.trim(), code: state.code,
-    challengeNo: state.challengeNo, owner: identity(), config: state.config };
+  if (state.phase === "uncertain") { void submit(); return; }
+  review.value = { account: state.account.trim(), holder: state.holder.trim(), owner: identity() };
   focusTestId("bank-bind-confirm");
 }
 // Step 2 shows the new account next to the SMS code, so submitting it is the routing confirmation.
 function submitChange() {
   if (!canSubmit.value) return;
   savedAfterChange.value = true;
-  void form.submit(state.phase !== "uncertain");
+  void submit(state.phase !== "uncertain");
+}
+async function submit(accountRoutingConfirmed = false) {
+  if (await form.submit(accountRoutingConfirmed)) await form.load();
 }
 // Grouped preview of the new account number on the change card ("0123 4567 8899").
 const groupedAccount = computed(() => state.account.replace(/\s+/g, "").replace(/(.{4})(?=.)/g, "$1 "));
@@ -273,13 +290,14 @@ const primaryAction = computed<BindingAction | null>(() => {
   if (state.phase === "uncertain" && state.hasReceipt) return null;
   const loading = t.value.bankWithdrawal.loading;
   if (screen.value === "overview" && state.config?.beneficiary) {
-    if (changeLocked.value) return { testid: "bank-change", label: c.value.locked, enabled: false, run: () => {} };
-    return directBankBindingAvailable(state.config) ? { testid: "bank-change", label: c.value.changeAccount, enabled: true, run: startChange } : null;
+    if (!directBankBindingAvailable(state.config)) return null;
+    const enabled = form.canStartBinding();
+    return { testid: "bank-change", label: enabled ? c.value.changeAccount : c.value.locked, enabled, run: startChange };
   }
   if (screen.value === "details") return { testid: "bank-change-next", label: canGoNext.value ? c.value.next : t.value.cards.formSubmitDisabled, enabled: canGoNext.value, run: goVerify };
   if (screen.value === "verify") return { testid: "bank-bind-continue", label: state.busy ? loading : state.phase === "uncertain" ? c.value.retryOriginal : c.value.confirmChange, enabled: canSubmit.value, run: submitChange };
   // Binding is not offered: the page states it and there is nothing to submit (03 §3.4).
-  if (screen.value === "first" && state.phase !== "uncertain" && !directBankBindingAvailable(state.config)) return null;
+  if (screen.value === "first" && state.phase !== "uncertain" && state.config && !directBankBindingAvailable(state.config)) return null;
   if (screen.value === "first") return { testid: "bank-bind-continue", label: state.busy ? loading : state.phase === "uncertain" ? c.value.retryOriginal : canSubmit.value ? c.value.continue : t.value.cards.formSubmitDisabled, enabled: canSubmit.value, run: submitBinding };
   return null;
 });
@@ -288,39 +306,43 @@ function cancelReview() { review.value = null; focusTestId("bank-bind-continue")
 useDialogA11y(computed(() => review.value !== null), ".review-sheet-root", cancelReview);
 function confirmBinding() {
   const checked = review.value;
-  if (!checked) return;
+  if (!checked || !canConfirmBinding.value) return;
   review.value = null;
-  if (checked.owner !== identity() || checked.config !== state.config || checked.account !== state.account.trim()
-    || checked.holder !== state.holder.trim() || checked.code !== state.code || checked.challengeNo !== state.challengeNo
-    || !form.canContinue()) return;
+  if (checked.owner !== identity() || checked.account !== state.account.trim()
+    || checked.holder !== state.holder.trim() || !form.canContinue()) return;
   savedAfterChange.value = false;
-  void form.submit(true);
+  void submit(true);
 }
+watch(() => state.configRead, read => { if (read === "denied") review.value = null; });
 watch(() => state.phase, phase => {
   if (phase === "saved") focusTestId("bank-bind-done");
 });
-let timer: ReturnType<typeof setInterval> | undefined;
-const configOwner = () => JSON.stringify([app.accountKey, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl]);
-let lastConfigOwner = configOwner();
 function reset() {
   review.value = null;
   changing.value = false; changeStep.value = 1; savedAfterChange.value = false;
-  const owner = configOwner();
-  form.reset(owner === lastConfigOwner);
-  lastConfigOwner = owner;
-  configLoadFailed.value = state.error === "load";
-  if (timer) clearInterval(timer); timer = undefined;
-  if (props.active) {
-    now.value = Date.now();
-    timer = setInterval(() => { now.value = Date.now(); }, 1000);
-    void nextTick(loadConfig);
-  }
+  form.reset();
 }
-watch(() => [props.active, app.accountBindingEpoch, configOwner()] as const, reset, { immediate: true });
-const stopRuntime = subscribeRuntimeRevision(reset);
-onBeforeUnmount(() => { stopRuntime(); if (timer) clearInterval(timer); form.reset(true); });
+watch([identity, () => props.active], ([owner, active], [previous]) => {
+  if (owner !== previous || !active) reset();
+}, { flush: "sync" });
+watch(configPageActive, active => { if (!active) form.stopReading(); }, { flush: "sync" });
+watch([configPageActive, identity], ([active], _previous, onCleanup) => {
+  if (!active) return;
+  now.value = Date.now();
+  const timer = setInterval(() => { now.value = Date.now(); }, 1000);
+  const release = registerActivePageRefresh(async () => {
+    if (await form.load(true) === false) throw new Error("BANK_CONFIG_REFRESH_FAILED");
+  }, "pages/me/wallet-cards-new");
+  onCleanup(() => { clearInterval(timer); release(); });
+  void form.load(true);
+}, { immediate: true });
+onBeforeUnmount(reset);
 function done() { void navReplace(props.returnTo === "/pages/me/wallet-cards" ? "/pages/me/me" : props.returnTo); }
 function goWithdraw() { navTo("/pages/me/wallet-withdraw-bank"); }
+function viewWithdrawalProgress() {
+  if (withdrawalBlock.value === "inFlight") void navTo("/pages/me/wallet-withdraw-tracking");
+  else if (withdrawalBlock.value === "bankIntent") goWithdraw();
+}
 </script>
 
 <style scoped>
