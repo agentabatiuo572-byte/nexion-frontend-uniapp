@@ -383,7 +383,15 @@ const trialOrderReadStarted = ref(false);
 let remoteOrderRefreshSequence = 0;
 let activeRemoteOrderScope: DetailRequestScope | null = null;
 let remoteOrderRead: Promise<boolean> | null = null;
-let paymentLookupScope: DetailRequestScope | null = null;
+let paymentLookup: { scope: DetailRequestScope; result: ReturnType<typeof discoverOrderPayment> } | null = null;
+
+function lookupOrderPayment(scope: DetailRequestScope, order: Order) {
+  if (paymentLookup && isCurrentDetailScope(paymentLookup.scope)) return paymentLookup;
+  const result = discoverOrderPayment(scope.accountScope.accountKey, scope.orderNo, order.productName,
+    () => isCurrentDetailScope(scope) && liveOrder.value?.status === 'placed');
+  paymentLookup = { scope, result };
+  return paymentLookup;
+}
 const walletRefreshing = ref(false);
 let walletRefreshSequence = 0;
 async function refreshOrderWallet(): Promise<boolean> {
@@ -443,11 +451,8 @@ async function refreshOrder(discoverPayment = true, recoverDenied = false, fresh
         void freeTrial.refreshRemote();
       }
       if (!wasDenied && automaticPaymentDiscovery && discoverPayment && result?.status === 'placed'
-        && (!paymentLookupScope || !isCurrentDetailScope(paymentLookupScope))
         && !refusedPayment.value && !pendingOrderPayment(scope.accountScope.accountKey, scope.orderNo, true)) {
-        paymentLookupScope = scope;
-        void discoverOrderPayment(scope.accountScope.accountKey, scope.orderNo, result.productName,
-          () => isCurrentDetailScope(scope) && liveOrder.value?.status === 'placed');
+        lookupOrderPayment(scope, result);
       }
       return true;
     } catch (cause) {
@@ -472,9 +477,7 @@ async function readVisibleDetail(recoverDenied = false) {
   if (read && isCurrentDetailScope(scope) && !remoteOrderError.value) {
     if (wasDenied && automaticPaymentDiscovery && liveOrder.value?.status === 'placed' && !orderAction.value
       && !pendingOrderPayment(scope.accountScope.accountKey, scope.orderNo, true)) {
-      const order = liveOrder.value;
-      void discoverOrderPayment(scope.accountScope.accountKey, scope.orderNo, order.productName,
-        () => isCurrentDetailScope(scope) && liveOrder.value?.status === 'placed');
+      lookupOrderPayment(scope, liveOrder.value);
     }
     await recoverOrderAction(false, true);
   }
@@ -739,7 +742,7 @@ watch(() => orders.remoteListDenial, denial => {
   remoteOrderAsOf.value = null;
   remoteOrderMissing.value = false;
   orderPresentation.value = null;
-  paymentLookupScope = null;
+  paymentLookup = null;
   paymentResultOrder.value = null;
   paymentResultVisible.value = false;
   paymentSheetOpen.value = false;
@@ -986,7 +989,7 @@ const pendingExternalPayment = computed(() => {
 });
 const externalPayment = computed(() => !!pendingExternalPayment.value);
 watch(() => purchasePaymentState.notice, notice => {
-  if (notice === 'existing' && purchasePaymentState.orderNo === id.value) paymentLookupScope = null;
+  if (notice === 'existing' && purchasePaymentState.orderNo === id.value) paymentLookup = null;
 });
 const heroImage = computed(() => order.value?.imageUrl);
 
@@ -1153,7 +1156,7 @@ async function recheckOrderBeforeCancel(sameOrder: () => boolean): Promise<boole
     return false;
   }
   if (payment === 'unavailable') {
-    paymentLookupScope = null;
+    paymentLookup = null;
     remoteOrderError.value = true;
     return false;
   }
@@ -1167,8 +1170,8 @@ function showCancelPaymentRefusal(): void {
   const scope = captureDetailScope();
   const order = liveOrder.value;
   if (order?.status === 'placed' && !externalPayment.value) {
-    void discoverOrderPayment(scope.accountScope.accountKey, scope.orderNo, order.productName,
-      () => isCurrentDetailScope(scope) && liveOrder.value?.status === 'placed');
+    paymentLookup = null;
+    lookupOrderPayment(scope, order);
   }
 }
 
@@ -1218,8 +1221,21 @@ async function requestPendingPayment(originalJustRead = false, source?: 'tray'):
     if (remoteOrderError.value || !liveOrder.value) throw new Error('ORDER_READ_UNAVAILABLE');
     let original = liveOrder.value;
     restoreOrderAction();
-    const originalPayment = original.status === 'placed'
-      && (pendingOrderPayment(scope.accountScope.accountKey, original.id) ?? refusedPayment.value);
+    const paymentOnFile = () => liveOrder.value?.status === 'placed'
+      ? pendingOrderPayment(scope.accountScope.accountKey, scope.orderNo) ?? refusedPayment.value : null;
+    let originalPayment = paymentOnFile();
+    if (original.status === 'placed' && !originalPayment) {
+      const lookup = lookupOrderPayment(scope, original);
+      const outcome = await lookup.result;
+      if (!current()) return;
+      if (!detailPaymentReadAuthorized.value || !liveOrder.value) throw new Error('ORDER_READ_UNAVAILABLE');
+      original = liveOrder.value;
+      originalPayment = paymentOnFile();
+      if (original.status === 'placed' && !originalPayment && outcome !== 'none') {
+        if (paymentLookup === lookup) paymentLookup = null;
+        throw new Error('ORDER_PAYMENT_LOOKUP_UNAVAILABLE');
+      }
+    }
     if (originalPayment) {
       autoPayRequested.value = false;
       pendingPaymentIntentAccount = '';
