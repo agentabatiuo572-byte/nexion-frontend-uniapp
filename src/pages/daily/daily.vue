@@ -233,7 +233,14 @@
             <text v-if="countdownParts.after">{{ countdownParts.after }}</text>
           </view>
         </view>
-        <view v-else-if="!checkInStateConfirmed" class="dly-cta dly-cta--sync" role="status"><text>{{ checkInUnavailableText }}</text></view>
+        <!-- Refused read: the result and its next step as the tray's own reason line, a short status in the capsule under it
+             (04 §4.0 悬浮托盘, 03 §3.1 底部操作栏, R4). -->
+        <template v-else-if="!checkInStateConfirmed && faucet.remoteReadDenial">
+          <view class="nx-tray-note dly-note" role="status"><text>{{ checkInUnavailableText }}</text><NxButton class="dly-note__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view>
+          <view class="nx-tray-status"><text>{{ t.daily.checkInUnavailable }}</text></view>
+        </template>
+        <!-- State not confirmed yet: one short status capsule while the read recovers on its own (04 §4.0 状态胶囊, 03 §3.5.2). -->
+        <view v-else-if="!checkInStateConfirmed" class="nx-tray-status" role="status"><text>{{ t.daily.checkInUnconfirmed }}</text></view>
         <view v-else class="dly-cta active:opacity-90" role="button" tabindex="0" :aria-busy="checkInSubmitting ? 'true' : 'false'" :aria-disabled="lastSignedToday || remoteRefreshing || checkInSubmitting || !checkInStateConfirmed ? 'true' : 'false'" @click="handleCheckIn" @keydown.enter.prevent="handleCheckIn" @keydown.space.prevent="handleCheckIn">
           <view class="dly-cta__sheen" aria-hidden="true" />
           <view v-if="checkInSubmitting" class="dly-cta__spin" aria-hidden="true" />
@@ -252,6 +259,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useSlotActionSheet } from "@/store/slot-action-sheet";
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
 import { navTo } from "@/lib/route";
+import NxButton from "@/components/ui/nx-button.vue";
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
@@ -1097,8 +1105,8 @@ watch(() => [app.accountKey, app.accountBindingEpoch], clearCheckInSuccess);
 .dly-cta svg { flex: none; }
 .dly-cta__sheen { position: absolute; top: 0; bottom: 0; left: 0; width: 60px; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .28), transparent); transform: translateX(-120%) skewX(-18deg); animation: dly-sheen 1200ms ease-out 900ms 1 both; pointer-events: none; }
 .dly-cta__spin { flex: none; width: 18px; height: 18px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: dly-spin 800ms linear infinite; }
-.dly-cta--sync { background: none; color: var(--v5-ink); }
-.dly-cta--sync svg { color: var(--v5-warning-ink); }
+.dly-bar .dly-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 4px; }
+.dly-note__support { flex: none; }
 .dly-done { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 18px 0 8px; box-sizing: border-box; border-radius: 999px; }
 .dly-done__ok { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: color-mix(in srgb, var(--v5-success-ink) 16%, transparent); color: var(--v5-success-ink); }
 .dly-done__t { flex: 1; min-width: 0; font: 500 15px/20px var(--font-v5); color: var(--v5-ink); }

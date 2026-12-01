@@ -5014,7 +5014,8 @@ timeHoursAgo: "{n}h ago",
     thisWeek: "This week",
     // Shown on the button when today's check-in state was never confirmed: say why
     // it cannot be pressed instead of offering an active check-in.
-    checkInUnconfirmed: "Check-in state unconfirmed · sync again",
+    checkInUnconfirmed: "Check-in state unconfirmed",
+    checkInUnavailable: "Check-in unavailable",
     checkInCta: "Sign in · +2.00\u00A0UVT",
     balance: "Balance",
     points: "UVT",
