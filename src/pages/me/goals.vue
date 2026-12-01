@@ -11,7 +11,7 @@
 -->
 <template>
   <AppChassis active="me">
-    <view class="growth-goals" :class="{ 'growth-goals--featured': !!featuredGoal }" style="color: var(--v5-ink)">
+    <view class="growth-goals" :class="{ 'growth-goals--featured': !!featuredGoal, 'growth-goals--tray-note': !!goalsSaveReason }" style="color: var(--v5-ink)">
       <SubPageHeader back="/pages/me/me" :title="t.goals.navTitle" />
 
       <view v-if="featuredGoal" class="goal-hero nx-soft-glass mx-4">
@@ -19,6 +19,12 @@
         <GrowthProgress ring :size="176" :radius="45.4545" :stroke="7" :value="goalPct(featuredGoal.targetUSDT)" :label="`${formatAmount(lifeTimeEarnings)} / ${formatAmount(featuredGoal.targetUSDT)}`">
           <text class="goal-hero__amount"><text class="amount-cur">$</text>{{ formatAmount(lifeTimeEarnings).split('.')[0] }}<text class="amount-dec">{{ '.' + formatAmount(lifeTimeEarnings).split('.')[1] }}</text></text><text class="goal-hero__of">/ ${{ formatAmount(featuredGoal.targetUSDT) }}</text><text class="goal-hero__pct">{{ goalPct(featuredGoal.targetUSDT).toFixed(0) }}%</text>
         </GrowthProgress>
+      </view>
+      <!-- A later read failed and the last confirmed goals and lifetime earnings stay on screen: one line under them, no button
+           (03 §3.4, R2). -->
+      <view v-if="goalsRetained" class="goal-retained mx-4" role="status">
+        <svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+        <text>{{ t.rewards.retainedData }}</text>
       </view>
       <view class="goal-intro mx-4" :style="heroStyle">
         <text class="block" :style="heroTitleStyle">{{ t.growthUi.goalHeading }}</text>
@@ -117,7 +123,8 @@
       </view>
     </view>
     <template #pageFixed>
-      <view class="goal-sticky nx-glass-bar"><NxButton variant="primary" size="large" :label="t.goals.saveCta" :disabled="saveBlocked" :busy="savePending" @click="onSave"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></svg><text>{{ t.goals.saveCta }}</text></NxButton></view>
+      <!-- Save waits for a fresh read of the goals: the reason sits above the grey button in the tray (03 §3.1, 04 §4.0). -->
+      <view class="goal-sticky nx-glass-bar"><text v-if="goalsSaveReason" id="goals-save-reason" class="nx-tray-note" role="status">{{ goalsSaveReason }}</text><NxButton variant="primary" size="large" :label="t.goals.saveCta" :disabled="saveBlocked" :busy="savePending" :aria-describedby="goalsSaveReason ? 'goals-save-reason' : undefined" @click="onSave"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></svg><text>{{ t.goals.saveCta }}</text></NxButton></view>
     </template>
   </AppChassis>
 </template>
@@ -173,6 +180,10 @@ const goalReadMessage = computed(() => {
   if (denial) return t.value.geoPolicy[denial];
   return goalsStore.error ? t.value.goals.serverUnavailable : t.value.goals.loading;
 });
+const goalsRetained = computed(() => remoteApiEnabled && goalsStore.status === "error" && goalsStore.readRetryable
+  && editorDisplayReady.value && !!featuredGoal.value);
+const goalsSaveReason = computed(() => remoteApiEnabled && editorDisplayReady.value && goalsStore.status === "error"
+  && goalsStore.readRetryable && !savePending.value ? t.value.goals.serverUnavailable : "");
 const editorReadPending = ref(remoteApiEnabled && goalsStore.status !== "ready");
 const editorHasSnapshot = computed(() => !remoteApiEnabled || (!editorReadPending.value && goalsStore.status === "ready"));
 const editorBlocked = computed(() => savePending.value || !editorHasSnapshot.value || !editorDisplayReady.value);
@@ -693,7 +704,12 @@ const emptyStateStyle: CSSProperties = {
 .goal-intro { margin-top: var(--v5-space-8); }.goal-deadlines { padding: var(--v5-space-1); border-radius: var(--v5-radius-full); position: relative; }
 .nx-goal-target-preset, .nx-goal-deadline-preset { position: relative; cursor: pointer; }.nx-goal-target-preset::after, .nx-goal-deadline-preset::after { content:''; position:absolute; inset:-6px 0; }
 .nx-goal-target-preset:focus-visible, .nx-goal-deadline-preset:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
-.goal-sticky { position: absolute; z-index: 36; display: flex; }.goal-sticky > * { flex: 1; }
+.goal-sticky { position: absolute; z-index: 36; display: flex; flex-wrap: wrap; }.goal-sticky > * { flex: 1; }.goal-sticky > .nx-tray-note { flex: 1 1 100%; }
+/* Kept goals after a failed read: the batch's retained line (warning icon and one line, as the bank top-up's .nx-bank-retained). */
+.goal-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.goal-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
+/* With a reason above Save the bar becomes a tray (up to two note lines + 48 button + paddings): the last row stays above it. */
+.growth-goals--tray-note { padding-bottom: calc(148px + env(safe-area-inset-bottom)); }
 .goal-daily { display:block; margin-top:6px; font:500 24px/30px var(--font-metric); letter-spacing:-.01em; }.goal-device-name { flex:1; font:500 15px/22px var(--font-v5); color:var(--v5-ink); }
 .goal-device-name {margin-right:12px;}.goal-builder ~ view [aria-label] .goal-device-name {font-weight:500;}
 

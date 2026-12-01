@@ -184,6 +184,7 @@ const catalogReady = computed(() => bundleCatalogReady(remoteApiEnabled, catalog
 const hasCatalog = computed(() => catalogReady.value || !!productCatalogPresentation.value?.products.length);
 const { policy, failed: policyReadFailed, denied: policyDenial, refresh: refreshBundlePolicy } = useBundleDiscountPolicy();
 const reviewVisit = ref(0);
+const policyRetained = computed(() => policyReadFailed.value && !policyDenial.value && policy.value !== null);
 let releaseBundleRefresh = () => {};
 
 onLoad((options) => {
@@ -436,7 +437,9 @@ const bundleTrayNote = computed(() => {
   const reason = checkoutBlock(products.value, reviewTarget.value) || catalogNote.value;
   if (reason) return reason;
   const placement = bundleInventoryPlacement.value;
-  if (!placement) return "";
+  // After a failed refresh the total and 已省 come from the last confirmed discount tiers: the tray says so above the button,
+  // as the trial detail's tray does (R2; 03 §3.4; 04 §4.6). Checkout reads the tiers again before it submits.
+  if (!placement) return policyRetained.value && products.value.length > 0 ? t.value.exchange.staleSnapshot : "";
   return placement.full ? t.value.tradein.fullSlotsInventoryNotice
     : fmt(t.value.tradein.partialSlotsInventoryNotice, { count: placement.count });
 });

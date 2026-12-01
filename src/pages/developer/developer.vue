@@ -171,6 +171,9 @@
                 <view v-for="delivery in webhookDeliveries[item.id]" :key="delivery.id" class="flex items-center" style="gap: 6px; padding: 4px 0"><text class="flex-1 block" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.eventType }} · {{ delivery.status }} · {{ delivery.attemptCount }}/{{ delivery.maxAttempts }}</text><text v-if="delivery.lastStatusCode" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.lastStatusCode }}</text><text v-if="delivery.lastError" style="font-size: 12px; color: var(--v5-warning)">{{ deliveryFailureLabel(delivery.lastError) }}</text></view>
               </view>
               <view v-else-if="webhookDeliveries[item.id]" class="mt-2 rounded-xl" :style="requestStatusStyle"><text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.developer.deliveryEmpty }}</text></view>
+              <!-- This hook's attempts were refused (R4): the result stays where they were listed, in place of a passing toast
+                   (03 §3.4, §3.5.1); the other hooks and their actions keep working. -->
+              <view v-else-if="deliveryDenied[item.id]" class="mt-2 rounded-xl dev-delivery-denied" :style="requestStatusStyle" role="status"><svg class="dev-delivery-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><text>{{ developerReadDenialLabel(deliveryDenied[item.id]) }}</text></view>
             </view>
             <view v-if="resourcesReady && !webhooks.length" class="rounded-xl" :style="requestStatusStyle"><text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.developer.webhooksEmpty }}</text></view>
             <template v-if="!resourcesApprovalRequired && !resourcesNotReleased && !resourcesLoadFailed">
@@ -267,6 +270,8 @@ const resourcesRetryNotBefore = () => Math.max(apiClient.readCooldownUntil?.("/a
   apiClient.readCooldownUntil?.("/api/app/developer/webhooks") ?? 0);
 const deliveriesRetryAt = new Map<number, number>();
 const deliveryDenials = new Set<number>();
+// What the page shows for a refused hook (the Set above is the read guard, not reactive).
+const deliveryDenied = ref<Record<number, DeveloperReadDenial>>({});
 const canManageResources = computed(() => resourcesReady.value && !resourcesLoading.value && !resourcesLoadFailed.value
   && !resourcesApprovalRequired.value && !resourcesNotReleased.value);
 function developerReadDenialLabel(denial: DeveloperReadDenial): string {
@@ -456,6 +461,7 @@ function resetResourceScope(): void {
   resourcesRetryable.value = false;
   deliveriesRetryAt.clear();
   deliveryDenials.clear();
+  deliveryDenied.value = {};
   resourceBusyKeys.value = new Set();
   resourceIntentKeys.clear();
   rotationRecovery.value = {};
@@ -688,6 +694,7 @@ async function loadWebhookDeliveries(item: DeveloperWebhook) {
     if (!resourceFenceCurrent(fence) || resourcesDenial.value) return;
     deliveriesRetryAt.delete(item.id);
     deliveryDenials.delete(item.id);
+    if (deliveryDenied.value[item.id]) { const next = { ...deliveryDenied.value }; delete next[item.id]; deliveryDenied.value = next; }
     webhookDeliveries.value = { ...webhookDeliveries.value, [item.id]: deliveries };
   } catch (cause) {
     if (!resourceFenceCurrent(fence) || resourcesDenial.value) return;
@@ -695,7 +702,7 @@ async function loadWebhookDeliveries(item: DeveloperWebhook) {
     if (isReadAuthorizationDenial(cause)) {
       deliveryDenials.add(item.id);
       delete webhookDeliveries.value[item.id];
-      toast.warn(developerReadDenialLabel(geoPolicyErrorKind(cause) ?? "unknown"));
+      deliveryDenied.value = { ...deliveryDenied.value, [item.id]: geoPolicyErrorKind(cause) ?? "unknown" };
     } else if (!deliveryDenials.has(item.id)) toast.warn(t.value.developer.resourceActionFailed);
   } finally {
     if (resourceFenceCurrent(fence)) setResourceBusy(intent, false);
@@ -1124,4 +1131,7 @@ useAutoRecovery({ failed: () => remoteApiEnabled && resourcesRetryable.value && 
 .nx-dev-ph {
   color: var(--v5-ink-4);
 }
+/* A refused hook's attempts: warning icon and the result in the note role (03 §3.4, 10.1), as the deliveries' own lines. */
+.dev-delivery-denied { display: flex; align-items: flex-start; gap: 8px; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); overflow-wrap: break-word; }
+.dev-delivery-denied__icon { flex: none; margin-top: 1px; color: var(--v5-warning-ink); }
 </style>
