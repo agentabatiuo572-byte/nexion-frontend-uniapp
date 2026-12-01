@@ -711,7 +711,7 @@ export const id: Messages = {
     skip: "Lewati",
   },
   terms: {
-    loadFailed: "Ketentuan gagal dimuat. Periksa koneksi Anda, lalu coba lagi.",
+    loadFailed: "Ketentuan belum dapat dimuat",
     languageSyncFailed: "Bahasa akun Anda belum dapat dikonfirmasi. Coba lagi sebelum menyetujui ketentuan.",
     sessionChanged: "Sesi Anda telah berubah. Buka kembali ketentuan sebelum menyetujuinya.",
     runChanged: "Ketentuan ini sudah tidak berlaku. Muat ulang, lalu coba lagi.",
@@ -1820,7 +1820,7 @@ export const id: Messages = {
     sectionSelected: "Bagian {n} dipilih",
     reloadRegionCta: "Muat ulang pengungkapan untuk wilayah Anda",
     publicationUnavailable: "Konten pengungkapan risiko untuk wilayah Anda sementara tidak tersedia. Kembali lagi nanti. Anda belum bisa mengonfirmasi sebelum konten dimuat.",
-    loadErrorRegion: "Pengungkapan risiko untuk wilayah Anda tidak tersedia; periksa koneksi, lalu coba lagi. Konfirmasi tidak dapat dilakukan sebelum konten dimuat.",
+    loadErrorRegion: "Pengungkapan risiko untuk wilayah Anda belum dapat dimuat. Konfirmasi tidak dapat dilakukan sebelum konten dimuat.",
     jurisdictionUnmapped: "Belum ada pengungkapan risiko untuk wilayah akun Anda, jadi mencoba lagi tidak akan mengubah hasil. Hubungi layanan pelanggan untuk memverifikasi informasi wilayah Anda.",
   },
   milestones: {
@@ -3952,7 +3952,7 @@ export const id: Messages = {
     deleteConfirmBody: "Endpoint ini tidak akan menerima notifikasi event lagi. Tindakan ini tidak dapat dibatalkan.",
     rotateConfirmTitle: "Rotasi secret webhook?",
     rotateConfirmBody: "Secret lama langsung tidak berlaku. Simpan secret baru dan perbarui verifikasi tanda tangan di penerima Anda.",
-    deliveryFailureRedacted: "Pengiriman gagal. Periksa konfigurasi endpoint Anda.",
+    deliveryFailure: { TIMEOUT: "Waktu permintaan habis", HTTP: "Endpoint mengembalikan galat", URL_NOT_ALLOWED: "URL endpoint tidak didukung", ENDPOINT_DISABLED: "Endpoint dinonaktifkan", generic: "Pengiriman gagal" },
     keyStatus: { ACTIVE: "Aktif", REVOKED: "Dicabut" },
     deliveryStatus: { NOT_DELIVERED: "Belum dikirim", PENDING: "Menunggu", DELIVERING: "Mengirim", RETRYING: "Mencoba ulang", SUCCEEDED: "Terkirim", DEAD: "Gagal" },
     title: "Pusat developer",

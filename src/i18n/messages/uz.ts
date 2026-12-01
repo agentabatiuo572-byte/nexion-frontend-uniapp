@@ -711,7 +711,7 @@ export const uz: Messages = {
     skip: "Oʻtkazish",
   },
   terms: {
-    loadFailed: "Shartlarni yuklab boʻlmadi. Internetni tekshirib, qayta urining.",
+    loadFailed: "Shartlarni hozircha yuklab boʻlmadi",
     languageSyncFailed: "Akkaunt tilini tasdiqlab boʻlmadi. Shartlarni tasdiqlashdan oldin qayta urining.",
     sessionChanged: "Seansingiz oʻzgardi. Tasdiqlashdan oldin shartlarni qayta oching.",
     runChanged: "Bu shartlar eskirgan. Qayta yuklab, yana urining.",
@@ -1820,7 +1820,7 @@ export const uz: Messages = {
     sectionSelected: "{n}-boʻlim tanlandi",
     reloadRegionCta: "Hududingiz uchun hujjatni qayta yuklash",
     publicationUnavailable: "Hududingiz uchun xatarlar haqidagi maʼlumotni vaqtincha yuklab boʻlmaydi. Keyinroq qayta kiring. Matn yuklanmaguncha tasdiqlab boʻlmaydi.",
-    loadErrorRegion: "Hududingiz uchun xatarlar haqidagi maʼlumotni yuklab boʻlmadi; internetni tekshirib, qayta urining. Yuklanmaguncha hech narsa tasdiqlanmaydi.",
+    loadErrorRegion: "Hududingiz uchun xatarlar haqidagi maʼlumotni hozircha yuklab boʻlmadi. Yuklanmaguncha hech narsa tasdiqlanmaydi.",
     jurisdictionUnmapped: "Akkauntingiz hududi uchun xatarlar haqidagi maʼlumot yoʻq, qayta urinish natijani oʻzgartirmaydi. Hudud maʼlumotlarini tekshirish uchun yordam xizmatiga murojaat qiling.",
   },
   milestones: {
@@ -3952,7 +3952,7 @@ export const uz: Messages = {
     deleteConfirmBody: "Bu endpoint hodisa bildirishnomalarini olmaydi. Bu amalni qaytarib boʻlmaydi.",
     rotateConfirmTitle: "Webhook kaliti yangilansinmi?",
     rotateConfirmBody: "Eski kalit darhol ishlamay qoladi. Yangi kalitni saqlang va qabul qiluvchi tomonda imzo tekshiruvini yangilang.",
-    deliveryFailureRedacted: "Yetkazilmadi. Endpoint sozlamalarini tekshiring.",
+    deliveryFailure: { TIMEOUT: "Kutish vaqti tugadi", HTTP: "Endpoint xato qaytardi", URL_NOT_ALLOWED: "Endpoint manzili qoʻllab-quvvatlanmaydi", ENDPOINT_DISABLED: "Endpoint oʻchirilgan", generic: "Yetkazib boʻlmadi" },
     keyStatus: { ACTIVE: "Faol", REVOKED: "Bekor qilingan" },
     deliveryStatus: { NOT_DELIVERED: "Yetkazilmagan", PENDING: "Navbatda", DELIVERING: "Yetkazilmoqda", RETRYING: "Qayta urinilmoqda", SUCCEEDED: "Yetkazildi", DEAD: "Yetkazib boʻlmadi" },
     title: "Dasturchilar markazi",
