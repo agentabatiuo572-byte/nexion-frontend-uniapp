@@ -198,7 +198,9 @@
       <view class="dly-sec">
         <view class="dly-sh"><text class="dly-sh__h">{{ t.daily.recent }}</text></view>
         <view class="dly-hs">
-          <view v-if="remoteApiEnabled && summaryForDisplay == null" class="dly-hs__msg">
+          <!-- A refused ledger read is a result in place with its next step (R4): the line, then 联系客服 ›. -->
+          <view v-if="remoteApiEnabled && summaryForDisplay == null && bills.summaryDenied" class="dly-denied" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text class="dly-denied__text">{{ t.rewards.readDenied }}</text><NxButton class="dly-denied__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view>
+          <view v-else-if="remoteApiEnabled && summaryForDisplay == null" class="dly-hs__msg">
             <text>{{ bills.summaryStatus === 'error' ? '—' : t.home.quickFactsLoading }}</text>
 
           </view>
@@ -1091,6 +1093,10 @@ watch(() => [app.accountKey, app.accountBindingEpoch], clearCheckInSuccess);
 .dly-cta svg { flex: none; }
 .dly-cta__sheen { position: absolute; top: 0; bottom: 0; left: 0; width: 60px; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .28), transparent); transform: translateX(-120%) skewX(-18deg); animation: dly-sheen 1200ms ease-out 900ms 1 both; pointer-events: none; }
 .dly-cta__spin { flex: none; width: 18px; height: 18px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: dly-spin 800ms linear infinite; }
+.dly-denied { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 16px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.dly-denied > .nx-retained__icon { flex: none; }
+.dly-denied__text { flex: 1; min-width: 0; color: var(--v5-ink); }
+.dly-denied__support { flex: none; }
 .dly-bar .dly-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 4px; }
 .dly-note__support { flex: none; }
 .dly-done { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 18px 0 8px; box-sizing: border-box; border-radius: 999px; }
