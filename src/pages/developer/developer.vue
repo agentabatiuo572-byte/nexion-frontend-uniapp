@@ -181,7 +181,7 @@
               <view v-else-if="deliveryDenied[item.id]" class="mt-2 rounded-xl dev-delivery-denied" :style="requestStatusStyle" role="status"><svg class="dev-delivery-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><text>{{ developerReadDenialLabel(deliveryDenied[item.id]) }}</text></view>
             </view>
             <view v-if="resourcesReady && !webhooks.length" class="rounded-xl" :style="requestStatusStyle"><text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.developer.webhooksEmpty }}</text></view>
-            <template v-if="!resourcesApprovalRequired && !resourcesNotReleased && !resourcesLoadFailed">
+            <template v-if="!resourcesApprovalRequired && !resourcesNotReleased && (!resourcesLoadFailed || resourcesReady)">
             <input v-model="webhookName" :disabled="!canManageResources" :maxlength="100" :placeholder="t.developer.webhookName" :aria-label="t.developer.webhookName" :style="formInputStyle" placeholder-class="nx-dev-ph" />
             <input v-model="webhookUrl" :disabled="!canManageResources" :maxlength="-1" :placeholder="t.developer.webhookUrl" :aria-label="t.developer.webhookUrl" :style="formInputStyle" placeholder-class="nx-dev-ph" />
             <input v-model="webhookEvents" :disabled="!canManageResources" :maxlength="-1" :placeholder="t.developer.webhookEvents" :aria-label="t.developer.webhookEvents" :style="formInputStyle" placeholder-class="nx-dev-ph" />
@@ -278,8 +278,15 @@ const deliveriesRetryAt = new Map<number, number>();
 const deliveryDenials = new Set<number>();
 // What the page shows for a refused hook (the Set above is the read guard, not reactive).
 const deliveryDenied = ref<Record<number, DeveloperReadDenial>>({});
-const canManageResources = computed(() => resourcesReady.value && !resourcesLoading.value && !resourcesLoadFailed.value
-  && !resourcesApprovalRequired.value && !resourcesNotReleased.value);
+const resourcesUnavailableReason = computed(() => {
+  if (resourcesDenial.value) return { kind: "denied" as const, denial: resourcesDenial.value };
+  if (resourcesApprovalRequired.value) return { kind: "approval-required" as const };
+  if (resourcesNotReleased.value) return { kind: "not-released" as const };
+  if (resourcesLoading.value) return { kind: "loading" as const };
+  if (!resourcesReady.value) return { kind: resourcesLoadFailed.value ? "read-failed" as const : "unconfirmed" as const };
+  return null;
+});
+const canManageResources = computed(() => resourcesUnavailableReason.value === null);
 function developerReadDenialLabel(denial: DeveloperReadDenial): string {
   if (!denial) return "";
   if (denial === "unknown") return t.value.rewards.readDenied;

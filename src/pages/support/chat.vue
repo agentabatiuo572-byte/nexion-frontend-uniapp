@@ -55,7 +55,7 @@
       :entrance-ready="humanOpenRequest === null && !humanHistoryRetryBusy && !humanEarlierBusy"
 	      :input-placeholder="inputPlaceholder"
 	      :input-label="inputLabel"
-	      :input-disabled="awaitingHumanDetail || humanReadBlocksReply || !supportSessionReady || (!cid && !startType)"
+	      :input-disabled="humanReplyReadBlock !== null || !supportSessionReady || (!cid && !startType)"
 	      :send-label="t.conversations.send"
       :status-labels="t.conversations.delivery"
       :send-success-revision="sendSuccessRevision"
@@ -80,7 +80,7 @@
       :can-discard-send="failedHumanSend?.settled"
       :can-retry-send="isReplyAllowed && supportSessionReady && failedHumanSend?.retryable !== false && !humanSendBusy"
       :can-check-send="canCheckHumanSend()"
-      :send-blocked="!supportSessionReady || !!failedHumanSend || humanSendBusy"
+      :send-blocked="!supportSessionReady || !!failedHumanSend || humanSendBusy || humanOpenRequest !== null"
       @send="onSend"
       @draft-change="draftText = $event"
       @attach="chooseSupportImage"
@@ -616,7 +616,6 @@ function restoreCompletedHumanCreate(activateRealtime = false) {
 
 function stopHumanThreadPolling() {
   humanOpenRequest.value = null;
-  humanDetailRead.value = null;
   humanDetailInterrupted.value = false;
   humanRealtime.stop();
 }
@@ -628,11 +627,12 @@ function startHumanThreadPolling(openEpoch: number, openId: string) {
 // The thread must observe history readiness even when no message/draft changes.
 // Keep the request object unproxied so cancellation can still compare identity.
 const humanOpenRequest = shallowRef<{ epoch: number; id: string; binding: number; scope: number } | null>(null);
-const humanDetailRead = shallowRef<{ id: string; binding: number } | null>(null);
+const humanDetailRead = shallowRef<{ id: string; binding: number; scope: number } | null>(null);
 const humanDetailInterrupted = ref(false);
 const awaitingHumanDetail = computed(() => {
   const detail = humanDetailRead.value;
-  return !!cid.value && (detail?.id !== cid.value || detail.binding !== app.accountBindingEpoch);
+  return !!cid.value && (detail?.id !== cid.value || detail.binding !== app.accountBindingEpoch
+    || detail.scope !== convStore.scopeInvalidated || !convStore.get(cid.value));
 });
 async function openHumanConversation(epoch: number, id: string, recoverDenied = false) {
   if (!supportSessionReady.value) return;
@@ -643,7 +643,7 @@ async function openHumanConversation(epoch: number, id: string, recoverDenied = 
     && humanRealtime.isCurrent(request.epoch, request.id);
   try {
     await convStore.open(id, current, () => {
-      humanDetailRead.value = { id, binding: request.binding };
+      humanDetailRead.value = { id, binding: request.binding, scope: request.scope };
     }, { recoverDenied, markRead: () => request.scope === convStore.scopeInvalidated });
     if (current()) {
       humanDetailInterrupted.value = awaitingHumanDetail.value;
@@ -849,9 +849,16 @@ const writableConversationNo = computed(() => {
 const transferredSessionNotice = computed(() => writableConversationNo.value
   ? t.value.conversations.sessionTransferredOpenCurrent : t.value.conversations.sessionTransferred);
 const humanReadDenial = computed(() => cid.value ? convStore.detailDenials[cid.value] : convStore.categoryDenial);
-const humanReadBlocksReply = computed(() => !!humanReadDenial.value || (cid.value
-  ? !!convStore.detailFailed[cid.value]
-  : !!startType.value && convStore.categoryAvailabilityStatus !== "ready"));
+const humanReadDenialMessage = computed(() => readDenialLabel(humanReadDenial.value));
+const humanReplyReadBlock = computed(() => {
+  if (humanReadDenial.value) return { kind: "denied" as const, denial: humanReadDenial.value };
+  if (cid.value ? !awaitingHumanDetail.value : !startType.value || convStore.categoryAvailabilityStatus === "ready") return null;
+  const retryNotBefore = cid.value ? convStore.detailRetryNotBefore(cid.value) : convStore.categoryRetryNotBefore();
+  if (retryNotBefore > Date.now()) return { kind: "cooldown" as const, retryNotBefore };
+  const failed = cid.value ? humanDetailInterrupted.value : convStore.categoryAvailabilityStatus === "failed";
+  return { kind: failed ? "failed" as const : "loading" as const };
+});
+const humanReadBlocksReply = computed(() => humanReplyReadBlock.value !== null);
 watch(humanReadDenial, denied => {
   if (denied && cid.value) { humanDetailRead.value = null; clearPrivateImages(); }
 });
@@ -911,7 +918,7 @@ const humanPresence = computed(() => {
   };
 });
 const headerRole = computed(() => {
-  if (humanReadDenial.value) return readDenialLabel(humanReadDenial.value);
+  if (humanReadDenialMessage.value) return humanReadDenialMessage.value;
   if (humanDetailInterrupted.value && awaitingHumanDetail.value) return t.value.conversations.loadError;
   if (!supportSessionReady.value || awaitingHumanDetail.value) return t.value.conversations.connecting;
   if (advisorApplies.value && convStore.advisorError) return "";
@@ -959,6 +966,7 @@ const dotStyle = computed<CSSProperties>(() =>
 const inputPlaceholder = computed(() => t.value.conversations.inputPlaceholder);
 const inputLabel = computed(() => t.value.conversations.inputPlaceholder);
 const emptyHint = computed(() => {
+  if (humanReadDenialMessage.value) return humanReadDenialMessage.value;
   if (advisorApplies.value && convStore.advisorError) return "";
   if (!supportSessionReady.value || awaitingHumanDetail.value) return t.value.conversations.connecting;
   if (waitingForAgent.value) return t.value.conversations.image.unassignedHint;
@@ -1117,7 +1125,7 @@ function acquireSendSlot(): boolean {
 async function onSend(text: string, restore?: () => void, settled?: (accepted?: boolean) => void) {
   let accepted = false;
   try {
-  if (awaitingHumanDetail.value) { restore?.(); return; }
+  if (humanReadBlocksReply.value) { restore?.(); return; }
   try { text = normalizeMessageText(text, { allowEmpty: imageDraft.value?.state === 'ready' }); }
   catch { restore?.(); toast.warn(fmt(t.value.conversations.messageTooLong, { n: MESSAGE_MAX_LENGTH })); return; }
   if (!supportSessionReady.value) { restore?.(); return; }

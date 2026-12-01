@@ -396,8 +396,16 @@ const recoveryTitle = computed(() => remoteLoading.value ? recoveryCopy.value.lo
 const proofRetained = computed(() => remoteApiEnabled && remoteError.value && remoteSnapshot.value !== null);
 // Why sharing waits, above the disabled share button: a read in flight or failed (the proof stays on screen), or a proof
 // that came back without a sharing link.
-const shareWaitReason = computed(() => !proofDisplayReady.value || proofReady.value ? ""
-  : remoteLoading.value || remoteError.value ? recoveryCopy.value.loadingHint : recoveryCopy.value.linkUnavailable);
+const shareUnavailableReason = computed(() => {
+  if (!proofDisplayReady.value || proofReady.value) return null;
+  if (remoteLoading.value) return "proof-loading";
+  if (remoteError.value) return "proof-read-failed";
+  return "link-unavailable";
+});
+const shareWaitReason = computed(() => {
+  if (!shareUnavailableReason.value) return "";
+  return shareUnavailableReason.value === "link-unavailable" ? recoveryCopy.value.linkUnavailable : recoveryCopy.value.loadingHint;
+});
 const proofClock = useNow();
 const proofReloadCooling = computed(() => { void proofClock.value; return remoteApiEnabled && Date.now() < proofRetryNotBefore(); });
 

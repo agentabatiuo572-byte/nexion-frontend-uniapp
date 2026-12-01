@@ -85,7 +85,7 @@ export const usePreferences = defineStore("preferences", () => {
   const mutationError = ref<AccountErrorMessageKey | null>(null);
   const error = computed(() => mutationError.value ?? readError.value);
   const readFailedWithoutData = computed(() => !!readError.value && !remoteReady.value);
-  const canWrite = computed(() => !remoteApiEnabled || (remoteReady.value && !readError.value && !loading.value));
+  const canWrite = computed(() => !remoteApiEnabled || (remoteReady.value && !readDenied.value && !loading.value));
   const remoteAccountEpoch = createRemoteAccountEpoch("default");
   let generation = 0;
   let canonicalNotifPrefs: NotificationPreferences = init.notifPrefs;

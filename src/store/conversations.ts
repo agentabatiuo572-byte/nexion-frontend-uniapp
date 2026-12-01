@@ -1324,7 +1324,7 @@ export const useConversations = defineStore("conversations", () => {
   }
 
   async function sendUser(id: string, text: string, attachmentId?: string, onDispatch?: (key: string) => void, originalKey?: string): Promise<boolean> {
-    if (detailDenials.value[id] || detailFailed.value[id]) throw new Error("SUPPORT_DETAIL_UNAVAILABLE");
+    if (detailDenials.value[id] || (detailFailed.value[id] && !get(id))) throw new Error("SUPPORT_DETAIL_UNAVAILABLE");
     const account = { epoch: accountEpoch, accountKey: accountKeyValue };
     const current = get(id) ?? await open(id);
     if (!accountScopeIsCurrent(account)) throw new Error("SUPPORT_ACCOUNT_SCOPE_CHANGED");
@@ -1333,7 +1333,7 @@ export const useConversations = defineStore("conversations", () => {
     try {
       conversation = await command(`conversation-reply:${id}:${attachmentId ?? "text"}:${text.trim()}`,
         key => {
-          if (detailDenials.value[id] || detailFailed.value[id]) throw new Error("SUPPORT_DETAIL_UNAVAILABLE");
+          if (detailDenials.value[id]) throw new Error("SUPPORT_DETAIL_UNAVAILABLE");
           return supportApi.replyConversation(current, text, key, attachmentId);
         }, async (key, scope) => {
           const result = await readCommandResult(scope, key);

@@ -168,12 +168,12 @@ const pendingAnswersValid = computed(() => !!course.value
   && !!pendingAttempt.value
   && validAnswersForCourse(course.value, pendingAttempt.value.answers));
 const startConfirmed = computed(() => startState.value === "confirmed");
-const interactionLocked = computed(() => !courseReadCurrent.value || !startConfirmed.value || !!pendingAttempt.value);
+const courseActionsReady = computed(() => course.value !== null && !courseDenial.value && startConfirmed.value);
+const interactionLocked = computed(() => !courseActionsReady.value || !!pendingAttempt.value);
 // 失败结果允许重新作答；已通过的服务端结果才禁止重复提交。
 const canSubmit = computed(() => !!course.value
   && !loading.value
-  && courseReadCurrent.value
-  && startConfirmed.value
+  && courseActionsReady.value
   && !serverCompleted.value
   && (!course.value.questions.length || (pendingAttempt.value
     ? pendingAnswersValid.value && ["ABSENT", "FAILED"].includes(String(pendingReceiptStatus.value))
