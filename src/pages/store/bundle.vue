@@ -693,8 +693,15 @@ async function onCheckout() {
           navTo(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`);
           return;
         }
-        const persisted=await orders.ensureRemoteOrder(created.orderNo, { fresh: true });
+        const persisted = await orders.ensureRemoteOrder(created.orderNo, { fresh: true }).catch(cause => {
+          if (!orders.remoteListDenied) throw cause;
+          return undefined;
+        });
         if (!scopeIsCurrent()) return;
+        if (orders.remoteListDenied) {
+          navTo(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`);
+          return;
+        }
         if (!persisted || persisted.total!==created.amountUsdt) throw new Error('BUNDLE_WALLET_PAYMENT_READBACK_MISMATCH');
         if (persisted.status!=='placed') {
           navTo(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`);

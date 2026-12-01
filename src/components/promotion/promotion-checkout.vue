@@ -191,7 +191,7 @@ import { readCapacityPending } from '@/lib/capacity-command-recovery';
 import { useTradeinSheet } from '@/store/tradein-sheet';
 import type { DeviceKind } from '@/store/types';
 import { useVoucher } from '@/store/voucher';
-import { useOrders } from '@/store/orders';
+import { useOrders, type RemoteOrderFirstPage } from '@/store/orders';
 import { computeVoucherDiscount,isVoucherValid,voucherAppliesToSku,type VoucherDef } from '@/mock/vouchers';
 import { ApiError,asApiError,isApiRefusal } from '@/api/errors';
 import { getProduct as readProduct } from '@/mock/products';import { refreshProductCatalog,settleProductCatalogRefresh,productCatalogState,productCatalogPresentation } from '@/store/product-catalog';
@@ -277,16 +277,22 @@ const originalOrderNo = computed(() => {
   return order.value?.orderNo ?? (pending?.operation === "payOrder" || pending?.operation === "cancelOrder"
     ? pending.targetId : props.orderNo);
 });
+const orderRecoveryTarget = computed(() => {
+  void revision.value;
+  const pending = session.record.pending;
+  return originalOrderNo.value ?? (pending?.operation === 'createOrder' || pending?.operation === 'createBundle' ? pending.key : undefined);
+});
 const orderReadDenial = shallowRef<unknown>();
-const originalReadDenied = computed(() => Boolean(originalOrderNo.value && (orders.remoteListDenied || orderReadDenial.value)));
+const originalReadDenied = computed(() => Boolean(orderRecoveryTarget.value && (orders.remoteListDenied || orderReadDenial.value)));
 const orderDenialMessage = computed(() => geoPolicyUserMessage(orders.remoteListDenial || orderReadDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied);
 const confirmedPaidReceipt = computed(() => {
   void revision.value;
   const receipt = session.paidReceipt;
   return current() && receipt?.orderNo === originalOrderNo.value ? receipt : null;
 });
-const resultOrderNo = computed(() => confirmedPaidReceipt.value?.orderNo
-  ?? (!originalReadDenied.value && order.value?.paymentStatus === "PAID" ? order.value.orderNo : undefined));
+const resultOrderNo = computed(() => originalReadDenied.value || !order.value
+  ? confirmedPaidReceipt.value?.orderNo
+  : order.value.paymentStatus === 'PAID' ? order.value.orderNo : undefined);
 const receiptResultAmount = computed(() => {
   const receipt = confirmedPaidReceipt.value;
   if (!receipt) return;
@@ -880,21 +886,21 @@ let recoveryReadGeneration=-1;
 let lookupLimitedOrderNo: string | undefined;
 let recoveryDispatched = false;
 const orderLookupRetryAt = () => promotionApi.orderLookupRetryNotBefore(lookupLimitedOrderNo ?? originalOrderNo.value ?? "");
-function recover(foreground=false):Promise<boolean>{
+function recover(foreground=false, firstPage?: RemoteOrderFirstPage):Promise<boolean>{
   if(!current()||!visible.value||busy.value||shouldRestoreRoutedOrder.value||orders.remoteListDenied)return Promise.resolve(false);
   if(recoveryRead.value){
     // Back can arrive while the foreground read is checking this same order.
     if(recoveryReadGeneration===readGeneration)return recoveryRead.value;
     // A read from before the page was hidden cannot answer for this visit: read again once it ends.
-    return recoveryRead.value.then(()=>recover(foreground));
+    return recoveryRead.value.then(()=>recover(foreground, firstPage));
   }
   if(session.busy)return Promise.resolve(false);
   recoveryReadGeneration=readGeneration;
   recoveryDispatched = false;
-  recoveryRead.value=readCheckout(foreground).finally(()=>{recoveryRead.value=null;});
+  recoveryRead.value=readCheckout(foreground, firstPage).finally(()=>{recoveryRead.value=null;});
   return recoveryRead.value;
 }
-async function readCheckout(foreground=false):Promise<boolean>{
+async function readCheckout(foreground=false, firstPage?: RemoteOrderFirstPage):Promise<boolean>{
   const generation=readGeneration;
   recoveryGeneration=generation;
   const operation=session.record.pending?.operation;
@@ -948,7 +954,7 @@ async function readCheckout(foreground=false):Promise<boolean>{
     }
     await loadOrderClock();
     if(!readCurrent(generation))return false;
-    if(order.value?.paymentStatus==='PAID')await readActivation();
+    if(order.value?.paymentStatus==='PAID')await readActivation(firstPage);
     else if(!clockOnly&&(!foreground||routedOrderToRead))await refreshWallet(true,true);
     return readCurrent(generation)&&!unknown.value;
   }catch(cause){
@@ -971,21 +977,26 @@ function contactResultSupport(){
   const orderNo=order.value?.orderNo;if(!orderNo)return;
   void openOrderAdvisorChat(conversations, orderNo, () => current() && visible.value);
 }
-async function readActivation(){
+async function readActivation(firstPage?: RemoteOrderFirstPage){
   const orderNo = confirmedPaidReceipt.value?.orderNo ?? (order.value?.paymentStatus === 'PAID' ? order.value.orderNo : undefined);
   if(!orderNo||!current()||!visible.value||orders.remoteListDenied||resultReading.value)return;
   const generation=++resultGeneration;
   const valid=()=>current()&&visible.value&&generation===resultGeneration&&originalOrderNo.value===orderNo;
   resultReading.value=true;
   try{
-    if(catalogRefresh)await catalogRefresh;
+    if(!firstPage&&catalogRefresh)await catalogRefresh;
     if(!valid())return;
     // The order determines fulfillment. Refresh the wallet and fleet independently.
     void refreshWallet(true,true);
-    const canonical=await orders.ensureRemoteOrder(orderNo);
+    const lookup=await orders.lookupRemoteOrder(orderNo, { firstPage });
     if(!valid())return;
-    if(!canonical||canonical.id!==orderNo)throw new Error('ACTIVATION_READBACK_UNAVAILABLE');
-    if(canonical.status==='provisioning_failed')resultState.value='failed';
+    const canonical=lookup?.order;
+    if(!lookup?.isCurrent()||!canonical||canonical.id!==orderNo)throw new Error('ACTIVATION_READBACK_UNAVAILABLE');
+    if(canonical.status==='refunded'){
+      session.applyRefundReadback(orderNo);
+      reopenPaidOnEntry.value=false;
+      revision.value++;
+    }else if(canonical.status==='provisioning_failed')resultState.value='failed';
     else if(canonical.status==='activated'||canonical.status==='inventory')resultState.value=canonical.status;
     else if(['paid','provisioning'].includes(canonical.status))resultState.value='processing';
     else throw new Error('ACTIVATION_READBACK_UNCONFIRMED');
@@ -1036,7 +1047,7 @@ useAutoRecovery({
 useAutoRecovery({
   failed:()=>current()&&visible.value&&auth.isAuthenticated&&!orders.remoteListDenied&&!purchaseReadBusy()
     &&Boolean(resultOrderNo.value)&&Boolean(orderReadDenial.value || ['processing','error'].includes(resultState.value)),
-  retry:readActivation,
+  retry:()=>readActivation(),
   retryNotBefore: () => originalOrderNo.value ? orders.lookupRetryNotBefore(originalOrderNo.value) : 0,
   repeatMs:15_000,
 });
@@ -1138,28 +1149,29 @@ function pauseBrowserTab(){
 }
 function resumeBrowserTab(){if(current()&&visible.value)startWalletTimer();}
 watch(() => orders.remoteListDenial, denial => {
-  if (!denial || !originalOrderNo.value) return;
+  if (!denial || !orderRecoveryTarget.value) return;
   orderReadDenial.value = denial;
   recoveryReadFailed.value = true;
   readGeneration++;
   paymentSheetOpen.value = false;
   useUI().clearConfirmsBy(paymentDialogOwner);
 }, { immediate: true, flush: "sync" });
-function resumeOrderAfterPermission(orderNo: string) {
-  if (!current() || !visible.value || originalOrderNo.value !== orderNo || orders.remoteListDenied) return;
-  if (confirmedPaidReceipt.value || order.value?.paymentStatus === 'PAID') void readActivation();
-  else void recover(true);
+async function resumeOrderAfterPermission(target: string, firstPage: RemoteOrderFirstPage) {
+  if (!current() || !visible.value || orderRecoveryTarget.value !== target || !firstPage.isCurrent()) return;
+  if (!session.record.pending && order.value?.paymentStatus === 'PAID') await readActivation(firstPage);
+  else await recover(true, firstPage);
 }
 function refreshForegroundReview():boolean{
   if(!current()||!visible.value||!auth.isAuthenticated||purchaseReadBusy())return false;
-  if (originalReadDenied.value) return false;
   try{
     const changed=session.restoreForegroundRecovery();
+    if (changed) revision.value++;
+    if (originalReadDenied.value) return false;
     const signature=order.value?JSON.stringify(unfinishedOrderPayment(order.value.orderNo)??null):undefined;
     const paymentChanged=signature!==foregroundPaymentSignature;
     foregroundPaymentSignature=signature;
     if(changed||paymentChanged){
-      revision.value++;
+      if(!changed)revision.value++;
       if(session.record.pending||session.record.order)void recover(true);
       return true;
     }
@@ -1252,7 +1264,7 @@ const resultView=ref<InstanceType<typeof CheckoutResult>|null>(null);
 // 再买一台 waits for a settled result (PRD purchase payment, line 49); the page puts it in the bar beside 查看设备. A failure
 // offers support instead, and a delivery to inventory has only its own two exits (替换一台在线设备, 稍后再说).
 const resultBuyAgain=computed(()=>!openedOriginal&&!props.orderNo&&props.items.length>0&&canStartNew.value&&resultState.value==='activated');
-defineExpose({originalOrderNo, originalReadDenied, resumeOrderAfterPermission, back,approveBack,canConfirmLeave,cancelForLeave,hide,show,footer,trayNotice,orderPending,routedOrderNo,presentedOrderNo,resultView,resultBuyAgain,startNewPurchase,hasDevicePolicy,hasRewardTerms,backDisabled,resultVisible,pauseBrowserTab,resumeBrowserTab,refreshForegroundReview,keepRecoveryTarget,keepRecovery,keepRecoveryOperation,keepRecoveryProduct,keepRecoveryReadError,resolvingOriginalCapacity,resumeAfterCapacityRecovery,keepResumeAllowed,openKeepResume});
+defineExpose({orderRecoveryTarget, originalReadDenied, resumeOrderAfterPermission, back,approveBack,canConfirmLeave,cancelForLeave,hide,show,footer,trayNotice,orderPending,routedOrderNo,presentedOrderNo,resultView,resultBuyAgain,startNewPurchase,hasDevicePolicy,hasRewardTerms,backDisabled,resultVisible,pauseBrowserTab,resumeBrowserTab,refreshForegroundReview,keepRecoveryTarget,keepRecovery,keepRecoveryOperation,keepRecoveryProduct,keepRecoveryReadError,resolvingOriginalCapacity,resumeAfterCapacityRecovery,keepResumeAllowed,openKeepResume});
 function startWalletTimer(){
   if(walletTimer)return;
   walletTimer=setInterval(()=>{

@@ -320,7 +320,10 @@ export const useGenesis = defineStore("genesis", () => {
   const remoteHoldings = ref<GenesisHolding[]>([]);
   const emissionPager = createGenesisActivityPager((cursor) => genesisApi.emissionPage(cursor), (item) => `${item.batchNo}:${item.holdingNo}`);
   const remoteEmissions = computed(() => emissionPager.state.items);
-  const emissionReadFailed = ref(false);
+  const emissionLoading = ref(false);
+  const emissionAsOf = ref<number | null>(null);
+  const emissionError = shallowRef<unknown>();
+  const emissionReadFailed = computed(() => isTransientReadFailure(emissionError.value));
   let emissionRead: Promise<boolean> | null = null;
   const remoteEmissionTotals = ref<GenesisAccountState["emissionTotals"]>(null);
   const intentKeys = ref<Record<string, string>>(initUser.idempotencyKeys ?? {});
@@ -393,7 +396,9 @@ export const useGenesis = defineStore("genesis", () => {
 
   function clearEmissionHistory() {
     emissionRead = null;
-    emissionReadFailed.value = false;
+    emissionLoading.value = false;
+    emissionAsOf.value = null;
+    emissionError.value = undefined;
     emissionPager.reset([], null);
   }
 
@@ -407,17 +412,24 @@ export const useGenesis = defineStore("genesis", () => {
     const read = genesisApi.emissionPage().then(page => {
       if (!sameOwner()) return false;
       emissionPager.reset(page.items, page.nextCursor);
-      emissionReadFailed.value = false;
+      emissionAsOf.value = Date.now();
+      emissionError.value = undefined;
       return true;
     }).catch(cause => {
       if (!sameOwner()) return false;
-      emissionReadFailed.value = isTransientReadFailure(cause);
-      if (!emissionReadFailed.value) emissionPager.reset([], null);
+      emissionError.value = cause;
+      if (!emissionReadFailed.value) {
+        emissionAsOf.value = null;
+        emissionPager.reset([], null);
+      }
       throw cause;
     }).finally(() => {
-      if (emissionRead === read) emissionRead = null;
+      if (emissionRead !== read) return;
+      emissionRead = null;
+      emissionLoading.value = false;
     });
     emissionRead = read;
+    emissionLoading.value = true;
     return read;
   }
 
@@ -1113,7 +1125,7 @@ export const useGenesis = defineStore("genesis", () => {
     orderPage: orderPager.state, loadMoreGenesisOrders: () => orderDenial.value ? undefined : orderPager.more(),
     refreshOrders, orderAsOf, orderLoading, orderError, orderDenial, orderFailed, orderRetryNotBefore: genesisApi.orderRetryNotBefore,
     emissionPage: emissionPager.state, loadMoreEmissions: emissionPager.more, remoteEmissionTotals,
-    refreshEmissions, emissionReadFailed, emissionRetryNotBefore: genesisApi.emissionRetryNotBefore,
+    refreshEmissions, emissionLoading, emissionAsOf, emissionError, emissionReadFailed, emissionRetryNotBefore: genesisApi.emissionRetryNotBefore,
     remoteHoldings, remoteEmissions, remoteOrders, syncRemote, ensureSummary,
     purchase, listNode, cancelListing, acquireSecondary, tickSales, bindAccount,
   };

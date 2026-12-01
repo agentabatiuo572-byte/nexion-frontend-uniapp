@@ -247,6 +247,7 @@ export class PromotionCheckoutSession {
     this.validateOrder(order, quote);
     if (!this.persist({ ...this.record, quote, order, pending: null,
       ...(retireRejectedPayment?{paymentIntentRevision:(this.record.paymentIntentRevision??0)+1}:{}) })) return;
+    if (order.paymentStatus !== 'PAID') this.paidReceipt = null;
     this.commandUnknown = false;
     this.confirmed = true;
     this.unseenPaymentKey=null;
@@ -254,6 +255,11 @@ export class PromotionCheckoutSession {
   resume(order:PromotionOrder):void {
     if(this.record.pending||this.record.order||this.busy)throw new Error('ORIGINAL_COMMAND_UNRESOLVED');
     this.acceptOrder(order);
+  }
+  applyRefundReadback(orderNo: string): void {
+    const order = this.record.order;
+    if (order?.orderNo !== orderNo || order.paymentStatus !== 'PAID' || this.record.pending) throw new Error('ORIGINAL_ORDER_MISMATCH');
+    this.acceptOrder({ ...order, paymentStatus: 'REFUNDED', orderStatus: 'REFUNDED' });
   }
   startNewPurchase():void {
     if(this.busy||this.unknown||!this.confirmed||this.record.pending||!this.record.order||!['PAID','CANCELLED','EXPIRED','REFUNDED'].includes(this.record.order.paymentStatus))throw new Error('ORIGINAL_ORDER_UNRESOLVED');
