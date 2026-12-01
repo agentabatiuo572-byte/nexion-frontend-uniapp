@@ -1,6 +1,6 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { runPassiveTabRead, invalidatePassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
-import { isHttpReadRateLimit, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { defineStore } from "pinia";
 import { onScopeDispose, ref, watch } from "vue";
@@ -202,6 +202,8 @@ export const useCommission = defineStore("commission", () => {
 
   let eventsRetryAt = 0;
   const eventsRetryNotBefore = () => eventsRetryAt;
+  let binaryRetryAt = 0;
+  const binaryRetryNotBefore = () => binaryRetryAt;
   let environmentInvalidated = false;
   const eventsLoadMoreStatus = ref<"idle" | "loading" | "error">("idle");
   const eventsPage = ref(0);
@@ -271,7 +273,7 @@ export const useCommission = defineStore("commission", () => {
   }
 
   watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
-    environmentInvalidated = true; bindingEpoch += 1; eventsRetryAt = 0;
+    environmentInvalidated = true; bindingEpoch += 1; eventsRetryAt = 0; binaryRetryAt = 0;
     eventsRateLimited.value = false; eventsTransientFailure.value = false; eventsInFlight = null;
     events.value = []; eventsEvidence.value = null; eventsStatus.value = "idle";
     eventsLifetimeDisplayUSDT.value = null;
@@ -298,7 +300,7 @@ export const useCommission = defineStore("commission", () => {
   function bindAccount(rawAccountKey: string) {
     boundKey = normalizeAccountKey(rawAccountKey);
     bindingEpoch += 1;
-    eventsRetryAt = 0; eventsRateLimited.value = false; eventsTransientFailure.value = false;
+    eventsRetryAt = 0; binaryRetryAt = 0; eventsRateLimited.value = false; eventsTransientFailure.value = false;
     if (remoteApiEnabled) {
       configRefreshGeneration += 1;
       binaryInFlight = null;
@@ -362,7 +364,7 @@ export const useCommission = defineStore("commission", () => {
   }
 
   function refreshCanonicalBinary(scope = requestScope()): Promise<void> {
-    if (!remoteApiEnabled || environmentInvalidated || !isCurrentScope(scope) || !protectedReadReady(scope.accountKey)) return Promise.resolve();
+    if (!remoteApiEnabled || environmentInvalidated || !isCurrentScope(scope) || !protectedReadReady(scope.accountKey) || Date.now() < binaryRetryAt) return Promise.resolve();
     if (binaryInFlight && sameScope(binaryInFlight.scope, scope)) return binaryInFlight.promise;
     invalidateBeforePassiveTabRead("commission-binary");
     const generation = ++binaryRefreshGeneration;
@@ -372,6 +374,7 @@ export const useCommission = defineStore("commission", () => {
       try {
         const snapshot = await commissionConfigApi.binary();
         if (generation !== binaryRefreshGeneration || !isCurrentScope(scope)) return;
+        binaryRetryAt = 0;
         binarySnapshot.value = snapshot;
         binaryTransientFailure.value = false;
         binaryStatus.value = "ready";
@@ -382,6 +385,7 @@ export const useCommission = defineStore("commission", () => {
           // no page presents an estimate the server no longer stands behind.
           if (isTransientReadFailure(cause)) binaryTransientFailure.value = true;
           else clearBinarySnapshot();
+          binaryRetryAt = readRateLimitDeadline(cause);
           binaryStatus.value = "error";
         }
       }
@@ -458,6 +462,7 @@ export const useCommission = defineStore("commission", () => {
   async function loadMoreCanonicalEvents(scope = requestScope()) {
     if (!remoteApiEnabled || !protectedReadReady(scope.accountKey) || eventsStatus.value !== "ready"
         || eventsLoadMoreStatus.value === "loading" || events.value.length >= eventsTotalRows.value) return;
+    if (Date.now() < eventsRetryAt) { eventsLoadMoreStatus.value = "error"; return; }
     const nextPage = eventsPage.value + 1;
     const generation = eventsRefreshGeneration;
     eventsLoadMoreStatus.value = "loading";
@@ -472,8 +477,11 @@ export const useCommission = defineStore("commission", () => {
       eventsPage.value = snapshot.page;
       eventsTotalRows.value = snapshot.totalRows;
       eventsLoadMoreStatus.value = "idle";
-    } catch {
-      if (generation === eventsRefreshGeneration && isCurrentScope(scope)) eventsLoadMoreStatus.value = "error";
+    } catch (cause) {
+      if (generation === eventsRefreshGeneration && isCurrentScope(scope)) {
+        eventsRetryAt = readRateLimitDeadline(cause);
+        eventsLoadMoreStatus.value = "error";
+      }
     }
   }
 
@@ -569,7 +577,7 @@ export const useCommission = defineStore("commission", () => {
 
   return {
     events, eventsEvidence, config, configStatus, binarySnapshot, binaryTransientFailure, eventsStatus, eventsLoadMoreStatus,
-    eventsPage, eventsTotalRows, binaryStatus, eventsRateLimited, eventsTransientFailure, eventsReadFailed, eventsLifetimeDisplayUSDT, eventsRetryNotBefore, invalidateReadOwner, bindAccount,
+    eventsPage, eventsTotalRows, binaryStatus, eventsRateLimited, eventsTransientFailure, eventsReadFailed, eventsLifetimeDisplayUSDT, eventsRetryNotBefore, binaryRetryNotBefore, invalidateReadOwner, bindAccount,
     refreshCanonicalConfig, ensureCanonicalConfig, refreshCanonicalBinary, ensureCanonicalBinary, refreshCanonicalEvents, ensureCanonicalEvents, loadMoreCanonicalEvents, unilevelRate,
     addEvent, unlockMatured, withdraw,
     totalUSDTLifetime, totalNEXLifetime, unlockedUSDT, unlockedNEX, coolingUSDT,

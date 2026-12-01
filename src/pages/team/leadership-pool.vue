@@ -100,6 +100,7 @@ import { networkReauditCopy } from "@/i18n/network-reaudit";
 import { useLocaleStore } from "@/store/locale";
 import { apiRuntimeConfig, remoteApiEnabled, teamInsightsApi } from "@/api/runtime";
 import type { TeamLeadershipPoolSnapshot } from "@/api/team-insights-api";
+import { readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { leadershipPoolReadFailure } from "@/lib/leadership-pool-state";
 import { createPayoutClock } from "@/lib/payout-clock";
 import { useAuth } from '@/store/auth';
@@ -136,6 +137,8 @@ const rankDisplayReady = computed(() => rankPresentation.value !== null);
 const poolRules = ref<Pick<TeamLeadershipPoolSnapshot, 'unlockRank' | 'injectRate'> | null>(null);
 const remotePool = ref<TeamLeadershipPoolSnapshot | null>(null);
 const remoteState = ref<"loading" | "ready" | "error" | "hold">(remoteApiEnabled ? "loading" : "ready");
+let poolRetryAt = 0;
+let poolReading = false;
 let remoteRequest = 0;
 let mounted = true;
 let pageVisible = false;
@@ -253,14 +256,15 @@ function retryRemotePool() {
 
 async function loadRemotePool(refreshRank = true, passive = false) {
   if (!remoteApiEnabled || !mounted || !pageVisible || !auth.isAuthenticated || !environmentCurrent()
-    || !protectedReadReady(app.accountKey)) return;
+    || !protectedReadReady(app.accountKey) || poolReading || Date.now() < poolRetryAt) return;
   const request = ++remoteRequest;
   const accountKey = app.accountKey;
   const accountScope = captureAccountScope();
   const runScope = captureRuntimeRevision();
   const readLocale = locale.code;
   if (refreshRank) void vState.refreshCanonicalVRank();
-  remoteState.value = "loading";
+  poolReading = true;
+  if (remoteState.value !== "error") remoteState.value = "loading";
   const current = () => mounted && pageVisible && request === remoteRequest && accountKey === app.accountKey
     && isCurrentAccountScope(accountScope) && isCurrentRuntimeRevision(runScope)
     && auth.isAuthenticated && readLocale === locale.code && environmentCurrent();
@@ -272,6 +276,7 @@ async function loadRemotePool(refreshRank = true, passive = false) {
     now.value = Date.now();
     remotePool.value = snapshot;
     poolRules.value = { unlockRank: snapshot.unlockRank, injectRate: snapshot.injectRate };
+    poolRetryAt = 0;
     remoteState.value = "ready";
   } catch (cause) {
     if (!current()) return;
@@ -280,14 +285,17 @@ async function loadRemotePool(refreshRank = true, passive = false) {
       remotePool.value = null;
       poolRules.value = null;
     }
+    poolRetryAt = readRateLimitDeadline(cause);
     remoteState.value = failure.state;
+  } finally {
+    if (request === remoteRequest) poolReading = false;
   }
 }
 
 const poolOwner = () => [app.accountKey, app.accountBindingEpoch, auth.isAuthenticated, locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const;
 watch(poolOwner, () => {
   if (!remoteApiEnabled) return;
-  remoteRequest += 1; remotePool.value = null; poolRules.value = null; remoteState.value = 'loading';
+  remoteRequest += 1; remotePool.value = null; poolRules.value = null; poolRetryAt = 0; poolReading = false; remoteState.value = 'loading';
   rejectedRankSource = vState.ladder; rankPresentation.value = null;
 }, { flush: 'sync' });
 const poolReadRevision = ref(0);
@@ -295,10 +303,12 @@ watch(() => [...poolOwner(), poolReadRevision.value], () => { void loadRemotePoo
 const unsubscribePoolRun = subscribeRuntimeRevision(() => {
   if (!remoteApiEnabled || !mounted) return;
   remoteRequest += 1;
+  poolReading = false;
   poolReadRevision.value += 1;
 });
 onShow(() => {
   pageVisible = true;
+  if (vState.readDenial) void vState.recoverDeniedRead();
   if (remoteApiEnabled) {
     if (remotePool.value && Date.parse(remotePool.value.nextPayoutAt) <= Date.now()) remotePool.value = null;
     void loadRemotePool(true, true);
@@ -308,7 +318,7 @@ onShow(() => {
 onHide(() => {
   pageVisible = false;
   remoteRequest += 1;
-  remoteState.value = remoteApiEnabled ? "loading" : "ready";
+  poolReading = false;
   payoutClock.stop();
 });
 onUnmounted(() => {
@@ -339,8 +349,14 @@ const pastHeadStyle: CSSProperties = { padding: "0 0 12px", fontSize: "var(--ui-
 function historyRowStyle(isLast: boolean): CSSProperties {
   return { padding: "12px 16px", borderBottom: isLast ? "none" : "1px solid var(--v5-border)" };
 }
-useAutoRecovery({ failed: () => remoteApiEnabled && remoteState.value === "error", retry: () => loadRemotePool(false) });
-useAutoRecovery({ failed: () => remoteApiEnabled && !!vState.remoteError, retry: () => vState.refreshCanonicalVRank() });
+useAutoRecovery({ failed: () => remoteApiEnabled && remoteState.value === "error", retry: () => loadRemotePool(false), retryNotBefore: () => poolRetryAt });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !!vState.remoteError && !vState.readDenial,
+  denied: () => !!vState.readDenial,
+  retry: () => vState.refreshCanonicalVRank(),
+  retryOnPullOrReconnect: vState.recoverDeniedRead,
+  retryNotBefore: vState.retryNotBefore,
+});
 </script>
 
 <style scoped>

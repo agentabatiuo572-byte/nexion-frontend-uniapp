@@ -63,6 +63,8 @@
 
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
+import { isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useDataVisibility } from "@/store/data-visibility";
 import { formatDisplayDateTime } from "@/lib/display-date";
@@ -108,6 +110,7 @@ const PERIODS: LeaderPeriod[] = ["today", "week", "month", "all"];
 const period = ref<LeaderPeriod>("week");
 const remoteSnapshot = ref<TeamLeaderboardSnapshot | null>(null);
 const remoteState = ref<"loading" | "ready" | "error">(remoteApiEnabled ? "loading" : "ready");
+let leaderboardRetryAt = 0;
 const remoteLoadingMore = ref(false);
 const remoteLoadMoreError = ref(false);
 let remoteRequest = 0;
@@ -115,10 +118,10 @@ let mounted = true;
 // One screen's worth per load — reduces initial render + (future) server load.
 const PAGE_SIZE = 20;
 const visibleCount = ref(PAGE_SIZE);
-watch(period, () => { remoteSnapshot.value = null; visibleCount.value = PAGE_SIZE; if (remoteApiEnabled) void loadRemote(1, false); }, { flush: 'sync' });
+watch(period, () => { leaderboardRetryAt = 0; remoteSnapshot.value = null; visibleCount.value = PAGE_SIZE; if (remoteApiEnabled) void loadRemote(1, false); }, { flush: 'sync' });
 watch(() => [app.accountKey, app.accountBindingEpoch, auth.isAuthenticated, locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, () => {
   if (!remoteApiEnabled) return;
-  remoteRequest += 1; remoteSnapshot.value = null; remoteState.value = 'loading';
+  remoteRequest += 1; leaderboardRetryAt = 0; remoteSnapshot.value = null; remoteState.value = 'loading';
   if (auth.isAuthenticated && environmentCurrent()) void loadRemote(1, false);
 }, { flush: 'sync' });
 
@@ -157,7 +160,11 @@ function loadMore() {
 }
 
 async function loadRemote(page = 1, append = false) {
-  if (!pageVisible || !auth.isAuthenticated || !environmentCurrent()) return;
+  if (!pageVisible || !auth.isAuthenticated || !environmentCurrent() || !protectedReadReady(app.accountKey)) return;
+  if (Date.now() < leaderboardRetryAt) {
+    if (append) toast.error(t.value.leaderboard.loadError);
+    return;
+  }
   const request = ++remoteRequest;
   const accountKey = app.accountKey;
   const accountScope = captureAccountScope();
@@ -167,7 +174,7 @@ async function loadRemote(page = 1, append = false) {
   remoteLoadMoreError.value = false;
   if (append) remoteLoadingMore.value = true;
   else {
-    remoteState.value = "loading";
+    if (remoteState.value !== "error") remoteState.value = "loading";
   }
   const current = () => mounted && request === remoteRequest && accountKey === app.accountKey
     && isCurrentAccountScope(accountScope) && isCurrentRuntimeRevision(runScope)
@@ -201,9 +208,11 @@ async function loadRemote(page = 1, append = false) {
     } else {
       remoteSnapshot.value = snapshot;
     }
+    leaderboardRetryAt = 0;
     remoteState.value = "ready";
   } catch (error) {
     if (!current()) return;
+    leaderboardRetryAt = readRateLimitDeadline(error);
     const apiError = asApiError(error);
     if (append) toast.error(t.value.leaderboard.loadError);
     if (append && apiError.message === "TEAM_LEADERBOARD_SNAPSHOT_STALE") {
@@ -213,7 +222,7 @@ async function loadRemote(page = 1, append = false) {
       void loadRemote(1, false);
     } else if (append) remoteLoadMoreError.value = true;
     else {
-      remoteSnapshot.value = null;
+      if (!isTransientReadFailure(error)) remoteSnapshot.value = null;
       remoteState.value = "error";
     }
   } finally {
@@ -273,7 +282,7 @@ function movePeriod(delta: -1 | 1) {
 const footerNoteStyle: CSSProperties = { paddingTop: "8px", fontSize: "12px", color: "var(--v5-ink-3)", lineHeight: 1.625 };
 import GlassSegments from "@/components/glass-segments.vue";
 const periodOptions = computed(() => PERIODS.map(value => ({ value, label: t.value.leaderboard.periods[value] })));
-useAutoRecovery({ failed: () => remoteApiEnabled && remoteState.value === "error" && !remoteLoadingMore.value, retry: () => loadRemote() });
+useAutoRecovery({ failed: () => remoteApiEnabled && remoteState.value === "error" && !remoteLoadingMore.value, retry: () => loadRemote(), retryNotBefore: () => leaderboardRetryAt });
 </script>
 
 <style scoped>

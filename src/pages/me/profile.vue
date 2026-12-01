@@ -249,21 +249,24 @@ function refreshProfileForCurrentAccount() {
 }
 
 const rankReadPending = ref(false);
-async function refreshVRankForCurrentAccount() {
+async function refreshVRankForCurrentAccount(recoverDenied = false) {
   const pageScope = profilePageFence.capture("v-rank");
   const accountScope = captureAccountScope();
   const accountKey = auth.accountId;
   if (!isCurrentProfileRequest(pageScope, accountScope, accountKey)) return;
   rankReadPending.value = true;
-  try { await vRank.refreshCanonicalVRank(); } finally { rankReadPending.value = false; }
+  try { await (recoverDenied ? vRank.recoverDeniedRead() : vRank.refreshCanonicalVRank()); } finally { rankReadPending.value = false; }
   // The store fences account, request generation, and runtime revision before
   // applying its projection; this page fence prevents a hidden/rebound page
   // from treating the completed read as current work.
   if (!isCurrentProfileRequest(pageScope, accountScope, accountKey)) return;
 }
 useAutoRecovery({
-  failed: () => remoteApiEnabled && !!vRank.remoteError && !rankReadPending.value,
+  failed: () => remoteApiEnabled && !!vRank.remoteError && !rankReadPending.value && !vRank.readDenial,
+  denied: () => !!vRank.readDenial,
   retry: refreshVRankForCurrentAccount,
+  retryOnPullOrReconnect: () => refreshVRankForCurrentAccount(true),
+  retryNotBefore: vRank.retryNotBefore,
 });
 
 async function refreshPayoutForCurrentAccount() {

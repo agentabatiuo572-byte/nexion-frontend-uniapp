@@ -394,7 +394,7 @@ const recentGroupStyle: CSSProperties = {};
 function recentRowStyle(isLast: boolean): CSSProperties {
   return { padding: "14px 0", gap: "12px", borderBottom: isLast ? "none" : "1px solid var(--v5-border)" };
 }
-useAutoRecovery({ failed: () => remoteSessionReady.value && commission.binaryStatus === "error", retry: () => remoteSessionReady.value ? commission.refreshCanonicalBinary() : Promise.resolve() });
+useAutoRecovery({ failed: () => remoteSessionReady.value && commission.binaryStatus === "error", retry: () => remoteSessionReady.value ? commission.refreshCanonicalBinary() : Promise.resolve(), retryNotBefore: commission.binaryRetryNotBefore });
 useAutoRecovery({ failed: () => remoteSessionReady.value && network.remoteStatus === "error", retry: () => remoteSessionReady.value ? network.refreshCanonicalNetwork() : Promise.resolve(false), retryNotBefore: network.retryNotBefore });
 </script>
 

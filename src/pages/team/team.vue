@@ -148,7 +148,7 @@ import type { CanonicalBinaryState } from "@/api/commission-config-api";
 import type { TeamCommissionSnapshot, TeamLeadershipPoolSnapshot } from "@/api/team-insights-api";
 import { leadershipPoolReadFailure } from "@/lib/leadership-pool-state";
 import { createPayoutClock } from "@/lib/payout-clock";
-import { isHttpReadRateLimit, isReadAuthorizationDenial } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { useConfig } from "@/store/config";
 import { useReferralReward } from "@/store/referral-reward";
 import { useApp } from "@/store/app";
@@ -212,6 +212,10 @@ const payoutClock = createPayoutClock({
 });
 const quotaEntryVisible = ref(!remoteApiEnabled);
 let quotaRead = 0;
+let quotaRetryAt = 0;
+let quotaInFlight: Promise<void> | null = null;
+const quotaEntryFailed = ref(false);
+const quotaEntryDenied = ref(false);
 function clearTeamPresentation() {
   ledgerFailureFeedback.value = false;
   ledgerPresentation.value = null; rankPresentation.value = null; binaryPresentation.value = null;
@@ -445,7 +449,8 @@ async function refreshVisibleTeam() {
     commission.eventsStatus === "error" ? undefined : commission.ensureCanonicalEvents(),
     network.remoteStatus === "error" ? undefined : network.ensureCanonicalNetwork(),
     referralRewards.error ? undefined : referralRewards.ensure(),
-    remotePoolState.value === "error" ? undefined : refreshRemotePool(), refreshQuotaEntry(),
+    remotePoolState.value === "error" ? undefined : refreshRemotePool(),
+    quotaEntryFailed.value ? undefined : refreshQuotaEntry(),
   ]);
 }
 onMounted(() => {
@@ -466,25 +471,45 @@ onShow(() => {
   void refreshRemotePool(true);
   void refreshQuotaEntry();
 });
-onHide(() => { releaseActiveRefresh(); remotePoolVisible = false; remotePoolRequest += 1; payoutClock.stop(); });
-async function refreshQuotaEntry() {
-  if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value || !protectedReadReady(app.accountKey)) return;
+onHide(() => { releaseActiveRefresh(); remotePoolVisible = false; remotePoolRequest += 1; quotaRead += 1; quotaInFlight = null; payoutClock.stop(); });
+function refreshQuotaEntry(recoverDenied = false): Promise<void> {
+  if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value || !protectedReadReady(app.accountKey)
+    || Date.now() < quotaRetryAt || quotaEntryDenied.value && !recoverDenied) return Promise.resolve();
+  if (quotaInFlight) return quotaInFlight;
   const request = ++quotaRead;
   const account = captureAccountScope();
   const runtime = captureRuntimeRevision();
-  let visible = true;
-  try {
-    await runPassiveTabRead("team-quota-entry", () => teamQuotaApi.snapshot(), runtime);
-  } catch (error) {
-    visible = !isApiRefusal(error, 503, "TEAM_QUOTA_NOT_READY");
-  }
-  if (remotePoolMounted && remotePoolVisible && request === quotaRead
-    && isCurrentAccountScope(account) && isCurrentRuntimeRevision(runtime)) quotaEntryVisible.value = visible;
+  const current = () => remotePoolMounted && remotePoolVisible && request === quotaRead
+    && isCurrentAccountScope(account) && isCurrentRuntimeRevision(runtime);
+  const read = () => teamQuotaApi.snapshot();
+  const promise = (quotaEntryFailed.value ? read() : runPassiveTabRead("team-quota-entry", read, runtime))
+    .then(() => {
+      if (!current()) return;
+      quotaEntryVisible.value = true;
+      quotaEntryFailed.value = false; quotaEntryDenied.value = false; quotaRetryAt = 0;
+    }).catch(cause => {
+      if (!current()) return;
+      if (isApiRefusal(cause, 503, "TEAM_QUOTA_NOT_READY") && !quotaEntryDenied.value) {
+        quotaEntryVisible.value = false;
+        quotaEntryFailed.value = false;
+        return;
+      }
+      if (isReadAuthorizationDenial(cause)) {
+        quotaEntryVisible.value = false;
+        quotaEntryDenied.value = true;
+        invalidatePassiveTabRead("team-quota-entry");
+      }
+      quotaEntryFailed.value = true;
+      quotaRetryAt = readRateLimitDeadline(cause);
+    }).finally(() => { if (quotaInFlight === promise) quotaInFlight = null; });
+  quotaInFlight = promise;
+  return promise;
 }
 watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
   remotePoolRetryAt = 0;
   remotePoolRetained.value = false; remotePoolDenied.value = false;
-  quotaRead += 1;
+  quotaRead += 1; quotaInFlight = null; quotaRetryAt = 0;
+  quotaEntryFailed.value = false; quotaEntryDenied.value = false;
   quotaEntryVisible.value = !remoteApiEnabled;
 }, { flush: "sync" });
 async function refreshRemotePool(passive = false) {
@@ -689,11 +714,23 @@ const teamSummaryStatus = computed(() => remoteApiEnabled ? network.remoteStatus
 // Shared card and sheet readers recover once per source on the Team page.
 useAutoRecovery({ failed: () => remoteApiEnabled && network.remoteStatus === "error", retry: () => network.refreshCanonicalNetwork(), retryNotBefore: network.retryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents(), retryNotBefore: commission.eventsRetryNotBefore });
-useAutoRecovery({ failed: () => remoteApiEnabled && commission.binaryStatus === "error", retry: () => commission.refreshCanonicalBinary() });
+useAutoRecovery({ failed: () => remoteApiEnabled && commission.binaryStatus === "error", retry: () => commission.refreshCanonicalBinary(), retryNotBefore: commission.binaryRetryNotBefore });
+useAutoRecovery({
+  failed: () => quotaEntryFailed.value && !quotaEntryDenied.value,
+  denied: () => quotaEntryDenied.value,
+  retry: () => refreshQuotaEntry(), retryOnPullOrReconnect: () => refreshQuotaEntry(true),
+  retryNotBefore: () => quotaRetryAt,
+});
 useAutoRecovery({ failed: () => remoteApiEnabled && remotePoolState.value === "error", retry: () => refreshRemotePool(), retryNotBefore: () => remotePoolRetryAt });
 // Every card here waits for a current catalogue proof; a cold failure must recover it, or recovered reads never show.
 useAutoRecovery({ failed: () => remoteApiEnabled && productCatalogState.status === "error", retry: () => refreshProductCatalog(true) });
-useAutoRecovery({ failed: () => remoteApiEnabled && !!vrank.remoteError, retry: () => vrank.refreshCanonicalVRank() });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !!vrank.remoteError && !vrank.readDenial,
+  denied: () => !!vrank.readDenial,
+  retry: () => vrank.refreshCanonicalVRank(),
+  retryOnPullOrReconnect: vrank.recoverDeniedRead,
+  retryNotBefore: vrank.retryNotBefore,
+});
 const inviteSheetOpen = () => inviteCard.value?.inviteSheetOpen === true || referralProgress.value?.inviteSheetOpen === true;
 useAutoRecovery({
   failed: () => remoteApiEnabled && !!referralRewards.error && !referralRewards.loading,

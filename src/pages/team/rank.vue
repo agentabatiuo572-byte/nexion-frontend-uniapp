@@ -137,7 +137,7 @@
           </view>
         </view>
         </template>
-        <EmptyState v-else-if="vState.remoteError" kind="recoverable-error" page :title="t.rank.loadError" :cta-label="t.ui.reload" @cta="retryRank" />
+        <EmptyState v-else-if="vState.remoteError" kind="recoverable-error" page :title="rankReadTitle" :cta-label="t.ui.reload" @cta="retryRank" />
         <!-- 首次加载（03 §3.4）：焦点卡、月薪卡、横条按各自尺寸的静止占位，不闪烁；读到数据后换成真实内容。 -->
         <view v-else class="rank-loading" role="status" aria-busy="true" :aria-label="t.rank.loading">
           <view class="rank-focus nx-tint rank-loading__focus" aria-hidden="true">
@@ -220,6 +220,7 @@ import { useTheme } from "@/store/theme";
 import { useDataVisibility } from "@/store/data-visibility";
 import { remoteApiEnabled } from "@/api/runtime";
 import type { RankSalary, RankSalaryAttempt, RankSalaryClaim } from "@/api/v-rank-api";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useRankSalaryClaim } from "@/composables/use-rank-salary-claim";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
@@ -543,11 +544,14 @@ onMounted(() => {
   // Local rank data is not used in remote mode; the ladder and member progress arrive together.
   if (remoteApiEnabled) void vState.ensureCanonicalVRank();
 });
+const rankReadTitle = computed(() => vState.readDenial
+  ? geoPolicyUserMessage(vState.readDenial, t.value.geoPolicy) || t.value.rewards.readDenied
+  : t.value.rank.loadError);
 const rankReadFailed = () => remoteApiEnabled && salaryPhase.value === "idle" && (!!vState.remoteError || vState.salary === null);
 let releaseRankRefresh = () => {};
 onShow(() => {
   if (!remoteApiEnabled) return;
-  void vState.ensureCanonicalVRank();
+  void (vState.readDenial ? vState.recoverDeniedRead() : vState.ensureCanonicalVRank());
   releaseRankRefresh();
   releaseRankRefresh = registerActivePageRefresh(() => {
     // The shared pull handler retries sections that were already failing.
@@ -558,7 +562,7 @@ onHide(() => releaseRankRefresh());
 onUnmounted(() => releaseRankRefresh());
 
 function retryRank() {
-  if (remoteApiEnabled) void vState.refreshCanonicalVRank();
+  if (remoteApiEnabled) void vState.recoverDeniedRead();
 }
 
 function rowStatus(v: VRank): "done" | "current" | "next" | "locked" {
@@ -715,8 +719,11 @@ useAutoRecovery({
   retry: () => commission.ensureCanonicalConfig(),
 });
 useAutoRecovery({
-  failed: rankReadFailed,
+  failed: () => rankReadFailed() && !vState.readDenial,
+  denied: () => !!vState.readDenial,
   retry: () => vState.refreshCanonicalVRank(),
+  retryOnPullOrReconnect: vState.recoverDeniedRead,
+  retryNotBefore: vState.retryNotBefore,
   repeatMs: 30_000,
   quiet: false,
 });
