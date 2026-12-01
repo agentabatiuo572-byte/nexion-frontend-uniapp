@@ -76,5 +76,5 @@ export function useBundleDiscountPolicy(enabled: () => boolean = () => true) {
     repeatWhile: () => !hasVisiblePullRefresh(),
   });
 
-  return { policy, failed, denied, refresh };
+  return { policy, failed, denied, retryable, refresh };
 }

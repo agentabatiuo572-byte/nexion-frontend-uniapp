@@ -75,7 +75,7 @@
                next step; changing the nickname and the avatar wait until a read is allowed again (03 §3.1, §3.4). -->
           <view v-if="profileEditDenied" class="profile-denied">
             <svg class="profile-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
-            <text id="profile-denied-reason" class="profile-denied__title" role="status">{{ t.rewards.readDenied }}</text>
+            <text id="profile-denied-reason" class="profile-denied__title" role="status" tabindex="-1">{{ t.rewards.readDenied }}</text>
             <NxButton class="profile-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
           </view>
           <text v-else class="block" :style="fieldHintStyle">{{ nicknameHint }}</text>
@@ -362,6 +362,20 @@ const saveEnabled = computed(() => dirty.value && !profileEditDenied.value);
 
 const profileEditDenied = computed(() => remoteApiEnabled && (profile.profileDenied || profile.candidatesDenied));
 const avatarDenied = computed(() => remoteApiEnabled && profile.profileDenied);
+// A refusal that closes the nickname sheet, or meets focus on the page root, hands focus to the result beside the now
+// disabled entry: the next step, not the page title (03 §3.5). Focus elsewhere on the page stays.
+watch(profileEditDenied, (denied, was) => {
+  if (!denied || was || typeof document === "undefined") return;
+  const from = document.activeElement;
+  if (from && from !== document.body && !from.closest(".nx-nickname-sheet-root")) return;
+  let tries = 0;
+  const land = () => {
+    const result = document.getElementById("profile-denied-reason");
+    if (!result || document.querySelector(".nx-nickname-sheet-root")) { if (++tries < 20) setTimeout(land, 50); return; }
+    result.focus({ preventScroll: true });
+  };
+  setTimeout(land, 0);
+}, { flush: "sync" });
 const nicknameLocked = computed(() => (nicknameChangeAvailableAt.value ?? 0) > Date.now());
 const avatarLocked = computed(() => (avatarChangeAvailableAt.value ?? 0) > Date.now());
 const nicknameHint = computed(() => {
