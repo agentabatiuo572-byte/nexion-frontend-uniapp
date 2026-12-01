@@ -471,7 +471,10 @@ watch([readScope, readingAllowed], ([scope, allowed], [previousScope]) => {
   void refresh(true);
   if (placedAt !== undefined || factsDenied.value) void refreshHistory(true);
 }, { immediate: true });
-watch(() => app.user.usdtBalance, () => { void refresh(); });
+watch(() => app.user.usdtBalance, balance => {
+  // The parallel wallet read on entry can finish after facts with the same balance.
+  if (!read.value || balance !== Number(read.value.walletAvailableUsdt)) void refresh();
+});
 watch(active, (vis, _, onCleanup) => {
   if (!vis) return;
   const releasePull = registerActivePageRefresh(() => Promise.all([
@@ -653,7 +656,7 @@ const loadPolicy = () => readingAllowed() ? readDepositPolicy() : Promise.resolv
 watch(readingAllowed, allowed => { if (allowed) void readDepositPolicy(true); }, { immediate: true });
 watch(() => depositPolicy.value.access.status, (status, previous) => {
   if (status === "denied") resetAddress();
-  if (status === "ready" && previous !== "ready") nextReadAt = 0;
+  if (status === "ready" && previous !== "ready" && view.value === "waiting") nextReadAt = 0;
 });
 // The confirm's three facts are the selected network's current policy (review R02); the order read only decides payable,
 // the shortfall and the suggestion. The order read carries the minimum and fee of the policy it was answered under: when

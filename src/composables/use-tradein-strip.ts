@@ -54,6 +54,7 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
     account: ReturnType<typeof captureAccountScope>; context: string;
   } & TradeinRead>());
   const eligibilityFailures = reactive(new Map<string, TradeinRead>());
+  const quoteRateLimits = new Map<string, { access: Extract<PaymentAccess, { status: "limited" }>; cause: unknown }>();
   let remoteEligibilityRequest = 0;
   let remoteEligibilityContext = "";
   let remoteEligibilityMounted = true;
@@ -78,13 +79,26 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
     const row = remoteEligibilityRows.value.get(id);
     if (!row?.target || !remoteEligibilityRowCurrent(id, row) || !foregroundReadAllowed()
         || row.access.status === "denied" && !recoverDenied || Date.now() < row.retryAt) return;
+    const target = row.target;
+    const { environment, baseUrl } = apiRuntimeConfig;
+    const quoteKey = JSON.stringify([row.account.accountKey, row.account.epoch, environment, baseUrl, id, target]);
+    // Eligibility can rebuild the display row while the same quote request is cooling down.
+    const limited = quoteRateLimits.get(quoteKey);
+    if (limited && Date.now() < limited.access.retryNotBefore) {
+      row.retryAt = limited.access.retryNotBefore;
+      if (row.access.status !== "denied") {
+        row.cause = limited.cause;
+        row.access = limited.access;
+      }
+      return;
+    }
+    quoteRateLimits.delete(quoteKey);
     const device = app.devices.find(device => Number(device.id) === id)!;
     const version = device.rowVersion;
     row.earnings = device.cumulativeEarningsUsdt;
     const previous = row.access;
     if (previous.status !== "denied") row.access = { status: "pending" };
     const request = ++row.quoteRequest;
-    const target = row.target;
     const current = () => remoteEligibilityRowCurrent(id, row) && request === row.quoteRequest && target === row.target;
     try {
       const quote = await deviceE3Api.quote(id, target);
@@ -96,8 +110,12 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
       row.cause = undefined;
       row.retryAt = 0;
     } catch (cause) {
-      if (!current()) return;
       const access = paymentReadFailure(cause, "/api/app/trade-in/quote", "POST");
+      if (access.status === "limited" && isCurrentAccountScope(row.account)
+          && apiRuntimeConfig.environment === environment && apiRuntimeConfig.baseUrl === baseUrl) {
+        quoteRateLimits.set(quoteKey, { access, cause });
+      }
+      if (!current()) return;
       row.retryAt = access.status === "limited" ? access.retryNotBefore : 0;
       const keepDenial = previous.status === "denied" && access.status !== "denied";
       row.access = keepDenial ? previous : access;

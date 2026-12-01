@@ -8,11 +8,10 @@
         <text class="payment-pin-page__note" role="status">{{ receiptDenialText || (ui.pendingOperation === 'change' ? t.paymentPin.changePending : t.paymentPin.pending) }}</text>
       </template>
       <view v-else-if="loading && !statusReadFailed && !state?.configured" role="status"><text class="payment-pin-page__note">{{ t.paymentPin.loading }}</text></view>
-      <!-- Nothing to show (03 §3.4, §3.5.2, PLAN R5): one sentence in the middle of the page (the refusal when the status read was
-           refused, F03) and the page's single reload: busy while it reads, grey with its reason under it while the read cools. -->
+      <!-- The only reload waits for cooldown; a permission recovery that hits 429 keeps the original refusal as its only result (R4′). -->
       <EmptyState v-else-if="!state" kind="recoverable-error" page title-id="payment-pin-result" :title="statusDenialText || t.paymentPin.readFailed"
         :cta-label="t.paymentPin.reload" :cta-busy="loading" :cta-disabled="ui.busy || statusReloadCooling"
-        :cta-note="statusReloadCooling && !loading ? t.ui.refreshFailed : undefined" @cta="reloadStatus" />
+        :cta-note="statusReloadCooling && !loading && !statusReadDenial ? t.ui.refreshFailed : undefined" @cta="reloadStatus" />
       <template v-else-if="!state.configured">
         <view class="payment-vault-stage"><view class="payment-vault-aura payment-vault-aura--outer" aria-hidden="true" /><view class="payment-vault nx-tint">
           <view class="payment-vault-lock" aria-hidden="true"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14.5v2.5"/></svg></view>
