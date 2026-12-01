@@ -64,7 +64,9 @@ let visible = true, visit = 0;
 const ready = computed(() => remoteApiEnabled && (faucet.remoteReadState === 'ready'
   || (['loading','error'].includes(faucet.remoteReadState) && faucet.remoteHasSnapshot)));
 const checked = computed(() => ready.value && faucet.remoteCheckedInToday);
-const refreshingSnapshot = computed(() => faucet.remoteReadState === 'loading' && faucet.remoteHasSnapshot);
+// A kept snapshot looks the same while it re-reads or waits out a transient failure (R1); only a refusal or no snapshot changes it.
+const refreshingSnapshot = computed(() => faucet.remoteHasSnapshot
+  && (faucet.remoteReadState === 'loading' || faucet.remoteReadState === 'error' && faucet.remoteReadRetryable));
 const canCheckIn = computed(() => remoteApiEnabled && (faucet.remoteReadState === 'ready' || refreshingSnapshot.value));
 // A temporary first-read failure recovers on its own (03 §3.5.2): the row keeps its unknown placeholder and 查看签到.
 const showUnconfirmed = computed(() => faucet.remoteReadState === 'error' && !faucet.remoteHasSnapshot && !faucet.remoteReadRetryable);
