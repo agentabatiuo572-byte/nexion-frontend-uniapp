@@ -275,7 +275,7 @@ import { USDT_WITHDRAWAL_DISPLAY_MAX } from "@/lib/withdrawal-display-limits";
 import { canSelectNewUsdtNetwork } from "@/lib/usdt-network-options";
 import { useT } from "@/i18n/use-t";
 import { dateLocale, fmt } from "@/i18n/format";
-import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { forgetWithdrawAttempt, newWithdrawKey, readWithdrawAttempt, rememberWithdrawAttempt, type WithdrawAttempt } from "@/lib/withdraw-attempt";
 import { createAbortController } from "@/lib/abort-controller-compat";
 import { navBack, navTo, takeNavigationQuery } from "@/lib/route";
@@ -1234,6 +1234,7 @@ const riskNoticeBody = computed(() => {
  */
 function disabledReasonFor(amount: number, decision: WithdrawalEligibility, forQuoteDisplay = false): string {
   if (!forQuoteDisplay && remoteEligibilityDenial.value) {
+    if (geoPolicyErrorKind(remoteEligibilityDenial.value) === "unavailable") return t.value.topupChrome.regionUnavailable;
     return geoPolicyUserMessage(remoteEligibilityDenial.value, t.value.geoPolicy) ?? t.value.rewards.readDenied;
   }
   if (!withdrawalActionsFresh.value) return withdrawalActionStatusText.value;
