@@ -672,7 +672,6 @@ const bodyStyle: CSSProperties = { padding: "0 16px" };
 // Cold loading is a neutral status line on the content's own inset, not a warning (01 §1.1.1; 10.2 状态行).
 const remoteLoadingStyle: CSSProperties = { margin: "0 16px 12px", padding: "var(--ui-space-inline)", borderRadius: "12px", background: "var(--v5-surface-2)" };
 const remoteLoadingTextStyle: CSSProperties = { display: "block", font: "var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5)", color: "var(--v5-ink-2)" };
-const remoteRetryStyle: CSSProperties = { minHeight: "44px", display: "grid", placeItems: "center", marginTop: "6px", color: "var(--v5-warning)", font: "600 13px/20px var(--font-v5)" };
 const variantLabelStyle: CSSProperties = {
   marginBottom: "6px",
   fontSize: "12px",
