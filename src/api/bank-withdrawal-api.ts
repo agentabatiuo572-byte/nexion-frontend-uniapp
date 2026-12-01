@@ -170,9 +170,11 @@ function forQuote(value: BankRecovery, quoteNo: string): BankRecovery {
 }
 export function createBankWithdrawalApi(client: ApiClient) {
   const base = "/api/withdrawals/bank";
+  const configPath = `${base}/config`;
   return {
+    configRetryNotBefore: () => client.readCooldownUntil?.(configPath) ?? 0,
     async config(): Promise<BankConfig> {
-      const r = record(await client.request({ path: `${base}/config`, authenticated: true }));
+      const r = record(await client.request({ path: configPath, authenticated: true }));
       if (typeof r.enabled !== "boolean" || !Array.isArray(r.banks)) throw invalid();
       if (r.bankSelection !== undefined && r.bankSelection !== "ACCOUNT_ROUTED") throw invalid();
       return { enabled: r.enabled, banks: r.banks.map(v => { const b = record(v); return { code: text(b.code), name: text(b.name) }; }),

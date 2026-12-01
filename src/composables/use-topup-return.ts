@@ -3,7 +3,7 @@ import { onHide, onShow } from "@dcloudio/uni-app";
 import { checkTrialTopup, clearTrialTopup, markTrialTopupCheckout, readTrialTopup, trialTopupCheckoutHref } from "@/lib/trial-topup-return";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { navReplace, navTo } from "@/lib/route";
-import { returnThroughTopupHome } from "@/lib/topup-context";
+import { returnThroughTopupHome, returnToPurchase } from "@/lib/topup-context";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { useApp } from "@/store/app";
@@ -123,6 +123,8 @@ export function useTopupReturn() {
   });
   const orderFunded = computed(() => !!orderTopup.value?.orderNo && topupCovered.value);
   const trialFunded = computed(() => !!trialReturn.value && topupCovered.value);
+  /** A trade-in or keep-old-device purchase (no order, no trial record) once the balance covers it (B157). */
+  const purchaseFunded = computed(() => !!orderTopup.value && !orderTopup.value.orderNo && !trialReturn.value && topupCovered.value);
   async function backToOrder() {
     const target = trialReturn.value;
     if (target) {
@@ -146,6 +148,7 @@ export function useTopupReturn() {
       }
       return;
     }
+    if (purchaseFunded.value) { returnToPurchase(); return; }
     const orderNo = orderTopup.value?.orderNo;
     if (orderNo && orderFunded.value) void navTo(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}&pay=1`);
   }
@@ -154,8 +157,9 @@ export function useTopupReturn() {
   }, { immediate: true, flush: "post" });
   // The interval ticks synchronously when the target becomes available during account binding.
   useVisibleInterval(() => { void nextTick(refreshTrialFunding); }, 10_000, () => !!trialFundingScope.value);
-  watch(() => dep.records.filter(record => record.status === "credited").map(record => record.depositId).join("|"),
-    () => { void refreshTrialFunding(); });
+  watch(() => dep.paymentCreditRevision, (revision, previous) => {
+    if (revision > previous) void refreshTrialFunding();
+  });
   // A wallet read after a detected credit that failed is read again while a top-up page shows, until one succeeds
   // (review N05); the credited toast was already shown once and is not repeated.
   useAutoRecovery({ failed: () => creditWalletPending.value !== null && creditWalletPending.value === app.accountKey,
@@ -163,7 +167,7 @@ export function useTopupReturn() {
 
   return {
     load, sessionReady, trialTopupId, trialReturn, orderTopup, orderTopupLeft, shortfallPrecision, topupCovered, orderCloseLeft,
-    orderFunded, trialFunded, returningToTrial, backToOrder,
+    orderFunded, trialFunded, purchaseFunded, returningToTrial, backToOrder,
     /** True once 「返回继续支付」 has handed this trial return on to the checkout (the home then keeps its record on unload). */
     forwarding: () => forwardingTrialReturn,
   };

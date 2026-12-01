@@ -1,9 +1,13 @@
 <template>
   <view class="service-messages" :class="{ 'notification-feed--failed': failureShown && !rows.length }" :aria-busy="loading">
-    <view v-if="loading && !rows.length && !failureShown" class="service-state" role="status" aria-live="polite"><text>{{ t.help.loadingMore }}</text></view>
+    <!-- First read with nothing to show yet (03 §3.4): still rows at a loaded row's size where the rows land, so the list does
+         not jump when they arrive; no shimmer. Screen readers still hear 加载中. -->
+    <view v-if="firstReadDue && !rows.length && !failureShown && !conversations.inboxRead" class="service-skeleton" role="status" aria-live="polite" data-placeholder="service"><text class="nx-sr-only">{{ t.help.loadingMore }}</text>
+      <view v-for="n in 3" :key="n" class="service-rowgroup" aria-hidden="true"><view class="service-row"><view class="service-skeleton__avatar" /><view class="service-content"><view class="service-skeleton__line service-skeleton__line--title" /><view class="service-skeleton__line service-skeleton__line--preview" /><view class="service-skeleton__line service-skeleton__line--time" /></view></view></view>
+    </view>
     <!-- Same centred shared empty state as the notifications tab; 联系客服 is its neutral glass M entry (03 §3.1). -->
-    <EmptyState v-if="!loading && !failed && !rows.length" kind="empty-list" :title="t.notifs.serviceEmpty" :desc="t.notifs.serviceEmptyHint"
-      :cta-label="conversations.categoryEnabled('advisor') ? actions.copy.value.contact : undefined" @cta="go('/pages/support/chat?start=advisor')" />
+    <EmptyState v-if="!rows.length && !failureShown && (conversations.inboxRead || (!firstReadDue && !failed))" kind="empty-list" :title="t.notifs.serviceEmpty" :desc="t.notifs.serviceEmptyHint"
+      :cta-label="advisorEntry ? actions.copy.value.contact : undefined" @cta="go('/pages/support/chat?start=advisor')" />
     <ConversationSwipeRow v-for="row in rows" :key="row.key" class="service-rowgroup" :label="row.title"
       :delete-label="actions.copy.value.delete" :open="actions.openedId.value === row.key"
       :disabled="!conversations.deletionAvailable" :busy="actions.pending.value || conversations.deletingIds[row.id]"
@@ -36,12 +40,14 @@ import EmptyState from "@/components/empty-state.vue";
 import ConversationSwipeRow from './conversation-swipe-row.vue';
 import { useConversationDelete } from '@/composables/use-conversation-delete';
 import { useConversations } from "@/store/conversations";
+import { remoteApiEnabled } from "@/api/runtime";
 
 import { useT } from "@/i18n/use-t";
 import { fmt, dateLocale } from "@/i18n/format";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { navTo } from "@/lib/route";
 import { localizedIdleClose } from "@/lib/support-idle-message";
+import { isDefaultLinkBody, linkActionLabel } from "@/lib/support-link-body";
 import { formatUnreadBadge } from "@/lib/unread-badge";
 
 const props = defineProps<{ retry: () => Promise<unknown> }>();
@@ -55,27 +61,43 @@ type Row = { key: string; id: string; kind: ServiceKind; title: string; preview:
 // failure keeps the confirmed counts (03 §3.4), like the header and the 服务 tab, which read the same snapshot.
 function unreadUnavailable(row: Row) { return !conversations.unreadAvailable || !Number.isSafeInteger(row.unread) || row.unread < 0; }
 const loading = computed(() => conversations.loading || conversations.categoryLoading);
+// This account's inbox was never read: its first read is running, about to start or waits for the session to be restored,
+// so the list holds the first-load placeholder; only a read inbox can be empty (03 §3.4). A failed read shows the failure.
+const firstReadDue = computed(() => remoteApiEnabled ? !conversations.inboxRead : loading.value);
 const failed = computed(() => !!(conversations.error || conversations.categoryAvailabilityStatus === "failed"));
 // View only: the store clears its error when a re-read starts, so the shown failure is held until a read
 // succeeds or rows arrive; while that re-read runs the button is disabled instead of the state flashing away.
 const failureShown = ref(false);
+// The retained availability is kept when a category refresh fails and is reset to false on account change; starting the
+// chat re-reads categories before it creates anything (chat.vue), so the entry stays as long as the snapshot says so.
+const advisorEntry = computed(() => conversations.categoryEnabled("advisor")
+  || (conversations.categoryAvailabilityStatus === "failed" && conversations.categoryAvailability.advisor === true));
 function reload() { if (!loading.value) void props.retry(); }
 const clean = (text: string) => text.replace(/\*\*/g, "").replace(/\s*\n+\s*/g, " ").trim();
 const rows = computed<Row[]>(() => {
   return conversations.humanThreads.map<Row>(c => {
     const last = c.messages[c.messages.length - 1];
     const useLoaded = !!last && last.ts >= c.lastTs;
-    const text = useLoaded ? last.kind === "IMAGE" && !last.text ? t.value.conversations.image.message : last.text : c.lastMessage;
+    // A LINK without text previews as its action; a header alone has no kind and shows like an empty preview (BUG-864).
+    const text = useLoaded
+      ? last.kind === "IMAGE" && !last.text ? t.value.conversations.image.message
+        : last.kind === "LINK" && last.linkTarget && isDefaultLinkBody(last.text)
+          ? last.targetAvailability === "AVAILABLE" ? linkActionLabel(last.linkTarget.type, t.value.conversations.recommendation) : ""
+          : last.text
+      : isDefaultLinkBody(c.lastMessage) ? "" : c.lastMessage;
     const preview = c.lastMessageKind === "IDLE_TIMEOUT_CLOSE" && (!useLoaded || last.sender === "system")
       ? localizedIdleClose(text, t.value.conversations) ?? text : text;
     return { key: c.peerKey, id: c.id, kind: "advisor",
-      title: c.ownerAgentId ? c.agentName : t.value.conversations.typeAdvisor,
+      // A transfer returned to the standby pool keeps owner id standby-pool with the pool's Chinese name (BUG-864).
+      title: c.ownerAgentId && c.ownerAgentId !== "standby-pool" ? c.agentName : t.value.conversations.typeAdvisor,
       preview: c.conversationIds.some(id => conversations.typingIds[id]) ? t.value.conversations.agentTyping : clean(preview) || t.value.conversations[c.roleKey],
       ts: Math.max(c.lastTs, last?.ts ?? 0), unread: c.unread };
   }).sort((a, b) => b.ts - a.ts || a.key.localeCompare(b.key));
 });
-watch([failed, loading, () => rows.value.length], ([isFailed, isLoading, count]) => {
-  if (count) failureShown.value = false;
+// A confirmed inbox, empty included, is a snapshot: a later failed refresh keeps it on screen (03 §3.4). Only an
+// account that has never read its inbox gets the cold failure; reset() on account change clears inboxRead.
+watch([failed, loading, () => rows.value.length, () => conversations.inboxRead], ([isFailed, isLoading, count, read]) => {
+  if (count || read) failureShown.value = false;
   else if (isFailed) failureShown.value = true;
   else if (!isLoading) failureShown.value = false;
 }, { immediate: true });
@@ -105,8 +127,21 @@ function openRow(row: Row) {
 .service-unread { flex-shrink: 0; min-width: 21px; height: 21px; padding: 0 6px; box-sizing: border-box; border-radius: var(--v5-radius-full); display: grid; place-items: center; background: var(--ui-unread-badge); color: var(--ui-unread-badge-ink); font-size: 11px; font-weight: 600; line-height: 1; }
 /* Unknown unread count: a plain auxiliary — in the badge's place, no amber fill or badge shape (01 §1.2, §1.1). */
 .service-unread-unknown { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
-.service-state { gap: 12px; padding: 16px 0; color: var(--v5-ink-3); font: var(--ui-type-empty-note-weight) var(--ui-type-empty-note)/var(--ui-type-empty-note-lh) var(--font-v5); text-align: center; }
-.service-state:not(.nx-inline-recovery) { display: flex; flex-direction: column; align-items: center; }
+/* First-read placeholder rows: the loaded row's box (.service-row, 44px avatar) with each text line on its role's line height,
+   so a row is as tall as a loaded two-line-preview row in every tier; still neutral bars (03 §3.4, 07). */
+.service-skeleton { pointer-events: none; }
+.service-skeleton .service-row { cursor: default; }
+.service-skeleton__avatar { flex-shrink: 0; width: 44px; height: 44px; border-radius: 50%; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.service-skeleton__line { display: flex; align-items: center; }
+.service-skeleton__line::before { content: ""; height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.service-skeleton__line--title { height: var(--ui-type-message-title-lh); }
+.service-skeleton__line--title::before { width: 40%; }
+/* The preview holds two lines (10.1 摘要最多两行), as a sentence-long last message does at 360 and 390. */
+.service-skeleton__line--preview { flex-direction: column; justify-content: space-around; align-items: flex-start; height: calc(var(--ui-type-message-preview-lh) * 2); margin-top: 5px; }
+.service-skeleton__line--preview::before { width: 72%; }
+.service-skeleton__line--preview::after { content: ""; width: 48%; height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.service-skeleton__line--time { height: var(--ui-type-message-meta-lh); margin-top: 5px; }
+.service-skeleton__line--time::before { width: 88px; }
 .service-avatar { --v5-liquid-shadow: inset 0 1px 0 var(--v5-border); }
 .service-retry { align-self: center; padding: 0; border: 0; background: none; box-shadow: none; }
 </style>

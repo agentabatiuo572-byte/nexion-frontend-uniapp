@@ -2727,6 +2727,7 @@ async function submitMultiTrialReview() {
           }
         },
         topupHref: shortfall => checkoutTrialTopupHref(scope, trialReviewQuote.value?.amountUSD ?? shown.amountUSD, shortfall),
+        currentAmount: () => trialReviewQuote.value?.amountUSD,
         checkCurrent: async method => {
           if (!routeCurrent()) return "abandoned";
           if (!await checkQuote()) return "changed";
@@ -2871,6 +2872,7 @@ async function onConfirmPay() {
             exactAmount: netPrice.value,
             legacyTrialExpiry: trialOptions.claimNo === freeTrial.authorityClaimNo && trialOptions.current.status === 'unsupported',
             topupHref: shortfall => checkoutTrialTopupHref(confirmationScope, freeTrial.authoritativeQuote?.amountUSD ?? originalAmount, shortfall),
+            currentAmount: () => freeTrial.authoritativeQuote?.amountUSD,
             walletOnly: !!replay,
             checkCurrent: async method => {
               if (!isCurrentCheckoutRoute(confirmationScope)) return "abandoned";
@@ -3498,7 +3500,9 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
               try {
                 return await deviceE3Api.submit(recovery.tradeinQuote.sourceDeviceId,recovery.productNo,markCommandSubmitted(),recovery.tradeinQuote,authorization);
               } catch (error) {
-                if (newSubmission && scopeIsCurrent() && (isApiRefusal(error, 409, "TRADEIN_QUOTE_CHANGED")
+                // A resumed payment (back from a top-up, BUG-524) is re-priced the same way as a new one: the changed terms
+                // come back for a new confirmation and the trade-in stays applied.
+                if (scopeIsCurrent() && (isApiRefusal(error, 409, "TRADEIN_QUOTE_CHANGED")
                     || isApiRefusal(error, 409, "TRADEIN_SOURCE_VERSION_CONFLICT"))) {
                   finishCheckoutTradein(submissionScope.accountKey, recovery);
                   resetRejectedTradein(recovery, false);

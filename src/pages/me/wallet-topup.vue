@@ -23,7 +23,8 @@
       <!-- Topping up for a purchase: the shared banner, also on the USDT network and address pages (TopupOrderBanner). -->
       <TopupOrderBanner :state="topupReturn" />
 
-      <DepositBankPane v-if="bankMode" ref="bankPane" />
+      <DepositBankPane v-if="bankMode" ref="bankPane" :visible="topupVisible" :original-intent-no="originalIntentNo"
+        @hosted-open="rememberHostedIntent" @clear-hosted-return="clearHostedIntent" />
       <view v-else class="topup-home">
         <text class="topup-sec">{{ t.wallet.chooseMethod }}</text>
         <!-- Whole-card entries (04 §4.4: a tap goes straight to the next step, nothing is preselected). -->
@@ -50,7 +51,7 @@
         </view>
         <TopupRecentDeposits />
       </view>
-      <view :style="{ height: orderFunded || trialFunded || bankAction ? (bankAction?.note ? '144px' : '120px') : '40px' }" />
+      <view :style="{ height: orderFunded || trialFunded || purchaseFunded || bankAction ? (bankAction?.note ? '144px' : '120px') : '40px' }" />
       </template>
     </view>
     <!-- The page's main action sits in the thumb zone (DS-30): back to the order once it is covered, otherwise the bank pane's create action. -->
@@ -60,11 +61,14 @@
         <text v-if="orderBar.note" class="nx-tray-note">{{ orderBar.note }}</text>
         <NxButton class="topup-sticky__btn" variant="primary" :label="orderBar.label" :disabled="!orderBar.enabled" @click="orderBar.run()" />
       </view>
-      <view v-else-if="orderFunded || trialFunded" class="topup-sticky nx-glass-bar"><NxButton class="topup-sticky__btn" variant="primary" :label="payCopy.backToPay" :busy="returningToTrial" @click="backToOrder" /></view>
+      <view v-else-if="orderFunded || trialFunded || purchaseFunded" class="topup-sticky nx-glass-bar"><NxButton class="topup-sticky__btn" variant="primary" :label="payCopy.backToPay" :busy="returningToTrial" @click="backToOrder" /></view>
       <view v-else-if="bankAction" class="topup-sticky nx-glass-bar" :class="{ 'topup-sticky--note': bankAction.note }">
-        <text v-if="bankAction.note" class="nx-tray-note" role="status">{{ bankAction.note }}</text>
+        <text v-if="bankAction.note" id="topup-bank-note" class="nx-tray-note" role="status">{{ bankAction.note }}</text>
         <NxButton v-if="bankSecondary" :class="['topup-sticky__btn', bankSecondary.className]" variant="secondary" :label="bankSecondary.label" @click="bankSecondary.run()" />
-        <NxButton :class="['topup-sticky__btn', bankAction.className]" variant="primary" :label="bankAction.label" :disabled="!bankAction.enabled" @click="bankAction.run()">
+        <!-- A grey action's screen-reader description is its reason above it, then the pane's result when it names one (03 §3.1). -->
+        <NxButton :class="['topup-sticky__btn', bankAction.className]" variant="primary" :label="bankAction.label" :disabled="!bankAction.enabled"
+          :aria-describedby="bankAction.enabled ? undefined : [bankAction.note ? 'topup-bank-note' : '', bankAction.describedBy ?? ''].filter(Boolean).join(' ') || undefined"
+          @click="bankAction.run()">
           <view class="topup-sticky__label">
             <view v-if="bankAction.busy" class="topup-sticky__spin" />
             <text>{{ bankAction.label }}</text>
@@ -99,7 +103,10 @@ import { useT } from "@/i18n/use-t";
 import { cregisDepositApi, remoteApiEnabled } from "@/api/runtime";
 import { useDeposits } from "@/store/deposits";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
-import { takePendingTopupChannel, topupContextQuery, withTopupContext } from "@/lib/topup-context";
+import { takePendingTopupChannel, takeTopupEntry, topupContextQuery, withTopupContext } from "@/lib/topup-context";
+import { readAddressConsent } from "@/lib/usdt-address-access";
+import { clearVietQrHostedReturn, readVietQrHostedReturn, recordVietQrHostedReturn } from "@/lib/vietqr-hosted-return";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { findResumablePaymentIntent } from "@/lib/hosted-payment";
 import { orderTopupNetwork, type OrderTopupIntent, type OrderTopupNetwork } from "@/api/purchase-payment-api";
 import { replaceWithOrder, usePurchasePayment } from "@/store/purchase-payment";
@@ -110,6 +117,8 @@ import { USDT_DEPOSIT_NETWORKS, usdtDepositNetwork, type UsdtDepositNetwork } fr
 const bankMode = ref(false);
 // Entered from the home's bank card: the header back (and the system back) returns to the home instead of leaving.
 const bankFromHome = ref(false);
+const originalIntentNo = ref<string>();
+let historyCheckedFor = "";
 onLoad((query) => {
   const pending = takeNavigationParameters('/pages/me/wallet-topup', ['orderNo', 'trialTopup']);
   const network = orderTopupNetwork(query?.network ?? pending.get('network'));
@@ -120,6 +129,11 @@ onLoad((query) => {
   }
   // A valid channel goes straight to it (04 §4.4): bank opens the bank mode while the channel is not hidden (a hidden
   // bank falls back to USDT, PRD §9.2.1); crypto opens the USDT network page once this page is ready, so back returns here.
+  // 去充值 with a network fixed by the payment sheet (B157): forward to it once, only for the sheet's own entry token.
+  if (network && takeTopupEntry(query?.entry ?? pending.get('entry'))) {
+    entryNetwork = network;
+    resumeChecked = true;
+  }
   const channel = query?.channel ?? pending.get('channel');
   if (channel === 'bank' && !bankHidden.value) bankMode.value = true;
   usdtOnReady = channel === 'crypto' || (channel === 'bank' && bankHidden.value);
@@ -133,6 +147,7 @@ const orderNet = ref<{ orderNo: string; network: OrderTopupNetwork; name: string
 const topupVisible = ref(false);
 onShow(() => { topupVisible.value = true; });
 onHide(() => { topupVisible.value = false; });
+onUnload(() => { topupVisible.value = false; });
 const orderPane = ref<InstanceType<typeof OrderUsdtTopup> | null>(null);
 const orderBar = computed(() => orderNet.value ? orderPane.value?.barAction ?? null : null);
 let navigatingOrder = false;
@@ -152,7 +167,7 @@ function openSupport() { void navTo('/pages/support/messages'); }
 const payCopy = computed(() => purchasePaymentCopy(locale.code));
 // The purchase / order / trial banner and 「返回继续支付」, shared with the USDT sub-pages that carry this page's context.
 const topupReturn = useTopupReturn();
-const { sessionReady, trialTopupId, orderFunded, trialFunded, returningToTrial, backToOrder } = topupReturn;
+const { sessionReady, trialTopupId, orderFunded, trialFunded, purchaseFunded, returningToTrial, backToOrder } = topupReturn;
 // #ifdef APP-PLUS
 onUnload(() => {
   if (!topupReturn.forwarding()) clearTrialTopup(app.accountKey, trialTopupId.value);
@@ -164,6 +179,7 @@ function openBank() {
   uni.pageScrollTo({ scrollTop: 0, duration: 0 });
 }
 function leaveBank() {
+  clearHostedIntent();
   bankMode.value = false;
   bankFromHome.value = false;
 }
@@ -171,7 +187,25 @@ function leaveBank() {
 function openUsdt() { void navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value)); }
 const homeContext = ref("");
 let usdtOnReady = false;
-onReady(() => { if (usdtOnReady && !orderNet.value) openUsdt(); });
+onReady(() => { if (usdtOnReady && !orderNet.value && !originalIntentNo.value) openUsdt(); });
+// The sheet's network: an agreed network whose policy reads open goes to its address page; a closed one leaves the home as
+// it is; an unagreed network, or an unread policy, goes to the network page, which opens the confirm for an unagreed one.
+let entryNetwork: OrderTopupNetwork | null = null;
+async function forwardEntry() {
+  const network = entryNetwork;
+  entryNetwork = null;
+  if (!network || orderNet.value || !sessionReady.value) return;
+  const account = app.accountKey, binding = app.accountBindingEpoch;
+  // A late policy answer forwards only while this page still shows, in the foreground, for the same account (PRD §9.2).
+  const live = () => topupVisible.value && foregroundReadAllowed() && app.accountKey === account && app.accountBindingEpoch === binding;
+  const networkPage = () => navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value, `network=${network}`));
+  if (!readAddressConsent(account)[network]) { void networkPage(); return; }
+  let open: boolean;
+  try { open = (await cregisDepositApi.policy()).some(row => row.enabled && usdtDepositNetwork(row.network) === network); }
+  catch { if (live()) void networkPage(); return; }
+  if (open && live()) void navTo(withTopupContext("/pages/me/usdt-address", homeContext.value, `network=${network}`));
+}
+onReady(() => { void forwardEntry(); });
 // A USDT sub-page's 改用银行卡支付 comes back here and opens the bank channel.
 onShow(() => {
   const pending = takePendingTopupChannel();
@@ -179,6 +213,8 @@ onShow(() => {
   // A trial 「返回继续支付」 from a USDT sub-page, for this page's own trial return: this page reads the new quote and wallet
   // and forwards to the checkout itself, so its unload keeps the record (review N01).
   if (pending?.channel === 'pay' && pending.trialTopup === trialTopupId.value) void nextTick(backToOrder);
+  // A trade-in or keep-old-device 「返回继续支付」 from a USDT sub-page: this page goes back one more, to the purchase.
+  if (pending?.channel === 'leave') void nextTick(() => navBack("/pages/me/me"));
 });
 const backHeld = useDialogBackHeld();
 onBackPress((event) => {
@@ -200,12 +236,47 @@ onBackPress((event) => {
 const t = useT();
 const locale = useLocaleStore();
 const dep = useDeposits();
-const { bankHidden, bankOrdersRead } = useBankChannelHidden();
+function rememberHostedIntent(intentNo: string) {
+  recordVietQrHostedReturn(app.accountKey, intentNo, bankFromHome.value);
+  dep.requireRemoteVietQrIntentCheck(intentNo);
+  originalIntentNo.value = intentNo;
+}
+function clearHostedIntent() {
+  originalIntentNo.value = undefined;
+  clearVietQrHostedReturn();
+}
+let resumeChecked = false;
+// Resolve the matching history entry before evaluating channel fallback or auto-resuming another order.
+watch([sessionReady, () => app.accountKey, topupVisible], ([ready, account, shown], previous) => {
+  if (previous && previous[1] !== "default" && previous[1] !== account) {
+    leaveBank();
+    historyCheckedFor = "";
+  }
+  if (!shown || !ready || orderNet.value || historyCheckedFor === account) return;
+  historyCheckedFor = account;
+  const entry = readVietQrHostedReturn(account);
+  if (!entry) {
+    clearVietQrHostedReturn();
+    return;
+  }
+  originalIntentNo.value = entry.intentNo;
+  bankFromHome.value = entry.fromHome;
+  bankMode.value = true;
+  resumeChecked = true;
+  usdtOnReady = false;
+  entryNetwork = null;
+}, { flush: "post" });
+const { bankHidden, bankOrdersRead } = useBankChannelHidden("pages/me/wallet-topup", {
+  active: () => !orderNet.value,
+  bankMode: () => bankMode.value,
+  originalIntentNo: () => originalIntentNo.value,
+  selectedIntentNo: () => bankPane.value?.selectedIntentNo,
+  additionalPull: async () => bankPane.value?.pullReceipts() ?? true,
+});
 // A bank payment order this account can resume: the home's bank card says so (hd-design-topup2 §3.1).
-const bankOrderInProgress = computed(() => !!findResumablePaymentIntent(dep.intents));
+const bankOrderInProgress = computed(() => !dep.paymentDenial && !!findResumablePaymentIntent(dep.intents));
 // Entering from 「去充值」 (a purchase, order or trial top-up) with a bank order this account can resume opens the bank
 // mode with that order once the bank orders are read (hd-design-topup2 §3.1); back still returns to the home.
-let resumeChecked = false;
 function resumeBankOrder() {
   if (resumeChecked || !bankOrdersRead.value || orderNet.value || !homeContext.value) return;
   resumeChecked = true;
@@ -237,7 +308,7 @@ const bankOrderOpen = computed(() => bankMode.value && !!bankPane.value && bankP
 // An open bank order stays on screen; otherwise a hidden bank channel hands back to the home.
 // An entry straight into the bank channel (channel=bank) falls back to USDT (PRD §9.2.1).
 watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
-  if (!hidden || open || !bankMode.value) return;
+  if (!hidden || open || !bankMode.value || originalIntentNo.value || dep.paymentDenial) return;
   const direct = !bankFromHome.value;
   leaveBank();
   if (direct) openUsdt();

@@ -11,7 +11,7 @@
 <template>
   <view class="nx-empty" :class="{ 'nx-empty--page': page }" :style="rootStyle">
     <view class="nx-empty__art" :style="artStyle"><NxEmptyArt :kind="kind" /></view>
-    <text class="nx-empty__title" :style="titleStyle">{{ title }}</text>
+    <text class="nx-empty__title" :id="titleId" :tabindex="titleId ? -1 : undefined" :style="titleStyle">{{ title }}</text>
     <text v-if="desc" class="nx-empty__desc" :style="descStyle">{{ desc }}</text>
     <!-- 03 §3.1: a return is neutral glass L at full width, any other entry neutral glass M (the shared NxButton). -->
     <NxButton
@@ -23,6 +23,7 @@
       :disabled="ctaDisabled"
       :busy="ctaBusy"
       :style="ctaStyle"
+      :aria-describedby="ctaDescribedBy"
       @click="emit('cta')"
     />
     <view
@@ -35,6 +36,7 @@
       :aria-label="ctaLabel"
       :aria-disabled="ctaDisabled || ctaBusy ? 'true' : 'false'"
       :aria-busy="ctaBusy ? 'true' : 'false'"
+      :aria-describedby="ctaDescribedBy"
       @click="activateCta()"
       @keydown.enter.prevent="activateCta($event)"
       @keydown.space.prevent="activateCta($event)"
@@ -42,8 +44,15 @@
       <text class="nx-empty__cta-label">{{ ctaLabel }}</text>
       <view v-if="ctaBusy" class="nx-empty__spinner" aria-hidden="true" />
     </view>
+    <!-- Why the button is disabled, one auxiliary line under it (03 §3.1 禁用). -->
+    <text v-if="ctaLabel && ctaNote" :id="noteId" class="nx-empty__cta-note">{{ ctaNote }}</text>
   </view>
 </template>
+
+<script lang="ts">
+// Module scope, shared by every EmptyState: each note gets its own id.
+let noteSeq = 0;
+</script>
 
 <script setup lang="ts">
 import { computed, type CSSProperties } from "vue";
@@ -68,6 +77,8 @@ const props = withDefaults(
     ctaLabel?: string;
     ctaDisabled?: boolean;
     ctaBusy?: boolean;
+    /** The reason a disabled CTA cannot be used, shown under it. */
+    ctaNote?: string;
     /** No visual effect: every caller passing it is a read retry, which is the shared text button (03 §3.1). */
     emphasis?: boolean;
     /** Non-retry CTA size: large for a return (full width), medium for any other entry (03 §3.1). */
@@ -76,11 +87,17 @@ const props = withDefaults(
     compact?: boolean;
     /** The page has nothing else to show: the result sits in the middle of the page body below the header (03 §3.5.2). */
     page?: boolean;
+    /** The title is the page's result: it takes this id and can take focus when the control that held it goes away
+     *  (03 §3.5), and it describes a disabled CTA that has no note of its own, the reason right above it (03 §3.1). */
+    titleId?: string;
   }>(),
   { emphasis: false, compact: false, ctaDisabled: false, ctaBusy: false, page: false, ctaSize: "medium" },
 );
 
 const emit = defineEmits<{ (e: "cta"): void }>();
+// The disabled CTA's screen-reader description points at its note (03 §3.1).
+const noteId = `nx-empty-note-${++noteSeq}`;
+const ctaDescribedBy = computed(() => props.ctaNote ? noteId : props.ctaDisabled && props.titleId ? props.titleId : undefined);
 
 function activateCta(event?: KeyboardEvent) {
   if (event?.repeat || props.ctaDisabled || props.ctaBusy) return;
@@ -96,8 +113,7 @@ const rootStyle = computed<CSSProperties>(() => ({
   flexDirection: "column",
   alignItems: "center",
   justifyContent: "center",
-  // Busy is "working", not "unavailable": the button shows it with its spinner (03 §3.1 处理中), the page is not faded.
-  opacity: props.ctaDisabled ? 0.55 : 1,
+  // Busy and disabled belong to the button (03 §3.1): the result above it keeps full contrast.
   textAlign: "center",
   padding: props.compact ? "24px 24px" : "40px 24px",
 }));
@@ -129,7 +145,7 @@ const descStyle: CSSProperties = {
   textWrap: "pretty",
 };
 const ctaStyle = computed<CSSProperties>(() => isReadRetry.value
-  ? { margin: "12px auto 0", alignSelf: "center" }
+  ? { margin: "12px auto 0", alignSelf: "center", opacity: props.ctaDisabled ? 0.5 : 1 }
   : { marginTop: "16px", alignSelf: props.ctaSize === "large" ? "stretch" : "center" });
 </script>
 
@@ -137,6 +153,7 @@ const ctaStyle = computed<CSSProperties>(() => isReadRetry.value
 /* 重新加载 while its read runs (03 §3.1 处理中): the label stays in place, transparent, so the width is locked; a spinner in
    the button ink sits on it, the same ring as the shared NxButton at the compact size. Reduced motion keeps a still ring. */
 .nx-empty__cta--busy { cursor: default; }
+.nx-empty__cta-note { display: block; margin-top: 4px; max-width: 260px; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 .nx-empty__cta--busy .nx-empty__cta-label { opacity: 0; }
 .nx-empty__spinner { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: nx-empty-spin 800ms linear infinite; }
 @keyframes nx-empty-spin { to { transform: rotate(360deg); } }

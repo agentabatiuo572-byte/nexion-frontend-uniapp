@@ -8,8 +8,8 @@
   换算 vndForUsdt 精确到盾、fmtVnd 千分位;牌价未返回换算位「—」不显示 0。
 -->
 <template>
-  <view class="mx-4" style="padding: 0 2px">
-    <FxRateLine v-if="paymentSessionReady" :style="paneView !== 'form' ? { display: 'none' } : undefined" :key="app.accountBindingEpoch" />
+  <view class="nx-bank-pane mx-4" style="padding: 0 2px">
+    <FxRateLine v-if="paymentSessionReady && paneView === 'form'" :key="app.accountBindingEpoch" />
     <!-- A failed read of the rate or the order list leaves the form in place with 「—」 for what it could not read; 生成付款单
          stays grey with the reason above it in the bar while the page re-reads by itself (03 §3.4, §3.5.2). -->
 
@@ -78,10 +78,13 @@
         <template v-if="createPending || hostedRejected || intent?.paymentMode === 'hosted'">
           <!-- Create outcome unknown (BUG-819): the page reads it back by itself, so the result head in the waiting tone
                (03 §3.5.2, §3.8) and no countdown, payable, credit or payment link, even when a row for it has been read back. -->
-          <view v-if="createPending" class="nx-bank-state"><NxResultHead tone="warning" :title="t.bankPane.createPendingTitle" :description="t.bankPane.createPendingBody" /></view>
+          <view v-if="createPending" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead tone="warning" :title="t.bankPane.createPendingTitle" :description="t.bankPane.createPendingBody" /></view>
+          <!-- Read denied (R4): the payment guidance is withdrawn and the order's result is not known from here, so a neutral
+               unavailable head (03 §3.8 暂未开放 → neutral), never a failure; the blocked action stays grey in the bar. -->
+          <view v-else-if="readDenialMessage" id="nx-bank-denied" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead tone="neutral" icon="alert" :title="readDenialMessage" /></view>
           <!-- Rejected before it was created: the shared result head (03 §3.6.1), not the countdown stage, and no payable summary:
                no payment order exists, so there is nothing to pay or to credit. -->
-          <view v-else-if="hostedRejected" class="nx-bank-state"><NxResultHead tone="danger" :title="t.bankPane.hostedRejectedTitle" /></view>
+          <view v-else-if="hostedRejected" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead tone="danger" :title="unavailableTitle" /></view>
           <view v-else-if="intent" class="nx-bank-stage">
             <view class="nx-bank-stage__aura" aria-hidden="true"><view /><view /></view>
             <view class="nx-bank-slab nx-bank-pay nx-tint">
@@ -100,7 +103,14 @@
             <view class="nx-bank-sum__r"><text class="nx-bank-k">{{ t.bankPane.creditLabel }}</text><text class="nx-bank-sum__v">{{ formatAmount(intent.usdtAmount) + '\u00A0USDT' }}</text></view>
             <view class="nx-bank-sum__r"><text class="nx-bank-k">{{ t.fx.rateLabel }}</text><text class="nx-bank-sum__v">1 USDT ≈ {{ fmtVnd(intent.fxRate) }}</text></view>
           </view>
-          <view v-if="!createPending && !hostedRejected" class="nx-bank-hint">
+          <!-- Same-number read failed while the locked VND, USDT and rate stay on screen: one line beside them, no button (R2, 03 §3.4). -->
+          <view v-if="retainedPayment && !createPending && !hostedRejected" class="nx-bank-retained" role="status">
+            <svg class="nx-bank-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+            <text>{{ t.rewards.retainedData }}</text>
+          </view>
+          <!-- When the grey 前往银行付款页 is in the tray with its read-failure or replay-refusal reason, no second line here (03 §3.1);
+               an order with no payment page yet has no tray action, so its status line stays. -->
+          <view v-if="!createPending && !hostedRejected && !hostedTrayReason" class="nx-bank-hint">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" /></svg>
             <text>{{ hostedCanOpen ? t.bankPane.hostedSecureNote : t.bankPane.hostedPendingNote }}</text>
           </view>
@@ -111,9 +121,13 @@
         <view><text class="nx-bank-manual__cd">{{ fmt(t.bankPane.countdown, { time: countdownText }) }}</text></view>
         <view><text class="nx-bank-manual__amt">{{ fmtVnd(intent.vndAmount) }}</text></view>
         <view><text class="nx-bank-manual__line">{{ creditLineText }}</text></view>
+        <view v-if="retainedPayment" class="nx-bank-retained" role="status">
+          <svg class="nx-bank-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+          <text>{{ t.rewards.retainedData }}</text>
+        </view>
         </template>
 
-        <template v-if="intent && intent.paymentMode !== 'hosted'">
+        <template v-if="intent && intent.paymentMode !== 'hosted' && paymentAllowed">
         <!-- 远程没有服务端签发的二维码载荷时，禁止展示本地点阵与扫码文案。 -->
         <view v-if="intent.qrPayload" :style="qrBoxStyle">
           <image :src="intent.qrPayload" mode="aspectFit" style="width: 100%; height: 100%" />
@@ -175,15 +189,14 @@
     <!-- ── 等待回调(仅 UI 等待提示,单仍 awaiting;到点过期由 store 引擎翻面)── -->
     <template v-else-if="paneView === 'waiting'">
       <!-- Waiting, both checks, expired and mismatch open with the shared result head (03 §3.6.1), as credited does. -->
-      <view class="nx-bank-state nx-step-in"><NxResultHead tone="warning" :title="t.bankPane.waitingTitle" :description="t.bankPane.waitingBody" /></view>
+      <view class="nx-bank-state nx-step-in" tabindex="-1" data-pane-result><NxResultHead tone="warning" :title="t.bankPane.waitingTitle" :description="t.bankPane.waitingBody" /></view>
       <view class="nx-bank-link-row"><NxButton class="nx-bank-support-link" variant="link" icon="chevron-right" :label="t.topupChrome.depositNotArrived" @click="goSupport" /></view>
     </template>
 
     <!-- ── 回单核对中(receipt_review)/ 过期后到账核对中(late_review):同等待态,底栏不放主操作;「重新发起充值」只给真正的金额不符 ── -->
-    <template v-else-if="paneView === 'receipt_review' || paneView === 'late_review'">
-      <view class="nx-bank-state nx-step-in"><NxResultHead tone="warning"
-        :title="paneView === 'late_review' ? t.bankPane.lateReviewTitle : t.bankPane.receiptReviewTitle"
-        :description="paneView === 'late_review' ? t.bankPane.lateReviewBody : t.bankPane.receiptReviewBody" /></view>
+    <template v-else-if="paneView === 'receipt_review' || paneView === 'late_review' || paneView === 'return_pending' || paneView === 'returned' || paneView === 'cancelled'">
+      <view class="nx-bank-state nx-step-in" tabindex="-1" data-pane-result><NxResultHead :tone="paneView === 'returned' || paneView === 'cancelled' ? 'neutral' : 'warning'"
+        :title="reviewTitle" :description="reviewDescription" /></view>
       <view class="nx-bank-link-row"><NxButton class="nx-bank-support-link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" /></view>
     </template>
 
@@ -191,7 +204,7 @@
     <template v-else-if="paneView === 'credited' && intent">
       <!-- Credited: the shared result head (03 §3.6.1: 56px success circle, its one-time pop), the credited amount and its line
            in the head's slot, then a details card; actions sit in the bottom bar. -->
-      <view class="nx-bank-done nx-step-in">
+      <view class="nx-bank-done nx-step-in" tabindex="-1" data-pane-result>
         <NxResultHead tone="success" :title="t.bankPane.successTitle">
           <text class="nx-bank-done__amt">+{{ formatTruncatedAmount(creditedUsdt).replace(/\.\d*$/, "") }}<text class="nx-bank-done__dec">{{ formatTruncatedAmount(creditedUsdt).replace(/^[^.]*/, "") }}</text><text class="nx-bank-done__unit">{{ '\u00A0' }}USDT</text></text>
           <text class="nx-bank-done__line">{{ fmt(t.bankPane.successLine, { rate: fmtVnd(intent.fxRate) }) }}</text>
@@ -202,12 +215,16 @@
         <view class="nx-bank-sum__r"><text class="nx-bank-k">{{ t.bankPane.expectedLabel }}</text><text class="nx-bank-sum__v">{{ fmtVnd(intent.vndAmount) }}</text></view>
         <view v-if="creditedAtText" class="nx-bank-sum__r"><text class="nx-bank-k">{{ t.bankPane.creditedAtLabel }}</text><text class="nx-bank-sum__v">{{ creditedAtText }}</text></view>
       </view>
+      <view v-if="retainedPayment" class="nx-bank-retained" role="status">
+        <svg class="nx-bank-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+        <text>{{ t.rewards.retainedData }}</text>
+      </view>
     </template>
 
     <!-- ── 过期(expired;迟到转账已登记时加人工核对行)── -->
     <template v-else-if="paneView === 'expired' && intent">
       <!-- Closed by timeout: neutral with the clock glyph, as the checkout's expired order (03 §3.8). -->
-      <view class="nx-bank-state nx-step-in"><NxResultHead tone="neutral" icon="clock" :title="t.bankPane.expiredTitle" :description="fmt(t.bankPane.expiredBody, { min: lockMinText })" /></view>
+      <view class="nx-bank-state nx-step-in" tabindex="-1" data-pane-result><NxResultHead tone="neutral" icon="clock" :title="t.bankPane.expiredTitle" :description="fmt(t.bankPane.expiredBody, { min: lockMinText })" /></view>
       <view v-if="intent.receivedVnd" class="flex" :style="warnRowStyle">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 3px" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
         <view class="flex-1 min-w-0"><text :style="warnTextStyle">{{ t.bankPane.lateNote }}</text></view>
@@ -223,7 +240,7 @@
     <!-- ── 金额不符(mismatch_review 黄警示态)── -->
     <template v-else-if="paneView === 'mismatch' && intent">
       <!-- The check that follows is the head's line, so no second warning row repeats the head's warning (03 §3.6.1). -->
-      <view class="nx-bank-state nx-step-in"><NxResultHead tone="warning" icon="alert" :title="t.bankPane.mismatchTitle" :description="t.bankPane.mismatchBody" /></view>
+      <view class="nx-bank-state nx-step-in" tabindex="-1" data-pane-result><NxResultHead tone="warning" icon="alert" :title="t.bankPane.mismatchTitle" :description="t.bankPane.mismatchBody" /></view>
       <view style="margin-top: 10px">
         <view class="flex items-center justify-between" :style="bankRowStyle">
           <view class="shrink-0"><text :style="bankKeyStyle">{{ t.bankPane.expectedLabel }}</text></view>
@@ -233,6 +250,10 @@
           <view class="shrink-0"><text :style="bankKeyStyle">{{ t.bankPane.receivedLabel }}</text></view>
           <view class="min-w-0"><text class="nx-bank-fig">{{ fmtVnd(intent.receivedVnd ?? 0) }}</text></view>
         </view>
+      </view>
+      <view v-if="retainedPayment" class="nx-bank-retained" role="status">
+        <svg class="nx-bank-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+        <text>{{ t.rewards.retainedData }}</text>
       </view>
       <view class="nx-bank-link-row"><NxButton class="nx-bank-support-link" variant="link" icon="chevron-right" :label="t.topupChrome.depositNotArrived" @click="goSupport" /></view>
     </template>
@@ -245,8 +266,8 @@ import { formatFinanceAmount as formatAmount } from "@/lib/finance-amount-displa
 import { formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { useLocaleStore } from "@/store/locale";
-import { ref, computed, watch, onMounted, onUnmounted, type CSSProperties } from "vue";
-import { onShow, onHide, onUnload, useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
+import { ref, computed, watch, nextTick, onBeforeUnmount, type CSSProperties } from "vue";
+import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import FxRateLine from "@/components/me/fx-rate-line.vue";
 import NxResultHead from "@/components/ui/nx-result-head.vue";
 import NxButton from "@/components/ui/nx-button.vue";
@@ -265,10 +286,15 @@ import { BANK_MAX_DEPOSIT_USDT, MIN_DEPOSIT_USDT } from "@/store/deposits-core";
 import type { DepositIntent } from "@/store/types";
 import { remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { ApiError, isApiRefusal } from "@/api/errors";
+import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import { runRecoverableFundsOperation } from "@/lib/recoverable-funds-operation";
 import { buildVietQrTransferSteps, vietQrCreateUnavailableCopy } from "@/lib/vietqr-remote-safety";
 import { findResumablePaymentIntent, openHostedPaymentPage, validateHostedPaymentUrl } from "@/lib/hosted-payment";
 
+const props = defineProps<{ visible: boolean; originalIntentNo?: string }>();
+const emit = defineEmits<{ hostedOpen: [intentNo: string]; clearHostedReturn: [] }>();
 const t = useT();
 const fx = useFx();
 const dep = useDeposits();
@@ -285,170 +311,137 @@ const paymentSessionReady = computed(() => {
   });
 });
 
-// ── 视图派生(单选真源 = store intents;本地只记「正在看哪张单」+ UI 等待旗)──
-const viewIntentId = ref<string | null>(null);
+// The current order number survives loss of the payment projection.
+const viewIntentId = ref<string | null>(props.originalIntentNo ?? null);
 const paidPressed = ref(false);
-const autoResumePending = ref(true);
+const autoResumePending = ref(!props.originalIntentNo);
 const openingHosted = ref(false);
-const pageActive = ref(false);
-const readError = ref("");
-const readRetryPending = ref(false);
-const readRetryBusy = computed(() => readRetryPending.value || fx.loading || dep.serverStatus === "loading");
-const fxReadFailure = computed(() => paymentSessionReady.value && fx.syncFailed ? t.value.bankPane.createFxUnavailable : "");
-const readFailure = computed(() => readError.value || fxReadFailure.value);
-useAutoRecovery({
-  failed: () => pageActive.value && paymentSessionReady.value && !readRetryBusy.value && !!readFailure.value,
-  retry: retryReadData,
-  repeatMs: 30_000,
-});
-async function retryReadData() {
-  if (!pageActive.value || !paymentSessionReady.value || readRetryBusy.value) return;
-  const accountKey = app.accountKey, bindingEpoch = app.accountBindingEpoch;
-  readRetryPending.value = true;
-  try {
-    const results = await Promise.allSettled([fx.load(), dep.refreshRemoteVietQrDeposits()]);
-    if (!pageActive.value || !paymentSessionReady.value || accountKey !== app.accountKey || bindingEpoch !== app.accountBindingEpoch) return;
-    readError.value = dep.serverStatus === "error" || results.some(result => result.status === "rejected")
-      ? t.value.topupChrome.depositReadRetrying : "";
-  } finally { readRetryPending.value = false; }
-}
-type PaymentReadScope = { accountKey: string; bindingEpoch: number };
-const confirmedCreateRejection = ref<PaymentReadScope | null>(null);
+const paneActive = ref(true);
+const pageActive = computed(() => paneActive.value && props.visible && paymentSessionReady.value);
+const visible = () => pageActive.value;
+const selectedIntentNo = computed(() => viewIntentId.value ?? dep.remoteBankCreateIntentNo);
+const canDispatch = () => visible() && foregroundReadAllowed();
+const confirmedCreateRejection = ref(false);
 const replayingCreate = ref(false);
-const currentCreateRejected = computed(() => paymentSessionReady.value
-  && confirmedCreateRejection.value?.accountKey === app.accountKey
-  && confirmedCreateRejection.value.bindingEpoch === app.accountBindingEpoch);
-type ExistingPaymentChoice = PaymentReadScope & { intentId: string; usdtAmount: number; expireAt: number; paymentUrl: string };
-let pendingPaymentRead: (PaymentReadScope & { intents: DepositIntent[] }) | null = null;
-const successfulPaymentRead = ref<PaymentReadScope | null>(null);
-const existingPaymentChoice = ref<ExistingPaymentChoice | null>(null);
+// A region that cannot be confirmed is said as a result only: this pane offers no retry for 「请重试」 (06 §6.1).
+function geoResult(cause: unknown): string | null {
+  return geoPolicyErrorKind(cause) === "unavailable" ? t.value.topupChrome.regionUnavailable : geoPolicyUserMessage(cause, t.value.geoPolicy);
+}
+const readDenialMessage = computed(() => dep.paymentDenial
+  ? geoResult(dep.paymentDenial.cause) ?? t.value.rewards.readDenied : "");
+const bankSnapshot = computed(() => selectedIntentNo.value ? dep.currentBankSnapshot(selectedIntentNo.value) : undefined);
+const originalUnconfirmed = computed(() => !!props.originalIntentNo && !dep.remoteVietQrDetail(props.originalIntentNo));
+const paymentAllowed = computed(() => !remoteApiEnabled || (canDispatch() && !originalUnconfirmed.value
+  && dep.canUseRemoteVietQrPayment(selectedIntentNo.value)));
+const readError = computed(() => readDenialMessage.value
+  || (dep.paymentListFailure || (selectedIntentNo.value && dep.paymentDetailFailures.has(selectedIntentNo.value))
+    || originalUnconfirmed.value || !!selectedIntentNo.value && !dep.canUseRemoteVietQrPayment(selectedIntentNo.value)
+    ? t.value.topupChrome.depositReadRetrying : ""));
+const replayRefusalNote = computed(() => dep.remoteBankCreateRefusal
+  ? geoResult(dep.remoteBankCreateRefusal)
+    ?? (dep.remoteBankCreateRefusal === "HDPAY_ORDER_NOT_PAYABLE" ? t.value.bankPane.hostedPendingNote : t.value.rewards.readDenied)
+  : "");
+const createPending = computed(() => paymentSessionReady.value && !readDenialMessage.value && dep.remoteBankCreatePending
+  && (!viewIntentId.value || viewIntentId.value === dep.remoteBankCreateIntentNo));
+const listedIntent = computed(() => paymentSessionReady.value && !readDenialMessage.value
+  ? dep.intents.find(item => item.intentId === selectedIntentNo.value) ?? null : null);
+const intent = computed(() => {
+  if (!paymentSessionReady.value || readDenialMessage.value || !selectedIntentNo.value) return null;
+  // Listed rows already use the latest authorized version; an exact read can also return a row outside the first page.
+  return listedIntent.value ?? dep.remoteVietQrDisplayIntent(selectedIntentNo.value);
+});
+const existingHostedUnavailable = computed(() => intent.value?.paymentMode === "hosted"
+  && intent.value.providerStatus === "rejected"
+  && (intent.value.status === "awaiting_payment" || intent.value.status === "expired"));
+const unavailableTitle = computed(() => readDenialMessage.value
+  || (confirmedCreateRejection.value ? t.value.bankPane.hostedRejectedTitle : t.value.bankPane.hostedOpenFailed));
+const retainedPayment = computed(() => !!intent.value
+  && (dep.paymentListConfirmedAt !== null && !!dep.paymentListFailure
+    || !!selectedIntentNo.value && dep.paymentDetailFailures.has(selectedIntentNo.value)));
 
-const createPending = computed(() => paymentSessionReady.value && dep.currentAccountKey() === app.accountKey
-  && dep.remoteBankCreatePending);
-const intent = computed<DepositIntent | null>(
-  () => createPending.value ? dep.remoteBankCreateIntent : dep.intents.find(i => i.intentId === viewIntentId.value) ?? null,
-);
-
-type PaneView = "form" | "order" | "waiting" | "credited" | "expired" | "mismatch" | "receipt_review" | "late_review";
+type PaneView = "form" | "order" | "waiting" | "credited" | "expired" | "mismatch" | "receipt_review" | "late_review"
+  | "return_pending" | "returned" | "cancelled";
 const paneView = computed<PaneView>(() => {
-  if (createPending.value || currentCreateRejected.value) return "order";
+  if (readDenialMessage.value || createPending.value || confirmedCreateRejection.value || existingHostedUnavailable.value) return "order";
   const it = intent.value;
-  if (!it || it.status === "cancelled" || it.status === "return_pending") return "form";
+  if (!it) return selectedIntentNo.value ? "waiting" : "form";
   if (it.status === "awaiting_payment") return paidPressed.value ? "waiting" : "order";
   return it.status === "mismatch_review" ? "mismatch" : it.status;
 });
-
-// 进段即接管在途单 / 人工核对单(刷新不丢单;credited/expired 旧单不复活)
-let pageUnloaded = false;
-onShow(() => { if (!pageUnloaded) pageActive.value = true; });
-onHide(() => { pageActive.value = false; });
-onUnload(() => { pageUnloaded = true; pageActive.value = false; });
-onMounted(() => {
-  if (!pageUnloaded) pageActive.value = true;
+const reviewTitle = computed(() => {
+  switch (paneView.value) {
+    case "return_pending": return t.value.receipt.vietQrStatus.returnPending;
+    case "returned": return t.value.receipt.vietQrStatus.returned;
+    case "cancelled": return t.value.receipt.vietQrStatus.cancelled;
+    case "late_review": return t.value.bankPane.lateReviewTitle;
+    default: return t.value.bankPane.receiptReviewTitle;
+  }
 });
-watch(
-  () => [pageActive.value, paymentSessionReady.value, app.accountBindingEpoch] as const,
-  ([active, ready]) => {
-    if (!remoteApiEnabled) return;
-    if (!ready) {
-      readError.value = "";
-      dep.stopRemoteVietQrPolling();
-      return;
-    }
-    if (!active) {
-      readError.value = "";
-      dep.startRemoteVietQrPolling(false);
-      return;
-    }
-    const accountKey = app.accountKey;
-    const bindingEpoch = app.accountBindingEpoch;
-    readError.value = "";
-    // 🔴 失败信号改读 store 状态,不再靠 reject:那条缝已按 ADR 改成自吞降级
-    //   (docs/changes/2026-08-13-remote-refresh-resilience.md「需要失败信号的消费方
-    //   改走返回值 / store 状态字段」)。若继续 .catch,缝不抛了这里就永远拿不到错,
-    //   充值页的报错横幅会**静默变哑** —— 改缝必须连消费方一起改,这就是那一半。
-    void dep.refreshRemoteVietQrDeposits().then(() => {
-      if (!pageActive.value || !paymentSessionReady.value
-          || app.accountKey !== accountKey || app.accountBindingEpoch !== bindingEpoch) return;
-      if (dep.serverStatus === "error" && dep.serverError) {
-        console.warn("[deposit] refresh failed:", dep.serverError);
-        readError.value = t.value.topupChrome.depositReadRetrying;
-      }
-    });
-    dep.startRemoteVietQrPolling();
-  },
-  { immediate: true, flush: "post" },
-);
-watch(
-  () => [dep.serverStatus, pageActive.value, paymentSessionReady.value, app.accountKey, app.accountBindingEpoch, dep.remoteReceiptInitialStatus] as const,
-  ([status, active, ready, accountKey, bindingEpoch, initialStatus], previous) => {
-    if (previous && (previous[3] !== accountKey || previous[4] !== bindingEpoch)) {
-      pendingPaymentRead = null;
-      successfulPaymentRead.value = null;
-      existingPaymentChoice.value = null;
-      if (status === "loading" && previous[0] === "loading") return;
-    }
-    if (!remoteApiEnabled || !active || !ready || dep.currentAccountKey() !== accountKey) {
-      pendingPaymentRead = null;
-      successfulPaymentRead.value = null;
-      existingPaymentChoice.value = null;
-      return;
-    }
-    if (status === "loading") {
-      pendingPaymentRead = initialStatus === "loading" ? { accountKey, bindingEpoch, intents: dep.intents } : null;
-      successfulPaymentRead.value = null;
-    } else if (status === "ready") {
-      readError.value = "";
-      // Only a full initial read can authorize another order; command readbacks
-      // also replace intents while receipt-only pagination is in flight.
-      if (initialStatus !== "ready" || pendingPaymentRead?.accountKey !== accountKey || pendingPaymentRead.bindingEpoch !== bindingEpoch
-        || pendingPaymentRead.intents === dep.intents) return;
-      successfulPaymentRead.value = { accountKey, bindingEpoch };
-      pendingPaymentRead = null;
-      const candidate = dep.intents.find(item => item.intentId !== viewIntentId.value && isExistingPaymentPayable(item));
-      existingPaymentChoice.value = candidate ? { accountKey, bindingEpoch, intentId: candidate.intentId,
-        usdtAmount: candidate.usdtAmount, expireAt: candidate.expireAt, paymentUrl: candidate.paymentUrl! } : null;
-    } else {
-      pendingPaymentRead = null;
-      successfulPaymentRead.value = null;
-      if (status === "error" && initialStatus === "error") readError.value = t.value.topupChrome.depositReadRetrying;
-    }
-  },
-  { flush: "post" },
-);
-watch(
-  () => dep.intents.map((item) => `${item.intentId}:${item.status}`).join("|"),
-  () => {
-    if (!autoResumePending.value || viewIntentId.value || createPending.value) return;
-    const resume = findResumablePaymentIntent(dep.intents);
-    if (!resume) return;
+const reviewDescription = computed(() => paneView.value === "late_review" ? t.value.bankPane.lateReviewBody
+  : paneView.value === "receipt_review" ? t.value.bankPane.receiptReviewBody : undefined);
+
+watch(() => props.originalIntentNo, (intentNo) => {
+  if (!intentNo) return;
+  autoResumePending.value = false;
+  viewIntentId.value = intentNo;
+}, { flush: "sync" });
+watch(() => app.accountKey, () => {
+  viewIntentId.value = null;
+  autoResumePending.value = true;
+  confirmedCreateRejection.value = false;
+  amount.value = "";
+});
+watch([visible, () => dep.paymentListSuccessRevision], () => {
+  if (!visible() || !paymentAllowed.value || !autoResumePending.value || selectedIntentNo.value || createPending.value) return;
+  const resume = findResumablePaymentIntent(dep.intents)
+    ?? dep.intents.find(item => item.status === "awaiting_payment" && item.paymentMode === "hosted" && item.providerStatus === "rejected");
+  if (resume) {
     viewIntentId.value = resume.intentId;
     autoResumePending.value = false;
+  }
+}, { immediate: true, flush: "post" });
+watch([visible, () => dep.remoteBankCreateResolution], ([active, resolved]) => {
+  if (!active || !resolved || viewIntentId.value && viewIntentId.value !== resolved.intentId) return;
+  dep.takeRemoteBankCreateResolution();
+  autoResumePending.value = false;
+  viewIntentId.value = resolved.intentId;
+}, { immediate: true });
+watch(viewIntentId, () => { paidPressed.value = false; });
+
+const failedDetails = computed(() => dep.paymentDenial || dep.paymentListConfirmedAt === null
+  ? [] : [...dep.paymentDetailFailures]);
+const detailRetryAt = computed(() => failedDetails.value.length === 0
+  ? 0 : Math.min(...failedDetails.value.map(([, failure]) => failure.retryAt)));
+const detailRecovery = useAutoRecovery({
+  active: visible,
+  failed: () => failedDetails.value.length > 0,
+  retry: async () => {
+    const now = Date.now();
+    const due = failedDetails.value.find(([, failure]) => failure.retryAt <= now);
+    if (due) await dep.refreshRemoteVietQrIntent(due[0], visible, true);
   },
-  { immediate: true },
-);
-watch(
-  [pageActive, createPending, replayingCreate, () => dep.remoteBankCreateIntent],
-  ([active, pending, replaying]) => {
-    if (!active || !pending || replaying) return;
-    const resolved = dep.resolveRemoteBankCreate();
-    if (!resolved) return;
-    autoResumePending.value = false;
-    viewIntentId.value = resolved.intentId;
-    paidPressed.value = false;
-  },
-  { immediate: true },
-);
-watch(
-  () => intent.value?.intentId,
-  () => {
-    paidPressed.value = false;
-  },
-);
+  retryNotBefore: () => detailRetryAt.value,
+  repeatMs: 30_000,
+  pullManagedByPage: true,
+});
+watch(detailRetryAt, (next, previous) => {
+  if (next < previous && failedDetails.value.length > 0) detailRecovery.restartBackoff();
+});
+useAutoRecovery({
+  active: visible,
+  failed: () => fx.syncFailed && !fx.loading,
+  retry: () => fx.load(),
+  repeatMs: 30_000,
+  repeatWhile: () => !hasVisiblePullRefresh(),
+});
+watch(() => canDispatch() && !dep.paymentDenial && dep.paymentListConfirmedAt !== null, (active, _previous, onCleanup) => {
+  if (!active) return;
+  const timer = setInterval(() => dep.pollRemoteVietQrPayment({ visible, intentNo: selectedIntentNo.value }), 3000);
+  onCleanup(() => clearInterval(timer));
+}, { immediate: true });
 
 // ── 金额输入(USDT 主位 + 实时 ≈VND 副显)──
 const amount = ref("");
-watch(() => [app.accountKey, paymentSessionReady.value], () => { amount.value = ""; });
 function onAmount(e: Event) {
   if (creating.value) return;
   // 保留原输入；非法符号或超精度必须提示，不能静默变成另一笔金额。
@@ -467,12 +460,6 @@ const fxUsable = computed(() => paymentSessionReady.value && fx.fxAvailable && f
 const dailyCapacityExhausted = computed(() =>
   fxUsable.value && dailyCapacityKnown.value && todayRemainingDeposit.value < minDeposit.value,
 );
-const inRange = computed(() =>
-  amountValid.value && amountNum.value >= minDeposit.value
-  && amountNum.value <= maxDeposit.value
-  && (!dailyCapacityKnown.value || amountNum.value <= todayRemainingDeposit.value),
-);
-
 function usdtLabel(value: number): string {
   return `${formatAmount(value)}\u00A0USDT`;
 }
@@ -494,83 +481,55 @@ const factsUnit = computed(() => feeFact.value.unit === "₫" ? "" : "USDT");
 // Whole numbers for presets and the three facts ("1,000"), keeping cents only when present.
 function shortUsdt(value: number): string { return formatAmount(value).replace(/\.00$/, ""); }
 const quickAmounts = computed(() => [100, 500, 1000, 5000].map(value => ({ value, label: shortUsdt(value),
-  enabled: fxUsable.value && !creating.value && !dailyCapacityExhausted.value && value >= minDeposit.value && value <= maxDeposit.value
-    && (!dailyCapacityKnown.value || value <= todayRemainingDeposit.value) })));
+  enabled: fxUsable.value && !creating.value && !amountLimitReason(value) })));
 function pickAmount(preset: { value: number; enabled: boolean }) {
   if (preset.enabled) amount.value = String(preset.value);
 }
-const amountError = computed(() => {
-  if (amount.value === "" || amount.value === "." || dailyCapacityExhausted.value) return "";
-  if (!amountValid.value) return t.value.bankPane.amountFormatError;
-  if (amountNum.value < minDeposit.value) {
-    return fmt(t.value.bankPane.minimumLimitExceeded, { min: minLabel.value });
-  }
-  if (amountNum.value > maxDeposit.value) {
-    return fmt(t.value.bankPane.singleLimitExceeded, { max: maxLabel.value });
-  }
-  if (dailyCapacityKnown.value && amountNum.value > todayRemainingDeposit.value) {
+function amountLimitReason(value: number): string {
+  if (value < minDeposit.value) return fmt(t.value.bankPane.minimumLimitExceeded, { min: minLabel.value });
+  if (value > maxDeposit.value) return fmt(t.value.bankPane.singleLimitExceeded, { max: maxLabel.value });
+  if (dailyCapacityKnown.value && value > todayRemainingDeposit.value) {
     return fmt(t.value.bankPane.dailyCapacityExceeded, { max: todayRemainingLabel.value });
   }
   return "";
+}
+const amountError = computed(() => {
+  if (amount.value === "" || amount.value === "." || dailyCapacityExhausted.value) return "";
+  return amountValid.value ? amountLimitReason(amountNum.value) : t.value.bankPane.amountFormatError;
 });
+function canCreateForAmount(value: number): boolean {
+  return paymentAllowed.value && fxUsable.value && !dep.remoteBankCreatePending && !amountLimitReason(value);
+}
 // 牌价未返回/不可用 → 占位「—」不显示 0([FEAT-PAY03] ⑤ 空状态)
 const vndPreview = computed(() =>
   fxUsable.value && amountNum.value > 0
     ? fmt(t.value.bankPane.approx, { vnd: fmtVnd(vndForUsdt(amountNum.value, fx.quoteRate)) })
     : fmt(t.value.bankPane.approx, { vnd: "—" }),
 );
-const ctaEnabled = computed(() => fxUsable.value && inRange.value && !creating.value && !readError.value);
+const ctaEnabled = computed(() => amountValid.value && !creating.value && canCreateForAmount(amountNum.value));
 
 // ── 生成付款单(mock ~600ms 延迟演加载态:按钮内联 spinner「生成中…」)──
 const creating = ref(false);
 const formCtaVisible = computed(() => paneView.value === "form" && paymentSessionReady.value
   && (fx.syncFailed || (fx.configReady && bankRailAvailable.value)));
 let createTimer: ReturnType<typeof setTimeout> | undefined;
-function createOrder(presetUsdt?: number) {
-  const usdt = presetUsdt ?? amountNum.value;
-  if ((presetUsdt === undefined && !amountValid.value) || !Number.isSafeInteger(usdt)
-    || creating.value || createPending.value || readError.value || !fxUsable.value || usdt < minDeposit.value
-    || usdt > maxDeposit.value || (dailyCapacityKnown.value && usdt > todayRemainingDeposit.value)) return;
+function createOrder(regenerate?: DepositIntent) {
+  const usdt = regenerate?.usdtAmount ?? amountNum.value;
+  if (creating.value || !Number.isSafeInteger(usdt) || usdt <= 0 || !canCreateForAmount(usdt)) return;
   creating.value = true;
   const expectedAccountKey = dep.currentAccountKey();
-  createTimer = setTimeout(() => { void completeCreateOrder(usdt, expectedAccountKey); }, 600);
+  createTimer = setTimeout(() => { void completeCreateOrder(usdt, expectedAccountKey, false, regenerate?.intentId); }, 600);
 }
-async function completeCreateOrder(usdt: number, expectedAccountKey: string, replay = false) {
+async function completeCreateOrder(usdt: number, expectedAccountKey: string, replay = false, regenerateIntentNo?: string) {
   const expectedAppAccountKey = app.accountKey;
   const expectedBindingEpoch = app.accountBindingEpoch;
   const stillCurrent = () => pageActive.value && app.accountKey === expectedAppAccountKey
     && app.accountBindingEpoch === expectedBindingEpoch && dep.currentAccountKey() === expectedAccountKey;
-  if (remoteApiEnabled && !replay) {
-    // 收款账户的日额度会在另一笔入账后变化；提交前必须重读服务端快照，
-    // 不能拿进入页面时缓存的 5000 上限继续创建一张服务端必拒绝的付款单。
-    await fx.load();
-    if (!stillCurrent()) {
-      creating.value = false;
-      return;
-    }
-    if (!fx.fxAvailable || !fx.configReady) {
-      toast.error(t.value.topupChrome.depositOpFailedNote);
-      creating.value = false;
-      return;
-    }
-    if (!fx.vietQrEnabled) {
-      // The page hides the bank segment and moves to USDT; no "unavailable" message.
-      creating.value = false;
-      return;
-    }
-    if (usdt < minDeposit.value || usdt > maxDeposit.value
-      || (dailyCapacityKnown.value && usdt > todayRemainingDeposit.value)) {
-      const reason = usdt < minDeposit.value
-        ? fmt(t.value.bankPane.minimumLimitExceeded, { min: minLabel.value })
-        : usdt > maxDeposit.value
-          ? fmt(t.value.bankPane.singleLimitExceeded, { max: maxLabel.value })
-          : fmt(t.value.bankPane.dailyCapacityExceeded, { max: todayRemainingLabel.value });
-      toast.error(reason);
-      creating.value = false;
-      return;
-    }
-  }
-  if (!stillCurrent()) {
+  const authorized = () => stillCurrent() && paymentAllowed.value
+    && (replay || canCreateForAmount(usdt) && (regenerateIntentNo
+      ? paneView.value === "expired" && intent.value?.intentId === regenerateIntentNo
+      : paneView.value === "form"));
+  if (!authorized()) {
     creating.value = false;
     return;
   }
@@ -579,10 +538,17 @@ async function completeCreateOrder(usdt: number, expectedAccountKey: string, rep
   let explicitlyRejected = false;
   await runRecoverableFundsOperation(async () => {
     try {
-      const it = replay ? await dep.replayRemoteBankCreate(expectedAccountKey)
-        : remoteApiEnabled ? await dep.createRemoteBankIntent(usdt, expectedAccountKey)
+      const it = replay ? await dep.replayRemoteBankCreate(expectedAccountKey, authorized)
+        : remoteApiEnabled ? await dep.createRemoteBankIntent(usdt, expectedAccountKey, authorized)
           : dep.createBankIntent(usdt);
-      if (it === "pending" || (replay && !it)) return null;
+      if (it === "pending") {
+        if (!replay && stillCurrent() && !dep.paymentDenial) {
+          emit("clearHostedReturn");
+          viewIntentId.value = null;
+        }
+        return null;
+      }
+      if (replay && !it) return null;
       if (!it) throw new Error(t.value.fx.updating);
       return it;
     } catch (cause) {
@@ -590,33 +556,38 @@ async function completeCreateOrder(usdt: number, expectedAccountKey: string, rep
       if (unavailableCopy) approvedBusinessFailureCopy = t.value.bankPane[unavailableCopy];
       explicitlyRejected = cause instanceof ApiError && cause.kind === "http" && cause.status === 422
         && cause.code === 422 && cause.message === "HDPAY_ORDER_CREATE_REJECTED";
-      // Another payment can consume the last daily capacity after our preflight.
-      // The server remains the final authority; translate this settled 422 into
-      // the same explicit today-limit guidance instead of a generic retry error.
-      if (isApiRefusal(cause, 422, "VIETQR_DAILY_CAPACITY_EXCEEDED")) {
-        await fx.load();
-        if (fx.fxAvailable && fx.configReady && dailyCapacityKnown.value) {
-          approvedBusinessFailureCopy = fmt(t.value.bankPane.dailyCapacityExceeded, {
-            max: todayRemainingLabel.value,
-          });
+      const amountRejected = isApiRefusal(cause, 422, "VIETQR_AMOUNT_OUT_OF_RANGE");
+      const capacityRejected = isApiRefusal(cause, 422, "VIETQR_DAILY_CAPACITY_EXCEEDED");
+      if (stillCurrent() && (amountRejected || capacityRejected)) {
+        // An already running configuration read may have started before the refusal.
+        if (fx.loading) await fx.load();
+        if (stillCurrent()) {
+          await fx.load();
+          if (fx.fxAvailable && fx.configReady) {
+            approvedBusinessFailureCopy = amountRejected
+              ? fmt(t.value.bankPane.limitNote, { min: minLabel.value, max: maxLabel.value })
+              : amountLimitReason(usdt) || (dailyCapacityKnown.value
+                ? fmt(t.value.bankPane.dailyCapacityExceeded, { max: todayRemainingLabel.value }) : "");
+          }
         }
       }
       throw cause;
     }
     }, {
       success: (it) => {
-        if (!stillCurrent() || !it) return;
+        if (!stillCurrent() || readDenialMessage.value || !it) return;
+        if (props.originalIntentNo && props.originalIntentNo !== it.intentId) emit("clearHostedReturn");
         viewIntentId.value = it.intentId;
         paidPressed.value = false;
-        if (it.status === "awaiting_payment" && hostedCanOpen.value) openHostedOrder(it);
+        if (!replay && it.status === "awaiting_payment") openHostedOrder(it);
       },
       failure: (reason) => {
-        if (!stillCurrent()) return;
+        if (!stillCurrent() || readDenialMessage.value) return;
         if (replay || explicitlyRejected) startNewTopup();
         if (replay) amount.value = String(usdt);
         if (explicitlyRejected) {
           // The 422 is tied to this submit and carries no intent ID.
-          confirmedCreateRejection.value = { accountKey: expectedAppAccountKey, bindingEpoch: expectedBindingEpoch };
+          confirmedCreateRejection.value = true;
           return;
         }
         toast.error(approvedBusinessFailureCopy || reason);
@@ -629,28 +600,21 @@ async function completeCreateOrder(usdt: number, expectedAccountKey: string, rep
 /** 整数金额可显式重建；历史小数单保留原快照并返回整数输入，不创建新收款。 */
 function regen() {
   const it = intent.value;
-  if (!it) return;
+  if (!it || paneView.value !== "expired" || creating.value || !canCreateForAmount(it.usdtAmount)) return;
   if (!Number.isSafeInteger(it.usdtAmount)) {
     startNewTopup(); amount.value = "";
     toast.warn(t.value.bankPane.amountFormatError);
     return;
   }
-  createOrder(it.usdtAmount);
+  createOrder(it);
 }
-async function finishCreditedFlow() {
-  if (remoteApiEnabled) {
-    const accountScope = app.captureRemoteAccountRequest();
-    if (!(await app.refreshRemoteFleet(accountScope))) {
-      if (pageActive.value) toast.warn(t.value.topupChrome.depositOpFailedNote);
-      return;
-    }
-    if (!pageActive.value) return;
-  }
+function finishCreditedFlow() {
+  emit("clearHostedReturn");
   navBack("/pages/me/me");
 }
 async function replayPendingCreate() {
   const usdt = dep.remoteBankCreateAmount;
-  if (replayingCreate.value || !createPending.value || usdt === undefined) return;
+  if (replayingCreate.value || !paymentAllowed.value || dep.remoteBankCreateRefusal || !createPending.value || usdt === undefined) return;
   replayingCreate.value = true;
   try {
     await completeCreateOrder(usdt, dep.currentAccountKey(), true);
@@ -658,7 +622,9 @@ async function replayPendingCreate() {
 }
 function startNewTopup() {
   autoResumePending.value = false;
-  confirmedCreateRejection.value = null;
+  if (readDenialMessage.value) return;
+  confirmedCreateRejection.value = false;
+  emit("clearHostedReturn");
   viewIntentId.value = null;
   paidPressed.value = false;
 }
@@ -667,11 +633,10 @@ function startNewTopup() {
 const nowTick = ref(mockServerNow());
 let hostedOpenTimer: ReturnType<typeof setTimeout> | undefined;
 useVisibleInterval(() => { nowTick.value = mockServerNow(); }, 1000);
-onUnmounted(() => {
-  pageActive.value = false;
+onBeforeUnmount(() => {
+  paneActive.value = false;
   if (createTimer) clearTimeout(createTimer);
   if (hostedOpenTimer) clearTimeout(hostedOpenTimer);
-  if (remoteApiEnabled) dep.stopRemoteVietQrPolling();
 });
 const countdownText = computed(() => {
   const it = intent.value;
@@ -686,42 +651,60 @@ const countdownRatio = computed(() => {
   return it && total > 0 ? Math.min(1, Math.max(0, (it.expireAt - nowTick.value) / total)) : 0;
 });
 const countdownParts = computed(() => { const [head = "", tail = ""] = t.value.bankPane.countdown.split("{time}"); return [head, tail]; });
-const hostedRejected = computed(() => !createPending.value && (currentCreateRejected.value
-  || (intent.value?.paymentMode === "hosted" && intent.value.providerStatus === "rejected")));
-const hostedCanOpen = computed(() => !createPending.value && intent.value?.paymentMode === "hosted"
-  && intent.value.providerStatus === "created"
-  && Boolean(intent.value.paymentUrl));
-const existingPaymentChoices = computed(() => {
-  const choice = existingPaymentChoice.value;
-  void nowTick.value;
-  return choice && remoteApiEnabled && pageActive.value && paymentSessionReady.value && paneView.value === "expired"
-    && !paidPressed.value && !intent.value?.receivedVnd && !intent.value?.matchedAt
-    && intent.value?.providerStatus !== "pending" && intent.value?.providerStatus !== "submit_unknown"
-    && !dep.records.some(record => record.depositId === viewIntentId.value && record.creditedUsdt > 0)
-    && !dep.remoteReceipts.some(receipt => receipt.intentNo === viewIntentId.value)
-    && choice.accountKey === app.accountKey && choice.bindingEpoch === app.accountBindingEpoch
-    && choice.intentId !== viewIntentId.value && choice.expireAt > mockServerNow() ? [choice] : [];
-});
-function isExistingPaymentPayable(item: DepositIntent) {
+const hostedRejected = computed(() => !!readDenialMessage.value || confirmedCreateRejection.value || existingHostedUnavailable.value);
+function isHostedPaymentPayable(item: DepositIntent): boolean {
   return item.status === "awaiting_payment" && item.paymentMode === "hosted" && item.providerStatus === "created"
-    && item.expireAt > mockServerNow() && Boolean(item.paymentUrl && validateHostedPaymentUrl(item.paymentUrl))
-    && !item.receivedVnd && !item.matchedAt
-    && !dep.records.some(record => record.depositId === item.intentId && record.creditedUsdt > 0)
-    && !dep.remoteReceipts.some(receipt => receipt.intentNo === item.intentId);
+    && Boolean(item.paymentUrl && validateHostedPaymentUrl(item.paymentUrl));
 }
-function canSelectExistingPayment(choice: ExistingPaymentChoice) {
-  const current = dep.intents.find(item => item.intentId === choice.intentId);
-  return existingPaymentChoices.value[0] === choice && !creating.value && !openingHosted.value
-    && dep.serverStatus === "ready" && dep.currentAccountKey() === choice.accountKey
-    && successfulPaymentRead.value?.accountKey === choice.accountKey
-    && successfulPaymentRead.value.bindingEpoch === choice.bindingEpoch
-    && Boolean(current && current.usdtAmount === choice.usdtAmount && current.expireAt === choice.expireAt
-      && current.paymentUrl === choice.paymentUrl && isExistingPaymentPayable(current));
+const hostedCanOpen = computed(() => !createPending.value && !replayRefusalNote.value && paymentAllowed.value
+  && !!intent.value && isHostedPaymentPayable(intent.value));
+const hostedTrayReason = computed(() => !hostedCanOpen.value && !!intent.value && isHostedPaymentPayable(intent.value)
+  && !!(readError.value || replayRefusalNote.value));
+
+const choiceCandidates = computed(() => {
+  const current = intent.value;
+  void nowTick.value;
+  if (!remoteApiEnabled || !current || paneView.value !== "expired" || paidPressed.value
+    || current.receivedVnd || current.matchedAt || current.providerStatus === "pending" || current.providerStatus === "submit_unknown"
+    || dep.records.some(record => record.depositId === current.intentId)) return [];
+  return dep.intents.filter(item => item.intentId !== current.intentId && isHostedPaymentPayable(item)
+    && item.expireAt > mockServerNow() && !item.receivedVnd && !item.matchedAt
+    && !dep.records.some(record => record.depositId === item.intentId));
+});
+const receiptReadNeeded = computed(() => canDispatch() && choiceCandidates.value.length > 0);
+async function pullReceipts(): Promise<boolean> {
+  return !receiptReadNeeded.value || await dep.refreshRemoteVietQrReceipts({ visible, reauthorize: true }) === "confirmed";
 }
-function selectExistingPayment(choice: ExistingPaymentChoice) {
+watch(receiptReadNeeded, (needed) => {
+  if (needed) void dep.refreshRemoteVietQrReceipts({ visible });
+}, { immediate: true, flush: "post" });
+watch([visible, foregroundReadAllowed], ([active, foreground], previous) => {
+  if (previous && active && foreground && receiptReadNeeded.value)
+    void dep.refreshRemoteVietQrReceipts({ visible, reauthorize: true });
+}, { flush: "post" });
+useAutoRecovery({
+  active: () => visible() && choiceCandidates.value.length > 0,
+  failed: () => !!dep.remoteReceiptInitialFailure && dep.remoteReceiptInitialFailure.kind !== "denied"
+    && !dep.remoteReceiptInitialReading,
+  retry: () => dep.refreshRemoteVietQrReceipts({ visible }),
+  retryNotBefore: () => dep.remoteReceiptInitialFailure?.retryAt ?? 0,
+  repeatMs: 30_000,
+  repeatWhile: () => !hasVisiblePullRefresh(),
+  pullManagedByPage: true,
+});
+const existingPaymentChoices = computed(() => {
+  if (!dep.paymentListSuccessRevision || dep.paymentDenial || dep.remoteReceiptConfirmedAt === null
+    || dep.remoteReceiptInitialFailure || dep.remoteReceipts.some(receipt => receipt.intentNo === viewIntentId.value)) return [];
+  return choiceCandidates.value.filter(item => !dep.remoteReceipts.some(receipt => receipt.intentNo === item.intentId)).slice(0, 1);
+});
+function canSelectExistingPayment(choice: DepositIntent) {
+  return existingPaymentChoices.value[0] === choice && paymentAllowed.value && !creating.value && !openingHosted.value
+    && dep.canUseRemoteVietQrPayment(choice.intentId) && choice.expireAt > mockServerNow();
+}
+function selectExistingPayment(choice: DepositIntent) {
   if (!canSelectExistingPayment(choice)) return;
+  emit("clearHostedReturn");
   viewIntentId.value = choice.intentId;
-  paidPressed.value = false;
 }
 
 // ── 展示派生 ──
@@ -730,13 +713,13 @@ function selectExistingPayment(choice: ExistingPaymentChoice) {
 const creditedUsdt = computed(() => {
   const it = intent.value;
   if (!it) return 0;
-  return dep.records.find((r) => r.depositId === it.intentId)?.creditedUsdt ?? it.usdtAmount;
+  return bankSnapshot.value?.creditedUsdt ?? dep.records.find((r) => r.depositId === it.intentId)?.creditedUsdt ?? it.usdtAmount;
 });
 const rateText = computed(() => (intent.value ? formatGroupedAmount(intent.value.fxRate, "full") : "—"));
 const locale = useLocaleStore();
 // Credited time comes from the credit record; without one the row is left out.
 const creditedAtText = computed(() => {
-  const at = intent.value ? dep.records.find((r) => r.depositId === intent.value!.intentId)?.creditedAt : undefined;
+  const at = intent.value?.matchedAt ?? dep.records.find((r) => r.depositId === intent.value?.intentId)?.creditedAt;
   return at ? formatDisplayDateTime(at, locale.code) : "";
 });
 const creditLineText = computed(() =>
@@ -774,21 +757,23 @@ function copyText(data: string, okText: string) {
   });
 }
 function copyMemo() {
-  if (intent.value?.memoCode) copyText(intent.value.memoCode, t.value.bankPane.memoCopied);
+  if (paymentAllowed.value && intent.value?.memoCode) copyText(intent.value.memoCode, t.value.bankPane.memoCopied);
 }
 function copyAccount() {
   // 复制纯数字账号(去空格,银行 App 粘贴即用)
-  if (intent.value?.bankAccount) copyText(intent.value.bankAccount.accountNumber.replace(/\s/g, ""), t.value.bankPane.accountCopied);
+  if (paymentAllowed.value && intent.value?.bankAccount) copyText(intent.value.bankAccount.accountNumber.replace(/\s/g, ""), t.value.bankPane.accountCopied);
 }
 function openHostedOrder(it: DepositIntent) {
-  if (openingHosted.value) return;
-  if (it.paymentMode !== "hosted" || it.providerStatus !== "created" || !it.paymentUrl) {
+  if (!canDispatch() || openingHosted.value || !hostedCanOpen.value || intent.value?.intentId !== it.intentId) return;
+  if (!it.paymentUrl || intent.value.paymentUrl !== it.paymentUrl) {
     toast.error(t.value.bankPane.hostedOpenFailed);
     return;
   }
   openingHosted.value = true;
+  emit("hostedOpen", it.intentId);
   if (!openHostedPaymentPage(it.paymentUrl)) {
     openingHosted.value = false;
+    emit("clearHostedReturn");
     toast.error(t.value.bankPane.hostedOpenFailed);
     return;
   }
@@ -874,12 +859,13 @@ const warnTextStyle: CSSProperties = {
 };
 
 // ── Main actions for the page's fixed bottom bar (DS-30): one per stage, plus the credited stage's bills link. ──
-type PaneAction = { className: string; label: string; enabled: boolean; busy: boolean; external: boolean; note?: string; run: () => void };
+type PaneAction = { className: string; label: string; enabled: boolean; busy: boolean; external: boolean; note?: string; describedBy?: string; run: () => void };
 // Why 生成付款单 is grey, said once above it in the bar (03 §3.1 bottom bar). A failed rate read says the page is re-reading
 // it (03 §3.5.2); a remaining capacity above 0 but under the minimum says so, as the warning above the amount does.
 const createReason = computed(() => {
   if (ctaEnabled.value || creating.value) return "";
   if (readError.value) return readError.value;
+  if (!paymentAllowed.value) return t.value.topupChrome.depositReadRetrying;
   if (paymentSessionReady.value && fx.syncFailed) return t.value.bankPane.fxReadRetrying;
   if (!fxUsable.value) return t.value.bankPane.createFxUnavailable;
   if (dailyCapacityExhausted.value) return todayRemainingDeposit.value > 0
@@ -890,27 +876,67 @@ const primaryAction = computed<PaneAction | null>(() => {
   const it = intent.value, copy = t.value.bankPane;
   // Outcome unknown: the retried action is this page's main action and it sat in the bar, so it stays the bar's primary
   // (03 §3.1 提交动作重试 exception, 04.0), with what it does said once above it.
-  if (createPending.value) return { className: "nx-bank-replay-create-cta", label: copy.createPendingReplayCta, enabled: !replayingCreate.value,
-    busy: replayingCreate.value, external: false, note: copy.createPendingReplayNote, run: () => { void replayPendingCreate(); } };
-  const regenAction = (enabled: boolean): PaneAction => ({ className: "nx-bank-regen-cta", label: creating.value ? copy.creating : copy.regenCta,
-    enabled, busy: creating.value, external: false, run: regen });
+  // Read denied (R4): the blocked action keeps its name, grey, with a short reason above it; its screen-reader description
+  // also reads the pane's result (03 §3.1). Named from what survives the withdrawal: an order in view, or a create in flight.
+  if (readDenialMessage.value) {
+    const replay = dep.remoteBankCreatePending && (!viewIntentId.value || viewIntentId.value === dep.remoteBankCreateIntentNo);
+    const label = replay ? copy.createPendingReplayCta : selectedIntentNo.value ? copy.hostedContinueCta : copy.createCta;
+    return { className: "nx-bank-denied-cta", label, enabled: false, busy: false,
+      external: false, note: copy.deniedNote, describedBy: "nx-bank-denied", run: () => {} };
+  }
+  if (createPending.value) return { className: "nx-bank-replay-create-cta", label: copy.createPendingReplayCta, enabled: !replayingCreate.value && paymentAllowed.value && !replayRefusalNote.value,
+    busy: replayingCreate.value, external: false, note: replayRefusalNote.value || readError.value || copy.createPendingReplayNote, run: () => { void replayPendingCreate(); } };
+  const regenAction = (usdt: number): PaneAction => ({ className: "nx-bank-regen-cta", label: creating.value ? copy.creating : copy.regenCta,
+    enabled: !creating.value && canCreateForAmount(usdt), busy: creating.value, external: false,
+    note: creating.value ? "" : readError.value || (!fxUsable.value ? copy.createFxUnavailable : amountLimitReason(usdt)), run: regen });
   if (paneView.value === "form") return formCtaVisible.value ? { className: "nx-bank-create-cta", label: creating.value ? copy.creating : copy.createCta,
     enabled: ctaEnabled.value, busy: creating.value, external: false, note: createReason.value, run: () => createOrder() } : null;
   if (paneView.value === "order" && hostedRejected.value) {
     return { className: "nx-bank-new-topup-cta", label: copy.newTopupCta, enabled: !creating.value, busy: false, external: false, run: startNewTopup };
   }
   if (paneView.value === "order" && it) {
-    if (it.paymentMode !== "hosted") return { className: "nx-bank-paid-cta", label: copy.paidCta, enabled: true, busy: false, external: false, run: () => { paidPressed.value = true; } };
-    if (hostedCanOpen.value) return { className: "nx-bank-hosted-continue-cta", label: copy.hostedContinueCta, enabled: true, busy: false, external: true, run: () => openHostedOrder(it) };
+    if (it.paymentMode !== "hosted") return { className: "nx-bank-paid-cta", label: copy.paidCta, enabled: paymentAllowed.value, busy: false, external: false, note: readError.value, run: () => { if (paymentAllowed.value) paidPressed.value = true; } };
+    if (isHostedPaymentPayable(it)) return { className: "nx-bank-hosted-continue-cta", label: copy.hostedContinueCta,
+      enabled: hostedCanOpen.value, busy: false, external: true, note: readError.value || replayRefusalNote.value, run: () => openHostedOrder(it) };
   }
   if (paneView.value === "credited" && it) return { className: "nx-bank-done-cta", label: copy.doneCta, enabled: true, busy: false, external: false, run: () => { void finishCreditedFlow(); } };
-  if (paneView.value === "expired" && it) return regenAction(!creating.value);
+  if (paneView.value === "expired" && it) return regenAction(it.usdtAmount);
   if (paneView.value === "mismatch" && it) return { className: "nx-bank-new-topup-cta", label: copy.newTopupCta, enabled: true, busy: false, external: false, run: startNewTopup };
   return null;
 });
 const secondaryAction = computed<PaneAction | null>(() => paneView.value === "credited" && intent.value
   ? { className: "nx-bank-bills-link", label: t.value.bankPane.viewBills, enabled: true, busy: false, external: false, run: goBills } : null);
-defineExpose({ paneView, primaryAction, secondaryAction });
+// Focus that sat on a withdrawn or now-disabled control, or was lost to the page, lands on the pane's visible result rather
+// than <body> (03 §3.5). The App's logic layer has no DOM; there the platform keeps focus.
+function landPaneFocus(held: Element | null) {
+  if (typeof document === "undefined") return;
+  void nextTick(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body && (active !== held || held.isConnected && held.getAttribute("aria-disabled") !== "true")) return;
+    document.querySelector<HTMLElement>(".nx-bank-pane [data-pane-result]")?.focus();
+  });
+}
+// A denial withdraws the payment guidance (R4): move focus only when it was inside the pane or on its bottom-bar action.
+watch(() => !!readDenialMessage.value, (denied) => {
+  if (!denied || typeof document === "undefined") return;
+  const held = document.activeElement;
+  if (held && held !== document.body && held.closest(".nx-bank-pane, .topup-sticky") && !held.closest("[aria-modal='true']")) landPaneFocus(held);
+}, { flush: "sync" });
+// Back from the bank payment page (H5 rebuilds the page on the original order, BUG-861): once the order's state is read,
+// focus left on the page lands on its result. The direct bank entry mounts the pane first and fills the original order
+// from history afterwards, so the return is armed whenever that number arrives. Settled means that order's own read
+// came back (or a denial or list failure took its place), not just the list: a list 200 before a same-number 403
+// would otherwise spend the return before the denied result shows.
+let returnFocusFor = "";
+watch(() => [props.originalIntentNo, visible() && (!!readDenialMessage.value || !!dep.paymentListFailure || !!props.originalIntentNo
+    && (!!dep.remoteVietQrDetail(props.originalIntentNo) || dep.paymentDetailFailures.has(props.originalIntentNo)))] as const,
+  ([no, settled], prev) => {
+    if (no && no !== prev?.[0]) returnFocusFor = no;
+    if (!settled || !returnFocusFor) return;
+    returnFocusFor = "";
+    landPaneFocus(null);
+  }, { immediate: true, flush: "post" });
+defineExpose({ paneView, primaryAction, secondaryAction, selectedIntentNo, pullReceipts, retainedPayment });
 </script>
 
 <style scoped>
@@ -1010,6 +1036,10 @@ defineExpose({ paneView, primaryAction, secondaryAction });
 .nx-bank-done__unit { margin-left: 2px; color: var(--v5-ink-3); font: 500 max(12px, .4em)/16px var(--font-v5); letter-spacing: 0; }
 .nx-bank-done__line { position: relative; display: block; margin-top: 8px; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .nx-bank-sum--done { margin-top: 24px; }
+/* Kept-amounts line, the same notice line as 最近充值 and receipts (03 §3.4 一行说明; design rules: incomplete-read notices in
+   the warning colour with an icon): 辅助说明 role in warning ink, 16px icon, beside the amounts it qualifies. */
+.nx-bank-retained { display: flex; align-items: flex-start; gap: 8px; margin: 12px 2px 0; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.nx-bank-retained__icon { flex: none; margin-top: 2px; }
 /* Result-state entries to the next layer: the shared text link (03 §3.9), centred under the head, 44px target row. */
 .nx-bank-link-row { display: flex; justify-content: center; align-items: center; min-height: 44px; margin-top: 6px; }
 /* The pending-payment link's composed label wraps inside the row instead of running past it. */

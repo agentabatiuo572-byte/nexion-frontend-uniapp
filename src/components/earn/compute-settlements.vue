@@ -9,9 +9,9 @@
     <text class="block" style="color:var(--v5-ink-3);margin-top:4px">{{ copy.pendingHint }}</text>
     </view>
     <text class="block" style="margin-top:16px;font-weight:600">{{ copy.batch }}</text>
-    <text v-if="error && !batches.length" class="block">—</text>
-    <text v-if="loading" class="block" role="status">{{ copy.loading }}</text>
-    <text v-else-if="!error && !batches.length" class="block">{{ copy.empty }}</text>
+    <text v-if="(error || listStatus === 'unavailable') && !batches.length" class="block">—</text>
+    <text v-if="loading || (listStatus === 'idle' && !error)" class="block" role="status">{{ copy.loading }}</text>
+    <text v-else-if="listStatus === 'ready' && !error && !batches.length" class="block">{{ copy.empty }}</text>
     <view v-for="batch in batches" :key="batch.batchNo" class="compute-settlements__row" role="button" tabindex="0" @click="openBatch(batch.batchNo)" @keydown.enter.stop.prevent="openBatch(batch.batchNo)" @keydown.space.stop.prevent="openBatch(batch.batchNo)">
       <text class="block">#{{ visibility.mask(batch.batchNo) }} · {{ copy.statuses[batch.status] }}</text>
       <text class="block font-mono-tabular">{{ visibility.mask(formatAmount(batch.amount, 6)) }} {{ batch.asset === 'NEX' ? 'UVT' : batch.asset }} · {{ visibility.mask(batch.taskCount) }} {{ copy.tasks }}</text>
@@ -33,8 +33,8 @@
 import { toast } from "@/store/ui";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { computed, onUnmounted, ref, watch } from "vue";
-import { onShow, onHide } from "@/composables/use-tab-page-lifecycle";
 import { taskAssignmentApi, remoteApiEnabled } from "@/api/runtime";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import type { ComputeSettlementBatch, ComputeSettlementDetail } from "@/api/task-assignment-api";
 import { useApp } from "@/store/app";
 import { useComputeV2Copy } from "@/i18n/compute-v2";
@@ -43,6 +43,7 @@ import { formatDisplayDateTime } from "@/lib/display-date";
 import { dateLocale } from "@/i18n/format";
 import { formatAmount } from "@/lib/amount-display";
 import { ApiError } from "@/api/errors";
+const props = defineProps<{ pageVisible: boolean }>();
 const app = useApp();
 const copy = useComputeV2Copy();
 const visibility = useDataVisibility();
@@ -50,22 +51,24 @@ const batches = ref<ComputeSettlementBatch[]>([]);
 const nextCursor = ref<string | null>(null);
 const detail = ref<ComputeSettlementDetail | null>(null);
 const loading = ref(false), error = ref(false), detailLoading = ref(false), detailError = ref(false);
+const listStatus = ref<"idle" | "ready" | "unavailable">("idle");
 const historyAvailable = ref(false);
-useAutoRecovery({ failed: () => error.value && !loading.value, retry: () => load(false) });
+useAutoRecovery({ active: () => props.pageVisible, failed: () => error.value && !loading.value, retry: () => load(false) });
 const pendingAvailable = computed(() => app.remotePendingEarned?.some(row => row.taskCount > 0) === true);
 // Settlement batches exist only when the server offers them; the Task Center shows its entry row on this signal.
 const available = computed(() => remoteApiEnabled && (app.remoteComputeProtocolVersion === 2 || pendingAvailable.value || historyAvailable.value));
 const emit = defineEmits<{ (event: "availability", available: boolean): void }>();
 watch(available, (value) => emit("availability", value), { immediate: true });
 const assignmentsReady = computed(() => app.remoteAssignmentStatus === "ready" || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot));
-let visible = false, pageEpoch = 0, listEpoch = 0, detailEpoch = 0;
+let pageEpoch = 0, listEpoch = 0, detailEpoch = 0;
 const date = (value: number) => visibility.mask(formatDisplayDateTime(value, dateLocale()));
 function scope() {
   const accountKey = app.accountKey, bindingEpoch = app.accountBindingEpoch, visit = pageEpoch;
-  return () => visible && accountKey === app.accountKey && bindingEpoch === app.accountBindingEpoch && visit === pageEpoch;
+  return () => props.pageVisible && accountKey === app.accountKey && bindingEpoch === app.accountBindingEpoch && visit === pageEpoch;
 }
 async function load(append: boolean) {
-  if (!remoteApiEnabled || !visible || loading.value || (append && !nextCursor.value)) return;
+  if (!remoteApiEnabled || !props.pageVisible || !protectedReadReady(app.accountKey)
+    || loading.value || (append && !nextCursor.value)) return;
   const current = scope(), request = ++listEpoch;
   loading.value = true; error.value = false;
   try {
@@ -74,19 +77,20 @@ async function load(append: boolean) {
     historyAvailable.value = true;
     batches.value = append ? Array.from(new Map([...batches.value, ...result.records].map(row => [row.batchNo, row])).values()) : result.records;
     nextCursor.value = result.nextCursor;
+    listStatus.value = "ready";
   } catch (cause) {
     if (current() && request === listEpoch) {
       const unavailable = cause instanceof ApiError && cause.kind === 'http' && (cause.status === 404 || cause.status === 501);
       if (!unavailable || app.remoteComputeProtocolVersion === 2) {
         if (append) toast.error(copy.value.unavailable); else error.value = true;
         historyAvailable.value = true;
-      }
+      } else if (!append) listStatus.value = "unavailable";
     }
   }
   finally { if (current() && request === listEpoch) loading.value = false; }
 }
 async function openBatch(batchNo: string) {
-  if (!visible) return;
+  if (!props.pageVisible || !protectedReadReady(app.accountKey)) return;
   const current = scope(), request = ++detailEpoch;
   detail.value = null; detailLoading.value = true; detailError.value = false;
   try {
@@ -99,13 +103,14 @@ function reset() {
   pageEpoch++; listEpoch++; detailEpoch++;
   batches.value = []; nextCursor.value = null; detail.value = null;
   loading.value = false; error.value = false; detailLoading.value = false; detailError.value = false;
+  listStatus.value = "idle";
   historyAvailable.value = false;
 }
-onShow(() => { visible = true; pageEpoch++; void load(false); });
-onHide(() => { visible = false; reset(); });
-onUnmounted(() => { visible = false; reset(); });
-watch(() => [app.accountKey, app.accountBindingEpoch], () => { reset(); void load(false); });
-watch(() => app.remoteComputeProtocolVersion, () => { reset(); void load(false); });
+watch(() => [props.pageVisible, app.accountKey, app.accountBindingEpoch, app.remoteComputeProtocolVersion], () => {
+  reset();
+  void load(false);
+}, { immediate: true });
+onUnmounted(reset);
 </script>
 
 <style scoped>

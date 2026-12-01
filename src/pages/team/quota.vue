@@ -72,6 +72,7 @@ import { subscribeRuntimeRevision } from "@/api/order-api";
 import type { TeamQuotaSnapshot } from "@/api/team-quota-api";
 import { getProduct as getMockProduct, annualRoiPct as mockAnnualRoiPct, type Product } from "@/mock/products";
 import { productCatalogPresentation, productCatalogDisplayProof, isProductCatalogDisplayCurrent, productCatalogState, refreshProductCatalog } from "@/store/product-catalog";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { specText } from "@/lib/product-copy";
 import { useNetwork } from "@/store/network";
 import { useVRank } from "@/store/v-rank";
@@ -119,7 +120,7 @@ function resetQuotaPageState(): void {
   remoteRefreshing.value = false;
 }
 async function refreshRemoteQuota() {
-  if (remoteRefreshing.value) return;
+  if (!quotaMounted || !protectedReadReady(app.accountKey) || remoteRefreshing.value) return;
   const request = captureQuotaRequest();
   remoteRefreshing.value = true;
   remoteError.value = null;
@@ -132,12 +133,14 @@ async function refreshRemoteQuota() {
     if (quotaRequestIsCurrent(request)) remoteRefreshing.value = false;
   }
 }
+function refreshQuotaCatalog(force = false) {
+  return quotaMounted && protectedReadReady(app.accountKey) ? refreshProductCatalog(force) : Promise.resolve(false);
+}
 watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
   resetQuotaPageState();
-  if (quotaMounted && remoteApiEnabled && app.accountKey !== "default") {
-    void refreshProductCatalog(true);
-    void refreshRemoteQuota();
-  }
+  if (!remoteApiEnabled) return;
+  void refreshQuotaCatalog(true);
+  if (!conditionsOnly.value) void refreshRemoteQuota();
 });
 watch(() => locale.code, () => {
   resetQuotaPageState();
@@ -157,7 +160,7 @@ onShow(() => {
   quotaMounted = true;
   // The tier cards render catalog-owned names/perks (BUG 34/33), so the
   // catalog must be observed here too — a direct entry never visits the store.
-  void refreshProductCatalog();
+  void refreshQuotaCatalog();
   if (remoteApiEnabled) {
     if (conditionsOnly.value) void retryConditionEligibility();
     else void refreshRemoteQuota();
@@ -378,7 +381,7 @@ const quotaReady = computed(() => !remoteApiEnabled || (catalogDisplayReady.valu
 // The reason shown under a blocked buy: a failed read says so; otherwise the read is still running.
 const quotaBlockedNote = computed(() => quotaReady.value ? "" : remoteError.value || productCatalogState.status === "error" ? t.value.quota.unconfirmedNote : t.value.quota.updatingNote);
 useAutoRecovery({ failed: () => remoteApiEnabled && !conditionsOnly.value && !!remoteError.value && !remoteRefreshing.value, retry: refreshRemoteQuota });
-useAutoRecovery({ failed: () => remoteApiEnabled && productCatalogState.status === "error", retry: () => refreshProductCatalog(true) });
+useAutoRecovery({ failed: () => remoteApiEnabled && productCatalogState.status === "error", retry: () => refreshQuotaCatalog(true) });
 useAutoRecovery({ failed: () => remoteApiEnabled && conditionsOnly.value && conditionEligibility.value.status === "error"
   && !conditionEligibility.value.unavailable, retry: retryConditionEligibility });
 </script>

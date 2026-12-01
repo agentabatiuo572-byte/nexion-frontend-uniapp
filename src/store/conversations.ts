@@ -18,6 +18,7 @@ import { restoreSupportPending, persistSupportPending, clearSupportPending, reti
 import { maintainRemoteSession } from "@/auth/remote-session-maintenance";
 import { useConfig } from "@/store/config";
 import { passiveTabReadScope } from "@/lib/passive-tab-read";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { captureRuntimeRevision } from "@/api/order-api";
 import {
   HUMAN_OUTBOX_PREFIX, LEGACY_PENDING_PREFIX, HUMAN_SEND_PREFIX, HUMAN_MIGRATION_PREFIX, HUMAN_PENDING_TTL_MS,
@@ -180,6 +181,8 @@ export const useConversations = defineStore("conversations", () => {
   const scopeInvalidated = ref(0);
   const unreadAvailable = ref(!remoteApiEnabled);
   const unreadConversationIds = shallowRef<ReadonlySet<string> | null>(null);
+  // Set by the first successful inbox read for this account and cleared only by reset(): an empty result is a confirmed snapshot too.
+  const inboxRead = computed(() => unreadConversationIds.value !== null);
   const managementUnavailable = ref(false);
   const peerChangedReadbacks = ref<Record<string, Promise<void>>>({});
   const advisor = ref<CurrentAdvisor | null>(null);
@@ -548,8 +551,12 @@ export const useConversations = defineStore("conversations", () => {
   onScopeDispose(() => { unsubscribeSession?.(); stopRealtime(); });
   function watchRealtime(id: string | null) { watchedId=id; realtime?.watch(id); if (!id) { typingIds.value={}; onlineIds.value={}; } }
   function setTyping(active: boolean) { realtime?.typing(active); }
+  function readReady(): boolean {
+    return protectedReadReady(accountKeyValue);
+  }
+
   async function refreshAdvisor(): Promise<void> {
-    if (!remoteApiEnabled) return;
+    if (!remoteApiEnabled || !readReady()) return;
     const scope = { accountKey: accountKeyValue, epoch: accountEpoch };
     const requestGeneration = ++advisorRequestGeneration;
     advisorLoading.value = true;
@@ -893,6 +900,7 @@ export const useConversations = defineStore("conversations", () => {
   }
 
   function refresh(active:()=>boolean=()=>true, fresh = false): Promise<void> {
+    if (!readReady()) return Promise.resolve();
     const owner = JSON.stringify([accountKeyValue, accountEpoch, scopeInvalidated.value, passiveTabReadScope(), captureRuntimeRevision().epoch]);
     const previous = listPending?.owner === owner ? listPending : null;
     if (previous && (!fresh || !previous.dispatched)) {
@@ -941,6 +949,7 @@ export const useConversations = defineStore("conversations", () => {
 
   async function refreshCategories(active: () => boolean = () => true): Promise<CategoryRefreshOutcome> {
     if (!remoteApiEnabled) return "applied";
+    if (!readReady()) return "stale";
     const account = { epoch: accountEpoch, accountKey: accountKeyValue };
     const requestGeneration = ++categoryRequestGeneration;
     categoryLoading.value = true;
@@ -1259,5 +1268,5 @@ export const useConversations = defineStore("conversations", () => {
     }).catch(() => undefined);
   }
 
-  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, totalUnread, unreadAvailable, unreadByType, managementUnavailable, loading, mutating, error, refresh, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
+  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,readReady,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, totalUnread, unreadAvailable, inboxRead, unreadByType, managementUnavailable, loading, mutating, error, refresh, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
 });

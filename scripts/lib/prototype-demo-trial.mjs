@@ -1,4 +1,5 @@
 import { demoWalletUsdt, postDemoWalletEntries } from './prototype-demo-wallet.mjs';
+import { purchaseRoutesPublished } from './prototype-demo-payment-mode.mjs';
 // Loopback-only lifecycle fixture. Never imported by src or an App build.
 import { createHash, randomUUID } from 'node:crypto';
 import { fixture, previewDefaultTrialName, previewDefaultTrialSku, previewTrialProductConfig } from './design-review-fixture.mjs';
@@ -206,7 +207,8 @@ export function trialDemo(url,locale,state,request,capacityFull,products,require
     const device=isTrialProduct?trialDevice():trialPurchaseDevice(item);
     const priceUsdt=isTrialProduct?cfg.trialPriceUSD:item.price;
     const option={...device,inventoryMode:item?.inventoryMode??'FINITE',originalTrialProduct:isTrialProduct,
-      paymentMethods:isTrialProduct?['WALLET','CREGIS_USDT_BSC','HDPAY_BANK']:['WALLET'],
+      // B157 on: BEP20 and ERC20 follow the top-up network policy (PurchasePaymentService.availableTrialPaymentMethods).
+      paymentMethods:isTrialProduct?['WALLET','CREGIS_USDT_BSC',...(purchaseRoutesPublished(state)?['CREGIS_USDT_ERC20']:[]),'HDPAY_BANK']:['WALLET'],
       priceUsdt:fixed(units(priceUsdt)),...(isTrialProduct&&{storePriceUsdt:item?fixed(units(item.price)):null})};
     if(state.trialPurchaseOptionState==='image-missing'&&device.productNo===trialPurchaseOptionSku(state))option.imageUrl=null;
     const simulatedFailure=state.trialPurchaseOptionState==='quote-error'&&device.productNo===trialPurchaseOptionSku(state);

@@ -49,6 +49,7 @@ import { teamRedesignCopy } from '@/i18n/team-redesign';
 import { toast } from '@/store/ui';
 import { buildShareLink, copyText, notifyUnavailableShareLink } from '@/lib/share';
 import { apiRuntimeConfig, remoteApiEnabled } from '@/api/runtime';
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { productCatalogState, productCatalogDisplayProof, isProductCatalogDisplayCurrent } from '@/store/product-catalog';
 import { subscribeRuntimeRevision } from '@/api/order-api';
 const t=useT(), app=useApp(), rewards=useReferralReward(), locale=useLocaleStore();
@@ -142,12 +143,15 @@ defineExpose({ openPoster, rulesOpen });
 
 
 let visible = false;
+function ensureReward() {
+  if (protectedReadReady(app.accountKey)) void rewards.ensure();
+}
 // The share link needs the public share config; nothing else on the page loads it.
-onShow(()=>{visible = true; void rewards.ensure(); void useConfig().ensureLoaded();});
+onShow(()=>{visible = true; ensureReward(); void useConfig().ensureLoaded();});
 onHide(()=>{visible = false;});
 const stopRuntimeRefresh=subscribeRuntimeRevision(scope=>{
   if(!isProductCatalogDisplayCurrent(scope)){rewardPresentation.value=null;rewardRead.value=null;}
-  if(remoteApiEnabled && visible)void rewards.ensure();
+  if(remoteApiEnabled && visible)ensureReward();
 });
 onUnmounted(stopRuntimeRefresh);
 </script>

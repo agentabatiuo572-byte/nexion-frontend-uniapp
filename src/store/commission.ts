@@ -1,6 +1,7 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { runPassiveTabRead, invalidatePassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { isHttpReadRateLimit, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { defineStore } from "pinia";
 import { onScopeDispose, ref, watch } from "vue";
 import { apiRuntimeConfig, commissionConfigApi, remoteApiEnabled, teamInsightsApi } from "@/api/runtime";
@@ -327,6 +328,7 @@ export const useCommission = defineStore("commission", () => {
 
   function ensureCanonicalBinary(): Promise<void> {
     const scope = requestScope();
+    if (!protectedReadReady(scope.accountKey)) return Promise.resolve();
     return runPassiveTabRead("commission-binary", () => refreshCanonicalBinary(scope), scope, () => binaryStatus.value === "ready");
   }
 
@@ -359,9 +361,9 @@ export const useCommission = defineStore("commission", () => {
   }
 
   function refreshCanonicalBinary(scope = requestScope()): Promise<void> {
-    invalidateBeforePassiveTabRead("commission-binary");
-    if (!remoteApiEnabled || environmentInvalidated) return Promise.resolve();
+    if (!remoteApiEnabled || environmentInvalidated || !isCurrentScope(scope) || !protectedReadReady(scope.accountKey)) return Promise.resolve();
     if (binaryInFlight && sameScope(binaryInFlight.scope, scope)) return binaryInFlight.promise;
+    invalidateBeforePassiveTabRead("commission-binary");
     const generation = ++binaryRefreshGeneration;
     binaryStatus.value = "loading";
     let operation!: Promise<void>;
@@ -391,16 +393,16 @@ export const useCommission = defineStore("commission", () => {
   }
 
   function ensureCanonicalEvents(): Promise<void> {
-    if (Date.now() < eventsRetryAt) return Promise.resolve();
     const scope = requestScope();
+    if (!protectedReadReady(scope.accountKey) || Date.now() < eventsRetryAt) return Promise.resolve();
     return runPassiveTabRead("commission-events", () => eventsInFlight && sameScope(eventsInFlight.scope, scope)
       ? eventsInFlight.promise : refreshCanonicalEvents(scope), scope, () => eventsStatus.value === "ready");
   }
 
   function refreshCanonicalEvents(scope = requestScope()): Promise<void> {
-    invalidateBeforePassiveTabRead("commission-events");
-    if (environmentInvalidated || !isCurrentScope(scope) || Date.now() < eventsRetryAt) return Promise.resolve();
+    if (!protectedReadReady(scope.accountKey) || environmentInvalidated || !isCurrentScope(scope) || Date.now() < eventsRetryAt) return Promise.resolve();
     if (eventsInFlight && sameScope(eventsInFlight.scope, scope)) return eventsInFlight.promise;
+    invalidateBeforePassiveTabRead("commission-events");
     let resolve!: () => void, reject!: (cause: unknown) => void;
     const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
     // Synchronous status observers must see this owner before read dispatch.
@@ -453,7 +455,7 @@ export const useCommission = defineStore("commission", () => {
   }
 
   async function loadMoreCanonicalEvents(scope = requestScope()) {
-    if (!remoteApiEnabled || eventsStatus.value !== "ready"
+    if (!remoteApiEnabled || !protectedReadReady(scope.accountKey) || eventsStatus.value !== "ready"
         || eventsLoadMoreStatus.value === "loading" || events.value.length >= eventsTotalRows.value) return;
     const nextPage = eventsPage.value + 1;
     const generation = eventsRefreshGeneration;

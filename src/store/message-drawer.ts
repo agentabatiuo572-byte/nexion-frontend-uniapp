@@ -4,6 +4,8 @@ import { useNotifications } from "./notifications";
 import { useConversations } from "./conversations";
 
 import { navTo } from "@/lib/route";
+import { remoteApiEnabled } from "@/api/runtime";
+import { remoteAccountScope } from "@/lib/remote-account-epoch";
 
 export type MessageSection = "notifications" | "service";
 export const useMessageDrawer = defineStore("messageDrawer", () => {
@@ -39,6 +41,9 @@ export const useMessageDrawer = defineStore("messageDrawer", () => {
   }
 
   async function refreshService(): Promise<void> {
+    // Before the session is restored (an H5 reload waits for /auth/users/refresh) no account is bound and the read could
+    // only fail with AUTH_SESSION_REQUIRED without being sent: it is not a read failure. Binding the account starts it.
+    if (remoteApiEnabled && !remoteAccountScope.accountKey().startsWith("user:")) return;
     if (inFlight) return inFlight;
     const requestEpoch = epoch;
     const active = () => requestEpoch === epoch;

@@ -76,7 +76,7 @@
             <svg class="ua-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
         </view>
-        <view :class="barAction || orderFunded || trialFunded ? 'ua-clear--bar' : 'ua-clear'" />
+        <view :class="barAction || orderFunded || trialFunded || purchaseFunded ? 'ua-clear--bar' : 'ua-clear'" />
       </view>
     </view>
 
@@ -85,7 +85,7 @@
     <template #pageFixed>
       <!-- Balance covers the order or the trial purchase: the home's 「返回继续支付」 takes the bar (one primary, 04.0 悬浮按钮); no copy
            action here, the copy sits beside the address (04 §4.4). -->
-      <view v-if="orderFunded || trialFunded" class="ua-bar nx-glass-bar">
+      <view v-if="orderFunded || trialFunded || purchaseFunded" class="ua-bar nx-glass-bar">
         <NxButton class="ua-bar__btn" variant="primary" :label="payCopy.backToPay" :busy="returningToTrial" @click="backToOrder" />
       </view>
       <view v-else-if="barAction" class="ua-bar nx-glass-bar">
@@ -145,9 +145,9 @@ const network = ref<UsdtDepositNetwork | null>(null);
 const context = ref("");
 // The home's purchase / order / trial return: the banner, and 「返回继续支付」 once the balance covers it.
 const topupReturn = useTopupReturn();
-const { orderFunded, trialFunded, returningToTrial, backToOrder } = topupReturn;
+const { orderFunded, trialFunded, purchaseFunded, returningToTrial, backToOrder } = topupReturn;
 // 「返回继续支付」 takes the bar: needs-review and credit-paused then keep 联系客服 as a link in their block.
-const funded = computed(() => orderFunded.value || trialFunded.value);
+const funded = computed(() => orderFunded.value || trialFunded.value || purchaseFunded.value);
 const locale = useLocaleStore();
 const payCopy = computed(() => purchasePaymentCopy(locale.code));
 const networkPageHref = computed(() => withTopupContext("/pages/me/usdt-topup", context.value));
@@ -398,7 +398,7 @@ const stateDesc = computed(() => {
 
 // Paused: another open network → back to the network page; none → the bank channel (with the home's context), or support
 // when that is off too.
-const { bankHidden } = useBankChannelHidden();
+const { bankHidden } = useBankChannelHidden("pages/me/usdt-address");
 const barAction = computed<{ label: string; run: () => void } | null>(() => {
   if (addrState.value === "paused") {
     if (otherNetworkOpen.value) return { label: t.value.topupFlow.otherNet, run: () => navBack(networkPageHref.value) };

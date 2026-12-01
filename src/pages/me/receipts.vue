@@ -41,14 +41,42 @@
         <EmptyState
           v-if="showRemoteReceiptInitialError"
           kind="recoverable-error" page
-          :title="t.empty.errorTitle"
-          :desc="t.empty.errorDesc"
+          :title="depositReceiptDenial || t.empty.errorTitle"
+          :desc="depositReceiptDenial ? undefined : t.empty.errorDesc"
+          title-id="receipts-result"
+          :cta-disabled="depositInitialCooling"
+          :cta-busy="depositReadBusy"
+          :cta-note="depositInitialCooling && !depositReceiptDenial ? t.topupChrome.depositReadRetrying : undefined"
           :cta-label="t.ui.reload"
           emphasis
           @cta="retryRemoteReceipts"
         />
-        <EmptyState v-else-if="!remoteReceiptLoading && remoteReceiptItems.length === 0" kind="empty-list" :title="remoteReceiptEmptyTitle" :desc="remoteReceiptEmptyHint" />
-        <view v-else :style="listStyle">
+        <EmptyState v-else-if="remoteReceiptConfirmedEmpty" kind="empty-list" :title="remoteReceiptEmptyTitle" :desc="remoteReceiptEmptyHint" />
+        <!-- First read with nothing to show yet (03 §3.4). Past the failure and empty branches, no items means the selected tab's
+             first read is pending: compute is loading, deposit is idle until the account binds and then loading. Still rows at a
+             loaded row's size where the rows land, so the list does not jump when they arrive; no shimmer. Same placeholder as
+             the service and notification lists; screen readers hear 加载中. -->
+        <view v-else-if="remoteReceiptItems.length === 0" class="receipts-skeleton" :style="listStyle" role="status" aria-live="polite" data-placeholder="receipts">
+          <text class="nx-sr-only">{{ t.help.loadingMore }}</text>
+          <view v-for="n in 5" :key="n" class="flex items-center" :style="rowStyle(0)" aria-hidden="true">
+            <view class="flex-1 min-w-0">
+              <view class="receipts-skeleton__line receipts-skeleton__line--title" :style="skeletonTitleStyle">&#8203;</view>
+              <!-- A deposit row's second line always ends in its localized status, whose face sets that line's height. -->
+              <view class="receipts-skeleton__line receipts-skeleton__line--sub" :style="rowSubStyle"><text v-if="remoteReceiptKind === 'deposit'" class="receipts-skeleton__sample">{{ t.receipt.vietQrStatus.credited }}</text><template v-else>&#8203;</template></view>
+            </view>
+            <view class="shrink-0 receipts-skeleton__end" style="margin-left: 8px">
+              <view class="receipts-skeleton__line receipts-skeleton__line--amount" :style="remoteReceiptKind === 'compute' ? computeAmountStyle : remoteAmountStyle">&#8203;</view>
+              <view class="receipts-skeleton__line receipts-skeleton__line--date" :style="rowDateStyle">&#8203;</view>
+            </view>
+          </view>
+        </view>
+        <template v-else>
+        <!-- Deposit rows kept from the last confirmed read while a re-read fails: one line above them, no button (03 §3.4, R2). -->
+        <view v-if="remoteReceiptKind === 'deposit' && depositsStore.remoteReceiptRetained" class="receipts-retained" role="status">
+          <svg class="receipts-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+          <text>{{ t.rewards.retainedData }}</text>
+        </view>
+        <view :style="listStyle">
           <template v-if="remoteReceiptKind === 'compute'">
             <view
               v-for="r in remoteComputeReceiptItems"
@@ -87,13 +115,14 @@
             </view>
           </template>
         </view>
+        </template>
         <view
           v-if="remoteReceiptHasMore && !showRemoteReceiptInitialError"
           class="grid place-items-center active:opacity-70"
           style="min-height: 44px; margin: 8px 0 16px"
           role="button"
           tabindex="0"
-          :aria-disabled="remoteMoreLoading"
+          :aria-disabled="remoteMoreLoading || depositMoreCooling"
           @click="loadSelectedMoreRemoteReceipts"
 
           @keydown.enter.stop.prevent="loadSelectedMoreRemoteReceipts" @keydown.space.stop.prevent="loadSelectedMoreRemoteReceipts"
@@ -183,6 +212,7 @@ import type { Receipt, ReceiptCategory } from "@/mock/receipt";
 import { confirm, toast } from "@/store/ui";
 import { useScrollGrowProgress } from "@/composables/use-scroll-grow-progress";
 import { ApiError } from "@/api/errors";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { remoteApiEnabled, sessionVault, taskAssignmentApi } from "@/api/runtime";
 import type { CanonicalComputeReceipt, CanonicalComputeReceiptSummary } from "@/api/task-assignment-api";
 import { useComputeV2Copy } from "@/i18n/compute-v2";
@@ -194,7 +224,10 @@ import { useApp } from "@/store/app";
 import { takeNavigationQuery } from "@/lib/route";
 
 import { presentVietQrReceipt } from "@/lib/vietqr-receipt-presentation";
-import { appReadForeground, documentReadVisible } from "@/lib/foreground-read";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { hasVisiblePullRefresh, registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
+import { appReadForeground, documentReadVisible, foregroundReadAllowed } from "@/lib/foreground-read";
 import { useMeEntryRead } from "@/composables/use-me-entry-read";
 import { latestMeReceipt } from "@/lib/me-entry-facts";
 import { rememberMeReceiptSummary } from "@/lib/me-receipt-summary";
@@ -236,7 +269,7 @@ const failedComputeReceiptRequest = ref<{ offset: number; cursor: string | null;
 const remoteComputeMoreLoading = ref(false);
 const remoteDepositMoreLoading = ref(false);
 const remoteVietQrReceiptItems = computed<ServerReceiptListItem[]>(() => depositsStore.remoteReceipts);
-const remoteVietQrInitialLoading = computed(() => depositsStore.remoteReceiptInitialStatus === "loading");
+const remoteVietQrInitialLoading = computed(() => depositsStore.remoteReceiptInitialReading);
 const remoteReceiptItems = computed(() => remoteReceiptKind.value === "compute"
   ? remoteComputeReceiptItems.value
   : remoteVietQrReceiptItems.value);
@@ -246,17 +279,26 @@ const remoteReceiptLoading = computed(() => remoteReceiptKind.value === "compute
 const remoteReceiptInitialStatus = computed(() => remoteReceiptKind.value === "compute"
   ? remoteComputeReceiptStatus.value
   : depositsStore.remoteReceiptInitialStatus);
-const remoteReceiptMoreStatus = computed(() => remoteReceiptKind.value === "compute"
-  ? remoteComputeReceiptStatus.value
-  : depositsStore.remoteReceiptMoreStatus);
 const remoteMoreLoading = computed(() => remoteReceiptKind.value === "compute"
   ? remoteComputeMoreLoading.value
   : remoteDepositMoreLoading.value);
 const remoteReceiptHasMore = computed(() => remoteReceiptKind.value === "compute"
   ? remoteComputeReceiptNextCursor.value !== null || remoteComputeReceiptNextOffset.value !== null
   : depositsStore.remoteReceiptNextOffset !== null);
-const showRemoteReceiptInitialError = computed(() => remoteReceiptInitialStatus.value === "error" && remoteReceiptItems.value.length === 0);
-const showRemoteReceiptInlineError = computed(() => remoteReceiptMoreStatus.value === "error" && remoteReceiptItems.value.length > 0);
+const remoteReceiptConfirmedEmpty = computed(() => remoteReceiptItems.value.length === 0 && (remoteReceiptKind.value === "compute"
+  ? remoteReceiptInitialStatus.value === "ready" : depositsStore.remoteReceiptConfirmedEmpty === true));
+const showRemoteReceiptInitialError = computed(() => remoteReceiptInitialStatus.value === "error"
+  && remoteReceiptItems.value.length === 0 && !remoteReceiptConfirmedEmpty.value);
+const viewingDeposit = () => remoteReceiptsMode && receiptPageVisible.value && remoteReceiptKind.value === "deposit";
+const depositReceiptDenial = computed(() => remoteReceiptKind.value === "deposit" && depositsStore.remoteReceiptInitialFailure?.kind === "denied"
+  ? geoPolicyUserMessage(depositsStore.remoteReceiptInitialFailure.cause, t.value.geoPolicy) ?? t.value.rewards.readDenied : "");
+const depositReadBusy = computed(() => remoteReceiptKind.value === "deposit" && remoteVietQrInitialLoading.value);
+const receiptClock = ref(Date.now());
+const depositInitialRetryAt = computed(() => depositsStore.remoteReceiptInitialRetryAt);
+const depositInitialCooling = computed(() => remoteReceiptKind.value === "deposit" && depositInitialRetryAt.value > receiptClock.value);
+const depositMoreCooling = computed(() => remoteReceiptKind.value === "deposit"
+  && depositsStore.remoteReceiptMoreRetryAt > receiptClock.value);
+useVisibleInterval(() => { receiptClock.value = Date.now(); }, 1000, () => depositInitialCooling.value || depositMoreCooling.value);
 const remoteReceiptTitle = computed(() => remoteReceiptKind.value === "compute"
   ? computeCopy.value.taskReceipt
   : t.value.receipt.depositTitle);
@@ -403,12 +445,12 @@ async function loadSelectedMoreRemoteReceipts(): Promise<void> {
     }
     return;
   }
-  if (depositsStore.remoteReceiptNextOffset === null) return;
+  if (depositsStore.remoteReceiptNextOffset === null || depositMoreCooling.value) return;
   const requestScope = receiptsPageFence.capture("deposit-more");
   remoteDepositMoreLoading.value = true;
   try {
-    await depositsStore.loadMoreRemoteVietQrReceipts();
-    if (depositsStore.remoteReceiptMoreStatus === "error") toast.error(t.value.wallet.receiptsUnavailableTitle, t.value.wallet.receiptsUnavailableBody);
+    const result = await depositsStore.loadMoreRemoteVietQrReceipts(viewingDeposit);
+    if (result === "failed" && receiptsPageFence.isCurrent(requestScope)) toast.error(t.value.wallet.receiptsUnavailableTitle, t.value.wallet.receiptsUnavailableBody);
   } finally {
     if (receiptsPageFence.isCurrent(requestScope)) remoteDepositMoreLoading.value = false;
   }
@@ -421,21 +463,34 @@ async function retryRemoteReceipts(): Promise<void> {
     else await loadRemoteComputeReceipts(failed.offset, false, failed.cursor);
     return;
   }
-  if (remoteReceiptKind.value === "deposit" && depositsStore.remoteReceiptInitialStatus === "error") {
-    await depositsStore.refreshRemoteVietQrDeposits();
-    return;
-  }
-  if (remoteReceiptKind.value === "deposit" && depositsStore.remoteReceiptMoreStatus === "error") {
-    await loadSelectedMoreRemoteReceipts();
-  }
+  if (viewingDeposit() && !depositInitialCooling.value)
+    await depositsStore.refreshRemoteVietQrReceipts({ visible: viewingDeposit, reauthorize: true });
 }
 
 useAutoRecovery({
-  failed: () => remoteReceiptsMode && !remoteReceiptLoading.value && !remoteMoreLoading.value
-    && remoteReceiptInitialStatus.value === "error"
-    && (remoteReceiptKind.value !== "compute" || !failedComputeReceiptRequest.value?.append),
+  failed: () => remoteReceiptsMode && remoteReceiptKind.value === "compute"
+    && !remoteReceiptLoading.value && !remoteMoreLoading.value
+    && remoteReceiptInitialStatus.value === "error" && !failedComputeReceiptRequest.value?.append,
   retry: retryRemoteReceipts,
 });
+useAutoRecovery({
+  active: viewingDeposit,
+  failed: () => !!depositsStore.remoteReceiptInitialFailure && !depositReceiptDenial.value
+    && !remoteVietQrInitialLoading.value && !remoteDepositMoreLoading.value,
+  retry: () => depositsStore.refreshRemoteVietQrReceipts({ visible: viewingDeposit }),
+  retryNotBefore: () => depositInitialRetryAt.value,
+  repeatMs: 30_000,
+  repeatWhile: () => !hasVisiblePullRefresh(),
+  pullManagedByPage: true,
+});
+watch(viewingDeposit, (visible, _previous, onCleanup) => {
+  if (!visible) return;
+  onCleanup(registerActivePageRefresh(async () => {
+    const result = await depositsStore.refreshRemoteVietQrReceipts({ visible: viewingDeposit, reauthorize: true });
+    if (result !== "confirmed") throw new Error("VIETQR_RECEIPTS_READ_FAILED");
+  }, "pages/me/receipts"));
+}, { flush: "post" });
+
 useAutoRecovery({
   active: () => linkedReceiptDetail.value !== null,
   failed: () => linkedReceiptDetail.value?.state === "failed",
@@ -445,19 +500,22 @@ useAutoRecovery({
 
 function loadSelectedRemoteReceipts(): void {
   // After an H5 reload the session is restored after the page shows; the account watch reads once it is bound.
-  if (!remoteReceiptsMode || !receiptsPageFence.isVisible() || !sessionVault.read()) return;
-  if (remoteReceiptKind.value === "compute") {
-    void loadRemoteComputeReceipts(0, false);
-    return;
-  }
-  void depositsStore.refreshRemoteVietQrDeposits();
+  if (!remoteReceiptsMode || !receiptsPageFence.isVisible() || !protectedReadReady(app.accountKey)) return;
+  if (remoteReceiptKind.value === "compute") void loadRemoteComputeReceipts(0, false);
 }
+
+watch([viewingDeposit, foregroundReadAllowed, () => app.accountBindingEpoch], ([visible, allowed, epoch], previous) => {
+  if (!visible || !allowed) return;
+  const reauthorize = !!previous && (previous[2] !== epoch || (!previous[1] && previous[0]) || depositVisitResumed);
+  depositVisitResumed = false;
+  void depositsStore.refreshRemoteVietQrReceipts({ visible: viewingDeposit, reauthorize });
+}, { flush: "post" });
 
 function selectRemoteReceiptKind(kind: RemoteReceiptKind): void {
   if (remoteReceiptKind.value === kind) return;
   invalidateRemoteReceiptsPage();
   remoteReceiptKind.value = kind;
-  loadSelectedRemoteReceipts();
+  if (kind === "compute") loadSelectedRemoteReceipts();
 }
 /** roving tabindex 的标准行为:左右方向键移一格并选上,焦点跟到新选中项。 */
 function moveRemoteReceiptKind(index: number, delta: number): void {
@@ -523,19 +581,20 @@ watch(
     if (previous && !(previous[0] === "default" && accountKey !== "default" && epoch === initialAccountEpoch + 1)) {
       linkedReceiptNo = null;
     }
-    invalidateRemoteReceiptsPage();
+    // The deposits store resets and starts its own read during the synchronous bind.
+    invalidateRemoteReceiptsPage(false);
     remoteComputeReceiptItems.value = [];
     remoteComputeReceiptNextOffset.value = null;
     remoteComputeReceiptNextCursor.value = null;
     if (receiptsPageFence.isVisible()) {
-      refreshRemoteReceiptsPage();
+      if (remoteReceiptKind.value === "compute") loadSelectedRemoteReceipts();
       openLinkedReceipt();
     }
   },
   { immediate: true },
 );
 
-function invalidateRemoteReceiptsPage(): void {
+function invalidateRemoteReceiptsPage(invalidateDepositReads = true): void {
   pendingReceiptSeen = null;
   closeReceiptDetail();
   receiptPageRequestEpoch += 1;
@@ -546,11 +605,7 @@ function invalidateRemoteReceiptsPage(): void {
   remoteComputeInitialLoading.value = false;
   remoteComputeReceiptStatus.value = remoteReceiptsMode ? "loading" : "ready";
   failedComputeReceiptRequest.value = null;
-  depositsStore.invalidateRemoteVietQrReceiptReads();
-}
-
-function refreshRemoteReceiptsPage(): void {
-  loadSelectedRemoteReceipts();
+  if (invalidateDepositReads) depositsStore.invalidateRemoteVietQrReceiptReads();
 }
 
 onLoad((options) => {
@@ -560,11 +615,15 @@ onLoad((options) => {
   openLinkedReceipt();
 });
 
+let depositVisitResumed = false;
+let receiptsShownOnce = false;
 onShow(() => {
   if (!remoteReceiptsMode) return;
+  depositVisitResumed = receiptsShownOnce && remoteReceiptKind.value === "deposit";
+  receiptsShownOnce = true;
   receiptsPageFence.show();
   receiptPageVisible.value = true;
-  loadSelectedRemoteReceipts();
+  if (remoteReceiptKind.value === "compute") loadSelectedRemoteReceipts();
   openLinkedReceipt();
 });
 
@@ -770,6 +829,10 @@ const rowTitleStyle: CSSProperties = {
   color: "color-mix(in srgb, var(--v5-ink) 90%, transparent)",
 };
 const rowSubStyle: CSSProperties = { marginTop: "2px", fontSize: "12px", color: "var(--v5-ink-3)" };
+// A compute row's title is NxCodeValue, which sets the list-subtitle line height; a deposit title inherits the page's.
+const skeletonTitleStyle = computed<CSSProperties>(() => remoteReceiptKind.value === "compute"
+  ? { ...rowTitleStyle, lineHeight: "var(--ui-type-list-subtitle-lh)" }
+  : rowTitleStyle);
 function rowAmountStyle(r: Receipt): CSSProperties {
   return {
     fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
@@ -798,3 +861,20 @@ const remoteAmountStyle: CSSProperties = {
 import GlassSegments from "@/components/glass-segments.vue";
 const categoryOptions = computed(() => TAB_ORDER.map(value => ({ value, label: tabLabel(value), count: counts.value[value] || undefined })));
 </script>
+
+<style scoped>
+/* First-read placeholder rows (03 §3.4): each line keeps its loaded line's text style, so a zero-width character gives it that
+   line's height in every tier, and a still neutral bar sits on it (no shimmer). Same bars as the service list. */
+/* Kept-rows notice (03 §3.4; design rules: incomplete-read notices in the warning colour with an icon): 辅助说明 role. */
+.receipts-retained { display: flex; align-items: flex-start; gap: 8px; margin: 4px 4px 12px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.receipts-retained__icon { flex: none; margin-top: 2px; }
+.receipts-skeleton { pointer-events: none; }
+.receipts-skeleton__line { display: flex; align-items: center; }
+.receipts-skeleton__line::before { content: ""; flex: none; height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.receipts-skeleton__end .receipts-skeleton__line { justify-content: flex-end; }
+.receipts-skeleton__sample { width: 0; overflow: hidden; white-space: nowrap; visibility: hidden; }
+.receipts-skeleton__line--title::before { width: 56%; }
+.receipts-skeleton__line--sub::before { width: 36%; }
+.receipts-skeleton__line--amount::before { width: 72px; }
+.receipts-skeleton__line--date::before { width: 44px; }
+</style>

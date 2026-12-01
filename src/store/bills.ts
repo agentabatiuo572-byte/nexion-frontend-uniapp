@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { computed, ref } from "vue";
 import { mockServerId } from "./mock-id";
 import { mockServerNow } from "./server-time";
@@ -196,7 +197,11 @@ export const useBills = defineStore("bills", () => {
     let pager = ledgers.get(key);
     if (!pager) {
       const stableFilters = { ...filters };
-      pager = createWalletLedgerPager((page, cursor) => walletBillsApi.list(page, 20, { ...stableFilters, cursor }), productionBill);
+      pager = createWalletLedgerPager(
+        (page, cursor) => walletBillsApi.list(page, 20, { ...stableFilters, cursor }),
+        productionBill,
+        () => protectedReadReady(boundKey),
+      );
       ledgers.set(key, pager);
     }
     return pager;
@@ -415,7 +420,7 @@ export const useBills = defineStore("bills", () => {
 
   /** Coalesce only active reads; a later read must see newly posted financial events. */
   function refreshSummary(options: { force?: boolean } = {}): Promise<void> {
-    if (!fundsServerEnabled) return Promise.resolve();
+    if (!fundsServerEnabled || !protectedReadReady(boundKey)) return Promise.resolve();
     if (summaryFlight && !options.force) return summaryFlight;
     const expectedAccount = requestGeneration;
     const expected = ++summaryGeneration;
