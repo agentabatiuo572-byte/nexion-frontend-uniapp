@@ -27,6 +27,10 @@
           <text v-if="keepRecoveryProduct" class="checkout-keep-note">{{ keepRecoveryNotice.note }}</text>
         </NxResultHead>
       </view>
+      <!-- A trade-in the server has decided against (review T07): the result in words, no auto-check text; its one way on is the tray. -->
+      <view v-else-if="remoteTradeinRecoveryError && !settledResultReplay && tradeinRefusalView" class="checkout-page-center" role="status">
+        <NxResultHead tone="warning" icon="alert" :title="tradeinRefusalView.title" :description="tradeinRefusalView.note" />
+      </view>
       <view v-else-if="remoteTradeinRecoveryError && !settledResultReplay" class="checkout-recovery-state nx-empty--page" role="status">
         <text>{{ tradeinRecoveryText }}</text>
       </view>
@@ -58,7 +62,7 @@
           </view>
         </view>
       </view>
-      <EmptyState v-else-if="trialQuoteScreenUnavailable" kind="recoverable-error" page :title="trialReadDenialMessage || purchaseCopy.coLoadFailed" :cta-label="t.ui.reload" :cta-disabled="trialReloadCooling" :cta-busy="trialPermissionReading || freeTrial.authorityStatus === 'loading'" @cta="reloadTrialCheckout" />
+      <EmptyState v-else-if="trialQuoteScreenUnavailable" kind="recoverable-error" page title-id="checkout-trial-result" :title="trialReadDenialMessage || purchaseCopy.coLoadFailed" :cta-label="t.ui.reload" :cta-disabled="trialReloadCooling" :cta-note="trialReloadCooling ? t.ui.refreshFailed : undefined" :cta-busy="trialPermissionReading || freeTrial.authorityStatus === 'loading'" @cta="reloadTrialCheckout" />
 
       <!-- Product not found -->
       <view v-else-if="!product && !trialOriginal" class="text-center" style="padding: var(--v5-space-5)">
@@ -121,14 +125,16 @@
                 <view class="checkout-voucher-choices" role="radiogroup" :aria-label="t.promotion.voucher" :aria-describedby="voucherLockedByOrder ? 'checkout-voucher-lock' : voucherChoiceWaitText ? 'checkout-voucher-wait' : voucherDeniedText ? 'checkout-voucher-denied' : undefined">
                   <!-- Single-select rows (03 §3.5): the checked row is the one tab stop; arrows move to the other choice and select it; Space/Enter select.
                        Written out (no v-for) so the radio-group keyboard gate sees both members. -->
-                  <view class="checkout-voucher-choice" role="radio" data-automatic="true" :aria-checked="voucherAutomatic === true" :aria-disabled="!canChangeVoucher(true)" :tabindex="canChangeVoucher(true) && voucherAutomatic === true ? 0 : -1" @click="selectAutomaticVoucher(true)"
+                  <view class="checkout-voucher-choice" :class="{ 'checkout-voucher-choice--refused': voucherAutomaticRefused }" role="radio" data-automatic="true" :aria-checked="voucherAutomatic === true && !voucherAutomaticRefused" :aria-disabled="!canChangeVoucher(true)" :aria-describedby="voucherAutomaticRefused ? 'checkout-voucher-auto-why' : undefined" :tabindex="canChangeVoucher(true) && voucherAutomatic === true ? 0 : -1" @click="selectAutomaticVoucher(true)"
                     @keydown.space.stop.prevent="selectAutomaticVoucher(true)" @keydown.enter.stop.prevent="selectAutomaticVoucher(true)"
                     @keydown.down.stop.prevent="moveVoucherChoice(true)" @keydown.right.stop.prevent="moveVoucherChoice(true)" @keydown.up.stop.prevent="moveVoucherChoice(true)" @keydown.left.stop.prevent="moveVoucherChoice(true)">
                     <view class="checkout-voucher-choice__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z" /><path d="M9 9h.01" /><path d="m15 9-6 6" /><path d="M15 15h.01" /></svg></view>
-                    <text class="checkout-voucher-choice__label">{{ reviewCopy.automaticVoucher }}</text>
-                    <view class="checkout-voucher-radio" :class="{ 'checkout-voucher-radio--on': voucherAutomatic === true }" aria-hidden="true" />
+                    <!-- Refused (review V01, 03 §3.5 单选行): this row alone cannot be chosen, so it is not shown checked and its reason
+                         takes the description's place; 不用券 stays the group's tab stop. -->
+                    <view class="checkout-voucher-choice__copy"><text class="checkout-voucher-choice__label">{{ reviewCopy.automaticVoucher }}</text><text v-if="voucherAutomaticRefused" id="checkout-voucher-auto-why" class="checkout-voucher-choice__why">{{ voucherDeniedText }}</text></view>
+                    <view class="checkout-voucher-radio" :class="{ 'checkout-voucher-radio--on': voucherAutomatic === true && !voucherAutomaticRefused }" aria-hidden="true" />
                   </view>
-                  <view class="checkout-voucher-choice" role="radio" data-automatic="false" :aria-checked="voucherAutomatic === false" :aria-disabled="!canChangeVoucher(false)" :tabindex="canChangeVoucher(false) && voucherAutomatic === false ? 0 : -1" @click="selectAutomaticVoucher(false)"
+                  <view class="checkout-voucher-choice" role="radio" data-automatic="false" :aria-checked="voucherAutomatic === false" :aria-disabled="!canChangeVoucher(false)" :tabindex="canChangeVoucher(false) && (voucherAutomatic === false || voucherAutomaticRefused) ? 0 : -1" @click="selectAutomaticVoucher(false)"
                     @keydown.space.stop.prevent="selectAutomaticVoucher(false)" @keydown.enter.stop.prevent="selectAutomaticVoucher(false)"
                     @keydown.down.stop.prevent="moveVoucherChoice(false)" @keydown.right.stop.prevent="moveVoucherChoice(false)" @keydown.up.stop.prevent="moveVoucherChoice(false)" @keydown.left.stop.prevent="moveVoucherChoice(false)">
                     <view class="checkout-voucher-choice__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z" /><path d="m9.5 14.5 5-5" /><path d="m9.5 9.5 5 5" /></svg></view>
@@ -325,6 +331,10 @@
       <view v-if="!promotionRoute && (originalOrderReadDenied || originalCheckoutClosed || originalOrderNavigationFailed || pendingCreateTerms) && !paymentFlowBusy" class="checkout-sticky checkout-sticky--single nx-glass-bar">
         <NxButton v-if="originalOrderReadDenied || originalCheckoutClosed" variant="primary" :label="originalCheckoutClosed === 'missing' ? t.orders.title : t.store.coOpenOriginalOrder" @click="openClosedOriginal" />
         <NxButton v-else variant="primary" :label="originalOrderNavigationFailed ? t.store.coOpenOriginalOrder : t.store.coResubmitOrder" :disabled="!originalOrderNavigationFailed && !confirmedOrdinaryProduct" :busy="checkoutLeaving || serverOrderRecovery !== null" @click="retryOriginalCheckout" />
+      </view>
+      <!-- The decided trade-in's one way on (review T07, 04 §4.0). -->
+      <view v-if="remoteTradeinRecoveryError && !settledResultReplay && tradeinRefusalView" class="checkout-sticky checkout-sticky--single nx-glass-bar">
+        <NxButton variant="primary" :label="tradeinRefusalView.exitLabel" @click="tradeinRefusalView.exit()" />
       </view>
       <!-- No tray while the original order's external payment is under way: nothing to do here, and its USD total would read
            as the external payment's total (P4 card on the page instead). -->
@@ -1745,6 +1755,7 @@ const voucherChoiceWaitText = computed(() => {
 const voucherDeniedText = computed(() => remoteApiEnabled && !promotionRoute.value && !trialCheckoutSource.value && !trialConversionMode.value
   && !hasOriginalCheckout.value && voucher.remoteDenial
   ? geoPolicyUserMessage(voucher.remoteDenial, t.value.geoPolicy) || t.value.voucher.deniedTitle : "");
+const voucherAutomaticRefused = computed(() => !!voucherAutomaticDenial.value && !!voucherDeniedText.value);
 async function selectAutomaticVoucher(enabled:boolean):Promise<void> {
   if (!canChangeVoucher(enabled)) return;
   if (!enabled && !voucherAutomatic.value && pendingAutomaticVoucher.value) {
@@ -1850,6 +1861,17 @@ const tradeinReadDenial = computed(() => {
   const access = [tradeinCommandAccess.value?.access, remotePurchaseEligibilityAccess.value, tradeinQuoteAccess.value?.access]
     .find(value => value?.status === "denied");
   return access?.status === "denied" ? access.cause : tradeinLayerDenial.value?.cause;
+});
+// A trade-in review the server has decided (review T07): the reason in words (06 §6.1, no codes) and one exit, choosing the
+// device again when the old one cannot be traded in, else back to the store. The original key was never accepted, so nothing
+// was charged.
+const tradeinRefusalView = computed(() => {
+  const reason = tradeinReviewRefusal.value?.reason;
+  if (!reason) return null;
+  if (reason === "TRADEIN_SOURCE_NOT_ACTIVE_OR_NOT_OWNED")
+    return { title: flowCopy.value.rejectTradeinBusyTitle, note: flowCopy.value.noCharge, exitLabel: t.value.store.coBrowseOtherDevices, exit: () => void navTo("/pages/me/devices") };
+  return { title: reason === "TRADEIN_DISABLED" ? t.value.tradein.errReplaceUnavailable : flowCopy.value.rejectConditionsUnmetTitle,
+    note: flowCopy.value.noCharge, exitLabel: t.value.store.coBackToStore, exit: goStore };
 });
 const tradeinRecoveryText = computed(() => tradeinInputChanged.value ? purchaseRecoveryCopy(locale.code).changed
   : tradeinReadDenial.value ? geoPolicyUserMessage(tradeinReadDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied
@@ -6012,6 +6034,13 @@ button.checkout-policy-link::after { border:0; }
 .checkout-voucher-lock { display:flex; align-items:flex-start; gap:6px; padding:var(--v5-space-2) var(--v5-space-4) 0 64px; color:var(--v5-ink-3); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .checkout-voucher-lock__icon { flex:none; width:16px; height:16px; margin-top:2px; }
 .checkout-voucher-choice[aria-disabled="true"] { opacity:.5; pointer-events:none; }
+/* One refused row (review V01, 03 §3.5 单选行): circle and icon at 50%, title in secondary ink, the reason in its description
+   place at normal contrast; the whole-group lock above keeps every row at 50%. */
+.checkout-voucher-choice__copy { flex:1; min-width:0; display:flex; flex-direction:column; padding:var(--v5-space-2) 0; }
+.checkout-voucher-choice__why { margin-top:2px; color:var(--v5-ink-3); font:var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); overflow-wrap:break-word; }
+.checkout-voucher-choice--refused[aria-disabled="true"] { opacity:1; }
+.checkout-voucher-choice--refused .checkout-voucher-choice__icon, .checkout-voucher-choice--refused .checkout-voucher-radio { opacity:.5; }
+.checkout-voucher-choice--refused .checkout-voucher-choice__label { color:var(--v5-ink-3); }
 /* Radio per design rules: hollow 1.5px ring; selected = 2px brand ring + 12px brand dot, no checkmark. */
 .checkout-voucher-radio { width:22px; height:22px; flex:none; box-sizing:border-box; display:grid; place-items:center; border-radius:999px; border:1.5px solid var(--v5-ink-3); }
 .checkout-voucher-radio--on { border:2px solid var(--v5-brand); }

@@ -26,9 +26,11 @@
         <text class="invite-card__code-value">{{ referralCode || '—' }}</text>
         <view class="invite-card__copy nx-team-copy-code" role="button" :tabindex="referralCode ? 0 : -1" :aria-disabled="!referralCode" :aria-label="t.team.inviteShareCode" @click="copyCode" @keydown.enter.prevent="copyCode" @keydown.space.prevent="copyCode"><svg v-if="!copiedCode" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><text v-else>{{ t.team.copied }}</text></view>
       </view>
-      <view class="invite-card__actions nx-invite-actions">
-        <view class="invite-card__action nx-team-share-poster" role="button" :tabindex="referralCode ? 0 : -1" :aria-disabled="!referralCode" :aria-describedby="codeWaitText ? 'invite-card-code-wait' : undefined" :aria-label="t.share.posterTitle" @click="openPoster" @keydown.enter.prevent="openPoster" @keydown.space.prevent="openPoster"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m4 17 5-6 4 4 3-3 5 6"/></svg><text>{{ t.share.posterTitle }}</text></view>
-        <view class="invite-card__action nx-team-copy-link" role="button" :tabindex="referralCode ? 0 : -1" :aria-disabled="!referralCode" :aria-describedby="codeWaitText ? 'invite-card-code-wait' : undefined" :aria-label="t.share.copyLink" @click="copyLink" @keydown.enter.prevent="copyLink" @keydown.space.prevent="copyLink"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8"/></svg><text>{{ copiedLink ? t.team.copied : t.share.copyLink }}</text></view>
+      <!-- Two in-place actions on the tinted card (03 §3.1, P-67): text actions in the card's footer row, brand ink with their
+           icons, no fill, rim or private skin; 44px targets, 50% when grey, each described by the reason above. -->
+      <view class="invite-card__actions nx-invite-actions nx-card-footer">
+        <view class="invite-card__action nx-card-action nx-team-share-poster" role="button" :tabindex="referralCode ? 0 : -1" :aria-disabled="!referralCode" :aria-describedby="codeWaitText ? 'invite-card-code-wait' : undefined" :aria-label="t.share.posterTitle" @click="openPoster" @keydown.enter.prevent="openPoster" @keydown.space.prevent="openPoster"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m4 17 5-6 4 4 3-3 5 6"/></svg><text>{{ t.share.posterTitle }}</text></view>
+        <view class="invite-card__action nx-card-action nx-team-copy-link" role="button" :tabindex="referralCode ? 0 : -1" :aria-disabled="!referralCode" :aria-describedby="codeWaitText ? 'invite-card-code-wait' : undefined" :aria-label="t.share.copyLink" @click="copyLink" @keydown.enter.prevent="copyLink" @keydown.space.prevent="copyLink"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8"/></svg><text>{{ copiedLink ? t.team.copied : t.share.copyLink }}</text></view>
       </view>
     </view>
   </view>
@@ -190,13 +192,13 @@ onUnmounted(stopRuntimeRefresh);
 .invite-card__code-label { flex: none; font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); }
 .invite-card__code-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 17px/22px var(--font-metric); letter-spacing: 2px; }
 .invite-card__copy { flex: none; display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; color: var(--v5-brand); font: 600 12px/16px var(--font-v5); cursor: pointer; }
-.invite-card__action { position: relative; min-height: 44px; display: flex; align-items: center; justify-content: center; gap: var(--v5-space-2); border-radius: 999px; font: 500 14px/20px var(--font-v5); color: var(--v5-ink); cursor: pointer; }
-/* Two actions side by side; when their one-line labels do not both fit (uz), the row wraps and each takes the full width. */
-.invite-card__actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.invite-card__actions > .invite-card__action { flex: 1 1 0; min-width: max-content; box-sizing: border-box; padding-inline: 16px; }
-.invite-card__actions > .invite-card__action { background: linear-gradient(145deg, rgba(255,255,255,.07), transparent 40%, transparent 64%, rgba(255,255,255,.05)), color-mix(in srgb, var(--v5-ink) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--v5-ink) 8%, transparent); }
-.invite-card__actions > .invite-card__action > text { white-space: nowrap; text-align: center; }
-.invite-card__action[aria-disabled='true'],.invite-card__copy[aria-disabled='true'] { cursor: default; opacity: .5; }
+/* The footer's actions sit right with the shared gap; only the first takes the auto margin, so both stay together. The labels
+   stay on one line; when both do not fit (uz) the row wraps and the second goes under the first, still right-aligned. */
+.invite-card__actions { justify-content: flex-end; }
+.invite-card__actions > .invite-card__action { min-height: 44px; }
+.invite-card__actions > .invite-card__action + .invite-card__action { margin-left: 0; }
+.invite-card__actions > .invite-card__action > text { white-space: nowrap; }
+.invite-card__copy[aria-disabled='true'] { cursor: default; opacity: .5; }
 .invite-card [tabindex='0']:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
 .invite-card__action:active,.invite-card__copy:active,.invite-card__rules:active,.invite-card__history:active { opacity: .75; }
 </style>

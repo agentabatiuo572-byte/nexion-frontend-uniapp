@@ -34,6 +34,9 @@
           </view>
         </view>
       </view>
+      <!-- Pending payment (03 §3.5): the object and the amount on its own line replace the sentence. -->
+      <NxPayObject v-if="topConfirm.payment" :name="topConfirm.payment.name" :image="topConfirm.payment.image" :label="topConfirm.payment.label"
+        :amount="topConfirm.payment.amount" :currency="topConfirm.payment.currency" :precision="topConfirm.payment.precision" />
       <view v-if="topConfirm.note" class="nx-modal__hint">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v4" /><path d="M12 16h.01" /></svg>
         <text class="nx-modal__hint-t">{{ topConfirm.note }}</text>
@@ -106,6 +109,7 @@ import { computed } from "vue";
 import ToastHost from "@/components/toast-host.vue";
 import DeviceArt from "@/components/device-art.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
+import NxPayObject from "@/components/ui/nx-pay-object.vue";
 import NxRulesList from "@/components/ui/nx-rules-list.vue";
 import { useUI } from "@/store/ui";
 import { useT } from "@/i18n/use-t";

@@ -38,6 +38,9 @@ export interface ConfirmOptions {
   /** 03 §3.5: when the confirmed object is a device, this block stands in for the message, one row per device with its
    *  art, name, number and where it goes. */
   devices?: { name: string; code?: string; fate: string; image?: string | null }[];
+  /** 03 §3.5: when the confirmed object is a pending payment, the object (machine art and name, once) and its own amount
+   *  line (label and figure) stand in for the message. */
+  payment?: { name: string; image?: string | null; label: string; amount: string; currency: "USD" | "USDT"; precision?: 2 | 4 | 6 | "full" };
   /** One consequence line under the device block (10.2 弹层提示行: warning icon, ink text). */
   note?: string;
   /** A titled list of numbered rules under the detail rows (the withdrawal confirm carries its rules, user 2026-11-27).

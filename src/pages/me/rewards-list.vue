@@ -26,7 +26,11 @@
       <template v-else-if="cat === 'voucher'">
         <view v-if="voucherInitialLoading" :style="loadingStyle"><text>{{ t.home.networkStatUpdating }}</text></view>
         <template v-else>
-          <view v-if="voucherReadError && !available.length && !expired.length" :style="loadingStyle"><text>—</text></view>
+          <!-- A refused voucher read leaves the page nothing to show (R4/R5, review V02): one result in the middle and the page's
+               one 重新加载, busy while it reads again once (03 §3.4, §3.5.2). -->
+          <EmptyState v-if="voucherDeniedText" kind="recoverable-error" page title-id="rewards-voucher-denied" :title="voucherDeniedText"
+            :cta-label="t.ui.reload" :cta-busy="voucher.remoteStatus === 'loading'" @cta="reloadDeniedVouchers" />
+          <view v-else-if="voucherReadError && !available.length && !expired.length" :style="loadingStyle"><text>—</text></view>
           <!-- An empty voucher wallet is a definite conclusion only after its current remote read. -->
           <EmptyState v-if="voucherKnownEmpty" kind="empty-list" :title="t.empty.rewardsTitle" :desc="t.empty.rewardsDesc" />
 
@@ -142,6 +146,7 @@ import { computed, ref, watch, watchEffect, type CSSProperties } from "vue";
 import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import EmptyState from "@/components/empty-state.vue";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import PromotionRewardList from "@/components/promotion/promotion-reward-list.vue";
 import { useT } from "@/i18n/use-t";
@@ -213,6 +218,10 @@ const voucherReadError = computed(() => remoteApiEnabled && voucher.remoteStatus
 const voucherKnownEmpty = computed(() => (!remoteApiEnabled || voucher.remoteStatus === "ready")
   && available.value.length === 0 && expired.value.length === 0);
 function retryVouchers() { return voucher.refreshRemote(); }
+const voucherDeniedText = computed(() => cat.value === "voucher" && remoteApiEnabled && voucher.remoteDenial
+  ? geoPolicyUserMessage(voucher.remoteDenial, t.value.geoPolicy) || t.value.rewards.readDenied : "");
+// The manual reload is one of R4's events: one permission read, no backoff.
+function reloadDeniedVouchers() { void voucher.refreshRemote(true); }
 useAutoRecovery({ failed: () => cat.value === "voucher" && voucherReadError.value && !voucher.remoteDenial, retry: retryVouchers, retryNotBefore: voucher.retryNotBefore });
 
 // ── reward records (per-symbol, newest-first from the ledger) ──
