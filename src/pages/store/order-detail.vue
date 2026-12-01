@@ -423,6 +423,7 @@ async function refreshOrder(discoverPayment = true, recoverDenied = false, fresh
   activeRemoteOrderScope = scope;
   remoteOrderRefreshing.value = true;
   const current = () => sequence === remoteOrderRefreshSequence && isCurrentDetailScope(scope);
+  let confirmedRead = false;
   remoteOrderRead = Promise.resolve().then(async () => {
     if (!current()) return false;
     try {
@@ -436,6 +437,7 @@ async function refreshOrder(discoverPayment = true, recoverDenied = false, fresh
       const result = lookup.order && isVisibleUsdtNetwork(lookup.order.paymentMethod) ? lookup.order : null;
       orderPresentation.value = result;
       remoteOrderAsOf.value = Date.now();
+      confirmedRead = true;
       remoteOrderMissing.value = !result;
       remoteOrderReadCause.value = undefined;
       remoteOrderError.value = false;
@@ -465,10 +467,10 @@ async function refreshOrder(discoverPayment = true, recoverDenied = false, fresh
     remoteOrderRefreshing.value = false;
     activeRemoteOrderScope = null;
     remoteOrderRead = null;
-    // A cold H5 link can enter before account or runtime binding finishes. Only the
-    // read that completed in the current scope can start the explicit payment.
+    // A cold H5 link can enter before account or runtime binding finishes. Only this read,
+    // confirmed in the current scope without an error or denial, can start the explicit payment.
     if (discoverPayment && autoPayRequested.value && !pendingPaymentChecking.value && isCurrentDetailScope(scope)
-      && remoteOrderAsOf.value !== null && !remoteOrderError.value && !remoteOrderDenied.value)
+      && confirmedRead && !remoteOrderError.value && !remoteOrderDenied.value)
       void requestPendingPayment(true);
   });
   return remoteOrderRead;
