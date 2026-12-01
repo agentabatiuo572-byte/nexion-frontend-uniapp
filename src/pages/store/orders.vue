@@ -16,15 +16,18 @@
         <text :style="{ color: 'var(--v5-ink-3)', fontSize: '12px', lineHeight: '1.5' }">{{ t.store.catalogLoadingTitle }}</text>
       </view>
 
-      <view v-if="orderPanels.showSourceOutage && !orderList.length && !wholeOrdersPageUnavailable" class="mx-4 rounded-2xl" :style="remoteErrorStyle"><text style="color:var(--v5-ink-3)">—</text></view>
+      <view v-if="orderDenialMessage && !wholeOrdersPageUnavailable" class="mx-4 rounded-2xl" :style="remoteErrorStyle"><text style="color:var(--v5-ink-3)">{{ orderDenialMessage }}</text></view>
 
       <!-- An empty claim requires every order source to have loaded successfully. -->
       <EmptyState
         v-if="wholeOrdersPageUnavailable || orderPanels.mainPresentation === 'empty' && !paymentCards.length && !hasMoreOrders"
         :kind="wholeOrdersPageUnavailable ? 'recoverable-error' : 'empty-list'" :page="wholeOrdersPageUnavailable"
-        :title="wholeOrdersPageUnavailable ? t.orders.refreshFailed : t.empty.ordersTitle"
+        :title="wholeOrdersPageUnavailable ? orderDenialMessage || t.orders.refreshFailed : t.empty.ordersTitle"
         :desc="wholeOrdersPageUnavailable ? undefined : t.empty.ordersDesc"
         :cta-label="wholeOrdersPageUnavailable ? t.ui.reload : t.empty.ordersCta"
+        :cta-busy="wholeOrdersPageUnavailable && reloadBusy"
+        :cta-disabled="wholeOrdersPageUnavailable && reloadCooling"
+        :cta-note="wholeOrdersPageUnavailable && reloadCooling ? t.ui.refreshFailed : undefined"
         @cta="wholeOrdersPageUnavailable ? retryOrders() : goStore()"
       />
 
@@ -33,7 +36,7 @@
       <GlassSegments v-if="listShown" v-model="statusFilter" :options="filterOptions" layout="scroll" selection="flat" semantics="radio" :label="t.orders.filterGroupLabel" class="orders-filters mx-4">
         <template #option="{ option }"><text class="orders-filter__label">{{ option.label }}</text><text v-if="option.value === 'pending' && pendingCount > 0" class="orders-filter__badge">{{ pendingCount }}</text></template>
       </GlassSegments>
-      <text v-if="listShown && filteredCards.length === 0" class="orders-filter-empty">{{ t.orders.filterEmpty }}</text>
+      <text v-if="listShown && filteredCards.length === 0 && !hasMoreOrders" class="orders-filter-empty">{{ t.orders.filterEmpty }}</text>
       <!-- Order cards: machine art + status tag; the whole card opens the detail,
            the pending row's own button goes straight to payment. -->
       <view v-if="listShown && (filteredCards.length > 0)" class="orders-list">
@@ -116,7 +119,7 @@
           :style="loadMoreBtnStyle"
           role="button"
           tabindex="0"
-          :aria-disabled="orders.loadingMore ? 'true' : 'false'"
+          :aria-disabled="commerceMoreAllowed ? 'false' : 'true'"
           @click.stop="loadMoreOrders"
           @keydown.enter.prevent.stop="loadMoreOrders"
           @keydown.space.prevent.stop="loadMoreOrders"
@@ -141,6 +144,8 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { toast } from "@/store/ui";
 import { dateLocale, fmt } from "@/i18n/format";
@@ -158,7 +163,7 @@ import NxTag from "@/components/ui/nx-tag.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import { landFocusOnPage } from "@/composables/use-dialog-a11y";
 import ConversationSwipeRow from "@/components/support/conversation-swipe-row.vue";
-import { hasUnfinishedOrderPayment, isOrdersPurchaseRecord, isReleasedLateTrialPayment, isUnfinishedPurchaseRecord, orderPaymentDeadline, purchaseRecordPayload, refreshPendingPayments, rememberOrderPaymentBeforeHide, usePurchasePayment } from "@/store/purchase-payment";
+import { frozenOrderPayment, hasUnfinishedOrderPayment, isOrdersPurchaseRecord, isReleasedLateTrialPayment, isUnfinishedPurchaseRecord, orderPaymentDeadline, purchaseRecordPayload, refreshPendingPayments, rememberOrderPaymentBeforeHide, usePurchasePayment } from "@/store/purchase-payment";
 import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
 import { useDeviceSlotReplacementCopy } from "@/i18n/device-slot-replacement";
 import { GENESIS_MEDIA, getProductMedia } from "@/lib/product-media";
@@ -176,15 +181,13 @@ import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import { navTo, takeNavigationQuery } from "@/lib/route";
 import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
 import { remoteApiEnabled, sessionVault } from "@/api/runtime";
-import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
+import { subscribeRuntimeRevision } from "@/api/order-api";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import { useManualScrollLoadMore } from "@/composables/use-manual-scroll-load-more";
 import {
-  createRemoteOrdersRefresh,
-  isInitialOrderReadLoading,
   orderListPanels,
   orderSourceAvailability,
   remoteCommerceRequestCurrent,
@@ -231,7 +234,7 @@ const paymentCopy = computed(() => purchasePaymentCopy(locale.code));
 const slotCopy = useDeviceSlotReplacementCopy();
 type PaymentRow = ReturnType<typeof payment.records>[number];
 type PaymentCard = { kind: "payment"; key: string; row: PaymentRow; title: string; tag: string; tone: "success" | "warning"; sku?: string; imageUrl?: string; orderNo?: string; kindLabel: string; method: string; startedAt?: number; amount: { value: string | number | null; currency: "USD" | "USDT" } };
-const paymentRecords = computed(() => payment.records());
+const paymentRecords = computed(() => payment.records().filter(row => !frozenOrderPayment(row.kind, app.accountKey)));
 const paymentCards = computed<PaymentCard[]>(() => paymentRecords.value.flatMap((row): PaymentCard[] => {
   const releasedLateTrial = isReleasedLateTrialPayment(row);
   if (!isOrdersPurchaseRecord(row) || (!releasedLateTrial && !isUnfinishedPurchaseRecord(row))) return [];
@@ -279,14 +282,18 @@ const hasMoreOrders = computed(() => remoteApiEnabled && Boolean(orders.nextCurs
 // A next page can still provide orders even if every card on the current page was hidden.
 const listShown = computed(() => orderPanels.value.mainPresentation === "list"
   || orderPanels.value.mainPresentation !== "loading" && (paymentCards.value.length > 0 || hasMoreOrders.value));
-function openPaymentCard(card: PaymentCard) { void payment.resume(card.row); }
+function openPaymentCard(card: PaymentCard) {
+  if (card.row.kind === "ORDER_PAY" && (!commercePaymentAllowed.value
+    || (card.orderNo && orders.failedOrderReadbacks.has(card.orderNo)))) return;
+  void payment.resume(card.row);
+}
 const pendingCount = computed(() => orderList.value.filter(order => orderCategory(order) === "pending").length
   + paymentCards.value.filter(card => cardCategory(card) === "pending").length);
 const swipeOpenId = ref("");
 const deleteTarget = ref<OrderListItem | null>(null);
 const hidingOrderId = ref("");
 function swipeable(order: OrderListItem): boolean {
-  return remoteApiEnabled && order.kind === "commerce" && order.status === "expired" && order.id !== hidingOrderId.value
+  return remoteApiEnabled && !orders.remoteListDenied && order.kind === "commerce" && order.status === "expired" && order.id !== hidingOrderId.value
     && !hasUnfinishedOrderPayment(app.accountKey, order.id);
 }
 async function confirmDeleteExpired() {
@@ -303,7 +310,7 @@ async function confirmDeleteExpired() {
   const hidden = await orders.hideExpiredOrder(order.id);
   if (epoch !== app.accountBindingEpoch) return;
   hidingOrderId.value = "";
-  if (!hidden) toast.error(t.value.security.opFailed);
+  if (!hidden && !orders.remoteListDenied) toast.error(t.value.security.opFailed);
   // The swipe action that opened the dialog is gone either way (03 §3.5): focus the card now in its place (the next one,
   // or the one before when it was last), or the same card when it stays; the page title when no card is left.
   const target = hidden ? commerceIds[at + 1] ?? commerceIds[at - 1] : order.id;
@@ -323,27 +330,49 @@ function pendingCloseMinutes(order: OrderListItem): number | null {
   return left > 0 ? Math.ceil(left / 60000) : null;
 }
 const filterOptions = computed(() => ORDER_FILTERS.map(value => ({ value, label: t.value.orders.filters[value] })));
-const remoteOrdersRefreshing = ref(remoteApiEnabled);
-const remoteOrdersResolved = ref(false);
-const commerceOrdersUnavailable = ref(false);
-const genesisOrdersUnavailable = ref(false);
-const remoteOrderAvailability = computed(() => orderSourceAvailability({
-  commerce: !commerceOrdersUnavailable.value && !orders.remoteListDenied,
-  genesis: !genesisOrdersUnavailable.value,
-}));
+const commercePaymentAllowed = computed(() => !remoteApiEnabled || (
+  orders.remoteListAsOf !== null && !orders.remoteListError && !orders.remoteListDenied && !orders.remoteListLoading));
+const orderDenialMessage = computed(() => {
+  const cause = orders.remoteListDenial || genesis.orderDenial;
+  return cause ? geoPolicyUserMessage(cause, t.value.geoPolicy) || t.value.rewards.readDenied : "";
+});
+const remoteOrdersRefreshing = computed(() => orders.remoteListLoading || genesis.orderLoading);
+const remoteOrderAvailability = computed(() => remoteApiEnabled ? orderSourceAvailability({
+  commerce: orders.remoteListAsOf !== null,
+  genesis: genesis.orderAsOf !== null,
+}) : "ready");
 const orderPanels = computed(() => orderListPanels({
-  loading: isInitialOrderReadLoading({
-    loading: remoteOrdersRefreshing.value,
-    hasResolved: remoteOrdersResolved.value,
-  }),
+  loading: remoteApiEnabled && !orders.remoteListError && !genesis.orderError && !orderDenialMessage.value
+    && (orders.remoteListAsOf === null || genesis.orderAsOf === null)
+    && (!remoteSessionReady.value || remoteOrdersRefreshing.value),
   availability: remoteOrderAvailability.value,
   orderCount: orderList.value.length,
 }));
 const wholeOrdersPageUnavailable = computed(() => orderPanels.value.showSourceOutage
   && !orderList.value.length && !paymentCards.value.length && !hasMoreOrders.value);
-const ordersReadFailed = ref(false);
-let refreshEpoch = 0;
-const ordersPageActive = ref(true);
+const ordersPageActive = ref(false);
+const readReady = () => remoteApiEnabled && remoteSessionReady.value && ordersPageActive.value && foregroundReadAllowed();
+const needsCommerce = () => orders.remoteListAsOf === null;
+const needsGenesis = () => genesis.orderAsOf === null;
+const reloadCooling = computed(() => {
+  void nowSeconds.value;
+  const deadlines = [needsCommerce() ? orders.listRetryNotBefore() : Infinity,
+    needsGenesis() ? genesis.orderRetryNotBefore() : Infinity];
+  return Math.min(...deadlines) > Date.now();
+});
+const reloadBusy = computed(() => remoteOrdersRefreshing.value);
+const commerceMoreAllowed = computed(() => {
+  void nowSeconds.value;
+  return readReady() && !!orders.nextCursor && !orders.remoteListDenied && !orders.remoteListLoading
+    && !orders.loadingMore && Date.now() >= orders.moreRetryNotBefore();
+});
+let releaseActiveRefresh = () => {};
+let visit = 0;
+watch(() => orders.remoteListDenied, denied => {
+  if (!denied) return;
+  deleteTarget.value = null;
+  swipeOpenId.value = "";
+}, { flush: "sync" });
 const ordersEntryRead = useMeEntryRead(() => ordersPageActive.value);
 const entrySeen = useMeEntrySeen();
 // The server reconciles historical transfers separately, without a fixed
@@ -374,122 +403,113 @@ useVisibleInterval(() => {
     () => ordersPageActive.value && watchesPayments(),
     row => orderPaymentReadKeys.value.has(row.commandKey), true));
 }, 15000, watchesPayments);
-async function refreshOrders() {
-  if (!remoteApiEnabled || !remoteSessionReady.value) return;
-  const request = { accountKey: app.accountKey, epoch: app.accountBindingEpoch };
-  const runtime = captureRuntimeRevision();
-  const currentRefresh = ++refreshEpoch;
-  const current = () => ordersPageActive.value && currentRefresh === refreshEpoch && isCurrentRuntimeRevision(runtime) && remoteCommerceRequestCurrent(request, {
-    accountKey: app.accountKey,
-    epoch: app.accountBindingEpoch,
-  });
-  ordersReadFailed.value = false;
-  remoteOrdersRefreshing.value = true;
-  // Keep the previous source outcome during recovery. A new first read must
-  // not present an empty list as a confirmed result.
-  if (!remoteOrdersResolved.value) {
-    commerceOrdersUnavailable.value = false;
-    genesisOrdersUnavailable.value = false;
-  }
+async function readCommerce(recoverDenied = false) {
+  if (!readReady()) return false;
   const seenRead = ordersEntryRead.capture("orders");
-  const firstPage = orders.refreshRemote();
-  const outcome = await createRemoteOrdersRefresh({
-    commerce: () => firstPage,
-    genesis: () => genesis.syncRemote(),
-    // BUG 174: Genesis 订单行来自**账号投影** (GET /api/genesis/account),
-    // 不是资格判定。资格不可用(Genesis 未开放)时账号投影照常可读,
-    // 订单源必须判「已读」;只有账号投影真的读失败才算这一源不可用 ——
-    // 这样重试成功后错误能真正消失,而不是被资格状态永久钉住。
-    genesisAccountUnavailable: () => genesis.remoteAccountReadState !== "ready",
-    isCurrent: current,
-  })();
-  if (outcome.availability === "stale") return;
-  ordersReadFailed.value = outcome.commerceUnavailable || outcome.genesisUnavailable;
-  commerceOrdersUnavailable.value = outcome.commerceUnavailable;
-  genesisOrdersUnavailable.value = outcome.genesisUnavailable;
-  remoteOrdersResolved.value = true;
-  remoteOrdersRefreshing.value = false;
-  await nextTick();
-  const shownPage = outcome.commerceUnavailable ? null : await firstPage;
-  if (current() && seenRead.current() && shownPage?.isCurrent()) {
-    entrySeen.record("orders", latestMeOrders(shownPage.visible), seenRead.scope, true);
+  const firstPage = await orders.refreshRemote({ recoverDenied });
+  if (!firstPage?.isCurrent() || !seenRead.current()) return false;
+  entrySeen.record("orders", latestMeOrders(firstPage.visible), seenRead.scope, true);
+  return true;
+}
+
+const commerceRecovery = useAutoRecovery({
+  active: () => ordersPageActive.value && remoteSessionReady.value,
+  failed: () => orders.remoteListFailed,
+  retry: readCommerce,
+  retryNotBefore: orders.listRetryNotBefore,
+  pullManagedByPage: true,
+  eventRead: true,
+});
+const genesisRecovery = useAutoRecovery({
+  active: () => ordersPageActive.value && remoteSessionReady.value,
+  failed: () => genesis.orderFailed,
+  retry: () => genesis.refreshOrders(),
+  retryNotBefore: genesis.orderRetryNotBefore,
+  pullManagedByPage: true,
+  eventRead: true,
+});
+function readOrdinaryOrders() {
+  if (!readReady()) return;
+  if (!orders.remoteListFailed && !orders.remoteListDenied) void readCommerce().catch(() => {});
+  if (!genesis.orderFailed && !genesis.orderDenial) void genesis.refreshOrders().catch(() => {});
+}
+
+async function refreshOrders(explicitPull: boolean) {
+  if (!readReady()) return;
+  const activeVisit = visit;
+  const request = { accountKey: app.accountKey, epoch: app.accountBindingEpoch };
+  const current = () => ordersPageActive.value && activeVisit === visit && remoteCommerceRequestCurrent(request, {
+    accountKey: app.accountKey, epoch: app.accountBindingEpoch,
+  });
+  const results = await Promise.allSettled([
+    explicitPull || needsCommerce() ? orders.remoteListFailed ? commerceRecovery.retry() : readCommerce(true) : true,
+    explicitPull || needsGenesis() ? genesis.orderFailed ? genesisRecovery.retry() : genesis.refreshOrders(true) : true,
+  ]);
+  if (explicitPull && current() && (orders.remoteListDenial || orders.remoteListError || genesis.orderDenial || genesis.orderError
+    || results.some(result => result.status === "rejected" || !result.value))) {
+    throw new Error("ORDER_PAGE_PULL_UNAVAILABLE");
   }
 }
-const { retry: retryFailedOrderRead } = useAutoRecovery({
-  failed: () => remoteApiEnabled && !remoteOrdersRefreshing.value && (ordersReadFailed.value || orders.failedOrderReadbacks.size > 0),
-  retry: () => ordersReadFailed.value ? refreshOrders() : orders.retryOrderReadbacks(() => ordersPageActive.value && foregroundReadAllowed()),
-  retryNotBefore: () => Math.max(orders.listRetryNotBefore(), genesis.accountRetryNotBefore()),
-});
+
 function retryOrders() {
-  // A rejected page clears its cursor. An explicit reload starts at the first page.
-  return orders.remoteListDenied && !ordersReadFailed.value ? refreshOrders() : retryFailedOrderRead();
+  if (!reloadCooling.value && !reloadBusy.value) void refreshOrders(false);
 }
 async function loadMoreOrders() {
-  if (orders.loadingMore || !orders.nextCursor) return;
+  if (!commerceMoreAllowed.value || Date.now() < orders.moreRetryNotBefore()) return;
+  const activeVisit = visit;
   const request = { accountKey: app.accountKey, epoch: app.accountBindingEpoch };
-  const requestedRefresh = refreshEpoch;
-  const current = () => ordersPageActive.value && requestedRefresh === refreshEpoch && remoteCommerceRequestCurrent(request, {
-    accountKey: app.accountKey,
-    epoch: app.accountBindingEpoch,
-  });
   try {
     await orders.loadMoreRemote();
-    if (!current()) return;
-    commerceOrdersUnavailable.value = false;
   } catch {
-    if (!current()) return;
-    toast.error(t.value.orders.refreshFailed);
-    commerceOrdersUnavailable.value = true;
+    if (ordersPageActive.value && activeVisit === visit && !orders.remoteListDenied && remoteCommerceRequestCurrent(request, {
+      accountKey: app.accountKey, epoch: app.accountBindingEpoch,
+    })) toast.error(t.value.orders.refreshFailed);
   }
 }
 const scrollAnchor = ref<unknown>(null);
 const scrollPager = useManualScrollLoadMore(scrollAnchor, {
-  enabled: () => remoteApiEnabled && remoteSessionReady.value && ordersPageActive.value && !commerceOrdersUnavailable.value,
+  enabled: () => commerceMoreAllowed.value,
   hasMore: () => Boolean(orders.nextCursor),
   loading: () => remoteOrdersRefreshing.value || orders.loadingMore,
   loadMore: loadMoreOrders,
 });
 onShow(() => {
   ordersPageActive.value = true;
+  visit += 1;
+  releaseActiveRefresh();
+  releaseActiveRefresh = registerActivePageRefresh(() => refreshOrders(true));
   preserveOrdersOriginInH5();
-  void refreshOrders();
+  readOrdinaryOrders();
 });
-onHide(() => {
+function leaveOrders() {
   ordersPageActive.value = false;
-  refreshEpoch += 1;
-  remoteOrdersRefreshing.value = false;
-});
+  visit += 1;
+  releaseActiveRefresh();
+}
+onHide(leaveOrders);
 onUnmounted(() => {
-  ordersPageActive.value = false;
-  refreshEpoch += 1;
+  leaveOrders();
   unsubscribeRuntimeRevision();
 });
 watch(() => app.accountBindingEpoch, () => {
   deleteTarget.value = null;
   swipeOpenId.value = "";
   hidingOrderId.value = "";
-  remoteOrdersResolved.value = false;
-  if (ordersPageActive.value) void refreshOrders();
+  readOrdinaryOrders();
 });
-// onShow can land before the cookie restore binds the account. The deferred
-// read starts here instead, so the page never settles on an account-state error.
 watch(remoteSessionReady, (ready, wasReady) => {
-  if (ready && !wasReady && ordersPageActive.value) void refreshOrders();
+  if (ready && !wasReady) readOrdinaryOrders();
 });
-
-// A catalog response supersedes in-flight reads, while confirmed rows for the
-// same account stay visible until the replacement list arrives.
-let runtimeRefreshQueued = false;
-const unsubscribeRuntimeRevision = subscribeRuntimeRevision((_scope, reason) => {
-  if (!remoteApiEnabled) return;
-  refreshEpoch += 1;
-  if (reason === "authority" || !orderList.value.length) remoteOrdersResolved.value = false;
-  remoteOrdersRefreshing.value = ordersPageActive.value;
-  if (!ordersPageActive.value || runtimeRefreshQueued) return;
-  runtimeRefreshQueued = true;
-  void Promise.resolve().then(() => {
-    runtimeRefreshQueued = false;
-    if (ordersPageActive.value) void refreshOrders();
+watch(foregroundReadAllowed, allowed => {
+  if (!allowed || !readReady()) return;
+  if (orders.remoteListDenied) void readCommerce(true).catch(() => {});
+  else if (!orders.remoteListAsOf && !orders.remoteListFailed) void readCommerce().catch(() => {});
+  if (genesis.orderDenial) void genesis.refreshOrders(true).catch(() => {});
+  else if (!genesis.orderAsOf && !genesis.orderFailed) void genesis.refreshOrders().catch(() => {});
+});
+const unsubscribeRuntimeRevision = subscribeRuntimeRevision(() => {
+  void nextTick(() => {
+    if (readReady() && !orders.remoteListDenied && !orders.remoteListFailed) void readCommerce().catch(() => {});
   });
 });
 
@@ -582,6 +602,7 @@ function goOrder(order: OrderListItem) {
   navTo(order.kind === "genesis" ? "/pages/genesis/holder" : `/pages/store/order-detail?id=${encodeURIComponent(order.id)}&from=${ordersBackHref.value === "/me" ? "me" : "store"}`);
 }
 function goOrderPayment(order: OrderListItem) {
+  if (!commercePaymentAllowed.value || orders.failedOrderReadbacks.has(order.id)) return;
   navTo(`/pages/store/order-detail?id=${encodeURIComponent(order.id)}&from=${ordersBackHref.value === "/me" ? "me" : "store"}&pay=1`);
 }
 
