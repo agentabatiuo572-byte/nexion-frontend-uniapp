@@ -148,7 +148,7 @@
               <text :style="feedLabelStyle">{{ t.genesisHolder.post.feedLabel }}</text>
             </view>
             <view :style="feedListStyle">
-              <view v-if="emissionFeed.length === 0" class="flex items-center" :style="feedRowStyle(true)">
+              <view v-if="emissionFeedConfirmedEmpty" class="flex items-center" :style="feedRowStyle(true)">
                 <text class="flex-1 min-w-0" style="color: var(--v5-ink-3); font-size: 12px">{{ t.genesisHolder.post.noEmissions }}</text>
                 <text class="tabular-nums" :style="feedAmtStyle">—</text>
               </view>
@@ -391,6 +391,8 @@ const lockedText = computed(() => remoteApiEnabled
   : formatAmount(snap.value.lockedNEX));
 const emissionUnit = computed(() => remoteApiEnabled ? "USDT" : "UVT");
 const refUsdText = computed(() => formatAmount(snap.value.emittedNEX * NEX_REF_USDT));
+const emissionFeedConfirmedEmpty = computed(() => emissionFeed.value.length === 0
+  && (!remoteApiEnabled || (genesis.emissionAsOf !== null && !genesis.emissionPage.cursor)));
 const emissionFeed = computed(() => {
   if (remoteApiEnabled) {
     return genesis.remoteEmissions.map((entry) => ({

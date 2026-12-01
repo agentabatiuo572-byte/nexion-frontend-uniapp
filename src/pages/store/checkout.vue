@@ -345,7 +345,7 @@
       <NxNoticeDialog :open="cancelBlockedOpen" icon="clock" :title="t.orders.cancelBlockedTitle" :body="t.orders.cancelBlockedBody"
         :primary="t.orders.paymentInProgressContinue" :secondary="t.orders.cancelBlockedOk" @primary="resumeBlockedPayment" @secondary="cancelBlockedOpen = false" />
     </template>
-    <NxSheet :open="checkoutLeaveError !== ''" :title="flowCopy.cancelFailed" @close="!checkoutLeaving && (checkoutLeaveError = '')"><view class="checkout-exit-error"><text>{{ checkoutLeaveError }}</text><NxButton :label="t.ui.retry" :busy="checkoutLeaving" @click="cancelCheckout(checkoutLeaveRetry)" /></view></NxSheet>
+    <NxSheet :open="!originalOrderReadDenied && checkoutLeaveError !== ''" :title="flowCopy.cancelFailed" @close="!checkoutLeaving && (checkoutLeaveError = '')"><view class="checkout-exit-error"><text>{{ checkoutLeaveError }}</text><NxButton :label="t.ui.retry" :busy="checkoutLeaving" @click="cancelCheckout(checkoutLeaveRetry)" /></view></NxSheet>
     <NxSheet :open="paymentBlocked !== ''" :title="flowCopy.cannotPay" @close="!checkoutLeaving && (paymentBlocked = '')"><view class="checkout-exit-error"><text>{{ paymentBlocked }}</text><NxButton :label="flowCopy.cancelOrder" :busy="checkoutLeaving" @click="cancelCheckout('cancel')" /></view></NxSheet>
   </AppChassis>
 </template>
@@ -3393,12 +3393,13 @@ async function cancelCheckout(intent: CheckoutLeaveIntent) {
     createdCheckoutOrder.value = null;
     leaveCheckout();
   } catch {
+    if (!isCurrentCheckoutRoute(scope) || originalOrderReadDenied.value) return;
     leaveError = t.value.orders.resultReadback;
     checkoutLeaveRetry = intent;
   } finally {
     // Hiding invalidates route writes, but must still release this attempt's UI.
     if (attempt === checkoutLeaveAttempt) {
-      if (isCurrentCheckoutRoute(scope)) {
+      if (isCurrentCheckoutRoute(scope) && !originalOrderReadDenied.value) {
         paymentBlocked.value = '';
         checkoutLeaveError.value = leaveError;
       }
@@ -4276,7 +4277,7 @@ async function recoverDeniedCheckoutOrder() {
     || !isTopCheckoutPage() || !foregroundReadAllowed()) return;
   const promotion = promotionCheckout.value;
   const scope = captureCheckoutRoute();
-  const promotionOrder = promotion?.originalOrderNo;
+  const promotionRecoveryTarget = promotion?.orderRecoveryTarget;
   const paidOrder = settledResultReplay.value ? orderId.value : null;
   const knownOrder = createdCheckoutOrder.value?.orderNo;
   if (promotionRoute.value && !promotion) return;
@@ -4286,10 +4287,10 @@ async function recoverDeniedCheckoutOrder() {
     const pointer = !promotionRoute.value && !paidOrder && !knownOrder
       ? pendingCreatePointer.value ?? readCheckoutOrderPointer(scope.accountKey, scope.productNo)
       : null;
-    if (promotionRoute.value && promotion && promotionOrder) {
+    if (promotionRoute.value && promotion && promotionRecoveryTarget) {
       const first = await orders.refreshRemote({ recoverDenied: true });
       if (first?.isCurrent() && promotionCheckout.value === promotion && isCurrentCheckoutRoute(scope)) {
-        promotion.resumeOrderAfterPermission(promotionOrder);
+        await promotion.resumeOrderAfterPermission(promotionRecoveryTarget, first);
       }
     } else if (paidOrder) {
       await refreshCheckoutResult(orders.remoteListDenied);
@@ -4430,7 +4431,6 @@ function pauseForegroundCheckout() {
 
 function refreshForegroundCheckout() {
   if (!remoteApiEnabled || !pageVisible || !pageAlive || !foregroundReadAllowed()) return;
-  if (checkoutPermissionPending || checkoutPermissionReading || orders.remoteListDenied) return;
   const wait = FOREGROUND_CHECKOUT_INTERVAL - (Date.now() - foregroundReadAt);
   if (wait > 0) {
     foregroundReadTimer ??= setTimeout(() => {
@@ -4488,7 +4488,7 @@ async function refreshForegroundOrdinaryCheckout() {
 
   const knownOrder = createdCheckoutOrder.value?.orderNo;
   if (knownOrder) {
-    if (!orders.remoteListDenied && failedKnownOrderNo.value) return;
+    if (orders.remoteListDenied || checkoutPermissionPending || checkoutPermissionReading || failedKnownOrderNo.value) return;
     return refreshKnownCheckoutOrder(scope, knownOrder);
   }
   // Register the original with the checkout host; only its recovery reads the intent.

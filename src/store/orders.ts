@@ -169,6 +169,7 @@ export interface RemoteOrderFirstPage {
 }
 
 type ReadOptions = { recoverDenied?: boolean; fresh?: boolean };
+type LookupOptions = ReadOptions & { firstPage?: RemoteOrderFirstPage };
 
 export const useOrders = defineStore("orders", () => {
   // 账号维度。boot 期落 "default";账号确定后由 lib/account-scope 的
@@ -462,9 +463,9 @@ export const useOrders = defineStore("orders", () => {
 
   /** A null lookup was invalidated or incomplete. Only a current, exhausted lookup confirms absence. */
   type OrderLookup = { order: Order | undefined; isCurrent: () => boolean } | null;
-  function lookupRemoteOrder(id: string, options: ReadOptions = {}): Promise<OrderLookup> {
+  function lookupRemoteOrder(id: string, options: LookupOptions = {}): Promise<OrderLookup> {
     const inFlight = orderLookups.get(id);
-    if (inFlight && !options.fresh) return inFlight;
+    if (inFlight && !options.fresh && !options.firstPage) return inFlight;
     const read = readOrder(id, options).finally(() => {
       if (orderLookups.get(id) === read) orderLookups.delete(id);
     });
@@ -472,10 +473,10 @@ export const useOrders = defineStore("orders", () => {
     return read;
   }
 
-  async function readOrder(id: string, options: ReadOptions): Promise<OrderLookup> {
+  async function readOrder(id: string, options: LookupOptions): Promise<OrderLookup> {
     if (!remoteApiEnabled) return { order: getById(id), isCurrent: () => true };
-    if (Date.now() < (remoteListDenied.value ? listRetryNotBefore() : lookupRetryNotBefore(id))) return null;
-    const first = await refreshRemote(options);
+    if (!options.firstPage && Date.now() < (remoteListDenied.value ? listRetryNotBefore() : lookupRetryNotBefore(id))) return null;
+    const first = options.firstPage ?? await refreshRemote(options);
     if (!first?.isCurrent()) return null;
     const { isCurrent } = first;
     let order = first.orders.find(row => row.id === id);
@@ -508,7 +509,7 @@ export const useOrders = defineStore("orders", () => {
     return { order, isCurrent };
   }
 
-  async function ensureRemoteOrder(id: string, options?: ReadOptions): Promise<Order | undefined> {
+  async function ensureRemoteOrder(id: string, options?: LookupOptions): Promise<Order | undefined> {
     return (await lookupRemoteOrder(id, options))?.order;
   }
 
