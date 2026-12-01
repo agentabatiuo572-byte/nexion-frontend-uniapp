@@ -45,18 +45,18 @@
             <!-- The card keeps its look; the radio is the row inside it, and 「还差 X · 去充值」 is the radio's sibling with its
                  own focus and 44px target, so activating it never selects the wallet (03 §3.5 单选行). -->
             <view class="pp-opt" :class="{ on: s.method === 'WALLET' }" @click="payment.choose('WALLET')">
-              <view class="pp-opt__row" role="radio" :tabindex="s.method === 'WALLET' ? 0 : -1" :aria-checked="s.method === 'WALLET'" @keydown.enter.prevent="payment.choose('WALLET')">
+              <view class="pp-opt__row" role="radio" :tabindex="s.method === 'WALLET' ? 0 : -1" :aria-checked="s.method === 'WALLET'" :aria-disabled="!walletAllowed" @keydown.enter.prevent="payment.choose('WALLET')">
                 <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /></svg></view>
                 <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.wallet }}</text><text class="pp-opt__h">{{ !balanceKnown ? (payment.available('HDPAY_BANK') || usdtAvailable ? copy.walletUnavailable : copy.walletUnread) : app.user.usdtBalance < 0 ? fill(copy.walletDebt, { amt: walletAmount(-app.user.usdtBalance) }) : fill(copy.walletAvailable, { amt: walletAmount(app.user.usdtBalance) }) }}</text></view>
                 <view class="pp-radio" aria-hidden="true" />
               </view>
               <view v-if="shortfall > 0" class="pp-short" @click.stop>
                 <text class="pp-short__t">{{ fill(copy.short, { amt: walletAmount(shortfall) }) }}</text>
-                <NxButton :label="copy.topup" variant="text" size="small" icon="arrow-right" @click="payment.topup(shortfall)" />
+                <NxButton :label="copy.topup" variant="text" size="small" icon="arrow-right" :disabled="!walletAllowed" @click="payment.topup(shortfall)" />
               </view>
             </view>
             <!-- Unconfigured channels are hidden, never shown as unavailable. -->
-            <view v-if="payment.available('HDPAY_BANK')" class="pp-opt" role="radio" :tabindex="s.method === 'HDPAY_BANK' ? 0 : -1" aria-checked="false" @click="payment.choose('HDPAY_BANK')" @keydown.enter.prevent="payment.choose('HDPAY_BANK')">
+            <view v-if="payment.available('HDPAY_BANK')" class="pp-opt" role="radio" :tabindex="s.method === 'HDPAY_BANK' ? 0 : -1" aria-checked="false" :aria-disabled="!payment.canOperate('quote', 'HDPAY_BANK')" @click="payment.choose('HDPAY_BANK')" @keydown.enter.prevent="payment.choose('HDPAY_BANK')">
               <view class="pp-opt__row">
                 <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2" /><path d="M2 10h20" /></svg></view>
                 <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.bank }}</text><text class="pp-opt__h">{{ copy.bankHint }}</text></view>
@@ -77,7 +77,7 @@
           <text class="pp-label">{{ copy.networkLabel }}</text>
           <view class="pp-tabs" role="radiogroup" :aria-label="copy.networkLabel" @keydown.right.prevent="moveFocus(1, true)" @keydown.down.prevent="moveFocus(1, true)" @keydown.left.prevent="moveFocus(-1, true)" @keydown.up.prevent="moveFocus(-1, true)">
             <view v-for="tab in networks" :key="tab.id" class="pp-tab" :class="{ on: s.method === tab.id }" role="radio" :tabindex="!s.originalRecovery && s.method === tab.id ? 0 : -1"
-              :aria-disabled="!!s.originalRecovery" :aria-checked="s.method === tab.id" @click="pickNetwork(tab.id)" @keydown.enter.prevent="pickNetwork(tab.id)">
+              :aria-disabled="!!s.originalRecovery || !payment.canOperate('quote', tab.id)" :aria-checked="s.method === tab.id" @click="pickNetwork(tab.id)" @keydown.enter.prevent="pickNetwork(tab.id)">
               <view class="pp-opt__tx"><text class="pp-tab__a">{{ tab.title }}</text><text class="pp-tab__b">{{ tab.chain }}</text></view><view class="pp-radio" aria-hidden="true" />
             </view>
           </view>
@@ -100,13 +100,13 @@
           <CheckoutAmount class="pp-total__v" :value="orderTopupNet ? payment.topupAmount() : s.step === 'methods' ? s.amount : s.quote?.totalUsdt ?? null" :currency="s.step === 'bank' ? 'USD' : 'USDT'" :precision="orderTopupNet ? 'full' : s.step === 'methods' ? walletQuotePrecision : 2" />
         </view>
         <!-- An ordinary order's USDT goes to the balance first: no quote, fees or confirmation here (plan C.4). -->
-        <text v-if="orderTopupNet" class="pp-note">{{ s.kind === 'ORDER_PAY' ? copy.topupNetNote : copy.topupNetNotePurchase }}</text>
+        <text v-if="orderTopupNet" class="pp-note">{{ topupBlocked ? copy.walletUnread : s.kind === 'ORDER_PAY' ? copy.topupNetNote : copy.topupNetNotePurchase }}</text>
         <template v-else-if="s.step !== 'methods'">
           <text class="pp-note">{{ s.step === 'bank' ? copy.bankNote : s.method === 'CREGIS_USDT_TRC20' ? copy.gasTrc20 : s.method === 'CREGIS_USDT_ERC20' ? copy.gasErc20 : copy.gasBep20 }}</text>
           <view v-if="s.originalRecovery || s.quote || s.loading || s.retrying" class="pp-auto" role="status"><view class="pp-auto__dot" :class="{ 'is-retry': s.retrying && !s.originalRecovery }" aria-hidden="true" /><text>{{ quoteStatus }}</text></view>
         </template>
-        <NxButton v-if="orderTopupNet" class="pp-cta" :label="copy.topup" variant="primary" :busy="s.loading" :disabled="!payment.available(s.method) || !!s.originalRecovery" @click="payment.goTopup()" />
-        <NxButton v-else class="pp-cta" :label="s.step === 'methods' ? copy.confirm : copy.go" variant="primary" :busy="s.busy" :disabled="!!s.originalRecovery || (s.step === 'methods' ? !walletEnough : !s.quote || s.loading)" @click="s.step === 'methods' ? payment.confirm() : payment.proceed()" />
+        <NxButton v-if="orderTopupNet" class="pp-cta" :label="copy.topup" variant="primary" :busy="s.loading" :disabled="!payment.available(s.method) || topupBlocked || !!s.originalRecovery" @click="payment.goTopup()" />
+        <NxButton v-else class="pp-cta" :label="s.step === 'methods' ? copy.confirm : copy.go" variant="primary" :busy="s.busy" :disabled="!payment.canOperate('submit') || !!s.originalRecovery || (s.step === 'methods' ? !walletEnough : !s.quote || s.loading)" @click="s.step === 'methods' ? payment.confirm() : payment.proceed()" />
       </view>
     </view>
   </view>
@@ -146,7 +146,7 @@
         <text class="pp-hero__lab">{{ conclusion ? copy.total : copy.payable }}</text>
         <view class="pp-hero__row">
           <CheckoutAmount class="pp-hero__amt" :value="fees?.totalUsdt ?? null" :currency="isBank ? 'USD' : 'USDT'" />
-          <view v-if="!isBank && !conclusion && fees" class="pp-copy pp-copy--plain" role="button" tabindex="0" :aria-label="copy.copyAmount" @click="copyAmount" @keydown.enter.prevent="copyAmount">
+          <view v-if="!isBank && !conclusion && fees" class="pp-copy pp-copy--plain" role="button" tabindex="0" :aria-disabled="!intentAllowed" :aria-label="copy.copyAmount" @click="copyAmount" @keydown.enter.prevent="copyAmount">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>
           </view>
         </view>
@@ -196,7 +196,7 @@
     </view>
     <!-- The page's main action sits in the thumb zone (DS-30). -->
     <view v-if="!received && (s.canResubmit || (isBank && cashierUrl)) && !conclusion" class="pp-bar nx-glass-bar">
-      <NxButton v-if="s.canResubmit" class="pp-reopen" :label="copy.retryPay" variant="primary" :busy="s.busy" :disabled="s.reading" @click="payment.retryOriginal" />
+      <NxButton v-if="s.canResubmit" class="pp-reopen" :label="copy.retryPay" variant="primary" :busy="s.busy" :disabled="s.reading || !intentAllowed" @click="payment.retryOriginal" />
       <NxButton v-else class="pp-reopen" :label="copy.reopen" variant="primary" :disabled="!ready" @click="payment.openCashier" />
     </view>
     <view v-if="received" class="pp-bar pp-bar--done nx-glass-bar">
@@ -266,7 +266,7 @@ import NxTag from '@/components/ui/nx-tag.vue';
 import NxCodeValue from '@/components/ui/nx-code-value.vue';
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
 import DeviceStatusBar from '@/components/device/device-status-bar.vue';
-import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, frozenOrderPayment, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
+import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, originalPurchaseReadDenied, recoverOriginalPurchaseRead, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
 import { appDeviceOffline, appReadOnline, foregroundReadAllowed } from '@/lib/foreground-read';
 import { useApp } from '@/store/app';
 import { useLocaleStore } from '@/store/locale';
@@ -296,7 +296,7 @@ const active = ref(true);
 const copy = computed(() => purchasePaymentCopy(locale.code));
 const t = useT();
 const retryMessage = computed(() => s.retryNotice ? checkoutFlowCopy(locale.code)[s.retryNotice] : '');
-const unsettled = computed(() => payment.pending().filter(row => !frozenOrderPayment(row.kind, app.accountKey)));
+const unsettled = computed(() => payment.pending().filter(payment.resumeAllowed));
 const showsCheckoutCapacityResume = inject(showsCheckoutCapacityResumeKey, null);
 const trialPaymentCard = inject(TRIAL_PAYMENT_CARD_KEY, null);
 const records = computed(() => unfinishedPurchasePayments(unsettled.value).filter(row => !showsCheckoutCapacityResume?.(row)
@@ -415,6 +415,9 @@ useVisibleInterval(placeBar, 2000, () => barShown.value);
 const statusBar = (() => { try { return uni.getSystemInfoSync().statusBarHeight || h5DevicePreviewStatusBarHeight(); } catch { return h5DevicePreviewStatusBarHeight(); } })();
 
 const balanceKnown = computed(() => Number.isFinite(app.user.usdtBalance) && app.remoteFleetHasSnapshot);
+const walletAllowed = computed(() => payment.canOperate('method', 'WALLET'));
+const topupBlocked = computed(() => !payment.canOperate('topup'));
+const intentAllowed = computed(() => payment.canOperate('intent'));
 const walletEnough = computed(() => Number(s.amount) === 0 || balanceKnown.value && app.user.usdtBalance >= Number(s.amount));
 const shortfall = computed(() => balanceKnown.value && Number(s.amount) > 0 ? Math.max(0, Number(s.amount) - app.user.usdtBalance) : 0);
 const networks = computed(() => {
@@ -435,14 +438,14 @@ const sheetTitle = computed(() => s.step === 'network' ? copy.value.networkTitle
 const fees = computed(() => s.intent ?? s.quote);
 const isBank = computed(() => (s.intent?.paymentMethod ?? s.pending?.paymentMethod) === 'HDPAY_BANK');
 const received = computed(() => s.intent?.status === 'FUNDS_CONFIRMED');
-const ready = computed(() => timing.value.canPay && (isBank.value ? !!s.intent?.paymentUrl : !!s.intent?.address));
+const ready = computed(() => intentAllowed.value && timing.value.canPay && (isBank.value ? !!s.intent?.paymentUrl : !!s.intent?.address));
 const networkName = computed(() => {
   const method = s.intent?.paymentMethod ?? s.pending?.paymentMethod ?? s.pausedPaymentMethod;
   return method === 'CREGIS_USDT_TRC20' ? copy.value.trc20 : method === 'CREGIS_USDT_ERC20' ? copy.value.erc20 : copy.value.bep20;
 });
 const methodName = computed(() => isBank.value ? copy.value.bank : networkName.value);
 const pageTitle = computed(() => received.value ? copy.value.resultTitle : isBank.value ? copy.value.bankTitle : copy.value.usdtPage);
-const cashierUrl = computed(() => timing.value.canPay && s.intent?.paymentUrl ? validateHostedPaymentUrl(s.intent.paymentUrl) ?? '' : '');
+const cashierUrl = computed(() => intentAllowed.value && timing.value.canPay && s.intent?.paymentUrl ? validateHostedPaymentUrl(s.intent.paymentUrl) ?? '' : '');
 const qrImage = computed(() => { if (!s.intent?.address || !ready.value) return ''; const qr = qrcode(0, 'M'); qr.addData(s.intent.address); qr.make(); return qr.createDataURL(6, 1); });
 
 const now = ref(Date.now());
@@ -473,6 +476,7 @@ const waitTitle = computed(() => {
   if (s.canResubmit) return s.kind === 'TRIAL_CONVERT' ? c.checkingOriginalPayment : c.originalPaymentNotFoundRetry;
   if (s.busy && !s.intent) return c.creating;
   if (retryMessage.value) return retryMessage.value;
+  if (!intentAllowed.value) return c.checkingOriginalPayment;
   if (trialReviewPending.value) return trialDetail.value.origConfirming;
   if (confirming.value) return c.confirming;
   return ready.value ? c.waiting : c.checkingOriginalPayment;
@@ -494,7 +498,7 @@ async function readTerminalAuthority(intentNo: string) {
 }
 watch(trialTerminalIntent, id => {
   terminalAuthority.value = id ? undefined : null;
-  if (id) void readTerminalAuthority(id);
+  if (id && intentAllowed.value) void readTerminalAuthority(id);
 }, { flush: 'sync' });
 const terminalTrialExit = computed(() => {
   if (!trialTerminalIntent.value || trialTerminalIntent.value !== terminalAuthority.value || trial.authorityStatus !== 'ready') return null;
@@ -634,8 +638,8 @@ function walletAmount(value: number) { return formatGroupedAmount(value, app.use
 function clock(ms: number) { const total = Math.ceil(ms / 1000); return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`; }
 function pickNetwork(method: ExternalPaymentMethod) { if (s.method !== method) void payment.select(method); }
 function copyText(data: string, message: string) { uni.setClipboardData({ data, showToast: false, success: () => toast.success(message) }); }
-function copyAddress() { if (s.intent?.address) copyText(s.intent.address, copy.value.copied); }
-function copyAmount() { const value = fees.value?.totalUsdt; if (value) copyText(value, copy.value.amountCopied); }
+function copyAddress() { if (ready.value && s.intent?.address) copyText(s.intent.address, copy.value.copied); }
+function copyAmount() { const value = fees.value?.totalUsdt; if (intentAllowed.value && value) copyText(value, copy.value.amountCopied); }
 /** Arrow keys move through a radio group; in the network tabs they also choose the network. */
 function moveFocus(delta: number, choose = false) {
   // uni-app hands the handler a normalized currentTarget, not the element: start from the focused radio instead.
@@ -672,8 +676,8 @@ function continuePaying() { dismiss(); if (isBank.value && ready.value) payment.
 
 // A notice over the sheet owns Escape, Tab and back until it is answered.
 useDialogA11y(computed(() => sheetOpen.value && !s.notice), '#pp-sheet', payment.close, true, 3);
-useDialogA11y(computed(() => pageOpen.value && !s.cashier && !s.notice), '#pp-page', leavePage, true, 3);
-useDialogA11y(computed(() => active.value && s.open && s.cashier), '.pp-cashier', payment.closeCashier, true, 4);
+useDialogA11y(computed(() => pageOpen.value && !(s.cashier && cashierUrl.value) && !s.notice), '#pp-page', leavePage, true, 3);
+useDialogA11y(computed(() => active.value && s.open && s.cashier && !!cashierUrl.value), '.pp-cashier', payment.closeCashier, true, 4);
 
 const visibleCashierUrl = computed(() => active.value && s.open && s.cashier ? cashierUrl.value : '');
 const cashierLoaded = ref(false);
@@ -801,6 +805,17 @@ watch(visibleCashierUrl, url => {
 onBeforeUnmount(closeNativeCashier);
 // #endif
 
+// This checkout route was handed the original payment number. A new page mount is
+// not a permission event, so only a later foreground or network return re-reads it.
+watch(foregroundReadAllowed, allowed => {
+  if (!allowed || !active.value || s.open) return;
+  const intentNo = payment.routedTrialPaymentNo();
+  if (intentNo && originalPurchaseReadDenied('TRIAL_CONVERT', intentNo)) {
+    void recoverOriginalPurchaseRead('TRIAL_CONVERT', intentNo,
+      () => active.value && !s.open && payment.routedTrialPaymentNo() === intentNo);
+  }
+}, { flush: 'post' });
+
 // Leaving for a wallet or bank app keeps the payment open and only pauses reads; navigating away closes it.
 let appHidden = false;
 const appHide = () => { appHidden = true; payment.pause(); };
@@ -808,7 +823,7 @@ const appShow = () => { appHidden = false; if (active.value && s.open) payment.w
 function visibility() { if (typeof document === 'undefined' || !s.open) return; if (document.hidden) payment.pause(); else if (active.value) payment.wake(); }
 watch([() => app.accountKey, () => app.accountBindingEpoch], () => payment.close());
 watch(appReadOnline, online => {
-  if (online && active.value && s.open && foregroundReadAllowed()) void payment.query();
+  if (online && active.value && s.open && foregroundReadAllowed()) payment.wake();
 });
 // Channel availability is read when the method sheet opens.
 watch(() => active.value && s.open && !s.concluded && !s.pending && s.policy === null, load => { if (load) void payment.loadPolicy(); }, { immediate: true });
