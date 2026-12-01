@@ -112,7 +112,7 @@
     <!-- Bottom chrome: floating pill TabBar (tab routes) + home indicator (always) -->
     <view class="nx-tabbar-wrap">
       <!-- Anchor to the actual navigation height, including its safe area. -->
-      <SupportBubble v-if="showFloatingSupport" :dimmed="scrolling" :lift="supportLift" />
+      <SupportBubble v-if="showFloatingSupport" :active="pageVisible && hostVisible" :dimmed="scrolling" :lift="supportLift" />
       <GlassSegments v-if="isTabRoute" :key="navigationReset" class="nx-tabbar-pill" variant="navigation" selection="flat" :options="navigationOptions" :model-value="activeTab" :from-value="navigationReset ? undefined : navigationFrom" :navigation-on-arrival="tabHost ? false : undefined" @select="selectNavigation">
         <template #option="{ option: tab, selected }">
           <view class="nx-tab__icon" aria-hidden="true">
@@ -734,7 +734,7 @@ export default chassisView;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--ui-unread-badge);
+  background: var(--ui-unread-dot);
 }
 .nx-header__l {
   position: relative;

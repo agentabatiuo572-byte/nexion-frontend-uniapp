@@ -66,7 +66,7 @@
 
       <EarningsLedgerCard class="mx-4 earn-block" />
       <MarketBoard class="earn-block" />
-      <TaskCenter class="earn-block" />
+      <TaskCenter class="earn-block" :page-visible="earnPageVisible" />
       <!-- Lite has no phone compute way; staking is the only remaining way, so the section follows its visibility. -->
       <NxSection v-if="stakingVisible" class="mx-4 earn-block earn-more-ways" :title="auditCopy.moreWays">
         <EarnWayCard eyebrow="UVT" :title="remainderCopy.stakingTitle" :body="remainderCopy.earnWays.stakingBody"
@@ -141,7 +141,7 @@ useAutoRecovery({
   repeatMs: 30_000,
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
-let earnPageVisible = false;
+const earnPageVisible = ref(false);
 let earnObservationEpoch = 0;
 let releaseActiveRefresh = () => {};
 useAutoRecovery({
@@ -149,7 +149,7 @@ useAutoRecovery({
   retry: () => app.refreshHomeTruth(),
 });
 async function refreshVisibleEarn() {
-  if (!earnPageVisible || !remoteApiEnabled) return;
+  if (!earnPageVisible.value || !remoteApiEnabled) return;
   await Promise.allSettled([
     freeTrial.lastReadFailed || trialClaimSheet.open ? undefined : readVisibleTrial(),
     // Failed reads are awaited by the shared section registry, once each.
@@ -161,7 +161,7 @@ async function refreshVisibleEarn() {
 
 // The banner uses the current trial projection on each visible entry.
 onShow(() => {
-  earnPageVisible = true;
+  earnPageVisible.value = true;
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(refreshVisibleEarn);
   app.setTaskReadPageVisible("earn", true);
@@ -175,29 +175,29 @@ onShow(() => {
 
 onHide(() => {
   releaseActiveRefresh();
-  earnPageVisible = false;
+  earnPageVisible.value = false;
   app.setTaskReadPageVisible("earn", false);
   earnObservationEpoch += 1;
 });
 onUnmounted(() => {
   releaseActiveRefresh();
-  earnPageVisible = false;
+  earnPageVisible.value = false;
   app.setTaskReadPageVisible("earn", false);
   earnObservationEpoch += 1;
 });
 
 async function observeDayOneEarnPage(): Promise<void> {
-  if (!remoteApiEnabled || !earnPageVisible || app.homeTruthStatus !== "ready"
+  if (!remoteApiEnabled || !earnPageVisible.value || app.homeTruthStatus !== "ready"
     || app.remoteFleetStatus !== "ready" || !app.homeTruth) return;
   const scope = captureAccountScope();
   const pageEpoch = earnObservationEpoch;
   await nextTick();
-  if (!earnPageVisible || pageEpoch !== earnObservationEpoch || app.homeTruthStatus !== "ready"
+  if (!earnPageVisible.value || pageEpoch !== earnObservationEpoch || app.homeTruthStatus !== "ready"
     || app.remoteFleetStatus !== "ready" || !app.homeTruth) return;
   void reportDayOnePageObservation("visit_earn", {
     scope,
     session: sessionVault.read(),
-    visible: () => earnPageVisible && pageEpoch === earnObservationEpoch,
+    visible: () => earnPageVisible.value && pageEpoch === earnObservationEpoch,
     isCurrent: isCurrentAccountScope,
     submit: () => dayOnePageObservationApi.earnPage(),
   });

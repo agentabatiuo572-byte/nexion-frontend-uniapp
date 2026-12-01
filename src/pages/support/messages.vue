@@ -16,15 +16,6 @@
 
         <!-- Conversation list -->
         <view class="nx-conv-listcol">
-          <view
-            v-if="convStore.categoryAvailabilityStatus === 'loading' && TYPES.length === 0 && !convStore.error"
-            class="nx-conv-category-loading"
-            role="status"
-            aria-live="polite"
-          >
-            <text>{{ t.help.loadingMore }}</text>
-          </view>
-          <template v-else>
           <!-- A new turn opens a composer first. The authenticated user's text is the
                first durable timeline entry; this surface never invents an opening. -->
           <view
@@ -43,7 +34,10 @@
             <text class="nx-conv-contact-t">{{ contactLabel }}</text>
           </view>
 
-          <view v-if="humanReadFailed && !rows.length" class="nx-conv-category-loading"><text>{{ t.conversations.title }}</text><text>—</text></view>
+          <view v-if="showInboxLoading" class="nx-conv-category-loading" role="status" aria-live="polite">
+            <text>{{ t.help.loadingMore }}</text>
+          </view>
+          <view v-else-if="humanReadFailed && !rows.length && !convStore.inboxRead" class="nx-conv-category-loading"><text>{{ t.conversations.title }}</text><text>—</text></view>
           <EmptyState
             v-else-if="convStore.categoryAvailabilityStatus === 'ready' && TYPES.length === 0"
             kind="empty-list"
@@ -77,13 +71,13 @@
                 <text v-if="r.time" class="nx-conv-rowtime">{{ r.time }}</text>
               </view>
               <view class="nx-conv-rowbot">
-                <text class="nx-conv-rowprev" :style="r.typing ? { color: r.tint } : undefined">{{ r.preview }}</text>
-                <view v-if="unreadUnavailable(r) || r.unread > 0" class="nx-conv-unread"><text class="nx-conv-unread-t">{{ unreadUnavailable(r) ? '-' : formatUnreadBadge(r.unread) }}</text></view>
+                <text class="nx-conv-rowprev">{{ r.preview }}</text>
+                <text v-if="unreadUnavailable(r)" class="nx-conv-unread-unknown">—</text>
+                <view v-else-if="r.unread > 0" class="nx-conv-unread"><text class="nx-conv-unread-t">{{ formatUnreadBadge(r.unread) }}</text></view>
               </view>
             </view>
           </view>
           </ConversationSwipeRow>
-          </template>
         </view>
       </view>
     </view>
@@ -133,7 +127,7 @@ watch(() => [app.accountKey, app.accountBindingEpoch], () => {
 // sweep too): stale-active support sessions flip to closed here (real backend
 // closes server-side and pushes the status).
 async function refreshInbox(): Promise<void> {
-  if (!inboxVisible.value || !foregroundReadAllowed()) return;
+  if (!inboxVisible.value || !foregroundReadAllowed() || !convStore.readReady()) return;
   const tasks: Promise<unknown>[] = [convStore.refresh(), convStore.refreshCategories()];
   if (remoteApiEnabled) tasks.push(convStore.refreshAdvisor());
   await Promise.allSettled(tasks);
@@ -166,19 +160,30 @@ async function retryConversations(event?: Event) {
 const humanConversations = computed(() => convStore.humanThreads);
 const humanReadFailed = computed(() => !!(convStore.error || convStore.categoryAvailabilityStatus === "failed"));
 const inboxReadFailed = computed(() => humanReadFailed.value || convStore.advisorError);
+const showInboxLoading = computed(() => {
+  if (humanReadFailed.value) return false;
+  if (convStore.categoryAvailabilityStatus === "ready" && TYPES.value.length === 0) return false;
+  return (convStore.categoryAvailabilityStatus === "loading" && TYPES.value.length === 0)
+    || (remoteApiEnabled && !convStore.inboxRead && rows.value.length === 0);
+});
 const currentAdvisorThread = computed(() => convStore.advisor?.currentAdvisorId
   ? humanConversations.value.find(row => row.ownerAgentId === String(convStore.advisor!.currentAdvisorId))
   : undefined);
+// A confirmed inbox, empty included, is a snapshot: a later failed refresh keeps the entry, and the retained category
+// availability keeps it when only the category read failed (as the message center's service list does, BUG-833 #17).
 const canStartConversation = computed(() =>
   !currentAdvisorThread.value
-    && !convStore.error && convStore.categoryEnabled("advisor"),
+    && (!convStore.error || convStore.inboxRead)
+    && (convStore.categoryEnabled("advisor")
+      || (convStore.categoryAvailabilityStatus === "failed" && convStore.categoryAvailability.advisor === true)),
 );
 
 function onStartConversation() {
   const target = "advisor";
   const ongoing = currentAdvisorThread.value;
   if (ongoing) { navTo("/pages/support/chat?cid=" + encodeURIComponent(ongoing.id)); return; }
-  if (!convStore.categoryEnabled(target)) return;
+  // Same condition as the entry's rendering; the chat page reads the categories again and answers a failure.
+  if (!canStartConversation.value) return;
   navTo("/pages/support/chat?start=" + target);
 }
 
@@ -207,7 +212,9 @@ interface Row {
   tint: string;
   avatarIcon: string;
 }
-function unreadUnavailable(row: Row) { return !Number.isSafeInteger(row.unread) || row.unread < 0 || humanReadFailed.value; }
+// Unknown only when the store has lost unread authority or the count is malformed; a transient read failure keeps the
+// confirmed counts (03 §3.4), as in the message center's service list.
+function unreadUnavailable(row: Row) { return !convStore.unreadAvailable || !Number.isSafeInteger(row.unread) || row.unread < 0; }
 
 function typeLabel(key: ConversationType): string {
   const c = t.value.conversations;
@@ -217,7 +224,7 @@ function typeLabel(key: ConversationType): string {
 function typeUnread(key: ConversationType): number {
   return humanConversations.value.reduce((sum, c) => sum + c.unread, 0);
 }
-function typeUnreadBadge(key: ConversationType) { const count = typeUnread(key); return humanReadFailed.value || !Number.isSafeInteger(count) || count < 0 ? "-" : formatUnreadBadge(count) || undefined; }
+function typeUnreadBadge(key: ConversationType) { const count = typeUnread(key); return !convStore.unreadAvailable || !Number.isSafeInteger(count) || count < 0 ? "—" : formatUnreadBadge(count) || undefined; }
 
 // Rail tabs are one roving-tabindex group: arrows move the selection and carry the
 // focus ring with it (same idiom as team/leaderboard.vue and team/unilevel.vue).
@@ -480,7 +487,6 @@ useAutoRecovery({
   font-size: var(--ui-type-message-title);
   line-height: var(--ui-type-message-title-lh);
   font-weight: 500;
-  letter-spacing: -0.008em;
   color: var(--v5-ink);
   min-width: 0;
   overflow: hidden;
@@ -491,7 +497,7 @@ useAutoRecovery({
   flex-shrink: 0;
   font-size: var(--ui-type-message-meta);
   line-height: var(--ui-type-message-meta-lh);
-  color: var(--v5-ink-4);
+  color: var(--v5-ink-3);
 }
 .nx-conv-rowbot {
   display: flex;
@@ -516,15 +522,18 @@ useAutoRecovery({
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--v5-brand);
+  background: var(--ui-unread-badge);
   display: grid;
   place-items: center;
 }
+/* Unknown unread count: a plain auxiliary — in the badge's place, no badge fill (01 §1.2), as in service-message-list. */
+.nx-conv-unread-unknown { flex-shrink: 0; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+/* Numbered unread badge: amber with its own ink in both themes (01 §1.1); 600 only at 11px (10.2 未读角标数字). */
 .nx-conv-unread-t {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   font-family: var(--font-v5);
-  color: var(--v5-on-brand);
+  color: var(--ui-unread-badge-ink);
   line-height: 1;
 }
 .nx-conv-retry-state { text-align: center; padding-bottom: 16px; }

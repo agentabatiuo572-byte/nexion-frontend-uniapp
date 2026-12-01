@@ -83,7 +83,7 @@
       <view class="earn-tc__arrow" :class="{ 'earn-tc__arrow--open': settlementsOpen }" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg></view>
     </view>
     <!-- Kept mounted so it reads on page show; the row appears only when the server offers settlement batches. -->
-    <view v-if="legacySettlementsEnabled" v-show="settlementsAvailable && settlementsOpen" class="earn-tc__panel"><ComputeSettlements @availability="settlementsAvailable = $event" /></view>
+    <view v-if="legacySettlementsEnabled" v-show="settlementsAvailable && settlementsOpen" class="earn-tc__panel"><ComputeSettlements :page-visible="pageVisible" @availability="settlementsAvailable = $event" /></view>
     </view>
   </view>
 </template>
@@ -92,6 +92,7 @@
 import { useHomeDisplay } from "@/composables/use-home-display";
 import { useDataVisibility } from "@/store/data-visibility";
 import { formatTaskReward, taskRewardUnit } from "@/lib/task-reward-display";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { navTo } from "@/lib/route";
 import { computed, inject, nextTick, onUnmounted, ref, watch } from "vue";
 import { onHide, onShow } from "@/composables/use-tab-page-lifecycle";
@@ -114,6 +115,7 @@ import { useLocaleStore } from "@/store/locale";
 
 import { toast } from "@/store/ui";
 
+defineProps<{ pageVisible: boolean }>();
 const visibility = useDataVisibility();
 const app = useApp();
 const t = useT();
@@ -223,9 +225,12 @@ watch(allRecent, (tasks) => {
   if (selectedTask.value) selectedTask.value = tasks.find((task) => task.id === selectedTask.value?.id) ?? selectedTask.value;
 });
 
-const historyHintText = computed(() =>
-  t.value.taskHistory.historyHint.replace("{n}", visibility.mask(allRecent.value.length)),
-);
+const historyHintText = computed(() => {
+  void app.accountBindingEpoch;
+  const historyReady = !remoteApiEnabled || (protectedReadReady(app.accountKey)
+    && app.remoteFleetHasSnapshot && (app.remoteAssignmentStatus === "ready" || app.remoteAssignmentHasSnapshot));
+  return t.value.taskHistory.historyHint.replace("{n}", historyReady ? visibility.mask(allRecent.value.length) : "—");
+});
 
 function goReceipts() {
   navTo("/pages/me/receipts");

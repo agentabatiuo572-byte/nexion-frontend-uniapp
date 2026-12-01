@@ -47,7 +47,25 @@
           emphasis
           @cta="retryRemoteReceipts"
         />
-        <EmptyState v-else-if="!remoteReceiptLoading && remoteReceiptItems.length === 0" kind="empty-list" :title="remoteReceiptEmptyTitle" :desc="remoteReceiptEmptyHint" />
+        <EmptyState v-else-if="remoteReceiptInitialStatus === 'ready' && remoteReceiptItems.length === 0" kind="empty-list" :title="remoteReceiptEmptyTitle" :desc="remoteReceiptEmptyHint" />
+        <!-- First read with nothing to show yet (03 §3.4). Past the failure and empty branches, no items means the selected tab's
+             first read is pending: compute is loading, deposit is idle until the account binds and then loading. Still rows at a
+             loaded row's size where the rows land, so the list does not jump when they arrive; no shimmer. Same placeholder as
+             the service and notification lists; screen readers hear 加载中. -->
+        <view v-else-if="remoteReceiptItems.length === 0" class="receipts-skeleton" :style="listStyle" role="status" aria-live="polite" data-placeholder="receipts">
+          <text class="nx-sr-only">{{ t.help.loadingMore }}</text>
+          <view v-for="n in 5" :key="n" class="flex items-center" :style="rowStyle(0)" aria-hidden="true">
+            <view class="flex-1 min-w-0">
+              <view class="receipts-skeleton__line receipts-skeleton__line--title" :style="skeletonTitleStyle">&#8203;</view>
+              <!-- A deposit row's second line always ends in its localized status, whose face sets that line's height. -->
+              <view class="receipts-skeleton__line receipts-skeleton__line--sub" :style="rowSubStyle"><text v-if="remoteReceiptKind === 'deposit'" class="receipts-skeleton__sample">{{ t.receipt.vietQrStatus.credited }}</text><template v-else>&#8203;</template></view>
+            </view>
+            <view class="shrink-0 receipts-skeleton__end" style="margin-left: 8px">
+              <view class="receipts-skeleton__line receipts-skeleton__line--amount" :style="remoteReceiptKind === 'compute' ? computeAmountStyle : remoteAmountStyle">&#8203;</view>
+              <view class="receipts-skeleton__line receipts-skeleton__line--date" :style="rowDateStyle">&#8203;</view>
+            </view>
+          </view>
+        </view>
         <view v-else :style="listStyle">
           <template v-if="remoteReceiptKind === 'compute'">
             <view
@@ -183,6 +201,7 @@ import type { Receipt, ReceiptCategory } from "@/mock/receipt";
 import { confirm, toast } from "@/store/ui";
 import { useScrollGrowProgress } from "@/composables/use-scroll-grow-progress";
 import { isReceiptUnavailable } from "@/lib/earning-receipt-status";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { remoteApiEnabled, sessionVault, taskAssignmentApi } from "@/api/runtime";
 import type { CanonicalComputeReceipt, CanonicalComputeReceiptSummary } from "@/api/task-assignment-api";
 import { useComputeV2Copy } from "@/i18n/compute-v2";
@@ -446,12 +465,12 @@ useAutoRecovery({
 
 function loadSelectedRemoteReceipts(): void {
   // After an H5 reload the session is restored after the page shows; the account watch reads once it is bound.
-  if (!remoteReceiptsMode || !receiptsPageFence.isVisible() || !sessionVault.read()) return;
+  if (!remoteReceiptsMode || !receiptsPageFence.isVisible() || !protectedReadReady(app.accountKey)) return;
   if (remoteReceiptKind.value === "compute") {
     void loadRemoteComputeReceipts(0, false);
     return;
   }
-  void depositsStore.refreshRemoteVietQrDeposits();
+  if (!remoteVietQrInitialLoading.value) void depositsStore.refreshRemoteVietQrDeposits();
 }
 
 function selectRemoteReceiptKind(kind: RemoteReceiptKind): void {
@@ -532,19 +551,20 @@ watch(
     if (previous && !(previous[0] === "default" && accountKey !== "default" && epoch === initialAccountEpoch + 1)) {
       linkedReceiptNo = null;
     }
-    invalidateRemoteReceiptsPage();
+    // The deposits store resets and starts its own read during the synchronous bind.
+    invalidateRemoteReceiptsPage(false);
     remoteComputeReceiptItems.value = [];
     remoteComputeReceiptNextOffset.value = null;
     remoteComputeReceiptNextCursor.value = null;
     if (receiptsPageFence.isVisible()) {
-      refreshRemoteReceiptsPage();
+      if (remoteReceiptKind.value === "compute") loadSelectedRemoteReceipts();
       openLinkedReceipt();
     }
   },
   { immediate: true },
 );
 
-function invalidateRemoteReceiptsPage(): void {
+function invalidateRemoteReceiptsPage(invalidateDepositReads = true): void {
   pendingReceiptSeen = null;
   closeReceiptDetail();
   receiptPageRequestEpoch += 1;
@@ -555,11 +575,7 @@ function invalidateRemoteReceiptsPage(): void {
   remoteComputeInitialLoading.value = false;
   remoteComputeReceiptStatus.value = remoteReceiptsMode ? "loading" : "ready";
   failedComputeReceiptRequest.value = null;
-  depositsStore.invalidateRemoteVietQrReceiptReads();
-}
-
-function refreshRemoteReceiptsPage(): void {
-  loadSelectedRemoteReceipts();
+  if (invalidateDepositReads) depositsStore.invalidateRemoteVietQrReceiptReads();
 }
 
 onLoad((options) => {
@@ -779,6 +795,10 @@ const rowTitleStyle: CSSProperties = {
   color: "color-mix(in srgb, var(--v5-ink) 90%, transparent)",
 };
 const rowSubStyle: CSSProperties = { marginTop: "2px", fontSize: "12px", color: "var(--v5-ink-3)" };
+// A compute row's title is NxCodeValue, which sets the list-subtitle line height; a deposit title inherits the page's.
+const skeletonTitleStyle = computed<CSSProperties>(() => remoteReceiptKind.value === "compute"
+  ? { ...rowTitleStyle, lineHeight: "var(--ui-type-list-subtitle-lh)" }
+  : rowTitleStyle);
 function rowAmountStyle(r: Receipt): CSSProperties {
   return {
     fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
@@ -807,3 +827,17 @@ const remoteAmountStyle: CSSProperties = {
 import GlassSegments from "@/components/glass-segments.vue";
 const categoryOptions = computed(() => TAB_ORDER.map(value => ({ value, label: tabLabel(value), count: counts.value[value] || undefined })));
 </script>
+
+<style scoped>
+/* First-read placeholder rows (03 §3.4): each line keeps its loaded line's text style, so a zero-width character gives it that
+   line's height in every tier, and a still neutral bar sits on it (no shimmer). Same bars as the service list. */
+.receipts-skeleton { pointer-events: none; }
+.receipts-skeleton__line { display: flex; align-items: center; }
+.receipts-skeleton__line::before { content: ""; flex: none; height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.receipts-skeleton__end .receipts-skeleton__line { justify-content: flex-end; }
+.receipts-skeleton__sample { width: 0; overflow: hidden; white-space: nowrap; visibility: hidden; }
+.receipts-skeleton__line--title::before { width: 56%; }
+.receipts-skeleton__line--sub::before { width: 36%; }
+.receipts-skeleton__line--amount::before { width: 72px; }
+.receipts-skeleton__line--date::before { width: 44px; }
+</style>

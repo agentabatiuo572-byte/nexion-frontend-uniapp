@@ -37,7 +37,7 @@
         </NxListGroup>
       </NxSection>
 
-      <view v-if="remoteApiEnabled && remoteOrdersLoading && !remoteOrdersHasRead" class="mx-0 flex items-center" style="gap: 8px; min-height: 32px" data-me-orders-state="loading">
+      <view v-if="showOrdersLoading" class="mx-0 flex items-center" style="gap: 8px; min-height: 32px" data-me-orders-state="loading">
         <text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.orders.refreshing }}</text>
       </view>
 
@@ -62,9 +62,10 @@ import { useNow } from "@/composables/use-now";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useTrialAuthorityRead } from "@/composables/use-trial-authority-read";
 import { runPassiveTabRead, invalidatePassiveTabRead, passiveTabReadScope } from "@/lib/passive-tab-read";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { useDataVisibility } from "@/store/data-visibility";
 import { formatAmount } from "@/lib/amount-display";
-import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onHide, onShow, onUnload, useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import AppChassis from "@/components/tab-page-frame.vue";
@@ -156,8 +157,18 @@ const trial = useFreeTrial();
 const security = useSecurity();
 const paymentPassword = usePaymentPassword();
 useVisibleInterval(paymentPassword.tick, 1000, () => !!paymentPassword.display.state?.lockedUntil && !paymentPassword.ui.visible);
-const paymentPasswordSummary = computed(() => !paymentPassword.display.state ? paymentPassword.display.loading ? "…" : t.value.paymentPin.unavailable : paymentPassword.display.state.configured ? t.value.paymentPin.configured + (paymentPassword.displayLocked() ? ` · ${t.value.paymentPin.lockedLabel}` : "") : t.value.paymentPin.notConfigured);
-async function refreshPaymentPassword() { await paymentPassword.ensureStatus(); }
+const paymentPasswordSummary = computed(() => {
+  // The vault and global account scope aren't reactive.
+  void app.accountBindingEpoch;
+  if (!protectedReadReady(app.accountKey)) return "…";
+  const state = paymentPassword.display.state;
+  if (!state) return paymentPassword.display.loading ? "…" : t.value.paymentPin.unavailable;
+  if (!state.configured) return t.value.paymentPin.notConfigured;
+  return t.value.paymentPin.configured + (paymentPassword.displayLocked() ? ` · ${t.value.paymentPin.lockedLabel}` : "");
+});
+async function refreshPaymentPassword() {
+  if (protectedReadReady(app.accountKey)) await paymentPassword.ensureStatus();
+}
 const notifications = useNotifications();
 const conversations = useConversations();
 const messageCenter = useMessageDrawer();
@@ -173,6 +184,11 @@ const remoteSecurity = ref<SecurityState | null>(null);
 const remoteOrdersLoading = ref(false);
 const remoteOrdersFailed = ref(false);
 const remoteOrdersHasRead = ref(false);
+const showOrdersLoading = computed(() => {
+  void app.accountBindingEpoch;
+  return remoteApiEnabled && !remoteOrdersHasRead.value
+    && (remoteOrdersLoading.value || !protectedReadReady(orders.currentAccountKey()));
+});
 let remoteSecurityRequest = 0;
 let remoteOrdersRequest = 0;
 const remoteMeActive = ref(false);
@@ -391,27 +407,30 @@ const networkItems = computed(() => quickSections.value.find(section => section.
 const settingSections = computed(() => quickSections.value.filter(section => !['network','devices'].includes(section.key)).map(section => ({ ...section, items: section.items.filter(item => !frequentKeys.some(key => key === item.key) && item.key !== 'profile') })));
 
 async function refreshRemoteFunds() {
+  if (!protectedReadReady(deposits.currentAccountKey()) || deposits.remoteReceiptInitialStatus === "loading") return;
   await runPassiveTabRead('deposits-bank-history', () => deposits.refreshRemoteVietQrDeposits(), undefined, () => deposits.remoteReceiptInitialStatus === 'ready');
 }
 
-async function refreshRemoteOrders(passive: unknown = false) {
-  if (!remoteApiEnabled) return;
+async function refreshRemoteOrders(passive = false) {
+  if (!remoteApiEnabled || !protectedReadReady(orders.currentAccountKey())) return;
   const request = ++remoteOrdersRequest;
-  const accountKey = app.accountKey;
+  const binding = orders.currentAccountBindingRevision();
   const readScope = passiveTabReadScope();
   const dotRead = entryRead.capture("orders");
   await runRemoteOrdersRefresh(
     async () => {
       try {
-        const batch = passive === true
+        const batch = passive
           ? await runPassiveTabRead("orders", () => orders.refreshRemote())
           : await orders.refreshRemote();
-        if (!dotRead.current() || !batch?.isCurrent()) return;
+        if (!dotRead.current() || !batch?.isCurrent()) return false;
         placedOrder.value = batch.visible.some(order => order.status === "placed");
-        if (batch.filteredEmpty) return;
-        const facts = latestMeOrders(batch.visible);
-        entrySeen.record("orders", facts, dotRead.scope, false);
-        latestOrders.value = facts;
+        if (!batch.filteredEmpty) {
+          const facts = latestMeOrders(batch.visible);
+          entrySeen.record("orders", facts, dotRead.scope, false);
+          latestOrders.value = facts;
+        }
+        return true;
       } catch (cause) {
         if (dotRead.current() && isReadAuthorizationDenial(cause)) {
           latestOrders.value = null;
@@ -421,10 +440,11 @@ async function refreshRemoteOrders(passive: unknown = false) {
       }
     },
     (state) => {
-      if (request !== remoteOrdersRequest || accountKey !== app.accountKey || readScope !== passiveTabReadScope()) return;
-      remoteOrdersLoading.value = state.loading && passive === true && remoteOrdersFailed.value ? false : state.loading;
-      remoteOrdersFailed.value = state.loading && passive === true ? remoteOrdersFailed.value : state.failed;
-      if (remoteMeActive.value && !state.loading && !state.failed) remoteOrdersHasRead.value = true;
+      if (request !== remoteOrdersRequest) return;
+      remoteOrdersLoading.value = state === "loading" && !(passive && remoteOrdersFailed.value);
+      if (binding !== orders.currentAccountBindingRevision() || readScope !== passiveTabReadScope() || state === "skipped") return;
+      if (state !== "loading" || !passive) remoteOrdersFailed.value = state === "failed";
+      if (remoteMeActive.value && state === "confirmed") remoteOrdersHasRead.value = true;
     },
   );
 }
@@ -521,30 +541,35 @@ async function refreshRemoteSecurity() {
 async function refreshRemoteMe(explicit = false) {
   if (!remoteApiEnabled || !remoteMeActive.value || !foregroundReadAllowed()) return;
   await settleRemoteMeLoaders([
-    ["profile-avatar", () => profile.ensureAvatar()],
-    ["home", () => app.homeTruthStatus === "error" ? undefined : app.ensureHomeTruth()],
-    ["commission", () => commission.eventsStatus === "error" ? undefined : commission.ensureCanonicalEvents()],
-    ["withdrawals", () => app.remoteWithdrawalListStatus === "error" ? undefined : runPassiveTabRead('withdrawals', () => app.refreshRemoteWithdrawalList())],
-    ["fleet", async () => {
-      await revalidateProductCatalog();
-      await Promise.all([
-        app.remoteFleetStatus !== "error" ? refreshFleetDots() : undefined,
-        earningsReleaseStatus.value === "error" ? undefined
-          : explicit ? refreshEarningsReleaseStatus() : ensureEarningsReleaseStatus(),
-      ]);
-    }],
-    ["funds", refreshRemoteFunds],
-    ["orders", () => remoteOrdersFailed.value ? undefined : refreshRemoteOrders(true)],
-    ["missions", () => missionReadFailed.value ? undefined : refreshMissionDots(explicit)],
-    ["receipt-summary", () => receiptSummaryFailed.value ? undefined : refreshReceiptDots()],
-    ["security", refreshRemoteSecurity],
-    ["notifications", () => runPassiveTabRead('notifications', () => notifications.refreshRemote(), undefined, () => notifications.hasRemoteSnapshot && !notifications.loading && !notifications.readError)],
-    ["conversations", () => runPassiveTabRead('conversations', () => conversations.refresh(), { owner: conversations.scopeInvalidated }, () => !conversations.loading && !conversations.error)],
-    ["trial", () => trialAuthority.failed() ? undefined : trialAuthority.refresh()],
-    ["vouchers", () => voucher.revalidateRemote()],
+    ...(protectedReadReady(app.accountKey) ? [
+      ["profile-avatar", () => profile.ensureAvatar()],
+      ["home", () => app.homeTruthStatus === "error" ? undefined : app.ensureHomeTruth()],
+      ["commission", () => commission.eventsStatus === "error" ? undefined : commission.ensureCanonicalEvents()],
+      ["withdrawals", () => app.remoteWithdrawalListStatus === "error" ? undefined : runPassiveTabRead('withdrawals', () => app.refreshRemoteWithdrawalList())],
+      ["fleet", async () => {
+        await revalidateProductCatalog();
+        await Promise.all([
+          app.remoteFleetStatus !== "error" ? refreshFleetDots() : undefined,
+          earningsReleaseStatus.value === "error" ? undefined
+            : explicit ? refreshEarningsReleaseStatus() : ensureEarningsReleaseStatus(),
+        ]);
+      }],
+      ["funds", refreshRemoteFunds],
+      ["orders", () => remoteOrdersFailed.value ? undefined : refreshRemoteOrders(true)],
+      ["missions", () => missionReadFailed.value ? undefined : refreshMissionDots(explicit)],
+      ["receipt-summary", () => receiptSummaryFailed.value ? undefined : refreshReceiptDots()],
+      ["security", refreshRemoteSecurity],
+      ["notifications", () => runPassiveTabRead('notifications', () => notifications.refreshRemote(), undefined, () => notifications.hasRemoteSnapshot && !notifications.loading && !notifications.readError)],
+      ["conversations", () => conversations.readReady() ? runPassiveTabRead(
+        'conversations', () => conversations.refresh(), { owner: conversations.scopeInvalidated },
+        () => conversations.inboxRead && !conversations.loading && !conversations.error,
+      ) : undefined],
+      ["trial", () => trialAuthority.failed() ? undefined : trialAuthority.refresh()],
+      ["vouchers", () => voucher.revalidateRemote()],
+      ["bills", () => runPassiveTabRead('bills-summary', () => bills.refreshSummary(), undefined, () => bills.summaryStatus === 'ready')],
+    ] as const : []),
     ["rank", () => vrank.ensureCanonicalVRank()],
     ["genesis", () => genesis.ensureSummary()],
-    ["bills", () => runPassiveTabRead('bills-summary', () => bills.refreshSummary(), undefined, () => bills.summaryStatus === 'ready')],
     ["market", () => runPassiveTabRead('market', () => market.syncRemote())],
     ["config", () => config.configStatus === "failed" ? undefined : config.revalidate()],
   ]);
@@ -555,6 +580,7 @@ watch([() => app.accountKey, () => app.accountBindingEpoch, () => auth.accountId
   remoteSecurity.value = null;
   remoteOrdersHasRead.value = false;
   remoteOrdersFailed.value = false;
+  remoteOrdersLoading.value = false;
   remoteOrdersRequest += 1;
   latestOrders.value = null;
   placedOrder.value = false;
@@ -582,7 +608,7 @@ watch([remoteMeActive, foregroundReadAllowed], ([active, allowed]) => {
   if (meEntryReadPending) {
     meEntryReadPending = false;
     void refreshVisibleMe();
-  } else if (remoteApiEnabled) {
+  } else if (remoteApiEnabled && protectedReadReady(app.accountKey)) {
     if (!remoteOrdersFailed.value) void refreshRemoteOrders(true);
     if (!missionReadFailed.value) void refreshMissionDots();
     if (!receiptSummaryFailed.value) void refreshReceiptDots().catch(() => {});
@@ -594,19 +620,20 @@ onHide(() => {
   remoteMeActive.value = false;
   remoteSecurityRequest += 1;
   remoteOrdersRequest += 1;
+  remoteOrdersLoading.value = false;
 });
 // Catalog replacement clears the shared order list even without an account change.
 const unsubscribeOrdersRevision = subscribeRuntimeRevision(() => {
-  if (!remoteApiEnabled) return;
+  if (!remoteApiEnabled || !protectedReadReady(orders.currentAccountKey())) return;
   invalidatePassiveTabRead("orders");
-  remoteOrdersRequest += 1;
-  if (remoteMeActive.value && foregroundReadAllowed() && binarySessionReady({
-    remote: remoteApiEnabled, authenticated: auth.isAuthenticated,
-    accountId: auth.accountId, appAccountKey: app.accountKey,
-    sessionUserId: sessionVault.read()?.user.userId ?? null,
-  })) {
-    void refreshRemoteOrders(true);
-  }
+  const binding = orders.currentAccountBindingRevision();
+  // Account restoration notifies catalog subscribers before the orders store rebinds.
+  // The page's account watcher owns the first read after that bind.
+  void nextTick(() => {
+    if (binding === orders.currentAccountBindingRevision() && remoteMeActive.value && foregroundReadAllowed()) {
+      void refreshRemoteOrders(true);
+    }
+  });
 });
 onUnmounted(() => {
   releaseActiveRefresh();

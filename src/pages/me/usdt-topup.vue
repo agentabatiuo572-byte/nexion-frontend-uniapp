@@ -17,11 +17,11 @@
       <view v-if="closed" class="usdt-net-closed">
         <NxResultHead tone="neutral" icon="ban" :title="t.topupChrome.railsClosedTitle" :description="bankAvailable ? t.topupFlow.closedDesc : t.topupFlow.closedDescNoBank">
           <!-- With the bank card off too the bar is the one 联系客服 exit (review R13); 返回继续支付 holding the bar keeps it here. -->
-          <NxButton v-if="bankAvailable || orderFunded || trialFunded" class="usdt-net-closed__link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" />
+          <NxButton v-if="bankAvailable || orderFunded || trialFunded || purchaseFunded" class="usdt-net-closed__link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" />
         </NxResultHead>
       </view>
 
-      <view v-else class="usdt-net-body" :class="{ 'usdt-net-body--bar': orderFunded || trialFunded }">
+      <view v-else class="usdt-net-body" :class="{ 'usdt-net-body--bar': orderFunded || trialFunded || purchaseFunded }">
         <text class="usdt-net-sec">{{ t.topupFlow.netTitle }}</text>
         <text class="usdt-net-lead">{{ t.topupFlow.netLead }}</text>
 
@@ -69,7 +69,7 @@
 
     <template #pageFixed>
       <!-- Balance covers the order or the trial purchase: the home's 「返回继续支付」, as on the address page (04.0 悬浮按钮). -->
-      <view v-if="orderFunded || trialFunded" class="usdt-net-bar nx-glass-bar">
+      <view v-if="orderFunded || trialFunded || purchaseFunded" class="usdt-net-bar nx-glass-bar">
         <NxButton class="usdt-net-bar__btn" variant="primary" :label="payCopy.backToPay" :busy="returningToTrial" @click="backToOrder" />
       </view>
       <!-- With no network open the page's way on sits in the thumb zone (04.0): the bank card, or support when that is off too. -->
@@ -113,10 +113,16 @@ const app = useApp();
 // The home's purchase / order / trial context, handed on to the address page, the guide and the bank channel.
 const context = ref("");
 const topupReturn = useTopupReturn();
-const { orderFunded, trialFunded, returningToTrial, backToOrder } = topupReturn;
+const { orderFunded, trialFunded, purchaseFunded, returningToTrial, backToOrder } = topupReturn;
 const locale = useLocaleStore();
 const payCopy = computed(() => purchasePaymentCopy(locale.code));
+// The payment sheet's 去充值 fixes a network (B157): its confirm opens once, when the policy first reads it as open.
+let entryNetwork: UsdtDepositNetwork | null = null;
+// The account and binding the sheet's network was chosen for: another account's policy read never opens that confirm.
+let entryScope = "";
 onLoad((query) => {
+  entryNetwork = usdtDepositNetwork(query?.network);
+  entryScope = `${app.accountKey}|${app.accountBindingEpoch}`;
   context.value = topupContextQuery(query);
   const params = new URLSearchParams(context.value);
   topupReturn.load((key) => params.get(key));
@@ -244,6 +250,16 @@ function pick(network: UsdtDepositNetwork) {
   gateFacts = policyFacts(gatePolicy.value);
   gateOpen.value = true;
 }
+// Only the confirm opens here: an agreed network was sent to its address page by the sheet, and this page never forwards
+// on its own, so a back or a reload always lands on the list. A closed network or a failed read leaves the list as it is.
+watch(policyState, (state) => {
+  if (state !== "ready" || !entryNetwork) return;
+  const network = entryNetwork;
+  entryNetwork = null;
+  if (entryScope !== `${app.accountKey}|${app.accountBindingEpoch}`) return;
+  readConsent();
+  if (openPolicies.value.some((policy) => policy.network === network) && !consent.value[network]) pick(network);
+});
 // The first address request for this account and network, sent only from here and only for the network shown.
 async function submitGate() {
   const network = gatePolicy.value?.network;

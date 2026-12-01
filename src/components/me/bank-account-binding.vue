@@ -2,9 +2,9 @@
   <view class="bank-binding" data-testid="bank-account-binding">
     <SubPageHeader back="/pages/me/me" :title="headerTitle" :back-action="headerBack" />
     <view class="binding-body">
-      <text v-if="state.busy && !state.config" class="hint" role="status">{{ t.bankWithdrawal.loading }}</text>
+      <text v-if="screen === 'loading'" class="hint" role="status">{{ t.bankWithdrawal.loading }}</text>
       <view v-if="state.error" class="error-note" role="alert"><text>{{ errorMessage }}</text></view>
-      <view v-if="state.error === 'load' || state.error === 'unsupported' || state.error === 'routingUnverified'" class="text-action" role="button" tabindex="0" :aria-disabled="state.busy" @click="form.load" @keydown.enter.prevent="form.load" @keydown.space.prevent="form.load"><text>{{ c.retry }}</text></view>
+      <view v-if="state.error === 'load' || state.error === 'unsupported' || state.error === 'routingUnverified'" class="text-action" :class="{ 'opacity-50': configReloadDisabled }" role="button" tabindex="0" :aria-disabled="configReloadDisabled" @click="loadConfig" @keydown.enter.prevent="loadConfig" @keydown.space.prevent="loadConfig"><text>{{ c.retry }}</text></view>
 
       <!-- Saved: first binding or a completed change. -->
       <view v-if="screen === 'saved'" class="binding-done">
@@ -158,8 +158,26 @@ const form = createBankBindingForm(createBankWithdrawalApi(apiClient), identity,
 const state = form.state, now = ref(Date.now());
 const pageVisible = ref(true);
 let readGeneration = 0;
-onShow(() => { pageVisible.value = true; });
+const configPageActive = () => props.active && pageVisible.value;
+const configReloadDisabled = computed(() => {
+  void now.value;
+  return state.busy || (state.error === "load" && Date.now() < form.configRetryNotBefore());
+});
+function loadConfig() {
+  return configPageActive() ? form.load() : Promise.resolve();
+}
+onShow(() => {
+  pageVisible.value = true;
+  if (!state.config && !state.error) void loadConfig();
+});
 onHide(() => { pageVisible.value = false; readGeneration++; });
+useAutoRecovery({
+  active: configPageActive,
+  failed: () => !state.config && state.error === "load",
+  retry: loadConfig,
+  retryNotBefore: form.configRetryNotBefore,
+  repeatMs: 30_000,
+});
 useAutoRecovery({
   failed: () => props.active && pageVisible.value && state.phase === "uncertain" && state.hasReceipt && !state.busy && !state.reading,
   retry: () => {
@@ -179,7 +197,8 @@ const savedAfterChange = ref(false);
 const screen = computed(() => state.phase === "saved" ? "saved"
   // The server has accepted this binding, so an empty form would only invite a second one.
   : state.phase === "uncertain" && state.hasReceipt ? "confirming"
-  : !state.config?.beneficiary ? "first"
+  : !state.config ? state.error === "load" ? "load-failed" : "loading"
+  : !state.config.beneficiary ? "first"
   : !changing.value ? "overview" : changeStep.value === 1 ? "details" : "verify");
 // A pending quote or withdrawal blocks a change; the server rejects one as well.
 const changeLocked = computed(() => !!state.config?.unresolvedIntent);
@@ -267,7 +286,11 @@ function reset() {
   changing.value = false; changeStep.value = 1; savedAfterChange.value = false;
   form.reset();
   if (timer) clearInterval(timer); timer = undefined;
-  if (props.active) { now.value = Date.now(); timer = setInterval(() => { now.value = Date.now(); }, 1000); void form.load(); }
+  if (props.active) {
+    now.value = Date.now();
+    timer = setInterval(() => { now.value = Date.now(); }, 1000);
+    void nextTick(loadConfig);
+  }
 }
 watch(() => [props.active, app.accountKey, app.accountBindingEpoch] as const, reset, { immediate: true });
 const stopRuntime = subscribeRuntimeRevision(reset);

@@ -106,6 +106,8 @@ import { useAuth } from '@/store/auth';
 import { useApp } from "@/store/app";
 import { leadershipMainRows } from "@/lib/leadership-pool-main";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
+import { runPassiveTabRead } from "@/lib/passive-tab-read";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import {
   captureRuntimeRevision,
   isCurrentRuntimeRevision,
@@ -249,8 +251,9 @@ function retryRemotePool() {
   void loadRemotePool();
 }
 
-async function loadRemotePool(refreshRank = true) {
-  if (!remoteApiEnabled || !pageVisible || !auth.isAuthenticated || !environmentCurrent()) return;
+async function loadRemotePool(refreshRank = true, passive = false) {
+  if (!remoteApiEnabled || !mounted || !pageVisible || !auth.isAuthenticated || !environmentCurrent()
+    || !protectedReadReady(app.accountKey)) return;
   const request = ++remoteRequest;
   const accountKey = app.accountKey;
   const accountScope = captureAccountScope();
@@ -262,7 +265,9 @@ async function loadRemotePool(refreshRank = true) {
     && isCurrentAccountScope(accountScope) && isCurrentRuntimeRevision(runScope)
     && auth.isAuthenticated && readLocale === locale.code && environmentCurrent();
   try {
-    const snapshot = await teamInsightsApi.leadershipPool();
+    const snapshot = await (passive
+      ? runPassiveTabRead("leadership-pool-detail", () => teamInsightsApi.leadershipPool(), runScope)
+      : teamInsightsApi.leadershipPool());
     if (!current()) return;
     now.value = Date.now();
     remotePool.value = snapshot;
@@ -279,23 +284,24 @@ async function loadRemotePool(refreshRank = true) {
   }
 }
 
-watch(() => [app.accountKey, app.accountBindingEpoch, auth.isAuthenticated, locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, () => {
+const poolOwner = () => [app.accountKey, app.accountBindingEpoch, auth.isAuthenticated, locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const;
+watch(poolOwner, () => {
   if (!remoteApiEnabled) return;
   remoteRequest += 1; remotePool.value = null; poolRules.value = null; remoteState.value = 'loading';
   rejectedRankSource = vState.ladder; rankPresentation.value = null;
-  if (auth.isAuthenticated && environmentCurrent()) void loadRemotePool();
 }, { flush: 'sync' });
+const poolReadRevision = ref(0);
+watch(() => [...poolOwner(), poolReadRevision.value], () => { void loadRemotePool(true, true); });
 const unsubscribePoolRun = subscribeRuntimeRevision(() => {
   if (!remoteApiEnabled || !mounted) return;
   remoteRequest += 1;
-  remoteState.value = "loading";
-  void loadRemotePool();
+  poolReadRevision.value += 1;
 });
 onShow(() => {
   pageVisible = true;
   if (remoteApiEnabled) {
     if (remotePool.value && Date.parse(remotePool.value.nextPayoutAt) <= Date.now()) remotePool.value = null;
-    void loadRemotePool();
+    void loadRemotePool(true, true);
   }
   payoutClock.start();
 });

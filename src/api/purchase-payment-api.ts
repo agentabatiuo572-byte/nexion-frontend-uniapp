@@ -10,6 +10,9 @@ export type PurchaseKind = typeof purchaseKinds[number];
 export type ExternalPaymentMethod = 'HDPAY_BANK' | 'CREGIS_USDT_BSC' | 'CREGIS_USDT_ERC20' | 'CREGIS_USDT_TRC20';
 export type PurchaseMethod = 'WALLET' | ExternalPaymentMethod;
 export type OrderTopupNetwork = 'BEP20' | 'ERC20';
+/** The purchases whose USDT the server can send through a wallet top-up (B157), each with its own route. */
+export type PurchaseTopupKind = 'TRIAL_CONVERT' | 'TRADE_IN' | 'CAPACITY_KEEP';
+export const purchaseTopupKinds: readonly PurchaseTopupKind[] = ['TRIAL_CONVERT', 'TRADE_IN', 'CAPACITY_KEEP'];
 export const orderTopupNetwork = (value: unknown): OrderTopupNetwork | null => value === 'BEP20' || value === 'ERC20' ? value : null;
 export type OrderTopupIntent = { intentNo: string; paymentMethod: ExternalPaymentMethod; paymentAllowed: boolean };
 export type OrderUsdtTopupRead = {
@@ -231,7 +234,16 @@ export function createPurchasePaymentApi(client: ApiClient) {
         if (typeof row.paymentMethod !== 'string' || typeof row.configured !== 'boolean') throw invalid();
         return [row.paymentMethod, row.configured];
       }));
-      return { channels, orderPayUsdtRoute: typeof raw.orderPayUsdtRoute === 'string' ? raw.orderPayUsdtRoute : null };
+      // Absent while the server's switch is off; only the three purchase kinds are read, any other key is ignored.
+      const routes = raw.purchaseUsdtRoutes === undefined || raw.purchaseUsdtRoutes === null ? {} : object(raw.purchaseUsdtRoutes);
+      const purchaseUsdtRoutes: Partial<Record<PurchaseTopupKind, string>> = {};
+      for (const kind of purchaseTopupKinds) {
+        const route = routes[kind];
+        if (route === undefined || route === null) continue;
+        if (typeof route !== 'string') throw invalid();
+        purchaseUsdtRoutes[kind] = route;
+      }
+      return { channels, orderPayUsdtRoute: typeof raw.orderPayUsdtRoute === 'string' ? raw.orderPayUsdtRoute : null, purchaseUsdtRoutes };
     },
     async orderTopup(orderNo: string, network: OrderTopupNetwork) {
       return parseOrderTopup(await client.request({ path: `/api/app/orders/${encodeURIComponent(orderNo)}/usdt-topup?network=${network}` }), orderNo, network);

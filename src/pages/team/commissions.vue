@@ -146,7 +146,7 @@ import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
 import { teamRedesignCopy } from "@/i18n/team-redesign";
 import { navTo } from "@/lib/route";
 import { ref, computed, watch, onMounted, type CSSProperties } from "vue";
-import { onShow } from "@dcloudio/uni-app";
+import { onHide, onShow } from "@dcloudio/uni-app";
 import { toast } from "@/store/ui";
 import AppChassis from "@/components/app-chassis.vue";
 import RewardHero from "@/components/team/reward-compact-hero.vue";
@@ -185,10 +185,14 @@ watch(() => [commission.eventsStatus, commission.eventsEvidence] as const, ([sta
   if (status === 'error') { ledgerPresentation.value = null; rejectedledgerSource = value; }
   else if (status === 'ready' && auth.isAuthenticated && displayEnvironmentCurrent() && value && value !== rejectedledgerSource) ledgerPresentation.value = value;
 }, { immediate: true, flush: 'sync' });
-watch(() => [app.accountKey, app.accountBindingEpoch, auth.isAuthenticated, locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, () => {
+let pageVisible = false;
+const ledgerOwner = () => [app.accountKey, app.accountBindingEpoch, auth.isAuthenticated, locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const;
+watch(ledgerOwner, () => {
   rejectedledgerSource = commission.eventsEvidence; ledgerPresentation.value = null;
-  if (auth.isAuthenticated && displayEnvironmentCurrent()) void commission.refreshCanonicalEvents();
 }, { flush: 'sync' });
+watch(ledgerOwner, () => {
+  if (pageVisible && auth.isAuthenticated && displayEnvironmentCurrent()) void commission.ensureCanonicalEvents();
+});
 const ledger = computed(() => commission.eventsStatus === 'error' ? null : ledgerPresentation.value);
 
 type Filter = "all" | CommissionKind;
@@ -226,7 +230,8 @@ const KIND: Record<CommissionKind, KindSpec> = {
 onMounted(() => {
   commission.unlockMatured();
 });
-onShow(() => { if (remoteApiEnabled) void commission.refreshCanonicalEvents(); });
+onShow(() => { pageVisible = true; if (remoteApiEnabled) void commission.refreshCanonicalEvents(); });
+onHide(() => { pageVisible = false; });
 
 const events = computed(() => remoteApiEnabled ? ledger.value?.events ?? [] : commission.events);
 const byKind = computed(() => remoteApiEnabled ? ledger.value?.aggregate.byKind ?? commission.byKind() : commission.byKind());

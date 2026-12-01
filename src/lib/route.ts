@@ -174,6 +174,32 @@ function performNavBack(fallbackHref?: string): void {
   void navReset("/pages/index/index");
 }
 
+/** The router retains these links in the browser entry after a reload clears the uni page stack. */
+export function browserRouteEntry(): { current: string; back: string | null } | null {
+  if (typeof window === "undefined") return null;
+  const state = window.history.state;
+  if (typeof state?.current !== "string") return null;
+  return { current: state.current, back: typeof state.back === "string" ? state.back : null };
+}
+
+/** Follow known earlier browser entries, leaving any intervening dialog entries to the browser back guard. */
+export function navBackThroughBrowserHistory(target: string, intermediates: readonly string[]): void {
+  function step() {
+    const entry = browserRouteEntry();
+    if (entry?.current === target) {
+      // The history entry can belong to a checkout dialog from before reload, with no live uni page to reveal.
+      setTimeout(() => { if (browserRouteEntry()?.current === target) void navReplace(target); }, 0);
+      return;
+    }
+    if (!entry?.back || !intermediates.includes(entry.current.split("?")[0])) return;
+    if (entry.back !== target && !intermediates.includes(entry.back.split("?")[0])) return;
+    window.addEventListener("popstate", step, { once: true });
+    window.history.back();
+  }
+  closeTransientNavigationSheets();
+  step();
+}
+
 type NavigationAttempt = (
   success: (result: unknown) => void,
   fail: (result: unknown) => void,

@@ -1,4 +1,4 @@
-import { navReplace } from "@/lib/route";
+import { browserRouteEntry, navBack, navBackThroughBrowserHistory, navReplace } from "@/lib/route";
 
 /**
  * The purchase / order / trial context of the top-up home (wallet-topup onLoad), carried through the USDT sub-pages as
@@ -35,7 +35,7 @@ export function previousRouteIs(route: string): boolean {
   return routes[routes.length - 2] === route;
 }
 
-type PendingChannel = { channel: "bank" } | { channel: "pay"; trialTopup: string };
+type PendingChannel = { channel: "bank" } | { channel: "pay"; trialTopup: string } | { channel: "leave" };
 let pendingChannel: PendingChannel | null = null;
 /** The home reads this on show: a sub-page asked it to open the bank channel, or to run its own 「返回继续支付」 for a trial. */
 export function takePendingTopupChannel(): PendingChannel | null {
@@ -45,6 +45,28 @@ export function takePendingTopupChannel(): PendingChannel | null {
 }
 
 const HOME = "pages/me/wallet-topup";
+const PURCHASE = "/pages/store/checkout";
+const TOPUP_ROUTES = [`/${HOME}`, "/pages/me/usdt-topup", "/pages/me/usdt-address"];
+const pathOf = (href: string | null) => href?.split("?")[0];
+let lastPurchaseTopupEntry: { current: string; checkout: string } | null = null;
+
+/** Keep the existing checkout link on each top-up history entry, outside the shareable URL. */
+export function purchaseTopupCheckoutInHistory(): string | null {
+  const entry = browserRouteEntry();
+  if (!entry?.back || !TOPUP_ROUTES.includes(pathOf(entry.current) ?? "")) return null;
+  const state = window.history.state;
+  const previous = lastPurchaseTopupEntry;
+  const checkout = pathOf(entry.current) === `/${HOME}` && pathOf(entry.back) === PURCHASE
+    ? entry.back
+    : TOPUP_ROUTES.includes(pathOf(entry.back) ?? "")
+      ? state.__nxPurchaseTopupBack ?? (previous?.current === entry.back ? previous.checkout : null)
+      : null;
+  if (typeof checkout !== "string" || pathOf(checkout) !== PURCHASE) return null;
+  lastPurchaseTopupEntry = { current: entry.current, checkout };
+  if (state.__nxPurchaseTopupBack !== checkout) window.history.replaceState({ ...state, __nxPurchaseTopupBack: checkout }, "");
+  return checkout;
+}
+
 /**
  * Back to the top-up home under this page, with the request it reads on show; false when no home is under this page. On
  * H5 a dialog closed by a navigation leaves its history entry between two pages (use-dialog-a11y layer entries), so one
@@ -90,4 +112,35 @@ export function openTopupBank(context: string): void {
  */
 export function returnThroughTopupHome(trialTopup: string): boolean {
   return backToTopupHome({ channel: "pay", trialTopup });
+}
+
+/**
+ * A trade-in or keep-old-device 「返回继续支付」 (B157): use the live stack when it still has the checkout.
+ * After reload, the same browser tab can still go back through its own top-up history.
+ */
+export function returnToPurchase(checkout: string): void {
+  const routes = stackRoutes();
+  const home = routes.lastIndexOf(HOME);
+  if (home > 0 && routes[home - 1] === PURCHASE.slice(1)) {
+    if (backToTopupHome({ channel: "leave" })) return;
+    navBack();
+    return;
+  }
+  navBackThroughBrowserHistory(checkout, TOPUP_ROUTES);
+}
+
+/**
+ * 去充值 from the payment sheet fixes a network (B157). The sheet keeps a one-time token in memory and puts it in the home's
+ * link; the home forwards to that network once, only while the token is still held, so a reload or a later visit of the
+ * same link (the token is gone) shows the home as it is.
+ */
+let entryToken: string | null = null;
+export function holdTopupEntry(): string {
+  entryToken = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  return entryToken;
+}
+export function takeTopupEntry(token: string | null | undefined): boolean {
+  const held = !!token && token === entryToken;
+  if (held) entryToken = null;
+  return held;
 }
