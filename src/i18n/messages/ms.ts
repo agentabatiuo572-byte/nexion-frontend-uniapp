@@ -1632,7 +1632,7 @@ export const ms: Messages = {
       },
       language: {
         label: "Bahasa",
-        sub: "Bahasa paparan app",
+        sub: "Bahasa paparan",
       },
       help: {
         label: "Bantuan & FAQ",
@@ -3199,7 +3199,7 @@ export const ms: Messages = {
     preferenceSyncFailed: "Bahasa ditukar pada peranti ini tetapi belum disegerakkan ke akaun anda. Sila cuba lagi.",
     preferenceSyncRetry: "Segerak semula",
     pageTitle: "Bahasa",
-    intro: "Pilih bahasa antara muka untuk app ini.",
+    intro: "Pilih bahasa antara muka untuk UVEL.",
     backToAccount: "Kembali ke Akaun",
     countLine: "Tersedia dalam {n} bahasa antara muka",
     autoDetect: "kesan automatik akan datang",
@@ -4852,7 +4852,7 @@ export const ms: Messages = {
   directReferral: {
     purchaseUnconfigured: "Peraturan ganjaran gagal dimuatkan. Rekod lalu masih tersedia.",
     updateHint: "Peraturan ganjaran telah berubah. Pasang versi terkini dan buka semula halaman ini.",
-    updateRequired: "Kemas kini app untuk meneruskan",
+    updateRequired: "Muat semula halaman untuk meneruskan",
     networkRule: "Ganjaran pembelian pasukan tertakluk kepada pembayaran sebenar.",
     originalPurchaseRule: "Ganjaran pembelian rakan dan pasukan dibayar mengikut peraturan semasa.",
     purchaseSplitRule: "Ganjaran pembelian rakan dibayar sebagai {usdt}% USDT + {nex}% UVT.",
@@ -5716,7 +5716,7 @@ export const ms: Messages = {
     today: "Hari ini",
     yesterday: "Semalam",
     originalTextLabel: "Pemberitahuan asal",
-    originalTextNote: "Kandungan pemberitahuan disimpan seperti yang dihantar. Menukar bahasa app tidak menterjemah mesej terdahulu.",
+    originalTextNote: "Kandungan pemberitahuan disimpan seperti yang dihantar. Menukar bahasa antara muka tidak menterjemah mesej terdahulu.",
     minutesAgo: "{n} min lalu",
     hoursAgo: "{n} j lalu",
     daysAgo: "{n} hari lalu",

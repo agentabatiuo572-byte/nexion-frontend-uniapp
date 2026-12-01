@@ -1616,7 +1616,7 @@ export const ru: Messages = {
       },
       notifications: {
         label: "Уведомления",
-        sub: "Сообщения в приложении и их история",
+        sub: "Входящие и история сообщений",
       },
       profile: {
         label: "Профиль",
@@ -1632,7 +1632,7 @@ export const ru: Messages = {
       },
       language: {
         label: "Язык",
-        sub: "Язык приложения",
+        sub: "Язык интерфейса",
       },
       help: {
         label: "Справка и FAQ",
@@ -3199,7 +3199,7 @@ export const ru: Messages = {
     preferenceSyncFailed: "Язык изменён на этом устройстве, но не синхронизирован с аккаунтом. Повторите попытку.",
     preferenceSyncRetry: "Повторить",
     pageTitle: "Язык",
-    intro: "Выберите язык интерфейса приложения.",
+    intro: "Выберите язык интерфейса UVEL.",
     backToAccount: "В профиль",
     countLine: "Доступно языков интерфейса: {n}",
     autoDetect: "автоопределение скоро",
@@ -4852,7 +4852,7 @@ export const ru: Messages = {
   directReferral: {
     purchaseUnconfigured: "Не удалось загрузить правила наград. История по-прежнему доступна.",
     updateHint: "Правила наград изменились. Установите последнюю версию и снова откройте страницу.",
-    updateRequired: "Обновите приложение",
+    updateRequired: "Обновите страницу",
     networkRule: "Награды за покупки команды — по фактической выплате.",
     originalPurchaseRule: "Награды за покупки друзей и команды выплачиваются по текущим правилам.",
     purchaseSplitRule: "Награды за покупки друзей выплачиваются так: {usdt}% USDT + {nex}% UVT.",
@@ -5716,7 +5716,7 @@ export const ru: Messages = {
     today: "Сегодня",
     yesterday: "Вчера",
     originalTextLabel: "Исходное уведомление",
-    originalTextNote: "Уведомления хранятся в том виде, в каком отправлены. Смена языка приложения не переводит прежние сообщения.",
+    originalTextNote: "Уведомления хранятся в том виде, в каком отправлены. Смена языка интерфейса не переводит прежние сообщения.",
     minutesAgo: "{n} мин назад",
     hoursAgo: "{n} ч назад",
     daysAgo: "{n} дн. назад",

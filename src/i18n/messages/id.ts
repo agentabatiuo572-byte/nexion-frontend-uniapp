@@ -1632,7 +1632,7 @@ export const id: Messages = {
       },
       language: {
         label: "Bahasa",
-        sub: "Bahasa tampilan aplikasi",
+        sub: "Bahasa tampilan",
       },
       help: {
         label: "Bantuan & FAQ",
@@ -3199,7 +3199,7 @@ export const id: Messages = {
     preferenceSyncFailed: "Bahasa sudah diganti di perangkat ini, tetapi belum tersinkron ke akun Anda. Coba lagi.",
     preferenceSyncRetry: "Sinkron lagi",
     pageTitle: "Bahasa",
-    intro: "Pilih bahasa antarmuka aplikasi ini.",
+    intro: "Pilih bahasa antarmuka UVEL.",
     backToAccount: "Kembali ke Akun",
     countLine: "Tersedia dalam {n} bahasa antarmuka",
     autoDetect: "deteksi otomatis segera hadir",
@@ -4852,7 +4852,7 @@ export const id: Messages = {
   directReferral: {
     purchaseUnconfigured: "Aturan hadiah gagal dimuat. Catatan sebelumnya tetap bisa dilihat.",
     updateHint: "Aturan hadiah telah berubah. Pasang versi terbaru, lalu buka lagi halaman ini.",
-    updateRequired: "Perbarui aplikasi untuk melanjutkan",
+    updateRequired: "Muat ulang halaman untuk melanjutkan",
     networkRule: "Hadiah pembelian tim mengikuti pembayaran aktual.",
     originalPurchaseRule: "Hadiah pembelian teman dan tim dibayarkan sesuai aturan saat ini.",
     purchaseSplitRule: "Hadiah pembelian teman dibayarkan sebagai {usdt}% USDT + {nex}% UVT.",
@@ -5716,7 +5716,7 @@ export const id: Messages = {
     today: "Hari ini",
     yesterday: "Kemarin",
     originalTextLabel: "Notifikasi asli",
-    originalTextNote: "Isi notifikasi disimpan sesuai saat dikirim. Mengganti bahasa aplikasi tidak menerjemahkan pesan sebelumnya.",
+    originalTextNote: "Isi notifikasi disimpan sesuai saat dikirim. Mengganti bahasa antarmuka tidak menerjemahkan pesan sebelumnya.",
     minutesAgo: "{n} mnt lalu",
     hoursAgo: "{n} jam lalu",
     daysAgo: "{n} hari lalu",

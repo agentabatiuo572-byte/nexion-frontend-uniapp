@@ -1632,7 +1632,7 @@ export const uz: Messages = {
       },
       language: {
         label: "Til",
-        sub: "Ilova tili",
+        sub: "Interfeys tili",
       },
       help: {
         label: "Yordam va savollar",
@@ -3199,7 +3199,7 @@ export const uz: Messages = {
     preferenceSyncFailed: "Til bu qurilmada oʻzgardi, lekin akkauntingizga sinxronlanmadi. Qayta urining.",
     preferenceSyncRetry: "Qayta urinish",
     pageTitle: "Til",
-    intro: "Ilova interfeysi tilini tanlang.",
+    intro: "UVEL interfeysi tilini tanlang.",
     backToAccount: "Profilga qaytish",
     countLine: "{n} ta interfeys tili mavjud",
     autoDetect: "avtomatik aniqlash tez orada",
@@ -4851,8 +4851,8 @@ export const uz: Messages = {
   },
   directReferral: {
     purchaseUnconfigured: "Mukofot qoidalari yuklanmadi. Oldingi yozuvlarni koʻrish mumkin.",
-    updateHint: "Mukofot qoidalari oʻzgardi. Ilovaning yangi versiyasini oʻrnatib, sahifani qayta oching.",
-    updateRequired: "Davom etish uchun ilovani yangilang",
+    updateHint: "Mukofot qoidalari oʻzgardi. Eng soʻnggi versiyadan foydalanib, sahifani qayta oching.",
+    updateRequired: "Davom etish uchun sahifani yangilang",
     networkRule: "Jamoa xaridi mukofotlari haqiqiy toʻlov boʻyicha.",
     originalPurchaseRule: "Doʻst va jamoa xaridi mukofotlari amaldagi qoidalar boʻyicha toʻlanadi.",
     purchaseSplitRule: "Doʻst xaridi mukofotlari {usdt}% USDT + {nex}% UVT koʻrinishida toʻlanadi.",
@@ -5716,7 +5716,7 @@ export const uz: Messages = {
     today: "Bugun",
     yesterday: "Kecha",
     originalTextLabel: "Asl bildirishnoma",
-    originalTextNote: "Bildirishnoma yuborilgan holida saqlanadi. Ilova tilini oʻzgartirish eski xabarlarni tarjima qilmaydi.",
+    originalTextNote: "Bildirishnoma yuborilgan holida saqlanadi. Interfeys tilini oʻzgartirish eski xabarlarni tarjima qilmaydi.",
     minutesAgo: "{n} daq. oldin",
     hoursAgo: "{n} soat oldin",
     daysAgo: "{n} kun oldin",
