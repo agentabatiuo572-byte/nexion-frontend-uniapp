@@ -529,8 +529,9 @@ useAutoRecovery({
   repeatWhile: () => !hasVisiblePullRefresh(),
   pullManagedByPage: true,
 });
-// While a known bank payment is pending, refresh only the independent receipt history.
+// While a known bank payment is pending, refresh the independent receipt history; failures belong to recovery.
 useVisibleInterval(() => {
+  if (depositsStore.remoteReceiptInitialFailure) return;
   void depositsStore.refreshRemoteVietQrReceipts({ visible: viewingDeposit, preserveLoadedPages: true });
 }, 3000, () => viewingDeposit() && foregroundReadAllowed() && !receiptDenial.value
   && depositsStore.hasPendingRemoteVietQrWork());
