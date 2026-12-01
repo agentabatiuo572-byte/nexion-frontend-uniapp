@@ -518,9 +518,21 @@ async function handleSave() {
 
 const profileReadFailed = ref(false);
 const profileReadPending = ref(false);
+const avatarWriteBlockReason = computed(() => {
+  if (!remoteApiEnabled) return null;
+  if (profile.profileDenied) return "denied";
+  if (profileReadPending.value) return "loading";
+  if (profileReadFailed.value) return "unavailable";
+  return profile.profileSnapshot ? null : "unconfirmed";
+});
+const profileWriteBlockReason = computed(() => {
+  if (profileEditDenied.value) return "denied";
+  return avatarWriteBlockReason.value ?? (remoteApiEnabled && profile.candidatesRetryable ? "unavailable" : null);
+});
+defineExpose({ avatarWriteBlockReason, profileWriteBlockReason });
+
 function profileWriteReady() {
-  return !!profile.profileSnapshot && !profileReadPending.value && !profileReadFailed.value
-    && !profile.profileDenied && !profile.candidatesDenied && !profile.candidatesRetryable;
+  return profileWriteBlockReason.value === null;
 }
 async function loadRemoteProfile(passive = false, recoverDenied = false) {
   const pageScope = profilePageFence.capture("profile");
@@ -578,7 +590,7 @@ async function handleRegen() {
   const accountKey = auth.accountId;
   if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return;
   if (remoteApiEnabled) {
-    if (!profile.profileSnapshot || profileReadPending.value || profileReadFailed.value || profile.profileDenied) return;
+    if (avatarWriteBlockReason.value) return;
     if (avatarLocked.value) {
       showChangeLocked("avatar");
       return;

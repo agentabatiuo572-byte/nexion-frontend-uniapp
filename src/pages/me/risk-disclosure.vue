@@ -168,6 +168,9 @@ const documentIdentity = computed(() => riskDisclosureDocumentIdentity(disclosur
 
 const returnTo = ref("/pages/me/me");
 const publicCountry = ref<string | null>(null);
+const riskRetryNotBefore = () => risk.readRetryNotBefore(publicCountry.value);
+defineExpose({ riskRetryNotBefore });
+
 onLoad((options) => {
   returnTo.value = safeReturnTo(options?.return, "/pages/me/me");
   publicCountry.value = typeof options?.country === "string" && /^[A-Z]{2}$/.test(options.country)
@@ -322,7 +325,7 @@ watch(foregroundReadAllowed, allowed => {
 useAutoRecovery({
   failed: () => risk.readRetryable && !risk.loading,
   retry: () => risk.refresh(publicCountry.value),
-  retryNotBefore: () => risk.readRetryNotBefore(publicCountry.value),
+  retryNotBefore: riskRetryNotBefore,
   repeatMs: 30_000,
 });
 onUnmounted(() => {

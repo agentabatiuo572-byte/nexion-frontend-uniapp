@@ -606,28 +606,29 @@ async function loadResources(fence = resourceFence(), recoverDenied = false) {
     resourcesReady.value = true;
     return true;
   } catch (cause) {
-    if (current()) {
-      if (isReadAuthorizationDenial(cause)) resourcesDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
-      if (resourcesDenial.value && !isReadAuthorizationDenial(cause)) return false;
-      resourcesApprovalRequired.value = isDeveloperApprovalRequired(cause);
-      // A capability the server has not deployed (503 DEVELOPER_*) is a product
-      // state, not a failed load: it must not render as a retryable error next
-      // to the not-released copy.
-      resourcesNotReleased.value = isDeveloperCapabilityUnavailable(cause);
-      resourcesLoadFailed.value = !resourcesApprovalRequired.value && !resourcesNotReleased.value;
-      resourcesRetryable.value = resourcesLoadFailed.value && isTransientReadFailure(cause);
-      if (!resourcesRetryable.value) {
-        resourcesReady.value = false;
-        apiKeys.value = [];
-        webhooks.value = [];
-        webhookDeliveries.value = {};
-      }
-      if (resourcesDenial.value || resourcesApprovalRequired.value || resourcesNotReleased.value) {
-        newWebhookSecret.value = null;
-        clearDeveloperConfirms();
-      }
+    if (!current()) return false;
+    const approvalRequired = isDeveloperApprovalRequired(cause);
+    const notReleased = isDeveloperCapabilityUnavailable(cause);
+    const businessResult = approvalRequired || notReleased;
+    if (businessResult) resourcesDenial.value = null;
+    else if (isReadAuthorizationDenial(cause)) resourcesDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
+    else if (resourcesDenial.value) return false;
+
+    resourcesApprovalRequired.value = approvalRequired;
+    resourcesNotReleased.value = notReleased;
+    resourcesLoadFailed.value = !businessResult;
+    resourcesRetryable.value = !businessResult && isTransientReadFailure(cause);
+    if (!resourcesRetryable.value) {
+      resourcesReady.value = false;
+      apiKeys.value = [];
+      webhooks.value = [];
+      webhookDeliveries.value = {};
     }
-    return false;
+    if (resourcesDenial.value || businessResult) {
+      newWebhookSecret.value = null;
+      clearDeveloperConfirms();
+    }
+    return businessResult;
   } finally {
     if (current()) {
       resourcesLoading.value = false;
