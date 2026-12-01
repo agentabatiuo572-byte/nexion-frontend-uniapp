@@ -34,17 +34,17 @@
           <text class="payment-pin-note">{{ t.paymentPin.recoveryIntro }}</text>
           <template v-if="ui.challenge">
             <text class="payment-pin-phone">{{ ui.challenge.phoneMasked }}</text>
-            <input v-model="code" class="payment-pin-code" type="text" inputmode="numeric" maxlength="6" :adjust-position="false" :disabled="ui.busy" :placeholder="t.paymentPin.code" :aria-label="t.paymentPin.code" autocomplete="one-time-code" />
-            <view class="payment-pin-link" role="button" :tabindex="ui.busy || resendLeft ? -1 : 0" :aria-disabled="ui.busy || resendLeft > 0" @click="pin.sendChallenge">{{ t.paymentPin.resend }}<template v-if="resendLeft"> ({{ resendLeft }})</template></view>
-            <view class="payment-pin-primary" role="button" :tabindex="ui.busy || !validCode ? -1 : 0" :aria-disabled="ui.busy || !validCode" @click="pin.verify(code)">{{ t.paymentPin.verify }}</view>
+            <input v-model="code" class="payment-pin-code" type="text" inputmode="numeric" maxlength="6" :adjust-position="false" :disabled="actionBlocked" :placeholder="t.paymentPin.code" :aria-label="t.paymentPin.code" autocomplete="one-time-code" />
+            <view class="payment-pin-link" role="button" :tabindex="actionBlocked || resendLeft ? -1 : 0" :aria-disabled="actionBlocked || resendLeft > 0" @click="pin.sendChallenge">{{ t.paymentPin.resend }}<template v-if="resendLeft"> ({{ resendLeft }})</template></view>
+            <view class="payment-pin-primary" role="button" :tabindex="actionBlocked || !validCode ? -1 : 0" :aria-disabled="actionBlocked || !validCode" @click="pin.verify(code)">{{ t.paymentPin.verify }}</view>
           </template>
-          <view v-else-if="ui.error !== 'recoveryUnavailable'" class="payment-pin-primary" role="button" tabindex="0" :aria-disabled="ui.busy" @click="pin.sendChallenge">{{ t.paymentPin.sendCode }}</view>
+          <view v-else-if="ui.error !== 'recoveryUnavailable'" class="payment-pin-primary" role="button" tabindex="0" :aria-disabled="challengeBlocked" @click="pin.sendChallenge">{{ t.paymentPin.sendCode }}</view>
           <view class="payment-pin-link" role="button" tabindex="0" @click="ui.error === 'recoveryUnavailable' ? support() : pin.unavailableRecovery()">{{ ui.error === 'recoveryUnavailable' ? t.paymentPin.support : t.paymentPin.phoneUnavailable }}</view>
         </template>
         <template v-else>
           <view v-if="ui.stage !== 'pay'" class="payment-pin-step"><view v-if="standalone" class="payment-pin-step-bars" aria-hidden="true"><view class="on"/><view :class="{ on: confirming }"/></view><text>{{ confirming ? t.paymentPin.stepTwo : t.paymentPin.stepOne }}</text></view>
           <text class="payment-pin-note payment-pin-instruction">{{ confirming ? t.paymentPin.repeatDigits : t.paymentPin.sixDigits }}</text>
-          <PaymentPasswordInput :key="`${ui.stage}:${ui.revision}`" v-model="password" :label="title" :adjust-position="false" :auto-focus="!ui.busy && !(ui.stage === 'pay' && !!ui.state?.lockedUntil)" :disabled="ui.busy || (ui.stage === 'pay' && !!ui.state?.lockedUntil)" @complete="complete" />
+          <PaymentPasswordInput :key="`${ui.stage}:${ui.revision}`" v-model="password" :label="title" :adjust-position="false" :auto-focus="!actionBlocked && !(ui.stage === 'pay' && !!ui.state?.lockedUntil)" :disabled="actionBlocked || (ui.stage === 'pay' && !!ui.state?.lockedUntil)" @complete="complete" />
           <template v-if="ui.stage === 'pay'">
             <text class="payment-pin-note">{{ Number(ui.context?.amount) === 0 ? t.paymentPin.autoConfirm : t.paymentPin.autoSubmit }}</text>
             <text v-if="pin.locked()" class="payment-pin-error" role="alert">{{ lockMessage }}</text>
@@ -60,7 +60,7 @@
           </template>
         </template>
         <text v-if="errorMessage" class="payment-pin-error" role="alert">{{ errorMessage }}</text>
-        <view v-if="ui.stage === 'read-error'" class="nx-card-recovery-action" role="button" tabindex="0" :aria-disabled="ui.busy" @click="pin.load()">{{ t.paymentPin.retry }}</view>
+        <view v-if="ui.stage === 'read-error'" class="nx-card-recovery-action" role="button" tabindex="0" :aria-disabled="readBlocked" @click="!readBlocked && pin.load(true, true)">{{ t.paymentPin.retry }}</view>
         <view v-if="!standalone" class="payment-pin-link" role="button" :tabindex="ui.busy ? -1 : 0" :aria-disabled="ui.busy" @click="requestClose">{{ ui.context ? t.paymentPin.cancel : t.paymentPin.back }}</view>
       </view>
     </view>
@@ -83,30 +83,42 @@ import { usePaymentPinViewport } from '@/composables/use-payment-pin-viewport';
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { navTo } from "@/lib/route";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 const pin = usePaymentPassword(); const ui = pin.ui; const t = useT();
 const active = ref(true); const password = ref(""); const code = ref(""); const expanded = ref(false);
 const standalone = computed(() => !ui.context && (ui.stage === "setup" || ui.stage === "confirm"));
 const statusHeight = (() => { try { return uni.getSystemInfoSync().statusBarHeight || h5DevicePreviewStatusBarHeight(); } catch { return h5DevicePreviewStatusBarHeight(); } })();
 const open = computed(() => ui.visible && active.value);
+const actionBlocked = computed(() => ui.busy || !pin.canAct() || pin.statusUnavailable());
+const readBlocked = computed(() => {
+  void ui.now;
+  return ui.busy || Date.now() < pin.statusRetryNotBefore();
+});
+const challengeBlocked = computed(() => readBlocked.value || !pin.canAct() || ui.statusAccess.status === "denied");
 const unlockReady = computed(() => !!ui.state?.lockedUntil && !pin.locked());
 useAutoRecovery({
   active: () => open.value,
-  failed: () => !ui.busy && (ui.stage === "read-error" || (ui.stage === "pay" && unlockReady.value)),
-  retry: () => pin.load(false), repeatMs: 30_000,
+  failed: () => !ui.busy && ui.statusAccess.status !== "denied"
+    && (ui.stage === "read-error" || ui.stage === "recovery" && pin.statusUnavailable()
+      || ui.stage === "pay" && (unlockReady.value || pin.statusUnavailable())),
+  retry: () => pin.load(false), retryNotBefore: pin.statusRetryNotBefore, eventRead: true, repeatMs: 30_000,
 });
 useAutoRecovery({
   active: () => open.value,
-  failed: () => !!ui.context?.readDetailAmounts && ui.context.details?.some(item => item.amount === undefined) === true,
-  retry: pin.recoverDetailAmounts, retryNotBefore: () => ui.context?.detailAmountsRetryNotBefore?.() ?? 0, repeatMs: 30_000,
+  failed: () => pin.canAct() && !!ui.context?.readDetailAmounts && ui.context.details?.some(item => item.amount === undefined) === true,
+  retry: pin.recoverDetailAmounts, retryNotBefore: () => ui.context?.detailAmountsRetryNotBefore?.() ?? 0,
+  eventRead: true, pullManagedByPage: true, repeatMs: 30_000,
 });
 useAutoRecovery({
-  failed: () => open.value && ui.stage === "pending" && !!ui.pendingOperation && !ui.busy && !ui.reading,
-  retry: () => pin.query(() => active.value), repeatMs: 15_000,
+  failed: () => open.value && ui.stage === "pending" && !!ui.pendingOperation && !ui.busy
+    && ui.receiptAccess.status !== "denied",
+  retry: () => pin.query(() => active.value), retryNotBefore: pin.receiptRetryNotBefore, repeatMs: 15_000,
 });
 const viewportStyle = usePaymentPinViewport(open);
 const confirming = computed(() => ui.stage === "confirm" || ui.stage === "reset-confirm");
 const completePin = computed(() => validPaymentPassword(password.value));
-const canContinue = computed(() => !ui.busy && completePin.value && (confirming.value || !simplePaymentPassword(password.value)));
+const canContinue = computed(() => !actionBlocked.value && completePin.value && (confirming.value || !simplePaymentPassword(password.value)));
 const validCode = computed(() => /^[0-9]{6}$/.test(code.value));
 const title = computed(() => {
   if (ui.stage === "setup") return t.value.paymentPin.setup;
@@ -123,18 +135,27 @@ const lockMessage = computed(() => {
   return fmt(t.value.paymentPin.locked, { time: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` });
 });
 const errorMessage = computed(() => {
+  const denied = ui.stage === "pending" ? ui.receiptAccess : ui.statusAccess;
+  if (denied.status === "denied") return geoPolicyUserMessage(denied.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
+  if (ui.stage === "pay" && actionBlocked.value && !ui.busy && !ui.error) return t.value.paymentPin.readFailed;
   if (!ui.error || ui.error === "locked") return "";
   return ui.error === "incorrect" ? fmt(t.value.paymentPin.incorrect, { n: ui.state?.remainingAttempts ?? 0 }) : t.value.paymentPin[ui.error];
 });
 watch(() => [ui.stage, ui.revision, ui.visible], () => { password.value = ""; code.value = ""; }, { flush: "sync" });
 watch(() => ui.visible, () => { expanded.value = false; });
-function complete(value: string) { if (ui.stage === "pay") { password.value = ""; uni.hideKeyboard(); pin.authorize(value); } }
+function complete(value: string) { if (ui.stage === "pay" && !actionBlocked.value) { password.value = ""; uni.hideKeyboard(); pin.authorize(value); } }
 function submit() { if (!canContinue.value) return; if (confirming.value) void pin.confirm(password.value); else pin.next(password.value); }
 function requestClose() { if (!ui.busy) pin.cancel(); }
 function support() { pin.cancel(); navTo("/me/support"); }
 function hide() { if (active.value && ui.visible) pin.cancel(); active.value = false; password.value = ""; code.value = ""; }
 function visibility() { if (typeof document !== "undefined" && document.hidden) { if (active.value && ui.visible) pin.cancel(); password.value = ""; code.value = ""; } }
-onShow(() => { active.value = true; }); onHide(hide);
+function recoverDeniedRead() {
+  if (!open.value || !foregroundReadAllowed()) return;
+  if (ui.stage === "pending" && ui.receiptAccess.status === "denied") void pin.query(() => active.value, true);
+  else if (ui.statusAccess.status === "denied") void pin.load(false, true);
+}
+watch(foregroundReadAllowed, allowed => { if (allowed) recoverDeniedRead(); });
+onShow(() => { active.value = true; recoverDeniedRead(); }); onHide(hide);
 useVisibleInterval(pin.tick, 1000, () => open.value);
 onMounted(() => { if (typeof document !== "undefined") document.addEventListener("visibilitychange", visibility); });
 onUnmounted(() => { if (typeof document !== "undefined") document.removeEventListener("visibilitychange", visibility); });
