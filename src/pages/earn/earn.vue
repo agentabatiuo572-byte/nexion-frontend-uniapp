@@ -63,7 +63,7 @@
       </view>
       <FleetStage />
       <!-- A refused trial state read (R4, review T04): the result under the fleet, where the trial chip and stage would be. -->
-      <TrialStateDenied v-if="trialStateReadDenial" class="mx-4 earn-trial-denied" :cause="trialStateReadDenial" />
+      <TrialStateDenied v-if="trialStateReadDenial" class="mx-4" style="margin-top: 12px" :cause="trialStateReadDenial" />
       <DeviceSlotReplacementStatus class="mx-4 earn-replacement" />
 
       <EarningsLedgerCard class="mx-4 earn-block" />

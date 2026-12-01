@@ -73,7 +73,7 @@
         <!-- 空库存:《06》no-owned-asset 插画 + 引导(只在库存读完后出现,加载中不冒充空态)。
              「去商店」主按钮常驻底部固定栏,这里不再给第二个同义 CTA。 -->
         <!-- A refused trial state read (R4, review T04): the result where the trial row would be, above the list. -->
-        <TrialStateDenied v-if="trialStateReadDenial" class="device-trial-denied" :cause="trialStateReadDenial" />
+        <TrialStateDenied v-if="trialStateReadDenial" style="margin-top: 12px" :cause="trialStateReadDenial" />
         <EmptyState v-if="inventoryEmpty" kind="no-owned-asset" compact :title="t.empty.devicesTitle" :desc="t.empty.devicesDesc" />
         <!-- Trial and activated devices share one list; the count describes rows, not capacity. -->
         <view v-if="activeDevices.length > 0 || trialListed" class="device-inventory-section" data-inventory-section="devices">

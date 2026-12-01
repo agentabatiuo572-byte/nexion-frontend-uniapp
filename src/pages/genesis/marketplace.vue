@@ -58,7 +58,7 @@
               <text> {{ t.marketplace.past7d }}</text>
             </text>
           </view>
-<view v-if="secondaryBlock !== null" class="marketplace-closed" role="status"><view class="marketplace-lock" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></view><view><text class="marketplace-closed-title">{{ secondaryBlockText }}</text><text class="marketplace-closed-sub">{{ secondaryBlockSub }}</text></view></view>
+<view v-if="secondaryBlock !== null" id="marketplace-closed" class="marketplace-closed" role="status"><view class="marketplace-lock" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></view><view><text class="marketplace-closed-title">{{ secondaryBlockText }}</text><text class="marketplace-closed-sub">{{ secondaryBlockSub }}</text></view></view>
         </view>
 
         <!-- 市场关闭说明(FEAT-GEN10 ⑥:二级市场一并锁闭**并说明**)。
@@ -102,7 +102,7 @@
             </scroll-view>
 
             <view class="grid grid-cols-2" style="gap: var(--ui-space-row-y)">
-              <ListingCard v-for="l in sortedListings" :key="l.tokenId" :l="l" :disabled="secondaryBlock !== null || buyPending || !marketplaceCommandsReady || !!eligibilityDenialText" :described-by="eligibilityDenialText ? 'marketplace-denied-title' : undefined" @buy="handleBuy(l)" />
+              <ListingCard v-for="l in sortedListings" :key="l.tokenId" :l="l" :disabled="secondaryBlock !== null || buyPending || !marketplaceCommandsReady || !!eligibilityDenialText" :described-by="eligibilityDenialText ? 'marketplace-denied-title' : secondaryBlock !== null ? 'marketplace-closed' : undefined" @buy="handleBuy(l)" />
             </view>
           </template>
           <!-- 一条挂单都没有 ——《06 缺省页规范》禁空容器/白屏。排序 pill 一并撤:
