@@ -81,14 +81,6 @@ const trialStateReadDenial = useTrialStatePermissionRecovery(() => visible.value
 defineExpose({ trialStateReadDenial });
 useAutoRecovery({
   active: () => visible.value,
-  failed: () => faucet.remoteReadState === 'error' && faucet.remoteReadRetryable,
-  denied: () => !!faucet.remoteReadDenial,
-  retry: () => faucet.ensureRemote(),
-  retryNotBefore: faucet.retryNotBefore,
-  pullManagedByPage: true,
-});
-useAutoRecovery({
-  active: () => visible.value,
   failed: () => remoteApiEnabled && homePromotionStatus.value === 'error',
   retry: () => refresh(), retryNotBefore: promotionRetryNotBefore, pullManagedByPage: true,
 });
@@ -116,7 +108,8 @@ async function refreshVisibleHome() {
     homeActions.value?.refresh(true),
     refresh(), app.ensureHomeTruth(), app.ensureRemoteFleet(),
     readVisibleTrial(),
-    faucet.ensureRemote(), useProfile().ensureAvatar(),
+    faucet.remoteReadRetryable || faucet.remoteReadDenial ? undefined : faucet.ensureRemote(),
+    useProfile().ensureAvatar(),
     homeGrid.value?.refresh(), homeTrust.value?.refresh(),
   ]);
   if (visible.value && account === app.accountKey && epoch === app.accountBindingEpoch

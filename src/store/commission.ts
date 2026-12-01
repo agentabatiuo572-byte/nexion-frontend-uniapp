@@ -245,11 +245,11 @@ export const useCommission = defineStore("commission", () => {
     }
     configStatus.value = "idle";
 
-    eventsStatus.value = Date.now() < eventsRetryAt ? "error" : "idle";
+    if (eventsStatus.value !== "error") eventsStatus.value = Date.now() < eventsRetryAt ? "error" : "idle";
     eventsLoadMoreStatus.value = "idle";
     eventsPage.value = 0;
     eventsTotalRows.value = 0;
-    binaryStatus.value = "idle";
+    if (binaryStatus.value !== "error") binaryStatus.value = Date.now() < binaryRetryAt ? "error" : "idle";
 
     // A completed catalogue revision must also establish a new canonical
     // snapshot for the account already bound to this store.  Otherwise the
@@ -368,7 +368,7 @@ export const useCommission = defineStore("commission", () => {
     if (binaryInFlight && sameScope(binaryInFlight.scope, scope)) return binaryInFlight.promise;
     invalidateBeforePassiveTabRead("commission-binary");
     const generation = ++binaryRefreshGeneration;
-    binaryStatus.value = "loading";
+    if (binaryStatus.value !== "error") binaryStatus.value = "loading";
     let operation!: Promise<void>;
     operation = (async () => {
       try {
@@ -423,7 +423,7 @@ export const useCommission = defineStore("commission", () => {
     if (!remoteApiEnabled) return;
     const generation = ++eventsRefreshGeneration;
     const snapshotWrite = captureTabSnapshotWrite();
-    eventsStatus.value = "loading";
+    if (eventsStatus.value !== "error") eventsStatus.value = "loading";
     eventsLoadMoreStatus.value = "idle";
     try {
       const snapshot = await teamInsightsApi.commissions(1, 20);

@@ -151,6 +151,7 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     if (generation !== remoteRefreshGeneration) {
       return readInFlight?.key === readScopeKey(request) ? readInFlight.promise : Promise.resolve(false);
     }
+    if (remoteReadDenial.value) return Promise.resolve(false);
     if (Date.now() < retryAt) { remoteReadState.value = "error"; return Promise.resolve(false); }
     // Only an external runtime change reaches here; join/start its current read once.
     return ensureRemote();

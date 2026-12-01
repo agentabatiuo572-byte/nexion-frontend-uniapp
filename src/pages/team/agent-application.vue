@@ -561,7 +561,11 @@ async function chooseFile(kind: string) {
     upload.value = { kind, path: selected.path, name: selected.name, key, state: "failed" };
   } catch { if (current()) toast.error(c.value.pickFailed, ""); }
   finally { if (current()) picking.value = false; }
-  if (current() && upload.value) await retryUpload();
+  if (current() && upload.value) {
+    // Returning from the native picker can start a packet read before the chosen file arrives.
+    await packetRead;
+    if (current()) await retryUpload();
+  }
 }
 async function retryUpload() {
   const draft = upload.value, id = applicationId.value;
