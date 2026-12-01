@@ -21,7 +21,7 @@
            with the receipt's exact amount (03 §3.6.1 结果头); the refused data and its next step are said apart (R4). The page's
            one 重新加载 sits under it with its cooldown reason (03 §3.1 禁用). -->
       <view v-if="deniedReceipt" class="order-denied-paid">
-        <NxResultHead id="order-denied-result" tone="success" :title="pendingCopy.paidDeniedTitle" :description="deniedDataMessage">
+        <NxResultHead id="order-denied-result" tone="success" :title="deniedReceipt.paymentMethod === 'VOUCHER' ? pendingCopy.voucherSettledTitle : pendingCopy.paidDeniedTitle" :description="deniedDataMessage">
           <view class="order-denied-paid__amount"><text class="order-denied-paid__label">{{ pendingCopy.paidAmount }}</text><CheckoutAmount class="order-denied-paid__value" :value="deniedReceipt.amountUsdt" currency="USDT" precision="full" /></view>
         </NxResultHead>
         <view class="order-denied-paid__actions">
@@ -667,10 +667,11 @@ const detailDenialMessage = computed(() => {
   const cause = remoteOrderDenied.value;
   return cause ? geoPolicyUserMessage(cause, t.value.geoPolicy) || t.value.rewards.readDenied : "";
 });
-// D16: the wallet debit uses amountUsdt (paidTotalUsdt rounds the receipt for display).
+// D16: the wallet debit uses amountUsdt (paidTotalUsdt rounds the receipt for display). A zero-amount voucher receipt for
+// this order is the same kind of result: covered in full, paid 0, no wallet debit (B07, AppOrderCommandService).
 const deniedReceipt = computed(() => {
   const receipt = paymentResultReceipt.value;
-  return remoteOrderDenied.value && receipt?.paymentMethod === "WALLET" ? receipt : null;
+  return remoteOrderDenied.value && (receipt?.paymentMethod === "WALLET" || receipt?.paymentMethod === "VOUCHER") ? receipt : null;
 });
 const deniedDataMessage = computed(() => geoPolicyUserMessage(remoteOrderDenied.value, t.value.geoPolicy) || pendingCopy.value.orderDataDenied);
 const showTrialResult = computed({
