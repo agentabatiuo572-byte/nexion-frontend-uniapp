@@ -19,17 +19,8 @@ export function buildVietQrTransferSteps(
   return [first, copy.amount, copy.complete];
 }
 
-export function remoteGenerationMatches(
-  expectedAccountKey: string,
-  expectedGeneration: number,
-  currentAccountKey: string,
-  currentGeneration: number,
-): boolean {
-  return expectedAccountKey === currentAccountKey && expectedGeneration === currentGeneration;
-}
-
-export function isPayableVietQrCreateStatus(status: string): boolean {
-  return status === "awaiting_payment";
+export function isFinalVietQrIntentStatus(status: string): boolean {
+  return status === "credited" || status === "cancelled" || status === "returned";
 }
 
 export function vietQrCreateUnavailableCopy(cause: unknown) {

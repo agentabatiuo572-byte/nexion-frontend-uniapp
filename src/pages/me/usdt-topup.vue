@@ -184,7 +184,7 @@ onShow(readConsent);
 function obtained(network: UsdtDepositNetwork): boolean {
   return consent.value[network] === "obtained";
 }
-const { bankHidden } = useBankChannelHidden();
+const { bankHidden } = useBankChannelHidden("pages/me/usdt-topup");
 const bankAvailable = computed(() => !bankHidden.value);
 
 // ── Confirm before the first address fetch ──

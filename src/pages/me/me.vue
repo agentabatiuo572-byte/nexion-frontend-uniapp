@@ -407,8 +407,11 @@ const networkItems = computed(() => quickSections.value.find(section => section.
 const settingSections = computed(() => quickSections.value.filter(section => !['network','devices'].includes(section.key)).map(section => ({ ...section, items: section.items.filter(item => !frequentKeys.some(key => key === item.key) && item.key !== 'profile') })));
 
 async function refreshRemoteFunds() {
-  if (!protectedReadReady(deposits.currentAccountKey()) || deposits.remoteReceiptInitialStatus === "loading") return;
-  await runPassiveTabRead('deposits-bank-history', () => deposits.refreshRemoteVietQrDeposits(), undefined, () => deposits.remoteReceiptInitialStatus === 'ready');
+  const visible = () => remoteMeActive.value && foregroundReadAllowed();
+  if (!visible() || !protectedReadReady(deposits.currentAccountKey())
+    || deposits.remoteReceiptInitialFailure?.kind === "denied") return;
+  await runPassiveTabRead('vietqr-receipts', () => deposits.refreshRemoteVietQrReceipts({ visible }),
+    undefined, () => deposits.remoteReceiptConfirmedAt !== null && !deposits.remoteReceiptInitialFailure);
 }
 
 async function refreshRemoteOrders(passive = false) {
@@ -554,7 +557,7 @@ async function refreshRemoteMe(explicit = false) {
             : explicit ? refreshEarningsReleaseStatus() : ensureEarningsReleaseStatus(),
         ]);
       }],
-      ["funds", refreshRemoteFunds],
+      ...(!explicit ? [["funds", refreshRemoteFunds] as const] : []),
       ["orders", () => remoteOrdersFailed.value ? undefined : refreshRemoteOrders(true)],
       ["missions", () => missionReadFailed.value ? undefined : refreshMissionDots(explicit)],
       ["receipt-summary", () => receiptSummaryFailed.value ? undefined : refreshReceiptDots()],
