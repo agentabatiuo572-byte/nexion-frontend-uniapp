@@ -175,7 +175,7 @@
                 </view>
                 <view class="holder-feed-row" :style="feedRowStyle(true)">
                   <view class="holder-feed-row__main" aria-hidden="true"><view class="holder-feed-sk holder-feed-sk--label" /></view>
-                  <text class="holder-feed-amt">—<text class="nx-sr-only">&nbsp;{{ emissionUnit }}</text></text>
+                  <text class="holder-feed-amt holder-feed-amt--unknown">—<text class="nx-sr-only">&nbsp;{{ emissionUnit }}</text></text>
                 </view>
               </template>
               <view v-else-if="emissionPending" role="status" :aria-busy="genesis.emissionLoading ? 'true' : 'false'" :aria-label="genesis.emissionLoading ? t.ui.loading : undefined">
@@ -815,6 +815,8 @@ const noteStyle: CSSProperties = {
    (01 §1.2, 10.1 卡内主数值), brand as the one key number per row (01 §1.1.1). */
 .holder-feed-label { color: var(--v5-ink); overflow-wrap: break-word; font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
 .holder-feed-amt { flex: none; color: var(--v5-brand); font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* An unknown amount is a placeholder, not the row's key number: no brand colour (01 §1.1.1). */
+.holder-feed-amt--unknown { color: var(--v5-ink-3); }
 .holder-feed-empty { color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 /* A refused or unreadable log: the same in-place result as the order list's (warning icon, main ink). */
 .holder-feed-result { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; }
