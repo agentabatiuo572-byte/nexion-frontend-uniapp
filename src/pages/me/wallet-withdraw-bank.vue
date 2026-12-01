@@ -539,15 +539,30 @@ async function loadConfig(recoverConfig: boolean) {
     readingConfig.value = false;
     config.value = loaded;
     configPresentation.value = { owner, epoch, value: loaded };
-    if (loaded.unresolvedIntent?.state === "MULTIPLE") { quote.value = null; uncertain.value = true; return; }
-    const intent = loaded.unresolvedIntent?.intents[0];
-    if (displayedQuote && !pending && (!intent || (intent.state === "NOT_SUBMITTED" && intent.quoteNo === displayedQuote.quoteNo))) return;
-    if (intent) {
-      await readOriginalQuote(intent.quoteNo, { recoverDenied: true });
-    } else if (loaded.unresolvedIntent === null) {
-      quote.value = null; uncertain.value = false;
-    }
+    const nextQuoteNo = selectConfiguredIntent(loaded, displayedQuote);
+    if (nextQuoteNo) await readOriginalQuote(nextQuoteNo, { recoverDenied: true });
   }, order.value !== null || config.value !== null);
+}
+
+function selectConfiguredIntent(loaded: BankConfig, displayedQuote: BankQuote | null = null): string | null {
+  const unresolved = loaded.unresolvedIntent;
+  if (unresolved?.state === "MULTIPLE") {
+    quote.value = null;
+    uncertain.value = true;
+    return null;
+  }
+  const intent = unresolved?.intents[0];
+  if (displayedQuote && (!intent || (intent.state === "NOT_SUBMITTED" && intent.quoteNo === displayedQuote.quoteNo))) return null;
+  if (intent) {
+    uncertain.value = true;
+    pendingQuoteNo.value = intent.quoteNo;
+    return intent.quoteNo;
+  }
+  if (unresolved === null) {
+    quote.value = null;
+    uncertain.value = false;
+  }
+  return null;
 }
 
 function canReadVisibleBankPage(): boolean {
@@ -645,10 +660,12 @@ function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = f
     quoteReadDenial.value = null;
     quoteReadFailed.value = false;
     operationError.value = "";
+    const closed = recovered.state === "ABANDONED" || recovered.state === "EXPIRED";
     const refreshCapacity = recovered.state === "NOT_SUBMITTED" && capacityRefusalQuoteNo === quoteNo;
-    if (recovered.state !== "COMMITTED" && (!config.value || refreshCapacity)) {
+    let loaded: BankConfig | undefined;
+    if (recovered.state !== "COMMITTED" && (!config.value || closed || refreshCapacity)) {
       try {
-        const loaded = await api.config();
+        loaded = await api.config();
         if (!current()) return true;
         config.value = loaded;
         configPresentation.value = { owner, epoch, value: loaded };
@@ -662,6 +679,7 @@ function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = f
     }
     capacityRefusalQuoteNo = null;
     const switched = applyRecovery(recovered, quoteNo);
+    if (closed && loaded && !switched) selectConfiguredIntent(loaded);
     if (notify && !switched && !(recovered.state === "NOT_SUBMITTED" && configBlockReason.value)) {
       const title = recovered.state === "COMMITTED" ? c.value[bankOrderOutcome(recovered)]
         : recovered.state === "NOT_SUBMITTED" ? c.value.confirmTitle : c.value.intentClosed;
@@ -724,7 +742,7 @@ function applyRecovery(recovered: BankRecovery, quoteNo: string) {
   if (recovered.state !== "NOT_SUBMITTED" && uni.getStorageSync(pendingKey()) === quoteNo) uni.removeStorageSync(pendingKey());
   if (recovered.state === "COMMITTED") { order.value = recovered; quote.value = null; }
   else if (recovered.state === "NOT_SUBMITTED") quote.value = recovered.quote;
-  else { quote.value = null; if (config.value) config.value.unresolvedIntent = undefined; }
+  else quote.value = null;
   uncertain.value = false; pendingQuoteNo.value = null;
   const pending = readPendingQuoteNo();
   if (pending && pending !== quoteNo) {
@@ -807,6 +825,7 @@ async function abandon() {
       const owner = app.accountKey, epoch = app.accountBindingEpoch;
       const loaded = await api.config(); if (current()) {
         config.value = loaded; configPresentation.value = { owner, epoch, value: loaded };
+        selectConfiguredIntent(loaded);
       }
     }
   });
