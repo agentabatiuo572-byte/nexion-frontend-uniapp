@@ -386,14 +386,19 @@ const trialOrderReadStarted = ref(false);
 let remoteOrderRefreshSequence = 0;
 let activeRemoteOrderScope: DetailRequestScope | null = null;
 let remoteOrderRead: Promise<boolean> | null = null;
-let paymentLookup: { scope: DetailRequestScope; result: ReturnType<typeof discoverOrderPayment> } | null = null;
+let paymentLookup: { scope: DetailRequestScope; result: ReturnType<typeof discoverOrderPayment>; settled: boolean } | null = null;
 
-function lookupOrderPayment(scope: DetailRequestScope, order: Order) {
-  if (paymentLookup && isCurrentDetailScope(paymentLookup.scope)) return paymentLookup;
+// An explicit continue (fresh) joins a lookup still in flight for this scope, but asks again once an earlier one has
+// settled: another device may have started a payment since its none or unavailable.
+function lookupOrderPayment(scope: DetailRequestScope, order: Order, fresh = false) {
+  if (paymentLookup && isCurrentDetailScope(paymentLookup.scope) && !(fresh && paymentLookup.settled)) return paymentLookup;
   const result = discoverOrderPayment(scope.accountScope.accountKey, scope.orderNo, order.productName,
     () => isCurrentDetailScope(scope) && liveOrder.value?.status === 'placed');
-  paymentLookup = { scope, result };
-  return paymentLookup;
+  const lookup = { scope, result, settled: false };
+  const settle = () => { lookup.settled = true; };
+  void result.then(settle, settle);
+  paymentLookup = lookup;
+  return lookup;
 }
 const walletRefreshing = ref(false);
 let walletRefreshSequence = 0;
@@ -1234,7 +1239,7 @@ async function requestPendingPayment(confirmedRead: false | (() => boolean) = fa
       ? pendingOrderPayment(scope.accountScope.accountKey, scope.orderNo) ?? refusedPayment.value : null;
     let originalPayment = paymentOnFile();
     if (original.status === 'placed' && !originalPayment) {
-      const lookup = lookupOrderPayment(scope, original);
+      const lookup = lookupOrderPayment(scope, original, true);
       const outcome = await lookup.result;
       if (!current()) return;
       if (!detailPaymentReadAuthorized.value || !liveOrder.value) throw new Error('ORDER_READ_UNAVAILABLE');
