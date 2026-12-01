@@ -106,7 +106,7 @@
               <text class="block font-display" :style="refCodeStyle">{{ refCode }}</text>
               <view
                 class="inline-flex items-center active:opacity-70 font-mono-tabular"
-                :style="refLinkStyle"
+                :style="[refLinkStyle, !proofReady ? { opacity: 0.5 } : {}]"
                 role="button"
                 tabindex="0"
                 :aria-label="t.proof.shareDestinations.copy"
