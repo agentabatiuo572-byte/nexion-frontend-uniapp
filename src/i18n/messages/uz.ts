@@ -3426,7 +3426,6 @@ export const uz: Messages = {
     catPayments: "Toʻlovlar",
     catTechnical: "Texnik",
     contactSupport: "Yordam xizmati",
-    loadMoreFailed: "Hozircha koʻproq yuklab boʻlmadi",
     emptyResults: "«{q}» boʻyicha maqola topilmadi. Kengroq soʻz bilan qidiring.",
   },
   support: {

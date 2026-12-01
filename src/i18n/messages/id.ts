@@ -3426,7 +3426,6 @@ export const id: Messages = {
     catPayments: "Pembayaran",
     catTechnical: "Teknis",
     contactSupport: "Hubungi CS",
-    loadMoreFailed: "Belum bisa memuat lagi",
     emptyResults: "Tidak ada artikel yang cocok dengan “{q}”. Coba kata kunci yang lebih umum.",
   },
   support: {

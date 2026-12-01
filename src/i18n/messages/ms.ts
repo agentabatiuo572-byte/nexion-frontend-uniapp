@@ -3426,7 +3426,6 @@ export const ms: Messages = {
     catPayments: "Bayaran",
     catTechnical: "Teknikal",
     contactSupport: "Hubungi bantuan",
-    loadMoreFailed: "Belum dapat memuatkan lagi",
     emptyResults: "Tiada artikel sepadan dengan \"{q}\". Cuba kata kunci yang lebih umum.",
   },
   support: {

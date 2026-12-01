@@ -2972,7 +2972,6 @@ autoDetect: "tự động nhận diện sắp ra mắt",
     catPayments: "Thanh toán",
     catTechnical: "Kỹ thuật",
     contactSupport: "Liên hệ hỗ trợ",
-    loadMoreFailed: "Tạm thời chưa tải thêm được",
     emptyResults: "Không có bài viết nào khớp \"{q}\". Thử từ khóa rộng hơn.",
   },
   support: {

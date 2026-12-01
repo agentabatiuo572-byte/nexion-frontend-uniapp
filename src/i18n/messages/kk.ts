@@ -3426,7 +3426,6 @@ export const kk: Messages = {
     catPayments: "Төлемдер",
     catTechnical: "Техникалық",
     contactSupport: "Қолдауға жазу",
-    loadMoreFailed: "Қосымша жүктеу әзірге мүмкін емес",
     emptyResults: "«{q}» бойынша мақала табылмады. Жалпы мағынадағы кілт сөзбен іздеп көріңіз.",
   },
   support: {

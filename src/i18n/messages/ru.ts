@@ -3426,7 +3426,6 @@ export const ru: Messages = {
     catPayments: "Платежи",
     catTechnical: "Техвопросы",
     contactSupport: "Написать в поддержку",
-    loadMoreFailed: "Не удалось загрузить ещё",
     emptyResults: "Нет статей по запросу «{q}». Попробуйте более общий запрос.",
   },
   support: {
