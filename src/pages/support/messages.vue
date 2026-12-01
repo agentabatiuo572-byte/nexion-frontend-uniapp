@@ -97,6 +97,7 @@ import { useConversationDelete } from '@/composables/use-conversation-delete';
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { localizedIdleClose } from "@/lib/support-idle-message";
+import { isDefaultLinkBody } from "@/lib/support-link-body";
 import { navTo } from "@/lib/route";
 import { useConversations } from "@/store/conversations";
 import type { Conversation, ConversationType, ConvMessage } from "@/domain/support";
@@ -248,6 +249,10 @@ function cleanPreview(s: string): string {
 
 function msgText(m: ConvMessage, c: Conversation): string {
   if (m.kind === "IMAGE" && !m.text) return t.value.conversations.image.message;
+  if (m.kind === "LINK" && m.linkTarget && isDefaultLinkBody(m.text)) {
+    const copy = t.value.conversations.recommendation;
+    return { HOME: copy.home, WALLET: copy.wallet, SUPPORT: copy.support }[m.linkTarget.type];
+  }
   return m.sender === "system" && c.lastMessageKind === "IDLE_TIMEOUT_CLOSE"
     ? localizedIdleClose(m.text, t.value.conversations) ?? m.text : m.text;
 }
@@ -257,14 +262,10 @@ function isWaitingForAgent(name: string): boolean {
   return !normalized || normalized.toLowerCase() === "unassigned" || normalized === "备勤池" || normalized === "待分配";
 }
 
+// The server's waiting names (待分配, 备勤池) are never shown, whatever the status (BUG-864).
 function displayAgentName(name: string, status: Conversation["status"]): string {
-  const normalized = name.trim();
-  if (status === "closed" && isWaitingForAgent(name)) {
-    return t.value.conversations.sessionEnded;
-  }
-  return normalized && normalized.toLowerCase() !== "unassigned"
-    ? normalized
-    : t.value.conversations.unassignedAgent;
+  if (!isWaitingForAgent(name)) return name.trim();
+  return status === "closed" ? t.value.conversations.sessionEnded : t.value.conversations.unassignedAgent;
 }
 
 function relTime(ts: number): string {
@@ -285,7 +286,8 @@ const rows = computed<Row[]>(() => {
     // can be newer than the last loaded user/agent message.
     const idleClose = c.status === "closed" && c.lastMessageKind === "IDLE_TIMEOUT_CLOSE" && (!last || c.lastTs > last.ts)
       ? localizedIdleClose(c.lastMessage, t.value.conversations) : null;
-    const latestText = idleClose ?? (last && last.ts >= c.lastTs ? msgText(last, c) : c.lastMessage);
+    // A header alone has no kind: a LINK sent without text shows like an empty preview (BUG-864).
+    const latestText = idleClose ?? (last && last.ts >= c.lastTs ? msgText(last, c) : isDefaultLinkBody(c.lastMessage) ? "" : c.lastMessage);
     return {
       id: c.id,
       name: c.ownerAgentId ? c.agentName : remoteApiEnabled && c.type === "advisor" && (c.status === "open" || c.status === "resolved")

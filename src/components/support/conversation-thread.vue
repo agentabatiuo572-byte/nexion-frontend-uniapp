@@ -45,7 +45,8 @@
               </view>
               <text v-else-if="m.imageLoading" class="nx-conv-image-caption">{{ imageLabels?.loading }}</text>
               <view v-else-if="m.imageError" class="nx-conv-image-open family-control" role="button" tabindex="0" @click="m.imageAttachmentId && emit('retry-image', m.imageAttachmentId)" @keydown.enter.prevent="m.imageAttachmentId && emit('retry-image', m.imageAttachmentId)" @keydown.space.prevent="m.imageAttachmentId && emit('retry-image', m.imageAttachmentId)"><LiquidGlass rendering="frosted" :radius="22" /><text class="nx-conv-image-caption">{{ imageLabels?.failed }}</text></view>
-              <view v-for="(line, li) in formatLines(m.text)" :key="li" class="nx-conv-line">
+              <!-- A link sent without text is the action alone: no empty line above it (BUG-864). -->
+              <view v-for="(line, li) in (!m.text && m.ctaLabel && m.ctaHref ? [] : formatLines(m.text))" :key="li" class="nx-conv-line">
                 <text
                   v-for="(seg, si) in line"
                   :key="si"
@@ -56,8 +57,7 @@
               </view>
             </view>
 	            <view v-if="m.ctaLabel && m.ctaHref" class="nx-conv-cta-row" role="link" tabindex="0" :aria-label="m.ctaLabel" @click="onCta(m)" @keydown.enter.prevent="onKeyboardActivate($event, () => onCta(m))">
-              <text class="nx-conv-cta-t">{{ m.ctaLabel }}</text>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></svg>
+              <text class="nx-conv-cta-t nx-after-arrow">{{ m.ctaLabel }}</text>
             </view>
             <view v-if="messageTimes[m.id]?.clock || (m.side === 'right' && receiptState(m))" class="nx-conv-bubble-meta" :class="{ 'nx-conv-bubble-meta--retry': canRetryStatus(m) }">
               <text v-if="messageTimes[m.id]?.clock" class="nx-conv-message-time" :title="messageTimes[m.id]?.full" :aria-label="[m.meta, messageTimes[m.id]?.full].filter(Boolean).join(' · ')">{{ messageTimes[m.id]?.clock }}</text>
@@ -1306,20 +1306,20 @@ function onKeyboardActivate(event: KeyboardEvent, action: () => void) {
 .nx-conv-cta-row {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 12px 0;
-  margin: -12px 0;
+  padding: 13px 0;
+  margin: -13px 0;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 .nx-conv-cta-row:active { opacity: .65; }
 .nx-conv-cta-row:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: -8px; border-radius: 8px; }
+/* Text-link role (10.1, 13/18 at 500) in the brand colour with the shared trailing arrow (03 §3.9, §3.6.1). */
 .nx-conv-cta-t {
   color: var(--v5-brand);
   font-family: var(--font-v5);
-  font-weight: 600;
-  font-size: 13px;
-  letter-spacing: -0.005em;
+  font-weight: var(--ui-type-text-link-weight);
+  font-size: var(--ui-type-text-link);
+  line-height: var(--ui-type-text-link-lh);
 }
 .nx-conv-bottom-anchor {
   height: 8px;
