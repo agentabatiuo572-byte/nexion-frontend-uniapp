@@ -802,8 +802,7 @@ function goDeactivateMenu() {
 }
 function goTradeinMenu() {
   if (!tradeinRow.value.tradeinCtaLabel) return;
-  closeMenu();
-  tradein.handleTradein(props.device);
+  tradein.handleTradein(props.device, closeMenu);
 }
 function goDevices() {
   navTo("/pages/me/devices");

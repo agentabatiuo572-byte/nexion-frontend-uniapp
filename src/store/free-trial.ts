@@ -1,4 +1,4 @@
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure, paymentAccessForReadFailure, paymentAccessReady, type PaymentAccess } from "@/lib/remote-read-failure";
 import { hasExternalTrialPaymentRecord, TRIAL_CONVERT_COMMANDS_TABLE } from '@/lib/purchase-caller-record';
 import { invalidateBeforePassiveTabRead, runForegroundStoreRead, runPassiveTabRead } from "@/lib/passive-tab-read";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
@@ -9,7 +9,7 @@ import { useTrialPurchaseResult } from "./trial-purchase-result";
 import { mockServerNow, ONE_DAY_MS } from "./server-time";
 import { normalizeAccountKey } from "./account-cloud";
 import { acquireAccountCommandKey, readAccountRow, releaseAccountCommandKey, removeAccountRow, writeAccountRow } from "./account-scoped-storage";
-import { remoteApiEnabled, trialApi, apiClient, sessionVault } from "@/api/runtime";
+import { remoteApiEnabled, trialApi, apiClient, apiRuntimeConfig, sessionVault } from "@/api/runtime";
 import { isTrialAuthorizationRefusal, parseTrialConvertReceipt, type TrialConvertReceipt } from "@/api/trial-api";
 import { readPaymentCommand } from "@/api/payment-command-api";
 import type { PaymentPasswordAuthorization } from "@/api/payment-password-api";
@@ -323,6 +323,28 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   type StateRead = { applied: boolean; snapshot: TrialAuthorityState | null };
   let refreshInFlight: Promise<StateRead> | null = null;
   let refreshInFlightAccount: string | null = null;
+  const stateAccess = shallowRef<PaymentAccess>({ status: "pending" });
+  const eligibilityAccess = shallowRef<PaymentAccess>({ status: "pending" });
+  const lifecycleAccess = shallowRef<PaymentAccess>({ status: "pending" });
+  const stateReadDenied = computed(() => stateAccess.value.status === "denied");
+  const eligibilityReadDenied = computed(() => eligibilityAccess.value.status === "denied");
+  const statePath = "/api/trial/state";
+  const eligibilityPath = "/api/trial/eligibility";
+  const stateRetryNotBefore = () => apiClient.readCooldownUntil?.(statePath) ?? 0;
+  const eligibilityRetryNotBefore = () => apiClient.readCooldownUntil?.(eligibilityPath) ?? 0;
+  const lifecycleRetryNotBefore = () => {
+    const command = pendingLifecycle.value?.command;
+    return command ? apiClient.readCooldownUntil?.(lifecycleCommandPath(command)) ?? 0 : 0;
+  };
+  const lifecycleCommandPath = ({ kind, key }: LifecycleCommand) => `/api/trial/commands/${kind}?commandKey=${encodeURIComponent(key)}`;
+  function currentReadOwner() {
+    const epoch = accountBindingEpoch;
+    const { environment, baseUrl } = apiRuntimeConfig;
+    return () => epoch === accountBindingEpoch && environment === apiRuntimeConfig.environment && baseUrl === apiRuntimeConfig.baseUrl;
+  }
+  let eligibilityReading: Promise<TrialAuthorityState | null> | null = null;
+  let stateGeneration = 0;
+  let eligibilityGeneration = 0;
   let authorityRequestSequence = 0;
   let lastAppliedSequence = 0;
   let accountBindingEpoch = 0;
@@ -537,22 +559,31 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     return true;
   }
 
-  async function readRemoteState(force = false, lifecycle?: LifecycleStateRead): Promise<StateRead> {
+  async function readRemoteState(force = false, lifecycle?: LifecycleStateRead, recoverDenied = false): Promise<StateRead> {
+    if (stateReadDenied.value && (!recoverDenied || refreshInFlight) || Date.now() < stateRetryNotBefore())
+      return { applied: false, snapshot: null };
     invalidateBeforePassiveTabRead("trial-state");
     if (!remoteApiEnabled) return { applied: true, snapshot: null };
     if (!force && refreshInFlight && refreshInFlightAccount === boundKey) return refreshInFlight;
     const requestedAccount = boundKey;
-    const requestedEpoch = accountBindingEpoch;
+    const current = currentReadOwner();
+    const generation = ++stateGeneration;
     const lifecycleKey = pendingLifecycle.value?.command.key;
     const currentLifecycle = () => lifecycleKey && pendingLifecycle.value?.command.key === lifecycleKey
       ? pendingLifecycle.value : null;
     const sequence = ++authorityRequestSequence;
-    authorityStatus.value = "loading";
-    authorityError.value = null;
+    if (!stateReadDenied.value) {
+      stateAccess.value = { status: "pending" };
+      authorityStatus.value = "loading";
+      authorityError.value = null;
+    }
     let request!: Promise<StateRead>;
     request = trialApi.state()
       .then((next) => {
-        if (requestedEpoch !== accountBindingEpoch) return { applied: false, snapshot: null };
+        if (!current() || generation !== stateGeneration) return { applied: false, snapshot: null };
+        stateAccess.value = paymentAccessReady;
+        // A newer eligibility projection may already have applied. A current state
+        // response still supplies its own identity, but cannot roll back lifecycle.
         const applied = applyAuthority(next, sequence, true);
         const pending = currentLifecycle();
         if (pending && applied && displayState.value === next
@@ -566,8 +597,18 @@ export const useFreeTrial = defineStore("freeTrial", () => {
         return { applied, snapshot: applied && displayState.value === next ? next : null };
       })
       .catch((error: unknown) => {
-        if (requestedEpoch !== accountBindingEpoch) return { applied: false, snapshot: null };
-        if (sequence >= lastAppliedSequence) {
+        if (!current() || generation !== stateGeneration) return { applied: false, snapshot: null };
+        const failure = paymentAccessForReadFailure(error, stateRetryNotBefore());
+        if (!stateReadDenied.value || failure.status === "denied") stateAccess.value = failure;
+        if (failure.status === "denied") {
+          confirmedPromoVisible.value = false;
+          confirmedPromoKnown.value = false;
+          confirmedHeroVisible.value = false;
+          confirmedHomeOffer.value = null;
+          lastReadFailed.value = true;
+          transientReadFailure.value = false;
+          clearRemoteFacts("error", asApiError(error).message);
+        } else if (!stateReadDenied.value && sequence >= lastAppliedSequence) {
           lastAppliedSequence = sequence;
           markAuthorityReadFailure(asApiError(error).message, isTransientReadFailure(error));
         }
@@ -584,12 +625,12 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     return request;
   }
 
-  async function refreshRemote(force = false, lifecycle?: LifecycleStateRead): Promise<boolean> {
-    return (await readRemoteState(force, lifecycle)).applied;
+  async function refreshRemote(force = false, lifecycle?: LifecycleStateRead, recoverDenied = false): Promise<boolean> {
+    return (await readRemoteState(force, lifecycle, recoverDenied)).applied;
   }
 
-  async function refreshCheckoutState(force = false): Promise<TrialAuthorityState | null> {
-    return (await readRemoteState(force)).snapshot;
+  async function refreshCheckoutState(force = false, recoverDenied = false): Promise<TrialAuthorityState | null> {
+    return (await readRemoteState(force, undefined, recoverDenied)).snapshot;
   }
 
   function canReadVisible(): boolean {
@@ -601,7 +642,8 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     if (!canReadVisible()) return false;
     const epoch = accountBindingEpoch;
     const ready = await readState();
-    if (ready || !eligibilityFallback?.() || epoch !== accountBindingEpoch || !canReadVisible()) return ready;
+    if (ready || stateReadDenied.value || Date.now() < stateRetryNotBefore() || !eligibilityFallback?.()
+        || epoch !== accountBindingEpoch || !canReadVisible()) return ready;
     return runPassiveTabRead("trial-eligibility", () => refreshEligibilityRemote(), undefined, () => authorityStatus.value === "ready");
   }
 
@@ -613,8 +655,8 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     );
   }
 
-  function recoverVisible(eligibilityFallback?: () => boolean): Promise<boolean> {
-    return readVisibleAuthority(() => refreshRemote(), eligibilityFallback);
+  function recoverVisible(eligibilityFallback?: () => boolean, recoverDenied = false): Promise<boolean> {
+    return readVisibleAuthority(() => refreshRemote(false, undefined, recoverDenied), eligibilityFallback);
   }
 
   async function refreshAtBoundary(boundary: number): Promise<boolean> {
@@ -630,23 +672,34 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     return true;
   }
 
-  async function refreshEligibilityRemote(): Promise<boolean> {
+  function readEligibility(recoverDenied = false, fresh = false): Promise<TrialAuthorityState | null> {
+    if (eligibilityReadDenied.value && !recoverDenied || Date.now() < eligibilityRetryNotBefore()) return Promise.resolve(null);
+    if (eligibilityReading && !fresh) return eligibilityReading;
     invalidateBeforePassiveTabRead("trial-eligibility");
-    if (!remoteApiEnabled) return true;
-    const requestedEpoch = accountBindingEpoch;
+    const current = currentReadOwner();
+    const generation = ++eligibilityGeneration;
     const sequence = ++authorityRequestSequence;
-    authorityStatus.value = "loading";
-    authorityError.value = null;
-    try {
-      const next = await trialApi.eligibility();
-      return requestedEpoch === accountBindingEpoch && applyAuthority(next, sequence);
-    } catch (error) {
-      if (requestedEpoch === accountBindingEpoch && sequence >= lastAppliedSequence) {
-        lastAppliedSequence = sequence;
-        markAuthorityReadFailure(asApiError(error).message, isTransientReadFailure(error));
+    const previous = eligibilityAccess.value;
+    if (!eligibilityReadDenied.value) eligibilityAccess.value = { status: "pending" };
+    const request = trialApi.eligibility().then(next => {
+      if (!current() || generation !== eligibilityGeneration) return null;
+      eligibilityAccess.value = paymentAccessReady;
+      if (!stateReadDenied.value && sequence >= lastAppliedSequence && !applyAuthority(next, sequence)) return null;
+      if (confirmedLifecycle?.claimNo === next.claimNo && next.version < confirmedLifecycle.version) return null;
+      return next;
+    }).catch(error => {
+      if (current() && generation === eligibilityGeneration) {
+        const failure = paymentAccessForReadFailure(error, eligibilityRetryNotBefore());
+        eligibilityAccess.value = previous.status === "denied" && failure.status !== "denied" ? previous : failure;
       }
-      return false;
-    }
+      return null;
+    }).finally(() => { if (eligibilityReading === request) eligibilityReading = null; });
+    eligibilityReading = request;
+    return request;
+  }
+
+  async function refreshEligibilityRemote(recoverDenied = false): Promise<boolean> {
+    return !remoteApiEnabled || (await readEligibility(recoverDenied)) !== null;
   }
 
   /** 账号切换重绑:装载该账号的试用状态机(防跨账号继承试用资格/影子收益)。 */
@@ -655,6 +708,11 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     if (remoteApiEnabled) {
       accountBindingEpoch++;
       lastAppliedSequence = ++authorityRequestSequence;
+      ++stateGeneration;
+      ++eligibilityGeneration;
+      stateAccess.value = eligibilityAccess.value = lifecycleAccess.value = { status: "pending" };
+      eligibilityReading = null;
+      lifecycleReceiptsUnsupported = false;
       confirmedPromoVisible.value = false;
       confirmedPromoKnown.value = false;
       confirmedHeroVisible.value = false;
@@ -691,12 +749,15 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     load(hydrate(boundKey, useTrialConfig().config));
   }
 
+  watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => bindAccount(boundKey), { flush: "sync" });
+
   // PRODUCTION: GET /api/trial/eligibility → { ok, reason? }
   // 判定基于 resolveTrialAt 解析后的状态(只读、不落盘):离线跨过边界的行在
   // 内存状态推进前就按真实时点判 —— 真 ended 的行拿 "used" 而不是 "in-progress"。
   function eligibility(): { ok: boolean; reason?: TrialIneligibleReason } {
     if (remoteApiEnabled) {
-      if (authorityStatus.value !== "ready" || pendingCancel.value || (pendingStart.value && !startRetryable.value))
+      if (authorityStatus.value !== "ready" || pendingCancel.value || (pendingStart.value && !startRetryable.value)
+          || ["denied", "limited", "transient"].includes(eligibilityAccess.value.status))
         return { ok: false, reason: "unknown" };
       return remoteCanStart.value
         ? { ok: true }
@@ -719,7 +780,7 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   // A pending background read can keep an already confirmed claim entry openable.
   // The sheet still uses canStart(), and start() reads eligibility again before posting.
   function canOpenClaim(): boolean {
-    return canStart() || (authorityStatus.value === "loading" && remoteCanStart.value
+    return canStart() || (!eligibilityReadDenied.value && authorityStatus.value === "loading" && remoteCanStart.value
       && !lastReadFailed.value && !authorityResultUnknown.value);
   }
 
@@ -763,11 +824,11 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   }
 
   function showPromo(): boolean {
-    return remoteApiEnabled ? confirmedPromoVisible.value : canStart();
+    return remoteApiEnabled ? !eligibilityReadDenied.value && confirmedPromoVisible.value : canStart();
   }
 
   function showHeroPromo(): boolean {
-    return remoteApiEnabled ? confirmedHeroVisible.value
+    return remoteApiEnabled ? !eligibilityReadDenied.value && confirmedHeroVisible.value
       : status.value === "none" && (canStart() || eligibility().reason === "product-unavailable");
   }
 
@@ -779,6 +840,7 @@ export const useFreeTrial = defineStore("freeTrial", () => {
    * 已确认过的可领取快照在后台重拉期间保持 visible,不回退成 pending/hidden。
    */
   const promoSlot = computed<"pending" | "visible" | "hidden">(() => {
+    if (eligibilityReadDenied.value) return "hidden";
     if (confirmedPromoVisible.value) return "visible";
     if (!remoteApiEnabled) return canStart() ? "visible" : "hidden";
     // Initial skeletons must not reappear during reads of a confirmed hidden slot.
@@ -795,7 +857,7 @@ export const useFreeTrial = defineStore("freeTrial", () => {
    * claim — canStart() stays fail-closed during every read.
    */
   function confirmedOfferState(): "claimable" | "unavailable" | "checking" | "error" {
-    if (authorityStatus.value === "error") return "error";
+    if (eligibilityReadDenied.value || authorityStatus.value === "error") return "error";
     if (authorityStatus.value === "ready") return remoteCanStart.value ? "claimable" : "unavailable";
     // loading / unknown: keep the last confirmed state when we have one, so the
     // card neither unmounts nor rewrites its action mid-read. No confirmed
@@ -837,6 +899,7 @@ export const useFreeTrial = defineStore("freeTrial", () => {
       else removeAccountRow(LIFECYCLE_COMMAND_KEY, boundKey);
     }
     pendingLifecycle.value = null;
+    lifecycleAccess.value = paymentAccessReady;
     startRetryable.value = false;
   }
 
@@ -912,12 +975,13 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     confirmedStartDenial.value = reason;
   }
 
-  function recoverLifecycleCommand(): Promise<void> {
+  function recoverLifecycleCommand(recoverDenied = false): Promise<void> {
     if (lifecycleRead) return lifecycleRead;
     const pending = pendingLifecycle.value;
-    if (!pending || pending.writing || !canReadVisible()) return Promise.resolve();
-    const epoch = accountBindingEpoch;
-    const current = () => epoch === accountBindingEpoch && pending === pendingLifecycle.value;
+    if (!pending || pending.writing || !canReadVisible() || Date.now() < lifecycleRetryNotBefore()
+        || lifecycleAccess.value.status === "denied" && !recoverDenied) return Promise.resolve();
+    const owner = currentReadOwner();
+    const current = () => owner() && pending === pendingLifecycle.value;
     const request = Promise.resolve().then(async () => {
       if (!current()) return;
       const { kind, key, successfulClaimNo } = pending.command;
@@ -925,9 +989,19 @@ export const useFreeTrial = defineStore("freeTrial", () => {
         await refreshRemote(true, { pending, mode: "succeeded" });
         return;
       }
-      const receipt: TrialLifecycleReceipt | null = lifecycleReceiptsUnsupported ? { status: "unsupported" }
-        : await trialApi.command(kind, key).catch(() => null);
-      if (!current()) return;
+      let receipt: TrialLifecycleReceipt | null;
+      try {
+        receipt = lifecycleReceiptsUnsupported ? { status: "unsupported" } : await trialApi.command(kind, key);
+        if (!current()) return;
+        lifecycleAccess.value = paymentAccessReady;
+      } catch (cause) {
+        if (!current()) return;
+        const denied = isReadAuthorizationDenial(cause);
+        const frozen = lifecycleAccess.value.status === "denied";
+        if (!frozen || denied) lifecycleAccess.value = paymentAccessForReadFailure(cause, lifecycleRetryNotBefore());
+        if (denied || frozen || isHttpReadRateLimit(cause)) return;
+        receipt = null;
+      }
       switch (receipt?.status) {
         case "SUCCEEDED":
           rememberLifecycleSuccess(pending, receipt.claimNo);
@@ -973,14 +1047,14 @@ export const useFreeTrial = defineStore("freeTrial", () => {
       const requestedEpoch = accountBindingEpoch;
       // Each submit reports its own refusal, also the same one twice.
       confirmedStartDenial.value = undefined;
-      const answered = await refreshEligibilityRemote();
-      if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "read-failed" };
-      // A newer state read may have answered first; its answer decides this claim.
-      if (!answered && authorityStatus.value !== "ready") return { ok: false, reason: "read-failed" };
+      const answer = await readEligibility(false, true);
+      if (requestedEpoch !== accountBindingEpoch || !answer || eligibilityAccess.value.status !== "ready"
+          || stateReadDenied.value) return { ok: false, reason: "read-failed" };
       if (confirmedStartClaimNo.value && (status.value === "active" || status.value === "grace")) return { ok: true };
       if (pendingCancel.value || (pendingStart.value && !startRetryable.value)
           || (retry && retry !== pendingStart.value)) return { ok: false, reason: "confirming" };
-      const remoteEligibility = eligibility();
+      const remoteEligibility = answer.canStart ? eligibility()
+        : { ok: false, reason: answer.eligibilityReason ?? "unknown" as const };
       if (!remoteEligibility.ok) {
         if (pendingStart.value) {
           startRetryable.value = false;
@@ -1021,7 +1095,7 @@ export const useFreeTrial = defineStore("freeTrial", () => {
           }
         }
         pending = beginLifecycle({ kind: "start", key: commandKey("start"), state: "pending",
-          previousClaimNo: authorityClaimNo.value, ...confirmedPayload,
+          previousClaimNo: answer.claimNo, ...confirmedPayload,
         });
       } catch { return { ok: false, reason: "storage-unavailable" }; }
       if (!pending || pending.command.kind !== "start") return { ok: false, reason: "confirming" };
@@ -1096,8 +1170,8 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     const requestedProductNo = productNo ?? useTrialConfig().config.trialProductId;
     if (remoteApiEnabled) {
       const requestedEpoch = accountBindingEpoch;
-      if (authorityStatus.value !== "ready") await refreshRemote();
-      if (requestedEpoch !== accountBindingEpoch || authorityStatus.value !== "ready" || !authorityClaimNo.value
+      if (!authorization && authorityStatus.value !== "ready") await refreshRemote();
+      if (requestedEpoch !== accountBindingEpoch || stateAccess.value.status !== "ready" || authorityStatus.value !== "ready" || !authorityClaimNo.value
           || authorityResultUnknown.value) return { ok: false, reason: "unknown" };
       const claimNo = authorityClaimNo.value;
       let pending: LegacyConversion | null;
@@ -1112,6 +1186,7 @@ export const useFreeTrial = defineStore("freeTrial", () => {
         if (!legacyConversion.value) legacyConversions.value = [...legacyConversions.value, pending];
         if (!legacyConversionResumable.value) {
           onSubmit?.(pending);
+          if (authorization) return { ok: false, reason: "unknown" };
           await recoverLegacyConversion().catch(() => {});
           if (requestedEpoch !== accountBindingEpoch) return { ok: false, reason: "unknown" };
           const settled = confirmedLegacyConversion.value;
@@ -1398,8 +1473,11 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     deniedLegacyConversion, recoverLegacyConversion, clearLegacyConversionResult,
     shadowFrozenAtUSD, shadowFrozenAtNEX, legacyCardMigrated,
     authorityStatus, authorityError, authorityResultUnknown, authorityIncomplete, lastReadFailed, transientReadFailure,
+    stateAccess, eligibilityAccess, lifecycleAccess, stateReadDenied, eligibilityReadDenied,
+    stateRetryNotBefore, eligibilityRetryNotBefore, lifecycleRetryNotBefore,
     displayState, conversionWindowOpen, originalPurchase, purchasedDevice, pendingStart, startRetryable, startNotSeen, confirmedStartClaimNo, confirmedStartDenial,
-    pendingCancel, confirmedCancelClaimNo, confirmedCancelDenial, lifecycleReadbackPending, recoverLifecycleCommand, confirmedHomeOffer,
+    pendingCancel, confirmedCancelClaimNo, confirmedCancelDenial, lifecycleReadbackPending, recoverLifecycleCommand,
+    confirmedHomeOffer: computed(() => eligibilityReadDenied.value ? null : confirmedHomeOffer.value),
     authoritativeShadowUSD, authoritativeShadowNEX,
     authoritativeOffsetUSD, authoritativeRemainderUSD, authoritativePriceUSD, authoritativeQuote, authoritativeConversion,
     authorityClaimNo, authorityVersion, authorityServerState, authoritativeProductIdentity,

@@ -54,6 +54,7 @@ const trialRefusalCodes = {
     'HDPAY_CONFIGURATION_INCOMPLETE', 'CREGIS_DIRECT_PAYMENT_UNAVAILABLE', 'CREGIS_DIRECT_PAYMENT_ASSET_UNAVAILABLE', 'FX_QUOTE_UNAVAILABLE',
     'CREGIS_DIRECT_ADDRESS_POOL_UNAVAILABLE', 'CREGIS_DIRECT_ALLOCATION_ANCHOR_INVALID'],
 };
+const transientTrialQuotes = ['ORDER_MONTHLY_QUOTA_UNAVAILABLE', 'TEST_CLOUD_RESOURCE_CAPACITY_UNAVAILABLE'];
 export function trialExternalRequote(message: string): boolean {
   return trialRequoteCodes.some(code => code === message);
 }
@@ -208,11 +209,12 @@ export function createPurchasePaymentApi(client: ApiClient) {
   const processing = { status: 'processing' } as const;
   const creatingIntent = (error: unknown) => error instanceof ApiError && error.kind === 'http' && error.status === 409
     && isApiRefusal(error, 409, 'PURCHASE_PAYMENT_INTENT_PROCESSING');
-  function trialRequest<T>(request: ApiRequest, parse: (data: unknown) => T) {
+  function trialRequest<T>(request: ApiRequest, parse: (data: unknown) => T, readingQuote = false) {
     return client.request<T | TrialExternalRefusal>({
       ...request,
       acceptedResponses: Object.entries(trialRefusalCodes).flatMap(([code, messages]) =>
-        messages.map(message => ({ status: Number(code), code: Number(code), message }))),
+        messages.filter(message => !readingQuote || (code !== '403' && !transientTrialQuotes.includes(message)))
+          .map(message => ({ status: Number(code), code: Number(code), message }))),
       parseResponseData(data, _, { code, message }): T | TrialExternalRefusal {
         if (code === 0) return parse(data);
         if (trialOriginalCodes.some(value => value === message))
@@ -254,7 +256,7 @@ export function createPurchasePaymentApi(client: ApiClient) {
     trialQuote(paymentMethod: ExternalPaymentMethod, payload: Record<string, unknown>) {
       if (typeof payload.quoteVersion !== 'string' || !payload.quoteVersion.trim())
         return Promise.reject(new ApiError({ kind: 'protocol', message: 'TRIAL_QUOTE_VERSION_REQUIRED' }));
-      return trialRequest({ method: 'POST', path: `${base}-quotes`, body: { kind: 'TRIAL_CONVERT', paymentMethod, payload } }, parsePurchaseQuote);
+      return trialRequest({ method: 'POST', path: `${base}-quotes`, body: { kind: 'TRIAL_CONVERT', paymentMethod, payload } }, parsePurchaseQuote, true);
     },
     async create(paymentQuoteId: string, commandKey: string) {
       return parsePurchaseIntent(await client.request({ method: 'POST', path: `${base}-intents`, body: { paymentQuoteId }, idempotencyKey: commandKey, retryAfterAuth: false }));

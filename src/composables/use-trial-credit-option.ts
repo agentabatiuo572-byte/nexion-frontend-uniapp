@@ -1,7 +1,7 @@
-import { computed, watch } from "vue";
+import { computed, onBeforeUnmount, watch } from "vue";
 import type { TrialPurchaseOption } from "@/api/trial-api";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
-import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
+import { hasVisiblePullRefresh, registerPageRecovery } from "@/lib/active-page-refresh";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useTrialAuthorityRead } from "@/composables/use-trial-authority-read";
 import { useFreeTrial } from "@/store/free-trial";
@@ -59,16 +59,25 @@ export function useTrialCreditOptionsRead(visible: () => boolean, takeEntryProdu
   const active = () => visible() && claim.value !== null;
   const failed = () => active() && (options.current.status === "failed"
     || (options.current.status === "ready" && options.current.options.some(trialOptionReadFailed)));
-  async function read() {
+  const denied = () => active() && options.current.access.status === "denied";
+  async function read(recoverDenied = false) {
     if (active() && foregroundReadAllowed() && options.claimNo === claim.value
-        && options.current.status !== "unsupported" && options.current.status !== "not-convertible") await options.refresh();
+        && options.current.status !== "unsupported" && options.current.status !== "not-convertible") await options.refresh(recoverDenied);
   }
   const recovery = useAutoRecovery({
-    active, failed, retry: read, quiet: () => trial.authorityResultUnknown || confirming.value, repeatMs: 30_000,
+    active, failed: () => failed() && !denied(), retry: () => read(), retryNotBefore: options.retryNotBefore, quiet: () => trial.authorityResultUnknown || confirming.value, repeatMs: 30_000,
     pullManagedByPage,
     repeatWhile: () => !hasVisiblePullRefresh(),
   });
-  watch([visible, claim, foregroundReadAllowed], ([shown, claimNo, allowed]) => {
+  let unregister = () => {};
+  watch(active, shown => {
+    unregister();
+    if (shown && !pullManagedByPage) unregister = registerPageRecovery({
+      failed: denied, pending: () => false, retry: async () => { await read(true); return !denied(); }, quiet: () => false,
+    });
+  }, { immediate: true });
+  onBeforeUnmount(() => unregister());
+  watch([visible, claim, foregroundReadAllowed], ([shown, claimNo, allowed], previous) => {
     if (!shown) return;
     if (claimNo === null) {
       if (!trial.displayState || !["active", "grace"].includes(trial.displayState.status)) options.bindClaim(null);
@@ -76,9 +85,10 @@ export function useTrialCreditOptionsRead(visible: () => boolean, takeEntryProdu
     }
     const productNo = takeEntryProduct?.();
     if (options.claimNo !== claimNo || productNo) options.bindClaim(claimNo, productNo);
-    if (allowed && (!failed() || productNo)) void read().catch(() => {});
+    if (allowed && denied() && previous?.[1] === claimNo && (!previous[0] || !previous[2])) void read(true);
+    else if (allowed && (!failed() || productNo)) void read();
   }, { immediate: true });
-  return { refresh: () => failed() ? recovery.retry() : read() };
+  return { refresh: () => denied() ? read(true) : failed() ? recovery.retry() : read() };
 }
 
 /** A shop pull reads the trial first, then refreshes the list for that claim. */
