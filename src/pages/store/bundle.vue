@@ -111,6 +111,7 @@
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useBundleDiscountPolicy } from "@/composables/use-bundle-discount-policy";
+import { useNow } from "@/composables/use-now";
 import { promotionCheckoutHref, promotionDetailHref, validEntryItems } from "@/lib/promotion-entry";
 function formatAmount(value: Parameters<typeof formatPlainAmount>[0]): string {
   return formatPlainAmount(value).replace(/\B(?=(\d{3})+\.)/g, ",");
@@ -141,7 +142,7 @@ import { useSetPageHeader } from "@/composables/use-page-header";
 import { purchaseEligibilityStore } from "@/store/purchase-eligibility";
 import { useLocaleStore } from "@/store/locale";
 import { useProductPhase } from "@/composables/use-product-phase";
-import { productCatalogPresentation, productCatalogState, refreshProductCatalog } from "@/store/product-catalog";
+import { productCatalogPresentation, productCatalogRetryAt, productCatalogState, refreshProductCatalog } from "@/store/product-catalog";
 import { bundleCatalogReady } from "@/store/bundle-catalog-guard";
 import { isProductAvailable, productHasStock, productOutOfStock } from "@/store/product-availability";
 import { ensureServerProductPhase, refreshServerProductPhase } from "@/store/server-product-phase";
@@ -182,11 +183,16 @@ const pending = usePendingCheckout();
 const catalogStatus = computed(() => productCatalogState.status);
 const catalogReady = computed(() => bundleCatalogReady(remoteApiEnabled, catalogStatus.value));
 const hasCatalog = computed(() => catalogReady.value || !!productCatalogPresentation.value?.products.length);
-const { policy, failed: policyReadFailed, denied: policyDenial, retryable: policyRetryable, refresh: refreshBundlePolicy } = useBundleDiscountPolicy();
+const catalogReloading = ref(false);
+const catalogReloadRetryNotBefore = productCatalogRetryAt;
+const { policy, failed: policyReadFailed, denied: policyDenial, retryable: policyRetryable,
+  retryNotBefore: policyRetryNotBefore, refresh: refreshBundlePolicy } = useBundleDiscountPolicy();
 const reviewVisit = ref(0);
-// Only a failed read that recovers by itself keeps the last tiers with 「恢复后自动更新」 (a failed checkout re-read does not).
 const policyRetained = computed(() => policyRetryable.value && !policyDenial.value && policy.value !== null);
+const checkoutClock = useNow(() => remoteApiEnabled);
 let releaseBundleRefresh = () => {};
+
+defineExpose({ catalogReloading, catalogReloadRetryNotBefore });
 
 onLoad((options) => {
   const query=(options??{}) as Record<string,string>;
@@ -199,7 +205,7 @@ onShow(() => {
   reviewVisit.value++;
   releaseBundleRefresh();
   releaseBundleRefresh = registerActivePageRefresh(async () => {
-    if (policyReadFailed.value && !policyDenial.value) return;
+    if (policyRetryable.value) return;
     if (!await refreshBundlePolicy({ recoverDenied: true })) throw new Error("BUNDLE_POLICY_READ_UNAVAILABLE");
   });
   void refreshProductCatalog(true);
@@ -331,7 +337,13 @@ function eligibilityLabel(productNo: string, ineligible: string): string {
 }
 
 async function retryCatalog() {
-  await Promise.all([refreshProductCatalog(true), refreshServerProductPhase(true), refreshBundlePolicy({ recoverDenied: true })]);
+  if (catalogReloading.value) return;
+  catalogReloading.value = true;
+  try {
+    await Promise.all([refreshProductCatalog(true), refreshServerProductPhase(true), refreshBundlePolicy({ recoverDenied: true })]);
+  } finally {
+    catalogReloading.value = false;
+  }
 }
 
 function retryReceiptWrite() {
@@ -408,10 +420,24 @@ const reviewTarget = computed(() => {
 });
 const checkoutBusy = computed(() => submitting.value || (walletRefreshing.value && !isRecoveryTarget(reviewTarget.value)));
 const checkoutUnavailable = computed(() => checkoutBusy.value || !!checkoutBlock(products.value, reviewTarget.value));
+function policyCooldownReason(): string {
+  const remainingMs = policyRetryNotBefore() - Date.now();
+  return remainingMs > 0 ? fmt(t.value.conversations.rateLimitedRetry, { n: Math.ceil(remainingMs / 1000) }) : "";
+}
+
+const checkoutPolicyBlock = computed(() => {
+  void checkoutClock.value;
+  const cooldown = policyCooldownReason();
+  if (cooldown) return cooldown;
+  if (policyReadFailed.value) return policyRetained.value ? t.value.exchange.staleSnapshot : t.value.store.catalogErrorBody;
+  return "";
+});
+
 function checkoutBlock(list: Product[], target: BundleReviewTarget): string {
   if (policyDenial.value === "unknown") return t.value.rewards.readDenied;
   if (policyDenial.value === "unavailable") return t.value.bankBinding.regionUnavailable;
   if (policyDenial.value) return t.value.geoPolicy[policyDenial.value];
+  if (target === "legacy-inline" && !orders.remoteListDenied) return checkoutPolicyBlock.value;
   if (isRecoveryTarget(target)) return "";
   if (catalogNote.value) return catalogNote.value;
   if (list.length < 2) return t.value.promotion.selectTwo;
@@ -421,7 +447,8 @@ function checkoutBlock(list: Product[], target: BundleReviewTarget): string {
   if (list.some(product => eligibilityUnavailable(product.id))) return t.value.store.temporarilyOutOfStock;
   if (entries.some((entry) => entry.status === "error")) return t.value.store.purchaseEligibilityError;
   if (entries.some((entry) => entry.status !== "ready")) return t.value.store.purchaseEligibilityLoading;
-  return entries.some((entry) => !entry.eligible) ? t.value.store.purchaseEligibilityIneligible : "";
+  if (entries.some((entry) => !entry.eligible)) return t.value.store.purchaseEligibilityIneligible;
+  return checkoutPolicyBlock.value;
 }
 // The inventory confirm belongs to this page: leaving it answers 「取消」.
 const inventoryDialogOwner = `bundle-inventory:${Date.now()}:${Math.random()}`;
@@ -673,7 +700,10 @@ async function onCheckout() {
       const priorPolicy = policy.value;
       const latestPolicy = await refreshBundlePolicy({ fresh: true });
       if (!scopeIsCurrent()) return;
-      if (!latestPolicy) return;
+      if (!latestPolicy) {
+        if (!policyDenial.value) toast.warn(policyCooldownReason() || t.value.store.catalogErrorBody);
+        return;
+      }
       if (!priorPolicy || latestPolicy.policyVersion !== priorPolicy.policyVersion) {
         toast.warn(t.value.bundle.policyChanged);
         return;
@@ -818,7 +848,6 @@ async function onCheckout() {
         navTo("/pages/store/orders");
         return;
       }
-      policyReadFailed.value = true;
       toast.warn(t.value.store.catalogErrorBody);
     } finally {
       submitting.value = false;

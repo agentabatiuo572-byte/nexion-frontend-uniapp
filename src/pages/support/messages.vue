@@ -144,12 +144,13 @@ watch(() => [app.accountKey, app.accountBindingEpoch], () => {
 // Entering the inbox is a lazy timeout checkpoint (chat entry and session start
 // sweep too): stale-active support sessions flip to closed here (real backend
 // closes server-side and pushes the status).
-async function refreshInbox(): Promise<void> {
-  if (!inboxVisible.value || !convStore.readReady()) return;
+async function refreshInbox(): Promise<boolean> {
+  if (!inboxVisible.value || !convStore.readReady()) return true;
   const active = () => inboxVisible.value;
   const tasks: Promise<unknown>[] = [convStore.refresh(active, false, true), convStore.refreshCategories(active, true)];
   if (remoteApiEnabled) tasks.push(convStore.refreshAdvisor());
   await Promise.allSettled(tasks);
+  return convStore.recheckDeniedInboxDetails(active);
 }
 
 let releaseActiveRefresh = () => {};
@@ -157,8 +158,8 @@ onShow(() => {
   inboxVisible.value = true;
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(async () => {
-    await retryConversations();
-    if (humanReadFailed.value || convStore.managementDenial) throw new Error("SUPPORT_INBOX_UNAVAILABLE");
+    const detailsReady = await retryConversations();
+    if (detailsReady === false || humanReadFailed.value || convStore.managementDenial) throw new Error("SUPPORT_INBOX_UNAVAILABLE");
   }, "pages/support/messages");
 });
 watch(() => inboxVisible.value && foregroundReadAllowed(), (allowed) => { if (allowed) void refreshInbox(); });
@@ -175,7 +176,7 @@ async function retryConversations(event?: Event) {
   const generation = retryGeneration;
   retrying.value = true;
   try {
-    await refreshInbox();
+    return await refreshInbox();
   } finally { if (generation === retryGeneration) retrying.value = false; }
 }
 

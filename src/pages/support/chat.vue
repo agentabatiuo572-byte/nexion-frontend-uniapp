@@ -634,16 +634,17 @@ const awaitingHumanDetail = computed(() => {
   const detail = humanDetailRead.value;
   return !!cid.value && (detail?.id !== cid.value || detail.binding !== app.accountBindingEpoch);
 });
-async function openHumanConversation(epoch: number, id: string, recoverDenied = false, markRead = true) {
+async function openHumanConversation(epoch: number, id: string, recoverDenied = false) {
   if (!supportSessionReady.value) return;
   const request = { epoch, id, binding: app.accountBindingEpoch, scope: convStore.scopeInvalidated };
   humanOpenRequest.value = request;
-  const current = () => humanOpenRequest.value === request && request.binding === app.accountBindingEpoch
+  const current = () => pageVisible && supportSessionReady.value && humanOpenRequest.value === request
+    && request.binding === app.accountBindingEpoch
     && humanRealtime.isCurrent(request.epoch, request.id);
   try {
     await convStore.open(id, current, () => {
       humanDetailRead.value = { id, binding: request.binding };
-    }, { recoverDenied, markRead: markRead && !convStore.detailDenials[id] });
+    }, { recoverDenied, markRead: () => request.scope === convStore.scopeInvalidated });
     if (current()) {
       humanDetailInterrupted.value = awaitingHumanDetail.value;
       startHumanThreadPolling(epoch, id);
@@ -674,16 +675,16 @@ watch([() => app.accountBindingEpoch, supportSessionReady, humanShowRevision], (
 }, { flush: "post" });
 
 let humanActivation: { owner: string; promise: Promise<void> } | null = null;
-function activateHumanPage(markRead = true): Promise<void> {
+function activateHumanPage(): Promise<void> {
   const owner = JSON.stringify([app.accountBindingEpoch, convStore.scopeInvalidated, humanShowRevision.value, cid.value, startType.value]);
   if (humanActivation?.owner === owner) return humanActivation.promise;
-  const promise = readHumanPage(markRead).finally(() => {
+  const promise = readHumanPage().finally(() => {
     if (humanActivation?.promise === promise) humanActivation = null;
   });
   humanActivation = { owner, promise };
   return promise;
 }
-async function readHumanPage(markRead: boolean) {
+async function readHumanPage() {
   if (!pageVisible || !supportSessionReady.value) return;
   stopHumanThreadPolling();
   const epoch = humanRealtime.show(), binding = app.accountBindingEpoch, scope = convStore.scopeInvalidated;
@@ -720,7 +721,7 @@ async function readHumanPage(markRead: boolean) {
     try { await convStore.refresh(current); if (current()) humanHistoryListError.value = false; }
     catch { if (current()) humanHistoryListError.value = true; }
     if (!opening()) return;
-    await openHumanConversation(epoch, id, true, markRead);
+    await openHumanConversation(epoch, id, true);
     if (opening()) void loadPrivateImages(true);
   }
 }
@@ -765,7 +766,7 @@ onShow(() => {
   humanShowRevision.value += 1;
 });
 watch(foregroundReadAllowed, allowed => {
-  if (allowed && pageVisible && supportSessionReady.value) void activateHumanPage(false);
+  if (allowed && pageVisible && supportSessionReady.value) void activateHumanPage();
 });
 onHide(() => {
   pageVisible = false;
@@ -1382,7 +1383,7 @@ useAutoRecovery({
     && !humanReadDenial.value && (humanDetailInterrupted.value || !!convStore.detailFailed[cid.value]),
   retry: async () => {
     const opening = humanRealtime.capture(cid.value);
-    if (opening) await openHumanConversation(opening.epoch, opening.id, false, false);
+    if (opening) await openHumanConversation(opening.epoch, opening.id);
   },
   retryNotBefore: () => convStore.detailRetryNotBefore(cid.value),
   repeatMs: 30_000,

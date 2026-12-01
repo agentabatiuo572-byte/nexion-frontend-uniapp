@@ -124,7 +124,7 @@ import { deviceE3Api, remoteApiEnabled } from "@/api/runtime";
 import type { SupportFaq } from "@/domain/support";
 import { readPublishedFaqs } from "@/store/published-content";
 import { isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
-import { productCatalogState, productCatalogPresentation, refreshProductCatalog } from "@/store/product-catalog";
+import { productCatalogState, productCatalogPresentation, productCatalogRetryAt, refreshProductCatalog } from "@/store/product-catalog";
 import { bindPageVisibilityRefresh, createPageVisibilityRefresh } from "@/lib/page-visibility-refresh";
 import { passiveTabReadScope, runPassiveTabRead } from "@/lib/passive-tab-read";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
@@ -244,6 +244,17 @@ watch([() => String(app.accountKey), () => app.accountBindingEpoch, () => locale
 function retrySearchSources() {
   return refreshSearchSources(true, false);
 }
+
+function searchReloadRetryNotBefore(): number {
+  // The reload may proceed as soon as one of its failed sources can be read.
+  const deadlines: number[] = [];
+  if (productCatalogState.status === "error") deadlines.push(productCatalogRetryAt());
+  if (network.remoteStatus === "error") deadlines.push(network.retryNotBefore());
+  if (app.remoteFleetStatus === "error") deadlines.push(deviceE3Api.fleetReadCooldownUntil() ?? 0);
+  return deadlines.length ? Math.min(...deadlines) : 0;
+}
+
+defineExpose({ searchReading, searchReloadRetryNotBefore });
 
 const devices = computed(() => !remoteApiEnabled
   || app.remoteFleetStatus === "ready"

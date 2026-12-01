@@ -20,6 +20,7 @@ import { maintainRemoteSession } from "@/auth/remote-session-maintenance";
 import { useConfig } from "@/store/config";
 import { passiveTabReadScope } from "@/lib/passive-tab-read";
 import { protectedReadReady } from "@/lib/protected-read-ready";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import {
   HUMAN_OUTBOX_PREFIX, LEGACY_PENDING_PREFIX, HUMAN_SEND_PREFIX, HUMAN_MIGRATION_PREFIX, HUMAN_PENDING_TTL_MS,
   humanMigrationKey, humanOutboxKey, humanOutboxStorage, humanSendSlot, humanSendStorageKey, readHumanMigration,
@@ -190,6 +191,7 @@ export const useConversations = defineStore("conversations", () => {
   const detailFailed = ref<Record<string, boolean>>({});
   const detailRetryAt = new Map<string, number>();
   const detailRetryNotBefore = (id: string) => detailRetryAt.get(id) ?? 0;
+  const deniedInboxReads = new Map<string, Promise<Conversation>>();
   const typingIds = ref<Record<string, boolean>>({});
   const onlineIds = ref<Record<string, boolean>>({});
   const realtimeReady = ref(false);
@@ -530,6 +532,12 @@ export const useConversations = defineStore("conversations", () => {
   let realtime: ConversationRealtime | null = null;
   let watchedId: string | null = null;
   let typingExpiry: ReturnType<typeof setTimeout> | undefined;
+  async function readWatchedDetail(id: string | null, active: () => boolean): Promise<void> {
+    const current = () => active() && foregroundReadAllowed() && watchedId === id;
+    if (!id || !current() || detailDenials.value[id] || Date.now() < detailRetryNotBefore(id)) return;
+    await open(id, current);
+  }
+
   function startRealtime() {
     if (realtime || !remoteApiEnabled || !accountKeyValue.startsWith("user:")) return;
     const session = sessionVault.read();
@@ -539,7 +547,12 @@ export const useConversations = defineStore("conversations", () => {
     instance = new ConversationRealtime({
       url: `${apiRuntimeConfig.baseUrl.replace(/^http/, "ws").replace(/\/$/, "")}/ws/conversations`,
       ticket: signal => apiClient.request({ method: "POST", path: "/api/app/support/realtime-ticket", signal }), socket: createUniRealtimeSocket,
-      reconcile: async signal => { const active = () => current() && !signal.aborted; if (!active()) return; await refresh(active, true); if (active() && watchedId) { const id=watchedId; await open(id,()=>active()&&watchedId===id,undefined,{ markRead: false }); } },
+      reconcile: async signal => {
+        const active = () => current() && !signal.aborted;
+        if (!active()) return;
+        await refresh(active, true);
+        await readWatchedDetail(watchedId, active);
+      },
       state: (ready, _terminal, unavailable) => { if (current()) { realtimeReady.value = ready; realtimeFallback.value = unavailable; } },
       presence: value => { if (!current()) return; clearTimeout(typingExpiry); if (!value) { typingIds.value={}; onlineIds.value={}; return; } onlineIds.value[value.conversationNo]=value.online; typingIds.value[value.conversationNo]=value.typing; typingExpiry=setTimeout(()=>{if(current())typingIds.value[value.conversationNo]=false;},value.expiresIn??5000); },
       authRejected: () => { if (current()) maintainRemoteSession(true); },
@@ -552,9 +565,11 @@ export const useConversations = defineStore("conversations", () => {
         stopRealtime();
         unreadAvailable.value = false;
         scopeInvalidated.value += 1;
+        const invalidation = scopeInvalidated.value;
         startRealtime();
         if (watched) watchRealtime(watched);
-        void Promise.allSettled([refreshAdvisor(), refreshCategories(), refresh().then(() => watched ? open(watched, undefined, undefined, { markRead: false }) : undefined)]);
+        const active = () => epoch === accountEpoch && invalidation === scopeInvalidated.value;
+        void Promise.allSettled([refreshAdvisor(), refreshCategories(), refresh().then(() => readWatchedDetail(watched, active))]);
       },
     });
     realtime=instance; setAppConversationRealtime(instance); instance.watch(watchedId); instance.start();
@@ -1055,8 +1070,29 @@ export const useConversations = defineStore("conversations", () => {
     if (cutoff) detailRetryAt.set(id, cutoff);
   }
 
+  async function recheckDeniedInboxDetails(active: () => boolean): Promise<boolean> {
+    const members = unreadConversationIds.value;
+    if (!active() || !foregroundReadAllowed() || !readReady() || inboxDenial.value || !members) return true;
+    const account = { accountKey: accountKeyValue, epoch: accountEpoch };
+    const authority = inboxReadAuthority();
+    const current = () => accountScopeIsCurrent(account) && authority === inboxReadAuthority()
+      && foregroundReadAllowed() && !inboxDenial.value;
+    const deniedIds = [...members].filter(id => detailDenials.value[id]);
+    await Promise.allSettled(deniedIds.map(id => {
+      const pending = deniedInboxReads.get(id);
+      if (pending) return pending;
+      const stillListed = () => current() && unreadConversationIds.value?.has(id) === true;
+      const read = open(id, stillListed, undefined, { recoverDenied: true, markRead: false }).finally(() => {
+        if (deniedInboxReads.get(id) === read) deniedInboxReads.delete(id);
+      });
+      deniedInboxReads.set(id, read);
+      return read;
+    }));
+    return !active() || !current() || deniedIds.every(id => !unreadConversationIds.value?.has(id) || !detailDenials.value[id]);
+  }
+
   async function open(id: string, active: () => boolean = () => true, onDetailApplied?: () => void,
-    { markRead = true, recoverDenied = false } = {}): Promise<Conversation> {
+    { markRead = true, recoverDenied = false }: { markRead?: boolean | (() => boolean); recoverDenied?: boolean } = {}): Promise<Conversation> {
     if (!readReady() || (detailDenials.value[id] && !recoverDenied) || Date.now() < detailRetryNotBefore(id)) {
       throw new Error("SUPPORT_DETAIL_READ_DEFERRED");
     }
@@ -1084,7 +1120,8 @@ export const useConversations = defineStore("conversations", () => {
     delete detailFailed.value[id];
     detailRetryAt.delete(id);
     const lastAgent = [...conversation.messages].reverse().find(message => message.sender === "agent");
-    if (markRead && conversation.unread > 0 && lastAgent) {
+    if (conversation.unread > 0 && lastAgent && foregroundReadAllowed()
+      && (typeof markRead === "function" ? markRead() : markRead)) {
       try {
         const acknowledged=await supportApi.markConversationRead(conversation, Number(lastAgent.id));
         if(!current())return conversation;
@@ -1137,7 +1174,7 @@ export const useConversations = defineStore("conversations", () => {
   async function reconcile(id: string, account: AccountScope): Promise<void> {
     if (!accountScopeIsCurrent(account) || detailDenials.value[id] || Date.now() < detailRetryNotBefore(id)) return;
     try {
-      await open(id, () => accountScopeIsCurrent(account), undefined, { markRead: false });
+      await open(id, () => accountScopeIsCurrent(account), undefined, { markRead: () => watchedId === id });
     } catch {
       // The original failure remains authoritative; reconciliation is best effort.
     }
@@ -1331,6 +1368,7 @@ export const useConversations = defineStore("conversations", () => {
     detailDenials.value = {};
     detailFailed.value = {};
     detailRetryAt.clear();
+    deniedInboxReads.clear();
     accountEpoch += 1; conversations.value = []; error.value = null; loading.value = false; typingIds.value = {};
     advisor.value = null; advisorLoading.value = false; advisorError.value = false;
     peerChangedReadbacks.value = {};
@@ -1362,5 +1400,5 @@ export const useConversations = defineStore("conversations", () => {
     }).catch(() => undefined);
   }
 
-  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,advisorRetryable,advisorRetryNotBefore,readReady,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, categoryHasSnapshot, categoryDenial, categoryRetryable, categoryRetryNotBefore, totalUnread, unreadAvailable, inboxRead, inboxDenial, inboxRetryable, inboxRetryNotBefore, unreadByType, managementUnavailable, managementDenial, detailDenials, detailFailed, detailRetryNotBefore, loading, mutating, error, refresh, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
+  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,advisorRetryable,advisorRetryNotBefore,readReady,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, categoryHasSnapshot, categoryDenial, categoryRetryable, categoryRetryNotBefore, totalUnread, unreadAvailable, inboxRead, inboxDenial, inboxRetryable, inboxRetryNotBefore, unreadByType, managementUnavailable, managementDenial, detailDenials, detailFailed, detailRetryNotBefore, loading, mutating, error, refresh, recheckDeniedInboxDetails, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
 });

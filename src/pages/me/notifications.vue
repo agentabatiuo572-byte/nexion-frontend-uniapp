@@ -25,7 +25,7 @@
         <template #option="{ option }"><text class="message-option-label">{{ option.label }}</text><view v-if="option.hasUnread && option.value !== 'all'" class="message-category-dot" aria-hidden="true" /></template>
       </GlassSegments>
       <scroll-view :key="section" scroll-y class="message-scroll" :scroll-top="listScrollTop" :class="{ 'message-scroll--notifications': section === 'notifications' }" :show-scrollbar="false" @scroll="onMessageScroll" @wheel="onScrollInput" @touchmove="onScrollInput" @keydown.up="onScrollInput" @keydown.down="onScrollInput" @keydown.home="onScrollInput" @keydown.end="onScrollInput" @keydown.page-up="onScrollInput" @keydown.page-down="onScrollInput">
-      <ServiceMessageList v-if="section === 'service'" :retry="() => center.refreshService(true)" />
+      <ServiceMessageList v-if="section === 'service'" :retry="refreshHealthyService" />
       <view v-else class="notification-feed" :class="{ 'notification-feed--failed': notifs.readFailedWithoutData, 'notification-feed--clear-bar': showClearRead }" :aria-busy="notifs.loading">
         <!-- A read this category already confirmed stays on screen while it is read again (03 §3.4); only a category never read
              successfully shows the first-load placeholder. -->
@@ -214,8 +214,10 @@ function refreshHealthyNotifications() {
     return notifs.refreshRemote(undefined, undefined, true);
   }
 }
-function refreshHealthyService() {
-  return center.refreshService(true);
+async function refreshHealthyService(): Promise<boolean> {
+  await center.refreshService(true);
+  return conversations.recheckDeniedInboxDetails(() => !disposed && pageVisible.value
+    && section.value === "service");
 }
 let releaseActiveRefresh = () => {};
 function preserveSectionInH5() {
@@ -593,8 +595,8 @@ onShow(() => {
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(async () => {
     if (section.value === "service") {
-      await refreshHealthyService();
-      if (conversations.inboxDenial || conversations.categoryDenial || conversations.managementDenial) throw new Error("SUPPORT_READ_UNAVAILABLE");
+      const detailsReady = await refreshHealthyService();
+      if (!detailsReady || conversations.inboxDenial || conversations.categoryDenial || conversations.managementDenial) throw new Error("SUPPORT_READ_UNAVAILABLE");
       return;
     }
     await refreshHealthyNotifications();
