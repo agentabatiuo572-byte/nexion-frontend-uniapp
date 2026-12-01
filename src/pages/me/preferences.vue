@@ -61,7 +61,7 @@
           </ToggleRow>
         </view>
         <!-- Until the server answers, the switches show "—"; one line under the card says why, so the card itself never moves (03 §3.4). -->
-        <text v-if="!prefs.remoteReady || prefs.readError" class="block mx-1 pref-notif-status" role="status" aria-live="polite">{{ notificationStatus }}</text>
+        <text v-if="notifSwitchesUnwritable" class="block mx-1 pref-notif-status" role="status" aria-live="polite">{{ notificationStatus }}</text>
         <text class="block mx-1" :style="footerStyle">{{ w.notifFooter }}</text>
       </view>
       <!-- #ifdef APP-PLUS -->
@@ -117,9 +117,7 @@ function managePushPermission() {
 const t = useT();
 const w = computed(() => t.value.preferences);
 const prefs = usePreferences();
-// Only a state that cannot be written dims the switches: no confirmed read yet, or the last read failed. A refresh in flight
-// keeps their look (taps wait for it), so returning to the page does not flash them.
-const notifSwitchesUnwritable = computed(() => remoteApiEnabled && (!prefs.remoteReady || !!prefs.readError));
+const notifSwitchesUnwritable = computed(() => remoteApiEnabled && (!prefs.remoteReady || prefs.readDenied));
 const notificationStatus = computed(() => {
   if (prefs.readDenied) {
     if (prefs.readDenial === "unavailable") return t.value.bankBinding.regionUnavailable;

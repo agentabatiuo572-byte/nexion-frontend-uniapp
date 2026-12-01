@@ -432,7 +432,8 @@ const reviewTarget = computed(() => {
   return bundleReviewTarget(products.value);
 });
 const checkoutBusy = computed(() => submitting.value || (walletRefreshing.value && !isRecoveryTarget(reviewTarget.value)));
-const checkoutUnavailable = computed(() => checkoutBusy.value || !!checkoutBlock(products.value, reviewTarget.value));
+const checkoutBlockedReason = computed(() => checkoutBlock(products.value, reviewTarget.value));
+const checkoutUnavailable = computed(() => checkoutBusy.value || !!checkoutBlockedReason.value);
 function policyCooldownReason(): string {
   const remainingMs = policyRetryNotBefore() - Date.now();
   return remainingMs > 0 ? fmt(t.value.conversations.rateLimitedRetry, { n: Math.ceil(remainingMs / 1000) }) : "";
@@ -461,7 +462,7 @@ function checkoutBlock(list: Product[], target: BundleReviewTarget): string {
   if (entries.some((entry) => entry.status === "error")) return t.value.store.purchaseEligibilityError;
   if (entries.some((entry) => entry.status !== "ready")) return t.value.store.purchaseEligibilityLoading;
   if (entries.some((entry) => !entry.eligible)) return t.value.store.purchaseEligibilityIneligible;
-  return checkoutPolicyBlock.value;
+  return policyRetained.value ? "" : checkoutPolicyBlock.value;
 }
 // The inventory confirm belongs to this page: leaving it answers 「取消」.
 const inventoryDialogOwner = `bundle-inventory:${Date.now()}:${Math.random()}`;
@@ -475,7 +476,7 @@ const bundleInventoryPlacement = computed((): InventoryPlacement | null => {
   return inventory <= 0 ? null : { count: inventory, full: slots === 0 };
 });
 const bundleTrayNote = computed(() => {
-  const reason = checkoutBlock(products.value, reviewTarget.value) || catalogNote.value;
+  const reason = checkoutBlockedReason.value || catalogNote.value;
   if (reason) return reason;
   const placement = bundleInventoryPlacement.value;
   // After a failed refresh the total and 已省 come from the last confirmed discount tiers: the tray says so above the button,

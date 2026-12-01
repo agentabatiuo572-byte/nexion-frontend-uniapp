@@ -13,9 +13,9 @@
 <template>
   <AppChassis active="me">
     <view style="color: var(--v5-ink)">
-      <SubPageHeader back="/pages/me/me" :title="remoteReceiptsMode ? t.receipt.pageTitle : t.receipt.title" />
+      <SubPageHeader back="/pages/me/me" :title="t.receipt.pageTitle" />
 
-      <view v-if="remoteReceiptsMode" style="margin: 0 16px">
+      <view style="margin: 0 16px">
         <!-- 收益凭证／充值收据 swap the whole page under one umbrella title (收据), with no main switch above them, so this is the main switch
              (03 §3.7): the shared GlassSegments glass track with a flat well; tab semantics, arrow keys and focus come with it. -->
         <GlassSegments :label="t.receipt.kindGroupLabel" :model-value="remoteReceiptKind" :options="remoteKindOptions" style="margin-bottom: 12px" @select="selectRemoteReceiptKind" />
@@ -115,62 +115,9 @@
         </view>
       </view>
 
-      <!-- Tabs + clear-all -->
-      <view v-if="!remoteReceiptsMode" class="flex items-center" :style="tabsRowStyle">
-        <GlassSegments :label="t.receipt.categoryGroupLabel" v-model="tab" :options="categoryOptions" layout="scroll" class="flex-1 min-w-0"  />
-        <view v-if="receipts.length > 0" class="grid place-items-center shrink-0 active:opacity-70" :style="clearBtnStyle" role="button" tabindex="0" :aria-label="t.receipt.clearAll" @click="handleClearAll" @keydown.enter.prevent="handleClearAll" @keydown.space.prevent="handleClearAll">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><line x1="10" x2="10" y1="11" y2="17" /><line x1="14" x2="14" y1="11" y2="17" /></svg>
-        </view>
-      </view>
-
-      <!-- Empty -->
-      <EmptyState v-if="!remoteReceiptsMode && filtered.length === 0" kind="empty-list" :title="t.empty.listTitle" :desc="t.empty.listDesc" />
-
-      <!-- List -->
-      <view v-else-if="!remoteReceiptsMode" :style="listStyle">
-        <view
-          v-for="(r, i) in visibleReceipts"
-          :key="`${r.signature}-${i}`"
-          class="flex items-center active:opacity-80"
-          :style="rowStyle(i)"
-          role="button"
-          tabindex="0"
-          :aria-label="`${r.model} ${typeLabel(r)}`"
-          @click="open = r"
-
-          @keydown.enter.prevent="open = r" @keydown.space.prevent="open = r"
-          @longpress="copySig(r)"
-        >
-          <view class="grid place-items-center shrink-0" :style="rowIconStyle(r)">
-            <ReceiptCatIcon :category="r.category" :color="r.category === 'KY' ? 'var(--v5-brand-2)' : 'var(--v5-brand)'" />
-          </view>
-          <view class="flex-1 min-w-0">
-            <view class="truncate" :style="rowTitleStyle">
-              <text>{{ r.model }}</text>
-              <text style="color: var(--v5-ink-4); margin: 0 4px">·</text>
-              <text style="color: var(--v5-ink-3)">{{ typeLabel(r) }}</text>
-            </view>
-            <view class="truncate" :style="rowSubStyle">
-              <text>{{ r.client }}</text>
-              <text style="color: var(--v5-ink-4); margin: 0 4px">·</text>
-              <text class="font-mono-tabular tabular-nums">#{{ r.id }}</text>
-            </view>
-          </view>
-          <view class="text-right shrink-0" style="margin-left: 8px">
-            <text class="block tabular-nums" :class="{ 'nx-before-check': r.category === 'KY' }" :style="rowAmountStyle(r)">{{ rowAmount(r) }}</text>
-            <text class="block" :style="rowDateStyle">{{ shortDate(r.settledAt) }}</text>
-          </view>
-        </view>
-      </view>
-
-      <!-- Always mounted (even while empty) so the observer below attaches at
-           first mount rather than missing it if this tab starts with 0 items. -->
-      <view v-if="!remoteReceiptsMode" ref="loadMoreSentinel" style="height: 1px" />
-
-
     </view>
     <template #pageFixed>
-      <ReceiptModal :receipt="open" :title="remoteReceiptsMode ? earningCopy.receiptTitle : undefined" :state="linkedReceiptDetail?.state ?? 'ready'" @close="closeReceiptDetail" />
+      <ReceiptModal :receipt="open" :title="earningCopy.receiptTitle" :state="linkedReceiptDetail?.state ?? 'ready'" @close="closeReceiptDetail" />
     </template>
   </AppChassis>
 </template>
@@ -180,25 +127,20 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { displayTimestamp, formatDisplayDate, formatDisplayTime } from "@/lib/display-date";
 import { receiptLine } from "@/lib/receipt-line";
 import { creditedAmounts, formatAmount, formatTruncatedAmount } from "@/lib/amount-display";
-import { computed, nextTick, ref, watchEffect, watch, onUnmounted, type CSSProperties } from "vue";
+import { computed, nextTick, ref, watch, onUnmounted, type CSSProperties } from "vue";
 import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import EmptyState from "@/components/empty-state.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
-import ReceiptCatIcon from "@/components/me/receipt-cat-icon.vue";
 import ReceiptModal from "@/components/me/receipt-modal.vue";
 import { useT } from "@/i18n/use-t";
-import { dateLocale, fmt } from "@/i18n/format";
-import { workloadLabel } from "@/lib/workload-label";
-import { useReceipts, filterByCategory } from "@/store/receipts";
-import type { Receipt, ReceiptCategory } from "@/mock/receipt";
-import { confirm, toast } from "@/store/ui";
-import { useScrollGrowProgress } from "@/composables/use-scroll-grow-progress";
+import { dateLocale } from "@/i18n/format";
+import { toast } from "@/store/ui";
 import { ApiError } from "@/api/errors";
 import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
-import { apiClient, apiRuntimeConfig, remoteApiEnabled, sessionVault, taskAssignmentApi } from "@/api/runtime";
+import { apiClient, apiRuntimeConfig, sessionVault, taskAssignmentApi } from "@/api/runtime";
 import type { CanonicalComputeReceipt, CanonicalComputeReceiptSummary } from "@/api/task-assignment-api";
 import { useComputeV2Copy } from "@/i18n/compute-v2";
 import { earningCreditCopy } from "@/i18n/earning-credit";
@@ -221,17 +163,13 @@ import { useMeEntrySeen } from "@/store/me-entry-seen";
 import { createReceiptsPageRequestFence } from "./receipts-page-request-fence";
 import { canLoadRemoteComputeMore } from "./receipts-page-pagination";
 
-type Tab = "ALL" | ReceiptCategory;
 type RemoteReceiptKind = "compute" | "deposit";
-const TAB_ORDER: Tab[] = ["ALL", "IG", "VG", "LL", "FT", "EM", "SP", "KY"];
 const REMOTE_RECEIPT_KINDS: RemoteReceiptKind[] = ["compute", "deposit"];
-// One screen's worth per load — reduces initial render + (future) server load.
-const PAGE_SIZE = 10;
 
 const t = useT();
 const computeCopy = useComputeV2Copy();
 const locale = useLocaleStore();
-// One receipt opened on this page is titled with the page's own name (收益凭证), whatever its execution mode.
+// One receipt opened on this page is titled with the page's own name (收益凭证).
 const earningCopy = computed(() => earningCreditCopy[uiLocale(locale.code)]);
 const app = useApp();
 const depositsStore = useDeposits();
@@ -239,17 +177,14 @@ const receiptsPageFence = createReceiptsPageRequestFence(
   () => app.accountKey,
   () => app.accountBindingEpoch,
 );
-// Remote mode owns the entire receipt surface. Never construct
-// the local store in a remote session: its setup reads account-scoped localStorage.
-const remoteReceiptsMode = remoteApiEnabled;
 const remoteReceiptKind = ref<RemoteReceiptKind>("compute");
 const remoteComputeReceiptItems = ref<CanonicalComputeReceiptSummary[]>([]);
 const remoteComputeReceiptNextOffset = ref<number | null>(null);
 const remoteComputeReceiptNextCursor = ref<string | null>(null);
-const remoteComputeReceiptLoading = ref(remoteReceiptsMode);
-const remoteComputeInitialLoading = ref(remoteReceiptsMode);
+const remoteComputeReceiptLoading = ref(true);
+const remoteComputeInitialLoading = ref(true);
 const remoteComputeReceiptStatus = ref<"loading" | "ready" | "error">(
-  remoteReceiptsMode ? "loading" : "ready",
+  "loading",
 );
 const computeFirstFailure = ref<unknown>(null);
 const computeDenial = ref<unknown>(null);
@@ -280,7 +215,7 @@ const remoteReceiptConfirmedEmpty = computed(() => remoteReceiptItems.value.leng
   ? remoteReceiptInitialStatus.value === "ready" : depositsStore.remoteReceiptConfirmedEmpty === true));
 const showRemoteReceiptInitialError = computed(() => remoteReceiptInitialStatus.value === "error"
   && remoteReceiptItems.value.length === 0 && !remoteReceiptConfirmedEmpty.value);
-const viewingDeposit = () => remoteReceiptsMode && receiptPageVisible.value && remoteReceiptKind.value === "deposit";
+const viewingDeposit = () => receiptPageVisible.value && remoteReceiptKind.value === "deposit";
 const receiptDenial = computed(() => {
   const cause = remoteReceiptKind.value === "compute" ? computeDenial.value
     : depositsStore.remoteReceiptInitialFailure?.kind === "denied" ? depositsStore.remoteReceiptInitialFailure.cause : null;
@@ -303,9 +238,7 @@ const remoteReceiptEmptyTitle = computed(() => remoteReceiptKind.value === "comp
 const remoteReceiptEmptyHint = computed(() => remoteReceiptKind.value === "compute"
   ? computeCopy.value.receiptsHint
   : t.value.receipt.depositEmptyHint);
-const receiptsStore = remoteReceiptsMode ? null : useReceipts();
-const tab = ref<Tab>("ALL");
-const open = ref<Receipt | CanonicalComputeReceipt | null>(null);
+const open = ref<CanonicalComputeReceipt | null>(null);
 type LinkedReceiptDetail = { receiptNo: string; state: "loading" | "failed" | "unavailable" };
 const linkedReceiptDetail = ref<LinkedReceiptDetail | null>(null);
 const pendingDirectReceiptNo = ref<string | null>(null);
@@ -313,14 +246,6 @@ const directReceiptFailed = ref(false);
 let receiptRequestEpoch = 0;
 let linkedReceiptNo: string | null = null;
 const initialAccountEpoch = app.accountBindingEpoch;
-const visibleCount = ref(PAGE_SIZE);
-watch(tab, () => { visibleCount.value = PAGE_SIZE; });
-
-const receipts = computed(() => receiptsStore?.receipts ?? []);
-const filtered = computed(() => filterByCategory(receipts.value, tab.value));
-const visibleReceipts = computed(() => filtered.value.slice(0, visibleCount.value));
-const hasMore = computed(() => visibleCount.value < filtered.value.length);
-
 // A deposit row's view. The amount is digits only under the column's USDT head, cut to two decimals as on the top-up pages
 // (06 金额: display only); a receipt that is not credited shows "—". The status tone follows 03 §3.8: credited success, still
 // open (pending review, return in progress, unconfirmed) warning, returned and cancelled neutral.
@@ -362,7 +287,7 @@ function loadRemoteComputeReceipts(offset: number, append: boolean, cursor: stri
   if (computeReceiptRead) {
     return !append && !computeReceiptRead.append ? computeReceiptRead.result : Promise.resolve(false);
   }
-  if (!remoteReceiptsMode || !receiptsPageFence.isVisible() || !protectedReadReady(app.accountKey)
+  if (!receiptsPageFence.isVisible() || !protectedReadReady(app.accountKey)
     || remoteComputeReceiptLoading.value || Date.now() < (append ? computeMoreRetryAt : computeFirstRetryAt.value)) return Promise.resolve(false);
   const result = readRemoteComputeReceipts(offset, append, cursor).finally(() => {
     if (computeReceiptRead?.result === result) computeReceiptRead = null;
@@ -448,7 +373,7 @@ async function readRemoteComputeReceipts(offset: number, append: boolean, cursor
 }
 
 async function loadSelectedMoreRemoteReceipts(): Promise<void> {
-  if (!remoteReceiptsMode || remoteMoreLoading.value || !receiptsPageFence.isVisible()) return;
+  if (remoteMoreLoading.value || !receiptsPageFence.isVisible()) return;
   if (remoteReceiptKind.value === "compute") {
     if (!canLoadRemoteComputeMore({
       initialLoading: remoteComputeInitialLoading.value,
@@ -492,7 +417,7 @@ async function retryRemoteReceipts(): Promise<void> {
   }
 }
 
-const viewingCompute = () => remoteReceiptsMode && receiptPageVisible.value && remoteReceiptKind.value === "compute";
+const viewingCompute = () => receiptPageVisible.value && remoteReceiptKind.value === "compute";
 useAutoRecovery({
   active: viewingCompute,
   failed: () => !!computeFirstFailure.value && !computeDenial.value && !remoteReceiptLoading.value && !remoteMoreLoading.value,
@@ -554,7 +479,7 @@ useAutoRecovery({
 
 function loadSelectedRemoteReceipts(): void {
   // After an H5 reload the session is restored after the page shows; the account watch reads once it is bound.
-  if (!remoteReceiptsMode || !receiptsPageFence.isVisible() || !protectedReadReady(app.accountKey)) return;
+  if (!receiptsPageFence.isVisible() || !protectedReadReady(app.accountKey)) return;
   if (remoteReceiptKind.value === "compute") void loadRemoteComputeReceipts(0, false);
 }
 
@@ -587,7 +512,7 @@ function closeReceiptDetail(): void {
 }
 
 async function readRemoteComputeReceipt(receiptNo: string, linked?: LinkedReceiptDetail): Promise<void> {
-  if (!remoteReceiptsMode || !receiptsPageFence.isVisible() || !protectedReadReady(app.accountKey)) return;
+  if (!receiptsPageFence.isVisible() || !protectedReadReady(app.accountKey)) return;
   const retryAt = apiClient.readCooldownUntil?.(`/api/tasks/receipts/${encodeURIComponent(receiptNo)}`) ?? 0;
   if (Date.now() < retryAt) {
     detailRetryAt = retryAt;
@@ -632,7 +557,7 @@ async function readLinkedReceipt(): Promise<void> {
 }
 
 function openLinkedReceipt(): void {
-  if (!linkedReceiptNo || !remoteReceiptsMode || !receiptsPageFence.isVisible()
+  if (!linkedReceiptNo || !receiptsPageFence.isVisible()
     || app.accountKey === "default" || !sessionVault.read()) return;
   linkedReceiptDetail.value = { receiptNo: linkedReceiptNo, state: "loading" };
   linkedReceiptNo = null;
@@ -642,7 +567,6 @@ function openLinkedReceipt(): void {
 watch(
   () => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const,
   ([accountKey, epoch], previous) => {
-    if (!remoteReceiptsMode) return;
     // A cold H5 entry can load before the first authenticated binding.
     if (previous && !(previous[0] === "default" && accountKey !== "default" && epoch === initialAccountEpoch + 1)) {
       linkedReceiptNo = null;
@@ -650,7 +574,7 @@ watch(
     // The deposits store resets and starts its own read during the synchronous bind.
     invalidateRemoteReceiptsPage(false);
     remoteComputeReceiptItems.value = [];
-    remoteComputeReceiptStatus.value = remoteReceiptsMode ? "loading" : "ready";
+    remoteComputeReceiptStatus.value = "loading";
     computeDenial.value = computeFirstFailure.value = null;
     computeFirstRetryAt.value = computeMoreRetryAt = detailRetryAt = 0;
     remoteComputeReceiptNextOffset.value = null;
@@ -687,7 +611,6 @@ onLoad((options) => {
 let depositVisitResumed = false;
 let receiptsShownOnce = false;
 onShow(() => {
-  if (!remoteReceiptsMode) return;
   depositVisitResumed = receiptsShownOnce && remoteReceiptKind.value === "deposit";
   receiptsShownOnce = true;
   receiptsPageFence.show();
@@ -697,7 +620,6 @@ onShow(() => {
 });
 
 onHide(() => {
-  if (!remoteReceiptsMode) return;
   receiptPageVisible.value = false;
   linkedReceiptNo = null;
   receiptsPageFence.hide();
@@ -705,69 +627,11 @@ onHide(() => {
 });
 
 onUnmounted(() => {
-  if (!remoteReceiptsMode) return;
   receiptPageVisible.value = false;
   linkedReceiptNo = null;
   receiptsPageFence.hide();
   invalidateRemoteReceiptsPage();
 });
-
-// Sentinel row (always mounted so the observer attaches from the start —
-// hasMore can flip true later as receipts arrive) sits at the list end;
-// watchEffect re-checks on every dependency change, not just inView flips,
-// so a tab/data change that leaves the sentinel already in view still loads.
-// ponytail: on a viewport tall enough to fit >1 page of rows, this can load
-// several pages back-to-back before the sentinel actually scrolls out of
-// view (Vue's reactive re-run can outrun the browser's next real
-// intersection check). Harmless on real phone viewports (one page ≈ one
-// screen); if a very tall/tablet viewport needs a hard one-page-per-scroll
-// cap, gate the bump behind a nextTick() + rAF pair before re-checking.
-// ponytail: useScrollGrowProgress falls back to inView=true when
-// IntersectionObserver is unavailable (its other 20 call sites are cosmetic
-// scroll-in animations, where "show the final state" is a safe default) —
-// here that fallback means pagination silently no-ops and every matching
-// receipt renders at once instead of erroring. Modern App-webview targets
-// (WKWebView/Android System WebView) support IntersectionObserver, so this
-// should stay latent; if it ever fires for real, the fix is a local
-// capability check in this file, not changing the shared composable's
-// default for its other 20 cosmetic consumers.
-const { elRef: loadMoreSentinel, inView: loadMoreInView } = useScrollGrowProgress({ threshold: 0 });
-watchEffect(() => {
-  if (loadMoreInView.value && hasMore.value) {
-    visibleCount.value = Math.min(filtered.value.length, visibleCount.value + PAGE_SIZE);
-  }
-});
-
-const counts = computed<Record<Tab, number>>(() => {
-  const c: Record<Tab, number> = { ALL: receipts.value.length, IG: 0, VG: 0, LL: 0, FT: 0, EM: 0, SP: 0, KY: 0 };
-  for (const r of receipts.value) c[r.category] += 1;
-  return c;
-});
-
-/** roving tabindex 的标准行为:左右方向键移一格并选上,焦点跟到新选中项。 */
-function moveCategoryTab(index: number, delta: number): void {
-  const next = TAB_ORDER[(index + delta + TAB_ORDER.length) % TAB_ORDER.length];
-  if (!next) return;
-  tab.value = next;
-  void nextTick(() => {
-    if (typeof document === "undefined") return;
-    document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
-  });
-}
-
-function tabLabel(c: Tab): string {
-  const map: Record<Tab, string> = {
-    ALL: t.value.receipt.tabAll,
-    IG: t.value.receipt.catIG,
-    VG: t.value.receipt.catVG,
-    LL: t.value.receipt.catLL,
-    FT: t.value.receipt.catFT,
-    EM: t.value.receipt.catEM,
-    SP: t.value.receipt.catSP,
-    KY: t.value.receipt.catKY,
-  };
-  return map[c];
-}
 
 // A refused read withdraws the rows and any open receipt (R4). Focus that sat in them or in the receipt sheet, or was lost to
 // the page, lands on the page's result once the sheet has handed focus back, not on the page title it falls back to
@@ -787,34 +651,6 @@ function remoteReceiptKindLabel(kind: RemoteReceiptKind): string {
 }
 const remoteKindOptions = computed(() => REMOTE_RECEIPT_KINDS.map((kind) => ({ value: kind, label: remoteReceiptKindLabel(kind) })));
 
-async function handleClearAll() {
-  const ok = await confirm({
-    title: t.value.receipt.clearAll,
-    message: t.value.receipt.clearConfirm,
-    danger: true,
-    icon: "danger",
-  });
-  if (ok) {
-    const n = receipts.value.length;
-    receiptsStore?.clear();
-    toast.success(t.value.receipt.clearAll, fmt(t.value.receipt.clearedToast, { n }));
-  }
-}
-
-// Receipts persist, so the baked English `r.type` is resolved from `category`
-// at render instead — see lib/workload-label.ts.
-function typeLabel(r: Receipt): string {
-  return workloadLabel(t.value, r.category);
-}
-
-function copySig(r: Receipt) {
-  uni.setClipboardData({ data: r.signature, showToast: false, fail: () => {} });
-  toast.success(t.value.receipt.sigCopied, r.signature.substring(0, 16) + "...");
-}
-
-function rowAmount(r: Receipt): string {
-  return r.category === "KY" ? formatAmount(r.netPaid) : `+${formatAmount(r.netPaid)}`;
-}
 function computeTaskLine(r: CanonicalComputeReceiptSummary): string {
   // The page is already 收益凭证, so a compute row shows only its model (no second name for the same receipt).
   return r.executionMode === "SIMULATED" ? (r.taskName || computeCopy.value.taskReceipt) : r.model;
@@ -832,65 +668,14 @@ function shortDate(ts: number | string): string {
 }
 
 // ── styles ──
-const tabsRowStyle: CSSProperties = { margin: "0 16px 12px", gap: "8px" };
-function tabPillStyle(c: Tab): CSSProperties {
-  const on = tab.value === c;
-  // Filter chip — filled tint (active) vs L1 surface (idle), no border: the fill
-  // + text color is the single visual difference (V5 chip idiom).
-  return {
-    height: "44px",
-    padding: "0 16px",
-    borderRadius: "999px",
-    gap: "4px",
-    // 未选中原 surface-2 与页面底同色不可辨(亮色 ΔE 2.2),胶囊直接坐在页面底上 → 改 L1
-    background: on ? "color-mix(in srgb, var(--v5-brand) 15%, transparent)" : "var(--v5-surface)",
-  };
-}
-function tabLabelStyle(c: Tab): CSSProperties {
-  const on = tab.value === c;
-  return { fontSize: "12px", fontWeight: 500, color: on ? "var(--v5-brand)" : "var(--v5-ink-3)" };
-}
-const tabCountStyle: CSSProperties = { fontSize: "12px", opacity: 0.7 };
-const clearBtnStyle: CSSProperties = { width: "44px", height: "44px", borderRadius: "999px" };
-
-// Empty state — dashed outline hint, no fill (V5 empty-state idiom).
-const emptyStyle: CSSProperties = {
-  margin: "0 16px",
-  border: "1px dashed var(--v5-border-strong)",
-  borderRadius: "16px",
-  padding: "32px",
-  textAlign: "center",
-};
-const emptyTitleStyle: CSSProperties = { marginTop: "12px", fontSize: "var(--ui-type-list-subtitle)", color: "var(--v5-ink-2)" };
-const emptyHintStyle: CSSProperties = { marginTop: "6px", fontSize: "12px", color: "var(--v5-ink-3)", lineHeight: 1.625 };
-
-// De-carded: transparent hairline group (earnings-ledger idiom). The surface +
-// outer border was redundant boundary weight — rows are already hairline-split.
-// border-top opens the group; 2px optical inset aligns rows under the gutter.
-const listStyle: CSSProperties = {
-  margin: "0 16px",
-  padding: "0 2px",
-  borderTop: "1px solid var(--v5-border)",
-};
 // Remote rows sit inside the page's 16px gutter, so the list adds no inset of its own and lines up with the switch (01 §1.3).
 const remoteListStyle: CSSProperties = { borderTop: "1px solid var(--v5-border)" };
 // A hairline between rows (not after the last); count is the rendered list's length.
-function rowStyle(i: number, count = visibleReceipts.value.length): CSSProperties {
+function rowStyle(i: number, count: number): CSSProperties {
   return {
     gap: "12px",
     padding: "12px 0",
     borderBottom: i < count - 1 ? "1px solid var(--v5-border)" : "none",
-  };
-}
-function rowIconStyle(r: Receipt): CSSProperties {
-  return {
-    width: "36px",
-    height: "36px",
-    borderRadius: "8px",
-    background:
-      r.category === "KY"
-        ? "color-mix(in srgb, var(--v5-brand-2) 15%, transparent)"
-        : "color-mix(in srgb, var(--v5-brand) 10%, transparent)",
   };
 }
 // Row text in the 10.1 roles: list title in main ink, list subtitle and time in the auxiliary ink, 4px under the title (01 §1.1.1).
@@ -906,14 +691,6 @@ const rowSubCodeStyle: CSSProperties = {
   fontSize: "var(--ui-type-list-subtitle)", lineHeight: "var(--ui-type-list-subtitle-lh)", color: "var(--v5-ink-3)",
 };
 const rowSubTailStyle: CSSProperties = { flexShrink: 0, whiteSpace: "nowrap", color: "var(--v5-ink-3)" };
-function rowAmountStyle(r: Receipt): CSSProperties {
-  return {
-    fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-    fontSize: "13px",
-    fontWeight: 600,
-    color: "var(--v5-brand)",
-  };
-}
 const rowDateStyle: CSSProperties = {
   marginTop: "4px", fontSize: "var(--ui-type-meta)", lineHeight: "var(--ui-type-meta-lh)",
   fontWeight: "var(--ui-type-meta-weight)" as CSSProperties["fontWeight"], color: "var(--v5-ink-3)",
@@ -941,7 +718,6 @@ function remoteStatusStyle(tone: DepositStatusTone): CSSProperties {
 }
 
 import GlassSegments from "@/components/glass-segments.vue";
-const categoryOptions = computed(() => TAB_ORDER.map(value => ({ value, label: tabLabel(value), count: counts.value[value] || undefined })));
 </script>
 
 <style scoped>

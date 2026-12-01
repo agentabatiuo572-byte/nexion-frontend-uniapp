@@ -30,7 +30,7 @@
       </view>
 
       <view v-if="remoteApiEnabled" class="mx-4 security-providers"><ThirdPartyAuth ref="linkedProviders" :key="app.accountKey + ':' + app.accountBindingEpoch" intent="LINK" sheet :disabled="oauthLinkDisabled"
-        :unavailable-reason="securityDenialLabel('overview') || (remoteSecurityReadFailed ? t.wallet.syncFailedTitle : undefined)" @busy="oauthBusy = $event" /></view>
+        :unavailable-reason="oauthOverviewUnavailableReason" @busy="oauthBusy = $event" /></view>
       <view v-if="phoneBound === false" class="mx-4 nx-glass-card" style="padding: var(--v5-space-4); margin-bottom: 16px" role="status">
         <text class="block">{{ t.security.phoneBindingRequired }}</text>
         <view role="button" tabindex="0" style="min-height: 44px; color: var(--v5-brand); display: flex; align-items: center" @click="navTo('/pages/me/phone-binding')"><text class="nx-after-arrow">{{ t.security.phoneBindingTitle }}</text></view>
@@ -487,8 +487,12 @@ const restoredPasswordReceipt = shallowRef<{ key: string; state: "checking" | "f
 const passwordSubmitDisabled = computed(() => securityBusy.value || !!overviewReadback.value || !!restoredPasswordReceipt.value);
 // OAuth reads its own linked providers. A foreground overview refresh can clear remoteSecurity
 // between pointerdown and click, so use the retained overview for this account's initial-read guard.
+const oauthOverviewReadBlocksLinking = computed(() => remoteSecurityReadFailed.value
+  && (!securityPresentation.value || !securityRetryable.value.overview));
+const oauthOverviewUnavailableReason = computed(() => securityDenialLabel("overview")
+  || (oauthOverviewReadBlocksLinking.value ? t.value.wallet.syncFailedTitle : undefined));
 const oauthLinkDisabled = computed(() => securityBusy.value || !hasCurrentSecuritySession()
-  || !securityPresentation.value || remoteSecurityReadFailed.value);
+  || !securityPresentation.value || oauthOverviewReadBlocksLinking.value);
 const sessionWriteUnavailableReason = computed(() => remoteApiEnabled && !remoteSecurity.value ? "overview-unavailable" : undefined);
 const sessionWriteDisabled = computed(() => securityBusy.value || !!sessionWriteUnavailableReason.value || !!overviewReadback.value);
 const deletionWriteUnavailableReason = computed(() => {

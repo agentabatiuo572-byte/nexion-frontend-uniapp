@@ -121,7 +121,7 @@ export const useNotifications = defineStore("notifications", () => {
   const readFailedWithoutData = computed(() => !!readError.value && !hasRemoteSnapshot.value && items.value.length === 0);
   const hasRemoteSnapshot = computed({ get: () => pageState.value.hasRemoteSnapshot, set: value => { pageState.value.hasRemoteSnapshot = value; } });
   const nextCursor = computed({ get: () => pageState.value.nextCursor, set: value => { pageState.value.nextCursor = value; } });
-  const canWrite = computed(() => !remoteApiEnabled || (!readDenial.value && !readError.value && hasRemoteSnapshot.value));
+  const canWrite = computed(() => !remoteApiEnabled || (!readDenial.value && hasRemoteSnapshot.value));
   let refreshGeneration = 0;
   let cancelGeneration = 0;
   let foregroundGeneration = 0;

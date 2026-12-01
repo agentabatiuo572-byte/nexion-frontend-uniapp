@@ -146,16 +146,17 @@ useAutoRecovery({
   repeatWhile: () => !hasVisiblePullRefresh(),
   pullManagedByPage: true,
 });
-defineExpose({ refreshLinked });
+const linkedReadBlocksLinking = computed(() => linkedFailed.value && (linked.value === null || !linkedRetryable.value));
 const providerUnavailableReason = computed(() => {
   const denied = linkedDenied.value;
   if (denied === "unknown") return t.value.rewards.readDenied;
   if (denied === "unavailable") return t.value.bankBinding.regionUnavailable;
   if (denied) return t.value.geoPolicy[denied];
-  return props.unavailableReason ?? (linkedFailed.value ? t.value.wallet.syncFailedTitle : undefined);
+  return props.unavailableReason ?? (linkedReadBlocksLinking.value ? t.value.wallet.syncFailedTitle : undefined);
 });
+defineExpose({ refreshLinked, providerUnavailableReason });
 const providersDisabled = computed(() => props.disabled || (props.intent === "LINK"
-  && (linked.value === null || linkedFailed.value || linkedLoading.value)));
+  && (linked.value === null || linkedReadBlocksLinking.value || linkedLoading.value)));
 const flow = ref<OAuthFlow | null>(null);
 const selected = ref<ThirdPartyProvider>("GOOGLE");
 const verified = ref(false);
