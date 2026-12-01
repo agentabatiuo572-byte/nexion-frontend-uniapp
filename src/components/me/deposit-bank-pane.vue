@@ -9,7 +9,7 @@
 -->
 <template>
   <view class="mx-4" style="padding: 0 2px">
-    <FxRateLine v-if="paymentSessionReady" :style="paneView !== 'form' ? { display: 'none' } : undefined" :key="app.accountBindingEpoch" />
+    <FxRateLine v-if="paymentSessionReady && paneView === 'form'" :key="app.accountBindingEpoch" />
     <!-- A failed read of the rate or the order list leaves the form in place with 「—」 for what it could not read; 生成付款单
          stays grey with the reason above it in the bar while the page re-reads by itself (03 §3.4, §3.5.2). -->
 
