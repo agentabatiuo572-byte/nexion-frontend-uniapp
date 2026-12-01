@@ -150,6 +150,7 @@ import { isConversationDeliveryAmbiguous, isConversationPeerChanged, SupportRepl
 import { isSupportAttachmentNotReady, type SupportAttachmentPolicy } from "@/api/support-api";
 import { useLocaleStore } from "@/store/locale";
 import { requireCryptoUuid } from "@/lib/secure-command-id";
+import { isDefaultLinkBody } from "@/lib/support-link-body";
 import { createHumanConversationCreationRecovery, createHumanThreadRealtimeLifecycle } from "./conversation-realtime-page";
 
 const t = useT();
@@ -892,7 +893,8 @@ function humanMessageRecommendation(message: ConvMessage): Partial<ThreadMsg> {
   if (message.kind !== "SKU" && message.kind !== "LINK") return {};
   const copy = t.value.conversations.recommendation;
   const skuName = message.skuName;
-  const body = message.text;
+  // A LINK sent without text is the action alone, with no body line (BUG-864).
+  const body = message.kind === "LINK" && isDefaultLinkBody(message.text) ? "" : message.text;
   // The console pre-fills "推荐商品：<name>"; only add the name when the agent's text leaves it out.
   const text = message.kind === "SKU" && skuName && !body.includes(skuName)
     ? [body, skuName].filter(Boolean).join("\n")
