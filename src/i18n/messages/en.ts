@@ -5993,7 +5993,7 @@ openSeaErrorPool: {
     courseUnavailable: "This course can't be loaded right now",
     courseStartConfirming: "Course content is loaded and its start record is being confirmed. Answers and rewards are unavailable for now.",
     courseStartUnconfirmed: "The course start is not confirmed yet. Answers and rewards are unavailable for now.",
-    courseStartNetwork: "A network error kept the course start from being confirmed. You can read the lesson; answers and rewards are unavailable for now.",
+    courseStartNetwork: "A network error kept the course start unconfirmed. Answers and rewards are unavailable for now.",
     submitQuiz: "Submit quiz",
     answerAllFirst: "Answer every question before submitting.",
     completeCourse: "Complete course",

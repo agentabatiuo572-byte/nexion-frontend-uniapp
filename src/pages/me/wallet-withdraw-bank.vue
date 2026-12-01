@@ -39,7 +39,8 @@
         <view v-if="quoteHeld" id="bank-quote-held" class="held" role="status" tabindex="-1" data-testid="bank-quote-held">
           <svg class="held__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
           <view class="held__copy">
-            <text id="bank-quote-held-title" class="held__title">{{ error }}</text>
+            <!-- 联系客服 sits right under this block, so the denial is the short sentence (no 请联系客服). -->
+            <text id="bank-quote-held-title" class="held__title">{{ geoPolicyUserMessage(quoteReadDenial, useTranslations.geoPolicyShort) ?? useTranslations.rewards.readDeniedShort }}</text>
             <text class="held__desc">{{ c.confirmHeld }}</text>
             <text class="held__desc">{{ c.recheckOnReturn }}</text>
           </view>

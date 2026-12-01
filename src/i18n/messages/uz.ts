@@ -6214,7 +6214,7 @@ export const uz: Messages = {
     courseUnavailable: "Kurs hozircha yuklanmadi",
     courseStartConfirming: "Kurs yuklandi, boshlangani tasdiqlanmoqda. Hozircha javob yuborish yoki mukofot olish mumkin emas.",
     courseStartUnconfirmed: "Kurs boshlangani hali tasdiqlanmadi. Hozircha javob yuborish yoki mukofot olish mumkin emas.",
-    courseStartNetwork: "Tarmoq xatosi sababli kurs boshlangani tasdiqlanmadi. Darsni oʻqishingiz mumkin, lekin hozircha javob yuborish yoki mukofot olish mumkin emas.",
+    courseStartNetwork: "Tarmoq xatosi sababli kurs boshlangani tasdiqlanmadi. Hozircha javob yuborish yoki mukofot olish mumkin emas.",
     submitQuiz: "Testni yuborish",
     answerAllFirst: "Yuborishdan oldin barcha savollarga javob bering.",
     completeCourse: "Kursni yakunlash",

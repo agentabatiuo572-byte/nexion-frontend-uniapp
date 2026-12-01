@@ -6214,7 +6214,7 @@ export const ms: Messages = {
     courseUnavailable: "Kursus belum dapat dimuatkan",
     courseStartConfirming: "Kandungan kursus telah dimuatkan dan rekod permulaannya sedang disahkan. Anda belum boleh menjawab soalan atau menuntut ganjaran.",
     courseStartUnconfirmed: "Permulaan kursus belum disahkan. Anda belum boleh menghantar jawapan atau menuntut ganjaran.",
-    courseStartNetwork: "Ralat rangkaian menyebabkan permulaan kursus belum disahkan. Anda boleh membaca pelajaran, tetapi belum boleh menjawab soalan atau menuntut ganjaran.",
+    courseStartNetwork: "Ralat rangkaian menyebabkan permulaan kursus belum disahkan. Belum boleh menjawab soalan atau menuntut ganjaran.",
     submitQuiz: "Hantar kuiz",
     answerAllFirst: "Jawab semua soalan sebelum menghantar.",
     completeCourse: "Selesaikan kursus",

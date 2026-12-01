@@ -361,7 +361,8 @@ const deniedSources = computed(() => [
   ...(orders.remoteListDenial ? [{ source: "store", title: t.value.orders.storeDenied }] : []),
   ...(genesis.orderDenial ? [{ source: "genesis", title: t.value.orders.genesisDenied }] : []),
 ]);
-const orderDenialReason = computed(() => geoPolicyUserMessage(orders.remoteListDenial || genesis.orderDenial, t.value.geoPolicy) || "");
+// Shown beside 联系客服, so the short region sentence (no 请联系客服).
+const orderDenialReason = computed(() => geoPolicyUserMessage(orders.remoteListDenial || genesis.orderDenial, t.value.geoPolicyShort) || "");
 // Kept rows of a source whose first page failed for now or is cooling down (R2/R3); manual paging never sets these flags.
 // Judged on the cards the current filter actually shows (review F03): no kept card on screen, no note.
 const ordersRetained = computed(() => filteredCards.value.some(card => card.kind === "genesis" ? genesis.orderFailed

@@ -5893,7 +5893,7 @@ openSeaErrorPool: {
     courseUnavailable: "Tạm thời chưa tải được bài học",
     courseStartConfirming: "Nội dung bài học đã tải và bản ghi bắt đầu đang được xác nhận. Tạm thời không thể trả lời hoặc nhận thưởng.",
     courseStartUnconfirmed: "Việc bắt đầu bài học chưa được xác nhận. Tạm thời chưa thể nộp câu trả lời hoặc nhận thưởng.",
-    courseStartNetwork: "Do lỗi mạng, việc bắt đầu bài học chưa được xác nhận. Bạn vẫn có thể đọc nội dung, nhưng tạm thời chưa thể trả lời hoặc nhận thưởng.",
+    courseStartNetwork: "Do lỗi mạng, việc bắt đầu bài học chưa được xác nhận. Tạm thời chưa thể trả lời hoặc nhận thưởng.",
     submitQuiz: "Nộp bài kiểm tra",
     answerAllFirst: "Trả lời hết các câu hỏi rồi mới nộp được.",
     completeCourse: "Hoàn thành bài học",

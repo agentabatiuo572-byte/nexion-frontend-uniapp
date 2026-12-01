@@ -6214,7 +6214,7 @@ export const fil: Messages = {
     courseUnavailable: "Hindi pa ma-load ang kursong ito",
     courseStartConfirming: "Na-load na ang kurso at kinukumpirma pa ang pagsisimula nito. Hindi pa available ang pagsagot at reward.",
     courseStartUnconfirmed: "Hindi pa kumpirmado ang pagsisimula ng kurso. Hindi pa available ang pagsumite ng sagot at reward.",
-    courseStartNetwork: "Dahil sa network error, hindi pa kumpirmadong nagsimula ang kurso. Mababasa mo ang aralin, pero hindi pa available ang pagsagot at reward.",
+    courseStartNetwork: "Dahil sa network error, hindi pa kumpirmadong nagsimula ang kurso. Hindi pa available ang pagsagot at reward.",
     submitQuiz: "Isumite ang quiz",
     answerAllFirst: "Sagutin lahat ng tanong bago isumite.",
     completeCourse: "Tapusin ang kurso",
