@@ -82,7 +82,7 @@ import { eventReminderCopy } from "@/i18n/event-detail";
 import { navTo, takeNavigationQuery } from "@/lib/route";
 import { displayDeadline } from "@/lib/promotion-display";
 import { formatUsd } from "@/lib/usd-display";
-import { eventDetailAction, eventDetailRules, eventDetailReward, eventDetailNumber, eventClaimCommandKey, eventDetailHref, eventCommandFailure, type EventCommandFailure } from "./event-detail-display";
+import { eventDetailAction, eventDetailRules, eventDetailReward, eventDetailNumber, eventClaimCommandKey, eventDetailHref, eventCommandFailure, isEventNotFound, type EventCommandFailure } from "./event-detail-display";
 import { toast } from "@/store/ui";
 import { forgetPendingEventCommand, isPendingEventCommandExpired, readPendingEventCommand, rememberPendingEventCommand, type PendingEventCommand } from "@/lib/event-pending-command";
 import { uiLocale, serverLanguage } from "@/i18n";
@@ -167,14 +167,20 @@ function showCommandFailure(failure: Exclude<EventCommandFailure, "unknown">) {
   else if (failure === "generic") toast.error(copy.value.failed.generic, copy.value.failed.contactSupport);
   else toast.error(failure === "notEligible" ? copy.value.eligibility.NOT_ELIGIBLE : copy.value.failed[failure]);
 }
+function clearPendingCommand(account: string, eventCode: string, attempt: PendingEventCommand) {
+  void forgetPendingEventCommand(account, eventCode, attempt.at);
+  pendingCommand = null; commandError.value = false; receiptDenial.value = false; receiptRetryAt = 0;
+}
 function readDetail(allowDenied = false): Promise<void> {
   if (!visible || busy.value || Date.now() < detailRetryAt.value || detailDenial.value && !allowDenied) return Promise.resolve();
   if (detailInFlight) return detailInFlight;
   if (!remoteApiEnabled || !code) { error.value = true; return Promise.resolve(); }
+  const account = app.accountKey, eventCode = code;
+  const attempt = pendingCommand ?? readPendingEventCommand(account, eventCode);
   const request = generation, scope = identity();
   const current = () => visible && generation === request && scope === identity();
   loading.value = true;
-  const promise = api.detail(code, language.value).then(value => {
+  const promise = api.detail(eventCode, language.value).then(value => {
     if (!current()) return;
     detail.value = value;
     error.value = false; detailDenial.value = undefined; detailRetryAt.value = 0;
@@ -184,6 +190,9 @@ function readDetail(allowDenied = false): Promise<void> {
     if (isReadAuthorizationDenial(cause)) detailDenial.value = cause;
     if (detailDenial.value || !isTransientReadFailure(cause)) detail.value = null;
     detailRetryAt.value = readRateLimitDeadline(cause);
+    if (isEventNotFound(cause) && attempt && (!pendingCommand || pendingCommand.at === attempt.at)) {
+      clearPendingCommand(account, eventCode, attempt);
+    }
   }).finally(() => {
     if (detailInFlight === promise) { detailInFlight = null; loading.value = false; }
   });
@@ -201,10 +210,7 @@ function readReceipt(allowDenied = false): Promise<void> {
   const attempt = pendingCommand;
   if (!attempt) return Promise.resolve();
   const current = () => visible && generation === request && scope === identity() && pendingCommand === attempt;
-  const clearAttempt = () => {
-    void forgetPendingEventCommand(account, eventCode, attempt.at);
-    pendingCommand = null; commandError.value = false; receiptDenial.value = false; receiptRetryAt = 0;
-  };
+  const clearAttempt = () => clearPendingCommand(account, eventCode, attempt);
   if (isPendingEventCommandExpired(attempt)) { clearAttempt(); return Promise.resolve(); }
   readingReceipt.value = true;
   const promise = api.commandReceipt(eventCode, attempt.action === "remind" ? "reminder" : attempt.action, attempt.key)
