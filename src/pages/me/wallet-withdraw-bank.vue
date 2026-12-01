@@ -252,7 +252,7 @@ import { dateLocale } from "@/i18n/format";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { apiClient, apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime";
-import { ApiError, isApiRefusal } from "@/api/errors";
+import { ApiError, isAmbiguousOutcome, isApiRefusal } from "@/api/errors";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { binarySessionReady } from "@/lib/binary-session-ready";
@@ -832,9 +832,20 @@ async function submit() {
         accepted.value = false; uncertain.value = false; pendingQuoteNo.value = null;
         return;
       }
-      if (!isApiRefusal(cause, 409, "WITHDRAWAL_BALANCE_LIMIT_EXCEEDED",
-        "WITHDRAWAL_RELEASE_BUCKET_INSUFFICIENT", "WITHDRAWAL_DAILY_LIMIT_EXCEEDED")) throw cause;
-      capacityRefusalQuoteNo = no;
+      if (isApiRefusal(cause, 409, "WITHDRAWAL_BALANCE_LIMIT_EXCEEDED",
+        "WITHDRAWAL_RELEASE_BUCKET_INSUFFICIENT", "WITHDRAWAL_DAILY_LIMIT_EXCEEDED")) {
+        capacityRefusalQuoteNo = no;
+        return;
+      }
+      // A definitive refusal still goes to run's error handler. An unknown result waits for the original quote.
+      const refused = isApiRefusal(cause, 409,
+        "BANK_QUOTE_ABANDONED", "BANK_QUOTE_EXPIRED", "BANK_WITHDRAWAL_UNRESOLVED_INTENT",
+        "BANK_ROUTING_IDENTITY_UNVERIFIED", "BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE",
+        "BANK_BENEFICIARY_REQUIRED", "BANK_BENEFICIARY_CHANGED", "BANK_ORDER_LINK_CONFLICT",
+        "WITHDRAWAL_KILL_SWITCH_DISABLED", "WITHDRAWAL_POLICY_VERSION_CONFLICT",
+        "WITHDRAWAL_WALLET_UNAVAILABLE", "WITHDRAWAL_WALLET_CONFLICT")
+        || isApiRefusal(cause, 503, "BANK_WITHDRAWAL_PROFILE_FORBIDDEN");
+      if (refused || !isAmbiguousOutcome(cause)) throw cause;
     }
   });
 }
