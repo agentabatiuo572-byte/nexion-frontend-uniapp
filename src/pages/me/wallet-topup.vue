@@ -296,8 +296,11 @@ const usdtTags = ref<UsdtDepositNetwork[]>(USDT_DEPOSIT_NETWORKS);
 const usdtTagsFailed = ref(false);
 let usdtTagsInFlight = false;
 async function loadUsdtTags(): Promise<void> {
-  if (!sessionReady.value || orderNet.value || !remoteApiEnabled || !topupVisible.value || usdtTagsInFlight
-    || Date.now() < cregisDepositApi.policyRetryNotBefore()) return;
+  if (!sessionReady.value || orderNet.value || !remoteApiEnabled || !topupVisible.value || usdtTagsInFlight) return;
+  if (Date.now() < cregisDepositApi.policyRetryNotBefore()) {
+    usdtTagsFailed.value = true;
+    return;
+  }
   const account = app.accountKey;
   const binding = app.accountBindingEpoch;
   const current = () => topupVisible.value && account === app.accountKey && binding === app.accountBindingEpoch;
