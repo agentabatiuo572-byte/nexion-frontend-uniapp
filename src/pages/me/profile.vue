@@ -14,7 +14,7 @@
 -->
 <template>
   <AppChassis active="me">
-    <view class="pb-6" style="color: var(--v5-ink)">
+    <view class="profile-page" :class="{ 'profile-page--tray-note': !!saveTrayNote }" style="color: var(--v5-ink)">
       <SubPageHeader back="/pages/me/me" :title="t.profile.title" />
 
       <!-- Avatar + email — de-carded: identity sits on the page floor. -->
@@ -25,18 +25,21 @@
               <image v-if="avatarUrl" :src="avatarUrl" mode="aspectFill" style="width: 64px; height: 64px" />
               <text v-else class="nx-avatar-letter" :style="avatarTextStyle">{{ initial }}</text>
             </view>
-            <view
-              class="grid place-items-center active:opacity-80"
-              :style="[regenBtnStyle, avatarLocked || avatarDenied ? { opacity: 0.5 } : {}]"
-              role="button"
-              tabindex="0"
-              :aria-disabled="avatarDenied ? 'true' : 'false'"
-              :aria-describedby="avatarDenied ? 'profile-denied-reason' : undefined"
-              :aria-label="t.profile.avatarRegenerate"
+            <!-- The shared round S button (03 §3.1): a 32px badge on the avatar's corner inside a 44px target (01 §1.3). It is disabled
+                 while a write cannot start (refused, or no confirmed profile yet), with the reason under the nickname. -->
+            <NxButton
+              class="profile-avatar-regen"
+              :class="{ 'profile-avatar-regen--locked': avatarLocked && !avatarWriteDisabled }"
+              variant="primary"
+              size="small"
+              round
+              :label="t.profile.avatarRegenerate"
+              :disabled="avatarWriteDisabled"
+              :aria-describedby="avatarDenied ? 'profile-denied-reason' : avatarWriteDisabled ? 'profile-wait-reason' : undefined"
               @click="handleRegen"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-on-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M3 21v-5h5" /></svg>
-            </view>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M3 21v-5h5" /></svg>
+            </NxButton>
           </view>
           <view class="flex-1 min-w-0">
             <text class="block truncate" :style="nameStyle">{{ displayName }}</text>
@@ -60,11 +63,11 @@
           </view>
           <view
             class="flex items-center active:opacity-80"
-            :style="[nameRowStyle, profileEditDenied ? { opacity: 0.5 } : {}]"
+            :style="[nameRowStyle, profileEditDenied || profileWaitReason ? { opacity: 0.5 } : {}]"
             role="button"
             tabindex="0"
-            :aria-disabled="profileEditDenied ? 'true' : 'false'"
-            :aria-describedby="profileEditDenied ? 'profile-denied-reason' : undefined"
+            :aria-disabled="profileEditDenied || profileWaitReason ? 'true' : 'false'"
+            :aria-describedby="profileEditDenied ? 'profile-denied-reason' : profileWaitReason ? 'profile-wait-reason' : undefined"
             :aria-label="t.profile.nicknameChange"
             @click="openNicknameSheet"
           >
@@ -78,6 +81,9 @@
             <text id="profile-denied-reason" class="profile-denied__title" role="status" tabindex="-1">{{ t.rewards.readDenied }}</text>
             <NxButton class="profile-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
           </view>
+          <!-- No confirmed profile to write over yet, or its read failed: why the nickname and avatar wait, in the hint's place
+               (03 §3.1 禁用 + 原因). A re-read over a confirmed profile keeps the look; taps wait for it. -->
+          <text v-else-if="profileWaitReason" id="profile-wait-reason" class="block" :style="fieldHintStyle" role="status">{{ profileWaitReason }}</text>
           <text v-else class="block" :style="fieldHintStyle">{{ nicknameHint }}</text>
         </view>
 
@@ -105,15 +111,6 @@
         <text :style="walletActionStyle">{{ walletAction }}</text>
       </view>
 
-      <!-- Save bar -->
-      <view style="padding: 0 16px; margin-top: var(--ui-space-section)">
-        <!-- 未改动时这个按钮点了没用,原先只是「不给按下反馈」—— 那是把禁用态藏起来。
-             显式 aria-disabled 让读屏用户也知道现在按不动(《05》§6.1 disabled 公式)。 -->
-        <view class="w-full flex items-center justify-center" :class="saveEnabled ? 'active:opacity-90' : ''" :style="saveBtnStyle" role="button" tabindex="0" :aria-disabled="saveEnabled ? 'false' : 'true'" :aria-describedby="dirty && profileEditDenied ? 'profile-denied-reason' : undefined" :aria-label="t.profile.saveChanges" @click="handleSave">
-          <text :style="saveLabelStyle">{{ t.profile.saveChanges }}</text>
-        </view>
-        <text v-if="saveFeedback" class="block text-center" :style="saveFeedbackStyle">{{ saveFeedback }}</text>
-      </view>
 
       <NicknameSheet
         :open="nicknameSheetOpen"
@@ -124,6 +121,15 @@
         @reroll="loadProfileCandidates"
       />
     </view>
+    <template #pageFixed>
+      <!-- Saving is the page's main action, so it sits in the bottom bar (04 §4.0) as the shared primary L (03 §3.1). It is
+           disabled only while a changed nickname cannot be written; the reason then sits above it. With nothing changed it
+           stays tappable: it answers 「没有需要保存的修改」 or claims the setup-profile reward (handleSave). -->
+      <view class="profile-save-bar nx-glass-bar">
+        <text v-if="saveTrayNote" id="profile-save-note" class="nx-tray-note" role="status">{{ saveTrayNote }}</text>
+        <NxButton variant="primary" size="large" :label="t.profile.saveChanges" :disabled="saveWriteBlocked" :busy="isSaving" :aria-describedby="saveTrayNote ? 'profile-save-note' : undefined" @click="handleSave" />
+      </view>
+    </template>
   </AppChassis>
 </template>
 
@@ -357,8 +363,18 @@ const tierProgressLine = computed(() => {
 const joinedDate = computed(() => formatJoinedDate(app.user.joinedAt, dateLocale()));
 
 const dirty = computed(() => name.value !== profile.displayName);
-// A refused profile read also blocks saving (handleSave waits for a permitted read): the button shows it.
-const saveEnabled = computed(() => dirty.value && !profileEditDenied.value);
+// Display only: a write that cannot start now. Before a profile is confirmed (or after its read failed) the nickname and
+// avatar wait with a reason; a re-read over a confirmed profile keeps their look (03 §3.5.2 查询过程不提示).
+const profileWaitReason = computed(() => {
+  const reason = profileWriteBlockReason.value;
+  if (!reason || reason === "denied" || (reason === "loading" && profile.profileSnapshot)) return "";
+  return reason === "unavailable" ? t.value.profile.editWaitUnavailable : t.value.profile.editWaitLoading;
+});
+const avatarWriteDisabled = computed(() => avatarDenied.value
+  || (!!avatarWriteBlockReason.value && !(avatarWriteBlockReason.value === "loading" && !!profile.profileSnapshot)));
+const saveWriteBlocked = computed(() => dirty.value && (profileEditDenied.value || !!profileWaitReason.value));
+const saveTrayNote = computed(() => saveWriteBlocked.value
+  ? (profileEditDenied.value ? t.value.rewards.readDenied : profileWaitReason.value) : saveFeedback.value);
 
 const profileEditDenied = computed(() => remoteApiEnabled && (profile.profileDenied || profile.candidatesDenied));
 const avatarDenied = computed(() => remoteApiEnabled && profile.profileDenied);
@@ -700,17 +716,6 @@ const avatarTextStyle: CSSProperties = {
   fontSize: "38px",
   color: "var(--v5-on-brand)",
 };
-const regenBtnStyle: CSSProperties = {
-  position: "absolute",
-  bottom: "-6px",
-  right: "-6px",
-  width: "28px",
-  // 🔴 不抬到 44:这是叠在头像右下角的圆形角标,撑到 44 会盖住头像大半 ——
-  // 视觉形态是本质约束(WCAG 2.5.8 Essential)。28×28 ≥ AA 下限 24×24,已进 tap 台账豁免。
-  height: "28px",
-  borderRadius: "999px",
-  background: "var(--v5-brand)",
-};
 const nameStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontSize: "var(--ui-type-card-title)",
@@ -842,23 +847,6 @@ const walletActionStyle = computed<CSSProperties>(() => ({
   fontWeight: 500,
   color: paired.value ? "var(--v5-ink-2)" : "var(--v5-brand)",
 }));
-const saveBtnStyle = computed<CSSProperties>(() => ({
-  height: "44px",
-  borderRadius: "12px",
-  background: saveEnabled.value ? "var(--v5-brand)" : "var(--v5-surface-2)",
-}));
-const saveLabelStyle = computed<CSSProperties>(() => ({
-  fontFamily: "var(--font-v5)",
-  fontSize: "13px",
-  fontWeight: 600,
-  color: saveEnabled.value ? "var(--v5-on-brand)" : "var(--v5-ink-4)",
-}));
-const saveFeedbackStyle: CSSProperties = {
-  marginTop: "8px",
-  fontFamily: "var(--font-v5)",
-  fontSize: "12px",
-  color: "var(--v5-ink-3)",
-};
 
 
 </script>
@@ -870,4 +858,15 @@ const saveFeedbackStyle: CSSProperties = {
 .profile-denied__icon { flex: none; margin-top: 2px; color: var(--v5-warning-ink); }
 .profile-denied__title { flex: 1 1 160px; min-width: 0; color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .profile-denied__link { flex: none; margin-left: auto; }
+/* Bottom bar (04 §4.0): the page's own position only; its form and skin come from the shared .nx-glass-bar rules. The page
+   clears a floating L button (48 + bar offset + 16), or the note-and-button tray (92 + offset + 16). */
+.profile-page { padding-bottom: calc(48px + var(--nx-tray-bottom) + 16px); }
+.profile-page--tray-note { padding-bottom: calc(92px + var(--nx-tray-bottom) + 16px); }
+.profile-save-bar { position: absolute; z-index: 36; display: flex; flex-wrap: wrap; }
+.profile-save-bar > * { flex: 1; }
+.profile-save-bar > .nx-tray-note { flex: 1 1 100%; }
+/* The badge's 32px surface sits on the avatar's corner where the old 28px badge was; its 44px target overhangs the avatar,
+   which takes no taps (01 §1.3). The doubled class outranks the button's own position. */
+.profile-avatar-regen.profile-avatar-regen { position: absolute; right: -14px; bottom: -14px; }
+.profile-avatar-regen--locked { opacity: .5; }
 </style>

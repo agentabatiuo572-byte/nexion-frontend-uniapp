@@ -157,7 +157,7 @@ watch(() => notifs.commandError, error => {
   if (error === EARNING_NOTIFICATION_REMOVED) toast.info(earningCopy.value.removed);
   else if (error === NOTIFICATION_CLEAR_REJECTED) toast.error(actionCopy.value.clearRejected);
   else if (error === NOTIFICATION_CLEAR_UNKNOWN) toast.warn(actionCopy.value.clearUnknown);
-  else toast.error(t.value.notifs.loadFailed);
+  else toast.error(t.value.notifs.updateFailed);
 }, { flush: "sync" });
 
 async function loadMoreNotifications() {

@@ -33,7 +33,10 @@
 
       <view v-if="remoteApiEnabled && !editorDisplayReady" class="mx-4" :style="emptyStateStyle" role="status" :aria-busy="goalsStore.status !== 'error'">
         <text>{{ goalReadMessage }}</text>
-        <view v-if="goalsStore.status === 'error'" class="inline-flex items-center active:opacity-80" :style="recCtaStyle" role="button" tabindex="0" :aria-label="t.ui.retry" @click="retryGoals"><text :style="[recCtaLabelStyle, { font: '600 13px/20px var(--font-v5)' }]">{{ t.ui.retry }}</text></view>
+        <!-- The read blocks the editor and 保存目标, so its reload stays in place (03 §3.5.2) as the shared text button 重新加载
+             (03 §3.1, 10.2 13/18 500): busy while it reads; inside the 429 window dimmed with the reason under it (PLAN R5). -->
+        <NxButton v-if="goalsStore.status === 'error' || goalsReloading" class="goal-reload" variant="text" size="small" :label="t.ui.reload" :busy="goalsReloading" :disabled="goalsReloadCooling" :aria-describedby="goalsReloadCooling && !goalsReloading ? 'goal-reload-note' : undefined" @click="reloadGoals" />
+        <text v-if="goalsStore.status === 'error' && goalsReloadCooling && !goalsReloading" id="goal-reload-note" class="goal-reload-note">{{ t.ui.refreshFailed }}</text>
       </view>
 
       <!-- Setter — de-carded: labels + L1-filled input sit on the page floor -->
@@ -93,9 +96,7 @@
       <view v-else-if="editorHasSnapshot && target > 0 && remoteApiEnabled && goalsStore.recommendationStatus === 'error'" class="mx-4" :style="recCardStyle">
         <text class="block" :style="recHeaderStyle">{{ t.goals.recHeader }}</text>
         <text class="block" :style="recReasonStyle">{{ goalsStore.recommendationError === 'GOAL_NO_ELIGIBLE_PRODUCT' ? t.goals.noEligibleProduct : t.goals.serverUnavailable }}</text>
-        <view v-if="goalsStore.recommendationError !== 'GOAL_NO_ELIGIBLE_PRODUCT'" class="inline-flex items-center active:opacity-80" :style="recCtaStyle" role="button" tabindex="0" :aria-label="t.ui.retry" @click="goalsStore.retryRecommendation">
-          <text :style="[recCtaLabelStyle, { font: '600 13px/20px var(--font-v5)' }]">{{ t.ui.retry }}</text>
-        </view>
+        <NxButton v-if="goalsStore.recommendationError !== 'GOAL_NO_ELIGIBLE_PRODUCT'" class="goal-reload" variant="text" size="small" :label="t.ui.retry" @click="goalsStore.retryRecommendation" />
       </view>
       <view v-else-if="target > 0 && (!remoteApiEnabled || (!editorBlocked && goalsStore.recommendationStatus === 'ready' && goalsStore.recommendation?.purchaseRequired === true && goalsStore.recommendation.targetUsdt === target))" class="mx-4 goal-recommendation" :style="recCardStyle">
         <text class="block" :style="recHeaderStyle">{{ t.goals.recHeader }}</text>
@@ -137,6 +138,7 @@ import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxButton from "@/components/ui/nx-button.vue";
+import { useNow } from "@/composables/use-now";
 import NxTag from "@/components/ui/nx-tag.vue";
 import GrowthProgress from "@/components/ui/growth-progress.vue";
 import GoalProgressBar from "@/components/me/goal-progress-bar.vue";
@@ -354,6 +356,15 @@ async function refreshRemoteGoals(force = false, recoverDenied = false): Promise
 function retryGoals() {
   return refreshRemoteGoals(true, true);
 }
+// Display only: the cold block's 重新加载 stays on screen, busy, while the read it started runs.
+const goalsReloading = ref(false);
+async function reloadGoals() {
+  if (goalsReloading.value) return;
+  goalsReloading.value = true;
+  try { await retryGoals(); } finally { goalsReloading.value = false; }
+}
+const goalsClock = useNow(() => remoteApiEnabled);
+const goalsReloadCooling = computed(() => { void goalsClock.value; return Date.now() < goalsStore.readRetryNotBefore(); });
 
 onMounted(() => {
   void refreshRemoteGoals();
@@ -738,4 +749,7 @@ const emptyStateStyle: CSSProperties = {
 .goal-device-well { margin-top:14px!important; }
 .goal-recommendation { padding-top:20px!important; }
 
+/* The shared text button keeps its 44px target; it sits right, under the read result (03 §3.1 提交动作重试 靠右). */
+.goal-reload.goal-reload { display: flex; width: fit-content; margin: 8px 0 0 auto; }
+.goal-reload-note { display: block; margin-top: 4px; text-align: right; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 </style>

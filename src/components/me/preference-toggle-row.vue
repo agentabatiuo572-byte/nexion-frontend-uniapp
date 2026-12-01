@@ -13,16 +13,17 @@
   <view
     v-else
     class="flex items-start transition"
-    :class="locked ? '' : 'active:bg-[var(--v5-surface-2)]'"
+    :class="interactive ? 'active:bg-[var(--v5-surface-2)]' : ''"
     :style="rowStyle"
     role="switch"
     :tabindex="locked ? -1 : 0"
     :aria-label="label"
     :aria-checked="value ? 'true' : 'false'"
     :aria-disabled="locked ? 'true' : undefined"
-    @click="locked ? undefined : emit('toggle')"
-    @keydown.enter.prevent="locked ? undefined : emit('toggle')"
-    @keydown.space.prevent="locked ? undefined : emit('toggle')"
+    :aria-busy="busy && !locked ? 'true' : undefined"
+    @click="interactive ? emit('toggle') : undefined"
+    @keydown.enter.prevent="interactive ? emit('toggle') : undefined"
+    @keydown.space.prevent="interactive ? emit('toggle') : undefined"
   >
     <view class="grid place-items-center shrink-0" :style="iconBoxStyle">
       <slot name="icon" />
@@ -40,17 +41,20 @@ import { computed, type CSSProperties } from "vue";
 import NxSwitch from "@/components/ui/nx-switch.vue";
 
 const props = withDefaults(
-  defineProps<{ label: string; hint?: string; value: boolean | null; last?: boolean; locked?: boolean; unknownLabel?: string }>(),
-  { last: false, locked: false, unknownLabel: "—" },
+  defineProps<{ label: string; hint?: string; value: boolean | null; last?: boolean; locked?: boolean; busy?: boolean; unknownLabel?: string }>(),
+  { last: false, locked: false, busy: false, unknownLabel: "—" },
 );
+// locked: the switch cannot be written now and looks disabled. busy: a silent refresh is in flight; taps wait for it, but the
+// row keeps its look so a background read never flashes the switches (03 §3.5.2 查询过程不提示).
+const interactive = computed(() => !props.locked && !props.busy);
 const emit = defineEmits<{ toggle: [] }>();
 
 const rowStyle = computed<CSSProperties>(() => ({
   gap: "12px",
   padding: "12px 14px",
   borderBottom: props.last ? "none" : "1px solid var(--v5-border)",
-  // 锁定行整体降一档对比:它仍是信息(说明这类通知存在且强制开启),但明确不是可操作项。
-  opacity: props.locked ? 0.72 : 1,
+  // A switch that cannot be written is disabled at 50% (03 §3.1 禁用); the reason is the status line under the card.
+  opacity: props.locked ? 0.5 : 1,
 }));
 const iconBoxStyle: CSSProperties = {
   width: "28px",

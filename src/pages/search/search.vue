@@ -55,8 +55,10 @@
         v-else-if="searchResultState.body === 'recoverable-error'"
         kind="recoverable-error" page
         :title="recoveryCopy.unavailable"
-        :desc="recoveryCopy.retryHint"
         :cta-label="t.ui.reload"
+        :cta-busy="searchReading"
+        :cta-disabled="searchReloadCooling"
+        :cta-note="searchReloadCooling ? t.ui.refreshFailed : undefined"
         @cta="retrySearchSources"
       />
 
@@ -104,6 +106,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { navTo } from "@/lib/route";
 import { formatGroupedAmount } from "@/lib/amount-display";
 import { ref, computed, onMounted, watch, type CSSProperties } from "vue";
+import { useNow } from "@/composables/use-now";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -255,6 +258,9 @@ function searchReloadRetryNotBefore(): number {
 }
 
 defineExpose({ searchReading, searchReloadRetryNotBefore });
+// The page's one 重新加载 is dimmed with the reason under it while every failed source is inside its 429 window (03 §3.1, PLAN R5).
+const searchClock = useNow(() => remoteApiEnabled);
+const searchReloadCooling = computed(() => { void searchClock.value; return Date.now() < searchReloadRetryNotBefore(); });
 
 const devices = computed(() => !remoteApiEnabled
   || app.remoteFleetStatus === "ready"
