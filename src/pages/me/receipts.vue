@@ -41,11 +41,12 @@
         <EmptyState
           v-if="showRemoteReceiptInitialError"
           kind="recoverable-error" page
-          :title="t.empty.errorTitle"
-          :desc="depositReceiptDenial || t.empty.errorDesc"
+          :title="depositReceiptDenial || t.empty.errorTitle"
+          :desc="depositReceiptDenial ? undefined : t.empty.errorDesc"
+          title-id="receipts-result"
           :cta-disabled="depositInitialCooling"
           :cta-busy="depositReadBusy"
-          :cta-note="depositInitialCooling ? t.topupChrome.depositReadRetrying : undefined"
+          :cta-note="depositInitialCooling && !depositReceiptDenial ? t.topupChrome.depositReadRetrying : undefined"
           :cta-label="t.ui.reload"
           emphasis
           @cta="retryRemoteReceipts"
@@ -69,7 +70,13 @@
             </view>
           </view>
         </view>
-        <view v-else :style="listStyle">
+        <template v-else>
+        <!-- Deposit rows kept from the last confirmed read while a re-read fails: one line above them, no button (03 §3.4, R2). -->
+        <view v-if="remoteReceiptKind === 'deposit' && depositsStore.remoteReceiptRetained" class="receipts-retained" role="status">
+          <svg class="receipts-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+          <text>{{ t.rewards.retainedData }}</text>
+        </view>
+        <view :style="listStyle">
           <template v-if="remoteReceiptKind === 'compute'">
             <view
               v-for="r in remoteComputeReceiptItems"
@@ -108,6 +115,7 @@
             </view>
           </template>
         </view>
+        </template>
         <view
           v-if="remoteReceiptHasMore && !showRemoteReceiptInitialError"
           class="grid place-items-center active:opacity-70"
@@ -865,6 +873,9 @@ const categoryOptions = computed(() => TAB_ORDER.map(value => ({ value, label: t
 <style scoped>
 /* First-read placeholder rows (03 §3.4): each line keeps its loaded line's text style, so a zero-width character gives it that
    line's height in every tier, and a still neutral bar sits on it (no shimmer). Same bars as the service list. */
+/* Kept-rows notice (03 §3.4; design rules: incomplete-read notices in the warning colour with an icon): 辅助说明 role. */
+.receipts-retained { display: flex; align-items: flex-start; gap: 8px; margin: 4px 4px 12px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.receipts-retained__icon { flex: none; margin-top: 2px; }
 .receipts-skeleton { pointer-events: none; }
 .receipts-skeleton__line { display: flex; align-items: center; }
 .receipts-skeleton__line::before { content: ""; flex: none; height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
