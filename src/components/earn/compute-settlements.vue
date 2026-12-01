@@ -65,7 +65,7 @@
         <text>{{ t.rewards.retainedData }}</text>
       </view>
       <text class="block">{{ copy.postedAt }} {{ detail.postedAt == null ? copy.unknown : date(detail.postedAt) }}</text>
-      <text class="block">{{ copy.accountBatchHint }}</text>
+      <text class="block compute-settlements__note">{{ copy.accountBatchHint }}</text>
       <!-- Each task: its number and receipt number as long codes (03 §3.6.1), the job name in full with its time, the amount right. -->
       <view v-for="item in detailView?.items ?? []" :key="item.taskNo" class="compute-settlements__row">
         <view class="compute-settlements__main">
@@ -326,4 +326,6 @@ onUnmounted(reset);
 .compute-settlements__status { display:block; margin-top:4px; font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); white-space:nowrap; }
 .compute-settlements__line .compute-settlements__status { margin-top:0; }
 .compute-settlements__detail { margin-top:12px; padding:12px; background:var(--v5-surface-2); border-radius:12px; }
+/* The batch scope note is a description, not a value: auxiliary ink (01 §1.1.1, 10.1 辅助说明). */
+.compute-settlements__note { color:var(--v5-ink-3); }
 </style>

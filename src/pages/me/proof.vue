@@ -20,7 +20,7 @@
              under it (PLAN R5). -->
         <EmptyState v-else-if="!proofDisplayReady" kind="recoverable-error" page title-id="proof-result" :title="recoveryTitle" :cta-label="t.ui.reload" :cta-busy="remoteLoading" :cta-disabled="proofReloadCooling" :cta-note="proofReloadCooling ? t.ui.refreshFailed : undefined" @cta="refreshRemoteProof" />
 
-      <view v-if="proofDisplayReady" class="proof-body" :class="{ 'proof-body--tray-note': !!shareWaitReason }" :style="bodyStyle">
+      <view v-if="proofDisplayReady" class="proof-body" :style="bodyStyle">
         <!-- Variant tabs -->
         <view>
           <text class="block font-mono-tabular" :style="variantLabelStyle">{{ t.proof.variantLabel }}</text>
@@ -173,12 +173,13 @@
       </view>
     </view>
     <template #pageFixed>
-      <!-- Sharing is the page's main action: the shared primary L in the bottom bar (04 §4.0, 03 §3.1). While the proof is read
-           again, or its sharing link is missing, it is disabled with the reason above it; there is no separate retry block
-           (03 §3.5.2: the read recovers by itself and on pull-to-refresh). -->
+      <!-- Sharing is the page's main action: the shared primary L in the bottom bar (04 §4.0, 03 §3.1). The note above it says
+           where the copied text goes; while the proof is read again, or its sharing link is missing, the button is disabled and
+           the reason takes the note's place. There is no separate retry block (03 §3.5.2: the read recovers by itself and on
+           pull-to-refresh). -->
       <view v-if="proofDisplayReady" class="proof-share-bar nx-glass-bar">
-        <text v-if="shareWaitReason" id="proof-share-reason" class="nx-tray-note" role="status">{{ shareWaitReason }}</text>
-        <NxButton variant="primary" size="large" :label="t.proof.shareNative" :disabled="!proofReady" :aria-describedby="shareWaitReason ? 'proof-share-reason' : undefined" @click="copyShare">
+        <text id="proof-share-reason" class="nx-tray-note" role="status">{{ shareWaitReason || t.proof.shareNativeHint }}</text>
+        <NxButton variant="primary" size="large" :label="t.proof.shareNative" :disabled="!proofReady" aria-describedby="proof-share-reason" @click="copyShare">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.59" x2="15.42" y1="13.51" y2="17.49" /><line x1="15.41" x2="8.59" y1="6.51" y2="10.49" /></svg>
           <text>{{ t.proof.shareNative }}</text>
         </NxButton>
@@ -815,10 +816,9 @@ const variantOptions = computed(() => VARIANTS.map(value => ({ value, label: t.v
 </script>
 
 <style scoped>
-/* Bottom bar (04 §4.0): the page sets only position; form and skin come from the shared .nx-glass-bar rules. The content
-   clears a floating L button (48 + bar offset + 16) or the note-and-button tray (92 + offset + 16). */
-.proof-body { padding-bottom: calc(48px + var(--nx-tray-bottom) + 16px); }
-.proof-body--tray-note { padding-bottom: calc(92px + var(--nx-tray-bottom) + 16px); }
+/* Bottom bar (04 §4.0): the page sets only position; form and skin come from the shared .nx-glass-bar rules. The bar is
+   always the note-and-button tray, so the content clears it (92 + offset + 16). */
+.proof-body { padding-bottom: calc(92px + var(--nx-tray-bottom) + 16px); }
 .proof-share-bar { position: absolute; z-index: 36; display: flex; flex-wrap: wrap; }
 .proof-share-bar > * { flex: 1; }
 .proof-share-bar > .nx-tray-note { flex: 1 1 100%; }
