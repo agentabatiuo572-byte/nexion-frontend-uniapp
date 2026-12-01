@@ -60,7 +60,8 @@
           <view class="reward-income-lifetime"><text>{{ designCopy.totalEarned }}</text><view class="reward-income-lifetime__amounts"><text>{{ assetTotal(lifetimeTotals.usdt, 'usdt') }}</text><text>{{ assetTotal(lifetimeTotals.nex, 'uvt') }}</text></view></view>
           <template #footer><view class="commission-overview__rules nx-commissions-focusable" role="link" tabindex="0" :aria-label="t.commissions.howItWorksEntry" @click="go('/pages/team/commissions-how')" @keydown.enter.prevent="go('/pages/team/commissions-how')"><text>{{ t.commissions.howItWorksEntry }}</text><NxIcon name="chevron-right" /></view></template>
         </RewardHero>
-
+        <!-- A refresh failed after the ledger was confirmed: amounts and groups stay, with one quiet line (03 §3.4). -->
+        <text v-if="ledgerRetained" class="block commission-retained" role="status">{{ t.rewards.retainedTotals }}</text>
 
         <view class="commission-filter-bar">
           <text>{{ filterCopy.title }}</text>
@@ -195,6 +196,8 @@ watch(ledgerOwner, () => {
   if (pageVisible && auth.isAuthenticated && displayEnvironmentCurrent()) void commission.ensureCanonicalEvents();
 });
 const ledger = computed(() => ledgerPresentation.value);
+// The store keeps the confirmed ledger through a temporary failure until a fresh read succeeds.
+const ledgerRetained = computed(() => remoteApiEnabled && ledger.value !== null && commission.eventsReadFailed && commission.eventsTransientFailure);
 
 type Filter = "all" | CommissionKind;
 const filter = ref<Filter>("all");
@@ -427,6 +430,8 @@ useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === 
 </script>
 
 <style scoped>
+/* Retained-ledger line: note role, auxiliary ink, 8px under the hero (03 §3.4, 10.1). */
+.commission-retained { margin-top: calc(-1 * var(--v5-space-1)); padding: 0 var(--v5-space-1); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 .commission-overview.reward-hero--panel { --nx-tint: var(--v5-brand); position: relative; box-sizing: border-box; border: 0; padding: 20px; border-radius: 28px; }
 .commission-overview :deep(.reward-hero__art) { display: none; }
 .commission-overview__rules { position: absolute; right: 12px; top: 10px; display: flex; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box; min-width: 44px; min-height: 44px; padding: 0 10px; color: var(--v5-ink-2); font: 600 12px/16px var(--font-v5); isolation: isolate; }
