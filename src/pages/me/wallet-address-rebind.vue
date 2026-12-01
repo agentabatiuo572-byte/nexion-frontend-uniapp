@@ -735,7 +735,10 @@ async function retryRemoteSnapshot() {
   ]);
 }
 async function refreshNetworkPolicy() {
-  if (Date.now() < networkPolicyRetryNotBefore()) return;
+  if (Date.now() < networkPolicyRetryNotBefore()) {
+    networkPolicyStatus.value = "error";
+    return;
+  }
   const generation = ++policyGeneration;
   const accountKey = app.accountKey;
   const bindingEpoch = app.accountBindingEpoch;

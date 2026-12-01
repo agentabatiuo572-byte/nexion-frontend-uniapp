@@ -174,8 +174,12 @@ const live = () => pageVisible && foregroundReadAllowed();
 const policyInFlight = shallowRef<{ gen: number; read: Promise<void> } | null>(null);
 const policyReading = () => policyInFlight.value?.gen === pageGen;
 function loadPolicy(): Promise<void> {
-  if (!sessionReady.value || !live() || Date.now() < cregisDepositApi.policyRetryNotBefore()) return Promise.resolve();
+  if (!sessionReady.value || !live()) return Promise.resolve();
   if (policyInFlight.value?.gen === pageGen) return policyInFlight.value.read;
+  if (Date.now() < cregisDepositApi.policyRetryNotBefore()) {
+    policyFailed.value = true;
+    return Promise.resolve();
+  }
   const account = app.accountKey;
   const gen = pageGen;
   const read: Promise<void> = cregisDepositApi.policy().then((rows) => {

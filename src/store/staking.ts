@@ -124,6 +124,7 @@ export const useStaking = defineStore("staking", () => {
   const retryNotBefore = () => Math.max(positionsRetryAt, poolsRetryNotBefore());
   watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], clearRemoteState, { flush: "sync" });
   let remoteReadId = 0;
+  let remoteReadInFlight: { revision: number; result: Promise<boolean> } | null = null;
   let serverClock: { time: number; receivedAt: number } | null = null;
   const monotonicNow = () => typeof performance !== "undefined" ? performance.now() : Date.now();
   function currentTime(): number {
@@ -218,6 +219,7 @@ export const useStaking = defineStore("staking", () => {
 
   function clearRemoteState() {
     remoteReadId += 1;
+    remoteReadInFlight = null;
     remoteHasSnapshot.value = false;
     remoteLoading.value = remoteReadDenied.value = remotePoolsConfirmed.value = false;
     positionsRetryAt = 0;
@@ -251,18 +253,26 @@ export const useStaking = defineStore("staking", () => {
   }
 
   // 权威不可达是常态输入,不 reject(resilience 门);失败信号走返回值/remoteError。
-  async function syncRemote(
+  function syncRemote(
     request: RemoteAccountRequest = remoteAccountEpoch.snapshot(),
     reauthorize = false,
   ): Promise<boolean> {
-    if (isMockMode) return true;
+    if (isMockMode) return Promise.resolve(true);
     if (!remoteAccountEpoch.isCurrent(request) || !protectedReadReady(request.accountKey)
-      || remoteLoading.value || Date.now() < retryNotBefore() || (remoteReadDenied.value && !reauthorize)) return false;
-    const readId = ++remoteReadId;
-    remoteLoading.value = true;
+      || Date.now() < retryNotBefore() || (remoteReadDenied.value && !reauthorize)) return Promise.resolve(false);
     const revision = remoteStateRevision;
+    // Only a read at this mutation revision can serve as its readback.
+    if (remoteReadInFlight?.revision === revision) return remoteReadInFlight.result;
+    const readId = ++remoteReadId;
+    const result = readRemoteSnapshot(request, revision, readId);
+    remoteReadInFlight = { revision, result };
+    remoteLoading.value = true;
+    return result;
+  }
+
+  async function readRemoteSnapshot(request: RemoteAccountRequest, revision: number, readId: number): Promise<boolean> {
     try {
-      if (!(await waitForRemoteMutations(request)) || revision !== remoteStateRevision) return false;
+      if (!(await waitForRemoteMutations(request)) || revision !== remoteStateRevision || readId !== remoteReadId) return false;
       const [nextPools, snapshot] = await Promise.allSettled([
         stakingApi.fetchStakingPools(),
         stakingApi.fetchStakingPositions(),
@@ -299,7 +309,10 @@ export const useStaking = defineStore("staking", () => {
       remoteReady.value = false;
       return false;
     } finally {
-      if (readId === remoteReadId) remoteLoading.value = false;
+      if (readId === remoteReadId) {
+        remoteReadInFlight = null;
+        remoteLoading.value = false;
+      }
     }
   }
 

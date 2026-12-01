@@ -519,7 +519,11 @@ function isCurrentWithdrawalFactsScope(
 
 const withdrawalPolicyRetryNotBefore = () => withdrawalApi.policyRetryNotBefore?.() ?? 0;
 async function loadWithdrawalPolicy(): Promise<void> {
-  if (Date.now() < withdrawalPolicyRetryNotBefore()) return;
+  if (Date.now() < withdrawalPolicyRetryNotBefore()) {
+    withdrawalPolicy.value = null;
+    if (!withdrawalPolicyDenied.value) withdrawalPolicyError.value = t.value.walletV3.withdrawReadRetrying;
+    return;
+  }
   const requestedAccountKey = app.accountKey;
   const requestedAccountBindingEpoch = app.accountBindingEpoch;
   const runScope = captureRuntimeRevision();

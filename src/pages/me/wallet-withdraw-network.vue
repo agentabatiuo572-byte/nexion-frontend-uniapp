@@ -133,7 +133,11 @@ function hide() { visible = false; revision++; loading.value = false; releaseDen
 onHide(hide);
 onUnload(hide);
 function toMethods() { navBack("/pages/me/wallet-withdraw-method"); }
-function open(id: SupportedWithdrawalNetwork) { if (!loading.value && !readFailed.value) navTo(`/pages/me/wallet-withdraw?network=${id}`); }
+function open(id: SupportedWithdrawalNetwork) {
+  if (!loading.value && !policyDenied.value && cards.value.some(card => card.id === id)) {
+    navTo(`/pages/me/wallet-withdraw?network=${id}`);
+  }
+}
 </script>
 
 <style scoped>

@@ -957,9 +957,8 @@ export const useApp = defineStore("app", () => {
 
   function setTaskReadPageVisible(page: "home" | "earn" | "device-detail" | "device-inventory", visible: boolean): void {
     if (visible) {
-      const entered = !taskReadPages.has(page);
       taskReadPages.add(page);
-      void refreshVisibleTaskAssignments(entered);
+      void refreshVisibleTaskAssignments();
     } else if (taskReadPages.delete(page) && page === "device-inventory" && !taskReadPages.size) {
       stopInventoryTaskRead();
     }

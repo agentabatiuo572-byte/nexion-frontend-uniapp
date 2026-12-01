@@ -58,7 +58,11 @@ const bankNote = computed(() => checking.value ? t.value.bankWithdrawal.loading
   : bankUnavailable.value ? t.value.bankWithdrawal.unavailable : t.value.bankWithdrawal.bankMethodHint);
 const canOpenBank = computed(() => (!pending.value || bankIntent.value || !recoveryKnown.value) && !checking.value && !bankUnavailable.value);
 async function load() {
-  if (!visible || !foregroundReadAllowed() || checking.value || Date.now() < bankApi.configRetryNotBefore()) return;
+  if (!visible || !foregroundReadAllowed() || checking.value) return;
+  if (Date.now() < bankApi.configRetryNotBefore()) {
+    readFailed.value = true;
+    return;
+  }
   const currentRevision = ++revision, account = app.accountKey, epoch = app.accountBindingEpoch;
   const { environment, baseUrl } = apiRuntimeConfig;
   const current = () => visible && currentRevision === revision && account === app.accountKey && epoch === app.accountBindingEpoch
