@@ -12,6 +12,11 @@ export function isHttpReadRateLimit(cause: unknown): cause is ApiError {
     && (cause.status === 429 || (cause.status === undefined && cause.code === 429));
 }
 
+/** For a composite or non-GET transport that cannot expose the failing URL's cooldown. */
+export function readRateLimitDeadline(cause: unknown): number {
+  return isHttpReadRateLimit(cause) ? Date.now() + (cause.retryAfterMs ?? 30_000) : 0;
+}
+
 /** Only explicit temporary read failures may retain already-confirmed display. */
 export function isTransientReadFailure(cause: unknown): boolean {
   if (!(cause instanceof ApiError) || isReadAuthorizationDenial(cause)) return false;

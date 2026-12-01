@@ -29,12 +29,13 @@
     </ConversationSwipeRow>
     <!-- Nothing to show after a failed first read: one result and the one 重新加载, placed and styled like the
          notifications tab's cold failure (03 §3.4, §3.5.2). A failed refresh with rows stays quiet. -->
-    <view v-if="failureShown && !rows.length" class="message-state" role="alert"><text>{{ t.conversations.loadError }}</text><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="loading ? -1 : 0" :aria-disabled="loading" :aria-label="t.ui.reload" @click="reload" @keydown.enter.prevent="reload" @keydown.space.prevent="reload"><text>{{ t.ui.reload }}</text></view></view>
+    <view v-if="failureShown && !rows.length" class="message-state" role="alert"><text id="service-result">{{ readFailureMessage }}</text><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="loading || reloadCooling ? -1 : 0" :aria-disabled="loading || reloadCooling" :aria-label="t.ui.reload" :aria-describedby="reloadCooling ? (denied ? 'service-result' : 'service-cooling') : undefined" @click="reload" @keydown.enter.prevent="reload" @keydown.space.prevent="reload"><text>{{ t.ui.reload }}</text></view><!-- Inside a 429 window 重新加载 is dimmed with the reason under it; a refusal keeps its result alone (PLAN R4′, R5). --><text v-if="reloadCooling && !denied" id="service-cooling" class="message-state__note">{{ t.ui.refreshFailed }}</text></view>
   </view>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useNow } from "@/composables/use-now";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import EmptyState from "@/components/empty-state.vue";
 import ConversationSwipeRow from './conversation-swipe-row.vue';
@@ -65,14 +66,30 @@ const loading = computed(() => conversations.loading || conversations.categoryLo
 // so the list holds the first-load placeholder; only a read inbox can be empty (03 §3.4). A failed read shows the failure.
 const firstReadDue = computed(() => remoteApiEnabled ? !conversations.inboxRead : loading.value);
 const failed = computed(() => !!(conversations.error || conversations.categoryAvailabilityStatus === "failed"));
+const readFailureMessage = computed(() => {
+  const denial = conversations.inboxDenial || conversations.categoryDenial;
+  if (denial === "unknown") return t.value.rewards.readDenied;
+  if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
+  return denial ? t.value.geoPolicy[denial] : t.value.conversations.loadUnavailable;
+});
 // View only: the store clears its error when a re-read starts, so the shown failure is held until a read
 // succeeds or rows arrive; while that re-read runs the button is disabled instead of the state flashing away.
 const failureShown = ref(false);
 // The retained availability is kept when a category refresh fails and is reset to false on account change; starting the
 // chat re-reads categories before it creates anything (chat.vue), so the entry stays as long as the snapshot says so.
-const advisorEntry = computed(() => conversations.categoryEnabled("advisor")
-  || (conversations.categoryAvailabilityStatus === "failed" && conversations.categoryAvailability.advisor === true));
-function reload() { if (!loading.value) void props.retry(); }
+const advisorEntry = computed(() => !conversations.inboxDenial && !conversations.categoryDenial
+  && (conversations.categoryEnabled("advisor")
+    || (conversations.categoryAvailabilityStatus === "failed" && conversations.categoryAvailability.advisor === true)));
+const denied = computed(() => !!(conversations.inboxDenial || conversations.categoryDenial));
+// Neither deadline is reactive, so the clock re-reads them; only a failed source counts, as on the conversation center.
+const clock = useNow();
+const reloadCooling = computed(() => {
+  void clock.value;
+  const deadlines = [conversations.error && !conversations.inboxRead ? conversations.inboxRetryNotBefore() : Infinity,
+    conversations.categoryAvailabilityStatus === "failed" ? conversations.categoryRetryNotBefore() : Infinity];
+  return Math.min(...deadlines) > Date.now();
+});
+function reload() { if (!loading.value && !reloadCooling.value) void props.retry(); }
 const clean = (text: string) => text.replace(/\*\*/g, "").replace(/\s*\n+\s*/g, " ").trim();
 const rows = computed<Row[]>(() => {
   return conversations.humanThreads.map<Row>(c => {

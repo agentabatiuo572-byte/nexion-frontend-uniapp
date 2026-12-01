@@ -201,7 +201,7 @@
             :label="t.orders.paymentInProgressContinue + ' · ' + paymentCopy.payable + ' ' + formatCheckoutReviewAmount(commerceOrderAmount(order).value, commerceOrderAmount(order).currency, { unit: true })"
             :busy-label="pendingPaymentChecking || trialOrderWaitReason === 'loading' ? pendingCopy.checking : undefined" :busy="pendingPaymentChecking || payingFromWallet || trialOrderWaitReason === 'loading'"
             :disabled="trialOrderWaitReason === 'failed' || !detailPaymentReadAuthorized || walletCommandBlocksPayment" :aria-describedby="orderReadFailed ? 'order-read-wait-note' : originalPaymentDenialText ? 'order-payment-denied-note' : trialOrderWaitNote ? 'order-trial-wait-note' : walletCommandWaitReason ? 'order-wallet-wait-note' : undefined"
-            @click="requestPendingPayment()"><text>{{ t.orders.paymentInProgressContinue }}</text></NxButton>
+            @click="requestPendingPayment(false, 'tray')"><text>{{ t.orders.paymentInProgressContinue }}</text></NxButton>
         </template>
         <template v-else-if="needsRecovery">
           <NxButton v-if="canBuyAgain" variant="secondary" :label="buyAgainLabel" @click="goStore" />
@@ -301,6 +301,7 @@ const auth = useAuth();
 
 const id = ref("");
 const autoPayRequested = ref(false);
+let confirmedAutoPayRead: (() => boolean) | null = null;
 const topupNetwork = ref<OrderTopupNetwork | null>(null);
 const topupConfirmOwner = `order-topup:${Date.now()}:${Math.random()}`;
 let automaticPaymentDiscovery = true;
@@ -393,7 +394,20 @@ const trialOrderReadStarted = ref(false);
 let remoteOrderRefreshSequence = 0;
 let activeRemoteOrderScope: DetailRequestScope | null = null;
 let remoteOrderRead: Promise<boolean> | null = null;
-let paymentLookupScope: DetailRequestScope | null = null;
+let paymentLookup: { scope: DetailRequestScope; result: ReturnType<typeof discoverOrderPayment>; settled: boolean } | null = null;
+
+// An explicit continue (fresh) joins a lookup still in flight for this scope, but asks again once an earlier one has
+// settled: another device may have started a payment since its none or unavailable.
+function lookupOrderPayment(scope: DetailRequestScope, order: Order, fresh = false) {
+  if (paymentLookup && isCurrentDetailScope(paymentLookup.scope) && !(fresh && paymentLookup.settled)) return paymentLookup;
+  const result = discoverOrderPayment(scope.accountScope.accountKey, scope.orderNo, order.productName,
+    () => isCurrentDetailScope(scope) && liveOrder.value?.status === 'placed');
+  const lookup = { scope, result, settled: false };
+  const settle = () => { lookup.settled = true; };
+  void result.then(settle, settle);
+  paymentLookup = lookup;
+  return lookup;
+}
 const walletRefreshing = ref(false);
 let walletRefreshSequence = 0;
 async function refreshOrderWallet(): Promise<boolean> {
@@ -417,6 +431,12 @@ function markDetailCooldown() {
   if (!orders.remoteListDenied) remoteOrderReadCause.value = new ApiError({ kind: "http", status: 429, message: "ORDER_LIST_COOLDOWN" });
   remoteOrderError.value = true;
 }
+function startRequestedPayment() {
+  const confirmedRead = confirmedAutoPayRead;
+  if (!autoPayRequested.value || pendingPaymentChecking.value || !confirmedRead?.() || !detailPaymentReadAuthorized.value) return;
+  confirmedAutoPayRead = null;
+  void requestPendingPayment(confirmedRead);
+}
 async function refreshOrder(discoverPayment = true, recoverDenied = false, fresh = false): Promise<boolean> {
   if (!canReadDetail() || orders.remoteListDenied && !recoverDenied) return false;
   if (!fresh && remoteOrderRefreshing.value && activeRemoteOrderScope
@@ -430,6 +450,7 @@ async function refreshOrder(discoverPayment = true, recoverDenied = false, fresh
   activeRemoteOrderScope = scope;
   remoteOrderRefreshing.value = true;
   const current = () => sequence === remoteOrderRefreshSequence && isCurrentDetailScope(scope);
+  let confirmedRead = false;
   remoteOrderRead = Promise.resolve().then(async () => {
     if (!current()) return false;
     try {
@@ -443,6 +464,7 @@ async function refreshOrder(discoverPayment = true, recoverDenied = false, fresh
       const result = lookup.order && isVisibleUsdtNetwork(lookup.order.paymentMethod) ? lookup.order : null;
       orderPresentation.value = result;
       remoteOrderAsOf.value = Date.now();
+      confirmedRead = result !== null;
       remoteOrderMissing.value = !result;
       remoteOrderReadCause.value = undefined;
       remoteOrderError.value = false;
@@ -453,11 +475,8 @@ async function refreshOrder(discoverPayment = true, recoverDenied = false, fresh
         void freeTrial.refreshRemote();
       }
       if (!wasDenied && automaticPaymentDiscovery && discoverPayment && result?.status === 'placed'
-        && (!paymentLookupScope || !isCurrentDetailScope(paymentLookupScope))
         && !refusedPayment.value && !pendingOrderPayment(scope.accountScope.accountKey, scope.orderNo, true)) {
-        paymentLookupScope = scope;
-        void discoverOrderPayment(scope.accountScope.accountKey, scope.orderNo, result.productName,
-          () => isCurrentDetailScope(scope) && liveOrder.value?.status === 'placed');
+        lookupOrderPayment(scope, result);
       }
       return true;
     } catch (cause) {
@@ -472,6 +491,11 @@ async function refreshOrder(discoverPayment = true, recoverDenied = false, fresh
     remoteOrderRefreshing.value = false;
     activeRemoteOrderScope = null;
     remoteOrderRead = null;
+    // Initial, runtime revision and recovery reads can each confirm a cold payment request.
+    if (discoverPayment && autoPayRequested.value && confirmedRead && current() && !remoteOrderError.value && !remoteOrderDenied.value) {
+      confirmedAutoPayRead = current;
+      startRequestedPayment();
+    }
   });
   return remoteOrderRead;
 }
@@ -486,11 +510,10 @@ async function readVisibleDetail(recoverDenied = false) {
     }
     if (wasDenied && automaticPaymentDiscovery && liveOrder.value?.status === 'placed' && !orderAction.value
       && !pendingOrderPayment(scope.accountScope.accountKey, scope.orderNo, true)) {
-      const order = liveOrder.value;
-      void discoverOrderPayment(scope.accountScope.accountKey, scope.orderNo, order.productName,
-        () => isCurrentDetailScope(scope) && liveOrder.value?.status === 'placed');
+      lookupOrderPayment(scope, liveOrder.value);
     }
     await recoverOrderAction(false, true, recoverDenied);
+    if (isCurrentDetailScope(scope)) startRequestedPayment();
   }
   return read;
 }
@@ -518,11 +541,7 @@ onShow(() => {
   restoreOrderAction();
   preserveOrderOriginInH5();
   if (!remoteOrderTransient.value && !remoteOrderDenied.value) {
-    void (async () => {
-      const scope = captureDetailScope();
-      const read = await readVisibleDetail(!!orderCommandDenial.value || returning && !!originalPaymentReadDenial.value);
-      if (read && isCurrentDetailScope(scope) && !remoteOrderError.value && autoPayRequested.value) void requestPendingPayment(true);
-    })();
+    void readVisibleDetail(!!orderCommandDenial.value || returning && !!originalPaymentReadDenial.value);
   }
   void refreshOrderWallet();
 });
@@ -535,6 +554,7 @@ onHide(() => {
   paymentNotice.value = '';
   pendingPaymentChecking.value = false;
   autoPayRequested.value = false;
+  confirmedAutoPayRead = null;
   pendingPaymentIntentAccount = '';
 });
 
@@ -606,9 +626,7 @@ const showOrderNotFound = computed(() => !resultOrder.value && (!remoteApiEnable
 watch(remoteOrderBinding, (binding, previousBinding) => {
   if (!detailVisible.value || !binding.accountKey || binding.revision === previousBinding.revision || !id.value.trim()) return;
   if (orders.remoteListDenied) return;
-  void readVisibleDetail().then(read => {
-    if (read && !remoteOrderError.value && detailVisible.value && autoPayRequested.value) void requestPendingPayment(true);
-  });
+  void readVisibleDetail();
 });
 const unsubscribeRuntimeRevision = subscribeRuntimeRevision((_scope, reason) => {
   if (reason === 'authority') {
@@ -625,9 +643,7 @@ const unsubscribeRuntimeRevision = subscribeRuntimeRevision((_scope, reason) => 
 watch(foregroundReadAllowed, allowed => {
   if (!allowed || !canReadDetail()) return;
   if (!remoteOrderTransient.value && (remoteOrderDenied.value || orderCommandDenial.value || originalPaymentReadDenial.value || !remoteOrderAttempted.value)) {
-    void readVisibleDetail(true).then(read => {
-      if (read && !remoteOrderError.value && autoPayRequested.value) void requestPendingPayment(true);
-    });
+    void readVisibleDetail(true);
   }
 });
 const fullyVoucherSettled = computed(() => order.value != null
@@ -772,7 +788,7 @@ watch(() => orders.remoteListDenial, denial => {
   remoteOrderAsOf.value = null;
   remoteOrderMissing.value = false;
   orderPresentation.value = null;
-  paymentLookupScope = null;
+  paymentLookup = null;
   paymentResultOrder.value = null;
   paymentResultVisible.value = false;
   paymentSheetOpen.value = false;
@@ -781,6 +797,7 @@ watch(() => orders.remoteListDenial, denial => {
   noticeCancelFailed.value = false;
   resumePaymentAllowed.value = false;
   autoPayRequested.value = false;
+  confirmedAutoPayRead = null;
   pendingPaymentIntentAccount = '';
   pendingPaymentChecking.value = false;
   useUI().clearConfirmsBy(topupConfirmOwner);
@@ -1052,7 +1069,7 @@ watch(() => purchasePaymentState.open, (open, wasOpen) => {
   void nextTick(() => document.getElementById('order-payment-denied-note')?.focus({ preventScroll: true }));
 });
 watch(() => purchasePaymentState.notice, notice => {
-  if (notice === 'existing' && purchasePaymentState.orderNo === id.value) paymentLookupScope = null;
+  if (notice === 'existing' && purchasePaymentState.orderNo === id.value) paymentLookup = null;
 });
 const heroImage = computed(() => order.value?.imageUrl);
 
@@ -1219,7 +1236,7 @@ async function recheckOrderBeforeCancel(sameOrder: () => boolean): Promise<boole
     return false;
   }
   if (payment === 'unavailable') {
-    paymentLookupScope = null;
+    paymentLookup = null;
     remoteOrderError.value = true;
     return false;
   }
@@ -1233,8 +1250,8 @@ function showCancelPaymentRefusal(): void {
   const scope = captureDetailScope();
   const order = liveOrder.value;
   if (order?.status === 'placed' && !externalPayment.value) {
-    void discoverOrderPayment(scope.accountScope.accountKey, scope.orderNo, order.productName,
-      () => isCurrentDetailScope(scope) && liveOrder.value?.status === 'placed');
+    paymentLookup = null;
+    lookupOrderPayment(scope, order);
   }
 }
 
@@ -1252,45 +1269,54 @@ async function offerWalletTopup(requiredUsdt: number): Promise<void> {
 }
 
 /** Re-read the original order and its eligibility before the payment sheet opens; the server rechecks everything at pay. */
-async function requestPendingPayment(originalJustRead = false): Promise<void> {
+async function requestPendingPayment(confirmedRead: false | (() => boolean) = false, source?: 'tray'): Promise<void> {
   // A background read of the original command must not swallow this tap.
   if (orderCommandReading.value) await new Promise<void>(resolve => {
     const stop = watch(orderCommandReading, reading => { if (!reading) { stop(); resolve(); } });
   });
-  if (!remoteApiEnabled || !detailVisible.value || !detailPaymentReadAuthorized.value
-    || walletCommandBlocksPayment.value
+  if (confirmedRead && !confirmedRead()) return;
+  if (!remoteApiEnabled || !detailVisible.value || !detailPaymentReadAuthorized.value || walletCommandBlocksPayment.value
     || pendingPaymentChecking.value || payingFromWallet.value || cancellingOrder.value || orderCommandQuerying.value || orderCommandReading.value) return;
+  if (source === 'tray' && canResumeWalletPayment.value) {
+    await handleWalletPayment();
+    return;
+  }
   const scope = captureDetailScope();
   const sourceCurrent = orderApi.captureListRead();
   const current = () => isCurrentDetailScope(scope) && sourceCurrent() && !remoteOrderDenied.value;
   const network = topupNetwork.value;
-  if (originalJustRead && pendingPaymentIntentAccount && pendingPaymentIntentAccount !== scope.accountScope.accountKey) {
+  if (confirmedRead && pendingPaymentIntentAccount && pendingPaymentIntentAccount !== scope.accountScope.accountKey) {
     autoPayRequested.value = false;
     pendingPaymentIntentAccount = '';
     return;
   }
   const attempt = ++pendingPaymentSequence;
-  autoPayRequested.value = true;
   pendingPaymentIntentAccount = scope.accountScope.accountKey;
   pendingPaymentChecking.value = true;
   paymentSheetError.value = '';
   paymentNotice.value = '';
   noticeCancelFailed.value = false;
   try {
-    if ((!originalJustRead || remoteOrderRefreshing.value) && !await refreshOrder()) return;
+    if ((!confirmedRead || remoteOrderRefreshing.value) && !await refreshOrder()) return;
     if (!current()) return;
     if (remoteOrderError.value || !liveOrder.value) throw new Error('ORDER_READ_UNAVAILABLE');
     let original = liveOrder.value;
     restoreOrderAction();
     if (originalPaymentReadDenial.value) return;
-    let originalPayment = original.status === 'placed'
-      && (pendingOrderPayment(scope.accountScope.accountKey, original.id) ?? refusedPayment.value);
+    const paymentOnFile = () => liveOrder.value?.status === 'placed'
+      ? pendingOrderPayment(scope.accountScope.accountKey, scope.orderNo) ?? refusedPayment.value : null;
+    let originalPayment = paymentOnFile();
     if (original.status === 'placed' && !originalPayment) {
-      const paymentCurrent = () => current() && liveOrder.value?.status === 'placed';
-      const discovery = await discoverOrderPayment(scope.accountScope.accountKey, original.id, original.productName, paymentCurrent);
-      if (!paymentCurrent() || originalPaymentReadDenial.value) return;
-      originalPayment = pendingOrderPayment(scope.accountScope.accountKey, original.id);
-      if (!originalPayment && discovery !== 'none') throw new Error('ORIGINAL_PAYMENT_READ_UNAVAILABLE');
+      const lookup = lookupOrderPayment(scope, original, true);
+      const outcome = await lookup.result;
+      if (!current() || originalPaymentReadDenial.value) return;
+      if (!detailPaymentReadAuthorized.value || !liveOrder.value) throw new Error('ORDER_READ_UNAVAILABLE');
+      original = liveOrder.value;
+      originalPayment = paymentOnFile();
+      if (original.status === 'placed' && !originalPayment && outcome !== 'none') {
+        if (paymentLookup === lookup) paymentLookup = null;
+        throw new Error('ORDER_PAYMENT_LOOKUP_UNAVAILABLE');
+      }
     }
     if (originalPayment) {
       autoPayRequested.value = false;
@@ -1386,6 +1412,9 @@ async function requestPendingPayment(originalJustRead = false): Promise<void> {
       if (current()) {
         autoPayRequested.value = false;
         pendingPaymentIntentAccount = '';
+      } else {
+        // The new authority may already have confirmed its read while this attempt held the lock.
+        startRequestedPayment();
       }
     }
   }

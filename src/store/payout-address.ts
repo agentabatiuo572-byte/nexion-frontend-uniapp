@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { computed, onScopeDispose, ref } from "vue";
-import { apiRuntimeConfig, payoutAddressApi, payoutAddressServerEnabled } from "@/api/runtime";
+import { apiClient, apiRuntimeConfig, payoutAddressApi, payoutAddressServerEnabled } from "@/api/runtime";
 import type { ApiRuntimeConfig } from "@/api/runtime-config";
 import type {
   PayoutAddressNetwork,
@@ -19,7 +19,7 @@ import { useConfig } from "./config";
 import { recordWithdrawAddressUse } from "./risk-identity";
 import { postMoneyBillsOnce } from "@/lib/money-receipt";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { subscribeRuntimeRevision } from "@/api/order-api";
 import { occupiesWithdrawalSlot } from "./withdrawal-arrival-core";
 import {
@@ -199,6 +199,7 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
     remoteServerClock.value = snapshot.serverNowEpochMs === null || receivedMonotonicAt === null
       ? null
       : { serverNowEpochMs: snapshot.serverNowEpochMs, receivedMonotonicAt };
+    remoteReadDenied.value = false;
     remoteReadState.value = { scope, status: "ready" };
   }
 
@@ -210,6 +211,7 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
   type PayoutRemoteRequest = RemoteAccountRequest & { apiOrigin: ApiRuntimeConfig };
   const remoteReadState = ref<{ scope: PayoutRemoteRequest; status: PayoutAddressReadStatus } | null>(null);
   const remoteDisplayAvailable = ref(false);
+  const remoteReadDenied = ref(false);
   let remoteReadInFlight: { scope: PayoutRemoteRequest; promise: Promise<boolean> } | null = null;
 
   function clearRemoteSnapshot() {
@@ -220,6 +222,7 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
     remoteProvenance.value = null;
     remoteServerClock.value = null;
     remoteReadState.value = null;
+    remoteReadDenied.value = false;
   }
 
   function requestScope(): PayoutRemoteRequest {
@@ -252,10 +255,12 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
 
   /** Remote mode is fail-closed: only a validated server snapshot may populate the book.
    *  权威不可达自吞返 false(resilience 门);被更新调用顶替(superseded)不是失败事实,返 true。 */
-  function refreshRemote(): Promise<boolean> {
+  const retryNotBefore = () => apiClient.readCooldownUntil?.("/api/payout-addresses") ?? 0;
+  function refreshRemote(reauthorize = false): Promise<boolean> {
     if (!payoutAddressServerEnabled) return Promise.resolve(true);
     if (remoteReadState.value && !scopeIsCurrent(remoteReadState.value.scope)) clearRemoteSnapshot();
     if (remoteReadInFlight && scopeIsCurrent(remoteReadInFlight.scope)) return remoteReadInFlight.promise;
+    if ((remoteReadDenied.value && !reauthorize) || Date.now() < retryNotBefore()) return Promise.resolve(false);
     const version = ++remoteLoadVersion;
     const request = requestScope();
     // Publish the shared promise before reactive loading updates can reenter.
@@ -274,6 +279,10 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
         // A stale failure belongs to the previous account/request and must not
         // surface an error or clear the current account's canonical state.
         if (version !== remoteLoadVersion || !scopeIsCurrent(request)) return true;
+        if (isReadAuthorizationDenial(cause)) {
+          clearRemoteSnapshot();
+          remoteReadDenied.value = true;
+        }
         markRemoteReadError(request, isTransientReadFailure(cause));
         return false;
       }
@@ -281,7 +290,7 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
       if (remoteReadInFlight?.promise === promise) remoteReadInFlight = null;
     });
     remoteReadInFlight = { scope: request, promise };
-    remoteReadState.value = { scope: request, status: "loading" };
+    if (!remoteReadDenied.value) remoteReadState.value = { scope: request, status: "loading" };
     return promise;
   }
 
@@ -518,7 +527,7 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
     changeBlockReason,
     addAddress,
     changeAddress,
-    refreshRemote,
+    refreshRemote, retryNotBefore, remoteReadDenied,
     sendRemoteOtp,
     saveRemoteAddress,
     bindAccount,

@@ -59,7 +59,8 @@ export function readLearningCourses(language: string, force = false) {
     language, undefined, CONTENT_MAX_AGE_MS);
 }
 
-export function readLearningCourse(courseId: string, language: string) {
+export function readLearningCourse(courseId: string, language: string, force = false) {
+  if (force) content.invalidate("learning-course");
   const scope = contentScope();
   return content.run(scope, "learning-course", () => learningApi.course(courseId, language).then(value => {
     if (scope === contentScope()) observeVersions([value], language, "learning-courses");

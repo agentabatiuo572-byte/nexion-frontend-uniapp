@@ -199,6 +199,9 @@
           <text v-if="activeQuote" class="wd-fee__net">{{ amountParts(formatTruncatedAmount(receive))[0] }}<text class="wd-dec">{{ amountParts(formatTruncatedAmount(receive))[1] }}</text><text class="wd-unit">{{ '\u00A0USDT' }}</text></text>
           <text v-else class="wd-fee__net">—</text>
         </view>
+        <!-- R2/R3: a failed or rate-limited eligibility re-read, or a failed policy refresh, keeps the last confirmed fee and net,
+             and says so here, where they show (03 §3.4); the bar keeps why 提交 is grey. Gone once a read succeeds. -->
+        <view v-if="(remoteEligibilityFailed && !!activeQuote && !pendingAttempt) || retainedFeeDetailReady" class="wd-retained" role="status" data-testid="withdraw-retained"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
       </template>
       </view>
 
@@ -249,6 +252,8 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { registerPageRecovery } from "@/lib/active-page-refresh";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { useTrayHeight } from "@/composables/use-tray-height";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { formatFinanceAmount as formatAmount } from "@/lib/finance-amount-display";
@@ -270,7 +275,7 @@ import { USDT_WITHDRAWAL_DISPLAY_MAX } from "@/lib/withdrawal-display-limits";
 import { canSelectNewUsdtNetwork } from "@/lib/usdt-network-options";
 import { useT } from "@/i18n/use-t";
 import { dateLocale, fmt } from "@/i18n/format";
-import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { forgetWithdrawAttempt, newWithdrawKey, readWithdrawAttempt, rememberWithdrawAttempt, type WithdrawAttempt } from "@/lib/withdraw-attempt";
 import { createAbortController } from "@/lib/abort-controller-compat";
 import { navBack, navTo, takeNavigationQuery } from "@/lib/route";
@@ -283,7 +288,7 @@ import { riskReasonLines } from "@/lib/risk-reason-text";
 import { useApp } from "@/store/app";
 import {
   earningsReleaseDisplaySnapshot, earningsReleaseHasSnapshot, earningsReleaseSnapshot,
-  earningsReleaseStatus, refreshEarningsReleaseStatus,
+  earningsReleaseStatus, earningsReleaseRetryNotBefore, refreshEarningsReleaseStatus,
 } from "@/store/earning-release";
 import type { EarningsReleaseStatus } from "@/api/earnings-release-api";
 // 账单不再直连 useBills:提现的钱由服务端扣,只补收据 —— 走 postReceiptForAccount
@@ -336,6 +341,7 @@ const withdrawalPolicy = ref<WithdrawalPolicy | null>(null);
 const withdrawalPolicySnapshot = ref<WithdrawalPolicy | null>(null);
 const withdrawalPolicyLoading = ref(false);
 const withdrawalPolicyError = ref("");
+const withdrawalPolicyDenied = ref(false);
 let withdrawalPolicyRefreshSequence = 0;
 const pendingAttempt = ref(remoteSessionReady.value ? readWithdrawAttempt(app.accountKey) : null);
 const abandoningAttempt = ref(false);
@@ -511,7 +517,13 @@ function isCurrentWithdrawalFactsScope(
   );
 }
 
+const withdrawalPolicyRetryNotBefore = () => withdrawalApi.policyRetryNotBefore?.() ?? 0;
 async function loadWithdrawalPolicy(): Promise<void> {
+  if (Date.now() < withdrawalPolicyRetryNotBefore()) {
+    withdrawalPolicy.value = null;
+    if (!withdrawalPolicyDenied.value) withdrawalPolicyError.value = t.value.walletV3.withdrawReadRetrying;
+    return;
+  }
   const requestedAccountKey = app.accountKey;
   const requestedAccountBindingEpoch = app.accountBindingEpoch;
   const runScope = captureRuntimeRevision();
@@ -525,6 +537,7 @@ async function loadWithdrawalPolicy(): Promise<void> {
     withdrawalPolicy.value = policy;
     withdrawalPolicySnapshot.value = policy;
     withdrawalPolicyError.value = "";
+    withdrawalPolicyDenied.value = false;
   } catch (cause) {
     if (!isCurrentWithdrawalFactsScope(
       requestedAccountKey, requestedAccountBindingEpoch, runScope.epoch, refreshSequence, withdrawalPolicyRefreshSequence,
@@ -532,7 +545,13 @@ async function loadWithdrawalPolicy(): Promise<void> {
     withdrawalPolicy.value = null;
     // 焦虑文案收口(2026-08-15):原始 message/错误码只进日志,用户面一律人话。
     console.warn("[withdraw] policy fetch failed:", cause);
-    withdrawalPolicyError.value = t.value.walletV3.withdrawReadRetrying;
+    if (isReadAuthorizationDenial(cause)) {
+      withdrawalPolicyDenied.value = true;
+      withdrawalPolicySnapshot.value = null;
+      withdrawalPolicyError.value = geoPolicyUserMessage(cause, t.value.geoPolicy) ?? t.value.rewards.readDenied;
+    } else if (!withdrawalPolicyDenied.value) {
+      withdrawalPolicyError.value = t.value.walletV3.withdrawReadRetrying;
+    }
   } finally {
     if (isCurrentWithdrawalFactsScope(
       requestedAccountKey, requestedAccountBindingEpoch, runScope.epoch, refreshSequence, withdrawalPolicyRefreshSequence,
@@ -621,26 +640,31 @@ async function loadWithdrawalFacts(): Promise<void> {
 useAutoRecovery({
   failed: () => remoteApiEnabled && app.remoteFleetStatus === "error",
   retry: () => app.refreshRemoteFleet(),
+  retryNotBefore: app.fleetRetryNotBefore,
   repeatMs: 30_000,
 });
 useAutoRecovery({
   failed: () => remoteApiEnabled && earningsReleaseStatus.value === "error",
   retry: () => refreshEarningsReleaseStatus(app.accountKey),
+  retryNotBefore: earningsReleaseRetryNotBefore,
   repeatMs: 30_000,
 });
 useAutoRecovery({
   failed: () => remoteApiEnabled && app.remoteWithdrawalListStatus === "error",
   retry: () => app.refreshRemoteWithdrawalList(app.accountKey),
+  retryNotBefore: app.withdrawalListRetryNotBefore,
   repeatMs: 30_000,
 });
 useAutoRecovery({
-  failed: () => remoteApiEnabled && !!withdrawalPolicyError.value && !withdrawalPolicyLoading.value,
+  failed: () => remoteApiEnabled && !!withdrawalPolicyError.value && !withdrawalPolicyDenied.value && !withdrawalPolicyLoading.value,
   retry: loadWithdrawalPolicy,
+  retryNotBefore: withdrawalPolicyRetryNotBefore,
   repeatMs: 30_000,
 });
 useAutoRecovery({
-  failed: () => remoteApiEnabled && payout.readStatusFor(app.accountKey) === "error",
+  failed: () => remoteApiEnabled && payout.readStatusFor(app.accountKey) === "error" && !payout.remoteReadDenied,
   retry: () => payout.refreshRemote(),
+  retryNotBefore: payout.retryNotBefore,
   repeatMs: 30_000,
 });
 
@@ -651,10 +675,14 @@ function invalidateWithdrawalFacts(): void {
   withdrawalPolicyRefreshSequence += 1;
   withdrawalPolicy.value = null;
   withdrawalPolicyError.value = "";
+  withdrawalPolicyDenied.value = false;
   withdrawalPolicyLoading.value = false;
   remoteEligibilityEpoch += 1;
+  eligibilityInFlight = null;
   remoteEligibility.value = null;
   remoteEligibilityFailed.value = false;
+  remoteEligibilityDenial.value = null;
+  eligibilityRetryNotBefore.value = 0;
   refreshedConflictVersion = "";
   defaultNetworkSettled = false;
 }
@@ -667,7 +695,7 @@ watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
 watch([() => app.accountBindingEpoch, remoteSessionReady], ([epoch, ready], [previousEpoch]) => {
   if (epoch !== previousEpoch) invalidateWithdrawalFacts();
   if (!withdrawalPageVisible.value || !ready || !foregroundReadAllowed()) return;
-  if (remoteApiEnabled) void payout.refreshRemote();
+  if (remoteApiEnabled) void payout.refreshRemote(true);
   void loadWithdrawalFacts();
 }, { flush: "post" });
 
@@ -845,8 +873,16 @@ const boundAddressShort = computed(() => (displayedAddress.value ? maskAddressMi
 const amountNum = computed(() => parseFloat(amount.value) || 0);
 const remoteEligibility = ref<WithdrawalEligibility | null>(null);
 const remoteEligibilityFailed = ref(false);
+const remoteEligibilityDenial = ref<ApiError | null>(null);
+const eligibilityRetryNotBefore = ref(0);
 let refreshedConflictVersion = "";
 let remoteEligibilityEpoch = 0;
+let eligibilityInFlight: {
+  isCurrent: () => boolean;
+  confirm: boolean;
+  result: Promise<WithdrawalEligibility | null>;
+} | null = null;
+let eligibilityPreviewPending = false;
 
 // ── 地址管理入口 + 换址后 24h 冻结(RM01a ⑤)──────────────────────
 // 管理入口常开:在途单 / 频控拦截由地址管理页与 store 的**同一个**判据呈现
@@ -879,7 +915,7 @@ watch([withdrawalPageVisible, foregroundReadAllowed], ([visible, allowed]) => {
     return;
   }
   withdrawalEntryReadPending = false;
-  if (remoteApiEnabled && remoteSessionReady.value) void payout.refreshRemote();
+  if (remoteApiEnabled && remoteSessionReady.value) void payout.refreshRemote(true);
   void loadWithdrawalFacts();
 });
 onHide(() => {
@@ -946,6 +982,7 @@ const activeQuote = computed(() => submittingQuote.value ?? (pendingAttempt.valu
   ? pendingAttempt.value.confirmedQuote
   : remoteEligibility.value?.quote));
 const networkConfirmationFeeText = computed(() => {
+  if (!activeQuote.value && (remoteEligibilityFailed.value || remoteEligibilityDenial.value)) return "—";
   const policy = withdrawalPolicy.value ?? withdrawalPolicySnapshot.value;
   const configuredFee = !pendingAttempt.value && policy?.enabledNetworks.includes(network.value)
     ? policy.networkConfirmFeeUsd[NETWORK_FEE_KEY[network.value]]
@@ -1216,6 +1253,10 @@ const riskNoticeBody = computed(() => {
  * 两个判据只要不是同一个源,迟早漂移。这里收成一个。
  */
 function disabledReasonFor(amount: number, decision: WithdrawalEligibility, forQuoteDisplay = false): string {
+  if (!forQuoteDisplay && remoteEligibilityDenial.value) {
+    if (geoPolicyErrorKind(remoteEligibilityDenial.value) === "unavailable") return t.value.topupChrome.regionUnavailable;
+    return geoPolicyUserMessage(remoteEligibilityDenial.value, t.value.geoPolicy) ?? t.value.rewards.readDenied;
+  }
   if (!withdrawalActionsFresh.value) return withdrawalActionStatusText.value;
   if (withdrawalPolicyError.value) return withdrawalPolicyError.value;
   if (NETWORKS.value.length === 0) return t.value.wallet.withdrawalChannelsClosed;
@@ -1238,6 +1279,7 @@ function disabledReasonFor(amount: number, decision: WithdrawalEligibility, forQ
     return fmt(t.value.walletV3.submitReasonMinAmount, { n: formatTruncatedAmount(minWithdrawable.value) });
   }
   if (!forQuoteDisplay && remoteEligibilityFailed.value) {
+    // The kept fee and net say they are the last confirmed ones in the fee card; the bar says why 提交 waits (03 §3.1, §3.4).
     return t.value.walletV3.withdrawReadRetrying;
   }
   if (remoteApiEnabled && decision.configVersion === "remote-pending") {
@@ -1319,35 +1361,79 @@ async function handleResetAddresses() {
   }
 }
 
-async function readRemoteEligibility(): Promise<void> {
-  const policyVersion = withdrawalPolicy.value?.policyVersion;
-  if (withdrawalCommandBusy.value || pendingAttempt.value || !policyVersion || networkClosed.value
-    || !withdrawalPageVisible.value || !foregroundReadAllowed() || !shouldRequestWithdrawalEligibility({
-      remote: remoteApiEnabled, factsFresh: withdrawalActionsFresh.value, policyVersion,
+const eligibilityPageActive = () => withdrawalPageVisible.value && foregroundReadAllowed() && remoteSessionReady.value;
+const eligibilityReadReady = () => eligibilityPageActive() && !pendingAttempt.value && !networkClosed.value
+    && shouldRequestWithdrawalEligibility({
+      remote: remoteApiEnabled, factsFresh: withdrawalActionsFresh.value, policyVersion: withdrawalPolicy.value?.policyVersion,
       amount: amountNum.value, addressLength: boundAddress.value.length,
-    })) return;
+    });
+
+async function readRemoteEligibility(
+  { confirm = false, recoverDenied = false } = {},
+): Promise<WithdrawalEligibility | null | false> {
+  const policyVersion = withdrawalPolicy.value?.policyVersion;
+  if (remoteApiEnabled && (!policyVersion || !eligibilityReadReady())) return false;
+  if (!eligibilityPageActive() || pendingAttempt.value || (!confirm && withdrawalCommandBusy.value)
+    || (remoteEligibilityDenial.value && !recoverDenied) || Date.now() < eligibilityRetryNotBefore.value) return false;
+
+  if (eligibilityInFlight?.isCurrent()) {
+    if (!confirm) return false;
+    eligibilityInFlight.confirm = true;
+    return eligibilityInFlight.result;
+  }
 
   const epoch = ++remoteEligibilityEpoch;
+  eligibilityPreviewPending = false;
   const account = app.accountKey;
   const binding = app.accountBindingEpoch;
   const scope = captureRuntimeRevision();
-  const isCurrent = () => isCurrentWithdrawalFactsScope(account, binding, scope.epoch, epoch, remoteEligibilityEpoch);
-  try {
-    const snapshot = await requestWithdrawalEligibility(account, network.value, boundAddress.value,
-      maxWithdrawable.value, dailyFacts.value, amountNum.value, policyVersion, offsetWithNex.value);
-    if (!isCurrent()) return;
-    remoteEligibility.value = snapshot;
-    remoteEligibilityFailed.value = false;
-  } catch (cause) {
-    if (!isCurrent()) return;
-    remoteEligibilityFailed.value = true;
-    if (cause instanceof ApiError && cause.message === "WITHDRAWAL_POLICY_VERSION_CONFLICT") {
-      remoteEligibility.value = null;
-      // A changed version starts a new read. Do not keep reloading an unchanged policy.
-      if (refreshedConflictVersion !== policyVersion) {
-        refreshedConflictVersion = policyVersion;
-        await loadWithdrawalPolicy();
+  const inputs = quoteInputs.value;
+  const address = boundAddress.value;
+  const isCurrent = () => eligibilityPageActive() && boundAddress.value === address
+    && quoteInputs.value.every((input, index) => input === inputs[index])
+    && isCurrentWithdrawalFactsScope(account, binding, scope.epoch, epoch, remoteEligibilityEpoch);
+  const read = { isCurrent, confirm, result: Promise.resolve().then(fetchEligibility) };
+  eligibilityInFlight = read;
+  return read.result;
+
+  async function fetchEligibility(): Promise<WithdrawalEligibility | null> {
+    try {
+      if (!isCurrent()) return null;
+      const snapshot = await requestWithdrawalEligibility(account, network.value, address,
+        maxWithdrawable.value, dailyFacts.value, amountNum.value, policyVersion ?? "", offsetWithNex.value);
+      if (!isCurrent()) return null;
+      remoteEligibility.value = snapshot;
+      remoteEligibilityFailed.value = false;
+      remoteEligibilityDenial.value = null;
+      eligibilityRetryNotBefore.value = 0;
+      return snapshot;
+    } catch (cause) {
+      if (!isCurrent()) return null;
+      if (isHttpReadRateLimit(cause)) {
+        eligibilityRetryNotBefore.value = Date.now() + (cause.retryAfterMs ?? 30_000);
       }
+      if (cause instanceof ApiError && !cause.sessionEndedReason && isReadAuthorizationDenial(cause)) {
+        remoteEligibility.value = null;
+        remoteEligibilityFailed.value = false;
+        remoteEligibilityDenial.value = cause;
+        return null;
+      }
+      if (remoteEligibilityDenial.value) return null;
+      remoteEligibilityFailed.value = true;
+      if (!isTransientReadFailure(cause)) remoteEligibility.value = null;
+      if (cause instanceof ApiError && cause.message === "WITHDRAWAL_POLICY_VERSION_CONFLICT") {
+        // A changed version starts a new read. Do not keep reloading an unchanged policy.
+        if (refreshedConflictVersion !== policyVersion) {
+          refreshedConflictVersion = policyVersion ?? "";
+          await loadWithdrawalPolicy();
+        }
+        if (read.confirm && eligibilityPageActive()) toast.info(t.value.walletV3.withdrawFeeStale);
+      } else if (read.confirm && !remoteApiEnabled) {
+        toast.error(t.value.wallet.riskCheckTimeoutTitle, t.value.wallet.riskCheckTimeoutBody);
+      }
+      return null;
+    } finally {
+      if (eligibilityInFlight === read) eligibilityInFlight = null;
     }
   }
 }
@@ -1362,20 +1448,54 @@ watch([liveFeeDetailReady, quoteInputs, () => !!withdrawalPolicy.value && !withd
     if (!policySettled) return;
     shownQuoteInputs.value = shown && !!quote && !pendingAttempt.value ? inputs : null;
   }, { immediate: true });
-watch([quoteInputs, boundAddress, maxWithdrawable, dailyFacts, withdrawalActionsFresh, withdrawalPageVisible, foregroundReadAllowed],
-  ([inputs], [previousInputs], onCleanup) => {
-    remoteEligibilityEpoch += 1;
-    // Only a refresh of the same inputs can retain the last quote on screen.
-    if (!previousInputs || inputs.some((input, index) => input !== previousInputs[index])) {
-      remoteEligibility.value = null;
-      remoteEligibilityFailed.value = false;
+let eligibilityPermissionReadPending = false;
+watch([quoteInputs, maxWithdrawable, dailyFacts, eligibilityReadReady, eligibilityPageActive, withdrawalCommandBusy],
+  ([inputs, max, daily, ready, active, busy], [previousInputs, previousMax, previousDaily, wasReady, wasActive], onCleanup) => {
+    // The displayed address owns the snapshot. The current binding gates dispatch and submission.
+    const changed = !previousInputs || inputs.some((input, index) => input !== previousInputs[index]);
+    if (changed || !active) {
+      remoteEligibilityEpoch += 1;
+      eligibilityInFlight = null;
     }
+    if (changed) {
+      remoteEligibility.value = null;
+      remoteEligibilityFailed.value = Date.now() < eligibilityRetryNotBefore.value && !remoteEligibilityDenial.value;
+    }
+    if (changed || !active || (ready && !wasReady) || max !== previousMax || daily !== previousDaily) {
+      eligibilityPreviewPending = true;
+    }
+    if (active && !wasActive && remoteEligibilityDenial.value) eligibilityPermissionReadPending = true;
+    if (!ready || busy) return;
+    if (remoteEligibilityDenial.value) {
+      if (eligibilityPermissionReadPending) {
+        eligibilityPermissionReadPending = false;
+        void readRemoteEligibility({ recoverDenied: true });
+      }
+      return;
+    }
+    eligibilityPermissionReadPending = false;
     // Recovery owns failed reads for unchanged quote inputs.
-    if (remoteEligibilityFailed.value) return;
+    if (!eligibilityPreviewPending || remoteEligibilityFailed.value) return;
     const timer = setTimeout(() => void readRemoteEligibility(), 250);
     onCleanup(() => clearTimeout(timer));
   }, { immediate: true });
-useAutoRecovery({ failed: () => remoteEligibilityFailed.value, retry: readRemoteEligibility, repeatMs: 30_000 });
+useAutoRecovery({
+  active: () => eligibilityReadReady() && !withdrawalCommandBusy.value,
+  failed: () => remoteEligibilityFailed.value,
+  retry: readRemoteEligibility,
+  retryNotBefore: () => eligibilityRetryNotBefore.value,
+  repeatMs: 30_000,
+  eventRead: true,
+});
+watch([eligibilityPageActive, remoteEligibilityDenial], ([active, denied], _previous, onCleanup) => {
+  if (!active || !denied) return;
+  onCleanup(registerPageRecovery({
+    failed: () => !!remoteEligibilityDenial.value,
+    pending: () => eligibilityInFlight !== null,
+    retry: async () => !!await readRemoteEligibility({ recoverDenied: true }),
+    quiet: () => false,
+  }));
+});
 
 async function handleSubmit() {
   if (!remoteSessionReady.value || withdrawalCommandBusy.value) return;
@@ -1401,6 +1521,7 @@ async function handleSubmit() {
   }
   // Freeze the request inputs before the asynchronous eligibility check. A replay
   // uses the stored inputs and quote, and bypasses today's eligibility entirely.
+  const scope = captureRuntimeRevision();
   const snap = {
     account: app.accountKey,
     binding: app.accountBindingEpoch,
@@ -1410,35 +1531,20 @@ async function handleSubmit() {
     offset: pending?.offset ?? offsetWithNex.value,
     policyVersion: pending?.policyVersion ?? withdrawalPolicy.value!.policyVersion,
     idempotencyKey: pending?.key ?? newWithdrawKey(),
-    maxWithdrawable: maxWithdrawable.value,
-    daily: dailyFacts.value,
   };
   const ownsRequest = () => remoteSessionReady.value && app.accountKey === snap.account
-    && app.accountBindingEpoch === snap.binding;
+    && app.accountBindingEpoch === snap.binding && isCurrentRuntimeRevision(scope);
   let fresh: WithdrawalEligibility | null = null;
   let confirmedQuote = pending?.confirmedQuote;
 
   confirmingSubmit.value = true;
   try {
     if (!pending) {
-      remoteEligibilityEpoch += 1;
       submitting.value = true;
       try {
-        fresh = await requestWithdrawalEligibility(snap.account, snap.network, snap.address,
-          snap.maxWithdrawable, snap.daily, snap.amount, snap.policyVersion, snap.offset);
-      } catch (err) {
-        if (!ownsRequest()) return;
-        if (err instanceof ApiError && err.message === "WITHDRAWAL_POLICY_VERSION_CONFLICT") {
-          remoteEligibility.value = null;
-          remoteEligibilityFailed.value = true;
-          await loadWithdrawalPolicy();
-          toast.info(t.value.walletV3.withdrawFeeStale);
-        } else {
-          const geo = geoPolicyUserMessage(err, t.value.geoPolicy);
-          if (geo) toast.error(geo, t.value.geoPolicy.fundsSafeNote);
-          else toast.error(t.value.wallet.riskCheckTimeoutTitle, t.value.wallet.riskCheckTimeoutBody);
-        }
-        return;
+        const result = await readRemoteEligibility({ confirm: true });
+        if (!result) return;
+        fresh = result;
       } finally {
         submitting.value = false;
       }
@@ -1446,8 +1552,6 @@ async function handleSubmit() {
         toast.error(t.value.walletV3.withdrawContextStale);
         return;
       }
-      remoteEligibility.value = fresh;
-      remoteEligibilityFailed.value = false;
       if (fresh.route === "reject" || !fresh.canSubmit || snap.amount > fresh.maxWithdrawableUsdt
         || !fresh.quote || Number(fresh.quote.netReceive) <= 0) {
         toast.error(disabledReasonFor(snap.amount, fresh) || t.value.walletV3.submitReasonReviewBlocked);
@@ -1511,7 +1615,9 @@ async function handleSubmit() {
   //     重放例外只放在**收款地址**这一项上:冻结件里的地址就是上一次真正发出去的那个,
   //     期间换绑过地址不改变「那笔可能已经落库」这个事实,拿新地址去否掉重放,等于把
   //     唯一的收口路径锁死 —— 而重放的地址由服务端按原键的原 body 认。账号与网络不放行。
-  if (network.value !== snap.network || (!pending && boundAddress.value !== snap.address)) {
+  if (network.value !== snap.network || (!pending && (boundAddress.value !== snap.address
+    || amountNum.value !== snap.amount || offsetWithNex.value !== snap.offset || !!remoteEligibilityDenial.value
+    || (remoteApiEnabled && withdrawalPolicy.value?.policyVersion !== snap.policyVersion)))) {
     clearSubmitFreeze();
     toast.error(t.value.walletV3.withdrawContextStale);
     return;
@@ -1750,13 +1856,17 @@ const switchHitStyle: CSSProperties = { minWidth: "56px", minHeight: "44px", mar
 .wd-fee__r { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; border-top: 1px solid var(--v5-border); }
 .nx-fee-offset-switch[aria-disabled="true"] { opacity: .5; }
 .wd-fee > .wd-fee__r:first-child, .wd-fee > .wd-fee__offset:first-child > .wd-fee__r, .wd-fee__r--net { border-top: 0; }
-.wd-fee__v { color: var(--v5-ink); font: 500 14px/20px var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Row values in the 10.1 行内数值 role (390: 13/18, 360: 12/16, 500), as the bank quote rows; the net is the card's 卡内主数值. */
+.wd-fee__v { color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wd-fee__v--brand { color: var(--v5-brand); }
 .wd-fee__hint { display: block; margin: -4px 0 10px; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
-.wd-fee__net { color: var(--v5-ink); font: 500 22px/28px var(--font-amount); letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wd-fee__net { color: var(--v5-ink); font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wd-fee__msg { padding: 12px 0; }
 /* The earn link sits just under the hint and keeps the next row clear of its 44px target. */
 .wd-fee__act { margin: -2px 0 12px; }
+/* Kept fee and net after a failed eligibility read: the batch's retained line (warning icon and one line, as the bank top-up's .nx-bank-retained). */
+.wd-retained { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.wd-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .wd-quota { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; margin-top: 14px; padding: 0 4px; color: var(--v5-ink-3); font: 400 12px/18px var(--font-v5); }
 .wd-quota__use { display: flex; align-items: center; gap: 8px; }
 /* The link keeps the row's right end; when it does not fit beside the quota line it moves whole to the next line, still right. */

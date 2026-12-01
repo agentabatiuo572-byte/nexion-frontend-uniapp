@@ -224,6 +224,7 @@ export const useDeposits = defineStore("deposits", () => {
     invalidateVietQrReceiptPageReads(remoteReceiptPage);
     remoteReceiptPage.items = [];
     remoteReceiptPage.nextOffset = null;
+    remoteReceiptPage.hasLoadedMore = false;
     remoteReceiptPage.initial = { status, error: "" };
     remoteReceiptPage.more = { status: "idle", error: "" };
     remoteReceiptConfirmedAt.value = null;
@@ -1373,7 +1374,7 @@ export const useDeposits = defineStore("deposits", () => {
     }
   }
 
-  function refreshRemoteVietQrReceipts(options: ReadOptions): Promise<ReadResult> {
+  function refreshRemoteVietQrReceipts(options: ReadOptions & { preserveLoadedPages?: boolean }): Promise<ReadResult> {
     if (!canReadBank(options.visible)) return Promise.resolve("skipped");
     if (receiptInitialRead) return receiptInitialRead;
     const observedFailure = remoteReceiptInitialFailure.value;
@@ -1389,7 +1390,7 @@ export const useDeposits = defineStore("deposits", () => {
       });
     }
     if (readCooldown(receiptPath(0)) > Date.now()) return Promise.resolve("failed");
-    return readRemoteReceiptPage("initial", options.visible);
+    return readRemoteReceiptPage("initial", options.visible, options.preserveLoadedPages);
   }
 
   function loadMoreRemoteVietQrReceipts(visible: () => boolean): Promise<ReadResult> {
@@ -1401,7 +1402,7 @@ export const useDeposits = defineStore("deposits", () => {
     return readRemoteReceiptPage("more", visible);
   }
 
-  function readRemoteReceiptPage(kind: "initial" | "more", visible: () => boolean): Promise<ReadResult> {
+  function readRemoteReceiptPage(kind: "initial" | "more", visible: () => boolean, preserveLoadedPages = false): Promise<ReadResult> {
     const request = beginVietQrReceiptPageRead(remoteReceiptPage, kind);
     if (!request) return Promise.resolve("skipped");
     const fence = captureBankRead(visible);
@@ -1413,14 +1414,15 @@ export const useDeposits = defineStore("deposits", () => {
           fence.requireDispatch();
           if (!current()) throw new Error("VIETQR_RECEIPT_READ_INVALIDATED");
         });
-        if (!current() || !succeedVietQrReceiptPageRead(remoteReceiptPage, request, page.items, page.nextOffset)) return "skipped";
+        if (!current() || !succeedVietQrReceiptPageRead(remoteReceiptPage, request, page.items, page.nextOffset, preserveLoadedPages)) return "skipped";
         if (kind === "initial") {
           remoteReceiptConfirmedAt.value = Date.now();
-          remoteReceiptConfirmedEmpty.value = page.items.length === 0;
+          remoteReceiptConfirmedEmpty.value = remoteReceiptPage.items.length === 0;
           remoteReceiptInitialFailure.value = null;
           remoteReceiptInitialRetryAt.value = 0;
         }
-        const nextRetryAt = page.nextOffset === null ? 0 : readCooldown(receiptPath(page.nextOffset));
+        const nextOffset = remoteReceiptPage.nextOffset;
+        const nextRetryAt = nextOffset === null ? 0 : readCooldown(receiptPath(nextOffset));
         remoteReceiptMoreRetryAt.value = nextRetryAt > Date.now() ? nextRetryAt : 0;
         return "confirmed";
       } catch (cause) {
@@ -1438,6 +1440,7 @@ export const useDeposits = defineStore("deposits", () => {
           if (failure.kind === "error") {
             remoteReceiptPage.items = [];
             remoteReceiptPage.nextOffset = null;
+            remoteReceiptPage.hasLoadedMore = false;
             remoteReceiptConfirmedAt.value = null;
             remoteReceiptConfirmedEmpty.value = null;
           }

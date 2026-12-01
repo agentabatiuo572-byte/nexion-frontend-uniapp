@@ -5,7 +5,7 @@
   a failed save keeps the previous choice (store rollback) and shows one toast. Push only; in-app messages follow 系统.
 -->
 <template>
-  <view v-if="value" class="earning-push-row" role="button" tabindex="0" aria-haspopup="dialog" :aria-label="`${copy.pushTitle}, ${copy.pushOptions[value].label}`" @click="open = true" @keydown.enter.prevent="open = true" @keydown.space.prevent="open = true">
+  <view v-if="value" class="earning-push-row" role="button" tabindex="0" aria-haspopup="dialog" :aria-label="`${copy.pushTitle}, ${copy.pushOptions[value].label}`" @click="openSettings" @keydown.enter.prevent="openSettings" @keydown.space.prevent="openSettings">
     <view class="earning-push-icon" aria-hidden="true">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7H5a2 2 0 0 1 0-4h13v4" /><path d="M3 5v14a2 2 0 0 0 2 2h15V7" /><path d="M16 14h.01" /></svg>
     </view>
@@ -31,7 +31,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, onUnmounted, ref } from "vue";
+import { computed, getCurrentInstance, onUnmounted, ref, watch } from "vue";
 import { onHide } from "@dcloudio/uni-app";
 import NxIcon from "@/components/ui/nx-icon.vue";
 import NxSheet from "@/components/ui/nx-sheet.vue";
@@ -51,6 +51,10 @@ const copy = computed(() => earningCreditCopy[uiLocale(locale.code)]);
 const prefs = usePreferences();
 const value = computed(() => prefs.earningPush);
 const open = ref(false);
+function openSettings() {
+  if (prefs.canWrite) open.value = true;
+}
+watch(() => prefs.readDenied, denied => { if (denied) open.value = false; });
 // A save answered after the user left the page or switched account does not toast here (same guard as the switches).
 let visit = 0;
 function leave() { visit++; open.value = false; }
@@ -58,6 +62,7 @@ onHide(leave);
 onUnmounted(leave);
 
 async function choose(option: EarningPush) {
+  if (!prefs.canWrite) return;
   open.value = false;
   const started = visit;
   const account = remoteAccountScope.snapshot();

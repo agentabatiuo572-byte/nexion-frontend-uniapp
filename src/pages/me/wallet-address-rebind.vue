@@ -36,7 +36,7 @@
            auto-recovery keeps reading; a running read is one loading line. A refused save stays readable under either. -->
       <view v-if="step === 'unknown'" class="mx-4 nx-rebind-read-status" role="status" aria-live="polite" :aria-busy="remoteRefreshPending">
         <text v-if="networkPolicyStatus === 'ready' && !NETWORKS.length" class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ t.wallet.withdrawalChannelsClosed }}</text>
-        <EmptyState v-else-if="readFailureShown" kind="recoverable-error" page :title="t.pageLoad.unknown" :cta-label="t.ui.reload" :cta-busy="remoteRefreshPending" @cta="retryRemoteSnapshot" />
+        <EmptyState v-else-if="readFailureShown" kind="recoverable-error" page :title="payout.remoteReadDenied ? t.rewards.readDenied : t.pageLoad.unknown" :cta-label="t.ui.reload" :cta-busy="remoteRefreshPending" @cta="retryRemoteSnapshot" />
         <text v-else class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ copy.addressLoading }}</text>
         <text v-if="otpError" class="block nx-rebind-refusal" :style="errorTextStyle">{{ otpError }}</text>
       </view>
@@ -265,6 +265,7 @@ const ALL_NETWORKS: { id: ChainDepositChannel; label: string }[] = [
   { id: "usdt-erc20", label: "ERC20" },
 ];
 const networkPolicy = ref<WithdrawalPolicy | null>(null);
+const networkPolicyRetryNotBefore = () => withdrawalApi.policyRetryNotBefore?.() ?? 0;
 const networkPolicyStatus = ref<"idle" | "loading" | "ready" | "error">("idle");
 const NETWORKS = computed(() => ALL_NETWORKS.filter((nw) => canSelectNewUsdtNetwork(nw.id)
   && (!payoutAddressServerEnabled || (networkPolicy.value?.withdrawalEnabled === true
@@ -704,7 +705,14 @@ watch(() => payout.serverClock, (anchor) => {
   clockFault.value = now === null || !anchor || now < anchor.receivedMonotonicAt;
 }, { immediate: true, flush: "sync" });
 
-useAutoRecovery({ failed: () => payoutAddressServerEnabled && remoteReadFailed.value, retry: retryRemoteSnapshot, repeatMs: 30_000 });
+useAutoRecovery({
+  failed: () => payoutAddressServerEnabled && remoteReadStatus.value === "error" && !payout.remoteReadDenied,
+  retry: () => payout.refreshRemote(), retryNotBefore: payout.retryNotBefore, repeatMs: 30_000,
+});
+useAutoRecovery({
+  failed: () => payoutAddressServerEnabled && networkPolicyStatus.value === "error",
+  retry: refreshNetworkPolicy, retryNotBefore: networkPolicyRetryNotBefore, repeatMs: 30_000,
+});
 let withdrawalListEntryPending = true;
 function refreshWithdrawalListOnEntry() {
   // Keep one read per entry after the existing cold-session catalogue read.
@@ -722,11 +730,15 @@ async function retryRemoteSnapshot() {
   // Store-owned account/API-origin/version guards decide the final read status,
   // including reads started by account hydration rather than by this page.
   await Promise.all([
-    remoteReadStatus.value === "loading" ? Promise.resolve() : payout.refreshRemote(),
+    remoteReadStatus.value === "loading" ? Promise.resolve() : payout.refreshRemote(true),
     networkPolicyStatus.value === "loading" ? Promise.resolve() : refreshNetworkPolicy(),
   ]);
 }
 async function refreshNetworkPolicy() {
+  if (Date.now() < networkPolicyRetryNotBefore()) {
+    networkPolicyStatus.value = "error";
+    return;
+  }
   const generation = ++policyGeneration;
   const accountKey = app.accountKey;
   const bindingEpoch = app.accountBindingEpoch;

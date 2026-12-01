@@ -1,7 +1,7 @@
 import { reactive, watch } from "vue";
 import { apiClient, apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { runPassiveTabRead, invalidatePassiveTabRead } from "@/lib/passive-tab-read";
-import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure, paymentAccessForReadFailure, paymentAccessReady, type PaymentAccess } from "@/lib/remote-read-failure";
+import { isTransientReadFailure, paymentAccessForReadFailure, paymentAccessReady, type PaymentAccess } from "@/lib/remote-read-failure";
 import { createPaymentPasswordApi, validPaymentPassword, type PaymentPasswordApi, type PaymentPasswordAuthorization, type PaymentPasswordChallenge, type PaymentPasswordChangeCommand, type PaymentPasswordChangeVerification, type PaymentPasswordProof, type PaymentPasswordReceipt, type PaymentPasswordState } from "@/api/payment-password-api";
 import { ApiError, asApiError, isAmbiguousOutcome, isApiRefusal } from "@/api/errors";
 import { requireCryptoUuid } from "@/lib/secure-command-id";
@@ -68,8 +68,16 @@ export function paymentPasswordErrorKey(error: unknown): ErrorKey {
 
 /** Secrets stay in these in-memory fields only. The coordinator never executes a purchase. */
 export function createPaymentPasswordCoordinator(api: PaymentPasswordApi, identity: () => string, randomId = requireCryptoUuid, pendingStorage?: PendingStorage) {
-  const display = reactive({ state: null as Pick<PaymentPasswordState, "configured" | "lockedUntil" | "serverTime"> | null, loading: false });
+  const display = reactive({
+    state: null as Pick<PaymentPasswordState, "configured" | "lockedUntil" | "serverTime"> | null,
+    loading: false,
+    retryable: false,
+  });
   let displayReadEpoch = 0;
+  const displayRetryNotBefore = () => statusRetryNotBefore();
+  function clearDisplayReadFailure() {
+    display.retryable = false;
+  }
   let environmentInvalidated = false;
   const ui = reactive({
     visible: false, stage: "loading" as Stage, context: null as PaymentPasswordContext | null,
@@ -142,6 +150,7 @@ export function createPaymentPasswordCoordinator(api: PaymentPasswordApi, identi
     displayReadEpoch++;
     display.loading = false;
     display.state = { configured: state.configured, lockedUntil: state.lockedUntil, serverTime: state.serverTime };
+    clearDisplayReadFailure();
   }
   function readStatus(recoverDenied = false): Promise<PaymentPasswordState | null> {
     const account = identity();
@@ -156,15 +165,17 @@ export function createPaymentPasswordCoordinator(api: PaymentPasswordApi, identi
       if (!currentRead()) return null;
       ui.statusAccess = paymentAccessReady;
       statusRetryAt = 0;
+      clearDisplayReadFailure();
       return state;
     }).catch(cause => {
       if (!currentRead()) return null;
       const failure = paymentReadFailure(cause, STATUS_PATH);
       statusRetryAt = failure.status === "limited" ? failure.retryNotBefore : 0;
       if (ui.statusAccess.status !== "denied" || failure.status === "denied") ui.statusAccess = failure;
+      display.retryable = ui.statusAccess.status !== "denied" && isTransientReadFailure(cause);
+      if (!display.retryable) display.state = null;
       if (ui.statusAccess.status === "denied") {
         ui.state = null;
-        display.state = null;
         statusClock = null;
         if (ui.visible && !ui.busy && ui.stage !== "pending") {
           clearSecrets();
@@ -220,29 +231,36 @@ export function createPaymentPasswordCoordinator(api: PaymentPasswordApi, identi
     ui.statusAccess = { status: "pending" }; ui.receiptAccess = paymentAccessReady;
     invalidatePassiveTabRead("payment-password-display");
     displayReadEpoch++; display.state = null; display.loading = false;
+    clearDisplayReadFailure();
   }
   watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
     environmentInvalidated = true;
     accountChanged();
   }, { flush: "sync" });
-  function ensureStatus(): Promise<boolean> {
-    return runPassiveTabRead("payment-password-display", readDisplayStatus, identity(), () => display.state !== null);
+  function ensureStatus(fresh = false): Promise<boolean> {
+    const account = identity();
+    if (!account || environmentInvalidated) return Promise.resolve(false);
+    return runPassiveTabRead(
+      "payment-password-display", () => readDisplayStatus(account), account, () => display.state !== null,
+      fresh ? 0 : undefined,
+    );
   }
-  async function readDisplayStatus(): Promise<boolean> {
-    if (!identity() || environmentInvalidated) return false;
-    const account = identity(), epoch = ++displayReadEpoch;
+  async function readDisplayStatus(account: string): Promise<boolean> {
+    const epoch = ++displayReadEpoch;
     const currentRead = () => epoch === displayReadEpoch && account === identity();
     display.loading = true;
     try {
       const state = await readStatus();
-      if (!state || !currentRead()) return false;
+      if (!currentRead()) return false;
+      if (!state) {
+        if (ui.statusAccess.status !== "denied" && Date.now() < statusRetryNotBefore()) display.retryable = true;
+        return false;
+      }
       sampleStatusClock(state);
       display.state = { configured: state.configured, lockedUntil: state.lockedUntil, serverTime: state.serverTime };
       serverOffset = Date.parse(state.serverTime) - Date.now(); ui.now = Date.now() + serverOffset;
+      clearDisplayReadFailure();
       return true;
-    } catch (cause) {
-      if (currentRead() && !isTransientReadFailure(cause)) display.state = null;
-      return false;
     } finally { if (epoch === displayReadEpoch && account === identity()) display.loading = false; }
   }
   function displayLocked(): boolean { return !!display.state?.lockedUntil && Date.parse(display.state.lockedUntil) > ui.now; }
@@ -525,7 +543,7 @@ export function createPaymentPasswordCoordinator(api: PaymentPasswordApi, identi
     } finally { if (current(token)) ui.busy = false; }
   }
   function tick() { ui.now = Date.now() + serverOffset; }
-  return { ui, display, waitForQuery, restorePendingRead, ensureStatus, displayLocked, cancel, accountChanged, refreshStatus, request, setup, recover, recoverDetailAmounts, load, next, restart, confirm, query, authorize, startRecovery, unavailableRecovery, sendChallenge, verify, changeVerify, change, locked, tick, canAct, statusUnavailable, statusRetryNotBefore, receiptRetryNotBefore };
+  return { ui, display, waitForQuery, restorePendingRead, ensureStatus, displayRetryNotBefore, displayLocked, cancel, accountChanged, refreshStatus, request, setup, recover, recoverDetailAmounts, load, next, restart, confirm, query, authorize, startRecovery, unavailableRecovery, sendChallenge, verify, changeVerify, change, locked, tick, canAct, statusUnavailable, statusRetryNotBefore, receiptRetryNotBefore };
 }
 
 const coordinator = createPaymentPasswordCoordinator(createPaymentPasswordApi(apiClient), () => {

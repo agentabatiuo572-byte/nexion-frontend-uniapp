@@ -20,8 +20,18 @@
       <SubPageHeader back="/pages/me/me" :title="t.rewards.title" />
 
       <text class="block" :style="heroStyle">{{ t.rewards.heroTitle }}</text>
-      <!-- A refresh failed after totals were confirmed: the money stays, with one quiet line (03 §3.4). -->
-      <text v-if="billsShowingRetained && displayUsdtTotal !== null" class="block reward-retained" role="status">{{ t.rewards.retainedTotals }}</text>
+      <!-- A refused summary is a result in place with its next step (R4), as the records page: warning icon, the line, 联系客服 ›. -->
+      <view v-if="bills.summaryDenied" class="reward-retained reward-retained--result" role="status">
+        <svg class="reward-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+        <text class="reward-retained__text">{{ t.rewards.readDenied }}</text>
+        <NxButton class="reward-retained__support" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
+      </view>
+      <!-- A refresh failed after totals were confirmed: the money stays, with the retained line (03 §3.4, R2) in the records page's
+           form: warning icon and one line, no button. -->
+      <view v-else-if="bills.summaryShowingRetained && displayUsdtTotal !== null" class="reward-retained" role="status">
+        <svg class="reward-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+        <text>{{ t.rewards.retainedTotals }}</text>
+      </view>
 
       <view class="reward-grid">
         <view v-for="c in displayCats" :key="c.key" class="reward-tile" :class="[`reward-tile--${c.key}`, {'nx-tint': c.key === 'usdt'}]" role="button" tabindex="0" :aria-label="c.label" @click="openCat(c.key)">
@@ -49,6 +59,7 @@ import { onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxObjectIcon from "@/components/ui/nx-object-icon.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { useVoucher } from "@/store/voucher";
@@ -56,7 +67,7 @@ import { useBills, isRewardBill } from "@/store/bills";
 import { useRewardsSeen } from "@/store/rewards-seen";
 import { useApp } from "@/store/app";
 import { navTo } from "@/lib/route";
-import { fundsServerEnabled, remoteApiEnabled } from "@/api/runtime";
+import { apiRuntimeConfig, fundsServerEnabled, remoteApiEnabled } from "@/api/runtime";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useVoucherTargetAvailability } from "@/composables/use-voucher-target-availability";
 import { isSingleSkuVoucher, type VoucherDef } from "@/mock/vouchers";
@@ -84,7 +95,7 @@ onUnmounted(invalidateRewardView);
 const voucherReadFailed = computed(() => remoteApiEnabled && voucher.remoteStatus === "error");
 const billsReadFailed = computed(() => fundsServerEnabled && bills.summaryStatus === "error");
 const voucherRecovery = useAutoRecovery({ failed: () => voucherReadFailed.value && !voucher.remoteDenial, retry: () => voucher.refreshRemote(), retryNotBefore: voucher.retryNotBefore });
-const billsRecovery = useAutoRecovery({ failed: () => billsReadFailed.value, retry: refreshBillsSummary });
+const billsRecovery = useAutoRecovery({ failed: () => billsReadFailed.value && !bills.summaryDenied, retry: refreshBillsSummary, retryNotBefore: bills.summaryRetryNotBefore });
 
 async function refreshBillsSummary() {
   const accountKey = app.accountKey;
@@ -99,10 +110,10 @@ async function refreshBillsSummary() {
 }
 
 function refreshRewardSummary(retryFailed = true) {
-  const voucherRead = voucherReadFailed.value
+  const voucherRead = voucher.remoteDenial ? undefined : voucherReadFailed.value
     ? retryFailed ? voucherRecovery.retry() : undefined
     : remoteApiEnabled && voucher.remoteStatus !== "loading" ? voucher.refreshRemote() : undefined;
-  const billsRead = billsReadFailed.value
+  const billsRead = bills.summaryDenied ? refreshBillsSummary() : billsReadFailed.value
     ? retryFailed ? billsRecovery.retry() : undefined
     : bills.summaryStatus !== "loading" || retryFailed ? refreshBillsSummary() : undefined;
   return Promise.allSettled([voucherRead, billsRead]);
@@ -146,40 +157,23 @@ function creditedTotal(symbol: "USDT" | "UVT"): number {
 const usdtTotal = computed(() => creditedTotal("USDT"));
 const nexTotal = computed(() => creditedTotal("UVT"));
 const summaryReady = computed(() => !fundsServerEnabled || bills.summaryStatus === "ready");
-const remoteUsdtTotal = computed<number | null>(() => summaryReady.value ? bills.summary?.rewardsUsdt ?? null : null);
-const remoteNexTotal = computed<number | null>(() => summaryReady.value ? bills.summary?.rewardsNex ?? null : null);
-// A background refresh (this page re-shows on every return from a detail page)
-// must not blank out totals the user already saw. The store drops its snapshot
-// to null only on a failed read, so keep the last successful figures while a
-// re-read is in flight, and surface the failure through summaryFailed instead of
-// replacing known values with "-".
-const lastUsdtTotal = ref<number | null>(null);
-const lastNexTotal = ref<number | null>(null);
-watch(remoteUsdtTotal, (value) => { if (value !== null) lastUsdtTotal.value = value; }, { immediate: true });
-watch(remoteNexTotal, (value) => { if (value !== null) lastNexTotal.value = value; }, { immediate: true });
 const displayUsdtTotal = computed(() =>
-  fundsServerEnabled ? (remoteUsdtTotal.value ?? lastUsdtTotal.value) : usdtTotal.value,
+  fundsServerEnabled ? bills.summaryForDisplay?.rewardsUsdt ?? null : usdtTotal.value,
 );
 const displayNexTotal = computed(() =>
-  fundsServerEnabled ? (remoteNexTotal.value ?? lastNexTotal.value) : nexTotal.value,
+  fundsServerEnabled ? bills.summaryForDisplay?.rewardsNex ?? null : nexTotal.value,
 );
 
-watch(() => app.accountBindingEpoch, () => {
+watch([
+  () => app.accountKey, () => app.accountBindingEpoch,
+  () => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl,
+], () => {
   lastClaimedVouchers.value = null;
   lastExpiredCount.value = null;
-  lastUsdtTotal.value = null;
-  lastNexTotal.value = null;
 }, { flush: "sync" });
 const voucherReadFailedWithoutData = computed(() => voucherReadFailed.value && availableCount.value === null);
 const billsReadFailedWithoutData = computed(() => billsReadFailed.value && displayUsdtTotal.value === null);
 defineExpose({ voucherReadFailedWithoutData, billsReadFailedWithoutData });
-// The retained-totals line stays while the shown amounts come from before a failed read, through automatic retries,
-// until a fresh summary arrives (03 §3.4).
-const billsShowingRetained = ref(false);
-watch(() => bills.summaryStatus, status => {
-  if (status === "error") billsShowingRetained.value = displayUsdtTotal.value !== null;
-  else if (status !== "loading") billsShowingRetained.value = false;
-});
 
 const allZero = computed(
   () => summaryReady.value && voucherReady.value && availableCount.value === 0 && expiredCount.value === 0 && displayUsdtTotal.value === 0 && displayNexTotal.value === 0,
@@ -225,6 +219,7 @@ const cats = computed<CatCard[]>(() => [
   },
 ]);
 
+function openSupport() { void navTo("/pages/support/messages"); }
 function openCat(cat: RewardsCat) {
   navTo(`/me/rewards/list?cat=${cat}`);
 }
@@ -251,7 +246,10 @@ function animateRewardAmounts() {
   rewardFrame = requestAnimationFrame(step);
 }
 onMounted(() => { animateRewardsMounted = true; animateRewardAmounts(); });
-watch([displayUsdtTotal, displayNexTotal], animateRewardAmounts);
+watch([displayUsdtTotal, displayNexTotal], ([usdt, nex]) => {
+  if (usdt === null || nex === null) stopRewardAnimation();
+  else animateRewardAmounts();
+}, { flush: "sync" });
 function stopRewardAnimation() {
   if (typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(rewardFrame);
   animatedUsdt.value = null; animatedUvt.value = null;
@@ -266,14 +264,8 @@ const displayCats = computed(() => ['usdt', 'uvt', 'voucher', 'promotion'].map(k
 }));
 
 
-// Preserve known figures only within one account binding. A new binding must
-// wait for its own voucher/summary reads instead of showing the former account.
 watch(() => [app.accountKey, app.accountBindingEpoch], () => {
   rewardViewRequest++;
-  lastClaimedVouchers.value = null;
-  lastExpiredCount.value = null;
-  lastUsdtTotal.value = null;
-  lastNexTotal.value = null;
 }, { flush: "sync" });
 
 // ── styles ── (stat-card identity — filled surface, no border, big value as
@@ -339,7 +331,14 @@ const hintStyle: CSSProperties = {
 </script>
 
 <style scoped>
-.reward-retained { margin: calc(-1 * var(--v5-space-1)) var(--v5-space-5) var(--v5-space-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
+/* Retained line (03 §3.4; design rules: incomplete-read notices in the warning colour with an icon), as the records page: 辅助说明 role. */
+.reward-retained { display: flex; align-items: flex-start; gap: 8px; margin: calc(-1 * var(--v5-space-1)) var(--v5-space-5) var(--v5-space-3); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.reward-retained__icon { flex: none; margin-top: 2px; }
+/* The refused result keeps the icon, puts the line in main ink and 联系客服 › at the right (03 §3.1 文字链接). */
+.reward-retained--result { align-items: center; min-height: 44px; }
+.reward-retained--result .reward-retained__icon { margin-top: 0; }
+.reward-retained__text { flex: 1; min-width: 0; color: var(--v5-ink); }
+.reward-retained__support { flex: none; }
 .reward-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--v5-space-3); margin: 0 16px; }
 .reward-tile { position: relative; padding: var(--v5-space-4); border-radius: var(--ui-radius-surface); color: var(--v5-ink); cursor: pointer; animation: reward-enter 480ms cubic-bezier(.16,1,.3,1) both; }
 .reward-tile:not(.nx-tint) { background: var(--v5-surface); }

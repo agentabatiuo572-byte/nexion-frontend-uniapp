@@ -171,7 +171,14 @@ export const useVoucher = defineStore("voucher", () => {
 
   function startRemoteRead(recoverDenied: boolean): Promise<boolean> | undefined {
     if (!environmentCurrent() || !foregroundReadAllowed() || !protectedReadReady(remoteAccountEpoch.accountKey())
-      || remoteDenial.value && !recoverDenied || Date.now() < retryNotBefore()) return;
+      || remoteDenial.value && !recoverDenied) return;
+    if (Date.now() < retryNotBefore()) {
+      if (!remoteDenial.value && remoteStatus.value === "idle") {
+        remoteStatus.value = "error";
+        catalogReady.value = true;
+      }
+      return;
+    }
     if (readInFlight?.generation === remoteGeneration) return readInFlight.promise;
     invalidateBeforePassiveTabRead("voucher");
     const generation = remoteGeneration + 1;
@@ -362,6 +369,13 @@ export const useVoucher = defineStore("voucher", () => {
     clearRemoteFacts(false);
     void refreshRemote();
   });
+  watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
+    remoteGeneration += 1;
+    remoteAuthorityGeneration += 1;
+    clearPaidRead();
+    remoteDenial.value = undefined;
+    clearRemoteFacts();
+  }, { flush: "sync" });
   onScopeDispose(unsubscribeCommerceRun);
   bindAccount("default");
 

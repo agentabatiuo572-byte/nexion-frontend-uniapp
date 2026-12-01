@@ -219,7 +219,11 @@ function closeGate() {
   gateFactsFailed.value = false;
 }
 async function recheckGateFacts(): Promise<"same" | "changed" | "failed"> {
-  if (!await readDepositPolicy() || !policyActive()) {
+  const run = gateRun;
+  const account = app.accountKey;
+  const ready = await readDepositPolicy();
+  if (run !== gateRun || account !== app.accountKey || !policyActive()) return "failed";
+  if (!ready) {
     gateFactsFailed.value = true;
     return "failed";
   }

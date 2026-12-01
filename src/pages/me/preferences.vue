@@ -49,6 +49,8 @@
             :key="k"
             :label="w.notifKinds[k]"
             :value="prefs.remoteReady ? prefs.notifPrefs[k] : null"
+            :locked="notifSwitchesUnwritable"
+            :busy="!prefs.canWrite"
             :unknown-label="w.notifUnknown"
             :last="i === notifKinds.length - 1"
             @toggle="saveNotificationPreference(k)"
@@ -59,7 +61,7 @@
           </ToggleRow>
         </view>
         <!-- Until the server answers, the switches show "—"; one line under the card says why, so the card itself never moves (03 §3.4). -->
-        <text v-if="!prefs.remoteReady" class="block mx-1 pref-notif-status" role="status" aria-live="polite">{{ prefs.readFailedWithoutData ? w.notifUnavailable : w.loading }}</text>
+        <text v-if="!prefs.remoteReady || prefs.readError" class="block mx-1 pref-notif-status" role="status" aria-live="polite">{{ notificationStatus }}</text>
         <text class="block mx-1" :style="footerStyle">{{ w.notifFooter }}</text>
       </view>
       <!-- #ifdef APP-PLUS -->
@@ -79,7 +81,7 @@
 
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
-import { computed, onUnmounted, ref, type CSSProperties } from "vue";
+import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import ToggleRow from "@/components/me/preference-toggle-row.vue";
@@ -93,6 +95,7 @@ import { remoteApiEnabled } from "@/api/runtime";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { toast } from "@/store/ui";
 // #ifdef APP-PLUS
 import { nativePushPermission, nativePushRegistrationUnavailable, manageNativePushPermission, refreshNativePush } from "@/services/native-push";
@@ -114,12 +117,23 @@ function managePushPermission() {
 const t = useT();
 const w = computed(() => t.value.preferences);
 const prefs = usePreferences();
-useAutoRecovery({
-  failed: () => remoteApiEnabled && !!prefs.readError,
-  retry: () => prefs.refreshRemote(),
+// Only a state that cannot be written dims the switches: no confirmed read yet, or the last read failed. A refresh in flight
+// keeps their look (taps wait for it), so returning to the page does not flash them.
+const notifSwitchesUnwritable = computed(() => remoteApiEnabled && (!prefs.remoteReady || !!prefs.readError));
+const notificationStatus = computed(() => {
+  if (prefs.readDenied) {
+    if (prefs.readDenial === "unavailable") return t.value.bankBinding.regionUnavailable;
+    return prefs.readDenial ? t.value.geoPolicy[prefs.readDenial] : t.value.rewards.readDenied;
+  }
+  return prefs.readError ? w.value.notifUnavailable : w.value.loading;
 });
-function refreshHealthyPreferences() {
-  if (remoteApiEnabled && !prefs.readError && !prefs.loading) return prefs.refreshRemote();
+useAutoRecovery({
+  failed: () => remoteApiEnabled && prefs.readRetryable && !prefs.loading,
+  retry: () => prefs.refreshRemote(),
+  retryNotBefore: prefs.readRetryNotBefore,
+});
+function refreshPreferencesOnEvent() {
+  if (remoteApiEnabled && !prefs.readRetryable && foregroundReadAllowed()) return prefs.refreshRemote(true);
 }
 let pageVisit = 0;
 let pageVisible = false;
@@ -127,8 +141,13 @@ let releaseActiveRefresh = () => {};
 onShow(() => {
   pageVisible = true;
   releaseActiveRefresh();
-  releaseActiveRefresh = registerActivePageRefresh(refreshHealthyPreferences, "pages/me/preferences");
-  void refreshHealthyPreferences();
+  releaseActiveRefresh = registerActivePageRefresh(async () => {
+    if (await refreshPreferencesOnEvent() === false) throw new Error("NOTIFICATION_PREFERENCES_READ_UNAVAILABLE");
+  }, "pages/me/preferences");
+  void refreshPreferencesOnEvent();
+});
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && pageVisible) void refreshPreferencesOnEvent();
 });
 function leavePreferences() {
   pageVisible = false;
@@ -141,7 +160,7 @@ onUnmounted(leavePreferences);
 onShow(() => refreshNativePush());
 // #endif
 async function saveNotificationPreference(kind: NotifKind) {
-  if (!pageVisible || !prefs.remoteReady) return;
+  if (!pageVisible || !prefs.canWrite) return;
   const visit = pageVisit;
   const account = remoteAccountScope.snapshot();
   const result = await prefs.toggleNotifKind(kind);
@@ -182,11 +201,12 @@ const cardStyle: CSSProperties = { boxShadow: "var(--nx-glass-edge)",
   background: "var(--nx-glass-fill)",
   overflow: "hidden",
 };
+// The note states a rule, so it is read: auxiliary ink in the note role, never the disabled ink (01 §1.1.1, 10.1 注释).
 const footerStyle: CSSProperties = {
   marginTop: "8px",
-  fontSize: "12px",
-  color: "var(--v5-ink-4)",
-  lineHeight: 1.625,
+  fontSize: "var(--ui-type-note)",
+  lineHeight: "var(--ui-type-note-lh)",
+  color: "var(--v5-ink-3)",
 };
 
 

@@ -76,7 +76,7 @@
             <text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 4px">{{ latestRequestStatusDetail }}</text>
             <text v-if="requestReviewReason" class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 4px">{{ developerCopy[requestReviewReason] }}</text>
           </view>
-          <view v-if="remoteApiEnabled && latestLoadFailed" class="rounded-xl" :style="requestStatusStyle"><text>—</text></view>
+          <view v-if="remoteApiEnabled && latestLoadFailed && !latestRequest" class="rounded-xl" :style="requestStatusStyle"><text>{{ developerReadDenialLabel(latestDenial) || '—' }}</text></view>
           <view v-if="!latestLoadFailed && (requestState?.canReapply ?? true)" class="space-y-2">
             <input v-model="company" :disabled="!canSubmitAccessRequest" :maxlength="120" :placeholder="t.developer.formCompany" :style="formInputStyle" placeholder-class="nx-dev-ph"
               :aria-label="t.developer.formCompany" :aria-invalid="accessIssue === ISSUE_COMPANY ? 'true' : 'false'"
@@ -91,10 +91,11 @@
               :aria-describedby="accessIssue === ISSUE_USE_CASE ? 'dev-usecase-error' : undefined" />
             <text v-if="accessIssue === ISSUE_USE_CASE" id="dev-usecase-error" class="block" :style="fieldErrorStyle" role="alert">{{ t.developer.useCaseInvalid }}</text>
           </view>
-          <view v-if="!latestLoadFailed && (requestState?.canReapply ?? true)" class="mt-3 flex items-center justify-center active:opacity-85" :style="submitBtnStyle" role="button" :tabindex="submitting || !canSubmitAccessRequest ? -1 : 0" :aria-label="t.developer.formSubmit" :aria-disabled="submitting || !canSubmitAccessRequest ? 'true' : 'false'" :aria-busy="submitting ? 'true' : 'false'" @click="submitRequest" @keydown.enter.prevent="submitRequest" @keydown.space.prevent="submitRequest">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-on-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 6px"><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></svg>
-            <text style="font-size: 13px; font-weight: 600; color: var(--v5-on-brand)">{{ submitting ? "…" : t.developer.formSubmit }}</text>
-          </view>
+          <!-- The form's submit is the shared primary L, full width (03 §3.1): busy while it sends, disabled until it can be sent. -->
+          <NxButton v-if="!latestLoadFailed && (requestState?.canReapply ?? true)" class="dev-full-button mt-3" variant="primary" size="large" :label="t.developer.formSubmit" :busy="submitting" :disabled="!canSubmitAccessRequest" @click="submitRequest">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></svg>
+            <text>{{ t.developer.formSubmit }}</text>
+          </NxButton>
         </view>
       </template>
 
@@ -131,15 +132,17 @@
             <text v-if="resourcesLoading && !resourcesReady" role="status" class="developer-loading">{{ t.developer.loading }}</text>
             <view v-if="resourcesApprovalRequired" class="rounded-xl" :style="requestStatusStyle">
               <text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.approvalRequired }}</text>
-              <view role="button" tabindex="0" :aria-label="t.developer.requestAccess" style="min-height: 44px; display: grid; place-items: center" @click="tab = 'overview'"  @keydown.enter.prevent="tab = 'overview'" @keydown.space.prevent="tab = 'overview'"><text>{{ t.developer.requestAccess }}</text></view>
+              <!-- Goes to the access form on the overview tab: a text link with › (03 §3.1, §3.9). -->
+              <NxButton class="dev-row-end" variant="link" size="small" icon="chevron-right" :label="t.developer.requestAccess" @click="tab = 'overview'" />
             </view>
             <view v-if="resourcesNotReleased" class="rounded-xl" :style="requestStatusStyle">
               <text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.apiCapabilityUnavailable }}</text>
             </view>
-            <view v-else-if="resourcesLoadFailed" class="rounded-xl" :style="requestStatusStyle"><text>—</text></view>
+            <view v-else-if="resourcesLoadFailed && !resourcesReady" class="rounded-xl" :style="requestStatusStyle"><text>{{ developerReadDenialLabel(resourcesDenial) || '—' }}</text></view>
             <view v-for="item in (resourcesReady ? apiKeys : [])" :key="item.id" class="flex items-center" :style="resourceRowStyle">
-              <view class="flex-1"><text class="block" style="font-size: 13px; font-weight: 600">{{ item.name }}</text><text class="block font-mono-tabular" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 3px">{{ item.prefix }}••••{{ item.last4 }} · {{ item.status }}</text></view>
-              <view v-if="item.status === 'ACTIVE'" class="rounded-lg" :style="resourceActionStyle(dangerBtnStyle, `revoke-key:${item.id}`)" role="button" tabindex="0" @click="revokeApiKey(item.id)"><text style="font-size: 12px">{{ t.developer.revoke }}</text></view>
+              <view class="flex-1"><text class="block" style="font-size: 13px; font-weight: 600">{{ item.name }}</text><text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 3px"><text class="font-mono-tabular">{{ item.prefix }}••••{{ item.last4 }}</text> · {{ keyStatusLabel(item.status) }}</text></view>
+              <!-- Revoking a key is a reverse action: quiet secondary-ink text, no container (03 §3.1 反向业务操作). -->
+              <NxButton v-if="item.status === 'ACTIVE'" class="nx-reverse-action" variant="text" size="small" :label="t.developer.revoke" :busy="resourceBusy(`revoke-key:${item.id}`)" :disabled="!canManageResources" @click="revokeApiKey(item.id)" />
             </view>
             <view v-if="!resourcesNotReleased" class="mt-3 rounded-xl" :style="requestStatusStyle"><text style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.apiCapabilityUnavailable }}</text></view>
             <view v-if="resourcesReady && !apiKeys.length" class="mt-3 rounded-xl" :style="requestStatusStyle"><text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.developer.keysEmpty }}</text></view>
@@ -155,29 +158,34 @@
             <text v-if="resourcesLoading && !resourcesReady" role="status" class="developer-loading">{{ t.developer.loading }}</text>
             <view v-if="resourcesApprovalRequired" class="rounded-xl" :style="requestStatusStyle">
               <text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.approvalRequired }}</text>
-              <view role="button" tabindex="0" :aria-label="t.developer.requestAccess" style="min-height: 44px; display: grid; place-items: center" @click="tab = 'overview'"  @keydown.enter.prevent="tab = 'overview'" @keydown.space.prevent="tab = 'overview'"><text>{{ t.developer.requestAccess }}</text></view>
+              <!-- Goes to the access form on the overview tab: a text link with › (03 §3.1, §3.9). -->
+              <NxButton class="dev-row-end" variant="link" size="small" icon="chevron-right" :label="t.developer.requestAccess" @click="tab = 'overview'" />
             </view>
             <view v-if="resourcesNotReleased" class="rounded-xl" :style="requestStatusStyle">
               <text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.apiCapabilityUnavailable }}</text>
             </view>
-            <view v-else-if="resourcesLoadFailed" class="rounded-xl" :style="requestStatusStyle"><text>—</text></view>
+            <view v-else-if="resourcesLoadFailed && !resourcesReady" class="rounded-xl" :style="requestStatusStyle"><text>{{ developerReadDenialLabel(resourcesDenial) || '—' }}</text></view>
             <view v-for="item in (resourcesReady ? webhooks : [])" :key="item.id" :style="resourceRowStyle">
               <view style="display: flex; flex-direction: column; gap: 8px">
-                <view class="min-w-0" style="overflow-wrap: break-word"><text class="block" style="font-size: 13px; font-weight: 600">{{ item.name }}</text><text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 3px">{{ item.url }} · {{ item.deliveryStatus }}</text></view>
-                <view v-if="item.status !== 'DELETED'" class="flex" style="gap: 8px; flex-wrap: wrap"><view class="rounded-lg" :style="resourceActionStyle(smallActionBtnStyle, `toggle-webhook:${item.id}`)" role="button" tabindex="0" @click="setWebhookEnabled(item, item.status !== 'ACTIVE')"><text style="font-size: 12px">{{ item.status === 'ACTIVE' ? t.developer.disable : t.developer.enable }}</text></view><view class="rounded-lg" :style="resourceActionStyle(smallActionBtnStyle, `deliveries-webhook:${item.id}`)" role="button" tabindex="0" @click="loadWebhookDeliveries(item)"><text style="font-size: 12px">{{ t.developer.deliveryAttempts }}</text></view><view class="rounded-lg" :style="resourceActionStyle(smallActionBtnStyle, `rotate-webhook:${item.id}`)" role="button" tabindex="0" @click="rotateWebhook(item)"><text style="font-size: 12px">{{ t.developer.rotate }}</text></view><view class="rounded-lg" :style="resourceActionStyle(dangerBtnStyle, `delete-webhook:${item.id}`)" role="button" tabindex="0" @click="deleteWebhook(item.id)"><text style="font-size: 12px">{{ t.developer.delete }}</text></view></view>
+                <view class="min-w-0" style="overflow-wrap: break-word"><text class="block" style="font-size: 13px; font-weight: 600">{{ item.name }}</text><text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 3px">{{ item.url }} · {{ deliveryStatusLabel(item.deliveryStatus) }}</text></view>
+                <!-- Row actions are neutral glass S (03 §3.1 卡片内次操作); deleting the hook is a reverse action in quiet text. -->
+                <view v-if="item.status !== 'DELETED'" class="flex items-center" style="gap: 8px; flex-wrap: wrap"><NxButton variant="secondary" size="small" :label="item.status === 'ACTIVE' ? t.developer.disable : t.developer.enable" :busy="resourceBusy(`toggle-webhook:${item.id}`)" :disabled="!canManageResources" @click="setWebhookEnabled(item, item.status !== 'ACTIVE')" /><NxButton variant="secondary" size="small" :label="t.developer.deliveryAttempts" :busy="resourceBusy(`deliveries-webhook:${item.id}`)" :disabled="!canManageResources" @click="loadWebhookDeliveries(item)" /><NxButton variant="secondary" size="small" :label="t.developer.rotate" :busy="resourceBusy(`rotate-webhook:${item.id}`)" :disabled="!canManageResources" @click="rotateWebhook(item)" /><NxButton class="nx-reverse-action" variant="text" size="small" :label="t.developer.delete" :busy="resourceBusy(`delete-webhook:${item.id}`)" :disabled="!canManageResources" @click="deleteWebhook(item.id)" /></view>
               </view>
               <view v-if="rotationRecovery[item.id]" class="mt-2 rounded-xl" :style="requestStatusStyle"><text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.rotationUnknownWarning }}</text></view>
               <view v-if="webhookDeliveries[item.id]?.length" class="mt-2 rounded-xl" :style="requestStatusStyle">
-                <view v-for="delivery in webhookDeliveries[item.id]" :key="delivery.id" class="flex items-center" style="gap: 6px; padding: 4px 0"><text class="flex-1 block" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.eventType }} · {{ delivery.status }} · {{ delivery.attemptCount }}/{{ delivery.maxAttempts }}</text><text v-if="delivery.lastStatusCode" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.lastStatusCode }}</text><text v-if="delivery.lastError" style="font-size: 12px; color: var(--v5-warning)">{{ deliveryFailureLabel(delivery.lastError) }}</text></view>
+                <view v-for="delivery in webhookDeliveries[item.id]" :key="delivery.id" class="flex items-center" style="gap: 6px; padding: 4px 0"><view class="flex-1 min-w-0"><text class="block" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.eventType }} · {{ deliveryStatusLabel(delivery.status) }} · {{ delivery.attemptCount }}/{{ delivery.maxAttempts }}</text><text v-if="deliveryFailureLabel(delivery)" class="block" style="font-size: 12px; color: var(--v5-warning-ink)">{{ deliveryFailureLabel(delivery) }}</text></view><text v-if="delivery.lastStatusCode" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.lastStatusCode }}</text></view>
               </view>
               <view v-else-if="webhookDeliveries[item.id]" class="mt-2 rounded-xl" :style="requestStatusStyle"><text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.developer.deliveryEmpty }}</text></view>
+              <!-- This hook's attempts were refused (R4): the result stays where they were listed, in place of a passing toast
+                   (03 §3.4, §3.5.1); the other hooks and their actions keep working. -->
+              <view v-else-if="deliveryDenied[item.id]" class="mt-2 rounded-xl dev-delivery-denied" :style="requestStatusStyle" role="status"><svg class="dev-delivery-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><text>{{ developerReadDenialLabel(deliveryDenied[item.id]) }}</text></view>
             </view>
             <view v-if="resourcesReady && !webhooks.length" class="rounded-xl" :style="requestStatusStyle"><text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.developer.webhooksEmpty }}</text></view>
             <template v-if="!resourcesApprovalRequired && !resourcesNotReleased && !resourcesLoadFailed">
             <input v-model="webhookName" :disabled="!canManageResources" :maxlength="100" :placeholder="t.developer.webhookName" :aria-label="t.developer.webhookName" :style="formInputStyle" placeholder-class="nx-dev-ph" />
             <input v-model="webhookUrl" :disabled="!canManageResources" :maxlength="-1" :placeholder="t.developer.webhookUrl" :aria-label="t.developer.webhookUrl" :style="formInputStyle" placeholder-class="nx-dev-ph" />
             <input v-model="webhookEvents" :disabled="!canManageResources" :maxlength="-1" :placeholder="t.developer.webhookEvents" :aria-label="t.developer.webhookEvents" :style="formInputStyle" placeholder-class="nx-dev-ph" />
-            <view class="mt-3 rounded-xl flex items-center justify-center active:opacity-85" :style="resourceActionStyle(submitBtnStyle, 'create-webhook')" role="button" tabindex="0" @click="createWebhook"><text style="font-size: 13px; font-weight: 600; color: var(--v5-on-brand)">{{ t.developer.webhooksAdd }}</text></view>
+            <NxButton class="dev-full-button mt-3" variant="primary" size="large" :label="t.developer.webhooksAdd" :busy="resourceBusy('create-webhook')" :disabled="!canManageResources" @click="createWebhook" />
             </template>
             <view v-if="newWebhookSecret && canManageResources" class="mt-3 rounded-xl" :style="requestStatusStyle"><text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.secretOnce }}</text><text class="block font-mono-tabular" style="font-size: 12px; color: var(--v5-tech-cyan); margin-top: 5px; word-break: break-all">{{ newWebhookSecret }}</text><text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 5px">{{ t.developer.deliveryDisabled }}</text></view>
           </view>
@@ -194,6 +202,7 @@ import { ref, computed, nextTick, onUnmounted, watch, type CSSProperties } from 
 import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import { useT } from "@/i18n/use-t";
 import { dateLocale, fmt } from "@/i18n/format";
 import { ApiError } from "@/api/errors";
@@ -215,7 +224,11 @@ import { createDeveloperDocsApi, type DeveloperDocs } from "@/api/developer-docs
 import { useLocaleStore } from "@/store/locale";
 import { validateDeveloperAccess, validateDeveloperWebhook, type DeveloperFormIssue } from "./developer-form-validation";
 import { developerAccessReviewReasonKey, developerAccessState, isDeveloperApprovalRequired, isDeveloperCapabilityUnavailable, isDeveloperDocsNotReleased, type DeveloperAccessCopyKey } from "./developer-access-state";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 
 type Tab = "overview" | "docs" | "keys" | "webhooks";
 
@@ -245,6 +258,10 @@ const submitting = ref(false);
 const latestRequest = ref<DeveloperAccessReceipt | null>(null);
 const latestLoadFailed = ref(false);
 const latestLoading = ref(false);
+const latestRetryable = ref(false);
+type DeveloperReadDenial = GeoPolicyErrorKind | "unknown" | null;
+const latestDenial = ref<DeveloperReadDenial>(null);
+const latestRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/app/developer/access-requests/latest") ?? 0;
 const apiKeys = ref<DeveloperApiKey[]>([]);
 const webhooks = ref<DeveloperWebhook[]>([]);
 const webhookDeliveries = ref<Record<number, DeveloperWebhookDelivery[]>>({});
@@ -253,7 +270,22 @@ const resourcesReady = ref(false);
 const resourcesLoadFailed = ref(false);
 const resourcesApprovalRequired = ref(false);
 const resourcesNotReleased = ref(false);
-const canManageResources = computed(() => resourcesReady.value && !resourcesLoading.value && !resourcesApprovalRequired.value && !resourcesNotReleased.value);
+const resourcesDenial = ref<DeveloperReadDenial>(null);
+const resourcesRetryable = ref(false);
+const resourcesRetryNotBefore = () => Math.max(apiClient.readCooldownUntil?.("/api/app/developer/api-keys") ?? 0,
+  apiClient.readCooldownUntil?.("/api/app/developer/webhooks") ?? 0);
+const deliveriesRetryAt = new Map<number, number>();
+const deliveryDenials = new Set<number>();
+// What the page shows for a refused hook (the Set above is the read guard, not reactive).
+const deliveryDenied = ref<Record<number, DeveloperReadDenial>>({});
+const canManageResources = computed(() => resourcesReady.value && !resourcesLoading.value && !resourcesLoadFailed.value
+  && !resourcesApprovalRequired.value && !resourcesNotReleased.value);
+function developerReadDenialLabel(denial: DeveloperReadDenial): string {
+  if (!denial) return "";
+  if (denial === "unknown") return t.value.rewards.readDenied;
+  if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
+  return t.value.geoPolicy[denial];
+}
 const resourceBusyKeys = ref(new Set<string>());
 const resourceIntentKeys = new Map<string, string>();
 const webhookName = ref("");
@@ -380,13 +412,13 @@ const apiCards = computed<ApiCardDef[]>(() => [
 
 function newRequestKey(): string { return `developer-access:${requireCryptoUuid()}`; }
 function resourceBusy(intent: string): boolean { return resourceBusyKeys.value.has(intent); }
+// Server statuses read as words; a value the app does not know shows "—", never the raw code (06 §6.1).
+function keyStatusLabel(status: string): string { return (t.value.developer.keyStatus as Record<string, string>)[status] ?? "—"; }
+function deliveryStatusLabel(status: string): string { return (t.value.developer.deliveryStatus as Record<string, string>)[status] ?? "—"; }
 function setResourceBusy(intent: string, busy: boolean): void {
   const next = new Set(resourceBusyKeys.value);
   if (busy) next.add(intent); else next.delete(intent);
   resourceBusyKeys.value = next;
-}
-function resourceActionStyle(base: CSSProperties, intent: string): CSSProperties {
-  return { ...base, opacity: resourceBusy(intent) ? 0.55 : 1, pointerEvents: !canManageResources.value || resourceBusy(intent) ? "none" : "auto" };
 }
 function resourceKey(intent: string): string {
   const existing = resourceIntentKeys.get(intent);
@@ -431,6 +463,11 @@ function resetResourceScope(): void {
   resourcesLoadFailed.value = false;
   resourcesApprovalRequired.value = false;
   resourcesNotReleased.value = false;
+  resourcesDenial.value = null;
+  resourcesRetryable.value = false;
+  deliveriesRetryAt.clear();
+  deliveryDenials.clear();
+  deliveryDenied.value = {};
   resourceBusyKeys.value = new Set();
   resourceIntentKeys.clear();
   rotationRecovery.value = {};
@@ -513,13 +550,14 @@ async function submitRequest() {
   email.value = "";
   useCase.value = "";
 }
-function loadLatestRequest(): Promise<void> {
-  if (!remoteApiEnabled || developerEnvironmentInvalidated) return Promise.resolve();
+function loadLatestRequest(recoverDenied = false): Promise<boolean> {
+  if (!remoteApiEnabled || developerEnvironmentInvalidated || !protectedReadReady(app.accountKey)
+    || submitting.value || (latestDenial.value && !recoverDenied)
+    || Date.now() < latestRetryNotBefore()) return Promise.resolve(false);
   const accountKey = String(app.accountKey);
   const accountScope = captureAccountScope();
   const runScope = captureRuntimeRevision();
   const generation = ++requestGeneration;
-  latestLoadFailed.value = false;
   latestLoading.value = true;
   const current = () => generation === requestGeneration && accountKey === String(app.accountKey)
     && isCurrentAccountScope(accountScope) && isCurrentRuntimeRevision(runScope);
@@ -527,48 +565,76 @@ function loadLatestRequest(): Promise<void> {
     if (current()) {
       latestRequest.value = value;
       latestLoadFailed.value = false;
+      latestDenial.value = null;
+      latestRetryable.value = false;
       if (requestKey && value?.idempotencyKey === requestKey) {
         requestKey = null;
       }
     }
-  }).catch(() => {
-    if (current()) { latestRequest.value = null; latestLoadFailed.value = true; }
-    else if (generation === requestGeneration) { latestRequest.value = null; latestLoadFailed.value = false; }
+    return current();
+  }).catch(cause => {
+    if (current()) {
+      latestLoadFailed.value = true;
+      if (isReadAuthorizationDenial(cause)) latestDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
+      latestRetryable.value = !latestDenial.value && isTransientReadFailure(cause);
+      if (!latestRetryable.value) latestRequest.value = null;
+    }
+    return false;
   }).finally(() => { if (current()) latestLoading.value = false; });
 }
-async function loadResources(fence = resourceFence()) {
-  if (!remoteApiEnabled || developerEnvironmentInvalidated || !resourceFenceCurrent(fence)) return;
+async function loadResources(fence = resourceFence(), recoverDenied = false) {
+  if (!remoteApiEnabled || developerEnvironmentInvalidated || !protectedReadReady(app.accountKey)
+    || !resourceFenceCurrent(fence) || (resourcesDenial.value && !recoverDenied)
+    || Date.now() < resourcesRetryNotBefore()) return false;
   // A mutation must start a fresh read even if an older list request is pending.
   const readVersion = ++resourceReadVersion;
   const current = () => resourceFenceCurrent(fence) && readVersion === resourceReadVersion;
   setResourceBusy("load", true);
   resourcesLoading.value = true;
-  resourcesLoadFailed.value = false;
   try {
-    const [keys, hooks] = await Promise.all([developerResourcesApi.listKeys(), developerResourcesApi.listWebhooks()]);
-    if (!current()) return;
+    const [keyResult, hookResult] = await Promise.allSettled([developerResourcesApi.listKeys(), developerResourcesApi.listWebhooks()]);
+    if (!current()) return false;
+    if (keyResult.status === "rejected" || hookResult.status === "rejected") {
+      const failures = [keyResult, hookResult].flatMap(result => result.status === "rejected" ? [result.reason] : []);
+      throw failures.find(isDeveloperApprovalRequired) ?? failures.find(isReadAuthorizationDenial)
+        ?? failures.find(isDeveloperCapabilityUnavailable) ?? failures[0];
+    }
+    const keys = keyResult.value;
+    const hooks = hookResult.value;
     apiKeys.value = keys.map(({ secret: _secret, ...key }) => key);
     webhooks.value = hooks.map(({ secret: _secret, ...hook }) => hook);
     refreshRotationRecovery(hooks);
     resourcesLoadFailed.value = false;
     resourcesApprovalRequired.value = false;
     resourcesNotReleased.value = false;
+    resourcesDenial.value = null;
+    resourcesRetryable.value = false;
     resourcesReady.value = true;
+    return true;
   } catch (cause) {
-    if (current()) {
+    if (!current()) return false;
+    const approvalRequired = isDeveloperApprovalRequired(cause);
+    const notReleased = isDeveloperCapabilityUnavailable(cause);
+    const businessResult = approvalRequired || notReleased;
+    if (businessResult) resourcesDenial.value = null;
+    else if (isReadAuthorizationDenial(cause)) resourcesDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
+    else if (resourcesDenial.value) return false;
+
+    resourcesApprovalRequired.value = approvalRequired;
+    resourcesNotReleased.value = notReleased;
+    resourcesLoadFailed.value = !businessResult;
+    resourcesRetryable.value = !businessResult && isTransientReadFailure(cause);
+    if (!resourcesRetryable.value) {
       resourcesReady.value = false;
-      resourcesApprovalRequired.value = isDeveloperApprovalRequired(cause);
-      // A capability the server has not deployed (503 DEVELOPER_*) is a product
-      // state, not a failed load: it must not render as a retryable error next
-      // to the not-released copy.
-      resourcesNotReleased.value = isDeveloperCapabilityUnavailable(cause);
-      resourcesLoadFailed.value = !resourcesApprovalRequired.value && !resourcesNotReleased.value;
       apiKeys.value = [];
       webhooks.value = [];
       webhookDeliveries.value = {};
-      if ((cause instanceof ApiError && (cause.status === 401 || cause.status === 403))
-        || resourcesApprovalRequired.value || resourcesNotReleased.value) newWebhookSecret.value = null;
     }
+    if (resourcesDenial.value || businessResult) {
+      newWebhookSecret.value = null;
+      clearDeveloperConfirms();
+    }
+    return businessResult;
   } finally {
     if (current()) {
       resourcesLoading.value = false;
@@ -624,14 +690,27 @@ async function loadWebhookDeliveries(item: DeveloperWebhook) {
   if (!canManageResources.value) return;
   const intent = `deliveries-webhook:${item.id}`;
   if (resourceBusy(intent)) return;
+  if (Date.now() < (deliveriesRetryAt.get(item.id) ?? 0)) {
+    toast.warn(t.value.developer.resourceActionFailed);
+    return;
+  }
   const fence = resourceFence();
   setResourceBusy(intent, true);
   try {
     const deliveries = await developerResourcesApi.listWebhookDeliveries(item.id);
-    if (!resourceFenceCurrent(fence)) return;
+    if (!resourceFenceCurrent(fence) || resourcesDenial.value) return;
+    deliveriesRetryAt.delete(item.id);
+    deliveryDenials.delete(item.id);
+    if (deliveryDenied.value[item.id]) { const next = { ...deliveryDenied.value }; delete next[item.id]; deliveryDenied.value = next; }
     webhookDeliveries.value = { ...webhookDeliveries.value, [item.id]: deliveries };
-  } catch {
-    if (resourceFenceCurrent(fence)) toast.warn(t.value.developer.resourceActionFailed);
+  } catch (cause) {
+    if (!resourceFenceCurrent(fence) || resourcesDenial.value) return;
+    if (isHttpReadRateLimit(cause)) deliveriesRetryAt.set(item.id, Date.now() + (cause.retryAfterMs ?? 30_000));
+    if (isReadAuthorizationDenial(cause)) {
+      deliveryDenials.add(item.id);
+      delete webhookDeliveries.value[item.id];
+      deliveryDenied.value = { ...deliveryDenied.value, [item.id]: geoPolicyErrorKind(cause) ?? "unknown" };
+    } else if (!deliveryDenials.has(item.id)) toast.warn(t.value.developer.resourceActionFailed);
   } finally {
     if (resourceFenceCurrent(fence)) setResourceBusy(intent, false);
   }
@@ -781,8 +860,15 @@ async function rotateWebhook(item: DeveloperWebhook) {
     if (resourceFenceCurrent(fence)) setResourceBusy(intent, false);
   }
 }
-function deliveryFailureLabel(value: string): string {
-  return /^[A-Z0-9_:-]{1,120}$/.test(value) ? value : t.value.developer.deliveryFailureRedacted;
+// Endpoint-facing failure codes read as words (06 §6.1). Internal codes and free text read as the generic line, which a
+// failed (DEAD) row's status already says. HTTP_<code>: the status code prints beside it.
+function deliveryFailureLabel(delivery: DeveloperWebhookDelivery): string {
+  const words = t.value.developer.deliveryFailure;
+  const code = delivery.lastError;
+  if (!code) return "";
+  if (code.startsWith("HTTP_")) return words.HTTP;
+  if (code === "TIMEOUT" || code === "URL_NOT_ALLOWED" || code === "ENDPOINT_DISABLED") return words[code];
+  return delivery.status === "DEAD" ? "" : words.generic;
 }
 let developerPageVisible = false;
 let developerEnvironmentInvalidated = false;
@@ -810,21 +896,33 @@ const unsubscribeDeveloperRuntime = subscribeRuntimeRevision(() => {
   void loadResources();
   void loadDocs();
 });
+let releaseDeveloperRefresh = () => {};
+async function recheckDeveloperReads() {
+  const results = await Promise.all([
+    latestRetryable.value ? true : loadLatestRequest(true),
+    resourcesRetryable.value ? true : loadResources(resourceFence(), true),
+  ]);
+  if (results.includes(false)) throw new Error("DEVELOPER_READ_UNAVAILABLE");
+}
 onShow(() => {
   developerPageVisible = true;
-  loadLatestRequest();
-  void loadResources();
+  releaseDeveloperRefresh();
+  releaseDeveloperRefresh = registerActivePageRefresh(recheckDeveloperReads);
+  void recheckDeveloperReads().catch(() => {});
   void loadDocs();
+});
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && developerPageVisible) void recheckDeveloperReads().catch(() => {});
 });
 onHide(() => {
   developerPageVisible = false;
+  releaseDeveloperRefresh();
   clearDeveloperConfirms();
   requestGeneration += 1;
-  latestLoadFailed.value = false;
-  latestLoading.value = true;
+  latestLoading.value = false;
   resourceGeneration += 1;
   resourceReadVersion += 1;
-  resourcesLoading.value = true;
+  resourcesLoading.value = false;
   newWebhookSecret.value = null;
   resourceBusyKeys.value = new Set();
   resourceIntentKeys.clear();
@@ -832,6 +930,7 @@ onHide(() => {
 });
 onUnmounted(() => {
   developerPageVisible = false;
+  releaseDeveloperRefresh();
   unsubscribeDeveloperRuntime();
   clearDeveloperConfirms();
   requestGeneration += 1;
@@ -845,6 +944,7 @@ watch([() => String(app.accountKey), () => app.accountBindingEpoch], () => {
   submitting.value = false;
   latestRequest.value = null;
   latestLoadFailed.value = false;
+  latestDeniedReset();
   resetDocsScope();
   loadLatestRequest();
   resetResourceScope();
@@ -984,19 +1084,8 @@ const fieldErrorStyle: CSSProperties = {
   fontSize: "12px",
   color: "var(--v5-danger)",
 };
-const submitBtnStyle: CSSProperties = {
-  minHeight: "48px",
-  padding: "var(--ui-space-inline) 20px",
-  boxSizing: "border-box",
-  borderRadius: "999px",
-  background: "var(--v5-brand)",
-  color: "var(--v5-on-brand)",
-};
 const requestStatusStyle: CSSProperties = { padding: "var(--ui-space-row-y) 12px", marginBottom: "12px", };
 const resourceRowStyle: CSSProperties = { padding: "var(--ui-space-inline) 0", gap: "var(--ui-space-row-y)", borderBottom: "1px solid var(--v5-border)" };
-const resourceButtonLayout: CSSProperties = { minHeight: "44px", minWidth: "44px", display: "flex", alignItems: "center", justifyContent: "center", padding: "8px 12px", boxSizing: "border-box" };
-const dangerBtnStyle: CSSProperties = { ...resourceButtonLayout, color: "var(--v5-warning)", background: "color-mix(in srgb, var(--v5-warning) 10%, transparent)" };
-const smallActionBtnStyle: CSSProperties = { ...resourceButtonLayout, color: "var(--v5-ink-2)", background: "var(--v5-surface-2)" };
 const snippetWrapStyle: CSSProperties = {
   background: "var(--v5-surface-3)",
   borderRadius: "8px",
@@ -1028,15 +1117,26 @@ const smallBtnStyle: CSSProperties = {
 };
 
 import GlassSegments from "@/components/glass-segments.vue";
-useAutoRecovery({ failed: () => remoteApiEnabled && latestLoadFailed.value && !latestLoading.value, retry: loadLatestRequest });
+function latestDeniedReset() {
+  latestDenial.value = null;
+  latestRetryable.value = false;
+}
+useAutoRecovery({ failed: () => remoteApiEnabled && latestRetryable.value && !latestLoading.value,
+  retry: loadLatestRequest, retryNotBefore: latestRetryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && docsLoadFailed.value, retry: loadDocs });
-useAutoRecovery({ failed: () => remoteApiEnabled && resourcesLoadFailed.value && !resourcesLoading.value, retry: () => loadResources() });
+useAutoRecovery({ failed: () => remoteApiEnabled && resourcesRetryable.value && !resourcesLoading.value,
+  retry: () => loadResources(), retryNotBefore: resourcesRetryNotBefore });
 </script>
 
 <style scoped>
+.dev-full-button.dev-full-button { display: flex; width: 100%; }
+.dev-row-end.dev-row-end { display: flex; width: fit-content; margin-left: auto; }
 .developer-read-retry-label { font: 600 13px/20px var(--font-v5); }
 .developer-loading { display:block;color:var(--v5-ink-3);font:400 var(--ui-text-body)/1.5 var(--font-v5);padding-block:var(--ui-space-inline); }
 .nx-dev-ph {
   color: var(--v5-ink-4);
 }
+/* A refused hook's attempts: warning icon and the result in the note role (03 §3.4, 10.1), as the deliveries' own lines. */
+.dev-delivery-denied { display: flex; align-items: flex-start; gap: 8px; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); overflow-wrap: break-word; }
+.dev-delivery-denied__icon { flex: none; margin-top: 1px; color: var(--v5-warning-ink); }
 </style>

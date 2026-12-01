@@ -171,8 +171,12 @@ function forQuote(value: BankRecovery, quoteNo: string): BankRecovery {
 export function createBankWithdrawalApi(client: ApiClient) {
   const base = "/api/withdrawals/bank";
   const configPath = `${base}/config`;
+  const orderPath = (orderNo: string) => `${base}/orders/${encodeURIComponent(orderNo)}`;
+  const quotePath = (quoteNo: string) => `${base}/quotes/${encodeURIComponent(quoteNo)}`;
   return {
+    orderRetryNotBefore: (orderNo: string) => client.readCooldownUntil?.(orderPath(orderNo)) ?? 0,
     configRetryNotBefore: () => client.readCooldownUntil?.(configPath) ?? 0,
+    quoteRetryNotBefore: (quoteNo: string) => client.readCooldownUntil?.(quotePath(quoteNo)) ?? 0,
     async config(): Promise<BankConfig> {
       const r = record(await client.request({ path: configPath, authenticated: true }));
       if (typeof r.enabled !== "boolean" || !Array.isArray(r.banks)) throw invalid();
@@ -211,13 +215,13 @@ export function createBankWithdrawalApi(client: ApiClient) {
       if (r.state !== "COMMITTED" || r.bank.quoteNo !== quoteNo) throw invalid(); return r;
     },
     async recover(quoteNo: string): Promise<BankRecovery> {
-      return forQuote(parseBankRecovery(await client.request({ path: `${base}/quotes/${encodeURIComponent(quoteNo)}`, authenticated: true })), quoteNo);
+      return forQuote(parseBankRecovery(await client.request({ path: quotePath(quoteNo), authenticated: true })), quoteNo);
     },
     async abandon(quoteNo: string): Promise<BankRecovery> {
       return forQuote(parseBankRecovery(await client.request({ path: `${base}/quotes/${encodeURIComponent(quoteNo)}/abandon`, method: "POST", authenticated: true })), quoteNo);
     },
     async get(orderNo: string): Promise<BankOrder> {
-      const r = parseBankRecovery(await client.request({ method: "GET", path: `${base}/orders/${encodeURIComponent(orderNo)}`,
+      const r = parseBankRecovery(await client.request({ method: "GET", path: orderPath(orderNo),
         authenticated: true }));
       if (r.state !== "COMMITTED" || r.withdrawalNo !== orderNo) throw invalid(); return r;
     },

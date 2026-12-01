@@ -39,11 +39,6 @@ export interface TrialConfig {
   seatsLeftToday: number;
   /** Whether trial is open in the current product phase */
   phaseOpen: boolean;
-  // ── Auto-push controls (claim sheet 弹出策略,后台可控)──
-  autoPushEnabled: boolean;
-  autoPushDelayMs: number;
-  autoPushCooldownHours: number;
-  autoPushMaxPerSession: number;
 }
 
 export type TrialProductId = string;
@@ -77,10 +72,6 @@ export const DEFAULT_TRIAL_CONFIG: TrialConfig = {
   shadowDailyNEX: 40,
   seatsLeftToday: 0,
   phaseOpen: true,
-  autoPushEnabled: true,
-  autoPushDelayMs: 1500,
-  autoPushCooldownHours: 24,
-  autoPushMaxPerSession: 1,
 };
 
 const STORAGE_KEY = "nexgrid-trial-config-v1";
@@ -155,10 +146,6 @@ export const useTrialConfig = defineStore("trialConfig", () => {
       shadowDailyNEX,
       seatsLeftToday: integer("seatsLeftToday", 0, 1_000_000),
       phaseOpen: bool("phaseOpen"),
-      autoPushEnabled: bool("autoPushEnabled"),
-      autoPushDelayMs: integer("autoPushDelayMs"),
-      autoPushCooldownHours: integer("autoPushCooldownHours"),
-      autoPushMaxPerSession: integer("autoPushMaxPerSession"),
     };
   }
   function reset() {

@@ -89,9 +89,18 @@
 
       <!-- ── USDT / NEX reward records (paginated) ── -->
       <template v-else>
-        <view class="reward-list-summary"><text class="block">{{ pageTitle }}</text><view class="reward-list-summary__amount"><text><template v-if="categoryTotal !== null"><text v-if="symbol === 'USDT'" class="amount-cur">$</text>{{ formatAmount(categoryTotal).split('.')[0] }}<text class="amount-dec">{{ '.' + formatAmount(categoryTotal).split('.')[1] }}</text></template><template v-else>—</template></text><text class="reward-list-summary__unit">{{ platformDisplayText(symbol) }}</text></view><text class="block reward-list-summary__note">{{ symbol === 'USDT' ? t.rewards.catUsdtDesc : t.rewards.catNexDesc }}</text></view>
-        <view v-if="initialError" :style="loadingStyle"><text>—</text></view>
-        <view v-else-if="initialLoading" :style="loadingStyle"><text>…</text></view>
+        <view class="reward-list-summary"><text class="block">{{ pageTitle }}</text><view class="reward-list-summary__amount"><text><template v-if="categoryTotal !== null"><text v-if="symbol === 'USDT'" class="amount-cur">$</text>{{ formatAmount(categoryTotal).split('.')[0] }}<text class="amount-dec">{{ '.' + formatAmount(categoryTotal).split('.')[1] }}</text></template><template v-else>—</template></text><text class="reward-list-summary__unit">{{ platformDisplayText(symbol) }}</text></view><text class="block reward-list-summary__note">{{ symbol === 'USDT' ? t.rewards.catUsdtDesc : t.rewards.catNexDesc }}</text><!-- The total kept from the last confirmed summary while its refresh recovers (03 §3.4, R2): the retained line, warning icon, no button. --><view v-if="fundsServerEnabled && bills.summaryShowingRetained && categoryTotal !== null" class="reward-list-summary__retained" role="status"><svg class="reward-list-summary__retained-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ fmt(t.rewards.retainedTotal, { asset: platformDisplayText(symbol) }) }}</text></view></view>
+        <!-- A refused read is a result the user must see (03 §3.4); a temporary failure stays unknown and recovers on its own. -->
+        <!-- A refused read is a result in place with its next step (R4), as the receipts and payout batches: warning icon, the
+             line in main ink, 联系客服 › as a text link (03 §3.1). -->
+        <view v-if="activePager.readDenied" class="reward-list-result" role="status" tabindex="-1" data-reward-list-result>
+          <svg class="reward-list-result__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+          <text class="reward-list-result__text">{{ t.rewards.readDenied }}</text>
+          <NxButton class="reward-list-result__support" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
+        </view>
+        <view v-else-if="initialError" :style="loadingStyle"><text>—</text></view>
+        <!-- First read (03 §3.4 初始加载): a loading line for screen readers and sighted users alike, no character as an icon (03 §3.6.1). -->
+        <view v-else-if="initialLoading" :style="loadingStyle" role="status" aria-live="polite"><text>{{ t.help.loadingMore }}</text></view>
         <EmptyState v-else-if="recordsEmpty" kind="empty-list" :title="t.empty.rewardsTitle" :desc="fmt(t.empty.rewardsTokenDesc, { asset: platformDisplayText(symbol) })" />
 
         <view v-else>
@@ -124,8 +133,11 @@
              to an intentional downward scroll on AppChassis' real container. -->
         <view v-if="!fundsServerEnabled" ref="loadMoreSentinel" style="height: 1px" />
         <view v-else ref="scrollAnchor" style="height: 1px" />
-        <view v-if="fundsServerEnabled && activePager.loadingMore" :style="loadingStyle" aria-live="polite" aria-busy="true"><text>…</text></view>
-        <view v-if="showManualLoadMore" class="inline-flex items-center active:opacity-70" :style="manualLoadMoreStyle" role="button" tabindex="0" @click="loadMoreRecords"><text>{{ t.receipt.loadMore }}</text></view>
+        <!-- 加载更多 is an in-place text button (03 §3.1), as on the receipts page: brand, no arrow, 44px target; while a page loads
+             (from the button or the scroll) it stays in place with NxButton's spinner (03 §3.6.1: no 「…」 as the indicator). -->
+        <view v-if="showManualLoadMore || (fundsServerEnabled && activePager.loadingMore)" class="flex justify-center" style="margin: 12px 0 0">
+          <NxButton variant="text" size="small" :label="t.receipt.loadMore" :busy="activePager.loadingMore" :busy-label="t.help.loadingMore" @click="loadMoreRecords" />
+        </view>
       </template>
     </view>
   </AppChassis>
@@ -241,13 +253,13 @@ const visibleRecords = computed(() => (fundsServerEnabled ? records.value : reco
 const hasMore = computed(() => fundsServerEnabled ? activePager.value.hasMore : visibleCount.value < records.value.length);
 const scrollAnchor = ref<unknown>(null);
 const initialLoading = computed(() => fundsServerEnabled && (!remoteSessionReady.value
-  || (activePager.value.status === "idle" || activePager.value.status === "loading") && records.value.length === 0));
-const initialError = computed(() => fundsServerEnabled && remoteSessionReady.value && activePager.value.status === "error" && records.value.length === 0);
+  || !activePager.value.hasSnapshot && (activePager.value.status === "idle" || activePager.value.status === "loading")));
+const initialError = computed(() => fundsServerEnabled && remoteSessionReady.value && activePager.value.status === "error" && !activePager.value.hasSnapshot);
 const recordsEmpty = computed(() => records.value.length === 0
-  && (!fundsServerEnabled || (remoteSessionReady.value && activePager.value.status === "ready")));
+  && (!fundsServerEnabled || (remoteSessionReady.value && activePager.value.hasSnapshot)));
 const refreshErrorWithRows = computed(() => fundsServerEnabled && activePager.value.status === "error" && records.value.length > 0);
 const appendError = computed(() => fundsServerEnabled && activePager.value.status === "ready" && records.value.length > 0 && Boolean(activePager.value.error));
-const showManualLoadMore = computed(() => fundsServerEnabled && activePager.value.status === "ready" && activePager.value.hasMore && !activePager.value.loadingMore);
+const showManualLoadMore = computed(() => fundsServerEnabled && activePager.value.hasSnapshot && activePager.value.hasMore && !activePager.value.loadingMore);
 
 async function refreshRecords() {
   if (!fundsServerEnabled || (cat.value !== "usdt" && cat.value !== "uvt")) return;
@@ -256,9 +268,17 @@ async function refreshRecords() {
 }
 useAutoRecovery({
   failed: () => fundsServerEnabled && (cat.value === "usdt" || cat.value === "uvt")
-    && activePager.value.status === "error" && !activePager.value.loadingMore,
+    && activePager.value.status === "error" && !activePager.value.readDenied && !activePager.value.loadingMore,
   retry: refreshRecords,
+  repeatMs: 30_000,
+  retryNotBefore: () => activePager.value.retryNotBefore(),
 });
+useAutoRecovery({
+  failed: () => fundsServerEnabled && (cat.value === "usdt" || cat.value === "uvt")
+    && bills.summaryStatus === "error" && !bills.summaryDenied,
+  retry: () => bills.refreshSummary(), retryNotBefore: bills.summaryRetryNotBefore, repeatMs: 30_000,
+});
+function openSupport() { void navTo("/pages/support/messages"); }
 async function loadMoreRecords() {
   if (cat.value !== "usdt" && cat.value !== "uvt") return;
   if (fundsServerEnabled) {
@@ -270,6 +290,7 @@ async function loadMoreRecords() {
 onShow(() => {
   pageVisible = true;
   void refreshRecords();
+  if (cat.value === "usdt" || cat.value === "uvt") void bills.refreshSummary().catch(() => {});
   if (cat.value === "voucher") retryVouchers();
 });
 onHide(() => { pageVisible = false; });
@@ -278,6 +299,7 @@ onHide(() => { pageVisible = false; });
 watch([remoteSessionReady, () => app.accountBindingEpoch], ([ready, epoch], [wasReady, previousEpoch]) => {
   if (!pageVisible || !ready || (wasReady && epoch === previousEpoch)) return;
   void refreshRecords();
+  if (cat.value === "usdt" || cat.value === "uvt") void bills.refreshSummary().catch(() => {});
   if (cat.value === "voucher") retryVouchers();
 });
 const scrollPager = useManualScrollLoadMore(scrollAnchor, {
@@ -457,7 +479,7 @@ function rewardAmountText(bill: Bill): string {
   return formatUsd(bill.amountExact ?? bill.amount, bill.symbol === 'USDT' ? 'detail' : 'overview', true).replace('$', '');
 }
 const categoryTotal = computed<number | null>(() => {
-  if (fundsServerEnabled) return bills.summaryStatus === 'ready' ? (symbol.value === 'USDT' ? bills.summary?.rewardsUsdt : bills.summary?.rewardsNex) ?? null : null;
+  if (fundsServerEnabled) return (symbol.value === 'USDT' ? bills.summaryForDisplay?.rewardsUsdt : bills.summaryForDisplay?.rewardsNex) ?? null;
   return bills.bills.reduce((sum, bill) => isRewardBill(bill) && bill.symbol === symbol.value ? sum + bill.amount : sum, 0);
 });
 function rewardAmountSign(bill: Bill): -1 | 0 | 1 {
@@ -498,7 +520,6 @@ const emptyTitleStyle: CSSProperties = { marginTop: "12px", fontSize: "var(--ui-
 const emptyHintStyle: CSSProperties = { marginTop: "6px", fontSize: "12px", color: "var(--v5-ink-3)", lineHeight: 1.6 };
 const remoteErrorStyle: CSSProperties = { margin: "0 16px 12px", padding: "10px 12px", borderRadius: "var(--v5-radius-s)", background: "color-mix(in srgb, var(--v5-danger) 10%, transparent)", color: "var(--v5-danger)", fontSize: "12px", gap: "12px" };
 const loadingStyle: CSSProperties = { margin: "0 16px", padding: "32px", textAlign: "center", color: "var(--v5-ink-3)" };
-const manualLoadMoreStyle: CSSProperties = { minHeight: "44px", margin: "8px 16px 0", padding: "0 14px", borderRadius: "var(--v5-radius-full)", background: "var(--v5-surface)", color: "var(--v5-ink-2)", fontSize: "12px" };
 </script>
 
 <style scoped>
@@ -509,8 +530,15 @@ const manualLoadMoreStyle: CSSProperties = { minHeight: "44px", margin: "8px 16p
 .voucher-ticket__text { flex: 1 1 auto; min-width: 0; }
 .voucher-ticket__wrap { overflow-wrap: break-word; }
 .voucher-ticket__action { margin-left: auto; }
+/* A refused read in place (R4): warning icon, the line in main ink (辅助说明 role), 联系客服 › on the right, as the payout batches. */
+.reward-list-result { display:flex; align-items:center; gap:8px; min-height:44px; margin:12px 16px 0; color:var(--v5-warning-ink); }
+.reward-list-result__icon { flex:none; }
+.reward-list-result__text { flex:1; min-width:0; color:var(--v5-ink); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
+.reward-list-result__support { flex:none; }
+.reward-list-result:focus { outline:none; }
+.reward-list-result:focus-visible { outline:2px solid var(--v5-brand); outline-offset:2px; border-radius:8px; }
 .reward-month { display:block; margin:28px 20px 8px; font:400 12px/16px var(--font-metric); color:var(--v5-ink-3); }
-.reward-list-summary { margin:var(--v5-space-1) 20px 0; font:400 12px/16px var(--font-v5); color:var(--v5-ink-3); }.reward-list-summary__amount { display:flex; align-items:baseline; gap:6px; margin-top:var(--v5-space-1); font:500 32px/40px var(--font-amount); color:var(--v5-ink); }.reward-list-summary__unit { font:500 12px/16px var(--font-v5); color:var(--v5-ink-3); }.reward-list-summary__note { margin-top:0; line-height:18px; }
+.reward-list-summary { margin:var(--v5-space-1) 20px 0; font:400 12px/16px var(--font-v5); color:var(--v5-ink-3); }.reward-list-summary__amount { display:flex; align-items:baseline; gap:6px; margin-top:var(--v5-space-1); font:500 32px/40px var(--font-amount); color:var(--v5-ink); }.reward-list-summary__unit { font:500 12px/16px var(--font-v5); color:var(--v5-ink-3); }.reward-list-summary__note { margin-top:0; line-height:18px; }.reward-list-summary__retained { display:flex; align-items:flex-start; gap:8px; margin-top:4px; color:var(--v5-warning-ink); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }.reward-list-summary__retained-icon { flex:none; margin-top:2px; }
 
 /* Approved growth board geometry and material. */
  .amount-cur { font-size:.55em; color:var(--v5-ink-3); margin-right:2px; letter-spacing:0; }.amount-dec { color:var(--v5-ink-3); }

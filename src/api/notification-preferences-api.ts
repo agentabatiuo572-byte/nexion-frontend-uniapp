@@ -12,6 +12,7 @@ export interface NotificationPreferencesApi {
 }
 
 const KEYS: NotificationPreferenceKey[] = ["commission", "team", "staking", "market", "genesis", "system"];
+export const NOTIFICATION_PREFERENCES_PATH = "/api/me/notification-preferences";
 
 function isEarningPush(value: unknown): value is EarningPush {
   return value === "REALTIME" || value === "HALF_HOURLY" || value === "DAILY" || value === "OFF";
@@ -50,11 +51,11 @@ function patchBody(value: NotificationPreferencesPatch): NotificationPreferences
 export function createNotificationPreferencesApi(client: ApiClient): NotificationPreferencesApi {
   return {
     async get() {
-      return parse(await client.request({ method: "GET", path: "/api/me/notification-preferences" }));
+      return parse(await client.request({ method: "GET", path: NOTIFICATION_PREFERENCES_PATH }));
     },
     async patch(value) {
       return parse(await client.request({
-        method: "PATCH", path: "/api/me/notification-preferences", body: patchBody(value),
+        method: "PATCH", path: NOTIFICATION_PREFERENCES_PATH, body: patchBody(value),
       }));
     },
   };

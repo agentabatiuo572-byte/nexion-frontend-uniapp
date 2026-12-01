@@ -84,6 +84,10 @@ let pollTimer: ReturnType<typeof setInterval> | undefined;
 let creditedSeen: Set<string> | null = null;
 async function refreshChain(): Promise<void> {
   if (!fundsServerEnabled || !sessionReady.value || !pageVisible || chainReading.value) return;
+  if (Date.now() < cregisDepositApi.listRetryNotBefore()) {
+    chainFailed.value = true;
+    return;
+  }
   const run = generation;
   const current = () => run === generation && sessionReady.value && pageVisible;
   chainReading.value = true;
@@ -97,7 +101,7 @@ async function refreshChain(): Promise<void> {
     const seen = creditedSeen;
     if (seen && credited.some((id) => !seen.has(id))) readWalletAfterObservedCredit();
     creditedSeen = new Set(credited);
-    nextPollAt = Date.now() + 30_000 + Math.floor(Math.random() * 15_001);
+
   } catch (cause) {
     if (!current()) return;
     if (!isTransientReadFailure(cause)) {
@@ -106,12 +110,16 @@ async function refreshChain(): Promise<void> {
     }
     chainFailed.value = true;
   } finally {
-    if (current()) chainReading.value = false;
+    if (current()) {
+      chainReading.value = false;
+      nextPollAt = Date.now() + 30_000 + Math.floor(Math.random() * 15_001);
+    }
   }
 }
 useAutoRecovery({
   failed: () => fundsServerEnabled && sessionReady.value && !chainReading.value && chainFailed.value,
   retry: refreshChain,
+  retryNotBefore: cregisDepositApi.listRetryNotBefore,
   repeatMs: 30_000,
 });
 watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([ready]) => {

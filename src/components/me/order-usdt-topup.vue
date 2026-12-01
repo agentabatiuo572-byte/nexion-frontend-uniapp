@@ -286,8 +286,16 @@ function addressView(reply: AddressReply): AddressView {
 }
 
 function refresh(recoverDenied = false): Promise<void> {
-  if (inFlight || !readingAllowed() || orderMissing.value
-    || Date.now() < factsRetryNotBefore() || factsDenied.value && !recoverDenied) return inFlight ?? Promise.resolve();
+  if (inFlight || !readingAllowed() || orderMissing.value || factsDenied.value && !recoverDenied)
+    return inFlight ?? Promise.resolve();
+  const retryNotBefore = factsRetryNotBefore();
+  if (Date.now() < retryNotBefore) {
+    if (!factsDenied.value) {
+      factsAccess.value = { status: "limited", retryNotBefore };
+      orderFailed.value = true;
+    }
+    return Promise.resolve();
+  }
   const run = generation;
   const { orderNo, network } = props;
   const account = app.accountKey;
@@ -334,7 +342,7 @@ function refresh(recoverDenied = false): Promise<void> {
     const transferring = orderTopupPayable(facts) && hasUsdt(facts.shortfallUsdt);
     if (!transferring) resetAddress();
     readConsent();
-    if (orderTopupPayable(facts)) void refreshHistory(recoverDenied);
+    if (orderTopupPayable(facts) && !historyFailed.value) void refreshHistory(recoverDenied);
     if (transferring) await refreshAddress();
 
     // The network's read-only policy first, with every read while the order takes a transfer (review R02, R03, N02): it
@@ -369,9 +377,12 @@ function refresh(recoverDenied = false): Promise<void> {
 }
 
 function refreshHistory(recoverDenied = false): Promise<boolean> {
-  if (!readingAllowed() || Date.now() < depositRecordsRetryNotBefore() || historyDenied.value && !recoverDenied)
-    return Promise.resolve(false);
+  if (!readingAllowed() || historyDenied.value && !recoverDenied) return Promise.resolve(false);
   if (historyInFlight) return historyInFlight;
+  if (Date.now() < depositRecordsRetryNotBefore()) {
+    if (!historyDenied.value) historyFailed.value = true;
+    return Promise.resolve(false);
+  }
   const run = generation;
   const { orderNo, network } = props;
   const scope = readScope.value;
@@ -404,6 +415,7 @@ function refreshHistory(recoverDenied = false): Promise<boolean> {
       if (seen) announceCreditedDeposits(t.value, creditedNow.filter(row => !seen.has(row.depositId)).map(row => row.creditedUsdtExact ?? row.creditedUsdt));
       creditedSeen = new Set(creditedNow.map(row => row.depositId));
       confirmingSeen = mine.some(row => row.status === "CONFIRMING");
+      if (confirmingSeen && view.value === "waiting") nextReadAt = Math.min(nextReadAt, Date.now() + 10_000);
       latest.value = credited ? credited.creditedUsdtExact ?? String(credited.creditedUsdt) : null;
       dust.value = held ? held.grossAmountUsdtExact ?? String(held.grossAmountUsdt) : null;
       historyFailed.value = false;
@@ -477,7 +489,8 @@ watch(active, (vis, _, onCleanup) => {
 }, { immediate: true });
 onBeforeUnmount(invalidate);
 const failed = () => !factsDenied.value && (orderFailed.value
-  || view.value === "waiting" && !addressDenial.value && address.value.state === "error");
+  || view.value === "waiting" && !addressDenial.value
+    && (address.value.state === "error" || depositPolicy.value.access.status === "ready" && !snapshotsAgree.value));
 function tick() {
   now.value = Date.now();
   if (!readingAllowed()) return;

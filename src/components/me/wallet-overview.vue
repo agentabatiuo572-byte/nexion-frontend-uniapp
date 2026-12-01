@@ -40,10 +40,10 @@
       <view v-if="configSyncFailed && !fundsAuthorityUnavailable" class="wallet-recovery">
         <text class="block wallet-recovery-body">{{ t.wallet.syncFailedBody }}</text>
       </view>
-      <view v-if="fundsAuthorityUnavailable" class="wallet-recovery">
+      <view v-if="fundsRetained" class="wallet-recovery">
         <text class="block wallet-recovery-body">{{ app.remoteFleetHasSnapshot ? t.wallet.fundsStaleBody : app.remoteWalletReceiptHasSnapshot ? t.wallet.fundsReceiptOnlyBody : t.wallet.fundsUnavailableBody }}</text>
       </view>
-      <view v-if="releaseAuthorityUnavailable" class="wallet-recovery">
+      <view v-if="releaseRetained" class="wallet-recovery">
         <text class="block wallet-recovery-body">{{ t.wallet.releaseDetailsUnavailable }}</text>
       </view>
       <view v-if="earningsRecoveryVisible" class="wallet-recovery">
@@ -68,7 +68,7 @@ import { computed, ref, watch, type CSSProperties } from "vue";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { useApp } from "@/store/app";
-import { earningsReleaseSnapshot, earningsReleaseHasSnapshot, earningsReleaseStatus, refreshEarningsReleaseStatus, type LedgerRoute } from "@/store/earning-release";
+import { earningsReleaseSnapshot, earningsReleaseDisplaySnapshot, earningsReleaseRetryNotBefore, earningsReleaseHasSnapshot, earningsReleaseStatus, refreshEarningsReleaseStatus, type LedgerRoute } from "@/store/earning-release";
 import { useCommission } from "@/store/commission";
 import { useConfig } from "@/store/config";
 import NxSheet from "@/components/ui/nx-sheet.vue";
@@ -81,8 +81,11 @@ const visibility = useDataVisibility();
 const app = useApp();
 const commission = useCommission();
 const cfg = useConfig();
-const configSyncFailed = computed(() => cfg.configStatus === "failed");
+const configSyncFailed = computed(() => cfg.configStatus === "failed"
+  && (app.remoteFleetHasSnapshot || app.remoteWalletReceiptHasSnapshot || readTabSnapshot("wallet") !== null));
 const fundsAuthorityUnavailable = computed(() => remoteApiEnabled && app.remoteFleetStatus === "error");
+const fundsRetained = computed(() => fundsAuthorityUnavailable.value
+  && (app.remoteFleetHasSnapshot || app.remoteWalletReceiptHasSnapshot || readTabSnapshot("wallet") !== null));
 const releaseAuthorityUnavailable = computed(() => remoteApiEnabled && earningsReleaseStatus.value === "error");
 const earningsReadPending = computed(() => app.homeTruthStatus === "idle" || app.homeTruthStatus === "loading"
   || commission.eventsStatus === "idle" || commission.eventsStatus === "loading");
@@ -98,15 +101,17 @@ const liveBucketsReadable = computed(() => !remoteApiEnabled || (earningsRelease
   && earningsReleaseSnapshot.value?.serverCanonical === true
   && (earningsReleaseStatus.value === "ready" || earningsReleaseStatus.value === "loading")));
 
-const bucketsReadable = computed(() => liveBucketsReadable.value || readTabSnapshot("release") !== null);
+const releaseDisplayBuckets = computed(() => earningsReleaseDisplaySnapshot.value?.buckets);
+const releaseRetained = computed(() => releaseAuthorityUnavailable.value && releaseDisplayBuckets.value !== undefined);
+const bucketsReadable = computed(() => liveBucketsReadable.value || releaseDisplayBuckets.value !== undefined || readTabSnapshot("release") !== null);
 
 if (props.section !== "recovery") {
-  useAutoRecovery({ failed: () => remoteApiEnabled && cfg.configStatus === "failed" && !cfg.loading, retry: () => cfg.load(true) });
-  useAutoRecovery({ failed: () => fundsAuthorityUnavailable.value, retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }) });
-  useAutoRecovery({ failed: () => releaseAuthorityUnavailable.value, retry: () => refreshEarningsReleaseStatus() });
-  useAutoRecovery({ failed: () => remoteApiEnabled && app.homeTruthStatus === "error", retry: () => app.refreshHomeTruth() });
+  useAutoRecovery({ failed: () => remoteApiEnabled && cfg.configStatus === "failed" && !cfg.loading, retry: () => cfg.load(true), retryNotBefore: cfg.recoveryNotBefore });
+  useAutoRecovery({ failed: () => fundsAuthorityUnavailable.value, retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }), retryNotBefore: app.fleetRetryNotBefore });
+  useAutoRecovery({ failed: () => releaseAuthorityUnavailable.value, retry: () => refreshEarningsReleaseStatus(), retryNotBefore: earningsReleaseRetryNotBefore });
+  useAutoRecovery({ failed: () => remoteApiEnabled && app.homeTruthStatus === "error", retry: () => app.refreshHomeTruth(), retryNotBefore: app.homeTruthRetryNotBefore });
   useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents() });
-  useAutoRecovery({ failed: () => remoteApiEnabled && app.remoteWithdrawalListStatus === "error", retry: () => app.refreshRemoteWithdrawalList() });
+  useAutoRecovery({ failed: () => remoteApiEnabled && app.remoteWithdrawalListStatus === "error", retry: () => app.refreshRemoteWithdrawalList(), retryNotBefore: app.withdrawalListRetryNotBefore });
 }
 
 // Release explanations use the same account-scoped server receipt as the
@@ -136,9 +141,9 @@ function showLockedSheet() {
 }
 
 const buckets = computed(() => ({
-  pendingReviewUsdt: (liveBucketsReadable.value ? earningsReleaseSnapshot.value?.buckets.pending_review : readTabSnapshot("release")?.pending)
+  pendingReviewUsdt: (liveBucketsReadable.value ? earningsReleaseSnapshot.value?.buckets.pending_review : releaseDisplayBuckets.value?.pending_review ?? readTabSnapshot("release")?.pending)
     ?? app.user.earningBuckets.pendingReviewUsdt,
-  bonusLockedUsdt: (liveBucketsReadable.value ? earningsReleaseSnapshot.value?.buckets.bonus_locked : readTabSnapshot("release")?.locked)
+  bonusLockedUsdt: (liveBucketsReadable.value ? earningsReleaseSnapshot.value?.buckets.bonus_locked : releaseDisplayBuckets.value?.bonus_locked ?? readTabSnapshot("release")?.locked)
     ?? app.user.earningBuckets.bonusLockedUsdt,
 }));
 const todayEarnings = computed(() => {
@@ -169,7 +174,7 @@ const teamLifetimeUSD = computed(() => !remoteApiEnabled ? commission.totalUSDTL
       ? commission.eventsLifetimeDisplayUSDT ?? readTabSnapshot("commission")?.totalUSDT ?? (commission.eventsStatus === "loading" ? commission.eventsEvidence?.aggregate.totalUSDT : null) ?? null : null);
 const allTimeEarned = computed(() => miningLifetimeUSD.value === null || teamLifetimeUSD.value === null
   ? null : miningLifetimeUSD.value + teamLifetimeUSD.value);
-const hasReadRecovery = computed(() => configSyncFailed.value || fundsAuthorityUnavailable.value || releaseAuthorityUnavailable.value
+const hasReadRecovery = computed(() => configSyncFailed.value || fundsRetained.value || releaseRetained.value
   || earningsRecoveryVisible.value
   || (remoteApiEnabled && app.remoteWithdrawalListStatus === "error"));
 const allTimeAmounts = computed(() => ({

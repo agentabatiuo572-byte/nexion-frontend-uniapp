@@ -259,6 +259,7 @@ watch(depositPolicy, (policy, previous) => {
 
 // ── 到账进度: this network's on-chain deposits, newest first, at most three ──
 const allRecords = ref<DepositListRecord[]>([]);
+const recordsFailed = ref(false);
 const progressState = ref<"loading" | "failed" | "ready">("loading");
 const recordsReadingGen = shallowRef(-1);
 const recordsReading = () => recordsReadingGen.value === pageGen;
@@ -272,7 +273,14 @@ const records = computed(() => allRecords.value.filter((row) => row.channel === 
 const recordsRelevant = () => addrState.value === "ready" || creditedSeen !== null;
 async function loadRecords(recoverDenied = false): Promise<boolean> {
   if (!sessionReady.value || !live() || recordsReading() || !recordsRelevant()
-    || recordsDenied.value && !recoverDenied || Date.now() < depositRecordsRetryNotBefore()) return false;
+    || recordsDenied.value && !recoverDenied) return false;
+  if (Date.now() < depositRecordsRetryNotBefore()) {
+    if (!recordsDenied.value) {
+      recordsFailed.value = true;
+      if (progressState.value !== "ready") progressState.value = "failed";
+    }
+    return false;
+  }
   const account = app.accountKey;
   const net = channel.value;
   const gen = pageGen;
@@ -284,7 +292,7 @@ async function loadRecords(recoverDenied = false): Promise<boolean> {
     if (account !== app.accountKey || net !== channel.value || gen !== pageGen || !live()) return true;
     allRecords.value = rows;
     progressState.value = "ready";
-    recordsDenied.value = false;
+    recordsDenied.value = recordsFailed.value = false;
     const credited = rows.filter((row) => row.channel === net && row.status === "credited");
     const seen = creditedSeen;
     if (seen) announceCreditedDeposits(t.value, credited.filter((row) => !seen.has(row.depositId)).map((row) => row.creditedExact ?? row.creditedUsdt));
@@ -294,8 +302,11 @@ async function loadRecords(recoverDenied = false): Promise<boolean> {
       if (isReadAuthorizationDenial(cause)) {
         recordsDenied.value = true;
         allRecords.value = [];
+        progressState.value = "failed";
+      } else if (!recordsDenied.value) {
+        recordsFailed.value = true;
+        if (progressState.value !== "ready") progressState.value = "failed";
       }
-      progressState.value = "failed";
     }
   } finally {
     // Only the read of this showing schedules the next one (review R06): a reply dropped after a hide leaves the immediate
@@ -320,6 +331,7 @@ function resetForAccount() {
   addressDenial.value = undefined;
   recordsDenied.value = false;
   allRecords.value = [];
+  recordsFailed.value = false;
   progressState.value = "loading";
   creditedSeen = null;
   nextAddrAt = nextRecordsAt = 0;
@@ -384,7 +396,7 @@ function tick() {
   }
   const now = Date.now();
   if (now >= nextAddrAt) void loadAddress();
-  if (now >= nextRecordsAt) void loadRecords();
+  if (!recordsFailed.value && now >= nextRecordsAt) void loadRecords();
 }
 useVisibleInterval(tick, 1000, () => sessionReady.value && !!network.value);
 watch(addrState, (state) => {
@@ -399,7 +411,7 @@ useAutoRecovery({ failed: () => sessionReady.value && !addrReading() && !address
     && depositPolicy.value.access.status === "ready" && addressState.value === "failed",
   retry: () => loadAddress(), retryNotBefore: () => network.value ? depositAddressRetryNotBefore(network.value) : 0,
   eventRead: true, repeatMs: 30_000 });
-useAutoRecovery({ failed: () => sessionReady.value && !recordsDenied.value && !recordsReading() && recordsRelevant() && progressState.value === "failed",
+useAutoRecovery({ failed: () => sessionReady.value && !recordsDenied.value && !recordsReading() && recordsRelevant() && recordsFailed.value,
   retry: () => loadRecords(), retryNotBefore: depositRecordsRetryNotBefore, eventRead: true, repeatMs: 30_000 });
 
 // The ticket's facts follow the latest policy read; the address reply's own facts only until a policy is read (review R03).
