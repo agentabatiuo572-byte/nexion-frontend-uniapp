@@ -81,6 +81,7 @@
 </template>
 
 <script setup lang="ts">
+import { useOrders } from "@/store/orders";
 import { ref, computed, watch, nextTick } from "vue";
 import { onBackPress, onHide, onLoad, onReady, onShow, onUnload } from "@dcloudio/uni-app";
 import { takeNavigationParameters, navTo, navBack } from "@/lib/route";
@@ -151,14 +152,17 @@ onUnload(() => { topupVisible.value = false; });
 const orderPane = ref<InstanceType<typeof OrderUsdtTopup> | null>(null);
 const orderBar = computed(() => orderNet.value ? orderPane.value?.barAction ?? null : null);
 let navigatingOrder = false;
+const orders = useOrders();
 function orderHref() { return `/pages/store/order-detail?id=${encodeURIComponent(orderNet.value!.orderNo)}`; }
 async function payOrder() {
   if (!orderNet.value || navigatingOrder) return;
+  if (orders.remoteListDenied) { returnToOrder(); return; }
   navigatingOrder = true;
   try { await navTo(`${orderHref()}&pay=1&topupNetwork=${orderNet.value.network}`); }
   finally { navigatingOrder = false; }
 }
 function openIntent(intent: OrderTopupIntent) {
+  if (orderNet.value && orders.remoteListDenied) { returnToOrder(); return; }
   if (orderNet.value) usePurchasePayment().openOrderTopupIntent(orderNet.value.orderNo, orderNet.value.name, intent);
 }
 function openOrder() { if (orderNet.value) void navTo(orderHref()); }

@@ -593,20 +593,25 @@ watch(() => [app.accountKey, app.accountBindingEpoch] as const, () => {
   if (remoteApiEnabled && remoteMeActive.value && foregroundReadAllowed()) void refreshVisibleMe();
 });
 let releaseActiveRefresh = () => {};
+let meVisit = 0;
 async function refreshVisibleMe(explicit = false) {
   if (!remoteMeActive.value || !foregroundReadAllowed()) return;
-  const dotRead = entryRead.capture("orders");
+  const visit = meVisit;
+  const owner = captureAccountScope();
+  const current = () => remoteMeActive.value && visit === meVisit && isCurrentAccountScope(owner);
+  const readOrders = explicit && remoteApiEnabled && protectedReadReady(orders.currentAccountKey());
   const [orderResult] = await Promise.allSettled([
-    explicit && dotRead.current() ? orders.remoteListFailed ? orderRecovery.retry() : refreshRemoteOrders(false, true) : true,
+    readOrders ? orders.remoteListFailed ? orderRecovery.retry() : refreshRemoteOrders(false, true) : true,
     refreshPaymentPassword(),
     refreshRemoteMe(explicit),
   ]);
-  if (explicit && dotRead.current() && (orders.remoteListDenial || orders.remoteListError
+  if (readOrders && current() && (orders.remoteListDenial || orders.remoteListError
     || orderResult.status === "rejected" || !orderResult.value)) {
     throw new Error("ME_ORDER_PULL_UNAVAILABLE");
   }
 }
 onShow(() => {
+  meVisit += 1;
   meEntryReadPending = true;
   remoteMeActive.value = true;
   releaseActiveRefresh();
@@ -626,6 +631,7 @@ watch([remoteMeActive, foregroundReadAllowed], ([active, allowed], [, wasAllowed
   }
 });
 onHide(() => {
+  meVisit += 1;
   releaseActiveRefresh();
   remoteMeActive.value = false;
   remoteSecurityRequest += 1;

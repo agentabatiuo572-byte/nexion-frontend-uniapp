@@ -108,6 +108,7 @@
 </template>
 
 <script setup lang="ts">
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useBundleDiscountPolicy } from "@/composables/use-bundle-discount-policy";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
@@ -555,6 +556,25 @@ async function offerBundleWalletTopup(requiredUsdt: number): Promise<void> {
   if (accepted && isCurrentAccountScope(accountScope)) navTo("/pages/me/wallet-topup");
 }
 
+let confirmedBundleOriginal: { accountKey: string; accountEpoch: number; commandKey: string; orderNo: string } | null = null;
+
+function openDeniedLegacyBundle(list: Product[]) {
+  const account = captureAccountScope();
+  let command: ReturnType<typeof restoreBundleCommand> = null;
+  try {
+    const row = readAccountRow<PendingBundleCommands>(BUNDLE_COMMAND_KEY, account.accountKey, true);
+    command = restoreBundleCommand(row?.commands?.[bundleFingerprint(list)]);
+  } catch { /* The original command remains in storage. */ }
+  const original = confirmedBundleOriginal;
+  if (original && original.accountKey === account.accountKey && original.accountEpoch === account.epoch
+    && command && "command" in command && original.commandKey === command.command.key) {
+    void navTo(`/pages/store/order-detail?id=${encodeURIComponent(original.orderNo)}`);
+    return;
+  }
+  toast.warn(geoPolicyUserMessage(orders.remoteListDenial, t.value.geoPolicy) || t.value.rewards.readDenied);
+  void navTo("/pages/store/orders");
+}
+
 type BundleReviewTarget = "new" | "checkout-original" | "legacy-inline" | "orders" | "storage-error";
 
 function isRecoveryTarget(target: BundleReviewTarget): boolean {
@@ -585,7 +605,11 @@ async function openBundleReview(list: Product[], target: BundleReviewTarget): Pr
     if (target === "storage-error") toast.warn(t.value.bundle.checkoutOutcomeUnknown);
     return true;
   }
-  if (target === "legacy-inline") return false;
+  if (target === "legacy-inline") {
+    if (!orders.remoteListDenied) return false;
+    openDeniedLegacyBundle(list);
+    return true;
+  }
   submitting.value = true;
   try {
     const items = list.map(product => ({ productNo: product.id, quantity: 1 }));
@@ -640,6 +664,10 @@ async function onCheckout() {
         toast.warn(t.value.bundle.policyChanged);
         return;
       }
+      if (orders.remoteListDenied) {
+        openDeniedLegacyBundle(list);
+        return;
+      }
       const command = acquireBundleCommand(list, accountKey, quotedTotal);
       let canonicalOrderCommitted = false;
       let paymentConfirmed = false;
@@ -654,6 +682,7 @@ async function onCheckout() {
         if (!matchesBundleQuote(created, command.productNos, command.expectedAmountUsdt)) {
           throw new ApiError({ kind: "protocol", message: "BUNDLE_QUOTE_RECEIPT_MISMATCH" });
         }
+        confirmedBundleOriginal = { accountKey, accountEpoch: submissionScope.epoch, commandKey: command.key, orderNo: created.orderNo };
         if (readOrderAction(accountKey,created.orderNo)) {
           navTo(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`);
           return;

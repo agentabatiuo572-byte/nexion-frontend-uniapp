@@ -21,8 +21,8 @@
     <!-- The order read failed: it blocks this page's action, so the reason stays in place; recovery is automatic, no button (03 §3.5.2). -->
     <view v-else-if="view === 'order-error'" class="out-card out-state" role="status">
       <view class="out-state__ic is-warn" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg></view>
-      <text class="out-state__t">{{ copy.orderErrorTitle }}</text>
-      <text class="out-state__d">{{ copy.orderError }}</text>
+      <text class="out-state__t">{{ originalOrderDenied ? t.orders.refreshFailed : copy.orderErrorTitle }}</text>
+      <text class="out-state__d">{{ originalOrderDenied ? orderDenialMessage : copy.orderError }}</text>
     </view>
 
     <!-- The deadline has passed and the order is re-read: no transfer or pay entry, the result follows (plan C.3 截止). -->
@@ -154,6 +154,7 @@ import { binarySessionReady } from "@/lib/binary-session-ready";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { isApiRefusal } from "@/api/errors";
 import { formatGroupedAmount } from "@/lib/amount-display";
 import { walletBillTimeLabel } from "@/lib/wallet-bill-date";
@@ -182,6 +183,8 @@ const USDT = "\u00A0USDT";
 const app = useApp();
 const auth = useAuth();
 const orders = useOrders();
+const originalOrderDenied = computed(() => orders.remoteListDenied);
+const orderDenialMessage = computed(() => geoPolicyUserMessage(orders.remoteListDenial, t.value.geoPolicy) || t.value.rewards.readDenied);
 const sessionReady = computed(() => {
   void app.accountBindingEpoch;
   return binarySessionReady({ remote: remoteApiEnabled, authenticated: auth.isAuthenticated, accountId: auth.accountId,
@@ -294,9 +297,9 @@ function refresh(): Promise<void> {
     // fails leaves the policy unknown, which does not stop the agreed read. A paused reply reads the policy again.
     async function refreshAddress() {
       await loadPolicy();
-      if (!current() || networkClosed.value || !agreed.value || address.value.state === "verify") return;
+      if (!current() || originalOrderDenied.value || networkClosed.value || !agreed.value || address.value.state === "verify") return;
       const reply = await requestDepositAddress(account, network);
-      if (!current() || !orderTopupPayable(facts)) return;
+      if (!current() || originalOrderDenied.value || !orderTopupPayable(facts)) return;
       address.value = addressView(reply);
       if (reply.kind === "paused") void loadPolicy();
     }
@@ -395,6 +398,7 @@ const closesIn = computed(() => {
 // Order facts first (plan C.3, contract state): paid, closed, blocked, past the deadline, then the balance.
 const view = computed(() => {
   const r = read.value;
+  if (originalOrderDenied.value && r?.state !== "PAID") return "order-error";
   if (!r) return orderMissing.value ? "missing" : orderFailed.value ? "order-error" : "loading";
   if (r.state === "PAID") return "paid";
   if (r.state === "CLOSED") return "closed";
@@ -434,7 +438,7 @@ const resultHead = computed(() => {
 const head = computed(() => {
   const c = copy.value;
   switch (view.value) {
-    case "paid": return { ...resultHead.value, body: "" };
+    case "paid": return { ...resultHead.value, body: originalOrderDenied.value ? orderDenialMessage.value : "" };
     // Only the order's own canonical status may say it timed out (contract canonicalStatus); the balance line speaks
     // only of credited USDT, never of transfers below the minimum or not yet credited (review F07).
     case "closed": return { ...resultHead.value, body: c.expiredBody };
@@ -490,13 +494,13 @@ function copyText(value: string, done: string) {
 async function pay() {
   const run = generation;
   await refresh();
-  if (run === generation && readingAllowed() && read.value && orderTopupPayable(read.value)
+  if (run === generation && readingAllowed() && !originalOrderDenied.value && read.value && orderTopupPayable(read.value)
       && !hasUsdt(read.value.shortfallUsdt)) emit("pay");
 }
 
 function openIntent() {
   const intent = read.value?.openIntent;
-  if (readingAllowed() && intent) emit("open-intent", intent);
+  if (readingAllowed() && intent && !originalOrderDenied.value) emit("open-intent", intent);
 }
 
 // 还差 is its own legend item only when the suggestion differs from it (a fee, or the minimum raised it); otherwise the
@@ -624,8 +628,11 @@ function supportFromRules() {
 }
 
 /** The page's bottom bar for this state (04.0): one primary; a disabled one says why above it (03 §3.1). */
+watch(originalOrderDenied, denied => { if (denied) closeGate(); }, { flush: "sync" });
+
 const barAction = computed(() => {
   const c = copy.value;
+  if (originalOrderDenied.value) return { label: c.returnOrder, enabled: true, note: "", run: () => emit("return-order") };
   switch (view.value) {
     case "waiting":
       // The network is fixed by the order: a pause, or a policy known to close it before any fetch (N02), leads back to the

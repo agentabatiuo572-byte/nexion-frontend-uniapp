@@ -232,6 +232,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useApp } from "@/store/app";
 import { toast } from "@/store/ui";
 import { formatDisplayDate } from "@/lib/display-date";
@@ -285,6 +286,12 @@ const PERK_TILES = {
 } as const;
 
 const owned = computed(() => genesis.myOwned);
+useAutoRecovery({
+  failed: () => genesis.emissionReadFailed,
+  retry: genesis.refreshEmissions,
+  retryNotBefore: genesis.emissionRetryNotBefore,
+  eventRead: true,
+});
 const hasNodes = computed(() => (!remoteApiEnabled || genesis.remoteAccountReadState === "ready") && owned.value > 0);
 const remaining = computed(() => genesis.totalSlots - genesis.soldSlots);
 const dividendsOpen = computed(() => genesis.dividendsOpen);

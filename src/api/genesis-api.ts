@@ -142,7 +142,6 @@ export interface GenesisAccountState {
   holdings: GenesisHolding[];
   emissions: GenesisEmission[];
   orders: GenesisTransaction[];
-  emissionsNextCursor?: string | null;
   emissionTotals?: { paidUsdt: number; pendingUsdt: number } | null;
   eligibility: GenesisEligibility | null;
   walletBalanceUsdt: number;
@@ -473,13 +472,14 @@ export function parseGenesisAccountState(
 }
 
 export function createGenesisApi(client: ApiClient, mode: ApiEnvironment = "prod") {
+  const summaryPath = "/api/genesis/account";
   const accountHistoryPath = (kind: "orders" | "emissions", cursor?: string) =>
-    `/api/genesis/account?history=${kind}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    `${summaryPath}?history=${kind}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
   const stateSummary = async () => parseGenesisPublicState(await client.request({
     method: "GET", path: "/api/genesis/state", authenticated: false,
   }), mode);
   const accountSummary = async () => parseGenesisAccountState(await client.request({
-    method: "GET", path: "/api/genesis/account", authenticated: true,
+    method: "GET", path: summaryPath, authenticated: true,
   }), mode);
   async function accountHistoryPage<T>(kind: "orders" | "emissions", parser: (v: unknown) => T, cursor?: string) {
     if (cursor !== undefined && !/^[1-9][0-9]{0,18}$/.test(cursor)) return invalid();
@@ -514,21 +514,17 @@ export function createGenesisApi(client: ApiClient, mode: ApiEnvironment = "prod
   return {
     stateSummary,
     accountSummary,
+    accountSummaryRetryNotBefore: () => client.readCooldownUntil?.(summaryPath) ?? 0,
     transactionPage,
     orderPage: (cursor?: string) => accountHistoryPage("orders", parseTransaction, cursor),
     orderRetryNotBefore: () => client.readCooldownUntil?.(accountHistoryPath("orders")) ?? 0,
     emissionPage: (cursor?: string) => accountHistoryPage("emissions", parseEmission, cursor),
+    emissionRetryNotBefore: () => client.readCooldownUntil?.(accountHistoryPath("emissions")) ?? 0,
     state: async (readSummary = stateSummary) => {
       const [state, listings, transactions] = await Promise.all([
         readSummary(), history("listings", parseListing), transactionPage(),
       ]);
       return { ...state, listings, transactions: transactions.items, transactionsNextCursor: transactions.nextCursor };
-    },
-    account: async (readSummary = accountSummary) => {
-      const [state, emissions] = await Promise.all([
-        readSummary(), accountHistoryPage("emissions", parseEmission),
-      ]);
-      return { ...state, emissions: emissions.items, emissionsNextCursor: emissions.nextCursor };
     },
     eligibility: async () => parseEligibility(await client.request({
       method: "GET", path: "/api/genesis/eligibility", authenticated: true,

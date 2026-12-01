@@ -298,8 +298,7 @@ export const useGenesis = defineStore("genesis", () => {
   const orderFailed = computed(() => !orderDenial.value && isTransientReadFailure(orderError.value));
   const receiptOrders = ref(new Map<string, GenesisTransaction>());
   let orderRead: Promise<boolean> | null = null;
-  let accountRateLimit: { cause: unknown; until: number } | null = null;
-  const accountRetryNotBefore = () => accountRateLimit?.until ?? 0;
+  let accountSummaryFailure: unknown;
   const remoteOrders = computed(() => {
     if (orderDenial.value) return [];
     const byId = new Map(receiptOrders.value);
@@ -321,6 +320,8 @@ export const useGenesis = defineStore("genesis", () => {
   const remoteHoldings = ref<GenesisHolding[]>([]);
   const emissionPager = createGenesisActivityPager((cursor) => genesisApi.emissionPage(cursor), (item) => `${item.batchNo}:${item.holdingNo}`);
   const remoteEmissions = computed(() => emissionPager.state.items);
+  const emissionReadFailed = ref(false);
+  let emissionRead: Promise<boolean> | null = null;
   const remoteEmissionTotals = ref<GenesisAccountState["emissionTotals"]>(null);
   const intentKeys = ref<Record<string, string>>(initUser.idempotencyKeys ?? {});
   const marketCommands = ref<Record<string, GenesisMarketCommand>>({});
@@ -348,7 +349,11 @@ export const useGenesis = defineStore("genesis", () => {
   }
 
   onScopeDispose(subscribeRuntimeRevision((_scope, reason) => {
-    if (reason === "authority") clearOrderHistory();
+    if (reason === "authority") {
+      clearOrderHistory();
+      clearEmissionHistory();
+      accountSummaryFailure = undefined;
+    }
   }));
 
   function refreshOrders(recoverDenied = false): Promise<boolean> {
@@ -386,6 +391,36 @@ export const useGenesis = defineStore("genesis", () => {
     return read;
   }
 
+  function clearEmissionHistory() {
+    emissionRead = null;
+    emissionReadFailed.value = false;
+    emissionPager.reset([], null);
+  }
+
+  function refreshEmissions(): Promise<boolean> {
+    if (!remoteApiEnabled || !protectedReadReady(boundKey) || !foregroundReadAllowed()
+      || Date.now() < genesisApi.emissionRetryNotBefore()) return Promise.resolve(false);
+    if (emissionRead) return emissionRead;
+    const owner = remoteAccountEpoch.snapshot();
+    const sameOwner = () => emissionRead === read && remoteAccountEpoch.isCurrent(owner)
+      && hasGenesisAuthorityForAccount(sessionVault.read(), owner.accountKey);
+    const read = genesisApi.emissionPage().then(page => {
+      if (!sameOwner()) return false;
+      emissionPager.reset(page.items, page.nextCursor);
+      emissionReadFailed.value = false;
+      return true;
+    }).catch(cause => {
+      if (!sameOwner()) return false;
+      emissionReadFailed.value = isTransientReadFailure(cause);
+      if (!emissionReadFailed.value) emissionPager.reset([], null);
+      throw cause;
+    }).finally(() => {
+      if (emissionRead === read) emissionRead = null;
+    });
+    emissionRead = read;
+    return read;
+  }
+
   function recordOrderReceipt(state: GenesisAccountState, orderNo: string | undefined, orderType: GenesisTransaction["orderType"]) {
     if (!orderNo) return;
     const row = state.orders.find(order => order.orderNo === orderNo && order.orderType === orderType);
@@ -418,7 +453,7 @@ export const useGenesis = defineStore("genesis", () => {
   }
 
   function applyAccountState(state: GenesisAccountState): void {
-    accountRateLimit = null;
+    accountSummaryFailure = undefined;
     remoteAccountSuccessRevision.value++;
     remoteAccountSuccessScope.value = remoteAccountEpoch.snapshot();
     remoteAccountReadState.value = "ready";
@@ -433,7 +468,6 @@ export const useGenesis = defineStore("genesis", () => {
     });
     holdingNoByTokenId.value = holdingMap;
     remoteHoldings.value = [...state.holdings];
-    emissionPager.reset(state.emissions, state.emissionsNextCursor ?? null);
     remoteEmissionTotals.value = state.emissionTotals ?? null;
     ownedTokenIds.value = ids;
     myOwned.value = ids.length;
@@ -471,16 +505,9 @@ export const useGenesis = defineStore("genesis", () => {
   }
 
   function clearRemoteAccountFacts(failure?: unknown): void {
-    if (isHttpReadRateLimit(failure)) {
-      if (accountRateLimit?.cause !== failure) {
-        accountRateLimit = { cause: failure, until: Date.now() + (failure.retryAfterMs ?? 30_000) };
-      }
-    } else {
-      accountRateLimit = null;
-    }
+    accountSummaryFailure = failure;
     remoteAccountReadState.value = "unavailable";
     remoteHoldings.value = [];
-    emissionPager.reset([], null);
     remoteEmissionTotals.value = null;
     holdingNoByTokenId.value = {};
     ownedTokenIds.value = [];
@@ -533,15 +560,14 @@ export const useGenesis = defineStore("genesis", () => {
     remotePublicReadState.value = "loading";
     remoteAccountReadState.value = "loading";
     activityPager.reset(activityPager.state.items, null);
-    emissionPager.reset(emissionPager.state.items, null);
     // Public supply/market facts are readable without a user session. The
     // orchestrator independently fences protected account/eligibility reads
     // by bearer authority and account/RunID epoch.
     const promise = readGenesisRemoteFacts({
       ...genesisApi,
       state: () => genesisApi.state(readGenesisPublicSummary),
-      account: () => accountRateLimit && Date.now() < accountRateLimit.until
-        ? Promise.reject(accountRateLimit.cause) : genesisApi.account(readGenesisAccountSummary),
+      account: () => isHttpReadRateLimit(accountSummaryFailure) && Date.now() < genesisApi.accountSummaryRetryNotBefore()
+        ? Promise.reject(accountSummaryFailure) : readGenesisAccountSummary(),
     }, {
       hasAuthority: () => hasGenesisAuthorityForAccount(sessionVault.read(), boundKey),
       isCurrent: () => readGeneration === remoteReadGeneration && remoteScopeCurrent(request, runScope) && readScope === passiveTabReadScope(),
@@ -567,10 +593,18 @@ export const useGenesis = defineStore("genesis", () => {
         if (remoteAccountReadState.value === "loading") remoteAccountReadState.value = "unavailable";
       }
       return loaded;
-    }).finally(() => { if (remotePending?.promise === promise) remotePending = null; });
-    remotePending = { scope: owner, promise };
-    if (hasGenesisAuthorityForAccount(sessionVault.read(), boundKey)) void refreshOrders().catch(() => {});
-    return promise;
+    });
+    const hasAuthority = hasGenesisAuthorityForAccount(sessionVault.read(), boundKey);
+    if (hasAuthority) void refreshOrders().catch(() => {});
+    else clearEmissionHistory();
+    // Wait for the independent emissions read for this refresh without letting
+    // its outcome decide whether the summary or public facts were confirmed.
+    const emissions = hasAuthority ? refreshEmissions().catch(() => false) : Promise.resolve(false);
+    const refresh = Promise.all([promise, emissions]).then(([loaded]) => loaded).finally(() => {
+      if (remotePending?.promise === refresh) remotePending = null;
+    });
+    remotePending = { scope: owner, promise: refresh };
+    return refresh;
   }
 
   function ensureSummary(): Promise<boolean> {
@@ -658,6 +692,7 @@ export const useGenesis = defineStore("genesis", () => {
     if (remoteApiEnabled) {
       remoteAccountEpoch.bind(boundKey);
       clearOrderHistory();
+      clearEmissionHistory();
       const hydrated = hydrateUser(boundKey, 0);
       intentKeys.value = hydrated.idempotencyKeys ?? {};
       marketLocks.clear();
@@ -1075,9 +1110,10 @@ export const useGenesis = defineStore("genesis", () => {
     remotePublicReadState, remoteAccountReadState, remotePublicSuccessRevision, remoteAccountSuccessRevision, remotePublicSuccessScope, remoteAccountSuccessScope,
     captureRemoteReadBinding: remoteAccountEpoch.snapshot, remoteHalted,
     activityPage: activityPager.state, loadMoreActivity: activityPager.more,
-    orderPage: orderPager.state, loadMoreGenesisOrders: () => orderDenial.value ? undefined : orderPager.more(), accountRetryNotBefore,
+    orderPage: orderPager.state, loadMoreGenesisOrders: () => orderDenial.value ? undefined : orderPager.more(),
     refreshOrders, orderAsOf, orderLoading, orderError, orderDenial, orderFailed, orderRetryNotBefore: genesisApi.orderRetryNotBefore,
     emissionPage: emissionPager.state, loadMoreEmissions: emissionPager.more, remoteEmissionTotals,
+    refreshEmissions, emissionReadFailed, emissionRetryNotBefore: genesisApi.emissionRetryNotBefore,
     remoteHoldings, remoteEmissions, remoteOrders, syncRemote, ensureSummary,
     purchase, listNode, cancelListing, acquireSecondary, tickSales, bindAccount,
   };
