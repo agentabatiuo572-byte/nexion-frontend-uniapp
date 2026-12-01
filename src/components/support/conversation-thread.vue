@@ -334,7 +334,10 @@ function activateStatus(message: ThreadMsg) {
 const draft = ref(props.initialDraft ?? "");
 const inputHeight = ref(24);
 const composerHost = ref<unknown>(null), composerSpace = ref(86), composerMeasured = ref(false);
-const composerVisible = computed(() => !props.closed && !props.inputDisabled && !(props.failedSendLabel && props.canDiscardSend));
+// Lite hides a composer that cannot send; one that is locked with a reason (a refusal, a paused read) stays on screen so
+// the reason and the kept draft are read where the user types (03 §3.1 禁用 + 原因).
+const composerVisible = computed(() => !props.closed && (!props.inputDisabled || !!props.inputNotes?.length)
+  && !(props.failedSendLabel && props.canDiscardSend));
 const inputLimit = computed(() => props.maxInputLength ?? 2000);
 const inputLength = computed(() => draft.value.trim().length);
 const showInputLength = computed(() => inputLength.value >= inputLimit.value * .9);
