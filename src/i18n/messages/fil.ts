@@ -559,6 +559,8 @@ export const fil: Messages = {
     intentClosed: "Hindi na aktibo ang quote na ito.",
     reload: "I-reload",
     unknown: "Awtomatikong kinukumpirma ang resulta ng pagsusumite. Huwag magsimula ng ibang withdrawal.",
+    confirmHeld: "Hindi pa kumpirmado ang orihinal na withdrawal. Huwag magsimula ng ibang withdrawal.",
+    recheckOnReturn: "Susuriin ulit ito pagbalik mo sa app, pagbalik ng koneksyon, o paghila pababa para i-refresh.",
     review: "Hinihintay ang review",
     processing: "Pinoproseso ang transfer sa bangko",
     paid: "Natanggap ng bangko",

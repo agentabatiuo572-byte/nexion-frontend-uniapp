@@ -187,6 +187,8 @@ export const en = {
     notSubmitted: "The quote has not been submitted.",
     intentClosed: "This quote is no longer active.",
     reload: "Reload", unknown: "The submission result is being confirmed automatically. Do not start another withdrawal.",
+    confirmHeld: "The original withdrawal is still unconfirmed. Do not start another withdrawal.",
+    recheckOnReturn: "It will be checked again when you return to the app, reconnect, or pull down to refresh.",
     review: "Awaiting review", processing: "Bank transfer processing", paid: "Received by bank", failed: "Withdrawal failed",
     held: "Confirming the result", error: "Unable to complete this request. Please retry or contact support.",
     otpSent: "Code sent", bound: "Bank account saved", newWithdrawal: "New withdrawal", loading: "Loading…",

@@ -188,6 +188,8 @@ export const zh: Messages = {
     notSubmitted: "报价尚未提交。",
     intentClosed: "原报价已结束。",
     reload: "重新加载", unknown: "正在自动确认原提交结果，请勿重复发起提现。",
+    confirmHeld: "原提现待确认，请勿重复发起提现。",
+    recheckOnReturn: "回到应用、网络恢复或下拉刷新时，会再核对一次。",
     review: "等待处理", processing: "银行转账处理中", paid: "已到账", failed: "提现失败",
     held: "正在核对结果", error: "操作暂未完成，请重试或联系客服。",
     otpSent: "验证码已发送", bound: "银行账户已保存", newWithdrawal: "发起新提现", loading: "加载中…",
