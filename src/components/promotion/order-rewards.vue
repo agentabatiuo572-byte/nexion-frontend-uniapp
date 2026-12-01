@@ -2,6 +2,8 @@
   <view v-if="receipt?.rewards?.length || rewards.length" class="promotion promotion-flat order-rewards">
     <text class="promotion-title">{{ t.promotion.orderRewards }}</text><text class="promotion-copy">{{ t.promotion.refundNote }}</text>
     <text v-if="loading" class="promotion-copy" role="status">{{ t.promotion.loading }}</text>
+    <!-- A refresh failed after the order's rewards were confirmed: they stay with one warning line, no button (03 §3.4, R2/R3). -->
+    <view v-else-if="error" class="order-rewards__retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
     <RewardRows :expected="receipt?.rewards?.filter(row=>row.reward.type==='DISCOUNT_USDT')" :lines="receipt?.items" />
     <RewardRows v-if="rewards.length" :rewards="rewards" :lines="receipt?.items" />
     <RewardRows v-else :expected="receipt?.rewards?.filter(row=>row.reward.type!=='DISCOUNT_USDT')" :lines="receipt?.items" />
@@ -106,6 +108,8 @@ onBeforeUnmount(() => { generation++; });
 </script>
 <style src="./promotion.css"></style>
 <style scoped>
+.order-rewards__retained { display: flex; align-items: flex-start; gap: 8px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.order-rewards__retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 /* Same solid block as the order summary above it (order-detail .order-block): card gap 12, radius 22, light shadow. */
 .order-rewards { margin: var(--ui-space-card-gap) 16px 0; border-radius: var(--ui-radius-surface); background: var(--v5-content-surface); }
 [data-theme="light"] .order-rewards { box-shadow: var(--v5-glass-shadow); }

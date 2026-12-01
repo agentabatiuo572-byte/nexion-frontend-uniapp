@@ -52,7 +52,9 @@
             <view style="width: 35%; height: 12px; margin-top: 10px; border-radius: 4px; background: var(--v5-surface-2)" />
           </view>
         </view>
-        <EmptyState v-else-if="filtered.length === 0 && (eventListDenial || emptyKey)" kind="no-filter-results" :title="eventListDenial ? eventListDeniedText : t.empty.filterTitle" :desc="eventListDenial ? undefined : t.empty.filterDesc" />
+        <!-- A refused list read is a result in place with its next step (R4): the line, then 联系客服 ›; it is not an empty filter. -->
+        <view v-else-if="filtered.length === 0 && eventListDenial" class="events-denied" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text class="events-denied__text">{{ eventListDeniedText }}</text><NxButton class="events-denied__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view>
+        <EmptyState v-else-if="filtered.length === 0 && emptyKey" kind="no-filter-results" :title="t.empty.filterTitle" :desc="t.empty.filterDesc" />
         <view v-else class="space-y-2.5">
           <EventsCard
             v-for="ev in filtered"
@@ -89,6 +91,7 @@ import EventsCard from "@/components/events/events-card.vue";
 import PromotionEntry from "@/components/promotion/promotion-entry.vue";
 import { useT } from "@/i18n/use-t";
 import { isStakingVisibilityRoute, navTo, takeNavigationQuery } from '@/lib/route';
+import NxButton from '@/components/ui/nx-button.vue';
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { apiRuntimeConfig, eventsApi, remoteApiEnabled,sessionVault } from "@/api/runtime";
@@ -453,3 +456,11 @@ useAutoRecovery({
   retryNotBefore: () => eventListRetryAt,
 });
 </script>
+
+<style scoped>
+/* A refused list read in the records pages' form (03 §3.4): warning icon, the line in ink, 联系客服 › on the right. */
+.events-denied { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.events-denied > .nx-retained__icon { flex: none; }
+.events-denied__text { flex: 1; min-width: 0; color: var(--v5-ink); }
+.events-denied__support { flex: none; }
+</style>

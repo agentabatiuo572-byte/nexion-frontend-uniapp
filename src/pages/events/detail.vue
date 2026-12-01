@@ -5,7 +5,7 @@
       <view class="nx-glass-card event-section event-skeleton__card"><view /><view /><view /><view /><view /></view>
       <view class="event-section event-section--plain event-skeleton__plain"><view /><view /><view /><view /></view>
     </view>
-    <EmptyState v-else-if="!detail" kind="recoverable-error" page :title="detailErrorTitle" :cta-label="uiT.ui.reload" :cta-busy="loading" :cta-disabled="detailCoolingDown" @cta="refreshVisible" />
+    <EmptyState v-else-if="!detail" kind="recoverable-error" page title-id="event-detail-result" :title="detailErrorTitle" :cta-label="uiT.ui.reload" :cta-busy="loading" :cta-disabled="detailCoolingDown && !loading" :cta-note="detailCoolingDown && !loading && !detailDenial ? uiT.ui.refreshFailed : undefined" @cta="refreshVisible" />
     <template v-else>
       <view class="nx-glass-card event-section">
         <text class="event-title">{{ detail.event.title }}</text>
@@ -41,7 +41,9 @@
           <view v-if="result.rewardAmount != null" class="event-row"><text>{{ detail.event.kind === 'regional' ? copy.regionPrize : copy.prize }}</text><text>{{ formatUsd(result.rewardAmount, 'detail') }}</text></view>
         </view>
       </view>
-      <text v-if="commandError && !action" class="event-copy" role="status">{{ copy.pending }}</text>
+      <!-- The original submission's receipt read was refused: a result in place with its next step (R4), not 「确认中」. -->
+      <view v-if="receiptDenial && !action" class="event-denied" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text class="event-denied__text">{{ uiT.rewards.readDenied }}</text><NxButton class="event-denied__support" variant="link" size="small" icon="chevron-right" :label="uiT.help.contactSupport" @click="openSupport" /></view>
+      <text v-else-if="commandError && !action" class="event-copy" role="status">{{ copy.pending }}</text>
       <view v-if="action" class="event-bar-space" :class="{ 'event-bar-space--note': barNote }" aria-hidden="true"><text v-if="barNote" class="event-bar-space__note">{{ barNote }}</text></view>
       <text v-else-if="detail.event.state === 'ongoing' && detail.enabled" class="event-copy">{{ copy.automatic }}</text>
     </template>
@@ -49,6 +51,8 @@
   <template #pageFixed>
     <view v-if="detail && action" class="event-bar nx-glass-bar">
       <text v-if="barNote" class="nx-tray-note" role="status">{{ barNote }}</text>
+      <!-- Refused receipt: the reason above, 联系客服 as the tray's text action beside the grey main button (04 §4.0, R4). -->
+      <NxButton v-if="receiptDenial && action !== 'open'" variant="secondary" size="large" :label="uiT.help.contactSupport" @click="openSupport" />
       <NxButton v-if="action==='open'" variant="primary" size="large" :label="copy.open" icon="arrow-right" :busy="busy" @click="run"><text>{{ copy.open }}</text></NxButton>
       <NxButton v-else variant="primary" size="large" :label="action === 'remind' ? reminderCopy.remind : copy[action]" :busy="busy" :busy-label="copy.busy" :disabled="error || loading || commandError" @click="run" />
     </view>
@@ -108,7 +112,8 @@ const ruleRows = computed(() => eventDetailRules(detail.value?.rules ?? {}, copy
 const action = computed(() => detail.value ? eventDetailAction(detail.value) : null);
 // The button is only unavailable while the shown state is a stale snapshot (a failed read); a read in progress does not
 // grey it (03 §3.1). The reason sits above it in the tray; otherwise an unknown result says it is being confirmed.
-const barNote = computed(() => error.value && action.value !== "open" ? copy.value.staleNote : commandError.value ? copy.value.pending : "");
+const barNote = computed(() => error.value && action.value !== "open" ? copy.value.staleNote : receiptDenial.value ? uiT.value.rewards.readDenied : commandError.value ? copy.value.pending : "");
+function openSupport() { navTo('/pages/me/support'); }
 // State tag tones (03 §3.8): claimable success, running but not met warning, closed or done neutral; 「暂未开放」-type
 // unavailability takes the spec's unavailable tone (neutral fill, auxiliary text). READY is success only for a reward
 // the user can claim now (userStatus CLAIMABLE, the status the claim command needs); purchase, upgrade and voucher
@@ -314,6 +319,10 @@ useAutoRecovery({
 });
 </script>
 <style scoped>
+.event-denied { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.event-denied > .nx-retained__icon { flex: none; }
+.event-denied__text { flex: 1; min-width: 0; color: var(--v5-ink); }
+.event-denied__support { flex: none; }
 .event-detail { padding:0 16px 28px; color:var(--v5-ink); }
 .event-section { margin-top:12px; padding:16px; border-radius:var(--nx-glass-radius); background:var(--nx-glass-fill); box-shadow:var(--nx-glass-edge); }
 /* Content cards are solid (01 §1.1.2): .nx-glass-card is the flat content surface; light adds the general light shadow. */

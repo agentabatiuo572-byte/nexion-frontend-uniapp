@@ -20,7 +20,7 @@
         <view v-if="remoteLoading && !remoteSnapshot && !remoteError" class="nx-glass-card mx-4" :style="listStyle">
           <text class="block" style="padding: 18px; font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3)">{{ w.remoteLoading }}</text>
         </view>
-        <EmptyState v-else-if="remoteError && !remoteSnapshot" kind="recoverable-error" page :title="remoteErrorTitle" :cta-label="t.ui.reload" :cta-busy="remoteLoading" :cta-disabled="readCoolingDown" @cta="refreshRemote" />
+        <EmptyState v-else-if="remoteError && !remoteSnapshot" kind="recoverable-error" page title-id="achievements-result" :title="remoteErrorTitle" :cta-label="t.ui.reload" :cta-busy="remoteLoading" :cta-disabled="readCoolingDown && !remoteLoading" :cta-note="readCoolingDown && !remoteLoading && !readDenial ? t.ui.refreshFailed : undefined" @cta="refreshRemote" />
         <template v-if="remoteSnapshot">
           <view v-if="!remoteGroups.length" class="mx-4" style="padding:var(--v5-space-6) 0;color:var(--v5-ink-3)" role="status">
             <text class="block">{{ emptyAchievements }}</text>
