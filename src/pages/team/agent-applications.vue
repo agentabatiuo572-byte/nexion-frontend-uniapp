@@ -2,7 +2,7 @@
   <AppChassis active="team">
     <view class="records-page nx-viz-motion">
       <SubPageHeader :back="AMBASSADOR_ROUTES.agent" :title="t.headerTitles.teamAgentApplications" />
-      <EmptyState v-if="readState === 'error' && !rows" kind="recoverable-error" page :title="readTitle" :cta-label="t.ui.reload" :cta-busy="reading" :cta-disabled="coolingDown" @cta="retry" />
+      <EmptyState v-if="readState === 'error' && !rows" kind="recoverable-error" page title-id="agent-records-result" :title="readTitle" :cta-label="t.ui.reload" :cta-busy="reading" :cta-disabled="coolingDown && !reading" :cta-note="coolingDown && !reading && !denial ? t.ui.refreshFailed : undefined" @cta="retry" />
       <view v-else-if="!rows" class="records-loading" role="status" aria-busy="true"><text>{{ t.agent.loading }}</text></view>
       <EmptyState v-else-if="rows.length === 0" kind="empty-list" :title="c.recordsEmpty" />
       <CardStagger v-else class="records-content">

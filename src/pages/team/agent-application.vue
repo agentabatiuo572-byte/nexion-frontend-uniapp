@@ -2,7 +2,7 @@
   <AppChassis active="team">
     <view class="detail-page nx-viz-motion">
       <SubPageHeader :back="AMBASSADOR_ROUTES.records" :title="t.headerTitles.teamAgentApplication" />
-      <EmptyState v-if="readState === 'error' && !pack" kind="recoverable-error" page :title="readTitle" :cta-label="t.ui.reload" :cta-busy="reading" :cta-disabled="coolingDown" @cta="retry" />
+      <EmptyState v-if="readState === 'error' && !pack" kind="recoverable-error" page title-id="agent-application-result" :title="readTitle" :cta-label="t.ui.reload" :cta-busy="reading" :cta-disabled="coolingDown && !reading" :cta-note="coolingDown && !reading && !denial ? t.ui.refreshFailed : undefined" @cta="retry" />
       <view v-else-if="!pack || !row" class="detail-loading" role="status" aria-busy="true"><text>{{ t.agent.loading }}</text></view>
       <CardStagger v-else class="detail-content">
         <!-- Page focus: soft-glass hero with the status tag, the amount and the four-node progress. -->
@@ -156,7 +156,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -340,6 +340,12 @@ function releasePath(path: string) {
 }
 function closePreview() { if (previewSrc.value) releasePath(previewSrc.value); previewSrc.value = ""; previewFile.value = null; }
 useDialogA11y(computed(() => !!previewSrc.value), ".detail-preview", closePreview, true);
+// The preview withdrawn by a refused material read: focus lands on the page result that replaced the application, not on
+// the shared fallback heading (03 §3.5 模态焦点, R4).
+watch(() => !!previewSrc.value, (open, wasOpen) => {
+  if (open || !wasOpen || pack.value || !denial.value || typeof document === "undefined") return;
+  void nextTick(() => document.getElementById("agent-application-result")?.focus({ preventScroll: true }));
+});
 function cancelUpload() {
   uploadController?.abort(); uploadController = null;
   if (upload.value) releasePath(upload.value.path);
