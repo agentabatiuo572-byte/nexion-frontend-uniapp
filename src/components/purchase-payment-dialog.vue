@@ -274,7 +274,7 @@
            a sentence (the USDT amount is the exact transfer, same digits as the sheet's total); the instruction stays as one
            neutral note under them. -->
       <template v-if="reminderOpen">
-        <NxPayObject :name="s.summary" :image="s.image" :label="copy.total" :amount="s.quote?.totalUsdt ?? null" :currency="reminderBank ? 'USD' : 'USDT'" />
+        <NxPayObject :name="s.summary" :image="s.image" :label="copy.payable" :amount="s.quote?.totalUsdt ?? null" :currency="reminderBank ? 'USD' : 'USDT'" />
         <text class="pp-remind-note">{{ notice.body }}</text>
       </template>
       <!-- An open reminder whose quote refresh fails (review F04): the amount shown is the last confirmed one, and the

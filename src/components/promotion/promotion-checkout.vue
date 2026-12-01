@@ -1000,7 +1000,7 @@ async function pay(orderJustRead = false){
     const result=await checkPaymentEligibility(expectedOrder,entryCurrent);
     if(!entryCurrent())return;
     if(result?.ready&&canPay.value){
-      if(facts&&(!await confirmOrderTopupPayment(facts.amountDueUsdt,paymentDialogOwner,{name:expectedOrder.items?.map(item=>item.productName).join(', ')||t.value.store.coConfirmPurchase,image:expectedOrder.items?.[0]?.imageUrl??getProduct(expectedOrder.items?.[0]?.productNo??'')?.imageUrl})||!entryCurrent()))return;
+      if(facts&&(!await confirmOrderTopupPayment(facts.amountDueUsdt,paymentDialogOwner,{name:expectedOrder.items?.map(selectedItemName).join(' · ')||t.value.headerTitles.storeProduct,image:expectedOrder.items?.[0]?.imageUrl??getProduct(expectedOrder.items?.[0]?.productNo??'')?.imageUrl})||!entryCurrent()))return;
       paymentSheetOpen.value=true;void confirmPayment(facts);
     }
     else if(result?.blocked&&canCancel.value){
@@ -1565,7 +1565,7 @@ const footer = computed(() => {
   if (!order.value) return { amount, amountValue, currency, label: p.value.confirmOrder, disabled: rawAmount==null||!canCreate.value||leaving.value, action: createOrder,
     // A voucher read that failed or was refused says so; it is not a purchase-eligibility check (a2 V04).
     note: voucherQuoteBlocked.value && voucher.remoteStatus === 'error' ? voucher.remoteDenial
-        ? geoPolicyUserMessage(voucher.remoteDenial, t.value.geoPolicy) || t.value.voucher.deniedTitle : t.value.voucher.loadRetrying
+        ? geoPolicyUserMessage(voucher.remoteDenial, t.value.geoPolicy) || t.value.voucher.deniedNote : t.value.voucher.loadRetrying
       : quoteSourceDenied() ? geoPolicyUserMessage(quoteSource.value.cause, t.value.geoPolicy) || t.value.rewards.readDenied
       : checkoutQuoteBlockCopy(quoteBlock.value,t.value) };
   // Original order refunded, cancelled or expired: 再买一单 is the page's main action, so it sits in the bottom bar (04 §4.0)

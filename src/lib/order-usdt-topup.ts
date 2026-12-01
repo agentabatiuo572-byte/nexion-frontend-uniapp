@@ -2,6 +2,8 @@ import type { OrderTopupNetwork, OrderUsdtTopupRead } from '@/api/purchase-payme
 import { isApiRefusal } from '@/api/errors';
 import { getT } from '@/i18n/use-t';
 import { confirm } from '@/store/ui';
+import { useLocaleStore } from '@/store/locale';
+import { purchasePaymentCopy } from '@/lib/purchase-payment-copy';
 
 export function orderTopupPayable(read: OrderUsdtTopupRead, now = Date.now()): boolean {
   return read.payable && read.deadlineAt !== null && now < Date.parse(read.deadlineAt);
@@ -21,9 +23,9 @@ export function orderTopupHref(orderNo: string, network: OrderTopupNetwork, name
 /** The sufficient-balance confirm (03 §3.5, review F02): the order's object once and the amount on its own line. The
  *  object is display only and comes from the caller's order. */
 export function confirmOrderTopupPayment(amount: string, owner: string, object: { name: string; image?: string | null }): Promise<boolean> {
-  const { store, paymentPin } = getT();
+  const { store } = getT();
   return confirm({ title: store.coConfirmPurchase,
-    payment: { name: object.name, image: object.image ?? null, label: paymentPin.due, amount, currency: 'USDT', precision: 'full' },
+    payment: { name: object.name, image: object.image ?? null, label: purchasePaymentCopy(useLocaleStore().code).payable, amount, currency: 'USDT', precision: 'full' },
     confirmLabel: store.coConfirmPayment, cancelLabel: store.coCancel, owner });
 }
 
