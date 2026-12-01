@@ -4,7 +4,7 @@
     <view class="pb-6" style="color: var(--v5-ink)">
       <SubPageHeader back="/pages/team/team" :title="t.directReferral.title" :action-label="t.unilevel.howItWorksEntry" :action="openRules" plain />
       <view class="px-4" style="display: flex; flex-direction: column; gap: 16px">
-        <EmptyState v-if="remoteState === 'error'" kind="recoverable-error" page :title="updateRequired ? t.directReferral.updateRequired : t.network.projectionErrorTitle" :desc="updateRequired ? t.directReferral.updateHint : t.network.projectionErrorDesc" :cta-label="updateRequired ? t.network.retry : t.ui.reload" @cta="retryRemote" />
+        <EmptyState v-if="remoteState === 'error'" kind="recoverable-error" page :title="updateRequired ? t.directReferral.updateRequired : t.network.projectionErrorTitle" :desc="updateRequired ? undefined : t.network.projectionErrorDesc" :cta-label="updateRequired ? t.directReferral.refreshPage : t.ui.reload" @cta="updateRequired ? reloadPage() : retryRemote()" />
         <template v-else>
         <!-- 首次加载（03 §3.4）：合计卡和记录卡按真实尺寸的静止占位，不闪烁。 -->
         <view v-if="remoteState !== 'ready' && !remoteSnapshot" class="nx-unilevel-loading" role="status" aria-busy="true" :aria-label="t.network.projectionLoadingTitle">
@@ -137,6 +137,18 @@ const remoteState = ref<"loading" | "ready" | "error">("loading");
 const policyState = ref<"loading" | "ready" | "error">("loading");
 const remoteLoadMoreStatus = ref<"idle" | "loading" | "error">("idle");
 const updateRequired = ref(false);
+// Lite: a page older than the server's schema reloads itself once per session and build (sessionStorage, keyed by this
+// page and this chunk's hashed URL). The same result after that reload shows 页面有更新 with 刷新页面 instead.
+const schemaReloadKey = `uvel-schema-reload:pages/team/unilevel:${import.meta.url}`;
+function reloadPage() { window.location.reload(); }
+function reloadOnceForSchema(): boolean {
+  try {
+    if (sessionStorage.getItem(schemaReloadKey)) return false;
+    sessionStorage.setItem(schemaReloadKey, "1");
+  } catch { return false; } // No storage means no loop guard: the reload stays with the button.
+  reloadPage();
+  return true;
+}
 let remoteRequest = 0, mounted = true, querySnapshotAt: string | null = null;
 const remoteSessionReady = computed(() => accountSessionReady({
   remote: remoteApiEnabled, authenticated: auth.isAuthenticated, accountId: auth.accountId,
@@ -157,7 +169,7 @@ async function loadRemote() {
     && isCurrentAccountScope(accountScope) && isCurrentRuntimeRevision(runScope) && readLocale === locale.code && environmentCurrent();
   await Promise.all([
     readPage().then(snapshot => { if (current()) { querySnapshotAt = snapshot.snapshotAt; remoteSnapshot.value = snapshot; remoteState.value = "ready"; } })
-      .catch((error: unknown) => { if (current()) { remoteSnapshot.value = null; updateRequired.value = error instanceof Error && ["TEAM_SCHEMA_UPDATE_REQUIRED", "TEAM_SCHEMA_VERSION_UNSUPPORTED", "DIRECT_REFERRAL_SCHEMA_VERSION_UNSUPPORTED"].includes(error.message); remoteState.value = "error"; } }),
+      .catch((error: unknown) => { if (current()) { remoteSnapshot.value = null; updateRequired.value = error instanceof Error && ["TEAM_SCHEMA_UPDATE_REQUIRED", "TEAM_SCHEMA_VERSION_UNSUPPORTED", "DIRECT_REFERRAL_SCHEMA_VERSION_UNSUPPORTED"].includes(error.message); if (updateRequired.value && reloadOnceForSchema()) return; remoteState.value = "error"; } }),
     directApi.policy().then(snapshot => { if (current()) { policy.value = snapshot; policyState.value = "ready"; } })
       .catch(() => { if (current()) { policy.value = null; policyState.value = "error"; } }),
   ]);
