@@ -263,6 +263,11 @@ export function supportDemo(url,locale,state,request) {
       delete state.supportTransferSample;
       state.supportReadbackState='missing';
     }
+    // Leaving the BUG-864 sample drops its waiting support conversation; the linked one stays with the demo advisor.
+    if(scenario!=='unassigned-link'&&state.supportUnassignedLinkSample) {
+      state.supportConversations=state.supportConversations.filter(row=>row.conversation.conversationNo!==state.supportUnassignedLinkSample);
+      delete state.supportUnassignedLinkSample;
+    }
     const detail=state.supportConversations[0];
     // Transferred with no writable successor: the thread is read-only and the user starts a new conversation.
     if(scenario==='transferred-restart')detail.writeState={canReply:false,writableConversationNo:null};
@@ -372,6 +377,7 @@ export function supportDemo(url,locale,state,request) {
       const link={id:nextMessageId(),...agent,kind:'LINK',content:'打开链接',linkTarget:{type:'HOME',params:{}},targetAvailability:'AVAILABLE',createdAt:at(2)};
       const question={id:nextMessageId(),senderType:'user',content:text('充值还没到账，请帮我看一下。','My deposit has not arrived yet, please check.','Khoản nạp của tôi chưa về, vui lòng kiểm tra giúp.'),createdAt:at(5),receiptStatus:'sent'};
       const assignedId=nextConversationId(),waitingId=nextConversationId();
+      state.supportUnassignedLinkSample='DEMO-SUPPORT-'+waitingId;
       state.supportConversations=[
         {conversation:{id:assignedId,conversationNo:'DEMO-SUPPORT-'+assignedId,conversationType:'advisor',status:'OPEN',version:1,ownerAgentId:'1',ownerAgentName:'Demo support',
           unreadCount:1,lastMessage:link.content,lastMessageAt:link.createdAt,lastPublicMessageId:link.id},messages:[greeting,link],historyTruncated:false,nextCursor:null},
