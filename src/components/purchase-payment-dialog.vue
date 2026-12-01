@@ -65,7 +65,7 @@
             </view>
             <!-- The deposit policy read was refused (F05, R4): USDT stays listed but cannot be chosen, the refusal in its
                  description's place (03 §3.5 单选行); arrows and Tab skip it like any unchoosable row. -->
-            <view v-if="!usdtAvailable && networkPolicyDenied" class="pp-opt" role="radio" tabindex="-1" aria-checked="false" aria-disabled="true" aria-describedby="pp-usdt-denied">
+            <view v-if="!usdtAvailable && usdtRefusedOffered" class="pp-opt" role="radio" tabindex="-1" aria-checked="false" aria-disabled="true" aria-describedby="pp-usdt-denied">
               <view class="pp-opt__row">
                 <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M8 8h8" /><path d="M12 8v9" /><path d="M7.5 12c0 1 2 1.6 4.5 1.6s4.5-.6 4.5-1.6" /></svg></view>
                 <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.usdt }}</text><text id="pp-usdt-denied" class="pp-opt__h">{{ networkPolicyDeniedText }}</text></view>
@@ -167,7 +167,7 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
           <text>{{ fill(urgent ? (isBank ? copy.urgentBank : copy.urgent) : (isBank ? copy.payWithinBank : copy.payWithin), { t: clock(payLeft) }) }}</text>
         </view>
-        <text v-if="confirming && !trialReviewPending && !guidanceWithdrawn" class="pp-note" role="status">{{ copy.confirmWait }}</text>
+        <text v-if="confirming && !trialReviewPending && (guidanceAllowed || payLeft === 0)" class="pp-note" role="status">{{ copy.confirmWait }}</text>
         <text class="pp-hero__meta">{{ s.summary }}<template v-if="s.orderNo"> · {{ copy.orderNo }} <text class="pp-mono">{{ s.orderNo }}</text></template></text>
       </view>
 
@@ -475,8 +475,14 @@ const confirmWhy = computed(() => {
   if (s.pending || s.originalRecovery) return c.checkingOriginalPayment;
   const access = payment.confirmationAccess();
   if (access.status === 'denied') return geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
-  return access.status === 'ready' ? '' : c.retrying;
+  return access.status === 'transient' || access.status === 'limited' ? c.retrying : '';
 });
+// The refused USDT row only where USDT would otherwise be offered (display only; available() without the refusal): not a
+// wallet-only sheet, and the order's top-up route or the payment policy opens a USDT network.
+const usdtRefusedOffered = computed(() => networkPolicyDenied.value && !s.walletOnly
+  && (s.kind === 'ORDER_PAY' ? !!s.orderNo && s.orderPayUsdtRoute === 'WALLET_TOPUP'
+    : Object.keys(s.purchaseUsdtRoutes).length > 0
+      || (['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20', 'CREGIS_USDT_TRC20'] as const).some(method => s.policy?.[method] === true)));
 const walletEnough = computed(() => Number(s.amount) === 0 || balanceKnown.value && app.user.usdtBalance >= Number(s.amount));
 const shortfall = computed(() => balanceKnown.value && Number(s.amount) > 0 ? Math.max(0, Number(s.amount) - app.user.usdtBalance) : 0);
 const networks = computed(() => {
@@ -702,7 +708,9 @@ const guidanceWithdrawn = computed(() => {
   const policy = depositPolicy().access;
   if (!isBank.value && policy.status === 'denied')
     return { title: geoPolicyUserMessage(policy.cause, t.value.geoPolicy) || t.value.rewards.readDenied, body: '' };
-  return isBank.value ? { title: copy.value.bankPausedTitle, body: copy.value.bankPaused } : null;
+  // Paused only when this moment's facts are read and say so; while they are unread, failing or refused the page keeps its
+  // own check / refusal wording (intentAllowed follows the host's facts access).
+  return isBank.value && intentAllowed.value ? { title: copy.value.bankPausedTitle, body: copy.value.bankPaused } : null;
 });
 const conclusion = computed(() => networkPaused.value
   ? { title: fill(copy.value.networkPausedTitle, { network: networkName.value }), body: copy.value.networkPaused }
