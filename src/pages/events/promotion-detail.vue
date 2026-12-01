@@ -253,7 +253,9 @@
     <SharePosterSheet v-if="kind === 'referral'" :open="posterOpen" @close="closePoster" />
 
     <template #pageFixed>
-      <view v-if="bar" class="lp-bar nx-glass-bar" :class="{ 'lp-bar--wide': bar.wide }">
+      <view v-if="bar" class="lp-bar nx-glass-bar" :class="{ 'lp-bar--wide': bar.wide, 'lp-bar--note': ctaStale }">
+        <!-- The offer shown is the last confirmed one while a refresh fails: why the action is grey, above it (03 §3.1 底部操作栏). -->
+        <text v-if="ctaStale" id="lp-cta-why" class="nx-tray-note lp-bar__note" role="status">{{ staleNote }}</text>
         <view v-if="!bar.wide" class="lp-bar__info nx-tray-copy">
           <text v-if="bar.hint" class="lp-bar__hint">{{ bar.hint }}</text>
           <template v-else-if="barSummary">
@@ -263,7 +265,7 @@
           </template>
         </view>
         <!-- Offer actions keep the approved promotion action: brand fill or neutral glass with the shared glass rim. -->
-        <view class="promotion-action lp-cta" :class="bar.variant === 'primary' ? 'primary lp-cta--primary' : 'lp-cta--neutral'" role="button" :tabindex="bar.disabled ? -1 : 0" :aria-disabled="bar.disabled ? 'true' : 'false'" :aria-label="bar.label" @click="act" @keydown.enter.prevent="act" @keydown.space.prevent="act"><text>{{ bar.label }}</text></view>
+        <view class="promotion-action lp-cta" :class="bar.variant === 'primary' ? 'primary lp-cta--primary' : 'lp-cta--neutral'" role="button" :tabindex="bar.disabled || ctaWaiting ? -1 : 0" :aria-disabled="bar.disabled || ctaWaiting ? 'true' : 'false'" :aria-describedby="ctaStale ? 'lp-cta-why' : undefined" :aria-label="bar.label" @click="act" @keydown.enter.prevent="act" @keydown.space.prevent="act"><text>{{ bar.label }}</text></view>
       </view>
     </template>
   </AppChassis>
@@ -297,6 +299,8 @@ import { useT } from '@/i18n/use-t';
 import { fmt } from '@/i18n/format';
 import { formatGroupedAmount } from '@/lib/amount-display';
 import { landingCopy } from '@/i18n/promotion-landing';
+import { eventDetailCopy } from '@/i18n/event-detail';
+import { uiLocale } from '@/i18n';
 import { ambassadorCount } from '@/i18n/ambassador';
 import { navReplace, navTo, takeNavigationQuery } from '@/lib/route';
 import { displayDeadline, localized } from '@/lib/promotion-display';
@@ -619,6 +623,11 @@ watch(() => termsOpen.value || posterOpen.value, (open, wasOpen) => {
   if (open || !wasOpen || activity.value || !detailDenial.value || typeof document === 'undefined') return;
   void nextTick(() => document.getElementById('promotion-detail-result')?.focus({ preventScroll: true }));
 });
+// Display only: act() does nothing until the offer read is ready, so the action shows grey; after a failed refresh the
+// reason sits above it, while a running read only greys it (03 §3.1).
+const ctaWaiting = computed(() => status.value !== "ready" || reading.value);
+const ctaStale = computed(() => status.value === "error" && !reading.value && !!activity.value);
+const staleNote = computed(() => eventDetailCopy[uiLocale(locale.code)].staleNote);
 function act() {
   if (!bar.value || bar.value.disabled || status.value !== "ready" || reading.value) return;
   if (bar.value.share) { if (inviteReady.value) posterOpen.value = true; return; }
@@ -948,6 +957,8 @@ useAutoRecovery({
 .lp-cta--neutral.promotion-action { background: color-mix(in srgb, var(--v5-ink) 7%, transparent); }
 .lp-cta.promotion-action[aria-disabled=true], .lp-cta.promotion-action[aria-disabled=true]:active { transform: none; cursor: default; }
 .lp-bar--wide .lp-cta { flex: 1; }
+.lp-bar--note { flex-wrap: wrap; }
+.lp-bar--note > .lp-bar__note { flex: 0 0 100%; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .lp-cta--neutral.promotion-action { background: var(--v5-surface-2); }
   .lp-slab.nx-soft-glass { background: var(--v5-surface-2); }

@@ -67,6 +67,8 @@
 
         <view v-if="requirements.length && (editing || pack.materialRevision > 0)" class="detail-section">
           <view class="detail-section__head"><text class="detail-section__title">{{ c.materials }}</text><text class="detail-section__sub">{{ materialsSub }}</text></view>
+          <!-- Opening a file is held for its cooldown after a failed open: why 查看 is grey, above the files (03 §3.1 禁用原因). -->
+          <text v-if="previewCooling" id="detail-preview-why" class="detail-file-hint detail-preview-why" role="status">{{ c.previewLater }}</text>
           <view class="detail-card">
             <view v-for="requirement in requirements" :key="requirement.kind" class="detail-req">
               <view class="detail-req__head">
@@ -81,7 +83,7 @@
                 <svg v-if="file.contentType === 'application/pdf'" class="detail-file__icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /></svg>
                 <svg v-else class="detail-file__icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" /></svg>
                 <view class="detail-file__text"><text class="detail-file__name">{{ file.name }}</text><text class="detail-file__size">{{ fileSize(file.sizeBytes) }}</text></view>
-                <view class="detail-file__action" role="button" :tabindex="previewBusy ? -1 : 0" :aria-disabled="previewBusy" @click="viewFile(file)" @keydown.enter.prevent="viewFile(file)" @keydown.space.prevent="viewFile(file)"><text>{{ c.view }}</text></view>
+                <view class="detail-file__action" role="button" :tabindex="previewBusy || previewCooling ? -1 : 0" :aria-disabled="previewBusy || previewCooling" :aria-describedby="previewCooling ? 'detail-preview-why' : undefined" @click="viewFile(file)" @keydown.enter.prevent="viewFile(file)" @keydown.space.prevent="viewFile(file)"><text>{{ c.view }}</text></view>
                 <view v-if="editing" class="detail-file__remove" role="button" :tabindex="busy ? -1 : 0" :aria-disabled="busy" :aria-label="fmt(c.remove, { name: file.name })" @click="removeFile(file.fileId)" @keydown.enter.prevent="removeFile(file.fileId)" @keydown.space.prevent="removeFile(file.fileId)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></view>
               </view>
               <view v-if="editing && upload && upload.kind === requirement.kind" class="detail-file" :class="{ 'detail-file--failed': upload.state === 'failed' }" role="status">
@@ -128,6 +130,9 @@
     <template #pageFixed>
       <AmbassadorActionBar v-if="pack && row && editing">
         <text v-if="submitError" class="amb-bar__why nx-tray-note detail-bar-error" role="alert">{{ submitError }}</text>
+        <!-- A refresh failed after the materials were shown: why 提交材料 is grey, above it (03 §3.1 底部操作栏); a read
+             that is still running only greys it. -->
+        <text v-else-if="readState === 'error' && !reading && !denial" class="amb-bar__why nx-tray-note" role="status">{{ c.materialsUnconfirmed }}</text>
         <text v-else-if="submitBlocker || pack.materialRevision > 0" class="amb-bar__why nx-tray-note">{{ submitBlocker || c.resubmitHint }}</text>
         <view class="amb-bar__row">
           <NxButton v-if="editedBeyondCategory || editRequested" variant="secondary" :label="c.discard" :disabled="saving || picking || !!pendingSubmission" @click="discardChanges" />
@@ -633,6 +638,8 @@ async function save() {
   } finally { if (current()) saving.value = false; }
 }
 let fileRetryAt = 0;
+// Display only: viewFile() returns inside this cooldown, so 查看 shows grey with its reason.
+const previewCooling = computed(() => { void now.value; return Date.now() < fileRetryAt; });
 async function viewFile(file: AmbassadorMaterialAttachment) {
   const id = applicationId.value;
   if (!visible || denial.value || previewBusy.value || id === null || Date.now() < fileRetryAt) return;
@@ -802,6 +809,7 @@ const { retry: recoverStatus } = useAutoRecovery({
 .detail-file__remove { display: grid; place-items: center; flex: none; width: 44px; height: 44px; color: var(--v5-ink-3); cursor: pointer; }
 .detail-file__action[aria-disabled="true"], .detail-file__remove[aria-disabled="true"] { opacity: .5; cursor: default; }
 /* Why the add buttons are dimmed while a failed upload is listed (design system 03 §3.4). */
+.detail-preview-why { margin: 0 var(--v5-space-4) var(--v5-space-2); }
 .detail-file-hint { display: block; margin-top: var(--v5-space-1); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); }
 .detail-add { display: flex; align-items: center; justify-content: center; gap: var(--v5-space-2); width: 100%; min-height: 44px; margin-top: var(--v5-space-2); box-sizing: border-box; border-radius: var(--v5-radius-s); border: 1.5px dashed color-mix(in srgb, var(--v5-ink) 18%, transparent); font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); color: var(--v5-ink-2); cursor: pointer; }
 .detail-add[aria-disabled="true"] { opacity: .5; cursor: default; }

@@ -50,11 +50,11 @@
 
       <!-- ACTION row -->
       <view v-if="ev.runtimeSource === 'remote' && ev.kind !== 'wheel'" class="mt-3 w-full rounded-full flex items-center justify-center" :style="softTintBtnStyle" role="link" tabindex="0" @click="openDetails" @keydown.enter.prevent="openDetails"><text class="nx-after-chevron" style="font-size:13px;font-weight:600">{{ t.events.action.viewDetails }}</text></view>
-      <view v-else-if="showClaim" class="mt-3 w-full rounded-full flex items-center justify-center active:scale-[0.98] transition-transform" :style="claimBtnStyle" role="button" :tabindex="busy ? -1 : 0" :aria-disabled="busy" :aria-label="claimLabel" @click="emitUnlessBusy('claim')">
+      <view v-else-if="showClaim" class="mt-3 w-full rounded-full flex items-center justify-center active:scale-[0.98] transition-transform" :style="claimBtnStyle" :class="{ 'events-card__action--blocked': blocked }" role="button" :tabindex="busy || blocked ? -1 : 0" :aria-disabled="busy || blocked" :aria-describedby="blockedReason ? blockedReasonId : undefined" :aria-label="claimLabel" @click="emitUnlessBusy('claim')">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--v5-on-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 6px; pointer-events: none"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.287 1.288L3 12l5.8 1.9a2 2 0 0 1 1.288 1.287L12 21l1.9-5.8a2 2 0 0 1 1.287-1.288L21 12l-5.8-1.9a2 2 0 0 1-1.288-1.287z" /></svg>
         <text style="font-size: 13px; font-weight: 600; color: var(--v5-on-brand); pointer-events: none">{{ claimLabel }}</text>
       </view>
-      <view v-else-if="showJoinAction" class="mt-3 w-full rounded-full flex items-center justify-center active:scale-[0.98] transition-transform" :style="softTintBtnStyle" role="button" :tabindex="busy ? -1 : 0" :aria-disabled="busy" :aria-label="ev.ctaLabel ?? t.events.joinCta" @click="emitUnlessBusy('join')">
+      <view v-else-if="showJoinAction" class="mt-3 w-full rounded-full flex items-center justify-center active:scale-[0.98] transition-transform" :style="softTintBtnStyle" :class="{ 'events-card__action--blocked': blocked }" role="button" :tabindex="busy || blocked ? -1 : 0" :aria-disabled="busy || blocked" :aria-describedby="blockedReason ? blockedReasonId : undefined" :aria-label="ev.ctaLabel ?? t.events.joinCta" @click="emitUnlessBusy('join')">
         <text style="font-size: 13px; font-weight: 600">{{ ev.ctaLabel ?? t.events.joinCta }}</text>
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-left: 4px"><path d="m9 18 6-6-6-6" /></svg>
       </view>
@@ -71,10 +71,12 @@
         <text style="font-size: var(--ui-type-list-subtitle); font-weight: 500; color: var(--v5-ink-2)">{{ t.events.viewProgress }}</text>
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-left: 4px"><path d="m9 18 6-6-6-6" /></svg>
       </view>
-      <view v-else-if="showDecorativeAction" class="mt-3 w-full rounded-full flex items-center justify-center active:scale-[0.98] transition-transform" :style="softTintBtnStyle" role="button" tabindex="0" :aria-label="ev.ctaLabel" @click="onDecorativeCta"  @keydown.enter.prevent="onDecorativeCta" @keydown.space.prevent="onDecorativeCta">
+      <view v-else-if="showDecorativeAction" class="mt-3 w-full rounded-full flex items-center justify-center active:scale-[0.98] transition-transform" :style="softTintBtnStyle" :class="{ 'events-card__action--blocked': blocked }" role="button" :tabindex="blocked ? -1 : 0" :aria-disabled="blocked" :aria-describedby="blockedReason ? blockedReasonId : undefined" :aria-label="ev.ctaLabel" @click="onDecorativeCta"  @keydown.enter.prevent="onDecorativeCta" @keydown.space.prevent="onDecorativeCta">
         <text style="font-size: 13px; font-weight: 600">{{ ev.ctaLabel }}</text>
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-left: 4px"><path d="m9 18 6-6-6-6" /></svg>
       </view>
+      <!-- The list behind these actions failed to refresh: why they are grey, one line under them (03 §3.1 禁用原因). -->
+      <text v-if="blockedReason && (showClaim || showJoinAction || showDecorativeAction) && !(ev.runtimeSource === 'remote' && ev.kind !== 'wheel')" :id="blockedReasonId" class="events-card__blocked-reason" role="status">{{ blockedReason }}</text>
     </view>
   </view>
 </template>
@@ -94,7 +96,10 @@ import { eventOpenTarget, shouldShowDecorativeAction, shouldShowJoinedProgressAc
 
 type EnrichedEvent = NexEvent & { _trackable: boolean; _done: boolean; _claimed: boolean };
 
-const props = withDefaults(defineProps<{ ev: EnrichedEvent; rewardNex: number; busy?: boolean }>(), { busy: false });
+// blocked: the page's list read is running or failed, so the page does not act on the card's actions; blockedReason
+// says why when it failed (a running read only greys them, 03 §3.1).
+const props = withDefaults(defineProps<{ ev: EnrichedEvent; rewardNex: number; busy?: boolean; blocked?: boolean; blockedReason?: string }>(), { busy: false, blocked: false, blockedReason: "" });
+const blockedReasonId = computed(() => `events-card-why-${props.ev.id}`);
 const rewardColor = computed(() => /\b(?:UVT|NEX)\b/i.test(props.ev.reward) ? 'var(--v5-nex)' : 'var(--v5-brand)');
 const emit = defineEmits<{ (e: "join"): void; (e: "claim"): void; (e: "cta"): void }>();
 
@@ -254,3 +259,11 @@ const claimedUseBtnStyle = computed<CSSProperties>(() => ({
 
 
 </script>
+
+<style scoped>
+/* Grey while the page's list read runs or failed (03 §3.1 禁用 50%); the reason sits under the action in the description
+   role, auxiliary ink. */
+.events-card__action--blocked { opacity: .5; cursor: default; }
+.events-card__action--blocked:active { transform: none; }
+.events-card__blocked-reason { display: block; margin-top: 6px; text-align: center; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+</style>
