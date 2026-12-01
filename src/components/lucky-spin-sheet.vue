@@ -75,7 +75,8 @@
         <view v-else-if="spin.remoteLoading && !spin.remoteError && spin.phase === 'idle'" class="lss-nospin" role="status">
           <text class="lss-nospin-title">{{ statusCopy.loading }}</text>
         </view>
-        <view v-else-if="spin.remoteError && spin.phase === 'idle'" class="lss-nospin"><text class="lss-nospin-title">{{ spinReadMessage }}</text></view>
+        <!-- A refused read is a result in place with its next step (R4): the line, then 联系客服 ›. -->
+        <view v-else-if="spin.remoteError && spin.phase === 'idle'" class="lss-nospin" role="status"><text class="lss-nospin-title">{{ spinReadMessage }}</text><NxButton v-if="spin.readDenial" class="lss-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" /></view>
         <view v-else-if="spin.remoteEnded" class="lss-nospin">
           <text class="lss-nospin-title">{{ t.events.chip.ended }}</text>
           <text v-if="historyRows.length === 0" class="lss-nospin-hint">{{ statusCopy.noHistory }}</text>
@@ -157,6 +158,7 @@ import { formatDisplayDateTime } from "@/lib/display-date";
 import { platformDisplayText } from "@/lib/brand-copy";
 
 import { navTo } from "@/lib/route";
+import NxButton from "@/components/ui/nx-button.vue";
 import { computed, ref, onUnmounted, watch, type CSSProperties } from "vue";
 
 import { useLuckySpin, SPIN_PRIZES, type SpinPrize } from "@/store/lucky-spin";
@@ -190,6 +192,7 @@ useAutoRecovery({
 });
 const app = useApp();
 const t = useT();
+function openSupport() { spin.closeSheet(); navTo("/pages/me/support"); }
 const spinReadMessage = computed(() => spin.readDenial
   ? geoPolicyUserMessage(spin.readDenial, t.value.geoPolicy) || t.value.rewards.readDenied : "—");
 const locale = useLocaleStore();
@@ -829,6 +832,7 @@ useDialogA11y(computed(() => spin.open), ".lss-root", onBackdrop);
 }
 
 /* no-spins state */
+.lss-support { margin-top: 4px; }
 .lss-nospin {
   border-radius: 16px;
   padding: 16px;

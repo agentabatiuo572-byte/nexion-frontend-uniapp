@@ -5,12 +5,14 @@
     <!-- Embedded in the reward records the list is one block: a failed first read shows the unknown placeholder and
          recovers on its own (03 §3.5.2). On its own page it is the whole page and keeps the one 重新加载. -->
     <view v-if="embedded && error && !rewards.length" class="promotion-flat"><text>—</text></view>
-    <EmptyState v-else-if="error && !rewards.length" kind="recoverable-error" page :title="t.promotion.error" :cta-label="t.ui.reload" :cta-busy="loading" :cta-disabled="coolingDown" @cta="load(true)" />
+    <EmptyState v-else-if="error && !rewards.length" kind="recoverable-error" page title-id="promotion-rewards-result" :title="t.promotion.error" :cta-label="t.ui.reload" :cta-busy="loading" :cta-disabled="coolingDown && !loading" :cta-note="coolingDown && !loading ? t.ui.refreshFailed : undefined" @cta="load(true)" />
     <view v-else-if="sessionReady && !loading && !rewards.length && !error" class="promotion-flat">
       <text class="promotion-title">{{ t.promotion.emptyRewards }}</text>
       <text class="promotion-copy">{{ t.promotion.emptyNote }}</text>
       <PromotionAction role="button" tabindex="0" @click="navTo('/store')" @keydown.enter.prevent="navTo('/store')" @keydown.space.prevent="navTo('/store')"><text>{{ t.promotion.buyMore }}</text></PromotionAction>
     </view>
+    <!-- A refresh failed after the rewards were confirmed: the amounts stay with one warning line, no button (03 §3.4, R2/R3). -->
+    <view v-if="rewards.length && error" class="promotion-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
     <view v-if="rewards.length" class="promotion-reward-rows"><RewardRows :rewards="rewards" /></view>
     <PromotionAction v-if="hasMore" role="button" tabindex="0" :aria-disabled="loading" @click="load(false)" @keydown.enter.prevent="load(false)" @keydown.space.prevent="load(false)"><text>{{ t.promotion.more }}</text></PromotionAction>
     <NxSheet :open="stateSheetOpen" :title="t.promotion.allStates" @close="closeStateSheet">
@@ -136,6 +138,8 @@ onBeforeUnmount(() => { visible = false; clearRead(); });
 
 <style src="./promotion.css"></style>
 <style scoped>
+.promotion-retained { display: flex; align-items: flex-start; gap: 8px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.promotion-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .reward-state-options { display:flex; flex-direction:column; }
 .reward-state-option { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px; padding:10px 0; box-sizing:border-box; border-bottom:1px solid var(--v5-border); color:var(--v5-ink-2); font:500 14px/20px var(--font-v5); cursor:pointer; }
 .reward-state-option:last-child { border-bottom:0; }

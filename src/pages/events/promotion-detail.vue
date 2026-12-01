@@ -12,7 +12,7 @@
         <template #actionIcon><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-2)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z" /><path d="M14 3.5V8h4M9.5 12h5M9.5 15.5h5" /></svg></template>
       </SubPageHeader>
 
-      <EmptyState v-if="!activity && status === 'error'" kind="recoverable-error" page :title="promotionReadError" :desc="detailDenial ? undefined : c.loadErrorNote" :cta-label="t.ui.reload" :cta-busy="reading" :cta-disabled="detailCoolingDown" @cta="retry" />
+      <EmptyState v-if="!activity && status === 'error'" kind="recoverable-error" page title-id="promotion-detail-result" :title="promotionReadError" :cta-label="t.ui.reload" :cta-busy="reading" :cta-disabled="detailCoolingDown && !reading" :cta-note="detailCoolingDown && !reading && !detailDenial ? t.ui.refreshFailed : undefined" @cta="retry" />
       <view v-else-if="!activity" class="lp-body" role="status" aria-busy="true" :aria-label="t.promotion.loading">
         <view class="lp-tags"><view class="lp-skel lp-skel--tag" /><view class="lp-skel lp-skel--chip" /></view>
         <view class="lp-skel lp-skel--title" />
@@ -26,6 +26,8 @@
         </view>
         <text class="lp-title lp-rise lp-d1">{{ localized(activity.title, locale.code) }}</text>
         <text v-if="!stateView" class="lp-subtitle lp-rise lp-d1">{{ subtitle }}</text>
+        <!-- A refresh failed after the offer was confirmed: its amounts stay with one warning line, no button (03 §3.4, R2/R3). -->
+        <view v-if="status === 'error'" class="lp-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
 
         <!-- Purchase gift: the purchased model leads, the gift follows (04.2). -->
         <template v-if="kind === 'gift' && stage">
@@ -270,7 +272,7 @@
 <script setup lang="ts">
 import EmptyState from "@/components/empty-state.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { onHide, onLoad, onShow } from '@dcloudio/uni-app';
 import AppChassis from '@/components/app-chassis.vue';
 import SubPageHeader from '@/components/sub-page-header.vue';
@@ -611,6 +613,12 @@ function scrollToDevices() {
 }
 // Back from the poster (saved, copied or shared), the progress is read again.
 function closePoster() { posterOpen.value = false; void loadReferral(); }
+// Terms or poster withdrawn by a refused read: focus lands on the page result that replaced the offer, not on the
+// shared fallback heading (03 §3.5 模态焦点, R4).
+watch(() => termsOpen.value || posterOpen.value, (open, wasOpen) => {
+  if (open || !wasOpen || activity.value || !detailDenial.value || typeof document === 'undefined') return;
+  void nextTick(() => document.getElementById('promotion-detail-result')?.focus({ preventScroll: true }));
+});
 function act() {
   if (!bar.value || bar.value.disabled || status.value !== "ready" || reading.value) return;
   if (bar.value.share) { if (inviteReady.value) posterOpen.value = true; return; }
@@ -716,6 +724,8 @@ useAutoRecovery({
 
 <style src="../../components/promotion/promotion.css"></style>
 <style scoped>
+.lp-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.lp-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 /* Theme strengths from the P-58 boards: ambient light and the stage floor. */
 .lp { --lp-glow: 12%; --lp-sky: 16%; --lp-teal: 16%; --lp-floor: 6%; position: relative; overflow-x: clip; color: var(--v5-ink); }
 :global([data-theme="light"] .lp) { --lp-glow: 10%; --lp-sky: 14%; --lp-teal: 16%; --lp-floor: 10%; }
