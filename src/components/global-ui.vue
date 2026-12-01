@@ -24,6 +24,9 @@
       </view>
       <text class="nx-modal__title">{{ topConfirm.title }}</text>
       <text v-if="topConfirm.message" class="nx-modal__msg">{{ topConfirm.message }}</text>
+      <!-- Pending payment (03 §3.5): the object and the amount on its own line replace the sentence. -->
+      <NxPayObject v-if="topConfirm.payment" :name="topConfirm.payment.name" :image="topConfirm.payment.image" :label="topConfirm.payment.label"
+        :amount="topConfirm.payment.amount" :currency="topConfirm.payment.currency" :precision="topConfirm.payment.precision" />
       <!-- Detail layout (e.g. withdrawal): a recessed list of what will happen, the last row the amount received. With rules,
            rows and rules share one scrolling region; without them the wrapper adds nothing. -->
       <!-- With rules the scrolling body is also a keyboard stop (03 §3.5), so arrows and PageDown read it to the end. -->
@@ -91,6 +94,7 @@ import { useVisiblePageRoute } from "@/composables/use-visible-page-route";
 import { computed } from "vue";
 import ToastHost from "@/components/toast-host.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
+import NxPayObject from "@/components/ui/nx-pay-object.vue";
 import NxRulesList from "@/components/ui/nx-rules-list.vue";
 import { useUI } from "@/store/ui";
 import { useT } from "@/i18n/use-t";

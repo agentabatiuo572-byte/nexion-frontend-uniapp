@@ -62,6 +62,8 @@
         </LoopScope>
       </view>
       <FleetStage />
+      <!-- A refused trial state read (R4, review T04): the result under the fleet, where the trial chip and stage would be. -->
+      <TrialStateDenied v-if="trialStateReadDenial" class="mx-4 earn-trial-denied" :cause="trialStateReadDenial" />
       <DeviceSlotReplacementStatus class="mx-4 earn-replacement" />
 
       <EarningsLedgerCard class="mx-4 earn-block" />
@@ -101,6 +103,7 @@ import CapacityExplainerSheet from "@/components/earn/capacity-explainer-sheet.v
 import EarnHeroTile from "@/components/earn/earn-hero-tile.vue";
 
 import FleetStage from "@/components/earn/fleet-stage.vue";
+import TrialStateDenied from "@/components/trial/trial-state-denied.vue";
 import DeviceSlotReplacementStatus from "@/components/me/device-slot-replacement-status.vue";
 import SlotRing from "@/components/slot-ring.vue";
 import LoopScope from "@/components/loop-scope.vue";

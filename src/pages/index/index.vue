@@ -14,6 +14,8 @@
       </view>
       <!-- #endif -->
       <HomeBenefits />
+      <!-- A refused trial state read (R4, review T04): the result where the trial's card would be, not a silent gap. -->
+      <TrialStateDenied v-if="trialStateReadDenial" class="mx-4" :cause="trialStateReadDenial" />
       <HomeActionList ref="homeActions" />
       <MyFleetSection />
       <PromotionEntry v-if="homePromotions.length" mode="home" :activities="homePromotions" />
@@ -39,6 +41,7 @@ import HomeActionList from '@/components/home/action-list.vue';
 import MyFleetSection from '@/components/home/my-fleet-section.vue';
 import PromotionEntry from '@/components/promotion/promotion-entry.vue';
 import HomeBenefits from '@/components/home/home-benefits.vue';
+import TrialStateDenied from '@/components/trial/trial-state-denied.vue';
 import LiveFeedCard from '@/components/home/live-feed-card.vue';
 import OnGridSection from '@/components/home/on-grid-section.vue';
 import DoTheMathCard from '@/components/home/do-the-math-card.vue';

@@ -1367,7 +1367,8 @@ async function requestPendingPayment(confirmedRead: false | (() => boolean) = fa
       return;
     }
     if (facts) {
-      const confirmed = await confirmOrderTopupPayment(facts.amountDueUsdt, topupConfirmOwner);
+      const confirmed = await confirmOrderTopupPayment(facts.amountDueUsdt, topupConfirmOwner,
+        { name: original.productName ?? t.value.store.coConfirmPurchase, image: heroImage.value });
       if (!current()) return;
       autoPayRequested.value = false;
       if (!confirmed) return;

@@ -1,8 +1,6 @@
 import type { OrderTopupNetwork, OrderUsdtTopupRead } from '@/api/purchase-payment-api';
 import { isApiRefusal } from '@/api/errors';
-import { formatGroupedAmount } from '@/lib/amount-display';
 import { getT } from '@/i18n/use-t';
-import { fmt } from '@/i18n/format';
 import { confirm } from '@/store/ui';
 
 export function orderTopupPayable(read: OrderUsdtTopupRead, now = Date.now()): boolean {
@@ -20,10 +18,12 @@ export function orderTopupHref(orderNo: string, network: OrderTopupNetwork, name
   return `/pages/me/wallet-topup?${new URLSearchParams({ orderNo, network, name })}`;
 }
 
-export function confirmOrderTopupPayment(amount: string, owner: string): Promise<boolean> {
-  const { store } = getT();
+/** The sufficient-balance confirm (03 §3.5, review F02): the order's object once and the amount on its own line. The
+ *  object is display only and comes from the caller's order. */
+export function confirmOrderTopupPayment(amount: string, owner: string, object: { name: string; image?: string | null }): Promise<boolean> {
+  const { store, paymentPin } = getT();
   return confirm({ title: store.coConfirmPurchase,
-    message: fmt(store.coConfirmPurchaseMessage, { amount: formatGroupedAmount(amount, 'full') }),
+    payment: { name: object.name, image: object.image ?? null, label: paymentPin.due, amount, currency: 'USDT', precision: 'full' },
     confirmLabel: store.coConfirmPayment, cancelLabel: store.coCancel, owner });
 }
 

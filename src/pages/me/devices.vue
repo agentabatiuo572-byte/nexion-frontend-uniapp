@@ -72,6 +72,8 @@
       <view v-if="inventoryReady" class="mx-4">
         <!-- 空库存:《06》no-owned-asset 插画 + 引导(只在库存读完后出现,加载中不冒充空态)。
              「去商店」主按钮常驻底部固定栏,这里不再给第二个同义 CTA。 -->
+        <!-- A refused trial state read (R4, review T04): the result where the trial row would be, above the list. -->
+        <TrialStateDenied v-if="trialStateReadDenial" class="device-trial-denied" :cause="trialStateReadDenial" />
         <EmptyState v-if="inventoryEmpty" kind="no-owned-asset" compact :title="t.empty.devicesTitle" :desc="t.empty.devicesDesc" />
         <!-- Trial and activated devices share one list; the count describes rows, not capacity. -->
         <view v-if="activeDevices.length > 0 || trialListed" class="device-inventory-section" data-inventory-section="devices">
@@ -291,6 +293,7 @@ import DeviceArt from "@/components/device-art.vue";
 import EmptyState from "@/components/empty-state.vue";
 import DeviceDeactivateSheet from "@/components/me/device-deactivate-sheet.vue";
 import TrialDeviceRow from "@/components/trial-device-row.vue";
+import TrialStateDenied from "@/components/trial/trial-state-denied.vue";
 import { useTrialPresentation, useTrialStatePermissionRecovery } from "@/composables/use-trial-presentation";
 import { useTrialPurchaseConfirmation } from "@/composables/use-trial-credit-option";
 import { trialExternalPaymentActive } from "@/store/purchase-payment";

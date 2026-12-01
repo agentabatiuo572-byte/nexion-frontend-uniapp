@@ -44,8 +44,8 @@
           <view class="pp-opts" role="radiogroup" :aria-label="copy.methodLabel" @keydown.down.prevent="moveFocus(1)" @keydown.right.prevent="moveFocus(1)" @keydown.up.prevent="moveFocus(-1)" @keydown.left.prevent="moveFocus(-1)">
             <!-- The card keeps its look; the radio is the row inside it, and 「还差 X · 去充值」 is the radio's sibling with its
                  own focus and 44px target, so activating it never selects the wallet (03 §3.5 单选行). -->
-            <view class="pp-opt" :class="{ on: s.method === 'WALLET' }" @click="payment.choose('WALLET')">
-              <view class="pp-opt__row" role="radio" :tabindex="s.method === 'WALLET' ? 0 : -1" :aria-checked="s.method === 'WALLET'" :aria-disabled="!walletAllowed" @keydown.enter.prevent="payment.choose('WALLET')">
+            <view class="pp-opt" :class="{ on: s.method === 'WALLET' && walletAllowed }" @click="payment.choose('WALLET')">
+              <view class="pp-opt__row" role="radio" :tabindex="methodTabStop === 'WALLET' ? 0 : -1" :aria-checked="s.method === 'WALLET' && walletAllowed" :aria-disabled="!walletAllowed" @keydown.enter.prevent="payment.choose('WALLET')" @keydown.space.prevent="payment.choose('WALLET')">
                 <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /></svg></view>
                 <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.wallet }}</text><text class="pp-opt__h">{{ !balanceKnown ? (payment.available('HDPAY_BANK') || usdtAvailable ? copy.walletUnavailable : copy.walletUnread) : app.user.usdtBalance < 0 ? fill(copy.walletDebt, { amt: walletAmount(-app.user.usdtBalance) }) : fill(copy.walletAvailable, { amt: walletAmount(app.user.usdtBalance) }) }}</text></view>
                 <view class="pp-radio" aria-hidden="true" />
@@ -56,14 +56,14 @@
               </view>
             </view>
             <!-- Unconfigured channels are hidden, never shown as unavailable. -->
-            <view v-if="payment.available('HDPAY_BANK')" class="pp-opt" role="radio" :tabindex="s.method === 'HDPAY_BANK' ? 0 : -1" aria-checked="false" :aria-disabled="!payment.canOperate('quote', 'HDPAY_BANK')" @click="payment.choose('HDPAY_BANK')" @keydown.enter.prevent="payment.choose('HDPAY_BANK')">
+            <view v-if="payment.available('HDPAY_BANK')" class="pp-opt" role="radio" :tabindex="methodTabStop === 'HDPAY_BANK' ? 0 : -1" aria-checked="false" :aria-disabled="!payment.canOperate('quote', 'HDPAY_BANK')" @click="payment.choose('HDPAY_BANK')" @keydown.enter.prevent="payment.choose('HDPAY_BANK')" @keydown.space.prevent="payment.choose('HDPAY_BANK')">
               <view class="pp-opt__row">
                 <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2" /><path d="M2 10h20" /></svg></view>
                 <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.bank }}</text><text class="pp-opt__h">{{ copy.bankHint }}</text></view>
                 <view class="pp-radio" aria-hidden="true" />
               </view>
             </view>
-            <view v-if="usdtAvailable" class="pp-opt" role="radio" :tabindex="s.method !== 'WALLET' && s.method !== 'HDPAY_BANK' ? 0 : -1" aria-checked="false" @click="payment.choose('USDT')" @keydown.enter.prevent="payment.choose('USDT')">
+            <view v-if="usdtAvailable" class="pp-opt" role="radio" :tabindex="methodTabStop === 'USDT' ? 0 : -1" aria-checked="false" @click="payment.choose('USDT')" @keydown.enter.prevent="payment.choose('USDT')" @keydown.space.prevent="payment.choose('USDT')">
               <view class="pp-opt__row">
                 <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M8 8h8" /><path d="M12 8v9" /><path d="M7.5 12c0 1 2 1.6 4.5 1.6s4.5-.6 4.5-1.6" /></svg></view>
                 <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.usdt }}</text><text class="pp-opt__h">{{ topupRouted ? copy.usdtHintTopup : copy.usdtHint }}</text></view>
@@ -243,8 +243,22 @@
     </view>
   </view>
 
-  <NxNoticeDialog v-if="active && s.open && notice && !acknowledgementOnly" :open="true" :title="notice.title" :body="notice.body" :primary="notice.primary" :secondary="notice.secondary"
-    :icon="notice.icon" :tone="notice.tone" :busy="s.busy" @primary="notice.onPrimary" @secondary="notice.onSecondary" />
+  <NxNoticeDialog v-if="active && s.open && notice && !acknowledgementOnly" :open="true" :title="notice.title" :body="reminderBank ? undefined : notice.body" :primary="notice.primary" :secondary="notice.secondary"
+    :icon="notice.icon" :tone="notice.tone" :busy="s.busy || reminderReading" :secondary-while-busy="reminderReading && !s.busy" :disabled="reminderBlocked"
+    :primary-describedby="reminderWait ? 'pp-remind-wait' : undefined" @primary="notice.onPrimary" @secondary="notice.onSecondary">
+    <template v-if="s.notice === 'reminder'">
+      <!-- The bank payment being confirmed (03 §3.5, review I04): the object once and its own amount line instead of a
+           sentence; the payment-page instruction stays as one neutral line under them. -->
+      <template v-if="reminderBank">
+        <NxPayObject :name="s.summary" :image="s.image" :label="copy.total" :amount="s.quote?.totalUsdt ?? null" currency="USD" />
+        <text class="pp-remind-note">{{ notice.body }}</text>
+      </template>
+      <!-- An open reminder whose quote refresh fails (review F04): the amount shown is the last confirmed one, and the
+           primary waits for a fresh quote, saying why (03 §3.1, §3.4). -->
+      <view v-if="reminderRetained" class="pp-remind-line pp-remind-line--retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
+      <text v-if="reminderWait" id="pp-remind-wait" class="pp-remind-line" role="status">{{ reminderWait }}</text>
+    </template>
+  </NxNoticeDialog>
 </template>
 <script setup lang="ts">
 import { useDepositPolicyRecovery } from "@/lib/usdt-address-access";
@@ -256,6 +270,7 @@ import { CHASSIS_QUERY_SCOPE } from '@/composables/use-loops-in-view';
 import { useStickyCTA, type StickyCTAPayload } from '@/store/sticky-cta-bar';
 import NxButton from '@/components/ui/nx-button.vue';
 import NxNoticeDialog from '@/components/ui/nx-notice-dialog.vue';
+import NxPayObject from '@/components/ui/nx-pay-object.vue';
 import NxResultHead from '@/components/ui/nx-result-head.vue';
 import NxTag from '@/components/ui/nx-tag.vue';
 import NxCodeValue from '@/components/ui/nx-code-value.vue';
@@ -414,6 +429,15 @@ const balanceKnown = computed(() => Number.isFinite(app.user.usdtBalance) && app
 const walletAllowed = computed(() => payment.canOperate('method', 'WALLET'));
 const topupBlocked = computed(() => !payment.canOperate('topup'));
 const intentAllowed = computed(() => payment.canOperate('intent'));
+// 03 §3.5 单选行 (review F10): a row that cannot be chosen is never shown checked and is no Tab stop; the group's one Tab
+// stop is the checked row that can be chosen, else the first row that can.
+const bankChoosable = computed(() => payment.available('HDPAY_BANK') && payment.canOperate('quote', 'HDPAY_BANK'));
+const methodTabStop = computed(() => {
+  if (s.method === 'WALLET' && walletAllowed.value) return 'WALLET';
+  if (s.method === 'HDPAY_BANK' && bankChoosable.value) return 'HDPAY_BANK';
+  if (s.method !== 'WALLET' && s.method !== 'HDPAY_BANK' && usdtAvailable.value) return 'USDT';
+  return walletAllowed.value ? 'WALLET' : bankChoosable.value ? 'HDPAY_BANK' : usdtAvailable.value ? 'USDT' : null;
+});
 const walletEnough = computed(() => Number(s.amount) === 0 || balanceKnown.value && app.user.usdtBalance >= Number(s.amount));
 const shortfall = computed(() => balanceKnown.value && Number(s.amount) > 0 ? Math.max(0, Number(s.amount) - app.user.usdtBalance) : 0);
 const networks = computed(() => {
@@ -457,6 +481,15 @@ const confirming = computed(() => timing.value.confirming);
 const networkPaused = computed(() => timing.value.networkPaused);
 const urgent = computed(() => payLeft.value !== null && payLeft.value < URGENT_MS);
 const waitTone = computed(() => appDeviceOffline.value || conclusion.value ? 'var(--v5-warning)' : urgent.value && ready.value ? 'var(--v5-danger)' : 'var(--v5-brand)');
+// The pre-payment reminder (review F04): its primary follows this moment's submit permit and quote (busy while the quote is
+// read again, grey with the reason while it cannot be paid), and a quote kept over a failed refresh is marked as such.
+const reminderOpen = computed(() => s.notice === 'reminder');
+const reminderBank = computed(() => reminderOpen.value && s.method === 'HDPAY_BANK');
+const reminderReading = computed(() => reminderOpen.value && s.loading);
+const reminderBlocked = computed(() => reminderOpen.value && !s.loading
+  && (!payment.canOperate('submit') || !s.quote || !!s.originalRecovery));
+const reminderWait = computed(() => reminderBlocked.value && (s.retrying || retryMessage.value) ? quoteStatus.value : '');
+const reminderRetained = computed(() => reminderOpen.value && !!s.quote && s.retrying);
 const quoteStatus = computed(() => {
   const c = copy.value;
   if (s.originalRecovery) return c.checkingOriginalPayment;
@@ -640,9 +673,12 @@ function moveFocus(delta: number, choose = false) {
   // uni-app hands the handler a normalized currentTarget, not the element: start from the focused radio instead.
   const group = (document.activeElement as HTMLElement | null)?.closest('[role="radiogroup"]');
   const items = Array.from(group?.querySelectorAll<HTMLElement>('[role="radio"]:not([aria-disabled="true"])') ?? []);
-  // Arrow keys move between the radios only; on the wallet row's 去充值 (a sibling of the radio) they do nothing.
-  if (!items.includes(document.activeElement as HTMLElement)) return;
-  const next = items[(items.indexOf(document.activeElement as HTMLElement) + delta + items.length) % items.length];
+  // Arrow keys move between the radios only; on the wallet row's 去充值 (a sibling of the radio) they do nothing. From a row
+  // that cannot be chosen (focused by a tap) they go to the first one that can (03 §3.5 单选行, review F10).
+  const current = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[role="radio"]');
+  if (!current || !items.length) return;
+  const at = items.indexOf(current);
+  const next = at < 0 ? items[0] : items[(at + delta + items.length) % items.length];
   next?.focus();
   if (choose && next) next.click();
 }
@@ -878,4 +914,10 @@ onUnmounted(() => { uni.offAppHide(appHide); uni.offAppShow(appShow); if (active
 .purchase-payment-resume__close { flex: none; width: 44px; height: 44px; display: grid; place-items: center; color: inherit; cursor: pointer; }
 .purchase-payment-resume__close:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; border-radius: 50%; }
 @media (forced-colors: active) { .purchase-payment-resume { background: Canvas; color: CanvasText; outline: 1px solid CanvasText; box-shadow: none; } }
+/* Reminder notice (review F04, I04): the payment-page instruction as one neutral line under the object and amount (10.2
+   中性后果行 size, body ink), and the wait reason / last-confirmed line just above the buttons. */
+.pp-remind-note { align-self: stretch; margin-top: 16px; text-align: left; color: var(--v5-ink-2); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.pp-remind-line { align-self: stretch; margin-top: 12px; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.pp-remind-line--retained { display: flex; align-items: flex-start; justify-content: center; gap: 8px; color: var(--v5-warning-ink); }
+.pp-remind-line--retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 </style>

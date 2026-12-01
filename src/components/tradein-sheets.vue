@@ -119,6 +119,7 @@
             <view class="tis-hero__stage"><view class="tis-hero__floor" /><CatalogMachineImage class="tis-hero__art" :sku="retireSingle.id" :image-url="retireSingle.imageUrl" scope-key="tradein-target" /></view>
             <text class="tis-hero__name">{{ retireSingle.name }}</text>
             <view class="tis-hero__sub"><text class="tis-target__price">{{ retireSingle.price }}</text><NxTag v-if="retireSingle.early" tone="brand">{{ t.tradein.retireEarlyTag }}</NxTag></view>
+            <text v-if="retireSingle.reason" id="tis-single-why" class="tis-target__why tis-target__why--hero">{{ retireSingle.reason }}</text>
             <text class="tis-hero__label">{{ t.tradein.sheetNetCostLabel }}</text>
             <text v-if="retireSingle.net" class="tis-amt tis-amt--hero"><text class="tis-amt__cur">$</text>{{ retireSingle.net.int }}<text class="tis-amt__dec">{{ retireSingle.net.dec }}</text></text>
             <text v-else class="tis-amt tis-amt--hero tis-amt--unknown">—</text>
@@ -127,11 +128,13 @@
             <!-- Every row shows the same figure, so its name is written once above the column (03 §3.6.1). -->
             <text class="tis-col-label" aria-hidden="true">{{ t.tradein.sheetNetCostLabel }}</text>
             <view class="tis-list">
-              <view v-for="p in retireView.targets" :key="p.id" class="tis-target" :class="{ 'tis-target--disabled': quoteLoading || p.disabled }" role="button" :tabindex="quoteLoading || p.disabled ? -1 : 0" :aria-disabled="quoteLoading || p.disabled" :aria-busy="quoteLoading" :aria-label="p.label" @click="onPickTarget(p.id)"  @keydown.enter.prevent="onKeyboardActivate($event, () => onPickTarget(p.id))" @keydown.space.prevent="onKeyboardActivate($event, () => onPickTarget(p.id))">
+              <view v-for="p in retireView.targets" :key="p.id" class="tis-target" :class="{ 'tis-target--disabled': quoteLoading || p.disabled, 'tis-target--refused': !quoteLoading && !!p.reason }" :aria-describedby="p.reason ? `tis-why-${p.id}` : undefined" role="button" :tabindex="quoteLoading || p.disabled ? -1 : 0" :aria-disabled="quoteLoading || p.disabled" :aria-busy="quoteLoading" :aria-label="p.label" @click="onPickTarget(p.id)"  @keydown.enter.prevent="onKeyboardActivate($event, () => onPickTarget(p.id))" @keydown.space.prevent="onKeyboardActivate($event, () => onPickTarget(p.id))">
                 <CatalogMachineImage class="tis-target__art" :sku="p.id" :image-url="p.imageUrl" scope-key="tradein-target" />
                 <view class="tis-target__meta">
                   <text class="tis-target__name">{{ p.name }}</text>
-                  <view class="tis-target__sub"><text class="tis-target__price">{{ p.price }}</text><NxTag v-if="p.early" tone="brand">{{ t.tradein.retireEarlyTag }}</NxTag></view>
+                  <!-- A row whose own quote is refused or failing (review T08, 03 §3.5): the reason in the description's place. -->
+                  <text v-if="p.reason" :id="`tis-why-${p.id}`" class="tis-target__why">{{ p.reason }}</text>
+                  <view v-else class="tis-target__sub"><text class="tis-target__price">{{ p.price }}</text><NxTag v-if="p.early" tone="brand">{{ t.tradein.retireEarlyTag }}</NxTag></view>
                 </view>
                 <text v-if="p.net" class="tis-amt tis-amt--row"><text class="tis-amt__cur">$</text>{{ p.net.int }}<text class="tis-amt__dec">{{ p.net.dec }}</text></text>
                 <text v-else class="tis-amt tis-amt--row tis-amt--unknown">—</text>
@@ -142,7 +145,7 @@
           </view>
         </view>
         <view class="tis-ft">
-          <NxButton v-if="retireSingle" variant="primary" :label="t.tradein.retireSingleCta" :disabled="retireSingle.disabled" :busy="quoteLoading" @click="onPickTarget(retireSingle.id)" />
+          <NxButton v-if="retireSingle" variant="primary" :label="t.tradein.retireSingleCta" :disabled="retireSingle.disabled" :busy="quoteLoading" :aria-describedby="retireSingle.reason ? 'tis-single-why' : undefined" @click="onPickTarget(retireSingle.id)" />
           <NxButton class="tis-quiet" variant="text" :label="t.tradein.sheetCancel" @click="hide" />
         </view>
       </template>
@@ -376,6 +379,8 @@ import { useProductPhase } from "@/composables/use-product-phase";
 import { navReset, navTo } from "@/lib/route";
 import type { DeviceKind, Device } from "@/store/types";
 import { useT } from "@/i18n/use-t";
+import { useTrialPurchaseCopy } from "@/i18n/trial-purchase";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useLocaleStore } from "@/store/locale";
 import { deviceName, deviceNameByKind } from "@/lib/device-copy";
 import { productDisplayName } from "@/lib/product-display-name";
@@ -1186,6 +1191,7 @@ function fmtParts(template: string, values: Record<string, string>): { text: str
   });
 }
 
+const trialPurchaseCopy = useTrialPurchaseCopy();
 const retireView = computed(() => {
   const s = state.value;
   if (s.kind !== "retire") return null;
@@ -1222,7 +1228,12 @@ const retireView = computed(() => {
     const net = remoteApiEnabled ? remotePayable ?? null : Math.max(0, p.price - previewCredit(device, p.price));
     const price = `$${formatGroupedAmount(p.price)}`;
     const label = fmt(t.value.tradein.retireTargetOption, { name: p.name, price, net: net == null ? "—" : `$${formatGroupedAmount(net)}` });
-    return { id: p.id, name: p.name, price, imageUrl: p.imageUrl ?? null, early,
+    // Why this row cannot be picked (review T08): a refusal names itself (GEO rule or 联系客服), a failing quote retries by
+    // itself; a quote still on its way has no line.
+    const reason = !remoteApiEnabled || !access || access.status === "ready" || access.status === "pending" ? ""
+      : access.status === "denied" ? geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.rewards.readDenied
+      : trialPurchaseCopy.value.coQuoteFailed;
+    return { id: p.id, name: p.name, price, imageUrl: p.imageUrl ?? null, early, reason,
       disabled: remoteApiEnabled && access?.status !== "ready", access,
       net: net == null ? null : amountParts(net), label: early ? `${label} · ${t.value.tradein.retireEarlyTag}` : label };
   });
@@ -2273,6 +2284,13 @@ useDialogA11y(sheetVisible, ".tis-root", closeSheetLayer, true);
 .tis-target:active { background: color-mix(in srgb, var(--v5-ink) 4%, transparent); }
 .tis-target:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: -2px; }
 .tis-target--disabled { opacity: .5; cursor: default; }
+/* A row that cannot be picked for its own reason (review T08, 03 §3.5): art, amount and chevron at 50%, the name in secondary
+   ink, the reason at normal contrast in the description's place. */
+.tis-target--refused { opacity: 1; }
+.tis-target--refused .tis-target__art, .tis-target--refused .tis-amt, .tis-target--refused .tis-chev { opacity: .5; }
+.tis-target--refused .tis-target__name { color: var(--v5-ink-3); }
+.tis-target__why { display: block; margin-top: calc(var(--v5-space-1) / 2); color: var(--v5-ink-3); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); overflow-wrap: break-word; }
+.tis-target__why--hero { margin-top: var(--v5-space-2); text-align: center; }
 .tis-target__art { flex: none; width: 64px; height: 64px; margin: -4px 0; }
 .tis-target__meta { flex: 1 1 auto; min-width: 0; }
 .tis-target__name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); color: var(--v5-ink); }

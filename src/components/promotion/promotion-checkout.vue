@@ -1012,7 +1012,7 @@ async function pay(orderJustRead = false){
     const result=await checkPaymentEligibility(expectedOrder,entryCurrent);
     if(!entryCurrent())return;
     if(result?.ready&&canPay.value){
-      if(facts&&(!await confirmOrderTopupPayment(facts.amountDueUsdt,paymentDialogOwner)||!entryCurrent()))return;
+      if(facts&&(!await confirmOrderTopupPayment(facts.amountDueUsdt,paymentDialogOwner,{name:expectedOrder.items?.map(item=>item.productName).join(', ')||t.value.store.coConfirmPurchase,image:getProduct(expectedOrder.items?.[0]?.productNo??'')?.imageUrl})||!entryCurrent()))return;
       paymentSheetOpen.value=true;void confirmPayment(facts);
     }
     else if(result?.blocked&&canCancel.value){
