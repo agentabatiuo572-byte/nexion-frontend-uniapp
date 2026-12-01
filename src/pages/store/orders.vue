@@ -21,10 +21,10 @@
 
       <!-- A source the server refused (R4, 03 §3.4 无权限): the result in place, naming that source, while the other
            source's rows and open payments keep their normal level below; the next step is support. -->
-      <view v-if="deniedSourceTitles.length && !wholeOrdersPageUnavailable" class="orders-denied mx-4">
+      <view v-if="deniedSources.length && !wholeOrdersPageUnavailable" class="orders-denied mx-4">
         <svg class="orders-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
         <view class="orders-denied__copy" role="status">
-          <text v-for="title in deniedSourceTitles" :key="title" class="orders-denied__title" role="heading" aria-level="2" tabindex="-1">{{ title }}</text>
+          <text v-for="denied in deniedSources" :key="denied.source" class="orders-denied__title" :data-source="denied.source" role="heading" aria-level="2" tabindex="-1">{{ denied.title }}</text>
           <text v-if="orderDenialReason" class="orders-denied__desc">{{ orderDenialReason }}</text>
         </view>
         <NxButton class="orders-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
@@ -356,8 +356,10 @@ const orderDenialMessage = computed(() => {
   return cause ? geoPolicyUserMessage(cause, t.value.geoPolicy) || t.value.rewards.readDenied : "";
 });
 // Beside the other source's rows, each refused source is named (BUG-847 R4); a recognised region rule adds its own line.
-const deniedSourceTitles = computed(() => [orders.remoteListDenial ? t.value.orders.storeDenied : "",
-  genesis.orderDenial ? t.value.orders.genesisDenied : ""].filter(Boolean));
+const deniedSources = computed(() => [
+  ...(orders.remoteListDenial ? [{ source: "store", title: t.value.orders.storeDenied }] : []),
+  ...(genesis.orderDenial ? [{ source: "genesis", title: t.value.orders.genesisDenied }] : []),
+]);
 const orderDenialReason = computed(() => geoPolicyUserMessage(orders.remoteListDenial || genesis.orderDenial, t.value.geoPolicy) || "");
 // Kept rows of a source whose first page failed for now or is cooling down (R2/R3); manual paging never sets these flags.
 // Judged on the cards the current filter actually shows (review F03): no kept card on screen, no note.
@@ -406,10 +408,11 @@ watch(() => orders.remoteListDenied, denied => {
   deleteTarget.value = null;
   swipeOpenId.value = "";
 }, { flush: "sync" });
-// A refusal that removes cards with no dialog open (I02): focus that sat on a removed card moves to the refused result's
-// heading, or the page title when the whole page became the result; focus on a control that is still there stays.
-watch(() => Boolean(orders.remoteListDenied || genesis.orderDenial), (denied, was) => {
-  if (!denied || was || typeof document === "undefined") return;
+// A refusal that removes cards with no dialog open (I02), each source on its own edge, so a second source refused after the
+// first still hands focus on: focus that sat on a card this refusal removed moves to that source's refused heading, or the
+// page result when the whole page became the result; focus on a card or control that is still there stays.
+function landAfterRefusedCards(source: "store" | "genesis") {
+  if (typeof document === "undefined") return;
   const focused = document.activeElement;
   if (!(focused instanceof HTMLElement) || !focused.closest(".orders-list")) return;
   // The cards leave over the next renders; follow until that card is gone (or focus moved on by itself), up to ~1s.
@@ -418,11 +421,14 @@ watch(() => Boolean(orders.remoteListDenied || genesis.orderDenial), (denied, wa
     const active = document.activeElement;
     if (active && active !== document.body && active !== focused) return;
     if (focused.isConnected && active === focused) { if (++tries < 20) setTimeout(land, 50); return; }
-    const result = document.querySelector<HTMLElement>(".orders-denied__title") ?? document.getElementById("orders-result");
+    const result = wholeOrdersPageUnavailable.value ? document.getElementById("orders-result")
+      : document.querySelector<HTMLElement>(`.orders-denied__title[data-source="${source}"]`);
     if (result) result.focus({ preventScroll: true }); else landFocusOnPage();
   };
   void nextTick(land);
-}, { flush: "sync" });
+}
+watch(() => Boolean(orders.remoteListDenied), (denied, was) => { if (denied && !was) landAfterRefusedCards("store"); }, { flush: "sync" });
+watch(() => Boolean(genesis.orderDenial), (denied, was) => { if (denied && !was) landAfterRefusedCards("genesis"); }, { flush: "sync" });
 const ordersEntryRead = useMeEntryRead(() => ordersPageActive.value);
 const entrySeen = useMeEntrySeen();
 // The server reconciles historical transfers separately, without a fixed

@@ -162,19 +162,22 @@
                    line in the log's place, warning icon and main ink (design-rules Warnings stand out), kept until a read succeeds.
                    Not read yet or reading: still rows in the log's shape, busy only while a request is out (F05). A temporary first
                    failure: the log keeps its place with the amount unknown, 「—」, and recovers by itself (03 §3.4, §3.5.2).
-                   暂无释放记录 only once a read confirms the log empty. -->
+                   Either first failure with no rows keeps that unknown row readable (the 「—」 with its unit); only the
+                   placeholder bar is hidden from screen readers (N04). 暂无释放记录 only once a read confirms the log empty. -->
               <view v-if="emissionDenied" class="holder-feed-result" role="status">
                 <svg class="holder-feed-result__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
                 <text class="holder-feed-result__text">{{ emissionDeniedMessage }}</text>
               </view>
-              <view v-else-if="emissionUnreadable" class="holder-feed-result" role="status">
-                <svg class="holder-feed-result__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
-                <text class="holder-feed-result__text">{{ t.empty.errorTitle }}</text>
-              </view>
-              <view v-else-if="emissionPending && genesis.emissionReadFailed" class="holder-feed-row" :style="feedRowStyle(true)" aria-hidden="true">
-                <view class="holder-feed-row__main"><view class="holder-feed-sk holder-feed-sk--label" /></view>
-                <text class="holder-feed-amt">—</text>
-              </view>
+              <template v-else-if="emissionUnreadable || (emissionPending && genesis.emissionReadFailed)">
+                <view v-if="emissionUnreadable" class="holder-feed-result" role="status">
+                  <svg class="holder-feed-result__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+                  <text class="holder-feed-result__text">{{ t.empty.errorTitle }}</text>
+                </view>
+                <view class="holder-feed-row" :style="feedRowStyle(true)">
+                  <view class="holder-feed-row__main" aria-hidden="true"><view class="holder-feed-sk holder-feed-sk--label" /></view>
+                  <text class="holder-feed-amt">—<text class="nx-sr-only">&nbsp;{{ emissionUnit }}</text></text>
+                </view>
+              </template>
               <view v-else-if="emissionPending" role="status" :aria-busy="genesis.emissionLoading ? 'true' : 'false'" :aria-label="genesis.emissionLoading ? t.ui.loading : undefined">
                 <view v-for="n in 3" :key="n" class="flex items-center" :style="feedRowStyle(n === 3)" aria-hidden="true"><view class="holder-feed-sk holder-feed-sk--label" /><view class="holder-feed-sk holder-feed-sk--amt" /></view>
               </view>
@@ -194,9 +197,10 @@
                   <text v-if="f.status" class="holder-feed-row__status">{{ f.status }}</text>
                 </view>
               </view>
-              <!-- Load more: the shared in-place text button (03 §3.1); a failure is one toast (03 §3.5.2 分页). -->
+              <!-- Load more: the shared in-place text button (03 §3.1); a failure is one toast (03 §3.5.2 分页). While the first
+                   batch is read again it dims as disabled (03 §3.1 临时互斥, N03); its own paging busy and a 429 cool-down keep it as it is. -->
               <view v-if="genesis.emissionPage.cursor" class="holder-feed-more">
-                <NxButton variant="text" size="small" :label="t.orders.loadMore" :busy="genesis.emissionPage.busy" :busy-label="t.help.loadingMore" @click="loadMoreEmissionPage()" />
+                <NxButton variant="text" size="small" :label="t.orders.loadMore" :disabled="genesis.emissionLoading" :busy="genesis.emissionPage.busy" :busy-label="t.help.loadingMore" @click="loadMoreEmissionPage()" />
               </view>
             </view>
           </view>
