@@ -3,7 +3,7 @@
     <view class="quota-page nx-viz-motion">
       <SubPageHeader :back="conditionsOnly ? conditionBackHref : focusedProductId ? `/pages/store/detail?id=${encodeURIComponent(focusedProductId)}` : '/pages/team/team'" :title="conditionsOnly ? t.store.purchaseEligibilityProductPolicy : t.quota.pageTitle" plain design />
       <view v-if="conditionsOnly && conditionPageEmpty" class="quota-content quota-page-failure" role="alert">
-        <text class="quota-page-failure__copy">{{ conditionEligibility.unavailable ? t.store.coCapacityProductUnavailable : t.store.purchaseEligibilityError }}</text>
+        <text class="quota-page-failure__copy">{{ conditionReadError }}</text>
         <view class="nx-card-recovery-action quota-page-failure__reload" role="button" tabindex="0" @click="conditionPageAction" @keydown.enter.prevent="conditionPageAction" @keydown.space.prevent="conditionPageAction"><text>{{ conditionEligibility.unavailable ? t.profile.back : t.ui.reload }}</text></view>
       </view>
       <view v-else-if="conditionsOnly" class="quota-content">
@@ -55,7 +55,7 @@ import { formatAmount } from "@/lib/amount-display";
 import { formatEstimate, formatEstimateRange } from "@/lib/estimate-display";
 import { productDailyUvtRange } from "@/lib/product-estimates";
 import { navBack, navTo, takeNavigationQuery } from "@/lib/route";
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { onLoad, onShow, onHide, onUnload } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -72,6 +72,8 @@ import { subscribeRuntimeRevision } from "@/api/order-api";
 import type { TeamQuotaSnapshot } from "@/api/team-quota-api";
 import { getProduct as getMockProduct, annualRoiPct as mockAnnualRoiPct, type Product } from "@/mock/products";
 import { productCatalogPresentation, productCatalogDisplayProof, isProductCatalogDisplayCurrent, productCatalogState, refreshProductCatalog } from "@/store/product-catalog";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { specText } from "@/lib/product-copy";
 import { useNetwork } from "@/store/network";
@@ -94,6 +96,8 @@ const app = useApp();
 const remoteSnapshot = ref<TeamQuotaSnapshot | null>(null);
 const remoteError = ref<string | null>(null);
 const remoteRefreshing = ref(false);
+const quotaDenial = shallowRef<unknown>();
+let quotaRetryAt = 0;
 // A retained catalog proof permits presentation only; it never enables actions.
 const catalogDisplayReady = computed(() => isProductCatalogDisplayCurrent() && productCatalogPresentation.value !== null);
 let quotaMounted = true;
@@ -117,18 +121,26 @@ function resetQuotaPageState(): void {
   quotaRequestGeneration += 1;
   remoteSnapshot.value = null;
   remoteError.value = null;
+  quotaDenial.value = undefined;
+  quotaRetryAt = 0;
   remoteRefreshing.value = false;
 }
 async function refreshRemoteQuota() {
-  if (!quotaMounted || !protectedReadReady(app.accountKey) || remoteRefreshing.value) return;
+  if (!quotaMounted || !protectedReadReady(app.accountKey) || remoteRefreshing.value || Date.now() < quotaRetryAt) return;
   const request = captureQuotaRequest();
   remoteRefreshing.value = true;
-  remoteError.value = null;
   try {
     const value = await teamQuotaApi.snapshot();
-    if (quotaRequestIsCurrent(request)) remoteSnapshot.value = value;
-  } catch {
-    if (quotaRequestIsCurrent(request)) remoteError.value = auditCopy.value.quotaLoadError;
+    if (!quotaRequestIsCurrent(request)) return;
+    remoteSnapshot.value = value; remoteError.value = null; quotaDenial.value = undefined; quotaRetryAt = 0;
+  } catch (cause) {
+    if (!quotaRequestIsCurrent(request)) return;
+    if (isReadAuthorizationDenial(cause)) quotaDenial.value = cause;
+    if (quotaDenial.value || !isTransientReadFailure(cause)) remoteSnapshot.value = null;
+    quotaRetryAt = readRateLimitDeadline(cause);
+    remoteError.value = quotaDenial.value
+      ? geoPolicyUserMessage(quotaDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied
+      : auditCopy.value.quotaLoadError;
   } finally {
     if (quotaRequestIsCurrent(request)) remoteRefreshing.value = false;
   }
@@ -223,9 +235,13 @@ const activeDirectText = computed(() => remoteApiEnabled && !remoteSnapshot.valu
 const focusedProductId = ref("");
 const conditionsOnly = ref(false);
 const conditionBackHref = "/pages/me/devices";
-const { eligibility: conditionEligibility, retry: readConditionEligibility } = useRemotePurchaseEligibility(
+const { eligibility: conditionEligibility, retry: readConditionEligibility, retryDenied: readDeniedCondition,
+  retryNotBefore: conditionRetryNotBefore } = useRemotePurchaseEligibility(
   focusedProductId, () => conditionsOnly.value,
 );
+const conditionReadError = computed(() => conditionEligibility.value.denial
+  ? geoPolicyUserMessage(conditionEligibility.value.denial, t.value.geoPolicy) || t.value.rewards.readDenied
+  : conditionEligibility.value.unavailable ? t.value.store.coCapacityProductUnavailable : t.value.store.purchaseEligibilityError);
 const conditionPageEmpty = computed(() => conditionEligibility.value.unavailable
   || (conditionEligibility.value.status === "error" && !conditionEligibility.value.displaySnapshot));
 function retryConditionEligibility(): Promise<boolean> {
@@ -234,6 +250,7 @@ function retryConditionEligibility(): Promise<boolean> {
 }
 function conditionPageAction(): void {
   if (conditionEligibility.value.unavailable) navBack(conditionBackHref);
+  else if (conditionEligibility.value.denial) void readDeniedCondition();
   else void retryConditionEligibility();
 }
 // Clear synchronously, including A→B→A, before a scheduled account read can run.
@@ -380,10 +397,19 @@ const heroTier = computed(() => focusedTiers.value[0]);
 const quotaReady = computed(() => !remoteApiEnabled || (catalogDisplayReady.value && remoteSnapshot.value !== null && !remoteRefreshing.value && !remoteError.value && productCatalogState.status === 'ready'));
 // The reason shown under a blocked buy: a failed read says so; otherwise the read is still running.
 const quotaBlockedNote = computed(() => quotaReady.value ? "" : remoteError.value || productCatalogState.status === "error" ? t.value.quota.unconfirmedNote : t.value.quota.updatingNote);
-useAutoRecovery({ failed: () => remoteApiEnabled && !conditionsOnly.value && !!remoteError.value && !remoteRefreshing.value, retry: refreshRemoteQuota });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !conditionsOnly.value && !!remoteError.value && !remoteRefreshing.value && !quotaDenial.value,
+  denied: () => !conditionsOnly.value && !!quotaDenial.value,
+  retry: refreshRemoteQuota, retryNotBefore: () => quotaRetryAt,
+});
 useAutoRecovery({ failed: () => remoteApiEnabled && productCatalogState.status === "error", retry: () => refreshQuotaCatalog(true) });
 useAutoRecovery({ failed: () => remoteApiEnabled && conditionsOnly.value && conditionEligibility.value.status === "error"
-  && !conditionEligibility.value.unavailable, retry: retryConditionEligibility });
+  && !conditionEligibility.value.unavailable && !conditionEligibility.value.denial,
+  denied: () => conditionsOnly.value && !!conditionEligibility.value.denial,
+  retry: retryConditionEligibility,
+  retryOnPullOrReconnect: () => conditionEligibility.value.denial ? readDeniedCondition() : retryConditionEligibility(),
+  retryNotBefore: conditionRetryNotBefore,
+});
 </script>
 
 <style scoped>

@@ -323,11 +323,21 @@ function eligibilityUnavailable(productNo: string): boolean {
 }
 
 const failedEligibilityIds = computed(() => remoteApiEnabled
-  ? eligibilityProductIds.value.filter((id) => purchaseEligibilityStore.state(id).status === "error")
+  ? eligibilityProductIds.value.filter((id) => purchaseEligibilityStore.state(id).status === "error" && !purchaseEligibilityStore.state(id).denial)
   : []);
+const deniedEligibilityIds = computed(() => eligibilityProductIds.value.filter(id => purchaseEligibilityStore.state(id).denial));
+const readDeniedEligibility = () => Promise.all(deniedEligibilityIds.value.map(id => purchaseEligibilityStore.ensure(id, true, true)));
+onShow(() => { if (remoteApiEnabled) void readDeniedEligibility(); });
 useAutoRecovery({
   failed: () => failedEligibilityIds.value.length > 0,
+  denied: () => deniedEligibilityIds.value.length > 0,
   retry: () => Promise.all(failedEligibilityIds.value.map((id) => purchaseEligibilityStore.ensure(id, true))),
+  retryOnPullOrReconnect: () => Promise.all([
+    ...failedEligibilityIds.value.map(id => purchaseEligibilityStore.ensure(id, true)),
+    readDeniedEligibility(),
+  ]),
+  retryNotBefore: () => failedEligibilityIds.value.length
+    ? Math.min(...failedEligibilityIds.value.map(purchaseEligibilityStore.retryNotBefore)) : 0,
 });
 
 function eligibilityLabel(productNo: string, ineligible: string): string {

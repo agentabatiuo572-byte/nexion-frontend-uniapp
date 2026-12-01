@@ -66,7 +66,7 @@
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6" /></svg>
             </view>
           </view>
-          <text v-if="remoteApiEnabled && eligibility.status === 'error'" class="block" :style="gateMetaStyle">{{ t.store.purchaseEligibilityError }}</text>
+          <text v-if="remoteApiEnabled && eligibility.status === 'error'" class="block" :style="gateMetaStyle">{{ eligibilityUnavailableText }}</text>
         </view>
 
         <!-- Trade-in callout (legacy) -->
@@ -112,6 +112,7 @@
 </template>
 
 <script setup lang="ts">
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
 import { productDailyEstimateRange, productDailyUvtRange } from "@/lib/product-estimates";
@@ -189,10 +190,18 @@ const { elRef: cardRef, inView: cardInView } = useScrollGrowProgress({ threshold
 const { elRef: mediaRef, running: artInView } = useLoopsInView(".product-media");
 const entered = ref(false);
 watch(artInView, visible => { if (visible) entered.value = true; });
-const { eligibility, retry: retryEligibility } = useRemotePurchaseEligibility(() => props.product.id, cardInView);
+const { eligibility, retry: retryEligibility, retryDenied, retryNotBefore } = useRemotePurchaseEligibility(() => props.product.id, cardInView);
 const stockUnavailable = computed(() => productOutOfStock(props.product) || eligibility.value.outOfStock);
 const specsUnavailable = computed(() => props.product.purchaseBlockedReason === "PRODUCT_SPECS_UNAVAILABLE");
-useAutoRecovery({ failed: () => remoteApiEnabled && cardInView.value && eligibility.value.status === "error", retry: retryEligibility });
+const eligibilityUnavailableText = computed(() => eligibility.value.denial
+  ? geoPolicyUserMessage(eligibility.value.denial, t.value.geoPolicy) || t.value.rewards.readDenied
+  : t.value.store.purchaseEligibilityError);
+useAutoRecovery({
+  active: () => cardInView.value,
+  failed: () => remoteApiEnabled && eligibility.value.status === "error" && !eligibility.value.denial,
+  denied: () => !!eligibility.value.denial,
+  retry: retryEligibility, retryOnPullOrReconnect: retryDenied, retryNotBefore,
+});
 const gate = computed(() => stockUnavailable.value
   ? {
       gated: true,
@@ -222,13 +231,14 @@ const gateDetailsOpen = ref(false);
 let lastGateToggleAt = 0;
 const gateLockedView = computed(() => gate.value.gated && gate.value.blocked);
 const buyUnavailable = computed(() => promotionUnavailable.value || stockUnavailable.value || specsUnavailable.value || catalogUnavailable.value
-  || (!promotionSignIn.value&&remoteApiEnabled && (gate.value.soldOut || eligibility.value.status === "loading")));
+  || !!eligibility.value.denial || (!promotionSignIn.value&&remoteApiEnabled && (gate.value.soldOut || eligibility.value.status === "loading")));
 const gateLabel = computed(() => {
   if (specsUnavailable.value) return t.value.store.specUnavailable;
   if (stockUnavailable.value) return t.value.store.temporarilyOutOfStock;
   if (!remoteApiEnabled) return gate.value.soldOut ? t.value.store.gateSoldOut : t.value.store.gateLockedEyebrow;
   if (eligibility.value.status === "loading") return t.value.store.purchaseEligibilityLoading;
   if (eligibility.value.status === "idle") return t.value.store.purchaseEligibilityProductPolicy;
+  if (eligibility.value.denial) return eligibilityUnavailableText.value;
   if (eligibility.value.status === "error") return t.value.store.purchaseEligibilityRetry;
   return gate.value.soldOut ? t.value.store.gateSoldOut : t.value.store.purchaseEligibilityIneligible;
 });
@@ -304,7 +314,7 @@ function onBuy() {
  * 所以 remote 模式直接把这一下交给详情页;local 模式才在原地展开。
  */
 function toggleGateDetails() {
-  if (stockUnavailable.value) return;
+  if (stockUnavailable.value || eligibility.value.denial) return;
   const now = Date.now();
   if (now - lastGateToggleAt < 120) return;
   lastGateToggleAt = now;

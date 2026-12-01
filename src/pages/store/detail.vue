@@ -450,7 +450,7 @@ watch([catalogStatus, () => product.value?.id, showEstimatedReturns], () => {
 // Per-user purchase gate — local V-rank/team snapshots are mock-only. Remote
 // mode consumes only the account-scoped server eligibility response.
 const localPurchaseGate = remoteApiEnabled ? null : usePurchaseGate(product);
-const { eligibility, retry: retryEligibility } = useRemotePurchaseEligibility(
+const { eligibility, retry: retryEligibility, retryDenied, retryNotBefore } = useRemotePurchaseEligibility(
   () => product.value?.id ?? "",
   () => stickyPageVisible.value && foregroundReadAllowed(),
 );
@@ -461,9 +461,10 @@ const purchaseEligibilityMessage = computed(() => resolvePurchaseEligibilityMess
 ));
 useAutoRecovery({
   active: () => stickyPageVisible.value,
-  failed: () => remoteApiEnabled && !stockUnavailable.value && (eligibility.value.status === "error"
+  failed: () => remoteApiEnabled && !stockUnavailable.value && !eligibility.value.denial && (eligibility.value.status === "error"
     || eligibility.value.status === "ready" && purchaseEligibilityMessage.value === "error"),
-  retry: retryEligibility,
+  denied: () => !!eligibility.value.denial,
+  retry: retryEligibility, retryOnPullOrReconnect: retryDenied, retryNotBefore,
 });
 const purchaseGate = computed(() => remoteApiEnabled
   ? {
