@@ -167,7 +167,8 @@ import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import CheckoutPaying from "@/components/checkout/CheckoutPaying.vue";
 import { landingCopy } from '@/i18n/promotion-landing';
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
+import { useNow } from "@/composables/use-now";
+import { hasVisiblePullRefresh, registerPageRecovery } from "@/lib/active-page-refresh";
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
 import { formatCheckoutReviewAmount } from '@/lib/checkout-review-amount';
 import { commerceCopy } from '@/lib/commerce-review';
@@ -289,6 +290,13 @@ const orderRecoveryTarget = computed(() => {
 });
 const orderReadDenial = shallowRef<unknown>();
 const originalReadDenied = computed(() => Boolean(orderRecoveryTarget.value && (orders.remoteListDenied || orderReadDenial.value)));
+const deniedReload = shallowRef<Promise<boolean> | null>(null);
+const deniedReloadBusy = computed(() => deniedReload.value !== null);
+const nowSeconds = useNow(() => visible.value && originalReadDenied.value);
+const deniedReloadCooling = computed(() => {
+  void nowSeconds.value;
+  return Date.now() < orders.listRetryNotBefore();
+});
 const orderDenialMessage = computed(() => geoPolicyUserMessage(orders.remoteListDenial || orderReadDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied);
 // B07: beside a receipt-confirmed debit, the refused part is the order's data (CheckoutResult orderDenied).
 const orderDataDeniedMessage = computed(() => geoPolicyUserMessage(orders.remoteListDenial || orderReadDenial.value, t.value.geoPolicy) || flowCopy.value.orderDataDenied);
@@ -1051,6 +1059,7 @@ async function readActivation(firstPage?: RemoteOrderFirstPage){
   finally{if(generation===resultGeneration)resultReading.value=false;}
 }
 const purchaseReadBusy=()=>loading.value||busy.value||session.busy||!!recoveryRead.value||resultReading.value
+  ||deniedReloadBusy.value
   ||walletState.value==='loading'||paymentConfirming.value||paymentEntryChecking.value||paymentEligibilityRecoveryBusy.value
   ||paymentSheetOpen.value||leaving.value||voucherLoading.value;
 useAutoRecovery({
@@ -1130,6 +1139,16 @@ function viewDevices(){if(current()&&visible.value&&order.value?.paymentStatus==
 function openWalletTopup(){paymentSheetOpen.value=false;void navTo('/pages/me/wallet-topup');}
 function signIn(){void navTo('/pages/login/login?return='+encodeURIComponent(promotionCheckoutHref(selection.value,props.activityId,props)));}
 let disposeGuard:(()=>void)|null=null;
+function registerCheckoutGuards() {
+  const releaseLeave = registerCheckoutLeaveGuard(allowAuxiliaryNavigation);
+  const releasePull = registerPageRecovery({
+    failed: () => current() && visible.value && originalReadDenied.value,
+    pending: () => deniedReloadBusy.value,
+    retry: reloadDeniedOrder,
+    quiet: () => false,
+  });
+  return () => { releaseLeave(); releasePull(); };
+}
 // A leave the user confirmed inside the payment flow keeps the order for later; it is not a checkout cancel.
 let paymentLeaveApproved=false;
 const backDisabled=computed(()=>writeBusy.value||paymentConfirming.value||leaving.value);
@@ -1199,10 +1218,20 @@ watch(() => orders.remoteListDenial, denial => {
   paymentSheetOpen.value = false;
   useUI().clearConfirmsBy(paymentDialogOwner);
 }, { immediate: true, flush: "sync" });
-async function resumeOrderAfterPermission(target: string, firstPage: RemoteOrderFirstPage) {
-  if (!current() || !visible.value || orderRecoveryTarget.value !== target || !firstPage.isCurrent()) return;
-  if (!session.record.pending && order.value?.paymentStatus === 'PAID') await readActivation(firstPage);
-  else await recover(true, firstPage);
+function reloadDeniedOrder(): Promise<boolean> {
+  if (deniedReload.value) return deniedReload.value;
+  const target = orderRecoveryTarget.value;
+  const generation = readGeneration;
+  if (!target || !originalReadDenied.value || !readCurrent(generation) || !foregroundReadAllowed()
+    || Date.now() < orders.listRetryNotBefore()) return Promise.resolve(false);
+  const read = orders.refreshRemote({ recoverDenied: true }).then(async first => {
+    if (!first?.isCurrent() || !readCurrent(generation) || orderRecoveryTarget.value !== target) return false;
+    if (!session.record.pending && order.value?.paymentStatus === 'PAID') await readActivation(first);
+    else await recover(true, first);
+    return current() && visible.value && !originalReadDenied.value;
+  }).catch(() => false).finally(() => { deniedReload.value = null; });
+  deniedReload.value = read;
+  return read;
 }
 function refreshForegroundReview():boolean{
   if(!current()||!visible.value||!auth.isAuthenticated||purchaseReadBusy())return false;
@@ -1241,7 +1270,7 @@ function show(){
   const recheckCapacity=!visible.value&&quoteBlock.value==='capacity';
   visible.value=true;nativeBackApproved=false;paymentLeaveApproved=false;if(!current())return;
   startWalletTimer();
-  if(!disposeGuard)disposeGuard=registerCheckoutLeaveGuard(allowAuxiliaryNavigation);
+  if(!disposeGuard)disposeGuard=registerCheckoutGuards();
   if(busy.value){refreshOnIdle=true;return;}
   if(session.record.pending||session.record.order||(props.orderNo&&auth.isAuthenticated))void recover();
   else if(!props.orderNo){void refreshWallet(true);if(!quoteBlock.value||recheckCapacity)void loadQuote(recheckCapacity);}
@@ -1311,7 +1340,7 @@ const resultView=ref<InstanceType<typeof CheckoutResult>|null>(null);
 // 再买一台 waits for a settled result (PRD purchase payment, line 49); the page puts it in the bar beside 查看设备. A failure
 // offers support instead, and a delivery to inventory has only its own two exits (替换一台在线设备, 稍后再说).
 const resultBuyAgain=computed(()=>!openedOriginal&&!props.orderNo&&props.items.length>0&&canStartNew.value&&resultState.value==='activated');
-defineExpose({orderRecoveryTarget, originalReadDenied, resumeOrderAfterPermission, back,approveBack,canConfirmLeave,cancelForLeave,hide,show,footer,trayNotice,orderPending,resultView,resultBuyAgain,startNewPurchase,hasDevicePolicy,hasRewardTerms,backDisabled,resultVisible,pauseBrowserTab,resumeBrowserTab,refreshForegroundReview,keepRecoveryTarget,keepRecovery,keepRecoveryOperation,keepRecoveryProduct,keepRecoveryReadError,resolvingOriginalCapacity,resumeAfterCapacityRecovery,keepResumeAllowed,openKeepResume});
+defineExpose({originalReadDenied, reloadDeniedOrder, deniedReloadBusy, deniedReloadCooling, back,approveBack,canConfirmLeave,cancelForLeave,hide,show,footer,trayNotice,orderPending,resultView,resultBuyAgain,startNewPurchase,hasDevicePolicy,hasRewardTerms,backDisabled,resultVisible,pauseBrowserTab,resumeBrowserTab,refreshForegroundReview,keepRecoveryTarget,keepRecovery,keepRecoveryOperation,keepRecoveryProduct,keepRecoveryReadError,resolvingOriginalCapacity,resumeAfterCapacityRecovery,keepResumeAllowed,openKeepResume});
 function startWalletTimer(){
   if(walletTimer)return;
   walletTimer=setInterval(()=>{
@@ -1321,7 +1350,7 @@ function startWalletTimer(){
   },30000);
 }
 onMounted(async()=>{
-  disposeGuard=registerCheckoutLeaveGuard(allowAuxiliaryNavigation);timer=setInterval(updateClock,1000);
+  disposeGuard??=registerCheckoutGuards();timer=setInterval(updateClock,1000);
   startWalletTimer();
   // Catalog and current campaign visibility cannot block an original order or
   // command receipt. Historical rewards always come from that receipt.

@@ -16,7 +16,7 @@ export function createGenesisActivityPager<T>(
     state.busy = false;
     state.error = false;
   }
-  async function more() {
+  async function more(onError?: (cause: unknown) => void) {
     if (state.busy || !state.cursor) return;
     const requestGeneration = generation;
     const cursor = state.cursor;
@@ -31,8 +31,11 @@ export function createGenesisActivityPager<T>(
       state.items = [...byId.values()];
       seen.add(cursor);
       state.cursor = page.nextCursor;
-    } catch {
-      if (generation === requestGeneration) state.error = true;
+    } catch (cause) {
+      if (generation === requestGeneration) {
+        state.error = true;
+        onError?.(cause);
+      }
     } finally {
       if (generation === requestGeneration) state.busy = false;
     }

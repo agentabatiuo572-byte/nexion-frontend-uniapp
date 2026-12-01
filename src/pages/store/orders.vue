@@ -214,7 +214,12 @@ const auth = useAuth();
 const orders = useOrders();
 const genesis = useGenesis();
 async function loadMoreOrderPage() {
-  if (genesis.orderPage.busy) return;
+  const cursor = genesis.orderPage.cursor;
+  if (genesis.orderPage.busy || !cursor || genesis.orderDenial) return;
+  if (Date.now() < genesis.orderRetryNotBefore(cursor)) {
+    toast.error(t.value.ui.loadMoreFailed);
+    return;
+  }
   const epoch = useApp().accountBindingEpoch;
   await genesis.loadMoreGenesisOrders();
   if (epoch === useApp().accountBindingEpoch && genesis.orderPage.error) toast.error(t.value.ui.loadMoreFailed);
@@ -501,7 +506,11 @@ function retryOrders() {
   if (!reloadCooling.value && !reloadBusy.value) void refreshOrders(false);
 }
 async function loadMoreOrders() {
-  if (!commerceMoreAllowed.value || Date.now() < orders.moreRetryNotBefore()) return;
+  if (commerceMoreDimmed.value || orders.loadingMore || !orders.nextCursor) return;
+  if (Date.now() < orders.moreRetryNotBefore()) {
+    toast.error(t.value.ui.loadMoreFailed);
+    return;
+  }
   const activeVisit = visit;
   const request = { accountKey: app.accountKey, epoch: app.accountBindingEpoch };
   try {
