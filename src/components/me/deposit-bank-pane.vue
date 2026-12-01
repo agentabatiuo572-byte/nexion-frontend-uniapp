@@ -327,8 +327,12 @@ const replayingCreate = ref(false);
 function geoResult(cause: unknown): string | null {
   return geoPolicyErrorKind(cause) === "unavailable" ? t.value.topupChrome.regionUnavailable : geoPolicyUserMessage(cause, t.value.geoPolicy);
 }
-const readDenialMessage = computed(() => dep.paymentDenial
-  ? geoResult(dep.paymentDenial.cause) ?? t.value.rewards.readDenied : "");
+// The short result; its next step, 联系客服, is the link under the head (03 §3.4 无权限).
+const readDenialMessage = computed(() => {
+  if (!dep.paymentDenial) return "";
+  const kind = geoPolicyErrorKind(dep.paymentDenial.cause);
+  return kind ? t.value.geoPolicyShort[kind] : t.value.rewards.readDeniedShort;
+});
 const bankSnapshot = computed(() => selectedIntentNo.value ? dep.currentBankSnapshot(selectedIntentNo.value) : undefined);
 const originalUnconfirmed = computed(() => !!props.originalIntentNo && !dep.remoteVietQrDetail(props.originalIntentNo));
 const paymentAllowed = computed(() => !remoteApiEnabled || (canDispatch() && !originalUnconfirmed.value

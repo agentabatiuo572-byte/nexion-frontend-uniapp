@@ -1761,11 +1761,15 @@ const mockModeBannerTextStyle: CSSProperties = {
   fontWeight: 600,
   color: "var(--v5-warning)",
 };
+// An unread value at the row's end (two-factor switch, sessions): the right-summary role, muted ink, as the shared switch's
+// unknown 「—」 (03 §3.3, §3.5; 10.1 辅助数值／右侧摘要; 01 §1.1.1: unknown is information, not disabled ink).
 const unavailableValueStyle: CSSProperties = {
   marginLeft: "auto",
   fontFamily: "var(--font-v5)",
-  fontSize: "15px",
-  color: "var(--v5-ink-4)",
+  fontSize: "var(--ui-type-meta)",
+  lineHeight: "var(--ui-type-meta-lh)",
+  fontWeight: "var(--ui-type-meta-weight)",
+  color: "var(--v5-ink-3)",
 };
 // Section title role (03 §3.9, 10.1); its tracking is in .security-section-head (01 §1.2).
 const sectionHeadStyle: CSSProperties = {

@@ -8,8 +8,12 @@
       :busy="!!flow || submitting || providersDisabled" :preserve-appearance="providersDisabled && !flow && !submitting && !providerUnavailableReason && !linkedUnknown"
       :unavailable-reason="providerUnavailableReason || (linkedUnknown ? t.thirdParty.linkedLoading : undefined)" :aria-describedby="reasonShownBy" @select="start" />
     <!-- Why the tiles are dimmed, under them (03 §3.1 禁用 + 原因), including a reason the page passes in. When the page already
-         shows its refusal above (reasonShownBy), the tiles are only disabled and point at it instead of saying it again. -->
-    <text v-if="(linkedUnknown || providerUnavailableReason) && !reasonShownBy" class="oauth-copy">{{ providerUnavailableReason || t.thirdParty.linkedLoading }}</text>
+         shows its refusal above (reasonShownBy), the tiles are only disabled and point at it instead of saying it again. A
+         refusal of the linked list alone is the short result with its next step, 联系客服 (03 §3.4 无权限; 03 §3.9 文字链接). -->
+    <view v-if="(linkedUnknown || providerUnavailableReason) && !reasonShownBy" class="oauth-reason-row">
+      <text class="oauth-copy">{{ providerUnavailableReason || t.thirdParty.linkedLoading }}</text>
+      <NxButton v-if="linkedDenied" class="oauth-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+    </view>
     <component :is="sheet && intent === 'LINK' ? NxSheet : 'view'" v-if="flow && !linkedDenied" :open="!!flow" :title="t.thirdParty.linkTitle" :class="sheet ? 'oauth-panel-sheet' : 'oauth-panel'"
       :close-locked-by="submitting ? 'oauth-panel-status' : undefined" aria-live="polite" @close="cancelFromUser">
       <!-- The panel's status line. While submitting it says why 取消 and the sheet's close wait (03 §3.1: the reason may sit in
@@ -56,7 +60,7 @@ import { apiClient, authApi, sessionVault } from "@/api/runtime";
 import { createOAuthProviderApi, type OAuthFlow, type ThirdPartyProvider } from "@/api/oauth-provider-api";
 import { completeSignIn } from "@/auth/complete-sign-in";
 import { stageRemoteRegistrationReceipt } from "@/auth/remote-registration-receipt";
-import { navReset } from "@/lib/route";
+import { navReset, navTo } from "@/lib/route";
 import { toast } from "@/store/ui";
 import { useLocaleStore } from "@/store/locale";
 import { ApiError } from "@/api/errors";
@@ -394,6 +398,9 @@ onUnmounted(() => {
 .oauth-title { display: block; font: var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); margin-bottom: var(--v5-space-3); }
 /* Card and sheet descriptions use the description role (10 §10.1); the sheet body is dialog body copy. */
 .oauth-copy { display: block; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); margin: var(--v5-space-2) 0; overflow-wrap: break-word; }
+.oauth-reason-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; }
+.oauth-reason-row > .oauth-copy { flex: 1 1 160px; min-width: 0; }
+.oauth-support { flex: none; margin-left: auto; }
 .oauth-panel-sheet .oauth-copy { font: var(--ui-type-body-weight) var(--ui-type-body)/var(--ui-type-body-lh) var(--font-v5); color: var(--v5-ink-2); }
 /* A plain card (01 §1.1.2): surface fill, 16px inset, default card radius, light shadow in the light theme only.
    Rendered through <component :is="'view'">, which on H5 is a raw inline element, so the card needs display: block. */

@@ -66,10 +66,8 @@
           </view>
         </view>
 
-        <view v-if="!courseTrayVisible && pendingAttempt" class="course-lesson__status-row">
-          <text class="course-lesson__status" role="status">{{ pendingStatusText }}</text>
-          <NxButton v-if="!canSubmit && !confirmingQuizResult" variant="text" size="small" :label="t.ui.reload" :busy="loading" @click="retryCourse" />
-        </view>
+        <!-- A submission whose result is unknown is read back by the page on its own (03 §3.5.2): a status, no query button. -->
+        <text v-if="!courseTrayVisible && pendingAttempt" class="course-lesson__status" role="status">{{ pendingStatusText }}</text>
         <view v-if="displayResultDetails" data-testid="learning-result-details" class="course-quiz-result" role="status"><text class="course-quiz-result__title">{{ displayResultDetails.passed ? t.learning.resultPassed : t.learning.resultFailed }}</text><text class="course-quiz-result__score">{{ scoreLine }}</text><text class="course-quiz-result__meta">{{ attemptsLine }} · {{ rewardStatusLine }}</text>
           <NxButton v-if="!displayResultDetails.passed && !interactionLocked" class="course-quiz-result__retry" variant="primary" :label="retryQuizLabel" @click="restartQuiz" />
         </view>
@@ -221,12 +219,12 @@ const rewardStatusLine = computed(() => {
   return Number(details.rewardNex) > 0 ? t.value.learning.rewardNotGranted : t.value.learning.rewardNone;
 });
 const pendingStatusText = computed(() => confirmingQuizResult.value
-  ? t.value.learning.submissionResultUnknown
+  ? t.value.learning.resultConfirming
   : t.value.learning.pendingSubmission);
 const courseTrayVisible = computed(() => !!displayCourse.value && !displayCompleted.value && !error.value
   && (!displayResultDetails.value || displayResultDetails.value.passed));
-// One line in the tray, the first that holds, in the order canSubmit checks them: the start record, a submission still
-// being confirmed (it also says what submitting again does), unanswered questions.
+// One line in the tray, the first that holds, in the order canSubmit checks them: the start record, a submission whose
+// result is being confirmed (「正在确认结果」 until the read-back settles it) or kept for resubmitting, unanswered questions.
 const submitNote = computed(() => {
   if (!displayCourse.value) return "";
   if (startState.value === "pending" && !warmCourseRead.value) return t.value.learning.courseStartConfirming;

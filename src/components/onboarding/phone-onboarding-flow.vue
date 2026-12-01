@@ -216,11 +216,11 @@ const activationOutcome = ref<"idle" | "preflight-unconfirmed" | "unconfirmed" |
 type PhoneRead = "calibration" | "receipt" | "eligibility" | "binding";
 const phoneReads = ref<Partial<Record<PhoneRead, { retryAt: number; denied: GeoPolicyErrorKind | "unknown" | null; retryable: boolean }>>>({});
 const phoneReadDenial = computed(() => Object.values(phoneReads.value).find(state => state?.denied)?.denied ?? null);
+// The short result; its next step, 联系客服, is the head's link (03 §3.4 无权限).
 const phoneReadDeniedLabel = computed(() => {
   const denial = phoneReadDenial.value;
-  if (denial === "unknown") return t.value.rewards.readDenied;
-  if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
-  return denial ? t.value.geoPolicy[denial] : "";
+  if (denial === "unknown") return t.value.rewards.readDeniedShort;
+  return denial ? t.value.geoPolicyShort[denial] : "";
 });
 const phoneRetryAt = (...sources: PhoneRead[]) => Math.max(0, ...sources.map(source => phoneReads.value[source]?.retryAt ?? 0));
 const phoneReadAvailable = (source: PhoneRead, recoverDenied = false) =>
@@ -673,7 +673,8 @@ type Head = { tone: "success" | "warning" | "neutral" | "danger"; icon: HeadIcon
 const head = computed<Head>(() => {
   const o = t.value.onboarding;
   if (!nativePhoneAvailable) return { tone: "neutral", icon: "alert", title: o.nonNativeTitle };
-  if (phoneReadDeniedLabel.value) return { tone: "warning", icon: "alert", title: phoneReadDeniedLabel.value };
+  // A refusal is an unavailable state: neutral, not a warning (03 §3.8 暂未开放 → 中性).
+  if (phoneReadDeniedLabel.value) return { tone: "neutral", icon: "alert", title: phoneReadDeniedLabel.value, link: "support" };
   if (canonical.value?.activationStatus === "DEFERRED") return { tone: "neutral", icon: "return", title: o.activationDeferredTitle, body: o.activationLaterBody };
   if (activationOutcome.value === "active") return { tone: "success", icon: "check", title: o.phoneActivationSyncTitle, body: o.phoneActivationSync };
   if (activationOutcome.value === "unconfirmed") return receiptNotFound.value
