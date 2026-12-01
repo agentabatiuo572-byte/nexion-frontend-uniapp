@@ -11,23 +11,99 @@
   </view>
 </template>
 <script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import {ref,watch,onBeforeUnmount} from 'vue';import {useT} from '@/i18n/use-t';import {useApp} from '@/store/app';import {promotionApi,remoteApiEnabled} from '@/api/runtime';import type{PromotionOrder,Reward} from '@/api/promotion-api';import {navTo} from '@/lib/route';import RewardRows from './reward-rows.vue';
-// The order's one pay entry is the detail page's bottom bar (contract P1); this card only reports discounts and rewards.
-const props=defineProps<{orderNo:string}>();const t=useT(),app=useApp();const receipt=ref<PromotionOrder|null>(null),rewards=ref<Reward[]>([]),error=ref(false),loading=ref(false);let generation=0,alive=true;
-useAutoRecovery({ failed: () => error.value && !loading.value, retry: load });
-async function load(){
-  if(!props.orderNo||!remoteApiEnabled||loading.value)return;
-  const request=++generation,account=app.accountKey,epoch=app.accountBindingEpoch;
-  const current=()=>alive&&request===generation&&account===app.accountKey&&epoch===app.accountBindingEpoch;
-  loading.value=true;error.value=false;
-  const [order,page]=await Promise.allSettled([promotionApi.findOrder(props.orderNo),promotionApi.rewards({orderNo:props.orderNo,limit:100})]);
-  if(!current())return;
-  if(order.status==='fulfilled')receipt.value=order.value;
-  if(page.status==='fulfilled')rewards.value=page.value.items;
-  error.value=order.status==='rejected'||page.status==='rejected';loading.value=false;
+import { useT } from "@/i18n/use-t";
+import { useApp } from "@/store/app";
+import { useOrders } from "@/store/orders";
+import { orderApi, promotionApi, remoteApiEnabled } from "@/api/runtime";
+import { PromotionOrderReadLimited, type PromotionOrder, type Reward } from "@/api/promotion-api";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { navTo } from "@/lib/route";
+import RewardRows from "./reward-rows.vue";
+
+const props = defineProps<{ orderNo: string }>();
+const t = useT(), app = useApp(), orders = useOrders();
+const receipt = ref<PromotionOrder | null>(null), rewards = ref<Reward[]>([]);
+const orderFailed = ref(false), rewardFailed = ref(false);
+const orderLoading = ref(false), rewardLoading = ref(false);
+let orderRead = false, rewardsRead = false;
+const loading = computed(() => orderLoading.value || rewardLoading.value);
+const error = computed(() => orderFailed.value || rewardFailed.value);
+let generation = 0;
+const ready = () => Boolean(props.orderNo) && remoteApiEnabled && foregroundReadAllowed();
+const filters = () => ({ orderNo: props.orderNo, limit: 100 });
+const lookupRetryAt = () => promotionApi.orderLookupRetryNotBefore(props.orderNo);
+const rewardsRetryAt = () => promotionApi.rewardsRetryNotBefore(filters());
+
+async function readOrder() {
+  if (!ready() || orders.remoteListDenied || orderLoading.value) return false;
+  if (Date.now() < lookupRetryAt()) { orderFailed.value = true; return false; }
+  const request = generation;
+  const currentOrder = orderApi.captureListRead();
+  orderLoading.value = true;
+  try {
+    const result = await promotionApi.findOrder(props.orderNo);
+    if (request !== generation || !currentOrder()) return false;
+    receipt.value = result;
+    orderRead = true;
+    orderFailed.value = false;
+    return true;
+  } catch (cause) {
+    if (request !== generation || !currentOrder()) return false;
+    orderFailed.value = true;
+    return !(cause instanceof PromotionOrderReadLimited) || cause.dispatched;
+  } finally {
+    if (request === generation) orderLoading.value = false;
+  }
 }
-watch(()=>[props.orderNo,app.accountKey,app.accountBindingEpoch],()=>{generation++;receipt.value=null;rewards.value=[];loading.value=false;error.value=false;void load();},{immediate:true});onBeforeUnmount(()=>{alive=false;generation++;});
+
+async function readRewards() {
+  if (!ready() || rewardLoading.value) return false;
+  if (Date.now() < rewardsRetryAt()) { rewardFailed.value = true; return false; }
+  const request = generation;
+  const { accountKey, accountBindingEpoch } = app;
+  const current = () => request === generation && app.accountKey === accountKey && app.accountBindingEpoch === accountBindingEpoch;
+  rewardLoading.value = true;
+  try {
+    const page = await promotionApi.rewards(filters());
+    if (!current()) return false;
+    rewards.value = page.items;
+    rewardsRead = true;
+    rewardFailed.value = false;
+  } catch {
+    if (!current()) return false;
+    rewardFailed.value = true;
+  } finally {
+    if (request === generation) rewardLoading.value = false;
+  }
+  return true;
+}
+
+useAutoRecovery({ failed: () => orderFailed.value && !orders.remoteListDenied, retry: readOrder, retryNotBefore: lookupRetryAt, eventRead: true });
+useAutoRecovery({ failed: () => rewardFailed.value, retry: readRewards, retryNotBefore: rewardsRetryAt, eventRead: true });
+function load() { void readOrder(); void readRewards(); }
+watch(() => [props.orderNo, app.accountKey, app.accountBindingEpoch], () => {
+  generation++;
+  receipt.value = null;
+  rewards.value = [];
+  orderRead = rewardsRead = false;
+  orderLoading.value = rewardLoading.value = orderFailed.value = rewardFailed.value = false;
+  load();
+}, { immediate: true });
+watch(() => orders.remoteListDenied, denied => {
+  if (denied) {
+    receipt.value = null;
+    orderRead = false;
+    orderFailed.value = false;
+  } else if (!orderRead) void readOrder();
+}, { flush: "sync" });
+watch(foregroundReadAllowed, allowed => {
+  if (!allowed) return;
+  if (!orderFailed.value && !orderRead) void readOrder();
+  if (!rewardFailed.value && !rewardsRead) void readRewards();
+});
+onBeforeUnmount(() => { generation++; });
 </script>
 <style src="./promotion.css"></style>
 <style scoped>

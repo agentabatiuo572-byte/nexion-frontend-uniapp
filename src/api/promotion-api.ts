@@ -4,6 +4,7 @@ import { readPaymentCommand } from './payment-command-api';
 import { productMediaUrl } from './product-catalog-contract';
 import { parseServerTimestamp } from './server-time';
 import { createOrderApi, type OrderApi } from './order-api';
+import { isHttpReadRateLimit } from '@/lib/remote-read-failure';
 import type { PublicPromotion, PublicPromotionPage, Quote as ContractQuote, QuoteInput, Reward, RewardPage, ReferralProgress, OrderReceipt as ContractOrderReceipt, CommandReceipt } from './promotion-contracts';
 export type { PublicPromotion, Reward, ExpectedReward, PublicRewardSpec, RewardSpec, RewardState } from './promotion-contracts';
 // The shared order projection also carries paymentMethod, which the promotion OpenAPI omits.
@@ -166,7 +167,24 @@ export function parsePromotedOrder(value: unknown): OrderReceipt {
 }
 function page<T>(value:unknown,parse:(value:unknown)=>T):{items:T[];nextCursor:string|null;hasMore:boolean}{const p=object(value);if(typeof p.hasMore!=='boolean'||(p.nextCursor!==null&&typeof p.nextCursor!=='string'))return invalid();return {items:array(p.items).map(parse),nextCursor:p.nextCursor as string|null,hasMore:p.hasMore};}
 function query(fields:Record<string,unknown>):string{return Object.entries(fields).filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>encodeURIComponent(k)+'='+encodeURIComponent(String(v))).join('&');}
-export function createPromotionApi(client:ApiClient, orders: Pick<OrderApi, "readList" | "captureListRead" | "listDenial"> = createOrderApi(client)){return {
+export class PromotionOrderReadLimited extends ApiError {
+  constructor(readonly orderNo: string, readonly dispatched: boolean, cause?: ApiError) {
+    super({ kind: "http", status: 429, message: cause?.message ?? "ORDER_LIST_COOLDOWN", code: cause?.code });
+  }
+}
+
+type RewardFilters = {cursor?:string|null;limit?:number;activityId?:string;state?:string;orderNo?:string};
+const rewardListPath = (filters: RewardFilters) => '/api/promotion-rewards?'+query(filters);
+
+export function createPromotionApi(client:ApiClient, orders: Pick<OrderApi, "readList" | "captureListRead" | "listDenial" | "listRetryNotBefore"> = createOrderApi(client)){
+  const failedPages = new Map<string, { cursor: string | null; current: () => boolean }>();
+  function orderLookupRetryNotBefore(orderNo: string): number {
+    const failed = failedPages.get(orderNo);
+    if (failed && !failed.current()) failedPages.delete(orderNo);
+    return Math.max(orders.listRetryNotBefore(null, 100),
+      failed?.current() ? orders.listRetryNotBefore(failed.cursor, 100) : 0);
+  }
+  return {
   async list(filters:{cursor?:string|null;limit?:number;activityId?:string;placement?:'home.purchase-promotion'}={},authenticated=false):Promise<PublicPromotionPage>{return page(await client.request({path:'/api/promotions?'+query(filters),authenticated}),promotion);},
   async get(activityId:string,authenticated=false):Promise<PublicPromotion>{return promotion(await client.request({path:'/api/promotions/'+encodeURIComponent(activityId),authenticated}));},
   async quote(items:PromotionItem[],activityId:string|null,voucherId:string|null=null,autoSelectPromotion=true):Promise<Quote>{validatePromotionItems(items);return quote(await client.request({method:'POST',path:'/api/orders/quote',idempotencyKey:quoteRequestKey(),body:{items,activityId,voucherId,...(!autoSelectPromotion?{autoSelectPromotion:false}:{}),clientCapabilities:PROMOTION_CAPABILITIES}}));},
@@ -174,27 +192,46 @@ export function createPromotionApi(client:ApiClient, orders: Pick<OrderApi, "rea
   async pay(orderNo:string,key:string,authorization?:import('./payment-password-api').PaymentPasswordAuthorization):Promise<OrderReceipt>{const denial=orders.listDenial();if(denial)throw denial;return parsePromotedOrder(await client.request({method:'POST',path:'/api/orders/'+encodeURIComponent(orderNo)+'/pay',idempotencyKey:key,body:authorization,retryAfterAuth:false}));},
   async paymentCommand(key:string){const result=await readPaymentCommand(client,'order-pay',key);return {...result,...(result.status==='SUCCEEDED'?{order:parsePromotedOrder(result.receipt)}:{})};},
   async cancel(orderNo:string,key:string):Promise<OrderReceipt>{const denial=orders.listDenial();if(denial)throw denial;return parsePromotedOrder(await client.request({method:'POST',path:'/api/orders/'+encodeURIComponent(orderNo)+'/cancel',idempotencyKey:key,retryAfterAuth:false}));},
+  orderLookupRetryNotBefore,
   async findOrder(orderNo:string):Promise<PromotionOrder|null>{
+    const denial = orders.listDenial();
+    if (denial) throw denial;
+    if (Date.now() < orderLookupRetryNotBefore(orderNo)) throw new PromotionOrderReadLimited(orderNo, false);
     let cursor:string|null=null;
     const seen=new Set<string>();
     const current=orders.captureListRead();
     do{
-      const p: Record<string,unknown> = await orders.readList(cursor,100,object);
+      if (Date.now() < orders.listRetryNotBefore(cursor, 100)) {
+        failedPages.set(orderNo, { cursor, current });
+        throw new PromotionOrderReadLimited(orderNo, false);
+      }
+      let p: Record<string, unknown>;
+      try {
+        p = await orders.readList(cursor, 100, object);
+      } catch (cause) {
+        if (!current() || !isHttpReadRateLimit(cause)) throw cause;
+        failedPages.set(orderNo, { cursor, current });
+        throw new PromotionOrderReadLimited(orderNo, true, cause);
+      }
       if(!current())throw new ApiError({kind:"auth",message:"ORDER_LIST_READ_SUPERSEDED"});
       const found=array(p.orders).find(v=>object(v).orderNo===orderNo);
       if(found){
         const order=object(found);
         // Order history marks the absence of a selected payment method as PENDING.
-        return parsePromotionOrder(order.paymentMethod==='PENDING'?{...order,paymentMethod:null}:order, true);
+        const result = parsePromotionOrder(order.paymentMethod==='PENDING'?{...order,paymentMethod:null}:order, true);
+        failedPages.delete(orderNo);
+        return result;
       }
       cursor=typeof p.nextCursor==='string'?p.nextCursor:null;
       if(cursor&&seen.has(cursor))return invalid();
       if(cursor)seen.add(cursor);
     }while(cursor);
+    failedPages.delete(orderNo);
     return null;
   },
   async command(key:string,operation:PromotionOperation,targetId:string):Promise<CommandReceipt>{const r=object(await client.request({path:'/api/promotion-commands/'+encodeURIComponent(key)+'?'+query({operation,targetId})}));if(r.operation!==operation||r.targetId!==targetId||r.idempotencyKey!==key||!['PROCESSING','SUCCEEDED','FAILED','OUTCOME_UNKNOWN','NOT_FOUND'].includes(string(r.status)))return invalid();if(r.order!==null)parsePromotedOrder(r.order);return r as CommandReceipt;},
-  async rewards(filters:{cursor?:string|null;limit?:number;activityId?:string;state?:string;orderNo?:string}={}):Promise<RewardPage>{return page(await client.request({path:'/api/promotion-rewards?'+query(filters)}),reward);},
+  rewardsRetryNotBefore: (filters: RewardFilters) => client.readCooldownUntil?.(rewardListPath(filters)) ?? 0,
+  async rewards(filters:RewardFilters={}):Promise<RewardPage>{return page(await client.request({path:rewardListPath(filters)}),reward);},
   async reward(id:string):Promise<Reward>{return reward(await client.request({path:'/api/promotion-rewards/'+encodeURIComponent(id)}));},
   async referral(activityId:string):Promise<ReferralProgress>{const p=object(await client.request({path:'/api/promotions/'+encodeURIComponent(activityId)+'/referral-progress'}));if(p.activityId!==activityId||typeof p.qualifyingOrders!=='number'||!Number.isSafeInteger(p.qualifyingOrders)||p.qualifyingOrders<0)return invalid();time(p.serverTime);array(p.ownRewards).forEach(reward);return p as ReferralProgress;},
 };}

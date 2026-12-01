@@ -30,7 +30,7 @@
       <view v-else-if="remoteTradeinRecoveryError" class="checkout-recovery-state nx-empty--page" role="status">
         <text>{{ t.tradein.recoveryChecking }}</text>
       </view>
-      <CheckoutResult ref="storeResult" v-else-if="remoteApiEnabled && settledResultReplay && (!receiptWriteFailure || activeSession)" :order-no="orderId" payment-confirmed :state="checkoutResultState" :delivery="completedOrder?.deviceDelivery" :inventory-fallback-device-id="completedOrder?.status === 'inventory' ? completedOrder.deviceId : undefined" :product-name="completedOrder?.productName" :product-image="completedOrder?.imageUrl" :amount="completedOrder?.paidTotal ?? completedOrder?.total" :currency="completedOrder?.paymentMethod === 'HDPAY_BANK' ? 'USD' : 'USDT'" @devices="viewPurchasedDevices" @support="contactResultSupport" @order="goTrack" />
+      <CheckoutResult ref="storeResult" v-else-if="remoteApiEnabled && settledResultReplay && (!receiptWriteFailure || activeSession)" :order-no="orderId" payment-confirmed :state="checkoutResultState" :delivery="checkoutResultReadDenied ? undefined : completedOrder?.deviceDelivery" :inventory-fallback-device-id="!checkoutResultReadDenied && completedOrder?.status === 'inventory' ? completedOrder.deviceId : undefined" :product-name="checkoutResultReadDenied ? undefined : completedOrder?.productName" :product-image="checkoutResultReadDenied ? undefined : completedOrder?.imageUrl" :amount="checkoutResultAmount" :currency="checkoutResultCurrency" :amount-precision="checkoutResultReadDenied ? 'full' : undefined" :error="checkoutResultDenialMessage" @devices="viewPurchasedDevices" @support="contactResultSupport" @order="goTrack" />
       <view v-else-if="catalogStatus === 'loading' && !trialOriginal" class="text-center" style="padding: var(--v5-space-5)">
         <text class="block" style="font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3); margin-bottom: var(--v5-space-3)">{{ t.store.catalogLoadingTitle }}</text>
       </view>
@@ -376,7 +376,7 @@ import { capacityOrderLine, capacityRecoveryNotice, checkoutCapacityUnreadableTa
 import { checkoutFlowCopy } from '@/lib/checkout-flow-copy';
 import { advisorChatRoute, openOrderAdvisorChat } from '@/lib/advisor-chat-route';
 import { useConversations } from '@/store/conversations';
-import type { CreatedOrder } from '@/api/order-api';
+import type { CreatedOrder, PaidOrderReceipt } from '@/api/order-api';
 import { useAuditUiCopy } from "@/i18n/audit-ui";
 import { onHide, onLoad, onShow, onUnload, onBackPress } from "@dcloudio/uni-app";
 import { appDeviceOffline, documentReadVisible, foregroundReadAllowed } from "@/lib/foreground-read";
@@ -1846,6 +1846,8 @@ watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
   originalOrderNavigationFailed.value = false;
   paymentBlocked.value = '';
   settledResultReplay.value = false;
+  confirmedCheckoutPayment.value = null;
+  checkoutResultReadDenial.value = undefined;
   checkoutLeaveError.value = '';
   cancelBlockedOpen.value = false;
   cancelBlockedPayment.value = null;
@@ -2033,6 +2035,28 @@ const firstOrderCelebrating = ref(false);
 // activating → live presentation (PRD §7.3.1/§7.3.4). Time only paces a result
 // that is already settled; it never decides one.
 const settledResultReplay = ref(false);
+const confirmedCheckoutPayment = shallowRef<{ receipt: PaidOrderReceipt; account: ReturnType<typeof captureAccountScope>;
+  productNo: string; paymentKey: string | null } | null>(null);
+const checkoutResultReadDenial = shallowRef<unknown>();
+const verifiedCheckoutPayment = computed(() => {
+  void app.accountBindingEpoch;
+  const payment = confirmedCheckoutPayment.value;
+  return payment && payment.productNo === productId.value && isCurrentAccountScope(payment.account)
+    && payment.receipt.orderNo === orderId.value ? payment : null;
+});
+const checkoutResultReadDenied = computed(() => settledResultReplay.value && Boolean(checkoutResultReadDenial.value || orders.remoteListDenied));
+const checkoutResultDenialMessage = computed(() => checkoutResultReadDenied.value
+  ? geoPolicyUserMessage(checkoutResultReadDenial.value || orders.remoteListDenial, t.value.geoPolicy) || t.value.rewards.readDenied : undefined);
+const checkoutResultAmount = computed(() => {
+  const receipt = verifiedCheckoutPayment.value?.receipt;
+  if (!checkoutResultReadDenied.value && completedOrder.value) return completedOrder.value.paidTotal ?? completedOrder.value.total;
+  if (receipt) return receipt.paymentMethod === "WALLET" ? receipt.amountUsdt : receipt.paidTotalUsdt ?? receipt.amountUsdt;
+});
+const checkoutResultCurrency = computed(() => (checkoutResultReadDenied.value ? verifiedCheckoutPayment.value?.receipt.paymentMethod
+  : completedOrder.value?.paymentMethod ?? verifiedCheckoutPayment.value?.receipt.paymentMethod) === "HDPAY_BANK" ? "USD" : "USDT");
+watch(() => orders.remoteListDenial, denial => {
+  if (denial && (settledResultReplay.value || verifiedCheckoutPayment.value)) checkoutResultReadDenial.value = denial;
+}, { flush: "sync" });
 let forgetSettledOrder: (() => void) | null = null;
 function presentSettledPurchase(firstHardwareOrder: boolean, onResultShown: (() => void) | null = null) {
   firstOrderCelebrating.value = firstHardwareOrder;
@@ -2043,11 +2067,11 @@ function presentSettledPurchase(firstHardwareOrder: boolean, onResultShown: (() 
   // presentation timing; the order status alone decides success.
   void nextTick(() => { if (pageAlive && settledResultReplay.value) { forgetSettledOrder?.(); forgetSettledOrder = null; } });
 }
-const checkoutResultState = computed(() => completedOrder.value?.status === 'activated' ? 'activated'
+const checkoutResultState = computed(() => checkoutResultReadDenied.value ? 'error' : completedOrder.value?.status === 'activated' ? 'activated'
   : completedOrder.value?.status === 'inventory' ? 'inventory' : completedOrder.value?.status === 'provisioning_failed' ? 'failed' : 'processing');
 const conversations = useConversations();
 function contactResultSupport() {
-  const orderNo = completedOrder.value?.id;
+  const orderNo = completedOrder.value?.id ?? verifiedCheckoutPayment.value?.receipt.orderNo;
   if (!orderNo) return;
   void openOrderAdvisorChat(conversations, orderNo, () => pageAlive);
 }
@@ -2060,11 +2084,21 @@ async function openRecoverySupport() {
   finally { recoverySupportOpening.value = false; }
 }
 const checkoutResultReading = ref(false);
-async function refreshCheckoutResult() {
-  if (!orderId.value || !pageAlive || !pageVisible || checkoutResultReading.value) return;
+async function refreshCheckoutResult(recoverDenied = false) {
+  const orderNo = orderId.value;
+  if (!orderNo || !pageAlive || !pageVisible || checkoutResultReading.value) return;
+  const scope = captureCheckoutRoute();
   checkoutResultReading.value = true;
-  try { await orders.ensureRemoteOrder(orderId.value); }
-  finally { checkoutResultReading.value = false; }
+  try {
+    const lookup = await orders.lookupRemoteOrder(orderNo, { recoverDenied });
+    if (!lookup?.isCurrent() || !lookup.order || !isCurrentCheckoutRoute(scope) || orderId.value !== orderNo) return;
+    checkoutResultReadDenial.value = undefined;
+    const paid = verifiedCheckoutPayment.value;
+    if (!paid || !["activated", "inventory", "provisioning_failed"].includes(lookup.order.status)) return;
+    if (paid.paymentKey) clearOrderAction(scope.accountKey, orderNo, paid.paymentKey);
+    retireRemoteOrderKey();
+    forgetCheckoutOrder(scope.accountKey, scope.productNo, orderNo);
+  } finally { checkoutResultReading.value = false; }
 }
 // Open the warehouse on a fresh stack: back returns to Me, never to this finished result.
 function viewPurchasedDevices() { void navReset('/pages/me/devices'); }
@@ -2483,6 +2517,8 @@ watch(originalOrderReadDenied, denied => {
   leaveKeepOpen.value = false;
   cancelBlockedOpen.value = false;
   cancelBlockedPayment.value = null;
+  checkoutLeaveError.value = '';
+  paymentBlocked.value = '';
 });
 function confirmPaymentSheet() { paymentFlowBusy.value = true; paymentSheetOpen.value = false; settlePaymentSheet?.(true); settlePaymentSheet = null; }
 
@@ -3150,7 +3186,7 @@ const originalExternalPaying = computed(() => {
 
 function originalCheckoutAwaitingPayment(): boolean {
   const created = createdCheckoutOrder.value;
-  if (!created || settledResultReplay.value || created.paymentStatus !== 'PENDING'
+  if (!created || settledResultReplay.value || originalOrderReadDenied.value || created.paymentStatus !== 'PENDING'
       || pendingCheckoutCreate.value || originalCheckoutClosed.value || originalExternalPaying.value) return false;
   if (cancelBlockedPayment.value?.orderNo === created.orderNo) return false;
   const original = orders.getById(created.orderNo);
@@ -3164,7 +3200,7 @@ function originalCheckoutAwaitingPayment(): boolean {
 
 function canConfirmCheckoutLeave(): boolean {
   if (checkoutBackApproved || !pageAlive || !pageVisible || !isTopCheckoutPage()
-      || purchasePayment.state.open || paymentSheetOpen.value) return false;
+      || purchasePayment.state.open || paymentSheetOpen.value || originalOrderReadDenied.value) return false;
   if (promotionRoute.value) return promotionCheckout.value?.canConfirmLeave() === true;
   return !confirming && !paymentFlowBusy.value && !checkoutLeaving.value && originalCheckoutAwaitingPayment();
 }
@@ -3220,7 +3256,7 @@ async function leaveKeepCancel() {
 function requestCheckoutBack() {
   if (purchasePayment.state.open) return;
   if (paymentSheetOpen.value) { closePaymentSheet(); return; }
-  if (originalOrderReadDenied.value) { leaveCheckout(); return; }
+  if (originalOrderReadDenied.value || promotionCheckout.value?.originalReadDenied) { leaveCheckout(); return; }
   if (leaveKeepOpen.value) { leaveKeepBack(); return; }
   if (canConfirmCheckoutLeave()) { leaveKeepOpen.value = true; return; }
   if (promotionRoute.value) { promotionCheckout.value?.back(); return; }
@@ -3288,6 +3324,7 @@ async function retryOriginalCheckout() {
   }
 }
 async function cancelCheckout(intent: CheckoutLeaveIntent) {
+  if (originalOrderReadDenied.value) { leaveCheckout(); return; }
   const explicitLeave = intent === 'confirmed-leave';
   if (checkoutLeaving.value || paymentFlowBusy.value || confirming) return;
   const created = createdCheckoutOrder.value;
@@ -3315,13 +3352,13 @@ async function cancelCheckout(intent: CheckoutLeaveIntent) {
     let unseenPaymentKey: string | null = null;
     if (action?.kind === 'pay') {
       const outcome = await readPaymentCommand(apiClient, 'order-pay', action.key);
-      if (!isCurrentCheckoutRoute(scope)) return;
+      if (!isCurrentCheckoutRoute(scope) || originalOrderReadDenied.value) return;
       if (outcome.status === 'REJECTED') clearOrderAction(scope.accountKey, created.orderNo, action.key, true);
       else if (outcome.status === 'NOT_SEEN' && outcome.canResumeSameKey && action.paymentMethod === 'WALLET') unseenPaymentKey = action.key;
       else if (outcome.status !== 'SUCCEEDED') throw new Error('ORIGINAL_ORDER_COMMAND_UNRESOLVED');
     }
     await orders.ensureRemoteOrder(created.orderNo);
-    if (!isCurrentCheckoutRoute(scope)) return;
+    if (!isCurrentCheckoutRoute(scope) || originalOrderReadDenied.value) return;
     const order = orders.orders.find(item => item.id === created.orderNo);
     if (!order) throw new Error('ORDER_READBACK_UNAVAILABLE');
     if (order.status === 'activated' || order.status === 'inventory') {
@@ -3338,10 +3375,10 @@ async function cancelCheckout(intent: CheckoutLeaveIntent) {
       if (intent === 'resume-cancel' && readOrderAction(scope.accountKey, created.orderNo)?.key !== action?.key) { leaveCheckout(); return; }
       const cancellation = beginOrderAction(scope.accountKey, 'cancel', created.orderNo, null);
       const outcome = await orders.cancelOrderRemoteResult(created.orderNo);
-      if (!isCurrentCheckoutRoute(scope)) return;
+      if (!isCurrentCheckoutRoute(scope) || originalOrderReadDenied.value) return;
       if (outcome === 'payment-in-progress') {
         const latest = await orders.ensureRemoteOrder(created.orderNo).catch(() => undefined);
-        if (!isCurrentCheckoutRoute(scope)) return;
+        if (!isCurrentCheckoutRoute(scope) || originalOrderReadDenied.value) return;
         if (latest && ['paid', 'provisioning', 'activated', 'inventory', 'provisioning_failed'].includes(latest.status)) {
           orderId.value = latest.id;
           presentSettledPurchase(false);
@@ -3998,6 +4035,8 @@ async function submitRemoteOrder(): Promise<void> {
       throw new Error("WALLET_PAYMENT_RECEIPT_ACCOUNT_MISMATCH");
     }
     orderId.value = created.orderNo;
+    confirmedCheckoutPayment.value = { receipt: paid, account: captureAccountScope(), productNo: p.id, paymentKey };
+    if (orders.remoteListDenied) checkoutResultReadDenial.value = orders.remoteListDenial;
     remoteOrderFailure.value = null;
     if (requestedVoucherId) await voucher.refreshRemote();
     if (!scopeIsCurrent()) return;
@@ -4018,6 +4057,10 @@ async function submitRemoteOrder(): Promise<void> {
     presentSettledPurchase(isFirstHardwareOrder(created.orderNo), () => forgetCheckoutOrder(accountKey, p.id, created.orderNo));
   } catch (error) {
     if (!scopeIsCurrent()) return;
+    if (verifiedCheckoutPayment.value && (orders.remoteListDenied || checkoutResultReadDenial.value)) {
+      presentSettledPurchase(false);
+      return;
+    }
     if (error instanceof Error && error.message === 'PAYMENT_CANCELLED') return;
     const apiError = asApiError(error);
     const rejection = orderPaymentRejection(error, locale.code);
@@ -4213,13 +4256,51 @@ useAutoRecovery({
 useAutoRecovery({
   failed: () => remoteApiEnabled && settledResultReplay.value && !!orderId.value
     && !orders.remoteListDenied && !checkoutResultReading.value && !checkoutWalletRefreshing.value && !paymentFlowBusy.value && !checkoutLeaving.value && !confirming
-    && (!completedOrder.value || ['paid', 'provisioning'].includes(completedOrder.value.status)),
-  retry: refreshCheckoutResult,
+    && (checkoutResultReadDenied.value || !completedOrder.value || ['paid', 'provisioning'].includes(completedOrder.value.status)),
+  retry: () => refreshCheckoutResult(),
+  retryNotBefore: () => orderId.value ? orders.lookupRetryNotBefore(orderId.value) : 0,
   repeatMs: 15_000,
 });
+let checkoutPermissionPending = false;
+let checkoutPermissionReading = false;
+async function recoverDeniedCheckoutOrder() {
+  if (!checkoutPermissionPending || checkoutPermissionReading || !pageVisible || !pageAlive
+    || !isTopCheckoutPage() || !foregroundReadAllowed()) return;
+  const promotion = promotionCheckout.value;
+  const scope = captureCheckoutRoute();
+  const promotionOrder = promotion?.originalOrderNo;
+  const paidOrder = settledResultReplay.value ? orderId.value : null;
+  const knownOrder = createdCheckoutOrder.value?.orderNo;
+  if (promotionRoute.value && !promotion) return;
+  checkoutPermissionPending = false;
+  checkoutPermissionReading = true;
+  try {
+    const pointer = !promotionRoute.value && !paidOrder && !knownOrder
+      ? pendingCreatePointer.value ?? readCheckoutOrderPointer(scope.accountKey, scope.productNo)
+      : null;
+    if (promotionRoute.value && promotion && promotionOrder) {
+      const first = await orders.refreshRemote({ recoverDenied: true });
+      if (first?.isCurrent() && promotionCheckout.value === promotion && isCurrentCheckoutRoute(scope)) {
+        promotion.resumeOrderAfterPermission(promotionOrder);
+      }
+    } else if (paidOrder) {
+      await refreshCheckoutResult(orders.remoteListDenied);
+    } else if (knownOrder) {
+      await refreshKnownCheckoutOrder(scope, knownOrder, orders.remoteListDenied);
+    } else if (pointer) {
+      const first = await orders.refreshRemote({ recoverDenied: true });
+      if (first?.isCurrent() && isCurrentCheckoutRoute(scope)
+        && readCheckoutOrderPointer(scope.accountKey, scope.productNo)?.orderNo === pointer.orderNo) await resumeServerOrder(scope);
+    }
+  } catch { /* The order remains unavailable until an allowed read succeeds. */ }
+  finally { checkoutPermissionReading = false; }
+}
 watch(foregroundReadAllowed, allowed => {
+  checkoutPermissionPending = allowed && isTopCheckoutPage() && (orders.remoteListDenied
+    || checkoutResultReadDenied.value || promotionCheckout.value?.originalReadDenied === true);
+  if (checkoutPermissionPending) void recoverDeniedCheckoutOrder();
   if (allowed && pageVisible && checkoutRouteInitialized && !promotionRoute.value && !checkoutBrowserReturning()) void freeTrial.refreshVisible();
-});
+}, { flush: "post" });
 let tradeinMirror: NonNullable<typeof tradein.appliedTradein> | null = null;
 watch(() => tradein.appliedTradein, (v) => {
   if (!pageVisible) return;
@@ -4303,8 +4384,9 @@ async function refreshKnownCheckoutOrder(scope: CheckoutRouteScope, orderNo: str
 
 function showCheckout() {
   pageVisible = true;
+  if (checkoutPermissionPending) void nextTick(recoverDeniedCheckoutOrder);
   if(promotionRoute.value){promotionCheckout.value?.show();return;}
-  if (createdCheckoutOrder.value && !settledResultReplay.value && !paymentFlowBusy.value && !checkoutLeaving.value) {
+  if (!orders.remoteListDenied && !checkoutPermissionPending && !checkoutPermissionReading && createdCheckoutOrder.value && !settledResultReplay.value && !paymentFlowBusy.value && !checkoutLeaving.value) {
     void refreshKnownCheckoutOrder(captureCheckoutRoute(), createdCheckoutOrder.value.orderNo);
   }
   void freeTrial.refreshVisible();
@@ -4351,6 +4433,7 @@ function pauseForegroundCheckout() {
 
 function refreshForegroundCheckout() {
   if (!remoteApiEnabled || !pageVisible || !pageAlive || !foregroundReadAllowed()) return;
+  if (checkoutPermissionPending || checkoutPermissionReading || orders.remoteListDenied) return;
   const wait = FOREGROUND_CHECKOUT_INTERVAL - (Date.now() - foregroundReadAt);
   if (wait > 0) {
     foregroundReadTimer ??= setTimeout(() => {
@@ -4409,7 +4492,7 @@ async function refreshForegroundOrdinaryCheckout() {
   const knownOrder = createdCheckoutOrder.value?.orderNo;
   if (knownOrder) {
     if (!orders.remoteListDenied && failedKnownOrderNo.value) return;
-    return refreshKnownCheckoutOrder(scope, knownOrder, orders.remoteListDenied);
+    return refreshKnownCheckoutOrder(scope, knownOrder);
   }
   // Register the original with the checkout host; only its recovery reads the intent.
   if (recoverCapacityBeforePurchase([scope.productNo])) return;
@@ -4458,6 +4541,7 @@ onMounted(() => {
   window.addEventListener("keydown", checkoutEscape);
   unregisterBrowserBack = registerBrowserPageBack(() => {
     if (!checkoutHandlesBack()) return;
+    if (originalOrderReadDenied.value || promotionCheckout.value?.originalReadDenied) return;
     if (canConfirmCheckoutLeave()) return () => { leaveKeepOpen.value = true; };
     const busy = promotionRoute.value ? promotionCheckout.value?.backDisabled : confirming || paymentFlowBusy.value || checkoutLeaving.value;
     if (busy) return () => {}; // The write still owns this back press.

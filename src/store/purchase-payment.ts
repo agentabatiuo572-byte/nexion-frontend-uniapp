@@ -47,7 +47,7 @@ export type PurchasePaymentContext = { kind: PurchaseKind; payload: Record<strin
   legacyTrialExpiry?: boolean;
   onTrialRefusal?: (refusal: TrialExternalRefusal) => void;
   onTrialWalletRequired?: () => void;
-  refusedPaymentKey?: string; tradeinKey?: string; onReplacementRefused?: (reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>) => void; orderNo?: string; deadlineAt?: number | null; image?: string; reorder?: () => void; navigate?: (href: string, replace?: boolean) => void };
+  refusedPaymentKey?: string; tradeinKey?: string; onReplacementRefused?: (reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>) => void; orderNo?: string; deadlineAt?: number | null; image?: string; reorder?: () => void; navigate?: (href: string, replace?: boolean) => void; onOrderReadDenied?: (orderNo: string) => void };
 export type PurchaseContextCheck = 'current' | 'changed' | 'abandoned';
 type PendingExternal = { fingerprint: string; kind: PurchaseKind; commandKey: string; paymentQuoteId: string;
   paymentMethod?: PurchaseQuote['paymentMethod']; network?: PurchaseQuote['network'];
@@ -1445,8 +1445,13 @@ watch(orderApi.listDenial, denial => {
   if (!denial || !state.open || !frozenOrderPayment(state.kind, state.accountKey)) return;
   const { orderNo, accountKey } = state;
   const binding = accountBindingEpoch;
+  const onOrderReadDenied = context?.onOrderReadDenied;
   finish(null, true);
   Object.assign(state, { intent: null, orderTopupIntent: null, pending: null, quote: null, originalRecovery: null });
+  if (orderNo && onOrderReadDenied) {
+    onOrderReadDenied(orderNo);
+    return;
+  }
   if (orderNo && !onOrderPage(orderNo)) queueMicrotask(() => {
     if (account() === accountKey && useApp().accountBindingEpoch === binding && !onOrderPage(orderNo)) {
       void navTo(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}`);
