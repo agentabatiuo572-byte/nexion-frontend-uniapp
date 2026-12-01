@@ -360,7 +360,7 @@ import NxHintBubble from "@/components/ui/nx-hint-bubble.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import DeviceArt from "@/components/device-art.vue";
 import CatalogMachineImage from "@/components/catalog-machine-image.vue";
-import { capacityCheckoutHref, checkoutCapacityUnreadableTargetKey, describeCapacityOriginal, reportCheckoutKeepResumeKey, type CheckoutCapacityPaymentRow, type CheckoutKeepResume } from "@/components/checkout/checkout-keep-resume";
+import { capacityCheckoutHref, checkoutCapacityPaidKey, checkoutCapacityUnreadableTargetKey, describeCapacityOriginal, reportCheckoutKeepResumeKey, type CheckoutCapacityPaymentRow, type CheckoutKeepResume } from "@/components/checkout/checkout-keep-resume";
 import { useTradeinSheet } from "@/store/tradein-sheet";
 import { useApp } from "@/store/app";
 import { postMoneyBill, reportStuckFunds } from "@/lib/money-receipt";
@@ -479,6 +479,7 @@ watch(capacityIntentResume, (resume, _previous, cleanup) => {
 });
 const reportCheckoutKeepResume = inject(reportCheckoutKeepResumeKey, null);
 const capacityUnreadableTarget = inject(checkoutCapacityUnreadableTargetKey, null);
+const reportCapacityPaid = inject(checkoutCapacityPaidKey, null);
 function reportUnreadableCapacity(target: string | null) {
   if (capacityUnreadableTarget) capacityUnreadableTarget.value = target;
 }
@@ -511,6 +512,16 @@ watch([()=>app.accountKey,()=>app.accountBindingEpoch,()=>props.checkoutCapacity
     reportUnreadableCapacity(target ?? null);
   }
 }, {immediate:true,flush:'sync'});
+watch([savedCapacity, () => props.checkoutCapacityTarget], ([original, target]) => {
+  if (!reportCapacityPaid || !original?.receipt || !target
+    || (original.quote ?? original).targetProductNo !== target) return;
+  try {
+    const receipt = original.operation === 'replace'
+      ? parseCanonicalTradeinResult(original.receipt) : parseCanonicalCapacityKeepResult(original.receipt);
+    verifyCapacityReceipt(original, receipt);
+    reportCapacityPaid({ ...original, receipt }, () => recoverCapacityPurchase(false, true));
+  } catch { reportUnreadableCapacity(target); }
+}, { immediate: true });
 if (reportCheckoutKeepResume) {
   watch((): CheckoutKeepResume | null => {
     const target = props.checkoutCapacityTarget;
@@ -1342,7 +1353,7 @@ function rejectCapacityPurchase(accountKey: string, original: CapacityPending, m
 }
 
 async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requestedQuote:CanonicalCapacityReplaceQuote|null,
-    allowOriginalResume=false,readOnlyCurrent?:()=>boolean,resumeCurrent?:()=>boolean):Promise<"cleared" | void> {
+    allowOriginalResume=false,readOnlyCurrent?:()=>boolean,resumeCurrent?:()=>boolean,recoverDenied=false):Promise<"cleared" | void> {
   if (capacityRecoveryBusy.value || capacityReadBusy.value) return;
   const scope=captureAccountScope(),requestedIntent=requestedQuote?capacityIntent(operation,requestedQuote):null;
   const current=()=>isCurrentAccountScope(scope)&&(!readOnlyCurrent||readOnlyCurrent());
@@ -1364,10 +1375,9 @@ async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requested
     if (!original) throw new Error("CAPACITY_ORIGINAL_UNRESOLVED");
     if (original.receipt) {
       savedCapacity.value = original;
-      if (orders.remoteListDenied) return;
       const receipt = original.operation === 'replace'
         ? parseCanonicalTradeinResult(original.receipt) : parseCanonicalCapacityKeepResult(original.receipt);
-      await completeCapacityPurchase(original, receipt, readOnlyCurrent);
+      await completeCapacityPurchase(original, receipt, readOnlyCurrent, recoverDenied);
       return;
     }
     const command = original;
@@ -1456,21 +1466,25 @@ async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requested
   }
 }
 
-async function completeCapacityPurchase(original: CapacityPending, receipt: CanonicalTradeinResult | CanonicalCapacityKeepResult,
-    current?: () => boolean) {
+function verifyCapacityReceipt(original: CapacityPending, receipt: CanonicalTradeinResult | CanonicalCapacityKeepResult) {
   const payable = original.quote ? original.quote.payableUsdt : original.payableUsdt;
   if (Math.abs(purchasePrincipalUsdt(receipt) - payable) > 0.000001
       || (original.operation === 'replace' && (receipt as CanonicalTradeinResult).sourceDeviceId !== original.quote.sourceDeviceId))
     throw new Error('CAPACITY_RECEIPT_QUOTE_MISMATCH');
+}
+
+async function completeCapacityPurchase(original: CapacityPending, receipt: CanonicalTradeinResult | CanonicalCapacityKeepResult,
+    current?: () => boolean, recoverDenied = false) {
+  verifyCapacityReceipt(original, receipt);
   if (!original.receipt) writeCapacityPending(app.accountKey, { ...original, receipt });
-  if (orders.remoteListDenied) return;
+  if (orders.remoteListDenied && !recoverDenied) return;
   if (original.operation === 'replace') {
     await submitCanonicalCapacityReplacement(original.quote, original.quote.targetProductNo as DeviceKind,
-      { key: original.key, receipt: receipt as CanonicalTradeinResult }, current);
+      { key: original.key, receipt: receipt as CanonicalTradeinResult }, current, recoverDenied);
   } else {
     const target = original.quote ? original.quote.targetProductNo : original.targetProductNo;
     await submitCanonicalKeepBuy(target as DeviceKind,
-      { key: original.key, intent: original.intent, receipt: receipt as CanonicalCapacityKeepResult }, current);
+      { key: original.key, intent: original.intent, receipt: receipt as CanonicalCapacityKeepResult }, current, recoverDenied);
   }
 }
 
@@ -1533,7 +1547,7 @@ function resumeCapacityCommand() {
   if (capacitySheetOpen.value) void recoverCapacityPurchase(true);
 }
 
-async function recoverCapacityPurchase(resume=false):Promise<void> {
+async function recoverCapacityPurchase(resume=false,recoverDenied=false):Promise<void> {
   const target = props.checkoutCapacityTarget;
   if (!target || !props.active || !capacityPageShown.value || capacityResumeBusy.value || confirming.value) return;
   const scope=captureAccountScope(),generation=capacityRecoveryGeneration;
@@ -1544,6 +1558,7 @@ async function recoverCapacityPurchase(resume=false):Promise<void> {
   if (!resume) checkoutCapacityRead = { accountKey: scope.accountKey, target, at: Date.now() };
   try {
     const pending=readCapacityPending(scope.accountKey, target);
+    if (recoverDenied && !pending?.receipt) return;
     reportUnreadableCapacity(null);
     if (!pending || refusedPurchasePayment(scope.accountKey, pending.key)) {
       savedCapacity.value = null;
@@ -1557,7 +1572,7 @@ async function recoverCapacityPurchase(resume=false):Promise<void> {
       return;
     }
     const resumeCurrent = resume ? () => current() && state.value === openingSheet : undefined;
-    const result = await runCanonicalCapacityPurchase(pending.operation, pending.quote, resume, resume ? undefined : current, resumeCurrent);
+    const result = await runCanonicalCapacityPurchase(pending.operation, pending.quote, resume, resume ? undefined : current, resumeCurrent, recoverDenied);
     if (result === "cleared" && current()) emit("checkout-capacity-cleared", target);
   } catch {
     if (!current()) return;
@@ -1574,6 +1589,7 @@ async function submitCanonicalCapacityReplacement(
   newKind: DeviceKind,
   recovered:{key:string;receipt:CanonicalTradeinResult},
   readOnlyCurrent?:()=>boolean,
+  recoverDenied=false,
 ): Promise<void> {
   const requestScope = captureAccountScope();
   const intent = capacityIntent("replace", quote);
@@ -1596,7 +1612,7 @@ async function submitCanonicalCapacityReplacement(
       },
       readback: async (submitted) => {
         requireCurrentAccount();
-        const lookup = await orders.lookupRemoteOrder(submitted.orderNo, { fresh: true });
+        const lookup = await orders.lookupRemoteOrder(submitted.orderNo, { fresh: true, recoverDenied });
         requireCurrentAccount();
         if (!lookup?.isCurrent()) return;
         orderSourceCurrent = orderApi.captureListRead();
@@ -1741,6 +1757,7 @@ async function submitCanonicalKeepBuy(
   newKind: DeviceKind,
   recovered:{key:string;intent:string;receipt:CanonicalCapacityKeepResult},
   readOnlyCurrent?:()=>boolean,
+  recoverDenied=false,
 ): Promise<void> {
   const requestScope = captureAccountScope();
   let intent = "";
@@ -1761,7 +1778,7 @@ async function submitCanonicalKeepBuy(
       },
       readback: async (submitted) => {
         requireCurrentAccount();
-        const lookup = await orders.lookupRemoteOrder(submitted.orderNo, { fresh: true });
+        const lookup = await orders.lookupRemoteOrder(submitted.orderNo, { fresh: true, recoverDenied });
         requireCurrentAccount();
         if (!lookup?.isCurrent()) return;
         orderSourceCurrent = orderApi.captureListRead();

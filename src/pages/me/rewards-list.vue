@@ -213,7 +213,7 @@ const voucherReadError = computed(() => remoteApiEnabled && voucher.remoteStatus
 const voucherKnownEmpty = computed(() => (!remoteApiEnabled || voucher.remoteStatus === "ready")
   && available.value.length === 0 && expired.value.length === 0);
 function retryVouchers() { return voucher.refreshRemote(); }
-useAutoRecovery({ failed: () => cat.value === "voucher" && voucherReadError.value, retry: retryVouchers, retryNotBefore: voucher.retryNotBefore });
+useAutoRecovery({ failed: () => cat.value === "voucher" && voucherReadError.value && !voucher.remoteDenial, retry: retryVouchers, retryNotBefore: voucher.retryNotBefore });
 
 // ── reward records (per-symbol, newest-first from the ledger) ──
 const symbol = computed(() => (cat.value === "uvt" ? "UVT" : "USDT"));

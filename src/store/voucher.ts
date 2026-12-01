@@ -167,9 +167,9 @@ export const useVoucher = defineStore("voucher", () => {
       ? readInFlight.promise : refreshRemote(), passiveReadOwner());
   }
 
-  function refreshRemote(recoverDenied = false): Promise<boolean> {
+  function startRemoteRead(recoverDenied: boolean): Promise<boolean> | undefined {
     if (!environmentCurrent() || !foregroundReadAllowed() || !protectedReadReady(remoteAccountEpoch.accountKey())
-      || remoteDenial.value && !recoverDenied || Date.now() < retryNotBefore()) return Promise.resolve(false);
+      || remoteDenial.value && !recoverDenied || Date.now() < retryNotBefore()) return;
     if (readInFlight?.generation === remoteGeneration) return readInFlight.promise;
     invalidateBeforePassiveTabRead("voucher");
     const generation = remoteGeneration + 1;
@@ -178,6 +178,17 @@ export const useVoucher = defineStore("voucher", () => {
     readInFlight = { generation, promise };
     void promise.finally(() => { if (readInFlight?.promise === promise) readInFlight = null; });
     return promise;
+  }
+
+  function refreshRemote(recoverDenied = false): Promise<boolean> {
+    return startRemoteRead(recoverDenied) ?? Promise.resolve(false);
+  }
+
+  async function retryRemoteRead(): Promise<boolean> {
+    const read = startRemoteRead(false);
+    if (!read) return false;
+    await read;
+    return true;
   }
 
   /** Confirmations need a GET initiated after the explicit action. */
@@ -488,6 +499,7 @@ export const useVoucher = defineStore("voucher", () => {
     claimingVoucherId,
     markUsed, release,
     refreshRemote,
+    retryRemoteRead,
     readBackRemote,
     revalidateRemote,
     retryNotBefore,
@@ -501,6 +513,7 @@ export const useVoucher = defineStore("voucher", () => {
     remoteStatus,
     remoteError,
     remoteDenial,
+    catalogLoadedAt,
     presentationOffers,
     presentationClaimable,
     claimedUnused,

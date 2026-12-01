@@ -83,7 +83,7 @@ onUnmounted(invalidateRewardView);
 
 const voucherReadFailed = computed(() => remoteApiEnabled && voucher.remoteStatus === "error");
 const billsReadFailed = computed(() => fundsServerEnabled && bills.summaryStatus === "error");
-const voucherRecovery = useAutoRecovery({ failed: () => voucherReadFailed.value, retry: () => voucher.refreshRemote(), retryNotBefore: voucher.retryNotBefore });
+const voucherRecovery = useAutoRecovery({ failed: () => voucherReadFailed.value && !voucher.remoteDenial, retry: () => voucher.refreshRemote(), retryNotBefore: voucher.retryNotBefore });
 const billsRecovery = useAutoRecovery({ failed: () => billsReadFailed.value, retry: refreshBillsSummary });
 
 async function refreshBillsSummary() {
@@ -132,6 +132,11 @@ const availableCount = computed(() => claimedVouchers.value?.filter(row => vouch
 const lastExpiredCount = ref<number | null>(null);
 watch(remoteExpiredCount, (value) => { if (value !== null) lastExpiredCount.value = value; }, { immediate: true });
 const expiredCount = computed(() => remoteExpiredCount.value ?? lastExpiredCount.value);
+watch(() => voucher.remoteDenial, denial => {
+  if (!denial) return;
+  lastClaimedVouchers.value = null;
+  lastExpiredCount.value = null;
+}, { immediate: true, flush: "sync" });
 
 // Reward totals per symbol — same reward-family predicate as the dot and
 // the L2 records (bills.ts isRewardBill, single source).
