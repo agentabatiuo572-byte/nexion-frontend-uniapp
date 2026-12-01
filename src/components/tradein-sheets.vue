@@ -352,7 +352,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { onHide, onShow } from "@/composables/use-tab-page-lifecycle";
 import { runPassiveTabRead, invalidatePassiveTabRead } from "@/lib/passive-tab-read";
 import { formatGroupedAmount } from "@/lib/amount-display";
-import { computed, getCurrentInstance, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, getCurrentInstance, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
@@ -391,12 +391,13 @@ import { isProductAvailable } from "@/store/product-availability";
 import { useOrders } from "@/store/orders";
 import { completeVerifiedMutation } from "@/domain/e20-capacity-coordinator";
 import { executeSelectedPurchase } from "@/lib/selected-purchase-payment";
-import { onPurchaseRecordReleased, readCheckoutCapacityPayment, refusedPurchasePayment, resumeCheckoutCapacityPayment, usePurchasePayment } from "@/store/purchase-payment";
+import { onPurchaseRecordReleased, originalPurchaseReadDenied, recoverOriginalPurchaseRead, readCheckoutCapacityPayment, refusedPurchasePayment, resumeCheckoutCapacityPayment, usePurchasePayment } from "@/store/purchase-payment";
 import { purchasePrincipalUsdt } from "@/api/device-e3-api";
-import { readPaymentCommand } from "@/api/payment-command-api";
+import { paymentCommandRetryNotBefore, readPaymentCommand } from "@/api/payment-command-api";
 import { parseCanonicalTradeinResult,parseCanonicalCapacityKeepResult,type CanonicalTradeinResult,type CanonicalCapacityKeepResult } from "@/api/device-e3-api";
 import { purchaseRecoveryCopy } from "@/lib/purchase-recovery-copy";
 import { checkoutFlowCopy } from "@/lib/checkout-flow-copy";
+import { paymentAccessReady, paymentReadFailure, walletPaymentAccess, type PaymentAccess } from "@/store/payment-password";
 import { CAPACITY_REPLACEMENT_PURCHASE_RETIRED, tradeinPaymentRejection, tradeinRejectionKey, TRADEIN_RUNTIME_RECOVERING } from "@/lib/order-payment-rejection";
 import { asApiError, isApiRefusal } from "@/api/errors";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
@@ -441,6 +442,7 @@ const canonicalTradeinConfigStatus = ref<"loading" | "ready" | "error">("loading
 const remoteRetireEligibleTargets = ref<Set<string>>(new Set());
 // Server-quoted payable per eligible retire target (PRD §7.5.3: each row shows its post-credit price).
 const remoteRetirePayables = ref<Map<string, number>>(new Map());
+const remoteRetireAccess = ref(new Map<string, PaymentAccess>());
 const remoteRetirePending = ref(false);
 const remoteRetireLoadError = ref(false);
 const remoteRetireOrigin = ref<{ environment: string; baseUrl: string } | null>(null);
@@ -460,8 +462,30 @@ const capacityReadBusy = ref(false);
 const capacityPageShown = ref(true);
 let capacityRecoveryGeneration = 0;
 let checkoutCapacityRead: { accountKey: string; target: string; at: number } | undefined;
+const capacityCommandRead = shallowRef<{ key: string; access: PaymentAccess } | null>(null);
+const capacityIntentDenial = shallowRef<{ key: string; intentNo: string } | null>(null);
+const capacityAccess = (key: string): PaymentAccess => {
+  const action = capacityCommandRead.value;
+  if (action?.key === key && action.access.status !== "ready") return action.access;
+  const denied = capacityIntentDenial.value;
+  const original = capacityRecovery.value;
+  if (denied?.key === key && original?.key === key) {
+    const cause = originalPurchaseReadDenied(capacityPaymentKind(original.operation), denied.intentNo);
+    if (cause) return { status: "denied", cause };
+  }
+  return paymentAccessReady;
+};
+const capacityReadBlocked = computed(() => {
+  const key = capacityRecovery.value?.key;
+  return !!key && capacityAccess(key).status === "denied";
+});
+const capacityCommandRetryAt = () => {
+  const original = capacityRecovery.value;
+  return original ? paymentCommandRetryNotBefore(apiClient, original.operation === "keep" ? "capacity-keep" : "capacity-replace", original.key) : 0;
+};
 const capacityResumeKey = ref<string | null>(null);
-const capacityResumeAllowed = computed(() => capacityResumeKey.value !== null && capacityRecovery.value?.key === capacityResumeKey.value);
+const capacityResumeAllowed = computed(() => capacityResumeKey.value !== null && capacityRecovery.value?.key === capacityResumeKey.value
+  && capacityAccess(capacityResumeKey.value).status === "ready");
 const capacitySheetOpen = computed(() => state.value.kind === "keep-recovery" && props.active
   && capacityPageShown.value && foregroundReadAllowed() && capacityResumeAllowed.value
   && !!props.checkoutCapacityTarget && state.value.targetKind === props.checkoutCapacityTarget
@@ -504,6 +528,7 @@ watch([()=>app.accountKey,()=>app.accountBindingEpoch,()=>props.active,
 watch([()=>app.accountKey,()=>app.accountBindingEpoch,()=>props.checkoutCapacityTarget,
   ()=>apiRuntimeConfig.environment,()=>apiRuntimeConfig.baseUrl], () => {
   const target = props.checkoutCapacityTarget;
+  capacityCommandRead.value = capacityIntentDenial.value = null;
   reportUnreadableCapacity(null);
   try {
     savedCapacity.value = remoteApiEnabled && target ? readCapacityPending(app.accountKey, target) : null;
@@ -526,7 +551,8 @@ if (reportCheckoutKeepResume) {
   watch((): CheckoutKeepResume | null => {
     const target = props.checkoutCapacityTarget;
     const pending = capacityRecovery.value;
-    if (!target || !props.active || !capacityPageShown.value || !foregroundReadAllowed() || !pending) return null;
+    if (!target || !props.active || !capacityPageShown.value || !foregroundReadAllowed() || !pending
+        || capacityAccess(pending.key).status !== "ready") return null;
     if (capacityOriginal.value?.target !== target) return null;
     const identity = { target, commandKey: pending.key, operation: pending.operation };
     const intent = capacityIntentResume.value;
@@ -538,13 +564,13 @@ useAutoRecovery({
   failed: () => remoteApiEnabled && !!props.checkoutCapacityTarget && props.active && capacityPageShown.value
     && !(capacityRecovery.value?.receipt && orders.remoteListDenied)
     && !capacityReadBusy.value && !capacityRecoveryBusy.value && !confirming.value
-    && !capacityResumeAllowed.value && !viewingCheckoutCapacityPayment.value,
+    && !capacityReadBlocked.value && !capacityResumeAllowed.value && !viewingCheckoutCapacityPayment.value,
   retry: () => recoverCapacityPurchase(false),
   // Reopening the browser tab must not restart the original payment lookup.
   retryNotBefore: () => capacityRecovery.value?.receipt
     ? orders.lookupRetryNotBefore(capacityRecovery.value.receipt.orderNo)
-    : checkoutCapacityRead?.target === props.checkoutCapacityTarget
-      && checkoutCapacityRead?.accountKey === app.accountKey ? checkoutCapacityRead.at + 30_000 : 0,
+    : Math.max(capacityCommandRetryAt(), checkoutCapacityRead?.target === props.checkoutCapacityTarget
+      && checkoutCapacityRead?.accountKey === app.accountKey ? checkoutCapacityRead.at + 30_000 : 0),
   repeatMs: 15_000,
 });
 const quoteRequestGeneration = ref(0);
@@ -1034,6 +1060,10 @@ async function loadRemoteRetireTargets() {
   remoteRetireLoadError.value = false;
   remoteRetirePending.value = candidates.length > 0;
   await Promise.allSettled(candidates.map(async ({ id }) => {
+    const previous = remoteRetireAccess.value.get(id);
+    if (previous?.status === "denied" || previous?.status === "limited" && Date.now() < previous.retryNotBefore) return;
+    remoteRetireAccess.value.set(id, { status: "pending" });
+    let path = "/api/app/trade-in/eligibility";
     try {
       const eligibility = await deviceE3Api.eligibility(id);
       if (!requestIsCurrent()) return;
@@ -1045,7 +1075,8 @@ async function loadRemoteRetireTargets() {
         return;
       }
       remoteRetireEligibleTargets.value = new Set([...remoteRetireEligibleTargets.value, id]);
-      // Each authorized row appears immediately. A pending/failed quote stays "—".
+      // Each authorized row appears immediately. Only its current quote can open checkout.
+      path = "/api/app/trade-in/quote";
       const quote = await deviceE3Api.quote(Number(current.oldDeviceId), id);
       if (!requestIsCurrent()) return;
       if (quote.sourceDeviceId !== Number(current.oldDeviceId)
@@ -1053,8 +1084,13 @@ async function loadRemoteRetireTargets() {
         remoteRetireLoadError.value = true; return;
       }
       remoteRetirePayables.value = new Map([...remoteRetirePayables.value, [id, quote.payableUsdt]]);
-    } catch {
-      if (requestIsCurrent()) remoteRetireLoadError.value = true;
+      remoteRetireAccess.value.set(id, paymentAccessReady);
+    } catch (cause) {
+      if (!requestIsCurrent()) return;
+      const access = paymentReadFailure(cause, path, "POST");
+      remoteRetireAccess.value.set(id, access);
+      if (access.status === "denied") remoteRetirePayables.value.delete(id);
+      else remoteRetireLoadError.value = true;
     }
   }));
   if (purchaseMounted && props.active && request === remoteRetireRequest && state.value === current) {
@@ -1070,9 +1106,15 @@ async function loadRemoteRetireTargets() {
 useAutoRecovery({
   active: () => remoteApiEnabled && props.active && state.value.kind === "retire",
   failed: () => canonicalTradeinConfigStatus.value === "error" || productCatalogState.status === "error"
-    || (!remoteRetirePending.value && remoteRetireLoadError.value),
+    || (!remoteRetirePending.value && (remoteRetireLoadError.value
+      || [...remoteRetireAccess.value.values()].some(access => access.status === "limited" || access.status === "transient"))),
+  retryNotBefore: () => {
+    const reads = [...remoteRetireAccess.value.values()].filter(access => access.status === "limited" || access.status === "transient");
+    return reads.length ? Math.min(...reads.map(access => access.status === "limited" ? access.retryNotBefore : 0)) : 0;
+  },
   async retry() {
-    if (remoteRetireLoadError.value && !remoteRetirePending.value) {
+    if (!remoteRetirePending.value && (remoteRetireLoadError.value
+      || [...remoteRetireAccess.value.values()].some(access => access.status === "limited" || access.status === "transient"))) {
       await loadRemoteRetireTargets();
       return;
     }
@@ -1089,6 +1131,7 @@ watch([remoteRetireLoadKey, state], () => {
   remoteRetireEligibleTargets.value = new Set();
   remoteRetirePayables.value = new Map();
   remoteRetireOrigin.value = null;
+  remoteRetireAccess.value.clear();
   remoteRetirePending.value = false;
   remoteRetireLoadError.value = false;
   void loadRemoteRetireTargets();
@@ -1166,7 +1209,8 @@ function onPickTarget(productId: string) {
   const s = state.value;
   const origin = remoteRetireOrigin.value;
   if (!props.active || s.kind !== "retire" || quoteLoading.value
-      || remoteApiEnabled && (!remoteRetireEligibleTargets.value.has(productId) || !origin
+      || remoteApiEnabled && (!remoteRetireEligibleTargets.value.has(productId)
+        || remoteRetireAccess.value.get(productId)?.status !== "ready" || !origin
         || origin.environment !== apiRuntimeConfig.environment || origin.baseUrl !== apiRuntimeConfig.baseUrl)) return;
   const device = app.devices.find((d) => d.id === s.oldDeviceId) ?? null;
   const p = getProduct(productId);
@@ -1363,7 +1407,7 @@ async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requested
     let original=readCapacityPending(scope.accountKey, props.checkoutCapacityTarget ?? undefined);
     // Background recovery cannot create/replay a command, even if the saved row was released.
     if (readOnlyCurrent&&!original) return;
-    if (!original) {
+    if (!original && operation === "keep") {
       const legacy=readAccountRow<{commands?:Record<string,string>}>(CAPACITY_COMMAND_TABLE,scope.accountKey,true)?.commands??{};
       const entries=Object.entries(legacy);
       if (entries.length) {
@@ -1381,6 +1425,13 @@ async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requested
       return;
     }
     const command = original;
+    if (capacityAccess(command.key).status === "denied" && !recoverDenied
+        || Date.now() < capacityCommandRetryAt()) return;
+    const deniedIntent = capacityIntentDenial.value;
+    if (recoverDenied && deniedIntent?.key === command.key) {
+      if (!await recoverOriginalPurchaseRead(capacityPaymentKind(command.operation), deniedIntent.intentNo, current) || !current()) return;
+      capacityIntentDenial.value = null;
+    }
     let receipt:CanonicalTradeinResult|CanonicalCapacityKeepResult|null=null;
     const refused = refusedPurchasePayment(scope.accountKey, command.key);
     if (refused && readOnlyCurrent) return;
@@ -1391,7 +1442,21 @@ async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requested
         : undefined;
       if (!current() || resumeCurrent?.() === false) return;
       if (result === null) return "cleared";
-      result ??= await readPaymentCommand(apiClient, original.operation === 'replace' ? 'capacity-replace' : 'capacity-keep', original.key);
+      if (!result) {
+        const kind = original.operation === "replace" ? "capacity-replace" : "capacity-keep";
+        const previous = capacityCommandRead.value?.key === original.key ? capacityCommandRead.value.access : undefined;
+        try {
+          result = await readPaymentCommand(apiClient, kind, original.key);
+          if (current() && resumeCurrent?.() !== false) capacityCommandRead.value = { key: original.key, access: paymentAccessReady };
+        } catch (cause) {
+          if (current() && resumeCurrent?.() !== false) {
+            const access = paymentReadFailure(cause, `/api/app/payment-commands/${kind}/${encodeURIComponent(original.key)}`);
+            if (previous?.status !== "denied" || access.status === "denied") capacityCommandRead.value = { key: original.key, access };
+            if (capacityAccess(original.key).status === "denied") reportUnreadableCapacity((original.quote ?? original).targetProductNo);
+          }
+          throw cause;
+        }
+      }
       if (!current() || resumeCurrent?.() === false) return;
       if (result.status === 'AWAITING_PAYMENT') {
         capacityResumeKey.value = null;
@@ -1414,11 +1479,17 @@ async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requested
     const summary = frozen ? frozen.targetProductName : targetProductLabel(target);
     if (!receipt) {
       if (readOnlyCurrent) return;
+      if (effectiveOperation === "replace" && (!frozen || !allowOriginalResume || refused)) return;
       const purchaseIsCurrent = () => current() && props.active
         && (state.value.kind === "replace" || state.value.kind === "choice" || allowOriginalResume && state.value.kind === "keep-recovery")
         && readCapacityPending(scope.accountKey)?.key === command.key;
-      receipt = await executeSelectedPurchase({ amount: payable, currency: "USDT", summary }, async authorization => {
-        if (!purchaseIsCurrent()) return null;
+      const canAccess = (): PaymentAccess => purchaseIsCurrent() ? capacityAccess(command.key) : { status: "changed" };
+      const walletAccess = () => {
+        const access = canAccess();
+        return access.status === "ready" ? walletPaymentAccess(payable) : access;
+      };
+      receipt = await executeSelectedPurchase({ amount: payable, currency: "USDT", summary, canAccess: walletAccess }, async authorization => {
+        if (walletAccess().status !== "ready") return null;
         const key = command.key;
         if (effectiveOperation === "keep") return deviceE3Api.replayCapacityKeep(target, key, payable, authorization);
         try {
@@ -1430,7 +1501,7 @@ async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requested
         }
       },purchaseIsCurrent,{kind:effectiveOperation==='replace'?'CAPACITY_REPLACE':'CAPACITY_KEEP',
         payload:{targetProductNo:target,expectedPayableUsdt:payable,...(effectiveOperation==='replace'?{sourceDeviceId:frozen!.sourceDeviceId}: {})},
-        tradeinKey: command.key,
+        tradeinKey: command.key, canAccess,
         refusedPaymentKey: refused?.commandKey,
         commandKey: () => {
           if (!purchaseIsCurrent()) throw new Error("CAPACITY_ORIGINAL_UNRESOLVED");
@@ -1444,7 +1515,7 @@ async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requested
           capacityIntentResume.value = null;
           hide();
         },
-        parseReceipt:raw=>effectiveOperation==='replace'?parseCanonicalTradeinResult(raw):parseCanonicalCapacityKeepResult(raw)});
+        parseReceipt:raw=>effectiveOperation==='replace'?parseCanonicalTradeinResult(raw):parseCanonicalCapacityKeepResult(raw)}, effectiveOperation === "replace");
       // The record may have been released with a payment the server no longer holds.
       if (!receipt) { savedCapacity.value=readCapacityPending(scope.accountKey); return; }
     }
@@ -1511,7 +1582,15 @@ function openCheckoutCapacityPayment(original: CapacityPending, target: string, 
   let generation = capacityRecoveryGeneration;
   const current = () => isCurrentAccountScope(scope) && props.active && capacityPageShown.value
     && props.checkoutCapacityTarget === target && generation === capacityRecoveryGeneration;
+  if (capacityAccess(original.key).status !== "ready") return false;
   const opened = resumeCheckoutCapacityPayment(scope.accountKey, capacityPaymentKind(original.operation), original.key, intentNo, {
+    canAccess: () => current() ? capacityAccess(original.key) : { status: "changed" },
+    onReadDenied(denial) {
+      if (!current()) return;
+      if (denial.intentNo) capacityIntentDenial.value = { key: original.key, intentNo: denial.intentNo };
+      capacityIntentResume.value = null;
+      reportUnreadableCapacity(target);
+    },
     async onDelivered(result) {
       if (!current()) return;
       capacityRecoveryBusy.value = true;
@@ -1543,6 +1622,10 @@ function openCheckoutCapacityPayment(original: CapacityPending, target: string, 
   return opened;
 }
 
+watch([foregroundReadAllowed, capacityPageShown], ([allowed, shown], [wasAllowed, wasShown]) => {
+  if (allowed && shown && (!wasAllowed || !wasShown) && capacityReadBlocked.value)
+    void recoverCapacityPurchase(false, true);
+});
 function resumeCapacityCommand() {
   if (capacitySheetOpen.value) void recoverCapacityPurchase(true);
 }
@@ -1558,7 +1641,7 @@ async function recoverCapacityPurchase(resume=false,recoverDenied=false):Promise
   if (!resume) checkoutCapacityRead = { accountKey: scope.accountKey, target, at: Date.now() };
   try {
     const pending=readCapacityPending(scope.accountKey, target);
-    if (recoverDenied && !pending?.receipt) return;
+    if (capacityReadBlocked.value && !recoverDenied) return;
     reportUnreadableCapacity(null);
     if (!pending || refusedPurchasePayment(scope.accountKey, pending.key)) {
       savedCapacity.value = null;

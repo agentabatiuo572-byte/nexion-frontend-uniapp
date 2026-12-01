@@ -1,5 +1,7 @@
 import { requireCryptoUuid } from "@/lib/secure-command-id";
-import { trialApi } from "@/api/runtime";
+import { apiRuntimeConfig } from "@/api/runtime";
+import { useFreeTrial } from "@/store/free-trial";
+import { trialOptionReadFailed, useTrialPurchaseOptions } from "@/store/trial-purchase-options";
 import type { TrialOriginalPurchase } from "@/api/trial-api";
 import { readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
 
@@ -59,26 +61,33 @@ export function originalTrialCheckoutHref(purchase: TrialOriginalPurchase): stri
   return `${CHECKOUT}?${query}`;
 }
 
-export async function checkTrialTopup(target: TrialTopupReturn): Promise<
+export async function checkTrialTopup(target: TrialTopupReturn, current: () => boolean, recoverDenied = false): Promise<
   | { status: "ready"; amountUSD: number }
   | { status: "redirect"; href: string }
 > {
-  const state = await trialApi.state();
+  const trial = useFreeTrial(), options = useTrialPurchaseOptions();
+  const epoch = trial.getBindingEpoch();
+  const { environment, baseUrl } = apiRuntimeConfig;
+  const sameReturn = () => current() && epoch === trial.getBindingEpoch() && environment === apiRuntimeConfig.environment
+    && baseUrl === apiRuntimeConfig.baseUrl && !!readTrialTopup(target.accountKey, target.id);
+  if (!sameReturn()) throw new Error("TRIAL_TOPUP_RETURN_CHANGED");
+  const { state } = await trial.readRemoteState(false, undefined, recoverDenied);
+  if (!sameReturn() || !state) throw new Error("TRIAL_TOPUP_STATE_UNAVAILABLE");
   if (state.claimNo !== target.claimNo) return { status: "redirect", href: "/pages/me/trial" };
   if (state.originalPurchase) return { status: "redirect", href: originalTrialCheckoutHref(state.originalPurchase) };
   if (state.status === "converted" && state.conversion?.orderNo)
     return { status: "redirect", href: `/pages/store/order-detail?id=${encodeURIComponent(state.conversion.orderNo)}&result=trial` };
   if (state.status !== "active" && state.status !== "grace") return { status: "redirect", href: "/pages/me/trial" };
-  const list = await trialApi.purchaseOptions();
-  if (list.status === "ready" && list.claimNo !== state.claimNo) throw new Error("TRIAL_TOPUP_CLAIM_MISMATCH");
+  const list = await options.readForClaim(target.claimNo, recoverDenied);
+  if (!sameReturn()) throw new Error("TRIAL_TOPUP_RETURN_CHANGED");
   const option = list.status === "ready" ? list.options.find(row => row.productNo === target.productNo) : undefined;
-  if (option?.reasonCode === "TRIAL_PRODUCT_QUOTE_UNAVAILABLE")
-    throw new Error("TRIAL_TOPUP_QUOTE_UNAVAILABLE");
+  if (list.access.status !== "ready" || trialOptionReadFailed(option)) throw new Error("TRIAL_TOPUP_QUOTE_UNAVAILABLE");
   const quote = list.status === "unsupported" && state.config.trialProductId === target.productNo ? state.quote
     : option?.canBuy ? option.quote : null;
   if (quote) return { status: "ready", amountUSD: quote.amountUSD };
   if (list.status === "not-convertible") {
-    const next = await trialApi.state();
+    const next = trial.displayState;
+    if (!sameReturn() || !next || trial.stateAccess.status !== "ready") throw new Error("TRIAL_TOPUP_STATE_UNAVAILABLE");
     if (next.claimNo === target.claimNo && next.originalPurchase) return { status: "redirect", href: originalTrialCheckoutHref(next.originalPurchase) };
     if (next.claimNo === target.claimNo && next.status === "converted" && next.conversion?.orderNo)
       return { status: "redirect", href: `/pages/store/order-detail?id=${encodeURIComponent(next.conversion.orderNo)}&result=trial` };
@@ -94,7 +103,7 @@ export async function pendingTrialTopupHref(accountKey: string, current: () => b
   const record = readAccountRow<TrialTopupRow>(TABLE, accountKey)?.target;
   const target = typeof record?.id === "string" ? readTrialTopup(accountKey, record.id) : null;
   if (!target) return null;
-  const review = await checkTrialTopup(target);
+  const review = await checkTrialTopup(target, current);
   if (!current() || !readTrialTopup(accountKey, target.id)) return null;
   if (review.status === "redirect") {
     clearTrialTopup(accountKey, target.id);

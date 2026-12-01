@@ -29,7 +29,7 @@
         <view class="trial-read-skeleton__body" aria-hidden="true" />
         <text class="nx-sr-only">{{ lifecycle.loading }}</text>
       </view>
-      <EmptyState v-else-if="authorityScreenUnavailable" kind="recoverable-error" page :title="lifecycle.pageUnavailable" :cta-label="t.ui.reload" :cta-busy="freeTrial.authorityStatus === 'loading'" @cta="freeTrial.refreshRemote()" />
+      <EmptyState v-else-if="authorityScreenUnavailable" kind="recoverable-error" page :title="lifecycle.pageUnavailable" :cta-label="t.ui.reload" :cta-busy="freeTrial.authorityStatus === 'loading'" @cta="freeTrial.refreshRemote(false, undefined, true)" />
 
       <!-- ═══ active / grace — running cycle ═══ -->
       <view v-else-if="isActiveCycle" class="trial-state" :class="{ 'trial-state--grace': isGrace }">
@@ -305,7 +305,7 @@ import { useLocaleStore } from "@/store/locale";
 import { trialOptionReadFailed, useTrialPurchaseOptions } from "@/store/trial-purchase-options";
 import { useTrialCreditOptionsRead, useTrialPurchaseConfirmation } from "@/composables/use-trial-credit-option";
 import { parseTrialConvertReceipt, trialPriceChanged } from "@/api/trial-api";
-import { resumeTrialPurchasePayment, TRIAL_PAYMENT_CARD_KEY, usePurchasePayment } from "@/store/purchase-payment";
+import { originalPurchaseReadDenied, recoverOriginalPurchaseRead, resumeTrialPurchasePayment, TRIAL_PAYMENT_CARD_KEY, usePurchasePayment } from "@/store/purchase-payment";
 import TrialDevicePicker from "@/components/trial/trial-device-picker.vue";
 import TrialOriginalPurchaseCard from "@/components/trial/trial-original-purchase-card.vue";
 import { productDailyEstimateRange } from "@/lib/product-estimates";
@@ -398,6 +398,10 @@ const optionsRead = useTrialCreditOptionsRead(() => pageVisible.value, () => {
 });
 const purchaseClaim = computed(() => isActiveCycle.value ? displayState.value?.claimNo ?? null : null);
 const originalPurchase = computed(() => purchaseClaim.value ? checkout.originalPurchase : null);
+const originalPaymentDenied = computed(() => {
+  const original = originalPurchase.value;
+  return original?.kind === "EXTERNAL" ? originalPurchaseReadDenied("TRIAL_CONVERT", original.paymentNo) : undefined;
+});
 const purchaseConfirmation = useTrialPurchaseConfirmation();
 const trialResultConfirming = computed(() => (freeTrial.authorityResultUnknown && (!freeTrial.startRetryable || !displayState.value))
   || (purchaseConfirmation.value && !originalPurchase.value));
@@ -583,7 +587,7 @@ const openingPurchase = ref(false);
 const trialBuyBusy = computed(() => openingPurchase.value || (originalPurchase.value ? false
   : usePurchaseOptions.value ? purchaseOptionLoading.value : trialCatalogLoading.value));
 const listLoading = computed(() => purchaseOptionLoading.value && !originalPurchase.value);
-const trialBuyDisabled = computed(() => authorityUnavailable.value || (originalPurchase.value ? false
+const trialBuyDisabled = computed(() => authorityUnavailable.value || !!originalPaymentDenied.value || (originalPurchase.value ? false
   : usePurchaseOptions.value ? !selectedOption.value || !purchaseQuote.value
     : trialProductUnavailable.value && !trialCatalogLoading.value));
 // A balance payment whose result is still being read: no button in the tray, only its status (03 §3.5.2 提交结果未知).
@@ -709,6 +713,7 @@ async function goCheckout() {
     if (original?.kind === "EXTERNAL") {
       const name = productDisplayName(original.device.productNo, t.value.headerTitles.storeProduct, original.device.productName);
       await resumeTrialPurchasePayment(original.paymentNo, original.claimNo, original.device.productNo, name, visit.current, {
+        canAccess: () => freeTrial.stateAccess,
         onDelivered: completion => {
           if (visit.current()) checkout.settleExternal(original.claimNo, parseTrialConvertReceipt(completion.receipt));
         },
@@ -734,7 +739,7 @@ async function goCheckout() {
     }
   } catch {
     if (!visit.current()) return;
-    if (original?.kind === "EXTERNAL") toast.warn(purchase.value.coPurchaseUnavailable);
+    if (original?.kind === "EXTERNAL" && !originalPaymentDenied.value) toast.warn(purchase.value.coPurchaseUnavailable);
     else if (!original) toast.warn(detail.value.listFailed);
   } finally {
     if (visit.sameClaim()) openingPurchase.value = false;
@@ -842,10 +847,22 @@ watch([pageVisible, displayState, () => freeTrial.confirmedLegacyConversion, () 
     }
   }
 }, { flush: "post" });
+async function recoverTrialPermission() {
+  if (freeTrial.stateReadDenied) await freeTrial.refreshRemote(false, undefined, true);
+  if (freeTrial.eligibilityReadDenied && !claimSheet.open) await freeTrial.refreshEligibilityRemote(true);
+  const original = originalPurchase.value;
+  if (original?.kind === "EXTERNAL" && originalPaymentDenied.value)
+    await recoverOriginalPurchaseRead("TRIAL_CONVERT", original.paymentNo, purchaseVisit(original.claimNo).current);
+  return !freeTrial.stateReadDenied && !freeTrial.eligibilityReadDenied && !originalPaymentDenied.value;
+}
+watch([pageVisible, foregroundReadAllowed], ([visible, allowed], [wasVisible, wasAllowed]) => {
+  if (visible && allowed && (!wasVisible || !wasAllowed)) void recoverTrialPermission();
+});
 watch(pageVisible, (visible, _, onCleanup) => {
   if (!visible) return;
   const unregisterPresenter = trialResults.registerPresenter(result => displayState.value?.claimNo === result.claimNo);
   const unregisterRefresh = registerActivePageRefresh(async () => {
+    if ((freeTrial.stateReadDenied || freeTrial.eligibilityReadDenied || originalPaymentDenied.value) && !await recoverTrialPermission()) return;
     if (purchaseClaim.value) {
       if (!freeTrial.lastReadFailed && !freeTrial.authorityIncomplete && !claimSheet.open) await freeTrial.refreshRemote();
       if (!purchaseConfirmation.value) await optionsRead.refresh();
@@ -856,10 +873,11 @@ watch(pageVisible, (visible, _, onCleanup) => {
 
 useAutoRecovery({
   active: () => !claimSheet.open,
-  failed: () => remoteApiEnabled && !freeTrial.authorityResultUnknown && !purchaseConfirmation.value
+  failed: () => remoteApiEnabled && !freeTrial.stateReadDenied && !freeTrial.authorityResultUnknown && !purchaseConfirmation.value
     && freeTrial.authorityStatus !== "loading"
     && (freeTrial.authorityStatus === "error" || freeTrial.authorityIncomplete),
   retry: () => freeTrial.refreshRemote(),
+  retryNotBefore: freeTrial.stateRetryNotBefore,
   repeatMs: 30_000,
   repeatWhile: () => !hasVisiblePullRefresh(),
 });

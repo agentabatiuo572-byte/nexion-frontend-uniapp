@@ -5,8 +5,10 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { navReplace, navTo } from "@/lib/route";
 import { returnThroughTopupHome, returnToPurchase } from "@/lib/topup-context";
 import { binarySessionReady } from "@/lib/binary-session-ready";
-import { remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { useApp } from "@/store/app";
+import { useFreeTrial } from "@/store/free-trial";
+import { useTrialPurchaseOptions } from "@/store/trial-purchase-options";
 import { useAuth } from "@/store/auth";
 import { useDeposits } from "@/store/deposits";
 import { toast } from "@/store/ui";
@@ -23,6 +25,7 @@ import { creditWalletPending, refreshWalletAfterCredit } from "@/lib/usdt-addres
 export function useTopupReturn() {
   const app = useApp();
   const auth = useAuth();
+  const trial = useFreeTrial(), options = useTrialPurchaseOptions();
   const dep = useDeposits();
   const t = useT();
   const visible = ref(false);
@@ -60,6 +63,15 @@ export function useTopupReturn() {
   });
   const trialReturn = computed(() => sessionReady.value ? readTrialTopup(app.accountKey, trialTopupId.value) : null);
   const trialReview = ref<{ scope: string; amountUSD: number } | null>(null);
+  const trialFundingReady = ref(false);
+  const trialFundingDenied = computed(() => trial.stateReadDenied
+    || (!!trialReturn.value && options.forClaim(trialReturn.value.claimNo).access.status === "denied"));
+  watch(trialFundingDenied, denied => {
+    if (denied) {
+      trialReview.value = null;
+      trialFundingReady.value = false;
+    }
+  }, { flush: "sync" });
   const orderTopup = computed(() => {
     const target = trialReturn.value;
     const review = trialReview.value;
@@ -72,18 +84,17 @@ export function useTopupReturn() {
   let forwardingTrialReturn = false;
   const trialFundingScope = computed(() => {
     const target = trialReturn.value;
-    return target ? `${app.accountBindingEpoch}:${target.id}` : "";
+    return target ? JSON.stringify([app.accountBindingEpoch, target.id, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl]) : "";
   });
-  function refreshTrialFunding(): Promise<boolean> {
+  function refreshTrialFunding(recoverDenied = false): Promise<boolean> {
     const target = trialReturn.value, scope = trialFundingScope.value;
-    if (!target || !scope || !visible.value || !foregroundReadAllowed()) return Promise.resolve(false);
+    if (!target || !scope || !visible.value || !foregroundReadAllowed() || trialFundingDenied.value && !recoverDenied) return Promise.resolve(false);
     if (trialFundingRead) return trialFundingRead;
     const current = () => visible.value && scope === trialFundingScope.value && !!readTrialTopup(target.accountKey, target.id);
-    const read = Promise.all([
-      checkTrialTopup(target),
-      app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }),
-    ])
-      .then(async ([review, walletReady]) => {
+    trialFundingReady.value = false;
+    const wallet = app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true });
+    const read = checkTrialTopup(target, current, recoverDenied)
+      .then(async review => {
         if (!current()) return false;
         if (review.status === "redirect") {
           trialReview.value = null;
@@ -91,10 +102,13 @@ export function useTopupReturn() {
           await navReplace(review.href);
           return false;
         }
-        trialReview.value = walletReady ? { scope, amountUSD: review.amountUSD } : null;
+        trialReview.value = { scope, amountUSD: review.amountUSD };
+        const walletReady = await wallet;
+        if (!current() || trialFundingDenied.value) return false;
+        trialFundingReady.value = walletReady;
         return walletReady;
       })
-      .catch(() => { if (current()) trialReview.value = null; return false; })
+      .catch(() => false)
       .finally(() => { if (trialFundingRead === read) trialFundingRead = null; });
     trialFundingRead = read;
     return read;
@@ -122,7 +136,7 @@ export function useTopupReturn() {
     return left === null ? null : `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
   });
   const orderFunded = computed(() => !!orderTopup.value?.orderNo && topupCovered.value);
-  const trialFunded = computed(() => !!trialReturn.value && topupCovered.value);
+  const trialFunded = computed(() => !!trialReturn.value && trialFundingReady.value && !trialFundingDenied.value && topupCovered.value);
   /** A trade-in or keep-old-device purchase (no order, no trial record) once the balance covers it (B157). */
   const purchaseFunded = computed(() => !!orderTopup.value && !orderTopup.value.orderNo && !trialReturn.value && topupCovered.value);
   async function backToOrder() {
@@ -152,11 +166,18 @@ export function useTopupReturn() {
     const orderNo = orderTopup.value?.orderNo;
     if (orderNo && orderFunded.value) void navTo(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}&pay=1`);
   }
-  watch([trialFundingScope, visible, foregroundReadAllowed], ([scope, shown, allowed]) => {
-    if (scope && shown && allowed) void refreshTrialFunding();
+  watch([trialFundingScope, visible, foregroundReadAllowed], ([scope, shown, allowed], previous) => {
+    if (scope && shown && allowed) void refreshTrialFunding(previous?.[0] === scope && (!previous[1] || !previous[2]));
   }, { immediate: true, flush: "post" });
-  // The interval ticks synchronously when the target becomes available during account binding.
-  useVisibleInterval(() => { void nextTick(refreshTrialFunding); }, 10_000, () => !!trialFundingScope.value);
+  useVisibleInterval(() => { void nextTick(() => refreshTrialFunding()); }, 10_000,
+    () => !!trialFundingScope.value && trialFundingReady.value && !trialFundingDenied.value);
+  useAutoRecovery({
+    active: () => !!trialFundingScope.value && visible.value && !trialFundingDenied.value,
+    failed: () => !trialFundingReady.value,
+    retry: () => refreshTrialFunding(),
+    retryNotBefore: () => Math.max(trial.stateRetryNotBefore(), options.retryNotBefore()),
+    repeatMs: 30_000,
+  });
   watch(() => dep.paymentCreditRevision, (revision, previous) => {
     if (revision > previous) void refreshTrialFunding();
   });

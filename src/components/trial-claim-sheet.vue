@@ -72,6 +72,7 @@
   </view>
 </template>
 <script setup lang="ts">
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import CatalogMachineImage from "@/components/catalog-machine-image.vue";
 import NxButton from "@/components/ui/nx-button.vue";
@@ -160,7 +161,7 @@ const startNotSeen = computed(() => !freeTrial.pendingStart && freeTrial.startNo
 const startRetryAvailable = computed(() => startNotSeen.value || freeTrial.startRetryable);
 const claimRetryable = computed(() => !termsChanged.value && (startRetryAvailable.value || (!freeTrial.pendingStart
   && claimError.value && shownReason.value === claimErrorReason.value && !claimOpensAnotherPage.value && !claimDenied.value)));
-const claimDisabled = computed(() => claiming.value || claimDenied.value || (freeTrial.pendingStart
+const claimDisabled = computed(() => claiming.value || claimDenied.value || freeTrial.stateReadDenied || freeTrial.eligibilityReadDenied || (freeTrial.pendingStart
   ? !freeTrial.canStart() : !claimOpensAnotherPage.value && (!trialView.actionsReady.value || !freeTrial.canStart())));
 // View state only: a retry runs from the same bottom primary with its busy spinner (03 §3.1 处理中锁定宽度、加载指示), and the
 // reason it answers stays up above it until the claim settles.
@@ -189,12 +190,20 @@ const reasonLine = computed(() => !!freeTrial.pendingStart || startNotSeen.value
 const readFailView = computed(() => !reasonLine.value && !activated.value && !claiming.value && stateReadFailed.value);
 // Nothing left to decide once the claim is refused for now: the exit closes the sheet instead of 「我再想想」.
 const dismissLabel = computed(() => activated.value || claimDenied.value ? copy.value.close : t.value.trial.sheetDismissCta);
+const eligibilityNeedsRead = () => ["limited", "transient"].includes(freeTrial.eligibilityAccess.status);
 useAutoRecovery({
   active: () => sheet.open && !claiming.value,
-  failed: () => remoteApiEnabled && !freeTrial.authorityResultUnknown && freeTrial.authorityStatus !== "loading"
-    && (freeTrial.authorityStatus === "error" || freeTrial.authorityIncomplete),
-  retry: () => freeTrial.refreshRemote(),
+  failed: () => remoteApiEnabled && !freeTrial.authorityResultUnknown && (eligibilityNeedsRead()
+    || !freeTrial.stateReadDenied && freeTrial.authorityStatus !== "loading"
+      && (freeTrial.authorityStatus === "error" || freeTrial.authorityIncomplete)),
+  retry: () => eligibilityNeedsRead() ? freeTrial.refreshEligibilityRemote() : freeTrial.refreshRemote(),
+  retryNotBefore: () => eligibilityNeedsRead() ? freeTrial.eligibilityRetryNotBefore() : freeTrial.stateRetryNotBefore(),
   repeatMs: 30_000,
+});
+watch([() => sheet.open, foregroundReadAllowed], ([open, allowed], [wasOpen, wasAllowed]) => {
+  if (!open || !allowed || wasOpen && wasAllowed) return;
+  if (freeTrial.stateReadDenied) void freeTrial.refreshRemote(false, undefined, true);
+  if (freeTrial.eligibilityReadDenied) void freeTrial.refreshEligibilityRemote(true);
 });
 let claimSequence = 0;
 const claimCtaLabel = computed(() => claiming.value ? copy.value.activating

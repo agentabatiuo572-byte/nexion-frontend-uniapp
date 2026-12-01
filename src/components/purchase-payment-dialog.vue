@@ -266,7 +266,7 @@ import NxTag from '@/components/ui/nx-tag.vue';
 import NxCodeValue from '@/components/ui/nx-code-value.vue';
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
 import DeviceStatusBar from '@/components/device/device-status-bar.vue';
-import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, originalPurchaseReadDenied, recoverOriginalPurchaseRead, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
+import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
 import { appDeviceOffline, appReadOnline, foregroundReadAllowed } from '@/lib/foreground-read';
 import { useApp } from '@/store/app';
 import { useLocaleStore } from '@/store/locale';
@@ -804,17 +804,6 @@ watch(visibleCashierUrl, url => {
 });
 onBeforeUnmount(closeNativeCashier);
 // #endif
-
-// This checkout route was handed the original payment number. A new page mount is
-// not a permission event, so only a later foreground or network return re-reads it.
-watch(foregroundReadAllowed, allowed => {
-  if (!allowed || !active.value || s.open) return;
-  const intentNo = payment.routedTrialPaymentNo();
-  if (intentNo && originalPurchaseReadDenied('TRIAL_CONVERT', intentNo)) {
-    void recoverOriginalPurchaseRead('TRIAL_CONVERT', intentNo,
-      () => active.value && !s.open && payment.routedTrialPaymentNo() === intentNo);
-  }
-}, { flush: 'post' });
 
 // Leaving for a wallet or bank app keeps the payment open and only pauses reads; navigating away closes it.
 let appHidden = false;

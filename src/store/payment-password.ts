@@ -1,7 +1,7 @@
 import { reactive, watch } from "vue";
 import { apiClient, apiRuntimeConfig, deviceE3Api, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { runPassiveTabRead, invalidatePassiveTabRead } from "@/lib/passive-tab-read";
-import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure, paymentAccessForReadFailure, paymentAccessReady, type PaymentAccess } from "@/lib/remote-read-failure";
 import { createPaymentPasswordApi, validPaymentPassword, type PaymentPasswordApi, type PaymentPasswordAuthorization, type PaymentPasswordChallenge, type PaymentPasswordChangeCommand, type PaymentPasswordChangeVerification, type PaymentPasswordProof, type PaymentPasswordReceipt, type PaymentPasswordState } from "@/api/payment-password-api";
 import { ApiError, asApiError, isAmbiguousOutcome, isApiRefusal } from "@/api/errors";
 import { requireCryptoUuid } from "@/lib/secure-command-id";
@@ -11,18 +11,11 @@ import { appReadOnline } from "@/lib/foreground-read";
 import { geoPolicyErrorKind } from "@/api/geo-policy-error";
 import { useApp } from "./app";
 
-export type PaymentAccess = { status: "ready" | "pending" | "transient" | "changed" }
-  | { status: "limited"; retryNotBefore: number }
-  | { status: "denied"; cause: unknown };
-export const paymentAccessReady: PaymentAccess = { status: "ready" };
+export { paymentAccessReady, type PaymentAccess } from "@/lib/remote-read-failure";
 
 export function paymentReadFailure(cause: unknown, path: string, method: "GET" | "POST" = "GET"): PaymentAccess {
-  if (isReadAuthorizationDenial(cause)) return { status: "denied", cause };
-  if (isHttpReadRateLimit(cause)) {
-    const deadline = method === "GET" ? apiClient.readCooldownUntil?.(path) : undefined;
-    return { status: "limited", retryNotBefore: deadline ?? Date.now() + (cause.retryAfterMs ?? 30_000) };
-  }
-  return { status: "transient" };
+  const deadline = method === "GET" ? apiClient.readCooldownUntil?.(path) : undefined;
+  return paymentAccessForReadFailure(cause, deadline);
 }
 
 export function walletPaymentAccess(amount: string | number): PaymentAccess {

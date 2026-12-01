@@ -46,13 +46,14 @@ function confirmed(submission: Submission): submission is ConfirmedSubmission {
 export const useTrialCheckout = defineStore("trial-checkout", () => {
   const app = useApp();
   const outcome = shallowRef<TrialCheckoutOutcome>({ status: "idle" });
-  const authority = shallowRef<TrialAuthorityState | null>(null);
+  const confirmedAuthority = shallowRef<TrialAuthorityState | null>(null);
+  const authority = computed(() => useFreeTrial().stateReadDenied ? null : confirmedAuthority.value);
   const local = shallowRef<Submission | null>(null);
   let commandRead: Promise<void> | null = null;
 
   watch(() => app.accountBindingEpoch, () => {
     outcome.value = { status: "idle" };
-    authority.value = null;
+    confirmedAuthority.value = null;
     local.value = null;
     commandRead = null;
   }, { flush: "sync" });
@@ -98,8 +99,8 @@ export const useTrialCheckout = defineStore("trial-checkout", () => {
   }
 
   function adoptAuthority(next: TrialAuthorityState) {
-    if (authority.value && authority.value.claimNo !== next.claimNo) outcome.value = { status: "idle" };
-    authority.value = next;
+    if (confirmedAuthority.value && confirmedAuthority.value.claimNo !== next.claimNo) outcome.value = { status: "idle" };
+    confirmedAuthority.value = next;
     try {
       const saved = readStoredSubmission();
       if (saved && saved.claimNo !== next.claimNo && !release(saved)) throw new Error("TRIAL_SUBMISSION_STORAGE_UNAVAILABLE");

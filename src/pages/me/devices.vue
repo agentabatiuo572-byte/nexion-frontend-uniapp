@@ -423,7 +423,7 @@ const trialCancelLocked = computed(() => {
     || state === trialCancelConflict.value;
 });
 watch(() => trial.displayState, state => {
-  if (state && state !== trialCancelConflict.value) trialCancelConflict.value = null;
+  if (trial.stateReadDenied || state && state !== trialCancelConflict.value) trialCancelConflict.value = null;
 });
 const quoteInfoDeviceId = ref<string | null>(null);
 watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
@@ -621,7 +621,7 @@ onLoad(async options => {
   if (device) await handleDeactivate(device);
 });
 
-const { tradeinStrip: readTradeinStrip, handleTradein, tradeinQuote, refreshRemoteTradeinQuote } = useTradeinStrip();
+const { tradeinStrip: readTradeinStrip, handleTradein, tradeinQuote } = useTradeinStrip(() => inventoryPageVisible.value);
 const ladderConfig = ref<Pick<CanonicalTradeinConfig, "creditRatesPct" | "outputRatioCutsPct"> | null>(null);
 const ladderConfigFailed = ref(false);
 let ladderConfigGeneration = 0;
@@ -653,17 +653,9 @@ onUnmounted(() => { ladderConfigGeneration += 1; });
 useAutoRecovery({
   active: () => openedTradeinInfo() !== null,
   failed: () => {
-    const id = openedTradeinInfo();
-    return id !== null && (ladderConfigFailed.value || tradeinQuote(id) === null);
+    return openedTradeinInfo() !== null && ladderConfigFailed.value;
   },
-  retry: async () => {
-    const id = openedTradeinInfo();
-    if (id === null) return;
-    await Promise.all([
-      ladderConfigFailed.value ? loadLadderConfig(true) : undefined,
-      tradeinQuote(id) === null ? refreshRemoteTradeinQuote(Number(id)) : undefined,
-    ]);
-  },
+  retry: () => loadLadderConfig(true),
   repeatMs: 30_000,
 });
 

@@ -2,7 +2,7 @@
 import { installTabSnapshotLifecycle, forgetTabSnapshotAccount, advanceTabSnapshotClock } from "@/lib/tab-first-screen-snapshot";
 import { runPassiveTabRead } from "@/lib/passive-tab-read";
 import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
-import { hasVisiblePullRefresh, refreshActivePage } from "@/lib/active-page-refresh";
+import { hasVisiblePullRefresh, refreshActivePage, registerPageRecovery } from "@/lib/active-page-refresh";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { appDeviceOffline, appReadForeground, appReadOnline, documentReadVisible, foregroundReadAllowed } from "@/lib/foreground-read";
 import { formatAmount } from "@/lib/amount-display";
@@ -20,7 +20,7 @@ import { pendingTrialTopupHref } from "@/lib/trial-topup-return";
 import { logicalNativePage } from "@/lib/native-tab-navigation";
 import { ApiError } from "@/api/errors";
 import { reportNativeSessionStage, reportNativeSessionTiming } from "@/api/native-session-storage";
-import { watch } from "vue";
+import { onBeforeUnmount, watch } from "vue";
 import { onLaunch, onShow, onHide } from "@dcloudio/uni-app";
 import { useApp } from "@/store/app";
 import { useConversations } from '@/store/conversations';
@@ -539,10 +539,23 @@ if (remoteApiEnabled) {
       : reason === "not-cancellable" ? t.trial.endedTitle : t.security.opFailed);
   });
   useAutoRecovery({
-    failed: () => trial.lifecycleReadbackPending,
+    failed: () => trial.lifecycleReadbackPending && trial.lifecycleAccess.status !== "denied",
     retry: () => trial.recoverLifecycleCommand(),
+    retryNotBefore: trial.lifecycleRetryNotBefore,
     repeatMs: 30_000,
     quiet: true,
+  });
+  const lifecycleDenied = () => trial.lifecycleReadbackPending && trial.lifecycleAccess.status === "denied";
+  const recoverLifecyclePermission = async () => {
+    await trial.recoverLifecycleCommand(true);
+    return !lifecycleDenied();
+  };
+  const releaseLifecyclePermission = registerPageRecovery({
+    failed: lifecycleDenied, pending: () => false, retry: recoverLifecyclePermission, quiet: () => false,
+  });
+  onBeforeUnmount(releaseLifecyclePermission);
+  watch(foregroundReadAllowed, allowed => {
+    if (allowed && lifecycleDenied()) void recoverLifecyclePermission();
   });
   useAutoRecovery({
     failed: () => trialCheckout.outcome.status === "processing" || trial.legacyReadbackPending,

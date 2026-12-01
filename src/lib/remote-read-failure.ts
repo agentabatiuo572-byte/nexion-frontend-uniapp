@@ -18,3 +18,15 @@ export function isTransientReadFailure(cause: unknown): boolean {
   return cause.kind === "network" || (cause.kind === "http"
     && ((cause.status !== undefined && cause.status >= 500 && cause.status <= 599) || isHttpReadRateLimit(cause)));
 }
+
+export type PaymentAccess = { status: "ready" | "pending" | "transient" | "changed" }
+  | { status: "limited"; retryNotBefore: number }
+  | { status: "denied"; cause: unknown };
+export const paymentAccessReady: PaymentAccess = { status: "ready" };
+
+export function paymentAccessForReadFailure(cause: unknown, retryNotBefore?: number): PaymentAccess {
+  if (isReadAuthorizationDenial(cause)) return { status: "denied", cause };
+  if (isHttpReadRateLimit(cause))
+    return { status: "limited", retryNotBefore: retryNotBefore || Date.now() + (cause.retryAfterMs ?? 30_000) };
+  return { status: "transient" };
+}

@@ -19,7 +19,7 @@ export function useTrialPresentation(displayActive?: () => boolean, options: {
     & { config: TrialConfig; offsetUSD: number | null };
   const retained = shallowRef<TrialPresentationRow | null>(null);
   let binding = `${app.accountKey}:${app.accountBindingEpoch}`;
-  const authorityRead = computed(() => !remoteApiEnabled || trial.authorityServerState !== null);
+  const authorityRead = computed(() => !remoteApiEnabled || !trial.stateReadDenied && trial.authorityServerState !== null);
   // A cancel still being confirmed holds its row until it settles, also after a read already shows the trial cancelled.
   const holding = ref(false);
   const presentationReady = computed(() => authorityRead.value && !holding.value);
@@ -38,6 +38,11 @@ export function useTrialPresentation(displayActive?: () => boolean, options: {
     }
     // While held the row reads as an unknown result, as when the read fails (03 §3.5.2); it leaves with the one
     // confirmation toast, as when the cancel receipt is read directly (04 §4.6 设备页试用行).
+    if (trial.stateReadDenied) {
+      holding.value = false;
+      retained.value = null;
+      return;
+    }
     const held = retained.value;
     const next = authorityRead.value ? trial.snapshot() : null;
     const hold = !!options.retainWhileConfirming?.() && !!trial.pendingCancel && (held?.status === "active" || held?.status === "grace")
