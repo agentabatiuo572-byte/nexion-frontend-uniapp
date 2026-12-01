@@ -40,6 +40,7 @@ export class PromotionCheckoutSession {
   }
   get unknown(): boolean { return this.commandUnknown && !this.externalPaymentRefused; }
   confirmed = false;
+  paidReceipt: OrderReceipt | null = null;
   retryOriginal = false;
   private unseenPaymentKey: string | null = null;
   constructor(private ports: PromotionSessionPorts, record?: PromotionCheckoutRecord | null) {
@@ -147,8 +148,7 @@ export class PromotionCheckoutSession {
   }
   async acceptExternalPayment(raw: unknown): Promise<void> {
     const order = parsePromotedOrder(raw);
-    if (order.paymentStatus !== 'PAID') throw new Error('EXTERNAL_PAYMENT_NOT_DELIVERED');
-    this.acceptOrder(order);
+    this.acceptPayment(order, this.record.order?.orderNo ?? this.record.pending?.targetId);
   }
   async pay(authorization?: import('@/api/payment-password-api').PaymentPasswordAuthorization): Promise<void> {
     const order = this.record.order;
@@ -186,7 +186,8 @@ export class PromotionCheckoutSession {
       const order = await command(pending.key);
       if (!this.ports.current()) return;
       if(operation==='cancelOrder'&&!['CANCELLED','EXPIRED'].includes(order.paymentStatus))throw new Error('ORDER_CANCELLATION_UNCONFIRMED');
-      this.acceptOrder(order, false, operation === 'createOrder' || operation === 'createBundle');
+      if (operation === 'payOrder') this.acceptPayment(order, targetId);
+      else this.acceptOrder(order, false, operation === 'createOrder' || operation === 'createBundle');
     } catch (error) {
       if (operation === 'payOrder' && error instanceof Error && /^PAYMENT_PASSWORD_/.test(error.message)) {
         if (this.ports.current()) {
@@ -227,6 +228,12 @@ export class PromotionCheckoutSession {
       if(stable(rewards(order.rewards,order.items,q))!==stable(rewards(q.expectedRewards,q.items)))throw new Error('ORDER_REWARDS_MISMATCH');
     }
   }
+  private acceptPayment(order: OrderReceipt, orderNo: string | undefined): void {
+    if (order.paymentStatus !== 'PAID' || order.orderNo !== orderNo) throw new Error('ORDER_PAYMENT_RECEIPT_MISMATCH');
+    this.validateOrder(order);
+    this.paidReceipt = order;
+    this.acceptOrder(order);
+  }
   private acceptOrder(order: PromotionOrder, retireRejectedPayment=false, createReceipt=false): void {
     let quote = this.record.quote;
     if (order.recoveredQuoteId !== undefined) {
@@ -240,6 +247,7 @@ export class PromotionCheckoutSession {
     this.validateOrder(order, quote);
     if (!this.persist({ ...this.record, quote, order, pending: null,
       ...(retireRejectedPayment?{paymentIntentRevision:(this.record.paymentIntentRevision??0)+1}:{}) })) return;
+    if (order.paymentStatus !== 'PAID') this.paidReceipt = null;
     this.commandUnknown = false;
     this.confirmed = true;
     this.unseenPaymentKey=null;
@@ -248,9 +256,20 @@ export class PromotionCheckoutSession {
     if(this.record.pending||this.record.order||this.busy)throw new Error('ORIGINAL_COMMAND_UNRESOLVED');
     this.acceptOrder(order);
   }
+  confirmPaidReadback(orderNo: string): void {
+    const order = this.record.order;
+    if (order?.orderNo !== orderNo || order.paymentStatus !== 'PAID' || this.record.pending) throw new Error('ORIGINAL_ORDER_MISMATCH');
+    this.confirmed = true;
+  }
+  applyRefundReadback(orderNo: string): void {
+    const order = this.record.order;
+    if (order?.orderNo !== orderNo || order.paymentStatus !== 'PAID' || this.record.pending) throw new Error('ORIGINAL_ORDER_MISMATCH');
+    this.acceptOrder({ ...order, paymentStatus: 'REFUNDED', orderStatus: 'REFUNDED' });
+  }
   startNewPurchase():void {
     if(this.busy||this.unknown||!this.confirmed||this.record.pending||!this.record.order||!['PAID','CANCELLED','EXPIRED','REFUNDED'].includes(this.record.order.paymentStatus))throw new Error('ORIGINAL_ORDER_UNRESOLVED');
-    this.persist({quote:null,order:null,pending:null});this.confirmed=false;this.retryOriginal=false;
+    if (this.persist({quote:null,order:null,pending:null})) this.paidReceipt=null;
+    this.confirmed=false;this.retryOriginal=false;
   }
   async recover(): Promise<void> {
     if (this.busy || !this.ports.current()) return;
@@ -274,7 +293,7 @@ export class PromotionCheckoutSession {
           const payment = await this.ports.api.paymentCommand(pending.key);
           if (!this.ports.current()) return;
           this.retryOriginal = false;
-          if (payment.status === 'SUCCEEDED' && payment.order) this.acceptOrder(payment.order);
+          if (payment.status === 'SUCCEEDED' && payment.order) this.acceptPayment(payment.order, pending.targetId);
           else if (payment.status === 'REJECTED') {
             const order = await this.ports.api.findOrder(pending.targetId);
             if (!this.ports.current()) return;

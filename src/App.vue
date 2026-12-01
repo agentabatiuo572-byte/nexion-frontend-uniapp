@@ -570,6 +570,28 @@ if (remoteApiEnabled) {
     }
   }, { flush: "post" });
   const repeatWithoutPull = () => !hasVisiblePullRefresh();
+  // Order card readbacks can originate on any page (including after the
+  // floating payment layer closes). One visible App recovery owns this queue.
+  const orderReadbacks = useOrders();
+  const { restartBackoff: restartOrderReadbacks } = useAutoRecovery({
+    failed: () => orderReadbacks.failedOrderReadbacks.size > 0 && !orderReadbacks.remoteListDenied,
+    retry: () => orderReadbacks.retryOrderReadbacks(foregroundReadAllowed),
+    retryNotBefore: orderReadbacks.readbacksRetryNotBefore,
+    eventRead: true,
+    repeatMs: 30_000,
+    repeatWhile: repeatWithoutPull,
+  });
+  watch(() => orderReadbacks.failedOrderReadbacks.size, (size, previous) => {
+    if (size > previous) restartOrderReadbacks();
+  });
+  watch(foregroundReadAllowed, allowed => {
+    if (!allowed || !orderReadbacks.remoteListDenied) return;
+    const route = readCurrentRoute();
+    // These routes confirm the affected order projection in their own foreground read.
+    if (!route || !isBusinessRoute(route) || route === "pages/index/index" || route === "pages/me/me"
+      || route === "pages/store/orders" || route === "pages/store/order-detail" || route === "pages/store/checkout") return;
+    void orderReadbacks.refreshRemote({ recoverDenied: true }).catch(() => {});
+  });
   useAutoRecovery({
     failed: () => productCatalogLanguageReadFailed.value,
     retry: refreshProductCatalogLanguage,

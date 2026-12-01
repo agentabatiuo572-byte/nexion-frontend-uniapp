@@ -12,19 +12,34 @@
     <!-- Chassis-nav pages (useSetPageHeader) don't get sub-page-header.vue's global
          24px .spv gap, so the nav→content breathing is supplied here once. -->
     <view style="color: var(--v5-ink); padding-top: 24px">
-      <view v-if="orderPanels.mainPresentation === 'loading'" class="mx-4 rounded-2xl" :style="remoteErrorStyle">
-        <text :style="{ color: 'var(--v5-ink-3)', fontSize: '12px', lineHeight: '1.5' }">{{ t.store.catalogLoadingTitle }}</text>
+      <!-- First read: still placeholders in the order card's shape (03 §3.4 初始加载). -->
+      <view v-if="orderPanels.mainPresentation === 'loading'" class="orders-list orders-loading" role="status" aria-busy="true" :aria-label="t.ui.loading">
+        <view v-for="n in 2" :key="n" class="order-card" aria-hidden="true">
+          <view class="order-card__row"><view class="orders-loading__thumb" /><view class="order-card__info"><view class="orders-loading__line" /><view class="orders-loading__line orders-loading__line--short" /></view></view>
+        </view>
       </view>
 
-      <view v-if="orderPanels.showSourceOutage && !orderList.length && !wholeOrdersPageUnavailable" class="mx-4 rounded-2xl" :style="remoteErrorStyle"><text style="color:var(--v5-ink-3)">—</text></view>
+      <!-- A source the server refused (R4, 03 §3.4 无权限): the result in place, naming that source, while the other
+           source's rows and open payments keep their normal level below; the next step is support. -->
+      <view v-if="deniedSources.length && !wholeOrdersPageUnavailable" class="orders-denied mx-4">
+        <svg class="orders-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+        <view class="orders-denied__copy" role="status">
+          <text v-for="denied in deniedSources" :key="denied.source" class="orders-denied__title" :data-source="denied.source" role="heading" aria-level="2" tabindex="-1">{{ denied.title }}</text>
+          <text v-if="orderDenialReason" class="orders-denied__desc">{{ orderDenialReason }}</text>
+        </view>
+        <NxButton class="orders-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+      </view>
 
       <!-- An empty claim requires every order source to have loaded successfully. -->
       <EmptyState
         v-if="wholeOrdersPageUnavailable || orderPanels.mainPresentation === 'empty' && !paymentCards.length && !hasMoreOrders"
-        :kind="wholeOrdersPageUnavailable ? 'recoverable-error' : 'empty-list'" :page="wholeOrdersPageUnavailable"
-        :title="wholeOrdersPageUnavailable ? t.orders.refreshFailed : t.empty.ordersTitle"
+        :kind="wholeOrdersPageUnavailable ? 'recoverable-error' : 'empty-list'" :page="wholeOrdersPageUnavailable" :title-id="wholeOrdersPageUnavailable ? 'orders-result' : undefined"
+        :title="wholeOrdersPageUnavailable ? orderDenialMessage || t.orders.loadFailed : t.empty.ordersTitle"
         :desc="wholeOrdersPageUnavailable ? undefined : t.empty.ordersDesc"
         :cta-label="wholeOrdersPageUnavailable ? t.ui.reload : t.empty.ordersCta"
+        :cta-busy="wholeOrdersPageUnavailable && reloadBusy"
+        :cta-disabled="wholeOrdersPageUnavailable && reloadCooling"
+        :cta-note="wholeOrdersPageUnavailable && reloadCooling && !orderDenialMessage ? t.ui.refreshFailed : undefined"
         @cta="wholeOrdersPageUnavailable ? retryOrders() : goStore()"
       />
 
@@ -33,7 +48,10 @@
       <GlassSegments v-if="listShown" v-model="statusFilter" :options="filterOptions" layout="scroll" selection="flat" semantics="radio" :label="t.orders.filterGroupLabel" class="orders-filters mx-4">
         <template #option="{ option }"><text class="orders-filter__label">{{ option.label }}</text><text v-if="option.value === 'pending' && pendingCount > 0" class="orders-filter__badge">{{ pendingCount }}</text></template>
       </GlassSegments>
-      <text v-if="listShown && filteredCards.length === 0" class="orders-filter-empty">{{ t.orders.filterEmpty }}</text>
+      <!-- A source's first page failed for now and its confirmed orders stay listed: one quiet line over the list (03 §3.4, R2).
+           A failed 加载更多 is a toast alone (03 §3.5.2 分页). -->
+      <view v-if="listShown && ordersRetained" class="orders-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
+      <text v-if="listShown && filteredCards.length === 0 && !hasMoreOrders" class="orders-filter-empty">{{ t.orders.filterEmpty }}</text>
       <!-- Order cards: machine art + status tag; the whole card opens the detail,
            the pending row's own button goes straight to payment. -->
       <view v-if="listShown && (filteredCards.length > 0)" class="orders-list">
@@ -95,13 +113,18 @@
           </view>
           <view v-if="item.kind === 'genesis'" class="order-card__meta order-card__code order-card__code--copy"><text class="order-card__code-label">{{ t.orders.orderId }}</text><NxCodeValue class="order-card__code-value" :value="item.id" :label="t.orders.orderId" /></view>
           <view v-if="item.kind === 'commerce' && item.status === 'placed'" class="nx-card-footer order-card__pending">
-            <view v-if="pendingCloseMinutes(item)" class="order-card__countdown">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
-              <text>{{ fmt(t.orders.pendingCloseIn, { min: pendingCloseMinutes(item)! }) }}</text>
+            <view class="order-card__pending-copy">
+              <view v-if="pendingCloseMinutes(item)" class="order-card__countdown">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
+                <text>{{ fmt(t.orders.pendingCloseIn, { min: pendingCloseMinutes(item)! }) }}</text>
+              </view>
+              <!-- The store's current status is not confirmed (R2/R3 例外): 继续支付 waits for it and says why beside it (03 §3.1 P-67). -->
+              <text v-if="payReadFailed(item)" :id="'order-pay-note-' + item.id" class="order-card__pay-note">{{ flowCopy.continueAfterRefresh }}</text>
             </view>
             <!-- Stops the tap here so the card does not also open the plain detail. -->
             <view class="order-card__pay" @click.stop>
-              <view class="nx-card-action" role="button" tabindex="0" @click="goOrderPayment(item)" @keydown.enter.prevent="!$event.repeat && goOrderPayment(item)" @keydown.space.prevent="!$event.repeat && goOrderPayment(item)"><text>{{ t.orders.pendingContinue }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view>
+              <view class="nx-card-action" :class="{ 'order-card__pay-action--blocked': payBlocked(item) }" role="button" :tabindex="payBlocked(item) ? -1 : 0"
+                :aria-disabled="payBlocked(item) ? 'true' : undefined" :aria-describedby="payReadFailed(item) ? 'order-pay-note-' + item.id : undefined" @click="goOrderPayment(item)" @keydown.enter.prevent="!$event.repeat && goOrderPayment(item)" @keydown.space.prevent="!$event.repeat && goOrderPayment(item)"><text>{{ t.orders.pendingContinue }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view>
             </view>
           </view>
         </view>
@@ -110,21 +133,12 @@
       </view>
       <view v-if="orderPanels.mainPresentation === 'list' || hasMoreOrders" class="orders-pagination mx-4">
         <view ref="scrollAnchor" style="height: 1px" />
-        <view
-          v-if="remoteApiEnabled && orders.nextCursor"
-          class="grid place-items-center active:opacity-80"
-          :style="loadMoreBtnStyle"
-          role="button"
-          tabindex="0"
-          :aria-disabled="orders.loadingMore ? 'true' : 'false'"
-          @click.stop="loadMoreOrders"
-          @keydown.enter.prevent.stop="loadMoreOrders"
-          @keydown.space.prevent.stop="loadMoreOrders"
-        >
-          <text>{{ t.orders.loadMore }}{{ orders.loadingMore ? '…' : '' }}</text>
+        <!-- Load more is an in-place text button (03 §3.1), busy while its page reads; a failure is one toast (03 §3.5.2 分页). -->
+        <view v-if="remoteApiEnabled && orders.nextCursor" class="orders-pagination__more">
+          <NxButton variant="text" size="small" :label="t.orders.loadMore" :busy="orders.loadingMore" :busy-label="t.help.loadingMore" :disabled="commerceMoreDimmed" @click="loadMoreOrders" />
         </view>
-        <view v-if="remoteApiEnabled && genesis.orderPage.cursor" class="active:opacity-70" :style="loadMoreBtnStyle" role="button" tabindex="0" :aria-disabled="genesis.orderPage.busy ? 'true' : 'false'" :aria-busy="genesis.orderPage.busy ? 'true' : 'false'" @click="loadMoreOrderPage()">
-          <text>{{ t.orders.loadMore }} · {{ t.me.genesisNode }}</text>
+        <view v-if="remoteApiEnabled && genesis.orderPage.cursor" class="orders-pagination__more">
+          <NxButton variant="text" size="small" :label="`${t.orders.loadMore} · ${t.me.genesisNode}`" :busy="genesis.orderPage.busy" :busy-label="t.help.loadingMore" @click="loadMoreOrderPage()" />
         </view>
       </view>
     </view>
@@ -141,6 +155,8 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { toast } from "@/store/ui";
 import { dateLocale, fmt } from "@/i18n/format";
@@ -156,10 +172,12 @@ import GlassSegments from "@/components/glass-segments.vue";
 import CheckoutAmount from "@/components/checkout/CheckoutAmount.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import { landFocusOnPage } from "@/composables/use-dialog-a11y";
 import ConversationSwipeRow from "@/components/support/conversation-swipe-row.vue";
-import { hasUnfinishedOrderPayment, isOrdersPurchaseRecord, isReleasedLateTrialPayment, isUnfinishedPurchaseRecord, orderPaymentDeadline, purchaseRecordPayload, refreshPendingPayments, rememberOrderPaymentBeforeHide, usePurchasePayment } from "@/store/purchase-payment";
+import { frozenOrderPayment, hasUnfinishedOrderPayment, isOrdersPurchaseRecord, isReleasedLateTrialPayment, isUnfinishedPurchaseRecord, orderPaymentDeadline, purchaseRecordPayload, refreshPendingPayments, rememberOrderPaymentBeforeHide, usePurchasePayment } from "@/store/purchase-payment";
 import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
+import { checkoutFlowCopy } from "@/lib/checkout-flow-copy";
 import { useDeviceSlotReplacementCopy } from "@/i18n/device-slot-replacement";
 import { GENESIS_MEDIA, getProductMedia } from "@/lib/product-media";
 import { useT } from "@/i18n/use-t";
@@ -176,18 +194,16 @@ import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import { navTo, takeNavigationQuery } from "@/lib/route";
 import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
 import { remoteApiEnabled, sessionVault } from "@/api/runtime";
-import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
+import { subscribeRuntimeRevision } from "@/api/order-api";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import { useManualScrollLoadMore } from "@/composables/use-manual-scroll-load-more";
 import {
-  createRemoteOrdersRefresh,
-  isInitialOrderReadLoading,
   orderListPanels,
+  orderSourceAvailability,
   remoteCommerceRequestCurrent,
-  type OrderSourceAvailability,
 } from "@/lib/remote-commerce-refresh";
 
 const t = useT();
@@ -197,10 +213,15 @@ const auth = useAuth();
 const orders = useOrders();
 const genesis = useGenesis();
 async function loadMoreOrderPage() {
-  if (genesis.orderPage.busy) return;
+  const cursor = genesis.orderPage.cursor;
+  if (genesis.orderPage.busy || !cursor || genesis.orderDenial) return;
+  if (Date.now() < genesis.orderRetryNotBefore(cursor)) {
+    toast.error(t.value.ui.loadMoreFailed);
+    return;
+  }
   const epoch = useApp().accountBindingEpoch;
   await genesis.loadMoreGenesisOrders();
-  if (epoch === useApp().accountBindingEpoch && genesis.orderPage.error) toast.error(t.value.orders.refreshFailed);
+  if (epoch === useApp().accountBindingEpoch && genesis.orderPage.error) toast.error(t.value.ui.loadMoreFailed);
 }
 // Cold H5 loads restore the bearer through the refresh cookie. A protected
 // order read started before that returns AUTH_REQUIRED, which is what left the
@@ -228,10 +249,11 @@ function orderCategory(order: OrderListItem): Exclude<OrderFilter, "all"> {
 // Unfinished payments with no order card of their own (user 2026-11-24: Orders shows them instead of the floating bar).
 const payment = usePurchasePayment();
 const paymentCopy = computed(() => purchasePaymentCopy(locale.code));
+const flowCopy = computed(() => checkoutFlowCopy(locale.code));
 const slotCopy = useDeviceSlotReplacementCopy();
 type PaymentRow = ReturnType<typeof payment.records>[number];
 type PaymentCard = { kind: "payment"; key: string; row: PaymentRow; title: string; tag: string; tone: "success" | "warning"; sku?: string; imageUrl?: string; orderNo?: string; kindLabel: string; method: string; startedAt?: number; amount: { value: string | number | null; currency: "USD" | "USDT" } };
-const paymentRecords = computed(() => payment.records());
+const paymentRecords = computed(() => payment.records().filter(row => !frozenOrderPayment(row.kind, app.accountKey)));
 const paymentCards = computed<PaymentCard[]>(() => paymentRecords.value.flatMap((row): PaymentCard[] => {
   const releasedLateTrial = isReleasedLateTrialPayment(row);
   if (!isOrdersPurchaseRecord(row) || (!releasedLateTrial && !isUnfinishedPurchaseRecord(row))) return [];
@@ -279,14 +301,18 @@ const hasMoreOrders = computed(() => remoteApiEnabled && Boolean(orders.nextCurs
 // A next page can still provide orders even if every card on the current page was hidden.
 const listShown = computed(() => orderPanels.value.mainPresentation === "list"
   || orderPanels.value.mainPresentation !== "loading" && (paymentCards.value.length > 0 || hasMoreOrders.value));
-function openPaymentCard(card: PaymentCard) { void payment.resume(card.row); }
+function openPaymentCard(card: PaymentCard) {
+  if (card.row.kind === "ORDER_PAY" && (!commercePaymentAllowed.value
+    || (card.orderNo && orders.failedOrderReadbacks.has(card.orderNo)))) return;
+  void payment.resume(card.row);
+}
 const pendingCount = computed(() => orderList.value.filter(order => orderCategory(order) === "pending").length
   + paymentCards.value.filter(card => cardCategory(card) === "pending").length);
 const swipeOpenId = ref("");
 const deleteTarget = ref<OrderListItem | null>(null);
 const hidingOrderId = ref("");
 function swipeable(order: OrderListItem): boolean {
-  return remoteApiEnabled && order.kind === "commerce" && order.status === "expired" && order.id !== hidingOrderId.value
+  return remoteApiEnabled && !orders.remoteListDenied && order.kind === "commerce" && order.status === "expired" && order.id !== hidingOrderId.value
     && !hasUnfinishedOrderPayment(app.accountKey, order.id);
 }
 async function confirmDeleteExpired() {
@@ -303,7 +329,7 @@ async function confirmDeleteExpired() {
   const hidden = await orders.hideExpiredOrder(order.id);
   if (epoch !== app.accountBindingEpoch) return;
   hidingOrderId.value = "";
-  if (!hidden) toast.error(t.value.security.opFailed);
+  if (!hidden && !orders.remoteListDenied) toast.error(t.value.security.opFailed);
   // The swipe action that opened the dialog is gone either way (03 §3.5): focus the card now in its place (the next one,
   // or the one before when it was last), or the same card when it stays; the page title when no card is left.
   const target = hidden ? commerceIds[at + 1] ?? commerceIds[at - 1] : order.id;
@@ -323,33 +349,86 @@ function pendingCloseMinutes(order: OrderListItem): number | null {
   return left > 0 ? Math.ceil(left / 60000) : null;
 }
 const filterOptions = computed(() => ORDER_FILTERS.map(value => ({ value, label: t.value.orders.filters[value] })));
-const remoteOrderAvailability = ref<OrderSourceAvailability>("ready");
-const remoteOrdersRefreshing = ref(remoteApiEnabled);
-const remoteOrdersResolved = ref(false);
-const commerceOrdersUnavailable = ref(false);
-const genesisOrdersUnavailable = ref(false);
-const unavailableOrderSources = computed(() => [
-  ...(commerceOrdersUnavailable.value ? [{ label: t.value.headerTitles.storeOrders, message: t.value.orders.refreshFailed }] : []),
-  // Order history and Genesis eligibility are separate reads. An order-source
-  // failure must not display the series opening status on the orders page.
-  ...(genesisOrdersUnavailable.value ? [{
-    label: t.value.me.genesisNode,
-    message: t.value.orders.refreshFailed,
-  }] : []),
+const commercePaymentAllowed = computed(() => !remoteApiEnabled || (
+  orders.remoteListAsOf !== null && !orders.remoteListError && !orders.remoteListDenied && !orders.remoteListLoading));
+const orderDenialMessage = computed(() => {
+  const cause = orders.remoteListDenial || genesis.orderDenial;
+  return cause ? geoPolicyUserMessage(cause, t.value.geoPolicy) || t.value.rewards.readDenied : "";
+});
+// Beside the other source's rows, each refused source is named (BUG-847 R4); a recognised region rule adds its own line.
+const deniedSources = computed(() => [
+  ...(orders.remoteListDenial ? [{ source: "store", title: t.value.orders.storeDenied }] : []),
+  ...(genesis.orderDenial ? [{ source: "genesis", title: t.value.orders.genesisDenied }] : []),
 ]);
+const orderDenialReason = computed(() => geoPolicyUserMessage(orders.remoteListDenial || genesis.orderDenial, t.value.geoPolicy) || "");
+// Kept rows of a source whose first page failed for now or is cooling down (R2/R3); manual paging never sets these flags.
+// Judged on the cards the current filter actually shows (review F03): no kept card on screen, no note.
+const ordersRetained = computed(() => filteredCards.value.some(card => card.kind === "genesis" ? genesis.orderFailed
+  : card.kind === "commerce" && orders.remoteListFailed));
+const remoteOrdersRefreshing = computed(() => orders.remoteListLoading || genesis.orderLoading);
+const remoteOrderAvailability = computed(() => remoteApiEnabled ? orderSourceAvailability({
+  commerce: orders.remoteListAsOf !== null,
+  genesis: genesis.orderAsOf !== null,
+}) : "ready");
 const orderPanels = computed(() => orderListPanels({
-  loading: isInitialOrderReadLoading({
-    loading: remoteOrdersRefreshing.value,
-    hasResolved: remoteOrdersResolved.value,
-  }),
+  loading: remoteApiEnabled && !orders.remoteListError && !genesis.orderError && !orderDenialMessage.value
+    && (orders.remoteListAsOf === null || genesis.orderAsOf === null)
+    && (!remoteSessionReady.value || remoteOrdersRefreshing.value),
   availability: remoteOrderAvailability.value,
   orderCount: orderList.value.length,
 }));
-const wholeOrdersPageUnavailable = computed(() => orderPanels.value.mainPresentation === "unavailable"
+const wholeOrdersPageUnavailable = computed(() => orderPanels.value.showSourceOutage
   && !orderList.value.length && !paymentCards.value.length && !hasMoreOrders.value);
-const ordersReadFailed = ref(false);
-let refreshEpoch = 0;
-const ordersPageActive = ref(true);
+const ordersPageActive = ref(false);
+const readReady = () => remoteApiEnabled && remoteSessionReady.value && ordersPageActive.value && foregroundReadAllowed();
+const needsCommerce = () => orders.remoteListAsOf === null;
+const needsGenesis = () => genesis.orderAsOf === null;
+const reloadCooling = computed(() => {
+  void nowSeconds.value;
+  const deadlines = [needsCommerce() ? orders.listRetryNotBefore() : Infinity,
+    needsGenesis() ? genesis.orderRetryNotBefore() : Infinity];
+  return Math.min(...deadlines) > Date.now();
+});
+const reloadBusy = computed(() => remoteOrdersRefreshing.value);
+const commerceMoreAllowed = computed(() => {
+  void nowSeconds.value;
+  return readReady() && !!orders.nextCursor && !orders.remoteListDenied && !orders.remoteListLoading
+    && !orders.loadingMore && Date.now() >= orders.moreRetryNotBefore();
+});
+// The look of 加载更多: a 429 cool-down keeps it as it is (03 §3.5.2 分页); only the list's own read or an inactive page dims it
+// (03 §3.1 临时互斥). The click guard stays commerceMoreAllowed in loadMoreOrders.
+const commerceMoreDimmed = computed(() => {
+  void nowSeconds.value;
+  return !readReady() || orders.remoteListDenied || orders.remoteListLoading;
+});
+let releaseActiveRefresh = () => {};
+let visit = 0;
+watch(() => orders.remoteListDenied, denied => {
+  if (!denied) return;
+  deleteTarget.value = null;
+  swipeOpenId.value = "";
+}, { flush: "sync" });
+// A refusal that removes cards with no dialog open (I02), each source on its own edge, so a second source refused after the
+// first still hands focus on: focus that sat on a card this refusal removed moves to that source's refused heading, or the
+// page result when the whole page became the result; focus on a card or control that is still there stays.
+function landAfterRefusedCards(source: "store" | "genesis") {
+  if (typeof document === "undefined") return;
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLElement) || !focused.closest(".orders-list")) return;
+  // The cards leave over the next renders; follow until that card is gone (or focus moved on by itself), up to ~1s.
+  let tries = 0;
+  const land = () => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== focused) return;
+    if (focused.isConnected && active === focused) { if (++tries < 20) setTimeout(land, 50); return; }
+    const result = wholeOrdersPageUnavailable.value ? document.getElementById("orders-result")
+      : document.querySelector<HTMLElement>(`.orders-denied__title[data-source="${source}"]`);
+    if (result) result.focus({ preventScroll: true }); else landFocusOnPage();
+  };
+  void nextTick(land);
+}
+watch(() => Boolean(orders.remoteListDenied), (denied, was) => { if (denied && !was) landAfterRefusedCards("store"); }, { flush: "sync" });
+watch(() => Boolean(genesis.orderDenial), (denied, was) => { if (denied && !was) landAfterRefusedCards("genesis"); }, { flush: "sync" });
 const ordersEntryRead = useMeEntryRead(() => ordersPageActive.value);
 const entrySeen = useMeEntrySeen();
 // The server reconciles historical transfers separately, without a fixed
@@ -380,121 +459,117 @@ useVisibleInterval(() => {
     () => ordersPageActive.value && watchesPayments(),
     row => orderPaymentReadKeys.value.has(row.commandKey), true));
 }, 15000, watchesPayments);
-async function refreshOrders() {
-  if (!remoteApiEnabled || !remoteSessionReady.value) return;
-  const request = { accountKey: app.accountKey, epoch: app.accountBindingEpoch };
-  const runtime = captureRuntimeRevision();
-  const currentRefresh = ++refreshEpoch;
-  const current = () => ordersPageActive.value && currentRefresh === refreshEpoch && isCurrentRuntimeRevision(runtime) && remoteCommerceRequestCurrent(request, {
-    accountKey: app.accountKey,
-    epoch: app.accountBindingEpoch,
-  });
-  ordersReadFailed.value = false;
-  remoteOrdersRefreshing.value = true;
-  // Keep the previous source outcome during recovery. A new first read must
-  // not present an empty list as a confirmed result.
-  if (!remoteOrdersResolved.value) {
-    remoteOrderAvailability.value = "ready";
-    commerceOrdersUnavailable.value = false;
-    genesisOrdersUnavailable.value = false;
-  }
+async function readCommerce(recoverDenied = false) {
+  if (!readReady()) return false;
   const seenRead = ordersEntryRead.capture("orders");
-  const firstPage = orders.refreshRemote();
-  const outcome = await createRemoteOrdersRefresh({
-    commerce: () => firstPage,
-    genesis: () => genesis.syncRemote(),
-    // BUG 174: Genesis 订单行来自**账号投影** (GET /api/genesis/account),
-    // 不是资格判定。资格不可用(Genesis 未开放)时账号投影照常可读,
-    // 订单源必须判「已读」;只有账号投影真的读失败才算这一源不可用 ——
-    // 这样重试成功后错误能真正消失,而不是被资格状态永久钉住。
-    genesisAccountUnavailable: () => genesis.remoteAccountReadState !== "ready",
-    isCurrent: current,
-  })();
-  if (outcome.availability === "stale") return;
-  ordersReadFailed.value = outcome.commerceUnavailable || outcome.genesisUnavailable;
-  commerceOrdersUnavailable.value = outcome.commerceUnavailable;
-  genesisOrdersUnavailable.value = outcome.genesisUnavailable;
-  remoteOrderAvailability.value = outcome.availability;
-  remoteOrdersResolved.value = true;
-  remoteOrdersRefreshing.value = false;
-  await nextTick();
-  const shownPage = outcome.commerceUnavailable ? null : await firstPage;
-  if (current() && seenRead.current() && shownPage?.isCurrent()) {
-    entrySeen.record("orders", latestMeOrders(shownPage.visible), seenRead.scope, true);
+  const firstPage = await orders.refreshRemote({ recoverDenied });
+  if (!firstPage?.isCurrent() || !seenRead.current()) return false;
+  entrySeen.record("orders", latestMeOrders(firstPage.visible), seenRead.scope, true);
+  return true;
+}
+
+const commerceRecovery = useAutoRecovery({
+  active: () => ordersPageActive.value && remoteSessionReady.value,
+  failed: () => orders.remoteListFailed,
+  retry: readCommerce,
+  retryNotBefore: orders.listRetryNotBefore,
+  pullManagedByPage: true,
+  eventRead: true,
+});
+const genesisRecovery = useAutoRecovery({
+  active: () => ordersPageActive.value && remoteSessionReady.value,
+  failed: () => genesis.orderFailed,
+  retry: () => genesis.refreshOrders(),
+  retryNotBefore: genesis.orderRetryNotBefore,
+  pullManagedByPage: true,
+  eventRead: true,
+});
+function readOrdinaryOrders() {
+  if (!readReady()) return;
+  if (!orders.remoteListFailed && !orders.remoteListDenied) void readCommerce().catch(() => {});
+  if (!genesis.orderFailed && !genesis.orderDenial) void genesis.refreshOrders().catch(() => {});
+}
+
+async function refreshOrders(explicitPull: boolean) {
+  if (!readReady()) return;
+  const activeVisit = visit;
+  const request = { accountKey: app.accountKey, epoch: app.accountBindingEpoch };
+  const current = () => ordersPageActive.value && activeVisit === visit && remoteCommerceRequestCurrent(request, {
+    accountKey: app.accountKey, epoch: app.accountBindingEpoch,
+  });
+  const results = await Promise.allSettled([
+    explicitPull || needsCommerce() ? orders.remoteListFailed ? commerceRecovery.retry() : readCommerce(true) : true,
+    explicitPull || needsGenesis() ? genesis.orderFailed ? genesisRecovery.retry() : genesis.refreshOrders(true) : true,
+  ]);
+  if (explicitPull && current() && (orders.remoteListDenial || orders.remoteListError || genesis.orderDenial || genesis.orderError
+    || results.some(result => result.status === "rejected" || !result.value))) {
+    throw new Error("ORDER_PAGE_PULL_UNAVAILABLE");
   }
 }
-const { retry: retryOrders } = useAutoRecovery({
-  failed: () => remoteApiEnabled && !remoteOrdersRefreshing.value && (ordersReadFailed.value || orders.failedOrderReadbacks.size > 0),
-  retry: () => ordersReadFailed.value ? refreshOrders() : orders.retryOrderReadbacks(() => ordersPageActive.value && foregroundReadAllowed()),
-});
+
+function retryOrders() {
+  if (!reloadCooling.value && !reloadBusy.value) void refreshOrders(false);
+}
 async function loadMoreOrders() {
-  if (orders.loadingMore || !orders.nextCursor) return;
+  if (commerceMoreDimmed.value || orders.loadingMore || !orders.nextCursor) return;
+  if (Date.now() < orders.moreRetryNotBefore()) {
+    toast.error(t.value.ui.loadMoreFailed);
+    return;
+  }
+  const activeVisit = visit;
   const request = { accountKey: app.accountKey, epoch: app.accountBindingEpoch };
-  const requestedRefresh = refreshEpoch;
-  const current = () => ordersPageActive.value && requestedRefresh === refreshEpoch && remoteCommerceRequestCurrent(request, {
-    accountKey: app.accountKey,
-    epoch: app.accountBindingEpoch,
-  });
   try {
     await orders.loadMoreRemote();
-    if (!current()) return;
-    commerceOrdersUnavailable.value = false;
-    remoteOrderAvailability.value = genesisOrdersUnavailable.value ? "partial" : "ready";
   } catch {
-    if (!current()) return;
-    toast.error(t.value.orders.refreshFailed);
-    commerceOrdersUnavailable.value = true;
-    remoteOrderAvailability.value = "partial";
+    if (ordersPageActive.value && activeVisit === visit && !orders.remoteListDenied && remoteCommerceRequestCurrent(request, {
+      accountKey: app.accountKey, epoch: app.accountBindingEpoch,
+    })) toast.error(t.value.ui.loadMoreFailed);
   }
 }
 const scrollAnchor = ref<unknown>(null);
 const scrollPager = useManualScrollLoadMore(scrollAnchor, {
-  enabled: () => remoteApiEnabled && remoteSessionReady.value && ordersPageActive.value && !commerceOrdersUnavailable.value,
+  enabled: () => commerceMoreAllowed.value,
   hasMore: () => Boolean(orders.nextCursor),
   loading: () => remoteOrdersRefreshing.value || orders.loadingMore,
   loadMore: loadMoreOrders,
 });
 onShow(() => {
   ordersPageActive.value = true;
+  visit += 1;
+  releaseActiveRefresh();
+  releaseActiveRefresh = registerActivePageRefresh(() => refreshOrders(true));
   preserveOrdersOriginInH5();
-  void refreshOrders();
+  readOrdinaryOrders();
 });
-onHide(() => {
+function leaveOrders() {
   ordersPageActive.value = false;
-  refreshEpoch += 1;
-  remoteOrdersRefreshing.value = false;
-});
+  visit += 1;
+  releaseActiveRefresh();
+}
+onHide(leaveOrders);
 onUnmounted(() => {
-  ordersPageActive.value = false;
-  refreshEpoch += 1;
+  leaveOrders();
   unsubscribeRuntimeRevision();
 });
 watch(() => app.accountBindingEpoch, () => {
   deleteTarget.value = null;
   swipeOpenId.value = "";
   hidingOrderId.value = "";
-  remoteOrdersResolved.value = false;
-  if (ordersPageActive.value) void refreshOrders();
+  readOrdinaryOrders();
 });
-// onShow can land before the cookie restore binds the account. The deferred
-// read starts here instead, so the page never settles on an account-state error.
 watch(remoteSessionReady, (ready, wasReady) => {
-  if (ready && !wasReady && ordersPageActive.value) void refreshOrders();
+  if (ready && !wasReady) readOrdinaryOrders();
 });
-
-// A later catalog response clears the shared orders without rebinding the account.
-// Coalesce synchronous invalidations; a failed source never schedules a retry.
-let runtimeRefreshQueued = false;
+watch(foregroundReadAllowed, allowed => {
+  if (!allowed || !readReady()) return;
+  if (orders.remoteListDenied) void readCommerce(true).catch(() => {});
+  else if (!orders.remoteListAsOf && !orders.remoteListFailed) void readCommerce().catch(() => {});
+  if (genesis.orderDenial) void genesis.refreshOrders(true).catch(() => {});
+  else if (!genesis.orderAsOf && !genesis.orderFailed) void genesis.refreshOrders().catch(() => {});
+});
 const unsubscribeRuntimeRevision = subscribeRuntimeRevision(() => {
-  if (!remoteApiEnabled) return;
-  refreshEpoch += 1;
-  remoteOrdersResolved.value = false;
-  remoteOrdersRefreshing.value = ordersPageActive.value;
-  if (!ordersPageActive.value || runtimeRefreshQueued) return;
-  runtimeRefreshQueued = true;
-  void Promise.resolve().then(() => {
-    runtimeRefreshQueued = false;
-    if (ordersPageActive.value) void refreshOrders();
+  void nextTick(() => {
+    if (readReady() && !orders.remoteListDenied && !orders.remoteListFailed) void readCommerce().catch(() => {});
   });
 });
 
@@ -586,24 +661,17 @@ function orderCardLabel(o: OrderListItem): string {
 function goOrder(order: OrderListItem) {
   navTo(order.kind === "genesis" ? "/pages/genesis/holder" : `/pages/store/order-detail?id=${encodeURIComponent(order.id)}&from=${ordersBackHref.value === "/me" ? "me" : "store"}`);
 }
+function payBlocked(order: OrderListItem): boolean {
+  return remoteApiEnabled && (!commercePaymentAllowed.value || orders.failedOrderReadbacks.has(order.id));
+}
+// The reason shows only once a read has failed; while a read is merely in flight the action only dims (03 §3.1 临时互斥).
+function payReadFailed(order: OrderListItem): boolean {
+  return remoteApiEnabled && (orders.remoteListFailed || orders.failedOrderReadbacks.has(order.id));
+}
 function goOrderPayment(order: OrderListItem) {
+  if (!commercePaymentAllowed.value || orders.failedOrderReadbacks.has(order.id)) return;
   navTo(`/pages/store/order-detail?id=${encodeURIComponent(order.id)}&from=${ordersBackHref.value === "/me" ? "me" : "store"}&pay=1`);
 }
-
-const remoteErrorStyle: CSSProperties = {
-  marginBottom: "12px",
-  padding: "10px 12px",
-  background: "color-mix(in srgb, var(--v5-warning) 8%, transparent)",
-};
-const loadMoreBtnStyle: CSSProperties = {
-  minHeight: "44px",
-  marginTop: "8px",
-  borderRadius: "12px",
-  background: "var(--v5-surface-2)",
-  color: "var(--v5-ink-2)",
-  fontSize: "13px",
-  fontWeight: 600,
-};
 
 // ─── styles ───
 // Empty state — dashed outline on the page floor, no fill (whitelist idiom).
@@ -682,6 +750,10 @@ const browseBtnStyle: CSSProperties = {
 .order-card__pending { margin-top: var(--ui-space-inset); }
 .order-card__countdown { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--v5-warning-ink); font: 400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .order-card__pay { flex: none; margin-left: auto; }
+.order-card__pending-copy { flex: 1 1 8em; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.order-card__pay-note { color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); overflow-wrap: break-word; }
+/* Card action disabled (03 §3.1 P-67): 50%, no press feedback. */
+.order-card__pay-action--blocked { opacity: .5; cursor: default; }
 /* Payment cards: the kind and method line wraps in long languages instead of hiding its end. */
 .order-card__meta--wrap { white-space: normal; overflow: visible; overflow-wrap: break-word; }
 /* Every order sits in the swipe wrapper; only an expired order's wrapper clips and rounds, so the delete zone it reveals
@@ -694,5 +766,23 @@ const browseBtnStyle: CSSProperties = {
 [data-theme="light"] .order-swipe--live .order-card:not(.nx-tint) { box-shadow: none; }
 .order-swipe--live .order-card:focus-visible { outline-offset: -2px; }
 .orders-list .order-swipe--live :deep(.conversation-swipe__delete) { inset: 0 0 0 auto; }
+/* Refused source (R4): a hint line on the page floor (design-rules: warning icon, ink text), support link right, wrapping under it when narrow. */
+/* Each load-more text button centred on its own line; the padding keeps its 44px target clear of the next one. */
+.orders-pagination__more { display: flex; justify-content: center; padding: 14px 0; }
+.orders-denied { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; margin-bottom: 12px; }
+.orders-denied__icon { flex: none; margin-top: 2px; color: var(--v5-warning-ink); }
+.orders-denied__copy { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.orders-denied__title { color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.orders-denied__desc { color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.orders-denied__link { flex: none; margin-left: auto; }
+/* Retained-orders line: note role, auxiliary ink, page inset; 8px above the list (03 §3.4, 10.1). */
+/* Kept data after a failed read: the batch's retained line (warning icon and one line, as the bank top-up's .nx-bank-retained). */
+.orders-retained { display: flex; align-items: flex-start; gap: 8px; margin: 0 16px 8px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.orders-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
+/* First-read placeholders: still, in the card's own sizes (03 §3.4). */
+.orders-loading { margin-bottom: 12px; }
+.orders-loading__thumb { flex: none; width: 96px; height: 80px; border-radius: 12px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
+.orders-loading__line { height: 14px; margin-top: 8px; border-radius: 7px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.orders-loading__line--short { width: 55%; }
 .orders-filter-empty { display: block; padding: 32px 16px; text-align: center; color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 </style>

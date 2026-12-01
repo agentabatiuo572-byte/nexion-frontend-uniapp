@@ -1,6 +1,6 @@
-import { reactive, type InjectionKey, type Ref } from 'vue';
+import { reactive, watch, type InjectionKey, type Ref } from 'vue';
 import { canSelectNewUsdtNetwork, isVisibleUsdtNetwork } from '@/lib/usdt-network-options';
-import { cregisDepositApi as deposits, purchasePaymentApi as api, purchaseEligibilityApi } from '@/api/runtime';
+import { cregisDepositApi as deposits, purchasePaymentApi as api, purchaseEligibilityApi, orderApi } from '@/api/runtime';
 import { asApiError, isApiRefusal, type ApiError } from '@/api/errors';
 import { trialExternalRequote, purchaseTopupKinds, type PurchaseTopupKind, type OrderTopupNetwork, type TrialPurchaseOutcome, type ExternalPaymentMethod, type OrderTopupIntent, type PurchaseKind, type PurchaseMethod, type PurchasePaymentIntent, type PurchaseQuote, type TrialExternalRefusal } from '@/api/purchase-payment-api';
 import { parseTrialConvertReceipt } from '@/api/trial-api';
@@ -20,7 +20,7 @@ import { useTrialPurchaseOptions } from './trial-purchase-options';
 import { useFreeTrial } from './free-trial';
 import { orderTopupHref } from '@/lib/order-usdt-topup';
 import { holdTopupEntry } from '@/lib/topup-context';
-import { appReadOnline, foregroundReadAllowed } from '@/lib/foreground-read';
+import { appReadOnline } from '@/lib/foreground-read';
 import { tradeinPaymentRejection, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
 import { getT } from '@/i18n/use-t';
 import { toast } from './ui';
@@ -47,7 +47,7 @@ export type PurchasePaymentContext = { kind: PurchaseKind; payload: Record<strin
   legacyTrialExpiry?: boolean;
   onTrialRefusal?: (refusal: TrialExternalRefusal) => void;
   onTrialWalletRequired?: () => void;
-  refusedPaymentKey?: string; tradeinKey?: string; onReplacementRefused?: (reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>) => void; orderNo?: string; deadlineAt?: number | null; image?: string; reorder?: () => void; navigate?: (href: string, replace?: boolean) => void };
+  refusedPaymentKey?: string; tradeinKey?: string; onReplacementRefused?: (reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>) => void; orderNo?: string; deadlineAt?: number | null; image?: string; reorder?: () => void; navigate?: (href: string, replace?: boolean) => void; onOrderReadDenied?: (orderNo: string) => void };
 export type PurchaseContextCheck = 'current' | 'changed' | 'abandoned';
 type PendingExternal = { fingerprint: string; kind: PurchaseKind; commandKey: string; paymentQuoteId: string;
   paymentMethod?: PurchaseQuote['paymentMethod']; network?: PurchaseQuote['network'];
@@ -211,7 +211,10 @@ function closeTrialPaymentCaller(row: PendingExternal, accountKey: string) {
 }
 function owns(version: number, accountKey: string) {
   return state.open && requestVersion === version && account() === accountKey && state.accountKey === accountKey
-    && useApp().accountBindingEpoch === accountBindingEpoch;
+    && useApp().accountBindingEpoch === accountBindingEpoch && !frozenOrderPayment(state.kind, accountKey);
+}
+export function frozenOrderPayment(kind: PurchaseKind, accountKey: string): boolean {
+  return kind === 'ORDER_PAY' && accountKey === account() && Boolean(orderApi.listDenial());
 }
 function matches(intent: PurchasePaymentIntent, pending: PendingExternal) {
   if (intent.commandKey !== pending.commandKey || intent.kind !== pending.kind || intent.paymentQuoteId !== pending.paymentQuoteId
@@ -294,7 +297,7 @@ const dismissedResume = reactive(new Set<string>());
 const resumeKey = (row: PendingExternal) => [account(), row.commandKey, row.lastStatus === 'MANUAL_REVIEW' ? 'MANUAL_REVIEW' : '', row.businessDelivered ? 1 : 0].join('|');
 function unsettledCheckoutPayments(includeTradein: boolean) {
   return pendingPayments().filter(row => (row.kind === 'ORDER_PAY' || (includeTradein && row.kind === 'TRADE_IN'))
-    && row.lastStatus !== 'MANUAL_REVIEW' && row.lastStatus !== 'DELIVERED' && !row.businessDelivered);
+    && !frozenOrderPayment(row.kind, account()) && row.lastStatus !== 'MANUAL_REVIEW' && row.lastStatus !== 'DELIVERED' && !row.businessDelivered);
 }
 
 /** The progress bar can outlive both a closed payment layer and a released checkout pointer. */
@@ -315,16 +318,21 @@ export function refreshPendingPayments(accountKey: string, current: () => boolea
   let candidates: PendingExternal[];
   try { candidates = includeExpiredOrderPayments ? displayRecords() : pendingPayments(); }
   catch { return Promise.resolve(); }
-  const records = candidates.filter(row => row.lastStatus !== 'DELIVERED' && !row.businessDelivered && shouldRead(row));
+  const sourceCurrent = orderApi.captureListRead();
+  const records = candidates.filter(row => !frozenOrderPayment(row.kind, accountKey)
+    && row.lastStatus !== 'DELIVERED' && !row.businessDelivered && shouldRead(row));
   if (!records.length) return passiveRead ?? Promise.resolve();
   return sharedPassiveRead(() => Promise.allSettled(records.map(async pending => {
+    const readCurrent = () => sameAccount() && current() && !state.open && shouldRead(pending)
+      && (pending.kind !== 'ORDER_PAY' || sourceCurrent());
+    if (!readCurrent()) return;
     const expired = pending.lastStatus === 'EXPIRED';
     const trialLookup = pending.kind === 'TRIAL_CONVERT' && !pending.intentNo
       ? await api.findTrial(pending.commandKey, !!pending.structuredTrialRefusals) : undefined;
     const result = trialLookup ? trialLookup.result
       : pending.intentNo && (expired || pending.kind === 'TRIAL_CONVERT')
       ? await api.snapshot(pending.intentNo) : await readIntent(pending);
-    if (!sameAccount() || !current() || state.open || !shouldRead(pending) || result?.status === 'processing') return;
+    if (!readCurrent() || result?.status === 'processing') return;
     if (pending.kind === 'TRIAL_CONVERT') {
       if (result?.status === 'refused' || (!result && pending.trialCreateRefusal)) {
         projectTrialRefusal(result?.status === 'refused' ? result : pending.trialCreateRefusal!, pending, accountKey);
@@ -344,7 +352,7 @@ export function refreshPendingPayments(accountKey: string, current: () => boolea
     const intent = result;
     if (expired && pending.kind !== 'TRIAL_CONVERT' && intent && intent.status !== 'MANUAL_REVIEW') return;
     const orderNo = projectPassivePayment(accountKey, pending, intent);
-    if (orderNo) await useOrders().reconcileRemoteOrder(orderNo, () => sameAccount() && foregroundReadAllowed());
+    if (orderNo) await useOrders().reconcileRemoteOrder(orderNo, () => sameAccount() && sourceCurrent());
   })));
 }
 function projectPassivePayment(accountKey: string, pending: PendingExternal, intent: PurchasePaymentIntent | null): string | undefined {
@@ -490,8 +498,9 @@ function accept(intent: PurchasePaymentIntent, pending: PendingExternal) {
       return;
     }
     // The refund closes the order on the server; refresh it so an order page under this layer stops showing it unpaid.
-    const accountKey = state.accountKey;
-    void useOrders().reconcileRemoteOrder(orderNo, () => account() === accountKey && foregroundReadAllowed()).catch(() => undefined);
+    const accountKey = state.accountKey, binding = useApp().accountBindingEpoch;
+    void useOrders().reconcileRemoteOrder(orderNo, () => account() === accountKey
+      && useApp().accountBindingEpoch === binding).catch(() => undefined);
   }
   state.notice = conclusion;
 }
@@ -561,8 +570,8 @@ function finishTrialRefusal(refusal: TrialExternalRefusal, pending?: PendingExte
 /** The payment ended with an answer: nothing of it stays behind the notice and no further read or write runs. */
 function conclude(notice: PurchaseNotice) { stopTimers(); Object.assign(state, { notice, retryNotice: '', concluded: true, cashier: false }); }
 function stopTimers() { clearTimeout(quoteTimer); clearTimeout(pollTimer); quoteTimer = pollTimer = undefined; }
-function finish(result: PurchaseChoice | null) {
-  const expired = isUnpaidPaymentTerminal(state.intent, hasLegacyTrialExpiry(state.pending));
+function finish(result: PurchaseChoice | null, readDenied = false) {
+  const expired = !readDenied && isUnpaidPaymentTerminal(state.intent, hasLegacyTrialExpiry(state.pending));
   requestVersion++; policyVersion++; stopTimers(); openCashierOnReady = false;
   activeTrialRefreshPending = false;
   policyRead = null;
@@ -628,6 +637,7 @@ function closeAndNavigate(href: string, replace = false) {
 async function openConditions() {
   const { accountKey, orderNo, notice } = state;
   const version = requestVersion;
+  if (!owns(version, accountKey)) return;
   let productNo = state.productNo;
   try {
     if (orderNo) {
@@ -738,7 +748,8 @@ function available(method: PurchaseMethod) {
   return method === 'WALLET' || !state.policy || state.policy[method] === true;
 }
 function goOrderTopup(method = state.method) {
-  if (state.kind !== 'ORDER_PAY' || !orderTopupMethod(method) || !available(method) || !state.orderNo) return false;
+  if (state.kind !== 'ORDER_PAY' || frozenOrderPayment(state.kind, state.accountKey)
+    || !orderTopupMethod(method) || !available(method) || !state.orderNo) return false;
   closeAndNavigate(orderTopupHref(state.orderNo, method === 'CREGIS_USDT_ERC20' ? 'ERC20' : 'BEP20', state.summary));
   return true;
 }
@@ -846,7 +857,7 @@ function acceptQuoteContext(check: PurchaseContextCheck): boolean {
   return true;
 }
 async function select(method: PurchaseMethod, step?: PurchaseStep) {
-  if (state.busy || state.pending || state.originalRecovery || state.concluded || !context) return;
+  if (frozenOrderPayment(state.kind, state.accountKey) || state.busy || state.pending || state.originalRecovery || state.concluded || !context) return;
   if (state.walletOnly && method !== 'WALLET') return;
   if (state.deadlineAt !== null && state.deadlineAt <= Date.now()) { deadlinePassed(); return; }
   if (step) state.step = step;
@@ -956,7 +967,7 @@ async function query(refreshTrialIntent = false) {
   const pending = state.pending;
   const recovery = state.originalRecovery;
   const topupIntent = state.orderTopupIntent;
-  if (!appReadOnline.value || !(pending || recovery) || state.busy || paymentReadFinished()) return;
+  if (frozenOrderPayment(state.kind, state.accountKey) || !appReadOnline.value || !(pending || recovery) || state.busy || paymentReadFinished()) return;
   if (state.reading) {
     if (refreshTrialIntent && pending?.kind === 'TRIAL_CONVERT' && pending.intentNo) activeTrialRefreshPending = true;
     return;
@@ -1101,7 +1112,7 @@ function retryOriginal() {
 /** Resubmits the original quote under the original key; the server applies it at most once. */
 async function submitOriginal(manualRetry = false) {
   const pending = state.pending;
-  if (!pending || state.busy || state.reading || state.concluded) return;
+  if (frozenOrderPayment(state.kind, state.accountKey) || !pending || state.busy || state.reading || state.concluded) return;
   if (state.originalRecovery || pending.intentNo || pending.lookupOnly || pending.quotaRefusal || pending.useOrderTopup) return query();
   const version = requestVersion, accountKey = state.accountKey;
   const retryingUnknownTrial = pending.kind === 'TRIAL_CONVERT' && manualRetry;
@@ -1238,7 +1249,7 @@ async function submitOriginal(manualRetry = false) {
 }
 async function confirm() {
   const expected = context, accountKey = state.accountKey;
-  if (!expected || state.loading || state.busy || state.pending || state.originalRecovery || account() !== accountKey) return;
+  if (frozenOrderPayment(state.kind, accountKey) || !expected || state.loading || state.busy || state.pending || state.originalRecovery || account() !== accountKey) return;
   if (expected.checkCurrent) {
     const version = requestVersion, notice = state.notice;
     state.loading = true;
@@ -1316,6 +1327,7 @@ function open(value: Pick<PurchasePaymentContext, 'summary' | 'kind' | 'payload'
     loading: false, retrying: false, reading: false, busy: false, canResubmit: false, concluded: false });
 }
 export function requestPurchasePayment(value: PurchasePaymentContext): Promise<PurchaseChoice | null> {
+  if (frozenOrderPayment(value.kind, account())) return Promise.resolve(null);
   if (state.open) throw new Error('PURCHASE_PAYMENT_ALREADY_OPEN');
   const records = rows(account()).records;
   const scope = fingerprint(value);
@@ -1339,7 +1351,7 @@ export function requestPurchasePayment(value: PurchasePaymentContext): Promise<P
 type DeliveredPayment = Extract<PurchaseChoice, { method: 'EXTERNAL' }>;
 type CheckoutCapacityResume = { onDelivered: (result: DeliveredPayment) => void; onExpired: () => void };
 async function resume(pending: PendingExternal, checkout?: CheckoutCapacityResume, refreshed?: PurchasePaymentIntent, onTerminalDismiss?: () => void) {
-  if (state.open || !isVisiblePayment(pending)) return;
+  if (state.open || frozenOrderPayment(pending.kind, account()) || !isVisiblePayment(pending)) return;
   context = null;
   const payload = JSON.parse(pending.fingerprint)[1] as Record<string, unknown>;
   open({ summary: pending.summary, kind: pending.kind, payload, orderNo: pending.kind === 'ORDER_PAY' && typeof payload.orderNo === 'string' ? payload.orderNo : undefined }, pending);
@@ -1350,7 +1362,7 @@ async function resume(pending: PendingExternal, checkout?: CheckoutCapacityResum
   } else await query(pending.kind === 'TRIAL_CONVERT');
 }
 function openOrderTopupIntent(orderNo: string, summary: string, intent: OrderTopupIntent) {
-  if (state.open) return;
+  if (state.open || frozenOrderPayment('ORDER_PAY', account())) return;
   const payload = { orderNo };
   const value = { summary, kind: 'ORDER_PAY' as const, payload, orderNo };
   open(value, { fingerprint: fingerprint({ ...value, amount: '', current: () => true }), kind: value.kind,
@@ -1429,11 +1441,29 @@ function onOrderPage(orderNo: string) {
   const pages = getCurrentPages(), top = pages[pages.length - 1] as { route?: string } | undefined;
   return top?.route === 'pages/store/order-detail' && pageQuery(top)?.id === orderNo;
 }
+watch(orderApi.listDenial, denial => {
+  if (!denial || !state.open || !frozenOrderPayment(state.kind, state.accountKey)) return;
+  const { orderNo, accountKey } = state;
+  const binding = accountBindingEpoch;
+  const onOrderReadDenied = context?.onOrderReadDenied;
+  finish(null, true);
+  Object.assign(state, { intent: null, orderTopupIntent: null, pending: null, quote: null, originalRecovery: null });
+  if (orderNo && onOrderReadDenied) {
+    onOrderReadDenied(orderNo);
+    return;
+  }
+  if (orderNo && !onOrderPage(orderNo)) queueMicrotask(() => {
+    if (account() === accountKey && useApp().accountBindingEpoch === binding && !onOrderPage(orderNo)) {
+      void navTo(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}`);
+    }
+  });
+}, { flush: 'sync' });
 export function usePurchasePayment() {
   return { state, select, choose, proceed, confirm, query, retryOriginal, restart, choosePaymentMethodAgain, loadPolicy, close: () => finish(null), dismissRoutedTerminalTrialPayment,
     back: () => choose('WALLET'), available, goOrderTopup, goTopup, openOrderTopupIntent, usdtTopupStep: () => usdtTopupStep(), topupAmount,
     notify: (notice: PurchaseNotice) => { state.notice = notice; },
-    openCashier: () => { if (state.intent?.paymentUrl && purchasePaymentTiming(state.intent, Date.now(), state.deadlineAt).canPay) state.cashier = true; },
+    openCashier: () => { if (state.open && !frozenOrderPayment(state.kind, state.accountKey)
+      && state.intent?.paymentUrl && purchasePaymentTiming(state.intent, Date.now(), state.deadlineAt).canPay) state.cashier = true; },
     closeCashier: () => { state.cashier = false; paused = false; if (!state.busy) void query(); },
     confirmCashierPayment: () => { state.cashier = false; paused = false; void query(true); },
     legacyTrialExpiry: () => hasLegacyTrialExpiry(state.pending),
@@ -1567,16 +1597,20 @@ export function pendingOrderPayment(accountKey: string, orderNo: string, knownOn
 
 /** Attach the server's original payment to this order for the existing resume action. */
 export async function discoverOrderPayment(accountKey: string, orderNo: string, summary: string, current: () => boolean): Promise<'active' | 'none' | 'unavailable'> {
+  const binding = useApp().accountBindingEpoch;
+  const sourceCurrent = orderApi.captureListRead();
+  const readCurrent = () => account() === accountKey && useApp().accountBindingEpoch === binding && sourceCurrent() && current();
+  if (!readCurrent()) return 'unavailable';
   let active = false;
   try {
     const intentNo = await api.activeByOrder(orderNo);
-    if (!current()) return 'unavailable';
+    if (!readCurrent()) return 'unavailable';
     if (!intentNo) return 'none';
     active = true;
     if (pendingOrderPayment(accountKey, orderNo, true)?.intentNo === intentNo) return 'active';
     const intent = await api.get(intentNo);
-    if (current() && intent && !isVisiblePayment(intent)) return 'none';
-    if (current() && intent?.intentNo === intentNo && intent.kind === 'ORDER_PAY'
+    if (readCurrent() && intent && !isVisiblePayment(intent)) return 'none';
+    if (readCurrent() && intent?.intentNo === intentNo && intent.kind === 'ORDER_PAY'
         && intent.status !== 'EXPIRED' && intent.status !== 'DELIVERED') {
       save({ fingerprint: JSON.stringify(['ORDER_PAY', { orderNo }]), kind: intent.kind, commandKey: intent.commandKey,
         paymentQuoteId: intent.paymentQuoteId, paymentMethod: intent.paymentMethod, network: intent.network, intentNo,
@@ -1585,5 +1619,5 @@ export async function discoverOrderPayment(accountKey: string, orderNo: string, 
   } catch {
     // Discovery is silent. A failed lookup cannot declare the original payment absent.
   }
-  return active && current() ? 'active' : 'unavailable';
+  return active && readCurrent() ? 'active' : 'unavailable';
 }

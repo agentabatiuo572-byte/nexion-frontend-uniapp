@@ -142,12 +142,11 @@ export interface GenesisAccountState {
   holdings: GenesisHolding[];
   emissions: GenesisEmission[];
   orders: GenesisTransaction[];
-  ordersNextCursor?: string | null;
-  emissionsNextCursor?: string | null;
   emissionTotals?: { paidUsdt: number; pendingUsdt: number } | null;
   eligibility: GenesisEligibility | null;
   walletBalanceUsdt: number;
   billNo?: string;
+  tradeOrderNo?: string;
   receiptId?: string;
 }
 
@@ -467,21 +466,25 @@ export function parseGenesisAccountState(
     eligibility: noSeries ? null : parseEligibility(row.eligibility, mode),
     walletBalanceUsdt,
     billNo: text(row.billNo) ?? undefined,
+    tradeOrderNo: text(record(row.trade)?.orderNo) ?? undefined,
     receiptId: text(row.receiptId) ?? undefined,
   };
 }
 
 export function createGenesisApi(client: ApiClient, mode: ApiEnvironment = "prod") {
+  const summaryPath = "/api/genesis/account";
+  const accountHistoryPath = (kind: "orders" | "emissions", cursor?: string) =>
+    `${summaryPath}?history=${kind}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
   const stateSummary = async () => parseGenesisPublicState(await client.request({
     method: "GET", path: "/api/genesis/state", authenticated: false,
   }), mode);
   const accountSummary = async () => parseGenesisAccountState(await client.request({
-    method: "GET", path: "/api/genesis/account", authenticated: true,
+    method: "GET", path: summaryPath, authenticated: true,
   }), mode);
   async function accountHistoryPage<T>(kind: "orders" | "emissions", parser: (v: unknown) => T, cursor?: string) {
     if (cursor !== undefined && !/^[1-9][0-9]{0,18}$/.test(cursor)) return invalid();
     const row = record(await client.request({ method: "GET", authenticated: true,
-      path: `/api/genesis/account?history=${kind}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}` }));
+      path: accountHistoryPath(kind, cursor) }));
     if (!row || !validAuthority(row, mode) || !Array.isArray(row.items)
         || !(row.nextCursor === null || (typeof row.nextCursor === "string" && /^[1-9][0-9]{0,18}$/.test(row.nextCursor)))) return invalid();
     return { items: row.items.map(parser), nextCursor: row.nextCursor as string | null };
@@ -511,21 +514,17 @@ export function createGenesisApi(client: ApiClient, mode: ApiEnvironment = "prod
   return {
     stateSummary,
     accountSummary,
+    accountSummaryRetryNotBefore: () => client.readCooldownUntil?.(summaryPath) ?? 0,
     transactionPage,
     orderPage: (cursor?: string) => accountHistoryPage("orders", parseTransaction, cursor),
+    orderRetryNotBefore: (cursor?: string) => client.readCooldownUntil?.(accountHistoryPath("orders", cursor)) ?? 0,
     emissionPage: (cursor?: string) => accountHistoryPage("emissions", parseEmission, cursor),
+    emissionRetryNotBefore: (cursor?: string) => client.readCooldownUntil?.(accountHistoryPath("emissions", cursor)) ?? 0,
     state: async (readSummary = stateSummary) => {
       const [state, listings, transactions] = await Promise.all([
         readSummary(), history("listings", parseListing), transactionPage(),
       ]);
       return { ...state, listings, transactions: transactions.items, transactionsNextCursor: transactions.nextCursor };
-    },
-    account: async (readSummary = accountSummary) => {
-      const [state, orders, emissions] = await Promise.all([
-        readSummary(), accountHistoryPage("orders", parseTransaction), accountHistoryPage("emissions", parseEmission),
-      ]);
-      return { ...state, orders: orders.items, emissions: emissions.items,
-        ordersNextCursor: orders.nextCursor, emissionsNextCursor: emissions.nextCursor };
     },
     eligibility: async () => parseEligibility(await client.request({
       method: "GET", path: "/api/genesis/eligibility", authenticated: true,

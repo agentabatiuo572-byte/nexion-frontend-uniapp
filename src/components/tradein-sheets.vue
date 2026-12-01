@@ -1604,7 +1604,7 @@ async function submitCanonicalCapacityReplacement(
       },
       refreshOrders: async () => {
         requireCurrentAccount();
-        await orders.refreshRemote();
+        await orders.refreshRemote({ fresh: true });
         requireCurrentAccount();
       },
       // refreshRemoteFleet 自吞不 reject(resilience 门);适配层升回 throw 保住验证链语义。
@@ -1772,7 +1772,7 @@ async function submitCanonicalKeepBuy(
       },
       refreshOrders: async () => {
         requireCurrentAccount();
-        await orders.refreshRemote();
+        await orders.refreshRemote({ fresh: true });
         requireCurrentAccount();
       },
       refreshFleet: async () => {

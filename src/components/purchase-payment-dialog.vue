@@ -266,7 +266,7 @@ import NxTag from '@/components/ui/nx-tag.vue';
 import NxCodeValue from '@/components/ui/nx-code-value.vue';
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
 import DeviceStatusBar from '@/components/device/device-status-bar.vue';
-import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
+import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, frozenOrderPayment, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
 import { appDeviceOffline, appReadOnline, foregroundReadAllowed } from '@/lib/foreground-read';
 import { useApp } from '@/store/app';
 import { useLocaleStore } from '@/store/locale';
@@ -296,7 +296,7 @@ const active = ref(true);
 const copy = computed(() => purchasePaymentCopy(locale.code));
 const t = useT();
 const retryMessage = computed(() => s.retryNotice ? checkoutFlowCopy(locale.code)[s.retryNotice] : '');
-const unsettled = computed(() => { app.accountKey; s.revision; return payment.pending(); });
+const unsettled = computed(() => payment.pending().filter(row => !frozenOrderPayment(row.kind, app.accountKey)));
 const showsCheckoutCapacityResume = inject(showsCheckoutCapacityResumeKey, null);
 const trialPaymentCard = inject(TRIAL_PAYMENT_CARD_KEY, null);
 const records = computed(() => unfinishedPurchasePayments(unsettled.value).filter(row => !showsCheckoutCapacityResume?.(row)
@@ -326,6 +326,12 @@ useVisibleInterval(readResumeRows, 15000, () => resumeWatched.value);
 // and state). The floating support shortcut moves up above the bar instead (user 2026-11-24), so it is not measured here.
 const barShown = computed(() => props.showResume && active.value && !s.open && pending.value.length > 0);
 const barBottom = ref<number | null>(null);
+// The bar can leave under the focus without ✕ (its payment ended, or its order became unreadable, BUG-847 R4): focus then
+// lands on the page heading, not the document root (03 §3.5). ✕ handles its own case above.
+watch(barShown, (shown, was) => {
+  if (shown || !was || dismissingBar || typeof document === 'undefined') return;
+  if ((document.activeElement as HTMLElement | null)?.closest?.('.purchase-payment-resume')) landFocusOnPage();
+}, { flush: 'pre' });
 // Hidden until this page's pill or tray has been measured, so the first frame never sits on a tray (BUG-604). Each page
 // mounts its own host, so this holds once per page; a bar that hides and comes back on the same page keeps its spot (and
 // stays tappable).
@@ -372,8 +378,11 @@ watch(() => stickyCta.cta, (cta, old) => {
 });
 // ✕ removes the control that had focus. A keyboard or assistive activation (click without a pointer) lands focus on the
 // page heading (03 §3.5, BUG-563); a pointer tap leaves focus alone, so the page never scrolls to a heading under the finger.
+let dismissingBar = false;
 function closeBar(event: Event) {
   if ((event as KeyboardEvent).repeat) return;
+  dismissingBar = true;
+  void nextTick(() => { dismissingBar = false; });
   payment.dismissResume(pending.value);
   if (event.type === 'keydown' || (event as MouseEvent).detail === 0) landFocusOnPage();
 }
