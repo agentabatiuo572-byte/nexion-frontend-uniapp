@@ -2,7 +2,7 @@
   <AppChassis active="team">
     <view class="detail-page nx-viz-motion">
       <SubPageHeader :back="AMBASSADOR_ROUTES.records" :title="t.headerTitles.teamAgentApplication" />
-      <EmptyState v-if="readState === 'error' && !pack" kind="recoverable-error" page :title="c.detailLoadError" :cta-label="t.ui.reload" @cta="retry" />
+      <EmptyState v-if="readState === 'error' && !pack" kind="recoverable-error" page :title="readTitle" :cta-label="t.ui.reload" :cta-busy="reading" :cta-disabled="coolingDown" @cta="retry" />
       <view v-else-if="!pack || !row" class="detail-loading" role="status" aria-busy="true"><text>{{ t.agent.loading }}</text></view>
       <CardStagger v-else class="detail-content">
         <!-- Page focus: soft-glass hero with the status tag, the amount and the four-node progress. -->
@@ -131,7 +131,7 @@
         <text v-else-if="submitBlocker || pack.materialRevision > 0" class="amb-bar__why nx-tray-note">{{ submitBlocker || c.resubmitHint }}</text>
         <view class="amb-bar__row">
           <NxButton v-if="editedBeyondCategory || editRequested" variant="secondary" :label="c.discard" :disabled="saving || picking || !!pendingSubmission" @click="discardChanges" />
-          <NxButton class="amb-bar__main" variant="primary" :label="c.submit" :busy-label="c.saving" :disabled="!!submitBlocker" :busy="saving" @click="save" />
+          <NxButton class="amb-bar__main" variant="primary" :label="c.submit" :busy-label="c.saving" :disabled="!materialAuthority || !!submitBlocker" :busy="saving" @click="save" />
         </view>
       </AmbassadorActionBar>
       <AmbassadorActionBar v-else-if="pack && row && editable">
@@ -156,7 +156,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -175,8 +175,12 @@ import { acquireAmbassadorCommandKey, finishAmbassadorCommand } from "@/lib/amba
 import { ambassadorMaterialDraftCache, type AmbassadorMaterialDraft } from "@/lib/ambassador-draft-session";
 import { requireCryptoUuid } from "@/lib/secure-command-id";
 import { createAbortController } from "@/lib/abort-controller-compat";
-import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { useNow } from "@/composables/use-now";
 import { advisorChatRoute } from "@/lib/advisor-chat-route";
 import { navTo, takeNavigationQuery } from "@/lib/route";
 import { formatGroupedAmount } from "@/lib/amount-display";
@@ -202,6 +206,13 @@ const applicationId = ref<number | null>(null);
 const row = ref<AmbassadorApplication | null>(null);
 const pack = ref<AmbassadorMaterials | null>(null);
 const readState = ref<"loading" | "ready" | "error">("loading");
+const denial = shallowRef<unknown>();
+const retryAt = ref(0);
+const reading = ref(false);
+const materialAuthority = computed(() => readState.value === "ready" && !reading.value && !denial.value);
+const now = useNow();
+const coolingDown = computed(() => retryAt.value > now.value * 1000);
+const readTitle = computed(() => denial.value ? geoPolicyUserMessage(denial.value, t.value.geoPolicy) || t.value.rewards.readDenied : c.value.detailLoadError);
 const attachments = ref<AmbassadorMaterialAttachment[]>([]);
 const statement = ref(""), budget = ref(""), bucket = ref<AmbassadorBucketId>();
 const saving = ref(false), picking = ref(false), submitError = ref(""), editRequested = ref(false);
@@ -236,7 +247,7 @@ const editedBeyondCategory = computed(() => !!pack.value && (!!upload.value || s
   || JSON.stringify(attachments.value.map(file => [file.fileId, file.kind])) !== JSON.stringify(pack.value.attachments.map(file => [file.fileId, file.kind]))));
 const dirty = computed(() => editedBeyondCategory.value || (!!pack.value && (bucket.value ?? null) !== pack.value.bucket));
 const bucketLocked = computed(() => busy.value || attachments.value.length > 0 || !!upload.value);
-const addLocked = computed(() => busy.value || !!upload.value || attachments.value.length >= 12);
+const addLocked = computed(() => !materialAuthority.value || busy.value || !!upload.value || attachments.value.length >= 12);
 const shownAttachments = computed(() => editing.value ? attachments.value : pack.value?.attachments ?? []);
 const requirements = computed(() => pack.value?.bucket ? pack.value.requirements : editing.value && bucket.value ? pack.value?.requirementsByBucket?.[bucket.value] ?? [] : []);
 const materialsSub = computed(() => !pack.value?.bucket && bucket.value ? t.value.agent.buckets[bucket.value].title
@@ -346,7 +357,7 @@ function discardChanges() {
   if (saving.value || picking.value || pendingSubmission.value) return;
   resetDraft(); editRequested.value = false;
 }
-function enterEdit() { if (editable.value) editRequested.value = true; }
+function enterEdit() { if (materialAuthority.value && editable.value) editRequested.value = true; }
 /** A known decision is final; a late read of the same application never reopens it. */
 function applyRow(found: AmbassadorApplication) {
   row.value = row.value && row.value.status !== "PENDING" && found.status === "PENDING" ? { ...found, status: row.value.status } : found;
@@ -384,15 +395,44 @@ function settlePendingSubmission(value: AmbassadorMaterials, closed: boolean) {
   }
 }
 
-/** Resolves false only when this read failed. Unsubmitted edits keep their packet until they are discarded. */
-async function load(): Promise<boolean> {
+function rememberMaterialDraft() {
+  if (pack.value && pending.value && (dirty.value || editRequested.value || pendingSubmission.value)) {
+    draftsForScope().set(pack.value.applicationId, { materialRevision: pack.value.materialRevision,
+      attachments: [...attachments.value], statement: statement.value, budget: budget.value, bucket: bucket.value,
+      editRequested: editRequested.value, submitError: submitError.value, pendingSubmission: pendingSubmission.value });
+  }
+}
+
+function failMaterialRead(causes: unknown[]) {
+  const refused = causes.find(isReadAuthorizationDenial);
+  if (refused) denial.value = refused;
+  retryAt.value = Math.max(...causes.map(readRateLimitDeadline));
+  if (denial.value || !causes.every(isTransientReadFailure)) {
+    rememberMaterialDraft();
+    previewController?.abort(); previewController = null; previewBusy.value = false;
+    closePreview();
+    cancelUpload();
+    pack.value = null; row.value = null; statusStale.value = false;
+    attachments.value = []; statement.value = ""; budget.value = ""; bucket.value = undefined; editRequested.value = false;
+  }
+  readState.value = "error";
+}
+
+let packetRead: Promise<boolean> | null = null;
+function load(): Promise<boolean> {
   const id = applicationId.value;
-  if (id === null || !auth.isAuthenticated) return true;
+  if (!visible || id === null || !auth.isAuthenticated || !protectedReadReady(app.accountKey)) return Promise.resolve(true);
+  if (packetRead) return packetRead;
+  if (Date.now() < retryAt.value) return Promise.resolve(false);
   const current = scope(), seq = ++readSeq;
-  if (!pack.value) readState.value = "loading";
-  try {
-    const [rows, value] = await Promise.all([ambassadorApplicationApi.history(), ambassadorApplicationApi.materials(id)]);
-    if (!current() || seq !== readSeq) return true;
+  reading.value = true;
+  const promise = Promise.allSettled([ambassadorApplicationApi.history(), ambassadorApplicationApi.materials(id)]).then(([history, materials]) => {
+    if (!current() || !visible || seq !== readSeq) return true;
+    if (history.status === "rejected" || materials.status === "rejected") {
+      failMaterialRead([history, materials].flatMap(result => result.status === "rejected" ? [result.reason] : []));
+      return false;
+    }
+    const rows = history.value, value = materials.value;
     const found = rows.find(item => item.applicationId === id);
     if (!found) throw new Error("AMBASSADOR_APPLICATION_NOT_FOUND");
     applyRow(found);
@@ -421,19 +461,25 @@ async function load(): Promise<boolean> {
     if (pendingSubmission.value) settlePendingSubmission(value, closed);
     else if (closed || (!busy.value && !dirty.value)) { if (acceptPack(value)) resetDraft(); if (closed) editRequested.value = false; }
     statusStale.value = row.value?.status === "PENDING" && value.approvalBlockers.includes("APPLICATION_NOT_PENDING");
+    denial.value = undefined;
+    retryAt.value = 0;
     readState.value = "ready";
     return true;
-  } catch {
-    if (!current() || seq !== readSeq) return true;
-    readState.value = "error";
+  }).catch(cause => {
+    if (!current() || !visible || seq !== readSeq) return true;
+    failMaterialRead([cause]);
     return false;
-  }
+  }).finally(() => {
+    if (packetRead === promise) { packetRead = null; reading.value = false; }
+  });
+  packetRead = promise;
+  return promise;
 }
 function retry() { void load(); }
 async function pullRefresh() {
   if (saving.value || picking.value) return;
   // An unconfirmed submission is checked against the server without discarding its draft.
-  if (dirty.value && !pendingSubmission.value) {
+  if (!denial.value && readState.value !== "error" && dirty.value && !pendingSubmission.value) {
     const discard = await confirm({ owner: DIALOG_OWNER, title: c.value.discardPrompt, confirmLabel: c.value.discard, cancelLabel: c.value.cancel });
     if (!discard) return;
     discardChanges();
@@ -442,11 +488,16 @@ async function pullRefresh() {
 }
 /** The list row is the only source of the application's own status; failures stay with automatic recovery. */
 async function refreshStatus(): Promise<void> {
-  const current = scope(), id = applicationId.value;
-  const found = (await ambassadorApplicationApi.history()).find(item => item.applicationId === id);
-  if (!current() || !found) return;
-  applyRow(found);
-  statusStale.value = row.value?.status === "PENDING" && (locked.value || !!pack.value?.approvalBlockers.includes("APPLICATION_NOT_PENDING"));
+  if (!visible || !protectedReadReady(app.accountKey) || denial.value || Date.now() < retryAt.value || packetRead) return;
+  const current = scope(), id = applicationId.value, seq = readSeq;
+  try {
+    const found = (await ambassadorApplicationApi.history()).find(item => item.applicationId === id);
+    if (!current() || !visible || seq !== readSeq || !found) return;
+    applyRow(found);
+    statusStale.value = row.value?.status === "PENDING" && (locked.value || !!pack.value?.approvalBlockers.includes("APPLICATION_NOT_PENDING"));
+  } catch (cause) {
+    if (current() && visible && seq === readSeq) failMaterialRead([cause]);
+  }
 }
 
 function chooseBucket(id: AmbassadorBucketId) { if (editing.value && !pack.value?.bucket && !bucketLocked.value) bucket.value = id; }
@@ -461,7 +512,7 @@ function bucketTabStop(id: AmbassadorBucketId, index: number) { return bucket.va
 function removeFile(id: string) { if (editing.value && !busy.value) attachments.value = attachments.value.filter(file => file.fileId !== id); }
 
 async function chooseFile(kind: string) {
-  if (!editing.value || busy.value || upload.value) return;
+  if (!materialAuthority.value || !editing.value || busy.value || upload.value) return;
   if (attachments.value.length >= 12) { toast.info(c.value.limit, ""); return; }
   const current = scope(); picking.value = true;
   try {
@@ -490,7 +541,7 @@ async function chooseFile(kind: string) {
       // #endif
     });
     if (!selected) return;
-    if (!current()) { releasePath(selected.path); return; }
+    if (!current() || denial.value) { releasePath(selected.path); return; }
     if (selected.size <= 0 || selected.size > 10 * 1024 * 1024 || !/\.(?:png|jpe?g|pdf)$/i.test(selected.name)
       || selected.type && !["image/png", "image/jpeg", "application/pdf"].includes(selected.type)) {
       releasePath(selected.path); toast.error(c.value.invalidFile, ""); return;
@@ -503,7 +554,7 @@ async function chooseFile(kind: string) {
 }
 async function retryUpload() {
   const draft = upload.value, id = applicationId.value;
-  if (!editing.value || !draft || draft.state === "uploading" || id === null) return;
+  if (!materialAuthority.value || !editing.value || !draft || draft.state === "uploading" || id === null) return;
   const current = scope();
   const controller = createAbortController(); uploadController = controller; draft.state = "uploading";
   try {
@@ -519,6 +570,7 @@ async function retryUpload() {
 }
 const SAVE_ERRORS = ["MATERIAL_REVISION_STALE", "APPLICATION_BUCKET_REQUIRED"] as const;
 async function save() {
+  if (!materialAuthority.value) return;
   if (pack.value && !canLowerBudget.value) budget.value = String(pack.value.budgetUsdt);
   if (!editing.value || busy.value || upload.value || !dirty.value || !pack.value || !bucket.value || !attachments.value.length || !statement.value.trim()) return;
   const amount = Number(budget.value);
@@ -538,6 +590,7 @@ async function save() {
     if (!current()) return;
     finishAmbassadorCommand(account, identity);
     pendingSubmission.value = null;
+    if (denial.value) { draftsForScope().delete(id); toast.success(c.value.saved, ""); return; }
     // Reads that started before this confirmation carry older facts.
     readSeq++;
     acceptPack(value); resetDraft(); editRequested.value = false;
@@ -548,6 +601,14 @@ async function save() {
     const code = asApiError(cause).message;
     const mapped = code === "AMBASSADOR_BUDGET_INVALID" || (SAVE_ERRORS as readonly string[]).includes(code);
     const settled = isSettledRejection(cause) || mapped || code === "APPLICATION_NOT_PENDING";
+    if (denial.value) {
+      if (settled) {
+        finishAmbassadorCommand(account, identity); pendingSubmission.value = null;
+        const cached = draftsForScope().get(id);
+        if (cached?.pendingSubmission?.identity === identity) cached.pendingSubmission = null;
+      }
+      return;
+    }
     if (code === "APPLICATION_NOT_PENDING") {
       // The application was decided meanwhile: stop editing now and show the decision the server holds.
       finishAmbassadorCommand(account, identity);
@@ -565,13 +626,14 @@ async function save() {
       : settled ? c.value.saveRejected : c.value.saveUnknown;
   } finally { if (current()) saving.value = false; }
 }
+let fileRetryAt = 0;
 async function viewFile(file: AmbassadorMaterialAttachment) {
   const id = applicationId.value;
-  if (previewBusy.value || id === null) return;
+  if (!visible || denial.value || previewBusy.value || id === null || Date.now() < fileRetryAt) return;
   const current = scope(), controller = createAbortController(); previewController = controller; previewBusy.value = true;
   try {
     const path = await ambassadorApplicationApi.materialFile(id, file.fileId, controller.signal);
-    if (!current()) { releasePath(path); return; }
+    if (!current() || !visible || previewController !== controller || denial.value) { releasePath(path); return; }
     if (file.contentType !== "application/pdf") { closePreview(); previewFile.value = file; previewSrc.value = path; return; }
     // #ifdef H5
     const link = document.createElement("a"); link.href = path; link.download = file.name; document.body.appendChild(link); link.click(); link.remove();
@@ -580,7 +642,13 @@ async function viewFile(file: AmbassadorMaterialAttachment) {
     // #ifndef H5
     await new Promise<void>((resolve, reject) => uni.openDocument({ filePath: path, fileType: "pdf", success: () => resolve(), fail: reject }));
     // #endif
-  } catch { if (current()) toast.error(c.value.previewFailed, ""); }
+  } catch (cause) {
+    if (current() && visible && previewController === controller) {
+      fileRetryAt = readRateLimitDeadline(cause);
+      if (isReadAuthorizationDenial(cause)) failMaterialRead([cause]);
+      else toast.error(c.value.previewFailed, "");
+    }
+  }
   finally { if (previewController === controller) { previewController = null; previewBusy.value = false; } }
 }
 async function contactSupport() {
@@ -601,7 +669,8 @@ function reset() {
   generation++; cancelUpload(); previewController?.abort(); previewController = null; previewBusy.value = false; closePreview();
   row.value = null; pack.value = null; attachments.value = []; statement.value = ""; budget.value = ""; bucket.value = undefined;
   saving.value = false; picking.value = false; submitError.value = ""; editRequested.value = false; readState.value = "loading";
-  pendingSubmission.value = null; locked.value = false; statusStale.value = false; readSeq++;
+  pendingSubmission.value = null; locked.value = false; statusStale.value = false;
+  denial.value = undefined; retryAt.value = 0; fileRetryAt = 0; packetRead = null; reading.value = false; readSeq++;
 }
 onLoad((options) => {
   const query = new URLSearchParams(takeNavigationQuery("/pages/team/agent-application"));
@@ -623,23 +692,27 @@ onShow(() => {
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(pullRefresh, "pages/team/agent-application");
 });
-watch(foregroundReadAllowed, (allowed, wasAllowed) => { if (allowed && !wasAllowed && visible) void load(); });
-onHide(() => { visible = false; releaseActiveRefresh(); closePreview(); previewController?.abort(); });
+watch(foregroundReadAllowed, (allowed, wasAllowed) => {
+  if (allowed && !wasAllowed && visible && readState.value === "ready" && !statusStale.value && !pendingSubmission.value) void load();
+});
+onHide(() => { visible = false; readSeq++; packetRead = null; reading.value = false; releaseActiveRefresh(); closePreview(); previewController?.abort(); });
 onUnload(() => {
-  if (pack.value && pending.value && (dirty.value || editRequested.value || pendingSubmission.value)) {
-    draftsForScope().set(pack.value.applicationId, { materialRevision: pack.value.materialRevision,
-      attachments: [...attachments.value], statement: statement.value, budget: budget.value, bucket: bucket.value,
-      editRequested: editRequested.value, submitError: submitError.value, pendingSubmission: pendingSubmission.value });
-  }
+  rememberMaterialDraft();
   visible = false; disposed = true; releaseActiveRefresh(); useUI().clearConfirmsBy(DIALOG_OWNER);
   // reset() releases uploads and page state; the detached draft keeps only completed files and material edits.
   reset();
 });
-useAutoRecovery({ failed: () => readState.value === "error" && applicationId.value !== null, retry: load });
-// Status rereads after new materials or a closed packet recover like any read: backoff, foreground and pull-down.
-const { retry: recoverStatus } = useAutoRecovery({ failed: () => statusStale.value, retry: refreshStatus });
-// An unconfirmed submission keeps being checked read-only while the page is shown (DS 03 §3.5.2), at a low rate.
-useAutoRecovery({ failed: () => pendingSubmission.value !== null && !saving.value, retry: load, repeatMs: 30_000 });
+// Status and unknown submissions use the same recovery owner as the packet.
+const { retry: recoverStatus } = useAutoRecovery({
+  failed: () => applicationId.value !== null && !denial.value
+    && (readState.value === "error" || statusStale.value || pendingSubmission.value !== null && !saving.value),
+  denied: () => !!denial.value,
+  retry: () => readState.value === "error" || denial.value || pendingSubmission.value ? load() : refreshStatus(),
+  retryNotBefore: () => retryAt.value,
+  repeatMs: 30_000,
+  repeatWhile: () => pendingSubmission.value !== null && !saving.value,
+  pullManagedByPage: true,
+});
 </script>
 
 <style scoped>

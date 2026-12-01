@@ -10,19 +10,22 @@ const emptyForm = (): AmbassadorDraftForm => ({ date: '', city: '', budgetText: 
 export interface AmbassadorDraftSession extends Scope {
   form: AmbassadorDraftForm;
   touched: boolean;
+  requiresEligibility: boolean;
   pending: symbol | null;
+  unknownSubmission: { identity: string; key: string } | null;
 }
 export function clearAmbassadorDraft(session: AmbassadorDraftSession, defaultBudget = '3000') {
   Object.assign(session.form, emptyForm(), { budgetText: defaultBudget });
   session.touched = false;
+  session.requiresEligibility = false;
 }
 export function createAmbassadorDraftCache() {
   let active: AmbassadorDraftSession | undefined;
   return {
     forAccount(scope: Scope): AmbassadorDraftSession {
       if (!active || active.accountKey !== scope.accountKey || active.accountEpoch !== scope.accountEpoch) {
-        if (active) { clearAmbassadorDraft(active); active.pending = null; }
-        active = reactive({ ...scope, form: emptyForm(), touched: false, pending: null });
+        if (active) { clearAmbassadorDraft(active); active.pending = null; active.unknownSubmission = null; }
+        active = reactive({ ...scope, form: emptyForm(), touched: false, requiresEligibility: false, pending: null, unknownSubmission: null });
       }
       return active;
     },
