@@ -4,8 +4,9 @@
     <!-- P-45: each method is a card (medal, title, hint); the payout address / bank account is not shown here. -->
     <!-- The config read failed and nothing is confirmed: one page-centre result with the only 重新加载 (03 §3.4 整页没有可显示内容,
          §3.5.2), as the bank pages, in place of the method cards. A temporary failure greys the button until the shared cooldown ends
-         and says why; a refusal says so with no cooldown note. It stays through a retry until a read confirms the config. -->
-    <EmptyState v-if="failedResult" kind="recoverable-error" page role="status" title-id="withdraw-methods-result"
+         and says why; a refusal says so with no cooldown note. It stays through a retry until a read confirms the config. With an
+         unresolved USDT withdrawal stored here (pending) the cards stay as they are, so its original command can still be resumed. -->
+    <EmptyState v-if="pageResult" kind="recoverable-error" page role="status" title-id="withdraw-methods-result"
       :title="configDenied ? t.rewards.readDenied : t.empty.errorTitle" :cta-label="t.ui.reload" :cta-disabled="cooling"
       :cta-note="cooling && !configDenied ? t.bankBinding.reloadLater : undefined" :cta-busy="checking" @cta="load" />
     <view v-else class="withdraw-methods">
@@ -26,7 +27,7 @@
       </view>
       <!-- Use a view: uni-app wraps text in a span that escapes the existing clip pattern. -->
       <view class="method-sr-only" role="status" aria-live="polite" aria-atomic="true">{{ bankNote }}</view>
-      <view v-if="!checking && !recoveryKnown && !readFailed" class="reload" role="button" tabindex="0" @click="load" @keydown.enter.prevent="load" @keydown.space.prevent="load"><text>{{ t.bankWithdrawal.reload }}</text></view>
+      <view v-if="!checking && !recoveryKnown && !pageResult" class="reload" role="button" tabindex="0" @click="load" @keydown.enter.prevent="load" @keydown.space.prevent="load"><text>{{ t.bankWithdrawal.reload }}</text></view>
     </view>
   </AppChassis>
 </template>
@@ -92,6 +93,7 @@ useAutoRecovery({ failed: () => readFailed.value && !configDenied.value && !chec
 // Display only. A temporary failure clears readFailed when its retry starts, so the result is held until a read confirms the
 // config (or the account changes) instead of flashing the cards on every retry; the clock re-checks the cooldown each second.
 const failedResult = ref(false);
+const pageResult = computed(() => failedResult.value && !pending.value);
 watch([readFailed, recoveryKnown], ([failed, known]) => { if (known) failedResult.value = false; else if (failed) failedResult.value = true; });
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval> | undefined;
