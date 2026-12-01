@@ -27,6 +27,7 @@
       role="dialog"
       aria-modal="true"
       :aria-label="displayName"
+      :data-tradein-quote-status="tradeinRow.tradeinQuoteRead?.access.status"
       @click="closeMenu"
     >
       <!-- Mobile action sheet: handle, device header, grouped actions, separate cancel. -->

@@ -198,6 +198,8 @@ const sessionReady = computed(() => {
 const active = () => props.visible && sessionReady.value;
 const readingAllowed = () => active() && foregroundReadAllowed()
   && apiRuntimeConfig.environment === apiRuntimeClientOrigin.environment && apiRuntimeConfig.baseUrl === apiRuntimeClientOrigin.baseUrl;
+const readScope = computed(() => JSON.stringify([app.accountKey, app.accountBindingEpoch, props.orderNo, props.network,
+  sessionReady.value, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl]));
 
 const read = ref<OrderUsdtTopupRead | null>(null);
 const orderFailed = ref(false);
@@ -280,10 +282,12 @@ function refresh(recoverDenied = false): Promise<void> {
   const run = generation;
   const { orderNo, network } = props;
   const account = app.accountKey;
-  const current = () => run === generation && readingAllowed();
+  const scope = readScope.value;
+  const current = () => run === generation && readScope.value === scope && readingAllowed();
   nextReadAt = Number.POSITIVE_INFINITY;
-  void app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }).catch(() => false);
-  inFlight = (async () => {
+  const request = Promise.resolve().then(async () => {
+    if (!current()) return;
+    void app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }).catch(() => false);
     let facts: OrderUsdtTopupRead;
     try {
       facts = await purchasePaymentApi.orderTopup(orderNo, network);
@@ -341,16 +345,18 @@ function refresh(recoverDenied = false): Promise<void> {
       address.value = addressView(reply);
       if (reply.kind === "paused") void loadPolicy();
     }
-  })().finally(() => {
-    if (!current()) return;
+  }).finally(() => {
+    if (inFlight !== request) return;
     inFlight = null;
+    if (!current()) return;
     // Before the device has agreed nothing reads the address, so the 准备中 pace only applies once it has.
     const preparing = view.value === "waiting" && agreed.value && addrShown.value.state === "preparing";
     nextReadAt = Date.now() + (preparing ? 5_000 + Math.random() * 5_000
       : confirmingSeen && view.value === "waiting" ? 10_000 : 30_000 + Math.random() * 15_000);
     if (deadline.value !== null && Date.now() >= deadline.value && deadlineReadAt !== deadline.value) tick();
   });
-  return inFlight;
+  inFlight = request;
+  return request;
 }
 
 function refreshHistory(recoverDenied = false): Promise<boolean> {
@@ -359,7 +365,8 @@ function refreshHistory(recoverDenied = false): Promise<boolean> {
   if (historyInFlight) return historyInFlight;
   const run = generation;
   const { orderNo, network } = props;
-  const current = () => run === generation && readingAllowed();
+  const scope = readScope.value;
+  const current = () => run === generation && readScope.value === scope && readingAllowed();
   const request = (async () => {
     let readingHistory = false;
     try {
@@ -417,34 +424,32 @@ function invalidate() {
   resetAddress();
 }
 
-watch([() => app.accountKey, () => app.accountBindingEpoch, () => props.orderNo, () => props.network, sessionReady,
-  () => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl], () => {
-  invalidate();
-  read.value = null;
-  orderMissing.value = orderFailed.value = historyFailed.value = false;
-  factsAccess.value = { status: "pending" };
-  intentDenial.value = addressDenial.value = undefined;
-  historyDenied.value = false;
-  latest.value = dust.value = null;
-  placedAt = undefined;
-  nextHistoryAt = 0;
-  creditedSeen = null;
-  confirmingSeen = false;
-  closeGate();
-  readConsent();
-  deadlineReadAt = null;
-  void refresh();
-}, { flush: "sync" });
-watch(readingAllowed, allowed => {
-  if (allowed) {
-    now.value = Date.now();
-    void refresh(true);
-    if (placedAt !== undefined || factsDenied.value) void refreshHistory(true);
+// Account binding and visibility can change in the same tick on entry. Settle the scope before starting its first read.
+watch([readScope, readingAllowed], ([scope, allowed], [previousScope]) => {
+  if (scope !== previousScope) {
+    invalidate();
+    read.value = null;
+    orderMissing.value = orderFailed.value = historyFailed.value = false;
+    factsAccess.value = { status: "pending" };
+    intentDenial.value = addressDenial.value = undefined;
+    historyDenied.value = false;
+    latest.value = dust.value = null;
+    placedAt = undefined;
+    nextHistoryAt = 0;
+    creditedSeen = null;
+    confirmingSeen = false;
+    closeGate();
+    readConsent();
+    deadlineReadAt = null;
+  } else if (!allowed) {
+    // Hidden replies are dropped. Keep the visible snapshot and any needs-review answer for the return to this scope.
+    dropReads();
   }
-  // Hidden or in the background: replies on their way are dropped, but the card keeps what it shows (03 §3.4), so coming
-  // back from the wallet app does not flash 准备中, and a needs-review answer is not fetched again (review L09).
-  else dropReads();
-}, { immediate: true, flush: "sync" });
+  if (!allowed) return;
+  now.value = Date.now();
+  void refresh(true);
+  if (placedAt !== undefined || factsDenied.value) void refreshHistory(true);
+}, { immediate: true });
 watch(() => app.user.usdtBalance, () => { void refresh(); });
 watch(active, (vis, _, onCleanup) => {
   if (!vis) return;
