@@ -98,7 +98,7 @@
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6" /></svg>
             </view>
           </view>
-          <view v-if="remoteApiEnabled && summaryForDisplay == null" :style="activityEmptyStyle" role="status" :aria-busy="bills.summaryStatus === 'loading'"><text>{{ bills.summaryStatus === 'error' ? '—' : t.wallet.loadingTransactions }}</text></view>
+          <view v-if="remoteApiEnabled && summaryForDisplay == null" :style="activityEmptyStyle" role="status" :aria-busy="bills.summaryStatus === 'loading'"><text>{{ bills.summaryDenied ? t.rewards.readDenied : bills.summaryStatus === 'error' ? '—' : t.wallet.loadingTransactions }}</text></view>
           <EmptyState v-else-if="activity.length === 0" kind="empty-list" :title="t.empty.listTitle" :desc="t.empty.listDesc" compact />
           <view v-else :style="activityListStyle">
             <view v-for="(a, i) in activity" :key="a.id" class="flex items-center" :style="activityRowStyle(i)">
@@ -167,15 +167,22 @@ watch(() => apiRuntimeConfig?.environment, () => { summaryEnvironmentInvalidated
 watch([() => bills.summary, () => bills.summaryStatus], () => {
   if (bills.summaryStatus === 'ready' && bills.summary) summaryReadScope.value = summaryScope.value;
 }, { immediate: true, flush: 'sync' });
-const summaryForDisplay = computed(() => !summaryEnvironmentInvalidated.value && bills.summaryStatus !== 'error' && summaryReadScope.value === summaryScope.value ? bills.summary : null);
+const summaryForDisplay = computed(() => !summaryEnvironmentInvalidated.value && summaryReadScope.value === summaryScope.value
+  ? bills.summaryForDisplay : null);
 
 useVisibleInterval(() => { void market.tickPrice(); }, 3000);
 async function refreshNexSummary() {
   if (!remoteApiEnabled) return;
-  await Promise.all([app.refreshRemoteFleet(), bills.refreshSummary()]);
+  await Promise.allSettled([app.refreshRemoteFleet(), bills.refreshSummary()]);
 }
-useAutoRecovery({ failed: () => remoteApiEnabled && app.remoteFleetStatus !== "loading" && bills.summaryStatus !== "loading"
-  && (app.remoteFleetStatus === "error" || bills.summaryStatus === "error"), retry: refreshNexSummary });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && app.remoteFleetStatus === "error",
+  retry: () => app.refreshRemoteFleet(), retryNotBefore: app.fleetRetryNotBefore,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && bills.summaryStatus === "error" && !bills.summaryDenied,
+  retry: () => bills.refreshSummary(), retryNotBefore: bills.summaryRetryNotBefore,
+});
 onShow(refreshNexSummary);
 watch(() => locale.code, refreshNexSummary);
 

@@ -102,7 +102,7 @@ const cardsReadFailed = ref(false);
 const remoteCardsRefreshing = ref(false);
 
 async function refreshCards() {
-  if (!cardBindingAvailable.value || !remoteApiEnabled || remoteCardsRefreshing.value) return;
+  if (!cardBindingAvailable.value || !remoteApiEnabled || remoteCardsRefreshing.value || Date.now() < cardsStore.retryNotBefore()) return;
   remoteCardsRefreshing.value = true;
   try {
     cardsReadFailed.value = false;
@@ -113,7 +113,7 @@ async function refreshCards() {
   }
 }
 
-useAutoRecovery({ failed: () => cardsReadFailed.value && !remoteCardsRefreshing.value, retry: refreshCards });
+useAutoRecovery({ failed: () => cardsReadFailed.value && !cardsStore.remoteReadDenied && !remoteCardsRefreshing.value, retry: refreshCards, retryNotBefore: cardsStore.retryNotBefore });
 
 function openCards() {
   if (!cardBindingAvailable.value) { navReplace("/pages/me/wallet-cards-new"); return; }

@@ -41,12 +41,12 @@
         <EmptyState
           v-if="showRemoteReceiptInitialError"
           kind="recoverable-error" page
-          :title="depositReceiptDenial || t.empty.errorTitle"
-          :desc="depositReceiptDenial ? undefined : t.empty.errorDesc"
+          :title="receiptDenial || t.empty.errorTitle"
+          :desc="receiptDenial ? undefined : t.empty.errorDesc"
           title-id="receipts-result"
-          :cta-disabled="depositInitialCooling"
-          :cta-busy="depositReadBusy"
-          :cta-note="depositInitialCooling && !depositReceiptDenial ? t.topupChrome.depositReadRetrying : undefined"
+          :cta-disabled="receiptInitialCooling"
+          :cta-busy="receiptReadBusy"
+          :cta-note="receiptInitialCooling && !receiptDenial ? t.topupChrome.depositReadRetrying : undefined"
           :cta-label="t.ui.reload"
           emphasis
           @cta="retryRemoteReceipts"
@@ -72,7 +72,7 @@
         </view>
         <template v-else>
         <!-- Deposit rows kept from the last confirmed read while a re-read fails: one line above them, no button (03 §3.4, R2). -->
-        <view v-if="remoteReceiptKind === 'deposit' && depositsStore.remoteReceiptRetained" class="receipts-retained" role="status">
+        <view v-if="selectedReceiptsRetained" class="receipts-retained" role="status">
           <svg class="receipts-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
           <text>{{ t.rewards.retainedData }}</text>
         </view>
@@ -212,8 +212,9 @@ import type { Receipt, ReceiptCategory } from "@/mock/receipt";
 import { confirm, toast } from "@/store/ui";
 import { useScrollGrowProgress } from "@/composables/use-scroll-grow-progress";
 import { ApiError } from "@/api/errors";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
-import { remoteApiEnabled, sessionVault, taskAssignmentApi } from "@/api/runtime";
+import { apiClient, apiRuntimeConfig, remoteApiEnabled, sessionVault, taskAssignmentApi } from "@/api/runtime";
 import type { CanonicalComputeReceipt, CanonicalComputeReceiptSummary } from "@/api/task-assignment-api";
 import { useComputeV2Copy } from "@/i18n/compute-v2";
 import { earningCreditCopy } from "@/i18n/earning-credit";
@@ -265,7 +266,11 @@ const remoteComputeInitialLoading = ref(remoteReceiptsMode);
 const remoteComputeReceiptStatus = ref<"loading" | "ready" | "error">(
   remoteReceiptsMode ? "loading" : "ready",
 );
-const failedComputeReceiptRequest = ref<{ offset: number; cursor: string | null; append: boolean } | null>(null);
+const computeFirstFailure = ref<unknown>(null);
+const computeDenial = ref<unknown>(null);
+const computeFirstRetryAt = ref(0);
+let computeMoreRetryAt = 0;
+let detailRetryAt = 0;
 const remoteComputeMoreLoading = ref(false);
 const remoteDepositMoreLoading = ref(false);
 const remoteVietQrReceiptItems = computed<ServerReceiptListItem[]>(() => depositsStore.remoteReceipts);
@@ -290,15 +295,22 @@ const remoteReceiptConfirmedEmpty = computed(() => remoteReceiptItems.value.leng
 const showRemoteReceiptInitialError = computed(() => remoteReceiptInitialStatus.value === "error"
   && remoteReceiptItems.value.length === 0 && !remoteReceiptConfirmedEmpty.value);
 const viewingDeposit = () => remoteReceiptsMode && receiptPageVisible.value && remoteReceiptKind.value === "deposit";
-const depositReceiptDenial = computed(() => remoteReceiptKind.value === "deposit" && depositsStore.remoteReceiptInitialFailure?.kind === "denied"
-  ? geoPolicyUserMessage(depositsStore.remoteReceiptInitialFailure.cause, t.value.geoPolicy) ?? t.value.rewards.readDenied : "");
-const depositReadBusy = computed(() => remoteReceiptKind.value === "deposit" && remoteVietQrInitialLoading.value);
+const receiptDenial = computed(() => {
+  const cause = remoteReceiptKind.value === "compute" ? computeDenial.value
+    : depositsStore.remoteReceiptInitialFailure?.kind === "denied" ? depositsStore.remoteReceiptInitialFailure.cause : null;
+  return cause ? geoPolicyUserMessage(cause, t.value.geoPolicy) ?? t.value.rewards.readDenied : "";
+});
+const selectedReceiptsRetained = computed(() => remoteReceiptKind.value === "deposit" ? depositsStore.remoteReceiptRetained
+  : remoteComputeReceiptItems.value.length > 0 && isTransientReadFailure(computeFirstFailure.value));
+const receiptReadBusy = computed(() => manualReloading.value);
+const manualReloading = ref(false);
 const receiptClock = ref(Date.now());
 const depositInitialRetryAt = computed(() => depositsStore.remoteReceiptInitialRetryAt);
-const depositInitialCooling = computed(() => remoteReceiptKind.value === "deposit" && depositInitialRetryAt.value > receiptClock.value);
+const receiptInitialCooling = computed(() => (remoteReceiptKind.value === "compute" ? computeFirstRetryAt.value
+  : depositInitialRetryAt.value) > receiptClock.value);
 const depositMoreCooling = computed(() => remoteReceiptKind.value === "deposit"
   && depositsStore.remoteReceiptMoreRetryAt > receiptClock.value);
-useVisibleInterval(() => { receiptClock.value = Date.now(); }, 1000, () => depositInitialCooling.value || depositMoreCooling.value);
+useVisibleInterval(() => { receiptClock.value = Date.now(); }, 1000, () => receiptInitialCooling.value || depositMoreCooling.value);
 const remoteReceiptTitle = computed(() => remoteReceiptKind.value === "compute"
   ? computeCopy.value.taskReceipt
   : t.value.receipt.depositTitle);
@@ -313,6 +325,8 @@ const tab = ref<Tab>("ALL");
 const open = ref<Receipt | CanonicalComputeReceipt | null>(null);
 type LinkedReceiptDetail = { receiptNo: string; state: "loading" | "failed" | "unavailable" };
 const linkedReceiptDetail = ref<LinkedReceiptDetail | null>(null);
+const pendingDirectReceiptNo = ref<string | null>(null);
+const directReceiptFailed = ref(false);
 let receiptRequestEpoch = 0;
 let linkedReceiptNo: string | null = null;
 const initialAccountEpoch = app.accountBindingEpoch;
@@ -360,28 +374,24 @@ watch([appReadForeground, documentReadVisible], ([foreground, visible]) => {
   if (!foreground || !visible) pendingReceiptSeen = null;
 });
 
-async function loadRemoteComputeReceipts(offset: number, append: boolean, cursor: string | null = null): Promise<void> {
-  if (!remoteReceiptsMode || !receiptsPageFence.isVisible()) return;
+async function loadRemoteComputeReceipts(offset: number, append: boolean, cursor: string | null = null): Promise<boolean> {
+  if (!remoteReceiptsMode || !receiptsPageFence.isVisible() || !protectedReadReady(app.accountKey)
+    || remoteComputeReceiptLoading.value || Date.now() < (append ? computeMoreRetryAt : computeFirstRetryAt.value)) return false;
   const requestEpoch = ++receiptPageRequestEpoch;
   const requestScope = receiptsPageFence.capture("compute");
   const expectedAccountKey = app.accountKey;
   const expectedBindingEpoch = app.accountBindingEpoch;
+  const current = () => requestEpoch === receiptPageRequestEpoch && receiptsPageFence.isCurrent(requestScope)
+    && expectedAccountKey === app.accountKey && expectedBindingEpoch === app.accountBindingEpoch;
   const seenRead = !append ? receiptEntryRead.capture("receipts") : null;
   if (!append) {
     pendingReceiptSeen = null;
     remoteComputeInitialLoading.value = true;
-    remoteComputeReceiptNextOffset.value = null;
-    remoteComputeReceiptNextCursor.value = null;
   }
   remoteComputeReceiptLoading.value = true;
-  remoteComputeReceiptStatus.value = "loading";
-  failedComputeReceiptRequest.value = null;
   try {
     const page = await taskAssignmentApi.receipts(offset, 20, cursor);
-    if (requestEpoch !== receiptPageRequestEpoch
-      || !receiptsPageFence.isCurrent(requestScope)
-      || expectedAccountKey !== app.accountKey
-      || expectedBindingEpoch !== app.accountBindingEpoch) return;
+    if (!current()) return false;
     if (append && cursor !== null && page.nextCursor === cursor) {
       throw new Error("TASK_RECEIPT_CURSOR_NOT_ADVANCING");
     }
@@ -390,7 +400,12 @@ async function loadRemoteComputeReceipts(offset: number, append: boolean, cursor
       : page.items;
     remoteComputeReceiptNextOffset.value = page.nextOffset;
     remoteComputeReceiptNextCursor.value = page.nextCursor;
-    remoteComputeReceiptStatus.value = "ready";
+    computeMoreRetryAt = 0;
+    if (!append) {
+      remoteComputeReceiptStatus.value = "ready";
+      computeDenial.value = computeFirstFailure.value = null;
+      computeFirstRetryAt.value = 0;
+    }
     if (seenRead?.current()) {
       const latestAt = latestMeReceipt(page.items);
       rememberMeReceiptSummary(latestAt);
@@ -400,21 +415,34 @@ async function loadRemoteComputeReceipts(offset: number, append: boolean, cursor
         }
       };
     }
-  } catch {
-    if (requestEpoch === receiptPageRequestEpoch
-      && receiptsPageFence.isCurrent(requestScope)
-      && expectedAccountKey === app.accountKey
-      && expectedBindingEpoch === app.accountBindingEpoch) {
-      failedComputeReceiptRequest.value = { offset, cursor, append };
+    return true;
+  } catch (cause) {
+    if (!current()) return false;
+    const retryAt = isHttpReadRateLimit(cause) ? Date.now() + (cause.retryAfterMs ?? 30_000) : 0;
+    if (isReadAuthorizationDenial(cause)) {
+      computeDenial.value = cause;
+      computeFirstFailure.value = null;
       remoteComputeReceiptStatus.value = "error";
-      if (append) toast.error(t.value.wallet.receiptsUnavailableTitle, t.value.wallet.receiptsUnavailableBody);
+      remoteComputeReceiptItems.value = [];
+      remoteComputeReceiptNextOffset.value = remoteComputeReceiptNextCursor.value = null;
+      pendingReceiptSeen = null;
+      rememberMeReceiptSummary(null);
+      closeReceiptDetail();
+    } else if (append) {
+      computeMoreRetryAt = retryAt;
+      toast.error(t.value.ui.loadMoreFailed);
+    } else {
+      computeFirstRetryAt.value = retryAt;
+      receiptClock.value = Date.now();
+      if (!computeDenial.value) computeFirstFailure.value = cause;
+      if (!isTransientReadFailure(cause) || remoteComputeReceiptStatus.value !== "ready") {
+        remoteComputeReceiptStatus.value = "error";
+      }
     }
+    return false;
   } finally {
-    if (requestEpoch === receiptPageRequestEpoch
-      && receiptsPageFence.isCurrent(requestScope)
-      && expectedAccountKey === app.accountKey
-      && expectedBindingEpoch === app.accountBindingEpoch) {
-        remoteComputeReceiptLoading.value = false;
+    if (current()) {
+      remoteComputeReceiptLoading.value = false;
         if (!append) {
           remoteComputeInitialLoading.value = false;
           await nextTick();
@@ -436,6 +464,7 @@ async function loadSelectedMoreRemoteReceipts(): Promise<void> {
     const cursor = remoteComputeReceiptNextCursor.value;
     const offset = remoteComputeReceiptNextOffset.value;
     if (offset === null && cursor === null) return;
+    if (Date.now() < computeMoreRetryAt) { toast.error(t.value.ui.loadMoreFailed); return; }
     const requestScope = receiptsPageFence.capture("compute-more");
     remoteComputeMoreLoading.value = true;
     try {
@@ -445,37 +474,52 @@ async function loadSelectedMoreRemoteReceipts(): Promise<void> {
     }
     return;
   }
-  if (depositsStore.remoteReceiptNextOffset === null || depositMoreCooling.value) return;
+  if (depositsStore.remoteReceiptNextOffset === null) return;
+  if (depositMoreCooling.value) { toast.error(t.value.ui.loadMoreFailed); return; }
   const requestScope = receiptsPageFence.capture("deposit-more");
   remoteDepositMoreLoading.value = true;
   try {
     const result = await depositsStore.loadMoreRemoteVietQrReceipts(viewingDeposit);
-    if (result === "failed" && receiptsPageFence.isCurrent(requestScope)) toast.error(t.value.wallet.receiptsUnavailableTitle, t.value.wallet.receiptsUnavailableBody);
+    if (result === "failed" && receiptsPageFence.isCurrent(requestScope)) toast.error(t.value.ui.loadMoreFailed);
   } finally {
     if (receiptsPageFence.isCurrent(requestScope)) remoteDepositMoreLoading.value = false;
   }
 }
 
 async function retryRemoteReceipts(): Promise<void> {
-  if (remoteReceiptKind.value === "compute" && remoteComputeReceiptStatus.value === "error") {
-    const failed = failedComputeReceiptRequest.value ?? { offset: 0, cursor: null, append: false };
-    if (failed.append) await loadSelectedMoreRemoteReceipts();
-    else await loadRemoteComputeReceipts(failed.offset, false, failed.cursor);
-    return;
+  if (manualReloading.value || remoteReceiptLoading.value || remoteMoreLoading.value || receiptInitialCooling.value) return;
+  manualReloading.value = true;
+  try {
+    if (remoteReceiptKind.value === "compute") await loadRemoteComputeReceipts(0, false);
+    else if (viewingDeposit()) await depositsStore.refreshRemoteVietQrReceipts({ visible: viewingDeposit, reauthorize: true });
+  } finally {
+    manualReloading.value = false;
   }
-  if (viewingDeposit() && !depositInitialCooling.value)
-    await depositsStore.refreshRemoteVietQrReceipts({ visible: viewingDeposit, reauthorize: true });
 }
 
+const viewingCompute = () => remoteReceiptsMode && receiptPageVisible.value && remoteReceiptKind.value === "compute";
 useAutoRecovery({
-  failed: () => remoteReceiptsMode && remoteReceiptKind.value === "compute"
-    && !remoteReceiptLoading.value && !remoteMoreLoading.value
-    && remoteReceiptInitialStatus.value === "error" && !failedComputeReceiptRequest.value?.append,
-  retry: retryRemoteReceipts,
+  active: viewingCompute,
+  failed: () => !!computeFirstFailure.value && !computeDenial.value && !remoteReceiptLoading.value && !remoteMoreLoading.value,
+  retry: () => loadRemoteComputeReceipts(0, false),
+  retryNotBefore: () => computeFirstRetryAt.value,
+  repeatMs: 30_000,
+  repeatWhile: () => !hasVisiblePullRefresh(),
+  pullManagedByPage: true,
 });
+watch(viewingCompute, (visible, _previous, onCleanup) => {
+  if (!visible) return;
+  onCleanup(registerActivePageRefresh(async () => {
+    if (!(await loadRemoteComputeReceipts(0, false))) throw new Error("COMPUTE_RECEIPTS_READ_FAILED");
+  }, "pages/me/receipts"));
+}, { flush: "post" });
+watch(foregroundReadAllowed, (allowed, previous) => {
+  if (allowed && !previous && viewingCompute() && computeDenial.value) void loadRemoteComputeReceipts(0, false);
+});
+
 useAutoRecovery({
   active: viewingDeposit,
-  failed: () => !!depositsStore.remoteReceiptInitialFailure && !depositReceiptDenial.value
+  failed: () => !!depositsStore.remoteReceiptInitialFailure && !receiptDenial.value
     && !remoteVietQrInitialLoading.value && !remoteDepositMoreLoading.value,
   retry: () => depositsStore.refreshRemoteVietQrReceipts({ visible: viewingDeposit }),
   retryNotBefore: () => depositInitialRetryAt.value,
@@ -483,6 +527,12 @@ useAutoRecovery({
   repeatWhile: () => !hasVisiblePullRefresh(),
   pullManagedByPage: true,
 });
+// While a known bank payment is pending, refresh only the independent receipt history.
+useVisibleInterval(() => {
+  void depositsStore.refreshRemoteVietQrReceipts({ visible: viewingDeposit });
+}, 3000, () => viewingDeposit() && foregroundReadAllowed() && !receiptDenial.value
+  && depositsStore.hasPendingRemoteVietQrWork());
+
 watch(viewingDeposit, (visible, _previous, onCleanup) => {
   if (!visible) return;
   onCleanup(registerActivePageRefresh(async () => {
@@ -492,9 +542,10 @@ watch(viewingDeposit, (visible, _previous, onCleanup) => {
 }, { flush: "post" });
 
 useAutoRecovery({
-  active: () => linkedReceiptDetail.value !== null,
-  failed: () => linkedReceiptDetail.value?.state === "failed",
-  retry: readLinkedReceipt,
+  active: () => linkedReceiptDetail.value !== null || pendingDirectReceiptNo.value !== null,
+  failed: () => linkedReceiptDetail.value?.state === "failed" || directReceiptFailed.value,
+  retry: () => pendingDirectReceiptNo.value ? readRemoteComputeReceipt(pendingDirectReceiptNo.value) : readLinkedReceipt(),
+  retryNotBefore: () => detailRetryAt,
   repeatMs: 30_000,
 });
 
@@ -529,33 +580,56 @@ function moveRemoteReceiptKind(index: number, delta: number): void {
 }
 
 function openRemoteComputeReceipt(task: CanonicalComputeReceiptSummary): Promise<void> {
+  pendingDirectReceiptNo.value = task.receiptNo;
+  directReceiptFailed.value = false;
+  detailRetryAt = 0;
   return readRemoteComputeReceipt(task.receiptNo);
 }
 
 function closeReceiptDetail(): void {
   receiptRequestEpoch += 1;
   linkedReceiptDetail.value = null;
+  pendingDirectReceiptNo.value = null;
+  directReceiptFailed.value = false;
   open.value = null;
 }
 
 async function readRemoteComputeReceipt(receiptNo: string, linked?: LinkedReceiptDetail): Promise<void> {
-  if (!remoteReceiptsMode || !receiptsPageFence.isVisible()) return;
+  if (!remoteReceiptsMode || !receiptsPageFence.isVisible() || !protectedReadReady(app.accountKey)) return;
+  const retryAt = apiClient.readCooldownUntil?.(`/api/tasks/receipts/${encodeURIComponent(receiptNo)}`) ?? 0;
+  if (Date.now() < retryAt) {
+    detailRetryAt = retryAt;
+    if (linked) linked.state = "failed";
+    else directReceiptFailed.value = true;
+    return;
+  }
   const requestEpoch = ++receiptRequestEpoch;
   const requestScope = receiptsPageFence.capture("detail");
   const isCurrent = () => requestEpoch === receiptRequestEpoch && receiptsPageFence.isCurrent(requestScope);
   try {
     const detail = await taskAssignmentApi.receipt(receiptNo);
     if (!isCurrent()) return;
+    detailRetryAt = 0;
     open.value = detail;
     if (linked) linkedReceiptDetail.value = null;
+    else {
+      pendingDirectReceiptNo.value = null;
+      directReceiptFailed.value = false;
+    }
   } catch (cause) {
     if (!isCurrent()) return;
+    if (isHttpReadRateLimit(cause)) detailRetryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
+    if (isReadAuthorizationDenial(cause)) open.value = null;
     if (!linked) {
-      toast.error(t.value.wallet.receiptsUnavailableTitle, t.value.wallet.receiptsUnavailableBody);
+      directReceiptFailed.value = isTransientReadFailure(cause);
+      if (!directReceiptFailed.value) {
+        pendingDirectReceiptNo.value = null;
+        toast.error(t.value.wallet.receiptsUnavailableTitle, t.value.wallet.receiptsUnavailableBody);
+      }
       return;
     }
     const status = cause instanceof ApiError ? (cause.kind === "business" ? cause.code : cause.status) : undefined;
-    linked.state = status === 404 || status === 403 ? "unavailable" : "failed";
+    linked.state = status === 404 || isReadAuthorizationDenial(cause) ? "unavailable" : "failed";
     if (linked.state === "failed") throw cause;
   }
 }
@@ -574,7 +648,7 @@ function openLinkedReceipt(): void {
 }
 
 watch(
-  () => [app.accountKey, app.accountBindingEpoch] as const,
+  () => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const,
   ([accountKey, epoch], previous) => {
     if (!remoteReceiptsMode) return;
     // A cold H5 entry can load before the first authenticated binding.
@@ -584,6 +658,9 @@ watch(
     // The deposits store resets and starts its own read during the synchronous bind.
     invalidateRemoteReceiptsPage(false);
     remoteComputeReceiptItems.value = [];
+    remoteComputeReceiptStatus.value = remoteReceiptsMode ? "loading" : "ready";
+    computeDenial.value = computeFirstFailure.value = null;
+    computeFirstRetryAt.value = computeMoreRetryAt = detailRetryAt = 0;
     remoteComputeReceiptNextOffset.value = null;
     remoteComputeReceiptNextCursor.value = null;
     if (receiptsPageFence.isVisible()) {
@@ -603,8 +680,7 @@ function invalidateRemoteReceiptsPage(invalidateDepositReads = true): void {
   remoteDepositMoreLoading.value = false;
   remoteComputeReceiptLoading.value = false;
   remoteComputeInitialLoading.value = false;
-  remoteComputeReceiptStatus.value = remoteReceiptsMode ? "loading" : "ready";
-  failedComputeReceiptRequest.value = null;
+
   if (invalidateDepositReads) depositsStore.invalidateRemoteVietQrReceiptReads();
 }
 

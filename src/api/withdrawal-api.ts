@@ -1,3 +1,4 @@
+import { remoteAccountScope } from "@/lib/remote-account-epoch";
 import type { ApiClient } from "./api-client";
 import { parseHistorySnapshotId, historySnapshotQuery } from "./history-snapshot";
 import { parseServerTimestamp } from "./server-time";
@@ -124,6 +125,8 @@ export interface WithdrawalDetailSnapshot extends WithdrawalStatusSnapshot {
 export interface WithdrawalApi {
   list(): Promise<WithdrawalSubmission[]>;
   policy(): Promise<WithdrawalPolicy>;
+  policyRetryNotBefore?(): number;
+  detailRetryNotBefore?(withdrawalNo: string): number;
   eligibility(input: {
     amount: number;
     chain: SupportedWithdrawalNetwork;
@@ -789,6 +792,40 @@ function parseWithdrawalDetail(value: unknown, expectedWithdrawalNo: string): Wi
 }
 
 export function createWithdrawalApi(client: ApiClient): WithdrawalApi {
+  const policyPath = "/api/withdrawals/policy";
+  const detailPath = (withdrawalNo: string) => `/api/withdrawals/${encodeURIComponent(withdrawalNo)}`;
+
+  // The tracking page and pending-list refresh can look up the same order together.
+  // Share only a request still belonging to the current binding and session.
+  function shareRead<T>(read: (key: string) => Promise<T>) {
+    const reads = new Map<string, { current: () => void; request: Promise<T> }>();
+    return (key: string): Promise<T> => {
+      const previous = reads.get(key);
+      if (previous) {
+        try {
+          previous.current();
+          return previous.request;
+        } catch {
+          reads.delete(key);
+        }
+      }
+      const authGuard = client.captureSessionGuard?.();
+      const scope = remoteAccountScope.snapshot();
+      const current = () => {
+        authGuard?.();
+        if (!remoteAccountScope.isCurrent(scope)) throw new Error("WITHDRAWAL_READ_SCOPE_CHANGED");
+      };
+      const request = read(key).finally(() => {
+        if (reads.get(key)?.request === request) reads.delete(key);
+      });
+      reads.set(key, { current, request });
+      return request;
+    };
+  }
+  const policy = shareRead(async path => parsePolicy(await client.request({ method: "GET", path })));
+  const get = shareRead(async withdrawalNo => parseWithdrawalDetail(await client.request({
+    method: "GET", path: detailPath(withdrawalNo),
+  }), withdrawalNo));
   return {
     list: async () => {
       const first = parseSubmissionPage(await client.request({
@@ -818,10 +855,9 @@ export function createWithdrawalApi(client: ApiClient): WithdrawalApi {
       if (rows.length !== first.total) throw new ApiError({ kind: "protocol", message: "WITHDRAWAL_PAGINATION_INVALID" });
       return rows;
     },
-    policy: async () => parsePolicy(await client.request({
-      method: "GET",
-      path: "/api/withdrawals/policy",
-    })),
+    policyRetryNotBefore: () => client.readCooldownUntil?.(policyPath) ?? 0,
+    detailRetryNotBefore: (withdrawalNo) => client.readCooldownUntil?.(detailPath(withdrawalNo)) ?? 0,
+    policy: () => policy(policyPath),
     eligibility: async (input) => {
       if (!input.policyVersion?.trim()) {
         throw new ApiError({ kind: "configuration", message: "WITHDRAWAL_POLICY_VERSION_REQUIRED" });
@@ -832,10 +868,7 @@ export function createWithdrawalApi(client: ApiClient): WithdrawalApi {
         timeoutMs: 30_000,
       }));
     },
-    get: async (withdrawalNo) => parseWithdrawalDetail(await client.request({
-      method: "GET",
-      path: `/api/withdrawals/${encodeURIComponent(withdrawalNo)}`,
-    }), withdrawalNo),
+    get,
     readAttempt: async (idempotencyKey, signal) => {
       if (!idempotencyKey.trim()) throw new Error("WITHDRAWAL_ATTEMPT_KEY_REQUIRED");
       return client.request<WithdrawalAttemptReadResult>({

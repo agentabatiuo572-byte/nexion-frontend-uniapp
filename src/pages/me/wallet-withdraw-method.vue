@@ -27,6 +27,8 @@
 
 <script setup lang="ts">
 import UsdtCoin from "@/components/ui/usdt-coin.vue";
+import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { computed, ref, watch } from "vue";
 import { onShow, onHide, onUnload } from "@dcloudio/uni-app";
@@ -45,32 +47,42 @@ const pending = ref(readWithdrawAttempt(app.accountKey));
 const checking = ref(false), recoveryKnown = ref(false), bankIntent = ref(false);
 const bankEnabled = ref(false);
 const readFailed = ref(false);
+const configDenied = ref(false);
+const bankApi = createBankWithdrawalApi(apiClient);
 let revision = 0, visible = false;
 const canOpenUsdt = computed(() => !!pending.value || (!checking.value && recoveryKnown.value && !bankIntent.value));
 const bankUnavailable = computed(() => recoveryKnown.value && !bankIntent.value && !bankEnabled.value);
 const bankNote = computed(() => checking.value ? t.value.bankWithdrawal.loading
-  : !recoveryKnown.value ? t.value.bankWithdrawal.recoveryUnavailable
+  : configDenied.value ? t.value.rewards.readDenied : !recoveryKnown.value ? t.value.bankWithdrawal.recoveryUnavailable
   : bankIntent.value ? t.value.bankWithdrawal.resumeBank
   : bankUnavailable.value ? t.value.bankWithdrawal.unavailable : t.value.bankWithdrawal.bankMethodHint);
 const canOpenBank = computed(() => (!pending.value || bankIntent.value || !recoveryKnown.value) && !checking.value && !bankUnavailable.value);
 async function load() {
+  if (!visible || !foregroundReadAllowed() || checking.value || Date.now() < bankApi.configRetryNotBefore()) return;
   const currentRevision = ++revision, account = app.accountKey, epoch = app.accountBindingEpoch;
   const { environment, baseUrl } = apiRuntimeConfig;
   const current = () => visible && currentRevision === revision && account === app.accountKey && epoch === app.accountBindingEpoch
     && environment === apiRuntimeConfig.environment && baseUrl === apiRuntimeConfig.baseUrl;
-  readFailed.value = false;
+  if (!configDenied.value) readFailed.value = false;
   pending.value = readWithdrawAttempt(account); checking.value = true; recoveryKnown.value = false; bankIntent.value = false; bankEnabled.value = false;
   try {
-    const config = await createBankWithdrawalApi(apiClient).config(); if (!current()) return;
+    const config = await bankApi.config(); if (!current()) return;
+    readFailed.value = configDenied.value = false;
     recoveryKnown.value = config.unresolvedIntent !== undefined; bankIntent.value = !!config.unresolvedIntent; bankEnabled.value = config.enabled;
-  } catch { if (current()) readFailed.value = true; /* Keep original bank requests reachable. */ }
+  } catch (cause) {
+    if (current()) {
+      if (isReadAuthorizationDenial(cause)) configDenied.value = true;
+      readFailed.value = true;
+    }
+  }
   finally { if (current()) checking.value = false; }
 }
-useAutoRecovery({ failed: () => readFailed.value && !checking.value, retry: load });
-function reset() { revision++; recoveryKnown.value = false; bankIntent.value = false; pending.value = readWithdrawAttempt(app.accountKey); if (visible) void load(); }
+useAutoRecovery({ failed: () => readFailed.value && !configDenied.value && !checking.value, retry: load, retryNotBefore: bankApi.configRetryNotBefore, repeatMs: 30_000 });
+function reset() { revision++; configDenied.value = readFailed.value = checking.value = false; recoveryKnown.value = false; bankIntent.value = false; pending.value = readWithdrawAttempt(app.accountKey); if (visible) void load(); }
 watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, reset);
 onShow(() => { visible = true; void load(); });
-onHide(() => { visible = false; revision++; });
+onHide(() => { visible = false; revision++; checking.value = false; });
+watch(foregroundReadAllowed, (allowed, previous) => { if (visible && allowed && !previous && readFailed.value) void load(); });
 onUnload(() => { visible = false; revision++; });
 // An unresolved USDT attempt resumes on the withdraw page itself (it restores the frozen network); otherwise choose a network first.
 function openUsdt() { if (canOpenUsdt.value) navTo(pending.value ? "/pages/me/wallet-withdraw" : "/pages/me/wallet-withdraw-network"); }

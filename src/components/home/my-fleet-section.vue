@@ -89,7 +89,7 @@ const t = useT();
 const copy = useAuditUiCopy();
 const trialCopy = useTrialFleetCopy();
 const app = useApp();
-useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && (app.remoteFleetStatus === "error" || app.remoteAssignmentStatus === "error"), retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }) });
+useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && (app.remoteFleetStatus === "error" || (app.remoteAssignmentStatus === "error" && !app.remoteAssignmentDenied)), retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }), retryNotBefore: () => app.remoteFleetStatus === "error" ? app.fleetRetryNotBefore() : app.assignmentRetryNotBefore() });
 const fleet = useFleetSlots();
 // Online dots and the provisioning spinner loop only while this section is on screen and Home is shown.
 const loops = useLoopsInView(".hf-section");

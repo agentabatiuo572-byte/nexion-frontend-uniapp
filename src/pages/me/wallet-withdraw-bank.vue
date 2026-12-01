@@ -160,7 +160,7 @@
            number can never load, so its result says no record was found and offers the way back (neutral glass L, 03 §3.1). -->
       <template v-else-if="requestedOrder !== null || !pendingAttempt">
         <EmptyState v-if="error && orderRouteInvalid" kind="empty-list" page :title="useTranslations.wallet.withdrawalNotFound" :cta-label="c.backToWallet" cta-size="large" @cta="backToWallet" />
-        <EmptyState v-else-if="error" kind="recoverable-error" page :title="useTranslations.pageLoad.unknown" :cta-label="c.reload" :cta-busy="busy" @cta="load" />
+        <EmptyState v-else-if="error" kind="recoverable-error" page  :title="configDeniedMessage || useTranslations.pageLoad.unknown" :cta-label="c.reload" :cta-busy="busy" @cta="load" />
       </template>
       <NxButton v-else-if="error" class="page-text-action" variant="text" size="small" :label="c.reload" data-testid="bank-refresh" :disabled="busy" @click="load" />
       </template>
@@ -291,6 +291,11 @@ watch([() => app.accountKey, () => app.accountBindingEpoch, remoteSessionReady],
 const api = createBankWithdrawalApi(apiClient);
 const config = ref<BankConfig | null>(null);
 const configRefreshFailed = ref(false);
+const configReadDenial = ref<unknown>(null);
+const configDeniedMessage = computed(() => {
+  const cause = configReadDenial.value;
+  return cause ? geoPolicyUserMessage(cause, useTranslations.value.geoPolicy) ?? useTranslations.value.rewards.readDenied : "";
+});
 watch(config, () => { configRefreshFailed.value = false; }, { flush: "sync" });
 const quote = ref<BankQuote | null>(null);
 const refusedQuoteNo = ref<string | null>(null);
@@ -522,7 +527,7 @@ function load() {
   return loadConfig(false);
 }
 async function loadConfig(recoverConfig: boolean) {
-  if (orderRouteInvalid.value) return;
+  if (orderRouteInvalid.value || Date.now() < bankPageRetryNotBefore() || (recoverConfig && configReadDenial.value)) return;
   await run(async current => {
     const owner = app.accountKey, epoch = app.accountBindingEpoch;
     const readingReceipt = requestedOrder !== null || !!order.value;
@@ -549,14 +554,20 @@ async function loadConfig(recoverConfig: boolean) {
     try {
       loaded = await api.config();
     } catch (err) {
-      if (current() && warmRead) {
+      if (current()) {
+        if (isReadAuthorizationDenial(err)) {
+          configReadDenial.value = err;
+          configPresentation.value = null;
+          config.value = null;
+        }
         configRefreshFailed.value = true;
-        if (!recoverConfig) return;
+        if (warmRead && !recoverConfig && !configReadDenial.value) return;
       }
       throw err;
     }
     if (!current() || (recoverConfig && readingConfig.value && !canReadVisibleBankPage())) return;
     readingConfig.value = false;
+    configReadDenial.value = null;
     config.value = loaded;
     configPresentation.value = { owner, epoch, value: loaded };
     const nextQuoteNo = selectConfiguredIntent(loaded, displayedQuote);
@@ -738,11 +749,16 @@ watch([canReadVisibleBankPage, quoteReadDenial], ([active, denied], _previous, o
 });
 // Re-read missing limits and failed refreshes through the same recovery owner (03 §3.5.2).
 const limitsMissing = computed(() => !!config.value?.enabled && !!config.value.beneficiary && (!config.value.policy || !config.value.capacity));
-const canRereadConfig = () => !order.value && !uncertain.value && (configRefreshFailed.value || limitsMissing.value);
+const canRereadConfig = () => !configReadDenial.value && !order.value && !uncertain.value && (configRefreshFailed.value || limitsMissing.value);
 const canRereadOrderLink = () => requestedOrder !== null && !order.value && !!error.value && !orderRouteInvalid.value;
+function bankPageRetryNotBefore(): number {
+  const orderNo = requestedOrder ?? order.value?.withdrawalNo;
+  return orderNo ? api.orderRetryNotBefore(orderNo) : api.configRetryNotBefore();
+}
 useAutoRecovery({
   failed: () => canReadVisibleBankPage() && !busy.value && (canRereadConfig() || canRereadOrderLink()),
   retry: () => loadConfig(true),
+  retryNotBefore: bankPageRetryNotBefore,
   repeatMs: 30_000,
 });
 
@@ -750,6 +766,10 @@ watch([visible, foregroundReadAllowed, remoteSessionReady, () => auth.isAuthenti
   if (!isVisible || !allowed || !sessionReady || !authenticated) return;
   if (quoteReadDenial.value && (!wasVisible || !wasAllowed) && !busy.value) {
     void retryOriginalQuote(true);
+    return;
+  }
+  if (configReadDenial.value && (!wasVisible || !wasAllowed) && !busy.value) {
+    void load();
     return;
   }
   // Orders and unknown results have one read owner; load() would reset consent.
@@ -887,7 +907,7 @@ function clearScope() {
   quoteReadDenial.value = null; quoteReadFailed.value = false;
   pendingQuoteNo.value = null; refusedQuoteNo.value = null; capacityRefusalQuoteNo = null; orderReadGeneration++;
   orderRouteInvalid.value = false;
-  revision++; configPresentation.value = null; config.value = null; quote.value = null; order.value = null; operationBusy.value = false; silentRead.value = false; readingConfig.value = false; configReadInFlight.value = false; operationError.value = ""; uncertain.value = false;
+  revision++; configReadDenial.value = null; configPresentation.value = null; config.value = null; quote.value = null; order.value = null; operationBusy.value = false; silentRead.value = false; readingConfig.value = false; configReadInFlight.value = false; operationError.value = ""; uncertain.value = false;
   amount.value = ""; formStep.value = "account"; accepted.value = false; lastCapacityResetRead = "";
 }
 function invalidate() {

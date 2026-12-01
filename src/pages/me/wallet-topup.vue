@@ -107,6 +107,7 @@ import { useBankChannelHidden } from "@/composables/use-bank-channel";
 import { takePendingTopupChannel, takeTopupEntry, topupContextQuery, withTopupContext } from "@/lib/topup-context";
 import { readAddressConsent } from "@/lib/usdt-address-access";
 import { clearVietQrHostedReturn, readVietQrHostedReturn, recordVietQrHostedReturn } from "@/lib/vietqr-hosted-return";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { findResumablePaymentIntent } from "@/lib/hosted-payment";
 import { orderTopupNetwork, type OrderTopupIntent, type OrderTopupNetwork } from "@/api/purchase-payment-api";
@@ -291,19 +292,33 @@ onReady(resumeBankOrder);
 
 // The USDT card's network tags (read-only policy): the open networks; until read, or when the read fails, the fixed list.
 const usdtTags = ref<UsdtDepositNetwork[]>(USDT_DEPOSIT_NETWORKS);
+const usdtTagsFailed = ref(false);
+let usdtTagsInFlight = false;
 async function loadUsdtTags(): Promise<void> {
-  if (!sessionReady.value || orderNet.value || !remoteApiEnabled) return;
+  if (!sessionReady.value || orderNet.value || !remoteApiEnabled || !topupVisible.value || usdtTagsInFlight
+    || Date.now() < cregisDepositApi.policyRetryNotBefore()) return;
   const account = app.accountKey;
+  const binding = app.accountBindingEpoch;
+  const current = () => topupVisible.value && account === app.accountKey && binding === app.accountBindingEpoch;
+  usdtTagsInFlight = true;
   try {
     const rows = await cregisDepositApi.policy();
-    if (account !== app.accountKey) return;
+    if (!current()) return;
+    usdtTagsFailed.value = false;
     usdtTags.value = USDT_DEPOSIT_NETWORKS.filter(network => rows.some(row => row.enabled && usdtDepositNetwork(row.network) === network));
   } catch {
-    // The fixed list stays; the network page has its own read and recovery.
+    if (current()) usdtTagsFailed.value = true;
+  } finally {
+    usdtTagsInFlight = false;
   }
 }
 watch([sessionReady, () => app.accountKey], ([ready]) => { usdtTags.value = USDT_DEPOSIT_NETWORKS; if (ready) void loadUsdtTags(); });
 onShow(() => { void loadUsdtTags(); });
+useAutoRecovery({
+  active: () => topupVisible.value && !orderNet.value,
+  failed: () => usdtTagsFailed.value,
+  retry: loadUsdtTags, retryNotBefore: cregisDepositApi.policyRetryNotBefore, repeatMs: 30_000,
+});
 // The bank pane owns the create flow; the page only renders its action in the fixed bottom bar.
 const bankPane = ref<InstanceType<typeof DepositBankPane> | null>(null);
 const bankAction = computed(() => bankMode.value ? bankPane.value?.primaryAction ?? null : null);

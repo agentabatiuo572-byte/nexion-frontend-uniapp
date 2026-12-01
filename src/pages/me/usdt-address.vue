@@ -174,7 +174,7 @@ const live = () => pageVisible && foregroundReadAllowed();
 const policyInFlight = shallowRef<{ gen: number; read: Promise<void> } | null>(null);
 const policyReading = () => policyInFlight.value?.gen === pageGen;
 function loadPolicy(): Promise<void> {
-  if (!sessionReady.value || !live()) return Promise.resolve();
+  if (!sessionReady.value || !live() || Date.now() < cregisDepositApi.policyRetryNotBefore()) return Promise.resolve();
   if (policyInFlight.value?.gen === pageGen) return policyInFlight.value.read;
   const account = app.accountKey;
   const gen = pageGen;
@@ -270,8 +270,10 @@ let creditedSeen: Set<string> | null = null;
 const channel = computed(() => network.value === "ERC20" ? "usdt-erc20" : "usdt-bep20");
 const records = computed(() => allRecords.value.filter((row) => row.channel === channel.value)
   .sort((a, b) => b.createdAt - a.createdAt).slice(0, 3));
+const recordsFailed = ref(false);
 async function loadRecords(): Promise<void> {
-  if (!sessionReady.value || !live() || recordsReading() || addrState.value !== "ready") return;
+  if (!sessionReady.value || !live() || recordsReading() || addrState.value !== "ready"
+    || Date.now() < cregisDepositApi.listRetryNotBefore()) return;
   const account = app.accountKey;
   const net = channel.value;
   const gen = pageGen;
@@ -283,12 +285,16 @@ async function loadRecords(): Promise<void> {
     if (account !== app.accountKey || net !== channel.value || gen !== pageGen || !live()) return;
     allRecords.value = rows;
     progressState.value = "ready";
+    recordsFailed.value = false;
     const credited = rows.filter((row) => row.channel === net && row.status === "credited");
     const seen = creditedSeen;
     if (seen) announceCreditedDeposits(t.value, credited.filter((row) => !seen.has(row.depositId)).map((row) => row.creditedExact ?? row.creditedUsdt));
     creditedSeen = new Set(credited.map((row) => row.depositId));
   } catch {
-    if (account === app.accountKey && gen === pageGen && progressState.value !== "ready") progressState.value = "failed";
+    if (account === app.accountKey && gen === pageGen) {
+      recordsFailed.value = true;
+      if (progressState.value !== "ready") progressState.value = "failed";
+    }
   } finally {
     // Only the read of this showing schedules the next one (review R06): a reply dropped after a hide leaves the immediate
     // read of the next show in place; one dropped in the background reads again as soon as the App is back.
@@ -311,6 +317,7 @@ function resetForAccount() {
   policies.value = [];
   policyRead.value = false;
   allRecords.value = [];
+  recordsFailed.value = false;
   progressState.value = "loading";
   creditedSeen = null;
   nextAddrAt = nextRecordsAt = 0;
@@ -371,9 +378,9 @@ watch(addrState, (state) => {
   void loadRecords();
 });
 
-useAutoRecovery({ failed: () => sessionReady.value && !policyReading() && policyFailed.value, retry: loadPolicy, repeatMs: 30_000 });
+useAutoRecovery({ failed: () => sessionReady.value && !policyReading() && policyFailed.value, retry: loadPolicy, retryNotBefore: cregisDepositApi.policyRetryNotBefore, repeatMs: 30_000 });
 useAutoRecovery({ failed: () => sessionReady.value && !addrReading() && addrState.value === "failed", retry: loadAddress, repeatMs: 30_000 });
-useAutoRecovery({ failed: () => sessionReady.value && !recordsReading() && addrState.value === "ready" && progressState.value === "failed", retry: loadRecords, repeatMs: 30_000 });
+useAutoRecovery({ failed: () => sessionReady.value && !recordsReading() && addrState.value === "ready" && recordsFailed.value, retry: loadRecords, retryNotBefore: cregisDepositApi.listRetryNotBefore, repeatMs: 30_000 });
 
 // The ticket's facts follow the latest policy read; the address reply's own facts only until a policy is read (review R03).
 const facts = computed(() => ({

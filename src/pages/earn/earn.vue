@@ -66,7 +66,7 @@
 
       <EarningsLedgerCard class="mx-4 earn-block" />
       <MarketBoard class="earn-block" />
-      <TaskCenter class="earn-block" :page-visible="earnPageVisible" />
+      <TaskCenter ref="taskCenter" class="earn-block" :page-visible="earnPageVisible" />
       <!-- FEAT-DEV01: W-CAP1 任务产能说明弹层(单实例;设备卡/补贴 badge/提示线共用入口) -->
       <CapacityExplainerSheet />
     </CardStagger>
@@ -125,21 +125,25 @@ useAutoRecovery({
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
 const earnPageVisible = ref(false);
+const taskCenter = ref<InstanceType<typeof TaskCenter> | null>(null);
 let earnObservationEpoch = 0;
 let releaseActiveRefresh = () => {};
 useAutoRecovery({
   failed: () => remoteApiEnabled && app.homeTruthStatus === "error",
   retry: () => app.refreshHomeTruth(),
+  retryNotBefore: app.homeTruthRetryNotBefore,
 });
 async function refreshVisibleEarn() {
   if (!earnPageVisible.value || !remoteApiEnabled) return;
   await Promise.allSettled([
     freeTrial.lastReadFailed || trialClaimSheet.open ? undefined : readVisibleTrial(),
+    app.remoteAssignmentDenied ? app.refreshVisibleTaskAssignments(true) : undefined,
     // Failed reads are awaited by the shared section registry, once each.
     app.remoteFleetStatus === "error" || app.remoteAssignmentStatus === "error" ? undefined : app.ensureRemoteFleet(),
     app.homeTruthStatus === "error" ? undefined : app.ensureHomeTruth(),
     useEarnConfig().ensure(),
   ]);
+  await taskCenter.value?.refreshSettlements();
 }
 
 // The banner uses the current trial projection on each visible entry.

@@ -88,7 +88,7 @@ const expanded = ref(true);
 const requestedSection = ref('');
 const fleetReadStatus = ref<"idle" | "loading" | "ready" | "error">("idle");
 let fleetReadSequence = 0;
-useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && fleetReadStatus.value !== "loading" && (fleetReadStatus.value === "error" || app.remoteFleetStatus === "error" || app.remoteAssignmentStatus === "error"), retry: retryFleet });
+useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && fleetReadStatus.value !== "loading" && (fleetReadStatus.value === "error" || app.remoteFleetStatus === "error" || (app.remoteAssignmentStatus === "error" && !app.remoteAssignmentDenied)), retry: retryFleet, retryNotBefore: () => app.remoteFleetStatus === "error" ? app.fleetRetryNotBefore() : app.assignmentRetryNotBefore() });
 
 onLoad((options) => {
   const routeOptions = (options || {}) as Record<string, string>;
