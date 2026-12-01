@@ -3,6 +3,12 @@
     <SubPageHeader back="/pages/me/wallet-withdraw-method" :title="t.bankWithdrawal.chooseNetwork" />
     <!-- One route card per USDT network the server currently opens; tapping one opens the withdraw page with that network fixed. -->
     <view class="withdraw-networks">
+      <!-- A re-read failed after the networks were confirmed: the cards stay usable with the retained line above them (03 §3.4,
+           §3.5.2): warning icon and one line, no reload while the automatic recovery runs. -->
+      <view v-if="readFailed && policy" class="retained" role="status">
+        <svg class="retained-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+        <text>{{ t.rewards.retainedData }}</text>
+      </view>
       <view v-for="item in cards" :key="item.id" class="method" role="button" tabindex="0" :data-testid="`withdraw-network-${item.label}`" :aria-label="item.accessibleName" :aria-disabled="loading" @click="open(item.id)" @keydown.enter.prevent="open(item.id)" @keydown.space.prevent="open(item.id)">
         <view class="method-top">
           <view class="method-icon" aria-hidden="true"><view class="method-coin"><UsdtCoin /></view></view>
@@ -15,10 +21,10 @@
         </view>
       </view>
       <text v-if="!policy && loading" class="status" role="status">{{ t.bankWithdrawal.loading }}</text>
-      <text v-else-if="readFailed" class="status" role="status">{{ policyDenied ? t.rewards.readDenied : t.bankWithdrawal.recoveryUnavailable }}</text>
+      <text v-else-if="readFailed && !policy" class="status" role="status">{{ policyDenied ? t.rewards.readDenied : t.bankWithdrawal.recoveryUnavailable }}</text>
       <!-- 全部网络关闭:共享整页结果居中(03 §3.4、§3.5.2),一个出口回到提现方式选择,银行卡提现可能仍可用 -->
       <EmptyState v-else-if="policy && cards.length === 0" kind="locked-or-no-permission" page role="status" :title="t.bankWithdrawal.usdtClosedTitle" :cta-label="t.bankWithdrawal.otherMethodCta" @cta="toMethods" />
-      <view v-if="readFailed && !loading" class="reload" role="button" tabindex="0" @click="load" @keydown.enter.prevent="load" @keydown.space.prevent="load"><text>{{ t.bankWithdrawal.reload }}</text></view>
+      <view v-if="readFailed && !policy && !loading" class="reload" role="button" tabindex="0" @click="load" @keydown.enter.prevent="load" @keydown.space.prevent="load"><text>{{ t.bankWithdrawal.reload }}</text></view>
     </view>
   </AppChassis>
 </template>
@@ -158,6 +164,9 @@ function open(id: SupportedWithdrawalNetwork) {
 .route-tag { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: var(--v5-radius-full); background: var(--v5-brand-soft); color: var(--v5-brand); font: 500 12px/16px var(--font-v5); white-space: nowrap; }
 .route-to { color: var(--v5-ink); font: 500 13px/18px var(--font-metric); white-space: nowrap; }
 .route-to--empty { flex: 0 1 auto; min-width: 0; color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); text-align: right; white-space: normal; overflow-wrap: break-word; }
+/* Retained line (03 §3.4; design rules: incomplete-read notices in the warning colour with an icon): 辅助说明 role. */
+.retained { display: flex; align-items: flex-start; gap: var(--v5-space-2); margin: 0 var(--v5-space-1) var(--v5-space-3); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.retained-icon { flex: none; margin-top: 2px; }
 .status { display: block; margin: var(--v5-space-1) var(--v5-space-1) 0; color: var(--v5-ink-3); font: 400 12px/18px var(--font-v5); }
 .reload { display: inline-flex; align-items: center; min-height: 44px; margin-left: var(--v5-space-1); color: var(--v5-brand); font: 500 13px/18px var(--font-v5); cursor: pointer; }
 .method[aria-disabled="true"] { opacity: .5; cursor: default; }

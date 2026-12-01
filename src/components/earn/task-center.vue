@@ -35,7 +35,14 @@
         </view>
       </view>
     </view>
-    <view v-if="remoteApiEnabled && (app.remoteAssignmentDenied || (app.remoteAssignmentStatus === 'error' && !app.remoteAssignmentHasSnapshot))" class="pb-4" style="min-height:44px;color:var(--v5-ink-3)"><text>{{ app.remoteAssignmentDenied ? t.rewards.readDenied : '—' }}</text></view>
+    <!-- A refused read is a result in place with its next step (R4), as the receipts, payout batches and reward records: warning
+         icon, the line, 联系客服 ›. A temporary failure without a snapshot stays unknown and recovers on its own. -->
+    <view v-if="remoteApiEnabled && app.remoteAssignmentDenied" class="earn-history-result" role="status" tabindex="-1" data-task-history-result>
+      <svg class="earn-history-result__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+      <text class="earn-history-result__text">{{ t.rewards.readDenied }}</text>
+      <NxButton class="earn-history-result__support" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
+    </view>
+    <view v-else-if="remoteApiEnabled && app.remoteAssignmentStatus === 'error' && !app.remoteAssignmentHasSnapshot" class="pb-4" style="min-height:44px;color:var(--v5-ink-3)"><text>—</text></view>
     <view
       v-else-if="remoteApiEnabled && (app.remoteAssignmentStatus === 'idle' || (app.remoteAssignmentStatus === 'loading' && !app.remoteAssignmentHasSnapshot))"
       class="pb-4" role="status" aria-live="polite"
@@ -285,6 +292,20 @@ const historyHintText = computed(() => {
   return t.value.taskHistory.historyHint.replace("{n}", historyReady ? visibility.mask(allRecent.value.length) : "—");
 });
 
+function openSupport() { void navTo("/pages/support/messages"); }
+// A refused assignments read withdraws the receipt sheet, the inline job detail and the history rows (R4). Focus that sat in them,
+// or was lost to the page, lands on the result in their place once the sheet has handed focus back, not on whichever heading the
+// shared fallback finds first (03 §3.5 所属区域), as the receipts page; focus elsewhere on the page stays put.
+watch(() => app.remoteAssignmentDenied, (denied) => {
+  if (!denied || typeof document === "undefined") return;
+  const held = document.activeElement;
+  const withdrawn = !held || held === document.body || !!held.closest('[aria-modal="true"], .nx-earn-task-center .earn-tc__panel');
+  void nextTick(() => requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (!withdrawn && active && active !== document.body && active.isConnected) return;
+    document.querySelector<HTMLElement>(".nx-earn-task-center [data-task-history-result]")?.focus({ preventScroll: true });
+  }));
+}, { flush: "sync" });
 function goReceipts() {
   navTo("/pages/me/receipts");
 }
@@ -324,6 +345,13 @@ function completedTime(ts: number): string {
    list-subtitle role; it wraps in full, and rows that open a receipt (where the full name is shown) stop at two lines (03 §3.6.1). */
 .earn-history-label { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); letter-spacing: .04em; text-transform: uppercase; }
 .earn-history-link { color: var(--v5-ink-3); font: var(--ui-type-text-link-weight) var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); }
+/* Refused history read in place: warning icon, the line in main ink (辅助说明 role), 联系客服 › on the right (03 §3.1 文字链接). */
+.earn-history-result { display: flex; align-items: center; gap: 8px; min-height: 44px; padding-bottom: 12px; color: var(--v5-warning-ink); }
+.earn-history-result__icon { flex: none; }
+.earn-history-result__text { flex: 1; min-width: 0; color: var(--v5-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.earn-history-result__support { flex: none; }
+.earn-history-result:focus { outline: none; }
+.earn-history-result:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; border-radius: 8px; }
 .earn-history-note { color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .earn-history-description { grid-column: 2; grid-row: 1; min-width: 0; color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); overflow-wrap: break-word; }
 .earn-history-description--clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }

@@ -418,10 +418,11 @@ const breakdownHintStyle: CSSProperties = { marginTop: "2px", fontSize: "var(--u
 const breakdownValueStyle: CSSProperties = { fontSize: "var(--ui-type-inline-figure)", lineHeight: "var(--ui-type-inline-figure-lh)", fontWeight: 500, color: "var(--v5-ink)" };
 // 所在区块已去卡,tile 直接坐在页面底上:原 surface-2 与页面底同色不可辨,改 L1 surface。
 const useTileStyle: CSSProperties = { boxShadow: "var(--nx-glass-edge)", padding: "12px", borderRadius: "var(--nx-glass-radius)", background: "var(--nx-glass-fill)" };
+// 01 §1.2: text at 14px and below is at most 500.
 const useTileLabelStyle: CSSProperties = {
   marginTop: "8px",
   fontFamily: "var(--font-v5)",
-  fontWeight: 600,
+  fontWeight: 500,
   fontSize: "13px",
   letterSpacing: "-0.008em",
   color: "var(--v5-ink)",
@@ -456,18 +457,23 @@ function activityRowStyle(i: number): CSSProperties {
 const activityLabelStyle: CSSProperties = { fontFamily: "var(--font-v5)", fontSize: "var(--ui-type-list-subtitle)", color: "var(--v5-ink)" };
 const activityTimeStyle: CSSProperties = {
   marginTop: "2px",
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
+  fontFamily: "var(--font-v5)",
+  fontVariantNumeric: "tabular-nums",
   fontSize: "12px",
   color: "var(--v5-ink-3)",
 };
+// A list amount (01 §1.2): General Sans figures with tabular-nums, at most 500 at 14px and below; the row's key figure in brand
+// (01 §1.1.1 #4, counted per row in a list card).
 const activityNexStyle: CSSProperties = {
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
+  fontFamily: "var(--font-v5)",
+  fontVariantNumeric: "tabular-nums",
   fontSize: "13px",
-  fontWeight: 600,
+  fontWeight: 500,
   color: "var(--v5-brand)",
 };
 const activityUsdStyle: CSSProperties = {
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
+  fontFamily: "var(--font-v5)",
+  fontVariantNumeric: "tabular-nums",
   fontSize: "12px",
   color: "var(--v5-ink-3)",
 };
