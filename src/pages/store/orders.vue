@@ -119,12 +119,12 @@
                 <text>{{ fmt(t.orders.pendingCloseIn, { min: pendingCloseMinutes(item)! }) }}</text>
               </view>
               <!-- The store's current status is not confirmed (R2/R3 例外): 继续支付 waits for it and says why beside it (03 §3.1 P-67). -->
-              <text v-if="payReadFailed(item)" :id="'order-pay-note-' + item.id" class="order-card__pay-note">{{ flowCopy.continueAfterRefresh }}</text>
+              <text v-if="payBlockReason(item)" :id="'order-pay-note-' + item.id" class="order-card__pay-note">{{ payBlockReason(item) }}</text>
             </view>
             <!-- Stops the tap here so the card does not also open the plain detail. -->
             <view class="order-card__pay" @click.stop>
               <view class="nx-card-action" :class="{ 'order-card__pay-action--blocked': payBlocked(item) }" role="button" :tabindex="payBlocked(item) ? -1 : 0"
-                :aria-disabled="payBlocked(item) ? 'true' : undefined" :aria-describedby="payReadFailed(item) ? 'order-pay-note-' + item.id : undefined" @click="goOrderPayment(item)" @keydown.enter.prevent="!$event.repeat && goOrderPayment(item)" @keydown.space.prevent="!$event.repeat && goOrderPayment(item)"><text>{{ t.orders.pendingContinue }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view>
+                :aria-disabled="payBlocked(item) ? 'true' : undefined" :aria-describedby="payBlockReason(item) ? 'order-pay-note-' + item.id : undefined" @click="goOrderPayment(item)" @keydown.enter.prevent="!$event.repeat && goOrderPayment(item)" @keydown.space.prevent="!$event.repeat && goOrderPayment(item)"><text>{{ t.orders.pendingContinue }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view>
             </view>
           </view>
         </view>
@@ -685,14 +685,17 @@ function goOrder(order: OrderListItem) {
   navTo(order.kind === "genesis" ? "/pages/genesis/holder" : `/pages/store/order-detail?id=${encodeURIComponent(order.id)}&from=${ordersBackHref.value === "/me" ? "me" : "store"}`);
 }
 function payBlocked(order: OrderListItem): boolean {
-  return remoteApiEnabled && (!commercePaymentAllowed.value || orders.failedOrderReadbacks.has(order.id));
+  return remoteApiEnabled && (!commercePaymentAllowed.value || orders.failedOrderReadbacks.has(order.id) || !!orderPaymentReadDenial(order.id));
 }
 // The reason shows only once a read has failed; while a read is merely in flight the action only dims (03 §3.1 临时互斥).
-function payReadFailed(order: OrderListItem): boolean {
-  return remoteApiEnabled && (orders.remoteListFailed || orders.failedOrderReadbacks.has(order.id));
+function payBlockReason(order: OrderListItem): string {
+  if (!remoteApiEnabled) return "";
+  const denial = orderPaymentReadDenial(order.id);
+  if (denial) return geoPolicyUserMessage(denial.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
+  return orders.remoteListFailed || orders.failedOrderReadbacks.has(order.id) ? flowCopy.value.continueAfterRefresh : "";
 }
 function goOrderPayment(order: OrderListItem) {
-  if (!commercePaymentAllowed.value || orders.failedOrderReadbacks.has(order.id)) return;
+  if (payBlocked(order)) return;
   navTo(`/pages/store/order-detail?id=${encodeURIComponent(order.id)}&from=${ordersBackHref.value === "/me" ? "me" : "store"}&pay=1`);
 }
 

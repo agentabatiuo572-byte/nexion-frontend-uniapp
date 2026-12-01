@@ -1338,9 +1338,15 @@ const originalTrialBreakdown = computed(() => {
 async function readCheckoutTrialPayment(scope: CheckoutRouteScope, paymentNo: string, claimNo: string, recoverDenied: boolean) {
   const current = () => isCurrentCheckoutRoute(scope) && trialCheckout.authority?.claimNo === claimNo
     && trialOriginalPaymentNo.value === paymentNo;
+  const denial = checkoutTrialDenial.value;
   let snapshot: PurchasePaymentIntent | null = null;
   try {
     snapshot = await readTrialPurchasePayment(paymentNo, claimNo, { current, recoverDenied });
+    // The cashier can close before trial/state names its payment. Clear that local refusal after the matching read succeeds.
+    if (snapshot && current() && checkoutTrialDenial.value === denial && denial?.intentNo === paymentNo
+        && denial.claimNo === claimNo && denial.accountKey === scope.accountKey && !originalTrialReadDenial.value) {
+      checkoutTrialDenial.value = null;
+    }
     return snapshot;
   } finally {
     if (current() && !trialSourceDenial.value) {
@@ -4735,7 +4741,7 @@ async function submitRemoteOrder(): Promise<void> {
       await offerWalletTopup(quotedTotal, submissionScope);
     } else if (["ORDER_MONTHLY_QUOTA_PAUSED", "ORDER_MONTHLY_QUOTA_EXHAUSTED"].includes(apiError.message)) {
       toast.warn(t.value.quota.stockUnavailable);
-    } else if (!pendingCreateUnresolved.value) {
+    } else if (!pendingCreateUnresolved.value && !tradeinInputChanged.value) {
       toast.warn(remoteTradeinRecoveryRequired.value ? purchaseRecoveryCopy(locale.code).paymentPending : t.value.tradein.errPurchaseFailed);
     }
     // No local order, balance debit, or voucher redemption mirror in remote mode.
