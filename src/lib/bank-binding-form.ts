@@ -73,7 +73,8 @@ export function createBankBindingForm(api: BindingApi, options: {
   const canUseConfig = () => configReadAllowed() && state.configRead === "ready"
     && !state.busy && !state.reading && !beforeCutoff();
   const canStartBinding = () => state.phase === "details" && canUseConfig()
-    && directBankBindingAvailable(state.config) && state.config?.unresolvedIntent === null;
+    && state.withdrawalBlock === null && directBankBindingAvailable(state.config)
+    && state.config?.unresolvedIntent === null;
   const canContinue = () => canStartBinding()
     && (!state.config?.beneficiary || (!!state.challengeNo && /^[0-9]{6}$/.test(state.code) && state.otpExpiresAt > Date.now()))
     && validBankRecipient(state);
@@ -130,6 +131,7 @@ export function createBankBindingForm(api: BindingApi, options: {
     state.configAsOf = Date.now();
     state.configRead = "ready";
     state.denial = null;
+    // Until B175, a bank config cannot clear a cross-channel withdrawal refusal.
     if (state.withdrawalBlock === "bankIntent" && config.unresolvedIntent === null) state.withdrawalBlock = null;
 
     const receipt = receiptReference;
@@ -193,18 +195,20 @@ export function createBankBindingForm(api: BindingApi, options: {
   }
   async function sendOtp() {
     if (!canSendOtp()) return;
-    const current = scope(); state.busy = true; state.error = ""; state.withdrawalBlock = null;
+    const current = scope(); state.busy = true; state.error = "";
     // An unknown delivery result must not invite immediate duplicate SMS sends.
     state.resendAt = Date.now() + 60000;
     try {
       const receipt = await api.sendOtp(); if (!current()) return;
+      state.withdrawalBlock = null;
       state.code = "";
       state.challengeNo = receipt.challengeNo; state.otpExpiresAt = Date.now() + receipt.expiresInSeconds * 1000;
       state.resendAt = Date.now() + receipt.retryAfterSeconds * 1000;
     } catch (error) {
       if (!current()) return;
-      state.withdrawalBlock = withdrawalBlock(error);
-      if (!state.withdrawalBlock) {
+      const block = withdrawalBlock(error);
+      if (block) state.withdrawalBlock = block;
+      else {
         state.error = error instanceof Error && /BANK_CHANGE_OTP_(COOLDOWN|DAILY_LIMIT)/.test(error.message) ? "otpRateLimited" : "otpSend";
       }
     } finally { if (current()) state.busy = false; }
@@ -219,21 +223,23 @@ export function createBankBindingForm(api: BindingApi, options: {
       } catch { state.error = "bind"; return false; }
     }
     const operation = pending, current = scope();
-    state.busy = true; state.error = ""; state.withdrawalBlock = null;
+    state.busy = true; state.error = "";
     try {
       const receipt = await api.bind({ ...operation.body }, operation.key);
       if (!current()) return false;
+      state.withdrawalBlock = null;
       rememberReceipt(receipt);
       state.phase = "uncertain";
       return true;
     } catch (error) {
       if (!current()) return false;
-      state.withdrawalBlock = withdrawalBlock(error);
-      if (!state.withdrawalBlock && isAmbiguousOutcome(error)) state.phase = "uncertain";
+      const block = withdrawalBlock(error);
+      if (block) state.withdrawalBlock = block;
+      if (!block && isAmbiguousOutcome(error)) state.phase = "uncertain";
       else {
         pending = null;
         state.phase = "details";
-        if (state.withdrawalBlock) return false;
+        if (block) return false;
         state.error = error instanceof Error && error.message === "BANK_CHANGE_OTP_INVALID" ? "otpInvalid" : "bind";
         if (state.error === "otpInvalid") state.code = "";
       }

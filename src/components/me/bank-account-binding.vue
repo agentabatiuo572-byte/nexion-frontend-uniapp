@@ -185,6 +185,7 @@ const configCoolingDown = computed(() => {
   void now.value; void state.reading;
   return Date.now() < form.configRetryNotBefore();
 });
+const pendingConfigCoolingDown = computed(() => state.phase === "uncertain" && configCoolingDown.value);
 function reloadConfig() {
   if (!configCoolingDown.value) void form.load(true);
 }
@@ -335,7 +336,7 @@ function mainAction(): BindingAction | null {
   if (screen.value === "first") return { testid: "bank-bind-continue", label: state.busy ? loading : state.phase === "uncertain" ? c.value.retryOriginal : canSubmit.value || validBankRecipient(state) ? c.value.continue : t.value.cards.formSubmitDisabled, enabled: canSubmit.value, run: submitBinding };
   return null;
 }
-defineExpose({ primaryAction });
+defineExpose({ primaryAction, pendingConfigCoolingDown });
 function cancelReview() { review.value = null; focusTestId("bank-bind-continue"); }
 useDialogA11y(computed(() => review.value !== null), ".review-sheet-root", cancelReview);
 function confirmBinding() {
