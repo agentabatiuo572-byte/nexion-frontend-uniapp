@@ -1818,10 +1818,11 @@ const switchHitStyle: CSSProperties = { minWidth: "56px", minHeight: "44px", mar
 .wd-fee__r { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; border-top: 1px solid var(--v5-border); }
 .nx-fee-offset-switch[aria-disabled="true"] { opacity: .5; }
 .wd-fee > .wd-fee__r:first-child, .wd-fee > .wd-fee__offset:first-child > .wd-fee__r, .wd-fee__r--net { border-top: 0; }
-.wd-fee__v { color: var(--v5-ink); font: 500 14px/20px var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Row values in the 10.1 行内数值 role (390: 13/18, 360: 12/16, 500), as the bank quote rows; the net is the card's 卡内主数值. */
+.wd-fee__v { color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wd-fee__v--brand { color: var(--v5-brand); }
 .wd-fee__hint { display: block; margin: -4px 0 10px; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
-.wd-fee__net { color: var(--v5-ink); font: 500 22px/28px var(--font-amount); letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wd-fee__net { color: var(--v5-ink); font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wd-fee__msg { padding: 12px 0; }
 /* The earn link sits just under the hint and keeps the next row clear of its 44px target. */
 .wd-fee__act { margin: -2px 0 12px; }
