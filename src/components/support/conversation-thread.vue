@@ -20,7 +20,7 @@
       <view v-if="$slots['history-prefix']" class="nx-conv-history-prefix" :class="{ 'nx-conv-history-prefix--measured': historyPrefixMeasured }" :style="{ height: historyPrefixMeasured ? historyPrefixHeight + 'px' : undefined }">
         <view ref="historyPrefixHost" class="nx-conv-history-content"><slot name="history-prefix" /></view>
       </view>
-      <view v-if="messages.length === 0 && emptyHint" class="nx-conv-empty">
+      <view v-if="messages.length === 0 && emptyHint" id="nx-conv-empty" class="nx-conv-empty" role="status">
         <text class="nx-conv-empty-t">{{ emptyHint }}</text>
       </view>
 
@@ -156,6 +156,7 @@
         :fixed="true"
         :placeholder="inputPlaceholder"
         :aria-label="inputLabel"
+        :aria-describedby="[inputDescribedBy, inputNotes?.length ? 'nx-conv-input-note' : ''].filter(Boolean).join(' ') || undefined"
         placeholder-class="nx-conv-input-ph"
         confirm-type="return"
         @input="onDraft"
@@ -207,6 +208,8 @@ const props = defineProps<{
   inputDisabled?: boolean;
   /** Lines shown in the field above the text while it is locked: the reason, then the kept-draft state. */
   inputNotes?: string[];
+  /** Id of a line outside the composer that says why the input is locked (the empty body's status). */
+  inputDescribedBy?: string;
   /** 输入框的**名称**(稳定),与 inputPlaceholder(提示,随可用性变)分开。
       见 lib/a11y-field-label.ts 的契约:placeholder 在输入后就消失,不是稳定的名称,
       名称不能跟着提示走。 */

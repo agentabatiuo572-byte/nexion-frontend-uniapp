@@ -57,6 +57,7 @@
 	      :input-label="inputLabel"
 	      :input-disabled="humanReplyReadBlock !== null || !supportSessionReady || (!cid && !startType)"
 	      :input-notes="inputNotes"
+	      :input-described-by="inputDisabledByBody ? 'nx-conv-empty' : undefined"
 	      :send-label="t.conversations.send"
       :status-labels="t.conversations.delivery"
       :send-success-revision="sendSuccessRevision"
@@ -192,10 +193,10 @@ const attachmentPolicyCurrent = ref(false);
 const attachmentRetryable = ref(false);
 const attachmentDenial = ref<GeoPolicyErrorKind | "unknown" | null>(null);
 const attachmentRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/app/support/attachments/policy") ?? 0;
+// The short form: inside the support chat 「请联系客服」 would point at the chat itself.
 function readDenialLabel(denial: GeoPolicyErrorKind | "unknown" | null | undefined) {
-  if (denial === "unknown") return t.value.rewards.readDenied;
-  if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
-  return denial ? t.value.geoPolicy[denial] : "";
+  if (denial === "unknown") return t.value.rewards.readDeniedShort;
+  return denial ? t.value.geoPolicyShort[denial] : "";
 }
 const attachmentDenialLabel = computed(() => readDenialLabel(attachmentDenial.value));
 let attachmentPolicyGeneration = 0;
@@ -850,7 +851,6 @@ const writableConversationNo = computed(() => {
 const transferredSessionNotice = computed(() => writableConversationNo.value
   ? t.value.conversations.sessionTransferredOpenCurrent : t.value.conversations.sessionTransferred);
 const humanReadDenial = computed(() => cid.value ? convStore.detailDenials[cid.value] : convStore.categoryDenial);
-const humanReadDenialMessage = computed(() => readDenialLabel(humanReadDenial.value));
 const humanReplyReadBlock = computed(() => {
   if (humanReadDenial.value) return { kind: "denied" as const, denial: humanReadDenial.value };
   if (cid.value ? !awaitingHumanDetail.value : !startType.value || convStore.categoryAvailabilityStatus === "ready") return null;
@@ -922,6 +922,9 @@ const headerRole = computed(() => {
   // The refusal's sentence is said by the locked input (inputNotes); the capsule holds only its short state, as a
   // read-only session's 「已断开」 (05 §5.1).
   if (humanReadDenial.value) return humanReadDenial.value === "unknown" ? t.value.rewards.readDeniedShort : t.value.geoPolicyShort[humanReadDenial.value];
+  // While the empty body says 「正在恢复连接…」, that line is the state; the capsule adds no sentence of its own, as long as
+  // it has a name to show (an empty capsule would read as broken).
+  if (connectingInBody.value && headerName.value) return "";
   if (humanDetailInterrupted.value && awaitingHumanDetail.value) return t.value.conversations.loadError;
   if (!supportSessionReady.value || awaitingHumanDetail.value) return t.value.conversations.connecting;
   if (advisorApplies.value && convStore.advisorError) return "";
@@ -976,14 +979,20 @@ const emptyHint = computed(() => {
   return humanType.value === "advisor" ? t.value.conversations.listEmptyAdvisor : t.value.conversations.listEmptySupport;
 });
 
-// Why replying is locked, in the input itself (03 §3.1 禁用 + 原因): a refusal says the refusal, a failed or rate-limited read
-// says it resumes on its own (both recover automatically, see useAutoRecovery below), and a kept draft says so on a second
-// line. A read still loading only locks the input for that moment, with no line (03 §3.1 临时互斥).
+// The empty body's 「正在恢复连接…」 is the one line for a conversation still being read or recovering after a failed read:
+// the capsule says nothing more and the locked input points at it (aria-describedby) instead of saying it again.
+const connectingInBody = computed(() => threadMessages.value.length === 0 && emptyHint.value === t.value.conversations.connecting);
+const inputDisabledByBody = computed(() => humanReplyReadBlock.value !== null && humanReplyReadBlock.value.kind !== "denied" && connectingInBody.value);
+// Why replying is locked, in the input itself (03 §3.1 禁用 + 原因), unless the body already says it. A refusal in the
+// support chat says only that sending is unavailable: the capsule holds its short state, and 「请联系客服」 would point at
+// this very chat. A failed or rate-limited read the body does not cover says it resumes on its own (useAutoRecovery below).
+// A kept draft says so on its own line. A read still loading only locks the input for that moment (03 §3.1 临时互斥).
 const inputNotes = computed(() => {
   const block = humanReplyReadBlock.value;
   if (!block || block.kind === "loading") return [];
-  const reason = block.kind === "denied" ? humanReadDenialMessage.value : t.value.conversations.replyPaused;
-  return draftText.value.trim() ? [reason, t.value.conversations.draftKept] : [reason];
+  const reason = block.kind === "denied" ? t.value.conversations.sendUnavailable
+    : connectingInBody.value ? "" : t.value.conversations.replyPaused;
+  return [reason, draftText.value.trim() ? t.value.conversations.draftKept : ""].filter(Boolean);
 });
 // A refusal disables the input under the user's caret: focus that sat in the composer (or fell to the page root) moves to
 // the line that says why instead of being lost (03 §3.5), as on the notifications and service lists.
