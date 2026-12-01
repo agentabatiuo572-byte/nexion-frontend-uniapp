@@ -2,15 +2,25 @@
   <view class="bank-binding" data-testid="bank-account-binding">
     <SubPageHeader back="/pages/me/me" :title="headerTitle" :back-action="headerBack" />
     <view class="binding-body">
-      <text v-if="screen === 'loading'" class="hint" role="status">{{ t.bankWithdrawal.loading }}</text>
-      <!-- Binding is not offered for this account: the result stays on the page with no button (03 §3.4, §3.5.2). -->
-      <view v-if="screen !== 'load-failed' && bindingNotice" class="notice-line" role="status" data-testid="bank-binding-unavailable"><svg class="notice-line__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg><text>{{ bindingNotice }}</text></view>
+      <!-- First config read (03 §3.4): still blocks where the bound account overview lands (card, rules title, rules), no shimmer. -->
+      <view v-if="screen === 'loading'" class="first-read" role="status" aria-busy="true" data-testid="bank-binding-first-read">
+        <text class="vh">{{ t.bankWithdrawal.loading }}</text>
+        <view class="first-read__card" aria-hidden="true">
+          <view class="first-read__top"><view class="first-read__dot" /><view class="first-read__bar first-read__bar--name" /><view class="first-read__bar first-read__bar--tag" /></view>
+          <view class="first-read__bot"><view class="first-read__bar first-read__bar--label" /><view class="first-read__bar first-read__bar--no" /><view class="first-read__bar first-read__bar--eff" /></view>
+        </view>
+        <view class="first-read__bar first-read__bar--sec" aria-hidden="true" />
+        <view class="first-read__rules" aria-hidden="true"><view v-for="n in 4" :key="n" class="first-read__rule"><view class="first-read__num" /><view class="first-read__bar first-read__bar--rule" /></view></view>
+      </view>
+      <!-- A result for the page: binding not offered, the read denied (03 §3.4, R4), or the change blocked by a withdrawal that
+           has not finished; a blocked bottom-bar action points its screen-reader description here (03 §3.1). -->
+      <view v-if="screen !== 'load-failed' && bindingNotice" id="bank-binding-result" class="notice-line" role="status" data-testid="bank-binding-unavailable"><svg class="notice-line__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg><text>{{ bindingNotice }}</text></view>
       <view v-if="screen !== 'overview' && withdrawalBlock" class="link-row" role="link" tabindex="0" @click="viewWithdrawalProgress" @keydown.enter.prevent="viewWithdrawalProgress"><text>{{ c.viewWithdrawal }}</text><NxIcon name="chevron-right" /></view>
       <!-- The result of the user's own binding is not known yet: the status stays while it is checked, never as a failure (03 §3.5.2). -->
       <text v-if="state.phase === 'uncertain'" class="hint" role="status" data-testid="bank-binding-unknown">{{ state.hasReceipt ? c.confirming : c.unknown }}</text>
 
-      <!-- Nothing to show: one result in the middle of the page and its only 重新加载, dimmed while a Retry-After runs with a neutral reason under it (03 §3.1, §3.4, §3.5.2). -->
-      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page :title="bindingNotice || c.loadError" :cta-label="t.ui.reload" :cta-disabled="configCoolingDown" :cta-note="configCoolingDown ? t.exchange.remoteUnavailableToast : undefined" :cta-busy="state.reading" @cta="reloadConfig" />
+      <!-- Nothing to show: one result in the middle of the page and its only 重新加载, dimmed while a Retry-After runs with a short reason under it (03 §3.1, §3.4, §3.5.2). -->
+      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page :title="bindingNotice || c.loadError" :cta-label="t.ui.reload" :cta-disabled="configCoolingDown" :cta-note="configCoolingDown ? c.reloadLater : undefined" :cta-busy="state.reading" @cta="reloadConfig" />
 
       <!-- Saved: first binding or a completed change. -->
       <view v-if="screen === 'saved'" class="binding-done">
@@ -34,7 +44,7 @@
           <view class="bcard__top">
             <view class="bcard__bk" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V10M19 21V10M9 21v-7M15 21v-7M12 3 3 8h18z" /></svg></view>
             <text class="bcard__nm">{{ t.bankWithdrawal.recipientSubtitle }}</text>
-            <text class="bcard__tag" :class="{ warn: accountNotice !== 'ready' }">{{ accountNotice === 'ready' ? c.statusReady : c.statusUnavailable }}</text>
+            <NxTag class="bcard__tag" :tone="accountNotice === 'ready' ? 'success' : 'warning'" :label="accountNotice === 'ready' ? c.statusReady : c.statusUnavailable" data-testid="bank-binding-tag" />
           </view>
           <view class="bcard__bot">
             <text class="bcard__lb">{{ c.accountLabel }}</text>
@@ -42,9 +52,10 @@
             <text class="bcard__eff">{{ t.bankWithdrawal.effective }} {{ displayDate(state.config.beneficiary.effectiveAt) }}</text>
           </view>
         </view>
-        <text v-if="accountNotice !== 'ready'" class="hint warn-text" data-testid="bank-binding-status">{{ accountStatus }}</text>
+        <view v-if="accountNotice !== 'ready'" class="notice-line" data-testid="bank-binding-status"><svg class="notice-line__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg><text>{{ accountStatus }}</text></view>
+        <!-- The change is blocked by a withdrawal that has not finished: the result under the account it locks, with its exit (03 §3.4). -->
         <template v-if="withdrawalBlock">
-          <text class="hint">{{ c.lockedReason }}</text>
+          <view id="bank-binding-locked" class="notice-line" role="status" data-testid="bank-binding-locked"><svg class="notice-line__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg><text>{{ c.lockedReason }}</text></view>
           <view class="link-row" role="link" tabindex="0" @click="viewWithdrawalProgress" @keydown.enter.prevent="viewWithdrawalProgress"><text>{{ c.viewWithdrawal }}</text><NxIcon name="chevron-right" /></view>
         </template>
         <text class="sec-title">{{ copy.bankRules }}</text>
@@ -68,7 +79,7 @@
           <view class="field-row">
             <text class="field-label">{{ t.bankWithdrawal.code }}</text>
             <input v-model="state.code" class="field mono" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" :disabled="fieldsDisabled" :placeholder="c.otpPlaceholder" placeholder-style="color: var(--v5-ink-4)" :aria-label="`${t.bankWithdrawal.code} · ${c.required}`" aria-required="true" data-testid="bank-otp" />
-            <view class="otp-send nx-frosted-button" role="button" tabindex="0" data-testid="bank-send-otp" :aria-disabled="!canSendOtp" @click="sendOtp" @keydown.enter.prevent="sendOtp" @keydown.space.prevent="sendOtp"><text>{{ resendSeconds > 0 ? c.otpResendIn.replace('{s}', String(resendSeconds)) : t.bankWithdrawal.sendCode }}</text></view>
+            <view class="otp-send nx-frosted-button" role="button" tabindex="0" data-testid="bank-send-otp" :aria-disabled="!canSendOtp" :aria-describedby="canSendOtp ? undefined : blockReasonId" @click="sendOtp" @keydown.enter.prevent="sendOtp" @keydown.space.prevent="sendOtp"><text>{{ resendSeconds > 0 ? c.otpResendIn.replace('{s}', String(resendSeconds)) : t.bankWithdrawal.sendCode }}</text></view>
           </view>
         </view>
         <text v-if="state.challengeNo" class="hint" role="status" data-testid="bank-otp-status">{{ state.otpExpiresAt > now ? c.otpSentValid.replace('{m}', String(otpMinutesLeft)) : c.otpExpired }}</text>
@@ -89,7 +100,7 @@
         <text v-if="screen === 'details'" class="vh" data-testid="bank-account-routed-notice">{{ c.accountRoutedNotice }}</text>
         <view v-else class="first-head">
           <view class="first-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h18" /><path d="M5 10v8" /><path d="M9.5 10v8" /><path d="M14.5 10v8" /><path d="M19 10v8" /><path d="M3 21h18" /><path d="m12 3 9 5H3z" /></svg></view>
-          <text class="first-title">{{ c.firstTitle }}</text>
+          <text class="first-title" role="heading" aria-level="2">{{ c.firstTitle }}</text>
           <text class="hint">{{ t.bankWithdrawal.recipientSubtitle }}</text>
         </view>
         <view class="field-block">
@@ -220,19 +231,29 @@ const withdrawalBlock = computed(() => {
   if (state.configRead !== "ready") return null;
   return state.withdrawalBlock ?? (state.config?.unresolvedIntent ? "bankIntent" : null);
 });
+// A result for the page (03 §3.4): a denied read (R4), a change blocked by a withdrawal (the overview shows it under the card),
+// or binding not offered. An unconfirmed or cooling-down read is not one: it is the blocked action's reason (actionReason).
 const bindingNotice = computed(() => {
   if (state.configRead === "denied") {
     return state.denial ? t.value.geoPolicy[state.denial] : t.value.rewards.readDenied;
   }
-  if (state.configRead === "rateLimited") return screen.value === "load-failed" ? c.value.loadError : t.value.exchange.remoteUnavailableToast;
-  if (state.configRead === "temporary" || state.configRead === "failed") return c.value.loadError;
   if (withdrawalBlock.value && screen.value !== "overview") return c.value.lockedReason;
   if (state.config && !directBankBindingAvailable(state.config)) {
     return state.config.bankRoutingVerified ? c.value.unsupported : c.value.routingUnverified;
   }
-  if (state.config && state.config.unresolvedIntent === undefined) return c.value.loadError;
   return "";
 });
+// Which confirmation the blocked main action is missing (R2/R3 exception): the configuration read, or whether a withdrawal is
+// still open. Keyed on the read state, not on a disabled button, so a re-read or a submit in flight adds no line (03 §3.1).
+const actionReason = computed(() => {
+  if (state.configRead === "temporary" || state.configRead === "rateLimited" || state.configRead === "failed") return c.value.configUnconfirmed;
+  if (state.configRead === "ready" && state.config && state.config.unresolvedIntent === undefined) return c.value.intentUnknown;
+  return "";
+});
+// The element that says why the binding actions are blocked, for their screen-reader description (03 §3.1).
+const blockReasonId = computed(() => actionReason.value ? "bank-action-reason"
+  : screen.value === "overview" && withdrawalBlock.value ? "bank-binding-locked"
+  : bindingNotice.value ? "bank-binding-result" : undefined);
 const accountNotice = computed(() => state.config?.beneficiary ? bankAccountNotice(state.config.beneficiary) : "ready");
 const accountStatus = computed(() => state.config?.beneficiary ? t.value.bankWithdrawal.accountStatus[accountNotice.value] : "");
 const headerTitle = computed(() => screen.value === "details" || screen.value === "verify" || (screen.value === "saved" && savedAfterChange.value)
@@ -285,22 +306,29 @@ async function submit(accountRoutingConfirmed = false) {
 const groupedAccount = computed(() => state.account.replace(/\s+/g, "").replace(/(.{4})(?=.)/g, "$1 "));
 function dots(masked: string): string { return masked.replace(/^[*•]+/, "•••• "); }
 // Each screen's main action, rendered by the page in its fixed bottom bar (DS-30); same test ids as before.
-type BindingAction = { testid: string; label: string; enabled: boolean; run: () => void };
+// note: the blocked action's reason, shown above it in the tray (03 §3.1 bottom bar, 04 §4.0); describedBy: where its reason is.
+type BindingAction = { testid: string; label: string; enabled: boolean; run: () => void; note?: string; describedBy?: string };
 const primaryAction = computed<BindingAction | null>(() => {
+  const action = mainAction();
+  if (!action || action.enabled) return action;
+  return { ...action, note: actionReason.value || undefined, describedBy: blockReasonId.value };
+});
+function mainAction(): BindingAction | null {
   if (state.phase === "uncertain" && state.hasReceipt) return null;
   const loading = t.value.bankWithdrawal.loading;
   if (screen.value === "overview" && state.config?.beneficiary) {
     if (!directBankBindingAvailable(state.config)) return null;
-    const enabled = form.canStartBinding();
-    return { testid: "bank-change", label: enabled ? c.value.changeAccount : c.value.locked, enabled, run: startChange };
+    // 暂不可变更账户 only for a withdrawal block; any other wait keeps the action's name, greyed, with its reason (03 §3.4).
+    return { testid: "bank-change", label: withdrawalBlock.value ? c.value.locked : c.value.changeAccount, enabled: form.canStartBinding(), run: startChange };
   }
-  if (screen.value === "details") return { testid: "bank-change-next", label: canGoNext.value ? c.value.next : t.value.cards.formSubmitDisabled, enabled: canGoNext.value, run: goVerify };
+  // 填写完整信息 only while the details are incomplete; a complete form blocked by its read keeps the action's name.
+  if (screen.value === "details") return { testid: "bank-change-next", label: validBankRecipient(state) ? c.value.next : t.value.cards.formSubmitDisabled, enabled: canGoNext.value, run: goVerify };
   if (screen.value === "verify") return { testid: "bank-bind-continue", label: state.busy ? loading : state.phase === "uncertain" ? c.value.retryOriginal : c.value.confirmChange, enabled: canSubmit.value, run: submitChange };
   // Binding is not offered: the page states it and there is nothing to submit (03 §3.4).
   if (screen.value === "first" && state.phase !== "uncertain" && state.config && !directBankBindingAvailable(state.config)) return null;
-  if (screen.value === "first") return { testid: "bank-bind-continue", label: state.busy ? loading : state.phase === "uncertain" ? c.value.retryOriginal : canSubmit.value ? c.value.continue : t.value.cards.formSubmitDisabled, enabled: canSubmit.value, run: submitBinding };
+  if (screen.value === "first") return { testid: "bank-bind-continue", label: state.busy ? loading : state.phase === "uncertain" ? c.value.retryOriginal : canSubmit.value || validBankRecipient(state) ? c.value.continue : t.value.cards.formSubmitDisabled, enabled: canSubmit.value, run: submitBinding };
   return null;
-});
+}
 defineExpose({ primaryAction });
 function cancelReview() { review.value = null; focusTestId("bank-bind-continue"); }
 useDialogA11y(computed(() => review.value !== null), ".review-sheet-root", cancelReview);
@@ -371,7 +399,8 @@ function viewWithdrawalProgress() {
 .rules-title { font: 500 13px/18px var(--font-v5); color: var(--v5-ink); margin-bottom: 4px; }
 .rule { padding-left: 14px; position: relative; }
 .rule::before { content: "•"; position: absolute; left: 2px; }
-.link-row { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 4px; color: var(--v5-ink-3); font: 500 13px/18px var(--font-v5); }
+/* Text link to the next layer (03 §3.9): text-link role, secondary ink, trailing chevron. */
+.link-row { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 4px; color: var(--v5-ink-3); font: var(--ui-type-text-link-weight) var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); }
 /* Steps and sections */
 .steps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .step { padding-top: 9px; border-top: 3px solid var(--v5-surface-3); color: var(--v5-ink-3); font: 500 12px/16px var(--font-v5); }
@@ -460,19 +489,21 @@ function viewWithdrawalProgress() {
 .bcard__top { position: relative; display: flex; align-items: center; gap: 10px; }
 .bcard__bk { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: rgba(255,255,255,.10); box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }
 .bcard__nm { flex: 1; min-width: 0; overflow-wrap: break-word; color: color-mix(in srgb, white 72%, transparent); font: 400 13px/18px var(--font-v5); }
-.bcard__tag { flex: none; display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: var(--v5-radius-full); background: color-mix(in srgb, var(--bcard-ok) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bcard-ok) 24%, transparent); color: var(--bcard-ok); font: 500 12px/16px var(--font-v5); }
-.bcard__tag.warn { background: color-mix(in srgb, var(--bcard-warn) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bcard-warn) 24%, transparent); color: var(--bcard-warn); }
+/* The card's NxTag (03 §3.8) in the card-face colours, not the theme's (04.4): available green, otherwise amber; 14% fill,
+   24% ring. Size, padding and type stay NxTag's. */
+.bcard .bcard__tag { --bcard-tag: var(--bcard-ok); background: color-mix(in srgb, var(--bcard-tag) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bcard-tag) 24%, transparent); color: var(--bcard-tag); }
+.bcard .bcard__tag.nx-tag--warning { --bcard-tag: var(--bcard-warn); }
 .bcard__bot { position: relative; display: flex; flex-direction: column; margin-top: auto; }
 .bcard__lb { position: relative; display: block; padding-top: 2px; color: color-mix(in srgb, white 55%, transparent); font: 400 12px/16px var(--font-v5); }
 .bcard__no { position: relative; display: block; margin-top: 4px; font: 500 26px/32px var(--font-metric); letter-spacing: .08em; text-shadow: 0 1px 0 rgba(0,0,0,.45); }
 .bcard__eff { display: block; margin-top: 6px; color: color-mix(in srgb, white 55%, transparent); font: 400 12px/16px var(--font-metric); }
 .bcard__ho { position: relative; display: block; margin-top: 6px; color: color-mix(in srgb, white 72%, transparent); font: 500 13px/18px var(--font-v5); letter-spacing: .06em; }
-.sec-title { display: block; margin: 16px 4px -4px; color: var(--v5-ink); font: 600 17px/24px var(--font-v5); }
+.sec-title { display: block; margin: 16px 4px -4px; color: var(--v5-ink); font: var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); }
 .rules-card { padding: 4px 16px; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
 .rule-item { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; }
 .rule-item + .rule-item { border-top: 1px solid var(--v5-border); }
 .rule-num { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-top: -1px; border-radius: 50%; background: var(--v5-brand-soft); color: var(--v5-brand); font: 500 12px/1 var(--font-metric); }
-.rule-text { color: var(--v5-ink-2); font: 400 13px/20px var(--font-v5); }
+.rule-text { color: var(--v5-ink-2); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .steps2 { display: flex; align-items: center; gap: 10px; margin: -4px 4px 0; }
 .steps2__on { display: inline-flex; align-items: center; gap: 8px; color: var(--v5-brand); font: 500 13px/18px var(--font-v5); }
 .steps2__i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--v5-brand); color: var(--v5-on-brand); font: 500 var(--ui-type-meta)/1 var(--font-metric); }
@@ -486,5 +517,23 @@ function viewWithdrawalProgress() {
 .field-block .field-row > .field { display: flex; align-items: center; min-height: 52px; height: 52px; padding: 0 14px; border-radius: 14px; background: color-mix(in srgb, var(--v5-ink) 4%, transparent); box-shadow: inset 0 2px 8px rgba(0,0,0,.45), inset 0 0 0 1px var(--v5-border); font: 500 16px/24px var(--font-v5); }
 [data-theme="light"] .field-block .field-row > .field { box-shadow: inset 0 1px 4px rgba(20,16,8,.10), inset 0 0 0 1px var(--v5-border); }
 .field-block .field-row > .field.mono { font-family: var(--font-metric); letter-spacing: .04em; }
+/* First config read (03 §3.4): still blocks at the bound overview's sizes (card 208, rules title, four rules), no shimmer. */
+.first-read { display: flex; flex-direction: column; }
+.first-read__card { display: flex; flex-direction: column; justify-content: space-between; height: 208px; padding: 20px; box-sizing: border-box; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
+.first-read__top, .first-read__bot { display: flex; align-items: center; gap: 10px; }
+.first-read__bot { flex-direction: column; align-items: flex-start; gap: 8px; }
+.first-read__dot { flex: none; width: 36px; height: 36px; border-radius: 50%; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
+.first-read__bar { height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
+.first-read__bar--name { width: 40%; }
+.first-read__bar--tag { width: 56px; height: 24px; margin-left: auto; border-radius: 999px; }
+.first-read__bar--label { width: 24%; }
+.first-read__bar--no { width: 62%; height: 28px; border-radius: 8px; }
+.first-read__bar--eff { width: 44%; }
+.first-read__bar--sec { width: 32%; height: 18px; margin: 34px 4px 0; border-radius: 8px; }
+.first-read__rules { margin-top: 15px; padding: 4px 16px; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
+.first-read__rule { display: flex; align-items: center; gap: 12px; height: 64px; }
+.first-read__rule + .first-read__rule { border-top: 1px solid var(--v5-border); }
+.first-read__num { flex: none; width: 24px; height: 24px; border-radius: 50%; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
+.first-read__bar--rule { flex: 1; max-width: 72%; }
 @media (prefers-reduced-motion: reduce) { .bcard::after { animation: none; opacity: 0; } }
 </style>
