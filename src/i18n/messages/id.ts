@@ -4851,7 +4851,7 @@ export const id: Messages = {
   },
   directReferral: {
     purchaseUnconfigured: "Aturan hadiah gagal dimuat. Catatan sebelumnya tetap bisa dilihat.",
-    updateHint: "Aturan hadiah telah berubah. Pasang versi terbaru, lalu buka lagi halaman ini.",
+    updateHint: "Versi halaman ini sudah lama. Muat ulang untuk melihatnya.",
     updateRequired: "Muat ulang halaman untuk melanjutkan",
     networkRule: "Hadiah pembelian tim mengikuti pembayaran aktual.",
     originalPurchaseRule: "Hadiah pembelian teman dan tim dibayarkan sesuai aturan saat ini.",

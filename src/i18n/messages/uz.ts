@@ -4851,7 +4851,7 @@ export const uz: Messages = {
   },
   directReferral: {
     purchaseUnconfigured: "Mukofot qoidalari yuklanmadi. Oldingi yozuvlarni koʻrish mumkin.",
-    updateHint: "Mukofot qoidalari oʻzgardi. Eng soʻnggi versiyadan foydalanib, sahifani qayta oching.",
+    updateHint: "Sahifa versiyasi eskirgan. Koʻrish uchun sahifani yangilang.",
     updateRequired: "Davom etish uchun sahifani yangilang",
     networkRule: "Jamoa xaridi mukofotlari haqiqiy toʻlov boʻyicha.",
     originalPurchaseRule: "Doʻst va jamoa xaridi mukofotlari amaldagi qoidalar boʻyicha toʻlanadi.",

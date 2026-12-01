@@ -4459,7 +4459,7 @@ timeHoursAgo: "{n}小时前",
 
   directReferral: {
     purchaseUnconfigured: "奖励规则暂时无法加载，历史记录可正常查看。",
-    updateHint: "奖励规则已更新，请使用最新版本后重新打开此页。",
+    updateHint: "当前页面版本较旧，刷新后即可查看。",
     updateRequired: "请刷新页面后查看",
     networkRule: "团队购买奖励以实际发放为准。",
     originalPurchaseRule: "好友购买和团队购买奖励按当前规则发放。",

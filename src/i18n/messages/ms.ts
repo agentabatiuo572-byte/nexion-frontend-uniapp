@@ -4851,7 +4851,7 @@ export const ms: Messages = {
   },
   directReferral: {
     purchaseUnconfigured: "Peraturan ganjaran gagal dimuatkan. Rekod lalu masih tersedia.",
-    updateHint: "Peraturan ganjaran telah berubah. Pasang versi terkini dan buka semula halaman ini.",
+    updateHint: "Versi halaman ini sudah lama. Muat semula untuk melihatnya.",
     updateRequired: "Muat semula halaman untuk meneruskan",
     networkRule: "Ganjaran pembelian pasukan tertakluk kepada pembayaran sebenar.",
     originalPurchaseRule: "Ganjaran pembelian rakan dan pasukan dibayar mengikut peraturan semasa.",

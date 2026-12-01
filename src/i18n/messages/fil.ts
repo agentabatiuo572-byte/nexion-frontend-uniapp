@@ -4851,7 +4851,7 @@ export const fil: Messages = {
   },
   directReferral: {
     purchaseUnconfigured: "Hindi ma-load ang patakaran sa reward. Makikita pa rin ang mga dating record.",
-    updateHint: "Nagbago ang patakaran sa reward. I-install ang pinakabagong bersyon at buksan ulit ang page na ito.",
+    updateHint: "Luma na ang bersyon ng page na ito. I-refresh para makita ito.",
     updateRequired: "I-refresh ang page para magpatuloy",
     networkRule: "Ang reward sa pagbili ng team ay batay sa aktuwal na payout.",
     originalPurchaseRule: "Ibinibigay ang reward sa pagbili ng kaibigan at ng team ayon sa kasalukuyang patakaran.",

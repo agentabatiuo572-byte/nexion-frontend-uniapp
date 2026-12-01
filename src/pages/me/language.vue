@@ -100,9 +100,10 @@ function goAccount() {
 // Intro caption — header already provides the 24px breathing (no top margin).
 const introStyle: CSSProperties = {
   marginBottom: "14px",
-  fontSize: "var(--ui-type-list-subtitle)",
+  fontSize: "var(--ui-type-description)",
+  lineHeight: "var(--ui-type-description-lh)",
+  fontWeight: "var(--ui-type-description-weight)",
   color: "var(--v5-ink-3)",
-  lineHeight: 1.6,
 };
 // Transparent hairline group — border-top opens the group, rows carry dividers
 // (first row = no top border); the active row keeps its brand selection tint.

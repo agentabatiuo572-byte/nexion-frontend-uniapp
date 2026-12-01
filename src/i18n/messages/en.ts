@@ -4527,7 +4527,7 @@ timeHoursAgo: "{n}h ago",
 
   directReferral: {
     purchaseUnconfigured: "Reward rules could not load. Past records are still available.",
-    updateHint: "Reward rules have changed. Install the latest version and reopen this page.",
+    updateHint: "This version of the page is out of date. Refresh to view it.",
     updateRequired: "Refresh the page to continue",
     networkRule: "Team purchase rewards are subject to actual payout.",
     originalPurchaseRule: "Friend and team purchase rewards are paid under the current rules.",
