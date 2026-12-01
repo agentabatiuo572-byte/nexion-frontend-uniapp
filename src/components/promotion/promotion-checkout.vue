@@ -180,6 +180,7 @@ import NxSheet from '@/components/ui/nx-sheet.vue';
 import CheckoutPaymentSheet from '@/components/checkout/CheckoutPaymentSheet.vue';
 import CheckoutResult from '@/components/checkout/CheckoutResult.vue';
 import EmptyState from '@/components/empty-state.vue';
+import { landFocusOnPage } from '@/composables/use-dialog-a11y';
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
 import { computed,inject,nextTick,ref,shallowRef,watch,onMounted,onBeforeUnmount } from 'vue';
 import { capacityOrderLine, capacityRecoveryNotice, checkoutCapacityUnreadableTargetKey, checkoutKeepResumeKey, describeCapacityOriginal, type CheckoutCapacityRecovery, type CheckoutKeepResume } from '@/components/checkout/checkout-keep-resume';
@@ -1222,8 +1223,17 @@ watch(() => orders.remoteListDenial, denial => {
 }, { immediate: true, flush: "sync" });
 // The refusal replaces the checkout (as the order list, I02): focus that sat on a control it removed or disabled, or already
 // on the page body, moves to the refused result (03 §3.5 焦点); focus on a control still there and usable, or in a dialog, stays.
+// Once a read clears the refusal, focus that sat in the refused result (its 重新加载) goes with it: it lands on the restored
+// checkout's title, or its bottom-bar action, when that has drawn (03 §3.4 成功, §3.5). Focus the user moved elsewhere stays.
 watch(() => !confirmedPaidReceipt.value && originalReadDenied.value, (shown, was) => {
-  if (!shown || was || typeof document === "undefined") return;
+  if (typeof document === "undefined") return;
+  if (!shown && was) {
+    const result = document.getElementById("promotion-denied-result")?.closest(".nx-empty");
+    if (result?.contains(document.activeElement)) landFocusOnPage(() => current() && visible.value && !originalReadDenied.value
+      && !deniedReloadBusy.value && !loading.value);
+    return;
+  }
+  if (!shown || was) return;
   const focused = document.activeElement;
   let tries = 0;
   const land = () => {
