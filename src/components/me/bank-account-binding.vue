@@ -26,7 +26,9 @@
       <text v-else-if="pendingConfigCoolingDown && state.hasReceipt" class="hint" role="status" data-testid="bank-binding-paused">{{ c.confirmPaused }}</text>
 
       <!-- Nothing to show: one result in the middle of the page and its only 重新加载, dimmed while a Retry-After runs with a short reason under it (03 §3.1, §3.4, §3.5.2). -->
-      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page :title="bindingNotice || c.loadError" :cta-label="t.ui.reload" :cta-disabled="configCoolingDown" :cta-note="configCoolingDown ? c.reloadLater : undefined" :cta-busy="state.reading" @cta="reloadConfig" />
+      <!-- A denied read keeps its result through a Retry-After on the one permitted re-read: no cooldown line, the dimmed
+           重新加载 is described by the result above it (PLAN R4′, 03 §3.1). -->
+      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page title-id="bank-binding-result" :title="bindingNotice || c.loadError" :cta-label="t.ui.reload" :cta-disabled="configCoolingDown" :cta-note="configCoolingDown && state.configRead !== 'denied' ? c.reloadLater : undefined" :cta-busy="state.reading" @cta="reloadConfig" />
 
       <!-- Saved: first binding or a completed change. -->
       <view v-if="screen === 'saved'" class="binding-done">
@@ -175,7 +177,7 @@ import { useFinanceReviewCopy } from "@/lib/finance-review-copy";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import EmptyState from "@/components/empty-state.vue";
 import { toast } from "@/store/ui";
-import { useDialogA11y } from "@/composables/use-dialog-a11y";
+import { landFocusOnPage, useDialogA11y } from "@/composables/use-dialog-a11y";
 
 const props = defineProps<{ active: boolean; returnTo: string }>();
 const t = useT(), c = computed(() => t.value.bankBinding), app = useApp();
@@ -335,8 +337,12 @@ type BindingAction = { testid: string; label: string; enabled: boolean; run: () 
 const primaryAction = computed<BindingAction | null>(() => {
   const action = mainAction();
   if (!action || action.enabled) return action;
-  const describedBy = [actionReason.value ? "bank-action-reason" : "", resultId.value ?? ""].filter(Boolean).join(" ") || undefined;
-  return { ...action, note: actionReason.value || undefined, describedBy };
+  // Change step 2 with nothing else in the way waits only on the SMS code: that next step is the grey 确认更换's reason
+  // (03 §3.1). Not while a re-read or the submit runs (canStartBinding is false then).
+  const otpPending = screen.value === "verify" && state.phase === "details" && form.canStartBinding() && !form.canContinue();
+  const note = actionReason.value || (otpPending ? c.value.otpRequired : "");
+  const describedBy = [note ? "bank-action-reason" : "", resultId.value ?? ""].filter(Boolean).join(" ") || undefined;
+  return { ...action, note: note || undefined, describedBy };
 });
 function mainAction(): BindingAction | null {
   if (state.phase === "uncertain" && state.hasReceipt) return null;
@@ -367,6 +373,19 @@ function confirmBinding() {
   void submit(true);
 }
 watch(() => state.configRead, read => { if (read === "denied") review.value = null; });
+// A denied read withdraws the card and its change action from the bottom bar (R4). Focus that sat on a withdrawn control
+// lands on the page's result instead of <body> (03 §3.5). Taken before the redraw, since the bar belongs to the page; a
+// dialog hands its own focus back (useDialogA11y), and focus that has moved on is left alone.
+watch(() => state.configRead === "denied", denied => {
+  if (!denied || typeof document === "undefined") return;
+  const held = document.activeElement;
+  if (!held || held === document.body || held.closest("[aria-modal='true']")) return;
+  void nextTick(() => {
+    if (held.isConnected || document.hidden || (document.activeElement && document.activeElement !== document.body)) return;
+    const result = document.querySelector<HTMLElement>("#bank-binding-result");
+    if (result) result.focus(); else landFocusOnPage();
+  });
+}, { flush: "sync" });
 // A re-read that no longer allows a first binding (routing not verified, or an account is now bound) voids the open review:
 // close it and put focus on the page's visible result, the result line or the bound account (03 §3.5).
 watch(() => review.value !== null && state.configRead === "ready" && !!state.config

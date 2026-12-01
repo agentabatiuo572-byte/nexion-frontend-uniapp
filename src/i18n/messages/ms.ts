@@ -440,6 +440,7 @@ export const ms: Messages = {
     goWithdraw: "Keluarkan",
     firstTitle: "Tambah akaun penerima",
     firstNoSms: "Pemautan pertama tidak memerlukan SMS.",
+    otpRequired: "Selesaikan pengesahan SMS dahulu.",
   },
   bankWithdrawal: {
     recipientTitle: "Akaun penerima",

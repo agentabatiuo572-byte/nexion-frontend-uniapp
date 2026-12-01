@@ -11,7 +11,7 @@
 <template>
   <view class="nx-empty" :class="{ 'nx-empty--page': page }" :style="rootStyle">
     <view class="nx-empty__art" :style="artStyle"><NxEmptyArt :kind="kind" /></view>
-    <text class="nx-empty__title" :style="titleStyle">{{ title }}</text>
+    <text class="nx-empty__title" :id="titleId" :tabindex="titleId ? -1 : undefined" :style="titleStyle">{{ title }}</text>
     <text v-if="desc" class="nx-empty__desc" :style="descStyle">{{ desc }}</text>
     <!-- 03 §3.1: a return is neutral glass L at full width, any other entry neutral glass M (the shared NxButton). -->
     <NxButton
@@ -23,7 +23,7 @@
       :disabled="ctaDisabled"
       :busy="ctaBusy"
       :style="ctaStyle"
-      :aria-describedby="ctaNote ? noteId : undefined"
+      :aria-describedby="ctaDescribedBy"
       @click="emit('cta')"
     />
     <view
@@ -36,7 +36,7 @@
       :aria-label="ctaLabel"
       :aria-disabled="ctaDisabled || ctaBusy ? 'true' : 'false'"
       :aria-busy="ctaBusy ? 'true' : 'false'"
-      :aria-describedby="ctaNote ? noteId : undefined"
+      :aria-describedby="ctaDescribedBy"
       @click="activateCta()"
       @keydown.enter.prevent="activateCta($event)"
       @keydown.space.prevent="activateCta($event)"
@@ -87,6 +87,9 @@ const props = withDefaults(
     compact?: boolean;
     /** The page has nothing else to show: the result sits in the middle of the page body below the header (03 §3.5.2). */
     page?: boolean;
+    /** The title is the page's result: it takes this id and can take focus when the control that held it goes away
+     *  (03 §3.5), and it describes a disabled CTA that has no note of its own, the reason right above it (03 §3.1). */
+    titleId?: string;
   }>(),
   { emphasis: false, compact: false, ctaDisabled: false, ctaBusy: false, page: false, ctaSize: "medium" },
 );
@@ -94,6 +97,7 @@ const props = withDefaults(
 const emit = defineEmits<{ (e: "cta"): void }>();
 // The disabled CTA's screen-reader description points at its note (03 §3.1).
 const noteId = `nx-empty-note-${++noteSeq}`;
+const ctaDescribedBy = computed(() => props.ctaNote ? noteId : props.ctaDisabled && props.titleId ? props.titleId : undefined);
 
 function activateCta(event?: KeyboardEvent) {
   if (event?.repeat || props.ctaDisabled || props.ctaBusy) return;

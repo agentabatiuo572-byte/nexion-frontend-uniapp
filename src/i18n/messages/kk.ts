@@ -440,6 +440,7 @@ export const kk: Messages = {
     goWithdraw: "Ақша шығару",
     firstTitle: "Төлем алатын шот қосу",
     firstNoSms: "Алғаш байланыстыруға SMS қажет емес.",
+    otpRequired: "Алдымен SMS арқылы растаудан өтіңіз.",
   },
   bankWithdrawal: {
     recipientTitle: "Ақша түсетін шот",

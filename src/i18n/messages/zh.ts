@@ -103,6 +103,7 @@ export const zh: Messages = {
     goWithdraw: "去提现",
     firstTitle: "添加收款账户",
     firstNoSms: "首次绑定无需短信验证。",
+    otpRequired: "先完成短信验证。",
   },
   bankWithdrawal: {
     recipientTitle: "收款账户",

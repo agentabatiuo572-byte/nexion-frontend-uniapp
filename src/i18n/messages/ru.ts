@@ -440,6 +440,7 @@ export const ru: Messages = {
     goWithdraw: "Вывести",
     firstTitle: "Добавить счёт для выплат",
     firstNoSms: "Для первой привязки SMS не нужен.",
+    otpRequired: "Сначала пройдите проверку по SMS.",
   },
   bankWithdrawal: {
     recipientTitle: "Счёт получателя",
