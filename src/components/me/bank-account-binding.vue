@@ -18,6 +18,9 @@
       <view v-if="screen !== 'overview' && withdrawalBlock" class="link-row" role="link" tabindex="0" @click="viewWithdrawalProgress" @keydown.enter.prevent="viewWithdrawalProgress"><text>{{ c.viewWithdrawal }}</text><NxIcon name="chevron-right" /></view>
       <!-- The result of the user's own binding is not known yet: the status stays while it is checked, never as a failure (03 §3.5.2). -->
       <text v-if="state.phase === 'uncertain'" class="hint" role="status" data-testid="bank-binding-unknown">{{ state.hasReceipt ? c.confirming : c.unknown }}</text>
+      <!-- A Retry-After while the receipt waits to be matched: its own line, the pending status above stays (D03). Without a
+           receipt the reason sits above the grey 核对原绑定结果 in the tray instead (actionReason). -->
+      <text v-if="pendingConfigCoolingDown && state.hasReceipt" class="hint" role="status" data-testid="bank-binding-paused">{{ c.confirmPaused }}</text>
 
       <!-- Nothing to show: one result in the middle of the page and its only 重新加载, dimmed while a Retry-After runs with a short reason under it (03 §3.1, §3.4, §3.5.2). -->
       <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page :title="bindingNotice || c.loadError" :cta-label="t.ui.reload" :cta-disabled="configCoolingDown" :cta-note="configCoolingDown ? c.reloadLater : undefined" :cta-busy="state.reading" @cta="reloadConfig" />
@@ -135,7 +138,10 @@
         </view>
         <text class="hint">{{ c.effectiveNote }}</text>
         <view class="sheet-actions">
-          <view class="submit ready" role="button" tabindex="0" data-testid="bank-bind-confirm" :aria-disabled="!canConfirmBinding" @click="confirmBinding" @keydown.enter.prevent="confirmBinding" @keydown.space.prevent="confirmBinding"><text>{{ c.confirmSave }}</text></view>
+          <!-- The same guard drives the look: disabled at 50% with its reason on one line under it, inside the sheet, so a
+               screen reader reaches it while the page behind is inert (03 §3.1 禁用, §3.5). -->
+          <view class="submit" :class="{ ready: canConfirmBinding }" role="button" tabindex="0" data-testid="bank-bind-confirm" :aria-disabled="!canConfirmBinding" :aria-describedby="reviewReason ? 'bank-review-reason' : undefined" @click="confirmBinding" @keydown.enter.prevent="confirmBinding" @keydown.space.prevent="confirmBinding"><text>{{ c.confirmSave }}</text></view>
+          <text v-if="reviewReason" id="bank-review-reason" class="hint sheet-reason" role="status" data-testid="bank-review-reason">{{ reviewReason }}</text>
           <view class="glass-action" role="button" tabindex="0" data-testid="bank-bind-edit" @click="cancelReview" @keydown.enter.prevent="cancelReview" @keydown.space.prevent="cancelReview"><LiquidGlass :radius="24" tone="control" /><text>{{ c.editDetails }}</text></view>
         </view>
       </view>
@@ -236,6 +242,8 @@ const withdrawalBlock = computed(() => {
 // or binding not offered. An unconfirmed or cooling-down read is not one: it is the blocked action's reason (actionReason).
 const bindingNotice = computed(() => {
   if (state.configRead === "denied") {
+    // The shared geoPolicy.unavailable ends in a retry prompt for submit toasts; this page shows the result only (agy F04).
+    if (state.denial === "unavailable") return c.value.regionUnavailable;
     return state.denial ? t.value.geoPolicy[state.denial] : t.value.rewards.readDenied;
   }
   if (withdrawalBlock.value && screen.value !== "overview") return c.value.lockedReason;
@@ -248,6 +256,8 @@ const bindingNotice = computed(() => {
 // (short, beside the page's own result line, R4), the configuration read not confirmed (R2/R3 exception), or whether a
 // withdrawal is still open. Keyed on the state, not on a disabled button, so a re-read or a submit in flight adds no line.
 const actionReason = computed(() => {
+  // The original binding cannot be re-checked before the Retry-After ends: say so, not a generic unconfirmed read.
+  if (pendingConfigCoolingDown.value && !state.hasReceipt) return c.value.retryPaused;
   if (state.configRead === "denied") return c.value.deniedNote;
   if (state.configRead === "temporary" || state.configRead === "rateLimited" || state.configRead === "failed") return c.value.configUnconfirmed;
   if (withdrawalBlock.value) return c.value.lockedNote;
@@ -270,6 +280,8 @@ const canSubmit = computed(() => { void now.value; return form.canContinue() || 
 const canSendOtp = computed(() => { void now.value; return form.canSendOtp(); });
 const canGoNext = computed(() => form.canStartBinding() && validBankRecipient(state));
 const canConfirmBinding = computed(() => state.config?.beneficiary === null && canSubmit.value);
+// Why the open review sheet's confirm is disabled; none while only a re-read or a submit is in flight (03 §3.1).
+const reviewReason = computed(() => canConfirmBinding.value ? "" : actionReason.value);
 const resendSeconds = computed(() => Math.max(0, Math.ceil((state.resendAt - now.value) / 1000)));
 const otpMinutesLeft = computed(() => Math.max(1, Math.ceil((state.otpExpiresAt - now.value) / 60000)));
 function sendOtp() { if (canSendOtp.value && requireAccountPhone()) void form.sendOtp(); }
@@ -476,6 +488,8 @@ function viewWithdrawalProgress() {
 .sheet-handle { width: 36px; height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 18%, transparent); align-self: center; }
 .sheet-head { display: flex; flex-direction: column; gap: 4px; padding: 4px 4px 0; }
 .sheet-actions { display: flex; flex-direction: column; gap: 8px; }
+/* The disabled confirm's reason: one auxiliary line right under it (03 §3.1 禁用). */
+.sheet-reason { margin-top: -4px; padding: 0 4px; text-align: center; }
 [aria-disabled="true"] { cursor: default; }
 /* P-52 bank account: physical bank card, numbered rules, change step track + live preview, fields as wells. */
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
