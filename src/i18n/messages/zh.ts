@@ -3001,7 +3001,6 @@ autoDetect: "自动识别即将推出",
     catPayments: "充值提现",
     catTechnical: "技术问题",
     contactSupport: "联系客服",
-    loadMoreFailed: "暂时无法加载更多",
     emptyResults: "没有匹配「{q}」的文章,试试更宽泛的关键字。",
   },
   support: {

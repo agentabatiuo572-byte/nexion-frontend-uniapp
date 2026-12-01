@@ -3041,7 +3041,6 @@ autoDetect: "auto-detect coming soon",
     catPayments: "Payments",
     catTechnical: "Technical",
     contactSupport: "Contact support",
-    loadMoreFailed: "Couldn't load more right now",
     emptyResults: "No articles match \"{q}\". Try a broader keyword.",
   },
   support: {

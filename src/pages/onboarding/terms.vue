@@ -56,10 +56,10 @@
       <!-- No terms on screen (03 §3.4 整页): one centred result. A refusal's next step is 联系客服 (03 §3.4 无权限); a failed read
            gets the page's one 重新加载, busy while it reads and dimmed with the reason under it in the 429 window (03 §3.1, §3.5.2). -->
       <view v-if="loadError && (termsDenied || loadErrorKey === 'loadFailed')" role="alert">
-        <EmptyState v-if="termsDenied" kind="locked-or-no-permission" page :title="termsDenied === 'unknown' ? t.rewards.readDeniedShort : loadError">
-          <NxButton class="tos-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        <EmptyState kind="recoverable-error" page :title="termsDenied === 'unknown' ? t.rewards.readDeniedShort : loadError" :cta-label="t.ui.reload" :cta-busy="loadingTerms" :cta-disabled="termsCoolingDown" :cta-note="termsCoolingDown && !termsDenied ? t.ui.refreshFailed : undefined" @cta="retryTerms()">
+          <!-- A refusal keeps its 重新加载 (it reads again) and adds its next step (03 §3.4 无权限). -->
+          <NxButton v-if="termsDenied" class="tos-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
         </EmptyState>
-        <EmptyState v-else kind="recoverable-error" page :title="loadError" :cta-label="t.ui.reload" :cta-busy="loadingTerms" :cta-disabled="termsCoolingDown" :cta-note="termsCoolingDown ? t.ui.refreshFailed : undefined" @cta="retryTerms()" />
       </view>
       <view v-else-if="loadError" class="tos-fail" role="alert">
         <text class="tos-fail__message">{{ loadError }}</text>

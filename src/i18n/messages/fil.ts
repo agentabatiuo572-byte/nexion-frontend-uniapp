@@ -3433,7 +3433,6 @@ export const fil: Messages = {
     catPayments: "Bayad",
     catTechnical: "Teknikal",
     contactSupport: "Kontakin ang support",
-    loadMoreFailed: "Hindi pa makapag-load ng higit pa",
     emptyResults: "Walang artikulong tugma sa \"{q}\". Subukan ang mas malawak na keyword.",
   },
   support: {
