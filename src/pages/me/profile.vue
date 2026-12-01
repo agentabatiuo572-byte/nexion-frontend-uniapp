@@ -253,12 +253,13 @@ async function refreshPayoutForCurrentAccount() {
   const accountScope = captureAccountScope();
   const accountKey = auth.accountId;
   if (!isCurrentProfileRequest(pageScope, accountScope, accountKey)) return;
-  await payout.refreshRemote().catch(() => undefined);
+  await payout.refreshRemote(true).catch(() => undefined);
   if (!isCurrentProfileRequest(pageScope, accountScope, accountKey)) return;
 }
 useAutoRecovery({
-  failed: () => remoteApiEnabled && payout.readStatusFor(app.accountKey) === "error",
+  failed: () => remoteApiEnabled && payout.readStatusFor(app.accountKey) === "error" && !payout.remoteReadDenied,
   retry: () => payout.refreshRemote(),
+  retryNotBefore: payout.retryNotBefore,
 });
 
 onShow(() => {

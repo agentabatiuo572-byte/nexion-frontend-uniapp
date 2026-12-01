@@ -169,8 +169,7 @@ const emptySlots = computed(() => Math.max(0, app.slotCap - (app.remoteSlotsUsed
 const slotsLine = computed(() => fmt(openSlotsTemplate(t.value.me.walletSlotsLine, emptySlots.value), { active: visibility.mask(activeCount.value), open: visibility.mask(emptySlots.value) }));
 
 const billsThisMonth = computed(() => {
-  if (fundsServerEnabled && bills.summaryStatus !== "ready") return "--";
-  if (fundsServerEnabled) return bills.summary?.monthBillCount ?? "--";
+  if (fundsServerEnabled) return bills.summaryForDisplay?.monthBillCount ?? "--";
   const now = new Date();
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
   return bills.bills.filter((b) => b.ts >= startOfMonth).length;

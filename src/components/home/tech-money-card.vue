@@ -50,7 +50,7 @@ import DataVisibilityToggle from "@/components/ui/data-visibility-toggle.vue";
 const t = useT();
 const visibility = useDataVisibility();
 const app = useApp();
-useAutoRecovery({ failed: () => remoteApiEnabled && app.homeTruthStatus === "error", retry: () => app.refreshHomeTruth() });
+useAutoRecovery({ failed: () => remoteApiEnabled && app.homeTruthStatus === "error", retry: () => app.refreshHomeTruth(), retryNotBefore: app.homeTruthRetryNotBefore });
 const commission = useCommission();
 const staking = useStaking();
 

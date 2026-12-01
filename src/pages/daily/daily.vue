@@ -345,7 +345,7 @@ watch(() => apiRuntimeConfig?.environment, () => { summaryEnvironmentInvalidated
 watch([() => bills.summary, () => bills.summaryStatus], () => {
   if (bills.summaryStatus === 'ready' && bills.summary) summaryReadScope.value = summaryScope.value;
 }, { immediate: true, flush: 'sync' });
-const summaryForDisplay = computed(() => !summaryEnvironmentInvalidated.value && bills.summaryStatus !== 'error' && summaryReadScope.value === summaryScope.value ? bills.summary : null);
+const summaryForDisplay = computed(() => !summaryEnvironmentInvalidated.value && summaryReadScope.value === summaryScope.value ? bills.summaryForDisplay : null);
 
 async function refreshBalance(coalesce = true) {
   if (remoteApiEnabled && remoteSessionReady.value && pageActive) await (coalesce ? app.ensureRemoteFleet() : app.refreshRemoteFleet()).catch(() => false);
@@ -394,7 +394,7 @@ const remoteInitialLoading = ref(remoteApiEnabled);
 const checkInStateConfirmed = computed(() => !remoteApiEnabled
   || (remoteSessionReady.value && faucet.remoteReadState === 'ready' && !remoteRefreshError.value));
 let dailyRefreshRequest = 0;
-useAutoRecovery({ failed: () => remoteApiEnabled && bills.summaryStatus === "error", retry: () => refreshLedger(true) });
+useAutoRecovery({ failed: () => remoteApiEnabled && bills.summaryStatus === "error" && !bills.summaryDenied, retry: () => refreshLedger(true), retryNotBefore: bills.summaryRetryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && app.remoteFleetStatus === "error", retry: () => refreshBalance(false) });
 useAutoRecovery({ failed: () => remoteApiEnabled && !remoteRefreshing.value && (remoteRefreshError.value || faucet.remoteReadState === "error"), retry: refreshDaily });
 async function refreshDaily() {

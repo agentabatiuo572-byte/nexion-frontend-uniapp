@@ -143,9 +143,10 @@ const policyState = ref<"loading" | "failed" | "ready">("loading");
 let generation = 0;
 // Reactive, so the recovery getter below sees the read end after a failure and schedules its retry (review F01).
 const reading = shallowRef(false);
+const policyReadFailed = ref(false);
 let pageVisible = true;
 async function loadPolicy(): Promise<void> {
-  if (!sessionReady.value || !pageVisible || reading.value) return;
+  if (!sessionReady.value || !pageVisible || reading.value || Date.now() < cregisDepositApi.policyRetryNotBefore()) return;
   const current = ++generation;
   const account = app.accountKey;
   reading.value = true;
@@ -154,18 +155,27 @@ async function loadPolicy(): Promise<void> {
     if (current !== generation || account !== app.accountKey) return;
     policies.value = rows.filter((row): row is Policy => usdtDepositNetwork(row.network) !== null);
     policyState.value = "ready";
+    policyReadFailed.value = false;
   } catch {
     // A refresh that fails keeps the rows it has (03 §3.4); only a first read shows the in-card note.
-    if (current === generation && policyState.value !== "ready") policyState.value = "failed";
+    if (current === generation && account === app.accountKey) {
+      policyReadFailed.value = true;
+      if (policyState.value !== "ready") policyState.value = "failed";
+    }
   } finally {
     if (current === generation) reading.value = false;
   }
 }
-useAutoRecovery({ failed: () => sessionReady.value && !reading.value && policyState.value === "failed", retry: loadPolicy, repeatMs: 30_000 });
+useAutoRecovery({
+  active: () => !gateOpen.value,
+  failed: () => sessionReady.value && !reading.value && policyReadFailed.value,
+  retry: loadPolicy, retryNotBefore: cregisDepositApi.policyRetryNotBefore, repeatMs: 30_000,
+});
 watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([ready]) => {
   generation++;
   reading.value = false;
   policies.value = [];
+  policyReadFailed.value = false;
   policyState.value = "loading";
   if (ready) void loadPolicy();
 }, { immediate: true, flush: "sync" });
@@ -210,15 +220,20 @@ function closeGate() {
   gateFactsFailed.value = false;
 }
 async function recheckGateFacts(): Promise<"same" | "changed" | "failed"> {
+  if (Date.now() < cregisDepositApi.policyRetryNotBefore()) {
+    gateFactsFailed.value = true;
+    return "failed";
+  }
   const account = app.accountKey;
+  const run = gateRun;
   let rows: CregisNetworkPolicy[];
   try {
     rows = await cregisDepositApi.policy();
   } catch {
-    gateFactsFailed.value = true;
+    if (run === gateRun && account === app.accountKey) gateFactsFailed.value = true;
     return "failed";
   }
-  if (account !== app.accountKey) return "failed";
+  if (run !== gateRun || account !== app.accountKey) return "failed";
   policies.value = rows.filter((row): row is Policy => usdtDepositNetwork(row.network) !== null);
   policyState.value = "ready";
   gateFactsFailed.value = false;
@@ -229,7 +244,7 @@ async function recheckGateFacts(): Promise<"same" | "changed" | "failed"> {
   gateChecked.value = false;
   return "changed";
 }
-useAutoRecovery({ failed: () => gateOpen.value && !gateBusy.value && gateFactsFailed.value, retry: recheckGateFacts, repeatMs: 30_000 });
+useAutoRecovery({ failed: () => gateOpen.value && !gateBusy.value && gateFactsFailed.value, retry: recheckGateFacts, retryNotBefore: cregisDepositApi.policyRetryNotBefore, repeatMs: 30_000 });
 // Another account's choice never stays open, and a network the policy no longer lists takes its confirm with it: the
 // user picks again, and no address is fetched for another network in its place.
 watch(() => app.accountKey, closeGate);

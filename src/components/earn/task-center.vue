@@ -35,7 +35,7 @@
         </view>
       </view>
     </view>
-    <view v-if="remoteApiEnabled && app.remoteAssignmentStatus === 'error'" class="pb-4" style="min-height:44px;color:var(--v5-ink-3)"><text>—</text></view>
+    <view v-if="remoteApiEnabled && (app.remoteAssignmentDenied || (app.remoteAssignmentStatus === 'error' && !app.remoteAssignmentHasSnapshot))" class="pb-4" style="min-height:44px;color:var(--v5-ink-3)"><text>{{ app.remoteAssignmentDenied ? t.rewards.readDenied : '—' }}</text></view>
     <view
       v-else-if="remoteApiEnabled && (app.remoteAssignmentStatus === 'idle' || (app.remoteAssignmentStatus === 'loading' && !app.remoteAssignmentHasSnapshot))"
       class="pb-4" role="status" aria-live="polite"
@@ -83,7 +83,7 @@
       <view class="earn-tc__arrow" :class="{ 'earn-tc__arrow--open': settlementsOpen }" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg></view>
     </view>
     <!-- Kept mounted so it reads on page show; the row appears only when the server offers settlement batches. -->
-    <view v-if="legacySettlementsEnabled" v-show="settlementsAvailable && settlementsOpen" class="earn-tc__panel"><ComputeSettlements :page-visible="pageVisible" @availability="settlementsAvailable = $event" /></view>
+    <view v-if="legacySettlementsEnabled" v-show="settlementsAvailable && settlementsOpen" class="earn-tc__panel"><ComputeSettlements ref="settlements" :page-visible="pageVisible" :expanded="settlementsOpen" @availability="settlementsAvailable = $event" /></view>
     </view>
   </view>
 </template>
@@ -103,7 +103,7 @@ import { useT } from "@/i18n/use-t";
 import type { CompletedTask } from "@/store/types";
 import { taskCenterReceiptKey, useReceipts } from "@/store/receipts";
 import type { Receipt } from "@/mock/receipt";
-import { remoteApiEnabled, taskAssignmentApi } from "@/api/runtime";
+import { apiClient, apiRuntimeConfig, remoteApiEnabled, taskAssignmentApi } from "@/api/runtime";
 import { useComputeV2Copy } from "@/i18n/compute-v2";
 import TaskV2Status from "@/components/earn/task-v2-status.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
@@ -114,6 +114,8 @@ import { networkPopulationBand } from "@/lib/platform-stats";
 import { useLocaleStore } from "@/store/locale";
 
 import { toast } from "@/store/ui";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 
 defineProps<{ pageVisible: boolean }>();
 const visibility = useDataVisibility();
@@ -129,10 +131,15 @@ function closeTaskDetail() {
   void nextTick(() => (document.querySelector(`.nx-earn-task-center [data-task-id="${CSS.escape(id)}"]`) as HTMLElement | null)?.focus());
 }
 const historyOpen = ref(false);
+const settlements = ref<InstanceType<typeof ComputeSettlements> | null>(null);
+defineExpose({ refreshSettlements: () => settlements.value?.refresh() });
 const settlementsOpen = ref(false);
 const settlementsAvailable = ref(false);
 const receipts = remoteApiEnabled ? null : useReceipts();
 const openReceipt = inject(taskCenterReceiptKey)!;
+const taskReceiptToRead = ref<CompletedTask | null>(null);
+const taskReceiptFailed = ref(false);
+let taskReceiptInFlight = false;
 let receiptRequestEpoch = 0;
 let receiptPageVisible = true;
 let receiptPageEpoch = 0;
@@ -144,7 +151,7 @@ onHide(() => {
   receiptPageVisible = false;
   openReceipt.value = null;
   receiptPageEpoch += 1;
-  receiptRequestEpoch += 1;
+  invalidateTaskReceiptRead();
 });
 useHomeDisplay(() => remoteApiEnabled);
 const locale = useLocaleStore();
@@ -167,32 +174,79 @@ async function openTaskReceipt(task: CompletedTask, receiptOnly = false): Promis
     openReceipt.value = receiptFor(task.id) ?? null;
     return;
   }
-  if (!task.receiptNo || !receiptPageVisible) return;
+  if (!task.receiptNo || !receiptPageVisible || app.remoteAssignmentDenied || !protectedReadReady(app.accountKey)) return;
+  if (taskReceiptInFlight && taskReceiptToRead.value?.receiptNo === task.receiptNo) return;
+  invalidateTaskReceiptRead();
+  taskReceiptToRead.value = task;
+  await readTaskReceipt();
+}
+
+function invalidateTaskReceiptRead() {
+  receiptRequestEpoch += 1;
+  taskReceiptToRead.value = null;
+  taskReceiptFailed.value = taskReceiptInFlight = false;
+}
+
+function taskReceiptRetryNotBefore() {
+  const receiptNo = taskReceiptToRead.value?.receiptNo;
+  return receiptNo ? apiClient.readCooldownUntil?.(`/api/tasks/receipts/${encodeURIComponent(receiptNo)}`) ?? 0 : 0;
+}
+
+async function readTaskReceipt() {
+  const task = taskReceiptToRead.value;
+  if (!task?.receiptNo || taskReceiptInFlight || !receiptPageVisible || app.remoteAssignmentDenied
+    || !protectedReadReady(app.accountKey)) return;
+  if (Date.now() < taskReceiptRetryNotBefore()) {
+    taskReceiptFailed.value = true;
+    return;
+  }
   const requestEpoch = ++receiptRequestEpoch;
   const expectedPageEpoch = receiptPageEpoch;
   const expectedAccountKey = app.accountKey;
   const expectedBindingEpoch = app.accountBindingEpoch;
+  const { environment, baseUrl } = apiRuntimeConfig;
   const isCurrent = () => receiptPageVisible
     && expectedPageEpoch === receiptPageEpoch
     && requestEpoch === receiptRequestEpoch
     && expectedAccountKey === app.accountKey
-    && expectedBindingEpoch === app.accountBindingEpoch;
+    && expectedBindingEpoch === app.accountBindingEpoch
+    && environment === apiRuntimeConfig.environment && baseUrl === apiRuntimeConfig.baseUrl;
+  taskReceiptInFlight = true;
   try {
     const detail = await taskAssignmentApi.receipt(task.receiptNo);
     if (task.protocolVersion === 2 && (detail.taskNo !== task.id || detail.receiptNo !== task.receiptNo)) {
       throw new Error("TASK_RECEIPT_IDENTITY_MISMATCH");
     }
-    if (isCurrent()) openReceipt.value = task.protocolVersion === 2 && task.settledAt != null
-      ? { ...detail, settledAt: task.settledAt } : detail;
-  } catch {
     if (isCurrent()) {
+      openReceipt.value = task.protocolVersion === 2 && task.settledAt != null
+        ? { ...detail, settledAt: task.settledAt } : detail;
+      taskReceiptToRead.value = null;
+      taskReceiptFailed.value = false;
+    }
+  } catch (cause) {
+    if (!isCurrent()) return;
+    taskReceiptFailed.value = isTransientReadFailure(cause);
+    if (!taskReceiptFailed.value) {
+      taskReceiptToRead.value = null;
+      if (isReadAuthorizationDenial(cause)) openReceipt.value = null;
       toast.error(t.value.wallet.receiptsUnavailableTitle, t.value.wallet.receiptsUnavailableBody);
     }
+  } finally {
+    if (isCurrent()) taskReceiptInFlight = false;
   }
 }
 
-watch(() => app.accountBindingEpoch, () => {
-  receiptRequestEpoch += 1;
+useAutoRecovery({
+  active: () => historyOpen.value,
+  failed: () => taskReceiptFailed.value && taskReceiptToRead.value !== null,
+  retry: readTaskReceipt, retryNotBefore: taskReceiptRetryNotBefore, repeatMs: 30_000,
+});
+watch([
+  () => app.accountBindingEpoch, () => app.remoteAssignmentDenied,
+  () => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl,
+], ([epoch, denied, environment, baseUrl], [previous, , previousEnvironment, previousBaseUrl]) => {
+  if (epoch === previous && !denied && environment === previousEnvironment && baseUrl === previousBaseUrl) return;
+  invalidateTaskReceiptRead();
   openReceipt.value = null;
   selectedTask.value = null;
 });
@@ -201,7 +255,7 @@ onUnmounted(() => {
   receiptPageVisible = false;
   openReceipt.value = null;
   receiptPageEpoch += 1;
-  receiptRequestEpoch += 1;
+  invalidateTaskReceiptRead();
 });
 
 // History list: completed tasks across all devices, most-recent first (last 20).

@@ -1,10 +1,10 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
-import { ref, computed, onScopeDispose } from "vue";
-import { apiClient, remoteApiEnabled, voucherApi } from "@/api/runtime";
+import { ref, computed, onScopeDispose, watch } from "vue";
+import { apiClient, apiRuntimeConfig, remoteApiEnabled, voucherApi } from "@/api/runtime";
 import { ApiError } from "@/api/errors";
 import type { CanonicalVoucher, VoucherSnapshot } from "@/api/voucher-api";
 import {
@@ -87,6 +87,7 @@ export const useVoucher = defineStore("voucher", () => {
   const catalogLoadedAt = ref(0);
   const remoteStatus = ref<"idle" | "loading" | "ready" | "error">(remoteApiEnabled ? "idle" : "ready");
   const remoteError = ref("");
+  const remoteReadDenied = ref(false);
   const claimingVoucherId = ref<string | null>(null);
   // Display only: runtime invalidation still clears every selectable voucher.
   const presentationOffers = ref<VoucherDef[]>([]);
@@ -128,6 +129,7 @@ export const useVoucher = defineStore("voucher", () => {
     catalogLoadedAt.value = mockServerNow();
     catalogReady.value = true;
     remoteStatus.value = "ready";
+    remoteReadDenied.value = false;
     remoteError.value = "";
     presentationClaimable.value = claimableVouchers.value;
     presentationOffers.value = [...new Map([...claimableVouchers.value, ...claimedUnused.value].map(offer => [offer.id, offer])).values()];
@@ -193,7 +195,8 @@ export const useVoucher = defineStore("voucher", () => {
       return true;
     } catch (cause) {
       if (!remoteRequestIsCurrent(request, runScope, generation)) return false;
-      if (cause instanceof ApiError && cause.status === 429) retryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
+      if (isReadAuthorizationDenial(cause)) remoteReadDenied.value = true;
+      if (isHttpReadRateLimit(cause)) retryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
       if (!isTransientReadFailure(cause)) { clearRemoteFacts(); invalidateTabSnapshots(["vouchers"], snapshotWrite); }
       // 拉取失败也算「等到头了」:再等下去只会把自动弹层无限期卡住,让位给下一个候选。
       catalogReady.value = true;
@@ -269,6 +272,7 @@ export const useVoucher = defineStore("voucher", () => {
       remoteAccountEpoch.bind(rawAccountKey);
       claimingVoucherId.value = null;
       remoteGeneration += 1;
+      remoteReadDenied.value = false;
       clearRemoteFacts();
       void refreshRemote();
       return;
@@ -284,6 +288,12 @@ export const useVoucher = defineStore("voucher", () => {
     clearRemoteFacts(false);
     void refreshRemote();
   });
+  watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
+    remoteGeneration += 1;
+    remoteAuthorityGeneration += 1;
+    remoteReadDenied.value = false;
+    clearRemoteFacts();
+  }, { flush: "sync" });
   onScopeDispose(unsubscribeCommerceRun);
   bindAccount("default");
 
@@ -469,6 +479,8 @@ export const useVoucher = defineStore("voucher", () => {
     catalog,
     catalogReady,
     remoteStatus,
+    remoteReadDenied,
+    retryNotBefore: () => retryAt,
     remoteError,
     presentationOffers,
     presentationClaimable,

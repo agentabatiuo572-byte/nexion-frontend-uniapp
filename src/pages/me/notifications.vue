@@ -102,7 +102,7 @@ import { fmt } from "@/i18n/format";
 import { EARNING_NOTIFICATION_REMOVED, NOTIFICATION_CLEAR_REJECTED, NOTIFICATION_CLEAR_UNKNOWN, useNotifications, type Notification } from "@/store/notifications";
 import { navTo, navBack, takeNavigationQuery } from "@/lib/route";
 import { useHeaderSystemBack } from "@/composables/use-dialog-a11y";
-import { remoteApiEnabled, taskAssignmentApi } from "@/api/runtime";
+import { apiClient, remoteApiEnabled, taskAssignmentApi } from "@/api/runtime";
 import { isLeftConversionSwipe, type SwipePoint } from "@/lib/notification-swipe";
 import { useApp } from "@/store/app";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
@@ -392,10 +392,18 @@ let pendingEarningAction: ReturnType<typeof captureIntent> | null = null;
 let detailReadGeneration = 0;
 let earningReturnScroll: number | undefined;
 
+const earningDetailRetryNotBefore = () => {
+  const no = earningDetail.value?.earning.receiptNo;
+  return no ? apiClient.readCooldownUntil?.(`/api/tasks/receipts/${encodeURIComponent(no)}`) ?? 0 : 0;
+};
 async function readEarningDetail() {
   const detail = earningDetail.value;
   const intent = captureIntent();
   if (!detail || !isCurrentIntent(intent) || !foregroundReadAllowed()) return;
+  if (Date.now() < earningDetailRetryNotBefore()) {
+    detail.state = "failed";
+    return;
+  }
   const generation = ++detailReadGeneration;
   const isCurrent = () => generation === detailReadGeneration && earningDetail.value === detail
     && isCurrentIntent(intent) && foregroundReadAllowed();
@@ -416,6 +424,7 @@ useAutoRecovery({
   active: () => pageVisible.value && earningDetail.value !== null,
   failed: () => earningDetail.value?.state === "failed",
   retry: readEarningDetail,
+  retryNotBefore: earningDetailRetryNotBefore,
   repeatMs: 30_000,
 });
 

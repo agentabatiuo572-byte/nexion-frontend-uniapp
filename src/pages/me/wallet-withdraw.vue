@@ -288,7 +288,7 @@ import { riskReasonLines } from "@/lib/risk-reason-text";
 import { useApp } from "@/store/app";
 import {
   earningsReleaseDisplaySnapshot, earningsReleaseHasSnapshot, earningsReleaseSnapshot,
-  earningsReleaseStatus, refreshEarningsReleaseStatus,
+  earningsReleaseStatus, earningsReleaseRetryNotBefore, refreshEarningsReleaseStatus,
 } from "@/store/earning-release";
 import type { EarningsReleaseStatus } from "@/api/earnings-release-api";
 // 账单不再直连 useBills:提现的钱由服务端扣,只补收据 —— 走 postReceiptForAccount
@@ -341,6 +341,7 @@ const withdrawalPolicy = ref<WithdrawalPolicy | null>(null);
 const withdrawalPolicySnapshot = ref<WithdrawalPolicy | null>(null);
 const withdrawalPolicyLoading = ref(false);
 const withdrawalPolicyError = ref("");
+const withdrawalPolicyDenied = ref(false);
 let withdrawalPolicyRefreshSequence = 0;
 const pendingAttempt = ref(remoteSessionReady.value ? readWithdrawAttempt(app.accountKey) : null);
 const abandoningAttempt = ref(false);
@@ -516,7 +517,9 @@ function isCurrentWithdrawalFactsScope(
   );
 }
 
+const withdrawalPolicyRetryNotBefore = () => withdrawalApi.policyRetryNotBefore?.() ?? 0;
 async function loadWithdrawalPolicy(): Promise<void> {
+  if (Date.now() < withdrawalPolicyRetryNotBefore()) return;
   const requestedAccountKey = app.accountKey;
   const requestedAccountBindingEpoch = app.accountBindingEpoch;
   const runScope = captureRuntimeRevision();
@@ -530,6 +533,7 @@ async function loadWithdrawalPolicy(): Promise<void> {
     withdrawalPolicy.value = policy;
     withdrawalPolicySnapshot.value = policy;
     withdrawalPolicyError.value = "";
+    withdrawalPolicyDenied.value = false;
   } catch (cause) {
     if (!isCurrentWithdrawalFactsScope(
       requestedAccountKey, requestedAccountBindingEpoch, runScope.epoch, refreshSequence, withdrawalPolicyRefreshSequence,
@@ -537,7 +541,13 @@ async function loadWithdrawalPolicy(): Promise<void> {
     withdrawalPolicy.value = null;
     // 焦虑文案收口(2026-08-15):原始 message/错误码只进日志,用户面一律人话。
     console.warn("[withdraw] policy fetch failed:", cause);
-    withdrawalPolicyError.value = t.value.walletV3.withdrawReadRetrying;
+    if (isReadAuthorizationDenial(cause)) {
+      withdrawalPolicyDenied.value = true;
+      withdrawalPolicySnapshot.value = null;
+      withdrawalPolicyError.value = geoPolicyUserMessage(cause, t.value.geoPolicy) ?? t.value.rewards.readDenied;
+    } else if (!withdrawalPolicyDenied.value) {
+      withdrawalPolicyError.value = t.value.walletV3.withdrawReadRetrying;
+    }
   } finally {
     if (isCurrentWithdrawalFactsScope(
       requestedAccountKey, requestedAccountBindingEpoch, runScope.epoch, refreshSequence, withdrawalPolicyRefreshSequence,
@@ -626,26 +636,31 @@ async function loadWithdrawalFacts(): Promise<void> {
 useAutoRecovery({
   failed: () => remoteApiEnabled && app.remoteFleetStatus === "error",
   retry: () => app.refreshRemoteFleet(),
+  retryNotBefore: app.fleetRetryNotBefore,
   repeatMs: 30_000,
 });
 useAutoRecovery({
   failed: () => remoteApiEnabled && earningsReleaseStatus.value === "error",
   retry: () => refreshEarningsReleaseStatus(app.accountKey),
+  retryNotBefore: earningsReleaseRetryNotBefore,
   repeatMs: 30_000,
 });
 useAutoRecovery({
   failed: () => remoteApiEnabled && app.remoteWithdrawalListStatus === "error",
   retry: () => app.refreshRemoteWithdrawalList(app.accountKey),
+  retryNotBefore: app.withdrawalListRetryNotBefore,
   repeatMs: 30_000,
 });
 useAutoRecovery({
-  failed: () => remoteApiEnabled && !!withdrawalPolicyError.value && !withdrawalPolicyLoading.value,
+  failed: () => remoteApiEnabled && !!withdrawalPolicyError.value && !withdrawalPolicyDenied.value && !withdrawalPolicyLoading.value,
   retry: loadWithdrawalPolicy,
+  retryNotBefore: withdrawalPolicyRetryNotBefore,
   repeatMs: 30_000,
 });
 useAutoRecovery({
-  failed: () => remoteApiEnabled && payout.readStatusFor(app.accountKey) === "error",
+  failed: () => remoteApiEnabled && payout.readStatusFor(app.accountKey) === "error" && !payout.remoteReadDenied,
   retry: () => payout.refreshRemote(),
+  retryNotBefore: payout.retryNotBefore,
   repeatMs: 30_000,
 });
 
@@ -656,6 +671,7 @@ function invalidateWithdrawalFacts(): void {
   withdrawalPolicyRefreshSequence += 1;
   withdrawalPolicy.value = null;
   withdrawalPolicyError.value = "";
+  withdrawalPolicyDenied.value = false;
   withdrawalPolicyLoading.value = false;
   remoteEligibilityEpoch += 1;
   eligibilityInFlight = null;
@@ -675,7 +691,7 @@ watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
 watch([() => app.accountBindingEpoch, remoteSessionReady], ([epoch, ready], [previousEpoch]) => {
   if (epoch !== previousEpoch) invalidateWithdrawalFacts();
   if (!withdrawalPageVisible.value || !ready || !foregroundReadAllowed()) return;
-  if (remoteApiEnabled) void payout.refreshRemote();
+  if (remoteApiEnabled) void payout.refreshRemote(true);
   void loadWithdrawalFacts();
 }, { flush: "post" });
 
@@ -895,7 +911,7 @@ watch([withdrawalPageVisible, foregroundReadAllowed], ([visible, allowed]) => {
     return;
   }
   withdrawalEntryReadPending = false;
-  if (remoteApiEnabled && remoteSessionReady.value) void payout.refreshRemote();
+  if (remoteApiEnabled && remoteSessionReady.value) void payout.refreshRemote(true);
   void loadWithdrawalFacts();
 });
 onHide(() => {

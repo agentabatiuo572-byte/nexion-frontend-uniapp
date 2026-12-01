@@ -1,3 +1,5 @@
+import { isTransientReadFailure } from "@/lib/remote-read-failure";
+
 export type VietQrReceiptPageLoadStatus = "idle" | "loading" | "ready" | "error";
 export type VietQrReceiptPageReadKind = "initial" | "more";
 
@@ -92,9 +94,9 @@ export function failVietQrReceiptPageRead<T extends { receiptNo: string }>(
   cause: unknown,
 ): boolean {
   if (!isCurrentVietQrReceiptPageRead(state, request)) return false;
-  const error = cause instanceof Error ? cause.message : "VIETQR_RECEIPT_REFRESH_FAILED";
+  const error = (cause instanceof Error && cause.message) || "VIETQR_RECEIPT_REFRESH_FAILED";
   if (request.kind === "initial") {
-    state.initial = { status: "error", error };
+    state.initial = { status: state.initial.status === "ready" && isTransientReadFailure(cause) ? "ready" : "error", error };
     state.activeInitialRequestId = null;
   } else {
     state.more = { status: "error", error };

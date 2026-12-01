@@ -416,8 +416,9 @@ watch(detailRetryAt, (next, previous) => {
 });
 useAutoRecovery({
   active: visible,
-  failed: () => fx.syncFailed && !fx.loading,
+  failed: () => fx.canRecover && !fx.loading,
   retry: () => fx.load(),
+  retryNotBefore: fx.retryNotBefore,
   repeatMs: 30_000,
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
@@ -853,6 +854,9 @@ const createReason = computed(() => {
   if (ctaEnabled.value || creating.value) return "";
   if (readError.value) return readError.value;
   if (!paymentAllowed.value) return t.value.topupChrome.depositReadRetrying;
+  if (paymentSessionReady.value && fx.readDenial) {
+    return geoPolicyUserMessage(fx.readDenial, t.value.geoPolicy) ?? t.value.rewards.readDenied;
+  }
   if (paymentSessionReady.value && fx.syncFailed) return t.value.bankPane.fxReadRetrying;
   if (!fxUsable.value) return t.value.bankPane.createFxUnavailable;
   if (dailyCapacityExhausted.value) return todayRemainingDeposit.value > 0

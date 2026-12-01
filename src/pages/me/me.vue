@@ -94,7 +94,7 @@ import { useOrders } from "@/store/orders";
 import { useQuest } from "@/store/quest";
 import { meEntryLocalDay, useMeEntrySeen, type SeenOrders } from "@/store/me-entry-seen";
 import { hasNewMeOrders, isShownInventoryDevice, latestMeOrders, meMissionFacts } from "@/lib/me-entry-facts";
-import { readMeReceiptSummary } from "@/lib/me-receipt-summary";
+import { readMeReceiptSummary, meReceiptSummaryRetryNotBefore } from "@/lib/me-receipt-summary";
 import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
 import { useLocaleStore } from "@/store/locale";
 import { trialReservesSlotNow, useFreeTrial } from "@/store/free-trial";
@@ -500,12 +500,14 @@ useAutoRecovery({
 useAutoRecovery({
   active: () => entryRead.ready.value,
   failed: () => receiptSummaryFailed.value,
+  retryNotBefore: meReceiptSummaryRetryNotBefore,
   retry: () => refreshReceiptDots(true),
 });
 useAutoRecovery({
   active: () => entryRead.ready.value,
   failed: () => app.remoteFleetStatus === "error",
   retry: () => refreshFleetDots(true),
+  retryNotBefore: app.fleetRetryNotBefore,
 });
 
 const orderRecovery = useAutoRecovery({
@@ -515,6 +517,13 @@ const orderRecovery = useAutoRecovery({
   retryNotBefore: orders.listRetryNotBefore,
   pullManagedByPage: true,
   eventRead: true,
+});
+
+useAutoRecovery({
+  active: () => entryRead.ready.value,
+  failed: () => bills.summaryStatus === "error" && !bills.summaryDenied,
+  retry: () => bills.refreshSummary(),
+  retryNotBefore: bills.summaryRetryNotBefore,
 });
 
 async function refreshRemoteSecurity() {
@@ -567,7 +576,7 @@ async function refreshRemoteMe(explicit = false) {
       ) : undefined],
       ["trial", () => trialAuthority.failed() ? undefined : trialAuthority.refresh()],
       ["vouchers", () => voucher.revalidateRemote()],
-      ["bills", () => runPassiveTabRead('bills-summary', () => bills.refreshSummary(), undefined, () => bills.summaryStatus === 'ready')],
+      ["bills", () => bills.summaryStatus === "error" && !bills.summaryDenied ? undefined : runPassiveTabRead('bills-summary', () => bills.refreshSummary(), undefined, () => bills.summaryStatus === 'ready')],
     ] as const : []),
     ["rank", () => vrank.ensureCanonicalVRank()],
     ["genesis", () => genesis.ensureSummary()],

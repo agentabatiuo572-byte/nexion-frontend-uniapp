@@ -106,7 +106,7 @@ import { acquireDeviceCommandKey, finishDeviceCommand } from "@/lib/device-comma
 
 const sheet = useSlotActionSheet();
 const app = useApp();
-useAutoRecovery({ failed: () => remoteApiEnabled && sheet.open && (app.remoteFleetStatus === "error" || app.remoteAssignmentStatus === "error"), retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }) });
+useAutoRecovery({ failed: () => remoteApiEnabled && sheet.open && (app.remoteFleetStatus === "error" || (app.remoteAssignmentStatus === "error" && !app.remoteAssignmentDenied)), retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }), retryNotBefore: () => app.remoteFleetStatus === "error" ? app.fleetRetryNotBefore() : app.assignmentRetryNotBefore() });
 const t = useT();
 
 // openForSlot 只在有未激活库存时放行本层,层的身份即「选择要激活的设备」——

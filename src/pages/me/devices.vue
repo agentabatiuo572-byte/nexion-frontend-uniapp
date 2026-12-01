@@ -432,10 +432,10 @@ async function retryInventory() {
 useAutoRecovery({
   failed: () => remoteApiEnabled && app.remoteFleetStatus !== "loading"
     && productCatalogState.status !== "loading" && (app.remoteFleetStatus === "error"
-      || app.remoteAssignmentStatus === "error"
+      || (app.remoteAssignmentStatus === "error" && !app.remoteAssignmentDenied)
       || (app.remoteFleetHasSnapshot && !app.remoteAssignmentHasSnapshot && app.remoteAssignmentStatus === "idle")
       || (apiRuntimeConfig.environment === "dev" && productCatalogState.status === "error")),
-  retry: refreshInventory,
+  retry: refreshInventory, retryNotBefore: () => app.remoteFleetStatus === "error" ? app.fleetRetryNotBefore() : app.assignmentRetryNotBefore(),
   retryOnPullOrReconnect: () => refreshInventory(true),
 });
 useAutoRecovery({

@@ -64,7 +64,7 @@ import { useDialogA11y } from "@/composables/use-dialog-a11y";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { useFx } from "@/store/fx";
-import { fmtVnd } from "@/store/fx-core";
+import { fmtVnd, isFxQuoteUsable } from "@/store/fx-core";
 
 const t = useT();
 const fx = useFx();
@@ -77,11 +77,8 @@ useDialogA11y(computed(() => sheetOpen.value), ".nx-fx-sheet-root", closeSheet);
 
 // 4 态判定:读取失败 → empty(原位「—」,页面自动重读,03 §3.4);异常数据 → unavailable;拉取中 → loading;从未返回 → empty。
 const status = computed<"loading" | "empty" | "unavailable" | "ready">(() => {
-  if (fx.syncFailed) return "empty";
-  if (fx.syncedAt !== null && !fx.fxAvailable) return "unavailable";
-  if (fx.loading) return "loading";
-  if (fx.syncedAt === null) return "empty";
-  return "ready";
+  if (fx.syncedAt !== null) return isFxQuoteUsable(fx.baseRateVndPerUsdt, fx.buySpreadPct) ? "ready" : "unavailable";
+  return fx.loading && !fx.syncFailed ? "loading" : "empty";
 });
 
 const rateLine = computed(() => fmt(t.value.fx.rateValue, { vnd: fmtVnd(fx.quoteRate) }));

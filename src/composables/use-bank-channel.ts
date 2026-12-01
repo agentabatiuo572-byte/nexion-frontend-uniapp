@@ -57,13 +57,14 @@ export function useBankChannelHidden(route: string, options: {
     release();
     if (!active || !remoteApiEnabled) return;
     release = registerActivePageRefresh(async () => {
-      const [payment, additional] = await Promise.all([refreshPayments(true), options.additionalPull?.()]);
-      if (!payment || additional === false) throw new Error("VIETQR_TOPUP_READ_FAILED");
+      const [payment, additional] = await Promise.all([refreshPayments(true), options.additionalPull?.(),
+        fx.readDenial ? fx.load(true) : undefined]);
+      if (!payment || additional === false || fx.readDenial) throw new Error("VIETQR_TOPUP_READ_FAILED");
     }, route);
   }, { flush: "post" });
   watch([visible, foregroundReadAllowed, () => app.accountBindingEpoch], ([active, allowed]) => {
     if (!active || !allowed || !remoteApiEnabled) return;
-    void fx.load();
+    void fx.load(true);
     void refreshPayments();
   }, { immediate: true, flush: "post" });
   useAutoRecovery({
@@ -75,6 +76,11 @@ export function useBankChannelHidden(route: string, options: {
     repeatWhile: () => !hasVisiblePullRefresh() || !!options.bankMode?.()
       && (!!options.originalIntentNo?.() || dep.hasPendingRemoteVietQrWork(options.selectedIntentNo?.())),
     pullManagedByPage: true,
+  });
+  useAutoRecovery({
+    active: () => visible() && !options.bankMode?.(),
+    failed: () => fx.canRecover && !fx.loading,
+    retry: () => fx.load(), retryNotBefore: fx.retryNotBefore,
   });
   const bankOrdersRead = computed(() => dep.currentAccountKey() === app.accountKey
     && dep.paymentListConfirmedAt !== null && !dep.paymentDenial);

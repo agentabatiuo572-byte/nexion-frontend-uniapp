@@ -1,7 +1,8 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { computeQuoteRate, isFxQuoteUsable } from "./fx-core";
-import { paymentApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { apiClient, apiRuntimeConfig, paymentApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { remoteAccountScope, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 
 // 汇率牌价 store(PAY-规格 [FEAT-PAY03])。FxQuoteConfig 单源 = 后台 [D6],
@@ -34,17 +35,34 @@ export const useFx = defineStore("fx", () => {
   let loadScope: RemoteAccountRequest | null = null;
   let loadSessionUserId: number | null = null;
   let devFailureInjected = false;
+  let loadOrigin = { ...apiRuntimeConfig };
+  const configDenial = ref<unknown>(null);
+  const quoteDenial = ref<unknown>(null);
+  const configFailed = ref(false);
+  const quoteFailed = ref(false);
+  const readDenial = computed(() => configDenial.value ?? quoteDenial.value);
+  const canRecover = computed(() => (configFailed.value && !configDenial.value) || (quoteFailed.value && !quoteDenial.value));
+  const configRetryAt = () => apiClient.readCooldownUntil?.("/api/app/payments/config") ?? 0;
+  const quoteRetryAt = () => apiClient.readCooldownUntil?.("/api/app/payments/fx-quote?fiat=VND&asset=USDT") ?? 0;
+  const retryNotBefore = () => Math.min(
+    configFailed.value && !configDenial.value ? configRetryAt() : Infinity,
+    quoteFailed.value && !quoteDenial.value ? quoteRetryAt() : Infinity,
+  );
 
   function ownsLoad(scope: RemoteAccountRequest, sessionUserId: number | null): boolean {
     return !remoteApiEnabled || (remoteAccountScope.isCurrent(scope)
-      && (sessionVault.read()?.user.userId ?? null) === sessionUserId);
+      && (sessionVault.read()?.user.userId ?? null) === sessionUserId
+      && loadOrigin.environment === apiRuntimeConfig.environment && loadOrigin.baseUrl === apiRuntimeConfig.baseUrl);
   }
 
-  function resetRemoteState(): void {
+  function clearQuote(): void {
     baseRateVndPerUsdt.value = 0;
     buySpreadPct.value = 0;
     lockWindowMin.value = 0;
     syncedAt.value = null;
+  }
+
+  function clearConfig(): void {
     configReady.value = false;
     vietQrEnabled.value = false;
     minDepositUsdt.value = 0;
@@ -66,13 +84,21 @@ export const useFx = defineStore("fx", () => {
   );
 
   /** 拉取牌价配置(并发去重)。MOCK 种子;PROD = GET /api/config/fx([D6] 单源)。 */
-  function load(): Promise<void> {
+  function load(reauthorize = false): Promise<void> {
     if (inFlightLoad && loadScope && ownsLoad(loadScope, loadSessionUserId)) return inFlightLoad;
     if (remoteApiEnabled && loadScope && !ownsLoad(loadScope, loadSessionUserId)) {
-      resetRemoteState();
-      syncFailed.value = false;
+      clearConfig();
+      clearQuote();
+      syncFailed.value = configFailed.value = quoteFailed.value = false;
+      configDenial.value = quoteDenial.value = null;
     }
+    if (remoteApiEnabled && !sessionVault.read()) return Promise.resolve();
+    const now = Date.now();
+    const readConfig = (!configDenial.value || reauthorize) && now >= configRetryAt();
+    const readQuote = (!quoteDenial.value || reauthorize) && now >= quoteRetryAt();
+    if (remoteApiEnabled && !readConfig && !readQuote) return Promise.resolve();
     const scope = remoteAccountScope.snapshot();
+    loadOrigin = { ...apiRuntimeConfig };
     const sessionUserId = remoteApiEnabled ? sessionVault.read()?.user.userId ?? null : null;
     loadScope = scope;
     loadSessionUserId = sessionUserId;
@@ -80,22 +106,43 @@ export const useFx = defineStore("fx", () => {
     inFlightLoad = (async () => {
       try {
         if (remoteApiEnabled) {
-          const [config, quote] = await Promise.all([paymentApi.config(), paymentApi.fxQuote()]);
-          if (devFailureInjected || !ownsLoad(scope, sessionUserId)) return;
-          syncFailed.value = false;
-          baseRateVndPerUsdt.value = quote.baseRateVndPerUsdt;
-          buySpreadPct.value = quote.buySpreadPct;
-          lockWindowMin.value = quote.lockWindowMinutes;
-          vietQrEnabled.value = config.vietQr.enabled;
-          minDepositUsdt.value = config.vietQr.minDepositUsdt;
-          maxDepositUsdt.value = config.vietQr.maxDepositUsdt;
-          todayRemainingDepositUsdt.value = config.vietQr.todayRemainingDepositUsdt;
-          todayRemainingVnd.value = config.vietQr.todayRemainingVnd;
-          dailyCapacityKnown.value = config.vietQr.dailyCapacityKnown !== false;
-          feeVnd.value = config.vietQr.feeVnd;
-          feeUsdt.value = config.vietQr.feeUsdt;
-          configReady.value = true;
-          syncedAt.value = Date.now();
+          const [configResult, quoteResult] = await Promise.allSettled([
+            readConfig ? paymentApi.config() : undefined,
+            readQuote ? paymentApi.fxQuote() : undefined,
+          ]);
+          if (devFailureInjected || loadScope !== scope || !ownsLoad(scope, sessionUserId)) return;
+          if (quoteResult.status === "fulfilled" && quoteResult.value) {
+            const quote = quoteResult.value;
+            baseRateVndPerUsdt.value = quote.baseRateVndPerUsdt;
+            buySpreadPct.value = quote.buySpreadPct;
+            lockWindowMin.value = quote.lockWindowMinutes;
+            syncedAt.value = Date.now();
+            quoteDenial.value = null;
+            quoteFailed.value = false;
+          } else if (quoteResult.status === "rejected") {
+            quoteFailed.value = true;
+            if (isReadAuthorizationDenial(quoteResult.reason)) quoteDenial.value = quoteResult.reason;
+            if (!isTransientReadFailure(quoteResult.reason)) clearQuote();
+          }
+          if (configResult.status === "fulfilled" && configResult.value) {
+            const config = configResult.value;
+            vietQrEnabled.value = config.vietQr.enabled;
+            minDepositUsdt.value = config.vietQr.minDepositUsdt;
+            maxDepositUsdt.value = config.vietQr.maxDepositUsdt;
+            todayRemainingDepositUsdt.value = config.vietQr.todayRemainingDepositUsdt;
+            todayRemainingVnd.value = config.vietQr.todayRemainingVnd;
+            dailyCapacityKnown.value = config.vietQr.dailyCapacityKnown !== false;
+            feeVnd.value = config.vietQr.feeVnd;
+            feeUsdt.value = config.vietQr.feeUsdt;
+            configReady.value = true;
+            configDenial.value = null;
+            configFailed.value = false;
+          } else if (configResult.status === "rejected") {
+            configFailed.value = true;
+            if (isReadAuthorizationDenial(configResult.reason)) configDenial.value = configResult.reason;
+            if (!isTransientReadFailure(configResult.reason)) clearConfig();
+          }
+          syncFailed.value = quoteFailed.value || configFailed.value;
         } else {
           await new Promise((resolve) => setTimeout(resolve, MOCK_LATENCY_MS));
           if (!devFailureInjected) {
@@ -120,7 +167,7 @@ export const useFx = defineStore("fx", () => {
         // Remote and explicit App sandbox payment facts are server-owned.  A
         // failed config/quote must also evict any prior snapshot so a stale
         // quote or local-looking numeric default cannot keep the rail usable.
-        if (remoteApiEnabled) resetRemoteState();
+        if (remoteApiEnabled) { clearConfig(); clearQuote(); }
         syncFailed.value = true;
         configReady.value = false;
       } finally {
@@ -152,7 +199,7 @@ export const useFx = defineStore("fx", () => {
     buySpreadPct,
     lockWindowMin,
     syncedAt,
-    syncFailed,
+    syncFailed, canRecover, readDenial,
     loading,
     configReady,
     vietQrEnabled,
@@ -165,7 +212,7 @@ export const useFx = defineStore("fx", () => {
     feeUsdt,
     quoteRate,
     fxAvailable,
-    load,
+    load, retryNotBefore,
     _devSetFxFailure,
   };
 });

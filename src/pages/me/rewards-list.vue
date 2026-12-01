@@ -86,7 +86,8 @@
       <!-- ── USDT / NEX reward records (paginated) ── -->
       <template v-else>
         <view class="reward-list-summary"><text class="block">{{ pageTitle }}</text><view class="reward-list-summary__amount"><text><template v-if="categoryTotal !== null"><text v-if="symbol === 'USDT'" class="amount-cur">$</text>{{ formatAmount(categoryTotal).split('.')[0] }}<text class="amount-dec">{{ '.' + formatAmount(categoryTotal).split('.')[1] }}</text></template><template v-else>—</template></text><text class="reward-list-summary__unit">{{ platformDisplayText(symbol) }}</text></view><text class="block reward-list-summary__note">{{ symbol === 'USDT' ? t.rewards.catUsdtDesc : t.rewards.catNexDesc }}</text></view>
-        <view v-if="initialError" :style="loadingStyle"><text>—</text></view>
+        <!-- A refused read is a result the user must see (03 §3.4); a temporary failure stays unknown and recovers on its own. -->
+        <view v-if="initialError || activePager.readDenied" :style="loadingStyle"><text>{{ activePager.readDenied ? t.rewards.readDenied : '—' }}</text></view>
         <view v-else-if="initialLoading" :style="loadingStyle"><text>…</text></view>
         <EmptyState v-else-if="recordsEmpty" kind="empty-list" :title="t.empty.rewardsTitle" :desc="fmt(t.empty.rewardsTokenDesc, { asset: platformDisplayText(symbol) })" />
 
@@ -232,13 +233,13 @@ const visibleRecords = computed(() => (fundsServerEnabled ? records.value : reco
 const hasMore = computed(() => fundsServerEnabled ? activePager.value.hasMore : visibleCount.value < records.value.length);
 const scrollAnchor = ref<unknown>(null);
 const initialLoading = computed(() => fundsServerEnabled && (!remoteSessionReady.value
-  || (activePager.value.status === "idle" || activePager.value.status === "loading") && records.value.length === 0));
-const initialError = computed(() => fundsServerEnabled && remoteSessionReady.value && activePager.value.status === "error" && records.value.length === 0);
+  || !activePager.value.hasSnapshot && (activePager.value.status === "idle" || activePager.value.status === "loading")));
+const initialError = computed(() => fundsServerEnabled && remoteSessionReady.value && activePager.value.status === "error" && !activePager.value.hasSnapshot);
 const recordsEmpty = computed(() => records.value.length === 0
-  && (!fundsServerEnabled || (remoteSessionReady.value && activePager.value.status === "ready")));
+  && (!fundsServerEnabled || (remoteSessionReady.value && activePager.value.hasSnapshot)));
 const refreshErrorWithRows = computed(() => fundsServerEnabled && activePager.value.status === "error" && records.value.length > 0);
 const appendError = computed(() => fundsServerEnabled && activePager.value.status === "ready" && records.value.length > 0 && Boolean(activePager.value.error));
-const showManualLoadMore = computed(() => fundsServerEnabled && activePager.value.status === "ready" && activePager.value.hasMore && !activePager.value.loadingMore);
+const showManualLoadMore = computed(() => fundsServerEnabled && activePager.value.hasSnapshot && activePager.value.hasMore && !activePager.value.loadingMore);
 
 async function refreshRecords() {
   if (!fundsServerEnabled || (cat.value !== "usdt" && cat.value !== "uvt")) return;
@@ -247,8 +248,15 @@ async function refreshRecords() {
 }
 useAutoRecovery({
   failed: () => fundsServerEnabled && (cat.value === "usdt" || cat.value === "uvt")
-    && activePager.value.status === "error" && !activePager.value.loadingMore,
+    && activePager.value.status === "error" && !activePager.value.readDenied && !activePager.value.loadingMore,
   retry: refreshRecords,
+  repeatMs: 30_000,
+  retryNotBefore: () => activePager.value.retryNotBefore(),
+});
+useAutoRecovery({
+  failed: () => fundsServerEnabled && (cat.value === "usdt" || cat.value === "uvt")
+    && bills.summaryStatus === "error" && !bills.summaryDenied,
+  retry: () => bills.refreshSummary(), retryNotBefore: bills.summaryRetryNotBefore, repeatMs: 30_000,
 });
 async function loadMoreRecords() {
   if (cat.value !== "usdt" && cat.value !== "uvt") return;
@@ -261,6 +269,7 @@ async function loadMoreRecords() {
 onShow(() => {
   pageVisible = true;
   void refreshRecords();
+  if (cat.value === "usdt" || cat.value === "uvt") void bills.refreshSummary().catch(() => {});
   if (cat.value === "voucher") retryVouchers();
 });
 onHide(() => { pageVisible = false; });
@@ -269,6 +278,7 @@ onHide(() => { pageVisible = false; });
 watch([remoteSessionReady, () => app.accountBindingEpoch], ([ready, epoch], [wasReady, previousEpoch]) => {
   if (!pageVisible || !ready || (wasReady && epoch === previousEpoch)) return;
   void refreshRecords();
+  if (cat.value === "usdt" || cat.value === "uvt") void bills.refreshSummary().catch(() => {});
   if (cat.value === "voucher") retryVouchers();
 });
 const scrollPager = useManualScrollLoadMore(scrollAnchor, {
@@ -448,7 +458,7 @@ function rewardAmountText(bill: Bill): string {
   return formatUsd(bill.amountExact ?? bill.amount, bill.symbol === 'USDT' ? 'detail' : 'overview', true).replace('$', '');
 }
 const categoryTotal = computed<number | null>(() => {
-  if (fundsServerEnabled) return bills.summaryStatus === 'ready' ? (symbol.value === 'USDT' ? bills.summary?.rewardsUsdt : bills.summary?.rewardsNex) ?? null : null;
+  if (fundsServerEnabled) return (symbol.value === 'USDT' ? bills.summaryForDisplay?.rewardsUsdt : bills.summaryForDisplay?.rewardsNex) ?? null;
   return bills.bills.reduce((sum, bill) => isRewardBill(bill) && bill.symbol === symbol.value ? sum + bill.amount : sum, 0);
 });
 function rewardAmountSign(bill: Bill): -1 | 0 | 1 {

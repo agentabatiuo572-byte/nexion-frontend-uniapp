@@ -309,6 +309,7 @@ function refresh(): Promise<void> {
     }
 
     async function refreshHistory() {
+      if (Date.now() < cregisDepositApi.listRetryNotBefore()) return;
       try {
         if (placedAt === undefined && orders.remoteListDenied) return;
         const placed = placedAt ?? (orders.getById(orderNo) ?? await orders.ensureRemoteOrder(orderNo))?.placedAt;
@@ -380,7 +381,7 @@ watch(active, (vis, _, onCleanup) => {
   if (vis) onCleanup(registerActivePageRefresh(refresh, "pages/me/wallet-topup"));
 }, { immediate: true });
 onBeforeUnmount(invalidate);
-const failed = () => orderFailed.value || historyFailed.value || view.value === "waiting" && addrShown.value.state === "error";
+const failed = () => orderFailed.value || view.value === "waiting" && addrShown.value.state === "error";
 function tick() {
   now.value = Date.now();
   if (!readingAllowed()) return;
@@ -388,10 +389,15 @@ function tick() {
     deadlineReadAt = deadline.value;
     resetAddress();
     void refresh();
-  } else if (!failed() && now.value >= nextReadAt) void refresh();
+  } else if (now.value >= nextReadAt) void refresh();
 }
 useVisibleInterval(tick, 1000, readingAllowed);
 useAutoRecovery({ failed, retry: refresh, active, repeatMs: 30_000, quiet: false });
+useAutoRecovery({
+  active,
+  failed: () => historyFailed.value,
+  retry: refresh, retryNotBefore: cregisDepositApi.listRetryNotBefore, repeatMs: 30_000,
+});
 
 const closesIn = computed(() => {
   if (deadline.value === null) return "";
@@ -529,7 +535,7 @@ const policyInFlight = shallowRef<Promise<void> | null>(null);
 // The last policy read that answered no longer opens this network (a later failed read keeps that answer, 03 §3.4).
 const networkClosed = computed(() => policies.value.length > 0 && !policy.value);
 function loadPolicy(): Promise<void> {
-  if (!readingAllowed()) return Promise.resolve();
+  if (!readingAllowed() || Date.now() < cregisDepositApi.policyRetryNotBefore()) return Promise.resolve();
   if (policyInFlight.value) return policyInFlight.value;
   const run = generation;
   const reading: Promise<void> = cregisDepositApi.policy().then((rows) => {
@@ -554,7 +560,8 @@ const gateFactsReady = computed(() => gateFactsKey.value !== null);
 watch(readingAllowed, (allowed) => { if (allowed && !policies.value.length) void loadPolicy(); }, { immediate: true });
 useAutoRecovery({
   failed: () => readingAllowed() && !policyInFlight.value && (policyFailed.value || view.value === "waiting" && !snapshotsAgree.value),
-  retry: () => snapshotsAgree.value ? loadPolicy() : Promise.all([refresh(), loadPolicy()]), active, repeatMs: 30_000,
+  retry: () => snapshotsAgree.value ? loadPolicy() : Promise.all([refresh(), loadPolicy()]),
+  active, retryNotBefore: cregisDepositApi.policyRetryNotBefore, repeatMs: 30_000,
 });
 
 // ── Getting the address (04 §4.4 为订单充值同样先弹这个确认框) ──

@@ -15,7 +15,7 @@
         </view>
       </view>
       <text v-if="!policy && loading" class="status" role="status">{{ t.bankWithdrawal.loading }}</text>
-      <text v-else-if="readFailed" class="status" role="status">{{ t.bankWithdrawal.recoveryUnavailable }}</text>
+      <text v-else-if="readFailed" class="status" role="status">{{ policyDenied ? t.rewards.readDenied : t.bankWithdrawal.recoveryUnavailable }}</text>
       <!-- 全部网络关闭:共享整页结果居中(03 §3.4、§3.5.2),一个出口回到提现方式选择,银行卡提现可能仍可用 -->
       <EmptyState v-else-if="policy && cards.length === 0" kind="locked-or-no-permission" page role="status" :title="t.bankWithdrawal.usdtClosedTitle" :cta-label="t.bankWithdrawal.otherMethodCta" @cta="toMethods" />
       <view v-if="readFailed && !loading" class="reload" role="button" tabindex="0" @click="load" @keydown.enter.prevent="load" @keydown.space.prevent="load"><text>{{ t.bankWithdrawal.reload }}</text></view>
@@ -24,6 +24,10 @@
 </template>
 
 <script setup lang="ts">
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { registerPageRecovery } from "@/lib/active-page-refresh";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { computed, ref, watch } from "vue";
 import { onShow, onHide, onUnload } from "@dcloudio/uni-app";
@@ -39,9 +43,8 @@ import { useApp } from "@/store/app";
 import { usePayoutAddress } from "@/store/payout-address";
 import { fromWithdrawNetwork } from "@/store/payout-address-core";
 import { navBack, navTo } from "@/lib/route";
-import { remoteApiEnabled, withdrawalApi } from "@/api/runtime";
+import { apiRuntimeConfig, remoteApiEnabled, withdrawalApi } from "@/api/runtime";
 import type { SupportedWithdrawalNetwork, WithdrawalPolicy } from "@/api/withdrawal-api";
-import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
 
 // Same order as the withdraw page; the server policy decides which of them are open.
 const NETWORK_ORDER: SupportedWithdrawalNetwork[] = ["USDT-TRC20", "USDT-BEP20", "USDT-ERC20"];
@@ -49,6 +52,7 @@ const NETWORK_ORDER: SupportedWithdrawalNetwork[] = ["USDT-TRC20", "USDT-BEP20",
 const t = useT(), app = useApp(), payout = usePayoutAddress();
 const policy = ref<WithdrawalPolicy | null>(null);
 const loading = ref(false), readFailed = ref(false);
+const policyDenied = ref(false);
 const cards = computed(() => {
   const current = policy.value;
   if (!current?.withdrawalEnabled) return [];
@@ -66,29 +70,70 @@ const cards = computed(() => {
   });
 });
 let revision = 0, visible = false;
+const policyRetryNotBefore = () => withdrawalApi.policyRetryNotBefore?.() ?? 0;
 async function load() {
-  const currentRevision = ++revision, account = app.accountKey, epoch = app.accountBindingEpoch, runtime = captureRuntimeRevision();
-  const current = () => visible && currentRevision === revision && account === app.accountKey && epoch === app.accountBindingEpoch && isCurrentRuntimeRevision(runtime);
-  readFailed.value = false; loading.value = true;
+  if (!visible || !foregroundReadAllowed() || loading.value || (remoteApiEnabled && !protectedReadReady(app.accountKey))) return;
+  if (Date.now() < policyRetryNotBefore()) {
+    readFailed.value = true;
+    return;
+  }
+  const currentRevision = ++revision, account = app.accountKey, epoch = app.accountBindingEpoch;
+  const { environment, baseUrl } = apiRuntimeConfig;
+  const current = () => visible && currentRevision === revision && account === app.accountKey && epoch === app.accountBindingEpoch
+    && environment === apiRuntimeConfig.environment && baseUrl === apiRuntimeConfig.baseUrl;
+  loading.value = true;
   try {
     const next = await withdrawalApi.policy(); if (!current()) return;
     policy.value = next;
-  } catch { if (current()) { policy.value = null; readFailed.value = true; } }
+    readFailed.value = policyDenied.value = false;
+  } catch (cause) {
+    if (current()) {
+      if (isReadAuthorizationDenial(cause)) policyDenied.value = true;
+      if (!isTransientReadFailure(cause)) policy.value = null;
+      readFailed.value = true;
+    }
+  }
   finally { if (current()) loading.value = false; }
 }
-useAutoRecovery({ failed: () => readFailed.value && !loading.value, retry: load, repeatMs: 30_000 });
-useAutoRecovery({ failed: () => remoteApiEnabled && payout.readStatusFor(app.accountKey) === "error", retry: () => payout.refreshRemote(), repeatMs: 30_000 });
-function reset() { revision++; policy.value = null; readFailed.value = false; if (visible) void load(); }
-watch(() => [app.accountKey, app.accountBindingEpoch] as const, () => {
+useAutoRecovery({ failed: () => readFailed.value && !policyDenied.value && !loading.value, retry: load, retryNotBefore: policyRetryNotBefore, repeatMs: 30_000 });
+useAutoRecovery({ failed: () => remoteApiEnabled && payout.readStatusFor(app.accountKey) === "error" && !payout.remoteReadDenied, retry: () => payout.refreshRemote(), retryNotBefore: payout.retryNotBefore, repeatMs: 30_000 });
+function reset() {
+  revision++;
+  policy.value = null;
+  readFailed.value = policyDenied.value = loading.value = false;
+  if (visible) void load();
+}
+watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, () => {
   if (visible && remoteApiEnabled) void payout.refreshRemote();
   reset();
 });
-const stopRuntime = subscribeRuntimeRevision(() => { revision++; if (visible) void load(); });
-onShow(() => { visible = true; if (remoteApiEnabled) void payout.refreshRemote(); void load(); });
-onHide(() => { visible = false; revision++; });
-onUnload(() => { visible = false; revision++; stopRuntime(); });
+let releaseDeniedRecheck = () => {};
+onShow(() => {
+  visible = true;
+  if (remoteApiEnabled) void payout.refreshRemote(true);
+  void load();
+  releaseDeniedRecheck();
+  releaseDeniedRecheck = registerPageRecovery({
+    failed: () => policyDenied.value || payout.remoteReadDenied,
+    pending: () => loading.value || payout.readStatusFor(app.accountKey) === "loading",
+    retry: async () => {
+      await Promise.all([policyDenied.value ? load() : undefined, payout.remoteReadDenied ? payout.refreshRemote(true) : undefined]);
+      return !policyDenied.value && !payout.remoteReadDenied;
+    },
+    quiet: () => false,
+  });
+});
+watch(foregroundReadAllowed, (allowed, previous) => {
+  if (allowed && !previous && visible) {
+    if (policyDenied.value) void load();
+    if (payout.remoteReadDenied) void payout.refreshRemote(true);
+  }
+});
+function hide() { visible = false; revision++; loading.value = false; releaseDeniedRecheck(); }
+onHide(hide);
+onUnload(hide);
 function toMethods() { navBack("/pages/me/wallet-withdraw-method"); }
-function open(id: SupportedWithdrawalNetwork) { if (!loading.value) navTo(`/pages/me/wallet-withdraw?network=${id}`); }
+function open(id: SupportedWithdrawalNetwork) { if (!loading.value && !readFailed.value) navTo(`/pages/me/wallet-withdraw?network=${id}`); }
 </script>
 
 <style scoped>
