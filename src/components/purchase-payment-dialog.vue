@@ -100,13 +100,13 @@
           <CheckoutAmount class="pp-total__v" :value="orderTopupNet ? payment.topupAmount() : s.step === 'methods' ? s.amount : s.quote?.totalUsdt ?? null" :currency="s.step === 'bank' ? 'USD' : 'USDT'" :precision="orderTopupNet ? 'full' : s.step === 'methods' && s.kind === 'TRADE_IN' ? 6 : 2" />
         </view>
         <!-- An ordinary order's USDT goes to the balance first: no quote, fees or confirmation here (plan C.4). -->
-        <text v-if="orderTopupNet" class="pp-note">{{ topupBlocked ? copy.walletUnread : s.kind === 'ORDER_PAY' ? copy.topupNetNote : copy.topupNetNotePurchase }}</text>
+        <text v-if="orderTopupNet && !networkPolicyDenied" class="pp-note">{{ topupBlocked ? copy.walletUnread : s.kind === 'ORDER_PAY' ? copy.topupNetNote : copy.topupNetNotePurchase }}</text>
         <template v-else-if="s.step !== 'methods'">
-          <text class="pp-note">{{ s.step === 'bank' ? copy.bankNote : s.method === 'CREGIS_USDT_TRC20' ? copy.gasTrc20 : s.method === 'CREGIS_USDT_ERC20' ? copy.gasErc20 : copy.gasBep20 }}</text>
+          <text v-if="s.step === 'bank' || !networkPolicyDenied" class="pp-note">{{ s.step === 'bank' ? copy.bankNote : s.method === 'CREGIS_USDT_TRC20' ? copy.gasTrc20 : s.method === 'CREGIS_USDT_ERC20' ? copy.gasErc20 : copy.gasBep20 }}</text>
           <view v-if="s.originalRecovery || s.quote || s.loading || s.retrying" class="pp-auto" role="status"><view class="pp-auto__dot" :class="{ 'is-retry': s.retrying && !s.originalRecovery }" aria-hidden="true" /><text>{{ quoteStatus }}</text></view>
         </template>
         <NxButton v-if="orderTopupNet" class="pp-cta" :label="copy.topup" variant="primary" :busy="s.loading" :disabled="!payment.available(s.method) || topupBlocked || !!s.originalRecovery" @click="payment.goTopup()" />
-        <NxButton v-else class="pp-cta" :label="s.step === 'methods' ? copy.confirm : copy.go" variant="primary" :busy="s.busy" :disabled="!payment.canOperate('submit') || !!s.originalRecovery || (s.step === 'methods' ? !walletEnough : !s.quote || s.loading)" @click="s.step === 'methods' ? payment.confirm() : payment.proceed()" />
+        <NxButton v-else class="pp-cta" :label="s.step === 'methods' ? copy.confirm : copy.go" variant="primary" :busy="s.busy || s.confirming" :disabled="confirmationBlocked || (s.step === 'methods' ? !walletEnough : !s.quote)" @click="s.step === 'methods' ? payment.confirm() : payment.proceed()" />
       </view>
     </view>
   </view>
@@ -146,7 +146,7 @@
         <text class="pp-hero__lab">{{ conclusion ? copy.total : copy.payable }}</text>
         <view class="pp-hero__row">
           <CheckoutAmount class="pp-hero__amt" :value="fees?.totalUsdt ?? null" :currency="isBank ? 'USD' : 'USDT'" />
-          <view v-if="!isBank && !conclusion && fees" class="pp-copy pp-copy--plain" role="button" tabindex="0" :aria-disabled="!intentAllowed" :aria-label="copy.copyAmount" @click="copyAmount" @keydown.enter.prevent="copyAmount">
+          <view v-if="!isBank && !conclusion && fees && guidanceAllowed" class="pp-copy pp-copy--plain" role="button" tabindex="0" :aria-disabled="!intentAllowed" :aria-label="copy.copyAmount" @click="copyAmount" @keydown.enter.prevent="copyAmount">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>
           </view>
         </view>
@@ -189,14 +189,14 @@
         <view class="pp-kv"><text class="pp-kv__k">{{ copy.total }}</text><text class="pp-kv__v">{{ isBank ? `$${amount(fees.totalUsdt)}` : `${amount(fees.totalUsdt)}\u00A0USDT` }}</text></view>
       </view>
 
-      <view v-if="!conclusion" class="pp-warn">
+      <view v-if="!conclusion && guidanceAllowed" class="pp-warn">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
         <text>{{ isBank ? copy.warnBank : (s.intent?.paymentMethod ?? s.pending?.paymentMethod) === 'CREGIS_USDT_TRC20' ? copy.warnTrc20 : (s.intent?.paymentMethod ?? s.pending?.paymentMethod) === 'CREGIS_USDT_ERC20' ? copy.warnErc20 : copy.warnBep20 }}</text>
       </view>
     </view>
     <!-- The page's main action sits in the thumb zone (DS-30). -->
     <view v-if="!received && (s.canResubmit || (isBank && cashierUrl)) && !conclusion" class="pp-bar nx-glass-bar">
-      <NxButton v-if="s.canResubmit" class="pp-reopen" :label="copy.retryPay" variant="primary" :busy="s.busy" :disabled="s.reading || !intentAllowed" @click="payment.retryOriginal" />
+      <NxButton v-if="s.canResubmit" class="pp-reopen" :label="copy.retryPay" variant="primary" :busy="s.busy" :disabled="s.reading || !intentAllowed || !payment.canOperate('submit')" @click="payment.retryOriginal" />
       <NxButton v-else class="pp-reopen" :label="copy.reopen" variant="primary" :disabled="!ready" @click="payment.openCashier" />
     </view>
     <view v-if="received" class="pp-bar pp-bar--done nx-glass-bar">
@@ -244,7 +244,8 @@
   </view>
 
   <NxNoticeDialog v-if="active && s.open && notice && !acknowledgementOnly" :open="true" :title="notice.title" :body="reminderBank ? undefined : notice.body" :primary="notice.primary" :secondary="notice.secondary"
-    :icon="notice.icon" :tone="notice.tone" :busy="s.busy || reminderReading" :secondary-while-busy="reminderReading && !s.busy" :disabled="reminderBlocked"
+    :icon="notice.icon" :tone="notice.tone" :busy="s.busy || s.confirming || reminderReading" :secondary-while-busy="(reminderReading || s.confirming) && !s.busy"
+    :disabled="reminderBlocked" :secondary-disabled="s.notice === 'timeShort' && confirmationBlocked"
     :primary-describedby="reminderWait ? 'pp-remind-wait' : undefined" @primary="notice.onPrimary" @secondary="notice.onSecondary">
     <template v-if="s.notice === 'reminder'">
       <!-- The bank payment being confirmed (03 §3.5, review I04): the object once and its own amount line instead of a
@@ -277,6 +278,7 @@ import NxCodeValue from '@/components/ui/nx-code-value.vue';
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
 import DeviceStatusBar from '@/components/device/device-status-bar.vue';
 import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
+import { depositPolicy } from '@/lib/usdt-address-access';
 import { appDeviceOffline, appReadOnline, foregroundReadAllowed } from '@/lib/foreground-read';
 import { useApp } from '@/store/app';
 import { useLocaleStore } from '@/store/locale';
@@ -438,6 +440,9 @@ const methodTabStop = computed(() => {
   if (s.method !== 'WALLET' && s.method !== 'HDPAY_BANK' && usdtAvailable.value) return 'USDT';
   return walletAllowed.value ? 'WALLET' : bankChoosable.value ? 'HDPAY_BANK' : usdtAvailable.value ? 'USDT' : null;
 });
+const guidanceAllowed = computed(payment.intentGuidanceAllowed);
+const confirmationBlocked = computed(payment.confirmationBlocked);
+const networkPolicyDenied = computed(() => depositPolicy().access.status === 'denied');
 const walletEnough = computed(() => Number(s.amount) === 0 || balanceKnown.value && app.user.usdtBalance >= Number(s.amount));
 const shortfall = computed(() => balanceKnown.value && Number(s.amount) > 0 ? Math.max(0, Number(s.amount) - app.user.usdtBalance) : 0);
 const networks = computed(() => {
@@ -473,7 +478,7 @@ useVisibleInterval(() => { now.value = Date.now(); }, 1000, () => active.value &
 const deadlineLeft = computed(() => s.deadlineAt === null ? null : Math.max(0, s.deadlineAt - now.value));
 const quoteLeft = computed(() => s.quote ? Math.max(0, Date.parse(s.quote.expiresAt) - now.value) : null);
 // The payment page counts to whichever closes first: the intent or the order.
-const timing = computed(() => purchasePaymentTiming(s.intent, now.value, s.deadlineAt, payment.legacyTrialExpiry()));
+const timing = computed(() => purchasePaymentTiming(payment.intentForGuidance(), now.value, s.deadlineAt, payment.legacyTrialExpiry()));
 const trialReviewPending = computed(() => isTrialPaymentReviewPending(s.intent));
 const trialDetail = useTrialDetailCopy();
 const payLeft = computed(() => timing.value.left);
@@ -486,8 +491,8 @@ const waitTone = computed(() => appDeviceOffline.value || conclusion.value ? 'va
 const reminderOpen = computed(() => s.notice === 'reminder');
 const reminderBank = computed(() => reminderOpen.value && s.method === 'HDPAY_BANK');
 const reminderReading = computed(() => reminderOpen.value && s.loading);
-const reminderBlocked = computed(() => reminderOpen.value && !s.loading
-  && (!payment.canOperate('submit') || !s.quote || !!s.originalRecovery));
+const reminderBlocked = computed(() => reminderOpen.value && !s.loading && !s.confirming && !s.busy
+  && (confirmationBlocked.value || !s.quote));
 const reminderWait = computed(() => reminderBlocked.value && (s.retrying || retryMessage.value) ? quoteStatus.value : '');
 const reminderRetained = computed(() => reminderOpen.value && !!s.quote && s.retrying);
 const quoteStatus = computed(() => {
@@ -571,7 +576,7 @@ function noticeFor(kind: PurchaseNotice): Notice | null {
     case 'reminder': return s.method === 'HDPAY_BANK'
       ? { icon: 'shield', tone: 'brand', title: c.remindBankTitle, body: c.remindBank, primary: c.remindOk, secondary: c.back, onPrimary: payment.confirm, onSecondary: dismiss }
       : { icon: 'shield', tone: 'brand', title: c.remindUsdtTitle, body: fill(s.method === 'CREGIS_USDT_TRC20' ? c.remindTrc20 : s.method === 'CREGIS_USDT_ERC20' ? c.remindErc20 : c.remindBep20, { amt: s.quote ? amount(s.quote.totalUsdt) : '—' }), primary: c.remindOk, secondary: c.back, onPrimary: payment.confirm, onSecondary: dismiss };
-    case 'timeShort': return { icon: 'clock', tone: 'warning', title: c.timeShortTitle, body: fill(c.timeShort, { n: Math.max(1, Math.ceil((deadlineLeft.value ?? 0) / 60000)) }), primary: c.useWallet, secondary: c.continueAnyway, onPrimary: () => { dismiss(); payment.back(); }, onSecondary: () => payment.notify('reminder') };
+    case 'timeShort': return { icon: 'clock', tone: 'warning', title: c.timeShortTitle, body: fill(c.timeShort, { n: Math.max(1, Math.ceil((deadlineLeft.value ?? 0) / 60000)) }), primary: c.useWallet, secondary: c.continueAnyway, onPrimary: () => { dismiss(); payment.back(); }, onSecondary: payment.continueAfterTimeWarning };
     case 'timeout': return order
       ? s.coldResume
         ? { icon: 'clock', tone: 'neutral', title: c.timeoutTitle, body: c.timeout, primary: c.viewOrder, secondary: c.close, onPrimary: payment.openOrder, onSecondary: payment.close }
@@ -667,7 +672,7 @@ function clock(ms: number) { const total = Math.ceil(ms / 1000); return `${Strin
 function pickNetwork(method: ExternalPaymentMethod) { if (s.method !== method) void payment.select(method); }
 function copyText(data: string, message: string) { uni.setClipboardData({ data, showToast: false, success: () => toast.success(message) }); }
 function copyAddress() { if (ready.value && s.intent?.address) copyText(s.intent.address, copy.value.copied); }
-function copyAmount() { const value = fees.value?.totalUsdt; if (intentAllowed.value && value) copyText(value, copy.value.amountCopied); }
+function copyAmount() { const value = fees.value?.totalUsdt; if (intentAllowed.value && guidanceAllowed.value && value) copyText(value, copy.value.amountCopied); }
 /** Arrow keys move through a radio group; in the network tabs they also choose the network. */
 function moveFocus(delta: number, choose = false) {
   // uni-app hands the handler a normalized currentTarget, not the element: start from the focused radio instead.

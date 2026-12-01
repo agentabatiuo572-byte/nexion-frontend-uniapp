@@ -242,7 +242,7 @@ import NxResultHead from "@/components/ui/nx-result-head.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import { useTrayHeight } from "@/composables/use-tray-height";
-import { discoverOrderPayment, pendingOrderPayment, refusedPurchasePayment, usePurchasePayment, onPurchaseRecordReleased, type PurchaseContextCheck } from "@/store/purchase-payment";
+import { discoverOrderPayment, orderPaymentReadDenial, pendingOrderPayment, recoverOrderPaymentRead, refusedPurchasePayment, usePurchasePayment, onPurchaseRecordReleased, type PurchaseContextCheck } from "@/store/purchase-payment";
 import CheckoutAmount from "@/components/checkout/CheckoutAmount.vue";
 import DetailRow from "@/components/store/order-detail-row.vue";
 import CheckoutPaymentSheet from "@/components/checkout/CheckoutPaymentSheet.vue";
@@ -379,6 +379,7 @@ function preserveOrderOriginInH5() {
 const remoteOrderError = ref(false);
 const remoteOrderReadCause = shallowRef<unknown>();
 const remoteOrderDenied = shallowRef<unknown>();
+const originalPaymentReadDenial = computed(() => orderPaymentReadDenial(id.value));
 const remoteOrderAsOf = ref<number | null>(null);
 const remoteOrderMissing = ref(false);
 const remoteOrderTransient = computed(() => !orders.remoteListDenied && isTransientReadFailure(remoteOrderReadCause.value));
@@ -499,6 +500,10 @@ async function readVisibleDetail(recoverDenied = false) {
   const scope = captureDetailScope();
   const read = await refreshOrder(true, recoverDenied);
   if (read && isCurrentDetailScope(scope) && !remoteOrderError.value) {
+    if (recoverDenied && originalPaymentReadDenial.value && liveOrder.value?.status === 'placed') {
+      const current = () => isCurrentDetailScope(scope) && liveOrder.value?.status === 'placed';
+      await recoverOrderPaymentRead(scope.accountScope.accountKey, scope.orderNo, liveOrder.value.productName, current);
+    }
     if (wasDenied && automaticPaymentDiscovery && liveOrder.value?.status === 'placed' && !orderAction.value
       && !pendingOrderPayment(scope.accountScope.accountKey, scope.orderNo, true)) {
       lookupOrderPayment(scope, liveOrder.value);
@@ -512,7 +517,7 @@ async function pullDetail() {
   if (!canReadDetail()) return;
   const scope = captureDetailScope();
   const read = remoteOrderTransient.value ? await orderRecovery.retry() : await readVisibleDetail(true);
-  if (isCurrentDetailScope(scope) && (!read || remoteOrderError.value || orderCommandUnavailable.value))
+  if (isCurrentDetailScope(scope) && (!read || remoteOrderError.value || orderCommandUnavailable.value || originalPaymentReadDenial.value))
     throw new Error("ORDER_DETAIL_PULL_UNAVAILABLE");
 }
 function reloadDetail() {
@@ -522,6 +527,7 @@ function reloadDetail() {
 }
 onShow(() => {
   if (detailVisible.value) return;
+  const returning = detailMounted;
   detailMounted = true;
   detailVisible.value = true;
   detailEpoch += 1;
@@ -530,7 +536,9 @@ onShow(() => {
   releaseActiveRefresh = registerActivePageRefresh(pullDetail);
   restoreOrderAction();
   preserveOrderOriginInH5();
-  if (!remoteOrderTransient.value && !remoteOrderDenied.value) void readVisibleDetail(!!orderCommandDenial.value);
+  if (!remoteOrderTransient.value && !remoteOrderDenied.value) {
+    void readVisibleDetail(!!orderCommandDenial.value || returning && !!originalPaymentReadDenial.value);
+  }
   void refreshOrderWallet();
 });
 onHide(() => {
@@ -630,7 +638,7 @@ const unsubscribeRuntimeRevision = subscribeRuntimeRevision((_scope, reason) => 
 });
 watch(foregroundReadAllowed, allowed => {
   if (!allowed || !canReadDetail()) return;
-  if (!remoteOrderTransient.value && (remoteOrderDenied.value || orderCommandDenial.value || !remoteOrderAttempted.value)) {
+  if (!remoteOrderTransient.value && (remoteOrderDenied.value || orderCommandDenial.value || originalPaymentReadDenial.value || !remoteOrderAttempted.value)) {
     void readVisibleDetail(true);
   }
 });
@@ -795,7 +803,7 @@ const orderReadFailed = computed(() => orderReadBlocksActions.value && !remoteOr
   && (remoteOrderError.value || !!orders.remoteListError || orders.failedOrderReadbacks.has(id.value)));
 const detailPaymentReadAuthorized = computed(() => !remoteApiEnabled || (
   remoteOrderAsOf.value !== null && !remoteOrderDenied.value && !remoteOrderError.value
-  && !orders.remoteListError && !orders.failedOrderReadbacks.has(id.value)));
+  && !originalPaymentReadDenial.value && !orders.remoteListError && !orders.failedOrderReadbacks.has(id.value)));
 function currentOrderPayable(): boolean {
   return !orderEnvironmentInvalidated.value && detailPaymentReadAuthorized.value && liveOrder.value?.status === "placed"
     && !liveOrder.value.promotionQuoteId
@@ -1281,13 +1289,14 @@ async function requestPendingPayment(confirmedRead: false | (() => boolean) = fa
     if (remoteOrderError.value || !liveOrder.value) throw new Error('ORDER_READ_UNAVAILABLE');
     let original = liveOrder.value;
     restoreOrderAction();
+    if (originalPaymentReadDenial.value) return;
     const paymentOnFile = () => liveOrder.value?.status === 'placed'
       ? pendingOrderPayment(scope.accountScope.accountKey, scope.orderNo) ?? refusedPayment.value : null;
     let originalPayment = paymentOnFile();
     if (original.status === 'placed' && !originalPayment) {
       const lookup = lookupOrderPayment(scope, original, true);
       const outcome = await lookup.result;
-      if (!current()) return;
+      if (!current() || originalPaymentReadDenial.value) return;
       if (!detailPaymentReadAuthorized.value || !liveOrder.value) throw new Error('ORDER_READ_UNAVAILABLE');
       original = liveOrder.value;
       originalPayment = paymentOnFile();
@@ -1457,7 +1466,7 @@ async function handleWalletPayment(topupDeadline?: string, topupAmount?: string)
     return items.length === requestItems.length && items.every((item, index) => item.productNo === requestItems[index].productNo && item.quantity === requestItems[index].quantity);
   }
   function paymentOrderCurrent(): boolean {
-    return paymentOrderScopeCurrent() && !orderCommandDenial.value && !remoteOrderRefreshing.value && !remoteOrderError.value && !orders.remoteListError
+    return paymentOrderScopeCurrent() && !originalPaymentReadDenial.value && !orderCommandDenial.value && !remoteOrderRefreshing.value && !remoteOrderError.value && !orders.remoteListError
       && trialOrderWaitReason.value !== 'ownTrialDeviceOrder' && paymentOrderMatches();
   }
   async function checkPaymentOrder(): Promise<PurchaseContextCheck> {

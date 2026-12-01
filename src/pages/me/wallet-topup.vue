@@ -113,7 +113,7 @@ import { clearVietQrHostedReturn, readVietQrHostedReturn, recordVietQrHostedRetu
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { findResumablePaymentIntent } from "@/lib/hosted-payment";
 import { orderTopupNetwork, type OrderTopupIntent, type OrderTopupNetwork } from "@/api/purchase-payment-api";
-import { replaceWithOrder, usePurchasePayment, type PurchasePaymentAccess } from "@/store/purchase-payment";
+import { replaceWithOrder, usePurchasePayment, type OrderTopupPaymentAccess } from "@/store/purchase-payment";
 import { useDialogBackHeld } from "@/composables/use-dialog-a11y";
 import { USDT_DEPOSIT_NETWORKS } from "@/lib/usdt-deposit-display";
 
@@ -164,7 +164,7 @@ async function payOrder() {
   try { await navTo(`${orderHref()}&pay=1&topupNetwork=${orderNet.value.network}`); }
   finally { navigatingOrder = false; }
 }
-function openIntent(intent: OrderTopupIntent, access: PurchasePaymentAccess) {
+function openIntent(intent: OrderTopupIntent, access: OrderTopupPaymentAccess) {
   if (orderNet.value && orders.remoteListDenied) { returnToOrder(); return; }
   if (orderNet.value) usePurchasePayment().openOrderTopupIntent(orderNet.value.orderNo, orderNet.value.name, intent, access, orderNet.value.network);
 }

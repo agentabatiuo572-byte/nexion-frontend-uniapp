@@ -6,11 +6,11 @@
       <template v-if="pendingVisible">
         <text class="payment-pin-page__note" role="status">{{ ui.pendingOperation === 'change' ? t.paymentPin.changePending : t.paymentPin.pending }}</text>
       </template>
-      <view v-else-if="loading && !state?.configured" role="status"><text class="payment-pin-page__note">{{ t.paymentPin.loading }}</text></view>
+      <view v-else-if="loading && !statusReadFailed && !state?.configured" role="status"><text class="payment-pin-page__note">{{ t.paymentPin.loading }}</text></view>
       <!-- Nothing to show (03 §3.4, §3.5.2): one sentence in the middle of the page and the page's single reload. -->
       <view v-else-if="!state" class="payment-pin-page__empty">
         <text class="payment-pin-page__empty-text" role="alert">{{ t.paymentPin.readFailed }}</text>
-        <view class="nx-card-recovery-action" role="button" tabindex="0" @click="load">{{ t.paymentPin.reload }}</view>
+        <view class="nx-card-recovery-action" role="button" tabindex="0" :aria-disabled="statusReloadBlocked" @click="reloadStatus">{{ t.paymentPin.reload }}</view>
       </view>
       <template v-else-if="!state.configured">
         <view class="payment-vault-stage"><view class="payment-vault-aura payment-vault-aura--outer" aria-hidden="true" /><view class="payment-vault nx-tint">
@@ -35,7 +35,7 @@
         <text v-else-if="stepError" id="pin-change-error" class="pin-change__error" role="alert">{{ stepError }}</text>
         <text v-else-if="stepStatus" id="pin-change-status" class="pin-change__status" role="status">{{ stepStatus }}</text>
         <view v-if="step === 'verify'" class="pin-change__links">
-          <view v-if="retryVerification || (lockNeedsRead && statusReadFailed && !loading)" class="pin-change__link" role="button" tabindex="0" @click="retryVerification ? verifyCurrent() : load()">{{ t.paymentPin.retry }}</view>
+          <view v-if="retryVerification || (lockNeedsRead && statusReadFailed && !loading)" class="pin-change__link" role="button" tabindex="0" @click="retryVerification ? verifyCurrent() : reloadStatus()">{{ t.paymentPin.retry }}</view>
           <view class="pin-change__link" role="button" :tabindex="actionBusy ? -1 : 0" :aria-disabled="actionBusy" @click="recover">{{ t.paymentPin.forgot }}</view>
         </view>
         <view v-else-if="step === 'confirm'" class="pin-change__links">
@@ -83,10 +83,18 @@ import { sessionVault } from "@/api/runtime";
 import { isAmbiguousOutcome } from "@/api/errors";
 import type { PaymentPasswordChangeProof, PaymentPasswordChangeVerification } from "@/api/payment-password-api";
 import { requireCryptoUuid } from "@/lib/secure-command-id";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 const pin = usePaymentPassword(); const ui = pin.ui; const state = computed(() => ui.state); const t = useT();
 const passwords = reactive({ current: "", new: "", confirm: "" }); const loading = ref(true);
-const active = ref(true);
+const active = ref(false);
 const statusReadFailed = ref(false);
+const statusReadDenial = computed(() => ui.statusAccess.status === "denied" ? ui.statusAccess : null);
+const receiptReadDenial = computed(() => ui.receiptAccess.status === "denied" ? ui.receiptAccess : null);
+const statusReloadCooling = computed(() => {
+  void ui.now;
+  return Date.now() < pin.statusRetryNotBefore();
+});
+const statusReloadBlocked = computed(() => loading.value || ui.busy || statusReloadCooling.value);
 const verifying = ref(false);
 const verificationAttempt = shallowRef<PaymentPasswordChangeVerification>();
 const verifiedChange = shallowRef<PaymentPasswordChangeProof & { expectedCredentialVersion: number }>();
@@ -244,35 +252,45 @@ watch(() => ui.changeError, key => {
 watch(() => ui.changeRecheckRevision, () => {
   if (active.value && !ui.visible) void readStatus(true);
 });
-async function readStatus(keepSnapshot = false) {
+const pageReadAllowed = () => active.value && !ui.visible && foregroundReadAllowed();
+async function readStatus(keepSnapshot = false, recoverDenied = false) {
   const generation = pageGeneration;
-  const isCurrent = () => active.value && generation === pageGeneration;
-  if (!isCurrent() || !sessionVault.read()) return;
+  const isCurrent = () => pageReadAllowed() && generation === pageGeneration;
+  if (!isCurrent() || !sessionVault.read() || Date.now() < pin.statusRetryNotBefore()
+      || statusReadDenial.value && !recoverDenied) return false;
   loading.value = true;
-  const result = await pin.refreshStatus({ isCurrent, silent: keepSnapshot || changeLocked.value, keepTransientSnapshot: true });
-  if (isCurrent()) {
-    statusReadFailed.value = !result;
-    loading.value = false;
+  try {
+    const result = await pin.refreshStatus({ isCurrent, silent: keepSnapshot || changeLocked.value, keepTransientSnapshot: true, recoverDenied });
+    if (isCurrent()) statusReadFailed.value = !result;
+  } finally {
+    if (generation === pageGeneration) loading.value = false;
   }
+  return true;
 }
-async function load() {
-  if (!sessionVault.read()) return;
+function readReceipt(recoverDenied = false) {
+  const generation = pageGeneration;
+  return pin.query(() => pageReadAllowed() && generation === pageGeneration, recoverDenied);
+}
+async function load(recoverDenied = false) {
+  if (!pageReadAllowed() || !sessionVault.read()) return;
   try { pin.restorePendingRead(); }
   catch { if (active.value) { ui.changeError = "failed"; loading.value = false; } return; }
-  await readStatus();
+  const status = readStatus(false, recoverDenied);
+  const receipt = recoverDenied && pendingVisible.value && receiptReadDenial.value ? readReceipt(true) : undefined;
+  await Promise.all([status, receipt]);
+}
+function reloadStatus() {
+  if (!statusReloadBlocked.value) void load(true);
 }
 useAutoRecovery({
-  active: () => active.value && !ui.visible,
-  failed: () => !loading.value && !ui.busy && !ui.pendingOperation && (statusReadFailed.value || lockNeedsRead.value),
-  retry: readStatus, repeatMs: 30_000, quiet: false,
+  active: pageReadAllowed,
+  failed: () => !loading.value && !ui.busy && !ui.pendingOperation && !statusReadDenial.value && (statusReadFailed.value || lockNeedsRead.value),
+  retry: () => readStatus(), retryNotBefore: pin.statusRetryNotBefore, eventRead: true, repeatMs: 30_000, quiet: false,
 });
 useAutoRecovery({
-  active: () => active.value && !ui.visible,
-  failed: () => !loading.value && pendingVisible.value && !ui.busy && !ui.reading,
-  retry: () => {
-    const generation = pageGeneration;
-    return pin.query(() => active.value && generation === pageGeneration && !ui.visible);
-  }, repeatMs: 15_000, quiet: true,
+  active: pageReadAllowed,
+  failed: () => !loading.value && pendingVisible.value && !ui.busy && !ui.reading && !receiptReadDenial.value,
+  retry: () => readReceipt(), retryNotBefore: pin.receiptRetryNotBefore, repeatMs: 15_000, quiet: true,
 });
 async function setup() { await pin.waitForQuery(); if (!await pin.setup()) await load(); }
 async function recover() { await pin.waitForQuery(); if (actionBusy.value) return; clear(); if (!await pin.recover()) await load(); }
@@ -299,9 +317,11 @@ const unsubscribe = sessionVault.subscribe?.((_previous, next, continuation) => 
   statusReadFailed.value = false;
   if (next && active.value) void load();
 });
-function hide() { pageGeneration++; active.value = false; clear(); }
-function visibility() { if (typeof document !== "undefined" && document.hidden) hide(); }
-onShow(() => { active.value = true; void load(); }); onHide(hide); onUnload(hide);
+function clearPageRead() { pageGeneration++; loading.value = false; clear(); }
+function hide() { active.value = false; clearPageRead(); }
+function visibility() { if (typeof document !== "undefined" && document.hidden) clearPageRead(); }
+watch(foregroundReadAllowed, allowed => { if (allowed && active.value) void load(true); });
+onShow(() => { active.value = true; void load(true); }); onHide(hide); onUnload(hide);
 useVisibleInterval(pin.tick, 1000, () => active.value && !ui.visible);
 onMounted(() => { if (typeof document !== "undefined") document.addEventListener("visibilitychange", visibility); });
 onUnmounted(() => { clear(); unsubscribe?.(); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", visibility); });

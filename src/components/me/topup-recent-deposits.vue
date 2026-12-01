@@ -53,7 +53,7 @@ import { isTransientReadFailure } from "@/lib/remote-read-failure";
 import { chainDepositRecords, type DepositListRecord } from "@/lib/deposit-records";
 import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { useApp } from "@/store/app";
-import { refreshWalletAfterCredit } from "@/lib/usdt-address-access";
+import { readWalletAfterObservedCredit } from "@/lib/usdt-address-access";
 import { useAuth } from "@/store/auth";
 import { useDeposits } from "@/store/deposits";
 import { useT } from "@/i18n/use-t";
@@ -98,7 +98,8 @@ async function refreshChain(): Promise<void> {
     chainFailed.value = false;
     chainRecords.value = rows;
     const credited = rows.filter((row) => row.status === "credited").map((row) => row.depositId);
-    if (creditedSeen && credited.some((id) => !creditedSeen!.has(id))) void refreshWalletAfterCredit();
+    const seen = creditedSeen;
+    if (seen && credited.some((id) => !seen.has(id))) readWalletAfterObservedCredit();
     creditedSeen = new Set(credited);
 
   } catch (cause) {

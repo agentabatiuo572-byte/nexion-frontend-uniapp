@@ -49,6 +49,7 @@ export interface PurchasePaymentAccess {
   canAccess?: (phase: AccessPhase, method: PurchaseMethod) => PaymentAccess;
   onReadDenied?: (denial: PurchasePaymentReadDenial) => void;
 }
+export type OrderTopupPaymentAccess = PurchasePaymentAccess & { currentIntent: () => OrderTopupIntent | null };
 export type PurchasePaymentContext = PurchasePaymentAccess & { kind: PurchaseKind; payload: Record<string, unknown>; amount: number | string; summary: string; current: () => boolean; commandKey?: () => string;
   scopeCurrent?: () => boolean;
   /** The server allowed resuming an existing wallet command with its original key. */
@@ -130,7 +131,7 @@ const state = reactive({ open: false, coldResume: false, accountKey: '', summary
   quote: null as PurchaseQuote | null, intent: null as PurchasePaymentIntent | null, pending: null as PendingExternal | null,
   originalRecovery: null as { intentNo: string; kind: PurchaseKind; fingerprint: string; summary: string } | null,
   orderTopupIntent: null as OrderTopupIntent | null,
-  loading: false, retrying: false, reading: false, busy: false, canResubmit: false, pendingReadError: false, concluded: false, revision: 0 });
+  loading: false, retrying: false, reading: false, confirming: false, busy: false, canResubmit: false, pendingReadError: false, concluded: false, revision: 0 });
 // Detail can discover the original payment in another H5 tab while checkout and its floating bar stay mounted.
 // #ifdef H5
 if (typeof window !== 'undefined') window.addEventListener('storage', event => {
@@ -147,12 +148,14 @@ let policyRead: Promise<void> | null = null;
 let policyTimer: ReturnType<typeof setTimeout> | undefined, policyFailures = 0;
 let resumeAccess: PurchasePaymentAccess | undefined;
 let topupNetwork: OrderTopupNetwork | undefined;
+let readTopupIntent: OrderTopupPaymentAccess['currentIntent'] | undefined;
 let activeReadScope = '';
 const PAYMENT_API = '/api/app/purchase-payment';
 const INTENTS = PAYMENT_API + '-intents';
 const QUOTES = PAYMENT_API + '-quotes';
 const CHANNEL_POLICY = PAYMENT_API + '-policy';
-type ReadFailure = { access: PaymentAccess; cause: unknown; until: number; scope: string };
+type OrderReadTarget = { orderNo: string; intentNo?: string };
+type ReadFailure = { access: PaymentAccess; cause: unknown; until: number; scope: string; order?: OrderReadTarget };
 const readFailures = reactive(new Map<string, ReadFailure>());
 const lastPermissionRead = new Map<string, number>();
 const originalReadFlights = new Map<string, Promise<unknown>>();
@@ -276,17 +279,17 @@ function originalAccess(scope = activeReadScope): PaymentAccess {
   }
   return latest;
 }
-function rememberReadFailure(path: string, scope: string, cause: unknown, method: 'GET' | 'POST' = 'GET') {
+function rememberReadFailure(path: string, scope: string, cause: unknown, method: 'GET' | 'POST' = 'GET', order?: OrderReadTarget) {
   const failure = paymentReadFailure(cause, path, method);
   const previous = readFailures.get(path);
   const until = failure.status === 'limited' ? failure.retryNotBefore : 0;
   const keepDenial = previous?.access.status === 'denied' && failure.status !== 'denied';
-  readFailures.set(path, keepDenial ? { ...previous, until } : { access: failure, cause, until, scope });
+  readFailures.set(path, keepDenial ? { ...previous, until } : { access: failure, cause, until, scope, order: order ?? previous?.order });
   return failure;
 }
 
 async function readOriginal<T>(path: string, scope: string, dispatch: () => Promise<T>, current: () => boolean, recoverDenied = false,
-  method: 'GET' | 'POST' = 'GET'): Promise<T> {
+  method: 'GET' | 'POST' = 'GET', order?: OrderReadTarget): Promise<T> {
   watchReadOwner();
   const failure = readFailures.get(path);
   const denied = deniedSource(scope) ?? (failure?.access.status === 'denied' ? { path, ...failure } : undefined);
@@ -303,12 +306,13 @@ async function readOriginal<T>(path: string, scope: string, dispatch: () => Prom
     if (sameOwner() && current()) {
       // The permission response already read the original. A floating host that
       // becomes active when the denial clears can wait for its normal poll.
-      if (denied && recoverDenied && scope.startsWith('["TRIAL_CONVERT",')) lastPermissionRead.set(scope, Date.now());
+      if (denied && recoverDenied && (denied.order || scope.startsWith('["TRIAL_CONVERT",')))
+        lastPermissionRead.set(scope, Date.now());
       readFailures.delete(path);
     }
     return result;
   }).catch(cause => {
-    if (sameOwner() && current()) rememberReadFailure(path, scope, cause, method);
+    if (sameOwner() && current()) rememberReadFailure(path, scope, cause, method, order);
     throw cause;
   }).finally(() => {
     if (originalReadFlights.get(path) === request) originalReadFlights.delete(path);
@@ -316,12 +320,18 @@ async function readOriginal<T>(path: string, scope: string, dispatch: () => Prom
   originalReadFlights.set(path, request);
   return request;
 }
-function readNumberedIntent(kind: PurchaseKind, intentNo: string, snapshot: boolean, current: () => boolean, recoverDenied = false) {
-  return readOriginal(intentPath(intentNo, snapshot), intentScope(kind, intentNo),
-    () => snapshot ? api.snapshot(intentNo) : api.get(intentNo), current, recoverDenied);
+function readNumberedIntent(kind: PurchaseKind, intentNo: string, snapshot: boolean, current: () => boolean, recoverDenied = false, orderNo?: string) {
+  return readOriginal(intentPath(intentNo, snapshot), intentScope(kind, intentNo), async () => {
+    const intent = await (snapshot ? api.snapshot(intentNo) : api.get(intentNo));
+    if (intent && (intent.kind !== kind || intent.intentNo !== intentNo)) throw new Error('PURCHASE_PAYMENT_RESPONSE_INVALID');
+    return intent;
+  }, current, recoverDenied, 'GET', orderNo ? { orderNo, intentNo } : undefined);
 }
 function readIntent(pending: PendingExternal, current: () => boolean, snapshot = pending.lookupOnly === true, recoverDenied = false) {
-  if (pending.intentNo) return readNumberedIntent(pending.kind, pending.intentNo, snapshot, current, recoverDenied);
+  if (pending.intentNo) {
+    const orderNo = pending.kind === 'ORDER_PAY' ? purchaseRecordPayload(pending).orderNo : undefined;
+    return readNumberedIntent(pending.kind, pending.intentNo, snapshot, current, recoverDenied, typeof orderNo === 'string' ? orderNo : undefined);
+  }
   return readOriginal(findPath(pending.kind, pending.commandKey), originalScope(pending),
     () => api.find(pending.kind, pending.commandKey), current, recoverDenied);
 }
@@ -341,18 +351,17 @@ function sourceAccess(phase: AccessPhase, method = state.method): PaymentAccess 
   if (context?.scopeCurrent?.() === false) return { status: 'changed' };
   const source = context?.canAccess?.(phase, method) ?? resumeAccess?.canAccess?.(phase, method) ?? paymentAccessReady;
   if (source.status !== 'ready') return source;
-  if (phase !== 'intent') return paymentAccessReady;
-  if (method !== 'WALLET' && method !== 'HDPAY_BANK') {
-    const policy = depositPolicy().access;
-    if (policy.status === 'denied') return policy;
-  }
-  return originalAccess();
+  return phase === 'intent' ? originalAccess() : paymentAccessReady;
 }
 function operationAccess(phase: AccessPhase, method = state.method): PaymentAccess {
   const source = sourceAccess(phase, method);
   if (source.status !== 'ready') return source;
   if (phase === 'open' || phase === 'intent') return paymentAccessReady;
-  if (phase === 'submit' && state.pending) return originalAccess();
+  if (phase === 'submit' && state.pending) {
+    const policy = depositPolicy().access;
+    if (method !== 'WALLET' && method !== 'HDPAY_BANK' && policy.status === 'denied') return policy;
+    return originalAccess();
+  }
   if (method === 'WALLET') return walletPaymentAccess(state.amount);
   const policy = channelAccess(method);
   if (policy.status !== 'ready') return policy;
@@ -362,6 +371,20 @@ function operationAccess(phase: AccessPhase, method = state.method): PaymentAcce
   return paymentAccessReady;
 }
 const canOperate = (phase: AccessPhase, method = state.method) => operationAccess(phase, method).status === 'ready';
+const confirmationAccess = () => operationAccess('submit');
+const confirmationBlocked = () => state.loading || state.confirming || state.busy || !!state.pending || !!state.originalRecovery
+  || confirmationAccess().status !== 'ready';
+
+function intentGuidanceAllowed() {
+  if (state.method !== 'WALLET' && state.method !== 'HDPAY_BANK' && depositPolicy().access.status === 'denied') return false;
+  const original = state.orderTopupIntent;
+  if (!original) return true;
+  const latest = readTopupIntent?.();
+  return latest?.intentNo === original.intentNo && latest.paymentMethod === original.paymentMethod && latest.paymentAllowed;
+}
+function intentForGuidance() {
+  return state.intent && !intentGuidanceAllowed() ? { ...state.intent, paymentAllowed: false } : state.intent;
+}
 
 function isVisiblePayment(row: Pick<PendingExternal, 'paymentMethod' | 'network'>): boolean {
   return isVisibleUsdtNetwork(row.paymentMethod) && isVisibleUsdtNetwork(row.network);
@@ -466,7 +489,8 @@ const dismissedResume = reactive(new Set<string>());
 const resumeKey = (row: PendingExternal) => [account(), row.commandKey, row.lastStatus === 'MANUAL_REVIEW' ? 'MANUAL_REVIEW' : '', row.businessDelivered ? 1 : 0].join('|');
 function unsettledCheckoutPayments(includeTradein: boolean) {
   return pendingPayments().filter(row => (row.kind === 'ORDER_PAY' || (includeTradein && row.kind === 'TRADE_IN'))
-    && !frozenOrderPayment(row.kind, account()) && !deniedSource(originalScope(row)) && row.lastStatus !== 'MANUAL_REVIEW' && row.lastStatus !== 'DELIVERED' && !row.businessDelivered);
+    && !frozenOrderPayment(row.kind, account()) && !deniedSource(originalScope(row)) && !orderReadDeniedFor(row)
+    && row.lastStatus !== 'MANUAL_REVIEW' && row.lastStatus !== 'DELIVERED' && !row.businessDelivered);
 }
 
 /** The progress bar can outlive both a closed payment layer and a released checkout pointer. */
@@ -488,7 +512,7 @@ export function refreshPendingPayments(accountKey: string, current: () => boolea
   try { candidates = includeExpiredOrderPayments ? displayRecords() : pendingPayments(); }
   catch { return Promise.resolve(); }
   const sourceCurrent = orderApi.captureListRead();
-  const records = candidates.filter(row => !frozenOrderPayment(row.kind, accountKey) && !deniedSource(originalScope(row))
+  const records = candidates.filter(row => !frozenOrderPayment(row.kind, accountKey) && !deniedSource(originalScope(row)) && !orderReadDeniedFor(row)
     && Date.now() - (lastPermissionRead.get(originalScope(row)) ?? 0) >= 10_000
     && row.lastStatus !== 'DELIVERED' && !row.businessDelivered && shouldRead(row));
   if (!records.length) return passiveRead ?? Promise.resolve();
@@ -763,9 +787,9 @@ function finish(result: PurchaseChoice | null, readDenied = false) {
   const expired = !readDenied && isUnpaidPaymentTerminal(state.intent, hasLegacyTrialExpiry(state.pending));
   requestVersion++; policyVersion++; stopTimers(); openCashierOnReady = false;
   activeTrialRefreshPending = false;
-  policyRead = null; resumeAccess = undefined; activeReadScope = ''; topupNetwork = undefined;
+  policyRead = null; resumeAccess = undefined; activeReadScope = ''; topupNetwork = undefined; readTopupIntent = undefined;
   reviewedQuote = confirmedQuote = null;
-  Object.assign(state, { open: false, loading: false, retrying: false, reading: false, busy: false, cashier: false, notice: '', concluded: false,
+  Object.assign(state, { open: false, loading: false, retrying: false, reading: false, confirming: false, busy: false, cashier: false, notice: '', concluded: false,
     originalRecovery: null, canResubmit: false });
   const choice = activeChoice; activeChoice = null; context = null; choice?.resolve(result);
   if (expired) choice?.onExpired?.();
@@ -947,11 +971,12 @@ function projectPolicy() {
   state.purchaseUsdtRoutes = feePolicy.purchaseUsdtRoutes;
   state.orderTopupNetworks = networkPolicy?.flatMap(row => !row.enabled || row.network === 'TRC20' ? []
       : [row.network === 'BEP20' ? 'CREGIS_USDT_BSC' : 'CREGIS_USDT_ERC20']) ?? [];
-  if (purchaseTopupRouted() && !state.pending && !state.originalRecovery && !state.concluded && state.step === 'network'
+  if ((purchaseTopupRouted() || depositPolicy().access.status === 'denied')
+      && !state.pending && !state.originalRecovery && !state.concluded && state.step === 'network'
       && (state.quote || state.loading || state.retrying)) {
     requestVersion++; clearTimeout(quoteTimer); quoteTimer = undefined;
     reviewedQuote = confirmedQuote = null;
-    Object.assign(state, { quote: null, quoteAccess: { status: 'pending' }, loading: false, retrying: false, canResubmit: false,
+    Object.assign(state, { quote: null, quoteAccess: { status: 'pending' }, loading: false, confirming: false, retrying: false, canResubmit: false,
       notice: state.notice === 'reminder' || state.notice === 'timeShort' ? '' : state.notice });
   }
   // A read still in progress cannot make a configured channel unavailable.
@@ -1139,6 +1164,7 @@ async function select(method: PurchaseMethod, step?: PurchaseStep, refresh = fal
     state.quote = null; state.quoteAccess = { status: 'pending' };
   }
   state.method = method; state.canResubmit = false;
+  state.confirming = false;
   clearTimeout(quoteTimer);
   const version = ++requestVersion, accountKey = state.accountKey, expected = context;
   if (method === 'WALLET') { state.loading = false; state.retrying = false; return; }
@@ -1247,9 +1273,13 @@ function samePaymentTerms(left: PurchaseQuote, right: PurchaseQuote) {
 }
 /** 前往付款: a short deadline warns first, then the pre-payment reminder; the intent is created only after the reminder. */
 function proceed() {
-  if (!state.open || !state.quote || state.loading || state.busy || !canOperate('submit')) return;
+  if (!state.open || !state.quote || confirmationBlocked()) return;
   confirmedQuote = state.quote;
   state.notice = state.deadlineAt !== null && state.deadlineAt - Date.now() < SHORT_DEADLINE_MS ? 'timeShort' : 'reminder';
+}
+
+function continueAfterTimeWarning() {
+  if (state.notice === 'timeShort' && !confirmationBlocked()) state.notice = 'reminder';
 }
 async function query(refreshTrialIntent = false) {
   const pending = state.pending;
@@ -1280,7 +1310,7 @@ async function query(refreshTrialIntent = false) {
   state.reading = true;
   try {
     if (topupIntent && pending) {
-      const intent = await readNumberedIntent('ORDER_PAY', topupIntent.intentNo, true, readCurrent);
+      const intent = await readNumberedIntent('ORDER_PAY', topupIntent.intentNo, true, readCurrent, false, state.orderNo);
       if (!readCurrent()) return;
       if (!intent || intent.intentNo !== topupIntent.intentNo || intent.kind !== 'ORDER_PAY' || intent.paymentMethod !== topupIntent.paymentMethod) {
         throw new Error('PURCHASE_PAYMENT_RESPONSE_INVALID');
@@ -1291,7 +1321,7 @@ async function query(refreshTrialIntent = false) {
         if (orderNo) void replaceWithOrder(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}`);
         return;
       }
-      state.intent = topupIntent.paymentAllowed ? intent : { ...intent, paymentAllowed: false };
+      state.intent = intent;
       state.pending = { ...pending, intentNo: intent.intentNo, paymentMethod: intent.paymentMethod, network: intent.network };
       if (intent.deadlineAt) state.deadlineAt = Date.parse(intent.deadlineAt);
       return;
@@ -1568,10 +1598,10 @@ async function submitOriginal(manualRetry = false) {
 async function confirm() {
   if (!state.open) return;
   const expected = context, accountKey = state.accountKey;
-  if (!canOperate('submit') || !expected || state.loading || state.busy || state.pending || state.originalRecovery || account() !== accountKey) return;
+  if (!expected || confirmationBlocked() || account() !== accountKey) return;
   if (expected.checkCurrent) {
     const version = requestVersion, notice = state.notice;
-    state.loading = true;
+    state.confirming = true;
     try {
       const check = await expected.checkCurrent(state.method);
       if (!owns(version, accountKey) || state.notice !== notice) return;
@@ -1582,7 +1612,7 @@ async function confirm() {
       else if (owns(version, accountKey)) state.quoteAccess = paymentReadFailure(cause, QUOTES, 'POST');
       return;
     } finally {
-      if (owns(version, accountKey)) state.loading = false;
+      if (owns(version, accountKey)) state.confirming = false;
     }
   } else if (!expected.current()) { state.notice = 'changed'; return; }
   if (!canOperate('submit')) return;
@@ -1653,10 +1683,11 @@ function open(value: Pick<PurchasePaymentContext, 'summary' | 'kind' | 'payload'
     orderNo: value.orderNo ?? '', productNo: typeof productNo === 'string' ? productNo.trim() : '', image: value.image ?? '', deadlineAt: value.deadlineAt ?? null,
     policy: null, walletOnly: value.walletOnly === true, orderPayUsdtRoute: null, purchaseUsdtRoutes: {}, orderTopupNetworks: [], notice: '', retryNotice: '', cashier: false,
     pausedPaymentMethod: null, quote: null, quoteAccess: { status: 'pending' }, intent: null, pending, originalRecovery: null, orderTopupIntent: null,
-    loading: false, retrying: false, reading: false, busy: false, canResubmit: false, concluded: false, open: true });
+    loading: false, retrying: false, reading: false, confirming: false, busy: false, canResubmit: false, concluded: false, open: true });
 }
 export function requestPurchasePayment(value: PurchasePaymentContext): Promise<PurchaseChoice | null> {
-  if (frozenOrderPayment(value.kind, account())) return Promise.resolve(null);
+  if (frozenOrderPayment(value.kind, account())
+      || value.kind === 'ORDER_PAY' && value.orderNo && orderPaymentReadDenial(value.orderNo)) return Promise.resolve(null);
   const entry = value.canAccess?.('open', 'WALLET') ?? paymentAccessReady;
   if (entry.status !== 'ready') {
     if (entry.status === 'denied') value.onReadDenied?.({ cause: entry.cause, accountKey: account(),
@@ -1694,7 +1725,7 @@ export function requestPurchasePayment(value: PurchasePaymentContext): Promise<P
 type DeliveredPayment = Extract<PurchaseChoice, { method: 'EXTERNAL' }>;
 type CheckoutCapacityResume = PurchasePaymentAccess & { onDelivered: (result: DeliveredPayment) => void; onExpired: () => void };
 async function resume(pending: PendingExternal, checkout?: CheckoutCapacityResume, refreshed?: PurchasePaymentIntent, onTerminalDismiss?: () => void, access: PurchasePaymentAccess | undefined = checkout) {
-  if (state.open || frozenOrderPayment(pending.kind, account()) || !isVisiblePayment(pending) || deniedSource(originalScope(pending))) return;
+  if (state.open || !resumeAllowed(pending) || !isVisiblePayment(pending)) return;
   const trialAccess: PurchasePaymentAccess | undefined = pending.kind === 'TRIAL_CONVERT' ? {
     canAccess: () => {
       const trial = useFreeTrial();
@@ -1715,10 +1746,10 @@ async function resume(pending: PendingExternal, checkout?: CheckoutCapacityResum
   } else await query(pending.kind === 'TRIAL_CONVERT');
 }
 function openOrderTopupIntent(orderNo: string, summary: string, intent: OrderTopupIntent,
-  access?: PurchasePaymentAccess, network?: OrderTopupNetwork) {
+  access: OrderTopupPaymentAccess, network: OrderTopupNetwork) {
   if (state.open || frozenOrderPayment('ORDER_PAY', account())) return;
   const scope = intentScope('ORDER_PAY', intent.intentNo);
-  const permission = access?.canAccess?.('intent', intent.paymentMethod) ?? paymentAccessReady;
+  const permission = access.canAccess?.('intent', intent.paymentMethod) ?? paymentAccessReady;
   if (permission.status !== 'ready' || deniedSource(scope)
     || intent.paymentMethod !== 'HDPAY_BANK' && depositPolicy().access.status === 'denied') return;
   resumeAccess = access;
@@ -1727,6 +1758,7 @@ function openOrderTopupIntent(orderNo: string, summary: string, intent: OrderTop
   open(value, { fingerprint: fingerprint({ ...value, amount: '', current: () => true }), kind: value.kind,
     commandKey: '', paymentQuoteId: '', paymentMethod: intent.paymentMethod, summary, lookupOnly: true });
   topupNetwork = network;
+  readTopupIntent = access.currentIntent;
   state.orderTopupIntent = intent; activeReadScope = scope;
   void query();
 }
@@ -1813,8 +1845,12 @@ function activeDenial() {
   if (!state.open || state.accountKey !== account() || accountBindingEpoch !== useApp().accountBindingEpoch) return;
   const phase = state.pending || state.originalRecovery || state.orderTopupIntent ? 'intent'
     : state.step === 'methods' ? 'open' : 'quote';
-  const source = phase === 'quote' ? operationAccess(phase) : sourceAccess(phase);
+  const source = sourceAccess(phase);
   if (source.status === 'denied') return source;
+  if (phase === 'quote' && source.status === 'ready' && state.method !== 'WALLET') {
+    const fees = readFailures.get(CHANNEL_POLICY)?.access;
+    if (fees?.status === 'denied') return fees;
+  }
   if (phase === 'open' && state.method === 'WALLET') {
     const wallet = sourceAccess('method', 'WALLET');
     if (wallet.status === 'denied') return wallet;
@@ -1849,7 +1885,7 @@ function enforceDenial(cause = activeDenial()?.cause, deniedPath?: string) {
   finish(null, true);
   Object.assign(state, { intent: null, orderTopupIntent: null, pending: null, quote: null, originalRecovery: null });
   if (onReadDenied) { onReadDenied(denial); return; }
-  if (orderNo && onOrderReadDenied && orderApi.listDenial()) { onOrderReadDenied(orderNo); return; }
+  if (orderNo && onOrderReadDenied && (orderApi.listDenial() || orderPaymentReadDenial(orderNo))) { onOrderReadDenied(orderNo); return; }
   const copy = getT();
   if (!orderApi.listDenial()) toast.warn(geoPolicyUserMessage(cause, copy.geoPolicy) || copy.rewards.readDenied);
   queueMicrotask(() => {
@@ -1866,6 +1902,7 @@ function enforceDenial(cause = activeDenial()?.cause, deniedPath?: string) {
 }
 watch(() => state.open ? depositPolicy() : null, policy => { if (policy && state.open) projectPolicy(); });
 watch(activeDenial, denied => { if (denied) enforceDenial(denied.cause); }, { flush: 'sync' });
+watch(intentGuidanceAllowed, allowed => { if (!allowed && state.cashier) state.cashier = false; }, { flush: 'sync' });
 let watchingReadOwner = false;
 const readOwnerScope = effectScope(true);
 function watchReadOwner() {
@@ -1895,7 +1932,12 @@ export async function recoverOriginalPurchaseRead(kind: PurchaseKind, intentNo: 
 function wake() {
   paused = false;
   if (!state.open || !foregroundReadAllowed()) return;
-  if (state.pending || state.originalRecovery || state.orderTopupIntent) { void query(); return; }
+  if (state.pending || state.originalRecovery || state.orderTopupIntent) {
+    if (state.method !== 'WALLET' && state.method !== 'HDPAY_BANK' && depositPolicy().access.status === 'denied')
+      void readDepositPolicy(true);
+    void query();
+    return;
+  }
   void loadPolicy(false, true).then(() => {
     if (state.open && !state.concluded && !state.loading && !state.busy && !state.pending && state.method !== 'WALLET'
         && !usdtTopupStep()) void select(state.method, undefined, true);
@@ -1903,17 +1945,17 @@ function wake() {
 }
 export function usePurchasePayment() {
   watchReadOwner();
-  return { state, select, choose, proceed, confirm, query, retryOriginal, restart, choosePaymentMethodAgain, loadPolicy, close: () => finish(null), dismissRoutedTerminalTrialPayment,
+  return { state, select, choose, proceed, confirm, continueAfterTimeWarning, confirmationAccess, confirmationBlocked,
+    intentForGuidance, intentGuidanceAllowed, query, retryOriginal, restart, choosePaymentMethodAgain, loadPolicy, close: () => finish(null), dismissRoutedTerminalTrialPayment,
     back: () => {
       if (!state.open || state.originalRecovery || state.pending || state.busy) return;
       requestVersion++; clearTimeout(quoteTimer); quoteTimer = undefined;
-      Object.assign(state, { step: 'methods', method: 'WALLET', quote: null, loading: false, retrying: false });
+      Object.assign(state, { step: 'methods', method: 'WALLET', quote: null, loading: false, confirming: false, retrying: false });
     }, available, operationAccess, sourceAccess, canOperate,
-    resumeAllowed: (row: PendingExternal) => !frozenOrderPayment(row.kind, account()) && !deniedSource(originalScope(row))
-      && (row.kind !== 'TRIAL_CONVERT' || !useFreeTrial().stateReadDenied), goOrderTopup, goTopup, openOrderTopupIntent, usdtTopupStep: () => usdtTopupStep(), topupAmount,
+    resumeAllowed, goOrderTopup, goTopup, openOrderTopupIntent, usdtTopupStep: () => usdtTopupStep(), topupAmount,
     notify: (notice: PurchaseNotice) => { state.notice = notice; },
     openCashier: () => { if (state.open && canOperate('intent')
-      && state.intent?.paymentUrl && purchasePaymentTiming(state.intent, Date.now(), state.deadlineAt).canPay) state.cashier = true; },
+      && state.intent?.paymentUrl && purchasePaymentTiming(intentForGuidance(), Date.now(), state.deadlineAt).canPay) state.cashier = true; },
     closeCashier: () => { state.cashier = false; paused = false; if (!state.busy) void query(); },
     confirmCashierPayment: () => { if (state.open && canOperate('intent')) { state.cashier = false; paused = false; void query(true); } },
     legacyTrialExpiry: () => hasLegacyTrialExpiry(state.pending),
@@ -2048,27 +2090,87 @@ export function pendingOrderPayment(accountKey: string, orderNo: string, knownOn
   } catch { return null; }
 }
 
-/** Attach the server's original payment to this order for the existing resume action. */
-export async function discoverOrderPayment(accountKey: string, orderNo: string, summary: string, current: () => boolean): Promise<'active' | 'none' | 'unavailable'> {
+export function orderPaymentReadDenial(orderNo: string) {
+  for (const [path, failure] of readFailures) {
+    if (failure.access.status === 'denied' && failure.order?.orderNo === orderNo)
+      return { path, cause: failure.cause, intentNo: failure.order.intentNo, retryNotBefore: cooldown(path) };
+  }
+}
+
+function orderReadDeniedFor(row: PendingExternal) {
+  if (row.kind !== 'ORDER_PAY') return false;
+  const orderNo = purchaseRecordPayload(row).orderNo;
+  return typeof orderNo === 'string' && !!orderPaymentReadDenial(orderNo);
+}
+
+function resumeAllowed(row: PendingExternal) {
+  return !frozenOrderPayment(row.kind, account()) && !deniedSource(originalScope(row)) && !orderReadDeniedFor(row)
+    && (row.kind !== 'TRIAL_CONVERT' || !useFreeTrial().stateReadDenied);
+}
+
+function rememberDiscoveredOrderPayment(accountKey: string, orderNo: string, summary: string, intent: PurchasePaymentIntent) {
+  save({ fingerprint: JSON.stringify(['ORDER_PAY', { orderNo }]), kind: intent.kind, commandKey: intent.commandKey,
+    paymentQuoteId: intent.paymentQuoteId, paymentMethod: intent.paymentMethod, network: intent.network, intentNo: intent.intentNo,
+    summary, lastStatus: intent.refundStatus === 'REFUNDED' ? 'REFUNDED' : intent.status, lookupOnly: true }, accountKey);
+}
+
+/** A permission event retries the read that was refused, with the order's original association intact. */
+export async function recoverOrderPaymentRead(accountKey: string, orderNo: string, summary: string, current: () => boolean): Promise<boolean> {
+  const denial = orderPaymentReadDenial(orderNo);
+  if (!denial) return true;
+  if (!current() || Date.now() < denial.retryNotBefore) return false;
+  if (denial.path === orderIntentPath(orderNo)) {
+    await discoverOrderPayment(accountKey, orderNo, summary, current, true);
+    return current() && !orderPaymentReadDenial(orderNo);
+  }
+  const { intentNo, path } = denial;
+  if (!intentNo) return false;
+  const snapshot = path === intentPath(intentNo, true);
+  if (!snapshot && path !== intentPath(intentNo)) return false;
   const binding = useApp().accountBindingEpoch;
   const sourceCurrent = orderApi.captureListRead();
   const readCurrent = () => account() === accountKey && useApp().accountBindingEpoch === binding && sourceCurrent() && current();
-  if (!readCurrent()) return 'unavailable';
+  if (!readCurrent()) return false;
+  try {
+    const record = Object.values(rows(accountKey).records).find(row => row.kind === 'ORDER_PAY'
+      && row.intentNo === intentNo && purchaseRecordPayload(row).orderNo === orderNo);
+    const intent = await readOriginal(path, intentScope('ORDER_PAY', intentNo), async () => {
+      const result = await (snapshot ? api.snapshot(intentNo) : api.get(intentNo));
+      if (result && (result.intentNo !== intentNo || result.kind !== 'ORDER_PAY')) throw new Error('PURCHASE_PAYMENT_RESPONSE_INVALID');
+      if (record && result) matches(result, record);
+      return result;
+    }, readCurrent, true, 'GET', { orderNo, intentNo });
+    if (!readCurrent() || orderPaymentReadDenial(orderNo)) return false;
+    if (record) {
+      const deliveredOrder = projectPassivePayment(accountKey, record, intent);
+      if (deliveredOrder) await useOrders().reconcileRemoteOrder(deliveredOrder, readCurrent);
+    } else if (intent && isVisiblePayment(intent) && intent.status !== 'EXPIRED' && intent.status !== 'DELIVERED') {
+      rememberDiscoveredOrderPayment(accountKey, orderNo, summary, intent);
+    }
+    return readCurrent();
+  } catch { return false; }
+}
+
+/** Attach the server's original payment to this order for the existing resume action. */
+export async function discoverOrderPayment(accountKey: string, orderNo: string, summary: string, current: () => boolean, recoverDenied = false): Promise<'active' | 'none' | 'unavailable'> {
+  const binding = useApp().accountBindingEpoch;
+  const sourceCurrent = orderApi.captureListRead();
+  const readCurrent = () => account() === accountKey && useApp().accountBindingEpoch === binding && sourceCurrent() && current();
+  const path = orderIntentPath(orderNo);
+  const denial = orderPaymentReadDenial(orderNo);
+  if (!readCurrent() || denial && (!recoverDenied || denial.path !== path)) return 'unavailable';
   let active = false;
   try {
-    const path = orderIntentPath(orderNo);
-    const intentNo = await readOriginal(path, path, () => api.activeByOrder(orderNo), readCurrent);
+    const intentNo = await readOriginal(path, path, () => api.activeByOrder(orderNo), readCurrent, recoverDenied, 'GET', { orderNo });
     if (!readCurrent()) return 'unavailable';
     if (!intentNo) return 'none';
     active = true;
     if (pendingOrderPayment(accountKey, orderNo, true)?.intentNo === intentNo) return 'active';
-    const intent = await readNumberedIntent('ORDER_PAY', intentNo, false, readCurrent);
+    const intent = await readNumberedIntent('ORDER_PAY', intentNo, false, readCurrent, false, orderNo);
     if (readCurrent() && intent && !isVisiblePayment(intent)) return 'none';
     if (readCurrent() && intent?.intentNo === intentNo && intent.kind === 'ORDER_PAY'
         && intent.status !== 'EXPIRED' && intent.status !== 'DELIVERED') {
-      save({ fingerprint: JSON.stringify(['ORDER_PAY', { orderNo }]), kind: intent.kind, commandKey: intent.commandKey,
-        paymentQuoteId: intent.paymentQuoteId, paymentMethod: intent.paymentMethod, network: intent.network, intentNo,
-        summary, lastStatus: intent.refundStatus === 'REFUNDED' ? 'REFUNDED' : intent.status, lookupOnly: true }, accountKey);
+      rememberDiscoveredOrderPayment(accountKey, orderNo, summary, intent);
     }
   } catch {
     // Discovery is silent. A failed lookup cannot declare the original payment absent.
