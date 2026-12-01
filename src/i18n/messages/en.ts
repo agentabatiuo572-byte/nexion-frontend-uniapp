@@ -984,7 +984,7 @@ trustReserve: "No verifiable reserve information available.",
     },
     // ── Post-listing state (after $UVT lists) ──
     post: {
-      emissionLabel: "My UVT releases",
+      emissionLabel: "My releases",
       released: "Released",
       locked: "Pending",
       disc: "Released under the published schedule",

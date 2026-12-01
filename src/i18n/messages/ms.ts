@@ -1317,7 +1317,7 @@ export const ms: Messages = {
       boostCta: "Ke staking",
     },
     post: {
-      emissionLabel: "Pelepasan UVT saya",
+      emissionLabel: "Pelepasan saya",
       released: "Dilepaskan",
       locked: "Menunggu",
       disc: "Dilepaskan mengikut jadual yang diterbitkan",

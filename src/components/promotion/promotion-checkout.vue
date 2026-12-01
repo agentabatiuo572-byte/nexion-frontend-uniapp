@@ -181,7 +181,7 @@ import CheckoutPaymentSheet from '@/components/checkout/CheckoutPaymentSheet.vue
 import CheckoutResult from '@/components/checkout/CheckoutResult.vue';
 import EmptyState from '@/components/empty-state.vue';
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
-import { computed,inject,ref,shallowRef,watch,onMounted,onBeforeUnmount } from 'vue';
+import { computed,inject,nextTick,ref,shallowRef,watch,onMounted,onBeforeUnmount } from 'vue';
 import { capacityOrderLine, capacityRecoveryNotice, checkoutCapacityUnreadableTargetKey, checkoutKeepResumeKey, describeCapacityOriginal, type CheckoutCapacityRecovery, type CheckoutKeepResume } from '@/components/checkout/checkout-keep-resume';
 // #ifdef H5
 import { onBeforeRouteLeave } from 'vue-router';
@@ -1220,6 +1220,24 @@ watch(() => orders.remoteListDenial, denial => {
   paymentSheetOpen.value = false;
   useUI().clearConfirmsBy(paymentDialogOwner);
 }, { immediate: true, flush: "sync" });
+// The refusal replaces the checkout (as the order list, I02): focus that sat on a control it removed or disabled, or already
+// on the page body, moves to the refused result (03 §3.5 焦点); focus on a control still there and usable, or in a dialog, stays.
+watch(() => !confirmedPaidReceipt.value && originalReadDenied.value, (shown, was) => {
+  if (!shown || was || typeof document === "undefined") return;
+  const focused = document.activeElement;
+  let tries = 0;
+  const land = () => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest('[role="dialog"],[role="alertdialog"],[aria-modal="true"]')) return;
+    if (active && active !== document.body && active !== focused) return;
+    const kept = focused instanceof HTMLElement && focused !== document.body && focused.isConnected
+      && !focused.closest('[aria-disabled="true"],[disabled]');
+    // The checkout leaves over the next renders; follow until that control is gone (or focus moved on), up to ~1s.
+    if (kept && active === focused) { if (++tries < 20) setTimeout(land, 50); return; }
+    document.getElementById("promotion-denied-result")?.focus({ preventScroll: true });
+  };
+  void nextTick(land);
+}, { flush: "sync" });
 function reloadDeniedOrder(): Promise<boolean> {
   if (deniedReload.value) return deniedReload.value;
   const target = orderRecoveryTarget.value;
