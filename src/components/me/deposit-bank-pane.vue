@@ -108,8 +108,9 @@
             <svg class="nx-bank-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
             <text>{{ t.rewards.retainedData }}</text>
           </view>
-          <!-- A read failure or a replay refusal already gives the grey 前往银行付款页 its reason in the tray: no second line here (03 §3.1). -->
-          <view v-if="!createPending && !hostedRejected && (hostedCanOpen || !(readError || replayRefusalNote))" class="nx-bank-hint">
+          <!-- When the grey 前往银行付款页 is in the tray with its read-failure or replay-refusal reason, no second line here (03 §3.1);
+               an order with no payment page yet has no tray action, so its status line stays. -->
+          <view v-if="!createPending && !hostedRejected && !hostedTrayReason" class="nx-bank-hint">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" /></svg>
             <text>{{ hostedCanOpen ? t.bankPane.hostedSecureNote : t.bankPane.hostedPendingNote }}</text>
           </view>
@@ -657,6 +658,8 @@ function isHostedPaymentPayable(item: DepositIntent): boolean {
 }
 const hostedCanOpen = computed(() => !createPending.value && !replayRefusalNote.value && paymentAllowed.value
   && !!intent.value && isHostedPaymentPayable(intent.value));
+const hostedTrayReason = computed(() => !hostedCanOpen.value && !!intent.value && isHostedPaymentPayable(intent.value)
+  && !!(readError.value || replayRefusalNote.value));
 
 const choiceCandidates = computed(() => {
   const current = intent.value;
@@ -876,8 +879,9 @@ const primaryAction = computed<PaneAction | null>(() => {
   // Read denied (R4): the blocked action keeps its name, grey, with a short reason above it; its screen-reader description
   // also reads the pane's result (03 §3.1). Named from what survives the withdrawal: an order in view, or a create in flight.
   if (readDenialMessage.value) {
-    const order = !!selectedIntentNo.value || dep.remoteBankCreatePending;
-    return { className: "nx-bank-denied-cta", label: order ? copy.hostedContinueCta : copy.createCta, enabled: false, busy: false,
+    const replay = dep.remoteBankCreatePending && (!viewIntentId.value || viewIntentId.value === dep.remoteBankCreateIntentNo);
+    const label = replay ? copy.createPendingReplayCta : selectedIntentNo.value ? copy.hostedContinueCta : copy.createCta;
+    return { className: "nx-bank-denied-cta", label, enabled: false, busy: false,
       external: false, note: copy.deniedNote, describedBy: "nx-bank-denied", run: () => {} };
   }
   if (createPending.value) return { className: "nx-bank-replay-create-cta", label: copy.createPendingReplayCta, enabled: !replayingCreate.value && paymentAllowed.value && !replayRefusalNote.value,
@@ -919,13 +923,16 @@ watch(() => !!readDenialMessage.value, (denied) => {
   if (held && held !== document.body && held.closest(".nx-bank-pane, .topup-sticky") && !held.closest("[aria-modal='true']")) landPaneFocus(held);
 }, { flush: "sync" });
 // Back from the bank payment page (H5 rebuilds the page on the original order, BUG-861): once the order's state is read,
-// focus left on the page lands on its result.
-let returnFocusPending = !!props.originalIntentNo;
-watch(() => visible() && (!!readDenialMessage.value || dep.paymentListConfirmedAt !== null || !!dep.paymentListFailure), (settled) => {
-  if (!settled || !returnFocusPending) return;
-  returnFocusPending = false;
-  landPaneFocus(null);
-}, { immediate: true, flush: "post" });
+// focus left on the page lands on its result. The direct bank entry mounts the pane first and fills the original order
+// from history afterwards, so the return is armed whenever that number arrives.
+let returnFocusFor = "";
+watch(() => [props.originalIntentNo, visible() && (!!readDenialMessage.value || dep.paymentListConfirmedAt !== null || !!dep.paymentListFailure)] as const,
+  ([no, settled], prev) => {
+    if (no && no !== prev?.[0]) returnFocusFor = no;
+    if (!settled || !returnFocusFor) return;
+    returnFocusFor = "";
+    landPaneFocus(null);
+  }, { immediate: true, flush: "post" });
 defineExpose({ paneView, primaryAction, secondaryAction, selectedIntentNo, pullReceipts, retainedPayment });
 </script>
 
