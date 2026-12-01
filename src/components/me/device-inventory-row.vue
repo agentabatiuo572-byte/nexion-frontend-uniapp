@@ -48,7 +48,7 @@
           aria-haspopup="dialog" :aria-expanded="quoteInfoOpen"
           @click.stop="emit('quote-info', !quoteInfoOpen)" @keydown.enter.stop.prevent="emit('quote-info', !quoteInfoOpen)" @keydown.space.stop.prevent="emit('quote-info', !quoteInfoOpen)" @keydown.tab="emit('quote-info', false)" @keydown.esc.stop="emit('quote-info', false)">
           <text v-if="tradeinQuoteAmount !== undefined">{{ t.tradein.inventoryCreditLabel }}</text>
-          <text v-if="tradeinQuoteAmount !== undefined" class="device-inventory-row__credit">{{ visibility.mask(fmtMoney(tradeinQuoteAmount)) }}</text>
+          <text v-if="tradeinQuoteAmount !== undefined" class="device-inventory-row__credit" :data-tradein-amount-from-last-read="tradeinQuoteRead?.fromLastRead || undefined">{{ visibility.mask(fmtMoney(tradeinQuoteAmount)) }}</text>
           <text v-else class="device-inventory-row__tradein-disabled">{{ tradeinDisabledText || t.tradein.quoteUnavailable }}</text>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-9h.01" /></svg>
         </view>
@@ -148,6 +148,7 @@ import { deviceTaskRecovering, deviceTaskRunning, taskProgressPercent } from "@/
 import { useComputeV2Copy } from "@/i18n/compute-v2";
 import { remoteApiEnabled } from "@/api/runtime";
 import { useLoopsInView } from "@/composables/use-loops-in-view";
+import type { TradeinStripQuoteRead } from "@/composables/use-tradein-strip";
 import type { CanonicalTradeinConfig, CanonicalTradeinQuote } from "@/api/device-e3-api";
 
 type TradeinLadderConfig = Pick<CanonicalTradeinConfig, "creditRatesPct" | "outputRatioCutsPct">;
@@ -178,6 +179,7 @@ const props = withDefaults(
     pendingChipLabel: string;
     tradeinCreditText?: string;
     tradeinQuoteAmount?: number;
+    tradeinQuoteRead?: TradeinStripQuoteRead;
     quoteInfoOpen?: boolean;
     tradeinCtaLabel?: string;
     tradeinDisabledText?: string;

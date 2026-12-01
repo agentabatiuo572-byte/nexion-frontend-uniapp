@@ -179,6 +179,12 @@ export function refreshWalletAfterCredit(): Promise<boolean> {
   return read;
 }
 
+export function readWalletAfterObservedCredit(): void {
+  const app = useApp();
+  creditWalletPending.value = { account: app.accountKey, epoch: app.accountBindingEpoch };
+  void refreshWalletAfterCredit();
+}
+
 /**
  * One success toast for the deposits that turned credited since the last read (several in one read make one toast). A
  * single one names the credited amount as the rows show it (06 §6.2: two decimals, cut), then the wallet is read again.
@@ -191,7 +197,5 @@ export function announceCreditedDeposits(t: Messages, amounts: (string | number)
   } else {
     toast.success(fmt(t.topupFlow.creditedToastMany, { n: amounts.length }));
   }
-  const app = useApp();
-  creditWalletPending.value = { account: app.accountKey, epoch: app.accountBindingEpoch };
-  void refreshWalletAfterCredit();
+  readWalletAfterObservedCredit();
 }

@@ -360,7 +360,8 @@
       <NxNoticeDialog :open="leaveKeepOpen" icon="clock" tone="warning" :title="flowCopy.leaveKeepTitle" :body="purchasePaymentCopy(locale.code).keepOrderBody"
         :primary="flowCopy.cancelOrder" primary-tone="danger" :secondary="flowCopy.keepAndBack" focus-title @primary="leaveKeepCancel" @secondary="leaveKeepBack" />
       <NxNoticeDialog :open="cancelBlockedOpen" icon="clock" :title="t.orders.cancelBlockedTitle" :body="t.orders.cancelBlockedBody"
-        :primary="t.orders.paymentInProgressContinue" :secondary="t.orders.cancelBlockedOk" @primary="resumeBlockedPayment" @secondary="cancelBlockedOpen = false" />
+        :primary="t.orders.paymentInProgressContinue" :secondary="t.orders.cancelBlockedOk" :disabled="!!cancelBlockedPaymentDenial"
+        @primary="resumeBlockedPayment" @secondary="cancelBlockedOpen = false" />
     </template>
     <NxSheet :open="!originalOrderReadDenied && checkoutLeaveError !== ''" :title="flowCopy.cancelFailed" @close="!checkoutLeaving && (checkoutLeaveError = '')"><view class="checkout-exit-error"><text>{{ checkoutLeaveError }}</text><NxButton v-if="!checkoutPaymentCommandDenial" :label="t.ui.retry" :busy="checkoutLeaving" @click="cancelCheckout(checkoutLeaveRetry)" /></view></NxSheet>
     <NxSheet :open="paymentBlocked !== ''" :title="flowCopy.cannotPay" @close="!checkoutLeaving && (paymentBlocked = '')"><view class="checkout-exit-error"><text>{{ paymentBlocked }}</text><NxButton :label="flowCopy.cancelOrder" :busy="checkoutLeaving" @click="cancelCheckout('cancel')" /></view></NxSheet>
@@ -457,7 +458,7 @@ import { apiRuntimeConfig, deviceE3Api, orderApi, purchaseEligibilityApi, remote
 import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal } from "@/api/errors";
 import { executeSelectedPurchase } from "@/lib/selected-purchase-payment";
 import { executePaymentWithPassword } from "@/lib/authorized-payment";
-import { discoverOrderPayment, hasTradeinPurchaseIntent, pendingOrderPayment, markTradeinPurchaseExpired, onPurchaseRecordReleased, prepareTradeinPaymentRecovery, originalPurchaseReadDenied, recoverOriginalPurchaseRead, recoverTrialPurchaseCommandRead, readTrialPurchasePayment, refreshPendingPayments, refusedPurchasePayment, resumeTrialPurchasePayment, showTerminalTrialPurchasePayment, trialExternalCreatePending, trialPurchaseCommandDenial, type PurchasePaymentReadDenial, unfinishedOrderPayment, usePurchasePayment } from "@/store/purchase-payment";
+import { discoverOrderPayment, hasTradeinPurchaseIntent, orderPaymentReadDenial, pendingOrderPayment, markTradeinPurchaseExpired, onPurchaseRecordReleased, prepareTradeinPaymentRecovery, originalPurchaseReadDenied, recoverOrderPaymentRead, recoverOriginalPurchaseRead, recoverTrialPurchaseCommandRead, readTrialPurchasePayment, refreshPendingPayments, refusedPurchasePayment, resumeTrialPurchasePayment, showTerminalTrialPurchasePayment, trialExternalCreatePending, trialPurchaseCommandDenial, type PurchasePaymentReadDenial, unfinishedOrderPayment, usePurchasePayment } from "@/store/purchase-payment";
 import { paidOrderReceipt } from "@/api/order-api";
 import { isCanonicalPaidOrder } from "@/api/order-readback";
 import { parseTrialConvertReceipt, trialPriceChanged as trialPriceRefused, type TrialAuthorityState, type TrialConversionQuote, type TrialOriginalPurchase, type TrialPurchaseOption } from "@/api/trial-api";
@@ -804,6 +805,7 @@ function invalidateCheckoutRoute(keepOrdinaryInitialization = false): void {
   legacyTrialResultOwner.value = null;
   trialPaymentState.value = null;
   trialPaymentSnapshot.value = null;
+  trialPaymentPrincipalRead.value = null;
   activeCheckoutLoad = null;
   serverOrderRecovery.value = null;
   if (!keepOrdinaryInitialization) ordinaryCheckoutInitialized.value = false;
@@ -1200,6 +1202,9 @@ const trialServerShortfall = ref(false);
 const trialExternalWalletOnly = ref(false);
 const trialPaymentState = shallowRef<TrialAuthorityState | null>(null);
 const trialPaymentSnapshot = shallowRef<PurchasePaymentIntent | null>(null);
+const trialPaymentPrincipalRead = shallowRef<{
+  paymentNo: string; claimNo: string; productNo: string; amount: number; status: "confirmed" | "last-confirmed";
+} | null>(null);
 const legacyTrialResultOwner = shallowRef<{ scope: CheckoutRouteScope; claimNo: string; key: string } | null>(null);
 const routedTrialRefusal = shallowRef<Extract<Awaited<ReturnType<typeof trialCheckout.readRoutedResult>>, { status: "refused" }> | null>(null);
 function clearTrialReviewQuote() {
@@ -1216,6 +1221,7 @@ watch(() => app.accountBindingEpoch, () => {
   trialExternalWalletOnly.value = false;
   trialPaymentState.value = null;
   trialPaymentSnapshot.value = null;
+  trialPaymentPrincipalRead.value = null;
   legacyTrialResultOwner.value = null;
   trialTopupWalletReady.value = false;
   handledTrialRefusalNo = undefined;
@@ -1300,6 +1306,7 @@ watch(trialSourceDenial, cause => {
   clearTrialReviewQuote();
   trialPaymentState.value = null;
   trialPaymentSnapshot.value = null;
+  trialPaymentPrincipalRead.value = null;
   if (trialRoute.value) trialReviewStatus.value = "failed";
 }, { flush: "sync" });
 const originalTrialSnapshot = computed(() => {
@@ -1312,6 +1319,29 @@ const originalTrialBreakdown = computed(() => {
   const breakdown = originalTrialSnapshot.value?.trialPurchaseBreakdown;
   if (breakdown?.productNo === productId.value) return breakdown;
 });
+async function readCheckoutTrialPayment(scope: CheckoutRouteScope, paymentNo: string, claimNo: string, recoverDenied: boolean) {
+  const current = () => isCurrentCheckoutRoute(scope) && trialCheckout.authority?.claimNo === claimNo
+    && trialOriginalPaymentNo.value === paymentNo;
+  let snapshot: PurchasePaymentIntent | null = null;
+  try {
+    snapshot = await readTrialPurchasePayment(paymentNo, claimNo, { current, recoverDenied });
+    return snapshot;
+  } finally {
+    if (current() && !trialSourceDenial.value) {
+      const breakdown = snapshot?.trialPurchaseBreakdown;
+      const businessAmount = snapshot?.businessAmountUsdt;
+      const amount = breakdown?.productNo === scope.productNo ? breakdown.amountUSD
+        : businessAmount === undefined ? undefined : Number(businessAmount);
+      const previous = trialPaymentPrincipalRead.value;
+      if (amount !== undefined) {
+        trialPaymentPrincipalRead.value = { paymentNo, claimNo, productNo: scope.productNo, amount, status: "confirmed" };
+      } else if (previous?.status === "confirmed" && previous.paymentNo === paymentNo
+        && previous.claimNo === claimNo && previous.productNo === scope.productNo) {
+        trialPaymentPrincipalRead.value = { ...previous, status: "last-confirmed" };
+      }
+    }
+  }
+}
 const checkoutProductName = computed(() => {
   const original = trialOriginal.value;
   return productDisplayName(productId.value, t.value.headerTitles.storeProduct,
@@ -1365,7 +1395,7 @@ async function recoverRoutedTrialPurchase(scope: CheckoutRouteScope, state: Tria
   const current = () => isCurrentCheckoutRoute(scope) && trialCheckout.authority?.claimNo === claimNo;
   if (await handleCurrentOriginal() || !current()) return true;
   if (paymentNo) {
-    const intent = await readTrialPurchasePayment(paymentNo, claimNo, { current, recoverDenied });
+    const intent = await readCheckoutTrialPayment(scope, paymentNo, claimNo, recoverDenied);
     if (!current() || await handleCurrentOriginal() || !current()) return true;
     // External trial payments are limited to the original trial SKU on the server.
     if (!intent || resolveTrialCheckoutProductId(state.config.trialProductId) !== scope.productNo)
@@ -1478,10 +1508,10 @@ async function refreshMultiTrialReview(scope: CheckoutRouteScope, quiet = false,
     }
     if (trialOriginalLocked.value) {
       const original = trialCheckout.originalPurchase;
-      if (original?.kind === "EXTERNAL" && original.device.productNo === scope.productNo && !originalTrialSnapshot.value) {
-        const snapshot = await readTrialPurchasePayment(original.paymentNo, original.claimNo,
-          { current: () => isCurrentCheckoutRoute(scope), recoverDenied });
-        if (isCurrentCheckoutRoute(scope)) trialPaymentSnapshot.value = snapshot;
+      if (original?.kind === "EXTERNAL" && original.device.productNo === scope.productNo
+        && (!originalTrialSnapshot.value || originalTrialPrincipal.value?.status === "last-confirmed")) {
+        const snapshot = await readCheckoutTrialPayment(scope, original.paymentNo, original.claimNo, recoverDenied);
+        if (isCurrentCheckoutRoute(scope) && trialCheckout.authority?.claimNo === original.claimNo) trialPaymentSnapshot.value = snapshot;
       }
       return true;
     }
@@ -1849,9 +1879,6 @@ const tradeinReview = shallowRef<{ key: string; quote: CanonicalTradeinQuote } |
 const tradeinInputChanged = ref(false);
 const tradeinLayerDenial = shallowRef<PurchasePaymentReadDenial | null>(null);
 const tradeinReviewRefusal = shallowRef<{ key: string; reason: string } | null>(null);
-defineExpose({ keepRecoveryOperation, keepRecoveryProduct, keepResumeAllowed, openKeepResume,
-  voucherChoiceWaitReason, voucherAutomaticDenial, voucherAmountFromLastRead, voucherAmountUnknown,
-  trialReloadRetryNotBefore, trialReloadCooling, tradeinReviewRefusal });
 const tradeinQuotePath = "/api/app/trade-in/quote";
 function tradeinReviewRefusalReason(cause: unknown) {
   if (isApiRefusal(cause, 409, "TRADEIN_SOURCE_NOT_ACTIVE_OR_NOT_OWNED", "TRADEIN_DISABLED")
@@ -2364,6 +2391,17 @@ async function openRecoverySupport() {
   try { const route = await advisorChatRoute(conversations); if (pageAlive) void navTo(route); }
   finally { recoverySupportOpening.value = false; }
 }
+const tradeinInputConflict = computed(() => {
+  if (!tradeinInputChanged.value) return null;
+  const orderNo = verifiedCheckoutTradein.value?.orderNo ?? null;
+  const cause = tradeinReadDenial.value;
+  return {
+    orderNo,
+    orderHref: orderNo ? `/pages/store/order-detail?id=${encodeURIComponent(orderNo)}` : null,
+    checkingOriginal: !orderNo && !cause,
+    cause,
+  };
+});
 const checkoutResultReading = ref(false);
 async function refreshCheckoutResult(recoverDenied = false) {
   const orderNo = orderId.value;
@@ -2504,9 +2542,17 @@ watch(() => app.user.usdtBalance, () => { trialServerShortfall.value = false; })
 const originalTrialPrincipal = computed(() => {
   const original = trialOriginal.value;
   if (original?.kind !== "EXTERNAL") return;
-  const businessAmount = originalTrialSnapshot.value?.businessAmountUsdt;
-  return originalTrialBreakdown.value?.amountUSD ?? (businessAmount === undefined ? original.amountUSD : Number(businessAmount));
+  const read = trialPaymentPrincipalRead.value;
+  if (read?.paymentNo === original.paymentNo && read.claimNo === original.claimNo
+    && read.productNo === productId.value && original.device.productNo === productId.value) {
+    return { amount: read.amount, status: read.status };
+  }
+  return { amount: null, status: "unknown" as const };
 });
+defineExpose({ keepRecoveryOperation, keepRecoveryProduct, keepResumeAllowed, openKeepResume,
+  voucherChoiceWaitReason, voucherAutomaticDenial, voucherAmountFromLastRead, voucherAmountUnknown,
+  trialReloadRetryNotBefore, trialReloadCooling, tradeinReviewRefusal, originalTrialPrincipal,
+  tradeinInputConflict, openRecoverySupport, recoverySupportOpening });
 const originalTrialPaymentQuote = computed(() => {
   const original = trialOriginal.value;
   const state = trialPaymentState.value;
@@ -2514,12 +2560,12 @@ const originalTrialPaymentQuote = computed(() => {
   if (original?.kind === "EXTERNAL" && originalTrialSnapshot.value && !originalTrialSnapshot.value.trialPurchaseBreakdown
       && state?.claimNo === original.claimNo
       && resolveTrialCheckoutProductId(state.config.trialProductId) === original.device.productNo
-      && state.quote?.amountUSD === originalTrialPrincipal.value) return state.quote;
+      && state.quote?.amountUSD === originalTrialPrincipal.value?.amount) return state.quote;
 });
 const shownTrialQuote = computed(() => trialReviewQuote.value ?? originalTrialPaymentQuote.value ?? retainedTrialReviewQuote.value);
 const shownPurchaseSubtotal = computed(() => originalTrialBreakdown.value?.priceUSD
   ?? (trialUnavailablePrice.value ? shownTrialQuote.value?.priceUSD ?? null : purchaseSubtotal.value));
-const shownConfirmationTotal = computed(() => trialOriginal.value?.kind === "EXTERNAL" ? originalTrialPrincipal.value ?? null
+const shownConfirmationTotal = computed(() => trialOriginal.value?.kind === "EXTERNAL" ? originalTrialPrincipal.value?.amount ?? null
   : legacyTrialResume.value?.amount ?? trialOriginal.value?.confirmedAmountUSD
     ?? (trialUnavailablePrice.value ? retainedTrialReviewQuote.value?.amountUSD ?? null : voucherAmountUnknown.value ? null : confirmationTotal.value));
 const shownTrialDueBelowCent = computed(() => !trialOriginal.value && !legacyTrialResume.value
@@ -3530,7 +3576,7 @@ async function showCancelPaymentRefusal(orderNo: string, summary: string) {
 
 async function resumeBlockedPayment() {
   const target = cancelBlockedPayment.value;
-  if (!target || orders.remoteListDenied || purchasePayment.state.open) return;
+  if (!target || cancelBlockedPaymentDenial.value || orders.remoteListDenied || purchasePayment.state.open) return;
   const scope = captureCheckoutRoute();
   const current = () => isCurrentCheckoutRoute(scope) && !orders.remoteListDenied && cancelBlockedPayment.value === target;
   let payment = pendingOrderPayment(scope.accountKey, target.orderNo, true);
@@ -3538,9 +3584,21 @@ async function resumeBlockedPayment() {
     await discoverOrderPayment(scope.accountKey, target.orderNo, target.summary, current);
     payment = pendingOrderPayment(scope.accountKey, target.orderNo, true);
   }
-  if (!current()) return;
+  if (!current() || cancelBlockedPaymentDenial.value) return;
   cancelBlockedOpen.value = !payment;
   if (payment) void purchasePayment.resume(payment);
+}
+
+const cancelBlockedPaymentDenial = computed(() => {
+  const orderNo = cancelBlockedPayment.value?.orderNo;
+  return orderNo ? orderPaymentReadDenial(orderNo) : undefined;
+});
+function recoverBlockedPayment() {
+  const target = cancelBlockedPayment.value;
+  if (!target || !cancelBlockedPaymentDenial.value) return Promise.resolve(true);
+  const scope = captureCheckoutRoute();
+  return recoverOrderPaymentRead(scope.accountKey, target.orderNo, target.summary,
+    () => isCurrentCheckoutRoute(scope) && isTopCheckoutPage() && !orders.remoteListDenied && cancelBlockedPayment.value === target);
 }
 
 function leaveCheckout() {
@@ -4711,7 +4769,8 @@ watch(() => trialCheckout.authority, state => {
 });
 useAutoRecovery({
   failed: () => multiTrialCheckout.value && trialReviewStatus.value === "failed"
-    && (!trialOriginalLocked.value || trialOriginal.value?.kind === "EXTERNAL" && !originalTrialSnapshot.value)
+    && (!trialOriginalLocked.value || trialOriginal.value?.kind === "EXTERNAL"
+      && (!originalTrialSnapshot.value || originalTrialPrincipal.value?.status === "last-confirmed"))
     && !trialSourceDenial.value && !paymentFlowBusy.value && isTopCheckoutPage(),
   retry: () => refreshMultiTrialReview(captureCheckoutRoute()),
   retryNotBefore: () => Math.max(freeTrial.stateRetryNotBefore(), trialOptions.retryNotBefore()),
@@ -4794,7 +4853,7 @@ function registerCheckoutCommandPull() {
   releaseCheckoutCommandPull();
   releaseCheckoutCommandPull = registerPageRecovery({
     failed: () => !!(pendingCreateDenied.value || checkoutPaymentCommandDenial.value || verifiedCheckoutCapacity.value && orders.remoteListDenied
-      || paidTradeinOrderReadDenied.value
+      || paidTradeinOrderReadDenied.value || cancelBlockedPaymentDenial.value
       || trialRoute.value && trialSourceDenial.value || tradeinReadDenial.value),
     pending: () => checkoutPaymentCommandReading.value,
     retry: async () => {
@@ -4807,8 +4866,9 @@ function registerCheckoutCommandPull() {
       }
       if (trialRoute.value && trialSourceDenial.value) await reloadTrialCheckout();
       if (tradeinReadDenial.value) await recoverDeniedTradein();
+      if (cancelBlockedPaymentDenial.value) await recoverBlockedPayment();
       return !pendingCreateDenied.value && !checkoutPaymentCommandDenial.value && !(verifiedCheckoutCapacity.value && orders.remoteListDenied)
-        && !paidTradeinOrderReadDenied.value && !(trialRoute.value && trialSourceDenial.value) && !tradeinReadDenial.value;
+        && !paidTradeinOrderReadDenied.value && !cancelBlockedPaymentDenial.value && !(trialRoute.value && trialSourceDenial.value) && !tradeinReadDenial.value;
     },
     quiet: () => false,
   });
@@ -4923,6 +4983,7 @@ watch(foregroundReadAllowed, allowed => {
   if (checkoutPermissionPending) void recoverDeniedCheckoutOrder();
   else if (allowed && pageVisible) recoverCheckoutCommands();
   if (allowed && pageVisible) void recoverCheckoutVoucher();
+  if (allowed && pageVisible && cancelBlockedPaymentDenial.value) void recoverBlockedPayment();
   if (allowed && pageVisible && checkoutRouteInitialized && !promotionRoute.value && !checkoutBrowserReturning()) void freeTrial.refreshVisible();
 }, { flush: "post" });
 let tradeinMirror: NonNullable<typeof tradein.appliedTradein> | null = null;
@@ -5055,6 +5116,7 @@ function showCheckout() {
   checkoutShown = true;
   if (returning && trialSourceDenial.value) void reloadTrialCheckout();
   if (returning && tradeinReadDenial.value) void recoverDeniedTradein();
+  if (returning && cancelBlockedPaymentDenial.value) void recoverBlockedPayment();
   registerCheckoutVoucherPermission();
   registerCheckoutCommandPull();
   if (!checkoutPermissionPending) recoverCheckoutCommands();
