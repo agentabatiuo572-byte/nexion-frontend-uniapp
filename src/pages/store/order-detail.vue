@@ -187,7 +187,7 @@
                It comes first: a trial-eligibility reason only shows when the order itself is readable (review F04). -->
           <text v-if="orderReadFailed" id="order-read-wait-note" class="nx-tray-note w-full" role="status">{{ pendingCopy.continueAfterRefresh }}</text>
           <!-- The original payment's read was refused (F01, R4): why pay and cancel are grey, above them (03 §3.1 底部操作栏). -->
-          <text v-else-if="originalPaymentDenialText" id="order-payment-denied-note" class="nx-tray-note w-full" role="status">{{ originalPaymentDenialText }}</text>
+          <text v-else-if="originalPaymentDenialText" id="order-payment-denied-note" class="nx-tray-note w-full" role="status" tabindex="-1">{{ originalPaymentDenialText }}</text>
           <text v-else-if="trialOrderWaitNote" id="order-trial-wait-note" class="nx-tray-note w-full" role="status">{{ trialOrderWaitNote }}</text>
           <!-- The original wallet payment is not settled or its read was refused: why pay is grey, above it (03 §3.1 底部操作栏). -->
           <text v-else-if="walletCommandWaitReason" id="order-wallet-wait-note" class="nx-tray-note w-full" role="status">{{ walletCommandWaitReason }}</text>
@@ -1045,6 +1045,12 @@ const pendingExternalPayment = computed(() => {
   return order.value?.status === 'placed' ? pendingOrderPayment(app.accountKey, id.value) : null;
 });
 const externalPayment = computed(() => !!pendingExternalPayment.value);
+// The payment page withdrawn by the original payment's refusal (F01): focus lands on the refusal note above the grey
+// 继续付款, the result in place, not on 取消订单 that the shared fallback takes from the bar (03 §3.5).
+watch(() => purchasePaymentState.open, (open, wasOpen) => {
+  if (open || !wasOpen || !originalPaymentDenialText.value || typeof document === 'undefined') return;
+  void nextTick(() => document.getElementById('order-payment-denied-note')?.focus({ preventScroll: true }));
+});
 watch(() => purchasePaymentState.notice, notice => {
   if (notice === 'existing' && purchasePaymentState.orderNo === id.value) paymentLookupScope = null;
 });

@@ -70,7 +70,7 @@
           <text v-if="debt && !covered" class="out-gauge__note">{{ copy.debtIncluded }}</text>
         </view>
         <!-- The independent deposit history read was refused (F09, R4): the arrival line's place says so instead of going blank. -->
-        <view v-if="historyDenied" id="out-history-denied" class="out-latest out-latest--denied" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.readDenied }}</text></view>
+        <view v-if="historyDenied" id="out-history-denied" class="out-latest out-latest--denied" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><text>{{ geoPolicyUserMessage(historyDenial, t.geoPolicy) || t.rewards.readDenied }}</text></view>
         <view v-else-if="latest" class="out-latest"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><text>{{ fill(copy.latestIn, { amt: amt(latest), network }) }}</text></view>
       </view>
       <!-- The amounts above are from the last read while this order's facts fail to refresh (R2/R3): one warning line, no button. -->
