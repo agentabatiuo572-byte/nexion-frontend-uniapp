@@ -3,7 +3,7 @@
     <view class="agent-page nx-viz-motion">
       <SubPageHeader back="/pages/team/team" :title="t.headerTitles.teamAgent" />
 
-      <EmptyState v-if="pageReadState === 'error' && !policy" kind="recoverable-error" page :title="t.agent.loadError" :cta-label="t.ui.reload" @cta="retryAgentPage" />
+      <EmptyState v-if="pageReadState === 'error' && !policy" kind="recoverable-error" page :title="pageReadTitle" :cta-label="t.ui.reload" :cta-busy="pageReading" :cta-disabled="pageCoolingDown" @cta="retryAgentPage" />
       <view v-else-if="pageReadState === 'loading' && !policy" class="agent-loading" role="status" aria-busy="true"><text>{{ t.agent.loading }}</text></view>
       <CardStagger v-if="policy" class="agent-content">
         <!-- The page focus: headline, the V1→V5 track and eligibility share one soft-glass card. -->
@@ -116,6 +116,10 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { useNow } from "@/composables/use-now";
 import { useDataVisibility } from "@/store/data-visibility";
 import { teamLogicCopy } from "@/i18n/team-logic-copy";
 import { ambassadorDraftCache, clearAmbassadorDraft, beginAmbassadorDraftSubmit, endAmbassadorDraftSubmit, type AmbassadorDraftForm } from "@/lib/ambassador-draft-session";
@@ -211,6 +215,14 @@ interface Bucket {
 }
 const policy = ref<AmbassadorPolicy | null>(null);
 const pageReadState = ref<"loading" | "ready" | "error">("loading");
+const pageReadDenial = shallowRef<unknown>();
+const pageReading = ref(false);
+const pageRetryAt = ref(0);
+const now = useNow();
+const pageCoolingDown = computed(() => pageRetryAt.value > now.value * 1000);
+const pageReadTitle = computed(() => pageReadDenial.value
+  ? geoPolicyUserMessage(pageReadDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied
+  : t.value.agent.loadError);
 // Bucket ids are a closed server enum (venue/kol/print/dev) but the policy rows
 // carry only the operator's English title/rule. Resolve the visible name and
 // rule from the locale dictionary; the server copy stays the fallback for any
@@ -226,12 +238,17 @@ const BUCKETS = computed<Bucket[]>(() => (policy.value?.buckets ?? []).map((buck
 }));
 
 const draft = shallowRef(ambassadorDraftCache.forAccount({ accountKey: app.accountKey, accountEpoch: app.accountBindingEpoch }));
+const draftAccessible = computed(() => !draft.value.requiresEligibility || unlocked.value);
 function draftField<K extends keyof AmbassadorDraftForm>(key: K) {
-  return computed({ get: () => draft.value.form[key], set: (value: AmbassadorDraftForm[K]) => {
-    if (draft.value.pending || !agentMounted || pageReadState.value !== "ready") return;
-    draft.value.form[key] = value;
-    draft.value.touched = true;
-  } });
+  return computed({
+    get: () => draftAccessible.value ? draft.value.form[key]
+      : ((key === "budgetText" ? String(policy.value?.defaultBudgetUsdt ?? 3000) : "") as AmbassadorDraftForm[K]),
+    set: (value: AmbassadorDraftForm[K]) => {
+      if (draft.value.pending || !agentMounted || pageReadState.value !== "ready" || !draftAccessible.value) return;
+      draft.value.form[key] = value;
+      draft.value.touched = true;
+    },
+  });
 }
 const date = draftField('date');
 const city = draftField('city');
@@ -240,7 +257,7 @@ const selectedBucketTitle = draftField('bucketTitle');
 const selectedBucketId = draftField('bucketId');
 const selectedBucket = computed(() => BUCKETS.value.find(bucket => bucket.id === selectedBucketId.value) ?? null);
 const submitting = computed(() => draft.value.pending !== null);
-const selectionLocked = computed(() => submitting.value || pageReadState.value !== 'ready');
+const selectionLocked = computed(() => submitting.value || pageReadState.value !== 'ready' || !draftAccessible.value);
 const latestApplication = ref<AmbassadorApplication>(emptyApplication());
 const applications = ref<AmbassadorApplication[]>([]);
 // Only one application can be pending. While it is, the new-application form is
@@ -287,12 +304,16 @@ function clearAgentFormState(form: AmbassadorAgentFormState = {
 function resetAgentPageState(): void {
   invalidateAgentRequests();
   pageReadState.value = "loading";
+  pageReadDenial.value = undefined;
+  pageRetryAt.value = 0;
+  pageReading.value = false;
+  previewForm.value = false;
   latestApplication.value = emptyApplication();
   applications.value = [];
   policy.value = null;
 }
 function discardDraft(): void {
-  if (submitting.value || !agentMounted || pageReadState.value !== "ready") return;
+  if (submitting.value || !agentMounted || pageReadState.value !== "ready" || !draftAccessible.value) return;
   clearAmbassadorDraft(draft.value, String(policy.value?.defaultBudgetUsdt ?? 3000));
 }
 
@@ -357,46 +378,54 @@ async function submit() {
     return;
   }
   const identity = payloadIdentity(input);
+  const submittedDraft = draft.value;
   // A page-load read may still be in flight. It must not replace this POST's
   // authoritative receipt when it settles later.
   invalidateAgentRequests();
   const requestScope = captureAgentRequest();
   let key: string;
   try {
-    key = acquireAmbassadorCommandKey(requestScope.accountKey, identity);
+    const prior = submittedDraft.unknownSubmission;
+    key = prior?.identity === identity ? prior.key : acquireAmbassadorCommandKey(requestScope.accountKey, identity);
   } catch {
     toast.error(t.value.agent.toastRemoteFailed, t.value.agent.submitUnconfirmedBody);
     return;
   }
-  const submittedDraft = draft.value;
   const submitToken = beginAmbassadorDraftSubmit(submittedDraft);
   if (!submitToken) return;
+  submittedDraft.unknownSubmission = { identity, key };
   try {
     const result = await ambassadorApplicationApi.submit(input, key);
     // A successful command can settle the same account's cached draft while
     // hidden/unloaded. Page reads/receipts still require the full request fence.
     if (requestScope.accountKey !== app.accountKey || requestScope.accountEpoch !== app.accountBindingEpoch) return;
     finishAmbassadorCommand(requestScope.accountKey, identity);
+    submittedDraft.unknownSubmission = null;
     endAmbassadorDraftSubmit(submittedDraft, submitToken, true);
     if (!requestIsCurrent(requestScope)) {
-      if (agentMounted) { invalidateAgentRequests(); refreshAgentPage(); }
+      if (agentMounted && !pageReadDenial.value) { invalidateAgentRequests(); void refreshAgentPage(); }
       return;
     }
+    if (pageReadDenial.value) return;
     latestApplication.value = result;
-    void refreshHistory(requestScope).catch(() => undefined);
+    void refreshHistory(requestScope).catch(cause => { if (requestIsCurrent(requestScope)) failAgentRead([cause]); });
   } catch (error) {
     if (!requestIsCurrent(requestScope)) return;
     const pending = isAmbassadorApplicationPending(error);
     const recovery = ambassadorSubmitErrorRecovery(pending || isSettledRejection(error));
     try {
-      if (pending) await refreshHistory(requestScope);
-      else if (recovery.refreshLatestForDisplay) await refreshLatest(requestScope);
+      if (!pageReadDenial.value && pending) await refreshHistory(requestScope);
+      else if (!pageReadDenial.value && recovery.refreshLatestForDisplay) await refreshLatest(requestScope);
       if (!requestIsCurrent(requestScope)) return;
-    } catch {
+    } catch (cause) {
       if (!requestIsCurrent(requestScope)) return;
+      failAgentRead([cause]);
     }
     if (!requestIsCurrent(requestScope)) return;
-    if (recovery.finishCommand) finishAmbassadorCommand(requestScope.accountKey, identity);
+    if (recovery.finishCommand) {
+      finishAmbassadorCommand(requestScope.accountKey, identity);
+      submittedDraft.unknownSubmission = null;
+    }
     toast.error(pending ? t.value.agent.pendingApplicationTitle : t.value.agent.toastRemoteFailed,
       pending ? t.value.agent.pendingApplicationBody : t.value.agent.submitUnconfirmedBody);
     return;
@@ -409,49 +438,58 @@ async function submit() {
   clearAgentFormState(settled.form);
 }
 
-/** Resolves false only when this read failed; a superseded read leaves the outcome to its successor. */
-function refreshAgentPage(): Promise<boolean> {
-  if (!agentMounted || !auth.isAuthenticated || !environmentCurrent()) return Promise.resolve(true);
-  invalidateAgentRequests();
-  const requestScope = captureAgentRequest();
-  pageReadState.value = "loading";
-  // 🔴 本页的契约是三条大使读取(policy / latest / history),**不是**等级阶梯(zentao #204)。
-  // 此前就绪判据写成 `vrank.remoteReady && policy.value`,而等级读挂在另一个端点、另一份契约上:
-  // 那边一有风吹草动(响应缺字段、契约漂移、服务端尚未部署),整页就报「无法读取大使信息」——
-  // 预算规则、活动类型、申请记录全都读到了也照样不显示,而且重试永远复现,因为重试跑的是同一组读。
-  // 现在:三条大使读取成功即就绪;等级失败只降级「资格横幅」(unlocked 仍要求 rankReady,
-  // rankReady=false 时渲染未知态),不再吃掉整页。
-  return Promise.all([
-    refreshLatest(requestScope),
-    refreshHistory(requestScope),
-    ambassadorApplicationApi.policy().then((value) => {
-      if (!requestIsCurrent(requestScope)) return;
-      policy.value = value;
-      if (!draft.value.touched && !submitting.value) draft.value.form.budgetText = String(value.defaultBudgetUsdt);
-      // Preserve an edited/removed selection for validation against the new
-      // policy; never silently replace a user's budget or selected category.
-      const bucket = value.buckets.find(row => row.id === selectedBucketId.value);
-      if (bucket) draft.value.form.bucketTitle = t.value.agent.buckets[bucket.id]?.title || bucket.title;
-    }),
-    // 等级读单独吞掉自己的失败:它只喂资格横幅(rankReady/unlocked),失败由 store 记进
-    // remoteError、由横幅渲染未知态。挂在这里是为了让「等级不是本页的就绪前提」成为本页
-    // 自己的显式契约,而不是依赖 store 恰好不 rethrow 这个内部细节。
-    vrank.refreshCanonicalVRank().catch(() => undefined),
-  ]).then(() => {
-    if (requestIsCurrent(requestScope)) pageReadState.value = policy.value ? "ready" : "error";
-    return pageReadState.value !== "error";
-  }).catch(() => {
-    if (!requestIsCurrent(requestScope)) return true;
-    invalidateAgentRequests();
-    policy.value = null; applications.value = []; latestApplication.value = emptyApplication(); pageReadState.value = "error";
-    return false;
-  });
+function failAgentRead(causes: unknown[]) {
+  const denied = causes.find(isReadAuthorizationDenial);
+  if (denied) {
+    pageReadDenial.value = denied;
+    draft.value.requiresEligibility = true;
+  }
+  pageRetryAt.value = Math.max(...causes.map(readRateLimitDeadline));
+  if (pageReadDenial.value || !causes.every(isTransientReadFailure)) {
+    previewForm.value = false;
+    policy.value = null;
+    applications.value = [];
+    latestApplication.value = emptyApplication();
+  }
+  pageReadState.value = "error";
 }
 
-function retryAgentPage(): Promise<boolean> {
-  resetAgentPageState();
-  return refreshAgentPage();
+let agentRead: { generation: number; promise: Promise<boolean> } | null = null;
+/** The three application reads share one result. Rank controls eligibility independently. */
+function refreshAgentPage(): Promise<boolean> {
+  if (!agentMounted || !auth.isAuthenticated || !environmentCurrent() || !protectedReadReady(app.accountKey)) return Promise.resolve(true);
+  if (agentRead?.generation === agentRequestGeneration) return agentRead.promise;
+  if (Date.now() < pageRetryAt.value) return Promise.resolve(false);
+  const requestScope = captureAgentRequest();
+  pageReading.value = true;
+  if (pageReadState.value !== "error") pageReadState.value = "loading";
+  void vrank.refreshCanonicalVRank().catch(() => undefined);
+  const promise = Promise.allSettled([
+    ambassadorApplicationApi.latest(), ambassadorApplicationApi.history(), ambassadorApplicationApi.policy(),
+  ]).then(([latest, history, rules]) => {
+    if (!requestIsCurrent(requestScope)) return true;
+    if (latest.status === "rejected" || history.status === "rejected" || rules.status === "rejected") {
+      failAgentRead([latest, history, rules].flatMap(result => result.status === "rejected" ? [result.reason] : []));
+      return false;
+    }
+    latestApplication.value = latest.value;
+    applications.value = history.value;
+    policy.value = rules.value;
+    if (!draft.value.touched && !submitting.value) draft.value.form.budgetText = String(rules.value.defaultBudgetUsdt);
+    const bucket = rules.value.buckets.find(row => row.id === draft.value.form.bucketId);
+    if (bucket) draft.value.form.bucketTitle = t.value.agent.buckets[bucket.id]?.title || bucket.title;
+    pageReadDenial.value = undefined;
+    pageRetryAt.value = 0;
+    pageReadState.value = "ready";
+    return true;
+  }).finally(() => {
+    if (agentRead?.promise === promise) { agentRead = null; pageReading.value = false; }
+  });
+  agentRead = { generation: agentRequestGeneration, promise };
+  return promise;
 }
+
+const retryAgentPage = refreshAgentPage;
 
 watch([() => app.accountKey, () => app.accountBindingEpoch, () => auth.isAuthenticated, () => locale.code, () => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl], () => {
   if (displayRank.value === null) rankPresentation.value = null;
@@ -474,7 +512,6 @@ onShow(() => {
 onHide(() => {
   agentMounted = false;
   invalidateAgentRequests();
-  pageReadState.value = "loading";
   releaseActiveRefresh();
 });
 
@@ -489,7 +526,13 @@ function go(url: string) {
   navTo(url);
 }
 
-useAutoRecovery({ failed: () => pageReadState.value === "error", retry: retryAgentPage });
+useAutoRecovery({
+  failed: () => pageReadState.value === "error" && !pageReadDenial.value,
+  denied: () => !!pageReadDenial.value,
+  retry: retryAgentPage,
+  retryNotBefore: () => pageRetryAt.value,
+  pullManagedByPage: true,
+});
 </script>
 
 <style scoped>
