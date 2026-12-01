@@ -47,7 +47,7 @@ export const vi: Messages = {
   },
   bankBinding: {
     otpHint: "Đổi tài khoản ngân hàng cần xác minh số điện thoại đã liên kết.",
-    otpPlaceholder: "Mã SMS 6 chữ số",
+    otpPlaceholder: "6 chữ số",
     otpResendIn: "Gửi lại sau {s} giây",
     otpExpired: "Mã đã hết hạn. Vui lòng lấy mã mới.",
     otpSendError: "Không thể gửi SMS. Thử lại sau hoặc liên hệ hỗ trợ.",

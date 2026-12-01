@@ -373,15 +373,16 @@ function confirmBinding() {
   void submit(true);
 }
 watch(() => state.configRead, read => { if (read === "denied") review.value = null; });
-// A denied read withdraws the card and its change action from the bottom bar (R4). Focus that sat on a withdrawn control
-// lands on the page's result instead of <body> (03 §3.5). Taken before the redraw, since the bar belongs to the page; a
-// dialog hands its own focus back (useDialogA11y), and focus that has moved on is left alone.
+// A denied read withdraws the shown account: the card, and its change action in the page's bottom bar (R4). Focus that sat
+// on withdrawn content, or was already on <body> (a pull-down drag can take it there first), lands on the page's result
+// (03 §3.5). Focus on a control still on the page stays, and a dialog hands its own focus back (useDialogA11y).
+// Runs at the transition, while the form still holds the config it clears right after, so a cold denial (nothing
+// withdrawn) leaves focus alone.
 watch(() => state.configRead === "denied", denied => {
-  if (!denied || typeof document === "undefined") return;
-  const held = document.activeElement;
-  if (!held || held === document.body || held.closest("[aria-modal='true']")) return;
+  if (!denied || !state.config || typeof document === "undefined" || document.activeElement?.closest("[aria-modal='true']")) return;
   void nextTick(() => {
-    if (held.isConnected || document.hidden || (document.activeElement && document.activeElement !== document.body)) return;
+    const active = document.activeElement;
+    if (document.hidden || (active && active !== document.body)) return;
     const result = document.querySelector<HTMLElement>("#bank-binding-result");
     if (result) result.focus(); else landFocusOnPage();
   });
