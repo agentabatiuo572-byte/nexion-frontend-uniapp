@@ -253,7 +253,7 @@ import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { apiClient, apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { ApiError, isAmbiguousOutcome, isApiRefusal } from "@/api/errors";
-import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { readWithdrawAttempt } from "@/lib/withdraw-attempt";
@@ -305,8 +305,10 @@ const navigationLocked = computed(() => operationBusy.value && !configReadInFlig
 const quoteReadDenial = ref<ApiError | null>(null);
 const quoteReadFailed = ref(false);
 const operationError = ref("");
+// A region that cannot be confirmed is said as a result: the page has no retry here (06 §6.1), as on the bank top-up.
 const error = computed(() => quoteReadDenial.value
-  ? geoPolicyUserMessage(quoteReadDenial.value, useTranslations.value.geoPolicy) ?? useTranslations.value.rewards.readDenied
+  ? geoPolicyErrorKind(quoteReadDenial.value) === "unavailable" ? useTranslations.value.topupChrome.regionUnavailable
+    : geoPolicyUserMessage(quoteReadDenial.value, useTranslations.value.geoPolicy) ?? useTranslations.value.rewards.readDenied
   : operationError.value);
 const configPresentation = ref<{ owner: string; epoch: number; value: BankConfig } | null>(null);
 const displayConfig = computed(() => {
