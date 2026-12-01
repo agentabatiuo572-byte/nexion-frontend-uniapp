@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { ref, shallowRef } from "vue";
+import type { TeamLeadershipPoolSnapshot } from "@/api/team-insights-api";
 import { V_RANKS, type VRank } from "./v-rank";
 
 /**
@@ -17,7 +18,7 @@ import { V_RANKS, type VRank } from "./v-rank";
  *   (恰为 V8 星上将及以上)凭票权分走约 topConcentrationPct(当前 seed ≈61%) 奖池。
  *   该集中度由 (分布 × 票权) 运行时派生,永不硬编码 —— 调 seed/权重即同步变。
  * 结算: 周日 23:59 UTC 快照 → 周一 00:00 UTC 自动派发(周界对齐周一)。
- * 纯派生 store(无 mutation)→ 直接 seed,不需持久化。
+ * 演示数据直接派生自 seed，不持久化。
  */
 
 const ONE_DAY = 86400 * 1000;
@@ -83,6 +84,18 @@ function weekStartMondayUTC(ts: number): number {
 const weekStart = weekStartMondayUTC(now);
 
 export const useLeadershipPool = defineStore("leadershipPool", () => {
+  // The Team tab can remount while the account and payout week are still current.
+  const teamSnapshot = shallowRef<{ scope: string; snapshot: TeamLeadershipPoolSnapshot } | null>(null);
+
+  function readTeamSnapshot(scope: string): TeamLeadershipPoolSnapshot | null {
+    const saved = teamSnapshot.value;
+    return saved?.scope === scope && Date.parse(saved.snapshot.nextPayoutAt) > Date.now() ? saved.snapshot : null;
+  }
+
+  function saveTeamSnapshot(scope: string, snapshot: TeamLeadershipPoolSnapshot | null) {
+    teamSnapshot.value = snapshot ? { scope, snapshot } : null;
+  }
+
   const globalVDistribution = ref<Record<VRank, number>>(GLOBAL_V_DISTRIBUTION);
   /** 周池额 = 周 GMV × 比例(派生,单源)。 */
   const currentWeekPoolUSDT = ref(Math.round(WEEKLY_GMV_USDT * POOL_RATIO)); // 487_321
@@ -161,6 +174,7 @@ export const useLeadershipPool = defineStore("leadershipPool", () => {
 
   return {
     globalVDistribution, currentWeekPoolUSDT, history,
+    readTeamSnapshot, saveTeamSnapshot,
     totalVotes, myVotes, mySharePct, myProjectedPayout,
     qualifierCount, topConcentrationPct, nextPayoutTs,
   };

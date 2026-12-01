@@ -20,7 +20,7 @@ import { pendingTrialTopupHref } from "@/lib/trial-topup-return";
 import { logicalNativePage } from "@/lib/native-tab-navigation";
 import { ApiError } from "@/api/errors";
 import { reportNativeSessionStage, reportNativeSessionTiming } from "@/api/native-session-storage";
-import { onBeforeUnmount, watch } from "vue";
+import { onBeforeUnmount, ref, watch } from "vue";
 import { onLaunch, onShow, onHide } from "@dcloudio/uni-app";
 import { useApp } from "@/store/app";
 import { useConversations } from '@/store/conversations';
@@ -66,6 +66,7 @@ import { resolveBootstrapAccountKey } from "@/lib/bootstrap-account-key";
 import { resolveRetiredRoute } from "@/lib/retired-route-migrations";
 import { rebindAccountScopedStores } from "@/lib/account-scope";
 import { useConfig } from "@/store/config";
+import { useCommission } from "@/store/commission";
 import { useGenesisConfig } from "@/store/genesis-config";
 import { ensureEarningsReleaseStatus } from "@/store/earning-release";
 import {
@@ -380,6 +381,8 @@ function stopTrialPoll() {
 const IDLE_READ_MS = 30 * 60_000;
 const trialReadRoutes = new Set(["pages/index/index", "pages/earn/earn", "pages/me/devices", "pages/me/trial",
   "pages/me/me", "pages/store/store", "pages/store/detail"]);
+const commissionRecoveryRoutes = new Set(["pages/team/team", "pages/team/commissions", "pages/me/me"]);
+const commissionRecoveryVisible = ref(false);
 let scheduledReadBinding = "";
 let idleReadOffset = 0;
 let lastIdleSlot = 0;
@@ -412,6 +415,7 @@ function runScheduledReads(route: string, reconnected = false) {
   const app = useApp();
   const auth = useAuth();
   if (!canRefreshRemoteAccount(auth) || app.accountKey !== auth.accountId) return;
+  commissionRecoveryVisible.value = commissionRecoveryRoutes.has(route);
   const binding = `${app.accountKey}:${app.accountBindingEpoch}`;
   const resumed = binding !== scheduledReadBinding;
   // #ifdef APP-PLUS
@@ -599,6 +603,14 @@ if (remoteApiEnabled) {
     }
   }, { flush: "post" });
   const repeatWithoutPull = () => !hasVisiblePullRefresh();
+  // Team, commission history and the wallet overview use one recovery budget.
+  const commission = useCommission();
+  useAutoRecovery({
+    active: () => commissionRecoveryVisible.value && commissionRecoveryRoutes.has(readCurrentRoute()),
+    failed: () => commission.eventsStatus === "error",
+    retry: () => commission.refreshCanonicalEvents(),
+    retryNotBefore: commission.eventsRetryNotBefore,
+  });
   // Order card readbacks can originate on any page (including after the
   // floating payment layer closes). One visible App recovery owns this queue.
   const orderReadbacks = useOrders();
@@ -1373,6 +1385,7 @@ function stopBusinessLoops() {
   useConversations().stopRealtime();
   businessLoopsRunning = false;
   scheduledReadBinding = "";
+  commissionRecoveryVisible.value = false;
   stopBusinessTimeouts();
   useDeposits().pauseMockEngine();
   pauseBehaviorAnalytics();
