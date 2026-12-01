@@ -29,12 +29,12 @@
     </ConversationSwipeRow>
     <!-- Nothing to show after a failed first read: one result and the one 重新加载, placed and styled like the
          notifications tab's cold failure (03 §3.4, §3.5.2). A failed refresh with rows stays quiet. -->
-    <view v-if="failureShown && !rows.length" class="message-state" role="alert"><text id="service-result">{{ readFailureMessage }}</text><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="loading || reloadCooling ? -1 : 0" :aria-disabled="loading || reloadCooling" :aria-label="t.ui.reload" :aria-describedby="reloadCooling ? (denied ? 'service-result' : 'service-cooling') : undefined" @click="reload" @keydown.enter.prevent="reload" @keydown.space.prevent="reload"><text>{{ t.ui.reload }}</text></view><!-- Inside a 429 window 重新加载 is dimmed with the reason under it; a refusal keeps its result alone (PLAN R4′, R5). --><text v-if="reloadCooling && !denied" id="service-cooling" class="message-state__note">{{ t.ui.refreshFailed }}</text></view>
+    <view v-if="failureShown && !rows.length" class="message-state" role="alert"><text id="service-result" tabindex="-1">{{ readFailureMessage }}</text><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="loading || reloadCooling ? -1 : 0" :aria-disabled="loading || reloadCooling" :aria-busy="loading" :aria-label="t.ui.reload" :aria-describedby="reloadCooling ? (denied ? 'service-result' : 'service-cooling') : undefined" @click="reload" @keydown.enter.prevent="reload" @keydown.space.prevent="reload"><text class="message-state__label">{{ t.ui.reload }}</text><view v-if="loading" class="message-state__spinner" aria-hidden="true" /></view><!-- Inside a 429 window 重新加载 is dimmed with the reason under it; a refusal keeps its result alone (PLAN R4′, R5). --><text v-if="reloadCooling && !denied" id="service-cooling" class="message-state__note">{{ t.ui.refreshFailed }}</text></view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useNow } from "@/composables/use-now";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import EmptyState from "@/components/empty-state.vue";
@@ -90,6 +90,21 @@ const reloadCooling = computed(() => {
   return Math.min(...deadlines) > Date.now();
 });
 function reload() { if (!loading.value && !reloadCooling.value) void props.retry(); }
+// A refusal that empties the list turns it into its result (R4): focus that sat on a removed row or on the page root moves
+// to that result instead of being lost (03 §3.5), as on the conversation center; focus on a control still there stays.
+watch(denied, (isDenied, was) => {
+  if (!isDenied || was || typeof document === "undefined") return;
+  const focused = document.activeElement;
+  if (focused !== document.body && !(focused instanceof HTMLElement && focused.closest(".service-messages"))) return;
+  let tries = 0;
+  const land = () => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== focused) return;
+    if (focused !== document.body && focused?.isConnected && active === focused) { if (++tries < 20) setTimeout(land, 50); return; }
+    document.getElementById("service-result")?.focus({ preventScroll: true });
+  };
+  void nextTick(land);
+}, { flush: "sync" });
 const clean = (text: string) => text.replace(/\*\*/g, "").replace(/\s*\n+\s*/g, " ").trim();
 const rows = computed<Row[]>(() => {
   return conversations.humanThreads.map<Row>(c => {

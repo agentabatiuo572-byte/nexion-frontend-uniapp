@@ -11,10 +11,15 @@
       <SubPageHeader v-else design :back="courseBack" :title="displayCourse?.title" />
       <GrowthProgress v-if="displayCourse && !displayCompleted && !error" class="course-read-progress" :value="displayCourse.progress" :label="displayCourse.title" />
       <view v-if="loading && !displayCourse" class="course-state" role="status"><text>{{ t.learning.courseLoading }}</text></view>
+      <!-- Nothing else to show (03 §3.4 整页): one centred result. A refusal's next step is 联系客服 (03 §3.4 无权限); a link
+           without a course id goes back to the course center; any other failure gets the page's one 重新加载, busy while
+           its read runs and dimmed with the reason under it inside a 429 window (03 §3.1, §3.5.2). -->
       <view v-else-if="error" class="course-state" role="alert" aria-live="assertive">
-        <text class="block" style="text-wrap: pretty">{{ errorText }}</text>
-        <text v-if="error === 'courseIdMissing'" class="block active:opacity-70" style="margin-top: var(--v5-space-3); color: var(--v5-brand)" role="button" tabindex="0" :aria-label="t.learning.centerTitle" @click="backToCourses">{{ t.learning.centerTitle }}</text>
-        <text v-else class="block active:opacity-70" style="margin-top: var(--v5-space-3); min-height: 44px; font: 600 13px/20px var(--font-v5); color: var(--v5-brand)" role="button" tabindex="0" :aria-label="t.ui.retry" @click="retryCourse">{{ t.ui.retry }}</text>
+        <EmptyState v-if="courseDenial" kind="locked-or-no-permission" page :title="courseDenial === 'unknown' ? t.rewards.readDeniedShort : errorText">
+          <NxButton class="course-state__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </EmptyState>
+        <EmptyState v-else-if="error === 'courseIdMissing'" kind="empty-list" page :title="errorText" :cta-label="t.learning.centerTitle" @cta="backToCourses" />
+        <EmptyState v-else kind="recoverable-error" page :title="errorText" :cta-label="t.ui.reload" :cta-busy="loading" :cta-disabled="courseCooling" :cta-note="courseCooling ? t.ui.refreshFailed : undefined" @cta="retryCourse" />
       </view>
       <view v-else-if="displayCourse && displayCompleted" class="course-completed">
         <view class="course-result" role="status" aria-live="polite">
@@ -78,6 +83,8 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import GrowthProgress from "@/components/ui/growth-progress.vue";
 import NxButton from "@/components/ui/nx-button.vue";
+import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import { useAuditUiCopy } from "@/i18n/audit-ui";
 import { selectRecommendedCourse } from "@/lib/learning-recommendation";
 import type { LearningOverview } from "@/api/learning-api";
@@ -182,6 +189,8 @@ const language = computed(() => serverLanguage(locale.code));
 const courseRetryNotBefore = () => apiClient.readCooldownUntil?.(
   `/api/content/learning/courses/${encodeURIComponent(courseId.value)}?language=${encodeURIComponent(language.value)}`,
 ) ?? 0;
+const courseClock = useNow();
+const courseCooling = computed(() => { void courseClock.value; return Date.now() < courseRetryNotBefore(); });
 const nextRetryNotBefore = () => apiClient.readCooldownUntil?.(
   `/api/content/learning/courses?language=${encodeURIComponent(language.value)}`,
 ) ?? 0;
@@ -674,6 +683,7 @@ useAutoRecovery({ failed: () => remoteApiEnabled && serverCompleted.value && nex
 .learning-course { --learning-reward: var(--v5-nex); padding-bottom: var(--v5-space-6); color: var(--v5-ink); font-family: var(--font-v5); }
 .learning-course :deep(.spv--design) { grid-template-columns: 56px minmax(0, 1fr) 56px; margin: 0; }
 .course-state, .course-lesson { padding: var(--v5-space-5) 16px 0; }
+.course-state__support { margin-top: 8px; }
 .course-result-header { display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; align-items: center; box-sizing: border-box; min-height: 56px; padding: 0 6px; }
 .course-result-header__close { position: relative; display: grid; place-items: center; width: 44px; height: 44px; margin-left: 6px; border-radius: 50%; color: var(--v5-ink-2); cursor: pointer; }
 .course-result-header__close > svg, .course-result-header__close > .nx-native-svg { position: relative; z-index: 1; }

@@ -76,7 +76,9 @@
             <text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 4px">{{ latestRequestStatusDetail }}</text>
             <text v-if="requestReviewReason" class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 4px">{{ developerCopy[requestReviewReason] }}</text>
           </view>
-          <view v-if="remoteApiEnabled && latestLoadFailed && !latestRequest" class="rounded-xl" :style="requestStatusStyle"><text>{{ developerReadDenialLabel(latestDenial) || '—' }}</text></view>
+          <!-- A refusal is the result with its next step, 联系客服 (03 §3.4 无权限), in the delivery refusal's look; a failed read is 「—」. -->
+          <view v-if="remoteApiEnabled && latestLoadFailed && !latestRequest && latestDenial" class="rounded-xl dev-delivery-denied" :style="requestStatusStyle" role="status"><svg class="dev-delivery-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><view class="dev-denied__body"><text>{{ developerReadDenialLabel(latestDenial) }}</text><NxButton class="dev-denied__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view></view>
+          <view v-else-if="remoteApiEnabled && latestLoadFailed && !latestRequest" class="rounded-xl" :style="requestStatusStyle"><text>—</text></view>
           <view v-if="!latestLoadFailed && (requestState?.canReapply ?? true)" class="space-y-2">
             <input v-model="company" :disabled="!canSubmitAccessRequest" :maxlength="120" :placeholder="t.developer.formCompany" :style="formInputStyle" placeholder-class="nx-dev-ph"
               :aria-label="t.developer.formCompany" :aria-invalid="accessIssue === ISSUE_COMPANY ? 'true' : 'false'"
@@ -138,7 +140,9 @@
             <view v-if="resourcesNotReleased" class="rounded-xl" :style="requestStatusStyle">
               <text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.apiCapabilityUnavailable }}</text>
             </view>
-            <view v-else-if="resourcesLoadFailed && !resourcesReady" class="rounded-xl" :style="requestStatusStyle"><text>{{ developerReadDenialLabel(resourcesDenial) || '—' }}</text></view>
+            <!-- A refusal says so above whatever stays on screen, with 联系客服 as its next step (03 §3.4 无权限; 03 §3.1 禁用 + 原因). -->
+            <view v-else-if="resourcesDenial" class="rounded-xl dev-delivery-denied" :style="requestStatusStyle" role="status"><svg class="dev-delivery-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><view class="dev-denied__body"><text>{{ developerReadDenialLabel(resourcesDenial) }}</text><NxButton class="dev-denied__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view></view>
+            <view v-else-if="resourcesLoadFailed && !resourcesReady" class="rounded-xl" :style="requestStatusStyle"><text>—</text></view>
             <view v-for="item in (resourcesReady ? apiKeys : [])" :key="item.id" class="flex items-center" :style="resourceRowStyle">
               <view class="flex-1"><text class="block" style="font-size: 13px; font-weight: 600">{{ item.name }}</text><text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 3px"><text class="font-mono-tabular">{{ item.prefix }}••••{{ item.last4 }}</text> · {{ keyStatusLabel(item.status) }}</text></view>
               <!-- Revoking a key is a reverse action: quiet secondary-ink text, no container (03 §3.1 反向业务操作). -->
@@ -164,21 +168,22 @@
             <view v-if="resourcesNotReleased" class="rounded-xl" :style="requestStatusStyle">
               <text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.apiCapabilityUnavailable }}</text>
             </view>
-            <view v-else-if="resourcesLoadFailed && !resourcesReady" class="rounded-xl" :style="requestStatusStyle"><text>{{ developerReadDenialLabel(resourcesDenial) || '—' }}</text></view>
+            <view v-else-if="resourcesDenial" class="rounded-xl dev-delivery-denied" :style="requestStatusStyle" role="status"><svg class="dev-delivery-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><view class="dev-denied__body"><text>{{ developerReadDenialLabel(resourcesDenial) }}</text><NxButton class="dev-denied__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view></view>
+            <view v-else-if="resourcesLoadFailed && !resourcesReady" class="rounded-xl" :style="requestStatusStyle"><text>—</text></view>
             <view v-for="item in (resourcesReady ? webhooks : [])" :key="item.id" :style="resourceRowStyle">
               <view style="display: flex; flex-direction: column; gap: 8px">
                 <view class="min-w-0" style="overflow-wrap: break-word"><text class="block" style="font-size: 13px; font-weight: 600">{{ item.name }}</text><text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 3px">{{ item.url }} · {{ deliveryStatusLabel(item.deliveryStatus) }}</text></view>
                 <!-- Row actions are neutral glass S (03 §3.1 卡片内次操作); deleting the hook is a reverse action in quiet text. -->
                 <view v-if="item.status !== 'DELETED'" class="flex items-center" style="gap: 8px; flex-wrap: wrap"><NxButton variant="secondary" size="small" :label="item.status === 'ACTIVE' ? t.developer.disable : t.developer.enable" :busy="resourceBusy(`toggle-webhook:${item.id}`)" :disabled="!canManageResources" @click="setWebhookEnabled(item, item.status !== 'ACTIVE')" /><NxButton variant="secondary" size="small" :label="t.developer.deliveryAttempts" :busy="resourceBusy(`deliveries-webhook:${item.id}`)" :disabled="!canManageResources" @click="loadWebhookDeliveries(item)" /><NxButton variant="secondary" size="small" :label="t.developer.rotate" :busy="resourceBusy(`rotate-webhook:${item.id}`)" :disabled="!canManageResources" @click="rotateWebhook(item)" /><NxButton class="nx-reverse-action" variant="text" size="small" :label="t.developer.delete" :busy="resourceBusy(`delete-webhook:${item.id}`)" :disabled="!canManageResources" @click="deleteWebhook(item.id)" /></view>
               </view>
-              <view v-if="rotationRecovery[item.id]" class="mt-2 rounded-xl" :style="requestStatusStyle"><text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.rotationUnknownWarning }}</text></view>
+              <view v-if="rotationRecovery[item.id]" class="mt-2 rounded-xl" :style="requestStatusStyle"><text class="block" style="font-size: 12px; color: var(--v5-warning-ink)">{{ t.developer.rotationUnknownWarning }}</text></view>
               <view v-if="webhookDeliveries[item.id]?.length" class="mt-2 rounded-xl" :style="requestStatusStyle">
                 <view v-for="delivery in webhookDeliveries[item.id]" :key="delivery.id" class="flex items-center" style="gap: 6px; padding: 4px 0"><view class="flex-1 min-w-0"><text class="block" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.eventType }} · {{ deliveryStatusLabel(delivery.status) }} · {{ delivery.attemptCount }}/{{ delivery.maxAttempts }}</text><text v-if="deliveryFailureLabel(delivery)" class="block" style="font-size: 12px; color: var(--v5-warning-ink)">{{ deliveryFailureLabel(delivery) }}</text></view><text v-if="delivery.lastStatusCode" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.lastStatusCode }}</text></view>
               </view>
               <view v-else-if="webhookDeliveries[item.id]" class="mt-2 rounded-xl" :style="requestStatusStyle"><text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.developer.deliveryEmpty }}</text></view>
               <!-- This hook's attempts were refused (R4): the result stays where they were listed, in place of a passing toast
                    (03 §3.4, §3.5.1); the other hooks and their actions keep working. -->
-              <view v-else-if="deliveryDenied[item.id]" class="mt-2 rounded-xl dev-delivery-denied" :style="requestStatusStyle" role="status"><svg class="dev-delivery-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><text>{{ developerReadDenialLabel(deliveryDenied[item.id]) }}</text></view>
+              <view v-else-if="deliveryDenied[item.id]" class="mt-2 rounded-xl dev-delivery-denied" :style="requestStatusStyle" role="status"><svg class="dev-delivery-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><view class="dev-denied__body"><text>{{ developerReadDenialLabel(deliveryDenied[item.id]) }}</text><NxButton class="dev-denied__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view></view>
             </view>
             <view v-if="resourcesReady && !webhooks.length" class="rounded-xl" :style="requestStatusStyle"><text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.developer.webhooksEmpty }}</text></view>
             <template v-if="!resourcesApprovalRequired && !resourcesNotReleased && (!resourcesLoadFailed || resourcesReady)">
@@ -203,6 +208,7 @@ import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxButton from "@/components/ui/nx-button.vue";
+import { navTo } from "@/lib/route";
 import { useT } from "@/i18n/use-t";
 import { dateLocale, fmt } from "@/i18n/format";
 import { ApiError } from "@/api/errors";
@@ -289,7 +295,8 @@ const resourcesUnavailableReason = computed(() => {
 const canManageResources = computed(() => resourcesUnavailableReason.value === null);
 function developerReadDenialLabel(denial: DeveloperReadDenial): string {
   if (!denial) return "";
-  if (denial === "unknown") return t.value.rewards.readDenied;
+  // Every place that shows it has 联系客服 right under it, so the unknown refusal does not say it again.
+  if (denial === "unknown") return t.value.rewards.readDeniedShort;
   if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
   return t.value.geoPolicy[denial];
 }
@@ -1146,4 +1153,5 @@ useAutoRecovery({ failed: () => remoteApiEnabled && resourcesRetryable.value && 
 /* A refused hook's attempts: warning icon and the result in the note role (03 §3.4, 10.1), as the deliveries' own lines. */
 .dev-delivery-denied { display: flex; align-items: flex-start; gap: 8px; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); overflow-wrap: break-word; }
 .dev-delivery-denied__icon { flex: none; margin-top: 1px; color: var(--v5-warning-ink); }
+.dev-denied__body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 </style>

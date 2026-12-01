@@ -29,6 +29,13 @@
         <text class="block" style="font-size: var(--ui-type-list-subtitle); line-height: 1.5">{{ t.topupChrome.flowRetired }}</text>
       </view>
 
+      <!-- The server refused a security read (R4): the result once, at the top, with 联系客服 as its next step (03 §3.4 无权限);
+           the rows below keep their own short state. -->
+      <view v-if="securityPageDenial" class="mx-4 security-denied" role="status">
+        <svg class="security-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+        <text class="security-denied__title">{{ securityPageDenial }}</text>
+        <NxButton class="security-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+      </view>
       <view v-if="remoteApiEnabled" class="mx-4 security-providers"><ThirdPartyAuth ref="linkedProviders" :key="app.accountKey + ':' + app.accountBindingEpoch" intent="LINK" sheet :disabled="oauthLinkDisabled"
         :unavailable-reason="oauthOverviewUnavailableReason" @busy="oauthBusy = $event" /></view>
       <view v-if="phoneBound === false" class="mx-4 nx-glass-card" style="padding: var(--v5-space-4); margin-bottom: 16px" role="status">
@@ -85,7 +92,7 @@
       <text class="block mx-4 security-section-head" :style="sectionHeadStyle">{{ t.security.sessionsTitle }}</text>
       <view class="nx-glass-card mx-4" :style="[cardStyle, groupGap]">
         <view v-if="remoteApiEnabled && !securityPresentation" class="flex items-center" :style="rowStyle">
-          <text :style="unavailableValueStyle">{{ securityDenialLabel('overview') || unknownMark(remoteSecurityReadFailed) }}</text>
+          <text :style="securityDenialLabel('overview') ? deniedValueStyle : unavailableValueStyle">{{ securityDenialLabel('overview') || unknownMark(remoteSecurityReadFailed) }}</text>
         </view>
         <view v-for="(s, i) in displaySessions" :key="s.id" class="flex items-center" :style="i === 0 ? rowStyle : rowBorderedStyle">
           <NxIconTile :tone="s.current ? 'teal' : 'muted'" size="m">
@@ -341,10 +348,12 @@ const securityRetryNotBefore = (lane: SecurityRead) => apiClient.readCooldownUnt
 function securityDenialLabel(lane: SecurityRead): string {
   const denial = securityDenials.value[lane];
   if (!denial) return "";
-  if (denial === "unknown") return t.value.rewards.readDenied;
+  // 联系客服 sits once at the top of the page (securityPageDenial), so the unknown refusal does not repeat it.
+  if (denial === "unknown") return t.value.rewards.readDeniedShort;
   if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
   return t.value.geoPolicy[denial];
 }
+const securityPageDenial = computed(() => securityDenialLabel("overview") || securityDenialLabel("deletion") || securityDenialLabel("phone-policy"));
 const securityReadsInFlight = new Map<SecurityRead, Promise<boolean>>();
 let securityEnvironmentInvalidated = false;
 watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => { securityEnvironmentInvalidated = true; clearSecurityAccountState(); }, { flush: 'sync' });
@@ -1762,6 +1771,16 @@ const unavailableValueStyle: CSSProperties = {
   fontSize: "15px",
   color: "var(--v5-ink-4)",
 };
+// A refusal in a row's value slot is information: 辅助说明 in auxiliary ink, not the disabled ink-4 (01 §1.1.1, 10.1).
+const deniedValueStyle: CSSProperties = {
+  marginLeft: "auto",
+  paddingLeft: "12px",
+  textAlign: "right",
+  fontFamily: "var(--font-v5)",
+  fontSize: "var(--ui-type-description)",
+  lineHeight: "var(--ui-type-description-lh)",
+  color: "var(--v5-ink-3)",
+};
 // Section title role (03 §3.9, 10.1); its tracking is in .security-section-head (01 §1.2).
 const sectionHeadStyle: CSSProperties = {
   marginLeft: "var(--v5-space-5)",
@@ -1841,6 +1860,10 @@ const dangerLabelStyle: CSSProperties = rowLabelStyle;
 
 <style scoped>
 .security-providers { margin-top:18px; margin-bottom:var(--v5-space-6); }
+.security-denied { display:flex; flex-wrap:wrap; align-items:flex-start; gap:4px 8px; margin-top:12px; }
+.security-denied__icon { flex:none; margin-top:2px; color:var(--v5-warning-ink); }
+.security-denied__title { flex:1 1 160px; min-width:0; color:var(--v5-ink); font:500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
+.security-denied__link { flex:none; margin-left:auto; }
 .security-providers :deep(.oauth-title) { font:var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); margin:0 4px 12px; color:var(--v5-ink); }
 .security-providers :deep(.auth-provider) { position:relative; height:88px; min-height:88px; border-radius:18px; background:var(--v5-surface); gap:6px; }
 .security-providers :deep(.auth-provider--linked) { box-shadow:none; }

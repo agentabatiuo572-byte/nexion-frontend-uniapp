@@ -23,7 +23,7 @@
       <!-- A refused summary is a result in place with its next step (R4), as the records page: warning icon, the line, 联系客服 ›. -->
       <view v-if="bills.summaryDenied" class="reward-retained reward-retained--result" role="status">
         <svg class="reward-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
-        <text class="reward-retained__text">{{ t.rewards.readDenied }}</text>
+        <text class="reward-retained__text">{{ t.rewards.readDeniedShort }}</text>
         <NxButton class="reward-retained__support" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
       </view>
       <!-- A refresh failed after totals were confirmed: the money stays, with the retained line (03 §3.4, R2) in the records page's

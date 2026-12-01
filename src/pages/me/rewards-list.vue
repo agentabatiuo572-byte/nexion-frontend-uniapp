@@ -95,7 +95,7 @@
              line in main ink, 联系客服 › as a text link (03 §3.1). -->
         <view v-if="activePager.readDenied" class="reward-list-result" role="status" tabindex="-1" data-reward-list-result>
           <svg class="reward-list-result__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
-          <text class="reward-list-result__text">{{ t.rewards.readDenied }}</text>
+          <text class="reward-list-result__text">{{ t.rewards.readDeniedShort }}</text>
           <NxButton class="reward-list-result__support" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
         </view>
         <view v-else-if="initialError" :style="loadingStyle"><text>—</text></view>

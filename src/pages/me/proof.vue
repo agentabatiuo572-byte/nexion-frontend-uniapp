@@ -108,7 +108,7 @@
                 tabindex="0"
                 :aria-label="t.proof.shareDestinations.copy"
                 :aria-disabled="!proofReady"
-                :aria-describedby="shareWaitReason ? 'proof-share-reason' : undefined"
+                :aria-describedby="shareWaitReason ? 'proof-tiles-reason' : undefined"
                 @click="copyLink"
 
                 @keydown.enter.stop.prevent="copyLink" @keydown.space.stop.prevent="copyLink"
@@ -142,7 +142,7 @@
             tabindex="0"
             :aria-label="d.label"
             :aria-disabled="!proofReady"
-            :aria-describedby="shareWaitReason ? 'proof-share-reason' : undefined"
+            :aria-describedby="shareWaitReason ? 'proof-tiles-reason' : undefined"
             @click="d.onClick"
 
             @keydown.enter.stop.prevent="d.onClick" @keydown.space.stop.prevent="d.onClick"
@@ -153,6 +153,9 @@
             <text class="block" :style="destLabelStyle" style="pointer-events: none">{{ d.label }}</text>
           </view>
         </view>
+        <!-- Why the copy row and the tiles above are dimmed, right under them (03 §3.1 禁用 + 原因); the bottom bar says it for its
+             own button. -->
+        <text v-if="shareWaitReason" id="proof-tiles-reason" class="proof-tiles-reason">{{ shareWaitReason }}</text>
 
         <!-- Tip -->
         <view class="flex items-start" :style="tipStyle">
@@ -835,4 +838,5 @@ const variantOptions = computed(() => VARIANTS.map(value => ({ value, label: t.v
 /* Kept proof after a failed refresh: the batch's retained line (warning icon and one line, as the bank top-up's .nx-bank-retained). */
 .proof-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: var(--ui-space-inline); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .proof-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
+.proof-tiles-reason { display: block; margin-top: 8px; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 </style>

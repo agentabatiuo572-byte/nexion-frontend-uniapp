@@ -29,8 +29,11 @@
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 6px"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
           <text>{{ w.alreadyAccepted }}</text>
         </view>
-        <view v-else-if="loadError" :style="hintStyle">
-          <text :style="hintTextStyle">{{ loadError }}</text>
+        <!-- The read result, neutral (01 §1.1.1: status colours only with a status): a 辅助说明 line, its reload, and after a
+             refusal 联系客服 as the next step (03 §3.4 无权限). -->
+        <view v-else-if="loadError" :style="failStyle">
+          <text class="block" :style="failTextStyle">{{ risk.readDenial === 'unknown' ? t.rewards.readDeniedShort : loadError }}</text>
+          <NxButton v-if="risk.readDenial" class="risk-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
           <!-- The read blocks confirming, so its reload stays in place (03 §3.5.2 保留就地入口) as the shared text button (03 §3.1, 10.2
                13/18 500): busy while it reads; inside the 429 window dimmed with the reason under it (PLAN R5). -->
           <NxButton v-if="canRetryLoad" class="risk-reload" variant="text" size="small" :label="t.ui.reload" :busy="risk.loading" :disabled="riskReloadCooling" :aria-describedby="riskReloadCooling && !risk.loading ? 'risk-reload-note' : undefined" @click="reload()" />
@@ -93,23 +96,14 @@
           <text :style="checkLabelStyle" style="flex: 1">{{ w.checkboxLabel }}</text>
         </view>
 
-        <view
-          class="flex items-center justify-center active:opacity-80"
-          :style="acceptBtnStyle"
-          role="button"
-          tabindex="0"
-          :aria-disabled="!canAccept && !accepted"
-          @click="onAccept"
-
-          @keydown.enter.prevent="onAccept" @keydown.space.prevent="onAccept"
-        >
-          <template v-if="accepted">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-on-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 6px"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
-            <text>{{ w.alreadyAcceptedCta }}</text>
-          </template>
-          <text v-else>{{ readingSecondsRemaining > 0 ? fmt(w.minimumReadingWait, { n: readingSecondsRemaining }) : w.acceptCta }}</text>
-        </view>
-        <text v-if="risk.error && disclosure && !accepted" class="block text-center" :style="hintTextStyle" role="alert">{{ risk.readRetryable ? w.loadErrorRegion : w.acknowledgmentError }}</text>
+        <!-- The shared primary L at full width (03 §3.1): disabled at 50% until it can be used; the tick box right above it and
+             the reading countdown in its label say why (03 §3.3). A failure is one neutral auxiliary line under it (03 §3.1 禁用). -->
+        <NxButton v-if="accepted" class="risk-accept" variant="primary" size="large" :label="w.alreadyAcceptedCta" @click="onAccept">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+          <text>{{ w.alreadyAcceptedCta }}</text>
+        </NxButton>
+        <NxButton v-else class="risk-accept" variant="primary" size="large" :label="readingSecondsRemaining > 0 ? fmt(w.minimumReadingWait, { n: readingSecondsRemaining }) : w.acceptCta" :disabled="!canAccept" :aria-describedby="risk.error && disclosure ? 'risk-accept-note' : undefined" @click="onAccept" />
+        <text v-if="risk.error && disclosure && !accepted" id="risk-accept-note" class="block text-center" :style="ackNoteStyle" role="alert">{{ risk.readRetryable ? w.loadErrorRegion : w.acknowledgmentError }}</text>
         <text class="block text-center" :style="disclaimerStyle">{{ w.disclaimer }}</text>
       </view>
     </view>
@@ -124,7 +118,7 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { computed, nextTick, ref, onMounted, onUnmounted, watch, type CSSProperties } from "vue";
 import { useNow } from "@/composables/use-now";
 import NxButton from "@/components/ui/nx-button.vue";
-import { navBack } from "@/lib/route";
+import { navBack, navTo } from "@/lib/route";
 import { onLoad, onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -477,6 +471,10 @@ const hintStyle: CSSProperties = {
   padding: "12px",
 };
 const hintTextStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-warning)" };
+// Read results and the line under the accept button are neutral 辅助说明 text (10.1; 01 §1.1.1), as on the terms page.
+const failStyle: CSSProperties = { marginTop: "12px" };
+const failTextStyle: CSSProperties = { fontSize: "var(--ui-type-description)", lineHeight: "var(--ui-type-description-lh)", fontWeight: 400, color: "var(--v5-ink-3)" };
+const ackNoteStyle: CSSProperties = { ...failTextStyle, marginTop: "4px" };
 // Acknowledgment gate — de-carded onto the page floor; a hairline opens the
 // action group (checkbox control + brand CTA pill are whitelisted as-is).
 const ackCardStyle: CSSProperties = {
@@ -493,16 +491,6 @@ const checkboxStyle = computed<CSSProperties>(() => ({
   border: checked.value || accepted.value ? "1px solid var(--v5-brand)" : "1px solid var(--v5-border-strong)",
 }));
 const checkLabelStyle: CSSProperties = { fontSize: "var(--ui-type-long-form)", color: "var(--v5-ink-2)", lineHeight: "var(--ui-type-long-form-lh)" };
-const acceptBtnStyle = computed<CSSProperties>(() => ({
-  marginTop: "16px",
-  width: "100%",
-  height: "48px",
-  borderRadius: "999px",
-  background: canAccept.value || accepted.value ? "var(--v5-brand)" : "var(--v5-surface-2)",
-  color: canAccept.value || accepted.value ? "var(--v5-on-brand)" : "var(--v5-ink-4)",
-  fontSize: "var(--ui-type-button)",
-  fontWeight: 600,
-}));
 const disclaimerStyle: CSSProperties = { marginTop: "8px", fontSize: "12px", color: "var(--v5-ink-4)", lineHeight: 1.375 };
 
 
@@ -510,6 +498,8 @@ const disclaimerStyle: CSSProperties = { marginTop: "8px", fontSize: "12px", col
 
 <style scoped>
 .risk-reload.risk-reload { display: flex; width: fit-content; margin: 8px 0 0 auto; }
+.risk-accept { display: flex; width: 100%; margin-top: 16px; }
+.risk-support { margin-top: 8px; }
 .risk-reload-note { display: block; margin-top: 4px; text-align: right; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 .risk-scroll-surface { position:absolute;inset:0;width:100%;height:100%; }
 .risk-scroll-surface,

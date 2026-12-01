@@ -45,7 +45,7 @@
           <view v-if="expandedId === n.id" class="notification-detail"><text v-if="n.body" class="notification-body">{{ keepUnits(platformDisplayText(n.body)) }}</text><view v-if="n.ctaHref" class="nx-card-footer notification-footer"><view class="nx-card-action" role="button" tabindex="0" :aria-label="platformDisplayText(n.ctaLabel || t.me.open)" @click.stop="onTap(n)"><text>{{ platformDisplayText(n.ctaLabel || t.me.open) }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view></view></view>
           </view>
         </view>
-        <view v-if="notifs.readFailedWithoutData" data-testid="notification-error" class="message-state" role="alert"><text id="notification-result">{{ notifsErrorText }}</text><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="notifs.loading || notifsCooling ? -1 : 0" :aria-disabled="notifs.loading || notifsCooling" :aria-label="t.ui.reload" :aria-describedby="notifsCooling ? (notifs.readDenial ? 'notification-result' : 'notification-cooling') : undefined" @click="retryNotifications"><text>{{ t.ui.reload }}</text></view><!-- Inside a 429 window 重新加载 is dimmed with the reason under it; a refusal keeps its result alone (PLAN R4′, R5). --><text v-if="notifsCooling && !notifs.readDenial" id="notification-cooling" class="message-state__note">{{ t.ui.refreshFailed }}</text></view>
+        <view v-if="notifs.readFailedWithoutData" data-testid="notification-error" class="message-state" role="alert"><text id="notification-result" tabindex="-1">{{ notifsErrorText }}</text><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="notifs.loading || notifsCooling ? -1 : 0" :aria-disabled="notifs.loading || notifsCooling" :aria-busy="notifs.loading" :aria-label="t.ui.reload" :aria-describedby="notifsCooling ? (notifs.readDenial ? 'notification-result' : 'notification-cooling') : undefined" @click="retryNotifications" @keydown.enter.prevent="retryNotifications" @keydown.space.prevent="retryNotifications"><text class="message-state__label">{{ t.ui.reload }}</text><view v-if="notifs.loading" class="message-state__spinner" aria-hidden="true" /></view><!-- Inside a 429 window 重新加载 is dimmed with the reason under it; a refusal keeps its result alone (PLAN R4′, R5). --><text v-if="notifsCooling && !notifs.readDenial" id="notification-cooling" class="message-state__note">{{ t.ui.refreshFailed }}</text></view>
         <!-- First read with nothing to show yet (03 §3.4): a still date line and one card group of rows at a loaded row's size,
              on the loaded feed's own classes, so the feed does not jump when it lands; no shimmer. Screen readers still hear 加载中. -->
         <view v-if="notifsFirstReadDue && !filtered.length && !notifs.readFailedWithoutData" class="notification-skeleton" role="status" aria-live="polite" data-placeholder="notifications"><text class="nx-sr-only">{{ t.help.loadingMore }}</text>
@@ -190,6 +190,21 @@ const notificationRecovery = useAutoRecovery({
 });
 const notifsClock = useNow();
 const notifsCooling = computed(() => { void notifsClock.value; return Date.now() < notifs.retryNotBefore(); });
+// A refusal that empties the feed turns it into its result (R4): focus that sat on a removed row or on the page root moves
+// to that result instead of being lost (03 §3.5), as on the conversation center; focus on a control still there stays.
+watch(() => notifs.readDenial, (denial, was) => {
+  if (!denial || was || typeof document === "undefined") return;
+  const focused = document.activeElement;
+  if (focused !== document.body && !(focused instanceof HTMLElement && focused.closest(".notification-feed"))) return;
+  let tries = 0;
+  const land = () => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== focused) return;
+    if (focused !== document.body && focused?.isConnected && active === focused) { if (++tries < 20) setTimeout(land, 50); return; }
+    document.getElementById("notification-result")?.focus({ preventScroll: true });
+  };
+  void nextTick(land);
+}, { flush: "sync" });
 function retryNotifications() {
   if (notifs.loading || Date.now() < notifs.retryNotBefore()) return;
   if (notifs.readRetryable) return notificationRecovery.retry();

@@ -96,14 +96,14 @@
         <NxButton v-else variant="primary" :label="t.promotion.signIn" @click="promotionBundle.footer.signIn"><text>{{ t.promotion.signIn }}</text><NxIcon name="arrow-right" :size="20" /></NxButton>
       </view>
       <view v-if="!promotionActivityId && hasCatalog && !receiptWriteFailure" class="bundle-bar nx-glass-bar">
-        <text v-if="bundleTrayNote" class="nx-tray-note" role="status">{{ bundleTrayNote }}</text>
+        <text v-if="bundleTrayNote" id="bundle-tray-note" class="nx-tray-note" role="status">{{ bundleTrayNote }}</text>
         <view v-if="products.length > 0" class="bundle-bar__copy nx-tray-copy">
           <CheckoutAmount class="bundle-bar__total" :value="total" currency="USD" />
           <text class="bundle-bar__meta"><template v-if="discountUSD > 0">{{ savedParts[0] }}<text class="bundle-bar__saved">{{ moneyText(discountUSD) }}</text>{{ savedParts[1] }}</template><template v-else>{{ t.bundle.total }}</template></text>
         </view>
         <!-- Enabled whenever tapping does something: a new bundle to review, or an unpaid original to resume (its label
              says so); disabled only when nothing can run (03 §3.1, §3.4). -->
-        <NxButton variant="primary" :disabled="checkoutUnavailable" :busy="checkoutBusy" :label="ctaLabel" @click="onCheckout"><text>{{ ctaText }}</text><NxIcon v-if="!checkoutUnavailable" name="arrow-right" :size="20" /></NxButton>
+        <NxButton variant="primary" :disabled="checkoutUnavailable" :busy="checkoutBusy" :label="ctaLabel" :aria-describedby="checkoutBlockedReason && bundleTrayNote ? 'bundle-tray-note' : undefined" @click="onCheckout"><text>{{ ctaText }}</text><NxIcon v-if="!checkoutUnavailable" name="arrow-right" :size="20" /></NxButton>
       </view>
     </template>
   </AppChassis>
@@ -436,7 +436,8 @@ const checkoutBlockedReason = computed(() => checkoutBlock(products.value, revie
 const checkoutUnavailable = computed(() => checkoutBusy.value || !!checkoutBlockedReason.value);
 function policyCooldownReason(): string {
   const remainingMs = policyRetryNotBefore() - Date.now();
-  return remainingMs > 0 ? fmt(t.value.conversations.rateLimitedRetry, { n: Math.ceil(remainingMs / 1000) }) : "";
+  // One cooldown wording across the App (BUG-874): the reason under a dimmed reload, 「刷新失败，请稍后再试」.
+  return remainingMs > 0 ? t.value.ui.refreshFailed : "";
 }
 
 const checkoutPolicyBlock = computed(() => {

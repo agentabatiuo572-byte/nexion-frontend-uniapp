@@ -29,7 +29,7 @@
            legal gate closed, while letting the user return to a shipped language
            they can read; the next server response alone decides whether exit opens. -->
       <view v-if="exitBlocked" class="tos-language" role="group" :aria-label="t.language.pageTitle">
-        <text class="tos-language__hint">{{ t.terms.languageRecovery }}</text>
+        <text id="tos-language-hint" class="tos-language__hint">{{ t.terms.languageRecovery }}</text>
         <!-- 条款语言是互斥单选(选一个,其余取消)。原先 role="button" + aria-pressed 被浏览器
              当 toggle button,读屏按复选框朗读(zentao #94)。改 radiogroup/radio + aria-checked。 -->
         <view class="tos-language__choices" role="radiogroup" :aria-label="t.terms.languageLabel">
@@ -53,10 +53,18 @@
       </view>
 
       <!-- Numbered sections -->
-      <view v-if="loadError" class="tos-fail" role="alert">
+      <!-- No terms on screen (03 §3.4 整页): one centred result. A refusal's next step is 联系客服 (03 §3.4 无权限); a failed read
+           gets the page's one 重新加载, busy while it reads and dimmed with the reason under it in the 429 window (03 §3.1, §3.5.2). -->
+      <view v-if="loadError && (termsDenied || loadErrorKey === 'loadFailed')" role="alert">
+        <EmptyState v-if="termsDenied" kind="locked-or-no-permission" page :title="termsDenied === 'unknown' ? t.rewards.readDeniedShort : loadError">
+          <NxButton class="tos-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </EmptyState>
+        <EmptyState v-else kind="recoverable-error" page :title="loadError" :cta-label="t.ui.reload" :cta-busy="loadingTerms" :cta-disabled="termsCoolingDown" :cta-note="termsCoolingDown ? t.ui.refreshFailed : undefined" @cta="retryTerms()" />
+      </view>
+      <view v-else-if="loadError" class="tos-fail" role="alert">
         <text class="tos-fail__message">{{ loadError }}</text>
         <!-- Inside the 429 window 重试 is dimmed and the reason sits under it (03 §3.1 禁用, PLAN R5). -->
-        <NxButton class="tos-fail__retry" variant="text" size="small" :label="loadErrorKey === 'loadFailed' ? t.ui.reload : t.ui.retry" :busy="loadingTerms" :disabled="termsCoolingDown" :aria-describedby="termsCoolingDown && !loadingTerms ? 'tos-retry-note' : undefined" @click="retryTerms()" />
+        <NxButton class="tos-fail__retry" variant="text" size="small" :label="t.ui.retry" :busy="loadingTerms" :disabled="termsCoolingDown" :aria-describedby="termsCoolingDown && !loadingTerms ? 'tos-retry-note' : undefined" @click="retryTerms()" />
         <text v-if="termsCoolingDown && !loadingTerms" id="tos-retry-note" class="tos-fail__note">{{ t.ui.refreshFailed }}</text>
       </view>
       <view v-else-if="loaded" class="tos-sections">
@@ -77,10 +85,9 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand-2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6" /></svg>
       </view>
 
-      <!-- Acknowledge & return -->
-      <view v-if="!loadError && loaded" class="tos-cta active:opacity-90 active:scale-[0.98]" role="button" tabindex="0" data-system-chrome-primary :aria-disabled="exitBlocked" @click="confirmTerms" @keydown.enter.prevent="confirmTerms($event)" @keydown.space.prevent="confirmTerms($event)">
-        <text class="tos-cta__t">{{ t.terms.gotIt }}</text>
-      </view>
+      <!-- Acknowledge & return: the shared primary L at full width (03 §3.1). While a language version blocks leaving, it is
+           disabled and its description points at the language panel that says why (03 §3.1 禁用). -->
+      <NxButton v-if="!loadError && loaded" class="tos-cta" variant="primary" size="large" data-system-chrome-primary :label="t.terms.gotIt" :disabled="exitBlocked" :aria-describedby="exitBlocked ? 'tos-language-hint' : undefined" @click="confirmTerms" />
     </view>
     <ToastHost />
   </StandalonePageShell>
@@ -122,6 +129,7 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useNow } from "@/composables/use-now";
 import NxButton from "@/components/ui/nx-button.vue";
+import EmptyState from "@/components/empty-state.vue";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 
 const t = useT();
@@ -444,7 +452,7 @@ function confirmTerms(event?: Event) {
   margin-top: 18px;
   padding: 16px;
   border-radius: 14px;
-  color: var(--v5-ink-2);
+  color: var(--v5-ink-3);
   background: var(--v5-surface-2);
 }
 .tos-fail__retry.tos-fail__retry { display: flex; width: fit-content; margin: 8px 0 0 auto; }
@@ -515,23 +523,6 @@ function confirmTerms(event?: Event) {
   color: var(--v5-ink-4);
   text-align: center;
 }
-.tos-cta {
-  margin-top: 20px;
-  height: 52px;
-  border-radius: 9999px;
-  background: var(--v5-brand);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: transform 0.15s ease;
-}
-.tos-cta__t {
-  font-size: var(--ui-type-button);
-  font-weight: 600;
-  color: var(--v5-on-brand);
-}
-@media (prefers-reduced-motion: reduce) {
-  .tos-cta { transition: none; }
-  .tos-cta:active { transform: none; }
-}
+.tos-cta { display: flex; width: 100%; margin-top: 20px; }
+.tos-support { margin-top: 8px; }
 </style>
