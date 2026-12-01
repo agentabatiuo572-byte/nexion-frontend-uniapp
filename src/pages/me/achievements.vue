@@ -17,10 +17,10 @@
 
       <!-- Real-backend milestones. Remote mode never derives rewards from mock stores. -->
       <view v-if="remoteApiEnabled" style="margin-top: var(--v5-space-8); display: flex; flex-direction: column; gap: var(--v5-space-8)">
-        <view v-if="remoteLoading && !remoteSnapshot" class="nx-glass-card mx-4" :style="listStyle">
+        <view v-if="remoteLoading && !remoteSnapshot && !remoteError" class="nx-glass-card mx-4" :style="listStyle">
           <text class="block" style="padding: 18px; font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3)">{{ w.remoteLoading }}</text>
         </view>
-        <EmptyState v-else-if="remoteError && !remoteSnapshot" kind="recoverable-error" page :title="w.remoteUnavailable" :cta-label="t.ui.reload" @cta="refreshRemote" />
+        <EmptyState v-else-if="remoteError && !remoteSnapshot" kind="recoverable-error" page :title="remoteErrorTitle" :cta-label="t.ui.reload" :cta-busy="remoteLoading" :cta-disabled="readCoolingDown" @cta="refreshRemote" />
         <template v-if="remoteSnapshot">
           <view v-if="!remoteGroups.length" class="mx-4" style="padding:var(--v5-space-6) 0;color:var(--v5-ink-3)" role="status">
             <text class="block">{{ emptyAchievements }}</text>
@@ -35,7 +35,7 @@
                   <view class="achievement-node" :class="{'achievement-node--current': mi === currentDailyIndex, 'achievement-node--done': milestone.status !== 'LOCKED'}" :style="{left: dailyNodePosition(mi)}">
                     <view class="achievement-node__dot" />
                   </view>
-                  <view v-if="mi === currentDailyIndex" class="achievement-node__label" :style="{left: `clamp(0px, calc(${dailyNodePosition(mi)} - 50px), calc(100% - 100px))`}"><text>{{ fmt(t.growthUi.milestoneDay, {n:milestone.milestoneDay}) }}</text><text class="achievement-node__reward">{{ dailyMilestoneRewardText(milestone, dailyRewardLabels(t.daily.milestones)) }}</text><NxButton v-if="milestone.status === 'CLAIMABLE'" variant="brand" size="small" :disabled="!!remoteBusy" :label="w.claim" @click="claimRemote(grp.rows[mi])" /></view>
+                  <view v-if="mi === currentDailyIndex" class="achievement-node__label" :style="{left: `clamp(0px, calc(${dailyNodePosition(mi)} - 50px), calc(100% - 100px))`}"><text>{{ fmt(t.growthUi.milestoneDay, {n:milestone.milestoneDay}) }}</text><text class="achievement-node__reward">{{ dailyMilestoneRewardText(milestone, dailyRewardLabels(t.daily.milestones)) }}</text><NxButton v-if="milestone.status === 'CLAIMABLE'" variant="brand" size="small" :disabled="!!remoteBusy || remoteLoading || remoteError" :label="w.claim" @click="claimRemote(grp.rows[mi])" /></view>
                 </template>
               </view>
             </view>
@@ -56,7 +56,7 @@
                 </view>
                 <view class="text-right shrink-0 achievement-row__end">
                   <text v-if="row.status !== 'CLAIMABLE'" class="block" :style="rewardStyle(row.status !== 'LOCKED')">{{ row.reward }}<text v-if="row.unit" class="nx-sr-only"> {{ row.unit }}</text></text>
-                  <NxButton v-if="row.status === 'CLAIMABLE'" variant="brand" size="small" :disabled="!!remoteBusy" :label="remoteBusy === row.key ? w.claiming : `${w.claim} ${row.reward}${row.unit ? `\u00A0${row.unit}` : ''}`" @click="claimRemote(row)" />
+                  <NxButton v-if="row.status === 'CLAIMABLE'" variant="brand" size="small" :disabled="!!remoteBusy || remoteLoading || remoteError" :label="remoteBusy === row.key ? w.claiming : `${w.claim} ${row.reward}${row.unit ? `\u00A0${row.unit}` : ''}`" @click="claimRemote(row)" />
                   <text v-else-if="row.status !== 'LOCKED'" class="block" style="margin-top: 2px; font-size: 12px; color: var(--v5-ink-3)">
                     {{ w.claimed }}
                   </text>
@@ -117,7 +117,7 @@ import EmptyState from "@/components/empty-state.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 const { embedded = false } = defineProps<{ embedded?: boolean }>();
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
-import { onMounted, computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
+import { onMounted, computed, onUnmounted, ref, shallowRef, watch, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import GrowthProgress from "@/components/ui/growth-progress.vue";
 import NxObjectIcon from "@/components/ui/nx-object-icon.vue";
@@ -135,9 +135,12 @@ import { postMoneyBillsOnce, type ReceiptDraft } from "@/lib/money-receipt";
 import { useAchievements } from "@/store/achievements";
 import { isPurchasedHardwareKind } from "@/store/device-types";
 import { ACHIEVEMENTS, type AchievementCategory, type AchievementDef } from "@/mock/achievements";
-import { pointsApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { apiRuntimeConfig, pointsApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import type { BadgeAchievementStatus, DailySnapshot, DailyMilestoneStatus, EarningMilestoneStatus } from "@/api/points-api";
 import { readAchievementsForCurrentSession, type AchievementRemoteReadFailure } from "./achievements-remote-read";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { useNow } from "@/composables/use-now";
 
 const t = useT();
 import { useLocaleStore } from '@/store/locale';
@@ -152,6 +155,13 @@ const remoteLoading = ref(false);
 const remoteError = ref(false);
 // Safe diagnostic class only: never expose a server response/body or token in UI/logs.
 const remoteFailure = ref<AchievementRemoteReadFailure | null>(null);
+const readDenial = shallowRef<unknown>();
+const retryAt = ref(0);
+const now = useNow();
+const readCoolingDown = computed(() => retryAt.value > now.value * 1000);
+const remoteErrorTitle = computed(() => readDenial.value
+  ? geoPolicyUserMessage(readDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied
+  : w.value.remoteUnavailable);
 const remoteBusy = ref("");
 let accountGeneration = 0;
 let readGeneration = 0;
@@ -163,12 +173,14 @@ function invalidateRemote() {
   remoteLoading.value = false;
   remoteError.value = false;
   remoteFailure.value = null;
+  readDenial.value = undefined;
+  retryAt.value = 0;
   remoteBusy.value = "";
 }
 function isCurrentRemote(account: number): boolean {
   return !disposed && pageVisible && account === accountGeneration;
 }
-watch(() => [app.accountKey, app.accountBindingEpoch], () => {
+watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
   invalidateRemote();
   remoteSnapshot.value = null;
   if (remoteApiEnabled && pageVisible && !disposed) void refreshRemote();
@@ -228,13 +240,11 @@ function evaluate() {
   if (earningsTotal > 0) ach.unlock("first_contribution");
 }
 async function refreshRemote() {
-  if (!remoteApiEnabled || !pageVisible || disposed) return;
+  if (!remoteApiEnabled || !pageVisible || disposed || remoteLoading.value || Date.now() < retryAt.value) return;
   const account = accountGeneration;
   const request = ++readGeneration;
   const isCurrent = () => isCurrentRemote(account) && request === readGeneration;
   remoteLoading.value = true;
-  remoteError.value = false;
-  remoteFailure.value = null;
   const result = await readAchievementsForCurrentSession({
     accountKey: () => app.accountKey,
     session: () => sessionVault.read(),
@@ -244,15 +254,24 @@ async function refreshRemote() {
   if (!isCurrent() || result.kind === "stale") return;
   if (result.kind === "success") {
     remoteSnapshot.value = result.snapshot;
+    remoteError.value = false;
+    remoteFailure.value = null;
+    readDenial.value = undefined;
+    retryAt.value = 0;
   } else {
+    retryAt.value = readRateLimitDeadline(result.cause);
+    if (isReadAuthorizationDenial(result.cause)) readDenial.value = result.cause;
+    if (readDenial.value || result.cause && !isTransientReadFailure(result.cause)) remoteSnapshot.value = null;
     remoteFailure.value = result.failure;
     remoteError.value = true;
   }
   remoteLoading.value = false;
 }
 useAutoRecovery({
-  failed: () => remoteApiEnabled && remoteError.value && !remoteLoading.value,
+  failed: () => remoteApiEnabled && remoteError.value && !readDenial.value && !remoteLoading.value,
+  denied: () => !!readDenial.value,
   retry: refreshRemote,
+  retryNotBefore: () => retryAt.value,
 });
 
 onMounted(() => {
@@ -268,7 +287,8 @@ onShow(() => {
 });
 onHide(() => {
   pageVisible = false;
-  invalidateRemote();
+  readGeneration += 1;
+  remoteLoading.value = false;
 });
 onUnmounted(() => {
   disposed = true;
@@ -368,7 +388,7 @@ const percent = computed<number | null>(() => total.value === null || unlocked.v
 const percentLabel = computed(() => percent.value === null ? "—" : `${percent.value}%`);
 
 async function claimRemote(row: RemoteMilestoneRow) {
-  if (!remoteApiEnabled || !pageVisible || disposed || row.status !== "CLAIMABLE" || remoteBusy.value) return;
+  if (!remoteApiEnabled || !pageVisible || disposed || remoteLoading.value || remoteError.value || row.status !== "CLAIMABLE" || remoteBusy.value) return;
   remoteBusy.value = row.key;
   const account = accountGeneration;
   try {

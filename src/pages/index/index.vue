@@ -79,6 +79,7 @@ defineExpose({ trialStateReadDenial });
 useAutoRecovery({
   active: () => visible.value,
   failed: () => faucet.remoteReadState === 'error' && faucet.remoteReadRetryable,
+  denied: () => !!faucet.remoteReadDenial,
   retry: () => faucet.ensureRemote(),
   retryNotBefore: faucet.retryNotBefore,
   pullManagedByPage: true,

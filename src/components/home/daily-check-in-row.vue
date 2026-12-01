@@ -45,6 +45,7 @@ import { fmt } from '@/i18n/format';
 import { useAuditUiCopy } from '@/i18n/audit-ui';
 import { useT } from '@/i18n/use-t';
 import { toast } from '@/store/ui';
+import { geoPolicyUserMessage } from '@/api/geo-policy-error';
 import { dailyCheckInSuccessCopy } from '@/pages/daily/daily-success-copy';
 import { dailyBaseReward, dailyMilestoneRewardText, dailyRewardLabels } from '@/pages/daily/daily-reward-view';
 import type { CanonicalDailyMilestone } from '@/api/points-api';
@@ -77,8 +78,9 @@ function milestoneReward(gift:CanonicalDailyMilestone){return gift.rewardType.tr
 // A reached milestone whose reward is still unclaimed comes first (with the daily "Claim" word);
 // otherwise the rail already shows today's reward, so the subtitle names the next milestone in this week.
 const subtitle = computed<{ lead: string; reward: string; tail: string } | null>(() => {
+  if (faucet.remoteReadDenial) return { lead: geoPolicyUserMessage(faucet.remoteReadDenial, t.value.geoPolicy) || t.value.rewards.readDenied, reward: '', tail: '' };
   if (showUnconfirmed.value) return { lead: t.value.daily.checkInUnconfirmed, reward: '', tail: '' };
-  if (!ready.value) return { lead: copy.value.viewDaily, reward: '', tail: '' };
+  if (!ready.value) return null;
   const claimable = faucet.remoteMilestones.filter(m => m.status === 'CLAIMABLE').sort((a, b) => a.milestoneDay - b.milestoneDay)[0];
   if (claimable) return { lead: fmt(t.value.daily.milestones.dayLabel, { n: claimable.milestoneDay }) + ' ', reward: milestoneReward(claimable), tail: ' · ' + t.value.daily.milestones.claim };
   const next = days.value.find(day => day.gift && !day.done);

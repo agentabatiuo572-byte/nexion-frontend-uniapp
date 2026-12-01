@@ -1,6 +1,6 @@
 import { runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { ref, shallowRef } from "vue";
 import { pointsApi, remoteApiEnabled } from "@/api/runtime";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
@@ -112,6 +112,7 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   const remoteReadState = ref<"idle" | "loading" | "ready" | "error">(remoteApiEnabled ? "idle" : "ready");
   const remoteHasSnapshot = ref(false);
   const remoteReadRetryable = ref(false);
+  const remoteReadDenial = shallowRef<unknown>();
   let remoteRefreshGeneration = 0;
 
   let retryAt = 0;
@@ -120,6 +121,7 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   function clearRemoteFacts() {
     remoteHasSnapshot.value = false;
     remoteReadRetryable.value = false;
+    remoteReadDenial.value = undefined;
 
     retryAt = 0;
     remoteReadState.value = "idle";
@@ -183,7 +185,7 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     if (!remoteApiEnabled) return true;
     const refreshGeneration = ++remoteRefreshGeneration;
     const runtime = captureRuntimeRevision();
-    remoteReadState.value = "loading";
+    if (!remoteReadDenial.value) remoteReadState.value = "loading";
     try {
       const snapshot = await pointsApi.state();
       if (!isCurrentRuntimeRevision(runtime)) return recoverRuntimeRead(request, refreshGeneration);
@@ -208,25 +210,24 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
       remoteReadState.value = "ready";
       remoteHasSnapshot.value = true;
       remoteReadRetryable.value = false;
+      remoteReadDenial.value = undefined;
 
       retryAt = 0;
       return true;
     } catch (cause) {
+      if (!isCurrentRuntimeRevision(runtime)) return recoverRuntimeRead(request, refreshGeneration);
       const current = remoteAccountEpoch.isCurrent(request) && refreshGeneration === remoteRefreshGeneration;
       if (current && isReadAuthorizationDenial(cause)) {
         clearRemoteFacts();
+        remoteReadDenial.value = cause;
         remoteReadState.value = "error";
         return false;
       }
       if (current && isHttpReadRateLimit(cause)) {
         retryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
-        remoteReadRetryable.value = true;
-      }
-      if (!isCurrentRuntimeRevision(runtime)) {
-        return recoverRuntimeRead(request, refreshGeneration);
       }
       if (current) {
-        remoteReadRetryable.value = isTransientReadFailure(cause);
+        remoteReadRetryable.value = !remoteReadDenial.value && isTransientReadFailure(cause);
         remoteReadState.value = "error";
       }
       return false;
@@ -452,7 +453,7 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
 
   return {
     history, lastSignedInAt, signInStreak, longestStreak, streakSavers, claimedMilestones,
-    remoteCheckedInToday, remoteNextResetAt, remoteReadState, remoteHasSnapshot, remoteReadRetryable, retryNotBefore,
+    remoteCheckedInToday, remoteNextResetAt, remoteReadState, remoteHasSnapshot, remoteReadRetryable, remoteReadDenial, retryNotBefore,
     topStreakers, remoteMilestones, remotePowerUps, remoteRules,
     signIn, useSaver, claimMilestone, bindAccount, refreshRemote, ensureRemote,
     checkInRemote, claimMilestoneRemote, useSaverRemote,
