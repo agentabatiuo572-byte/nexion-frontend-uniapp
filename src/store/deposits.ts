@@ -1063,7 +1063,7 @@ export const useDeposits = defineStore("deposits", () => {
     const confirmed = confirmedBankCreates.get(incoming.intentNo);
     const previous = currentBankSnapshot(incoming.intentNo) ?? confirmed;
     // The provider can update its fields without advancing the business version.
-    // At that version, only an exact read dispatched after the CREATE can replace them.
+    // At that version, only a read dispatched after the CREATE confirmation can replace them.
     if (confirmed && incoming.version === confirmed.version && createAtDispatch !== confirmed)
       return latestBankSnapshot(confirmed, previous);
     if (confirmed && incoming.version >= confirmed.version) confirmedBankCreates.delete(incoming.intentNo);
@@ -1185,11 +1185,15 @@ export const useDeposits = defineStore("deposits", () => {
       if (!current() || !fence.canDispatch()) return "skipped";
       const listReadback = captureBankCreateReadback();
       lastListReadback = listReadback;
+      let createsAtDispatch = new Map(confirmedBankCreates);
       let readingNo: string | undefined;
       try {
-        const snapshots = await paymentApi.listVietQrIntents(VIETQR_LIMIT, requireDispatch);
+        const snapshots = await paymentApi.listVietQrIntents(VIETQR_LIMIT, () => {
+          requireDispatch();
+          createsAtDispatch = new Map(confirmedBankCreates);
+        });
         if (!current()) return "skipped";
-        let recovered: VietQrIntentSnapshot | undefined;
+        let recovered: Awaited<ReturnType<typeof readBankIntentSnapshot>> | undefined;
         let recoveryReadback: BankCreateReadback | undefined;
         if (recoveryNo) {
           if (!fence.canDispatch()) return "skipped";
@@ -1198,7 +1202,7 @@ export const useDeposits = defineStore("deposits", () => {
           recovered = await readBankIntentSnapshot(recoveryNo, requireDispatch);
           if (!current()) return "skipped";
         }
-        const latestRows = snapshots.map(row => mergeBankReadSnapshot(row));
+        const latestRows = snapshots.map(row => mergeBankReadSnapshot(row, createsAtDispatch.get(row.intentNo)));
         listedPaymentSnapshots.value = new Map(latestRows.map(row => [row.intentNo, row]));
         if (paymentDetails.value.size > 0) {
           const details = new Map(paymentDetails.value);
@@ -1209,11 +1213,11 @@ export const useDeposits = defineStore("deposits", () => {
         }
         intents.value = latestRows.map(remoteVietQrIntent);
         records.value = latestRows.map(remoteVietQrRecord).filter((item): item is DepositRecord => item !== null);
-        if (recovered) confirmBankDetail(recovered, recoveryReadback);
+        if (recovered) confirmBankDetail(recovered.snapshot, recoveryReadback, recovered.createAtDispatch);
         snapshots.forEach((row, index) => {
           // Older business versions can refresh list membership, but cannot resolve a command.
           if (row !== latestRows[index]) return;
-          if (row.intentNo !== recovered?.intentNo) reconcileBankCommand(row, listReadback);
+          if (row.intentNo !== recovered?.snapshot.intentNo) reconcileBankCommand(row, listReadback);
         });
         projectBankCredits();
         paymentListConfirmedAt.value = Date.now();
@@ -1252,10 +1256,14 @@ export const useDeposits = defineStore("deposits", () => {
     return operation;
   }
 
-  async function readBankIntentSnapshot(intentNo: string, requireDispatch: () => void): Promise<VietQrIntentSnapshot> {
-    const snapshot = await paymentApi.getVietQrIntent(intentNo, requireDispatch);
+  async function readBankIntentSnapshot(intentNo: string, requireDispatch: () => void) {
+    let createAtDispatch = confirmedBankCreates.get(intentNo);
+    const snapshot = await paymentApi.getVietQrIntent(intentNo, () => {
+      requireDispatch();
+      createAtDispatch = confirmedBankCreates.get(intentNo);
+    });
     if (snapshot.intentNo !== intentNo) throw new ApiError({ kind: "protocol", message: "VIETQR_INTENT_NUMBER_MISMATCH" });
-    return snapshot;
+    return { snapshot, createAtDispatch };
   }
 
   function confirmBankDetail(
@@ -1292,12 +1300,10 @@ export const useDeposits = defineStore("deposits", () => {
     const operation = Promise.resolve().then(async (): Promise<ReadResult> => {
       if (!current() || !fence.canDispatch()) return "skipped";
       const readback = captureBankCreateReadback();
-      let createAtDispatch = confirmedBankCreates.get(intentNo);
       try {
-        const snapshot = await readBankIntentSnapshot(intentNo, () => {
+        const { snapshot, createAtDispatch } = await readBankIntentSnapshot(intentNo, () => {
           fence.requireDispatch();
           if (!current()) throw new Error("VIETQR_PAYMENT_PERMISSION_CHANGED");
-          createAtDispatch = confirmedBankCreates.get(intentNo);
         });
         if (!current()) return "skipped";
         confirmBankDetail(snapshot, readback, createAtDispatch);
