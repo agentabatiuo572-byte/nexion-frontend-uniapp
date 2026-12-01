@@ -22,7 +22,7 @@
            就会把 remoteError 分支放出来,是个只等某天 mock 下写了 remoteError 就会炸的暗雷。
            i18n-en-ok: 工程话诊断横幅,仅 DEV + mock 档渲染 -->
       <text v-if="isDevBuild && staking.isMockMode" class="block" style="margin: 0 16px; font-size: 12px; color: var(--v5-warning)">Dev build · mock data</text>
-      <StakingReadStatus :has-snapshot="hasSnapshot" :loading="staking.remoteLoading" :failed="!!staking.remoteError && !staking.remoteReady" @retry="retryRemote(true)" />
+      <StakingReadStatus :has-snapshot="hasSnapshot" :loading="staking.remoteLoading" :failed="!!staking.remoteError && !staking.remoteReady" @retry="retryRemote" />
       <view v-if="staking.pendingOpenCount !== 0" class="nx-staking-recovery-entry" role="button" tabindex="0" :style="howPillStyle" @click="openRecovery" @keydown.enter.prevent="openRecovery" @keydown.space.prevent="openRecovery"><text>{{ t.stakingV3.sheet.checkPrevious }}</text></view>
 
       <view class="px-4" style="display: flex; flex-direction: column; gap: 12px">
@@ -126,7 +126,6 @@
 </template>
 
 <script setup lang="ts">
-import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
 import { formatStakingPercentage } from "@/lib/staking-percentage";
@@ -228,7 +227,6 @@ function refreshVisibility() {
 onShow(() => {
   pageVisible = true;
   refreshVisibility();
-  if (staking.remoteReadDenied) void retryRemote(true);
   if (visibilityTimer) clearInterval(visibilityTimer);
   if (!staking.isMockMode) visibilityTimer = setInterval(refreshVisibility, 15_000);
 });
@@ -265,28 +263,17 @@ async function runRemoteMutation(kind: "claim" | "early", positionNo: string, sc
 // Tick every 4s: re-mature positions + refresh accrual/progress.
 const nowTs = ref(Date.now());
 let timer: ReturnType<typeof setInterval> | null = null;
-async function retryRemote(reauthorize = false) {
-  if (!pageVisible || !foregroundReadAllowed() || staking.remoteLoading) return;
-  if (await staking.syncRemote(undefined, reauthorize)) nowTs.value = staking.currentTime();
+async function retryRemote() {
+  if (staking.remoteLoading) return;
+  if (await staking.syncRemote()) nowTs.value = staking.currentTime();
 }
-useAutoRecovery({
-  failed: () => !staking.isMockMode && !staking.remoteReadDenied && !!staking.remoteError && !staking.remoteLoading,
-  retry: () => retryRemote(), retryNotBefore: staking.retryNotBefore,
-});
-watch(foregroundReadAllowed, (allowed, previous) => {
-  if (allowed && !previous && staking.remoteReadDenied) void retryRemote(true);
-});
-watch(() => staking.remoteReadDenied, denied => {
-  if (!denied) return;
-  sheetOpen.value = false;
-  invalidateConfirmations();
-});
+useAutoRecovery({ failed: () => !staking.isMockMode && !!staking.remoteError && !staking.remoteLoading, retry: retryRemote });
 onMounted(() => {
   if (!staking.isMockMode) {
     nowTs.value = staking.currentTime();
     void retryRemote();
     timer = setInterval(() => {
-      if (pageVisible && !staking.remoteReadDenied) void retryRemote();
+      if (pageVisible && (staking.remoteReady || !staking.remoteError)) void retryRemote();
     }, 4000);
     return;
   }

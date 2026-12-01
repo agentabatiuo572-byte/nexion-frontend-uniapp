@@ -144,7 +144,7 @@ const exchangeReadFailed = ref(false);
 const exchangeLoading = ref(false);
 const stakingAvailable = computed<boolean | null>(() => {
   if (staking.isMockMode) return true;
-  if (!staking.remotePoolsConfirmed) return null;
+  if (!staking.remoteReady || !staking.remoteHasSnapshot || staking.remoteError) return null;
   return staking.pools.some((pool) => pool.enabled && !pool.killed && pool.status === "ACTIVE");
 });
 const faqAnswerKey = computed(() => stakingFaqAnswerKey(stakingAvailable.value, exchangeAvailable.value));
@@ -175,9 +175,8 @@ async function retryRemote() {
 }
 
 useAutoRecovery({
-  failed: () => !staking.isMockMode && !staking.remoteLoading && !exchangeLoading.value && !retrying.value && ((!staking.remoteReadDenied && !!staking.remoteError) || exchangeReadFailed.value),
+  failed: () => !staking.isMockMode && !staking.remoteLoading && !exchangeLoading.value && !retrying.value && (!!staking.remoteError || exchangeReadFailed.value),
   retry: retryRemote,
-  retryNotBefore: staking.retryNotBefore,
 });
 
 // APY table — derived from canonical pools, with the local table available only
@@ -185,7 +184,7 @@ useAutoRecovery({
 const tableRows = computed(() =>
   ([30, 90, 180, 365] as StakingTerm[]).map((termDays) => {
     const pool = resolveStakingPool(
-      { isMockMode: staking.isMockMode, remoteReady: staking.remotePoolsConfirmed, pools: staking.pools },
+      { isMockMode: staking.isMockMode, remoteReady: staking.remoteHasSnapshot, pools: staking.pools },
       termDays,
       { apy: STAKING_APY[termDays], penalty: STAKING_PENALTY[termDays], minAmountUsdt: STAKING_MIN[termDays] },
     );
@@ -203,7 +202,7 @@ const visibleRows = computed(() => tableRows.value.map(row => row ?? { term: nul
 const penaltiesText = computed(() => {
   const values = ([30, 90, 180, 365] as StakingTerm[]).map((termDays) => {
     const pool = resolveStakingPool(
-      { isMockMode: staking.isMockMode, remoteReady: staking.remotePoolsConfirmed, pools: staking.pools },
+      { isMockMode: staking.isMockMode, remoteReady: staking.remoteHasSnapshot, pools: staking.pools },
       termDays,
       { apy: STAKING_APY[termDays], penalty: STAKING_PENALTY[termDays], minAmountUsdt: STAKING_MIN[termDays] },
     );

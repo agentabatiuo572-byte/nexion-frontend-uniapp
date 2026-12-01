@@ -3,13 +3,10 @@ import { ref } from "vue";
 import { normalizeAccountKey } from "./account-cloud";
 import { accountRowRev, readAccountRow, writeAccountRowCas } from "./account-scoped-storage";
 import { mockServerId } from "./mock-id";
-import { apiClient, apiRuntimeConfig, stakingApi, remoteApiEnabled } from "@/api/runtime";
+import { stakingApi, remoteApiEnabled } from "@/api/runtime";
 import type { StakingPool } from "@/api/staking-api";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { asApiError, isSettledRejection } from "@/api/errors";
-import { protectedReadReady } from "@/lib/protected-read-ready";
-import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
-import { watch } from "vue";
 import { createRemoteIntentGate, type RemoteIntentLease } from "@/lib/g-remote-intent";
 import { classifyStakingOpenRejection, StakingOpenRejectedError, type StakingOpenRejectionReason } from "@/api/staking-open-rejection";
 
@@ -117,14 +114,7 @@ export const useStaking = defineStore("staking", () => {
   const remoteReady = ref(isMockMode);
   const remoteHasSnapshot = ref(isMockMode);
   const remoteLoading = ref(false);
-  const remoteReadDenied = ref(false);
-  const remotePoolsConfirmed = ref(isMockMode);
-  let positionsRetryAt = 0;
-  const poolsRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/config/staking/pools") ?? 0;
-  const retryNotBefore = () => Math.max(positionsRetryAt, poolsRetryNotBefore());
-  watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], clearRemoteState, { flush: "sync" });
   let remoteReadId = 0;
-  let remoteReadInFlight: { revision: number; result: Promise<boolean> } | null = null;
   let serverClock: { time: number; receivedAt: number } | null = null;
   const monotonicNow = () => typeof performance !== "undefined" ? performance.now() : Date.now();
   function currentTime(): number {
@@ -219,10 +209,8 @@ export const useStaking = defineStore("staking", () => {
 
   function clearRemoteState() {
     remoteReadId += 1;
-    remoteReadInFlight = null;
     remoteHasSnapshot.value = false;
-    remoteLoading.value = remoteReadDenied.value = remotePoolsConfirmed.value = false;
-    positionsRetryAt = 0;
+    remoteLoading.value = false;
     serverClock = null;
     pools.value = [];
     positions.value = [];
@@ -246,73 +234,34 @@ export const useStaking = defineStore("staking", () => {
     }));
     walletBalanceUsdt.value = snapshot.walletBalanceUsdt;
     remoteError.value = null;
-    remoteReadDenied.value = false;
-    positionsRetryAt = 0;
     remoteReady.value = true;
     remoteHasSnapshot.value = true;
   }
 
   // 权威不可达是常态输入,不 reject(resilience 门);失败信号走返回值/remoteError。
-  function syncRemote(
-    request: RemoteAccountRequest = remoteAccountEpoch.snapshot(),
-    reauthorize = false,
-  ): Promise<boolean> {
-    if (isMockMode) return Promise.resolve(true);
-    if (!remoteAccountEpoch.isCurrent(request) || !protectedReadReady(request.accountKey)
-      || Date.now() < retryNotBefore() || (remoteReadDenied.value && !reauthorize)) return Promise.resolve(false);
-    const revision = remoteStateRevision;
-    // Only a read at this mutation revision can serve as its readback.
-    if (remoteReadInFlight?.revision === revision) return remoteReadInFlight.result;
+  async function syncRemote(request: RemoteAccountRequest = remoteAccountEpoch.snapshot()): Promise<boolean> {
+    if (isMockMode) return true;
+    if (!remoteAccountEpoch.isCurrent(request)) return false;
     const readId = ++remoteReadId;
-    const result = readRemoteSnapshot(request, revision, readId);
-    remoteReadInFlight = { revision, result };
     remoteLoading.value = true;
-    return result;
-  }
-
-  async function readRemoteSnapshot(request: RemoteAccountRequest, revision: number, readId: number): Promise<boolean> {
+    const revision = remoteStateRevision;
     try {
-      if (!(await waitForRemoteMutations(request)) || revision !== remoteStateRevision || readId !== remoteReadId) return false;
-      const [nextPools, snapshot] = await Promise.allSettled([
+      if (!(await waitForRemoteMutations(request)) || revision !== remoteStateRevision) return false;
+      const [nextPools, snapshot] = await Promise.all([
         stakingApi.fetchStakingPools(),
         stakingApi.fetchStakingPositions(),
       ]);
       if (!remoteAccountEpoch.isCurrent(request) || revision !== remoteStateRevision || readId !== remoteReadId) return false;
-      if (nextPools.status === "fulfilled") {
-        pools.value = nextPools.value;
-        remotePoolsConfirmed.value = true;
-      } else {
-        if (!isTransientReadFailure(nextPools.reason)) {
-          pools.value = [];
-          remotePoolsConfirmed.value = false;
-        }
-      }
-      if (snapshot.status === "rejected") throw snapshot.reason;
-      applyRemoteSnapshot(snapshot.value);
-      if (nextPools.status === "rejected") {
-        remoteError.value = "G1_REMOTE_AUTHORITY_UNAVAILABLE";
-        remoteReady.value = false;
-        return false;
-      }
+      pools.value = nextPools;
+      applyRemoteSnapshot(snapshot);
       return true;
-    } catch (cause) {
+    } catch {
       if (!remoteAccountEpoch.isCurrent(request) || revision !== remoteStateRevision || readId !== remoteReadId) return false;
-      if (isHttpReadRateLimit(cause)) positionsRetryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
-      if (isReadAuthorizationDenial(cause)) {
-        remoteReadDenied.value = true;
-        positions.value = [];
-        walletBalanceUsdt.value = 0;
-        remoteHasSnapshot.value = false;
-        serverClock = null;
-      }
       remoteError.value = "G1_REMOTE_AUTHORITY_UNAVAILABLE";
       remoteReady.value = false;
       return false;
     } finally {
-      if (readId === remoteReadId) {
-        remoteReadInFlight = null;
-        remoteLoading.value = false;
-      }
+      if (readId === remoteReadId) remoteLoading.value = false;
     }
   }
 
@@ -631,7 +580,7 @@ export const useStaking = defineStore("staking", () => {
     remoteError,
     remoteReady,
     remoteHasSnapshot,
-    remoteLoading, remoteReadDenied, remotePoolsConfirmed, retryNotBefore,
+    remoteLoading,
     positions,
     totalLocked,
     totalEarnedSoFar,
