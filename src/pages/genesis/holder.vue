@@ -860,6 +860,7 @@ const noteStyle: CSSProperties = {
 .holder-feed-more { display: flex; justify-content: center; padding: 14px 0 6px; }
 .holder-feed-sk { height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
 .holder-feed-sk--label { flex: 1; max-width: 55%; }
+.holder-feed-row__main > .holder-feed-sk--label { flex: none; width: 55%; margin-block: 4px; }
 .holder-feed-sk--amt { width: 64px; margin-left: auto; }
 .gh-empty-link { display: block; margin-top: 10px; color: var(--v5-brand); font-size: 13px; font-weight: 600; }
 .gh-empty-trust { display: flex; align-items: center; min-height: 44px; color: var(--v5-brand); font-size: var(--ui-type-list-subtitle); }
