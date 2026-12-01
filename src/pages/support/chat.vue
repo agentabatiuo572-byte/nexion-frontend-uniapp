@@ -75,7 +75,7 @@
       :input-limit-hint="fmt(t.conversations.messageTooLong, { n: MESSAGE_MAX_LENGTH })"
       :image-labels="t.conversations.image"
       :attach-disabled="awaitingHumanDetail || humanReadBlocksReply || !supportSessionReady || !attachmentPolicyCurrent || attachmentPolicy?.available !== true"
-      :attach-unavailable="!attachmentPolicyCurrent || attachmentPolicy?.available !== true ? attachmentDenialLabel || (!remoteApiEnabled || attachmentPolicyError || attachmentPolicy?.available === false ? t.conversations.image.unavailable : t.conversations.image.checkingPolicy) : undefined"
+      :attach-unavailable="humanReadBlocksReply ? t.conversations.sendUnavailable : !attachmentPolicyCurrent || attachmentPolicy?.available !== true ? attachmentDenialLabel || (!remoteApiEnabled || attachmentPolicyError || attachmentPolicy?.available === false ? t.conversations.image.unavailable : t.conversations.image.checkingPolicy) : undefined"
       :attachment-draft="attachmentDisplay"
       :attachment-preview-src="imageDraft?.filePath"
       :failed-send-label="failedHumanLabel"
