@@ -51,6 +51,7 @@ import { dailyBaseReward, dailyMilestoneRewardText, dailyRewardLabels } from '@/
 import type { CanonicalDailyMilestone } from '@/api/points-api';
 import NxButton from '@/components/ui/nx-button.vue';
 import { useLoopsInView } from '@/composables/use-loops-in-view';
+import { useAutoRecovery } from '@/composables/use-auto-recovery';
 const faucet = useNexFaucet(), app = useApp(), copy = useAuditUiCopy(), t = useT();
 // Today's ping runs only while the row is on screen and its page is shown.
 const loops = useLoopsInView('.daily-check-in-row');
@@ -63,7 +64,8 @@ let visible = true, visit = 0;
 const ready = computed(() => remoteApiEnabled && (faucet.remoteReadState === 'ready'
   || (['loading','error'].includes(faucet.remoteReadState) && faucet.remoteHasSnapshot)));
 const checked = computed(() => ready.value && faucet.remoteCheckedInToday);
-const canCheckIn = computed(() => remoteApiEnabled && faucet.remoteReadState === 'ready');
+const refreshingSnapshot = computed(() => faucet.remoteReadState === 'loading' && faucet.remoteHasSnapshot);
+const canCheckIn = computed(() => remoteApiEnabled && (faucet.remoteReadState === 'ready' || refreshingSnapshot.value));
 // A temporary first-read failure recovers on its own (03 §3.5.2): the row keeps its unknown placeholder and 查看签到.
 const showUnconfirmed = computed(() => faucet.remoteReadState === 'error' && !faucet.remoteHasSnapshot && !faucet.remoteReadRetryable);
 const baseReward = computed(() => dailyBaseReward(faucet.remoteRules));
@@ -97,6 +99,12 @@ const railFill = computed(() => {
   return `${done ? (done - 1) / 6 * 100 : 0}%`;
 });
 function refresh() { if (visible && remoteApiEnabled) void faucet.ensureRemote(10_000); }
+useAutoRecovery({
+  failed: () => faucet.remoteReadState === 'error' && faucet.remoteReadRetryable,
+  denied: () => !!faucet.remoteReadDenial,
+  retry: () => faucet.ensureRemote(),
+  retryNotBefore: faucet.retryNotBefore,
+});
 function openDaily() {
   if (!visible) return;
   navTo('/pages/daily/daily');
@@ -107,7 +115,7 @@ onHide(() => { visible = false; visit++; rewardFeedback.value = null; filledToda
 onUnmounted(() => { visible = false; visit++; });
 watch(() => [app.accountKey, app.accountBindingEpoch], () => { rewardFeedback.value = null; filledToday.value = false; refresh(); });
 async function checkIn() {
-  if (submitting.value || !visible) return;
+  if (submitting.value || !visible || refreshingSnapshot.value) return;
   if (faucet.remoteReadState !== 'ready' || checked.value) { navTo('/pages/daily/daily'); return; }
   const scope = `${app.accountKey}:${app.accountBindingEpoch}:${visit}`;
   submitting.value = true;

@@ -456,8 +456,9 @@ function failAgentRead(causes: unknown[]) {
 
 let agentRead: { generation: number; promise: Promise<boolean> } | null = null;
 /** The three application reads share one result. Rank controls eligibility independently. */
-function refreshAgentPage(): Promise<boolean> {
+function refreshAgentPage(allowDeniedRank = false): Promise<boolean> {
   if (!agentMounted || !auth.isAuthenticated || !environmentCurrent() || !protectedReadReady(app.accountKey)) return Promise.resolve(true);
+  if (allowDeniedRank && vrank.readDenial) void recoverRankRead();
   if (agentRead?.generation === agentRequestGeneration) return agentRead.promise;
   if (Date.now() < pageRetryAt.value) return Promise.resolve(false);
   const requestScope = captureAgentRequest();
@@ -489,7 +490,14 @@ function refreshAgentPage(): Promise<boolean> {
   return promise;
 }
 
-const retryAgentPage = refreshAgentPage;
+const retryAgentPage = () => refreshAgentPage(true);
+const { retry: recoverRankRead } = useAutoRecovery({
+  failed: () => false,
+  denied: () => !!vrank.readDenial,
+  retry: vrank.recoverDeniedRead,
+  retryNotBefore: vrank.retryNotBefore,
+  pullManagedByPage: true,
+});
 
 watch([() => app.accountKey, () => app.accountBindingEpoch, () => auth.isAuthenticated, () => locale.code, () => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl], () => {
   if (displayRank.value === null) rankPresentation.value = null;
@@ -503,10 +511,10 @@ onShow(() => {
   draft.value = ambassadorDraftCache.forAccount({ accountKey: app.accountKey, accountEpoch: app.accountBindingEpoch });
   agentMounted = true;
   invalidateAgentRequests();
-  void refreshAgentPage();
+  void retryAgentPage();
   releaseActiveRefresh();
   // Pull-down rereads the page; a failed read rejects so the shared refresh reports it once.
-  releaseActiveRefresh = registerActivePageRefresh(() => refreshAgentPage().then((ok) => { if (!ok) throw new Error("AMBASSADOR_PAGE_REFRESH_FAILED"); }), "pages/team/agent");
+  releaseActiveRefresh = registerActivePageRefresh(() => retryAgentPage().then((ok) => { if (!ok) throw new Error("AMBASSADOR_PAGE_REFRESH_FAILED"); }), "pages/team/agent");
 });
 
 onHide(() => {
@@ -529,7 +537,7 @@ function go(url: string) {
 useAutoRecovery({
   failed: () => pageReadState.value === "error" && !pageReadDenial.value,
   denied: () => !!pageReadDenial.value,
-  retry: retryAgentPage,
+  retry: refreshAgentPage,
   retryNotBefore: () => pageRetryAt.value,
   pullManagedByPage: true,
 });

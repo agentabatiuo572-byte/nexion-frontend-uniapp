@@ -212,7 +212,7 @@ export const useNetwork = defineStore("network", () => {
     const request = ++refreshSequence;
     const runScope = captureRuntimeRevision();
     const current = () => epoch === accountEpoch && request === refreshSequence && isCurrentRuntimeRevision(runScope);
-    remoteStatus.value = "loading";
+    if (remoteStatus.value !== "error") remoteStatus.value = "loading";
     try {
       const snapshot = await teamNetworkApi.snapshot();
       if (!current()) return false;

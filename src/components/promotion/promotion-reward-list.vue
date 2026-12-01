@@ -86,8 +86,12 @@ function clearRead() {
 async function load(reset: boolean) {
   if (!visible || !sessionReady.value || reading) return;
   const query = filters(reset ? null : cursor);
-  if (Date.now() < Math.max(retryAt.value, promotionApi.rewardsRetryNotBefore(query))) {
-    if (!reset) toast.error(t.value.promotion.error);
+  const deadline = Math.max(retryAt.value, promotionApi.rewardsRetryNotBefore(query));
+  if (Date.now() < deadline) {
+    if (reset) {
+      retryAt.value = deadline;
+      error.value = true;
+    } else toast.error(t.value.promotion.error);
     return;
   }
   const request = ++generation, account = app.accountKey, epoch = app.accountBindingEpoch;

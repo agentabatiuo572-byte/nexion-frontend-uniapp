@@ -425,7 +425,7 @@ async function refreshDaily() {
     }
   }
 }
-function readDailyPage() {
+function readDailyPage(allowDenied = false) {
   if (!remoteApiEnabled || !pageActive) return;
   const runtime = captureRuntimeRevision();
   const scope = {accountKey: app.accountKey, accountBindingEpoch: app.accountBindingEpoch, runtime};
@@ -440,15 +440,18 @@ function readDailyPage() {
     readCoalescer = createScopedReadCoalescer();
   }
   if (scopeKey === null) return;
-  void readCoalescer.run(scope, () => Promise.all([refreshDaily(), refreshLedger(), refreshBalance()]).then(() => undefined));
+  if (allowDenied && faucet.remoteReadDenial) void refreshDaily();
+  void readCoalescer.run(scope, () => Promise.all([
+    faucet.remoteReadDenial ? undefined : refreshDaily(), refreshLedger(), refreshBalance(),
+  ]).then(() => undefined));
 }
-watch(() => [app.accountKey, app.accountBindingEpoch] as const, readDailyPage);
-watch(remoteSessionReady, readDailyPage, { immediate: true, flush: 'post' });
+watch(() => [app.accountKey, app.accountBindingEpoch] as const, () => readDailyPage());
+watch(remoteSessionReady, () => readDailyPage(), { immediate: true, flush: 'post' });
 watch(() => locale.code, () => { void nextTick(readDailyPage); });
 // Catalog preparation publishes before the remaining account-scoped stores bind.
 const unsubscribeDailyRuntime = subscribeRuntimeRevision(() => { void nextTick(readDailyPage); });
 onHide(() => { pageActive = false; pageVisit += 1; });
-onShow(() => { pageActive = true; readDailyPage(); });
+onShow(() => { pageActive = true; readDailyPage(true); });
 onUnmounted(() => { pageActive = false; dailyRefreshRequest += 1; unsubscribeDailyRuntime(); });
 
 // Per-second tick for the countdown.

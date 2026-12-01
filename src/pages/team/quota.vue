@@ -272,11 +272,12 @@ watch([() => app.accountKey, () => app.accountBindingEpoch,
 watch(() => productCatalogDisplayProof.value && JSON.stringify([
   productCatalogDisplayProof.value.bindingEpoch, productCatalogDisplayProof.value.revision,
 ]), (proof, previous) => {
+  if (quotaDenial.value) return;
   if (previous && proof !== previous) resetQuotaPageState();
   if (proof && proof !== previous && quotaMounted && remoteApiEnabled && !remoteSnapshot.value) void refreshRemoteQuota();
 }, { flush: 'sync' });
 const stopQuotaRuntime = subscribeRuntimeRevision(scope => {
-  if (!isProductCatalogDisplayCurrent(scope)) resetQuotaPageState();
+  if (!quotaDenial.value && !isProductCatalogDisplayCurrent(scope)) resetQuotaPageState();
 });
 const focusedProductHref = computed(() => `/pages/store/detail?id=${encodeURIComponent(focusedProductId.value)}`);
 const focusedProductName = computed(() => catalogProduct(focusedProductId.value)?.name ?? t.value.headerTitles.storeProduct);
