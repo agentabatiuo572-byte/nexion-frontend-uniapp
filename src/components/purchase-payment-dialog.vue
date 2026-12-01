@@ -47,7 +47,7 @@
             <view class="pp-opt" :class="{ on: s.method === 'WALLET' && walletAllowed }" @click="payment.choose('WALLET')">
               <view class="pp-opt__row" role="radio" :tabindex="methodTabStop === 'WALLET' ? 0 : -1" :aria-checked="s.method === 'WALLET' && walletAllowed" :aria-disabled="!walletAllowed" @keydown.enter.prevent="payment.choose('WALLET')" @keydown.space.prevent="payment.choose('WALLET')">
                 <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /></svg></view>
-                <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.wallet }}</text><text class="pp-opt__h">{{ !balanceKnown ? (payment.available('HDPAY_BANK') || usdtAvailable ? copy.walletUnavailable : copy.walletUnread) : app.user.usdtBalance < 0 ? fill(copy.walletDebt, { amt: walletAmount(-app.user.usdtBalance) }) : fill(copy.walletAvailable, { amt: walletAmount(app.user.usdtBalance) }) }}</text></view>
+                <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.wallet }}</text><text class="pp-opt__h">{{ !balanceKnown || !walletAllowed ? (payment.available('HDPAY_BANK') || usdtAvailable ? copy.walletUnavailable : copy.walletUnread) : app.user.usdtBalance < 0 ? fill(copy.walletDebt, { amt: walletAmount(-app.user.usdtBalance) }) : fill(copy.walletAvailable, { amt: walletAmount(app.user.usdtBalance) }) }}</text></view>
                 <view class="pp-radio" aria-hidden="true" />
               </view>
               <view v-if="shortfall > 0" class="pp-short" @click.stop>
@@ -894,6 +894,10 @@ onUnmounted(() => { uni.offAppHide(appHide); uni.offAppShow(appShow); if (active
 .pp-opt { min-height: 68px; box-sizing: border-box; padding: var(--v5-space-3) 14px; border-radius: var(--v5-radius-l); background: var(--v5-surface-2); box-shadow: inset 0 0 0 1px var(--v5-border); display: flex; flex-direction: column; justify-content: center; }
 .pp-opt.on { background: color-mix(in srgb, var(--v5-brand) 10%, var(--v5-surface-2)); box-shadow: inset 0 0 0 1.5px var(--v5-brand); }
 .pp-opt__row { display: flex; align-items: center; gap: var(--v5-space-3); }
+/* A method that cannot be chosen (03 §3.5 单选行, review F10): icon and circle at 50%, title in secondary ink, the reason in
+   the description's place at normal contrast. */
+.pp-opt__row[aria-disabled="true"] .pp-opt__ic, .pp-opt__row[aria-disabled="true"] .pp-radio, .pp-opt[aria-disabled="true"] .pp-opt__ic, .pp-opt[aria-disabled="true"] .pp-radio { opacity: .5; }
+.pp-opt__row[aria-disabled="true"] .pp-opt__t, .pp-opt[aria-disabled="true"] .pp-opt__t { color: var(--v5-ink-3); }
 .pp-opt__ic { flex: none; width: 40px; height: 40px; border-radius: var(--v5-radius-s); display: grid; place-items: center; background: var(--v5-surface-3); color: var(--v5-ink-2); }
 .pp-opt.on .pp-opt__ic { background: var(--v5-brand-soft); color: var(--v5-brand); }
 .pp-opt__tx { flex: 1; min-width: 0; }

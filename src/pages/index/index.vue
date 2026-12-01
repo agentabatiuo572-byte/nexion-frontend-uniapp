@@ -8,7 +8,7 @@
       <DailyCheckInRow />
       <HomeBenefits />
       <!-- A refused trial state read (R4, review T04): the result where the trial's card would be, not a silent gap. -->
-      <TrialStateDenied v-if="trialStateReadDenial" class="mx-4" :cause="trialStateReadDenial" />
+      <TrialStateDenied v-if="trialStateReadDenial" :cause="trialStateReadDenial" />
       <HomeActionList ref="homeActions" />
       <MyFleetSection />
       <PromotionEntry v-if="homePromotions.length" mode="home" :activities="homePromotions" />
