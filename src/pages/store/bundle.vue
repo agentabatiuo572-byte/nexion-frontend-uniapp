@@ -438,7 +438,7 @@ const checkoutPolicyBlock = computed(() => {
   void checkoutClock.value;
   const cooldown = policyCooldownReason();
   if (cooldown) return cooldown;
-  if (policyReadFailed.value) return policyRetained.value ? t.value.exchange.staleSnapshot : t.value.store.catalogErrorBody;
+  if (policyReadFailed.value) return policyRetained.value ? t.value.exchange.staleSnapshot : t.value.bundle.buyUnavailable;
   return "";
 });
 
@@ -706,7 +706,7 @@ async function onCheckout() {
       const latestPolicy = await refreshBundlePolicy({ fresh: true });
       if (!scopeIsCurrent()) return;
       if (!latestPolicy) {
-        if (!policyDenial.value) toast.warn(policyCooldownReason() || t.value.store.catalogErrorBody);
+        if (!policyDenial.value) toast.warn(policyCooldownReason() || t.value.bundle.buyUnavailable);
         return;
       }
       if (!priorPolicy || latestPolicy.policyVersion !== priorPolicy.policyVersion) {
@@ -858,7 +858,7 @@ async function onCheckout() {
         navTo("/pages/store/orders");
         return;
       }
-      toast.warn(t.value.store.catalogErrorBody);
+      toast.warn(t.value.bundle.buyUnavailable);
     } finally {
       submitting.value = false;
     }

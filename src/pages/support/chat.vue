@@ -920,8 +920,10 @@ const humanPresence = computed(() => {
 });
 const headerRole = computed(() => {
   // The refusal's sentence is said by the locked input (inputNotes); the capsule holds only its short state, as a
-  // read-only session's 「已断开」 (05 §5.1).
-  if (humanReadDenial.value) return humanReadDenial.value === "unknown" ? t.value.rewards.readDeniedShort : t.value.geoPolicyShort[humanReadDenial.value];
+  // read-only session's 「已断开」 (05 §5.1). Every region refusal there reads as the one short 「当前地区暂未开放」.
+  const denial = humanReadDenial.value;
+  if (denial) return denial === "unknown" ? t.value.rewards.readDeniedShort
+    : denial === "unavailable" ? t.value.geoPolicyShort.unavailable : t.value.conversations.regionClosed;
   // While the empty body says 「正在恢复连接…」, that line is the state; the capsule adds no sentence of its own, as long as
   // it has a name to show (an empty capsule would read as broken).
   if (connectingInBody.value && headerName.value) return "";
