@@ -91,10 +91,11 @@
               :aria-describedby="accessIssue === ISSUE_USE_CASE ? 'dev-usecase-error' : undefined" />
             <text v-if="accessIssue === ISSUE_USE_CASE" id="dev-usecase-error" class="block" :style="fieldErrorStyle" role="alert">{{ t.developer.useCaseInvalid }}</text>
           </view>
-          <view v-if="!latestLoadFailed && (requestState?.canReapply ?? true)" class="mt-3 flex items-center justify-center active:opacity-85" :style="submitBtnStyle" role="button" :tabindex="submitting || !canSubmitAccessRequest ? -1 : 0" :aria-label="t.developer.formSubmit" :aria-disabled="submitting || !canSubmitAccessRequest ? 'true' : 'false'" :aria-busy="submitting ? 'true' : 'false'" @click="submitRequest" @keydown.enter.prevent="submitRequest" @keydown.space.prevent="submitRequest">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-on-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 6px"><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></svg>
-            <text style="font-size: 13px; font-weight: 600; color: var(--v5-on-brand)">{{ submitting ? "…" : t.developer.formSubmit }}</text>
-          </view>
+          <!-- The form's submit is the shared primary L, full width (03 §3.1): busy while it sends, disabled until it can be sent. -->
+          <NxButton v-if="!latestLoadFailed && (requestState?.canReapply ?? true)" class="dev-full-button mt-3" variant="primary" size="large" :label="t.developer.formSubmit" :busy="submitting" :disabled="!canSubmitAccessRequest" @click="submitRequest">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></svg>
+            <text>{{ t.developer.formSubmit }}</text>
+          </NxButton>
         </view>
       </template>
 
@@ -131,15 +132,17 @@
             <text v-if="resourcesLoading && !resourcesReady" role="status" class="developer-loading">{{ t.developer.loading }}</text>
             <view v-if="resourcesApprovalRequired" class="rounded-xl" :style="requestStatusStyle">
               <text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.approvalRequired }}</text>
-              <view role="button" tabindex="0" :aria-label="t.developer.requestAccess" style="min-height: 44px; display: grid; place-items: center" @click="tab = 'overview'"  @keydown.enter.prevent="tab = 'overview'" @keydown.space.prevent="tab = 'overview'"><text>{{ t.developer.requestAccess }}</text></view>
+              <!-- Goes to the access form on the overview tab: a text link with › (03 §3.1, §3.9). -->
+              <NxButton class="dev-row-end" variant="link" size="small" icon="chevron-right" :label="t.developer.requestAccess" @click="tab = 'overview'" />
             </view>
             <view v-if="resourcesNotReleased" class="rounded-xl" :style="requestStatusStyle">
               <text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.apiCapabilityUnavailable }}</text>
             </view>
             <view v-else-if="resourcesLoadFailed && !resourcesReady" class="rounded-xl" :style="requestStatusStyle"><text>{{ developerReadDenialLabel(resourcesDenial) || '—' }}</text></view>
             <view v-for="item in (resourcesReady ? apiKeys : [])" :key="item.id" class="flex items-center" :style="resourceRowStyle">
-              <view class="flex-1"><text class="block" style="font-size: 13px; font-weight: 600">{{ item.name }}</text><text class="block font-mono-tabular" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 3px">{{ item.prefix }}••••{{ item.last4 }} · {{ item.status }}</text></view>
-              <view v-if="item.status === 'ACTIVE'" class="rounded-lg" :style="resourceActionStyle(dangerBtnStyle, `revoke-key:${item.id}`)" role="button" tabindex="0" @click="revokeApiKey(item.id)"><text style="font-size: 12px">{{ t.developer.revoke }}</text></view>
+              <view class="flex-1"><text class="block" style="font-size: 13px; font-weight: 600">{{ item.name }}</text><text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 3px"><text class="font-mono-tabular">{{ item.prefix }}••••{{ item.last4 }}</text> · {{ keyStatusLabel(item.status) }}</text></view>
+              <!-- Revoking a key is a reverse action: quiet secondary-ink text, no container (03 §3.1 反向业务操作). -->
+              <NxButton v-if="item.status === 'ACTIVE'" class="nx-reverse-action" variant="text" size="small" :label="t.developer.revoke" :busy="resourceBusy(`revoke-key:${item.id}`)" :disabled="!canManageResources" @click="revokeApiKey(item.id)" />
             </view>
             <view v-if="!resourcesNotReleased" class="mt-3 rounded-xl" :style="requestStatusStyle"><text style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.apiCapabilityUnavailable }}</text></view>
             <view v-if="resourcesReady && !apiKeys.length" class="mt-3 rounded-xl" :style="requestStatusStyle"><text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.developer.keysEmpty }}</text></view>
@@ -155,7 +158,8 @@
             <text v-if="resourcesLoading && !resourcesReady" role="status" class="developer-loading">{{ t.developer.loading }}</text>
             <view v-if="resourcesApprovalRequired" class="rounded-xl" :style="requestStatusStyle">
               <text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.approvalRequired }}</text>
-              <view role="button" tabindex="0" :aria-label="t.developer.requestAccess" style="min-height: 44px; display: grid; place-items: center" @click="tab = 'overview'"  @keydown.enter.prevent="tab = 'overview'" @keydown.space.prevent="tab = 'overview'"><text>{{ t.developer.requestAccess }}</text></view>
+              <!-- Goes to the access form on the overview tab: a text link with › (03 §3.1, §3.9). -->
+              <NxButton class="dev-row-end" variant="link" size="small" icon="chevron-right" :label="t.developer.requestAccess" @click="tab = 'overview'" />
             </view>
             <view v-if="resourcesNotReleased" class="rounded-xl" :style="requestStatusStyle">
               <text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.apiCapabilityUnavailable }}</text>
@@ -163,12 +167,13 @@
             <view v-else-if="resourcesLoadFailed && !resourcesReady" class="rounded-xl" :style="requestStatusStyle"><text>{{ developerReadDenialLabel(resourcesDenial) || '—' }}</text></view>
             <view v-for="item in (resourcesReady ? webhooks : [])" :key="item.id" :style="resourceRowStyle">
               <view style="display: flex; flex-direction: column; gap: 8px">
-                <view class="min-w-0" style="overflow-wrap: break-word"><text class="block" style="font-size: 13px; font-weight: 600">{{ item.name }}</text><text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 3px">{{ item.url }} · {{ item.deliveryStatus }}</text></view>
-                <view v-if="item.status !== 'DELETED'" class="flex" style="gap: 8px; flex-wrap: wrap"><view class="rounded-lg" :style="resourceActionStyle(smallActionBtnStyle, `toggle-webhook:${item.id}`)" role="button" tabindex="0" @click="setWebhookEnabled(item, item.status !== 'ACTIVE')"><text style="font-size: 12px">{{ item.status === 'ACTIVE' ? t.developer.disable : t.developer.enable }}</text></view><view class="rounded-lg" :style="resourceActionStyle(smallActionBtnStyle, `deliveries-webhook:${item.id}`)" role="button" tabindex="0" @click="loadWebhookDeliveries(item)"><text style="font-size: 12px">{{ t.developer.deliveryAttempts }}</text></view><view class="rounded-lg" :style="resourceActionStyle(smallActionBtnStyle, `rotate-webhook:${item.id}`)" role="button" tabindex="0" @click="rotateWebhook(item)"><text style="font-size: 12px">{{ t.developer.rotate }}</text></view><view class="rounded-lg" :style="resourceActionStyle(dangerBtnStyle, `delete-webhook:${item.id}`)" role="button" tabindex="0" @click="deleteWebhook(item.id)"><text style="font-size: 12px">{{ t.developer.delete }}</text></view></view>
+                <view class="min-w-0" style="overflow-wrap: break-word"><text class="block" style="font-size: 13px; font-weight: 600">{{ item.name }}</text><text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 3px">{{ item.url }} · {{ deliveryStatusLabel(item.deliveryStatus) }}</text></view>
+                <!-- Row actions are neutral glass S (03 §3.1 卡片内次操作); deleting the hook is a reverse action in quiet text. -->
+                <view v-if="item.status !== 'DELETED'" class="flex items-center" style="gap: 8px; flex-wrap: wrap"><NxButton variant="secondary" size="small" :label="item.status === 'ACTIVE' ? t.developer.disable : t.developer.enable" :busy="resourceBusy(`toggle-webhook:${item.id}`)" :disabled="!canManageResources" @click="setWebhookEnabled(item, item.status !== 'ACTIVE')" /><NxButton variant="secondary" size="small" :label="t.developer.deliveryAttempts" :busy="resourceBusy(`deliveries-webhook:${item.id}`)" :disabled="!canManageResources" @click="loadWebhookDeliveries(item)" /><NxButton variant="secondary" size="small" :label="t.developer.rotate" :busy="resourceBusy(`rotate-webhook:${item.id}`)" :disabled="!canManageResources" @click="rotateWebhook(item)" /><NxButton class="nx-reverse-action" variant="text" size="small" :label="t.developer.delete" :busy="resourceBusy(`delete-webhook:${item.id}`)" :disabled="!canManageResources" @click="deleteWebhook(item.id)" /></view>
               </view>
               <view v-if="rotationRecovery[item.id]" class="mt-2 rounded-xl" :style="requestStatusStyle"><text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.rotationUnknownWarning }}</text></view>
               <view v-if="webhookDeliveries[item.id]?.length" class="mt-2 rounded-xl" :style="requestStatusStyle">
-                <view v-for="delivery in webhookDeliveries[item.id]" :key="delivery.id" class="flex items-center" style="gap: 6px; padding: 4px 0"><text class="flex-1 block" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.eventType }} · {{ delivery.status }} · {{ delivery.attemptCount }}/{{ delivery.maxAttempts }}</text><text v-if="delivery.lastStatusCode" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.lastStatusCode }}</text><text v-if="delivery.lastError" style="font-size: 12px; color: var(--v5-warning)">{{ deliveryFailureLabel(delivery.lastError) }}</text></view>
+                <view v-for="delivery in webhookDeliveries[item.id]" :key="delivery.id" class="flex items-center" style="gap: 6px; padding: 4px 0"><text class="flex-1 block" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.eventType }} · {{ deliveryStatusLabel(delivery.status) }} · {{ delivery.attemptCount }}/{{ delivery.maxAttempts }}</text><text v-if="delivery.lastStatusCode" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.lastStatusCode }}</text><text v-if="delivery.lastError" style="font-size: 12px; color: var(--v5-warning)">{{ deliveryFailureLabel(delivery.lastError) }}</text></view>
               </view>
               <view v-else-if="webhookDeliveries[item.id]" class="mt-2 rounded-xl" :style="requestStatusStyle"><text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.developer.deliveryEmpty }}</text></view>
               <!-- This hook's attempts were refused (R4): the result stays where they were listed, in place of a passing toast
@@ -180,7 +185,7 @@
             <input v-model="webhookName" :disabled="!canManageResources" :maxlength="100" :placeholder="t.developer.webhookName" :aria-label="t.developer.webhookName" :style="formInputStyle" placeholder-class="nx-dev-ph" />
             <input v-model="webhookUrl" :disabled="!canManageResources" :maxlength="-1" :placeholder="t.developer.webhookUrl" :aria-label="t.developer.webhookUrl" :style="formInputStyle" placeholder-class="nx-dev-ph" />
             <input v-model="webhookEvents" :disabled="!canManageResources" :maxlength="-1" :placeholder="t.developer.webhookEvents" :aria-label="t.developer.webhookEvents" :style="formInputStyle" placeholder-class="nx-dev-ph" />
-            <view class="mt-3 rounded-xl flex items-center justify-center active:opacity-85" :style="resourceActionStyle(submitBtnStyle, 'create-webhook')" role="button" tabindex="0" @click="createWebhook"><text style="font-size: 13px; font-weight: 600; color: var(--v5-on-brand)">{{ t.developer.webhooksAdd }}</text></view>
+            <NxButton class="dev-full-button mt-3" variant="primary" size="large" :label="t.developer.webhooksAdd" :busy="resourceBusy('create-webhook')" :disabled="!canManageResources" @click="createWebhook" />
             </template>
             <view v-if="newWebhookSecret && canManageResources" class="mt-3 rounded-xl" :style="requestStatusStyle"><text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.secretOnce }}</text><text class="block font-mono-tabular" style="font-size: 12px; color: var(--v5-tech-cyan); margin-top: 5px; word-break: break-all">{{ newWebhookSecret }}</text><text class="block" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 5px">{{ t.developer.deliveryDisabled }}</text></view>
           </view>
@@ -197,6 +202,7 @@ import { ref, computed, nextTick, onUnmounted, watch, type CSSProperties } from 
 import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import { useT } from "@/i18n/use-t";
 import { dateLocale, fmt } from "@/i18n/format";
 import { ApiError } from "@/api/errors";
@@ -406,13 +412,13 @@ const apiCards = computed<ApiCardDef[]>(() => [
 
 function newRequestKey(): string { return `developer-access:${requireCryptoUuid()}`; }
 function resourceBusy(intent: string): boolean { return resourceBusyKeys.value.has(intent); }
+// Server statuses read as words; a value the app does not know shows "—", never the raw code (06 §6.1).
+function keyStatusLabel(status: string): string { return (t.value.developer.keyStatus as Record<string, string>)[status] ?? "—"; }
+function deliveryStatusLabel(status: string): string { return (t.value.developer.deliveryStatus as Record<string, string>)[status] ?? "—"; }
 function setResourceBusy(intent: string, busy: boolean): void {
   const next = new Set(resourceBusyKeys.value);
   if (busy) next.add(intent); else next.delete(intent);
   resourceBusyKeys.value = next;
-}
-function resourceActionStyle(base: CSSProperties, intent: string): CSSProperties {
-  return { ...base, opacity: resourceBusy(intent) ? 0.55 : 1, pointerEvents: !canManageResources.value || resourceBusy(intent) ? "none" : "auto" };
 }
 function resourceKey(intent: string): string {
   const existing = resourceIntentKeys.get(intent);
@@ -1071,19 +1077,8 @@ const fieldErrorStyle: CSSProperties = {
   fontSize: "12px",
   color: "var(--v5-danger)",
 };
-const submitBtnStyle: CSSProperties = {
-  minHeight: "48px",
-  padding: "var(--ui-space-inline) 20px",
-  boxSizing: "border-box",
-  borderRadius: "999px",
-  background: "var(--v5-brand)",
-  color: "var(--v5-on-brand)",
-};
 const requestStatusStyle: CSSProperties = { padding: "var(--ui-space-row-y) 12px", marginBottom: "12px", };
 const resourceRowStyle: CSSProperties = { padding: "var(--ui-space-inline) 0", gap: "var(--ui-space-row-y)", borderBottom: "1px solid var(--v5-border)" };
-const resourceButtonLayout: CSSProperties = { minHeight: "44px", minWidth: "44px", display: "flex", alignItems: "center", justifyContent: "center", padding: "8px 12px", boxSizing: "border-box" };
-const dangerBtnStyle: CSSProperties = { ...resourceButtonLayout, color: "var(--v5-warning)", background: "color-mix(in srgb, var(--v5-warning) 10%, transparent)" };
-const smallActionBtnStyle: CSSProperties = { ...resourceButtonLayout, color: "var(--v5-ink-2)", background: "var(--v5-surface-2)" };
 const snippetWrapStyle: CSSProperties = {
   background: "var(--v5-surface-3)",
   borderRadius: "8px",
@@ -1127,6 +1122,8 @@ useAutoRecovery({ failed: () => remoteApiEnabled && resourcesRetryable.value && 
 </script>
 
 <style scoped>
+.dev-full-button.dev-full-button { display: flex; width: 100%; }
+.dev-row-end.dev-row-end { display: flex; width: fit-content; margin-left: auto; }
 .developer-read-retry-label { font: 600 13px/20px var(--font-v5); }
 .developer-loading { display:block;color:var(--v5-ink-3);font:400 var(--ui-text-body)/1.5 var(--font-v5);padding-block:var(--ui-space-inline); }
 .nx-dev-ph {

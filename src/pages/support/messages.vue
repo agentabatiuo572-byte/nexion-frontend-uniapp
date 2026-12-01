@@ -187,7 +187,7 @@ const inboxFailureMessage = computed(() => {
   const denial = convStore.inboxDenial || convStore.categoryDenial;
   if (denial === "unknown") return t.value.rewards.readDenied;
   if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
-  return denial ? t.value.geoPolicy[denial] : t.value.conversations.loadError;
+  return denial ? t.value.geoPolicy[denial] : t.value.conversations.loadUnavailable;
 });
 const inboxDenied = computed(() => !!(convStore.inboxDenial || convStore.categoryDenial));
 const reloadBusy = computed(() => retrying.value || convStore.loading || convStore.categoryLoading);

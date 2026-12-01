@@ -28,7 +28,8 @@
             :key="k"
             :label="w.notifKinds[k]"
             :value="prefs.remoteReady ? prefs.notifPrefs[k] : null"
-            :locked="!prefs.canWrite"
+            :locked="notifSwitchesUnwritable"
+            :busy="!prefs.canWrite"
             :unknown-label="w.notifUnknown"
             :last="i === notifKinds.length - 1"
             @toggle="saveNotificationPreference(k)"
@@ -64,6 +65,9 @@ import { toast } from "@/store/ui";
 const t = useT();
 const w = computed(() => t.value.preferences);
 const prefs = usePreferences();
+// Only a state that cannot be written dims the switches: no confirmed read yet, or the last read failed. A refresh in flight
+// keeps their look (taps wait for it), so returning to the page does not flash them.
+const notifSwitchesUnwritable = computed(() => remoteApiEnabled && (!prefs.remoteReady || !!prefs.readError));
 const notificationStatus = computed(() => {
   if (prefs.readDenied) {
     if (prefs.readDenial === "unavailable") return t.value.bankBinding.regionUnavailable;

@@ -19,11 +19,8 @@
         <!-- Nothing to show: the page's one result and 重新加载 (03 §3.4, §3.5.2); inside a 429 window it is dimmed with the reason
              under it (PLAN R5). -->
         <EmptyState v-else-if="!proofDisplayReady" kind="recoverable-error" page title-id="proof-result" :title="recoveryTitle" :cta-label="t.ui.reload" :cta-busy="remoteLoading" :cta-disabled="proofReloadCooling" :cta-note="proofReloadCooling ? t.ui.refreshFailed : undefined" @cta="refreshRemoteProof" />
-        <!-- The proof is on screen but its sharing link is missing. A refresh that runs or failed keeps the proof on screen with no
-             block over it: the reason sits under the share button instead (03 §3.4, R2). -->
-        <EmptyState v-else-if="!proofReady && !remoteLoading && !remoteError" kind="recoverable-error" :title="recoveryTitle" :desc="recoveryHint" :cta-label="t.ui.retry" @cta="refreshRemoteProof" />
 
-      <view v-if="proofDisplayReady" :style="bodyStyle">
+      <view v-if="proofDisplayReady" class="proof-body" :class="{ 'proof-body--tray-note': !!shareWaitReason }" :style="bodyStyle">
         <!-- Variant tabs -->
         <view>
           <text class="block font-mono-tabular" :style="variantLabelStyle">{{ t.proof.variantLabel }}</text>
@@ -134,27 +131,6 @@
           <text>{{ t.rewards.retainedData }}</text>
         </view>
 
-        <!-- Quick native share -->
-        <view style="margin-top: var(--ui-space-inline)">
-          <view
-            class="flex items-center justify-center active:scale-[0.98]"
-            :style="[nativeBtnStyle, !proofReady ? { opacity: 0.5 } : {}]"
-            role="button"
-            tabindex="0"
-            :aria-label="t.proof.shareNative"
-            :aria-disabled="!proofReady"
-            :aria-describedby="shareWaitReason ? 'proof-share-reason' : undefined"
-            @click="copyShare"
-
-            @keydown.enter.stop.prevent="copyShare" @keydown.space.stop.prevent="copyShare"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-on-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.59" x2="15.42" y1="13.51" y2="17.49" /><line x1="15.41" x2="8.59" y1="6.51" y2="10.49" /></svg>
-            <text style="margin-left: 8px; pointer-events: none" :style="nativeBtnTextStyle">{{ t.proof.shareNative }}</text>
-          </view>
-          <!-- While the proof is read again, why sharing waits takes the hint's place under the button (03 §3.1 禁用). -->
-          <text class="block" :id="shareWaitReason ? 'proof-share-reason' : undefined" :style="nativeHintStyle">{{ shareWaitReason || t.proof.shareNativeHint }}</text>
-        </view>
-
         <!-- Destination grid 6 -->
         <view class="grid grid-cols-3" style="margin-top: var(--ui-space-inline); gap: 8px">
           <view
@@ -194,6 +170,18 @@
         />
       </view>
     </view>
+    <template #pageFixed>
+      <!-- Sharing is the page's main action: the shared primary L in the bottom bar (04 §4.0, 03 §3.1). While the proof is read
+           again, or its sharing link is missing, it is disabled with the reason above it; there is no separate retry block
+           (03 §3.5.2: the read recovers by itself and on pull-to-refresh). -->
+      <view v-if="proofDisplayReady" class="proof-share-bar nx-glass-bar">
+        <text v-if="shareWaitReason" id="proof-share-reason" class="nx-tray-note" role="status">{{ shareWaitReason }}</text>
+        <NxButton variant="primary" size="large" :label="t.proof.shareNative" :disabled="!proofReady" :aria-describedby="shareWaitReason ? 'proof-share-reason' : undefined" @click="copyShare">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.59" x2="15.42" y1="13.51" y2="17.49" /><line x1="15.41" x2="8.59" y1="6.51" y2="10.49" /></svg>
+          <text>{{ t.proof.shareNative }}</text>
+        </NxButton>
+      </view>
+    </template>
   </AppChassis>
 </template>
 
@@ -206,6 +194,7 @@ import { computed, nextTick, onUnmounted, ref, watch, type CSSProperties } from 
 import { onHide, onShow, onUnload } from "@dcloudio/uni-app";
 import qrcode from "qrcode-generator";
 import EmptyState from "@/components/empty-state.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import AppChassis from "@/components/app-chassis.vue";
 import BrandLockup from "@/components/brand-lockup.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -405,13 +394,12 @@ const recoveryTitle = computed(() => remoteLoading.value ? recoveryCopy.value.lo
   : recoveryCopy.value.linkUnavailable);
 // The proof stays on screen after a failed refresh (R2): it carries the retained line, and sharing waits for a fresh read.
 const proofRetained = computed(() => remoteApiEnabled && remoteError.value && remoteSnapshot.value !== null);
-const shareWaitReason = computed(() => proofDisplayReady.value && !proofReady.value && (remoteLoading.value || remoteError.value)
-  ? recoveryCopy.value.loadingHint : "");
+// Why sharing waits, above the disabled share button: a read in flight or failed (the proof stays on screen), or a proof
+// that came back without a sharing link.
+const shareWaitReason = computed(() => !proofDisplayReady.value || proofReady.value ? ""
+  : remoteLoading.value || remoteError.value ? recoveryCopy.value.loadingHint : recoveryCopy.value.linkUnavailable);
 const proofClock = useNow();
 const proofReloadCooling = computed(() => { void proofClock.value; return remoteApiEnabled && Date.now() < proofRetryNotBefore(); });
-const recoveryHint = computed(() => remoteLoading.value ? recoveryCopy.value.loadingHint
-  : remoteApiEnabled && (remoteError.value || !remoteSnapshot.value) ? recoveryCopy.value.unavailableHint
-  : recoveryCopy.value.linkUnavailableHint);
 
 const topPct = computed(() => remoteApiEnabled ? remoteSnapshot.value?.topPercentile ?? null : null);
 const topPctText = computed(() => topPct.value === null ? "—" : `Top ${topPct.value}%`);
@@ -668,7 +656,7 @@ function tint(svg: string, color: string): string {
 }
 
 // ── styles ──
-const bodyStyle: CSSProperties = { padding: "0 16px 32px" };
+const bodyStyle: CSSProperties = { padding: "0 16px" };
 const remoteErrorStyle: CSSProperties = { margin: "0 16px 12px", padding: "var(--ui-space-inline)", borderRadius: "12px", background: "color-mix(in srgb, var(--v5-warning) 10%, transparent)" };
 const remoteRetryStyle: CSSProperties = { minHeight: "44px", display: "grid", placeItems: "center", marginTop: "6px", color: "var(--v5-warning)", font: "600 13px/20px var(--font-v5)" };
 const variantLabelStyle: CSSProperties = {
@@ -786,9 +774,6 @@ const posterCanvasStyle: CSSProperties = {
   height: `${POSTER_HEIGHT}px`,
   pointerEvents: "none",
 };
-const nativeBtnStyle: CSSProperties = { height: "48px", borderRadius: "999px", background: "var(--v5-brand)" };
-const nativeBtnTextStyle: CSSProperties = { fontSize: "var(--ui-type-button)", fontWeight: 500, color: "var(--v5-on-brand)" };
-const nativeHintStyle: CSSProperties = { marginTop: "6px", textAlign: "center", fontSize: "12px", color: "var(--v5-ink-3)" };
 // Share-destination icon grid (form b) — filled surface tiles, no border.
 const destBtnStyle: CSSProperties = {
   background: "var(--v5-surface)",
@@ -819,6 +804,13 @@ const variantOptions = computed(() => VARIANTS.map(value => ({ value, label: t.v
 </script>
 
 <style scoped>
+/* Bottom bar (04 §4.0): the page sets only position; form and skin come from the shared .nx-glass-bar rules. The content
+   clears a floating L button (48 + bar offset + 16) or the note-and-button tray (92 + offset + 16). */
+.proof-body { padding-bottom: calc(48px + var(--nx-tray-bottom) + 16px); }
+.proof-body--tray-note { padding-bottom: calc(92px + var(--nx-tray-bottom) + 16px); }
+.proof-share-bar { position: absolute; z-index: 36; display: flex; flex-wrap: wrap; }
+.proof-share-bar > * { flex: 1; }
+.proof-share-bar > .nx-tray-note { flex: 1 1 100%; }
 /* Kept proof after a failed refresh: the batch's retained line (warning icon and one line, as the bank top-up's .nx-bank-retained). */
 .proof-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: var(--ui-space-inline); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .proof-retained > .nx-retained__icon { flex: none; margin-top: 2px; }

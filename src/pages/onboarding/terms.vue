@@ -58,9 +58,9 @@
       <!-- Numbered sections -->
       <view v-if="loadError" class="tos-fail" role="alert">
         <text class="tos-fail__message">{{ loadError }}</text>
-        <view class="tos-fail__retry nx-card-recovery-action active:opacity-70" role="button" tabindex="0" :aria-disabled="loadingTerms || termsCoolingDown ? 'true' : 'false'" @click="retryTerms" @keydown.enter.prevent="retryTerms($event)" @keydown.space.prevent="retryTerms($event)">
-          <text :class="{ 'tos-fail__retry-label': !loadingTerms }">{{ loadingTerms ? "…" : t.ui.retry }}</text>
-        </view>
+        <!-- Inside the 429 window 重试 is dimmed and the reason sits under it (03 §3.1 禁用, PLAN R5). -->
+        <NxButton class="tos-fail__retry" variant="text" size="small" :label="t.ui.retry" :busy="loadingTerms" :disabled="termsCoolingDown" :aria-describedby="termsCoolingDown && !loadingTerms ? 'tos-retry-note' : undefined" @click="retryTerms()" />
+        <text v-if="termsCoolingDown && !loadingTerms" id="tos-retry-note" class="tos-fail__note">{{ t.ui.refreshFailed }}</text>
       </view>
       <view v-else-if="loaded" class="tos-sections">
         <view v-for="b in blocks" :key="b.n" class="tos-block">
@@ -124,6 +124,7 @@ import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-er
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useNow } from "@/composables/use-now";
+import NxButton from "@/components/ui/nx-button.vue";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 
 const t = useT();
@@ -441,12 +442,21 @@ function confirmTerms(event?: Event) {
   display: flex;
   flex-direction: column;
 }
+/* A read result, not an error banner: neutral text on the content's own inset (03 §3.4; 01 §1.1.1 status colours only with a status). */
 .tos-fail {
   margin-top: 18px;
   padding: 16px;
   border-radius: 14px;
-  color: var(--v5-danger);
-  background: color-mix(in srgb, var(--v5-danger) 10%, transparent);
+  color: var(--v5-ink-2);
+  background: var(--v5-surface-2);
+}
+.tos-fail__retry.tos-fail__retry { display: flex; width: fit-content; margin: 8px 0 0 auto; }
+.tos-fail__note {
+  display: block;
+  margin-top: 4px;
+  text-align: right;
+  font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);
+  color: var(--v5-ink-3);
 }
 .tos-fail__message {
   display: block;
