@@ -491,7 +491,7 @@ const oauthOverviewReadBlocksLinking = computed(() => remoteSecurityReadFailed.v
   && (!securityPresentation.value || !securityRetryable.value.overview));
 const oauthOverviewUnavailableReason = computed(() => securityDenialLabel("overview")
   || (oauthOverviewReadBlocksLinking.value ? t.value.wallet.syncFailedTitle : undefined));
-const oauthLinkDisabled = computed(() => securityBusy.value || !hasCurrentSecuritySession()
+const oauthLinkDisabled = computed(() => localSecurityBusy.value || !hasCurrentSecuritySession()
   || !securityPresentation.value || oauthOverviewReadBlocksLinking.value);
 const sessionWriteUnavailableReason = computed(() => remoteApiEnabled && !remoteSecurity.value ? "overview-unavailable" : undefined);
 const sessionWriteDisabled = computed(() => securityBusy.value || !!sessionWriteUnavailableReason.value || !!overviewReadback.value);
