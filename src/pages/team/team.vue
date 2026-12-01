@@ -148,7 +148,7 @@ import type { CanonicalBinaryState } from "@/api/commission-config-api";
 import type { TeamCommissionSnapshot, TeamLeadershipPoolSnapshot } from "@/api/team-insights-api";
 import { leadershipPoolReadFailure } from "@/lib/leadership-pool-state";
 import { createPayoutClock } from "@/lib/payout-clock";
-import { isHttpReadRateLimit } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadAuthorizationDenial } from "@/lib/remote-read-failure";
 import { useConfig } from "@/store/config";
 import { useReferralReward } from "@/store/referral-reward";
 import { useApp } from "@/store/app";
@@ -195,6 +195,9 @@ const referralRewards = useReferralReward();
 const remotePool = ref<TeamLeadershipPoolSnapshot | null>(null);
 const remotePoolState = ref<"idle" | "loading" | "ready" | "error" | "hold">(remoteApiEnabled ? "idle" : "ready");
 const remotePoolReadable = computed(() => !remoteApiEnabled || remotePool.value !== null);
+// Display flags only: the card says when it shows a kept same-week snapshot, and when the read was refused (03 §3.4).
+const remotePoolRetained = ref(false);
+const remotePoolDenied = ref(false);
 let remotePoolRequest = 0;
 let remotePoolMounted = true;
 let remotePoolRetryAt = 0;
@@ -212,6 +215,7 @@ function clearTeamPresentation() {
   ledgerFailureFeedback.value = false;
   ledgerPresentation.value = null; rankPresentation.value = null; binaryPresentation.value = null;
   remotePoolRequest += 1; remotePool.value = null; remotePoolState.value = "idle";
+  remotePoolRetained.value = false; remotePoolDenied.value = false;
 }
 watch([ledgerFailed, () => network.remoteStatus === "ready" && commission.eventsStatus === "ready"], ([failed, ready]) => {
   if (failed) ledgerFailureFeedback.value = true;
@@ -388,7 +392,7 @@ const leadershipPoolPrimary = computed(() =>
 );
 const poolAmountParts = computed(() => !remotePoolReadable.value ? null : formatUsdOverviewParts(leadershipPoolUnlocked.value ? projectedPayout.value : leadershipPoolTotal.value));
 const leadershipPoolLineA = computed(() =>
-  !remotePoolReadable.value ? (remotePoolState.value === "hold" ? t.value.pool.settlementHoldShort : remotePoolState.value === "loading" ? t.value.pool.loading : "—") : leadershipPoolUnlocked.value ? `${visibility.mask(myVotes.value)}\u00A0${t.value.teamV3.votes}` : `V${leadershipUnlockRank.value}`,
+  !remotePoolReadable.value ? (remotePoolState.value === "hold" ? t.value.pool.settlementHoldShort : remotePoolDenied.value ? t.value.rewards.readDenied : remotePoolState.value === "loading" ? t.value.pool.loading : "—") : leadershipPoolUnlocked.value ? `${visibility.mask(myVotes.value)}\u00A0${t.value.teamV3.votes}` : `V${leadershipUnlockRank.value}`,
 );
 const poolThisWeekText = computed(() => {
   const rate = remoteApiEnabled ? remotePool.value?.injectRate : 0.05;
@@ -477,6 +481,7 @@ async function refreshQuotaEntry() {
 }
 watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
   remotePoolRetryAt = 0;
+  remotePoolRetained.value = false; remotePoolDenied.value = false;
   quotaRead += 1;
   quotaEntryVisible.value = !remoteApiEnabled;
 }, { flush: "sync" });
@@ -498,12 +503,15 @@ async function refreshRemotePool(passive = false) {
     if (!current()) return;
     remotePool.value = Date.parse(snapshot.nextPayoutAt) > Date.now() ? snapshot : null;
     remotePoolRetryAt = 0;
+    remotePoolRetained.value = false; remotePoolDenied.value = false;
     remotePoolState.value = "ready";
   } catch (cause) {
     if (!current()) return;
     const failure = leadershipPoolReadFailure(cause);
     if (!failure.retainSnapshot || (remotePool.value && Date.parse(remotePool.value.nextPayoutAt) <= Date.now())) remotePool.value = null;
     if (isHttpReadRateLimit(cause)) remotePoolRetryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
+    remotePoolRetained.value = remotePool.value !== null;
+    remotePoolDenied.value = isReadAuthorizationDenial(cause);
     remotePoolState.value = failure.state;
   }
 }
