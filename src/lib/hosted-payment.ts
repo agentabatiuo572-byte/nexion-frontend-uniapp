@@ -24,9 +24,9 @@ export function validateHostedPaymentUrl(raw: string): string | null {
   }
 }
 
-export function findResumablePaymentIntent<T extends { status: string }>(intents: T[]): T | undefined {
-  return intents.find(({ status }) => status === "awaiting_payment" || status === "mismatch_review"
-    || status === "receipt_review" || status === "late_review");
+export function findResumablePaymentIntent<T extends { status: string; providerStatus?: string }>(intents: T[]): T | undefined {
+  return intents.find(({ status, providerStatus }) => (status === "awaiting_payment" && providerStatus !== "rejected")
+    || status === "mismatch_review" || status === "receipt_review" || status === "late_review");
 }
 
 export function openHostedPaymentPage(

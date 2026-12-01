@@ -77,7 +77,7 @@
         <!-- Hosted bank payment (P-44): live countdown ring on glass, order summary, then the bank page in the bottom bar. -->
         <template v-if="createPending || hostedRejected || intent?.paymentMode === 'hosted'">
           <!-- Use the existing result head for an unknown or rejected create. Only confirmed orders show payment details. -->
-          <view v-if="createPending || hostedRejected" class="nx-bank-state"><NxResultHead :tone="createPending ? 'warning' : 'danger'" :title="createPending ? t.bankPane.createPendingTitle : readDenialMessage || t.bankPane.hostedRejectedTitle" :description="createPending ? t.bankPane.createPendingBody : undefined" /></view>
+          <view v-if="createPending || hostedRejected" class="nx-bank-state"><NxResultHead :tone="createPending ? 'warning' : 'danger'" :title="createPending ? t.bankPane.createPendingTitle : unavailableTitle" :description="createPending ? t.bankPane.createPendingBody : undefined" /></view>
           <view v-else class="nx-bank-stage">
             <view class="nx-bank-stage__aura" aria-hidden="true"><view /><view /></view>
             <view class="nx-bank-slab nx-bank-pay nx-tint">
@@ -233,7 +233,7 @@ import { formatFinanceAmount as formatAmount } from "@/lib/finance-amount-displa
 import { formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { useLocaleStore } from "@/store/locale";
-import { ref, computed, watch, onUnmounted, type CSSProperties } from "vue";
+import { ref, computed, watch, onBeforeUnmount, type CSSProperties } from "vue";
 import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import FxRateLine from "@/components/me/fx-rate-line.vue";
 import NxResultHead from "@/components/ui/nx-result-head.vue";
@@ -283,7 +283,8 @@ const viewIntentId = ref<string | null>(props.originalIntentNo ?? null);
 const paidPressed = ref(false);
 const autoResumePending = ref(!props.originalIntentNo);
 const openingHosted = ref(false);
-const pageActive = computed(() => props.visible && paymentSessionReady.value);
+const paneActive = ref(true);
+const pageActive = computed(() => paneActive.value && props.visible && paymentSessionReady.value);
 const visible = () => pageActive.value;
 const selectedIntentNo = computed(() => viewIntentId.value ?? dep.remoteBankCreateIntentNo);
 const canDispatch = () => visible() && foregroundReadAllowed();
@@ -291,7 +292,7 @@ const confirmedCreateRejection = ref(false);
 const replayingCreate = ref(false);
 const readDenialMessage = computed(() => dep.paymentDenial
   ? geoPolicyUserMessage(dep.paymentDenial.cause, t.value.geoPolicy) ?? t.value.rewards.readDenied : "");
-const detail = computed(() => selectedIntentNo.value ? dep.remoteVietQrDetail(selectedIntentNo.value) : undefined);
+const bankSnapshot = computed(() => selectedIntentNo.value ? dep.currentBankSnapshot(selectedIntentNo.value) : undefined);
 const originalUnconfirmed = computed(() => !!props.originalIntentNo && !dep.remoteVietQrDetail(props.originalIntentNo));
 const paymentAllowed = computed(() => !remoteApiEnabled || (canDispatch() && !originalUnconfirmed.value
   && dep.canUseRemoteVietQrPayment(selectedIntentNo.value)));
@@ -299,8 +300,6 @@ const readError = computed(() => readDenialMessage.value
   || (dep.paymentListFailure || (selectedIntentNo.value && dep.paymentDetailFailures.has(selectedIntentNo.value))
     || originalUnconfirmed.value || !!selectedIntentNo.value && !dep.canUseRemoteVietQrPayment(selectedIntentNo.value)
     ? t.value.topupChrome.depositReadRetrying : ""));
-const retainedPayment = computed(() => dep.paymentListConfirmedAt !== null && !!dep.paymentListFailure
-  || !!detail.value && !!selectedIntentNo.value && dep.paymentDetailFailures.has(selectedIntentNo.value));
 const replayRefusalNote = computed(() => dep.remoteBankCreateRefusal
   ? geoPolicyUserMessage(dep.remoteBankCreateRefusal, t.value.geoPolicy)
     ?? (dep.remoteBankCreateRefusal === "HDPAY_ORDER_NOT_PAYABLE" ? t.value.bankPane.hostedPendingNote : t.value.rewards.readDenied)
@@ -310,15 +309,23 @@ const createPending = computed(() => paymentSessionReady.value && !readDenialMes
 const listedIntent = computed(() => paymentSessionReady.value && !readDenialMessage.value
   ? dep.intents.find(item => item.intentId === selectedIntentNo.value) ?? null : null);
 const intent = computed(() => {
-  if (!detail.value || !paymentSessionReady.value || readDenialMessage.value) return listedIntent.value;
-  // A remembered order may sit outside the first page.
-  return dep.remoteVietQrDisplayIntent(detail.value.intentNo) ?? listedIntent.value;
+  if (!paymentSessionReady.value || readDenialMessage.value || !selectedIntentNo.value) return null;
+  // Listed rows already use the latest authorized version; an exact read can also return a row outside the first page.
+  return listedIntent.value ?? dep.remoteVietQrDisplayIntent(selectedIntentNo.value);
 });
+const existingHostedUnavailable = computed(() => intent.value?.paymentMode === "hosted"
+  && intent.value.providerStatus === "rejected"
+  && (intent.value.status === "awaiting_payment" || intent.value.status === "expired"));
+const unavailableTitle = computed(() => readDenialMessage.value
+  || (confirmedCreateRejection.value ? t.value.bankPane.hostedRejectedTitle : t.value.bankPane.hostedOpenFailed));
+const retainedPayment = computed(() => !!intent.value
+  && (dep.paymentListConfirmedAt !== null && !!dep.paymentListFailure
+    || !!selectedIntentNo.value && dep.paymentDetailFailures.has(selectedIntentNo.value)));
 
 type PaneView = "form" | "order" | "waiting" | "credited" | "expired" | "mismatch" | "receipt_review" | "late_review"
   | "return_pending" | "returned" | "cancelled";
 const paneView = computed<PaneView>(() => {
-  if (readDenialMessage.value || createPending.value || confirmedCreateRejection.value) return "order";
+  if (readDenialMessage.value || createPending.value || confirmedCreateRejection.value || existingHostedUnavailable.value) return "order";
   const it = intent.value;
   if (!it) return selectedIntentNo.value ? "waiting" : "form";
   if (it.status === "awaiting_payment") return paidPressed.value ? "waiting" : "order";
@@ -348,7 +355,8 @@ watch(() => app.accountKey, () => {
 });
 watch([visible, () => dep.paymentListSuccessRevision], () => {
   if (!visible() || !paymentAllowed.value || !autoResumePending.value || selectedIntentNo.value || createPending.value) return;
-  const resume = findResumablePaymentIntent(dep.intents);
+  const resume = findResumablePaymentIntent(dep.intents)
+    ?? dep.intents.find(item => item.status === "awaiting_payment" && item.paymentMode === "hosted" && item.providerStatus === "rejected");
   if (resume) {
     viewIntentId.value = resume.intentId;
     autoResumePending.value = false;
@@ -362,21 +370,24 @@ watch([visible, () => dep.remoteBankCreateResolution], ([active, resolved]) => {
 }, { immediate: true });
 watch(viewIntentId, () => { paidPressed.value = false; });
 
-const detailReadTarget = computed(() => {
-  if (dep.paymentDenial || dep.paymentListConfirmedAt === null) return undefined;
-  const original = selectedIntentNo.value;
-  return original && dep.paymentDetailFailures.has(original) ? original : dep.paymentDetailFailures.keys().next().value;
-});
-useAutoRecovery({
+const failedDetails = computed(() => dep.paymentDenial || dep.paymentListConfirmedAt === null
+  ? [] : [...dep.paymentDetailFailures]);
+const detailRetryAt = computed(() => failedDetails.value.length === 0
+  ? 0 : Math.min(...failedDetails.value.map(([, failure]) => failure.retryAt)));
+const detailRecovery = useAutoRecovery({
   active: visible,
-  failed: () => !!detailReadTarget.value,
+  failed: () => failedDetails.value.length > 0,
   retry: async () => {
-    const target = detailReadTarget.value;
-    if (target) await dep.refreshRemoteVietQrIntent(target, visible, true);
+    const now = Date.now();
+    const due = failedDetails.value.find(([, failure]) => failure.retryAt <= now);
+    if (due) await dep.refreshRemoteVietQrIntent(due[0], visible, true);
   },
-  retryNotBefore: () => detailReadTarget.value ? dep.paymentDetailFailures.get(detailReadTarget.value)?.retryAt ?? 0 : 0,
+  retryNotBefore: () => detailRetryAt.value,
   repeatMs: 30_000,
   pullManagedByPage: true,
+});
+watch(detailRetryAt, (next, previous) => {
+  if (next < previous && failedDetails.value.length > 0) detailRecovery.restartBackoff();
 });
 useAutoRecovery({
   active: visible,
@@ -411,12 +422,6 @@ const fxUsable = computed(() => paymentSessionReady.value && fx.fxAvailable && f
 const dailyCapacityExhausted = computed(() =>
   fxUsable.value && dailyCapacityKnown.value && todayRemainingDeposit.value < minDeposit.value,
 );
-const inRange = computed(() =>
-  amountValid.value && amountNum.value >= minDeposit.value
-  && amountNum.value <= maxDeposit.value
-  && (!dailyCapacityKnown.value || amountNum.value <= todayRemainingDeposit.value),
-);
-
 function usdtLabel(value: number): string {
   return `${formatAmount(value)}\u00A0USDT`;
 }
@@ -438,56 +443,54 @@ const factsUnit = computed(() => feeFact.value.unit === "₫" ? "" : "USDT");
 // Whole numbers for presets and the three facts ("1,000"), keeping cents only when present.
 function shortUsdt(value: number): string { return formatAmount(value).replace(/\.00$/, ""); }
 const quickAmounts = computed(() => [100, 500, 1000, 5000].map(value => ({ value, label: shortUsdt(value),
-  enabled: fxUsable.value && !creating.value && !dailyCapacityExhausted.value && value >= minDeposit.value && value <= maxDeposit.value
-    && (!dailyCapacityKnown.value || value <= todayRemainingDeposit.value) })));
+  enabled: fxUsable.value && !creating.value && !amountLimitReason(value) })));
 function pickAmount(preset: { value: number; enabled: boolean }) {
   if (preset.enabled) amount.value = String(preset.value);
 }
-const amountError = computed(() => {
-  if (amount.value === "" || amount.value === "." || dailyCapacityExhausted.value) return "";
-  if (!amountValid.value) return t.value.bankPane.amountFormatError;
-  if (amountNum.value < minDeposit.value) {
-    return fmt(t.value.bankPane.minimumLimitExceeded, { min: minLabel.value });
-  }
-  if (amountNum.value > maxDeposit.value) {
-    return fmt(t.value.bankPane.singleLimitExceeded, { max: maxLabel.value });
-  }
-  if (dailyCapacityKnown.value && amountNum.value > todayRemainingDeposit.value) {
+function amountLimitReason(value: number): string {
+  if (value < minDeposit.value) return fmt(t.value.bankPane.minimumLimitExceeded, { min: minLabel.value });
+  if (value > maxDeposit.value) return fmt(t.value.bankPane.singleLimitExceeded, { max: maxLabel.value });
+  if (dailyCapacityKnown.value && value > todayRemainingDeposit.value) {
     return fmt(t.value.bankPane.dailyCapacityExceeded, { max: todayRemainingLabel.value });
   }
   return "";
+}
+const amountError = computed(() => {
+  if (amount.value === "" || amount.value === "." || dailyCapacityExhausted.value) return "";
+  return amountValid.value ? amountLimitReason(amountNum.value) : t.value.bankPane.amountFormatError;
 });
+function canCreateForAmount(value: number): boolean {
+  return paymentAllowed.value && fxUsable.value && !dep.remoteBankCreatePending && !amountLimitReason(value);
+}
 // 牌价未返回/不可用 → 占位「—」不显示 0([FEAT-PAY03] ⑤ 空状态)
 const vndPreview = computed(() =>
   fxUsable.value && amountNum.value > 0
     ? fmt(t.value.bankPane.approx, { vnd: fmtVnd(vndForUsdt(amountNum.value, fx.quoteRate)) })
     : fmt(t.value.bankPane.approx, { vnd: "—" }),
 );
-const ctaEnabled = computed(() => fxUsable.value && inRange.value && !creating.value && paymentAllowed.value
-  && !dep.remoteBankCreatePending);
+const ctaEnabled = computed(() => amountValid.value && !creating.value && canCreateForAmount(amountNum.value));
 
 // ── 生成付款单(mock ~600ms 延迟演加载态:按钮内联 spinner「生成中…」)──
 const creating = ref(false);
 const formCtaVisible = computed(() => paneView.value === "form" && paymentSessionReady.value
   && (fx.syncFailed || (fx.configReady && bankRailAvailable.value)));
 let createTimer: ReturnType<typeof setTimeout> | undefined;
-function createOrder(presetUsdt?: number) {
-  const usdt = presetUsdt ?? amountNum.value;
-  if ((presetUsdt === undefined && !amountValid.value) || !Number.isSafeInteger(usdt)
-    || creating.value || dep.remoteBankCreatePending || !paymentAllowed.value || !fxUsable.value || usdt < minDeposit.value
-    || usdt > maxDeposit.value || (dailyCapacityKnown.value && usdt > todayRemainingDeposit.value)) return;
+function createOrder(regenerate?: DepositIntent) {
+  const usdt = regenerate?.usdtAmount ?? amountNum.value;
+  if (creating.value || !Number.isSafeInteger(usdt) || usdt <= 0 || !canCreateForAmount(usdt)) return;
   creating.value = true;
   const expectedAccountKey = dep.currentAccountKey();
-  createTimer = setTimeout(() => { void completeCreateOrder(usdt, expectedAccountKey); }, 600);
+  createTimer = setTimeout(() => { void completeCreateOrder(usdt, expectedAccountKey, false, regenerate?.intentId); }, 600);
 }
-async function completeCreateOrder(usdt: number, expectedAccountKey: string, replay = false) {
+async function completeCreateOrder(usdt: number, expectedAccountKey: string, replay = false, regenerateIntentNo?: string) {
   const expectedAppAccountKey = app.accountKey;
   const expectedBindingEpoch = app.accountBindingEpoch;
   const stillCurrent = () => pageActive.value && app.accountKey === expectedAppAccountKey
     && app.accountBindingEpoch === expectedBindingEpoch && dep.currentAccountKey() === expectedAccountKey;
   const authorized = () => stillCurrent() && paymentAllowed.value
-    && (replay || fxUsable.value && usdt >= minDeposit.value && usdt <= maxDeposit.value
-      && (!dailyCapacityKnown.value || usdt <= todayRemainingDeposit.value));
+    && (replay || canCreateForAmount(usdt) && (regenerateIntentNo
+      ? paneView.value === "expired" && intent.value?.intentId === regenerateIntentNo
+      : paneView.value === "form"));
   if (!authorized()) {
     creating.value = false;
     return;
@@ -515,15 +518,19 @@ async function completeCreateOrder(usdt: number, expectedAccountKey: string, rep
       if (unavailableCopy) approvedBusinessFailureCopy = t.value.bankPane[unavailableCopy];
       explicitlyRejected = cause instanceof ApiError && cause.kind === "http" && cause.status === 422
         && cause.code === 422 && cause.message === "HDPAY_ORDER_CREATE_REJECTED";
-      // Another payment can consume the last daily capacity after our preflight.
-      // The server remains the final authority; translate this settled 422 into
-      // the same explicit today-limit guidance instead of a generic retry error.
-      if (isApiRefusal(cause, 422, "VIETQR_DAILY_CAPACITY_EXCEEDED")) {
-        await fx.load();
-        if (fx.fxAvailable && fx.configReady && dailyCapacityKnown.value) {
-          approvedBusinessFailureCopy = fmt(t.value.bankPane.dailyCapacityExceeded, {
-            max: todayRemainingLabel.value,
-          });
+      const amountRejected = isApiRefusal(cause, 422, "VIETQR_AMOUNT_OUT_OF_RANGE");
+      const capacityRejected = isApiRefusal(cause, 422, "VIETQR_DAILY_CAPACITY_EXCEEDED");
+      if (stillCurrent() && (amountRejected || capacityRejected)) {
+        // An already running configuration read may have started before the refusal.
+        if (fx.loading) await fx.load();
+        if (stillCurrent()) {
+          await fx.load();
+          if (fx.fxAvailable && fx.configReady) {
+            approvedBusinessFailureCopy = amountRejected
+              ? fmt(t.value.bankPane.limitNote, { min: minLabel.value, max: maxLabel.value })
+              : amountLimitReason(usdt) || (dailyCapacityKnown.value
+                ? fmt(t.value.bankPane.dailyCapacityExceeded, { max: todayRemainingLabel.value }) : "");
+          }
         }
       }
       throw cause;
@@ -555,13 +562,13 @@ async function completeCreateOrder(usdt: number, expectedAccountKey: string, rep
 /** 整数金额可显式重建；历史小数单保留原快照并返回整数输入，不创建新收款。 */
 function regen() {
   const it = intent.value;
-  if (!it || !paymentAllowed.value || dep.remoteBankCreatePending) return;
+  if (!it || paneView.value !== "expired" || creating.value || !canCreateForAmount(it.usdtAmount)) return;
   if (!Number.isSafeInteger(it.usdtAmount)) {
     startNewTopup(); amount.value = "";
     toast.warn(t.value.bankPane.amountFormatError);
     return;
   }
-  createOrder(it.usdtAmount);
+  createOrder(it);
 }
 function finishCreditedFlow() {
   emit("clearHostedReturn");
@@ -588,7 +595,8 @@ function startNewTopup() {
 const nowTick = ref(mockServerNow());
 let hostedOpenTimer: ReturnType<typeof setTimeout> | undefined;
 useVisibleInterval(() => { nowTick.value = mockServerNow(); }, 1000);
-onUnmounted(() => {
+onBeforeUnmount(() => {
+  paneActive.value = false;
   if (createTimer) clearTimeout(createTimer);
   if (hostedOpenTimer) clearTimeout(hostedOpenTimer);
 });
@@ -605,14 +613,13 @@ const countdownRatio = computed(() => {
   return it && total > 0 ? Math.min(1, Math.max(0, (it.expireAt - nowTick.value) / total)) : 0;
 });
 const countdownParts = computed(() => { const [head = "", tail = ""] = t.value.bankPane.countdown.split("{time}"); return [head, tail]; });
-const hostedRejected = computed(() => !!readDenialMessage.value || confirmedCreateRejection.value);
+const hostedRejected = computed(() => !!readDenialMessage.value || confirmedCreateRejection.value || existingHostedUnavailable.value);
 function isHostedPaymentPayable(item: DepositIntent): boolean {
   return item.status === "awaiting_payment" && item.paymentMode === "hosted" && item.providerStatus === "created"
     && Boolean(item.paymentUrl && validateHostedPaymentUrl(item.paymentUrl));
 }
 const hostedCanOpen = computed(() => !createPending.value && !replayRefusalNote.value && paymentAllowed.value
-  && !!intent.value && isHostedPaymentPayable(intent.value)
-  && (!listedIntent.value || listedIntent.value.status === "awaiting_payment" && listedIntent.value.paymentUrl === intent.value.paymentUrl));
+  && !!intent.value && isHostedPaymentPayable(intent.value));
 
 const choiceCandidates = computed(() => {
   const current = intent.value;
@@ -666,14 +673,13 @@ function selectExistingPayment(choice: DepositIntent) {
 const creditedUsdt = computed(() => {
   const it = intent.value;
   if (!it) return 0;
-  return detail.value?.creditedUsdt ?? dep.records.find((r) => r.depositId === it.intentId)?.creditedUsdt ?? it.usdtAmount;
+  return bankSnapshot.value?.creditedUsdt ?? dep.records.find((r) => r.depositId === it.intentId)?.creditedUsdt ?? it.usdtAmount;
 });
 const rateText = computed(() => (intent.value ? formatGroupedAmount(intent.value.fxRate, "full") : "—"));
 const locale = useLocaleStore();
 // Credited time comes from the credit record; without one the row is left out.
 const creditedAtText = computed(() => {
-  const at = detail.value ? intent.value?.matchedAt
-    : dep.records.find((r) => r.depositId === intent.value?.intentId)?.creditedAt;
+  const at = intent.value?.matchedAt ?? dep.records.find((r) => r.depositId === intent.value?.intentId)?.creditedAt;
   return at ? formatDisplayDateTime(at, locale.code) : "";
 });
 const creditLineText = computed(() =>
@@ -718,7 +724,7 @@ function copyAccount() {
   if (paymentAllowed.value && intent.value?.bankAccount) copyText(intent.value.bankAccount.accountNumber.replace(/\s/g, ""), t.value.bankPane.accountCopied);
 }
 function openHostedOrder(it: DepositIntent) {
-  if (openingHosted.value || !hostedCanOpen.value || intent.value?.intentId !== it.intentId) return;
+  if (!canDispatch() || openingHosted.value || !hostedCanOpen.value || intent.value?.intentId !== it.intentId) return;
   if (!it.paymentUrl || intent.value.paymentUrl !== it.paymentUrl) {
     toast.error(t.value.bankPane.hostedOpenFailed);
     return;
@@ -833,8 +839,9 @@ const primaryAction = computed<PaneAction | null>(() => {
   if (readDenialMessage.value) return null;
   if (createPending.value) return { className: "nx-bank-replay-create-cta", label: copy.createPendingReplayCta, enabled: !replayingCreate.value && paymentAllowed.value && !replayRefusalNote.value,
     busy: replayingCreate.value, external: false, note: replayRefusalNote.value || readError.value || copy.createPendingReplayNote, run: () => { void replayPendingCreate(); } };
-  const regenAction = (enabled: boolean): PaneAction => ({ className: "nx-bank-regen-cta", label: creating.value ? copy.creating : copy.regenCta,
-    enabled, busy: creating.value, external: false, note: readError.value, run: regen });
+  const regenAction = (usdt: number): PaneAction => ({ className: "nx-bank-regen-cta", label: creating.value ? copy.creating : copy.regenCta,
+    enabled: !creating.value && canCreateForAmount(usdt), busy: creating.value, external: false,
+    note: creating.value ? "" : readError.value || (!fxUsable.value ? copy.createFxUnavailable : amountLimitReason(usdt)), run: regen });
   if (paneView.value === "form") return formCtaVisible.value ? { className: "nx-bank-create-cta", label: creating.value ? copy.creating : copy.createCta,
     enabled: ctaEnabled.value, busy: creating.value, external: false, note: createReason.value, run: () => createOrder() } : null;
   if (paneView.value === "order" && hostedRejected.value) {
@@ -846,7 +853,7 @@ const primaryAction = computed<PaneAction | null>(() => {
       enabled: hostedCanOpen.value, busy: false, external: true, note: readError.value || replayRefusalNote.value, run: () => openHostedOrder(it) };
   }
   if (paneView.value === "credited" && it) return { className: "nx-bank-done-cta", label: copy.doneCta, enabled: true, busy: false, external: false, run: () => { void finishCreditedFlow(); } };
-  if (paneView.value === "expired" && it) return regenAction(!creating.value && paymentAllowed.value && fxUsable.value && !dep.remoteBankCreatePending);
+  if (paneView.value === "expired" && it) return regenAction(it.usdtAmount);
   if (paneView.value === "mismatch" && it) return { className: "nx-bank-new-topup-cta", label: copy.newTopupCta, enabled: true, busy: false, external: false, run: startNewTopup };
   return null;
 });

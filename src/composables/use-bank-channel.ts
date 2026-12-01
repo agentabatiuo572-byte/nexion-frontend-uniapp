@@ -73,11 +73,11 @@ export function useBankChannelHidden(route: string, options: {
     retryNotBefore: () => dep.paymentListFailure?.retryAt ?? 0,
     repeatMs: 30_000,
     repeatWhile: () => !hasVisiblePullRefresh() || !!options.bankMode?.()
-      && (!!options.originalIntentNo?.() || dep.hasPendingRemoteVietQrWork()),
+      && (!!options.originalIntentNo?.() || dep.hasPendingRemoteVietQrWork(options.selectedIntentNo?.())),
     pullManagedByPage: true,
   });
   const bankOrdersRead = computed(() => dep.currentAccountKey() === app.accountKey
-    && dep.paymentListSuccessRevision > 0 && dep.canUseRemoteVietQrPayment());
+    && dep.paymentListConfirmedAt !== null && !dep.paymentDenial);
   const bankHidden = computed(() => remoteApiEnabled
     ? fx.configReady && !fx.vietQrEnabled && bankOrdersRead.value && !findResumablePaymentIntent(dep.intents)
     : !dep.bankRailAvailable);

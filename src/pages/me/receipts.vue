@@ -286,10 +286,7 @@ const depositReceiptDenial = computed(() => remoteReceiptKind.value === "deposit
   ? geoPolicyUserMessage(depositsStore.remoteReceiptInitialFailure.cause, t.value.geoPolicy) ?? t.value.rewards.readDenied : "");
 const depositReadBusy = computed(() => remoteReceiptKind.value === "deposit" && remoteVietQrInitialLoading.value);
 const receiptClock = ref(Date.now());
-const depositInitialRetryAt = computed(() => {
-  void depositsStore.remoteReceiptInitialFailure;
-  return depositsStore.remoteReceiptInitialRetryAt();
-});
+const depositInitialRetryAt = computed(() => depositsStore.remoteReceiptInitialRetryAt);
 const depositInitialCooling = computed(() => remoteReceiptKind.value === "deposit" && depositInitialRetryAt.value > receiptClock.value);
 const depositMoreCooling = computed(() => remoteReceiptKind.value === "deposit"
   && depositsStore.remoteReceiptMoreRetryAt > receiptClock.value);
