@@ -96,7 +96,7 @@ import type { LearningOverview } from "@/api/learning-api";
 import { formatAmount } from "@/lib/amount-display";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
-import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { hasVisiblePullRefresh, registerActivePageRefresh } from "@/lib/active-page-refresh";
 import AppChassis from "@/components/app-chassis.vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -153,7 +153,7 @@ const confirmedAttempts = ref(0);
 const answers = ref<number[]>([]);
 const pendingAttempt = ref<LearningPendingAttempt | null>(null);
 const pendingReceiptStatus = ref<LearningQuizReceiptStatus | null>(null);
-const quizReceiptDenied = ref(false);
+const quizReceiptReadBlock = ref<"denied" | "non-retryable" | null>(null);
 const quizReceiptRetryAt = ref(0);
 const startState = ref<CourseStartState>("idle");
 const startFailure = ref<LearningCourseStartFailure>();
@@ -308,7 +308,7 @@ function isCourseVersionConflict(cause: unknown): boolean {
 function clearQuizReceiptState() {
   pendingAttempt.value = null;
   pendingReceiptStatus.value = null;
-  quizReceiptDenied.value = false;
+  quizReceiptReadBlock.value = null;
   quizReceiptRetryAt.value = 0;
 }
 
@@ -327,11 +327,11 @@ function restorePendingAttempt(expectedCourse: LearningCourse) {
   if (validAnswersForCourse(expectedCourse, pending.answers)) answers.value = [...pending.answers!];
 }
 
-async function readPendingQuizReceipt(recoverDenied = false) {
+async function readPendingQuizReceipt(recheckBlocked = false) {
   const expectedCourse = course.value;
   const pending = pendingAttempt.value;
   if (!expectedCourse || !pending || !confirmingQuizResult.value || courseDenial.value
-    || (quizReceiptDenied.value && !recoverDenied) || Date.now() < quizReceiptRetryAt.value
+    || (quizReceiptReadBlock.value && !recheckBlocked) || Date.now() < quizReceiptRetryAt.value
     || !foregroundReadAllowed() || !protectedReadReady(app.accountKey)) return;
   const scope = fence();
   const identity = attemptIdentity(expectedCourse);
@@ -339,14 +339,19 @@ async function readPendingQuizReceipt(recoverDenied = false) {
   try {
     const receipt = await learningApi.quizReceipt(expectedCourse.id, expectedCourse.version, pending.key);
     if (!stillCurrent()) return;
-    quizReceiptDenied.value = false;
     quizReceiptRetryAt.value = 0;
     pendingReceiptStatus.value = receipt.status;
     const action = learningAttemptRecoveryAction(pending, receipt.status);
     if (action === "RESTORE") {
       const recovered = matchingReceiptResult(expectedCourse, receipt);
-      if (!recovered || !acceptResult(scope, expectedCourse, identity, pending.key, recovered)) pendingReceiptStatus.value = "UNKNOWN";
-    } else if (action === "RETIRE" || (action === "REPLAY" && !validAnswersForCourse(expectedCourse, pending.answers))) {
+      if (!recovered || !acceptResult(scope, expectedCourse, identity, pending.key, recovered)) {
+        quizReceiptReadBlock.value = "non-retryable";
+        pendingReceiptStatus.value = "UNKNOWN";
+      }
+      return;
+    }
+    quizReceiptReadBlock.value = null;
+    if (action === "RETIRE" || (action === "REPLAY" && !validAnswersForCourse(expectedCourse, pending.answers))) {
       retireAttempt(identity, pending.key);
     }
   } catch (cause) {
@@ -356,7 +361,10 @@ async function readPendingQuizReceipt(recoverDenied = false) {
       error.value = "courseUpdated";
       return;
     }
-    if (isReadAuthorizationDenial(cause)) quizReceiptDenied.value = true;
+    if (isReadAuthorizationDenial(cause)) quizReceiptReadBlock.value = "denied";
+    else if (quizReceiptReadBlock.value !== "denied") {
+      quizReceiptReadBlock.value = isTransientReadFailure(cause) ? null : "non-retryable";
+    }
     quizReceiptRetryAt.value = readRateLimitDeadline(cause);
     pendingReceiptStatus.value = "UNKNOWN";
   }
@@ -428,7 +436,7 @@ async function performLoad(allowStart: boolean, recoverDenied = false) {
     }
     if (current(scope) && startConfirmed.value && course.value) {
       restorePendingAttempt(course.value);
-      if (quizReceiptDenied.value) await readPendingQuizReceipt(true);
+      if (quizReceiptReadBlock.value) await readPendingQuizReceipt(true);
     }
   } catch (cause) {
     if (!current(scope)) return;
@@ -581,9 +589,11 @@ bindPageVisibilityRefresh(courseVisibility, {
   shown: (callback) => onShow(() => {
     mounted = true;
     releaseActiveRefresh();
-    releaseActiveRefresh = registerActivePageRefresh(() => {
+    releaseActiveRefresh = registerActivePageRefresh(async () => {
       if (courseRetryable.value) return;
-      return displayLoad();
+      const receiptWasBlocked = quizReceiptReadBlock.value !== null;
+      await displayLoad();
+      if (!receiptWasBlocked) await quizReceiptRecovery.retry();
     });
     preserveCourseSourceInH5(courseId.value, courseSource.value);
     callback();
@@ -603,7 +613,7 @@ watch(() => language.value, refreshForScopeChange, { flush: "sync" });
 watch(foregroundReadAllowed, allowed => {
   if (!allowed || !mounted) return;
   if (courseDenial.value) void displayLoad();
-  else if (quizReceiptDenied.value && !loading.value) void readPendingQuizReceipt(true);
+  else if (quizReceiptReadBlock.value && !loading.value) void readPendingQuizReceipt(true);
 });
 const stopRuntimeRefresh = subscribeRuntimeRevision((_scope, reason) => {
   if (reason !== "authority") return;
@@ -683,11 +693,13 @@ watch(() => displayCourse.value, value => { if (!value) resetNextCourses(); }, {
 onHide(() => resetNextCourses(true));
 onUnmounted(resetNextCourses);
 useAutoRecovery({ failed: () => courseRetryable.value && !loading.value, retry: retryCourse, retryNotBefore: courseRetryNotBefore });
-useAutoRecovery({
-  failed: () => confirmingQuizResult.value && !!course.value && !loading.value && !courseDenial.value && !quizReceiptDenied.value,
+const quizReceiptRecovery = useAutoRecovery({
+  failed: () => confirmingQuizResult.value && !!course.value && !loading.value && !courseDenial.value && !quizReceiptReadBlock.value,
   retry: readPendingQuizReceipt,
   retryNotBefore: () => quizReceiptRetryAt.value,
   repeatMs: 30_000,
+  repeatWhile: () => !hasVisiblePullRefresh(),
+  quiet: true,
   pullManagedByPage: true,
 });
 useAutoRecovery({ failed: () => remoteApiEnabled && serverCompleted.value && nextRetryable.value && !nextLoading.value,

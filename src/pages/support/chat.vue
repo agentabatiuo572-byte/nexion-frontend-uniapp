@@ -629,12 +629,12 @@ function startHumanThreadPolling(openEpoch: number, openId: string) {
 // The thread must observe history readiness even when no message/draft changes.
 // Keep the request object unproxied so cancellation can still compare identity.
 const humanOpenRequest = shallowRef<{ epoch: number; id: string; binding: number; scope: number } | null>(null);
-const humanDetailRead = shallowRef<{ id: string; binding: number; scope: number } | null>(null);
+const humanDetailRead = shallowRef<{ id: string; binding: number } | null>(null);
 const humanDetailInterrupted = ref(false);
 const awaitingHumanDetail = computed(() => {
   const detail = humanDetailRead.value;
   return !!cid.value && (detail?.id !== cid.value || detail.binding !== app.accountBindingEpoch
-    || detail.scope !== convStore.scopeInvalidated || !convStore.get(cid.value));
+    || !convStore.get(cid.value));
 });
 async function openHumanConversation(epoch: number, id: string, recoverDenied = false) {
   if (!supportSessionReady.value) return;
@@ -645,7 +645,7 @@ async function openHumanConversation(epoch: number, id: string, recoverDenied = 
     && humanRealtime.isCurrent(request.epoch, request.id);
   try {
     await convStore.open(id, current, () => {
-      humanDetailRead.value = { id, binding: request.binding, scope: request.scope };
+      humanDetailRead.value = { id, binding: request.binding };
     }, { recoverDenied, markRead: () => request.scope === convStore.scopeInvalidated });
     if (current()) {
       humanDetailInterrupted.value = awaitingHumanDetail.value;
