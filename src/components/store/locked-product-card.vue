@@ -41,12 +41,14 @@
         </view>
       </view>
 
-      <!-- Card footer: the notify action is a text action (03 §3.1 P-67 .nx-card-action), kept on the solid card. -->
+      <!-- Card footer: the notify action is a text action (03 §3.1 P-67 .nx-card-action), kept on the solid card. A refusal keeps
+           its label, turns it to the muted status form and puts the reason in one auxiliary line under it (03 §3.1 禁用). -->
       <view v-if="detailsOpen" class="nx-card-footer locked-card__footer">
-        <view class="nx-card-action locked-card__notify" role="button" tabindex="0" :aria-pressed="serverSubscribed" :aria-disabled="notifyBusy || notificationStatus !== 'ready'" :aria-busy="notifyBusy || notificationStatus === 'loading'" :aria-label="t.store.lockedNotifyMe" @click.stop="handleNotify">
+        <view class="nx-card-action locked-card__notify" :class="{ 'nx-card-action--muted': !!notificationDenialLabel }" role="button" tabindex="0" :aria-pressed="serverSubscribed" :aria-disabled="notifyBusy || notificationStatus !== 'ready'" :aria-busy="notifyBusy || notificationStatus === 'loading'" :aria-label="t.store.lockedNotifyMe" :aria-describedby="notificationDenialLabel ? 'locked-notify-reason-' + product.id : undefined" @click.stop="handleNotify">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="serverSubscribed ? 'm5 12 4 4L19 6' : 'M18 8A6 6 0 1 0 6 8c0 7-3 9-3 9h18s-3-2-3-9'" /><path v-if="!serverSubscribed" d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
-          <text>{{ notifyBusy ? t.store.coLoading : notificationDenialLabel || t.store.lockedNotifyMe }}</text>
+          <text>{{ notifyBusy ? t.store.coLoading : t.store.lockedNotifyMe }}</text>
         </view>
+        <text v-if="notificationDenialLabel" :id="'locked-notify-reason-' + product.id" class="locked-card__reason">{{ notificationDenialLabel }}</text>
       </view>
     </view>
   </view>
@@ -321,4 +323,5 @@ const barFillStyle = computed<CSSProperties>(() => ({
 /* Eyebrow: label role 12/16 at 500 in the coral ink, interface font (10 §10.1; Mono is for codes and live numbers, 01 §1.2). */
 .locked-card__eyebrow { color: var(--v5-brand-2-ink); font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5); }
 .locked-card__footer { margin-top: 12px; }
+.locked-card__reason { flex: 1 1 100%; margin-top: -8px; text-align: right; color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 </style>

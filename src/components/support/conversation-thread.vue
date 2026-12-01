@@ -143,6 +143,8 @@
       <view class="nx-conv-compose-field" :style="composerLightStyle">
       <LiquidGlass rendering="sampled" backdrop=".nx-conv-list" :radius="25" :blur="24" />
       <view class="nx-conv-compose-content">
+      <!-- Why the input is locked, inside the field it locks (05 §5.3; 03 §3.1 禁用 + 原因), with the kept draft on its own line. -->
+      <view v-if="inputNotes?.length" id="nx-conv-input-note" class="nx-conv-input-note" role="status" tabindex="-1"><text v-for="note in inputNotes" :key="note">{{ note }}</text></view>
       <textarea
         class="nx-conv-input"
         :value="draft"
@@ -203,6 +205,8 @@ const props = defineProps<{
   timeLocale?: string;
   inputPlaceholder: string;
   inputDisabled?: boolean;
+  /** Lines shown in the field above the text while it is locked: the reason, then the kept-draft state. */
+  inputNotes?: string[];
   /** 输入框的**名称**(稳定),与 inputPlaceholder(提示,随可用性变)分开。
       见 lib/a11y-field-label.ts 的契约:placeholder 在输入后就消失,不是稳定的名称,
       名称不能跟着提示走。 */
@@ -1031,12 +1035,12 @@ watch(closedHost, () => {
 watch(() => [props.closedNote, props.restartLabel], measureClosed);
 onScopeDispose(() => closedResizeObserver?.disconnect());
 watch(() => [inputHeight.value, showInputLength.value, inputOverLimit.value, composerVisible.value,
-  props.attachRetry, props.imageLabels?.retryPolicy, props.inputLimitHint, props.timeLocale], () => {
+  props.attachRetry, props.imageLabels?.retryPolicy, props.inputLimitHint, props.timeLocale, props.inputNotes?.join('\n')], () => {
   const node = scroller();
   const atTail = followingTail && (!node || node.scrollHeight - node.clientHeight - node.scrollTop <= 24);
   // Native fallback is ready immediately; layout measurement replaces it with
   // the exact input, counter and safe-area height once the bridge responds.
-  composerSpace.value = inputHeight.value + 62 + (showInputLength.value ? 36 : 0) + (inputOverLimit.value ? 36 : 0) + (props.attachRetry ? 44 : 0);
+  composerSpace.value = inputHeight.value + 62 + (showInputLength.value ? 36 : 0) + (inputOverLimit.value ? 36 : 0) + (props.attachRetry ? 44 : 0) + (props.inputNotes?.length ? props.inputNotes.length * 20 + 4 : 0);
   composerMeasured.value = false;
   measureComposer(atTail);
   if (atTail && threadVisible.value && !pendingPosition) scrollToEnd();
@@ -1466,6 +1470,7 @@ function onKeyboardActivate(event: KeyboardEvent, action: () => void) {
 .nx-conv-compose-field .nx-conv-send { flex-shrink: 0; }
 .nx-conv-compose-field :deep(textarea:focus-within),
 .nx-conv-compose-field .nx-conv-input:focus-within { outline: none; }
+.nx-conv-input-note { display:flex; flex-direction:column; padding:10px 0 0; margin-bottom:-6px; color:var(--v5-ink-3); font:400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
 .nx-conv-length { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px 8px; padding:0 0 4px; overflow-wrap:break-word; color:var(--v5-ink-3); font-size:var(--ui-type-meta); line-height:var(--ui-type-meta-lh); }
 .nx-conv-length--over { color:var(--v5-danger); }
 /* Transparent host in the composer's place; the tray itself sits 12 from the sides and --nx-tray-bottom from the

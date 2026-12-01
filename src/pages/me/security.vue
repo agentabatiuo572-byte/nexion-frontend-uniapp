@@ -30,14 +30,14 @@
       </view>
 
       <!-- The server refused a security read (R4): the result once, at the top, with 联系客服 as its next step (03 §3.4 无权限);
-           the rows below keep their own short state. -->
-      <view v-if="securityPageDenial" class="mx-4 security-denied" role="status">
+           the rows it blocks below are only disabled and point at it, without saying it again. -->
+      <view v-if="securityPageDenial" id="security-denied-result" class="mx-4 security-denied" role="status">
         <svg class="security-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
         <text class="security-denied__title">{{ securityPageDenial }}</text>
         <NxButton class="security-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
       </view>
       <view v-if="remoteApiEnabled" class="mx-4 security-providers"><ThirdPartyAuth ref="linkedProviders" :key="app.accountKey + ':' + app.accountBindingEpoch" intent="LINK" sheet :disabled="oauthLinkDisabled"
-        :unavailable-reason="oauthOverviewUnavailableReason" @busy="oauthBusy = $event" /></view>
+        :unavailable-reason="oauthOverviewUnavailableReason" :reason-shown-by="securityDenials.overview ? 'security-denied-result' : undefined" @busy="oauthBusy = $event" /></view>
       <view v-if="phoneBound === false" class="mx-4 nx-glass-card" style="padding: var(--v5-space-4); margin-bottom: 16px" role="status">
         <text class="block">{{ t.security.phoneBindingRequired }}</text>
         <view role="button" tabindex="0" style="min-height: 44px; color: var(--v5-brand); display: flex; align-items: center" @click="navTo('/pages/me/phone-binding')"><text class="nx-after-arrow">{{ t.security.phoneBindingTitle }}</text></view>
@@ -76,12 +76,12 @@
         <!-- Refused by policy the row is disabled: icon, title and chevron at 50%, the refusal under the title at full contrast
              (03 §3.1 禁用). -->
         <view class="flex items-center" :class="{ 'active:opacity-90': !phoneRowRefused }" :style="rowStyle" role="button" :tabindex="phoneRowRefused ? -1 : 0"
-          :aria-disabled="phoneRowRefused ? 'true' : 'false'" :aria-expanded="phoneEditing ? 'true' : 'false'" @click="togglePhoneEditing">
+          :aria-disabled="phoneRowRefused ? 'true' : 'false'" :aria-describedby="phoneRowRefused ? 'security-denied-result' : undefined" :aria-expanded="phoneEditing ? 'true' : 'false'" @click="togglePhoneEditing">
           <NxIconTile tone="teal" size="m" :class="{ 'opacity-50': phoneRowRefused }"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg></NxIconTile><view class="flex-1 min-w-0">
             <text class="block" :class="{ 'opacity-50': phoneRowRefused }" :style="rowLabelStyle">{{ t.security.phoneChangeTitle }}</text>
             <text class="block" :style="rowSubStyle">{{ phonePolicy
               ? fmt(t.security.phoneChangeSummary, { days: phonePolicy.windowDays, max: phonePolicy.maxChanges, used: phonePolicy.usedChanges })
-              : securityDenialLabel('phone-policy') || unknownMark(phonePolicyReadFailed) }}</text>
+              : unknownMark(phonePolicyReadFailed || phoneRowRefused) }}</text>
           </view>
           <svg :class="{ 'opacity-50': phoneRowRefused }" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
         </view>
@@ -92,7 +92,7 @@
       <text class="block mx-4 security-section-head" :style="sectionHeadStyle">{{ t.security.sessionsTitle }}</text>
       <view class="nx-glass-card mx-4" :style="[cardStyle, groupGap]">
         <view v-if="remoteApiEnabled && !securityPresentation" class="flex items-center" :style="rowStyle">
-          <text :style="securityDenialLabel('overview') ? deniedValueStyle : unavailableValueStyle">{{ securityDenialLabel('overview') || unknownMark(remoteSecurityReadFailed) }}</text>
+          <text :style="unavailableValueStyle" :aria-describedby="securityDenials.overview ? 'security-denied-result' : undefined">{{ unknownMark(remoteSecurityReadFailed || !!securityDenials.overview) }}</text>
         </view>
         <view v-for="(s, i) in displaySessions" :key="s.id" class="flex items-center" :style="i === 0 ? rowStyle : rowBorderedStyle">
           <NxIconTile :tone="s.current ? 'teal' : 'muted'" size="m">
@@ -137,15 +137,14 @@
 
       <!-- ───── Danger zone ───── -->
       <view class="nx-glass-card mx-4 security-danger" :style="[cardStyle, groupGap]">
-        <!-- Shown disabled whenever openDeletionSheet would refuse: a refused read names its reason under the title at full
-             contrast, a pending request or a command in flight only dims (03 §3.1 禁用, 临时互斥). -->
-        <view class="flex items-center" :class="{ 'active:opacity-90': !deletionRowBlocked }" :style="rowStyle" role="button" :tabindex="deletionRowBlocked ? -1 : 0" :aria-disabled="deletionRowBlocked ? 'true' : 'false'" :aria-describedby="securityDenials.deletion ? 'security-deletion-note' : undefined" @click="openDeletionSheet">
+        <!-- Shown disabled whenever openDeletionSheet would refuse: a refused read points at the result at the top of the page,
+             a pending request or a command in flight only dims (03 §3.1 禁用, 临时互斥). -->
+        <view class="flex items-center" :class="{ 'active:opacity-90': !deletionRowBlocked }" :style="rowStyle" role="button" :tabindex="deletionRowBlocked ? -1 : 0" :aria-disabled="deletionRowBlocked ? 'true' : 'false'" :aria-describedby="securityDenials.overview || securityDenials.deletion ? 'security-denied-result' : undefined" @click="openDeletionSheet">
           <NxIconTile tone="muted" size="m" :class="{ 'opacity-50': deletionRowBlocked }">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>
           </NxIconTile>
           <view class="flex-1 min-w-0">
             <text class="block" :style="dangerLabelStyle" :class="{ 'security-danger-label--pending': deletionPending, 'opacity-50': deletionRowBlocked }">{{ t.security.deleteAccount }}</text>
-            <text v-if="deletionRefusal" class="block" :style="rowSubStyle">{{ deletionRefusal }}</text>
           </view><svg v-if="!deletionPending" :class="{ 'opacity-50': deletionRowBlocked }" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
         </view>
         <!-- A request in progress: what was submitted reads as a row of the card, and withdrawing it is the card's last
@@ -160,7 +159,7 @@
             @click="handleCancelAccountDeletion"><text>{{ t.security.cancelDeletionRequest }}</text></NxButton>
         </view>
       </view>
-      <text id="security-deletion-note" class="block mx-4" :style="footerStyle">{{ securityDenialLabel('deletion') || (remoteApiEnabled && !deletionStatus ? unknownMark(deletionStatusReadFailed) : deletionStatus?.status === 'BLOCKED' ? fmt(t.security.deleteAccountBlocked, { reason: deletionBlockedReason }) : deletionPending ? t.security.deleteAccountPending : t.security.deleteAccountHint) }}</text>
+      <text v-if="!securityDenials.deletion" class="block mx-4" :style="footerStyle">{{ (remoteApiEnabled && !deletionStatus ? unknownMark(deletionStatusReadFailed) : deletionStatus?.status === 'BLOCKED' ? fmt(t.security.deleteAccountBlocked, { reason: deletionBlockedReason }) : deletionPending ? t.security.deleteAccountPending : t.security.deleteAccountHint) }}</text>
     </view>
     <!-- The four input sheets share one structure (03 §3.3, §3.5): every field has a visible label with its error under it,
          ✕ is the close exit, and the footer holds one full-width primary L. -->
@@ -348,10 +347,9 @@ const securityRetryNotBefore = (lane: SecurityRead) => apiClient.readCooldownUnt
 function securityDenialLabel(lane: SecurityRead): string {
   const denial = securityDenials.value[lane];
   if (!denial) return "";
-  // 联系客服 sits once at the top of the page (securityPageDenial), so the unknown refusal does not repeat it.
+  // Shown once, at the top of the page (securityPageDenial) beside 联系客服, so it is the short sentence (no 请联系客服).
   if (denial === "unknown") return t.value.rewards.readDeniedShort;
-  if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
-  return t.value.geoPolicy[denial];
+  return t.value.geoPolicyShort[denial];
 }
 const securityPageDenial = computed(() => securityDenialLabel("overview") || securityDenialLabel("deletion") || securityDenialLabel("phone-policy"));
 const securityReadsInFlight = new Map<SecurityRead, Promise<boolean>>();
@@ -1685,8 +1683,6 @@ function openDeletionSheet() {
 // Display only: the rows show the guards of togglePhoneEditing and openDeletionSheet above.
 const phoneRowRefused = computed(() => !!securityDenials.value["phone-policy"]);
 const deletionRowBlocked = computed(() => securityBusy.value || deletionPending.value || !!securityDenials.value.overview || !!securityDenials.value.deletion);
-// A refused deletion read is already named in the footer under the card; only an overview refusal needs its reason in the row.
-const deletionRefusal = computed(() => securityDenials.value.deletion ? "" : securityDenialLabel("overview"));
 watch(twoFactorEnabled, (value) => { if (value === requestedTwoFactor.value) twoFactorSheetOpen.value = false; });
 
 // ── styles ──
@@ -1770,16 +1766,6 @@ const unavailableValueStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontSize: "15px",
   color: "var(--v5-ink-4)",
-};
-// A refusal in a row's value slot is information: 辅助说明 in auxiliary ink, not the disabled ink-4 (01 §1.1.1, 10.1).
-const deniedValueStyle: CSSProperties = {
-  marginLeft: "auto",
-  paddingLeft: "12px",
-  textAlign: "right",
-  fontFamily: "var(--font-v5)",
-  fontSize: "var(--ui-type-description)",
-  lineHeight: "var(--ui-type-description-lh)",
-  color: "var(--v5-ink-3)",
 };
 // Section title role (03 §3.9, 10.1); its tracking is in .security-section-head (01 §1.2).
 const sectionHeadStyle: CSSProperties = {

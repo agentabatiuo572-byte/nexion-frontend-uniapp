@@ -10,7 +10,7 @@
   <AppChassis active="me">
     <template #pageFixed="{ top }">
     <scroll-view :key="nativeScrollSurface.key" class="risk-scroll-surface" :class="{ 'risk-scroll-surface--scrolled': scrollTop > 12 }" scroll-y :show-scrollbar="false" :scroll-top="scrollTop" :onScroll="nativeScrollSurface.events.scroll" :onScrolltolower="nativeScrollSurface.events.scrolltolower">
-    <view :style="{ paddingTop: top + 'px', paddingBottom: '40px' }">
+    <view :style="{ paddingTop: top + 'px', paddingBottom: riskBarVisible ? (riskTrayNote ? 'calc(112px + var(--nx-tray-bottom) + 16px)' : 'calc(48px + var(--nx-tray-bottom) + 16px)') : '40px' }">
       <SubPageHeader :back="returnTo" />
 
       <!-- Hero -->
@@ -32,7 +32,7 @@
         <!-- The read result, neutral (01 §1.1.1: status colours only with a status): a 辅助说明 line, its reload, and after a
              refusal 联系客服 as the next step (03 §3.4 无权限). -->
         <view v-else-if="loadError" :style="failStyle">
-          <text class="block" :style="failTextStyle">{{ risk.readDenial === 'unknown' ? t.rewards.readDeniedShort : loadError }}</text>
+          <text class="block" :style="failTextStyle">{{ risk.readDenial ? (risk.readDenial === 'unknown' ? t.rewards.readDeniedShort : t.geoPolicyShort[risk.readDenial]) : loadError }}</text>
           <NxButton v-if="risk.readDenial" class="risk-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
           <!-- The read blocks confirming, so its reload stays in place (03 §3.5.2 保留就地入口) as the shared text button (03 §3.1, 10.2
                13/18 500): busy while it reads; inside the 429 window dimmed with the reason under it (PLAN R5). -->
@@ -69,12 +69,6 @@
       -->
       <view ref="sentinelRef" class="mx-4" style="height: 1px; margin-top: 12px" />
 
-      <!-- Scroll hint -->
-      <view v-if="disclosure?.acknowledgmentToken && !scrolledToBottom && !accepted" class="mx-4 flex items-center" :style="hintStyle">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 8px"><path d="M12 5v14" /><path d="m19 12-7 7-7-7" /></svg>
-        <text id="risk-scroll-hint" :style="hintTextStyle">{{ w.scrollHint }}</text>
-      </view>
-
       <!-- Acknowledge -->
       <view v-if="disclosure?.acknowledgmentToken || accepted" class="mx-4" :style="ackCardStyle">
         <!-- 反馈走 scale:同 P-058,inline style 里已有 opacity(未读完时 0.55),写 opacity 反馈会被压掉 -->
@@ -96,18 +90,18 @@
           <text id="risk-check-label" :style="checkLabelStyle" style="flex: 1">{{ w.checkboxLabel }}</text>
         </view>
 
-        <!-- The shared primary L at full width (03 §3.1): disabled at 50% until it can be used; the tick box right above it and
-             the reading countdown in its label say why (03 §3.3). A failure is one neutral auxiliary line under it (03 §3.1 禁用). -->
-        <NxButton v-if="accepted" class="risk-accept" variant="primary" size="large" :label="w.alreadyAcceptedCta" disabled>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
-          <text>{{ w.alreadyAcceptedCta }}</text>
-        </NxButton>
-        <NxButton v-else class="risk-accept" variant="primary" size="large" :label="readingSecondsRemaining > 0 ? fmt(w.minimumReadingWait, { n: readingSecondsRemaining }) : w.acceptCta" :disabled="!canAccept" :aria-describedby="acceptReasonId" @click="onAccept" />
-        <text v-if="risk.error && disclosure && !accepted" id="risk-accept-note" class="block text-center" :style="ackNoteStyle" role="alert">{{ risk.readRetryable ? w.loadErrorRegion : w.acknowledgmentError }}</text>
         <text class="block text-center" :style="disclaimerStyle">{{ w.disclaimer }}</text>
       </view>
     </view>
     </scroll-view>
+    <!-- 确认 is the page's main action, in the bottom bar (04 §4.0). Disabled until it can be used, with what it waits for above
+         it in the bar (03 §3.1 底部操作栏): a failure, else reading to the end. The tick box sits right above the bar at the end
+         of the text and names itself; the reading countdown is in the label. Once accepted the hero says 已确认 and there is
+         nothing left to do, so the bar goes. -->
+    <view v-if="riskBarVisible" class="risk-bar nx-glass-bar">
+      <text v-if="riskTrayNote" :id="riskTrayNote.id" class="nx-tray-note" :role="riskTrayNote.id === 'risk-accept-note' ? 'alert' : 'status'">{{ riskTrayNote.text }}</text>
+      <NxButton class="risk-accept" variant="primary" size="large" :label="readingSecondsRemaining > 0 ? fmt(w.minimumReadingWait, { n: readingSecondsRemaining }) : w.acceptCta" :disabled="!canAccept" :aria-describedby="acceptReasonId" @click="onAccept" />
+    </view>
     </template>
   </AppChassis>
 </template>
@@ -464,18 +458,14 @@ const selectedBlockStyle: CSSProperties = {
   fontSize: "12px",
   color: "var(--v5-brand-2)",
 };
-const hintStyle: CSSProperties = {
-  marginTop: "12px",
-  borderRadius: "12px",
-  background: "color-mix(in srgb, var(--v5-warning) 8%, transparent)",
-  padding: "12px",
-};
-const hintTextStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-warning)" };
-// Read results and the line under the accept button are neutral 辅助说明 text (10.1; 01 §1.1.1), as on the terms page.
+// Read results are neutral 辅助说明 text (10.1; 01 §1.1.1), as on the terms page.
 const failStyle: CSSProperties = { marginTop: "12px" };
 const failTextStyle: CSSProperties = { fontSize: "var(--ui-type-description)", lineHeight: "var(--ui-type-description-lh)", fontWeight: 400, color: "var(--v5-ink-3)" };
-const ackNoteStyle: CSSProperties = { ...failTextStyle, marginTop: "4px" };
-// What the disabled 确认 is waiting for, for screen readers: the failure under it, else the scroll hint or the tick box above it.
+const riskBarVisible = computed(() => !!disclosure.value?.acknowledgmentToken && !accepted.value);
+const riskTrayNote = computed(() => risk.error && disclosure.value
+  ? { id: "risk-accept-note", text: risk.readRetryable ? w.value.loadErrorRegion : w.value.acknowledgmentError }
+  : !scrolledToBottom.value ? { id: "risk-scroll-hint", text: w.value.scrollHint } : null);
+// What the disabled 确认 is waiting for, for screen readers: the failure or the scroll hint in the bar, else the tick box above it.
 const acceptReasonId = computed(() => risk.error && disclosure.value ? "risk-accept-note"
   : canAccept.value ? undefined : !scrolledToBottom.value && disclosure.value?.acknowledgmentToken ? "risk-scroll-hint" : !checked.value ? "risk-check-label" : undefined);
 // Acknowledgment gate — de-carded onto the page floor; a hairline opens the
@@ -494,14 +484,18 @@ const checkboxStyle = computed<CSSProperties>(() => ({
   border: checked.value || accepted.value ? "1px solid var(--v5-brand)" : "1px solid var(--v5-border-strong)",
 }));
 const checkLabelStyle: CSSProperties = { fontSize: "var(--ui-type-long-form)", color: "var(--v5-ink-2)", lineHeight: "var(--ui-type-long-form-lh)" };
-const disclaimerStyle: CSSProperties = { marginTop: "8px", fontSize: "12px", color: "var(--v5-ink-4)", lineHeight: 1.375 };
+// A consequence the user reads, so auxiliary ink in the note role, not the disabled ink-4 (01 §1.1.1; 10.1 注释).
+const disclaimerStyle: CSSProperties = { marginTop: "8px", fontSize: "var(--ui-type-note)", lineHeight: "var(--ui-type-note-lh)", color: "var(--v5-ink-3)" };
 
 
 </script>
 
 <style scoped>
 .risk-reload.risk-reload { display: flex; width: fit-content; margin: 8px 0 0 auto; }
-.risk-accept { display: flex; width: 100%; margin-top: 16px; }
+/* Bottom bar (04 §4.0): the page sets only position and layout; form and skin come from the shared .nx-glass-bar rules. */
+.risk-bar { position: absolute; z-index: 36; display: flex; flex-wrap: wrap; }
+.risk-bar > * { flex: 1; }
+.risk-bar > .nx-tray-note { flex: 1 1 100%; }
 .risk-support { margin-top: 8px; }
 .risk-reload-note { display: block; margin-top: 4px; text-align: right; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 .risk-scroll-surface { position:absolute;inset:0;width:100%;height:100%; }

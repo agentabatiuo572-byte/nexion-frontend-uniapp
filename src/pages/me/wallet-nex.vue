@@ -103,7 +103,9 @@
               <text class="nx-after-chevron" style="white-space: nowrap">{{ t.nexWallet.activity.viewAll }}</text>
             </view>
           </view>
-          <view v-if="remoteApiEnabled && summaryForDisplay == null" :style="activityEmptyStyle" role="status" :aria-busy="bills.summaryStatus === 'loading'"><text>{{ bills.summaryDenied ? t.rewards.readDenied : bills.summaryStatus === 'error' ? '—' : t.wallet.loadingTransactions }}</text></view>
+          <!-- A refused summary is a result in the card with its next step (03 §3.4 无权限), as on 我的奖励: icon, the short line, 联系客服 ›. -->
+          <view v-if="remoteApiEnabled && summaryForDisplay == null && bills.summaryDenied" class="nex-activity-denied" role="status"><svg class="nex-activity-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text class="nex-activity-denied__text">{{ t.rewards.readDeniedShort }}</text><NxButton class="nex-activity-denied__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view>
+          <view v-else-if="remoteApiEnabled && summaryForDisplay == null" :style="activityEmptyStyle" role="status" :aria-busy="bills.summaryStatus === 'loading'"><text>{{ bills.summaryStatus === 'error' ? '—' : t.wallet.loadingTransactions }}</text></view>
           <EmptyState v-else-if="activity.length === 0" kind="empty-list" :title="t.empty.listTitle" :desc="t.empty.listDesc" compact />
           <view v-else :style="activityListStyle">
             <view v-for="(a, i) in activity" :key="a.id" class="flex items-center" :style="activityRowStyle(i)">
@@ -146,6 +148,7 @@ import { onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import EmptyState from "@/components/empty-state.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NexSparkline from "@/components/me/nex-sparkline.vue";
@@ -446,7 +449,7 @@ const viewAllStyle: CSSProperties = {
   fontWeight: "var(--ui-type-text-link-weight)" as CSSProperties["fontWeight"],
   color: "var(--v5-ink-3)",
 };
-const activityEmptyStyle: CSSProperties = { padding: "24px 2px", textAlign: "center", fontSize: "12px", color: "var(--v5-ink-3)" };
+const activityEmptyStyle: CSSProperties = { padding: "24px 2px", textAlign: "center", fontSize: "var(--ui-type-description)", lineHeight: "var(--ui-type-description-lh)", color: "var(--v5-ink-3)" };
 function activityRowStyle(i: number): CSSProperties {
   return {
     gap: "12px",
@@ -491,4 +494,9 @@ const activityUsdStyle: CSSProperties = {
    4px under the section title. */
 .nex-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .nex-retained__icon { flex: none; margin-top: 2px; }
+/* A refused summary in the activity card (R4): warning icon, the short line in main ink (辅助说明 role), 联系客服 › on the right. */
+.nex-activity-denied { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 44px; padding: 12px 2px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.nex-activity-denied__icon { flex: none; }
+.nex-activity-denied__text { flex: 1 1 120px; min-width: 0; color: var(--v5-ink); }
+.nex-activity-denied__support { flex: none; margin-left: auto; }
 </style>

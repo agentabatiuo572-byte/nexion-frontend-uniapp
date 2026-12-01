@@ -417,6 +417,13 @@ export const en = {
   // declared in the geo-policy-error module — this namespace IS the GeoPolicyCopy
   // argument, so renaming or dropping a key breaks every call site of
   // geoPolicyUserMessage().
+  // 句子旁已有「联系客服」入口时用的短句(不再写「请联系客服」)。
+  geoPolicyShort: {
+    blocked: "Not available in this region",
+    limited: "Some features aren't available in this region",
+    endpoint: "This feature isn't available in this region",
+    unavailable: "The current region could not be confirmed",
+  },
   geoPolicy: {
     blocked: "Service is currently unavailable in this region. Contact support.",
     limited: "Some features are currently unavailable in this region. Contact support.",
@@ -3118,6 +3125,8 @@ autoDetect: "auto-detect coming soon",
     newBadge: "New",
     // Chat
     inputPlaceholder: "Type a message…",
+    replyPaused: "Can't send right now; this resumes automatically",
+    draftKept: "Your draft is kept",
     agentTyping: "typing…",
     sessionEnded: "Session ended",
     serverIdleClosed: "Conversation ended automatically after {n} minutes of inactivity. A new conversation can be started.",
@@ -5983,8 +5992,8 @@ openSeaErrorPool: {
     courseOffline: "Connect to a trusted network to view this course",
     courseUnavailable: "This course can't be loaded right now",
     courseStartConfirming: "Course content is loaded and its start record is being confirmed. Answers and rewards are unavailable for now.",
-    courseStartUnconfirmed: "Course content loaded; the start record is unconfirmed. Reload before submitting answers or claiming rewards.",
-    courseStartNetwork: "A network error prevented confirmation that the course started. Retry; you can read the lesson, but answers and rewards remain unavailable.",
+    courseStartUnconfirmed: "The course start is not confirmed yet. Answers and rewards are unavailable for now.",
+    courseStartNetwork: "A network error kept the course start from being confirmed. You can read the lesson; answers and rewards are unavailable for now.",
     submitQuiz: "Submit quiz",
     answerAllFirst: "Answer every question before submitting.",
     completeCourse: "Complete course",
@@ -5996,9 +6005,9 @@ openSeaErrorPool: {
     rewardNotGranted: "Reward not granted yet",
     rewardNone: "This course has no UVT reward",
     pendingSubmission: "Your last submission is not confirmed. Answers are locked; submitting again will continue confirming these answers.",
-    submissionResultUnknown: "The last result is still unknown. The original attempt is preserved to prevent duplicate counting; tap here to refresh.",
-    courseUpdated: "This course was updated. Reload it before answering again.",
-    submitUnconfirmed: "The submission result is not confirmed. Check the latest course progress and reward records before retrying.",
+    submissionResultUnknown: "The last result is still unknown. The original attempt is kept and won't be counted twice.",
+    courseUpdated: "This course was updated",
+    submitUnconfirmed: "The submission result is not confirmed",
   },
 
 phonePolicy: {

@@ -40,7 +40,11 @@
           </ToggleRow>
         </view>
         <!-- Until the server answers, the switches show "—"; one line under the card says why, so the card itself never moves (03 §3.4). -->
-        <text v-if="notifSwitchesUnwritable" class="block mx-1 pref-notif-status" role="status" aria-live="polite">{{ notificationStatus }}</text>
+        <!-- A refusal is the short result with its next step, 联系客服 (03 §3.4 无权限; 03 §3.9 文字链接). -->
+        <view v-if="notifSwitchesUnwritable" class="mx-1 pref-notif-status-row">
+          <text class="pref-notif-status" role="status" aria-live="polite">{{ notificationStatus }}</text>
+          <NxButton v-if="prefs.readDenied" class="pref-notif-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </view>
         <text class="block mx-1" :style="footerStyle">{{ w.notifFooter }}</text>
       </view>
     </view>
@@ -48,6 +52,7 @@
 </template>
 
 <script setup lang="ts">
+import NxButton from "@/components/ui/nx-button.vue";
 import { computed, onUnmounted, watch, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
@@ -59,6 +64,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { navTo } from "@/lib/route";
 import { isMandatoryNotifKind, usePreferences, type NotifKind } from "@/store/preferences";
 import { toast } from "@/store/ui";
 
@@ -68,8 +74,7 @@ const prefs = usePreferences();
 const notifSwitchesUnwritable = computed(() => remoteApiEnabled && (!prefs.remoteReady || prefs.readDenied));
 const notificationStatus = computed(() => {
   if (prefs.readDenied) {
-    if (prefs.readDenial === "unavailable") return t.value.bankBinding.regionUnavailable;
-    return prefs.readDenial ? t.value.geoPolicy[prefs.readDenial] : t.value.rewards.readDenied;
+    return prefs.readDenial ? t.value.geoPolicyShort[prefs.readDenial] : t.value.rewards.readDeniedShort;
   }
   return prefs.readError ? w.value.notifUnavailable : w.value.loading;
 });
@@ -161,5 +166,7 @@ const footerStyle: CSSProperties = {
 /* Section titles: -0.01em for 17px Latin titles, none for Chinese (01 §1.2); a class, since an inline style cannot follow :lang. */
 .pref-heading { letter-spacing: -0.01em; }
 .pref-heading:lang(zh) { letter-spacing: 0; }
-.pref-notif-status { margin-top: var(--v5-space-2); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); }
+.pref-notif-status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; margin-top: var(--v5-space-2); }
+.pref-notif-support { flex: none; margin-left: auto; }
+.pref-notif-status { flex: 1 1 160px; min-width: 0; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); }
 </style>

@@ -12,7 +12,7 @@
     <SubPageHeader :back="returnTo" :back-action="goBack" :title="t.terms.navTitle" plain design
       class="tos-header" :class="{ 'tos-header--blocked': exitBlocked }" role="group" :aria-disabled="exitBlocked" />
 
-    <view class="tos-wrap">
+    <view class="tos-wrap" :class="{ 'tos-wrap--bar': !loadError && loaded }">
       <!-- Hero. Before the remote terms arrive there is none: the box below says loading or the failure once (01 §1.1.1). -->
       <view v-if="serverTerms" class="tos-hero">
         <text class="tos-eyebrow">{{ `${effectiveDate} · ${serverTerms.version}` }}</text>
@@ -56,7 +56,7 @@
       <!-- No terms on screen (03 §3.4 整页): one centred result. A refusal's next step is 联系客服 (03 §3.4 无权限); a failed read
            gets the page's one 重新加载, busy while it reads and dimmed with the reason under it in the 429 window (03 §3.1, §3.5.2). -->
       <view v-if="loadError && (termsDenied || loadErrorKey === 'loadFailed')" role="alert">
-        <EmptyState kind="recoverable-error" page :title="termsDenied === 'unknown' ? t.rewards.readDeniedShort : loadError" :cta-label="t.ui.reload" :cta-busy="loadingTerms" :cta-disabled="termsCoolingDown" :cta-note="termsCoolingDown && !termsDenied ? t.ui.refreshFailed : undefined" @cta="retryTerms()">
+        <EmptyState kind="recoverable-error" page :title="termsDenied ? (termsDenied === 'unknown' ? t.rewards.readDeniedShort : t.geoPolicyShort[termsDenied]) : loadError" :cta-label="t.ui.reload" :cta-busy="loadingTerms" :cta-disabled="termsCoolingDown" :cta-note="termsCoolingDown && !termsDenied ? t.ui.refreshFailed : undefined" @cta="retryTerms()">
           <!-- A refusal keeps its 重新加载 (it reads again) and adds its next step (03 §3.4 无权限). -->
           <NxButton v-if="termsDenied" class="tos-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
         </EmptyState>
@@ -85,9 +85,12 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand-2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6" /></svg>
       </view>
 
-      <!-- Acknowledge & return: the shared primary L at full width (03 §3.1). While a language version blocks leaving, it is
-           disabled and its description points at the language panel that says why (03 §3.1 禁用). -->
-      <NxButton v-if="!loadError && loaded" class="tos-cta" variant="primary" size="large" data-system-chrome-primary :label="t.terms.gotIt" :disabled="exitBlocked" :aria-describedby="exitBlocked ? 'tos-language-hint' : undefined" @click="confirmTerms" />
+    </view>
+    <!-- Acknowledge & return is the page's main action, in the bottom bar (04 §4.0): the shared primary L as the lone floating
+         button. While a language version blocks leaving, it is disabled and its description points at the language panel
+         that says why (03 §3.1 禁用). -->
+    <view v-if="!loadError && loaded" class="tos-bar nx-glass-bar">
+      <NxButton class="tos-cta" variant="primary" size="large" data-system-chrome-primary :label="t.terms.gotIt" :disabled="exitBlocked" :aria-describedby="exitBlocked ? 'tos-language-hint' : undefined" @click="confirmTerms" />
     </view>
     <ToastHost />
   </StandalonePageShell>
@@ -523,6 +526,10 @@ function confirmTerms(event?: Event) {
   color: var(--v5-ink-4);
   text-align: center;
 }
-.tos-cta { display: flex; width: 100%; margin-top: 20px; }
+/* Bottom bar (04 §4.0): the page sets only position; form and skin come from the shared .nx-glass-bar rules. The text
+   scrolls under it with room for the floating button (48 + its bottom offset + 16). */
+.tos-bar { position: fixed; z-index: 40; display: flex; }
+.tos-bar > .tos-cta { flex: 1; }
+.tos-wrap.tos-wrap--bar { padding-bottom: calc(48px + var(--nx-tray-bottom) + 16px + var(--nx-overlay-safe-bottom)); }
 .tos-support { margin-top: 8px; }
 </style>

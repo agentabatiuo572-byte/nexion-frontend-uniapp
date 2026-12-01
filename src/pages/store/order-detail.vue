@@ -32,7 +32,10 @@
       <EmptyState v-else-if="remoteOrderError && !resultOrder" kind="recoverable-error" page title-id="order-detail-result"
         :title="detailDenialMessage || t.orders.loadFailed" :cta-label="t.ui.reload"
         :cta-busy="remoteOrderRefreshing" :cta-disabled="detailReloadCooling" :cta-note="detailReloadCooling && !detailDenialMessage ? t.ui.refreshFailed : undefined"
-        @cta="reloadDetail" />
+        @cta="reloadDetail">
+        <!-- A refusal keeps its 重新加载 (it reads again) and adds its next step, so its line is the short one (03 §3.4 无权限). -->
+        <NxButton v-if="detailDenialMessage" class="order-detail-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+      </EmptyState>
 
       <view v-if="showRemoteOrderLoading" class="text-center" role="status" aria-live="polite" style="padding: 20px">
         <text class="block" style="font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3)">{{ t.orders.refreshing }}</text>
@@ -706,7 +709,7 @@ const originalPaymentDenialText = computed(() => {
 });
 const detailDenialMessage = computed(() => {
   const cause = remoteOrderDenied.value;
-  return cause ? geoPolicyUserMessage(cause, t.value.geoPolicy) || t.value.rewards.readDenied : "";
+  return cause ? geoPolicyUserMessage(cause, t.value.geoPolicyShort) || t.value.rewards.readDeniedShort : "";
 });
 // Wallet and voucher receipts give the exact debit, including a valid zero for vouchers.
 const deniedReceipt = computed(() => {
@@ -1764,6 +1767,7 @@ const sectionLabelStyle: CSSProperties = {
 .order-denied-paid__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 24px; margin-top: 24px; }
 .order-summary__settled { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--v5-brand-soft); color: var(--v5-ink); font: 400 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
 .order-summary__divider { height: 1px; margin: 8px 0; background: var(--v5-border); }
+.order-detail-support { margin-top: 8px; }
 </style>
 
 <style scoped>

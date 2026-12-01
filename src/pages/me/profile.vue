@@ -378,7 +378,8 @@ const avatarWriteDisabled = computed(() => avatarDenied.value
   || (!!avatarWriteBlockReason.value && !(avatarWriteBlockReason.value === "loading" && !!profile.profileSnapshot)));
 const saveWriteBlocked = computed(() => dirty.value && (profileEditDenied.value || !!profileWaitReason.value));
 const saveTrayNote = computed(() => saveWriteBlocked.value
-  ? (profileEditDenied.value ? t.value.rewards.readDenied : profileWaitReason.value) : saveFeedback.value);
+  // The refusal's 联系客服 is in the result beside the nickname, so the tray says only the short reason for 保存 (03 §3.1 底部操作栏).
+  ? (profileEditDenied.value ? t.value.rewards.readDeniedShort : profileWaitReason.value) : saveFeedback.value);
 
 const profileEditDenied = computed(() => remoteApiEnabled && (profile.profileDenied || profile.candidatesDenied));
 const avatarDenied = computed(() => remoteApiEnabled && profile.profileDenied);

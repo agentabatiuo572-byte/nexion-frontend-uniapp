@@ -56,6 +56,7 @@
 	      :input-placeholder="inputPlaceholder"
 	      :input-label="inputLabel"
 	      :input-disabled="humanReplyReadBlock !== null || !supportSessionReady || (!cid && !startType)"
+	      :input-notes="inputNotes"
 	      :send-label="t.conversations.send"
       :status-labels="t.conversations.delivery"
       :send-success-revision="sendSuccessRevision"
@@ -918,7 +919,8 @@ const humanPresence = computed(() => {
   };
 });
 const headerRole = computed(() => {
-  if (humanReadDenialMessage.value) return humanReadDenialMessage.value;
+  // A refusal is said once, by the locked input (inputNotes); the capsule keeps only the name (05 §5.1).
+  if (humanReadDenial.value) return "";
   if (humanDetailInterrupted.value && awaitingHumanDetail.value) return t.value.conversations.loadError;
   if (!supportSessionReady.value || awaitingHumanDetail.value) return t.value.conversations.connecting;
   if (advisorApplies.value && convStore.advisorError) return "";
@@ -966,12 +968,34 @@ const dotStyle = computed<CSSProperties>(() =>
 const inputPlaceholder = computed(() => t.value.conversations.inputPlaceholder);
 const inputLabel = computed(() => t.value.conversations.inputPlaceholder);
 const emptyHint = computed(() => {
-  if (humanReadDenialMessage.value) return humanReadDenialMessage.value;
+  if (humanReadDenial.value) return "";
   if (advisorApplies.value && convStore.advisorError) return "";
   if (!supportSessionReady.value || awaitingHumanDetail.value) return t.value.conversations.connecting;
   if (waitingForAgent.value) return t.value.conversations.image.unassignedHint;
   return humanType.value === "advisor" ? t.value.conversations.listEmptyAdvisor : t.value.conversations.listEmptySupport;
 });
+
+// Why replying is locked, in the input itself (03 §3.1 禁用 + 原因): a refusal says the refusal, a failed or rate-limited read
+// says it resumes on its own (both recover automatically, see useAutoRecovery below), and a kept draft says so on a second
+// line. A read still loading only locks the input for that moment, with no line (03 §3.1 临时互斥).
+const inputNotes = computed(() => {
+  const block = humanReplyReadBlock.value;
+  if (!block || block.kind === "loading") return [];
+  const reason = block.kind === "denied" ? humanReadDenialMessage.value : t.value.conversations.replyPaused;
+  return draftText.value.trim() ? [reason, t.value.conversations.draftKept] : [reason];
+});
+// A refusal disables the input under the user's caret: focus that sat in the composer (or fell to the page root) moves to
+// the line that says why instead of being lost (03 §3.5), as on the notifications and service lists.
+watch(humanReadDenial, (denial, was) => {
+  if (!denial || was || typeof document === "undefined") return;
+  const focused = document.activeElement;
+  if (focused !== document.body && !(focused instanceof HTMLElement && focused.closest(".nx-conv-composer"))) return;
+  void nextTick(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== focused && !(active instanceof HTMLElement && active.closest(".nx-conv-composer"))) return;
+    document.getElementById("nx-conv-input-note")?.focus({ preventScroll: true });
+  });
+}, { flush: "sync" });
 
 // Keep the latest outgoing receipt and explicitly supplied incoming receipts.
 // An incoming read status is this user's server-acknowledged read, never inferred.
