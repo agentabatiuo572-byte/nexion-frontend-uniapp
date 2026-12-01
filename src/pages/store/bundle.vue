@@ -38,9 +38,9 @@
         <view class="bundle-skeleton__bar" />
         <view class="bundle-skeleton__grid"><view class="bundle-skeleton__tile" /><view class="bundle-skeleton__tile" /></view>
       </view>
-      <!-- The page's one 重新加载 (03 §3.4, §3.5.2): busy while the reload runs; inside the catalog's 429 window it is dimmed with the
-           reason under it (03 §3.1 禁用, PLAN R5). -->
-      <EmptyState v-else-if="!hasCatalog && catalogStatus === 'error'" kind="recoverable-error" page :title="t.store.catalogErrorTitle" :desc="t.store.catalogErrorBody" :cta-label="t.ui.reload" :cta-busy="catalogReloading" :cta-disabled="catalogReloadCooling && !catalogReloading" :cta-note="catalogReloadCooling && !catalogReloading ? t.ui.refreshFailed : undefined" @cta="retryCatalog" />
+      <!-- The page's one result and 重新加载 (03 §3.4, §3.5.2): the title is the one sentence, no desc. Busy while the reload runs;
+           inside the catalog's 429 window it is dimmed with the reason under it (03 §3.1 禁用, PLAN R5). -->
+      <EmptyState v-else-if="!hasCatalog && catalogStatus === 'error'" kind="recoverable-error" page :title="t.store.catalogErrorTitle" :cta-label="t.ui.reload" :cta-busy="catalogReloading" :cta-disabled="catalogReloadCooling && !catalogReloading" :cta-note="catalogReloadCooling && !catalogReloading ? t.ui.refreshFailed : undefined" @cta="retryCatalog" />
       <template v-else>
 
       <!-- Legacy receipt rewrite: the user's own submitted action, so it keeps its in-place retry, a text button (03 §3.5.2, 10.2). -->

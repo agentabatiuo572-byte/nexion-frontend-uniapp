@@ -711,7 +711,7 @@ export const fil: Messages = {
     skip: "Laktawan",
   },
   terms: {
-    loadFailed: "Hindi ma-load ang terms. Suriin ang koneksyon at subukan ulit.",
+    loadFailed: "Hindi ma-load ang terms sa ngayon",
     languageSyncFailed: "Hindi namin makumpirma ang wika ng account mo. Subukan ulit bago kumpirmahin ang terms.",
     sessionChanged: "Nagbago ang session mo. Buksan ulit ang terms bago kumpirmahin.",
     runChanged: "Luma na ang terms na ito. I-reload at subukan ulit.",
@@ -1810,7 +1810,7 @@ export const fil: Messages = {
     sectionSelected: "Napili ang seksyon {n}",
     reloadRegionCta: "I-reload ang disclosure para sa rehiyon mo",
     publicationUnavailable: "Pansamantalang hindi available ang paalala sa panganib para sa rehiyon mo. Bumalik ulit mamaya. Hindi ka makakapagkumpirma hangga't hindi ito na-load.",
-    loadErrorRegion: "Hindi available ang paalala sa panganib para sa rehiyon mo; suriin ang koneksyon at subukan ulit. Walang makukumpirma hangga't hindi ito na-load.",
+    loadErrorRegion: "Hindi ma-load sa ngayon ang paalala sa panganib para sa rehiyon mo. Walang makukumpirma hangga't hindi ito na-load.",
     jurisdictionUnmapped: "Walang available na paalala sa panganib para sa rehiyon ng account mo, kaya hindi magbabago ang resulta kahit subukan ulit. Makipag-ugnayan sa support para ma-verify ang impormasyon ng rehiyon mo.",
   },
   milestones: {
@@ -3944,7 +3944,7 @@ export const fil: Messages = {
     deleteConfirmBody: "Hindi na makakatanggap ng event notification ang endpoint na ito. Hindi na ito maibabalik.",
     rotateConfirmTitle: "I-rotate ang webhook secret?",
     rotateConfirmBody: "Mawawalan agad ng bisa ang lumang secret. I-save ang bagong secret at i-update ang signature verification sa receiver mo.",
-    deliveryFailureRedacted: "Nabigo ang delivery. Suriin ang configuration ng endpoint.",
+    deliveryFailure: { TIMEOUT: "Nag-time out ang request", HTTP: "Nagbalik ng error ang endpoint", URL_NOT_ALLOWED: "Hindi suportado ang URL ng endpoint", ENDPOINT_DISABLED: "Naka-disable ang endpoint", generic: "Nabigo ang delivery" },
     keyStatus: { ACTIVE: "Aktibo", REVOKED: "Binawi" },
     deliveryStatus: { NOT_DELIVERED: "Hindi pa naipadala", PENDING: "Naghihintay", DELIVERING: "Ipinapadala", RETRYING: "Sinusubukan ulit", SUCCEEDED: "Naipadala", DEAD: "Nabigo" },
     title: "Hub ng developer",

@@ -13,16 +13,13 @@
       class="tos-header" :class="{ 'tos-header--blocked': exitBlocked }" role="group" :aria-disabled="exitBlocked" />
 
     <view class="tos-wrap">
-      <!-- Hero -->
-      <view v-if="remoteApiEnabled && !serverTerms" class="tos-hero">
-        <text class="tos-eyebrow">{{ loadError ?? t.terms.loading }}</text>
-      </view>
-      <view v-else-if="serverTerms" class="tos-hero">
+      <!-- Hero. Before the remote terms arrive there is none: the box below says loading or the failure once (01 §1.1.1). -->
+      <view v-if="serverTerms" class="tos-hero">
         <text class="tos-eyebrow">{{ `${effectiveDate} · ${serverTerms.version}` }}</text>
         <text class="tos-title">{{ platformDisplayText(serverTerms.title) }}</text>
         <text class="tos-sub">{{ platformDisplayText(serverTerms.summary) }}</text>
       </view>
-      <view v-else class="tos-hero">
+      <view v-else-if="!remoteApiEnabled" class="tos-hero">
         <text class="tos-eyebrow">{{ t.terms.effectiveLabel }}</text>
         <text class="tos-title">{{ t.terms.heroTitle }}</text>
         <text class="tos-sub">{{ t.terms.heroSubtitle }}</text>
@@ -59,7 +56,7 @@
       <view v-if="loadError" class="tos-fail" role="alert">
         <text class="tos-fail__message">{{ loadError }}</text>
         <!-- Inside the 429 window 重试 is dimmed and the reason sits under it (03 §3.1 禁用, PLAN R5). -->
-        <NxButton class="tos-fail__retry" variant="text" size="small" :label="t.ui.retry" :busy="loadingTerms" :disabled="termsCoolingDown" :aria-describedby="termsCoolingDown && !loadingTerms ? 'tos-retry-note' : undefined" @click="retryTerms()" />
+        <NxButton class="tos-fail__retry" variant="text" size="small" :label="loadErrorKey === 'loadFailed' ? t.ui.reload : t.ui.retry" :busy="loadingTerms" :disabled="termsCoolingDown" :aria-describedby="termsCoolingDown && !loadingTerms ? 'tos-retry-note' : undefined" @click="retryTerms()" />
         <text v-if="termsCoolingDown && !loadingTerms" id="tos-retry-note" class="tos-fail__note">{{ t.ui.refreshFailed }}</text>
       </view>
       <view v-else-if="loaded" class="tos-sections">

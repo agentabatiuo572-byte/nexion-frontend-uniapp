@@ -66,15 +66,17 @@
 
 
       <view v-if="phoneBound === true" class="nx-glass-card mx-4 security-phone" :style="[cardStyle, groupGap]">
-        <view class="flex items-center active:opacity-90" :style="rowStyle" role="button" tabindex="0"
-          :aria-expanded="phoneEditing ? 'true' : 'false'" @click="togglePhoneEditing">
-          <NxIconTile tone="teal" size="m"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg></NxIconTile><view class="flex-1 min-w-0">
-            <text class="block" :style="rowLabelStyle">{{ t.security.phoneChangeTitle }}</text>
+        <!-- Refused by policy the row is disabled: icon, title and chevron at 50%, the refusal under the title at full contrast
+             (03 §3.1 禁用). -->
+        <view class="flex items-center" :class="{ 'active:opacity-90': !phoneRowRefused }" :style="rowStyle" role="button" :tabindex="phoneRowRefused ? -1 : 0"
+          :aria-disabled="phoneRowRefused ? 'true' : 'false'" :aria-expanded="phoneEditing ? 'true' : 'false'" @click="togglePhoneEditing">
+          <NxIconTile tone="teal" size="m" :class="{ 'opacity-50': phoneRowRefused }"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg></NxIconTile><view class="flex-1 min-w-0">
+            <text class="block" :class="{ 'opacity-50': phoneRowRefused }" :style="rowLabelStyle">{{ t.security.phoneChangeTitle }}</text>
             <text class="block" :style="rowSubStyle">{{ phonePolicy
               ? fmt(t.security.phoneChangeSummary, { days: phonePolicy.windowDays, max: phonePolicy.maxChanges, used: phonePolicy.usedChanges })
               : securityDenialLabel('phone-policy') || unknownMark(phonePolicyReadFailed) }}</text>
           </view>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
+          <svg :class="{ 'opacity-50': phoneRowRefused }" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
         </view>
 
       </view>
@@ -128,13 +130,16 @@
 
       <!-- ───── Danger zone ───── -->
       <view class="nx-glass-card mx-4 security-danger" :style="[cardStyle, groupGap]">
-        <view class="flex items-center" :class="deletionPending ? 'opacity-50' : 'active:opacity-90'" :style="rowStyle" role="button" :tabindex="deletionPending ? -1 : 0" :aria-disabled="deletionPending ? 'true' : 'false'" @click="openDeletionSheet">
-          <NxIconTile tone="muted" size="m">
+        <!-- Shown disabled whenever openDeletionSheet would refuse: a refused read names its reason under the title at full
+             contrast, a pending request or a command in flight only dims (03 §3.1 禁用, 临时互斥). -->
+        <view class="flex items-center" :class="{ 'active:opacity-90': !deletionRowBlocked }" :style="rowStyle" role="button" :tabindex="deletionRowBlocked ? -1 : 0" :aria-disabled="deletionRowBlocked ? 'true' : 'false'" :aria-describedby="securityDenials.deletion ? 'security-deletion-note' : undefined" @click="openDeletionSheet">
+          <NxIconTile tone="muted" size="m" :class="{ 'opacity-50': deletionRowBlocked }">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>
           </NxIconTile>
           <view class="flex-1 min-w-0">
-            <text class="block" :style="dangerLabelStyle" :class="{ 'security-danger-label--pending': deletionPending }">{{ t.security.deleteAccount }}</text>
-          </view><svg v-if="!deletionPending" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            <text class="block" :style="dangerLabelStyle" :class="{ 'security-danger-label--pending': deletionPending, 'opacity-50': deletionRowBlocked }">{{ t.security.deleteAccount }}</text>
+            <text v-if="deletionRefusal" class="block" :style="rowSubStyle">{{ deletionRefusal }}</text>
+          </view><svg v-if="!deletionPending" :class="{ 'opacity-50': deletionRowBlocked }" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
         </view>
         <!-- A request in progress: what was submitted reads as a row of the card, and withdrawing it is the card's last
              action. The card is solid, so the in-card secondary action is neutral glass M at the bottom right (03 §3.1);
@@ -148,7 +153,7 @@
             @click="handleCancelAccountDeletion"><text>{{ t.security.cancelDeletionRequest }}</text></NxButton>
         </view>
       </view>
-      <text class="block mx-4" :style="footerStyle">{{ securityDenialLabel('deletion') || (remoteApiEnabled && !deletionStatus ? unknownMark(deletionStatusReadFailed) : deletionStatus?.status === 'BLOCKED' ? fmt(t.security.deleteAccountBlocked, { reason: deletionBlockedReason }) : deletionPending ? t.security.deleteAccountPending : t.security.deleteAccountHint) }}</text>
+      <text id="security-deletion-note" class="block mx-4" :style="footerStyle">{{ securityDenialLabel('deletion') || (remoteApiEnabled && !deletionStatus ? unknownMark(deletionStatusReadFailed) : deletionStatus?.status === 'BLOCKED' ? fmt(t.security.deleteAccountBlocked, { reason: deletionBlockedReason }) : deletionPending ? t.security.deleteAccountPending : t.security.deleteAccountHint) }}</text>
     </view>
     <!-- The four input sheets share one structure (03 §3.3, §3.5): every field has a visible label with its error under it,
          ✕ is the close exit, and the footer holds one full-width primary L. -->
@@ -1664,6 +1669,11 @@ function openDeletionSheet() {
   if (remoteApiEnabled) syncDeletionSubmittedReason(auth.accountId);
   deletionSheetOpen.value = true;
 }
+// Display only: the rows show the guards of togglePhoneEditing and openDeletionSheet above.
+const phoneRowRefused = computed(() => !!securityDenials.value["phone-policy"]);
+const deletionRowBlocked = computed(() => securityBusy.value || deletionPending.value || !!securityDenials.value.overview || !!securityDenials.value.deletion);
+// A refused deletion read is already named in the footer under the card; only an overview refusal needs its reason in the row.
+const deletionRefusal = computed(() => securityDenials.value.deletion ? "" : securityDenialLabel("overview"));
 watch(twoFactorEnabled, (value) => { if (value === requestedTwoFactor.value) twoFactorSheetOpen.value = false; });
 
 // ── styles ──
@@ -1820,11 +1830,7 @@ const loadMoreLabelStyle: CSSProperties = {
 };
 // Account deletion is a reverse action (user): the page's last row in neutral text and icon; the sheet and its
 // confirm dialog carry the consequence.
-const dangerLabelStyle: CSSProperties = {
-  fontFamily: "var(--font-v5)",
-  fontSize: "var(--ui-type-body)",
-  color: "var(--v5-ink)",
-};
+const dangerLabelStyle: CSSProperties = rowLabelStyle;
 
 
 </script>

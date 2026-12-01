@@ -711,7 +711,7 @@ export const ms: Messages = {
     skip: "Langkau",
   },
   terms: {
-    loadFailed: "Terma gagal dimuatkan. Semak sambungan anda dan cuba lagi.",
+    loadFailed: "Terma tidak dapat dimuatkan buat masa ini",
     languageSyncFailed: "Kami tidak dapat mengesahkan bahasa akaun anda. Cuba lagi sebelum mengesahkan terma.",
     sessionChanged: "Sesi anda telah berubah. Buka semula terma sebelum mengesahkan.",
     runChanged: "Terma ini sudah lapuk. Muat semula dan cuba lagi.",
@@ -1810,7 +1810,7 @@ export const ms: Messages = {
     sectionSelected: "Bahagian {n} dipilih",
     reloadRegionCta: "Muat semula pendedahan untuk wilayah anda",
     publicationUnavailable: "Kandungan pendedahan risiko untuk wilayah anda tidak tersedia buat sementara. Sila kembali nanti. Anda tidak boleh mengesahkan sehingga kandungan dimuatkan.",
-    loadErrorRegion: "Pendedahan risiko untuk wilayah anda tidak tersedia; semak sambungan anda dan cuba lagi. Tiada apa-apa disahkan sehingga ia dimuatkan.",
+    loadErrorRegion: "Pendedahan risiko untuk wilayah anda tidak dapat dimuatkan buat masa ini. Tiada apa-apa disahkan sehingga ia dimuatkan.",
     jurisdictionUnmapped: "Tiada pendedahan risiko tersedia untuk wilayah akaun anda, jadi mencuba lagi tidak akan mengubah keputusan. Hubungi khidmat pelanggan untuk mengesahkan maklumat wilayah anda.",
   },
   milestones: {
@@ -3944,7 +3944,7 @@ export const ms: Messages = {
     deleteConfirmBody: "Titik akhir ini akan berhenti menerima pemberitahuan peristiwa. Tindakan ini tidak boleh dibatalkan.",
     rotateConfirmTitle: "Tukar kunci rahsia webhook?",
     rotateConfirmBody: "Kunci rahsia lama akan berhenti berfungsi serta-merta. Simpan kunci rahsia baharu dan kemas kini konfigurasi pengesahan tandatangan pada penerima anda.",
-    deliveryFailureRedacted: "Penghantaran gagal. Semak konfigurasi titik akhir anda.",
+    deliveryFailure: { TIMEOUT: "Permintaan tamat masa", HTTP: "Titik akhir memulangkan ralat", URL_NOT_ALLOWED: "URL titik akhir tidak disokong", ENDPOINT_DISABLED: "Titik akhir dinyahdayakan", generic: "Penghantaran gagal" },
     keyStatus: { ACTIVE: "Aktif", REVOKED: "Dibatalkan" },
     deliveryStatus: { NOT_DELIVERED: "Belum dihantar", PENDING: "Menunggu", DELIVERING: "Sedang dihantar", RETRYING: "Mencuba semula", SUCCEEDED: "Dihantar", DEAD: "Gagal" },
     title: "Hab Pembangun",

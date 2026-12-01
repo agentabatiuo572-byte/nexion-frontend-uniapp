@@ -173,7 +173,7 @@
               </view>
               <view v-if="rotationRecovery[item.id]" class="mt-2 rounded-xl" :style="requestStatusStyle"><text class="block" style="font-size: 12px; color: var(--v5-warning)">{{ t.developer.rotationUnknownWarning }}</text></view>
               <view v-if="webhookDeliveries[item.id]?.length" class="mt-2 rounded-xl" :style="requestStatusStyle">
-                <view v-for="delivery in webhookDeliveries[item.id]" :key="delivery.id" class="flex items-center" style="gap: 6px; padding: 4px 0"><text class="flex-1 block" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.eventType }} · {{ deliveryStatusLabel(delivery.status) }} · {{ delivery.attemptCount }}/{{ delivery.maxAttempts }}</text><text v-if="delivery.lastStatusCode" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.lastStatusCode }}</text><text v-if="delivery.lastError" style="font-size: 12px; color: var(--v5-warning)">{{ deliveryFailureLabel(delivery.lastError) }}</text></view>
+                <view v-for="delivery in webhookDeliveries[item.id]" :key="delivery.id" class="flex items-center" style="gap: 6px; padding: 4px 0"><view class="flex-1 min-w-0"><text class="block" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.eventType }} · {{ deliveryStatusLabel(delivery.status) }} · {{ delivery.attemptCount }}/{{ delivery.maxAttempts }}</text><text v-if="deliveryFailureLabel(delivery)" class="block" style="font-size: 12px; color: var(--v5-warning-ink)">{{ deliveryFailureLabel(delivery) }}</text></view><text v-if="delivery.lastStatusCode" style="font-size: 12px; color: var(--v5-ink-3)">{{ delivery.lastStatusCode }}</text></view>
               </view>
               <view v-else-if="webhookDeliveries[item.id]" class="mt-2 rounded-xl" :style="requestStatusStyle"><text style="font-size: 12px; color: var(--v5-ink-3)">{{ t.developer.deliveryEmpty }}</text></view>
               <!-- This hook's attempts were refused (R4): the result stays where they were listed, in place of a passing toast
@@ -860,8 +860,15 @@ async function rotateWebhook(item: DeveloperWebhook) {
     if (resourceFenceCurrent(fence)) setResourceBusy(intent, false);
   }
 }
-function deliveryFailureLabel(value: string): string {
-  return /^[A-Z0-9_:-]{1,120}$/.test(value) ? value : t.value.developer.deliveryFailureRedacted;
+// Endpoint-facing failure codes read as words (06 §6.1). Internal codes and free text read as the generic line, which a
+// failed (DEAD) row's status already says. HTTP_<code>: the status code prints beside it.
+function deliveryFailureLabel(delivery: DeveloperWebhookDelivery): string {
+  const words = t.value.developer.deliveryFailure;
+  const code = delivery.lastError;
+  if (!code) return "";
+  if (code.startsWith("HTTP_")) return words.HTTP;
+  if (code === "TIMEOUT" || code === "URL_NOT_ALLOWED" || code === "ENDPOINT_DISABLED") return words[code];
+  return delivery.status === "DEAD" ? "" : words.generic;
 }
 let developerPageVisible = false;
 let developerEnvironmentInvalidated = false;

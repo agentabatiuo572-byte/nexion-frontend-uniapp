@@ -15,7 +15,7 @@
       <view style="color: var(--v5-ink)">
         <SubPageHeader back="/pages/me/me" :title="t.proof.title" />
 
-        <view v-if="remoteLoading && !proofDisplayReady" :style="remoteErrorStyle" role="status" aria-busy="true"><text>{{ recoveryTitle }}</text></view>
+        <view v-if="remoteLoading && !proofDisplayReady" :style="remoteLoadingStyle" role="status" aria-busy="true"><text :style="remoteLoadingTextStyle">{{ recoveryTitle }}</text></view>
         <!-- Nothing to show: the page's one result and 重新加载 (03 §3.4, §3.5.2); inside a 429 window it is dimmed with the reason
              under it (PLAN R5). -->
         <EmptyState v-else-if="!proofDisplayReady" kind="recoverable-error" page title-id="proof-result" :title="recoveryTitle" :cta-label="t.ui.reload" :cta-busy="remoteLoading" :cta-disabled="proofReloadCooling" :cta-note="proofReloadCooling ? t.ui.refreshFailed : undefined" @cta="refreshRemoteProof" />
@@ -669,7 +669,9 @@ function tint(svg: string, color: string): string {
 
 // ── styles ──
 const bodyStyle: CSSProperties = { padding: "0 16px" };
-const remoteErrorStyle: CSSProperties = { margin: "0 16px 12px", padding: "var(--ui-space-inline)", borderRadius: "12px", background: "color-mix(in srgb, var(--v5-warning) 10%, transparent)" };
+// Cold loading is a neutral status line on the content's own inset, not a warning (01 §1.1.1; 10.2 状态行).
+const remoteLoadingStyle: CSSProperties = { margin: "0 16px 12px", padding: "var(--ui-space-inline)", borderRadius: "12px", background: "var(--v5-surface-2)" };
+const remoteLoadingTextStyle: CSSProperties = { display: "block", font: "var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5)", color: "var(--v5-ink-2)" };
 const remoteRetryStyle: CSSProperties = { minHeight: "44px", display: "grid", placeItems: "center", marginTop: "6px", color: "var(--v5-warning)", font: "600 13px/20px var(--font-v5)" };
 const variantLabelStyle: CSSProperties = {
   marginBottom: "6px",
