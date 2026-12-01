@@ -133,10 +133,10 @@ const buckets = computed(() => ({
 const usdt = computed(() => liveUsdtReadable.value ? app.user.usdtBalance : walletSnapshot.value?.usdt ?? 0);
 // A negative USDT balance is a wallet debt: the digits show its size and the sign sits with the currency.
 const debt = computed(() => usdtBalanceReadable.value && usdt.value < 0);
-const usdtText = computed(() => formatAmount(Math.abs(usdt.value)));
+const usdtText = computed(() => formatGroupedAmount(Math.abs(usdt.value), "fixed-4"));
 // Only the shown digits count up; the label and fit size keep the final balance so the size does not jump.
 const longActionLabels = computed(() => [t.value.me.topup, t.value.me.withdraw, t.value.me.exchange].some((label) => label.length > 9));
-const usdtCount = useViewCountUp(() => usdtBalanceReadable.value ? Math.abs(usdt.value) : null, "finance");
+const usdtCount = useViewCountUp(() => usdtBalanceReadable.value ? Math.abs(usdt.value) : null, "fixed-4");
 const intPart = computed(() => usdtText.value.split(".")[0]);
 const fracPart = computed(() => usdtText.value.split(".")[1]);
 const auditCopy = useAuditUiCopy();

@@ -1,5 +1,4 @@
 import { formatAmount, formatGroupedAmount } from "./amount-display";
-import { formatFinanceAmount } from "./finance-amount-display";
 import { formatEstimate } from "./estimate-display";
 import { formatUsdOverviewParts } from "./usd-display";
 
@@ -9,7 +8,7 @@ import { formatUsdOverviewParts } from "./usd-display";
  * frames straight into the text nodes of the `.nx-count--<part>` elements inside the host, so the
  * logic layer does not re-render every frame. Formatting matches the logic templates part by part.
  */
-export type CountUpKind = "grouped" | "finance" | "usd" | "plus" | "estimate";
+export type CountUpKind = "grouped" | "fixed-4" | "usd" | "plus" | "estimate";
 export interface CountUpConfig { hostId: string; kind: CountUpKind; follow: boolean; value: number | null; count: boolean }
 
 // Templates bind `:change:count-up="countUp.update"` to the renderjs module of that name.
@@ -31,7 +30,7 @@ function textParts(kind: CountUpKind, value: number, target = value): Record<str
     const parts = formatUsdOverviewParts(value)!;
     return { prefix: parts.prefix, int: parts.integer, frac: `.${parts.fraction}` };
   }
-  const [int, frac] = (kind === "finance" ? formatFinanceAmount(value) : formatGroupedAmount(value)).split(".");
+  const [int, frac] = formatGroupedAmount(value, kind === "fixed-4" ? kind : 2).split(".");
   return { int, frac: `.${frac}` };
 }
 
