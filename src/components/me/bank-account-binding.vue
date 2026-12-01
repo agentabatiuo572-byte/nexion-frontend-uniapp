@@ -14,13 +14,16 @@
       </view>
       <!-- A result for the page: binding not offered, the read denied (03 §3.4, R4), or the change blocked by a withdrawal that
            has not finished; a blocked bottom-bar action points its screen-reader description here (03 §3.1). -->
-      <view v-if="screen !== 'load-failed' && bindingNotice" id="bank-binding-result" class="notice-line" role="status" data-testid="bank-binding-unavailable"><svg class="notice-line__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg><text>{{ bindingNotice }}</text></view>
+      <view v-if="screen !== 'load-failed' && bindingNotice" id="bank-binding-result" class="notice-line" role="status" tabindex="-1" data-testid="bank-binding-unavailable"><svg class="notice-line__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg><text>{{ bindingNotice }}</text></view>
       <view v-if="screen !== 'overview' && withdrawalBlock" class="link-row" role="link" tabindex="0" @click="viewWithdrawalProgress" @keydown.enter.prevent="viewWithdrawalProgress"><text>{{ c.viewWithdrawal }}</text><NxIcon name="chevron-right" /></view>
       <!-- The result of the user's own binding is not known yet: the status stays while it is checked, never as a failure (03 §3.5.2). -->
-      <text v-if="state.phase === 'uncertain'" class="hint" role="status" data-testid="bank-binding-unknown">{{ state.hasReceipt ? c.confirming : c.unknown }}</text>
-      <!-- A Retry-After while the receipt waits to be matched: its own line, the pending status above stays (D03). Without a
-           receipt the reason sits above the grey 核对原绑定结果 in the tray instead (actionReason). -->
-      <text v-if="pendingConfigCoolingDown && state.hasReceipt" class="hint" role="status" data-testid="bank-binding-paused">{{ c.confirmPaused }}</text>
+      <!-- With a receipt the status says it is confirming automatically, except while a denied read holds reads frozen (R4′):
+           then a neutral pending status, and when the one permitted check comes (foreground, reconnect, pull-down). -->
+      <text v-if="state.phase === 'uncertain'" class="hint" role="status" data-testid="bank-binding-unknown">{{ !state.hasReceipt ? c.unknown : state.configRead === 'denied' ? c.confirmHeld : c.confirming }}</text>
+      <text v-if="state.phase === 'uncertain' && state.hasReceipt && state.configRead === 'denied'" class="hint" role="status" data-testid="bank-binding-recheck">{{ c.recheckOnReturn }}</text>
+      <!-- A Retry-After while the receipt waits and reads do resume on their own: its own line, the pending status above
+           stays (D03). Without a receipt the reason sits above the grey 核对原绑定结果 in the tray instead (actionReason). -->
+      <text v-else-if="pendingConfigCoolingDown && state.hasReceipt" class="hint" role="status" data-testid="bank-binding-paused">{{ c.confirmPaused }}</text>
 
       <!-- Nothing to show: one result in the middle of the page and its only 重新加载, dimmed while a Retry-After runs with a short reason under it (03 §3.1, §3.4, §3.5.2). -->
       <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page :title="bindingNotice || c.loadError" :cta-label="t.ui.reload" :cta-disabled="configCoolingDown" :cta-note="configCoolingDown ? c.reloadLater : undefined" :cta-busy="state.reading" @cta="reloadConfig" />
@@ -43,7 +46,7 @@
       <!-- Bound account overview: change entry, or why it is locked. -->
       <template v-else-if="screen === 'overview' && state.config?.beneficiary">
         <!-- P-52: the bound account as a physical bank card; rules as a numbered list; the change action sits in the page bar. -->
-        <view class="bcard" :aria-label="`${c.currentAccount} ${state.config.beneficiary.maskedAccount}`">
+        <view class="bcard" role="group" tabindex="-1" :aria-label="`${c.currentAccount} ${state.config.beneficiary.maskedAccount}`">
           <view class="bcard__top">
             <view class="bcard__bk" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V10M19 21V10M9 21v-7M15 21v-7M12 3 3 8h18z" /></svg></view>
             <text class="bcard__nm">{{ t.bankWithdrawal.recipientSubtitle }}</text>
@@ -256,8 +259,9 @@ const bindingNotice = computed(() => {
 // (short, beside the page's own result line, R4), the configuration read not confirmed (R2/R3 exception), or whether a
 // withdrawal is still open. Keyed on the state, not on a disabled button, so a re-read or a submit in flight adds no line.
 const actionReason = computed(() => {
-  // The original binding cannot be re-checked before the Retry-After ends: say so, not a generic unconfirmed read.
-  if (pendingConfigCoolingDown.value && !state.hasReceipt) return c.value.retryPaused;
+  // The original binding cannot be re-checked before the Retry-After ends: say so, not a generic unconfirmed read. Not while a
+  // denied read holds reads frozen: the cutoff ending alone does not bring the check back then (R4′).
+  if (pendingConfigCoolingDown.value && !state.hasReceipt && state.configRead !== "denied") return c.value.retryPaused;
   if (state.configRead === "denied") return c.value.deniedNote;
   if (state.configRead === "temporary" || state.configRead === "rateLimited" || state.configRead === "failed") return c.value.configUnconfirmed;
   if (withdrawalBlock.value) return c.value.lockedNote;
@@ -281,7 +285,9 @@ const canSendOtp = computed(() => { void now.value; return form.canSendOtp(); })
 const canGoNext = computed(() => form.canStartBinding() && validBankRecipient(state));
 const canConfirmBinding = computed(() => state.config?.beneficiary === null && canSubmit.value);
 // Why the open review sheet's confirm is disabled; none while only a re-read or a submit is in flight (03 §3.1).
-const reviewReason = computed(() => canConfirmBinding.value ? "" : actionReason.value);
+// Pull-down is locked while the sheet is open, so the sheet's intent-unknown reason names no pull-down.
+const reviewReason = computed(() => canConfirmBinding.value ? ""
+  : actionReason.value === c.value.intentUnknown ? c.value.intentUnknownSheet : actionReason.value);
 const resendSeconds = computed(() => Math.max(0, Math.ceil((state.resendAt - now.value) / 1000)));
 const otpMinutesLeft = computed(() => Math.max(1, Math.ceil((state.otpExpiresAt - now.value) / 60000)));
 function sendOtp() { if (canSendOtp.value && requireAccountPhone()) void form.sendOtp(); }
@@ -361,6 +367,16 @@ function confirmBinding() {
   void submit(true);
 }
 watch(() => state.configRead, read => { if (read === "denied") review.value = null; });
+// A re-read that no longer allows a first binding (routing not verified, or an account is now bound) voids the open review:
+// close it and put focus on the page's visible result, the result line or the bound account (03 §3.5).
+watch(() => review.value !== null && state.configRead === "ready" && !!state.config
+  && (state.config.beneficiary !== null || !directBankBindingAvailable(state.config)), voided => {
+  if (!voided) return;
+  review.value = null;
+  const target = state.config?.beneficiary ? ".bcard[role='group']" : "#bank-binding-result";
+  // After the dialog's own focus return (scheduled on the next tick), so the result keeps focus.
+  void nextTick(() => setTimeout(() => { if (typeof document !== "undefined") document.querySelector<HTMLElement>(target)?.focus(); }, 0));
+});
 watch(() => state.phase, phase => {
   if (phase === "saved") focusTestId("bank-bind-done");
 });
