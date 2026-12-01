@@ -116,10 +116,10 @@ const w = computed(() => t.value.weeklyQuest);
 const wq = useWeeklyQuest();
 const pageReadSettled = inject(WEEKLY_QUEST_PAGE_READ_SETTLED, null);
 const weeklyReadFailed = ref(false);
-async function refreshWeekly() {
+async function refreshWeekly(allowDenied = false) {
   const epoch = useApp().accountBindingEpoch;
   weeklyReadFailed.value = false;
-  const ready = await wq.refresh();
+  const ready = await wq.refresh(false, allowDenied);
   if (epoch !== useApp().accountBindingEpoch) return;
   weeklyReadFailed.value = !ready && !!wq.error && !wq.claimErrorQuestCode;
   ownReadSettled.value = true;
@@ -129,9 +129,13 @@ const mounted = computed(() => pageReadSettled?.value ?? ownReadSettled.value);
 const nowTick = useNow();
 
 if (!pageReadSettled) {
-  useAutoRecovery({ failed: () => remoteApiEnabled && weeklyReadFailed.value && !wq.loading && !wq.claimErrorQuestCode, retry: refreshWeekly });
+  useAutoRecovery({
+    failed: () => remoteApiEnabled && (weeklyReadFailed.value || wq.readFailed) && !wq.readDenial && !wq.loading && !wq.claimErrorQuestCode,
+    denied: () => !!wq.readDenial,
+    retry: () => refreshWeekly(), retryOnPullOrReconnect: () => refreshWeekly(true), retryNotBefore: wq.retryNotBefore,
+  });
   const weeklyQuestVisibility = createPageVisibilityRefresh(() => {
-    void refreshWeekly();
+    void refreshWeekly(!!wq.readDenial);
   });
   bindPageVisibilityRefresh(weeklyQuestVisibility, {
     mounted: (callback) => onMounted(callback),

@@ -16,7 +16,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useT } from "@/i18n/use-t";
 import { useApp } from "@/store/app";
 import { useOrders } from "@/store/orders";
-import { orderApi, promotionApi, remoteApiEnabled } from "@/api/runtime";
+import { apiRuntimeConfig, orderApi, promotionApi, remoteApiEnabled } from "@/api/runtime";
 import { PromotionOrderReadLimited, type PromotionOrder, type Reward } from "@/api/promotion-api";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { navTo } from "@/lib/route";
@@ -62,8 +62,7 @@ async function readRewards() {
   if (!ready() || rewardLoading.value) return false;
   if (Date.now() < rewardsRetryAt()) { rewardFailed.value = true; return false; }
   const request = generation;
-  const { accountKey, accountBindingEpoch } = app;
-  const current = () => request === generation && app.accountKey === accountKey && app.accountBindingEpoch === accountBindingEpoch;
+  const current = () => request === generation;
   rewardLoading.value = true;
   try {
     const page = await promotionApi.rewards(filters());
@@ -83,7 +82,7 @@ async function readRewards() {
 useAutoRecovery({ failed: () => orderFailed.value && !orders.remoteListDenied, retry: readOrder, retryNotBefore: lookupRetryAt, eventRead: true });
 useAutoRecovery({ failed: () => rewardFailed.value, retry: readRewards, retryNotBefore: rewardsRetryAt, eventRead: true });
 function load() { void readOrder(); void readRewards(); }
-watch(() => [props.orderNo, app.accountKey, app.accountBindingEpoch], () => {
+watch(() => [props.orderNo, app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
   generation++;
   receipt.value = null;
   rewards.value = [];

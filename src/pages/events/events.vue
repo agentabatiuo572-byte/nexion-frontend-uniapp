@@ -45,14 +45,14 @@
 
         <!-- Event list -->
         <!-- A failed first read keeps the same still placeholder cards and recovers on its own (03 §3.5.2). -->
-        <view v-if="!remoteEvents && (remoteEventsLoading || remoteEventsError)" class="space-y-2.5" :aria-busy="remoteEventsLoading ? 'true' : undefined" :role="remoteEventsLoading ? 'status' : undefined" :aria-label="remoteEventsLoading ? loadingLabel : undefined" :aria-hidden="remoteEventsLoading ? undefined : 'true'">
+        <view v-if="!remoteEvents && !eventListDenial && (remoteEventsLoading || remoteEventsError)" class="space-y-2.5" :aria-busy="remoteEventsLoading ? 'true' : undefined" :role="remoteEventsLoading ? 'status' : undefined" :aria-label="remoteEventsLoading ? loadingLabel : undefined" :aria-hidden="remoteEventsLoading ? undefined : 'true'">
           <view v-for="row in 3" :key="row" class="nx-glass-card" style="height: 132px; padding: 18px">
             <view style="width: 58%; height: 18px; border-radius: 6px; background: var(--v5-surface-3)" />
             <view style="width: 86%; height: 12px; margin-top: 16px; border-radius: 4px; background: var(--v5-surface-2)" />
             <view style="width: 35%; height: 12px; margin-top: 10px; border-radius: 4px; background: var(--v5-surface-2)" />
           </view>
         </view>
-        <EmptyState v-else-if="filtered.length === 0 && emptyKey" kind="no-filter-results" :title="t.empty.filterTitle" :desc="t.empty.filterDesc" />
+        <EmptyState v-else-if="filtered.length === 0 && (eventListDenial || emptyKey)" kind="no-filter-results" :title="eventListDenial ? eventListDeniedText : t.empty.filterTitle" :desc="eventListDenial ? undefined : t.empty.filterDesc" />
         <view v-else class="space-y-2.5">
           <EventsCard
             v-for="ev in filtered"
@@ -90,7 +90,7 @@ import PromotionEntry from "@/components/promotion/promotion-entry.vue";
 import { useT } from "@/i18n/use-t";
 import { isStakingVisibilityRoute, navTo, takeNavigationQuery } from '@/lib/route';
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { eventsApi, remoteApiEnabled,sessionVault } from "@/api/runtime";
 import type { CanonicalEvent } from "@/api/events-api";
 import { postMoneyBillsOnce } from "@/lib/money-receipt";
@@ -139,6 +139,10 @@ const loadingLabel = computed(() => ({ zh: "加载中", en: "Loading", vi: "Đan
 const tab = ref<TabId>("ongoing");
 const remoteEvents = ref<CanonicalEvent[] | null>(null);
 const remoteEventsError = ref(false);
+const eventListDenial = ref<unknown>();
+let eventListRetryAt = 0;
+let eventListReading = false;
+const eventListDeniedText = computed(() => geoPolicyUserMessage(eventListDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied);
 const remoteEventsLoading = ref(remoteApiEnabled);
 const commandBusy = ref<string | null>(null);
 const remoteAccountEpoch = createRemoteAccountEpoch(app.accountKey);
@@ -162,22 +166,26 @@ const eventActionLabels = computed<EventActionLabels>(() => ({
   wheelPool: t.value.events.wheelPool,
 }));
 
-async function loadRemoteEvents() {
-  if (!remoteApiEnabled||!sessionVault.read()) return;
+async function loadRemoteEvents(allowDenied = false) {
+  if (!remoteApiEnabled || !mounted || !sessionVault.read() || eventListReading || Date.now() < eventListRetryAt
+    || eventListDenial.value && !allowDenied) return;
+  eventListReading = true;
   const scope = remoteRequestFence.capture();
   remoteEventsLoading.value = true;
   try {
     const snapshot = await eventsApi.state(language.value);
     if (!remoteRequestFence.isCurrent(scope)) return;
     remoteEvents.value = snapshot.events;
-    remoteEventsError.value = false;
+    remoteEventsError.value = false; eventListDenial.value = undefined; eventListRetryAt = 0;
   } catch (cause) {
     if (remoteRequestFence.isCurrent(scope)) {
-      if (!isTransientReadFailure(cause)) remoteEvents.value = null;
+      if (isReadAuthorizationDenial(cause)) eventListDenial.value = cause;
+      if (eventListDenial.value || !isTransientReadFailure(cause)) remoteEvents.value = null;
+      eventListRetryAt = readRateLimitDeadline(cause);
       remoteEventsError.value = true;
     }
   } finally {
-    if (remoteRequestFence.isCurrent(scope)) remoteEventsLoading.value = false;
+    if (remoteRequestFence.isCurrent(scope)) { eventListReading = false; remoteEventsLoading.value = false; }
   }
 }
 const stopRuntimeRefresh = subscribeRuntimeRevision(() => {
@@ -190,10 +198,10 @@ const eventVisibility = createPageVisibilityRefresh((reason) => {
   remoteAccountEpoch.bind(app.accountKey);
   if (reason === "initial") {
     remoteEvents.value = null;
-    remoteEventsError.value = false;
+    remoteEventsError.value = false; eventListDenial.value = undefined; eventListRetryAt = 0; eventListReading = false;
     remoteEventsLoading.value = true;
   }
-  void loadRemoteEvents();
+  void loadRemoteEvents(true);
 });
 bindPageVisibilityRefresh(eventVisibility, {
   mounted: (callback) => onMounted(() => {
@@ -207,7 +215,7 @@ bindPageVisibilityRefresh(eventVisibility, {
     callback();
   }),
   hidden: (callback) => onHide(() => {
-    mounted = false;
+    mounted = false; eventListReading = false;
     releaseActiveRefresh();
     remoteRequestFence.invalidate();
     remoteCommandFence.invalidate();
@@ -229,7 +237,7 @@ watch([() => String(app.accountKey), () => app.accountBindingEpoch, () => langua
   remoteAccountEpoch.bind(accountKey);
   remoteRequestFence.invalidate();
   remoteEvents.value = null;
-  remoteEventsError.value = false;
+  remoteEventsError.value = false; eventListDenial.value = undefined; eventListRetryAt = 0; eventListReading = false;
   remoteEventsLoading.value = true;
   void loadRemoteEvents();
 });
@@ -294,6 +302,7 @@ function rewardNexOf(ev: EnrichedEvent): number {
 }
 
 async function handleJoin(ev: EnrichedEvent) {
+  if (remoteApiEnabled && (remoteEventsError.value || remoteEventsLoading.value)) return;
   if (!ev._trackable || commandBusy.value === ev.id) return;
   commandBusy.value = ev.id;
   try {
@@ -301,7 +310,7 @@ async function handleJoin(ev: EnrichedEvent) {
       await runRemoteEventAction({
       fence: remoteCommandFence,
       command: () => eventQuest.joinRemote(ev.id),
-      refresh: loadRemoteEvents,
+      refresh: () => loadRemoteEvents(),
       onSuccess: () => toast.success(t.value.events.toast.joinedTitle.replace("{name}", ev.title), t.value.events.toast.joinedBody),
       onFailure: () => toast.error(t.value.authOtp.errorServiceUnavailable),
       });
@@ -325,6 +334,7 @@ async function handleJoin(ev: EnrichedEvent) {
 }
 
 async function handleClaim(ev: EnrichedEvent) {
+  if (remoteApiEnabled && (remoteEventsError.value || remoteEventsLoading.value)) return;
   if (!ev._trackable || !ev._done || ev._claimed || commandBusy.value === ev.id) return;
   commandBusy.value = ev.id;
   try {
@@ -332,7 +342,7 @@ async function handleClaim(ev: EnrichedEvent) {
       await runRemoteEventAction({
       fence: remoteCommandFence,
       command: () => eventQuest.claimRemote(ev.id),
-      refresh: loadRemoteEvents,
+      refresh: () => loadRemoteEvents(),
       onSuccess: () => toast.success(t.value.events.claimedReward.replace("{reward}", ev.reward), ev.title),
       onFailure: () => toast.error(t.value.authOtp.errorServiceUnavailable),
       });
@@ -374,6 +384,7 @@ async function handleClaim(ev: EnrichedEvent) {
 // sheet instead of the join/claim path; other decorative CTAs navigate via the
 // card's own href.
 function handleCta(ev: EnrichedEvent) {
+  if (remoteApiEnabled && (remoteEventsError.value || remoteEventsLoading.value)) return;
   if (ev.kind === "discount") {
     eventQuest.join(ev.id);
     if (eventQuest.claim(ev.id)) {
@@ -430,5 +441,10 @@ const emptyStyle: CSSProperties = {
 import GlassSegments from "@/components/glass-segments.vue";
 import { uiLocale } from "@/i18n";
 const tabOptions = computed(() => TABS.map(value => ({ value, label: t.value.events.tabs[value] })));
-useAutoRecovery({ failed: () => remoteApiEnabled && remoteEventsError.value && !remoteEventsLoading.value, retry: loadRemoteEvents });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && remoteEventsError.value && !eventListDenial.value,
+  denied: () => !!eventListDenial.value,
+  retry: () => loadRemoteEvents(), retryOnPullOrReconnect: () => loadRemoteEvents(true),
+  retryNotBefore: () => eventListRetryAt,
+});
 </script>

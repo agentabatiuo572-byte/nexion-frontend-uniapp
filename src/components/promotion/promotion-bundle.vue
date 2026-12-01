@@ -109,7 +109,8 @@ import PromotionTerms from './promotion-terms.vue';
 const props=defineProps<{activityId:string;initialItems:EntryItem[];policy:BundleDiscountSnapshot|null}>();
 const app=useApp(),locale=useLocaleStore(),t=useT(),phase=useProductPhase();
 const scopeId=ref(props.activityId),selection=ref<EntryItem[]>([]),termsOpen=ref(false);
-const {activity,status:contextStatus,available,refresh:refreshContext}=usePromotionContext(scopeId,true);
+const {activity,status:contextStatus,available,refresh:refreshContext,denial:contextDenial,recoverDenied:recoverContext,retryNotBefore:contextRetryNotBefore}=usePromotionContext(scopeId,true);
+watch(contextDenial, denial => { if (denial) termsOpen.value = false; });
 const quote=ref<Quote|null>(null),quoteStatus=ref<'idle'|'loading'|'ready'|'error'>('idle');
 const quoteBlock=ref<CheckoutQuoteBlock|null>(null);
 const quoteExpired=ref(false),quoteIneligible=ref(false);
@@ -127,7 +128,9 @@ restore(props.initialItems);
 const catalogStatus=computed(()=>productCatalogState.status);
 const repeatWithoutPull = { repeatMs: 30_000, repeatWhile: () => !hasVisiblePullRefresh() };
 useAutoRecovery({ ...repeatWithoutPull, failed: () => catalogStatus.value === "error", retry: () => refreshProductCatalog(true) });
-useAutoRecovery({ ...repeatWithoutPull, failed: () => contextStatus.value === "error", retry: () => refreshContext() });
+useAutoRecovery({ ...repeatWithoutPull, failed: () => contextStatus.value === "error" && !contextDenial.value,
+  denied: () => !!contextDenial.value, retry: () => refreshContext(),
+  retryOnPullOrReconnect: recoverContext, retryNotBefore: contextRetryNotBefore });
 const catalog=computed(()=>productCatalogPresentation.value?.products??[]);
 const productFor=(id:string)=>catalog.value.find(product=>product.id===id);
 const levelsFor=(id:string)=>productTaskLevelsText(t.value,productFor(id)?.taskLevels??[]);

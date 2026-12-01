@@ -1,11 +1,11 @@
 <template>
   <view class="promotion promotion-main">
     <PromotionAction role="button" tabindex="0" @click="chooseState" @keydown.enter.prevent="chooseState" @keydown.space.prevent="chooseState"><text>{{ state ? t.promotion[rewardStateKey(state)] : t.promotion.allStates }}</text></PromotionAction>
-    <view v-if="(loading || !sessionReady) && !rewards.length" class="promotion-flat" role="status"><text>{{ t.promotion.loading }}</text></view>
+    <view v-if="(loading || !sessionReady) && !error && !rewards.length" class="promotion-flat" role="status"><text>{{ t.promotion.loading }}</text></view>
     <!-- Embedded in the reward records the list is one block: a failed first read shows the unknown placeholder and
          recovers on its own (03 §3.5.2). On its own page it is the whole page and keeps the one 重新加载. -->
     <view v-if="embedded && error && !rewards.length" class="promotion-flat"><text>—</text></view>
-    <EmptyState v-else-if="error && !rewards.length" kind="recoverable-error" page :title="t.promotion.error" :cta-label="t.ui.reload" @cta="load(true)" />
+    <EmptyState v-else-if="error && !rewards.length" kind="recoverable-error" page :title="t.promotion.error" :cta-label="t.ui.reload" :cta-busy="loading" :cta-disabled="coolingDown" @cta="load(true)" />
     <view v-else-if="sessionReady && !loading && !rewards.length && !error" class="promotion-flat">
       <text class="promotion-title">{{ t.promotion.emptyRewards }}</text>
       <text class="promotion-copy">{{ t.promotion.emptyNote }}</text>
@@ -25,6 +25,8 @@
 
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
+import { useNow } from "@/composables/use-now";
+import { readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { toast } from "@/store/ui";
 import EmptyState from "@/components/empty-state.vue";
@@ -36,7 +38,7 @@ import NxSheet from "@/components/ui/nx-sheet.vue";
 import { useT } from "@/i18n/use-t";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
-import { promotionApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { apiRuntimeConfig, promotionApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import type { Reward, RewardState } from "@/api/promotion-api";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { rewardStateKey } from "@/lib/promotion-display";
@@ -53,8 +55,16 @@ const sessionReady = computed(() => binarySessionReady({
 }));
 const rewards = ref<Reward[]>([]), state = ref<RewardState | null>(null);
 const loading = ref(true), error = ref(false), hasMore = ref(false);
-useAutoRecovery({ failed: () => error.value && !loading.value, retry: () => load(true) });
+const retryAt = ref(0);
+const now = useNow();
+const coolingDown = computed(() => retryAt.value > now.value * 1000);
+const retryNotBefore = () => Math.max(retryAt.value, promotionApi.rewardsRetryNotBefore(filters(null)));
+useAutoRecovery({ failed: () => error.value, retry: () => load(true), retryNotBefore });
 let cursor: string | null = null, generation = 0, visible = true;
+let reading = false;
+function filters(requestedCursor: string | null) {
+  return { cursor: requestedCursor, limit: 20, activityId: props.activityId, orderNo: props.orderNo, state: state.value ?? undefined };
+}
 const states: RewardState[] = ["PENDING", "READY", "PROCESSING", "ISSUED", "RETRYABLE_FAILED", "OUTCOME_UNKNOWN", "CANCELLED", "REVERSAL_PENDING", "REVERSED", "MANUAL_REVIEW"];
 const stateSheetOpen = ref(false);
 const stateOptions = computed(() => [{ value: null as RewardState | null, label: t.value.promotion.allStates }, ...states.map(value => ({ value, label: t.value.promotion[rewardStateKey(value)] }))]);
@@ -69,25 +79,35 @@ function clearRead() {
   hasMore.value = false;
   error.value = false;
   loading.value = false;
+  reading = false; retryAt.value = 0;
 }
 async function load(reset: boolean) {
-  if (!visible || !sessionReady.value || (loading.value && !reset)) return;
+  if (!visible || !sessionReady.value || reading) return;
+  const query = filters(reset ? null : cursor);
+  if (Date.now() < Math.max(retryAt.value, promotionApi.rewardsRetryNotBefore(query))) {
+    if (!reset) toast.error(t.value.promotion.error);
+    return;
+  }
   const request = ++generation, account = app.accountKey, epoch = app.accountBindingEpoch;
   const current = () => visible && request === generation && account === app.accountKey
     && epoch === app.accountBindingEpoch && sessionReady.value;
-  const requestedCursor = reset ? null : cursor;
+  reading = true;
   loading.value = true;
-  error.value = false;
   try {
-    const page = await promotionApi.rewards({ cursor: requestedCursor, limit: 20, activityId: props.activityId, orderNo: props.orderNo, state: state.value ?? undefined });
+    const page = await promotionApi.rewards(query);
     if (!current()) return;
+    retryAt.value = 0; error.value = false;
     rewards.value = reset ? page.items : [...rewards.value, ...page.items];
     cursor = page.nextCursor;
     hasMore.value = page.hasMore;
-  } catch {
-    if (current()) { if (reset) error.value = true; else toast.error(t.value.promotion.error); }
+  } catch (cause) {
+    if (current()) {
+      retryAt.value = promotionApi.rewardsRetryNotBefore(query) || readRateLimitDeadline(cause);
+      if (reset) error.value = true;
+      else toast.error(t.value.promotion.error);
+    }
   } finally {
-    if (current()) loading.value = false;
+    if (current()) { loading.value = false; reading = false; }
   }
 }
 function chooseState() {
@@ -103,15 +123,15 @@ function selectState(value: RewardState | null) {
   state.value = value;
   void load(true);
 }
-watch(() => [app.accountKey, app.accountBindingEpoch, sessionReady.value, props.activityId, props.orderNo], () => {
+watch(() => [app.accountKey, app.accountBindingEpoch, sessionReady.value, props.activityId, props.orderNo, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
   clearRead();
   if (visible) void load(true);
 }, { flush: "sync" });
 onMounted(() => { void load(true); });
 onShow(() => { if (!visible) { visible = true; void load(true); } });
-function hide() { visible = false; clearRead(); }
+function hide() { visible = false; generation++; reading = false; loading.value = false; closeStateSheet(); }
 onHide(hide);
-onBeforeUnmount(hide);
+onBeforeUnmount(() => { visible = false; clearRead(); });
 </script>
 
 <style src="./promotion.css"></style>

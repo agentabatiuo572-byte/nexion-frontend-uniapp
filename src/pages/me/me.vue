@@ -448,10 +448,10 @@ watch(() => orders.visibleOrders, items => {
   if (remoteOrdersHasRead.value && !orders.remoteListDenied) placedOrder.value = items.some(order => order.status === "placed");
 });
 
-async function refreshMissionDots(force = false) {
+async function refreshMissionDots(force = false, allowDenied = false) {
   const read = entryRead.capture("missions");
   if (!read.current()) return;
-  const success = await (force ? quest.refreshRemote() : quest.ensureRemote());
+  const success = await (allowDenied ? quest.recoverDeniedRead() : force ? quest.refreshRemote() : quest.ensureRemote());
   if (read.current()) missionReadFailed.value = !success;
 }
 
@@ -496,8 +496,11 @@ async function refreshFleetDots(recover = false) {
 
 useAutoRecovery({
   active: () => entryRead.ready.value,
-  failed: () => missionReadFailed.value,
+  failed: () => (missionReadFailed.value || quest.remoteReadFailed) && !quest.readDenial,
+  denied: () => !!quest.readDenial,
   retry: () => refreshMissionDots(true),
+  retryOnPullOrReconnect: () => refreshMissionDots(true, true),
+  retryNotBefore: quest.retryNotBefore,
 });
 useAutoRecovery({
   active: () => entryRead.ready.value,
@@ -665,7 +668,8 @@ watch([remoteMeActive, foregroundReadAllowed], ([active, allowed], [, wasAllowed
     if (profile.profileDenied) void profile.refreshRemoteProfile(true).catch(() => {});
     void app.refreshRemoteWithdrawalList();
     if (!orders.remoteListDenied && !orders.remoteListFailed) void refreshRemoteOrders(true).catch(() => {});
-    if (!missionReadFailed.value) void refreshMissionDots();
+    if (quest.readDenial) void refreshMissionDots(true, true);
+    else if (!missionReadFailed.value) void refreshMissionDots();
     if (!receiptSummaryFailed.value) void refreshReceiptDots().catch(() => {});
     if (app.remoteFleetStatus !== "error") void refreshFleetDots();
   }

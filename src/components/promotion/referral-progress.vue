@@ -44,6 +44,8 @@
 </template>
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
+import { toast } from "@/store/ui";
+import { readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { runPassiveTabRead, invalidatePassiveTabRead, passiveTabReadScope } from "@/lib/passive-tab-read";
 import{computed,ref,watch,onBeforeUnmount}from'vue';import{promotionApi,remoteApiEnabled,sessionVault}from'@/api/runtime';import type{PublicPromotion,ReferralProgress}from'@/api/promotion-contracts';import{useApp}from'@/store/app';import{useAuth}from'@/store/auth';import{useT}from'@/i18n/use-t';import{useLocaleStore}from'@/store/locale';import{localized}from'@/lib/promotion-display';import RewardRows from'./reward-rows.vue';
@@ -77,6 +79,8 @@ const deadlineCopy={zh:'{date} 截止',en:'Ends {date}',vi:'Hết hạn {date}',
 function deadlineText(activity:PublicPromotion){const end=new Date(activity.endsAt);if(Number.isNaN(end.getTime()))return'';return deadlineCopy[uiLocale(locale.code)].replace('{date}',formatDayMonth(end.getMonth()+1,end.getDate(),locale.code));}
 const progressBusy=ref<Record<string,boolean>>({}),progressErrors=ref<Record<string,boolean>>({});
 const imageRefresh=ref<Record<string,number>>({});
+let activityRetryAt = 0;
+let progressRetryAt: Record<string, number> = {};
 let progressTimer:ReturnType<typeof setInterval>|undefined;
 function stopProgressUpdates(){if(progressTimer!==undefined)clearInterval(progressTimer);progressTimer=undefined;}
 function startProgressUpdates(){
@@ -94,22 +98,23 @@ function referralImageProps(activity:PublicPromotion){
 }
 function qualifyingCount(id:string){return progress.value[id]?.qualifyingOrders??'—';}
 function showProgress(id:string){if(!visible||progressBusy.value[id]||!auth.isAuthenticated)return;expandedActivity.value=expandedActivity.value===id?null:id;if(expandedActivity.value)void loadProgress(id,true);}
-function currentRead(){const request=generation,account=app.accountKey,epoch=app.accountBindingEpoch,authenticated=auth.isAuthenticated,language=locale.code,readScope=passiveTabReadScope();return()=>alive&&visible&&request===generation&&account===app.accountKey&&epoch===app.accountBindingEpoch&&authenticated===auth.isAuthenticated&&language===locale.code&&readScope===passiveTabReadScope();}
+function currentRead(){const request=generation,account=app.accountKey,epoch=app.accountBindingEpoch,authenticated=auth.isAuthenticated,language=locale.code,readScope=passiveTabReadScope(false);return()=>alive&&visible&&request===generation&&account===app.accountKey&&epoch===app.accountBindingEpoch&&authenticated===auth.isAuthenticated&&language===locale.code&&readScope===passiveTabReadScope(false);}
 function clearRead(preserveExpanded=true){
   generation++;activities.value=[];progress.value={};progressBusy.value={};progressErrors.value={};imageRefresh.value={};termsActivity.value=null;
   if(!preserveExpanded)expandedActivity.value=null;
-  cursor=null;hasMore.value=false;error.value=false;loading.value=false;listRead.value=false;
+  cursor=null;hasMore.value=false;error.value=false;loading.value=false;listRead.value=false;activityRetryAt=0;progressRetryAt={};
 }
 async function loadActivities(reset=false,passive=false){
-  if(!visible||!remoteApiEnabled||(!reset&&loading.value))return;
+  if(!visible||!remoteApiEnabled||loading.value)return;
+  if (Date.now() < activityRetryAt) { if (!reset) toast.error(t.value.promotion.error); return; }
   if(reset){generation++;progressBusy.value={};termsActivity.value=null;}
-  const current=currentRead();loading.value=true;if(!passive)error.value=false;
+  const current=currentRead();loading.value=true;
   try{
     const query={cursor:reset?null:cursor,limit:20},authenticated=auth.isAuthenticated;
     const read=()=>promotionApi.list(query,authenticated);
     const list=passive?runPassiveTabRead('promotion-list',read,{...query,authenticated}):(invalidatePassiveTabRead('promotion-list'),read());
     const page=await list;if(!current())return;
-    listRead.value=true;error.value=false;
+    listRead.value=true;error.value=false;activityRetryAt=0;
     const returnedIds=new Set(page.items.map(p=>p.activityId));
     const previous=reset?[]:activities.value.filter(p=>!returnedIds.has(p.activityId));
     activities.value=[...new Map([...previous,...page.items.filter(p=>p.template==='DIRECT_REFERRAL'&&isPromotionActive(p))].map(activity=>[activity.activityId,activity])).values()];
@@ -119,14 +124,20 @@ async function loadActivities(reset=false,passive=false){
     progress.value=Object.fromEntries(Object.entries(progress.value).filter(([id])=>ids.has(id)));
     progressErrors.value=Object.fromEntries(Object.entries(progressErrors.value).filter(([id])=>ids.has(id)));
     if(auth.isAuthenticated)await Promise.all(activities.value.map(p=>loadProgress(p.activityId,false,passive)));
-  }catch{if(current())error.value=true;}finally{if(current())loading.value=false;}
+  } catch (cause) {
+    if (current()) {
+      activityRetryAt = readRateLimitDeadline(cause);
+      if (reset) error.value = true;
+      else toast.error(t.value.promotion.error);
+    }
+  } finally { if (current()) loading.value = false; }
 }
 async function loadProgress(id:string,refreshImage=false,passive=false){
-  if(!visible||!auth.isAuthenticated||!sessionVault.read()||progressBusy.value[id])return;
+  if(!visible||!auth.isAuthenticated||!sessionVault.read()||progressBusy.value[id]||Date.now()<(progressRetryAt[id]??0))return;
   const current=currentRead();progressBusy.value={...progressBusy.value,[id]:true};
   if(refreshImage||progressErrors.value[id])imageRefresh.value={...imageRefresh.value,[id]:(imageRefresh.value[id]??0)+1};
-  try{const read=()=>promotionApi.referral(id);const result=await(passive?runPassiveTabRead('promotion-referral',read,{id}):(invalidatePassiveTabRead('promotion-referral'),read()));if(current()){progress.value={...progress.value,[id]:result};progressErrors.value={...progressErrors.value,[id]:false};}}
-  catch{if(current())progressErrors.value={...progressErrors.value,[id]:true};}
+  try{const read=()=>promotionApi.referral(id);const result=await(passive?runPassiveTabRead('promotion-referral',read,{id}):(invalidatePassiveTabRead('promotion-referral'),read()));if(current()){progress.value={...progress.value,[id]:result};progressErrors.value={...progressErrors.value,[id]:false};delete progressRetryAt[id];}}
+  catch(cause){if(current()){progressRetryAt[id]=readRateLimitDeadline(cause);progressErrors.value={...progressErrors.value,[id]:true};}}
   finally{if(current())progressBusy.value={...progressBusy.value,[id]:false};}
 }
 const readIdentity=()=>[app.accountKey,app.accountBindingEpoch,auth.isAuthenticated,locale.code];
@@ -136,10 +147,12 @@ watch(readIdentity,()=>{if(visible)void loadActivities(true,true);},{immediate:t
 onShow(()=>{visible=true;startProgressUpdates();void loadActivities(true,true);});
 onHide(()=>{visible=false;stopProgressUpdates();generation++;progressBusy.value={};loading.value=false;termsActivity.value=null;});
 onBeforeUnmount(()=>{alive=false;visible=false;stopProgressUpdates();generation++;});
-useAutoRecovery({ failed: () => remoteApiEnabled && error.value && !loading.value, retry: () => loadActivities(true) });
+useAutoRecovery({ failed: () => remoteApiEnabled && error.value && !loading.value, retry: () => loadActivities(true), retryNotBefore: () => activityRetryAt });
 useAutoRecovery({
   failed: () => remoteApiEnabled && auth.isAuthenticated && !loading.value && Object.keys(progressErrors.value).some(id => progressErrors.value[id] && !progressBusy.value[id]),
   retry: () => Promise.all(Object.keys(progressErrors.value).filter(id => progressErrors.value[id] && !progressBusy.value[id]).map(id => loadProgress(id, true))),
+  retryNotBefore: () => Math.min(...Object.keys(progressErrors.value).filter(id => progressErrors.value[id]).map(id => progressRetryAt[id] ?? 0)),
+  repeatMs: 30_000, repeatWhile: () => inviteSheetOpen.value,
 });
 // Footer rule (shared-layout-classes.md): the note stays beside the action while it fits in two lines.
 // Its flex-basis is about half its own one-line width (CJK about 1em, other scripts about 0.55em per character),

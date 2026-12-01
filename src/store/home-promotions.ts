@@ -1,5 +1,5 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots, type PromotionEntrySnapshot } from "@/lib/tab-first-screen-snapshot";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { localized, rewardSummary } from "@/lib/promotion-display";
 import { promotionMachineSlots } from "@/components/catalog-machine-image";
 import { activityPageKind, promotionLandingHref } from "@/lib/promotion-landing";
@@ -8,19 +8,24 @@ import { useLocaleStore } from "@/store/locale";
 import { getT } from "@/i18n/use-t";
 import { runPassiveTabRead, invalidateBeforePassiveTabRead, passiveTabReadScope } from "@/lib/passive-tab-read";
 import { apiRuntimeConfig, promotionApi } from '@/api/runtime';
-import { ApiError } from '@/api/errors';
 import type { PublicPromotionPage } from '@/api/promotion-contracts';
 
 // One first-page placement, shared by Home and the Store advert. No command uses it.
 let current: { key: string; page: PublicPromotionPage | null; at: number; retryAt: number;
   error: unknown; pending: Promise<PublicPromotionPage> | null } | null = null;
+function promotionReadKey(scope: string, authenticated: boolean): string {
+  return JSON.stringify([apiRuntimeConfig.baseUrl, apiRuntimeConfig.environment, scope, authenticated, passiveTabReadScope(false)]);
+}
+export function homePromotionsRetryNotBefore(scope: string, authenticated: boolean): number {
+  return current?.key === promotionReadKey(scope, authenticated) ? current.retryAt : 0;
+}
 /** Current display result only; never promotion eligibility or claim authority. */
 export function getHomePromotions(scope: string, authenticated: boolean): PublicPromotionPage | null {
-  const key = JSON.stringify([apiRuntimeConfig.baseUrl, apiRuntimeConfig.environment, scope, authenticated, passiveTabReadScope(false)]);
+  const key = promotionReadKey(scope, authenticated);
   return current?.key === key ? current.page : null;
 }
 export function readHomePromotions(scope: string, authenticated: boolean, force = false): Promise<PublicPromotionPage> {
-  const key = JSON.stringify([apiRuntimeConfig.baseUrl, apiRuntimeConfig.environment, scope, authenticated, passiveTabReadScope(false)]);
+  const key = promotionReadKey(scope, authenticated);
   if (current?.key === key && Date.now() < current.retryAt) return Promise.reject(current.error);
   if (!force) return runPassiveTabRead("home-promotions", () => readHomePromotions(scope, authenticated, true), [scope, authenticated]);
   invalidateBeforePassiveTabRead("home-promotions");
@@ -48,7 +53,7 @@ export function readHomePromotions(scope: string, authenticated: boolean, force 
     .catch(cause => {
       if (current !== state) throw cause;
       state.error = cause;
-      if (cause instanceof ApiError && cause.status === 429) state.retryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
+      state.retryAt = readRateLimitDeadline(cause);
       if (!isTransientReadFailure(cause)) { state.page = null; invalidateTabSnapshots(["promotions"], snapshotWrite); }
       throw cause;
     }).finally(() => { if (state.pending === request) state.pending = null; });
