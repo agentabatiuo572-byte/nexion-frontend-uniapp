@@ -256,6 +256,11 @@ export class PromotionCheckoutSession {
     if(this.record.pending||this.record.order||this.busy)throw new Error('ORIGINAL_COMMAND_UNRESOLVED');
     this.acceptOrder(order);
   }
+  confirmPaidReadback(orderNo: string): void {
+    const order = this.record.order;
+    if (order?.orderNo !== orderNo || order.paymentStatus !== 'PAID' || this.record.pending) throw new Error('ORIGINAL_ORDER_MISMATCH');
+    this.confirmed = true;
+  }
   applyRefundReadback(orderNo: string): void {
     const order = this.record.order;
     if (order?.orderNo !== orderNo || order.paymentStatus !== 'PAID' || this.record.pending) throw new Error('ORIGINAL_ORDER_MISMATCH');

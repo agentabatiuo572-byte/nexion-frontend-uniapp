@@ -929,9 +929,7 @@ async function readCheckout(foreground=false, firstPage?: RemoteOrderFirstPage):
     if(reopenPaidOnEntry.value){
       if(!session.confirmed||session.record.pending)return false;
       if(order.value?.paymentStatus==='PAID'&&canStartNew.value){
-        recoveryGeneration=null;
-        await Promise.all([startNewPurchase(),refreshWallet(true)]);
-        reopenPaidOnEntry.value=false;
+        await reopenConfirmedPaidCheckout();
         return current()&&visible.value&&!unknown.value;
       }
       reopenPaidOnEntry.value=false;
@@ -987,7 +985,7 @@ async function readActivation(firstPage?: RemoteOrderFirstPage){
     if(!firstPage&&catalogRefresh)await catalogRefresh;
     if(!valid())return;
     // The order determines fulfillment. Refresh the wallet and fleet independently.
-    void refreshWallet(true,true);
+    const walletRead = refreshWallet(true,true);
     const lookup=await orders.lookupRemoteOrder(orderNo, { firstPage });
     if(!valid())return;
     const canonical=lookup?.order;
@@ -1003,6 +1001,11 @@ async function readActivation(firstPage?: RemoteOrderFirstPage){
     resultError.value='';
     orderReadDenial.value = undefined;
     recoveryReadFailed.value = false;
+    if (reopenPaidOnEntry.value && commerceOrderIsPaid(canonical)) {
+      session.confirmPaidReadback(orderNo);
+      revision.value++;
+      if (canStartNew.value) await reopenConfirmedPaidCheckout(walletRead);
+    }
   }catch{
     if(valid()){
       if(!resultSettled.value){
@@ -1052,6 +1055,12 @@ useAutoRecovery({
   repeatMs:15_000,
 });
 async function startNewPurchase(){if(!canStartNew.value||props.orderNo||openedOriginal)return;session.startNewPurchase();voucherId.value=props.voucherId?.trim()||null;revision.value++;await loadQuote();}
+async function reopenConfirmedPaidCheckout(walletRead?: Promise<void>) {
+  // The new quote has its own read generation.
+  recoveryGeneration = null;
+  await Promise.all([startNewPurchase(), walletRead ?? refreshWallet(true)]);
+  reopenPaidOnEntry.value = false;
+}
 async function cancelOrder(explicitLeave=false):Promise<boolean|'payment-in-progress'>{
   if(!canCancel.value||!current()||!visible.value)return false;
   const original=order.value!.orderNo;
