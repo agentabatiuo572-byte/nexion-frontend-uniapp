@@ -1,10 +1,29 @@
-import { computed, ref, shallowRef, watchEffect } from "vue";
+import { computed, ref, shallowRef, watch, watchEffect } from "vue";
 import { remoteApiEnabled } from "@/api/runtime";
+import { registerPageRecovery } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { useApp } from "@/store/app";
 import { liveShadowNEX, liveShadowUSD, useFreeTrial } from "@/store/free-trial";
+import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
 import { computeTrialOffset, resolveTrialCheckoutProductId, resolveTrialDeviceName, useTrialConfig, type TrialConfig } from "@/store/trial-config";
 import type { TrialRowSnapshot } from "@/store/trial-boundary";
 import { useNow } from "./use-now";
+
+export function useTrialStatePermissionRecovery(visible: () => boolean) {
+  const trial = useFreeTrial();
+  const sheet = useTrialClaimSheet();
+  const denied = () => !sheet.open && trial.stateReadDenied;
+  const recover = () => denied() ? trial.recoverVisible(undefined, true) : Promise.resolve(false);
+  watch(visible, (shown, _, onCleanup) => {
+    if (remoteApiEnabled && shown) onCleanup(registerPageRecovery({
+      failed: denied, pending: () => false, retry: recover, quiet: () => false,
+    }));
+  }, { immediate: true });
+  watch([visible, foregroundReadAllowed], ([shown, allowed], previous) => {
+    if (shown && allowed && (!previous?.[0] || !previous?.[1])) void recover();
+  }, { immediate: true, flush: "post" });
+  return computed(() => trial.stateAccess.status === "denied" ? trial.stateAccess.cause : undefined);
+}
 
 /** A retained row is presentation only. Mutations must still require a fresh authority. */
 export function useTrialPresentation(displayActive?: () => boolean, options: {

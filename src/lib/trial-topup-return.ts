@@ -99,11 +99,11 @@ export async function checkTrialTopup(target: TrialTopupReturn, current: () => b
 }
 
 /** Native cold launch can restore the last open leg for the same signed-in account. */
-export async function pendingTrialTopupHref(accountKey: string, current: () => boolean): Promise<string | null> {
+export async function pendingTrialTopupHref(accountKey: string, current: () => boolean, recoverDenied = false): Promise<string | null> {
   const record = readAccountRow<TrialTopupRow>(TABLE, accountKey)?.target;
   const target = typeof record?.id === "string" ? readTrialTopup(accountKey, record.id) : null;
   if (!target) return null;
-  const review = await checkTrialTopup(target, current);
+  const review = await checkTrialTopup(target, current, recoverDenied);
   if (!current() || !readTrialTopup(accountKey, target.id)) return null;
   if (review.status === "redirect") {
     clearTrialTopup(accountKey, target.id);

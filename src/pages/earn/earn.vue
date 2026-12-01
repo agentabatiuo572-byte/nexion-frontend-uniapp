@@ -85,6 +85,7 @@ import { onUnmounted, computed, nextTick, ref, watch } from "vue";
 import { onHide, onShow } from "@/composables/use-tab-page-lifecycle";
 import { hasVisiblePullRefresh, registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useTrialStatePermissionRecovery } from "@/composables/use-trial-presentation";
 import { useEarnConfig } from "@/store/earn-config";
 import AppChassis from "@/components/tab-page-frame.vue";
 import CardStagger from "@/components/card-stagger.vue";
@@ -132,17 +133,20 @@ function goStaking() {
 const range = ref<Range>("Today");
 const freeTrial = useFreeTrial();
 const trialClaimSheet = useTrialClaimSheet();
-const trialReadFailed = () => remoteApiEnabled && freeTrial.lastReadFailed && !freeTrial.authorityResultUnknown;
+const trialReadFailed = () => remoteApiEnabled && freeTrial.lastReadFailed && !freeTrial.stateReadDenied && !freeTrial.authorityResultUnknown;
 const readVisibleTrial = () => freeTrial.refreshVisible();
 useAutoRecovery({
   active: () => !trialClaimSheet.open,
   failed: trialReadFailed,
   retry: () => freeTrial.refreshRemote(),
+  retryNotBefore: freeTrial.stateRetryNotBefore,
   repeatMs: 30_000,
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
 const earnPageVisible = ref(false);
 const taskCenter = ref<InstanceType<typeof TaskCenter> | null>(null);
+const trialStateReadDenial = useTrialStatePermissionRecovery(() => earnPageVisible.value);
+defineExpose({ trialStateReadDenial });
 let earnObservationEpoch = 0;
 let releaseActiveRefresh = () => {};
 useAutoRecovery({

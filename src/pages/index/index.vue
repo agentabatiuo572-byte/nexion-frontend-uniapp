@@ -30,6 +30,7 @@
 import { onUnmounted, ref, watch } from 'vue';
 import { onShow, onHide, onLoad } from '@/composables/use-tab-page-lifecycle';
 import { useAutoRecovery } from '@/composables/use-auto-recovery';
+import { useTrialStatePermissionRecovery } from '@/composables/use-trial-presentation';
 import AppChassis from '@/components/tab-page-frame.vue';
 import GreetingHeader from '@/components/home/greeting-header.vue';
 import TechMoneyCard from '@/components/home/tech-money-card.vue';
@@ -67,8 +68,9 @@ const t = useT(), locale = useLocaleStore(), config = useConfig(), app = useApp(
 const trial = useFreeTrial(), trialSheet = useTrialClaimSheet();
 useAutoRecovery({
   active: () => !trialSheet.open,
-  failed: () => remoteApiEnabled && trial.lastReadFailed && !trial.authorityResultUnknown,
+  failed: () => remoteApiEnabled && trial.lastReadFailed && !trial.stateReadDenied && !trial.authorityResultUnknown,
   retry: () => trial.refreshRemote(),
+  retryNotBefore: trial.stateRetryNotBefore,
   repeatMs: 30_000,
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
@@ -83,6 +85,8 @@ const homePromotionStatus = ref<'idle'|'loading'|'ready'|'error'>('idle');
 const homePromotionRead=ref(false);
 const fence = createPromotionReadFence();
 const visible = ref(true);
+const trialStateReadDenial = useTrialStatePermissionRecovery(() => visible.value);
+defineExpose({ trialStateReadDenial });
 let pendingTicket:number|null=null;
 let releaseActiveRefresh = () => {};
 const homeActions = ref<{ refresh: (pull?: boolean) => Promise<boolean | undefined> } | null>(null);

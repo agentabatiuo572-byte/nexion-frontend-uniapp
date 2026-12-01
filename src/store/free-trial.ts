@@ -560,11 +560,11 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   }
 
   async function readRemoteState(force = false, lifecycle?: LifecycleStateRead, recoverDenied = false): Promise<StateRead> {
-    if (stateReadDenied.value && (!recoverDenied || refreshInFlight) || Date.now() < stateRetryNotBefore())
+    if (stateReadDenied.value && !recoverDenied || Date.now() < stateRetryNotBefore())
       return { applied: false, snapshot: null };
     invalidateBeforePassiveTabRead("trial-state");
     if (!remoteApiEnabled) return { applied: true, snapshot: null };
-    if (!force && refreshInFlight && refreshInFlightAccount === boundKey) return refreshInFlight;
+    if (refreshInFlight && refreshInFlightAccount === boundKey && (!force || stateReadDenied.value)) return refreshInFlight;
     const requestedAccount = boundKey;
     const current = currentReadOwner();
     const generation = ++stateGeneration;

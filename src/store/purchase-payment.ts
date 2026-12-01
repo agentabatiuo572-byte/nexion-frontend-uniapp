@@ -320,14 +320,19 @@ function readNumberedIntent(kind: PurchaseKind, intentNo: string, snapshot: bool
   return readOriginal(intentPath(intentNo, snapshot), intentScope(kind, intentNo),
     () => snapshot ? api.snapshot(intentNo) : api.get(intentNo), current, recoverDenied);
 }
-function readIntent(pending: PendingExternal, current: () => boolean, snapshot = pending.lookupOnly === true) {
-  if (pending.intentNo) return readNumberedIntent(pending.kind, pending.intentNo, snapshot, current);
+function readIntent(pending: PendingExternal, current: () => boolean, snapshot = pending.lookupOnly === true, recoverDenied = false) {
+  if (pending.intentNo) return readNumberedIntent(pending.kind, pending.intentNo, snapshot, current, recoverDenied);
   return readOriginal(findPath(pending.kind, pending.commandKey), originalScope(pending),
-    () => api.find(pending.kind, pending.commandKey), current);
+    () => api.find(pending.kind, pending.commandKey), current, recoverDenied);
 }
-function findTrialIntent(pending: PendingExternal, current: () => boolean) {
+function findTrialIntent(pending: PendingExternal, current: () => boolean, recoverDenied = false) {
   return readOriginal(findPath(pending.kind, pending.commandKey), originalScope(pending),
-    () => api.findTrial(pending.commandKey, !!pending.structuredTrialRefusals), current);
+    async () => {
+      const lookup = await api.findTrial(pending.commandKey, !!pending.structuredTrialRefusals);
+      const result = lookup.result;
+      if (recoverDenied && result && result.status !== 'processing' && result.status !== 'refused') matches(result, pending);
+      return lookup;
+    }, current, recoverDenied);
 }
 
 function sourceAccess(phase: AccessPhase, method = state.method): PaymentAccess {
@@ -391,6 +396,39 @@ export function unfinishedPurchasePayments(records = pendingPayments()) {
 export function trialExternalCreatePending(claimNo: string | null | undefined): boolean {
   return !!claimNo && pendingPayments().some(row => row.kind === 'TRIAL_CONVERT' && paymentRecordClaimNo(row) === claimNo
     && unsettledTrialExternalCreate(row));
+}
+
+function matchesTrialCreate(row: PendingExternal, claimNo: string, productNo: string) {
+  return row.kind === 'TRIAL_CONVERT' && !row.intentNo && paymentRecordClaimNo(row) === claimNo
+    && purchaseRecordPayload(row).productNo === productNo && unsettledTrialExternalCreate(row);
+}
+
+export function trialPurchaseCommandDenial(claimNo: string | null, productNo: string) {
+  if (!claimNo) return;
+  const pending = pendingPayments().find(row => matchesTrialCreate(row, claimNo, productNo) && deniedSource(originalScope(row)));
+  const failure = pending && deniedSource(originalScope(pending));
+  if (pending && failure) return { commandKey: pending.commandKey, claimNo, cause: failure.cause };
+}
+
+export async function recoverTrialPurchaseCommandRead(accountKey: string, commandKey: string, claimNo: string,
+  productNo: string, current: () => boolean) {
+  const binding = useApp().accountBindingEpoch;
+  const readCurrent = () => current() && accountKey === account() && binding === useApp().accountBindingEpoch;
+  if (!readCurrent()) return false;
+  try {
+    const pending = rows(accountKey).records[commandKey];
+    if (!pending || !matchesTrialCreate(pending, claimNo, productNo)) return false;
+    const { result, notFoundAt } = await findTrialIntent(pending, readCurrent, true);
+    if (!readCurrent() || deniedSource(originalScope(pending))) return false;
+    if (result?.status === 'refused' || (!result && pending.trialCreateRefusal)) {
+      projectTrialRefusal(result?.status === 'refused' ? result : pending.trialCreateRefusal!, pending, accountKey);
+    } else if (!result) {
+      if (canReleaseUncreatedTrialPayment(pending, notFoundAt)) finishUncreatedTrialPayment(pending, accountKey);
+    } else if (result.status !== 'processing') {
+      projectPassivePayment(accountKey, pending, result);
+    }
+    return true;
+  } catch { return false; }
 }
 
 function unsettledTrialExternalCreate(row: PendingExternal): boolean {
@@ -531,18 +569,31 @@ let checkoutIntentRead: { accountKey: string; commandKey: string; result: Return
 /** Project a checkout-owned external read into the same records used by the floating bar.
  *  Undefined leaves the command lookup to checkout. Null means the known intent was released. */
 export async function readCheckoutCapacityPayment(accountKey: string, kind: 'CAPACITY_KEEP' | 'CAPACITY_REPLACE',
-  commandKey: string, current: () => boolean): Promise<CheckoutCapacityPaymentRead | null | undefined> {
+  commandKey: string, current: () => boolean,
+  { recoverDenied = false, onReadDenied }: { recoverDenied?: boolean; onReadDenied?: PurchasePaymentAccess['onReadDenied'] } = {},
+): Promise<CheckoutCapacityPaymentRead | null | undefined> {
   const pending = rows(accountKey).records[commandKey];
   if (pending?.kind !== kind) return;
   const binding = useApp().accountBindingEpoch;
   const readCurrent = () => current() && accountKey === account() && binding === useApp().accountBindingEpoch;
   if (!readCurrent()) return;
-  const read = { accountKey, commandKey, result: readIntent(pending, readCurrent) };
+  const scope = originalScope(pending);
+  const denied = deniedSource(scope);
+  const snapshot = denied && pending.intentNo ? denied.path === intentPath(pending.intentNo, true) : undefined;
+  const read = { accountKey, commandKey, result: readIntent(pending, readCurrent, snapshot, recoverDenied) };
   checkoutIntentRead = read;
-  const intent = await read.result.finally(() => {
+  let intent: Awaited<typeof read.result>;
+  try {
+    intent = await read.result;
+  } catch (cause) {
+    const failure = deniedSource(scope);
+    if (readCurrent() && failure)
+      onReadDenied?.({ cause: failure.cause, source: failure.path, accountKey, kind, commandKey, intentNo: pending.intentNo });
+    throw cause;
+  } finally {
     if (checkoutIntentRead === read) checkoutIntentRead = null;
-  });
-  if (!readCurrent() || deniedSource(originalScope(pending))) return;
+  }
+  if (!readCurrent() || deniedSource(scope)) return;
   if (intent?.status === 'processing') return { status: 'PROCESSING', canResumeSameKey: false };
   projectPassivePayment(accountKey, pending, intent);
   if (intent && !isVisiblePayment(intent)) return;
