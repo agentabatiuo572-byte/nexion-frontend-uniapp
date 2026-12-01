@@ -141,19 +141,22 @@
             <text class="block" :style="discStyle">{{ t.genesisHolder.post.disc }}</text>
           </view>
 
-          <!-- Emission log — de-carded: header + hairline row group on the floor -->
+          <!-- Emission log — de-carded: header + hairline row group on the floor. The section title names it; the unit is written
+               once at the right of the title, over the amounts (03 §3.6.1), rows carry numbers only. -->
           <view>
-            <view class="flex items-center" :style="feedHeadStyle">
+            <view class="holder-feed-head">
               <!-- The dot pulses only while the log shows current rows (design-rules Motion: loop only live state). -->
               <view :class="{ 'mc-pulse': emissionFeed.length > 0 && !genesis.emissionError }" :style="feedDotStyle" />
-              <text :style="feedLabelStyle">{{ t.genesisHolder.post.feedLabel }}</text>
+              <text class="holder-feed-head__title" role="heading" aria-level="2">{{ t.genesisHolder.post.feedLabel }}</text>
+              <text class="holder-feed-head__unit">{{ emissionUnit }}</text>
             </view>
-            <!-- C05: kept rows after a failed refresh are the last confirmed amounts (03 §3.4): one quiet line, no button. -->
-            <text v-if="emissionRetained" class="holder-feed-retained" role="status">{{ t.rewards.retainedData }}</text>
+            <!-- C05: kept rows after a failed refresh are the last confirmed amounts (03 §3.4): the batch's retained line, no button. -->
+            <view v-if="emissionRetained" class="holder-feed-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
             <view :style="feedListStyle">
               <!-- Refused (R4), or a read that failed in a way that does not recover by itself (e.g. an unreadable reply): one result
                    line in the log's place, warning icon and main ink (design-rules Warnings stand out), kept until a read succeeds.
-                   Not read yet, reading or a temporary first failure: still rows in the log's shape, no banner (03 §3.4, §3.5.2).
+                   Not read yet or reading: still rows in the log's shape, busy only while a request is out (F05). A temporary first
+                   failure: the log keeps its place with the amount unknown, 「—」, and recovers by itself (03 §3.4, §3.5.2).
                    暂无释放记录 only once a read confirms the log empty. -->
               <view v-if="emissionDenied" class="holder-feed-result" role="status">
                 <svg class="holder-feed-result__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
@@ -163,16 +166,27 @@
                 <svg class="holder-feed-result__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
                 <text class="holder-feed-result__text">{{ t.empty.errorTitle }}</text>
               </view>
-              <view v-else-if="emissionPending" role="status" aria-busy="true" :aria-label="t.store.catalogLoadingTitle">
-                <view v-for="n in 3" :key="n" class="flex items-center" :style="feedRowStyle(n === 3)" aria-hidden="true"><view class="holder-feed-sk holder-feed-sk--label" /><view class="holder-feed-sk holder-feed-sk--amt" /></view>
-              </view>
-              <view v-else-if="emissionFeedConfirmedEmpty" class="flex items-center" :style="feedRowStyle(true)">
-                <text class="flex-1 min-w-0 holder-feed-empty">{{ t.genesisHolder.post.noEmissions }}</text>
+              <view v-else-if="emissionPending && genesis.emissionReadFailed && !genesis.emissionLoading" class="holder-feed-row" :style="feedRowStyle(true)" aria-hidden="true">
+                <view class="holder-feed-row__main"><view class="holder-feed-sk holder-feed-sk--label" /></view>
                 <text class="holder-feed-amt">—</text>
               </view>
-              <view v-for="(f, i) in emissionFeed" :key="i" class="flex items-center" :style="feedRowStyle(i === emissionFeed.length - 1)">
-                <text class="flex-1 min-w-0 truncate holder-feed-label">{{ f.label }}</text>
-                <text class="holder-feed-amt">{{ f.amt }}</text>
+              <view v-else-if="emissionPending" role="status" :aria-busy="genesis.emissionLoading ? 'true' : 'false'" :aria-label="genesis.emissionLoading ? t.ui.loading : undefined">
+                <view v-for="n in 3" :key="n" class="flex items-center" :style="feedRowStyle(n === 3)" aria-hidden="true"><view class="holder-feed-sk holder-feed-sk--label" /><view class="holder-feed-sk holder-feed-sk--amt" /></view>
+              </view>
+              <view v-else-if="emissionFeedConfirmedEmpty" class="holder-feed-row" :style="feedRowStyle(true)">
+                <text class="holder-feed-empty">{{ t.genesisHolder.post.noEmissions }}</text>
+              </view>
+              <!-- A row: the batch number as one long code (03 §3.6.1, middle ellipsis), the paid date under it; the amount on the
+                   right with the payout status under it when it is not paid yet (03 §3.8 列表行状态, 待发放 → warning). -->
+              <view v-for="(f, i) in emissionFeed" :key="i" class="holder-feed-row" :style="feedRowStyle(i === emissionFeed.length - 1)">
+                <view class="holder-feed-row__main">
+                  <NxCodeValue v-if="f.code" class="holder-feed-row__code" :value="f.code" :label="t.genesisHolder.post.batchNo" :copyable="false" />
+                  <text v-if="f.meta" :class="f.code ? 'holder-feed-row__meta' : 'holder-feed-label'">{{ f.meta }}</text>
+                </view>
+                <view class="holder-feed-row__side">
+                  <text class="holder-feed-amt">{{ f.amt }}</text>
+                  <text v-if="f.status" class="holder-feed-row__status">{{ f.status }}</text>
+                </view>
               </view>
               <!-- Load more: the shared in-place text button (03 §3.1); a failure is one toast (03 §3.5.2 分页). -->
               <view v-if="genesis.emissionPage.cursor" class="holder-feed-more">
@@ -268,6 +282,7 @@ import GenesisArtwork from "@/components/genesis/genesis-artwork.vue";
 import AppChassis from "@/components/app-chassis.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
@@ -424,18 +439,19 @@ const emissionFeedConfirmedEmpty = computed(() => emissionFeed.value.length === 
   && (!remoteApiEnabled || (genesis.emissionAsOf !== null && !genesis.emissionPage.cursor)));
 const emissionFeed = computed(() => {
   if (remoteApiEnabled) {
+    // The payout status in user words (backend genesis emission item: PENDING → 待释放, PAID, FAILED is retried → 释放延迟).
     return genesis.remoteEmissions.map((entry) => ({
-      label: entry.paidAt
-        ? `${entry.batchNo} · ${formatDisplayDate(entry.paidAt, dateLocale())}`
-        : `${entry.batchNo} · ${entry.status}`,
-      amt: `+${formatAmount(entry.amountUsdt)} USDT`,
+      code: entry.batchNo,
+      meta: entry.paidAt ? formatDisplayDate(entry.paidAt, dateLocale()) : "",
+      status: entry.status === "PAID" ? "" : entry.status === "FAILED" ? t.value.genesisHolder.post.statusDelayed : t.value.genesisHolder.post.locked,
+      amt: `+${formatAmount(entry.amountUsdt)}`,
     }));
   }
   const daily = Math.max(1, Math.round((snap.value.emittedNEX * 0.008) || 142));
   return [
-    { label: t.value.genesisHolder.post.feedToday, amt: `+${formatAmount(daily)} UVT` },
-    { label: t.value.genesisHolder.post.feedNext, amt: "T-18h" },
-    { label: t.value.genesisHolder.post.feedPool, amt: `+${formatAmount(Math.round(daily * 0.27))} UVT` },
+    { code: "", meta: t.value.genesisHolder.post.feedToday, status: "", amt: `+${formatAmount(daily)}` },
+    { code: "", meta: t.value.genesisHolder.post.feedNext, status: "", amt: "T-18h" },
+    { code: "", meta: t.value.genesisHolder.post.feedPool, status: "", amt: `+${formatAmount(Math.round(daily * 0.27))}` },
   ];
 });
 
@@ -690,16 +706,8 @@ const lockValStyle: CSSProperties = {
   lineHeight: 1.1,
 };
 // feed — de-carded: header on the floor + hairline row group
-const feedHeadStyle: CSSProperties = { padding: "0 2px 8px", gap: "6px" };
 const feedListStyle: CSSProperties = { padding: "0 2px", borderTop: "1px solid var(--v5-border)" };
 const feedDotStyle: CSSProperties = { width: "6px", height: "6px", borderRadius: "var(--v5-radius-full)", background: "var(--v5-brand)" };
-const feedLabelStyle: CSSProperties = {
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontSize: "12px",
-  fontWeight: 500,
-  color: "var(--v5-ink-3)",
-  letterSpacing: "0.06em",
-};
 function feedRowStyle(isLast: boolean): CSSProperties {
   return {
     paddingTop: "8px",
@@ -827,10 +835,22 @@ const noteStyle: CSSProperties = {
 
 <style scoped>
 /* C05 emission log states (03 §3.4): the retained line in the note role; still placeholder rows; the refused result in auxiliary ink. */
-.holder-feed-retained { display: block; margin-bottom: 8px; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
+/* Kept rows after a failed read: the batch's retained line (warning icon and one line, as the bank top-up's .nx-bank-retained). */
+.holder-feed-retained { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.holder-feed-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
+/* Section title role (10.1 区块标题), the unit once at its right in the auxiliary-number role over the amount column. */
+.holder-feed-head { display: flex; align-items: center; gap: 6px; padding: 0 2px 12px; }
+.holder-feed-head__title { flex: 1; min-width: 0; color: var(--v5-ink); font: var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); }
+.holder-feed-head__unit { flex: none; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.holder-feed-row { display: flex; align-items: flex-start; gap: 12px; }
+.holder-feed-row__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.holder-feed-row__code { color: var(--v5-ink); font-size: var(--ui-type-list-title); line-height: var(--ui-type-list-title-lh); }
+.holder-feed-row__meta { color: var(--v5-ink-3); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); overflow-wrap: break-word; }
+.holder-feed-row__side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.holder-feed-row__status { color: var(--v5-warning-ink); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); white-space: nowrap; }
 /* Emission rows (10.1): the row label is a content-row list title; the paid amount is the row's figure in the amount face
    (01 §1.2, 10.1 卡内主数值), brand as the one key number per row (01 §1.1.1). */
-.holder-feed-label { color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
+.holder-feed-label { color: var(--v5-ink); overflow-wrap: break-word; font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
 .holder-feed-amt { flex: none; color: var(--v5-brand); font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .holder-feed-empty { color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 /* A refused or unreadable log: the same in-place result as the order list's (warning icon, main ink). */

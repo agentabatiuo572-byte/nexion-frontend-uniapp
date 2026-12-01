@@ -13,7 +13,7 @@
          24px .spv gap, so the nav→content breathing is supplied here once. -->
     <view style="color: var(--v5-ink); padding-top: 24px">
       <!-- First read: still placeholders in the order card's shape (03 §3.4 初始加载). -->
-      <view v-if="orderPanels.mainPresentation === 'loading'" class="orders-list orders-loading" role="status" aria-busy="true" :aria-label="t.store.catalogLoadingTitle">
+      <view v-if="orderPanels.mainPresentation === 'loading'" class="orders-list orders-loading" role="status" aria-busy="true" :aria-label="t.ui.loading">
         <view v-for="n in 2" :key="n" class="order-card" aria-hidden="true">
           <view class="order-card__row"><view class="orders-loading__thumb" /><view class="order-card__info"><view class="orders-loading__line" /><view class="orders-loading__line orders-loading__line--short" /></view></view>
         </view>
@@ -24,7 +24,7 @@
       <view v-if="deniedSourceTitles.length && !wholeOrdersPageUnavailable" class="orders-denied mx-4">
         <svg class="orders-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
         <view class="orders-denied__copy" role="status">
-          <text v-for="title in deniedSourceTitles" :key="title" class="orders-denied__title" role="heading" aria-level="2">{{ title }}</text>
+          <text v-for="title in deniedSourceTitles" :key="title" class="orders-denied__title" role="heading" aria-level="2" tabindex="-1">{{ title }}</text>
           <text v-if="orderDenialReason" class="orders-denied__desc">{{ orderDenialReason }}</text>
         </view>
         <NxButton class="orders-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
@@ -39,7 +39,7 @@
         :cta-label="wholeOrdersPageUnavailable ? t.ui.reload : t.empty.ordersCta"
         :cta-busy="wholeOrdersPageUnavailable && reloadBusy"
         :cta-disabled="wholeOrdersPageUnavailable && reloadCooling"
-        :cta-note="wholeOrdersPageUnavailable && reloadCooling ? t.ui.refreshFailed : undefined"
+        :cta-note="wholeOrdersPageUnavailable && reloadCooling && !orderDenialMessage ? t.ui.refreshFailed : undefined"
         @cta="wholeOrdersPageUnavailable ? retryOrders() : goStore()"
       />
 
@@ -50,7 +50,7 @@
       </GlassSegments>
       <!-- A source's first page failed for now and its confirmed orders stay listed: one quiet line over the list (03 §3.4, R2).
            A failed 加载更多 is a toast alone (03 §3.5.2 分页). -->
-      <text v-if="listShown && ordersRetained" class="orders-retained" role="status">{{ t.rewards.retainedData }}</text>
+      <view v-if="listShown && ordersRetained" class="orders-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
       <text v-if="listShown && filteredCards.length === 0 && !hasMoreOrders" class="orders-filter-empty">{{ t.orders.filterEmpty }}</text>
       <!-- Order cards: machine art + status tag; the whole card opens the detail,
            the pending row's own button goes straight to payment. -->
@@ -135,7 +135,7 @@
         <view ref="scrollAnchor" style="height: 1px" />
         <!-- Load more is an in-place text button (03 §3.1), busy while its page reads; a failure is one toast (03 §3.5.2 分页). -->
         <view v-if="remoteApiEnabled && orders.nextCursor" class="orders-pagination__more">
-          <NxButton variant="text" size="small" :label="t.orders.loadMore" :busy="orders.loadingMore" :busy-label="t.help.loadingMore" :disabled="!commerceMoreAllowed" @click="loadMoreOrders" />
+          <NxButton variant="text" size="small" :label="t.orders.loadMore" :busy="orders.loadingMore" :busy-label="t.help.loadingMore" :disabled="commerceMoreDimmed" @click="loadMoreOrders" />
         </view>
         <view v-if="remoteApiEnabled && genesis.orderPage.cursor" class="orders-pagination__more">
           <NxButton variant="text" size="small" :label="`${t.orders.loadMore} · ${t.me.genesisNode}`" :busy="genesis.orderPage.busy" :busy-label="t.help.loadingMore" @click="loadMoreOrderPage()" />
@@ -356,7 +356,9 @@ const deniedSourceTitles = computed(() => [orders.remoteListDenial ? t.value.ord
   genesis.orderDenial ? t.value.orders.genesisDenied : ""].filter(Boolean));
 const orderDenialReason = computed(() => geoPolicyUserMessage(orders.remoteListDenial || genesis.orderDenial, t.value.geoPolicy) || "");
 // Kept rows of a source whose first page failed for now or is cooling down (R2/R3); manual paging never sets these flags.
-const ordersRetained = computed(() => orderList.value.some(order => order.kind === "genesis" ? genesis.orderFailed : orders.remoteListFailed));
+// Judged on the cards the current filter actually shows (review F03): no kept card on screen, no note.
+const ordersRetained = computed(() => filteredCards.value.some(card => card.kind === "genesis" ? genesis.orderFailed
+  : card.kind === "commerce" && orders.remoteListFailed));
 const remoteOrdersRefreshing = computed(() => orders.remoteListLoading || genesis.orderLoading);
 const remoteOrderAvailability = computed(() => remoteApiEnabled ? orderSourceAvailability({
   commerce: orders.remoteListAsOf !== null,
@@ -387,12 +389,30 @@ const commerceMoreAllowed = computed(() => {
   return readReady() && !!orders.nextCursor && !orders.remoteListDenied && !orders.remoteListLoading
     && !orders.loadingMore && Date.now() >= orders.moreRetryNotBefore();
 });
+// The look of 加载更多: a 429 cool-down keeps it as it is (03 §3.5.2 分页); only the list's own read or an inactive page dims it
+// (03 §3.1 临时互斥). The click guard stays commerceMoreAllowed in loadMoreOrders.
+const commerceMoreDimmed = computed(() => {
+  void nowSeconds.value;
+  return !readReady() || orders.remoteListDenied || orders.remoteListLoading;
+});
 let releaseActiveRefresh = () => {};
 let visit = 0;
 watch(() => orders.remoteListDenied, denied => {
   if (!denied) return;
   deleteTarget.value = null;
   swipeOpenId.value = "";
+}, { flush: "sync" });
+// A refusal that removes cards with no dialog open (I02): focus that sat on a removed card moves to the refused result's
+// heading, or the page title when the whole page became the result; focus on a control that is still there stays.
+watch(() => Boolean(orders.remoteListDenied || genesis.orderDenial), (denied, was) => {
+  if (!denied || was || typeof document === "undefined") return;
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLElement) || !focused.closest(".orders-list")) return;
+  void nextTick(() => {
+    if (focused.isConnected) return;
+    const heading = document.querySelector<HTMLElement>(".orders-denied__title");
+    if (heading) heading.focus({ preventScroll: true }); else landFocusOnPage();
+  });
 }, { flush: "sync" });
 const ordersEntryRead = useMeEntryRead(() => ordersPageActive.value);
 const entrySeen = useMeEntrySeen();
@@ -721,7 +741,7 @@ const browseBtnStyle: CSSProperties = {
 .order-card__pending { margin-top: var(--ui-space-inset); }
 .order-card__countdown { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--v5-warning-ink); font: 400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .order-card__pay { flex: none; margin-left: auto; }
-.order-card__pending-copy { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.order-card__pending-copy { flex: 1 1 8em; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .order-card__pay-note { color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); overflow-wrap: break-word; }
 /* Card action disabled (03 §3.1 P-67): 50%, no press feedback. */
 .order-card__pay-action--blocked { opacity: .5; cursor: default; }
@@ -747,7 +767,9 @@ const browseBtnStyle: CSSProperties = {
 .orders-denied__desc { color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .orders-denied__link { flex: none; margin-left: auto; }
 /* Retained-orders line: note role, auxiliary ink, page inset; 8px above the list (03 §3.4, 10.1). */
-.orders-retained { display: block; margin: 0 16px 8px; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
+/* Kept data after a failed read: the batch's retained line (warning icon and one line, as the bank top-up's .nx-bank-retained). */
+.orders-retained { display: flex; align-items: flex-start; gap: 8px; margin: 0 16px 8px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.orders-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 /* First-read placeholders: still, in the card's own sizes (03 §3.4). */
 .orders-loading { margin-bottom: 12px; }
 .orders-loading__thumb { flex: none; width: 96px; height: 80px; border-radius: 12px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
