@@ -1959,21 +1959,21 @@ export const ru: Messages = {
       sell: "Продать",
     },
     breakdown: {
-      label: "СОСТАВ АКТИВОВ (UVT)",
+      label: "Состав активов (UVT)",
       liquid: "Доступно",
       mining: "Доход UVT за сегодня",
       miningHint: "Учтены траты и суммы в обработке",
       pending: "UVT в обработке",
     },
     useNex: {
-      label: "КАК ИСПОЛЬЗОВАТЬ UVT",
+      label: "Как использовать UVT",
       exchange: "Обменять на USDT",
       exchangeSub: "По текущему рыночному курсу",
       feeOffset: "Оплата комиссий",
       feeOffsetSub: "Снизить комиссию за вывод",
     },
     activity: {
-      label: "НЕДАВНИЕ ОПЕРАЦИИ UVT",
+      label: "Недавние операции UVT",
       viewAll: "Смотреть все",
       empty: "Операций с UVT пока нет",
       miningLabel: "Доход устройств",
@@ -3143,6 +3143,7 @@ export const ru: Messages = {
   },
   receipt: {
     title: "Квитанции о доходе",
+    pageTitle: "Квитанции",
     computeTitle: "Вычисления",
     depositTitle: "Квитанции о пополнении",
     computeTab: "Вычисления",

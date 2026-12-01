@@ -1959,21 +1959,21 @@ export const uz: Messages = {
       sell: "Sotish",
     },
     breakdown: {
-      label: "TARKIBI (UVT)",
+      label: "Tarkibi (UVT)",
       liquid: "Mavjud balans",
       mining: "Bugungi UVT daromadi",
       miningHint: "Xarajatlar ayirilgan; jarayondagi yozuvlar ham kiritilgan",
       pending: "Kutilayotgan UVT",
     },
     useNex: {
-      label: "UVTDAN FOYDALANISH",
+      label: "UVTdan foydalanish",
       exchange: "USDTga almashtirish",
       exchangeSub: "Joriy bozor kursida almashtiring",
       feeOffset: "Haqni qoplash",
       feeOffsetSub: "Kamroq yechish haqi",
     },
     activity: {
-      label: "SOʻNGGI UVT AMALLARI",
+      label: "Soʻnggi UVT amallari",
       viewAll: "Barchasi",
       empty: "Hali UVT amallari yoʻq",
       miningLabel: "Qurilma daromadi",
@@ -3143,6 +3143,7 @@ export const uz: Messages = {
   },
   receipt: {
     title: "Daromad cheklari",
+    pageTitle: "Cheklar",
     computeTitle: "Hisoblash cheklari",
     depositTitle: "Toʻldirish cheklari",
     computeTab: "Hisoblash cheklari",

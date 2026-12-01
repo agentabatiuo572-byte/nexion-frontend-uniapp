@@ -2710,6 +2710,7 @@ rankBenefits: "查看等级权益",
   },
   receipt: {
     title: "收益凭证",
+    pageTitle: "收据",
     computeTitle: "算力收据",
     depositTitle: "充值收据",
     computeTab: "算力收据",

@@ -62,7 +62,13 @@
         <!-- Position breakdown -->
         <view :style="cardStyle">
           <text class="block" :style="cardLabelStyle">{{ t.nexWallet.breakdown.label }}</text>
-          <view style="margin-top: 10px; border-top: 1px solid var(--v5-border)">
+          <!-- A summary refresh failed after it was confirmed: the figures and recent rows stay, with the retained line naming their
+               time (03 §3.4, R2): warning icon and one line, as the bank top-up's .nx-bank-retained; no button. -->
+          <view v-if="summaryRetained" class="nex-retained" role="status">
+            <svg class="nex-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+            <text>{{ retainedNote }}</text>
+          </view>
+          <view style="margin-top: 12px; border-top: 1px solid var(--v5-border)">
             <view v-for="(br, i) in breakdownRows" :key="br.label" class="flex items-center" :style="breakdownRowStyle(i)">
               <NxIconTile :tone="br.tone" size="s"><view style="display: grid" v-html="br.icon" /></NxIconTile>
               <view class="flex-1 min-w-0">
@@ -94,8 +100,7 @@
           <view class="flex items-center justify-between" :style="activityHeadStyle">
             <text :style="cardLabelStyle">{{ t.nexWallet.activity.label }}</text>
             <view class="inline-flex items-center active:opacity-70" :style="viewAllStyle" role="link" tabindex="0" :aria-label="t.nexWallet.activity.viewAll" @click="goBills">
-              <text>{{ t.nexWallet.activity.viewAll }}</text>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6" /></svg>
+              <text class="nx-after-chevron" style="white-space: nowrap">{{ t.nexWallet.activity.viewAll }}</text>
             </view>
           </view>
           <view v-if="remoteApiEnabled && summaryForDisplay == null" :style="activityEmptyStyle" role="status" :aria-busy="bills.summaryStatus === 'loading'"><text>{{ bills.summaryDenied ? t.rewards.readDenied : bills.summaryStatus === 'error' ? '—' : t.wallet.loadingTransactions }}</text></view>
@@ -131,7 +136,8 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { dateLocale } from "@/i18n/format";
+import { dateLocale, fmt } from "@/i18n/format";
+import { formatDisplayDateTime } from "@/lib/display-date";
 import { formatFinanceAmount } from "@/lib/finance-amount-display";
 import { navTo } from "@/lib/route";
 import { computed, ref, watch, type CSSProperties } from "vue";
@@ -169,6 +175,10 @@ watch([() => bills.summary, () => bills.summaryStatus], () => {
 }, { immediate: true, flush: 'sync' });
 const summaryForDisplay = computed(() => !summaryEnvironmentInvalidated.value && summaryReadScope.value === summaryScope.value
   ? bills.summaryForDisplay : null);
+// Display only: the confirmed summary is on screen while its refresh failed and recovers on its own.
+const summaryRetained = computed(() => remoteApiEnabled && bills.summaryShowingRetained && summaryForDisplay.value != null);
+const retainedNote = computed(() => summaryForDisplay.value
+  ? fmt(t.value.rewards.retainedAsOf, { time: formatDisplayDateTime(summaryForDisplay.value.asOf, dateLocale(), false) }) : "");
 
 useVisibleInterval(() => { void market.tickPrice(); }, 3000);
 async function refreshNexSummary() {
@@ -382,17 +392,18 @@ const quickLabelStyle: CSSProperties = {
   fontWeight: 600,
   color: "var(--v5-ink-2)",
 };
-// De-carded section on the page floor — mono label + content, 2px optical inset.
+// De-carded section on the page floor — section title + content, 2px optical inset; sections sit a section gap apart (01 §1.3).
 const cardStyle: CSSProperties = {
-  marginTop: "12px",
+  marginTop: "var(--ui-space-section-gap)",
   padding: "0 2px",
 };
+// Section title role (03 §3.9, 10.1): 17/24 at 390, 600, main ink.
 const cardLabelStyle: CSSProperties = {
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontSize: "12px",
-  fontWeight: 500,
-  letterSpacing: "0.06em",
-  color: "var(--v5-ink-3)",
+  fontFamily: "var(--font-v5)",
+  fontSize: "var(--ui-type-section)",
+  lineHeight: "var(--ui-type-section-lh)",
+  fontWeight: "var(--ui-type-section-weight)" as CSSProperties["fontWeight"],
+  color: "var(--v5-ink)",
 };
 function breakdownRowStyle(i: number): CSSProperties {
   return {
@@ -401,9 +412,10 @@ function breakdownRowStyle(i: number): CSSProperties {
     borderBottom: i < breakdownRows.value.length - 1 ? "1px solid var(--v5-border)" : "none",
   };
 }
-const breakdownLabelStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink)" };
-const breakdownHintStyle: CSSProperties = { marginTop: "2px", fontSize: "12px", color: "var(--v5-ink-3)" };
-const breakdownValueStyle: CSSProperties = { fontSize: "13px", fontWeight: 600, color: "var(--v5-ink)" };
+// Breakdown rows are content rows: list title 500 and list subtitle (10.1); the value is an inline figure, 500 (01.2: 14px and below at most 500).
+const breakdownLabelStyle: CSSProperties = { fontSize: "var(--ui-type-list-title)", lineHeight: "var(--ui-type-list-title-lh)", fontWeight: 500, color: "var(--v5-ink)" };
+const breakdownHintStyle: CSSProperties = { marginTop: "2px", fontSize: "var(--ui-type-list-subtitle)", lineHeight: "var(--ui-type-list-subtitle-lh)", color: "var(--v5-ink-3)" };
+const breakdownValueStyle: CSSProperties = { fontSize: "var(--ui-type-inline-figure)", lineHeight: "var(--ui-type-inline-figure-lh)", fontWeight: 500, color: "var(--v5-ink)" };
 // 所在区块已去卡,tile 直接坐在页面底上:原 surface-2 与页面底同色不可辨,改 L1 surface。
 const useTileStyle: CSSProperties = { boxShadow: "var(--nx-glass-edge)", padding: "12px", borderRadius: "var(--nx-glass-radius)", background: "var(--nx-glass-fill)" };
 const useTileLabelStyle: CSSProperties = {
@@ -416,17 +428,22 @@ const useTileLabelStyle: CSSProperties = {
 };
 const useTileSubStyle: CSSProperties = { marginTop: "2px", fontSize: "12px", color: "var(--v5-ink-3)", lineHeight: 1.4 };
 // De-carded activity — header + hairline row group on the page floor.
-const activityWrapStyle: CSSProperties = { marginTop: "12px" };
-const activityHeadStyle: CSSProperties = { padding: "0 2px 8px" };
+const activityWrapStyle: CSSProperties = { marginTop: "var(--ui-space-section-gap)" };
+// Title to content 12px; the link drops to its own right-aligned line when both do not fit (03 §3.9).
+const activityHeadStyle: CSSProperties = { padding: "0 2px 12px", flexWrap: "wrap", columnGap: "12px" };
 const activityListStyle: CSSProperties = { padding: "0 2px", borderTop: "1px solid var(--v5-border)" };
 const viewAllStyle: CSSProperties = {
   minHeight: "44px",
   margin: "-12px -2px -12px 0",
+  marginLeft: "auto",
   padding: "0 10px",
   borderRadius: "6px",
-  fontSize: "12px",
-  color: "var(--v5-ink-2)",
-  gap: "2px",
+  // Text link role (03 §3.9, 10.1): 13/18, 500, auxiliary ink, trailing chevron icon.
+  fontFamily: "var(--font-v5)",
+  fontSize: "var(--ui-type-text-link)",
+  lineHeight: "var(--ui-type-text-link-lh)",
+  fontWeight: "var(--ui-type-text-link-weight)" as CSSProperties["fontWeight"],
+  color: "var(--v5-ink-3)",
 };
 const activityEmptyStyle: CSSProperties = { padding: "24px 2px", textAlign: "center", fontSize: "12px", color: "var(--v5-ink-3)" };
 function activityRowStyle(i: number): CSSProperties {
@@ -457,3 +474,10 @@ const activityUsdStyle: CSSProperties = {
 
 
 </script>
+
+<style scoped>
+/* Kept summary after a failed read: the batch's retained line (warning icon and one line, as the bank top-up's .nx-bank-retained),
+   4px under the section title. */
+.nex-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.nex-retained__icon { flex: none; margin-top: 2px; }
+</style>

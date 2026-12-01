@@ -1,30 +1,51 @@
 <template>
   <view v-if="available" class="compute-settlements" data-compute-settlements="true">
     <view v-if="app.remoteComputeProtocolVersion === 2 || pendingAvailable">
-    <text class="block" style="font-weight:600">{{ copy.pending }}</text>
+    <text class="block compute-settlements__title">{{ copy.pending }}</text>
     <template v-if="assignmentsReady && app.remotePendingEarned">
-      <text v-for="row in app.remotePendingEarned" :key="row.asset" class="block font-mono-tabular">{{ visibility.mask(formatAmount(row.amount, 6)) }} {{ row.asset === 'NEX' ? 'UVT' : row.asset }} · {{ visibility.mask(row.taskCount) }} {{ copy.tasks }}</text>
+      <text v-for="row in app.remotePendingEarned" :key="row.asset" class="block font-mono-tabular">{{ visibility.mask(formatAmount(row.amount, 6)) }} {{ row.asset === 'NEX' ? 'UVT' : row.asset }} · {{ taskCount(row.taskCount) }}</text>
     </template>
     <text v-else class="block">{{ copy.unknown }}</text>
-    <text class="block" style="color:var(--v5-ink-3);margin-top:4px">{{ copy.pendingHint }}</text>
+    <text class="block compute-settlements__sub" style="margin-top:4px">{{ copy.pendingHint }}</text>
     </view>
-    <text class="block" style="margin-top:16px;font-weight:600">{{ copy.batch }}</text>
-    <text v-if="listDenied || ((error || listStatus === 'unavailable') && listStatus !== 'ready' && !batches.length)" class="block">{{ listDenied ? t.rewards.readDenied : '—' }}</text>
+    <text class="block compute-settlements__title" style="margin-top:16px">{{ copy.batch }}</text>
+    <!-- A refused list is a result in place with its next step (R4; as 最近充值's refused bank rows): icon, one line, 联系客服 ›. -->
+    <view v-if="listDenied" class="compute-settlements__result" role="status" tabindex="-1" data-settlements-result>
+      <svg class="compute-settlements__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+      <text class="compute-settlements__result-text">{{ t.rewards.readDenied }}</text>
+      <NxButton class="compute-settlements__support" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
+    </view>
+    <text v-else-if="(error || listStatus === 'unavailable') && listStatus !== 'ready' && !batches.length" class="block">—</text>
+    <!-- Batches kept from the last confirmed read while a re-read fails: one line above them, no button (03 §3.4, R2). -->
+    <view v-if="listRetained" class="compute-settlements__retained" role="status">
+      <svg class="compute-settlements__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+      <text>{{ t.rewards.retainedData }}</text>
+    </view>
     <text v-if="!listDenied && listStatus === 'idle' && !error" class="block" role="status">{{ copy.loading }}</text>
     <text v-else-if="!listDenied && listStatus === 'ready' && !batches.length" class="block">{{ copy.empty }}</text>
     <view v-for="batch in batches" :key="batch.batchNo" class="compute-settlements__row" role="button" tabindex="0" @click="openBatch(batch.batchNo)" @keydown.enter.stop.prevent="openBatch(batch.batchNo)" @keydown.space.stop.prevent="openBatch(batch.batchNo)">
       <text class="block">#{{ visibility.mask(batch.batchNo) }} · {{ copy.statuses[batch.status] }}</text>
-      <text class="block font-mono-tabular">{{ visibility.mask(formatAmount(batch.amount, 6)) }} {{ batch.asset === 'NEX' ? 'UVT' : batch.asset }} · {{ visibility.mask(batch.taskCount) }} {{ copy.tasks }}</text>
-      <text class="block" style="color:var(--v5-ink-3)">{{ copy.window }} {{ date(batch.windowStart) }} – {{ date(batch.windowEnd) }}</text>
+      <text class="block font-mono-tabular">{{ visibility.mask(formatAmount(batch.amount, 6)) }} {{ batch.asset === 'NEX' ? 'UVT' : batch.asset }} · {{ taskCount(batch.taskCount) }}</text>
+      <text class="block compute-settlements__sub">{{ copy.window }} {{ date(batch.windowStart) }} – {{ date(batch.windowEnd) }}</text>
     </view>
-    <view v-if="nextCursor" role="button" :tabindex="loading ? -1 : 0" :aria-disabled="loading" @click="load(true)" @keydown.enter.stop.prevent="load(true)" @keydown.space.stop.prevent="load(true)" style="padding:12px 0;color:var(--v5-brand)"><text>{{ copy.more }}</text></view>
+    <view v-if="nextCursor" role="button" :tabindex="loading ? -1 : 0" :aria-disabled="loading" @click="load(true)" @keydown.enter.stop.prevent="load(true)" @keydown.space.stop.prevent="load(true)" class="compute-settlements__text-action"><text>{{ copy.more }}</text></view>
     <text v-if="detailOpen && !detail && detailLoading && !detailDenied" class="block" role="status">{{ copy.loading }}</text>
     <!-- A temporary failure without a confirmed detail stays unknown while it recovers (03 §3.4, §3.5.2). -->
     <text v-else-if="detailOpen && !detail && detailError && detailTransientFailure" class="block">{{ copy.unknown }}</text>
-    <text v-else-if="detailOpen && !detail && detailError" class="block" role="alert" style="color:var(--v5-danger)">{{ detailDenied ? t.rewards.readDenied : copy.unavailable }}</text>
+    <!-- A detail that does not recover on its own is a result in place, not an alert (03 §3.4); a refusal adds its next step (R4). -->
+    <view v-else-if="detailOpen && !detail && detailError" class="compute-settlements__result" role="status">
+      <svg class="compute-settlements__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+      <text class="compute-settlements__result-text">{{ detailDenied ? t.rewards.readDenied : copy.unavailable }}</text>
+      <NxButton v-if="detailDenied" class="compute-settlements__support" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
+    </view>
     <view v-if="detailOpen && detail" class="compute-settlements__detail">
-      <view class="flex items-center justify-between"><text>{{ copy.batch }} #{{ visibility.mask(detail.batchNo) }}</text><view role="button" tabindex="0" @click="detailOpen = false" @keydown.enter.stop.prevent="detailOpen = false" @keydown.space.stop.prevent="detailOpen = false"><text style="color:var(--v5-brand)">{{ copy.close }}</text></view></view>
+      <view class="flex items-center justify-between"><text>{{ copy.batch }} #{{ visibility.mask(detail.batchNo) }}</text><view class="compute-settlements__text-action" role="button" tabindex="0" @click="detailOpen = false" @keydown.enter.stop.prevent="detailOpen = false" @keydown.space.stop.prevent="detailOpen = false"><text>{{ copy.close }}</text></view></view>
       <text class="block">{{ copy.statuses[detail.status] }} · {{ visibility.mask(formatAmount(detail.amount, 6)) }} {{ detail.asset === 'NEX' ? 'UVT' : detail.asset }}</text>
+      <!-- The same batch kept after a temporary failure: the retained line while it recovers (03 §3.4), unless the list above already says it. -->
+      <view v-if="detailRetained && !listRetained" class="compute-settlements__retained" role="status">
+        <svg class="compute-settlements__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+        <text>{{ t.rewards.retainedData }}</text>
+      </view>
       <text class="block">{{ copy.postedAt }} {{ detail.postedAt == null ? copy.unknown : date(detail.postedAt) }}</text>
       <view v-for="item in detail.items" :key="item.taskNo" class="compute-settlements__row"><text class="block">#{{ visibility.mask(item.taskNo) }} · {{ item.taskType }}</text><text class="block font-mono-tabular">{{ visibility.mask(formatAmount(item.amount, 6)) }} {{ detail.asset === 'NEX' ? 'UVT' : detail.asset }} · {{ date(item.completedAt) }}</text><text v-if="item.receiptNo" class="block">{{ copy.receipt }} #{{ visibility.mask(item.receiptNo) }}</text></view>
     </view>
@@ -34,7 +55,7 @@
 <script setup lang="ts">
 import { toast } from "@/store/ui";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { apiRuntimeConfig, taskAssignmentApi, remoteApiEnabled } from "@/api/runtime";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
@@ -48,6 +69,8 @@ import { formatAmount } from "@/lib/amount-display";
 import { ApiError } from "@/api/errors";
 import { useT } from "@/i18n/use-t";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { navTo } from "@/lib/route";
+import NxButton from "@/components/ui/nx-button.vue";
 
 const props = defineProps<{ pageVisible: boolean; expanded: boolean }>();
 const app = useApp();
@@ -101,6 +124,25 @@ watch(available, (value) => emit("availability", value), { immediate: true });
 const assignmentsReady = computed(() => app.remoteAssignmentHasSnapshot);
 let pageEpoch = 0, listEpoch = 0, detailEpoch = 0;
 const date = (value: number) => visibility.mask(formatDisplayDateTime(value, dateLocale()));
+// "1 task", "2 tasks"; a masked count takes the plural (languages without plural forms use one word for both).
+const taskCount = (count: number) => `${visibility.mask(count)} ${!visibility.hidden && count === 1 ? copy.value.task : copy.value.tasks}`;
+// Display only: kept batches or a kept batch detail behind a temporary failure that is recovering on its own.
+const listRetained = computed(() => error.value && !listDenied.value && batches.value.length > 0);
+const detailRetained = computed(() => detailOpen.value && detail.value !== null && detailError.value && detailTransientFailure.value);
+function openSupport() { void navTo("/pages/support/messages"); }
+// A refused list withdraws the batches and any open detail (R4). Focus that sat in them, or was lost to the page, lands on the
+// result in their place rather than <body> (03 §3.5), as the bank pane's result; focus elsewhere on the page stays put.
+watch(listDenied, (denied) => {
+  if (!denied || typeof document === "undefined") return;
+  const held = document.activeElement;
+  if (held && held !== document.body && !held.closest("[data-compute-settlements]")) return;
+  // After the withdrawal has rendered: focus still in the withdrawn rows, or dropped to <body>, moves to the result.
+  void nextTick(() => requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected && !active.closest("[data-compute-settlements]")) return;
+    document.querySelector<HTMLElement>("[data-compute-settlements] [data-settlements-result]")?.focus();
+  }));
+}, { flush: "sync" });
 function scope() {
   const accountKey = app.accountKey, bindingEpoch = app.accountBindingEpoch, visit = pageEpoch;
   const { environment, baseUrl } = apiRuntimeConfig;
@@ -202,7 +244,22 @@ onUnmounted(reset);
 </script>
 
 <style scoped>
-.compute-settlements { padding:16px 0; font-size:12px; line-height:1.6; overflow-wrap:break-word; }
+/* 10.1 roles: body in the card's description role, headings in the list-title role (500), secondary lines in list-subtitle ink. */
+.compute-settlements { padding:16px 0; font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color:var(--v5-ink); overflow-wrap:break-word; }
+.compute-settlements__title { font:var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); color:var(--v5-ink); }
+.compute-settlements__sub { font:var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); color:var(--v5-ink-3); }
+/* Text buttons (03 §3.1): brand, compact-button role, 44px hit area. */
+.compute-settlements__text-action { display:flex; align-items:center; min-height:44px; color:var(--v5-brand); font:var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); }
+/* Kept data after a failed read: the batch's retained line (warning icon and one line, as the bank top-up's .nx-bank-retained). */
+.compute-settlements__retained { display:flex; align-items:flex-start; gap:8px; margin:4px 0 8px; color:var(--v5-warning-ink); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
+.compute-settlements__icon { flex:none; margin-top:2px; }
+/* A result in place (refused or unavailable): warning icon, the line in main ink, 联系客服 › as a text link on the right (as .trd-denied). */
+.compute-settlements__result { display:flex; align-items:center; gap:8px; min-height:44px; margin-top:4px; color:var(--v5-warning-ink); }
+.compute-settlements__result .compute-settlements__icon { margin-top:0; }
+.compute-settlements__result-text { flex:1; min-width:0; color:var(--v5-ink); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.compute-settlements__support { flex:none; }
+.compute-settlements__result:focus { outline:none; }
+.compute-settlements__result:focus-visible { outline:2px solid var(--v5-brand); outline-offset:2px; border-radius:8px; }
 .compute-settlements__row { padding:10px 0; border-bottom:1px solid var(--v5-border); min-height:44px; }
 .compute-settlements__detail { margin-top:12px; padding:12px; background:var(--v5-surface-2); border-radius:12px; }
 </style>
