@@ -103,7 +103,7 @@
       </view>
     </view>
 
-    <NxButton v-if="remoteApiEnabled && !questUnavailable && !claimState.empty && (claimState.claimCode || quest.dayOneClaiming)" class="newcomer-task__claim" variant="brand" size="medium" :disabled="!props.active" :busy="quest.dayOneClaiming" :label="t.home.dayOneClaimReward" :busy-label="t.home.dayOneClaiming" @click="onClaim" />
+    <NxButton v-if="remoteApiEnabled && !questUnavailable && !claimState.empty && (claimState.claimCode || quest.dayOneClaiming)" class="newcomer-task__claim" variant="brand" size="medium" :disabled="!props.active || !quest.canClaim" :busy="quest.dayOneClaiming" :label="t.home.dayOneClaimReward" :busy-label="t.home.dayOneClaiming" @click="onClaim" />
     <view v-if="expanded && observationNotices.length" class="newcomer-task__observation">
       <view v-for="task in observationNotices" :key="task.id" class="newcomer-task__observation-item">
         <text role="status">{{ task.label }} · {{ t.home.dayOneObservationUnconfirmed }}</text>
@@ -140,6 +140,7 @@
 
 <script setup lang="ts">
 import { isLiteQuest } from "@/lib/lite-scope";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
@@ -201,7 +202,12 @@ const locale = useLocaleStore();
 const nowTick = useNow();
 const { elRef, inView } = useScrollGrowProgress();
 const quest = useQuest();
-useAutoRecovery({ failed: () => remoteApiEnabled && !props.missionLayout && props.active && quest.remoteStatus === "error", retry: () => quest.refreshRemote() });
+if (!props.missionLayout) useAutoRecovery({
+  active: () => props.active,
+  failed: () => remoteApiEnabled && quest.remoteReadFailed && !quest.readDenial,
+  denied: () => !!quest.readDenial,
+  retry: () => quest.refreshRemote(), retryOnPullOrReconnect: quest.recoverDeniedRead, retryNotBefore: quest.retryNotBefore,
+});
 const app = useApp();
 const stakingDisplay = useConfig();
 const mockReward = 500;
@@ -245,7 +251,10 @@ const remoteTasks = computed<QuestTask[]>(() => {
 });
 const questUnavailable = computed(() => remoteApiEnabled && quest.remoteStatus !== "ready");
 const questLoadError = computed(() => remoteApiEnabled && quest.remoteStatus === "error");
-const unavailableLabel = computed(() => questLoadError.value ? t.value.home.dayOneUnavailable : t.value.home.dayOneLoading);
+const unavailableLabel = computed(() => quest.readDenial
+  ? geoPolicyUserMessage(quest.readDenial, t.value.geoPolicy) || t.value.rewards.readDenied
+  : questLoadError.value
+  ? t.value.home.dayOneUnavailable : t.value.home.dayOneLoading);
 const tasks = computed<QuestTask[]>(() => selectHomeQuestRows(
   remoteApiEnabled,
   quest.remoteStatus === "ready",

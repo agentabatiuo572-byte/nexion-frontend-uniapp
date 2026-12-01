@@ -22,6 +22,11 @@ type ClaimRecovery = "claimed" | "not_claimed" | "unavailable";
 interface SharedQuestRead {
   readonly remoteSnapshot: QuestSnapshot | null;
   readonly remoteLoading: boolean;
+  readonly remoteReadFailed: boolean;
+  readonly readDenial: unknown;
+  readonly canClaim: boolean;
+  recoverDeniedRead(): Promise<boolean>;
+  retryNotBefore(): number;
   ensureRemote(): Promise<boolean>;
   readRemoteSnapshot(): Promise<QuestSnapshot | null>;
 }
@@ -40,6 +45,10 @@ export const useWeeklyQuest = defineStore("weeklyQuest", () => {
   const questRead = shallowRef<SharedQuestRead | null>(null);
   const snapshot = computed(() => questRead.value?.remoteSnapshot ?? null);
   const loading = computed(() => questRead.value?.remoteLoading ?? false);
+  const readDenial = computed(() => questRead.value?.readDenial);
+  const readFailed = computed(() => questRead.value?.remoteReadFailed ?? false);
+  const claimAvailable = computed(() => questRead.value?.canClaim ?? false);
+  const retryNotBefore = () => questRead.value?.retryNotBefore() ?? 0;
   const error = ref<string | null>(null);
   const claimErrorQuestCode = ref<string | null>(null);
   const claimNotice = ref<QuestClaimNotice | null>(null);
@@ -103,7 +112,7 @@ export const useWeeklyQuest = defineStore("weeklyQuest", () => {
     }
   }
 
-  async function refresh(fromSettledClaim = false): Promise<boolean> {
+  async function refresh(fromSettledClaim = false, allowDenied = false): Promise<boolean> {
     if (!remoteApiEnabled) {
       error.value = "WEEKLY_QUEST_SERVER_REQUIRED";
       claimErrorQuestCode.value = null;
@@ -119,7 +128,7 @@ export const useWeeklyQuest = defineStore("weeklyQuest", () => {
       const source = questRead.value;
       const success = fromSettledClaim
         ? Boolean(await source?.readRemoteSnapshot())
-        : await source?.ensureRemote();
+        : allowDenied ? await source?.recoverDeniedRead() : await source?.ensureRemote();
       if (epoch !== accountEpoch || requestSequence !== refreshSequence || startedClaimSequence !== claimSequence) return false;
       if (!success) {
         if (!claimErrorQuestCode.value) error.value = "WEEKLY_QUEST_LOAD_FAILED";
@@ -141,7 +150,8 @@ export const useWeeklyQuest = defineStore("weeklyQuest", () => {
   // POST /api/quests/{questCode}/claim. The quest code selects the row; the
   // idempotency key and authoritative state readback make the claim atomic.
   async function claim(quest: CanonicalQuest): Promise<boolean> {
-    if (!remoteApiEnabled || !quest.eligible || Date.parse(quest.eligibleUntil) <= Date.now()
+    const current = snapshot.value?.quests.find(item => item.questCode === quest.questCode && item.instanceKey === quest.instanceKey);
+    if (!remoteApiEnabled || !claimAvailable.value || !current?.eligible || !["COMPLETED", "CLAIMABLE"].includes(current.status) || !quest.eligible || Date.parse(quest.eligibleUntil) <= Date.now()
         || !["COMPLETED", "CLAIMABLE"].includes(quest.status) || claiming.value) return false;
     const epoch = accountEpoch;
     const requestSequence = ++claimSequence;
@@ -239,6 +249,6 @@ export const useWeeklyQuest = defineStore("weeklyQuest", () => {
     }
   });
 
-  return { snapshot, loading, error, claimErrorQuestCode, claimNotice, claiming, tier1Quests, tier2Quests, multiplier,
+  return { snapshot, loading, readDenial, readFailed, claimAvailable, retryNotBefore, error, claimErrorQuestCode, claimNotice, claiming, tier1Quests, tier2Quests, multiplier,
     pendingRewardOf, confirmedRewardOf, refresh, claim, bindAccount };
 });

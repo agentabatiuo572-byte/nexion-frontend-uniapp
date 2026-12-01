@@ -100,6 +100,13 @@ useAutoRecovery({
   retryNotBefore: securityRetryNotBefore,
 });
 
+useAutoRecovery({
+  active: () => remoteApiEnabled && visible.value,
+  failed: () => quest.remoteReadFailed && !quest.readDenial,
+  denied: () => !!quest.readDenial,
+  retry: () => quest.refreshRemote(), retryOnPullOrReconnect: quest.recoverDeniedRead,
+  retryNotBefore: quest.retryNotBefore,
+});
 async function refresh(pull = false): Promise<boolean | undefined> {
   const request = ++generation, scope = passiveTabReadScope(false);
   if (!visible.value) return;
@@ -108,7 +115,7 @@ async function refresh(pull = false): Promise<boolean | undefined> {
   const current = () => visible.value && request === generation && scope === passiveTabReadScope(false);
   const [orderResult] = await Promise.allSettled([
     pull ? orders.remoteListFailed ? orderRecovery.retry() : refreshOrderActions(true) : refreshOrderActionsPassively(),
-    quest.ensureRemote(), voucher.revalidateRemote(),
+    quest.remoteReadFailed ? undefined : quest.ensureRemote(), voucher.revalidateRemote(),
     securityReadRetryable.value ? undefined : refreshSecurity(pull),
   ]);
   if (!current()) return;
@@ -117,7 +124,7 @@ async function refresh(pull = false): Promise<boolean | undefined> {
     && !orders.remoteListDenied && !orders.remoteListError;
 }
 onMounted(() => void refresh());
-onShow(() => { visible.value = true; void refresh(); });
+onShow(() => { if (quest.readDenial) void quest.recoverDeniedRead(); visible.value = true; void refresh(); });
 onHide(() => { visible.value = false; generation++; });
 const unsubscribeOrdersRevision = subscribeRuntimeRevision(() => {
   if (!canReadOrders()) return;

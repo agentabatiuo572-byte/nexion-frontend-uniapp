@@ -1,11 +1,11 @@
 <template>
   <AppChassis active="home"><view class="event-detail" :class="{ 'event-detail--bar': detail && action }" :aria-busy="loading">
     <SubPageHeader back="/pages/events/events?source=legacy" :title="copy.title" />
-    <view v-if="loading && !detail" class="event-skeleton" role="status" aria-busy="true" :aria-label="copy.loading">
+    <view v-if="loading && !detail && !error" class="event-skeleton" role="status" aria-busy="true" :aria-label="copy.loading">
       <view class="nx-glass-card event-section event-skeleton__card"><view /><view /><view /><view /><view /></view>
       <view class="event-section event-section--plain event-skeleton__plain"><view /><view /><view /><view /></view>
     </view>
-    <EmptyState v-else-if="!detail" kind="recoverable-error" page :title="copy.unavailable" :cta-label="uiT.ui.reload" @cta="load" />
+    <EmptyState v-else-if="!detail" kind="recoverable-error" page :title="detailErrorTitle" :cta-label="uiT.ui.reload" :cta-busy="loading" :cta-disabled="detailCoolingDown" @cta="refreshVisible" />
     <template v-else>
       <view class="nx-glass-card event-section">
         <text class="event-title">{{ detail.event.title }}</text>
@@ -50,7 +50,7 @@
     <view v-if="detail && action" class="event-bar nx-glass-bar">
       <text v-if="barNote" class="nx-tray-note" role="status">{{ barNote }}</text>
       <NxButton v-if="action==='open'" variant="primary" size="large" :label="copy.open" icon="arrow-right" :busy="busy" @click="run"><text>{{ copy.open }}</text></NxButton>
-      <NxButton v-else variant="primary" size="large" :label="action === 'remind' ? reminderCopy.remind : copy[action]" :busy="busy" :busy-label="copy.busy" :disabled="error" @click="run" />
+      <NxButton v-else variant="primary" size="large" :label="action === 'remind' ? reminderCopy.remind : copy[action]" :busy="busy" :busy-label="copy.busy" :disabled="error || loading || commandError" @click="run" />
     </view>
   </template></AppChassis>
 </template>
@@ -65,7 +65,9 @@ import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxButton from '@/components/ui/nx-button.vue';
 import NxTag from '@/components/ui/nx-tag.vue';
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { useNow } from "@/composables/use-now";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { apiClient, eventsApi, remoteApiEnabled } from "@/api/runtime";
 import { captureRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
 import { createEventDetailApi, type EventDetail, type EventEligibilityReason } from "@/api/event-detail-api";
@@ -76,7 +78,7 @@ import { eventReminderCopy } from "@/i18n/event-detail";
 import { navTo, takeNavigationQuery } from "@/lib/route";
 import { displayDeadline } from "@/lib/promotion-display";
 import { formatUsd } from "@/lib/usd-display";
-import { eventDetailAction, eventDetailRules, eventDetailReward, eventDetailNumber, eventClaimCommandKey, eventDetailHref, eventCommandFailure, isEventNotFound, type EventCommandFailure } from "./event-detail-display";
+import { eventDetailAction, eventDetailRules, eventDetailReward, eventDetailNumber, eventClaimCommandKey, eventDetailHref, eventCommandFailure, type EventCommandFailure } from "./event-detail-display";
 import { toast } from "@/store/ui";
 import { forgetPendingEventCommand, isPendingEventCommandExpired, readPendingEventCommand, rememberPendingEventCommand, type PendingEventCommand } from "@/lib/event-pending-command";
 import { uiLocale, serverLanguage } from "@/i18n";
@@ -88,6 +90,15 @@ const uiT = useT();
 const reminderCopy = computed(() => eventReminderCopy[uiLocale(locale.code)]);
 const detail = ref<EventDetail | null>(null), loading = ref(true), error = ref(false), busy = ref(false), commandError = ref(false);
 const readingReceipt = ref(false);
+const detailDenial = ref<unknown>();
+const receiptDenial = ref(false);
+const detailRetryAt = ref(0);
+let receiptRetryAt = 0;
+const now = useNow();
+const detailCoolingDown = computed(() => detailRetryAt.value > now.value * 1000);
+const detailErrorTitle = computed(() => detailDenial.value
+  ? geoPolicyUserMessage(detailDenial.value, uiT.value.geoPolicy) || uiT.value.rewards.readDenied
+  : copy.value.unavailable);
 // Progress is drawn only from a measured value (04 §4.0). Only referral, onboarding and the reinvest bonus count real
 // progress; the other kinds (promotion, voucher, boost, wheel) get a 0 / 1 placeholder from the server, as every event
 // does before it starts, and regional events rank by region instead.
@@ -128,8 +139,18 @@ watch(action, (next, prev) => {
 // not orphan it: the command still clears busy and reads its result.
 let code = "", visible = false, generation = 0, commands = 0;
 let pendingCommand: PendingEventCommand | null = null;
+let detailInFlight: Promise<void> | null = null;
+let receiptInFlight: Promise<void> | null = null;
 const identity = () => `${app.accountKey}:${app.accountBindingEpoch}:${language.value}:${captureRuntimeRevision().epoch}:${code}`;
-function reset() { generation += 1; commands += 1; detail.value = null; error.value = false; commandError.value = false; pendingCommand = null; readingReceipt.value = false; busy.value = false; }
+function invalidateReads() {
+  generation += 1; commands += 1;
+  detailInFlight = null; receiptInFlight = null; loading.value = false; readingReceipt.value = false; busy.value = false;
+}
+function reset() {
+  invalidateReads();
+  detail.value = null; error.value = false; detailDenial.value = undefined; detailRetryAt.value = 0;
+  commandError.value = false; pendingCommand = null; receiptDenial.value = false; receiptRetryAt = 0;
+}
 function showCommandFailure(failure: Exclude<EventCommandFailure, "unknown">) {
   if (failure === "claimed") toast.info(copy.value.eligibility.CLAIMED);
   else if (failure === "joined") toast.info(copy.value.joined);
@@ -141,72 +162,81 @@ function showCommandFailure(failure: Exclude<EventCommandFailure, "unknown">) {
   else if (failure === "generic") toast.error(copy.value.failed.generic, copy.value.failed.contactSupport);
   else toast.error(failure === "notEligible" ? copy.value.eligibility.NOT_ELIGIBLE : copy.value.failed[failure]);
 }
-async function load() {
-  if (!visible) return;
-  const account = app.accountKey, eventCode = code;
-  // A foreground write owns its record until the write returns. Later visits resume with the recorded key.
-  const saved = !busy.value && eventCode ? readPendingEventCommand(account, eventCode) : null;
-  if (saved) { pendingCommand = saved; commandError.value = true; }
-  const attempt = busy.value ? null : pendingCommand;
-  const request = ++generation, scope = identity();
-  // A failed read keeps its stale-snapshot state (greyed action and its reason) until a read succeeds, so a retry in
-  // flight does not re-enable the action on data that is still stale.
-  loading.value = true;
+function readDetail(allowDenied = false): Promise<void> {
+  if (!visible || busy.value || Date.now() < detailRetryAt.value || detailDenial.value && !allowDenied) return Promise.resolve();
+  if (detailInFlight) return detailInFlight;
+  if (!remoteApiEnabled || !code) { error.value = true; return Promise.resolve(); }
+  const request = generation, scope = identity();
   const current = () => visible && generation === request && scope === identity();
-  const clearAttempt = () => {
-    if (!attempt) return;
-    void forgetPendingEventCommand(account, eventCode, attempt.at);
-    pendingCommand = null;
-    commandError.value = false;
-  };
-  try {
-    if (attempt && isPendingEventCommandExpired(attempt)) clearAttempt();
-    // The two reads start together. Activity detail drives the page; the receipt settles this specific attempt.
-    const receipt = remoteApiEnabled && attempt && pendingCommand === attempt
-      ? api.commandReceipt(eventCode, attempt.action === "remind" ? "reminder" : attempt.action, attempt.key).catch(() => null)
-      : null;
-    readingReceipt.value = receipt !== null;
-    try {
-      if (!remoteApiEnabled || !eventCode) throw new Error("EVENT_UNAVAILABLE");
-      const value = await api.detail(eventCode, language.value);
-      if (!current()) return;
-      detail.value = value;
-      error.value = false;
-    } catch (cause) {
-      if (!current()) return;
-      error.value = true;
-      if (!isTransientReadFailure(cause)) detail.value = null;
-      if (isEventNotFound(cause)) {
-        if (pendingCommand === attempt) clearAttempt();
-        return;
-      }
-    } finally { if (current()) loading.value = false; }
-    if (!receipt || !attempt) return;
-    const result = await receipt;
-    if (!current() || pendingCommand !== attempt) return;
-    if (isPendingEventCommandExpired(attempt) || (saved && readPendingEventCommand(account, eventCode)?.at !== attempt.at)) {
-      clearAttempt();
-      return;
-    }
-    if (result?.status === "SUCCEEDED") {
-      clearAttempt();
-      if (attempt.action === "claim" && result.rewardType === "DEVICE") void app.refreshRemoteFleet(app.captureRemoteAccountRequest());
-      toast.success(attempt.action === "claim" ? copy.value.eligibility.CLAIMED : attempt.action === "remind" ? reminderCopy.value.subscribed : copy.value.joined);
-    } else if (result?.status === "FAILED") {
-      clearAttempt();
-      const failure = eventCommandFailure(result.error);
-      showCommandFailure(failure === "unknown" ? "generic" : failure);
-    } else if (result?.status === "NOT_FOUND") {
-      clearAttempt();
-    }
-  }
-  finally { if (current()) readingReceipt.value = false; }
+  loading.value = true;
+  const promise = api.detail(code, language.value).then(value => {
+    if (!current()) return;
+    detail.value = value;
+    error.value = false; detailDenial.value = undefined; detailRetryAt.value = 0;
+  }).catch(cause => {
+    if (!current()) return;
+    error.value = true;
+    if (isReadAuthorizationDenial(cause)) detailDenial.value = cause;
+    if (detailDenial.value || !isTransientReadFailure(cause)) detail.value = null;
+    detailRetryAt.value = readRateLimitDeadline(cause);
+  }).finally(() => {
+    if (detailInFlight === promise) { detailInFlight = null; loading.value = false; }
+  });
+  detailInFlight = promise;
+  return promise;
 }
+
+function readReceipt(allowDenied = false): Promise<void> {
+  if (!visible || !remoteApiEnabled || busy.value || !code || Date.now() < receiptRetryAt
+    || receiptDenial.value && !allowDenied) return Promise.resolve();
+  if (receiptInFlight) return receiptInFlight;
+  const account = app.accountKey, eventCode = code, request = generation, scope = identity();
+  const saved = readPendingEventCommand(account, eventCode);
+  if (saved) { pendingCommand = saved; commandError.value = true; }
+  const attempt = pendingCommand;
+  if (!attempt) return Promise.resolve();
+  const current = () => visible && generation === request && scope === identity() && pendingCommand === attempt;
+  const clearAttempt = () => {
+    void forgetPendingEventCommand(account, eventCode, attempt.at);
+    pendingCommand = null; commandError.value = false; receiptDenial.value = false; receiptRetryAt = 0;
+  };
+  if (isPendingEventCommandExpired(attempt)) { clearAttempt(); return Promise.resolve(); }
+  readingReceipt.value = true;
+  const promise = api.commandReceipt(eventCode, attempt.action === "remind" ? "reminder" : attempt.action, attempt.key)
+    .then(result => {
+      if (!current()) return;
+      receiptDenial.value = false; receiptRetryAt = 0;
+      if (isPendingEventCommandExpired(attempt) || (saved && readPendingEventCommand(account, eventCode)?.at !== attempt.at)) {
+        clearAttempt();
+      } else if (result.status === "SUCCEEDED") {
+        clearAttempt();
+        if (attempt.action === "claim" && result.rewardType === "DEVICE") void app.refreshRemoteFleet(app.captureRemoteAccountRequest());
+        toast.success(attempt.action === "claim" ? copy.value.eligibility.CLAIMED : attempt.action === "remind" ? reminderCopy.value.subscribed : copy.value.joined);
+      } else if (result.status === "FAILED") {
+        clearAttempt();
+        const failure = eventCommandFailure(result.error);
+        showCommandFailure(failure === "unknown" ? "generic" : failure);
+      } else if (result.status === "NOT_FOUND") clearAttempt();
+    }).catch(cause => {
+      if (!current()) return;
+      if (isReadAuthorizationDenial(cause)) receiptDenial.value = true;
+      receiptRetryAt = readRateLimitDeadline(cause);
+    }).finally(() => {
+      if (receiptInFlight === promise) { receiptInFlight = null; readingReceipt.value = false; }
+    });
+  receiptInFlight = promise;
+  return promise;
+}
+async function load(allowDenied = false) {
+  await Promise.all([readDetail(allowDenied), readReceipt(allowDenied)]);
+}
+const refreshVisible = () => load(true);
+
 async function run() {
   if (!visible || busy.value || !detail.value || !action.value) return;
   const selectedAction = action.value;
   if (selectedAction === "open") { navTo(eventDetailHref(detail.value)); return; }
-  if (error.value) return;
+  if (error.value || loading.value || commandError.value) return;
   const scope = identity(), request = commands;
   const current = () => visible && request === commands && scope === identity();
   busy.value = true; commandError.value = false; userActed = true;
@@ -254,19 +284,34 @@ async function run() {
 }
 onLoad(options => { const query = new URLSearchParams(takeNavigationQuery("/pages/events/detail")); code = String(options?.id ?? query.get("id") ?? "").trim(); reset(); if (visible) void load(); });
 let releaseActiveRefresh = () => {};
-onShow(() => { visible = true; releaseActiveRefresh = registerActivePageRefresh(() => error.value || commandError.value ? undefined : load()); void load(); });
-onHide(() => { visible = false; releaseActiveRefresh(); reset(); });
+onShow(() => {
+  visible = true;
+  releaseActiveRefresh = registerActivePageRefresh(() => {
+    if (!error.value && !commandError.value) return refreshVisible();
+  }, "pages/events/detail");
+  void refreshVisible();
+});
+onHide(() => { visible = false; releaseActiveRefresh(); invalidateReads(); });
 // Another account does not inherit this account's unconfirmed command.
 watch(() => [app.accountKey, app.accountBindingEpoch, language.value], (next, prev) => {
   if (pendingCommand && code && next[0] !== prev[0]) void forgetPendingEventCommand(String(prev[0]), code, pendingCommand.at);
   reset(); void load();
 }, { flush: "sync" });
-const unsubscribe = subscribeRuntimeRevision(() => { reset(); void load(); });
+const unsubscribe = subscribeRuntimeRevision(() => { invalidateReads(); void load(); });
 onUnmounted(() => { visible = false; releaseActiveRefresh(); reset(); unsubscribe(); });
-useAutoRecovery({ failed: () => remoteApiEnabled && error.value && !commandError.value && !loading.value && !busy.value, retry: load });
-// A command whose result is unknown is settled by this read (load reconciles it), so the page keeps reading at a low rate
-// until it is, quietly: a pull during the check is not a failed refresh (03 §3.5.2). One owner per state.
-useAutoRecovery({ failed: () => remoteApiEnabled && commandError.value && !loading.value && !readingReceipt.value && !busy.value, retry: load, repeatMs: 30_000 });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && error.value && !detailDenial.value && !busy.value,
+  denied: () => !!detailDenial.value,
+  retry: () => readDetail(), retryOnPullOrReconnect: () => readDetail(true),
+  retryNotBefore: () => detailRetryAt.value,
+});
+// Command receipts keep their own retry state without restarting the frozen detail read.
+useAutoRecovery({
+  failed: () => remoteApiEnabled && commandError.value && !receiptDenial.value && !busy.value,
+  denied: () => receiptDenial.value,
+  retry: () => readReceipt(), retryOnPullOrReconnect: () => readReceipt(true),
+  retryNotBefore: () => receiptRetryAt, repeatMs: 30_000,
+});
 </script>
 <style scoped>
 .event-detail { padding:0 16px 28px; color:var(--v5-ink); }

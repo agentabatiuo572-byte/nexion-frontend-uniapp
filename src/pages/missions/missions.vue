@@ -48,6 +48,7 @@ import { EVENTS } from "@/mock/events";
 import { eventsApi, remoteApiEnabled } from "@/api/runtime";
 import type { CanonicalEvent } from "@/api/events-api";
 import { useApp } from "@/store/app";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useQuestCatalogRead, useWeeklyQuestTargetClosed } from "@/composables/use-quest-target-availability";
 import { useMeEntryRead } from "@/composables/use-me-entry-read";
@@ -78,6 +79,11 @@ const locale = useLocaleStore();
 const language = computed(() => locale.code);
 const remoteEvents = ref<CanonicalEvent[]>([]);
 const remoteEventsReadState = ref<MissionRemoteEventsReadState>("initial");
+const eventsReadFailed = ref(false);
+const eventsReadDenied = ref(false);
+let eventsReadConfirmed = false;
+let eventsReading = false;
+let eventsRetryAt = 0;
 const remoteAccountEpoch = createRemoteAccountEpoch(app.accountKey);
 const mounted = ref(false);
 const remoteRequestFence = createRemotePageRequestFence(remoteAccountEpoch, () => mounted.value);
@@ -90,10 +96,10 @@ useQuestCatalogRead(() => remoteApiEnabled && missionRead.visible.value
 const entrySeen = useMeEntrySeen();
 const config = useConfig();
 const weeklyTargetClosed = useWeeklyQuestTargetClosed(Date.now);
-async function refreshMissionTasks(force = false) {
+async function refreshMissionTasks(force = false, allowDenied = false) {
   const read = missionRead.capture("missions");
   if (!read.current()) return;
-  const success = await (force ? quest.refreshRemote() : quest.ensureRemote());
+  const success = await (allowDenied ? quest.recoverDeniedRead() : force ? quest.refreshRemote() : quest.ensureRemote());
   const snapshot = quest.remoteSnapshot;
   await nextTick();
   if (!read.current()) return;
@@ -109,48 +115,58 @@ watch([missionRead.visible, missionRead.ready, () => app.accountBindingEpoch], (
     missionReadSettled.value = false;
     missionReadFailed.value = false;
   }
-  if (remoteApiEnabled && visible && ready) void refreshMissionTasks();
+  if (remoteApiEnabled && visible && ready) void refreshMissionTasks(false, !!quest.readDenial);
 });
 useAutoRecovery({
   active: () => missionRead.ready.value,
-  failed: () => missionReadFailed.value,
+  failed: () => (missionReadFailed.value || quest.remoteReadFailed) && !quest.readDenial,
+  denied: () => !!quest.readDenial,
   retry: () => refreshMissionTasks(true),
+  retryOnPullOrReconnect: () => refreshMissionTasks(true, true),
+  retryNotBefore: quest.retryNotBefore,
 });
 let releaseActiveRefresh = () => {};
 function activatePageRefresh() {
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(async () => {
-    await Promise.all([refreshRemoteEvents(), missionReadFailed.value ? undefined : refreshMissionTasks(true)]);
+    await Promise.all([activePanel.value === "events" ? undefined : refreshRemoteEvents(true), missionReadFailed.value || quest.remoteReadFailed ? undefined : refreshMissionTasks(true)]);
   });
 }
-async function refreshRemoteEvents(): Promise<void> {
-  if (!remoteApiEnabled) return;
+async function refreshRemoteEvents(allowDenied = false): Promise<void> {
+  if (!remoteApiEnabled || !mounted.value || activePanel.value === "events" || eventsReading
+    || Date.now() < eventsRetryAt || eventsReadDenied.value && !allowDenied) return;
   const scope = remoteRequestFence.capture();
-  remoteEventsReadState.value = remoteEventsReadState.value === "ready" ? "refreshing" : "initial";
+  eventsReading = true;
+  const current = () => remoteRequestFence.isCurrent(scope);
   try {
     const snapshot = await eventsApi.state(language.value);
-    if (remoteRequestFence.isCurrent(scope)) {
-      remoteEvents.value = snapshot.events;
-      remoteEventsReadState.value = "ready";
-    }
-  } catch {
-    if (remoteRequestFence.isCurrent(scope)) {
+    if (!current()) return;
+    remoteEvents.value = snapshot.events;
+    eventsReadConfirmed = true; eventsReadFailed.value = false; eventsReadDenied.value = false; eventsRetryAt = 0;
+    remoteEventsReadState.value = "ready";
+  } catch (cause) {
+    if (!current()) return;
+    if (isReadAuthorizationDenial(cause)) eventsReadDenied.value = true;
+    if (eventsReadDenied.value || !isTransientReadFailure(cause)) {
       remoteEvents.value = [];
-      remoteEventsReadState.value = "error";
+      eventsReadConfirmed = false;
     }
-  }
+    eventsReadFailed.value = true;
+    eventsRetryAt = readRateLimitDeadline(cause);
+    remoteEventsReadState.value = eventsReadConfirmed ? "ready" : "error";
+  } finally { if (current()) eventsReading = false; }
 }
-function retryRemoteEvents() {
-  void refreshRemoteEvents();
-}
-const missionVisibility = createPageVisibilityRefresh((reason) => {
+useAutoRecovery({
+  active: () => mounted.value && activePanel.value !== "events",
+  failed: () => eventsReadFailed.value && !eventsReadDenied.value,
+  denied: () => eventsReadDenied.value,
+  retry: () => refreshRemoteEvents(), retryOnPullOrReconnect: () => refreshRemoteEvents(true),
+  retryNotBefore: () => eventsRetryAt, pullManagedByPage: true,
+});
+const missionVisibility = createPageVisibilityRefresh(() => {
   if (!remoteApiEnabled) return;
   remoteAccountEpoch.bind(app.accountKey);
-  if (reason === "initial") {
-    remoteEvents.value = [];
-    remoteEventsReadState.value = "initial";
-  }
-  void refreshRemoteEvents();
+  void refreshRemoteEvents(true);
 });
 bindPageVisibilityRefresh(missionVisibility, {
   mounted: (callback) => onMounted(() => {
@@ -164,7 +180,7 @@ bindPageVisibilityRefresh(missionVisibility, {
     callback();
   }),
   hidden: (callback) => onHide(() => {
-    mounted.value = false;
+    mounted.value = false; eventsReading = false;
     releaseActiveRefresh();
     remoteRequestFence.invalidate();
     callback();
@@ -180,6 +196,7 @@ watch([() => String(app.accountKey), () => app.accountBindingEpoch, () => langua
   remoteAccountEpoch.bind(accountKey);
   remoteRequestFence.invalidate();
   remoteEvents.value = [];
+  eventsReadConfirmed = false; eventsReadFailed.value = false; eventsReadDenied.value = false; eventsReading = false; eventsRetryAt = 0;
   remoteEventsReadState.value = "initial";
   void refreshRemoteEvents();
 });

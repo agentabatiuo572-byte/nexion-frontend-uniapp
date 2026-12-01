@@ -42,7 +42,7 @@
       </view>
 
       <!-- 票况 + 社会证明 -->
-      <view v-if="!spin.remoteEnded && !spin.remoteLoading && !spin.remoteError" class="lss-tickets">
+      <view v-if="!spin.remoteEnded && (!remoteApiEnabled || spin.hasRemoteSnapshot)" class="lss-tickets">
         <view class="lss-chips">
           <view v-if="hasFreeToday" class="lss-chip lss-chip-free">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3z" /></svg>
@@ -56,7 +56,7 @@
       </view>
 
       <!-- ───────── 转盘 ───────── -->
-      <view v-if="prizes.length > 0 && !spin.remoteEnded && !spin.remoteError" class="lss-wheel-wrap">
+      <view v-if="prizes.length > 0 && !spin.remoteEnded && (!remoteApiEnabled || spin.hasRemoteSnapshot)" class="lss-wheel-wrap">
         <!-- pointer(顶部固定指针)-->
         <view class="lss-pointer" />
         <!-- A complete SVG root preserves its namespace in the App view renderer. -->
@@ -68,14 +68,14 @@
       <view class="lss-cta-zone">
         <view v-if="hasPendingSpin && spin.phase === 'idle'" class="lss-nospin" role="status">
           <text class="lss-nospin-hint">{{ t.luckySpin.spinUnknown }}</text>
-          <view class="lss-earn-cta" role="button" tabindex="0" :aria-disabled="spinSubmitting" @click="doSpin(true)">
+          <view class="lss-earn-cta" role="button" tabindex="0" :aria-disabled="spinSubmitting || !!spin.readDenial" @click="doSpin(true)">
             <text class="lss-earn-cta-t">{{ t.luckySpin.retryOriginal }}</text>
           </view>
         </view>
-        <view v-else-if="spin.remoteLoading && spin.phase === 'idle'" class="lss-nospin" role="status">
+        <view v-else-if="spin.remoteLoading && !spin.remoteError && spin.phase === 'idle'" class="lss-nospin" role="status">
           <text class="lss-nospin-title">{{ statusCopy.loading }}</text>
         </view>
-        <view v-else-if="spin.remoteError && spin.phase === 'idle'" class="lss-nospin"><text class="lss-nospin-title">—</text></view>
+        <view v-else-if="spin.remoteError && spin.phase === 'idle'" class="lss-nospin"><text class="lss-nospin-title">{{ spinReadMessage }}</text></view>
         <view v-else-if="spin.remoteEnded" class="lss-nospin">
           <text class="lss-nospin-title">{{ t.events.chip.ended }}</text>
           <text v-if="historyRows.length === 0" class="lss-nospin-hint">{{ statusCopy.noHistory }}</text>
@@ -122,11 +122,11 @@
       </view>
 
       <!-- 奖池一览(透明度)-->
-      <view v-if="prizes.length > 0 && !spin.remoteEnded && !spin.remoteError" class="lss-pool-toggle" @click="poolOpen = !poolOpen">
+      <view v-if="prizes.length > 0 && !spin.remoteEnded && (!remoteApiEnabled || spin.hasRemoteSnapshot)" class="lss-pool-toggle" @click="poolOpen = !poolOpen">
         <text class="lss-pool-toggle-t">{{ t.luckySpin.poolTitle }}</text>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lss-pool-chev" :class="{ 'lss-pool-chev-open': poolOpen }"><path d="m9 18 6-6-6-6" /></svg>
       </view>
-      <view v-if="poolOpen && !spin.remoteEnded && !spin.remoteError" class="lss-pool-grid">
+      <view v-if="poolOpen && !spin.remoteEnded && (!remoteApiEnabled || spin.hasRemoteSnapshot)" class="lss-pool-grid">
         <view v-for="sp in prizes" :key="sp.id" class="lss-pool-item" :style="{ opacity: sp.isReal && !realActive ? 0.45 : 1 }">
           <view class="lss-pool-dot" :style="{ background: sp.tint }" />
           <text class="lss-pool-name">{{ ls(sp) }}</text>
@@ -151,6 +151,7 @@
 </template>
 
 <script setup lang="ts">
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { platformDisplayText } from "@/lib/brand-copy";
@@ -180,9 +181,17 @@ const CY = 100;
 const MOCK_NET_FAIL_RATE = 0.08; // mock: 区块链拥堵演示(server 侧真实裁决)
 
 const spin = useLuckySpin();
-useAutoRecovery({ failed: () => spin.open && spin.remoteError && !spin.remoteLoading && spin.phase === "idle", retry: () => spin.refreshRemoteState(), repeatMs: 30_000 });
+useAutoRecovery({
+  active: () => spin.open,
+  failed: () => spin.remoteError && !spin.readDenial && spin.phase === "idle",
+  denied: () => !!spin.readDenial,
+  retry: () => spin.refreshRemoteState(), retryOnPullOrReconnect: spin.recoverDeniedRead,
+  retryNotBefore: spin.retryNotBefore, repeatMs: 30_000,
+});
 const app = useApp();
 const t = useT();
+const spinReadMessage = computed(() => spin.readDenial
+  ? geoPolicyUserMessage(spin.readDenial, t.value.geoPolicy) || t.value.rewards.readDenied : "—");
 const locale = useLocaleStore();
 const statusCopy = computed(() => eventStatusCopy[uiLocale(locale.code)]);
 
@@ -401,7 +410,7 @@ function onWheelTransitionEnd(e: Event) {
 
 const spinSubmitting = ref(false);
 async function doSpin(skipConfirm = false) {
-  if (spinSubmitting.value) return;
+  if (spinSubmitting.value || spin.readDenial) return;
   spinSubmitting.value = true;
   try { await executeSpin(skipConfirm); }
   finally { spinSubmitting.value = false; }

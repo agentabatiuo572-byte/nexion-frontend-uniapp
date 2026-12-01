@@ -1,7 +1,7 @@
 <template>
   <AppChassis active="me"><view class="promotion promotion-main promotion-reward-detail">
-    <view v-if="loading&&!reward" class="promotion-flat" role="status"><text>{{ p.loading }}</text></view>
-    <EmptyState v-if="error && !reward && !loading" kind="recoverable-error" page :title="p.error" :cta-label="id ? t.ui.reload : undefined" @cta="load" />
+    <view v-if="loading && !error && !reward" class="promotion-flat" role="status"><text>{{ p.loading }}</text></view>
+    <EmptyState v-if="error && !reward" kind="recoverable-error" page :title="p.error" :cta-label="id ? t.ui.reload : undefined" :cta-busy="loading" :cta-disabled="coolingDown" @cta="load" />
     <view v-if="error && !reward && !loading" class="promotion-link" role="button" tabindex="0" @click="navTo('/pages/me/rewards-list?cat=promotion')" @keydown.enter.prevent="navTo('/pages/me/rewards-list?cat=promotion')" @keydown.space.prevent="navTo('/pages/me/rewards-list?cat=promotion')"><text>{{ p.back }}</text></view>
     <template v-if="reward">
       <view class="promotion-flat"><text class="promotion-title">{{ localized(reward.disclosure.title,locale.code) }}</text><RewardRows :rewards="[reward]" :link-details="false" /><text class="promotion-copy">{{ displayDeadline(reward.updatedAt,locale.code) }}</text><view v-if="['RETRYABLE_FAILED','MANUAL_REVIEW'].includes(reward.state)" class="promotion-link" role="button" tabindex="0" @click="navTo('/pages/me/support')"><text>{{ t.help.contactSupport }}</text></view></view>
@@ -13,16 +13,97 @@
   </view></AppChassis>
 </template>
 <script setup lang="ts">
+import { ref, computed, watch, onBeforeUnmount } from "vue";
+import { onLoad, onShow, onHide } from "@dcloudio/uni-app";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useNow } from "@/composables/use-now";
+import { useSetPageHeader } from "@/composables/use-page-header";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { navTo, takeNavigationQuery } from "@/lib/route";
+import { localized, displayDeadline } from "@/lib/promotion-display";
+import { apiRuntimeConfig, promotionApi } from "@/api/runtime";
+import type { Reward } from "@/api/promotion-api";
+import type { ReferralProgress } from "@/api/promotion-contracts";
+import { useT } from "@/i18n/use-t";
+import { useApp } from "@/store/app";
+import { useLocaleStore } from "@/store/locale";
 import EmptyState from "@/components/empty-state.vue";
-import{ref,computed,watch,onBeforeUnmount}from'vue';import{onLoad,onShow,onHide}from'@dcloudio/uni-app';import AppChassis from'@/components/app-chassis.vue';import RewardRows from'@/components/promotion/reward-rows.vue';import DisclosureDetails from'@/components/promotion/disclosure-details.vue';import{useT}from'@/i18n/use-t';import{useApp}from'@/store/app';import{useLocaleStore}from'@/store/locale';import{promotionApi}from'@/api/runtime';import type{Reward}from'@/api/promotion-api';import type{ReferralProgress}from'@/api/promotion-contracts';import{useSetPageHeader}from'@/composables/use-page-header';import{navTo,takeNavigationQuery}from'@/lib/route';import{localized,displayDeadline}from'@/lib/promotion-display';
-const t=useT(),p=computed(()=>t.value.promotion),app=useApp(),locale=useLocaleStore();useSetPageHeader(()=>({title:p.value['reward-detail'],backHref:'/pages/me/rewards-list?cat=promotion'}));
-const reward=ref<Reward|null>(null),progress=ref<ReferralProgress|null>(null),loading=ref(false),error=ref(false);let id='',generation=0,visible=true;
-onLoad(options=>{const q=new URLSearchParams(takeNavigationQuery('/pages/events/promotion-reward-detail'));id=String(options?.obligationId??q.get('obligationId')??'').trim();void load();});
-async function load(){if(!id){error.value=true;loading.value=false;return;}const request=++generation,account=app.accountKey,epoch=app.accountBindingEpoch;loading.value=true;error.value=false;const current=()=>visible&&request===generation&&account===app.accountKey&&epoch===app.accountBindingEpoch;try{const item=await promotionApi.reward(id);if(!current())return;reward.value=item;if(item.beneficiaryRole==='DIRECT_INVITER'){const value=await promotionApi.referral(item.activityId);if(current())progress.value=value;}}catch{if(current())error.value=true;}finally{if(current())loading.value=false;}}
-watch(()=>[app.accountKey,app.accountBindingEpoch],()=>{generation++;reward.value=null;progress.value=null;void load();});let releaseActiveRefresh=()=>{};onShow(()=>{visible=true;releaseActiveRefresh=registerActivePageRefresh(()=>error.value?undefined:load());void load();});onHide(()=>{visible=false;releaseActiveRefresh();generation++;loading.value=false;});onBeforeUnmount(()=>{visible=false;releaseActiveRefresh();generation++;});
-useAutoRecovery({ failed: () => !!id && error.value && !loading.value, retry: load });
+import AppChassis from "@/components/app-chassis.vue";
+import RewardRows from "@/components/promotion/reward-rows.vue";
+import DisclosureDetails from "@/components/promotion/disclosure-details.vue";
+
+const t = useT(), p = computed(() => t.value.promotion), app = useApp(), locale = useLocaleStore();
+useSetPageHeader(() => ({ title: p.value["reward-detail"], backHref: "/pages/me/rewards-list?cat=promotion" }));
+const reward = ref<Reward | null>(null), progress = ref<ReferralProgress | null>(null);
+const loading = ref(false), error = ref(false), progressFailed = ref(false);
+const retryAt = ref(0);
+const now = useNow();
+const coolingDown = computed(() => retryAt.value > now.value * 1000);
+let progressRetryAt = 0, progressReading = false;
+let id = "", generation = 0, visible = true;
+const owner = () => JSON.stringify([app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl, locale.code]);
+const currentRead = () => {
+  const request = generation, scope = owner();
+  return () => visible && request === generation && scope === owner();
+};
+
+async function loadProgress() {
+  const activity = reward.value?.beneficiaryRole === "DIRECT_INVITER" ? reward.value.activityId : null;
+  if (!activity || !visible || progressReading || Date.now() < progressRetryAt) return;
+  const current = currentRead();
+  progressReading = true;
+  try {
+    const value = await promotionApi.referral(activity);
+    if (!current() || reward.value?.activityId !== activity) return;
+    progress.value = value; progressFailed.value = false; progressRetryAt = 0;
+  } catch (cause) {
+    if (!current()) return;
+    progressFailed.value = true; progressRetryAt = readRateLimitDeadline(cause);
+  } finally { if (current()) progressReading = false; }
+}
+async function load() {
+  if (!id) { error.value = true; return; }
+  if (!visible || !protectedReadReady(app.accountKey) || loading.value || Date.now() < retryAt.value) return;
+  const current = currentRead();
+  loading.value = true;
+  try {
+    const item = await promotionApi.reward(id);
+    if (!current()) return;
+    if (reward.value?.activityId !== item.activityId || item.beneficiaryRole !== "DIRECT_INVITER") progress.value = null;
+    reward.value = item; error.value = false; retryAt.value = 0;
+    void loadProgress();
+  } catch (cause) {
+    if (!current()) return;
+    error.value = true; retryAt.value = readRateLimitDeadline(cause);
+  } finally { if (current()) loading.value = false; }
+}
+onLoad(options => {
+  const query = new URLSearchParams(takeNavigationQuery("/pages/events/promotion-reward-detail"));
+  id = String(options?.obligationId ?? query.get("obligationId") ?? "").trim();
+  void load();
+});
+watch(owner, () => {
+  generation++;
+  reward.value = null; progress.value = null; loading.value = error.value = progressFailed.value = false;
+  retryAt.value = progressRetryAt = 0; progressReading = false;
+  void load();
+}, { flush: "sync" });
+let releaseActiveRefresh = () => {};
+onShow(() => {
+  visible = true;
+  releaseActiveRefresh();
+  releaseActiveRefresh = registerActivePageRefresh(() => error.value ? undefined : load(), "pages/events/promotion-reward-detail");
+  void load();
+});
+function hide() {
+  visible = false; releaseActiveRefresh(); generation++; loading.value = false; progressReading = false;
+}
+onHide(hide);
+onBeforeUnmount(hide);
+useAutoRecovery({ failed: () => !!id && error.value, retry: load, retryNotBefore: () => retryAt.value });
+useAutoRecovery({ failed: () => progressFailed.value, retry: loadProgress, retryNotBefore: () => progressRetryAt });
 </script>
 <style src="../../components/promotion/promotion.css"></style>
 <style scoped>

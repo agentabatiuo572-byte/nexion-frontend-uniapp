@@ -32,6 +32,7 @@
 import { onUnmounted, ref, watch } from 'vue';
 import { onShow, onHide, onLoad } from '@/composables/use-tab-page-lifecycle';
 import { useAutoRecovery } from '@/composables/use-auto-recovery';
+import { isTransientReadFailure } from '@/lib/remote-read-failure';
 import { useTrialStatePermissionRecovery } from '@/composables/use-trial-presentation';
 import AppChassis from '@/components/tab-page-frame.vue';
 import GreetingHeader from '@/components/home/greeting-header.vue';
@@ -56,7 +57,7 @@ import { useTrialClaimSheet } from '@/store/trial-claim-sheet';
 import { remoteApiEnabled, sessionVault } from '@/api/runtime';
 import type { PublicPromotion } from '@/api/promotion-contracts';
 import { createPromotionReadFence, isPromotionActive } from '@/lib/promotion-entry';
-import { readHomePromotions } from '@/store/home-promotions';
+import { homePromotionsRetryNotBefore, readHomePromotions } from '@/store/home-promotions';
 import { hasVisiblePullRefresh, registerActivePageRefresh } from '@/lib/active-page-refresh';
 import { useNexFaucet } from '@/store/nex-faucet';
 import { useProfile } from '@/store/profile';
@@ -87,6 +88,8 @@ function goAppDownload() { navTo('/pages/register/success?download=1'); }
 const homePromotions = ref<PublicPromotion[]>([]);
 const homePromotionStatus = ref<'idle'|'loading'|'ready'|'error'>('idle');
 const homePromotionRead=ref(false);
+const promotionScope = () => `${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`;
+const promotionRetryNotBefore = () => homePromotionsRetryNotBefore(promotionScope(), !!sessionVault.read());
 const fence = createPromotionReadFence();
 const visible = ref(true);
 const trialStateReadDenial = useTrialStatePermissionRecovery(() => visible.value);
@@ -98,6 +101,11 @@ useAutoRecovery({
   retry: () => faucet.ensureRemote(),
   retryNotBefore: faucet.retryNotBefore,
   pullManagedByPage: true,
+});
+useAutoRecovery({
+  active: () => visible.value,
+  failed: () => remoteApiEnabled && homePromotionStatus.value === 'error',
+  retry: () => refresh(), retryNotBefore: promotionRetryNotBefore, pullManagedByPage: true,
 });
 let pendingTicket:number|null=null;
 let releaseActiveRefresh = () => {};
@@ -130,11 +138,11 @@ async function refreshVisibleHome() {
     && (orders.status === "rejected" || orders.value === false)) throw new Error("HOME_ORDER_PULL_UNAVAILABLE");
 }
 async function refresh(passive=false) {
-  if (!visible.value) return;
+  if (!visible.value || Date.now() < promotionRetryNotBefore()) return;
   if(pendingTicket!==null&&fence.current(pendingTicket))return;
-  const ticket = fence.next(), scope = `${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`;
+  const ticket = fence.next(), scope = promotionScope();
   pendingTicket=ticket;
-  homePromotionStatus.value = 'loading';
+  if (homePromotionStatus.value !== 'error') homePromotionStatus.value = 'loading';
   void config.revalidate();
   if (!remoteApiEnabled) { homePromotions.value = []; homePromotionStatus.value = 'ready'; return; }
   try {
@@ -145,7 +153,7 @@ async function refresh(passive=false) {
     homePromotionRead.value=true;
   } catch (cause) {
     if (fence.current(ticket) && scope === `${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`) {
-      if(cause instanceof Error&&'status' in cause&&(cause.status===401||cause.status===403))homePromotions.value=[];
+      if (!isTransientReadFailure(cause)) { homePromotions.value = []; homePromotionRead.value = false; }
       homePromotionStatus.value = 'error';
     }
   } finally {if(pendingTicket===ticket)pendingTicket=null;}
