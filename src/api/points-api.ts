@@ -264,9 +264,9 @@ function parsePowerUp(value: unknown): CanonicalDailyPowerUp {
 function parseTopStreaker(value: unknown): CanonicalTopStreaker {
   const row = record(value);
   const name = text(row?.name);
-  const countryCode = text(row?.countryCode);
+  const countryCode = text(row?.countryCode) ?? "";
   const streak = whole(row?.streak, 1);
-  if (!row || !name || !countryCode || streak === null) {
+  if (!row || !name || streak === null) {
     return invalid("DAILY_LEADERBOARD_RESPONSE_INVALID");
   }
   return { name, countryCode, streak };
