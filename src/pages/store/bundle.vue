@@ -658,7 +658,7 @@ async function onCheckout() {
           navTo(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`);
           return;
         }
-        const persisted=await orders.ensureRemoteOrder(created.orderNo);
+        const persisted=await orders.ensureRemoteOrder(created.orderNo, { fresh: true });
         if (!scopeIsCurrent()) return;
         if (!persisted || persisted.total!==created.amountUsdt) throw new Error('BUNDLE_WALLET_PAYMENT_READBACK_MISMATCH');
         if (persisted.status!=='placed') {
@@ -666,7 +666,8 @@ async function onCheckout() {
           return;
         }
         let paymentKey:string|null=null;
-        const paymentCurrent=()=>scopeIsCurrent()&&bundleFingerprint(products.value)===bundleFingerprint(list)
+        const sourceCurrent=orderApi.captureListRead();
+        const paymentCurrent=()=>scopeIsCurrent()&&sourceCurrent()&&bundleFingerprint(products.value)===bundleFingerprint(list)
           &&normalizeBundleExpectedAmountUsdt(total.value)===command.expectedAmountUsdt
           &&policy.value?.policyVersion===latestPolicy.policyVersion;
         const paid = await executeSelectedPurchase({
@@ -698,9 +699,8 @@ async function onCheckout() {
         confirmedOrderNo = created.orderNo;
         retireBundleKey(list, accountKey, command.key);
         cart.clear();
-        await orders.refreshRemote();
+        const settled = await orders.ensureRemoteOrder(created.orderNo, { fresh: true });
         if (!scopeIsCurrent()) return;
-        const settled = orders.orders.find((order) => order.id === created.orderNo);
         if (!settled || settled.status !== paid.canonicalStatus) {
           throw new Error("BUNDLE_WALLET_PAYMENT_READBACK_MISMATCH");
         }

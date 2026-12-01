@@ -85,7 +85,7 @@ const fence = createPromotionReadFence();
 const visible = ref(true);
 let pendingTicket:number|null=null;
 let releaseActiveRefresh = () => {};
-const homeActions = ref<{ refresh: () => Promise<unknown> } | null>(null);
+const homeActions = ref<{ refresh: (pull?: boolean) => Promise<boolean | undefined> } | null>(null);
 const homeGrid = ref<{ refresh: () => Promise<unknown> } | null>(null);
 const homeTrust = ref<{ refresh: () => Promise<unknown> } | null>(null);
 useTabFirstLoad(visible, async current => {
@@ -102,12 +102,16 @@ useTabFirstLoad(visible, async current => {
 async function refreshVisibleHome() {
   if (!visible.value) return;
   fence.invalidate(); pendingTicket = null;
-  await Promise.allSettled([
+  const account = app.accountKey, epoch = app.accountBindingEpoch;
+  const [orders] = await Promise.allSettled([
+    homeActions.value?.refresh(true),
     refresh(), app.ensureHomeTruth(), app.ensureRemoteFleet(),
     readVisibleTrial(),
     useNexFaucet().ensureRemote(), useProfile().ensureAvatar(),
-    homeActions.value?.refresh(), homeGrid.value?.refresh(), homeTrust.value?.refresh(),
+    homeGrid.value?.refresh(), homeTrust.value?.refresh(),
   ]);
+  if (visible.value && account === app.accountKey && epoch === app.accountBindingEpoch
+    && (orders.status === "rejected" || orders.value === false)) throw new Error("HOME_ORDER_PULL_UNAVAILABLE");
 }
 async function refresh(passive=false) {
   if (!visible.value) return;

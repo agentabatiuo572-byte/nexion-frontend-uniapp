@@ -1,7 +1,7 @@
 <template>
   <view class="promotion promotion-main" :class="{'promotion-main--result':order?.paymentStatus==='PAID'}">
     <view v-if="!auth.isAuthenticated" class="promotion-flat"><text class="promotion-title">{{ p.signIn }}</text><PromotionAction class="promotion-action primary" role="button" tabindex="0" @click="signIn"><text>{{ p.signIn }}</text></PromotionAction></view>
-    <view v-else-if="loading || reopenPaidOnEntry" class="promotion-flat" role="status" aria-live="polite"><text>{{ p.loading }}</text></view>
+    <view v-else-if="originalReadDenied || loading || reopenPaidOnEntry" class="promotion-flat" role="status" aria-live="polite"><text>{{ originalReadDenied ? orderDenialMessage : p.loading }}</text></view>
     <!-- The result's exits (查看设备, and 再买一台 via resultBuyAgain) sit in the page's bottom bar (checkout.vue #pageFixed, 04 §4.0). -->
     <CheckoutResult ref="resultView" v-else-if="order?.paymentStatus==='PAID'" :order-no="order.orderNo" payment-confirmed :state="resultState" :delivery="orders.getById(order.orderNo)?.deviceDelivery" :product-name="items.map(selectedItemName).join(' · ')" :product-image="items[0] ? getProduct(items[0].productNo)?.imageUrl : undefined" :product-images="resultImages" :amount="resultExactAmount??resultAmount?.value" :currency="resultAmount?.currency" :amount-precision="resultExactAmount?'full':undefined" :saved="bundleDiscount" :error="resultError" @devices="viewDevices" @support="contactResultSupport" @order="viewOrder" />
     <template v-else>
@@ -211,6 +211,7 @@ import { confirmOrderTopupPayment, hasUsdt, orderTopupHref, orderTopupPayable, o
 import { onPurchaseRecordReleased, unfinishedOrderPayment, refusedPurchasePayment, replaceWithOrder } from '@/store/purchase-payment';
 import { attributedBundleDiscount } from '@/api/bundle-quote';
 import { orderPaymentRejection } from '@/lib/order-payment-rejection';
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { isTransientReadFailure } from '@/lib/remote-read-failure';
 import { checkoutFlowCopy } from '@/lib/checkout-flow-copy';
 import { openOrderAdvisorChat } from '@/lib/advisor-chat-route';
@@ -270,6 +271,9 @@ const quotePresentation=shallowRef<{key:string;quote:Quote}|null>(null);
 const freshQuoteReady=ref(false),revision=ref(0),quote=computed(()=>{revision.value;return session.record.pending||session.record.order||(freshQuoteReady.value&&quotePresentation.value?.key===quotePresentationKey())?session.record.quote:null;}),order=computed(()=>{revision.value;return session.record.order;}),unknown=computed(()=>{revision.value;return session.unknown;});
 const routedOrderNo = computed(() => props.orderNo ?? null);
 const presentedOrderNo = computed(() => order.value?.orderNo ?? null);
+const originalReadDenied = computed(() => orders.remoteListDenied
+  && Boolean(props.orderNo || order.value || session.record.pending?.operation === "payOrder" || session.record.pending?.operation === "cancelOrder"));
+const orderDenialMessage = computed(() => geoPolicyUserMessage(orders.remoteListDenial, t.value.geoPolicy) || t.value.rewards.readDenied);
 // Only while the shown order is still open: once it is paid, cancelled or expired the hint's "in progress" no longer holds.
 const otherOrderShown = computed(() => !!routedOrderNo.value && !!presentedOrderNo.value && routedOrderNo.value !== presentedOrderNo.value
   && order.value?.paymentStatus === 'PENDING');
@@ -319,7 +323,7 @@ const shouldRestoreRoutedOrder = computed(() => {
   void revision.value;
   const requested = routedOrderNo.value;
   return openedOriginal && !!requested && requested !== presentedOrderNo.value && !session.record.pending
-    && current() && visible.value && !leaving.value;
+    && current() && visible.value && !leaving.value && !originalReadDenied.value;
 });
 // Re-enter the requested order through the same read path as initial entry.
 watch(shouldRestoreRoutedOrder, restore => {
@@ -494,7 +498,7 @@ watch(()=>productCatalogState.status,status=>{
   }
 });
 const canCreate=computed(()=>current()&&visible.value&&auth.isAuthenticated&&!busy.value&&!createBlock.value&&!quoteBlock.value&&(session.retryOriginal||productCatalogState.status==='ready')&&!unknown.value&&!keepRecoveryTarget.value&&(liteSelectionAllowed.value||session.retryOriginal)&&completeTerms.value&&(quoteFresh.value||session.retryOriginal)&&quote.value?.eligibility==='ELIGIBLE'&&session.canExecute(quote.value.items.length>1?'createBundle':'createOrder'));
-const canPay=computed(()=>!busy.value&&!recoveryRead.value&&!recoveryReadFailed.value&&!paymentEligibilityRecoveryBusy.value&&!externalPaying.value&&!unknown.value&&completeTerms.value&&session.confirmed&&order.value?.paymentStatus==='PENDING'&&payWindow.value===true&&session.canExecute('payOrder'));
+const canPay=computed(()=>!originalReadDenied.value&&!busy.value&&!recoveryRead.value&&!recoveryReadFailed.value&&!paymentEligibilityRecoveryBusy.value&&!externalPaying.value&&!unknown.value&&completeTerms.value&&session.confirmed&&order.value?.paymentStatus==='PENDING'&&payWindow.value===true&&session.canExecute('payOrder'));
 const canCancel=computed(()=>{revision.value;return !busy.value&&!unknown.value&&session.confirmed&&order.value?.paymentStatus==='PENDING'
   &&order.value.orderNo!==props.externalOrderNo&&session.canExecute('cancelOrder');});
 const canStartNew=computed(()=>{revision.value;return !busy.value&&!unknown.value&&session.confirmed&&!session.record.pending&&!!order.value&&['PAID','CANCELLED','EXPIRED','REFUNDED'].includes(order.value.paymentStatus);});
@@ -871,7 +875,7 @@ async function confirmPayment(topup?:OrderUsdtTopupRead){
 }
 let recoveryReadGeneration=-1;
 function recover(foreground=false):Promise<boolean>{
-  if(!current()||!visible.value||busy.value||shouldRestoreRoutedOrder.value)return Promise.resolve(false);
+  if(!current()||!visible.value||busy.value||shouldRestoreRoutedOrder.value||originalReadDenied.value)return Promise.resolve(false);
   if(recoveryRead.value){
     // Back can arrive while the foreground read is checking this same order.
     if(recoveryReadGeneration===readGeneration)return recoveryRead.value;
@@ -954,7 +958,7 @@ function contactResultSupport(){
   void openOrderAdvisorChat(conversations, orderNo, () => current() && visible.value);
 }
 async function readActivation(){
-  if(!current()||!visible.value||resultReading.value||order.value?.paymentStatus!=='PAID')return;
+  if(!current()||!visible.value||originalReadDenied.value||resultReading.value||order.value?.paymentStatus!=='PAID')return;
   const orderNo=order.value.orderNo,generation=++resultGeneration;
   const valid=()=>current()&&visible.value&&generation===resultGeneration&&order.value?.orderNo===orderNo;
   resultReading.value=true;
@@ -985,7 +989,7 @@ const purchaseReadBusy=()=>loading.value||busy.value||session.busy||!!recoveryRe
   ||walletState.value==='loading'||paymentConfirming.value||paymentEntryChecking.value||paymentEligibilityRecoveryBusy.value
   ||paymentSheetOpen.value||leaving.value||voucherLoading.value;
 useAutoRecovery({
-  failed:()=>current()&&visible.value&&auth.isAuthenticated&&!purchaseReadBusy()&&paymentEligibilityReadFailed.value
+  failed:()=>current()&&visible.value&&auth.isAuthenticated&&!originalReadDenied.value&&!purchaseReadBusy()&&paymentEligibilityReadFailed.value
     &&session.confirmed&&!unknown.value&&order.value?.paymentStatus==='PENDING'&&payWindow.value===true,
   retry:async()=>{
     const expected=order.value;
@@ -999,14 +1003,14 @@ useAutoRecovery({
   repeatWhile:()=>!hasVisiblePullRefresh(),
 });
 useAutoRecovery({
-  failed:()=>current()&&visible.value&&auth.isAuthenticated&&!purchaseReadBusy()&&!session.retryOriginal
+  failed:()=>current()&&visible.value&&auth.isAuthenticated&&!originalReadDenied.value&&!purchaseReadBusy()&&!session.retryOriginal
     &&(unknown.value||recoveryReadFailed.value||!!order.value&&!session.confirmed
       ||order.value?.paymentStatus==='PENDING'&&payWindow.value!==true),
   retry:recover,
   repeatMs:15_000,
 });
 useAutoRecovery({
-  failed:()=>current()&&visible.value&&auth.isAuthenticated&&!purchaseReadBusy()&&!unknown.value
+  failed:()=>current()&&visible.value&&auth.isAuthenticated&&!originalReadDenied.value&&!purchaseReadBusy()&&!unknown.value
     &&order.value?.paymentStatus==='PAID'&&['processing','error'].includes(resultState.value),
   retry:readActivation,
   repeatMs:15_000,
@@ -1059,6 +1063,7 @@ async function requestLeave(intent:'back'|'route'|'cancel'):Promise<boolean>{
   if(nativeBackApproved||paymentLeaveApproved)return true;
   if(order.value?.paymentStatus==='PAID')return !explicitCancel&&current()&&visible.value;
   if(!current()||!visible.value||backDisabled.value)return false;
+  if(originalReadDenied.value)return !explicitCancel;
   if(externalPaying.value)return !explicitCancel;
   const pending=session.record.pending;
   // A back can reconcile a cancellation the user already requested. All other commands stay with the order.
@@ -1107,8 +1112,21 @@ function pauseBrowserTab(){
   useUI().clearConfirmsBy(paymentDialogOwner);
 }
 function resumeBrowserTab(){if(current()&&visible.value)startWalletTimer();}
+watch(originalReadDenied, denied => {
+  if (!denied) return;
+  recoveryReadFailed.value = true;
+  readGeneration++;
+  paymentSheetOpen.value = false;
+  useUI().clearConfirmsBy(paymentDialogOwner);
+}, { flush: "sync" });
 function refreshForegroundReview():boolean{
   if(!current()||!visible.value||!auth.isAuthenticated||purchaseReadBusy())return false;
+  if(originalReadDenied.value) {
+    void orders.refreshRemote({ recoverDenied: true }).then(page => {
+      if(page?.isCurrent()&&current()&&visible.value)void recover(true);
+    }).catch(() => {});
+    return true;
+  }
   try{
     const changed=session.restoreForegroundRecovery();
     const signature=order.value?JSON.stringify(unfinishedOrderPayment(order.value.orderNo)??null):undefined;
@@ -1149,7 +1167,7 @@ function show(){
 }
 watch(busy,value=>{if(!value&&refreshOnIdle){refreshOnIdle=false;if(visible.value&&current())show();}});
 const footer = computed(() => {
-  if (loading.value || reopenPaidOnEntry.value || !auth.isAuthenticated || unknown.value || externalPaying.value || keepRecoveryTarget.value || (!order.value&&!liteSelectionAllowed.value&&!session.retryOriginal)) return null;
+  if (originalReadDenied.value || loading.value || reopenPaidOnEntry.value || !auth.isAuthenticated || unknown.value || externalPaying.value || keepRecoveryTarget.value || (!order.value&&!liteSelectionAllowed.value&&!session.retryOriginal)) return null;
   const rawAmount = order.value?.amountUsdt ?? displayQuote.value?.amountUsdt;
   const currency='USD' as const,amount=formatCheckoutReviewAmount(rawAmount,currency,{unit:true}),amountValue=rawAmount;
   if (order.value?.paymentStatus === 'PENDING') return { amount, amountValue, currency, label: t.value.orders.paymentInProgressContinue, disabled: rawAmount==null||!canPay.value||leaving.value||paymentConfirming.value||paymentEntryChecking.value, action: pay };
@@ -1185,7 +1203,7 @@ const trayNotice=computed(()=>{
   return warning?localized(warning,locale.code):'';
 });
 // The page title says 待支付 while the original order waits for payment (board CkPend).
-const orderPending=computed(()=>order.value?.paymentStatus==='PENDING');
+const orderPending=computed(()=>!originalReadDenied.value&&order.value?.paymentStatus==='PENDING');
 const externalPaying=computed(()=>{
   void revision.value;
   const original=order.value,pending=session.record.pending;
@@ -1203,7 +1221,7 @@ const bundleDiscountOnly=computed(()=>bundleDiscount.value!==undefined&&Number(d
 // Result stage: every model of a bundle on the one base; one model keeps productImage.
 // A receipt read back after payment can carry no image: the catalog image of the same model stands in.
 const resultImages=computed(()=>items.value.length>1?items.value.map(item=>getProduct(item.productNo)?.imageUrl).filter((src):src is string=>!!src):undefined);
-const resultVisible = computed(() => !reopenPaidOnEntry.value && order.value?.paymentStatus === 'PAID');
+const resultVisible = computed(() => !originalReadDenied.value && !reopenPaidOnEntry.value && order.value?.paymentStatus === 'PAID');
 const resultView=ref<InstanceType<typeof CheckoutResult>|null>(null);
 // 再买一台 waits for a settled result (PRD purchase payment, line 49); the page puts it in the bar beside 查看设备. A failure
 // offers support instead, and a delivery to inventory has only its own two exits (替换一台在线设备, 稍后再说).

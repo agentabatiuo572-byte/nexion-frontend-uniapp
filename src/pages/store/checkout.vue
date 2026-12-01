@@ -10,11 +10,11 @@
     </PromotionCheckout>
     <view v-else class="checkout-content" :class="{ 'checkout-content--result': checkoutResultVisible }">
 
-      <view v-if="(originalCheckoutClosed || originalOrderNavigationFailed || pendingCreateUnresolved || pendingCreateTerms) && !paymentFlowBusy" class="checkout-original-open checkout-page-center nx-step-in" :class="{ 'checkout-original-open--action': originalCheckoutClosed || originalOrderNavigationFailed || pendingCreateTerms }">
+      <view v-if="(originalOrderReadDenied || originalCheckoutClosed || originalOrderNavigationFailed || pendingCreateUnresolved || pendingCreateTerms) && !paymentFlowBusy" class="checkout-original-open checkout-page-center nx-step-in" :class="{ 'checkout-original-open--action': originalOrderReadDenied || originalCheckoutClosed || originalOrderNavigationFailed || pendingCreateTerms }">
         <!-- A closed original order (expired, cancelled, not found) is a closed state: neutral tone (03 §3.8, 已关闭), the status
              as the result; its way on is the floating 查看原订单 / 我的订单 below (04 §4.0). -->
-        <NxResultHead :tone="originalCheckoutClosed ? 'neutral' : 'warning'" :icon="originalCheckoutClosed === 'expired' ? 'clock' : originalCheckoutClosed === 'cancelled' ? 'failed' : originalCheckoutClosed || originalOrderNavigationFailed ? 'alert' : 'clock'" :title="originalCheckoutClosedTitle || pendingCreateTitle" :description="originalCheckoutClosed ? undefined : pendingCreateDescription" />
-        <view v-if="pendingCreateTerms" class="checkout-group checkout-fees">
+        <NxResultHead :tone="originalCheckoutClosed ? 'neutral' : 'warning'" :icon="originalCheckoutClosed === 'expired' ? 'clock' : originalCheckoutClosed === 'cancelled' ? 'failed' : originalCheckoutClosed || originalOrderNavigationFailed ? 'alert' : 'clock'" :title="originalOrderDenialMessage || originalCheckoutClosedTitle || pendingCreateTitle" :description="originalOrderReadDenied || originalCheckoutClosed ? undefined : pendingCreateDescription" />
+        <view v-if="pendingCreateTerms && !originalOrderReadDenied" class="checkout-group checkout-fees">
           <CheckoutRow :label="t.store.coRowTotal" :value="reviewMoney(pendingCreateTerms.amount, false, true)" class="checkout-fee" />
           <CheckoutRow :label="t.headerTitles.storeProduct" :value="pendingCreateTerms.product" class="checkout-fee" />
           <CheckoutRow :label="t.store.coRowQuantity" :value="pendingCreateTerms.quantity" class="checkout-fee" />
@@ -315,13 +315,13 @@
         <NxButton variant="secondary" :label="t.tradein.recoveryContactSupport" :busy="recoverySupportOpening" @click="openRecoverySupport" />
         <NxButton variant="primary" :label="t.tradein.recoveryViewOrders" @click="navTo('/pages/store/orders')" />
       </view>
-      <view v-if="!promotionRoute && (originalCheckoutClosed || originalOrderNavigationFailed || pendingCreateTerms) && !paymentFlowBusy" class="checkout-sticky checkout-sticky--single nx-glass-bar">
-        <NxButton v-if="originalCheckoutClosed" variant="primary" :label="originalCheckoutClosed === 'missing' ? t.orders.title : t.store.coOpenOriginalOrder" @click="openClosedOriginal" />
+      <view v-if="!promotionRoute && (originalOrderReadDenied || originalCheckoutClosed || originalOrderNavigationFailed || pendingCreateTerms) && !paymentFlowBusy" class="checkout-sticky checkout-sticky--single nx-glass-bar">
+        <NxButton v-if="originalOrderReadDenied || originalCheckoutClosed" variant="primary" :label="originalCheckoutClosed === 'missing' ? t.orders.title : t.store.coOpenOriginalOrder" @click="openClosedOriginal" />
         <NxButton v-else variant="primary" :label="originalOrderNavigationFailed ? t.store.coOpenOriginalOrder : t.store.coResubmitOrder" :disabled="!originalOrderNavigationFailed && !confirmedOrdinaryProduct" :busy="checkoutLeaving || serverOrderRecovery !== null" @click="retryOriginalCheckout" />
       </view>
       <!-- No tray while the original order's external payment is under way: nothing to do here, and its USD total would read
            as the external payment's total (P4 card on the page instead). -->
-      <view v-if="!promotionRoute && !keepCheckoutTarget && !originalCheckoutClosed && !pendingCreateUnresolved && !pendingCreateTerms && !originalOrderNavigationFailed && !remoteTradeinRecoveryError && (product || trialOriginal) && (!trialQuoteScreenUnavailable || trialWaitLoading) && !receiptWriteFailure && !originalExternalPaying && (step === 'select-payment' || step === 'confirm')" class="checkout-sticky nx-glass-bar" :class="{ 'checkout-sticky--single': ownTrialOrderExit }">
+      <view v-if="!promotionRoute && !keepCheckoutTarget && !originalOrderReadDenied && !originalCheckoutClosed && !pendingCreateUnresolved && !pendingCreateTerms && !originalOrderNavigationFailed && !remoteTradeinRecoveryError && (product || trialOriginal) && (!trialQuoteScreenUnavailable || trialWaitLoading) && !receiptWriteFailure && !originalExternalPaying && (step === 'select-payment' || step === 'confirm')" class="checkout-sticky nx-glass-bar" :class="{ 'checkout-sticky--single': ownTrialOrderExit }">
         <!-- A balance payment still confirming has nothing to press (03 §3.5.2): the tray holds only its status capsule (04 §4.0). -->
         <view v-if="trialProgressOnly" class="nx-tray-status checkout-tray-status" role="status"><text>{{ purchaseCopy.coConfirming }}</text></view>
         <template v-else>
@@ -355,6 +355,7 @@ import NxIcon from "@/components/ui/nx-icon.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
 import { formatAmount as formatPlainAmount, formatGroupedAmount } from "@/lib/amount-display";
 import { formatCheckoutReviewAmount } from '@/lib/checkout-review-amount';
@@ -513,6 +514,11 @@ const originalCheckoutClosedTitle = computed(() => {
 const failedKnownOrderNo = ref<string | null>(null);
 const pendingCheckoutCreate = ref<PendingCheckoutCreate | null>(null);
 const pendingCreatePointer = ref<ReturnType<typeof readCheckoutOrderPointer>>(null);
+const originalOrderReadDenied = computed(() => orders.remoteListDenied
+  && Boolean(createdCheckoutOrder.value || pendingCreatePointer.value) && !settledResultReplay.value);
+const originalOrderDenialMessage = computed(() => originalOrderReadDenied.value
+  ? geoPolicyUserMessage(orders.remoteListDenial, t.value.geoPolicy) || t.value.rewards.readDenied : "");
+
 const confirmedMissingCreateKey = ref<string | null>(null);
 const pendingCreateFound = ref(false);
 const pendingCreateReplayBusy = ref(false);
@@ -2238,6 +2244,7 @@ const trialProgressOnly = computed(() => {
 });
 const trayDisabled = computed(() => {
   if (ownedLegacyResult.value) return true;
+  if (originalOrderReadDenied.value || failedKnownOrderNo.value) return true;
   if (trialTopupId.value && !trialTopupWalletReady.value) return true;
   if (legacyTrialResume.value) return false;
   if (!multiTrialCheckout.value) return trialQuoteUnavailable.value || !!checkoutTrayBlock.value || checkoutPurchaseChecking.value || checkoutWalletRefreshing.value
@@ -2345,6 +2352,7 @@ const stepLabels = computed(() => [
 const stepDisplay = computed(() => ['confirmed','activating','live'].includes(step.value) ? 2 : ['pay-instructions','awaiting'].includes(step.value) ? 1 : 0);
 async function submitReview() {
   if (ownedLegacyResult.value) return;
+  if (originalOrderReadDenied.value || failedKnownOrderNo.value) return;
   if (trialRoute.value && pendingTrialPurchase.value) return;
   const original = legacyTrialResume.value;
   if (original && original.amount !== null) {
@@ -2466,6 +2474,14 @@ let checkoutLeaveAttempt = 0;
 const checkoutLeaveError = ref('');
 let settlePaymentSheet: ((accepted: boolean) => void) | null = null;
 function closePaymentSheet() { paymentSheetOpen.value = false; settlePaymentSheet?.(false); settlePaymentSheet = null; }
+watch(originalOrderReadDenied, denied => {
+  if (!denied) return;
+  failedKnownOrderNo.value = createdCheckoutOrder.value?.orderNo ?? null;
+  closePaymentSheet();
+  leaveKeepOpen.value = false;
+  cancelBlockedOpen.value = false;
+  cancelBlockedPayment.value = null;
+});
 function confirmPaymentSheet() { paymentFlowBusy.value = true; paymentSheetOpen.value = false; settlePaymentSheet?.(true); settlePaymentSheet = null; }
 
 let trialResultOpening = false;
@@ -3116,7 +3132,7 @@ function releaseSessionOnLeave() {
 
 const originalExternalPaying = computed(() => {
   const created = createdCheckoutOrder.value;
-  if (!created || settledResultReplay.value) return false;
+  if (!created || settledResultReplay.value || originalOrderReadDenied.value) return false;
   return !!unfinishedOrderPayment(created.orderNo);
 });
 
@@ -3143,18 +3159,19 @@ function canConfirmCheckoutLeave(): boolean {
 
 async function showCancelPaymentRefusal(orderNo: string, summary: string) {
   const target = { orderNo, summary };
+  if (orders.remoteListDenied) return;
   cancelBlockedPayment.value = target;
   const scope = captureCheckoutRoute();
-  const current = () => isCurrentCheckoutRoute(scope) && cancelBlockedPayment.value === target;
+  const current = () => isCurrentCheckoutRoute(scope) && !orders.remoteListDenied && cancelBlockedPayment.value === target;
   await discoverOrderPayment(scope.accountKey, orderNo, summary, current);
   if (current()) cancelBlockedOpen.value = true;
 }
 
 async function resumeBlockedPayment() {
   const target = cancelBlockedPayment.value;
-  if (!target || purchasePayment.state.open) return;
+  if (!target || orders.remoteListDenied || purchasePayment.state.open) return;
   const scope = captureCheckoutRoute();
-  const current = () => isCurrentCheckoutRoute(scope) && cancelBlockedPayment.value === target;
+  const current = () => isCurrentCheckoutRoute(scope) && !orders.remoteListDenied && cancelBlockedPayment.value === target;
   let payment = pendingOrderPayment(scope.accountKey, target.orderNo, true);
   if (!payment) {
     await discoverOrderPayment(scope.accountKey, target.orderNo, target.summary, current);
@@ -3191,6 +3208,7 @@ async function leaveKeepCancel() {
 function requestCheckoutBack() {
   if (purchasePayment.state.open) return;
   if (paymentSheetOpen.value) { closePaymentSheet(); return; }
+  if (originalOrderReadDenied.value) { leaveCheckout(); return; }
   if (leaveKeepOpen.value) { leaveKeepBack(); return; }
   if (canConfirmCheckoutLeave()) { leaveKeepOpen.value = true; return; }
   if (promotionRoute.value) { promotionCheckout.value?.back(); return; }
@@ -3208,8 +3226,9 @@ function requestCheckoutBack() {
 }
 // A closed original: its detail (where 再买一台 starts a new purchase), or the order list when the order is not found.
 function openClosedOriginal() {
-  const orderNo = createdCheckoutOrder.value?.orderNo;
-  void navTo(originalCheckoutClosed.value === 'missing' || !orderNo ? '/pages/store/orders' : '/pages/store/order-detail?id=' + encodeURIComponent(orderNo));
+  const orderNo = createdCheckoutOrder.value?.orderNo ?? pendingCreatePointer.value?.orderNo;
+  const showList = !orderNo || !originalOrderReadDenied.value && originalCheckoutClosed.value === 'missing';
+  void navTo(showList ? '/pages/store/orders' : '/pages/store/order-detail?id=' + encodeURIComponent(orderNo));
 }
 function reviewChangedOrderAmount() {
   step.value = 'select-payment';
@@ -3567,7 +3586,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
         },
         refreshOrders: async () => {
           if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
-          await orders.refreshRemote();
+          await orders.refreshRemote({ fresh: true });
           if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
         },
         // refreshRemoteFleet 自吞不 reject(resilience 门);verified mutation 靠 reject
@@ -3746,10 +3765,11 @@ function resumeServerOrder(routeScope = captureCheckoutRoute()): Promise<boolean
   if (serverOrderRecovery.value?.key === key) return serverOrderRecovery.value.promise;
   const promise = (async () => {
     if (await resumePendingRemoteTradein(routeScope, { navigate: true })) return true;
+    const orderSourceCurrent = orderApi.captureListRead();
     const result = await recoverCheckoutOrder(routeScope.accountKey, routeScope.productNo, {
       list: orderApi.list,
       isCurrent: () => isCurrentCheckoutRoute(routeScope),
-      isCurrentAccount: () => isCurrentAccountScope({ accountKey: routeScope.accountKey, epoch: routeScope.accountEpoch }),
+      isCurrentAccount: () => orderSourceCurrent() && isCurrentAccountScope({ accountKey: routeScope.accountKey, epoch: routeScope.accountEpoch }),
       navigate: (url) => isCurrentCheckoutRoute(routeScope) ? navReplace(url) : Promise.resolve(false),
     });
     if (!isCurrentCheckoutRoute(routeScope)) return true;
@@ -3784,6 +3804,7 @@ async function offerWalletTopup(requiredUsdt: number, routeScope = captureChecko
 }
 
 async function submitRemoteOrder(): Promise<void> {
+  if (originalOrderReadDenied.value || failedKnownOrderNo.value) { confirming = false; return; }
   const submissionScope = captureCheckoutRoute();
   const scopeIsCurrent = () => isCurrentCheckoutRoute(submissionScope);
   const reviewedTotal = confirmationTotal.value;
@@ -3932,7 +3953,8 @@ async function submitRemoteOrder(): Promise<void> {
       return;
     }
     canonicalOrderCommitted = true;
-    const paymentCurrent = () => scopeIsCurrent()&&!originalCheckoutClosed.value&&createdCheckoutOrder.value?.orderNo===created.orderNo
+    const sourceCurrent = orderApi.captureListRead();
+    const paymentCurrent = () => scopeIsCurrent()&&sourceCurrent()&&!originalCheckoutClosed.value&&createdCheckoutOrder.value?.orderNo===created.orderNo
       &&isConfirmedOrdinaryProduct()
       &&createdCheckoutOrder.value.amountUsdt===created.amountUsdt&&reviewedTotal===netPrice.value
       &&(persisted.expiresAt===null || nowTick.value<persisted.expiresAt);
@@ -3967,9 +3989,8 @@ async function submitRemoteOrder(): Promise<void> {
     remoteOrderFailure.value = null;
     if (requestedVoucherId) await voucher.refreshRemote();
     if (!scopeIsCurrent()) return;
-    await orders.refreshRemote();
+    const settled = await orders.ensureRemoteOrder(created.orderNo, { fresh: true });
     if (!scopeIsCurrent()) return;
-    const settled = orders.orders.find((order) => order.id === created.orderNo);
     // A server-confirmed provisioning failure is a settled result shown as such, not a read-back mismatch (03 §3.5.2).
     if (!settled || !["activated", "inventory", "provisioning_failed"].includes(settled.status)) {
       throw new Error("WALLET_PAYMENT_ORDER_READBACK_MISMATCH");
@@ -4170,13 +4191,14 @@ useAutoRecovery({
   repeatMs: 15_000,
 });
 useAutoRecovery({
-  failed: () => remoteApiEnabled && failedKnownOrderNo.value !== null
+  failed: () => remoteApiEnabled && !orders.remoteListDenied && failedKnownOrderNo.value !== null
     && createdCheckoutOrder.value?.orderNo === failedKnownOrderNo.value && isTopCheckoutPage()
     && !settledResultReplay.value && !paymentFlowBusy.value && !checkoutLeaving.value,
   retry: async () => {
     const orderNo = failedKnownOrderNo.value;
     if (orderNo) await refreshKnownCheckoutOrder(captureCheckoutRoute(), orderNo);
   },
+  retryNotBefore: () => failedKnownOrderNo.value ? orders.lookupRetryNotBefore(failedKnownOrderNo.value) : 0,
   repeatMs: 30_000,
 });
 useAutoRecovery({
@@ -4198,7 +4220,7 @@ watch([foregroundReadAllowed, () => app.accountBindingEpoch], ([allowed]) => {
 });
 useAutoRecovery({
   failed: () => remoteApiEnabled && settledResultReplay.value && !!orderId.value
-    && !checkoutResultReading.value && !checkoutWalletRefreshing.value && !paymentFlowBusy.value && !checkoutLeaving.value && !confirming
+    && !orders.remoteListDenied && !checkoutResultReading.value && !checkoutWalletRefreshing.value && !paymentFlowBusy.value && !checkoutLeaving.value && !confirming
     && (!completedOrder.value || ['paid', 'provisioning'].includes(completedOrder.value.status)),
   retry: refreshCheckoutResult,
   repeatMs: 15_000,
@@ -4254,14 +4276,14 @@ watch([confirmedOrdinaryProduct, trialRoute], ([ordinary, trial], [wasOrdinary, 
     refreshVisibleCheckout();
 });
 
-async function refreshKnownCheckoutOrder(scope: CheckoutRouteScope, orderNo: string) {
+async function refreshKnownCheckoutOrder(scope: CheckoutRouteScope, orderNo: string, recoverDenied = false) {
   const current = () => isCurrentCheckoutRoute(scope) && createdCheckoutOrder.value?.orderNo === orderNo;
   let lookup;
   try {
-    lookup = await orders.lookupRemoteOrder(orderNo);
+    lookup = await orders.lookupRemoteOrder(orderNo, { recoverDenied });
   } catch (cause) {
     // A failed read leaves the last known order in effect.
-    if (current()) failedKnownOrderNo.value = isTransientReadFailure(cause) ? orderNo : null;
+    if (current()) failedKnownOrderNo.value = orders.remoteListDenied || isTransientReadFailure(cause) ? orderNo : null;
     return;
   }
   if (!current()) return;
@@ -4381,7 +4403,8 @@ async function refreshForegroundOrdinaryCheckout() {
 
   const knownOrder = createdCheckoutOrder.value?.orderNo;
   if (knownOrder) {
-    return refreshKnownCheckoutOrder(scope, knownOrder);
+    if (!orders.remoteListDenied && failedKnownOrderNo.value) return;
+    return refreshKnownCheckoutOrder(scope, knownOrder, orders.remoteListDenied);
   }
   // Register the original with the checkout host; only its recovery reads the intent.
   if (recoverCapacityBeforePurchase([scope.productNo])) return;

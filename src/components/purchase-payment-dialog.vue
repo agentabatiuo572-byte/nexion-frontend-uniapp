@@ -260,7 +260,7 @@ import NxTag from '@/components/ui/nx-tag.vue';
 import NxCodeValue from '@/components/ui/nx-code-value.vue';
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
 import DeviceStatusBar from '@/components/device/device-status-bar.vue';
-import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
+import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, frozenOrderPayment, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
 import { appDeviceOffline, appReadOnline, foregroundReadAllowed } from '@/lib/foreground-read';
 import { useApp } from '@/store/app';
 import { useLocaleStore } from '@/store/locale';
@@ -289,7 +289,7 @@ const active = ref(true);
 const copy = computed(() => purchasePaymentCopy(locale.code));
 const t = useT();
 const retryMessage = computed(() => s.retryNotice ? checkoutFlowCopy(locale.code)[s.retryNotice] : '');
-const unsettled = computed(() => { app.accountKey; s.revision; return payment.pending(); });
+const unsettled = computed(() => payment.pending().filter(row => !frozenOrderPayment(row.kind, app.accountKey)));
 const showsCheckoutCapacityResume = inject(showsCheckoutCapacityResumeKey, null);
 const trialPaymentCard = inject(TRIAL_PAYMENT_CARD_KEY, null);
 const records = computed(() => unfinishedPurchasePayments(unsettled.value).filter(row => !showsCheckoutCapacityResume?.(row)

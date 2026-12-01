@@ -117,7 +117,6 @@ import { useMarket } from "@/store/market";
 import { confirm as uiConfirm, toast } from "@/store/ui";
 import { accountApi, authApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import type { SecurityState } from "@/api/contracts";
-import { runRemoteOrdersRefresh } from "@/lib/remote-orders-refresh";
 import { subscribeRuntimeRevision } from "@/api/order-api";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { settleRemoteMeLoaders } from "@/lib/remote-me-refresh";
@@ -182,7 +181,7 @@ const market = useMarket();
 const themePickerOpen = ref(false);
 const remoteSecurity = ref<SecurityState | null>(null);
 const remoteOrdersLoading = ref(false);
-const remoteOrdersFailed = ref(false);
+
 const remoteOrdersHasRead = ref(false);
 const showOrdersLoading = computed(() => {
   void app.accountBindingEpoch;
@@ -414,43 +413,38 @@ async function refreshRemoteFunds() {
     undefined, () => deposits.remoteReceiptConfirmedAt !== null && !deposits.remoteReceiptInitialFailure);
 }
 
-async function refreshRemoteOrders(passive = false) {
-  if (!remoteApiEnabled || !protectedReadReady(orders.currentAccountKey())) return;
+async function refreshRemoteOrders(passive = false, recoverDenied = false) {
+  if (!remoteApiEnabled || !remoteMeActive.value || !foregroundReadAllowed() || !protectedReadReady(orders.currentAccountKey())
+    || (passive && (orders.remoteListFailed || orders.remoteListDenied))) return false;
   const request = ++remoteOrdersRequest;
-  const binding = orders.currentAccountBindingRevision();
-  const readScope = passiveTabReadScope();
   const dotRead = entryRead.capture("orders");
-  await runRemoteOrdersRefresh(
-    async () => {
-      try {
-        const batch = passive
-          ? await runPassiveTabRead("orders", () => orders.refreshRemote())
-          : await orders.refreshRemote();
-        if (!dotRead.current() || !batch?.isCurrent()) return false;
-        placedOrder.value = batch.visible.some(order => order.status === "placed");
-        if (!batch.filteredEmpty) {
-          const facts = latestMeOrders(batch.visible);
-          entrySeen.record("orders", facts, dotRead.scope, false);
-          latestOrders.value = facts;
-        }
-        return true;
-      } catch (cause) {
-        if (dotRead.current() && isReadAuthorizationDenial(cause)) {
-          latestOrders.value = null;
-          placedOrder.value = false;
-        }
-        throw cause;
-      }
-    },
-    (state) => {
-      if (request !== remoteOrdersRequest) return;
-      remoteOrdersLoading.value = state === "loading" && !(passive && remoteOrdersFailed.value);
-      if (binding !== orders.currentAccountBindingRevision() || readScope !== passiveTabReadScope() || state === "skipped") return;
-      if (state !== "loading" || !passive) remoteOrdersFailed.value = state === "failed";
-      if (remoteMeActive.value && state === "confirmed") remoteOrdersHasRead.value = true;
-    },
-  );
+  remoteOrdersLoading.value = true;
+  try {
+    const batch = passive
+      ? await runPassiveTabRead("orders", () => orders.refreshRemote())
+      : await orders.refreshRemote({ recoverDenied });
+    if (request !== remoteOrdersRequest || !dotRead.current() || !batch?.isCurrent()) return false;
+    placedOrder.value = batch.visible.some(order => order.status === "placed");
+    if (!batch.filteredEmpty) {
+      const facts = latestMeOrders(batch.visible);
+      entrySeen.record("orders", facts, dotRead.scope, false);
+      latestOrders.value = facts;
+    }
+    remoteOrdersHasRead.value = true;
+    return true;
+  } finally {
+    if (request === remoteOrdersRequest) remoteOrdersLoading.value = false;
+  }
 }
+watch(() => orders.remoteListDenied, denied => {
+  if (!denied) return;
+  remoteOrdersHasRead.value = false;
+  latestOrders.value = null;
+  placedOrder.value = false;
+}, { flush: "sync" });
+watch(() => orders.visibleOrders, items => {
+  if (remoteOrdersHasRead.value && !orders.remoteListDenied) placedOrder.value = items.some(order => order.status === "placed");
+});
 
 async function refreshMissionDots(force = false) {
   const read = entryRead.capture("missions");
@@ -514,9 +508,13 @@ useAutoRecovery({
   retry: () => refreshFleetDots(true),
 });
 
-useAutoRecovery({
-  failed: () => remoteApiEnabled && remoteOrdersFailed.value && !remoteOrdersLoading.value,
+const orderRecovery = useAutoRecovery({
+  active: () => entryRead.ready.value,
+  failed: () => orders.remoteListFailed,
   retry: () => refreshRemoteOrders(),
+  retryNotBefore: orders.listRetryNotBefore,
+  pullManagedByPage: true,
+  eventRead: true,
 });
 
 async function refreshRemoteSecurity() {
@@ -558,7 +556,7 @@ async function refreshRemoteMe(explicit = false) {
         ]);
       }],
       ...(!explicit ? [["funds", refreshRemoteFunds] as const] : []),
-      ["orders", () => remoteOrdersFailed.value ? undefined : refreshRemoteOrders(true)],
+      ["orders", () => explicit ? undefined : refreshRemoteOrders(true)],
       ["missions", () => missionReadFailed.value ? undefined : refreshMissionDots(explicit)],
       ["receipt-summary", () => receiptSummaryFailed.value ? undefined : refreshReceiptDots()],
       ["security", refreshRemoteSecurity],
@@ -582,7 +580,6 @@ watch([() => app.accountKey, () => app.accountBindingEpoch, () => auth.accountId
   remoteSecurityRequest += 1;
   remoteSecurity.value = null;
   remoteOrdersHasRead.value = false;
-  remoteOrdersFailed.value = false;
   remoteOrdersLoading.value = false;
   remoteOrdersRequest += 1;
   latestOrders.value = null;
@@ -598,7 +595,16 @@ watch(() => [app.accountKey, app.accountBindingEpoch] as const, () => {
 let releaseActiveRefresh = () => {};
 async function refreshVisibleMe(explicit = false) {
   if (!remoteMeActive.value || !foregroundReadAllowed()) return;
-  await Promise.allSettled([refreshPaymentPassword(), refreshRemoteMe(explicit)]);
+  const dotRead = entryRead.capture("orders");
+  const [orderResult] = await Promise.allSettled([
+    explicit && dotRead.current() ? orders.remoteListFailed ? orderRecovery.retry() : refreshRemoteOrders(false, true) : true,
+    refreshPaymentPassword(),
+    refreshRemoteMe(explicit),
+  ]);
+  if (explicit && dotRead.current() && (orders.remoteListDenial || orders.remoteListError
+    || orderResult.status === "rejected" || !orderResult.value)) {
+    throw new Error("ME_ORDER_PULL_UNAVAILABLE");
+  }
 }
 onShow(() => {
   meEntryReadPending = true;
@@ -606,13 +612,14 @@ onShow(() => {
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(() => refreshVisibleMe(true));
 });
-watch([remoteMeActive, foregroundReadAllowed], ([active, allowed]) => {
+watch([remoteMeActive, foregroundReadAllowed], ([active, allowed], [, wasAllowed]) => {
   if (!active || !allowed) return;
+  if (!wasAllowed && orders.remoteListDenied) void refreshRemoteOrders(false, true).catch(() => {});
   if (meEntryReadPending) {
     meEntryReadPending = false;
     void refreshVisibleMe();
   } else if (remoteApiEnabled && protectedReadReady(app.accountKey)) {
-    if (!remoteOrdersFailed.value) void refreshRemoteOrders(true);
+    if (!orders.remoteListDenied && !orders.remoteListFailed) void refreshRemoteOrders(true).catch(() => {});
     if (!missionReadFailed.value) void refreshMissionDots();
     if (!receiptSummaryFailed.value) void refreshReceiptDots().catch(() => {});
     if (app.remoteFleetStatus !== "error") void refreshFleetDots();
@@ -626,7 +633,12 @@ onHide(() => {
   remoteOrdersLoading.value = false;
 });
 // Catalog replacement clears the shared order list even without an account change.
-const unsubscribeOrdersRevision = subscribeRuntimeRevision(() => {
+const unsubscribeOrdersRevision = subscribeRuntimeRevision((_scope, reason) => {
+  if (reason === "authority") {
+    remoteOrdersHasRead.value = false;
+    latestOrders.value = null;
+    placedOrder.value = false;
+  }
   if (!remoteApiEnabled || !protectedReadReady(orders.currentAccountKey())) return;
   invalidatePassiveTabRead("orders");
   const binding = orders.currentAccountBindingRevision();
@@ -634,7 +646,7 @@ const unsubscribeOrdersRevision = subscribeRuntimeRevision(() => {
   // The page's account watcher owns the first read after that bind.
   void nextTick(() => {
     if (binding === orders.currentAccountBindingRevision() && remoteMeActive.value && foregroundReadAllowed()) {
-      void refreshRemoteOrders(true);
+      void refreshRemoteOrders(true).catch(() => {});
     }
   });
 });

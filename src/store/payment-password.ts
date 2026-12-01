@@ -11,6 +11,8 @@ import { readAccountRow, writeAccountRow } from "@/store/account-scoped-storage"
 export type { PaymentPasswordAuthorization } from "@/api/payment-password-api";
 export { validPaymentPassword } from "@/api/payment-password-api";
 export interface PaymentPasswordContext {
+  /** Allows an originating flow to withdraw only its own authorization prompt. */
+  owner?: string;
   amount: number | string;
   currency: string;
   summary: string;

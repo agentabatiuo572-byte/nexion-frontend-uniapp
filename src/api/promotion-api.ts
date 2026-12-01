@@ -2,6 +2,7 @@ import type { ApiClient } from './api-client';
 import { ApiError, isApiRefusal } from './errors';
 import { readPaymentCommand } from './payment-command-api';
 import { parseServerTimestamp } from './server-time';
+import { createOrderApi, type OrderApi } from './order-api';
 import type { PublicPromotion, PublicPromotionPage, Quote as ContractQuote, QuoteInput, Reward, RewardPage, ReferralProgress, OrderReceipt as ContractOrderReceipt, CommandReceipt } from './promotion-contracts';
 export type { PublicPromotion, Reward, ExpectedReward, PublicRewardSpec, RewardSpec, RewardState } from './promotion-contracts';
 // The shared order projection also carries paymentMethod, which the promotion OpenAPI omits.
@@ -151,19 +152,21 @@ export function parsePromotedOrder(value: unknown): OrderReceipt {
 }
 function page<T>(value:unknown,parse:(value:unknown)=>T):{items:T[];nextCursor:string|null;hasMore:boolean}{const p=object(value);if(typeof p.hasMore!=='boolean'||(p.nextCursor!==null&&typeof p.nextCursor!=='string'))return invalid();return {items:array(p.items).map(parse),nextCursor:p.nextCursor as string|null,hasMore:p.hasMore};}
 function query(fields:Record<string,unknown>):string{return Object.entries(fields).filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>encodeURIComponent(k)+'='+encodeURIComponent(String(v))).join('&');}
-export function createPromotionApi(client:ApiClient){return {
+export function createPromotionApi(client:ApiClient, orders: Pick<OrderApi, "readList" | "captureListRead" | "listDenial"> = createOrderApi(client)){return {
   async list(filters:{cursor?:string|null;limit?:number;activityId?:string;placement?:'home.purchase-promotion'}={},authenticated=false):Promise<PublicPromotionPage>{return page(await client.request({path:'/api/promotions?'+query(filters),authenticated}),promotion);},
   async get(activityId:string,authenticated=false):Promise<PublicPromotion>{return promotion(await client.request({path:'/api/promotions/'+encodeURIComponent(activityId),authenticated}));},
   async quote(items:PromotionItem[],activityId:string|null,voucherId:string|null=null,autoSelectPromotion=true):Promise<Quote>{validatePromotionItems(items);return quote(await client.request({method:'POST',path:'/api/orders/quote',idempotencyKey:quoteRequestKey(),body:{items,activityId,voucherId,...(!autoSelectPromotion?{autoSelectPromotion:false}:{}),clientCapabilities:PROMOTION_CAPABILITIES}}));},
   async create(quote:Quote,key:string,voucherId:string|null=null):Promise<OrderReceipt>{const items=quote.items.map(({productNo,quantity})=>({productNo,quantity}));validatePromotionItems(items);const bundle=items.length>1;return parsePromotedOrder(await client.request({method:'POST',path:bundle?'/api/orders/bundle':'/api/orders',idempotencyKey:key,body:bundle?{items,policyVersion:quote.bundlePolicyVersion,expectedAmountUsdt:quote.amountUsdt,promotionQuoteId:quote.quoteId}:{...items[0],voucherId,promotionQuoteId:quote.quoteId}}));},
-  async pay(orderNo:string,key:string,authorization?:import('./payment-password-api').PaymentPasswordAuthorization):Promise<OrderReceipt>{return parsePromotedOrder(await client.request({method:'POST',path:'/api/orders/'+encodeURIComponent(orderNo)+'/pay',idempotencyKey:key,body:authorization,retryAfterAuth:false}));},
+  async pay(orderNo:string,key:string,authorization?:import('./payment-password-api').PaymentPasswordAuthorization):Promise<OrderReceipt>{const denial=orders.listDenial();if(denial)throw denial;return parsePromotedOrder(await client.request({method:'POST',path:'/api/orders/'+encodeURIComponent(orderNo)+'/pay',idempotencyKey:key,body:authorization,retryAfterAuth:false}));},
   async paymentCommand(key:string){const result=await readPaymentCommand(client,'order-pay',key);return {...result,...(result.status==='SUCCEEDED'?{order:parsePromotedOrder(result.receipt)}:{})};},
-  async cancel(orderNo:string,key:string):Promise<OrderReceipt>{return parsePromotedOrder(await client.request({method:'POST',path:'/api/orders/'+encodeURIComponent(orderNo)+'/cancel',idempotencyKey:key,retryAfterAuth:false}));},
+  async cancel(orderNo:string,key:string):Promise<OrderReceipt>{const denial=orders.listDenial();if(denial)throw denial;return parsePromotedOrder(await client.request({method:'POST',path:'/api/orders/'+encodeURIComponent(orderNo)+'/cancel',idempotencyKey:key,retryAfterAuth:false}));},
   async findOrder(orderNo:string):Promise<PromotionOrder|null>{
     let cursor:string|null=null;
     const seen=new Set<string>();
+    const current=orders.captureListRead();
     do{
-      const p=object(await client.request({path:'/api/orders?'+query({beforeOrderNo:cursor,pageSize:100})}));
+      const p: Record<string,unknown> = await orders.readList(cursor,100,object);
+      if(!current())throw new ApiError({kind:"auth",message:"ORDER_LIST_READ_SUPERSEDED"});
       const found=array(p.orders).find(v=>object(v).orderNo===orderNo);
       if(found){
         const order=object(found);

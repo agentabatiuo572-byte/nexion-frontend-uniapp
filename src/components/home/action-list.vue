@@ -20,7 +20,6 @@ import { useConfig } from '@/store/config';
 import { accountApi, remoteApiEnabled } from '@/api/runtime';
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision } from '@/api/order-api';
 import { protectedReadReady } from '@/lib/protected-read-ready';
-import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from '@/lib/remote-read-failure';
 import { foregroundReadAllowed } from '@/lib/foreground-read';
 import { navTo } from '@/lib/route';
 import { fmt } from '@/i18n/format';
@@ -37,90 +36,80 @@ import HomeActionRowView, { type HomeActionRow } from './home-action-row.vue';
 import { uiLocale } from "@/i18n";
 const visibility = useDataVisibility();
 const app = useApp(), quest = useQuest(), orders = useOrders(), voucher = useVoucher(), config = useConfig(), copy = useAuditUiCopy();
-const expanded = ref(false), securityNeedsAction = ref(false), ordersReady = ref(false);
-const ordersReadFailed = ref(false);
-let ordersRetryAt = 0;
+const expanded = ref(false), securityNeedsAction = ref(false);
 const t = useT(), initialPending = ref(remoteApiEnabled);
 const locale = useLocaleStore(), now = useNow();
 const detailCopy = computed(() => homeActionsCopy[uiLocale(locale.code)]);
-let visible = true, generation = 0;
+const visible = ref(true);
+let generation = 0;
 const rows = computed<HomeActionRow[]>(() => {
   const list: HomeActionRow[] = [];
   const task = quest.remoteStatus === 'ready' ? homeTaskSummary({ quests: quest.remoteQuests, dayOneRequiredTaskCount: quest.dayOneRequiredTaskCount, dayOneSnapshotStatus: quest.dayOneSnapshotStatus, dayOneRewardNex: quest.dayOneRewardNex }, now.value * 1000, config.isEnabled('stakingVisible')) : null;
   if (config.isEnabled('homeNewcomerTasksEnabled') && task) list.push({ key:'quest', title:copy.value.newcomer, href:'/pages/missions/missions', progress:{ done:task.done, total:task.total }, progressLabel:task.total ? fmt(copy.value.questProgress,{done:task.done!,total:task.total}) : detailCopy.value.viewTasks, subtitle:detailCopy.value.viewTasks, reward:task.reward ? formatAmount(task.reward).replace(/\.00$/, '') : undefined, rewardLabel:task.claimable ? detailCopy.value.claimReward : detailCopy.value.completeReward, remaining:task.remainingHours !== null ? fmt(detailCopy.value.hours,{n:task.remainingHours}) : task.remainingMinutes !== null ? fmt(detailCopy.value.minutes,{n:task.remainingMinutes}) : undefined });
-  const unpaid = ordersReady.value ? orders.visibleOrders.filter(order => order.status === 'placed' || order.status === 'payment_failed') : [];
+  const unpaid = orders.remoteListAsOf !== null && !orders.remoteListDenied ? orders.visibleOrders.filter(order => order.status === 'placed' || order.status === 'payment_failed') : [];
   if (unpaid.length) list.push({ key:'orders', title:copy.value.unpaid, subtitle:fmt(copy.value.orders,{n:visibility.mask(unpaid.length)}), tone:'attention', href:'/pages/store/orders?from=me&status=pending' });
   if (securityNeedsAction.value) list.push({ key:'security', title:copy.value.security, subtitle:copy.value.securityHint, href:'/pages/me/security' });
   const priority = ['orders', 'quest', 'security'];
   return list.sort((a, b) => priority.indexOf(a.key) - priority.indexOf(b.key));
 });
 const shown = computed(() => expanded.value ? rows.value : rows.value.slice(0,3));
-async function refreshOrderActions() {
-  if (!remoteApiEnabled || !visible || !protectedReadReady(orders.currentAccountKey())
-    || !foregroundReadAllowed() || Date.now() < ordersRetryAt) return;
-  const epoch = app.accountBindingEpoch;
+const canReadOrders = () => remoteApiEnabled && visible.value && protectedReadReady(orders.currentAccountKey()) && foregroundReadAllowed();
+async function refreshOrderActions(recoverDenied = false) {
+  if (!canReadOrders()) return false;
   const runtime = captureRuntimeRevision();
-  const current = () => visible && epoch === app.accountBindingEpoch && isCurrentRuntimeRevision(runtime);
-  try {
-    const batch = await runPassiveTabRead('orders', () => orders.refreshRemote());
-    if (!current() || !batch?.isCurrent()) return;
-    ordersReady.value = true;
-    ordersReadFailed.value = false;
-    ordersRetryAt = 0;
-  } catch (cause) {
-    if (!current()) return;
-    if (isHttpReadRateLimit(cause)) ordersRetryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
-    if (isReadAuthorizationDenial(cause)) ordersReady.value = false;
-    ordersReadFailed.value = isTransientReadFailure(cause);
-  }
+  const batch = await orders.refreshRemote({ recoverDenied });
+  return visible.value && isCurrentRuntimeRevision(runtime) && !!batch?.isCurrent();
 }
-useAutoRecovery({
-  failed: () => ordersReadFailed.value,
+function refreshOrderActionsPassively() {
+  if (!canReadOrders() || orders.remoteListFailed || orders.remoteListDenied) return;
+  return runPassiveTabRead('orders', () => orders.refreshRemote());
+}
+const orderRecovery = useAutoRecovery({
+  active: () => remoteApiEnabled && visible.value,
+  failed: () => orders.remoteListFailed,
   retry: refreshOrderActions,
-  retryNotBefore: () => ordersRetryAt,
+  retryNotBefore: orders.listRetryNotBefore,
   pullManagedByPage: true,
+  eventRead: true,
 });
 
-function clearOrderActions() {
-  ordersReady.value = false;
-  ordersReadFailed.value = false;
-  ordersRetryAt = 0;
-}
-
-async function refresh() {
+async function refresh(pull = false): Promise<boolean | undefined> {
   const request = ++generation, scope = passiveTabReadScope(false);
-  if (!visible) return;
+  if (!visible.value) return;
   if (!remoteApiEnabled) { initialPending.value = false; return; }
   if (!protectedReadReady(orders.currentAccountKey())) return;
-  const current = () => visible && request === generation && scope === passiveTabReadScope(false);
-  await Promise.allSettled([
+  const current = () => visible.value && request === generation && scope === passiveTabReadScope(false);
+  const [orderResult] = await Promise.allSettled([
+    pull ? orders.remoteListFailed ? orderRecovery.retry() : refreshOrderActions(true) : refreshOrderActionsPassively(),
     quest.ensureRemote(), voucher.revalidateRemote(),
-    refreshOrderActions(),
     runPassiveTabRead('security-overview', () => accountApi.securityOverview()).then(security => { if(current()) securityNeedsAction.value = !security.twoFactorEnabled; }).catch(() => { if(current()) securityNeedsAction.value = false; }),
   ]);
-  if (current()) initialPending.value = false;
+  if (!current()) return;
+  initialPending.value = false;
+  if (pull) return orderResult.status === 'fulfilled' && orderResult.value === true
+    && !orders.remoteListDenied && !orders.remoteListError;
 }
-onMounted(refresh);
-onShow(() => { visible = true; void refresh(); });
-onHide(() => { visible = false; generation++; });
-const unsubscribeOrdersRevision = subscribeRuntimeRevision((_scope, reason) => {
-  if (reason === "authority") clearOrderActions();
-  if (!remoteApiEnabled || !protectedReadReady(orders.currentAccountKey())) return;
+onMounted(() => void refresh());
+onShow(() => { visible.value = true; void refresh(); });
+onHide(() => { visible.value = false; generation++; });
+const unsubscribeOrdersRevision = subscribeRuntimeRevision(() => {
+  if (!canReadOrders()) return;
   invalidatePassiveTabRead('orders');
   const binding = orders.currentAccountBindingRevision();
   void nextTick(() => {
-    if (binding === orders.currentAccountBindingRevision()) void refreshOrderActions();
+    if (binding === orders.currentAccountBindingRevision()) void refreshOrderActionsPassively()?.catch(() => {});
   });
 });
 watch(foregroundReadAllowed, (allowed) => {
-  if (allowed) void refreshOrderActions();
+  if (!allowed || !canReadOrders()) return;
+  if (orders.remoteListDenied) void refreshOrderActions(true).catch(() => {});
+  else if (!orders.remoteListAsOf) void refreshOrderActionsPassively()?.catch(() => {});
 });
-onUnmounted(() => { visible = false; generation++; unsubscribeOrdersRevision(); });
+onUnmounted(() => { visible.value = false; generation++; unsubscribeOrdersRevision(); });
 defineExpose({ refresh });
 watch(() => [app.accountKey,app.accountBindingEpoch], () => {
   initialPending.value = remoteApiEnabled;
   securityNeedsAction.value = false;
-  clearOrderActions();
   expanded.value = false;
   void refresh();
 });

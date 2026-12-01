@@ -303,8 +303,9 @@ function refresh(): Promise<void> {
 
     async function refreshHistory() {
       try {
+        if (placedAt === undefined && orders.remoteListDenied) return;
         const placed = placedAt ?? (orders.getById(orderNo) ?? await orders.ensureRemoteOrder(orderNo))?.placedAt;
-        if (!current()) return;
+        if (!current() || placedAt === undefined && orders.remoteListDenied) return;
         if (!placed) throw new Error("ORDER_PLACEMENT_UNAVAILABLE");
         placedAt = placed;
         const records = await cregisDepositApi.list();
