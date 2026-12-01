@@ -220,6 +220,7 @@ import { formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display
 import { computed, ref, watch } from "vue";
 import { toast } from "@/store/ui";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { registerPageRecovery } from "@/lib/active-page-refresh";
 import { onLoad, onShow, onHide, onUnload } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
@@ -236,7 +237,9 @@ import { dateLocale } from "@/i18n/format";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { apiClient, apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime";
-import { isApiRefusal } from "@/api/errors";
+import { ApiError, isApiRefusal } from "@/api/errors";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { readWithdrawAttempt } from "@/lib/withdraw-attempt";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
@@ -276,13 +279,20 @@ watch(config, () => { configRefreshFailed.value = false; }, { flush: "sync" });
 const quote = ref<BankQuote | null>(null);
 const refusedQuoteNo = ref<string | null>(null);
 const order = ref<BankOrder | null>(null);
-const busy = ref(false);
+const operationBusy = ref(false);
+const openingOriginalQuote = ref(false);
+const busy = computed(() => operationBusy.value || openingOriginalQuote.value);
 const silentRead = ref(false);
 const readingConfig = ref(false);
 // Any config read, cold or warm, leaves the page free to navigate (03 §3.4, §3.5.2); writes (quote, submit, abandon) lock it.
 const configReadInFlight = ref(false);
-const navigationLocked = computed(() => busy.value && !readingConfig.value && !configReadInFlight.value);
-const error = ref("");
+const navigationLocked = computed(() => operationBusy.value && !configReadInFlight.value);
+const quoteReadDenial = ref<ApiError | null>(null);
+const quoteReadFailed = ref(false);
+const operationError = ref("");
+const error = computed(() => quoteReadDenial.value
+  ? geoPolicyUserMessage(quoteReadDenial.value, useTranslations.value.geoPolicy) ?? useTranslations.value.rewards.readDenied
+  : operationError.value);
 const configPresentation = ref<{ owner: string; epoch: number; value: BankConfig } | null>(null);
 const displayConfig = computed(() => {
   const snapshot = configPresentation.value;
@@ -330,7 +340,8 @@ const canSubmit = computed(() => newWithdrawalAllowed.value && !submitReason.val
   && config.value.unresolvedIntent !== undefined && config.value.unresolvedIntent?.state !== "MULTIPLE"
   && bankBeneficiaryReady(config.value.beneficiary) && hasVerifiedBankIdentity(quote.value));
 const multipleIntents = computed(() => config.value?.unresolvedIntent?.state === "MULTIPLE" ? config.value.unresolvedIntent.intents : []);
-const displayIntents = computed(() => displayConfig.value?.unresolvedIntent?.state === "MULTIPLE" ? displayConfig.value.unresolvedIntent.intents : []);
+const displayIntents = computed(() => !quote.value && !pendingQuoteNo.value && displayConfig.value?.unresolvedIntent?.state === "MULTIPLE"
+  ? displayConfig.value.unresolvedIntent.intents : []);
 const configBlockReason = computed(() => {
   const shown = displayConfig.value;
   if (!shown) return "";
@@ -350,13 +361,15 @@ const configBlockReason = computed(() => {
 const submitReason = computed(() => {
   if (!quote.value || quoteExpired.value) return "";
   // Channel, account, limits and daily count come first (PRD); a stale quote is said only when none applies. Both still block.
-  return configBlockReason.value || (quoteLimitsChanged.value ? c.value.quoteLimitsChanged : "");
+  return configBlockReason.value || (multipleIntents.value.length ? c.value.multipleIntents : "")
+    || (quoteLimitsChanged.value ? c.value.quoteLimitsChanged : "");
 });
 // Display only, the one tray line above 确认提现 (03 §3.1 bottom bar). Order: channel, account, limits and count; the quote's
 // unverified routing and a pending USDT withdrawal; a stale quote; the unticked confirmation. The guards stay as they are.
 const submitNote = computed(() => {
   if (!quote.value || quoteExpired.value) return "";
   return configBlockReason.value
+    || (multipleIntents.value.length ? c.value.multipleIntents : "")
     || (!hasVerifiedBankIdentity(quote.value) ? c.value.bankRoutingUnverified : "")
     || (pendingAttempt.value ? c.value.resumeUsdt : "")
     || (quoteLimitsChanged.value ? c.value.quoteLimitsChanged : "")
@@ -439,13 +452,21 @@ function toggleConsent() { if (!busy.value && !quoteExpired.value) accepted.valu
 function goBack() {
   if (navigationLocked.value) return;
   // The quote reference is saved, so leaving is safe; the result is read again on return.
-  if (uncertain.value || (quote.value && configReadInFlight.value)) { navBack("/pages/me/wallet-withdraw-method"); return; }
+  if (uncertain.value || (quote.value && configReadInFlight.value)) {
+    invalidateOriginalQuoteRead();
+    navBack("/pages/me/wallet-withdraw-method");
+    return;
+  }
   if (quote.value) { void abandon(); return; }
   if (!order.value && formStep.value === "amount") { formStep.value = "account"; return; }
   navBack("/pages/me/wallet-withdraw-method");
 }
-function backToWallet() { if (!busy.value) navTo("/pages/me/me"); }
-function openUsdt() { if (!busy.value && remoteSessionReady.value && pendingAttempt.value) navTo("/pages/me/wallet-withdraw"); }
+function backToWallet() { if (!navigationLocked.value) navTo("/pages/me/me"); }
+function openUsdt() {
+  if (navigationLocked.value || !remoteSessionReady.value || !pendingAttempt.value) return;
+  invalidateOriginalQuoteRead();
+  navTo("/pages/me/wallet-withdraw");
+}
 function scope() {
   const id = ++revision, owner = app.accountKey, epoch = app.accountBindingEpoch;
   const { environment, baseUrl } = apiRuntimeConfig;
@@ -460,23 +481,26 @@ function report(err: unknown) {
     orderRouteInvalid.value = (err instanceof Error && err.message === "BANK_ORDER_ROUTE_INVALID")
       || isApiRefusal(err, 404, "BANK_WITHDRAWAL_NOT_FOUND");
   }
-  error.value = c.value.error;
+  operationError.value = c.value.error;
 }
 async function run(action: (current: () => boolean) => Promise<void>, quietRead = false) {
   await orderRead?.catch(() => {}); // Continue the explicit action even when the read failed.
   if (!canReadVisibleBankPage()) return;
   if (busy.value) return;
-  const current = scope(); busy.value = true; silentRead.value = quietRead; error.value = "";
+  const current = scope(); operationBusy.value = true; silentRead.value = quietRead; operationError.value = "";
   try { await action(current); } catch (err) {
     if (current()) {
       if (readingConfig.value) throw err;
       report(err);
     }
   } finally {
-    if (current()) { readingConfig.value = false; configReadInFlight.value = false; busy.value = false; silentRead.value = false; }
+    if (current()) { readingConfig.value = false; configReadInFlight.value = false; operationBusy.value = false; silentRead.value = false; }
   }
 }
-function load() { return loadConfig(false); }
+function load() {
+  if (pendingQuoteNo.value) return readOriginalQuote(pendingQuoteNo.value, { recoverDenied: true, notify: true });
+  return loadConfig(false);
+}
 async function loadConfig(recoverConfig: boolean) {
   if (orderRouteInvalid.value) return;
   await run(async current => {
@@ -488,8 +512,8 @@ async function loadConfig(recoverConfig: boolean) {
     const warmRead = !readingReceipt && !pending && config.value !== null;
     readingConfig.value = !readingReceipt && !pending && (warmRead || recoverConfig);
     configReadInFlight.value = true;
-    if (!readingConfig.value) config.value = null;
-    if (!displayedQuote || pending) accepted.value = false;
+    if (!readingConfig.value && !pending) config.value = null;
+    if (!displayedQuote && !pending) accepted.value = false;
     if (readingReceipt) {
       const orderNo = requestedOrder ?? order.value!.withdrawalNo;
       if (!/^WD-[A-Z0-9]+$/.test(orderNo)) throw new Error("BANK_ORDER_ROUTE_INVALID");
@@ -498,10 +522,8 @@ async function loadConfig(recoverConfig: boolean) {
       return;
     }
     if (pending) {
-      uncertain.value = true; pendingQuoteNo.value = pending;
-      const recovered = await api.recover(pending); if (!current()) return;
-      applyRecovery(recovered, pending);
-      if (recovered.state === "COMMITTED" || uncertain.value) return;
+      await readOriginalQuote(pending, { recoverDenied: true });
+      return;
     }
     let loaded: BankConfig;
     try {
@@ -521,9 +543,7 @@ async function loadConfig(recoverConfig: boolean) {
     const intent = loaded.unresolvedIntent?.intents[0];
     if (displayedQuote && !pending && (!intent || (intent.state === "NOT_SUBMITTED" && intent.quoteNo === displayedQuote.quoteNo))) return;
     if (intent) {
-      uncertain.value = true; pendingQuoteNo.value = intent.quoteNo;
-      const recovered = await api.recover(intent.quoteNo); if (!current()) return;
-      applyRecovery(recovered, intent.quoteNo);
+      await readOriginalQuote(intent.quoteNo, { recoverDenied: true });
     } else if (loaded.unresolvedIntent === null) {
       quote.value = null; uncertain.value = false;
     }
@@ -540,50 +560,31 @@ function canPollOrder(): boolean {
 }
 
 function canRecoverQuote(): boolean {
-  return canReadVisibleBankPage() && uncertain.value && !order.value && !!pendingQuoteNo.value && !multipleIntents.value.length;
+  return canReadVisibleBankPage() && uncertain.value && !order.value && !!pendingQuoteNo.value;
 }
 const readingOrder = ref(false);
 let orderRead: Promise<void> | null = null;
 let orderReadGeneration = 0;
 function pollOrder(): Promise<void> {
   if (orderRead) return orderRead;
-  const snapshot = order.value, quoteNo = pendingQuoteNo.value;
+  const snapshot = order.value;
   const session = sessionVault.read();
-  if ((!canPollOrder() && !canRecoverQuote()) || busy.value
+  if (!snapshot || !canPollOrder() || busy.value
       || !session?.accessToken || app.accountKey !== `user:${session.user.userId}`) return Promise.resolve();
   const readRevision = revision;
   const generation = orderReadGeneration;
   const owner = app.accountKey, epoch = app.accountBindingEpoch;
   const { environment, baseUrl } = apiRuntimeConfig;
-  const current = () => generation === orderReadGeneration && (canPollOrder() || canRecoverQuote())
-    && order.value === snapshot && pendingQuoteNo.value === quoteNo
+  const current = () => generation === orderReadGeneration && canPollOrder() && order.value === snapshot
     && revision === readRevision && app.accountKey === owner && app.accountBindingEpoch === epoch
     && apiRuntimeConfig.environment === environment && apiRuntimeConfig.baseUrl === baseUrl;
   readingOrder.value = true;
   const read = Promise.resolve().then(async () => {
     if (!current()) return;
-    if (snapshot) {
-      const loaded = await api.get(snapshot.withdrawalNo);
-      if (!current()) return;
-      order.value = loaded;
-      if (terminal.value) toast.success(statusLabel.value);
-    } else if (quoteNo) {
-      const recovered = await api.recover(quoteNo);
-      if (!current()) return;
-      const refreshCapacity = recovered.state === "NOT_SUBMITTED" && capacityRefusalQuoteNo === quoteNo;
-      if (recovered.state !== "COMMITTED" && (!config.value || refreshCapacity)) {
-        const loaded = await api.config();
-        if (!current()) return;
-        config.value = loaded; configPresentation.value = { owner, epoch, value: loaded };
-      }
-      capacityRefusalQuoteNo = null;
-      const switched = applyRecovery(recovered, quoteNo); error.value = "";
-      if (!switched && !(recovered.state === "NOT_SUBMITTED" && configBlockReason.value)) {
-        const title = recovered.state === "COMMITTED" ? c.value[bankOrderOutcome(recovered)]
-          : recovered.state === "NOT_SUBMITTED" ? c.value.confirmTitle : c.value.intentClosed;
-        toast.info(title, recovered.state === "NOT_SUBMITTED" ? c.value.confirmHint : undefined);
-      }
-    }
+    const loaded = await api.get(snapshot.withdrawalNo);
+    if (!current()) return;
+    order.value = loaded;
+    if (terminal.value) toast.success(statusLabel.value);
   }).finally(() => {
     if (orderRead === read) { orderRead = null; readingOrder.value = false; }
   });
@@ -592,9 +593,110 @@ function pollOrder(): Promise<void> {
 }
 
 useAutoRecovery({
-  failed: () => (canPollOrder() || canRecoverQuote()) && !busy.value && !readingOrder.value,
+  failed: () => canPollOrder() && !busy.value && !readingOrder.value,
   retry: pollOrder,
   repeatMs: 15_000,
+});
+
+let originalQuoteRead: Promise<boolean> | null = null;
+let originalQuoteReadGeneration = 0;
+function invalidateOriginalQuoteRead() {
+  originalQuoteReadGeneration++;
+  originalQuoteRead = null;
+  openingOriginalQuote.value = false;
+}
+
+function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = false, notify = false } = {}): Promise<boolean> {
+  if (!canReadVisibleBankPage() || (pendingQuoteNo.value && pendingQuoteNo.value !== quoteNo)) return Promise.resolve(false);
+  if (originalQuoteRead) return originalQuoteRead;
+  pendingQuoteNo.value = quoteNo;
+  uncertain.value = true;
+  if ((quoteReadDenial.value && !recoverDenied) || Date.now() < api.quoteRetryNotBefore(quoteNo)) {
+    if (!quoteReadDenial.value) quoteReadFailed.value = true;
+    return Promise.resolve(false);
+  }
+
+  const generation = originalQuoteReadGeneration, readRevision = revision;
+  const owner = app.accountKey, epoch = app.accountBindingEpoch;
+  const { environment, baseUrl } = apiRuntimeConfig;
+  const current = () => generation === originalQuoteReadGeneration && revision === readRevision
+    && canRecoverQuote() && pendingQuoteNo.value === quoteNo
+    && app.accountKey === owner && app.accountBindingEpoch === epoch
+    && apiRuntimeConfig.environment === environment && apiRuntimeConfig.baseUrl === baseUrl;
+  openingOriginalQuote.value = opening;
+  const read = Promise.resolve().then(async () => {
+    if (!current()) return false;
+    let recovered: BankRecovery;
+    try {
+      recovered = await api.recover(quoteNo);
+    } catch (cause) {
+      if (!current()) return true;
+      if (cause instanceof ApiError && !cause.sessionEndedReason && isReadAuthorizationDenial(cause)) {
+        quote.value = null;
+        rulesMode.value = null;
+        quoteReadDenial.value = cause;
+      } else if (!quoteReadDenial.value) {
+        quoteReadFailed.value = true;
+        if (!isTransientReadFailure(cause)) operationError.value = c.value.error;
+      }
+      return true;
+    }
+    if (!current()) return true;
+    quoteReadDenial.value = null;
+    quoteReadFailed.value = false;
+    operationError.value = "";
+    const refreshCapacity = recovered.state === "NOT_SUBMITTED" && capacityRefusalQuoteNo === quoteNo;
+    if (recovered.state !== "COMMITTED" && (!config.value || refreshCapacity)) {
+      try {
+        const loaded = await api.config();
+        if (!current()) return true;
+        config.value = loaded;
+        configPresentation.value = { owner, epoch, value: loaded };
+      } catch (cause) {
+        if (current()) {
+          if (config.value) configRefreshFailed.value = true;
+          operationError.value = c.value.error;
+        }
+        return true;
+      }
+    }
+    capacityRefusalQuoteNo = null;
+    const switched = applyRecovery(recovered, quoteNo);
+    if (notify && !switched && !(recovered.state === "NOT_SUBMITTED" && configBlockReason.value)) {
+      const title = recovered.state === "COMMITTED" ? c.value[bankOrderOutcome(recovered)]
+        : recovered.state === "NOT_SUBMITTED" ? c.value.confirmTitle : c.value.intentClosed;
+      toast.info(title, recovered.state === "NOT_SUBMITTED" ? c.value.confirmHint : undefined);
+    }
+    return true;
+  }).finally(() => {
+    if (originalQuoteRead === read) {
+      originalQuoteRead = null;
+      openingOriginalQuote.value = false;
+    }
+  });
+  originalQuoteRead = read;
+  return read;
+}
+
+const retryOriginalQuote = (recoverDenied = false) => pendingQuoteNo.value
+  ? readOriginalQuote(pendingQuoteNo.value, { notify: true, recoverDenied }) : Promise.resolve(false);
+useAutoRecovery({
+  active: () => canReadVisibleBankPage() && !busy.value,
+  failed: () => canRecoverQuote() && !quoteReadDenial.value,
+  retry: () => retryOriginalQuote(),
+  retryNotBefore: () => pendingQuoteNo.value ? api.quoteRetryNotBefore(pendingQuoteNo.value) : 0,
+  repeatMs: 15_000,
+  eventRead: true,
+  quiet: () => !quoteReadFailed.value,
+});
+watch([canReadVisibleBankPage, quoteReadDenial], ([active, denied], _previous, onCleanup) => {
+  if (!active || !denied) return;
+  onCleanup(registerPageRecovery({
+    failed: () => !!quoteReadDenial.value,
+    pending: () => originalQuoteRead !== null,
+    retry: () => retryOriginalQuote(true),
+    quiet: () => false,
+  }));
 });
 // Re-read missing limits and failed refreshes through the same recovery owner (03 §3.5.2).
 const limitsMissing = computed(() => !!config.value?.enabled && !!config.value.beneficiary && (!config.value.policy || !config.value.capacity));
@@ -606,8 +708,12 @@ useAutoRecovery({
   repeatMs: 30_000,
 });
 
-watch([visible, foregroundReadAllowed, remoteSessionReady, () => auth.isAuthenticated], ([isVisible, allowed, sessionReady, authenticated], [wasVisible]) => {
+watch([visible, foregroundReadAllowed, remoteSessionReady, () => auth.isAuthenticated], ([isVisible, allowed, sessionReady, authenticated], [wasVisible, wasAllowed]) => {
   if (!isVisible || !allowed || !sessionReady || !authenticated) return;
+  if (quoteReadDenial.value && (!wasVisible || !wasAllowed) && !busy.value) {
+    void retryOriginalQuote(true);
+    return;
+  }
   // Orders and unknown results have one read owner; load() would reset consent.
   if (order.value || uncertain.value || canRereadConfig() || canRereadOrderLink()) return;
   if (!wasVisible || (!config.value && !quote.value)) void load();
@@ -636,13 +742,8 @@ function applyRecovery(recovered: BankRecovery, quoteNo: string) {
   return false;
 }
 async function openIntent(intent: BankIntent) {
-  await run(async current => {
-    uncertain.value = true; pendingQuoteNo.value = intent.quoteNo;
-    if (config.value) config.value.unresolvedIntent = { state: intent.state, intents: [intent],
-      quoteNo: intent.quoteNo, withdrawalNo: intent.withdrawalNo };
-    const recovered = await api.recover(intent.quoteNo); if (!current()) return;
-    applyRecovery(recovered, intent.quoteNo);
-  });
+  if (busy.value) return;
+  await readOriginalQuote(intent.quoteNo, { opening: true, recoverDenied: true });
 }
 function manageBank() { if (!navigationLocked.value && !quote.value && !uncertain.value && !multipleIntents.value.length) navTo("/pages/me/wallet-cards-new?returnTo=%2Fpages%2Fme%2Fwallet-withdraw-bank"); }
 async function getQuote() {
@@ -650,7 +751,7 @@ async function getQuote() {
   if (!canContinue.value || amountProblem.value || uncertain.value || quote.value) return;
   await run(async current => {
     refreshPendingAttempt();
-    if (!newWithdrawalAllowed.value) return;
+    if (!canContinue.value || amountProblem.value || uncertain.value || quote.value) return;
     const value = await api.quote(amount.value.trim().replace(",", "."));
     if (current()) { quote.value = value; accepted.value = false; }
   });
@@ -658,20 +759,19 @@ async function getQuote() {
 async function submit() {
   refreshPendingAttempt();
   if (!canSubmit.value || uncertain.value) return;
+  const stored = readPendingQuoteNo();
+  if (stored && stored !== quote.value?.quoteNo) {
+    await readOriginalQuote(stored, { opening: true, recoverDenied: true });
+    return;
+  }
   await run(async current => {
     refreshPendingAttempt();
     if (!canSubmit.value) return;
     const no = quote.value!.quoteNo;
     const pending = readPendingQuoteNo();
     if (pending && pending !== no) {
-      config.value = null; configPresentation.value = null; amount.value = ""; formStep.value = "account";
-      quote.value = null; accepted.value = false; uncertain.value = true; pendingQuoteNo.value = pending;
-      const recovered = await api.recover(pending); if (!current()) return;
-      if (recovered.state !== "COMMITTED") {
-        const loaded = await api.config(); if (!current()) return;
-        config.value = loaded; configPresentation.value = { owner: app.accountKey, epoch: app.accountBindingEpoch, value: loaded };
-      }
-      applyRecovery(recovered, pending);
+      configReadInFlight.value = true;
+      await readOriginalQuote(pending, { opening: true, recoverDenied: true });
       return;
     }
     uni.setStorageSync(pendingKey(), no); // Recovery reference only; never persist bank details, OTPs or balances.
@@ -697,6 +797,7 @@ async function submit() {
 async function abandon() {
   if (!quote.value || busy.value || uncertain.value) return;
   await run(async current => {
+    if (!quote.value || uncertain.value) return;
     const no = quote.value!.quoteNo;
     uncertain.value = true; pendingQuoteNo.value = no;
     const recovered = await api.abandon(no); if (!current()) return;
@@ -732,9 +833,11 @@ function startNew() {
   order.value = null; quote.value = null; requestedOrder = null; amount.value = ""; formStep.value = "account"; accepted.value = false; void load();
 }
 function clearScope() {
+  invalidateOriginalQuoteRead();
+  quoteReadDenial.value = null; quoteReadFailed.value = false;
   pendingQuoteNo.value = null; refusedQuoteNo.value = null; capacityRefusalQuoteNo = null; orderReadGeneration++;
   orderRouteInvalid.value = false;
-  revision++; configPresentation.value = null; config.value = null; quote.value = null; order.value = null; busy.value = false; silentRead.value = false; readingConfig.value = false; configReadInFlight.value = false; error.value = ""; uncertain.value = false;
+  revision++; configPresentation.value = null; config.value = null; quote.value = null; order.value = null; operationBusy.value = false; silentRead.value = false; readingConfig.value = false; configReadInFlight.value = false; operationError.value = ""; uncertain.value = false;
   amount.value = ""; formStep.value = "account"; accepted.value = false; lastCapacityResetRead = "";
 }
 function invalidate() {
@@ -758,8 +861,8 @@ onShow(() => {
   refreshPendingAttempt();
   visible.value = true; now.value = Date.now(); stopTimer(); timer = setInterval(() => { now.value = Date.now(); }, 1000);
 });
-onHide(() => { visible.value = false; orderReadGeneration++; stopTimer(); });
-onUnload(() => { alive = false; visible.value = false; stopTimer(); revision++; });
+onHide(() => { visible.value = false; orderReadGeneration++; invalidateOriginalQuoteRead(); stopTimer(); });
+onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRead(); stopTimer(); revision++; });
 </script>
 
 <style scoped>
