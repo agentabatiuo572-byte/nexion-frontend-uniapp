@@ -3201,6 +3201,7 @@ export const ms: Messages = {
   },
   ui: {
     refreshFailed: "Gagal memuat semula. Sila cuba lagi nanti.",
+    loadMoreFailed: "Gagal memuatkan lebih banyak. Sila cuba lagi nanti.",
     networkDisconnected: "Sambungan rangkaian terputus.",
     confirm: "Sahkan",
     cancel: "Batal",

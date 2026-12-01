@@ -2806,6 +2806,7 @@ autoDetect: "auto-detect coming soon",
 },
   ui: {
     refreshFailed: "Refresh failed. Please try again later.",
+    loadMoreFailed: "Couldn't load more. Please try again later.",
     networkDisconnected: "You’re offline.",
     confirm: "Confirm",
     cancel: "Cancel",

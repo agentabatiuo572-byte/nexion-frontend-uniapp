@@ -3201,6 +3201,7 @@ export const kk: Messages = {
   },
   ui: {
     refreshFailed: "Жаңарту сәтсіз аяқталды. Кейінірек қайталап көріңіз.",
+    loadMoreFailed: "Тағы жүктеу сәтсіз аяқталды. Кейінірек қайталап көріңіз.",
     networkDisconnected: "Желі байланысы үзілді.",
     confirm: "Растау",
     cancel: "Бас тарту",

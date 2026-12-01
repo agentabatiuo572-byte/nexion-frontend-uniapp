@@ -3201,6 +3201,7 @@ export const ru: Messages = {
   },
   ui: {
     refreshFailed: "Не удалось обновить. Попробуйте позже.",
+    loadMoreFailed: "Не удалось загрузить ещё. Попробуйте позже.",
     networkDisconnected: "Соединение с сетью потеряно.",
     confirm: "Подтвердить",
     cancel: "Отмена",
