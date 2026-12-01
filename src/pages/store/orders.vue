@@ -113,13 +113,18 @@
           </view>
           <view v-if="item.kind === 'genesis'" class="order-card__meta order-card__code order-card__code--copy"><text class="order-card__code-label">{{ t.orders.orderId }}</text><NxCodeValue class="order-card__code-value" :value="item.id" :label="t.orders.orderId" /></view>
           <view v-if="item.kind === 'commerce' && item.status === 'placed'" class="nx-card-footer order-card__pending">
-            <view v-if="pendingCloseMinutes(item)" class="order-card__countdown">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
-              <text>{{ fmt(t.orders.pendingCloseIn, { min: pendingCloseMinutes(item)! }) }}</text>
+            <view class="order-card__pending-copy">
+              <view v-if="pendingCloseMinutes(item)" class="order-card__countdown">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
+                <text>{{ fmt(t.orders.pendingCloseIn, { min: pendingCloseMinutes(item)! }) }}</text>
+              </view>
+              <!-- The store's current status is not confirmed (R2/R3 例外): 继续支付 waits for it and says why beside it (03 §3.1 P-67). -->
+              <text v-if="payBlocked(item)" :id="'order-pay-note-' + item.id" class="order-card__pay-note">{{ flowCopy.continueAfterRefresh }}</text>
             </view>
             <!-- Stops the tap here so the card does not also open the plain detail. -->
             <view class="order-card__pay" @click.stop>
-              <view class="nx-card-action" role="button" tabindex="0" @click="goOrderPayment(item)" @keydown.enter.prevent="!$event.repeat && goOrderPayment(item)" @keydown.space.prevent="!$event.repeat && goOrderPayment(item)"><text>{{ t.orders.pendingContinue }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view>
+              <view class="nx-card-action" :class="{ 'order-card__pay-action--blocked': payBlocked(item) }" role="button" :tabindex="payBlocked(item) ? -1 : 0"
+                :aria-disabled="payBlocked(item) ? 'true' : undefined" :aria-describedby="payBlocked(item) ? 'order-pay-note-' + item.id : undefined" @click="goOrderPayment(item)" @keydown.enter.prevent="!$event.repeat && goOrderPayment(item)" @keydown.space.prevent="!$event.repeat && goOrderPayment(item)"><text>{{ t.orders.pendingContinue }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view>
             </view>
           </view>
         </view>
@@ -182,6 +187,7 @@ import ConversationSwipeRow from "@/components/support/conversation-swipe-row.vu
 import { landFocusOnPage } from "@/composables/use-dialog-a11y";
 import { frozenOrderPayment, hasUnfinishedOrderPayment, isOrdersPurchaseRecord, isReleasedLateTrialPayment, isUnfinishedPurchaseRecord, orderPaymentDeadline, purchaseRecordPayload, refreshPendingPayments, rememberOrderPaymentBeforeHide, usePurchasePayment } from "@/store/purchase-payment";
 import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
+import { checkoutFlowCopy } from "@/lib/checkout-flow-copy";
 import { useDeviceSlotReplacementCopy } from "@/i18n/device-slot-replacement";
 import { GENESIS_MEDIA, getProductMedia, getOrderProductMedia } from "@/lib/product-media";
 import { useT } from "@/i18n/use-t";
@@ -248,6 +254,7 @@ function orderCategory(order: OrderListItem): Exclude<OrderFilter, "all"> {
 // Unfinished payments with no order card of their own (user 2026-11-24: Orders shows them instead of the floating bar).
 const payment = usePurchasePayment();
 const paymentCopy = computed(() => purchasePaymentCopy(locale.code));
+const flowCopy = computed(() => checkoutFlowCopy(locale.code));
 const slotCopy = useDeviceSlotReplacementCopy();
 type PaymentRow = ReturnType<typeof payment.records>[number];
 type PaymentCard = { kind: "payment"; key: string; row: PaymentRow; title: string; tag: string; tone: "success" | "warning"; sku?: string; imageUrl?: string; orderNo?: string; kindLabel: string; method: string; startedAt?: number; amount: { value: string | number | null; currency: "USD" | "USDT" } };
@@ -634,6 +641,9 @@ function orderCardLabel(o: OrderListItem): string {
 function goOrder(order: OrderListItem) {
   navTo(order.kind === "genesis" ? "/pages/genesis/holder" : `/pages/store/order-detail?id=${encodeURIComponent(order.id)}&from=${ordersBackHref.value === "/me" ? "me" : "store"}`);
 }
+function payBlocked(order: OrderListItem): boolean {
+  return remoteApiEnabled && (!commercePaymentAllowed.value || orders.failedOrderReadbacks.has(order.id));
+}
 function goOrderPayment(order: OrderListItem) {
   if (!commercePaymentAllowed.value || orders.failedOrderReadbacks.has(order.id)) return;
   navTo(`/pages/store/order-detail?id=${encodeURIComponent(order.id)}&from=${ordersBackHref.value === "/me" ? "me" : "store"}&pay=1`);
@@ -726,6 +736,10 @@ const browseBtnStyle: CSSProperties = {
 .order-card__pending { margin-top: var(--ui-space-inset); }
 .order-card__countdown { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--v5-warning-ink); font: 400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .order-card__pay { flex: none; margin-left: auto; }
+.order-card__pending-copy { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.order-card__pay-note { color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); overflow-wrap: break-word; }
+/* Card action disabled (03 §3.1 P-67): 50%, no press feedback. */
+.order-card__pay-action--blocked { opacity: .5; cursor: default; }
 /* Payment cards: the kind and method line wraps in long languages instead of hiding its end. */
 .order-card__meta--wrap { white-space: normal; overflow: visible; overflow-wrap: break-word; }
 /* Every order sits in the swipe wrapper; only an expired order's wrapper clips and rounds, so the delete zone it reveals
