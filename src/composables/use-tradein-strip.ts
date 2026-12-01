@@ -26,6 +26,14 @@ import { paymentAccessReady, paymentReadFailure, type PaymentAccess } from "@/st
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { registerPageRecovery } from "@/lib/active-page-refresh";
 
+type TradeinRead = { access: PaymentAccess; cause?: unknown; retryAt: number };
+export type TradeinStripQuoteRead = {
+  access: PaymentAccess | { status: "unavailable" };
+  cause?: unknown;
+  retryAt: number;
+  fromLastRead: boolean;
+};
+
 // ── FEAT-DEV02 升级置换条 ──────────────────────────────────────────────
 // 设备仓库行与赚取页设备操作面板共用同一资格判定与 retire 入口。
 // 总开关关 / 免费设备(paidPriceUsdt=0)/ Cloud Share → 返回空对象 =
@@ -42,10 +50,10 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
   const remoteEligibilityRows = ref(new Map<number, {
     sourceKey: string; request: number; target: string; price: number;
     quote?: Pick<CanonicalTradeinQuote, "discountUsdt" | "outputRatioPct" | "creditRatePct"> | null;
-    quoteRequest: number; earnings: number | undefined; access: PaymentAccess; retryAt: number;
+    quoteRequest: number; earnings: number | undefined;
     account: ReturnType<typeof captureAccountScope>; context: string;
-  }>());
-  const eligibilityFailures = reactive(new Map<string, { access: PaymentAccess; retryAt: number }>());
+  } & TradeinRead>());
+  const eligibilityFailures = reactive(new Map<string, TradeinRead>());
   let remoteEligibilityRequest = 0;
   let remoteEligibilityContext = "";
   let remoteEligibilityMounted = true;
@@ -85,12 +93,15 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
       const matches = quote.sourceDeviceId === id && quote.targetProductNo === target && quote.sourceRowVersion === version;
       row.quote = matches ? { discountUsdt, outputRatioPct, creditRatePct } : null;
       row.access = matches ? paymentAccessReady : { status: "changed" };
+      row.cause = undefined;
       row.retryAt = 0;
     } catch (cause) {
       if (!current()) return;
       const access = paymentReadFailure(cause, "/api/app/trade-in/quote", "POST");
       row.retryAt = access.status === "limited" ? access.retryNotBefore : 0;
-      row.access = previous.status === "denied" && access.status !== "denied" ? previous : access;
+      const keepDenial = previous.status === "denied" && access.status !== "denied";
+      row.access = keepDenial ? previous : access;
+      if (!keepDenial) row.cause = cause;
       if (row.access.status === "denied") row.quote = null;
     }
   }
@@ -126,8 +137,10 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
       } catch (cause) {
         if (context !== remoteEligibilityContextKey() || !isCurrentAccountScope(account) || !enabled()) return;
         const access = paymentReadFailure(cause, "/api/app/trade-in/eligibility", "POST");
+        const keepDenial = prior?.access.status === "denied" && access.status !== "denied";
         eligibilityFailures.set(product.id, {
-          access: prior?.access.status === "denied" && access.status !== "denied" ? prior.access : access,
+          access: keepDenial ? prior.access : access,
+          cause: keepDenial ? prior.cause : cause,
           retryAt: access.status === "limited" ? access.retryNotBefore : 0,
         });
         if (access.status === "denied") {
@@ -135,6 +148,7 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
             if (row.target === product.id) {
               row.quote = null;
               row.access = access;
+              row.cause = cause;
             }
           }
         }
@@ -145,12 +159,15 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
         if (!remoteEligibilityRowCurrent(id, row) || !snapshot.sources.some(source => source.sourceDeviceId === id && source.eligible)
             || row.target && row.target !== product.id && (snapshot.targetPriceUsdt ?? Infinity) >= row.price) return;
         // Publish this row immediately; a cheaper authorized target may replace its preview later.
-        if (row.target !== product.id) { row.quote = undefined; row.retryAt = 0; }
+        if (row.target !== product.id) { row.quote = undefined; row.cause = undefined; row.retryAt = 0; }
         row.target = product.id;
         row.price = snapshot.targetPriceUsdt ?? Infinity;
         await refreshRemoteTradeinQuote(id, recoverDenied);
       }));
     }));
+    for (const { id, row } of rows) {
+      if (!row.target && remoteEligibilityRowCurrent(id, row)) row.access = paymentAccessReady;
+    }
   }
 
   watch(
@@ -219,14 +236,26 @@ export function useTradeinStrip(enabled: () => boolean = () => true) {
     tradeinQuoteAmount?: number;
     tradeinCtaLabel?: string;
     tradeinDisabledText?: string;
+    tradeinQuoteRead?: TradeinStripQuoteRead;
   } {
     if (remoteApiEnabled) {
-      const row = remoteEligibilityRows.value.get(Number(d.id));
-      if (!row?.target || !remoteEligibilityRowCurrent(Number(d.id), row)) return {};
+      const id = Number(d.id);
+      const row = remoteEligibilityRows.value.get(id);
+      if (!row || !remoteEligibilityRowCurrent(id, row)) return {};
+      if (!row.target) {
+        const read = eligibilityFailures.values().next().value ?? row;
+        return { tradeinQuoteRead: {
+          access: read.access.status === "ready" ? { status: "unavailable" } : read.access,
+          cause: read.cause, retryAt: read.retryAt, fromLastRead: false,
+        } };
+      }
+      const amount = row.quote?.discountUsdt;
       return {
         tradeinCtaLabel: row.access.status === "ready" ? t.value.tradein.stripCta : undefined,
         tradeinCreditText: row.access.status === "denied" ? undefined : t.value.tradein.remoteQuoteCreditLabel,
-        tradeinQuoteAmount: row.quote?.discountUsdt,
+        tradeinQuoteAmount: amount,
+        tradeinQuoteRead: { access: row.access, cause: row.cause, retryAt: row.retryAt,
+          fromLastRead: amount !== undefined && row.access.status !== "ready" },
         tradeinDisabledText: row.access.status === "denied"
           ? geoPolicyUserMessage(row.access.cause, t.value.geoPolicy) || t.value.rewards.readDenied
           : recoverable(row.access) ? t.value.tradein.quoteUnavailable : undefined,

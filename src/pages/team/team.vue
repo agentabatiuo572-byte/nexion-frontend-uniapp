@@ -614,6 +614,19 @@ const referralProgress = ref<InstanceType<typeof ReferralProgress> | null>(null)
 // Consume an explicit invitation intent once the invite card has its code and share link.
 const pendingShareIntent = ref(false);
 const invitePageVisible = ref(false);
+const recoveryConfig = useConfig();
+const shareIntentWait = computed(() => {
+  if (!pendingShareIntent.value || !invitePageVisible.value || inviteCard.value?.shareReady) return null;
+  if (!remoteApiEnabled || !referralRewards.referralCode) {
+    const cause = remoteApiEnabled ? referralRewards.error : null;
+    const status = !remoteApiEnabled ? 'pending' : referralRewards.codeReadDenied ? 'denied'
+      : referralRewards.rateLimited ? 'limited' : referralRewards.transientFailure ? 'transient' : cause ? 'failed' : 'pending';
+    return { waitingFor: 'referral-code' as const, status, cause, retryAt: remoteApiEnabled ? referralRewards.retryNotBefore() : 0 };
+  }
+  const status = recoveryConfig.configStatus !== 'failed' ? 'pending' : recoveryConfig.transientFailure ? 'transient' : 'failed';
+  return { waitingFor: 'share-config' as const, status, cause: null, retryAt: recoveryConfig.recoveryNotBefore() };
+});
+defineExpose({ shareIntentWait });
 onLoad((query) => {
   const fallback = new URLSearchParams(takeNavigationQuery('/pages/team/team'));
   pendingShareIntent.value = (query?.intent ?? fallback.get('intent')) === 'share';
@@ -628,7 +641,6 @@ watch([pendingShareIntent, invitePageVisible, () => inviteCard.value?.shareReady
 }, { flush: 'post' });
 const teamSummaryStatus = computed(() => remoteApiEnabled ? network.remoteStatus : "ready");
 // Shared card and sheet readers recover once per source on the Team page.
-const recoveryConfig = useConfig();
 useAutoRecovery({ failed: () => remoteApiEnabled && network.remoteStatus === "error", retry: () => network.refreshCanonicalNetwork(), retryNotBefore: network.retryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents(), retryNotBefore: commission.eventsRetryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && commission.binaryStatus === "error", retry: () => commission.refreshCanonicalBinary() });
