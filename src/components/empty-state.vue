@@ -23,6 +23,7 @@
       :disabled="ctaDisabled"
       :busy="ctaBusy"
       :style="ctaStyle"
+      :aria-describedby="ctaNote ? noteId : undefined"
       @click="emit('cta')"
     />
     <view
@@ -35,6 +36,7 @@
       :aria-label="ctaLabel"
       :aria-disabled="ctaDisabled || ctaBusy ? 'true' : 'false'"
       :aria-busy="ctaBusy ? 'true' : 'false'"
+      :aria-describedby="ctaNote ? noteId : undefined"
       @click="activateCta()"
       @keydown.enter.prevent="activateCta($event)"
       @keydown.space.prevent="activateCta($event)"
@@ -43,9 +45,14 @@
       <view v-if="ctaBusy" class="nx-empty__spinner" aria-hidden="true" />
     </view>
     <!-- Why the button is disabled, one auxiliary line under it (03 §3.1 禁用). -->
-    <text v-if="ctaLabel && ctaNote" class="nx-empty__cta-note">{{ ctaNote }}</text>
+    <text v-if="ctaLabel && ctaNote" :id="noteId" class="nx-empty__cta-note">{{ ctaNote }}</text>
   </view>
 </template>
+
+<script lang="ts">
+// Module scope, shared by every EmptyState: each note gets its own id.
+let noteSeq = 0;
+</script>
 
 <script setup lang="ts">
 import { computed, type CSSProperties } from "vue";
@@ -85,6 +92,8 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{ (e: "cta"): void }>();
+// The disabled CTA's screen-reader description points at its note (03 §3.1).
+const noteId = `nx-empty-note-${++noteSeq}`;
 
 function activateCta(event?: KeyboardEvent) {
   if (event?.repeat || props.ctaDisabled || props.ctaBusy) return;

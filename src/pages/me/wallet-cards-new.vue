@@ -13,7 +13,7 @@
 -->
 <template>
   <AppChassis active="me">
-    <BankAccountBinding v-if="!cardBindingAvailable" ref="binding" class="bank-binding-layout" :active="bankFormVisible" :return-to="returnTo" />
+    <BankAccountBinding v-if="!cardBindingAvailable" ref="binding" class="bank-binding-layout" :class="{ 'bank-binding-layout--note': binding?.primaryAction?.note }" :active="bankFormVisible" :return-to="returnTo" />
     <view v-else style="color: var(--v5-ink)">
       <SubPageHeader :back="cardBindingAvailable ? '/pages/me/wallet-cards' : '/pages/me/me'" :title="t.cards.newTitle" />
       <CardSimulationBadge />
@@ -88,7 +88,9 @@
     <!-- The binding flow's main action (change / next / confirm) in the fixed bottom bar (DS-30). -->
     <template #pageFixed>
       <view v-if="!cardBindingAvailable && binding?.primaryAction" class="bind-bar nx-glass-bar">
-        <view class="bind-bar__btn" :class="{ 'bind-bar__btn--on': binding.primaryAction.enabled }" role="button" :tabindex="binding.primaryAction.enabled ? 0 : -1" :data-testid="binding.primaryAction.testid" :aria-disabled="!binding.primaryAction.enabled" @click="binding.primaryAction.enabled && binding.primaryAction.run()" @keydown.enter.prevent="binding.primaryAction.enabled && binding.primaryAction.run()" @keydown.space.prevent="binding.primaryAction.enabled && binding.primaryAction.run()">
+        <!-- Why the grey action cannot run yet, above it in the tray (03 §3.1 bottom bar, 04 §4.0). -->
+        <text v-if="binding.primaryAction.note" id="bank-action-reason" class="nx-tray-note" role="status" data-testid="bank-action-reason">{{ binding.primaryAction.note }}</text>
+        <view class="bind-bar__btn" :class="{ 'bind-bar__btn--on': binding.primaryAction.enabled }" role="button" :tabindex="binding.primaryAction.enabled ? 0 : -1" :data-testid="binding.primaryAction.testid" :aria-disabled="!binding.primaryAction.enabled" :aria-describedby="binding.primaryAction.describedBy" @click="binding.primaryAction.enabled && binding.primaryAction.run()" @keydown.enter.prevent="binding.primaryAction.enabled && binding.primaryAction.run()" @keydown.space.prevent="binding.primaryAction.enabled && binding.primaryAction.run()">
           <text>{{ binding.primaryAction.label }}</text>
         </view>
       </view>
@@ -358,12 +360,15 @@ const disclaimerStyle: CSSProperties = { marginTop: "12px", padding: "0 4px", fo
 /* Separate the bound account, fields and conditions without changing their gates. */
 
 /* P-52: binding flow main action in the fixed bottom bar. */
-.bind-bar { position: absolute; z-index: 36; }
-.bind-bar__btn { display: flex; align-items: center; justify-content: center; height: 48px; border-radius: var(--v5-radius-full); background: var(--v5-brand); color: var(--v5-on-brand); font: 500 15px/20px var(--font-v5); cursor: default; }
+/* A reason above the button turns the bar into the tray: the note on its own row over the button (04 §4.0). */
+.bind-bar { position: absolute; z-index: 36; display: flex; flex-direction: column; }
+.bind-bar__btn { display: flex; align-items: center; justify-content: center; height: 48px; border-radius: var(--v5-radius-full); background: var(--v5-brand); color: var(--v5-on-brand); font: var(--ui-type-button-weight) var(--ui-type-button)/var(--ui-type-button-lh) var(--font-v5); cursor: default; }
 .bind-bar__btn--on { cursor: pointer; }
 .bind-bar__btn--on:active { transform: scale(.98); }
 .bind-bar__btn:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
 .bank-binding-layout { padding-bottom: 96px; }
+/* A tray with a reason is taller: up to two note lines over the 48 button (04 §4.0 clearance). */
+.bank-binding-layout--note { padding-bottom: 150px; }
 /* The whole-page read failure has no bottom bar, so its result centres in the full body (03 §3.5.2). */
 .bank-binding-layout:has(.nx-empty--page) { padding-bottom: 0; }
 @media (prefers-reduced-motion: reduce) { .bind-bar__btn--on:active { transform: none; } }
