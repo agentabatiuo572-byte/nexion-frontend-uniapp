@@ -102,6 +102,7 @@ export const en = {
     goWithdraw: "Withdraw",
     firstTitle: "Add a payout account",
     firstNoSms: "No SMS needed for the first link.",
+    otpRequired: "Complete SMS verification first.",
   },
   bankWithdrawal: {
     recipientTitle: "Receiving account",

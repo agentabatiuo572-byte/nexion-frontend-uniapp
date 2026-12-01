@@ -103,6 +103,7 @@ export const vi: Messages = {
     goWithdraw: "Rút tiền",
     firstTitle: "Thêm tài khoản nhận tiền",
     firstNoSms: "Liên kết lần đầu không cần mã SMS.",
+    otpRequired: "Vui lòng xác minh bằng mã SMS trước.",
   },
   bankWithdrawal: {
     recipientTitle: "Tài khoản nhận",

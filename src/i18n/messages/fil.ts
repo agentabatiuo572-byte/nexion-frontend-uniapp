@@ -440,6 +440,7 @@ export const fil: Messages = {
     goWithdraw: "Mag-withdraw",
     firstTitle: "Magdagdag ng account sa payout",
     firstNoSms: "Walang SMS sa unang pag-link.",
+    otpRequired: "Tapusin muna ang pag-verify sa SMS.",
   },
   bankWithdrawal: {
     recipientTitle: "Account na tatanggap",

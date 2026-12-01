@@ -440,6 +440,7 @@ export const uz: Messages = {
     goWithdraw: "Yechib olish",
     firstTitle: "Qabul hisobini qoʻshish",
     firstNoSms: "Birinchi ulashda SMS kerak emas.",
+    otpRequired: "Avval SMS orqali tasdiqlashni yakunlang.",
   },
   bankWithdrawal: {
     recipientTitle: "Qabul qiluvchi hisob",
