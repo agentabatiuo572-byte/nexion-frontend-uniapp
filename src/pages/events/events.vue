@@ -62,6 +62,8 @@
             :ev="ev"
             :reward-nex="rewardNexOf(ev)"
             :busy="commandBusy === ev.id"
+            :blocked="remoteApiEnabled && (remoteEventsError || remoteEventsLoading)"
+            :blocked-reason="remoteApiEnabled && remoteEventsError && !remoteEventsLoading ? eventDetailCopy[uiLocale(locale.code)].staleNote : ''"
             @join="handleJoin(ev)"
             @claim="handleClaim(ev)"
             @cta="handleCta(ev)"
@@ -92,6 +94,7 @@ import PromotionEntry from "@/components/promotion/promotion-entry.vue";
 import { useT } from "@/i18n/use-t";
 import { isStakingVisibilityRoute, navTo, takeNavigationQuery } from '@/lib/route';
 import NxButton from '@/components/ui/nx-button.vue';
+import { eventDetailCopy } from '@/i18n/event-detail';
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { apiRuntimeConfig, eventsApi, remoteApiEnabled,sessionVault } from "@/api/runtime";

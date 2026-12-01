@@ -25,7 +25,7 @@ interface AmbassadorCopy {
   discardPrompt: string; legacy: string;
   hints: Record<"RECOGNIZED_AMOUNT_INSUFFICIENT" | "AMBASSADOR_VERIFIED_ATTENDEES_INVALID" | "EVENT_NOT_COMPLETED", string>;
   blocked: string; newApplication: string; reapply: string; rejectedHint: string; contactSupport: string;
-  preview: string; closePreview: string; previewFailed: string;
+  preview: string; closePreview: string; previewFailed: string; previewLater: string; materialsUnconfirmed: string;
   kinds: Record<string, string>;
 }
 
@@ -59,7 +59,7 @@ const copy: Record<UiLocale, AmbassadorCopy> = {
     discardPrompt: "刷新会放弃未提交的修改，是否继续？", legacy: "这份申请已通过，额度不变，无需补交材料。",
     hints: { RECOGNIZED_AMOUNT_INSUFFICIENT: "认可金额不低于申请额才能批准。", AMBASSADOR_VERIFIED_ATTENDEES_INVALID: "核实到场 ≥ 100 人才能批准。", EVENT_NOT_COMPLETED: "活动或服务完成后才能批准。" },
     blocked: "暂不满足批准条件，请按核验意见补齐。", newApplication: "提交新申请", reapply: "重新申请", rejectedHint: "需要了解原因，可以问专属客服", contactSupport: "联系客服",
-    preview: "材料预览", closePreview: "关闭预览", previewFailed: "材料暂时无法打开，请重试。",
+    preview: "材料预览", closePreview: "关闭预览", previewFailed: "材料暂时无法打开，请重试。", previewLater: "材料暂时无法打开，请稍后再试", materialsUnconfirmed: "材料状态暂未确认，确认后可提交",
     kinds: { attendance: "活动签到与到场人数", activity: "活动发生证明", expense: "费用凭证", promotion: "推广内容", traffic: "流量数据", materials: "物料清单", quota: "配额使用说明", requirements: "需求说明", work_hours: "工时记录", acceptance: "交付验收" },
   },
   en: {
@@ -91,7 +91,7 @@ const copy: Record<UiLocale, AmbassadorCopy> = {
     discardPrompt: "Refreshing will discard your unsubmitted changes. Continue?", legacy: "This application is approved. The amount stays the same and no materials are needed.",
     hints: { RECOGNIZED_AMOUNT_INSUFFICIENT: "Approval needs a recognized amount at least equal to the request.", AMBASSADOR_VERIFIED_ATTENDEES_INVALID: "Approval needs at least 100 verified attendees.", EVENT_NOT_COMPLETED: "Approval follows once the event or service is completed." },
     blocked: "Not ready for approval yet. Please follow the review notes.", newApplication: "Start a new application", reapply: "Apply again", rejectedHint: "Want to know why? Ask your dedicated support", contactSupport: "Contact support",
-    preview: "Material preview", closePreview: "Close preview", previewFailed: "This file couldn't be opened. Please try again.",
+    preview: "Material preview", closePreview: "Close preview", previewFailed: "This file couldn't be opened. Please try again.", previewLater: "The file can't be opened right now. Try again later.", materialsUnconfirmed: "Materials aren't confirmed yet. You can submit once they are.",
     kinds: { attendance: "Attendance and unique participants", activity: "Evidence of the event", expense: "Expense receipts", promotion: "Promotional content", traffic: "Traffic data", materials: "Material inventory", quota: "Quota usage", requirements: "Requirements", work_hours: "Work logs", acceptance: "Delivery acceptance" },
   },
   vi: {
@@ -123,7 +123,7 @@ const copy: Record<UiLocale, AmbassadorCopy> = {
     discardPrompt: "Làm mới sẽ bỏ các thay đổi chưa nộp. Tiếp tục?", legacy: "Đơn này đã được thông qua, hạn mức giữ nguyên, không cần bổ sung tài liệu.",
     hints: { RECOGNIZED_AMOUNT_INSUFFICIENT: "Chỉ được thông qua khi số tiền được công nhận không thấp hơn số tiền đề nghị.", AMBASSADOR_VERIFIED_ATTENDEES_INVALID: "Chỉ được thông qua khi có từ 100 người tham dự đã xác minh.", EVENT_NOT_COMPLETED: "Chỉ được thông qua sau khi sự kiện hoặc dịch vụ hoàn thành." },
     blocked: "Chưa đủ điều kiện thông qua. Vui lòng bổ sung theo ý kiến xác minh.", newApplication: "Gửi đơn mới", reapply: "Đăng ký lại", rejectedHint: "Muốn biết lý do? Hãy hỏi hỗ trợ riêng", contactSupport: "Liên hệ hỗ trợ",
-    preview: "Xem trước tài liệu", closePreview: "Đóng xem trước", previewFailed: "Chưa mở được tài liệu, vui lòng thử lại.",
+    preview: "Xem trước tài liệu", closePreview: "Đóng xem trước", previewFailed: "Chưa mở được tài liệu, vui lòng thử lại.", previewLater: "Tạm thời chưa mở được tài liệu. Vui lòng thử lại sau.", materialsUnconfirmed: "Chưa xác nhận được tài liệu. Bạn có thể gửi sau khi xác nhận.",
     kinds: { attendance: "Điểm danh và số người không trùng", activity: "Bằng chứng hoạt động", expense: "Chứng từ chi phí", promotion: "Nội dung quảng bá", traffic: "Dữ liệu lưu lượng", materials: "Danh sách vật liệu", quota: "Sử dụng hạn mức", requirements: "Yêu cầu", work_hours: "Nhật ký giờ làm", acceptance: "Nghiệm thu bàn giao" },
   },
   id: {
@@ -155,7 +155,7 @@ const copy: Record<UiLocale, AmbassadorCopy> = {
     discardPrompt: "Memuat ulang akan membuang perubahan yang belum dikirim. Lanjutkan?", legacy: "Pengajuan ini sudah disetujui. Jumlahnya tetap dan tidak perlu menambah dokumen.",
     hints: { RECOGNIZED_AMOUNT_INSUFFICIENT: "Persetujuan memerlukan jumlah diakui minimal sebesar jumlah pengajuan.", AMBASSADOR_VERIFIED_ATTENDEES_INVALID: "Persetujuan memerlukan minimal 100 orang kehadiran terverifikasi.", EVENT_NOT_COMPLETED: "Persetujuan diberikan setelah acara atau layanan selesai." },
     blocked: "Belum memenuhi syarat persetujuan. Lengkapi sesuai catatan verifikasi.", newApplication: "Buat pengajuan baru", reapply: "Ajukan lagi", rejectedHint: "Ingin tahu alasannya? Tanyakan ke CS pribadi", contactSupport: "Hubungi CS",
-    preview: "Pratinjau dokumen", closePreview: "Tutup pratinjau", previewFailed: "Dokumen belum dapat dibuka. Silakan coba lagi.",
+    preview: "Pratinjau dokumen", closePreview: "Tutup pratinjau", previewFailed: "Dokumen belum dapat dibuka. Silakan coba lagi.", previewLater: "The file can't be opened right now. Try again later.", materialsUnconfirmed: "Materials aren't confirmed yet. You can submit once they are.",
     kinds: { attendance: "Kehadiran dan peserta unik", activity: "Bukti kegiatan", expense: "Bukti biaya", promotion: "Konten promosi", traffic: "Data trafik", materials: "Daftar bahan", quota: "Penggunaan kuota", requirements: "Kebutuhan", work_hours: "Catatan jam kerja", acceptance: "Penerimaan hasil" },
   },
   ms: {
@@ -187,7 +187,7 @@ const copy: Record<UiLocale, AmbassadorCopy> = {
     discardPrompt: "Muat semula akan membuang perubahan yang belum dihantar. Teruskan?", legacy: "Permohonan ini telah diluluskan. Amaun kekal dan tiada bahan perlu ditambah.",
     hints: { RECOGNIZED_AMOUNT_INSUFFICIENT: "Kelulusan memerlukan amaun diiktiraf sekurang-kurangnya sama dengan amaun dipohon.", AMBASSADOR_VERIFIED_ATTENDEES_INVALID: "Kelulusan memerlukan sekurang-kurangnya 100 orang kehadiran disahkan.", EVENT_NOT_COMPLETED: "Kelulusan diberi selepas acara atau perkhidmatan selesai." },
     blocked: "Belum memenuhi syarat kelulusan. Sila lengkapkan mengikut catatan pengesahan.", newApplication: "Hantar permohonan baharu", reapply: "Mohon semula", rejectedHint: "Ingin tahu sebabnya? Tanya ejen khusus anda", contactSupport: "Hubungi ejen khusus",
-    preview: "Pratonton bahan", closePreview: "Tutup pratonton", previewFailed: "Bahan belum dapat dibuka. Sila cuba lagi.",
+    preview: "Pratonton bahan", closePreview: "Tutup pratonton", previewFailed: "Bahan belum dapat dibuka. Sila cuba lagi.", previewLater: "The file can't be opened right now. Try again later.", materialsUnconfirmed: "Materials aren't confirmed yet. You can submit once they are.",
     kinds: { attendance: "Kehadiran dan peserta unik", activity: "Bukti aktiviti", expense: "Resit perbelanjaan", promotion: "Kandungan promosi", traffic: "Data trafik", materials: "Senarai bahan", quota: "Penggunaan kuota", requirements: "Keperluan", work_hours: "Rekod waktu kerja", acceptance: "Penerimaan hasil" },
   },
   fil: {
@@ -219,7 +219,7 @@ const copy: Record<UiLocale, AmbassadorCopy> = {
     discardPrompt: "Mawawala ang hindi pa naisusumiteng pagbabago kapag nag-refresh. Magpatuloy?", legacy: "Aprubado na ang aplikasyong ito. Hindi magbabago ang halaga at hindi na kailangan ng dagdag na dokumento.",
     hints: { RECOGNIZED_AMOUNT_INSUFFICIENT: "Maaaprubahan lang kapag ang kinilalang halaga ay hindi mas mababa sa hinihingi.", AMBASSADOR_VERIFIED_ATTENDEES_INVALID: "Maaaprubahan lang kapag 100 pataas ang beripikadong dumalo.", EVENT_NOT_COMPLETED: "Maaaprubahan kapag tapos na ang event o serbisyo." },
     blocked: "Hindi pa pasok sa pag-apruba. Sundin ang puna sa pagsusuri.", newApplication: "Magsumite ng bagong aplikasyon", reapply: "Mag-apply ulit", rejectedHint: "Gustong malaman ang dahilan? Magtanong sa nakatalagang support", contactSupport: "Kontakin ang support",
-    preview: "Preview ng dokumento", closePreview: "Isara ang preview", previewFailed: "Hindi mabuksan ang dokumento. Pakisubukan ulit.",
+    preview: "Preview ng dokumento", closePreview: "Isara ang preview", previewFailed: "Hindi mabuksan ang dokumento. Pakisubukan ulit.", previewLater: "The file can't be opened right now. Try again later.", materialsUnconfirmed: "Materials aren't confirmed yet. You can submit once they are.",
     kinds: { attendance: "Attendance at natatanging kalahok", activity: "Patunay ng aktibidad", expense: "Mga resibo ng gastos", promotion: "Nilalaman ng promosyon", traffic: "Datos ng trapiko", materials: "Listahan ng materyales", quota: "Paggamit ng quota", requirements: "Mga kinakailangan", work_hours: "Tala ng oras ng trabaho", acceptance: "Pagtanggap ng natapos na gawain" },
   },
   ru: {
@@ -251,7 +251,7 @@ const copy: Record<UiLocale, AmbassadorCopy> = {
     discardPrompt: "При обновлении неотправленные изменения пропадут. Продолжить?", legacy: "Заявка одобрена. Сумма не меняется, дополнительные материалы не нужны.",
     hints: { RECOGNIZED_AMOUNT_INSUFFICIENT: "Для одобрения признанная сумма должна быть не ниже запрошенной.", AMBASSADOR_VERIFIED_ATTENDEES_INVALID: "Для одобрения нужно не меньше 100 подтверждённых участников.", EVENT_NOT_COMPLETED: "Одобрение возможно после завершения мероприятия или услуги." },
     blocked: "Условия одобрения пока не выполнены. Следуйте замечаниям проверки.", newApplication: "Подать новую заявку", reapply: "Подать заново", rejectedHint: "Хотите узнать причину? Спросите персонального специалиста", contactSupport: "Написать специалисту",
-    preview: "Просмотр материала", closePreview: "Закрыть просмотр", previewFailed: "Не удалось открыть материал. Попробуйте ещё раз.",
+    preview: "Просмотр материала", closePreview: "Закрыть просмотр", previewFailed: "Не удалось открыть материал. Попробуйте ещё раз.", previewLater: "The file can't be opened right now. Try again later.", materialsUnconfirmed: "Materials aren't confirmed yet. You can submit once they are.",
     kinds: { attendance: "Регистрация и уникальные участники", activity: "Подтверждение мероприятия", expense: "Документы о расходах", promotion: "Рекламные материалы", traffic: "Данные трафика", materials: "Перечень материалов", quota: "Использование квоты", requirements: "Требования", work_hours: "Учёт рабочего времени", acceptance: "Приёмка результата" },
   },
   kk: {
@@ -283,7 +283,7 @@ const copy: Record<UiLocale, AmbassadorCopy> = {
     discardPrompt: "Жаңартсаңыз, жіберілмеген өзгерістер жойылады. Жалғастырасыз ба?", legacy: "Бұл өтінім мақұлданған. Сома өзгермейді, қосымша материал қажет емес.",
     hints: { RECOGNIZED_AMOUNT_INSUFFICIENT: "Мақұлдау үшін танылған сома сұралған сомадан кем болмауы керек.", AMBASSADOR_VERIFIED_ATTENDEES_INVALID: "Мақұлдау үшін кемінде 100 расталған қатысушы қажет.", EVENT_NOT_COMPLETED: "Іс-шара не қызмет аяқталған соң мақұлданады." },
     blocked: "Мақұлдау шарттары әлі орындалмаған. Тексеру ескертпелеріне сай толықтырыңыз.", newApplication: "Жаңа өтінім беру", reapply: "Қайта өтінім беру", rejectedHint: "Себебін білгіңіз келе ме? Жеке кеңесшіден сұраңыз", contactSupport: "Кеңесшіге жазу",
-    preview: "Материалды қарау", closePreview: "Қарауды жабу", previewFailed: "Материалды ашу мүмкін болмады. Қайталап көріңіз.",
+    preview: "Материалды қарау", closePreview: "Қарауды жабу", previewFailed: "Материалды ашу мүмкін болмады. Қайталап көріңіз.", previewLater: "The file can't be opened right now. Try again later.", materialsUnconfirmed: "Materials aren't confirmed yet. You can submit once they are.",
     kinds: { attendance: "Тіркелу және қайталанбайтын қатысушылар", activity: "Іс-шара дәлелі", expense: "Шығын түбіртектері", promotion: "Жарнама мазмұны", traffic: "Трафик деректері", materials: "Материалдар тізімі", quota: "Квотаны пайдалану", requirements: "Талаптар", work_hours: "Жұмыс уақыты есебі", acceptance: "Нәтижені қабылдау" },
   },
   uz: {
@@ -315,7 +315,7 @@ const copy: Record<UiLocale, AmbassadorCopy> = {
     discardPrompt: "Yangilasangiz, yuborilmagan oʻzgarishlar oʻchadi. Davom etasizmi?", legacy: "Bu ariza tasdiqlangan. Summa oʻzgarmaydi, qoʻshimcha hujjat kerak emas.",
     hints: { RECOGNIZED_AMOUNT_INSUFFICIENT: "Tasdiq uchun tan olingan summa soʻralgan summadan kam boʻlmasligi kerak.", AMBASSADOR_VERIFIED_ATTENDEES_INVALID: "Tasdiq uchun kamida 100 nafar tasdiqlangan qatnashchi kerak.", EVENT_NOT_COMPLETED: "Tadbir yoki xizmat yakunlangach tasdiqlanadi." },
     blocked: "Tasdiq shartlari hali bajarilmagan. Tekshiruv izohlariga koʻra toʻldiring.", newApplication: "Yangi ariza yuborish", reapply: "Qayta ariza berish", rejectedHint: "Sababini bilmoqchimisiz? Shaxsiy menejeringizdan soʻrang", contactSupport: "Menejerga yozish",
-    preview: "Hujjatni koʻrish", closePreview: "Koʻrishni yopish", previewFailed: "Hujjatni ochib boʻlmadi. Qayta urinib koʻring.",
+    preview: "Hujjatni koʻrish", closePreview: "Koʻrishni yopish", previewFailed: "Hujjatni ochib boʻlmadi. Qayta urinib koʻring.", previewLater: "The file can't be opened right now. Try again later.", materialsUnconfirmed: "Materials aren't confirmed yet. You can submit once they are.",
     kinds: { attendance: "Roʻyxat va takrorlanmagan qatnashchilar", activity: "Tadbir dalili", expense: "Xarajat kvitansiyalari", promotion: "Reklama mazmuni", traffic: "Trafik maʼlumotlari", materials: "Materiallar roʻyxati", quota: "Kvotadan foydalanish", requirements: "Talablar", work_hours: "Ish vaqti qaydlari", acceptance: "Natijani qabul qilish" },
   },
 };
