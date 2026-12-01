@@ -110,7 +110,7 @@
         </template>
         <!-- 加载更多 is an in-place text button (03 §3.1): brand, no arrow, 44px target; busy shows NxButton's spinner. A tap while a
              page read cools down still reaches the handler, which answers with the one load-more toast (03 §3.5.2 分页). -->
-        <view v-if="remoteReceiptHasMore && !showRemoteReceiptInitialError" class="flex justify-center" style="margin: 12px 0 16px">
+        <view v-if="remoteReceiptHasMore && !showRemoteReceiptInitialError" class="flex justify-center" style="margin: 12px 0 16px" data-receipts-more>
           <NxButton variant="text" size="small" :label="t.receipt.loadMore" :busy="remoteMoreLoading" :busy-label="t.help.loadingMore" @click="loadSelectedMoreRemoteReceipts" />
         </view>
       </view>
@@ -762,8 +762,12 @@ function tabLabel(c: Tab): string {
 watch(receiptDenial, (denial) => {
   if (!denial || typeof document === "undefined") return;
   const held = document.activeElement;
-  if (held && held !== document.body && !held.closest('[aria-modal="true"], [data-receipts-list]')) return;
-  void nextTick(() => requestAnimationFrame(() => document.getElementById("receipts-result")?.focus()));
+  const withdrawn = !held || held === document.body || !!held.closest('[aria-modal="true"], [data-receipts-list], [data-receipts-more]');
+  void nextTick(() => requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (!withdrawn && active && active !== document.body && active.isConnected) return;
+    document.getElementById("receipts-result")?.focus({ preventScroll: true });
+  }));
 }, { flush: "sync" });
 function remoteReceiptKindLabel(kind: RemoteReceiptKind): string {
   return kind === "compute" ? computeCopy.value.taskReceipt : t.value.receipt.depositTab;
