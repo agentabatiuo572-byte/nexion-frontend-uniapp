@@ -1005,7 +1005,8 @@ async function readCheckout(foreground=false, firstPage?: RemoteOrderFirstPage):
 }
 const conversations=useConversations();
 function contactResultSupport(){
-  const orderNo=order.value?.orderNo;if(!orderNo)return;
+  // While the order's data is refused (B07) the receipt still names the order, so support stays reachable.
+  const orderNo=order.value?.orderNo??confirmedPaidReceipt.value?.orderNo;if(!orderNo)return;
   void openOrderAdvisorChat(conversations, orderNo, () => current() && visible.value);
 }
 async function readActivation(firstPage?: RemoteOrderFirstPage){

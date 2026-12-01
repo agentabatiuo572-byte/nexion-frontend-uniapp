@@ -186,15 +186,15 @@
                way on is the trial credit with this device preselected (04 普通结算与本人试用设备). -->
           <text v-if="trialOrderWaitNote" id="order-trial-wait-note" class="nx-tray-note w-full" role="status">{{ trialOrderWaitNote }}</text>
           <!-- The order's current status is not confirmed (R2/R3 例外): pay and cancel wait for it, the reason above them (03 §3.1). -->
-          <text v-else-if="orderReadBlocksActions" id="order-read-wait-note" class="nx-tray-note w-full" role="status">{{ pendingCopy.continueAfterRefresh }}</text>
+          <text v-else-if="orderReadFailed" id="order-read-wait-note" class="nx-tray-note w-full" role="status">{{ pendingCopy.continueAfterRefresh }}</text>
           <NxButton v-if="!order.promotionQuoteId" class="order-hero__cancel nx-reverse-action" variant="secondary" :label="t.orders.cancelOrder" :busy="cancellingOrder"
-            :disabled="orderReadBlocksActions && !externalPayment" :aria-describedby="orderReadBlocksActions && !externalPayment && !trialOrderWaitNote ? 'order-read-wait-note' : undefined" @click="handleCancel" />
+            :disabled="orderReadBlocksActions && !externalPayment" :aria-describedby="orderReadFailed && !externalPayment && !trialOrderWaitNote ? 'order-read-wait-note' : undefined" @click="handleCancel" />
           <!-- One verb for paying an open order on every surface (结算页, 外付中, 钱包待付): 继续付款; the name also says the amount. -->
           <NxButton v-if="ownTrialOrderProduct" variant="primary" :label="t.store.buyWithTrialCredit" @click="navTo('/pages/me/trial?product=' + encodeURIComponent(ownTrialOrderProduct))"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
           <NxButton v-else-if="remoteApiEnabled && (!paymentExpired || externalPayment)" class="order-hero__pay" data-testid="order-continue-payment" variant="primary"
             :label="t.orders.paymentInProgressContinue + ' · ' + paymentCopy.payable + ' ' + formatCheckoutReviewAmount(commerceOrderAmount(order).value, commerceOrderAmount(order).currency, { unit: true })"
             :busy-label="pendingPaymentChecking || trialOrderWaitReason === 'loading' ? pendingCopy.checking : undefined" :busy="pendingPaymentChecking || payingFromWallet || trialOrderWaitReason === 'loading'"
-            :disabled="trialOrderWaitReason === 'failed' || !detailPaymentReadAuthorized" :aria-describedby="trialOrderWaitNote ? 'order-trial-wait-note' : orderReadBlocksActions ? 'order-read-wait-note' : undefined"
+            :disabled="trialOrderWaitReason === 'failed' || !detailPaymentReadAuthorized" :aria-describedby="trialOrderWaitNote ? 'order-trial-wait-note' : orderReadFailed ? 'order-read-wait-note' : undefined"
             @click="requestPendingPayment(false, 'tray')"><text>{{ t.orders.paymentInProgressContinue }}</text></NxButton>
         </template>
         <template v-else-if="needsRecovery">
@@ -751,6 +751,9 @@ watch(() => orders.remoteListDenial, denial => {
   remoteOrderError.value = true;
 }, { flush: 'sync', immediate: true });
 const orderReadBlocksActions = computed(() => remoteApiEnabled && !detailPaymentReadAuthorized.value);
+// The reason line only after a read failed; an in-flight first read only dims the buttons (03 §3.1 临时互斥).
+const orderReadFailed = computed(() => orderReadBlocksActions.value && !remoteOrderDenied.value
+  && (remoteOrderError.value || !!orders.remoteListError || orders.failedOrderReadbacks.has(id.value)));
 const detailPaymentReadAuthorized = computed(() => !remoteApiEnabled || (
   remoteOrderAsOf.value !== null && !remoteOrderDenied.value && !remoteOrderError.value
   && !orders.remoteListError && !orders.failedOrderReadbacks.has(id.value)));
