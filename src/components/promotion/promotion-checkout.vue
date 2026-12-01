@@ -1526,7 +1526,9 @@ const footer = computed(() => {
     label: t.value.myDevices.inventoryTitle, disabled: !visible.value||leaving.value,
     action: () => navTo('/pages/me/devices'), note: checkoutQuoteBlockCopy(quoteBlock.value,t.value) };
   if (!order.value) return { amount, amountValue, currency, label: p.value.confirmOrder, disabled: rawAmount==null||!canCreate.value||leaving.value, action: createOrder,
-    note: voucherQuoteBlocked.value && voucher.remoteStatus === 'error' ? voucherDenialMessage.value || t.value.store.purchaseEligibilityError
+    // A voucher read that failed or was refused says so; it is not a purchase-eligibility check (a2 V04).
+    note: voucherQuoteBlocked.value && voucher.remoteStatus === 'error' ? voucher.remoteDenial
+        ? geoPolicyUserMessage(voucher.remoteDenial, t.value.geoPolicy) || t.value.voucher.deniedTitle : t.value.voucher.loadRetrying
       : quoteSourceDenied() ? geoPolicyUserMessage(quoteSource.value.cause, t.value.geoPolicy) || t.value.rewards.readDenied
       : checkoutQuoteBlockCopy(quoteBlock.value,t.value) };
   // Original order refunded, cancelled or expired: 再买一单 is the page's main action, so it sits in the bottom bar (04 §4.0)
