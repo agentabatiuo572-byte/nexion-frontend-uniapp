@@ -326,6 +326,12 @@ useVisibleInterval(readResumeRows, 15000, () => resumeWatched.value);
 // and state). The floating support shortcut moves up above the bar instead (user 2026-11-24), so it is not measured here.
 const barShown = computed(() => props.showResume && active.value && !s.open && pending.value.length > 0);
 const barBottom = ref<number | null>(null);
+// The bar can leave under the focus without ✕ (its payment ended, or its order became unreadable, BUG-847 R4): focus then
+// lands on the page heading, not the document root (03 §3.5). ✕ handles its own case above.
+watch(barShown, (shown, was) => {
+  if (shown || !was || dismissingBar || typeof document === 'undefined') return;
+  if ((document.activeElement as HTMLElement | null)?.closest?.('.purchase-payment-resume')) landFocusOnPage();
+}, { flush: 'pre' });
 // Hidden until this page's pill or tray has been measured, so the first frame never sits on a tray (BUG-604). Each page
 // mounts its own host, so this holds once per page; a bar that hides and comes back on the same page keeps its spot (and
 // stays tappable).
@@ -372,8 +378,11 @@ watch(() => stickyCta.cta, (cta, old) => {
 });
 // ✕ removes the control that had focus. A keyboard or assistive activation (click without a pointer) lands focus on the
 // page heading (03 §3.5, BUG-563); a pointer tap leaves focus alone, so the page never scrolls to a heading under the finger.
+let dismissingBar = false;
 function closeBar(event: Event) {
   if ((event as KeyboardEvent).repeat) return;
+  dismissingBar = true;
+  void nextTick(() => { dismissingBar = false; });
   payment.dismissResume(pending.value);
   if (event.type === 'keydown' || (event as MouseEvent).detail === 0) landFocusOnPage();
 }

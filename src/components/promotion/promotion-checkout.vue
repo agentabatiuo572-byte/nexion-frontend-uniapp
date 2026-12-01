@@ -1,9 +1,11 @@
 <template>
   <view class="promotion promotion-main" :class="{'promotion-main--result':order?.paymentStatus==='PAID'}">
     <view v-if="!auth.isAuthenticated" class="promotion-flat"><text class="promotion-title">{{ p.signIn }}</text><PromotionAction class="promotion-action primary" role="button" tabindex="0" @click="signIn"><text>{{ p.signIn }}</text></PromotionAction></view>
-    <view v-else-if="!confirmedPaidReceipt && (originalReadDenied || loading || reopenPaidOnEntry)" class="promotion-flat" role="status" aria-live="polite"><text>{{ originalReadDenied ? orderDenialMessage : p.loading }}</text></view>
+    <!-- The original order's data is refused and no receipt confirms a payment (R4): the result in place, support as the next step (03 §3.4). -->
+    <view v-else-if="!confirmedPaidReceipt && originalReadDenied" class="promotion-flat promotion-denied"><NxResultHead tone="warning" icon="alert" :title="orderDenialMessage" /><NxButton class="promotion-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view>
+    <view v-else-if="!confirmedPaidReceipt && (loading || reopenPaidOnEntry)" class="promotion-flat" role="status" aria-live="polite"><text>{{ p.loading }}</text></view>
     <!-- The result's exits (查看设备, and 再买一台 via resultBuyAgain) sit in the page's bottom bar (checkout.vue #pageFixed, 04 §4.0). -->
-    <CheckoutResult ref="resultView" v-else-if="resultOrderNo" :order-no="resultOrderNo" payment-confirmed :state="shownResultState" :delivery="originalReadDenied ? undefined : orders.getById(resultOrderNo)?.deviceDelivery" :product-name="originalReadDenied ? undefined : items.map(selectedItemName).join(' · ')" :product-image="!originalReadDenied && items[0] ? items[0].imageUrl ?? getProduct(items[0].productNo)?.imageUrl : undefined" :product-images="originalReadDenied ? undefined : resultImages" :amount="originalReadDenied ? receiptResultAmount?.value : resultExactAmount ?? resultAmount?.value ?? receiptResultAmount?.value" :currency="originalReadDenied ? receiptResultAmount?.currency : resultAmount?.currency ?? receiptResultAmount?.currency" :amount-precision="resultExactAmount || originalReadDenied ? 'full' : undefined" :saved="originalReadDenied ? undefined : bundleDiscount" :error="originalReadDenied ? orderDenialMessage : resultError" @devices="viewDevices" @support="contactResultSupport" @order="viewOrder" />
+    <CheckoutResult ref="resultView" v-else-if="resultOrderNo" :order-no="resultOrderNo" payment-confirmed :state="shownResultState" :delivery="originalReadDenied ? undefined : orders.getById(resultOrderNo)?.deviceDelivery" :product-name="originalReadDenied ? undefined : items.map(selectedItemName).join(' · ')" :product-image="!originalReadDenied && items[0] ? items[0].imageUrl ?? getProduct(items[0].productNo)?.imageUrl : undefined" :product-images="originalReadDenied ? undefined : resultImages" :amount="originalReadDenied ? receiptResultAmount?.value : resultExactAmount ?? resultAmount?.value ?? receiptResultAmount?.value" :currency="originalReadDenied ? receiptResultAmount?.currency : resultAmount?.currency ?? receiptResultAmount?.currency" :amount-precision="resultExactAmount || originalReadDenied ? 'full' : undefined" :saved="originalReadDenied ? undefined : bundleDiscount" :order-denied="originalReadDenied" :error="originalReadDenied ? orderDataDeniedMessage : resultError" @devices="viewDevices" @support="contactResultSupport" @order="viewOrder" />
     <template v-else>
       <!-- Another order of this account is in progress, and the page shows it instead of the order this checkout was opened
            for (the account's open payment comes first). The same page-floor hint as the original purchase state below: what
@@ -174,6 +176,8 @@ import PromotionAction from '@/components/promotion/promotion-action.vue';
 import NxSheet from '@/components/ui/nx-sheet.vue';
 import CheckoutPaymentSheet from '@/components/checkout/CheckoutPaymentSheet.vue';
 import CheckoutResult from '@/components/checkout/CheckoutResult.vue';
+import NxButton from '@/components/ui/nx-button.vue';
+import NxResultHead from '@/components/ui/nx-result-head.vue';
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
 import { computed,inject,ref,shallowRef,watch,onMounted,onBeforeUnmount } from 'vue';
 import { capacityOrderLine, capacityRecoveryNotice, checkoutCapacityUnreadableTargetKey, checkoutKeepResumeKey, describeCapacityOriginal, type CheckoutCapacityRecovery, type CheckoutKeepResume } from '@/components/checkout/checkout-keep-resume';
@@ -285,6 +289,8 @@ const orderRecoveryTarget = computed(() => {
 const orderReadDenial = shallowRef<unknown>();
 const originalReadDenied = computed(() => Boolean(orderRecoveryTarget.value && (orders.remoteListDenied || orderReadDenial.value)));
 const orderDenialMessage = computed(() => geoPolicyUserMessage(orders.remoteListDenial || orderReadDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied);
+// B07: beside a receipt-confirmed debit, the refused part is the order's data (CheckoutResult orderDenied).
+const orderDataDeniedMessage = computed(() => geoPolicyUserMessage(orders.remoteListDenial || orderReadDenial.value, t.value.geoPolicy) || flowCopy.value.orderDataDenied);
 const confirmedPaidReceipt = computed(() => {
   void revision.value;
   const receipt = session.paidReceipt;
@@ -1217,7 +1223,9 @@ const footer = computed(() => {
   if (originalReadDenied.value || loading.value || reopenPaidOnEntry.value || !auth.isAuthenticated || unknown.value || externalPaying.value || keepRecoveryTarget.value) return null;
   const rawAmount = order.value?.amountUsdt ?? displayQuote.value?.amountUsdt;
   const currency='USD' as const,amount=formatCheckoutReviewAmount(rawAmount,currency,{unit:true}),amountValue=rawAmount;
-  if (order.value?.paymentStatus === 'PENDING') return { amount, amountValue, currency, label: t.value.orders.paymentInProgressContinue, disabled: rawAmount==null||!canPay.value||leaving.value||paymentConfirming.value||paymentEntryChecking.value, action: pay };
+  // A failed original-order read keeps 继续支付 disabled until the status is confirmed (R2/R3 例外): its reason above it (03 §3.1).
+  if (order.value?.paymentStatus === 'PENDING') return { amount, amountValue, currency, label: t.value.orders.paymentInProgressContinue, disabled: rawAmount==null||!canPay.value||leaving.value||paymentConfirming.value||paymentEntryChecking.value, action: pay,
+    note: recoveryReadFailed.value ? flowCopy.value.continueAfterRefresh : undefined };
   if (!order.value && createBlock.value) {
     const block=createBlock.value;
     return { amount, amountValue, currency, disabled:busy.value||leaving.value,
@@ -1305,6 +1313,9 @@ onBeforeUnmount(()=>{hide();alive=false;stopReleaseWatch();if(timer)clearInterva
 <style src="./promotion.css"></style>
 
 <style scoped>
+/* Refused original order without a receipt (R4): the result head centred where the checkout would be, support link under it. */
+.promotion-denied { display: flex; flex-direction: column; align-items: center; padding-top: 32px; text-align: center; }
+.promotion-denied__link { margin-top: 16px; }
 .promotion-main { padding-bottom:140px; }
 /* The purchase result fills the screen itself (CheckoutResult), so the wrapper adds no height or foot of its own. */
 .promotion-main--result { box-sizing:border-box; }

@@ -21,8 +21,10 @@
     <!-- The order read failed: it blocks this page's action, so the reason stays in place; recovery is automatic, no button (03 §3.5.2). -->
     <view v-else-if="view === 'order-error'" class="out-card out-state" role="status">
       <view class="out-state__ic is-warn" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg></view>
-      <text class="out-state__t">{{ originalOrderDenied ? t.orders.refreshFailed : copy.orderErrorTitle }}</text>
-      <text class="out-state__d">{{ originalOrderDenied ? orderDenialMessage : copy.orderError }}</text>
+      <!-- B08: the original order's data is refused: that result and its next step, a recognised region rule as its own line;
+           the way back to the original order is the bar's 返回订单 (04 §4.0). -->
+      <text class="out-state__t">{{ originalOrderDenied ? orderDataDeniedMessage : copy.orderErrorTitle }}</text>
+      <text v-if="!originalOrderDenied || orderDenialRegion" class="out-state__d">{{ originalOrderDenied ? orderDenialRegion : copy.orderError }}</text>
     </view>
 
     <!-- The deadline has passed and the order is re-read: no transfer or pay entry, the result follows (plan C.3 截止). -->
@@ -160,6 +162,7 @@ import { formatGroupedAmount } from "@/lib/amount-display";
 import { walletBillTimeLabel } from "@/lib/wallet-bill-date";
 import { purchasePaymentCopy, fillCopy as fill } from "@/lib/purchase-payment-copy";
 import { useLocaleStore } from "@/store/locale";
+import { checkoutFlowCopy } from "@/lib/checkout-flow-copy";
 import { toast } from "@/store/ui";
 import { useOrders } from "@/store/orders";
 import { useT } from "@/i18n/use-t";
@@ -184,7 +187,8 @@ const app = useApp();
 const auth = useAuth();
 const orders = useOrders();
 const originalOrderDenied = computed(() => orders.remoteListDenied);
-const orderDenialMessage = computed(() => geoPolicyUserMessage(orders.remoteListDenial, t.value.geoPolicy) || t.value.rewards.readDenied);
+const orderDenialRegion = computed(() => geoPolicyUserMessage(orders.remoteListDenial, t.value.geoPolicy) || "");
+const orderDataDeniedMessage = computed(() => checkoutFlowCopy(locale.code).orderDataDenied);
 const sessionReady = computed(() => {
   void app.accountBindingEpoch;
   return binarySessionReady({ remote: remoteApiEnabled, authenticated: auth.isAuthenticated, accountId: auth.accountId,
@@ -438,7 +442,7 @@ const resultHead = computed(() => {
 const head = computed(() => {
   const c = copy.value;
   switch (view.value) {
-    case "paid": return { ...resultHead.value, body: originalOrderDenied.value ? orderDenialMessage.value : "" };
+    case "paid": return { ...resultHead.value, body: originalOrderDenied.value ? orderDenialRegion.value || orderDataDeniedMessage.value : "" };
     // Only the order's own canonical status may say it timed out (contract canonicalStatus); the balance line speaks
     // only of credited USDT, never of transfers below the minimum or not yet credited (review F07).
     case "closed": return { ...resultHead.value, body: c.expiredBody };

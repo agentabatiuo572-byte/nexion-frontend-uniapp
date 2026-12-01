@@ -12,17 +12,29 @@
     <!-- Chassis-nav pages (useSetPageHeader) don't get sub-page-header.vue's global
          24px .spv gap, so the nav→content breathing is supplied here once. -->
     <view style="color: var(--v5-ink); padding-top: 24px">
-      <view v-if="orderPanels.mainPresentation === 'loading'" class="mx-4 rounded-2xl" :style="remoteErrorStyle">
-        <text :style="{ color: 'var(--v5-ink-3)', fontSize: '12px', lineHeight: '1.5' }">{{ t.store.catalogLoadingTitle }}</text>
+      <!-- First read: still placeholders in the order card's shape (03 §3.4 初始加载). -->
+      <view v-if="orderPanels.mainPresentation === 'loading'" class="orders-list orders-loading" role="status" aria-busy="true" :aria-label="t.store.catalogLoadingTitle">
+        <view v-for="n in 2" :key="n" class="order-card" aria-hidden="true">
+          <view class="order-card__row"><view class="orders-loading__thumb" /><view class="order-card__info"><view class="orders-loading__line" /><view class="orders-loading__line orders-loading__line--short" /></view></view>
+        </view>
       </view>
 
-      <view v-if="orderDenialMessage && !wholeOrdersPageUnavailable" class="mx-4 rounded-2xl" :style="remoteErrorStyle"><text style="color:var(--v5-ink-3)">{{ orderDenialMessage }}</text></view>
+      <!-- A source the server refused (R4, 03 §3.4 无权限): the result in place, naming that source, while the other
+           source's rows and open payments keep their normal level below; the next step is support. -->
+      <view v-if="deniedSourceTitles.length && !wholeOrdersPageUnavailable" class="orders-denied mx-4">
+        <svg class="orders-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+        <view class="orders-denied__copy" role="status">
+          <text v-for="title in deniedSourceTitles" :key="title" class="orders-denied__title" role="heading" aria-level="2">{{ title }}</text>
+          <text v-if="orderDenialReason" class="orders-denied__desc">{{ orderDenialReason }}</text>
+        </view>
+        <NxButton class="orders-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+      </view>
 
       <!-- An empty claim requires every order source to have loaded successfully. -->
       <EmptyState
         v-if="wholeOrdersPageUnavailable || orderPanels.mainPresentation === 'empty' && !paymentCards.length && !hasMoreOrders"
         :kind="wholeOrdersPageUnavailable ? 'recoverable-error' : 'empty-list'" :page="wholeOrdersPageUnavailable"
-        :title="wholeOrdersPageUnavailable ? orderDenialMessage || t.orders.refreshFailed : t.empty.ordersTitle"
+        :title="wholeOrdersPageUnavailable ? orderDenialMessage || t.orders.loadFailed : t.empty.ordersTitle"
         :desc="wholeOrdersPageUnavailable ? undefined : t.empty.ordersDesc"
         :cta-label="wholeOrdersPageUnavailable ? t.ui.reload : t.empty.ordersCta"
         :cta-busy="wholeOrdersPageUnavailable && reloadBusy"
@@ -36,6 +48,9 @@
       <GlassSegments v-if="listShown" v-model="statusFilter" :options="filterOptions" layout="scroll" selection="flat" semantics="radio" :label="t.orders.filterGroupLabel" class="orders-filters mx-4">
         <template #option="{ option }"><text class="orders-filter__label">{{ option.label }}</text><text v-if="option.value === 'pending' && pendingCount > 0" class="orders-filter__badge">{{ pendingCount }}</text></template>
       </GlassSegments>
+      <!-- A source's first page failed for now and its confirmed orders stay listed: one quiet line over the list (03 §3.4, R2).
+           A failed 加载更多 is a toast alone (03 §3.5.2 分页). -->
+      <text v-if="listShown && ordersRetained" class="orders-retained" role="status">{{ t.rewards.retainedData }}</text>
       <text v-if="listShown && filteredCards.length === 0 && !hasMoreOrders" class="orders-filter-empty">{{ t.orders.filterEmpty }}</text>
       <!-- Order cards: machine art + status tag; the whole card opens the detail,
            the pending row's own button goes straight to payment. -->
@@ -161,6 +176,7 @@ import GlassSegments from "@/components/glass-segments.vue";
 import CheckoutAmount from "@/components/checkout/CheckoutAmount.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import { landFocusOnPage } from "@/composables/use-dialog-a11y";
 import ConversationSwipeRow from "@/components/support/conversation-swipe-row.vue";
 import { frozenOrderPayment, hasUnfinishedOrderPayment, isOrdersPurchaseRecord, isReleasedLateTrialPayment, isUnfinishedPurchaseRecord, orderPaymentDeadline, purchaseRecordPayload, refreshPendingPayments, rememberOrderPaymentBeforeHide, usePurchasePayment } from "@/store/purchase-payment";
@@ -336,6 +352,12 @@ const orderDenialMessage = computed(() => {
   const cause = orders.remoteListDenial || genesis.orderDenial;
   return cause ? geoPolicyUserMessage(cause, t.value.geoPolicy) || t.value.rewards.readDenied : "";
 });
+// Beside the other source's rows, each refused source is named (BUG-847 R4); a recognised region rule adds its own line.
+const deniedSourceTitles = computed(() => [orders.remoteListDenial ? t.value.orders.storeDenied : "",
+  genesis.orderDenial ? t.value.orders.genesisDenied : ""].filter(Boolean));
+const orderDenialReason = computed(() => geoPolicyUserMessage(orders.remoteListDenial || genesis.orderDenial, t.value.geoPolicy) || "");
+// Kept rows of a source whose first page failed for now or is cooling down (R2/R3); manual paging never sets these flags.
+const ordersRetained = computed(() => orderList.value.some(order => order.kind === "genesis" ? genesis.orderFailed : orders.remoteListFailed));
 const remoteOrdersRefreshing = computed(() => orders.remoteListLoading || genesis.orderLoading);
 const remoteOrderAvailability = computed(() => remoteApiEnabled ? orderSourceAvailability({
   commerce: orders.remoteListAsOf !== null,
@@ -606,11 +628,6 @@ function goOrderPayment(order: OrderListItem) {
   navTo(`/pages/store/order-detail?id=${encodeURIComponent(order.id)}&from=${ordersBackHref.value === "/me" ? "me" : "store"}&pay=1`);
 }
 
-const remoteErrorStyle: CSSProperties = {
-  marginBottom: "12px",
-  padding: "10px 12px",
-  background: "color-mix(in srgb, var(--v5-warning) 8%, transparent)",
-};
 const loadMoreBtnStyle: CSSProperties = {
   minHeight: "44px",
   marginTop: "8px",
@@ -710,5 +727,19 @@ const browseBtnStyle: CSSProperties = {
 [data-theme="light"] .order-swipe--live .order-card:not(.nx-tint) { box-shadow: none; }
 .order-swipe--live .order-card:focus-visible { outline-offset: -2px; }
 .orders-list .order-swipe--live :deep(.conversation-swipe__delete) { inset: 0 0 0 auto; }
+/* Refused source (R4): a hint line on the page floor (design-rules: warning icon, ink text), support link right, wrapping under it when narrow. */
+.orders-denied { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; margin-bottom: 12px; }
+.orders-denied__icon { flex: none; margin-top: 2px; color: var(--v5-warning-ink); }
+.orders-denied__copy { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.orders-denied__title { color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.orders-denied__desc { color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.orders-denied__link { flex: none; margin-left: auto; }
+/* Retained-orders line: note role, auxiliary ink, page inset; 8px above the list (03 §3.4, 10.1). */
+.orders-retained { display: block; margin: 0 16px 8px; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
+/* First-read placeholders: still, in the card's own sizes (03 §3.4). */
+.orders-loading { margin-bottom: 12px; }
+.orders-loading__thumb { flex: none; width: 96px; height: 80px; border-radius: 12px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
+.orders-loading__line { height: 14px; margin-top: 8px; border-radius: 7px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.orders-loading__line--short { width: 55%; }
 .orders-filter-empty { display: block; padding: 32px 16px; text-align: center; color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 </style>

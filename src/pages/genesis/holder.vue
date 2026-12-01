@@ -144,11 +144,22 @@
           <!-- Emission log — de-carded: header + hairline row group on the floor -->
           <view>
             <view class="flex items-center" :style="feedHeadStyle">
-              <view class="mc-pulse" :style="feedDotStyle" />
+              <!-- The dot pulses only while the log shows current rows (design-rules Motion: loop only live state). -->
+              <view :class="{ 'mc-pulse': emissionFeed.length > 0 && !genesis.emissionError }" :style="feedDotStyle" />
               <text :style="feedLabelStyle">{{ t.genesisHolder.post.feedLabel }}</text>
             </view>
+            <!-- C05: kept rows after a failed refresh are the last confirmed amounts (03 §3.4): one quiet line, no button. -->
+            <text v-if="emissionRetained" class="holder-feed-retained" role="status">{{ t.rewards.retainedData }}</text>
             <view :style="feedListStyle">
-              <view v-if="emissionFeedConfirmedEmpty" class="flex items-center" :style="feedRowStyle(true)">
+              <!-- Refused: the result in the log's place (R4). Not read yet, reading or a first failure that recovers by itself:
+                   still rows in the log's shape, no banner (03 §3.4, §3.5.2). 暂无释放记录 only once a read confirms the log empty. -->
+              <view v-if="emissionDenied" class="flex items-center" :style="feedRowStyle(true)" role="status">
+                <text class="flex-1 min-w-0 holder-feed-denied">{{ emissionDeniedMessage }}</text>
+              </view>
+              <view v-else-if="emissionPending" role="status" aria-busy="true" :aria-label="t.store.catalogLoadingTitle">
+                <view v-for="n in 3" :key="n" class="flex items-center" :style="feedRowStyle(n === 3)" aria-hidden="true"><view class="holder-feed-sk holder-feed-sk--label" /><view class="holder-feed-sk holder-feed-sk--amt" /></view>
+              </view>
+              <view v-else-if="emissionFeedConfirmedEmpty" class="flex items-center" :style="feedRowStyle(true)">
                 <text class="flex-1 min-w-0" style="color: var(--v5-ink-3); font-size: 12px">{{ t.genesisHolder.post.noEmissions }}</text>
                 <text class="tabular-nums" :style="feedAmtStyle">—</text>
               </view>
@@ -235,6 +246,8 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useApp } from "@/store/app";
 import { toast } from "@/store/ui";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
 import { formatDisplayDate } from "@/lib/display-date";
 import { platformDisplayText } from "@/lib/brand-copy";
 
@@ -271,7 +284,7 @@ async function loadMoreEmissionPage() {
   if (genesis.emissionPage.busy) return;
   const epoch = useApp().accountBindingEpoch;
   await genesis.loadMoreEmissions();
-  if (epoch === useApp().accountBindingEpoch && genesis.emissionPage.error) toast.error(t.value.orders.refreshFailed);
+  if (epoch === useApp().accountBindingEpoch && genesis.emissionPage.error) toast.error(t.value.ui.refreshFailed);
 }
 const config = useConfig();
 onShow(() => { void config.load(); });
@@ -391,6 +404,10 @@ const lockedText = computed(() => remoteApiEnabled
   : formatAmount(snap.value.lockedNEX));
 const emissionUnit = computed(() => remoteApiEnabled ? "USDT" : "UVT");
 const refUsdText = computed(() => formatAmount(snap.value.emittedNEX * NEX_REF_USDT));
+const emissionDenied = computed(() => remoteApiEnabled && isReadAuthorizationDenial(genesis.emissionError));
+const emissionDeniedMessage = computed(() => geoPolicyUserMessage(genesis.emissionError, t.value.geoPolicy) || t.value.rewards.readDenied);
+const emissionPending = computed(() => remoteApiEnabled && emissionFeed.value.length === 0 && genesis.emissionAsOf === null);
+const emissionRetained = computed(() => emissionFeed.value.length > 0 && genesis.emissionReadFailed);
 const emissionFeedConfirmedEmpty = computed(() => emissionFeed.value.length === 0
   && (!remoteApiEnabled || (genesis.emissionAsOf !== null && !genesis.emissionPage.cursor)));
 const emissionFeed = computed(() => {
@@ -804,6 +821,12 @@ const noteStyle: CSSProperties = {
 </script>
 
 <style scoped>
+/* C05 emission log states (03 §3.4): the retained line in the note role; still placeholder rows; the refused result in auxiliary ink. */
+.holder-feed-retained { display: block; margin-bottom: 8px; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
+.holder-feed-denied { color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.holder-feed-sk { height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.holder-feed-sk--label { flex: 1; max-width: 55%; }
+.holder-feed-sk--amt { width: 64px; margin-left: auto; }
 .gh-empty-link { display: block; margin-top: 10px; color: var(--v5-brand); font-size: 13px; font-weight: 600; }
 .gh-empty-trust { display: flex; align-items: center; min-height: 44px; color: var(--v5-brand); font-size: var(--ui-type-list-subtitle); }
 .gh-chassis--owned { background-image: url("/static/img/genesis/obsidian-light.webp") !important; background-size: cover !important; background-position: center !important; }
