@@ -477,12 +477,7 @@ const confirmWhy = computed(() => {
   if (access.status === 'denied') return geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
   return access.status === 'transient' || access.status === 'limited' ? c.retrying : '';
 });
-// The refused USDT row only where USDT would otherwise be offered (display only; available() without the refusal): not a
-// wallet-only sheet, and the order's top-up route or the payment policy opens a USDT network.
-const usdtRefusedOffered = computed(() => networkPolicyDenied.value && !s.walletOnly
-  && (s.kind === 'ORDER_PAY' ? !!s.orderNo && s.orderPayUsdtRoute === 'WALLET_TOPUP'
-    : Object.keys(s.purchaseUsdtRoutes).length > 0
-      || (['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20', 'CREGIS_USDT_TRC20'] as const).some(method => s.policy?.[method] === true)));
+const usdtRefusedOffered = computed(() => networkPolicyDenied.value && payment.usdtOffered());
 const walletEnough = computed(() => Number(s.amount) === 0 || balanceKnown.value && app.user.usdtBalance >= Number(s.amount));
 const shortfall = computed(() => balanceKnown.value && Number(s.amount) > 0 ? Math.max(0, Number(s.amount) - app.user.usdtBalance) : 0);
 const networks = computed(() => {

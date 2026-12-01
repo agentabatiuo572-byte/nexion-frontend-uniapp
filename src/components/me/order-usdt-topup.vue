@@ -218,7 +218,8 @@ const fundingDenialMessage = computed(() => {
 });
 const factsRetryNotBefore = () => purchasePaymentApi.orderTopupRetryNotBefore(props.orderNo, props.network);
 const addressDenial = shallowRef<unknown>();
-const historyDenied = ref(false);
+const historyDenial = shallowRef<unknown>();
+const historyDenied = computed(() => !!historyDenial.value);
 
 const orderMissing = ref(false);
 type AddressView = { state: "ready"; address: string } | { state: "preparing" | "paused" | "verify" | "error"; address: "" };
@@ -414,10 +415,10 @@ function refreshHistory(recoverDenied = false): Promise<boolean> {
       latest.value = credited ? credited.creditedUsdtExact ?? String(credited.creditedUsdt) : null;
       dust.value = held ? held.grossAmountUsdtExact ?? String(held.grossAmountUsdt) : null;
       historyFailed.value = false;
-      historyDenied.value = false;
+      historyDenial.value = undefined;
     } catch (cause) {
       if (current()) {
-        if (readingHistory && isReadAuthorizationDenial(cause)) historyDenied.value = true;
+        if (readingHistory && isReadAuthorizationDenial(cause)) historyDenial.value = cause;
         historyFailed.value = !historyDenied.value && !orders.remoteListDenied;
         if (historyDenied.value) latest.value = dust.value = null;
       }
@@ -448,7 +449,7 @@ watch([readScope, readingAllowed], ([scope, allowed], [previousScope]) => {
     orderMissing.value = orderFailed.value = historyFailed.value = false;
     factsAccess.value = { status: "pending" };
     intentDenial.value = addressDenial.value = undefined;
-    historyDenied.value = false;
+    historyDenial.value = undefined;
     latest.value = dust.value = null;
     placedAt = undefined;
     nextHistoryAt = 0;
