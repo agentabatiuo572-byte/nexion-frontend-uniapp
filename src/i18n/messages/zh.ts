@@ -403,6 +403,13 @@ export const zh: Messages = {
     errorServiceUnavailable: "暂时无法确认账号状态,请重试。",
 
 },
+  // 句子旁已有「联系客服」入口时用的短句(不再写「请联系客服」)。
+  geoPolicyShort: {
+    blocked: "当前地区暂未开放",
+    limited: "当前地区部分功能暂未开放",
+    endpoint: "当前地区暂未开放此功能",
+    unavailable: "暂时无法确认所在地区",
+  },
   geoPolicy: {
     blocked: "当前地区暂未开放服务，请联系客服。",
     limited: "当前地区部分功能暂未开放，请联系客服。",
@@ -3067,6 +3074,8 @@ autoDetect: "自动识别即将推出",
     newBadge: "新",
     // 聊天
     inputPlaceholder: "输入消息…",
+    replyPaused: "暂时无法发送，稍后自动恢复",
+    draftKept: "草稿已保留",
     agentTyping: "正在输入…",
     sessionEnded: "会话已结束",
     serverIdleClosed: "会话因闲置 {n} 分钟自动结束，可重新发起。",
@@ -5879,8 +5888,8 @@ openSeaErrorPool: {
     courseOffline: "连接受信任的网络后才能查看课程",
     courseUnavailable: "课程暂时无法加载",
     courseStartConfirming: "课程内容已加载，正在确认开始记录；答题和奖励暂不可用。",
-    courseStartUnconfirmed: "课程内容已加载，开始记录尚未确认。请重新加载后再提交答案或领取奖励。",
-    courseStartNetwork: "网络连接异常，尚未确认课程开始。请重试；当前可阅读正文，暂不能答题或领取奖励。",
+    courseStartUnconfirmed: "开始记录尚未确认，暂不能提交答案或领取奖励。",
+    courseStartNetwork: "网络异常，课程开始尚未确认。可先阅读正文，暂不能答题或领取奖励。",
     submitQuiz: "提交测验",
     answerAllFirst: "全部答完才能提交。",
     completeCourse: "完成课程",
@@ -5892,9 +5901,9 @@ openSeaErrorPool: {
     rewardNotGranted: "奖励尚未发放",
     rewardNone: "本课程无 UVT 奖励",
     pendingSubmission: "上次提交尚未确认，答案已锁定；再次提交会继续确认这份答案。",
-    submissionResultUnknown: "上次提交结果仍无法确认，已保留原提交并禁止重复计次；点击此处刷新状态。",
-    courseUpdated: "课程已更新，请重新加载后再作答。",
-    submitUnconfirmed: "提交结果尚未确认，请查看最新课程进度和奖励记录后重试。",
+    submissionResultUnknown: "上次提交结果仍无法确认，已保留原提交，不会重复计次。",
+    courseUpdated: "课程内容已更新",
+    submitUnconfirmed: "提交结果尚未确认",
   },
 
 phonePolicy: {

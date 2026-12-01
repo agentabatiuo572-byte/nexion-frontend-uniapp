@@ -1,6 +1,6 @@
 <template>
   <AppChassis class="growth-course-chassis" active="me">
-    <view class="learning-course">
+    <view class="learning-course" :class="{ 'learning-course--tray-note': courseTrayVisible && !!submitNote }">
       <view v-if="displayCourse && displayCompleted && !error" class="course-result-header">
         <view class="course-result-header__close nx-design-glass" role="button" tabindex="0" :aria-label="auditCopy.close" @click="navBack(courseBack)">
           <LiquidGlass :radius="22" tone="navigation" />
@@ -15,7 +15,7 @@
            without a course id goes back to the course center; any other failure gets the page's one 重新加载, busy while
            its read runs and dimmed with the reason under it inside a 429 window (03 §3.1, §3.5.2). -->
       <view v-else-if="error" class="course-state" role="alert" aria-live="assertive">
-        <EmptyState v-if="courseDenial" kind="locked-or-no-permission" page :title="courseDenial === 'unknown' ? t.rewards.readDeniedShort : errorText">
+        <EmptyState v-if="courseDenial" kind="locked-or-no-permission" page :title="courseDenial === 'unknown' ? t.rewards.readDeniedShort : t.geoPolicyShort[courseDenial]">
           <NxButton class="course-state__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
         </EmptyState>
         <EmptyState v-else-if="error === 'courseIdMissing'" kind="empty-list" page :title="errorText" :cta-label="t.learning.centerTitle" @cta="backToCourses" />
@@ -45,10 +45,12 @@
         <text class="block" style="font-size: var(--ui-type-page-title); line-height: var(--ui-type-page-title-lh); font-weight: 600">{{ displayCourse.title }}</text>
         <view class="course-lesson__meta"><text>{{ courseDurationText(displayCourse.duration, t.learning.durationMinutes) }} · {{ t.privacy.version }} {{ displayCourse.version }}</text><text class="course-lesson__reward">{{ completionCopy.reward }} {{ formatAmount(displayCourse.rewardNex) }} UVT</text></view>
         <view class="course-lesson__body"><text v-for="(paragraph, index) in displayCourse.body.split(/\n+/)" :key="index" class="course-lesson__paragraph">{{ paragraph }}</text></view>
-        <text v-if="startState === 'pending' && !warmCourseRead" class="block" style="margin-top: var(--v5-space-2); color: var(--v5-ink-3); text-wrap: pretty" role="status" aria-live="polite">{{ t.learning.courseStartConfirming }}</text>
-        <view v-else-if="startState === 'unconfirmed'" style="margin-top: var(--v5-space-2)">
-          <text class="block" style="color: var(--v5-ink-3); text-wrap: pretty" role="alert" aria-live="assertive">{{ startFailureText }}</text>
-          <NxButton data-testid="learning-start-recovery" style="margin-top: var(--v5-space-2)" variant="secondary" :label="t.ui.retry" @click="recoverStart" />
+        <!-- With the bottom bar on screen, why submitting waits sits in the bar above the button (03 §3.1 底部操作栏); only a
+             failed result, which hides the bar, keeps these lines here. -->
+        <text v-if="!courseTrayVisible && startState === 'pending' && !warmCourseRead" class="course-lesson__status" role="status" aria-live="polite">{{ t.learning.courseStartConfirming }}</text>
+        <view v-else-if="!courseTrayVisible && startState === 'unconfirmed'" class="course-lesson__status-row">
+          <text class="course-lesson__status" role="alert" aria-live="assertive">{{ startFailureText }}</text>
+          <NxButton data-testid="learning-start-recovery" variant="text" size="small" :label="t.ui.retry" @click="recoverStart" />
         </view>
 
         <view v-for="(question, index) in displayCourse.questions" :key="question.questionId" style="margin-top: var(--v5-space-4)">
@@ -64,16 +66,22 @@
           </view>
         </view>
 
-        <text v-if="displayCourse.questions.length && !pendingAttempt && !allAnswered && !displayCompleted" class="block" style="margin-top: 6px; font-size: 12px; color: var(--v5-ink-3)">{{ t.learning.answerAllFirst }}</text>
-        <text v-if="pendingAttempt" class="block active:opacity-70" style="margin-top: 6px; font-size: 12px; color: var(--v5-ink-3); text-wrap: pretty" role="button" tabindex="0" :aria-label="pendingStatusText" @click="retryCourse">{{ pendingStatusText }}</text>
+        <view v-if="!courseTrayVisible && pendingAttempt" class="course-lesson__status-row">
+          <text class="course-lesson__status" role="status">{{ pendingStatusText }}</text>
+          <NxButton v-if="!canSubmit" variant="text" size="small" :label="t.ui.reload" :busy="loading" @click="retryCourse" />
+        </view>
         <view v-if="displayResultDetails" data-testid="learning-result-details" class="course-quiz-result" role="status"><text class="course-quiz-result__title">{{ displayResultDetails.passed ? t.learning.resultPassed : t.learning.resultFailed }}</text><text class="course-quiz-result__score">{{ scoreLine }}</text><text class="course-quiz-result__meta">{{ attemptsLine }} · {{ rewardStatusLine }}</text>
           <NxButton v-if="!displayResultDetails.passed && !interactionLocked" class="course-quiz-result__retry" variant="primary" :label="retryQuizLabel" @click="restartQuiz" />
         </view>
       </view>
     </view>
     <template #pageFixed>
-      <view v-if="displayCourse && !displayCompleted && !error && (!displayResultDetails || displayResultDetails.passed)" class="course-sticky nx-glass-bar">
-        <NxButton class="course-submit" variant="primary" size="large" :disabled="!canSubmit" :label="displayCourse.questions.length ? t.learning.submitQuiz : t.learning.completeCourse" @click="finish" />
+      <!-- 04 §4.0 tray: why submitting waits (or what it will do) above the button; when the wait has its own way out (start
+           not confirmed: 重试; last result unknown: 重新加载 re-reads it), that is the tray's text button beside it (03 §3.1). -->
+      <view v-if="courseTrayVisible && displayCourse" class="course-sticky nx-glass-bar">
+        <text v-if="submitNote" id="course-submit-note" class="nx-tray-note" role="status">{{ submitNote }}</text>
+        <NxButton v-if="submitRecovery" class="course-tray-recovery" variant="secondary" size="large" :label="submitRecovery.label" :busy="submitRecovery.busy" :data-testid="submitRecovery.testid" @click="submitRecovery.run" />
+        <NxButton class="course-submit" variant="primary" size="large" :disabled="!canSubmit" :aria-describedby="submitNote ? 'course-submit-note' : undefined" :label="displayCourse.questions.length ? t.learning.submitQuiz : t.learning.completeCourse" @click="finish" />
       </view>
     </template>
   </AppChassis>
@@ -212,6 +220,23 @@ const rewardStatusLine = computed(() => {
 const pendingStatusText = computed(() => pendingReceiptStatus.value === "UNKNOWN"
   ? t.value.learning.submissionResultUnknown
   : t.value.learning.pendingSubmission);
+const courseTrayVisible = computed(() => !!displayCourse.value && !displayCompleted.value && !error.value
+  && (!displayResultDetails.value || displayResultDetails.value.passed));
+// One line in the tray, the first that holds, in the order canSubmit checks them: the start record, a submission still
+// being confirmed (it also says what submitting again does), unanswered questions.
+const submitNote = computed(() => {
+  if (!displayCourse.value) return "";
+  if (startState.value === "pending" && !warmCourseRead.value) return t.value.learning.courseStartConfirming;
+  if (startState.value === "unconfirmed") return startFailureText.value;
+  if (pendingAttempt.value) return pendingStatusText.value;
+  if (displayCourse.value.questions.length && !allAnswered.value && !displayCompleted.value) return t.value.learning.answerAllFirst;
+  return "";
+});
+const submitRecovery = computed(() => {
+  if (startState.value === "unconfirmed") return { label: t.value.ui.retry, busy: loading.value, testid: "learning-start-recovery", run: recoverStart };
+  if (pendingAttempt.value && !canSubmit.value) return { label: t.value.ui.reload, busy: loading.value, testid: undefined, run: retryCourse };
+  return null;
+});
 
 let accountEpoch = 0;
 let generation = 0;
@@ -724,7 +749,15 @@ useAutoRecovery({ failed: () => remoteApiEnabled && serverCompleted.value && nex
 .course-lesson__meta { display:flex; align-items:center; flex-wrap:wrap; gap:var(--v5-space-2); margin-top:10px; font:400 12px/16px var(--font-v5); color:var(--v5-ink-3); }
 .course-lesson__reward { padding: var(--v5-space-1) 8px; border-radius: var(--v5-radius-full); color: var(--v5-nex); background: color-mix(in srgb,var(--v5-nex) 18%,transparent); }
 .course-lesson__body { display:block; white-space:pre-line; margin-top:var(--v5-space-5); font:400 15px/24px var(--font-v5); color:var(--v5-ink-2); }
-.course-sticky { position:absolute; z-index:36; display:flex; }.course-sticky > * { flex:1; }
+.course-sticky { position:absolute; z-index:36; display:flex; flex-wrap:wrap; }.course-sticky > * { flex:1; }
+.course-sticky > .nx-tray-note { flex:1 1 100%; }
+.course-sticky > .course-tray-recovery { flex:0 0 auto; }
+/* A tray with its note line above the button is taller; the lesson keeps its last line clear of it (04 §4.0). */
+.learning-course.learning-course--tray-note { padding-bottom: calc(168px + env(safe-area-inset-bottom)); }
+/* Only when the tray is hidden (a failed result): the start or submission state stays under the lesson as a 辅助说明 line. */
+.course-lesson__status { display:block; margin-top:var(--v5-space-2); color:var(--v5-ink-3); font:400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.course-lesson__status-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 8px; margin-top:var(--v5-space-2); }
+.course-lesson__status-row > .course-lesson__status { flex:1 1 200px; margin-top:0; }
 .course-lesson [role="radio"] { position:relative; padding:var(--v5-space-3); border-radius:14px; background:color-mix(in srgb,var(--v5-ink) 6%,transparent); }.course-lesson [role="radio"][aria-checked="true"] { --ui-button-fill:color-mix(in srgb,var(--v5-brand) 14%,transparent); color:var(--v5-brand); }
 
 /* Approved growth board geometry and material. */

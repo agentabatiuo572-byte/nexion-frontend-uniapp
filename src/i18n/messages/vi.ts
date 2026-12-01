@@ -414,6 +414,13 @@ export const vi: Messages = {
     errorServiceUnavailable: "Hiện chưa xác minh được tài khoản. Vui lòng thử lại.",
 
 },
+  // 句子旁已有「联系客服」入口时用的短句(不再写「请联系客服」)。
+  geoPolicyShort: {
+    blocked: "Chưa khả dụng tại khu vực này",
+    limited: "Một số tính năng chưa khả dụng tại khu vực này",
+    endpoint: "Tính năng này chưa khả dụng tại khu vực này",
+    unavailable: "Chưa thể xác nhận khu vực hiện tại",
+  },
   geoPolicy: {
     blocked: "Dịch vụ hiện chưa khả dụng tại khu vực này. Vui lòng liên hệ hỗ trợ.",
     limited: "Một số tính năng hiện chưa khả dụng tại khu vực này. Vui lòng liên hệ hỗ trợ.",
@@ -3045,6 +3052,8 @@ autoDetect: "tự động nhận diện sắp ra mắt",
     contactSupport: "Liên hệ hỗ trợ riêng",
     newBadge: "Mới",
     inputPlaceholder: "Nhập tin nhắn…",
+    replyPaused: "Tạm thời chưa gửi được; sẽ tự động tiếp tục",
+    draftKept: "Bản nháp vẫn được giữ",
     agentTyping: "đang nhập…",
     sessionEnded: "Phiên đã kết thúc",
     serverIdleClosed: "Cuộc trò chuyện tự động kết thúc sau {n} phút không hoạt động. Có thể bắt đầu cuộc trò chuyện mới.",
@@ -5876,8 +5885,8 @@ openSeaErrorPool: {
     courseOffline: "Kết nối mạng tin cậy để xem bài học",
     courseUnavailable: "Tạm thời chưa tải được bài học",
     courseStartConfirming: "Nội dung bài học đã tải và bản ghi bắt đầu đang được xác nhận. Tạm thời không thể trả lời hoặc nhận thưởng.",
-    courseStartUnconfirmed: "Nội dung bài học đã tải; bản ghi bắt đầu chưa được xác nhận. Vui lòng tải lại trước khi nộp câu trả lời hoặc nhận thưởng.",
-    courseStartNetwork: "Lỗi kết nối mạng khiến chưa thể xác nhận việc bắt đầu bài học. Hãy thử lại; bạn vẫn có thể đọc nội dung, nhưng chưa thể trả lời hoặc nhận thưởng.",
+    courseStartUnconfirmed: "Việc bắt đầu bài học chưa được xác nhận. Tạm thời chưa thể nộp câu trả lời hoặc nhận thưởng.",
+    courseStartNetwork: "Do lỗi mạng, việc bắt đầu bài học chưa được xác nhận. Bạn vẫn có thể đọc nội dung, nhưng tạm thời chưa thể trả lời hoặc nhận thưởng.",
     submitQuiz: "Nộp bài kiểm tra",
     answerAllFirst: "Trả lời hết các câu hỏi rồi mới nộp được.",
     completeCourse: "Hoàn thành bài học",
@@ -5889,9 +5898,9 @@ openSeaErrorPool: {
     rewardNotGranted: "Phần thưởng chưa được phát",
     rewardNone: "Bài học này không có phần thưởng UVT",
     pendingSubmission: "Lần nộp trước chưa được xác nhận. Câu trả lời đã được khóa; nộp lại sẽ tiếp tục xác nhận những câu trả lời này.",
-    submissionResultUnknown: "Kết quả lần nộp trước vẫn chưa xác định. Lượt gốc được giữ lại để tránh tính trùng; nhấn vào đây để làm mới.",
-    courseUpdated: "Bài học đã được cập nhật. Hãy tải lại trước khi trả lời.",
-    submitUnconfirmed: "Kết quả gửi chưa được xác nhận. Kiểm tra tiến độ khóa học và lịch sử thưởng mới nhất trước khi thử lại.",
+    submissionResultUnknown: "Kết quả lần nộp trước vẫn chưa xác định. Lượt gốc được giữ lại và không bị tính trùng.",
+    courseUpdated: "Bài học đã được cập nhật",
+    submitUnconfirmed: "Kết quả gửi chưa được xác nhận",
   },
 
 phonePolicy: {

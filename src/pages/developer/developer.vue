@@ -297,8 +297,7 @@ function developerReadDenialLabel(denial: DeveloperReadDenial): string {
   if (!denial) return "";
   // Every place that shows it has 联系客服 right under it, so the unknown refusal does not say it again.
   if (denial === "unknown") return t.value.rewards.readDeniedShort;
-  if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
-  return t.value.geoPolicy[denial];
+  return t.value.geoPolicyShort[denial];
 }
 const resourceBusyKeys = ref(new Set<string>());
 const resourceIntentKeys = new Map<string, string>();

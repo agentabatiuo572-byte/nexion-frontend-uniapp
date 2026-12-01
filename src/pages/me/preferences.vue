@@ -61,7 +61,11 @@
           </ToggleRow>
         </view>
         <!-- Until the server answers, the switches show "—"; one line under the card says why, so the card itself never moves (03 §3.4). -->
-        <text v-if="notifSwitchesUnwritable" class="block mx-1 pref-notif-status" role="status" aria-live="polite">{{ notificationStatus }}</text>
+        <!-- A refusal is the short result with its next step, 联系客服 (03 §3.4 无权限; 03 §3.9 文字链接). -->
+        <view v-if="notifSwitchesUnwritable" class="mx-1 pref-notif-status-row">
+          <text class="pref-notif-status" role="status" aria-live="polite">{{ notificationStatus }}</text>
+          <NxButton v-if="prefs.readDenied" class="pref-notif-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </view>
         <text class="block mx-1" :style="footerStyle">{{ w.notifFooter }}</text>
       </view>
       <!-- #ifdef APP-PLUS -->
@@ -81,6 +85,7 @@
 
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -120,8 +125,7 @@ const prefs = usePreferences();
 const notifSwitchesUnwritable = computed(() => remoteApiEnabled && (!prefs.remoteReady || prefs.readDenied));
 const notificationStatus = computed(() => {
   if (prefs.readDenied) {
-    if (prefs.readDenial === "unavailable") return t.value.bankBinding.regionUnavailable;
-    return prefs.readDenial ? t.value.geoPolicy[prefs.readDenial] : t.value.rewards.readDenied;
+    return prefs.readDenial ? t.value.geoPolicyShort[prefs.readDenial] : t.value.rewards.readDeniedShort;
   }
   return prefs.readError ? w.value.notifUnavailable : w.value.loading;
 });
@@ -213,7 +217,9 @@ const footerStyle: CSSProperties = {
 <style src="@/styles/message-family.css"></style>
 
 <style scoped>
-.pref-notif-status { margin-top: var(--v5-space-2); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); }
+.pref-notif-status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; margin-top: var(--v5-space-2); }
+.pref-notif-support { flex: none; margin-left: auto; }
+.pref-notif-status { flex: 1 1 160px; min-width: 0; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); }
 .push-settings-row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 12px 14px; cursor: pointer; }
 .push-settings-row:active { opacity: .75; }
 .push-settings-icon { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 6px; background: var(--v5-surface-2); color: var(--v5-brand); }

@@ -6,9 +6,10 @@
          If LINK is still waiting on its linked list, keep the provider tiles disabled with the reason below. -->
     <AuthProviderGrid v-if="labels.length || providersLoading" :providers="labels" :linked="linkedLabels" :placeholders="providersLoading ? providerCount : 0"
       :busy="!!flow || submitting || providersDisabled" :preserve-appearance="providersDisabled && !flow && !submitting && !providerUnavailableReason && !linkedUnknown"
-      :unavailable-reason="providerUnavailableReason || (linkedUnknown ? t.thirdParty.linkedLoading : undefined)" @select="start" />
-    <!-- Why the tiles are dimmed, under them (03 §3.1 禁用 + 原因), including a reason the page passes in. -->
-    <text v-if="linkedUnknown || providerUnavailableReason" class="oauth-copy">{{ providerUnavailableReason || t.thirdParty.linkedLoading }}</text>
+      :unavailable-reason="providerUnavailableReason || (linkedUnknown ? t.thirdParty.linkedLoading : undefined)" :aria-describedby="reasonShownBy" @select="start" />
+    <!-- Why the tiles are dimmed, under them (03 §3.1 禁用 + 原因), including a reason the page passes in. When the page already
+         shows its refusal above (reasonShownBy), the tiles are only disabled and point at it instead of saying it again. -->
+    <text v-if="(linkedUnknown || providerUnavailableReason) && !reasonShownBy" class="oauth-copy">{{ providerUnavailableReason || t.thirdParty.linkedLoading }}</text>
     <component :is="sheet && intent === 'LINK' ? NxSheet : 'view'" v-if="flow && !linkedDenied" :open="!!flow" :title="t.thirdParty.linkTitle" :class="sheet ? 'oauth-panel-sheet' : 'oauth-panel'"
       :close-locked-by="submitting ? 'oauth-panel-status' : undefined" aria-live="polite" @close="cancelFromUser">
       <!-- The panel's status line. While submitting it says why 取消 and the sheet's close wait (03 §3.1: the reason may sit in
@@ -70,7 +71,7 @@ import { listenForNativeOAuthReturn, validOAuthBrowserReceipt, type OAuthBrowser
 
 // beforeStart lets the host page veto a start (e.g. an invalid typed invite code) before the provider opens.
 // sponsorRejected hands the refused invite code, as sent, back to the host page that owns the invite field.
-const props = withDefaults(defineProps<{ intent?: "LOGIN" | "LINK"; sheet?: boolean; disabled?: boolean; returnTo?: string | null; sponsorCode?: string | null; beforeStart?: (() => Promise<boolean>) | null; sponsorRejected?: ((sent: string | null) => void) | null; unavailableReason?: string }>(), {
+const props = withDefaults(defineProps<{ intent?: "LOGIN" | "LINK"; sheet?: boolean; disabled?: boolean; returnTo?: string | null; sponsorCode?: string | null; beforeStart?: (() => Promise<boolean>) | null; sponsorRejected?: ((sent: string | null) => void) | null; unavailableReason?: string; reasonShownBy?: string }>(), {
   intent: "LOGIN", disabled: false, returnTo: null, sponsorCode: null, beforeStart: null, sponsorRejected: null,
 });
 const t = useT();
@@ -150,8 +151,9 @@ useAutoRecovery({
 const linkedReadBlocksLinking = computed(() => linkedFailed.value && (linked.value === null || !linkedRetryable.value));
 const providerUnavailableReason = computed(() => {
   const denied = linkedDenied.value;
-  // Linking lives on the security page, which carries 联系客服 once at its top: the unknown refusal does not repeat it.
-  if (denied === "unknown") return t.value.rewards.readDeniedShort;
+  // Nothing beside this line leads to support, so a refusal keeps its full sentence; when the page shows its own refusal
+  // with 联系客服 above (reasonShownBy), the line is not drawn at all.
+  if (denied === "unknown") return t.value.rewards.readDenied;
   if (denied === "unavailable") return t.value.bankBinding.regionUnavailable;
   if (denied) return t.value.geoPolicy[denied];
   return props.unavailableReason ?? (linkedReadBlocksLinking.value ? t.value.wallet.syncFailedTitle : undefined);

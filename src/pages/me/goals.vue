@@ -32,7 +32,7 @@
       </view>
 
       <view v-if="remoteApiEnabled && !editorDisplayReady" class="mx-4" :style="emptyStateStyle" role="status" :aria-busy="goalsStore.status !== 'error'">
-        <text>{{ goalsStore.readDenied === 'unknown' ? t.rewards.readDeniedShort : goalReadMessage }}</text>
+        <text>{{ goalsStore.readDenied ? (goalsStore.readDenied === 'unknown' ? t.rewards.readDeniedShort : t.geoPolicyShort[goalsStore.readDenied]) : goalReadMessage }}</text>
         <!-- After a refusal the next step is 联系客服 (03 §3.4 无权限), the shared muted text link (03 §3.9). -->
         <NxButton v-if="goalsStore.readDenied" class="goal-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
         <!-- The read blocks the editor and 保存目标, so its reload stays in place (03 §3.5.2) as the shared text button 重新加载
