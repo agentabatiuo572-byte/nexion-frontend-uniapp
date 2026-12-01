@@ -1969,21 +1969,21 @@ export const id: Messages = {
       sell: "Jual",
     },
     breakdown: {
-      label: "RINCIAN ASET (UVT)",
+      label: "Rincian aset (UVT)",
       liquid: "Saldo tersedia",
       mining: "Pendapatan UVT hari ini",
       miningHint: "Setelah dipakai, termasuk yang diproses",
       pending: "UVT tertunda",
     },
     useNex: {
-      label: "GUNAKAN UVT ANDA",
+      label: "Gunakan UVT Anda",
       exchange: "Tukar ke USDT",
       exchangeSub: "Tukar dengan harga pasar terkini",
       feeOffset: "Potong biaya",
       feeOffsetSub: "Kurangi biaya penarikan",
     },
     activity: {
-      label: "AKTIVITAS UVT TERBARU",
+      label: "Aktivitas UVT terbaru",
       viewAll: "Lihat semua",
       empty: "Belum ada aktivitas UVT",
       miningLabel: "Pendapatan perangkat",
@@ -3151,6 +3151,7 @@ export const id: Messages = {
   },
   receipt: {
     title: "Kuitansi pendapatan",
+    pageTitle: "Kuitansi",
     computeTitle: "Kuitansi komputasi",
     depositTitle: "Kuitansi top up",
     computeTab: "Komputasi",

@@ -1969,21 +1969,21 @@ export const kk: Messages = {
       sell: "Сату",
     },
     breakdown: {
-      label: "АКТИВ ҚҰРЫЛЫМЫ (UVT)",
+      label: "Актив құрылымы (UVT)",
       liquid: "Қолжетімді баланс",
       mining: "Бүгінгі UVT табысы",
       miningHint: "Шығыннан кейін, өңделудегіні қоса",
       pending: "Күтудегі UVT",
     },
     useNex: {
-      label: "UVT ҚОЛДАНУ",
+      label: "UVT қолдану",
       exchange: "USDT-ге айырбастау",
       exchangeSub: "Нақты нарықтық бағамен айырбастау",
       feeOffset: "Комиссияны төлеу",
       feeOffsetSub: "Шығару комиссиясы азаяды",
     },
     activity: {
-      label: "СОҢҒЫ UVT ӘРЕКЕТТЕРІ",
+      label: "Соңғы UVT әрекеттері",
       viewAll: "Барлығын қарау",
       empty: "Әзірге UVT әрекеті жоқ",
       miningLabel: "Құрылғы табысы",
@@ -3151,6 +3151,7 @@ export const kk: Messages = {
   },
   receipt: {
     title: "Табыс түбіртектері",
+    pageTitle: "Түбіртектер",
     computeTitle: "Есептеу түбіртектері",
     depositTitle: "Толтыру түбіртектері",
     computeTab: "Есептеу түбіртектері",
