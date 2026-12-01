@@ -257,6 +257,7 @@ const computeFirstRetryAt = ref(0);
 let computeMoreRetryAt = 0;
 let detailRetryAt = 0;
 const remoteComputeMoreLoading = ref(false);
+let computeReceiptRead: { append: boolean; result: Promise<boolean> } | null = null;
 const remoteDepositMoreLoading = ref(false);
 const remoteVietQrReceiptItems = computed<ServerReceiptListItem[]>(() => depositsStore.remoteReceipts);
 const remoteVietQrInitialLoading = computed(() => depositsStore.remoteReceiptInitialReading);
@@ -357,9 +358,20 @@ watch([appReadForeground, documentReadVisible], ([foreground, visible]) => {
   if (!foreground || !visible) pendingReceiptSeen = null;
 });
 
-async function loadRemoteComputeReceipts(offset: number, append: boolean, cursor: string | null = null): Promise<boolean> {
+function loadRemoteComputeReceipts(offset: number, append: boolean, cursor: string | null = null): Promise<boolean> {
+  if (computeReceiptRead) {
+    return !append && !computeReceiptRead.append ? computeReceiptRead.result : Promise.resolve(false);
+  }
   if (!remoteReceiptsMode || !receiptsPageFence.isVisible() || !protectedReadReady(app.accountKey)
-    || remoteComputeReceiptLoading.value || Date.now() < (append ? computeMoreRetryAt : computeFirstRetryAt.value)) return false;
+    || remoteComputeReceiptLoading.value || Date.now() < (append ? computeMoreRetryAt : computeFirstRetryAt.value)) return Promise.resolve(false);
+  const result = readRemoteComputeReceipts(offset, append, cursor).finally(() => {
+    if (computeReceiptRead?.result === result) computeReceiptRead = null;
+  });
+  computeReceiptRead = { append, result };
+  return result;
+}
+
+async function readRemoteComputeReceipts(offset: number, append: boolean, cursor: string | null): Promise<boolean> {
   const requestEpoch = ++receiptPageRequestEpoch;
   const requestScope = receiptsPageFence.capture("compute");
   const expectedAccountKey = app.accountKey;
@@ -493,6 +505,13 @@ useAutoRecovery({
 watch(viewingCompute, (visible, _previous, onCleanup) => {
   if (!visible) return;
   onCleanup(registerActivePageRefresh(async () => {
+    const scope = receiptsPageFence.capture("compute-refresh");
+    const pending = computeReceiptRead;
+    if (pending?.append) {
+      await pending.result;
+      if (!receiptsPageFence.isCurrent(scope)) return;
+      if (computeDenial.value) throw new Error("COMPUTE_RECEIPTS_READ_FAILED");
+    }
     if (!(await loadRemoteComputeReceipts(0, false))) throw new Error("COMPUTE_RECEIPTS_READ_FAILED");
   }, "pages/me/receipts"));
 }, { flush: "post" });
@@ -504,7 +523,7 @@ useAutoRecovery({
   active: viewingDeposit,
   failed: () => !!depositsStore.remoteReceiptInitialFailure && !receiptDenial.value
     && !remoteVietQrInitialLoading.value && !remoteDepositMoreLoading.value,
-  retry: () => depositsStore.refreshRemoteVietQrReceipts({ visible: viewingDeposit }),
+  retry: () => depositsStore.refreshRemoteVietQrReceipts({ visible: viewingDeposit, preserveLoadedPages: true }),
   retryNotBefore: () => depositInitialRetryAt.value,
   repeatMs: 30_000,
   repeatWhile: () => !hasVisiblePullRefresh(),
@@ -512,7 +531,7 @@ useAutoRecovery({
 });
 // While a known bank payment is pending, refresh only the independent receipt history.
 useVisibleInterval(() => {
-  void depositsStore.refreshRemoteVietQrReceipts({ visible: viewingDeposit });
+  void depositsStore.refreshRemoteVietQrReceipts({ visible: viewingDeposit, preserveLoadedPages: true });
 }, 3000, () => viewingDeposit() && foregroundReadAllowed() && !receiptDenial.value
   && depositsStore.hasPendingRemoteVietQrWork());
 
@@ -656,6 +675,7 @@ function invalidateRemoteReceiptsPage(invalidateDepositReads = true): void {
   closeReceiptDetail();
   receiptPageRequestEpoch += 1;
   receiptsPageFence.invalidate();
+  computeReceiptRead = null;
   remoteComputeMoreLoading.value = false;
   remoteDepositMoreLoading.value = false;
   remoteComputeReceiptLoading.value = false;

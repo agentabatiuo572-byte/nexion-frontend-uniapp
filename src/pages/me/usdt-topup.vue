@@ -146,7 +146,12 @@ const reading = shallowRef(false);
 const policyReadFailed = ref(false);
 let pageVisible = true;
 async function loadPolicy(): Promise<void> {
-  if (!sessionReady.value || !pageVisible || reading.value || Date.now() < cregisDepositApi.policyRetryNotBefore()) return;
+  if (!sessionReady.value || !pageVisible || reading.value) return;
+  if (Date.now() < cregisDepositApi.policyRetryNotBefore()) {
+    policyReadFailed.value = true;
+    if (policyState.value !== "ready") policyState.value = "failed";
+    return;
+  }
   const current = ++generation;
   const account = app.accountKey;
   reading.value = true;

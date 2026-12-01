@@ -83,7 +83,11 @@ let pollTimer: ReturnType<typeof setInterval> | undefined;
 // the purchase banner and 「返回继续支付」 turn covered (patch ND3).
 let creditedSeen: Set<string> | null = null;
 async function refreshChain(): Promise<void> {
-  if (!fundsServerEnabled || !sessionReady.value || !pageVisible || chainReading.value || Date.now() < cregisDepositApi.listRetryNotBefore()) return;
+  if (!fundsServerEnabled || !sessionReady.value || !pageVisible || chainReading.value) return;
+  if (Date.now() < cregisDepositApi.listRetryNotBefore()) {
+    chainFailed.value = true;
+    return;
+  }
   const run = generation;
   const current = () => run === generation && sessionReady.value && pageVisible;
   chainReading.value = true;
@@ -130,7 +134,7 @@ watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([rea
 onMounted(() => {
   if (fundsServerEnabled) pollTimer = setInterval(() => {
     if (!pageVisible || (typeof document !== "undefined" && document.hidden)) return;
-    if (Date.now() >= nextPollAt) void refreshChain();
+    if (!chainFailed.value && Date.now() >= nextPollAt) void refreshChain();
   }, 1_000);
 });
 onShow(() => {

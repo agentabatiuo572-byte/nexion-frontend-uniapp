@@ -306,6 +306,7 @@ const unsubscribeExchangeRuntime = subscribeRuntimeRevision(refreshExchangeScope
 let remoteReadGeneration = 0;
 let remoteSnapshotVersion = 0;
 const remoteFirstPagePending = ref(false);
+let remoteFirstPageRead: Promise<boolean> | null = null;
 function commitRemoteSnapshot(snapshot: ExchangeSnapshot | null) {
   remoteSnapshotVersion += 1;
   remoteState.value = snapshot;
@@ -315,6 +316,7 @@ function invalidateRemoteReads() {
   remoteReadGeneration += 1;
   remoteSnapshotVersion += 1;
   historyLoadingMore.value = false;
+  remoteFirstPageRead = null;
   remoteFirstPagePending.value = false;
 }
 function beginRemoteMutation(accountKey: string) {
@@ -322,23 +324,33 @@ function beginRemoteMutation(accountKey: string) {
   return remoteAuthority.beginMutation(accountKey);
 }
 
-async function syncRemoteState(
+function syncRemoteState(
   scope = captureExchangeScope(),
   runScope = captureRuntimeRevision(),
   reauthorize = false,
 ): Promise<boolean> {
-  if (!remoteApiEnabled) return true;
+  if (!remoteApiEnabled) return Promise.resolve(true);
   if (!remoteScopeCurrent(scope, runScope) || !foregroundReadAllowed() || Date.now() < exchangeRetryNotBefore()
-    || exchangeReadDenial.value && !reauthorize) return false;
-  if (remoteFirstPagePending.value) return false;
+    || exchangeReadDenial.value && !reauthorize) return Promise.resolve(false);
+  if (remoteFirstPageRead) return remoteFirstPageRead;
   const readGeneration = ++remoteReadGeneration;
   const snapshotVersion = remoteSnapshotVersion;
-  historyLoadingMore.value = false;
-  remoteFirstPagePending.value = true;
   const current = () => remoteScopeCurrent(scope, runScope)
     && readGeneration === remoteReadGeneration && snapshotVersion === remoteSnapshotVersion;
+  const read = readRemoteFirstPage(scope.accountKey, current).finally(() => {
+    if (remoteFirstPageRead !== read) return;
+    remoteFirstPageRead = null;
+    remoteFirstPagePending.value = false;
+  });
+  remoteFirstPageRead = read;
+  remoteFirstPagePending.value = true;
+  historyLoadingMore.value = false;
+  return read;
+}
+
+async function readRemoteFirstPage(accountKey: string, current: () => boolean): Promise<boolean> {
   try {
-    const snapshot = await remoteAuthority.guardedRead(scope.accountKey, () => exchangeApi.fetchState(1, 20));
+    const snapshot = await remoteAuthority.guardedRead(accountKey, () => exchangeApi.fetchState(1, 20));
     if (!snapshot) return false;
     if (!current()) return false;
     if (snapshot.ordersPage.pageNum !== 1
@@ -357,8 +369,6 @@ async function syncRemoteState(
     // Retain the last accepted snapshot for display while the read recovers.
     remoteError.value = "G2_REMOTE_AUTHORITY_UNAVAILABLE";
     throw cause;
-  } finally {
-    if (readGeneration === remoteReadGeneration) remoteFirstPagePending.value = false;
   }
 }
 

@@ -931,9 +931,8 @@ export const useApp = defineStore("app", () => {
 
   function setTaskReadPageVisible(page: "home" | "earn" | "device-detail", visible: boolean): void {
     if (visible) {
-      const entered = !taskReadPages.has(page);
       taskReadPages.add(page);
-      void refreshVisibleTaskAssignments(entered);
+      void refreshVisibleTaskAssignments();
     } else taskReadPages.delete(page);
   }
 
@@ -944,7 +943,7 @@ export const useApp = defineStore("app", () => {
     if (visible && (!remoteAssignmentHasSnapshot.value || (remoteFleetRefreshCoordinator.hasInFlight()
       && fleetAssignmentReadEpoch !== taskAssignmentReadEpoch))) {
       // A cached fleet can outlive an unfinished assignment read.
-      void refreshVisibleTaskAssignments(true, true);
+      void refreshVisibleTaskAssignments(false, true);
     }
   }
 

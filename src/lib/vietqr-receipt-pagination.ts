@@ -18,6 +18,7 @@ export interface VietQrReceiptPageReadRequest {
 export interface VietQrReceiptPageState<T extends { receiptNo: string }> {
   items: T[];
   nextOffset: number | null;
+  hasLoadedMore: boolean;
   initial: VietQrReceiptPageLoadState;
   more: VietQrReceiptPageLoadState;
   epoch: number;
@@ -33,6 +34,7 @@ export function createVietQrReceiptPageState<T extends { receiptNo: string }>(
   return {
     items: [...items],
     nextOffset,
+    hasLoadedMore: false,
     initial: { status: items.length > 0 ? "ready" : "idle", error: "" },
     more: { status: "idle", error: "" },
     epoch: 0,
@@ -72,19 +74,26 @@ export function succeedVietQrReceiptPageRead<T extends { receiptNo: string }>(
   request: VietQrReceiptPageReadRequest,
   items: readonly T[],
   nextOffset: number | null,
+  preserveLoadedPages = false,
 ): boolean {
   if (!isCurrentVietQrReceiptPageRead(state, request)) return false;
   if (request.kind === "initial") {
-    state.items = [...items];
+    const preserve = preserveLoadedPages && state.hasLoadedMore;
+    state.items = preserve ? appendByReceiptNo(items, state.items) : [...items];
+    if (!preserve) {
+      state.nextOffset = nextOffset;
+      state.hasLoadedMore = false;
+      state.more = { status: "idle", error: "" };
+    }
     state.initial = { status: "ready", error: "" };
-    state.more = { status: "idle", error: "" };
     state.activeInitialRequestId = null;
   } else {
     state.items = appendByReceiptNo(state.items, items);
+    state.nextOffset = nextOffset;
+    state.hasLoadedMore = true;
     state.more = { status: "ready", error: "" };
     state.activeMoreRequestId = null;
   }
-  state.nextOffset = nextOffset;
   return true;
 }
 

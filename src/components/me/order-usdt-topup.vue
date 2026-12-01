@@ -275,7 +275,6 @@ function refresh(): Promise<void> {
       if (!current()) return;
       read.value = null;
       resetAddress();
-      historyFailed.value = false;
       if (isApiRefusal(error, 409, "ORDER_USDT_TOPUP_DISABLED")) {
         emit("disabled");
         return;
@@ -292,7 +291,7 @@ function refresh(): Promise<void> {
     readConsent();
     await Promise.all([
       transferring ? refreshAddress() : undefined,
-      orderTopupPayable(facts) ? refreshHistory() : undefined,
+      orderTopupPayable(facts) && !historyFailed.value ? refreshOrderHistory() : undefined,
     ]);
 
     // The network's read-only policy first, with every read while the order takes a transfer (review R02, R03, N02): it
@@ -308,33 +307,14 @@ function refresh(): Promise<void> {
       if (reply.kind === "paused") void loadPolicy();
     }
 
-    async function refreshHistory() {
-      if (Date.now() < cregisDepositApi.listRetryNotBefore()) return;
-      try {
-        if (placedAt === undefined && orders.remoteListDenied) return;
-        const placed = placedAt ?? (orders.getById(orderNo) ?? await orders.ensureRemoteOrder(orderNo))?.placedAt;
-        if (!current() || placedAt === undefined && orders.remoteListDenied) return;
-        if (!placed) throw new Error("ORDER_PLACEMENT_UNAVAILABLE");
-        placedAt = placed;
-        const records = await cregisDepositApi.list();
-        if (!current()) return;
-        const mine = records.filter(row => row.network === network && row.createdAt > placed);
-        const credited = mine.filter(row => row.status === "CREDITED")
-          .sort((a, b) => (b.creditedAt ?? b.createdAt) - (a.creditedAt ?? a.createdAt))[0];
-        const held = mine.filter(row => row.status === "DUST_HOLD").sort((a, b) => b.createdAt - a.createdAt)[0];
-        // A deposit that turns credited while this page is open gets one success toast, as on the address page (several in
-        // one read make one); what was already credited at the first read never toasts.
-        const creditedNow = mine.filter(row => row.status === "CREDITED");
-        const seen = creditedSeen;
-        if (seen) announceCreditedDeposits(t.value, creditedNow.filter(row => !seen.has(row.depositId)).map(row => row.creditedUsdtExact ?? row.creditedUsdt));
-        creditedSeen = new Set(creditedNow.map(row => row.depositId));
-        confirmingSeen = mine.some(row => row.status === "CONFIRMING");
-        latest.value = credited ? credited.creditedUsdtExact ?? String(credited.creditedUsdt) : null;
-        dust.value = held ? held.grossAmountUsdtExact ?? String(held.grossAmountUsdt) : null;
-        historyFailed.value = false;
-      } catch {
-        if (current()) historyFailed.value = true;
+    async function refreshOrderHistory() {
+      if (placedAt === undefined) {
+        if (originalOrderDenied.value) return;
+        const order = orders.getById(orderNo) ?? await orders.ensureRemoteOrder(orderNo).catch(() => undefined);
+        if (!current() || originalOrderDenied.value || !order?.placedAt) return;
+        placedAt = order.placedAt;
       }
+      await refreshHistory();
     }
   })().finally(() => {
     if (!current()) return;
@@ -346,6 +326,42 @@ function refresh(): Promise<void> {
     if (deadline.value !== null && Date.now() >= deadline.value && deadlineReadAt !== deadline.value) tick();
   });
   return inFlight;
+}
+
+function historyReadAllowed(): boolean {
+  return readingAllowed() && read.value !== null && orderTopupPayable(read.value);
+}
+
+async function refreshHistory(): Promise<void> {
+  const placed = placedAt;
+  if (placed === undefined || !historyReadAllowed()) return;
+  if (Date.now() < cregisDepositApi.listRetryNotBefore()) {
+    historyFailed.value = true;
+    return;
+  }
+  const run = generation;
+  const { network } = props;
+  const current = () => run === generation && historyReadAllowed();
+  try {
+    const records = await cregisDepositApi.list();
+    if (!current()) return;
+    const mine = records.filter(row => row.network === network && row.createdAt > placed);
+    const credited = mine.filter(row => row.status === "CREDITED")
+      .sort((a, b) => (b.creditedAt ?? b.createdAt) - (a.creditedAt ?? a.createdAt))[0];
+    const held = mine.filter(row => row.status === "DUST_HOLD").sort((a, b) => b.createdAt - a.createdAt)[0];
+    // Only credits first observed after the initial read get a toast.
+    const creditedNow = mine.filter(row => row.status === "CREDITED");
+    const seen = creditedSeen;
+    if (seen) announceCreditedDeposits(t.value, creditedNow.filter(row => !seen.has(row.depositId)).map(row => row.creditedUsdtExact ?? row.creditedUsdt));
+    creditedSeen = new Set(creditedNow.map(row => row.depositId));
+    confirmingSeen = mine.some(row => row.status === "CONFIRMING");
+    if (confirmingSeen && view.value === "waiting") nextReadAt = Math.min(nextReadAt, Date.now() + 10_000);
+    latest.value = credited ? credited.creditedUsdtExact ?? String(credited.creditedUsdt) : null;
+    dust.value = held ? held.grossAmountUsdtExact ?? String(held.grossAmountUsdt) : null;
+    historyFailed.value = false;
+  } catch {
+    if (current()) historyFailed.value = true;
+  }
 }
 
 function dropReads() {
@@ -389,14 +405,14 @@ function tick() {
     deadlineReadAt = deadline.value;
     resetAddress();
     void refresh();
-  } else if (now.value >= nextReadAt) void refresh();
+  } else if (!failed() && now.value >= nextReadAt) void refresh();
 }
 useVisibleInterval(tick, 1000, readingAllowed);
 useAutoRecovery({ failed, retry: refresh, active, repeatMs: 30_000, quiet: false });
 useAutoRecovery({
   active,
-  failed: () => historyFailed.value,
-  retry: refresh, retryNotBefore: cregisDepositApi.listRetryNotBefore, repeatMs: 30_000,
+  failed: () => historyFailed.value && historyReadAllowed(),
+  retry: refreshHistory, retryNotBefore: cregisDepositApi.listRetryNotBefore, repeatMs: 30_000,
 });
 
 const closesIn = computed(() => {
