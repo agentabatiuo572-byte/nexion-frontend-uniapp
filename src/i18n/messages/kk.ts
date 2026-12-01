@@ -1327,7 +1327,7 @@ export const kk: Messages = {
       feedPool: "Сыйақы қоры",
       noEmissions: "Әзірге босату жоқ",
       batchNo: "Партия нөмірі",
-      statusDelayed: "Босату кешіктірілді",
+      statusDelayed: "Босату кешігуде",
       boostCta: "Стейкингке өту",
     },
     holdingsLabel: "МЕНІҢ ОРЫНДАРЫМ",
@@ -3203,7 +3203,7 @@ export const kk: Messages = {
   },
   ui: {
     refreshFailed: "Жаңарту сәтсіз аяқталды. Кейінірек қайталап көріңіз.",
-    loadMoreFailed: "Тағы жүктеу сәтсіз аяқталды. Кейінірек қайталап көріңіз.",
+    loadMoreFailed: "Тағы жүктелмеді. Кейінірек қайталап көріңіз.",
     loading: "Жүктелуде…",
     networkDisconnected: "Желі байланысы үзілді.",
     confirm: "Растау",

@@ -1,8 +1,11 @@
 <template>
   <view class="promotion promotion-main" :class="{'promotion-main--result':order?.paymentStatus==='PAID'}">
     <view v-if="!auth.isAuthenticated" class="promotion-flat"><text class="promotion-title">{{ p.signIn }}</text><PromotionAction class="promotion-action primary" role="button" tabindex="0" @click="signIn"><text>{{ p.signIn }}</text></PromotionAction></view>
-    <!-- The original order's data is refused and no receipt confirms a payment (R4): the result in place, support as the next step (03 §3.4). -->
-    <view v-else-if="!confirmedPaidReceipt && originalReadDenied" class="promotion-flat promotion-denied"><NxResultHead tone="warning" icon="alert" :title="orderDenialMessage" /><NxButton class="promotion-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view>
+    <!-- The original order's data is refused and no receipt confirms a payment (R4): the page has nothing else to show, so the
+         refused result sits in the middle with the page's one 重新加载 (03 §3.4, §3.5.2), as on the order list and detail. A
+         cooldown adds no note: the grey reload is described by the result (PLAN R4′, 03 §3.1). -->
+    <EmptyState v-else-if="!confirmedPaidReceipt && originalReadDenied" kind="recoverable-error" page title-id="promotion-denied-result"
+      :title="orderDenialMessage" :cta-label="t.ui.reload" :cta-busy="deniedReloadBusy" :cta-disabled="deniedReloadCooling" @cta="reloadDeniedOrder" />
     <view v-else-if="!confirmedPaidReceipt && (loading || reopenPaidOnEntry)" class="promotion-flat" role="status" aria-live="polite"><text>{{ p.loading }}</text></view>
     <!-- The result's exits (查看设备, and 再买一台 via resultBuyAgain) sit in the page's bottom bar (checkout.vue #pageFixed, 04 §4.0). -->
     <CheckoutResult ref="resultView" v-else-if="resultOrderNo" :order-no="resultOrderNo" payment-confirmed :state="shownResultState" :delivery="originalReadDenied ? undefined : orders.getById(resultOrderNo)?.deviceDelivery" :product-name="originalReadDenied ? undefined : items.map(selectedItemName).join(' · ')" :product-image="!originalReadDenied && items[0] ? getProduct(items[0].productNo)?.imageUrl : undefined" :product-images="originalReadDenied ? undefined : resultImages" :amount="originalReadDenied ? receiptResultAmount?.value : resultExactAmount ?? resultAmount?.value ?? receiptResultAmount?.value" :currency="originalReadDenied ? receiptResultAmount?.currency : resultAmount?.currency ?? receiptResultAmount?.currency" :amount-precision="resultExactAmount || originalReadDenied ? 'full' : undefined" :saved="originalReadDenied ? undefined : bundleDiscount" :order-denied="originalReadDenied" :voucher-settled="originalReadDenied && confirmedPaidReceipt?.paymentMethod === 'VOUCHER'" :error="originalReadDenied ? orderDataDeniedMessage : resultError" @devices="viewDevices" @support="contactResultSupport" @order="viewOrder" />
@@ -141,7 +144,7 @@
       <text v-if="!footer&&inventoryNotice" class="promotion-notice" role="status" data-testid="checkout-inventory-notice">{{ inventoryNotice }}</text>
       <view v-if="!footer&&displayQuote?.warnings.length" class="promotion-notice"><text v-for="(warning,index) in displayQuote.warnings" :key="index" class="promotion-copy">{{ localized(warning,locale.code) }}</text></view>
     </template>
-    <slot v-if="order?.paymentStatus!=='PAID'" name="review-footer" />
+    <slot v-if="order?.paymentStatus!=='PAID'&&(confirmedPaidReceipt||!originalReadDenied)" name="review-footer" />
     <!-- In-flow clearance for the host's bottom tray (04 §4.0), so the last line scrolls to 16 above it: the tray's own
          height + 38, whatever its rows (a long language wraps the button under the price). With the measured height the
          spacer takes it as is; without it, a lone button 48 + 22 + 16, a one-row tray 64 + 22 + 16, and an invisible copy
@@ -176,8 +179,7 @@ import PromotionAction from '@/components/promotion/promotion-action.vue';
 import NxSheet from '@/components/ui/nx-sheet.vue';
 import CheckoutPaymentSheet from '@/components/checkout/CheckoutPaymentSheet.vue';
 import CheckoutResult from '@/components/checkout/CheckoutResult.vue';
-import NxButton from '@/components/ui/nx-button.vue';
-import NxResultHead from '@/components/ui/nx-result-head.vue';
+import EmptyState from '@/components/empty-state.vue';
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
 import { computed,inject,ref,shallowRef,watch,onMounted,onBeforeUnmount } from 'vue';
 import { capacityOrderLine, capacityRecoveryNotice, checkoutCapacityUnreadableTargetKey, checkoutKeepResumeKey, describeCapacityOriginal, type CheckoutCapacityRecovery, type CheckoutKeepResume } from '@/components/checkout/checkout-keep-resume';
@@ -1372,10 +1374,9 @@ onBeforeUnmount(()=>{hide();alive=false;stopReleaseWatch();if(timer)clearInterva
 <style src="./promotion.css"></style>
 
 <style scoped>
-/* Refused original order without a receipt (R4): the result head centred where the checkout would be, support link under it. */
-.promotion-denied { display: flex; flex-direction: column; align-items: center; padding-top: 32px; text-align: center; }
-.promotion-denied__link { margin-top: 16px; }
 .promotion-main { padding-bottom:140px; }
+/* The whole-page refused result has no tray below it: no tray foot, so it centres between the header and the screen bottom. */
+.promotion-main:has(> .nx-empty--page) { padding-bottom:0; }
 /* The purchase result fills the screen itself (CheckoutResult), so the wrapper adds no height or foot of its own. */
 .promotion-main--result { box-sizing:border-box; }
 /* Original purchase state: title in the main ink, order line and note in the description role (01 §1.1.1 pairing 2, 10.1); no query button (03 §3.5.2). */

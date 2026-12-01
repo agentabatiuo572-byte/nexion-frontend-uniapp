@@ -1327,7 +1327,7 @@ export const ru: Messages = {
       feedPool: "Пул наград",
       noEmissions: "Разблокировок пока нет",
       batchNo: "Номер партии",
-      statusDelayed: "Разблокировка задерживается",
+      statusDelayed: "Задерживается",
       boostCta: "В стейкинг",
     },
     holdingsLabel: "ВАШИ МЕСТА",
