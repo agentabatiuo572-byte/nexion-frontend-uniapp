@@ -1,16 +1,18 @@
 import { uiLocale } from "@/i18n";
-const routeBadgeNames: Record<string, readonly [string, string]> = {
-  ROYALTY_BOOST: ['团队成长徽章', 'teamGrowthBadge'],
-  STREAK_BADGE: ['连续签到徽章', 'checkInStreakBadge'],
-  STAKING_APY: ['质押活动入口', 'stakingActivityEntry'],
-  GENESIS_ALLOWLIST: ['Genesis 资格入口', 'genesisEligibilityEntry'],
+// The server seeds these names in Chinese (nx_streak_power_up.power_up_name) and the console cannot edit them,
+// so a seeded code with its seeded effect always shows the locale name.
+const seededPowerUpNames: Record<string, readonly [effectType: string, copyKey: string]> = {
+  ROYALTY_BOOST: ['ROUTE_BADGE', 'teamGrowthBadge'],
+  STREAK_BADGE: ['ROUTE_BADGE', 'checkInStreakBadge'],
+  STAKING_APY: ['ROUTE_BADGE', 'stakingActivityEntry'],
+  GENESIS_ALLOWLIST: ['ROUTE_BADGE', 'genesisEligibilityEntry'],
+  CHECKIN_BOOST: ['CHECKIN_MULTIPLIER', 'checkInBoost'],
 };
 
 export function powerUpNameText(code: string, effectType: string, publishedName: string, copy: Readonly<Record<string, string>>): string {
-  const known = Object.prototype.hasOwnProperty.call(routeBadgeNames, code) ? routeBadgeNames[code] : undefined;
-  // These published badges/entries differ from the prototype's financial boosts.
-  // A renamed/custom publication or another effect keeps its own name.
-  return effectType === 'ROUTE_BADGE' && known?.[0] === publishedName ? copy[known[1]] || publishedName : publishedName;
+  const known = Object.prototype.hasOwnProperty.call(seededPowerUpNames, code) ? seededPowerUpNames[code] : undefined;
+  // Another effect under a seeded code keeps its published name.
+  return known?.[0] === effectType ? copy[known[1]] || publishedName : publishedName;
 }
 
 export function powerUpEffectText(effectType: string, rawValue: string | number, locale: string): string {
