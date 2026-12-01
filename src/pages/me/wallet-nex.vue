@@ -418,16 +418,16 @@ const breakdownHintStyle: CSSProperties = { marginTop: "2px", fontSize: "var(--u
 const breakdownValueStyle: CSSProperties = { fontSize: "var(--ui-type-inline-figure)", lineHeight: "var(--ui-type-inline-figure-lh)", fontWeight: 500, color: "var(--v5-ink)" };
 // 所在区块已去卡,tile 直接坐在页面底上:原 surface-2 与页面底同色不可辨,改 L1 surface。
 const useTileStyle: CSSProperties = { boxShadow: "var(--nx-glass-edge)", padding: "12px", borderRadius: "var(--nx-glass-radius)", background: "var(--nx-glass-fill)" };
-// 01 §1.2: text at 14px and below is at most 500.
+// Use tiles are entries with a title and a sub line: list title 500 and list subtitle (10.1), the roles' own sizes per width.
 const useTileLabelStyle: CSSProperties = {
   marginTop: "8px",
   fontFamily: "var(--font-v5)",
   fontWeight: 500,
-  fontSize: "13px",
-  letterSpacing: "-0.008em",
+  fontSize: "var(--ui-type-list-title)",
+  lineHeight: "var(--ui-type-list-title-lh)",
   color: "var(--v5-ink)",
 };
-const useTileSubStyle: CSSProperties = { marginTop: "2px", fontSize: "12px", color: "var(--v5-ink-3)", lineHeight: 1.4 };
+const useTileSubStyle: CSSProperties = { marginTop: "2px", fontSize: "var(--ui-type-list-subtitle)", lineHeight: "var(--ui-type-list-subtitle-lh)", color: "var(--v5-ink-3)" };
 // De-carded activity — header + hairline row group on the page floor.
 const activityWrapStyle: CSSProperties = { marginTop: "var(--ui-space-section-gap)" };
 // Title to content 12px; the link drops to its own right-aligned line when both do not fit (03 §3.9).
@@ -454,27 +454,32 @@ function activityRowStyle(i: number): CSSProperties {
     borderBottom: i < activity.value.length - 1 ? "1px solid var(--v5-border)" : "none",
   };
 }
-const activityLabelStyle: CSSProperties = { fontFamily: "var(--font-v5)", fontSize: "var(--ui-type-list-subtitle)", color: "var(--v5-ink)" };
+// Activity rows are content rows (10.1): the label is the list title at 500, the time under it the list subtitle.
+const activityLabelStyle: CSSProperties = { fontFamily: "var(--font-v5)", fontSize: "var(--ui-type-list-title)", lineHeight: "var(--ui-type-list-title-lh)", fontWeight: 500, color: "var(--v5-ink)" };
 const activityTimeStyle: CSSProperties = {
   marginTop: "2px",
   fontFamily: "var(--font-v5)",
   fontVariantNumeric: "tabular-nums",
-  fontSize: "12px",
+  fontSize: "var(--ui-type-list-subtitle)",
+  lineHeight: "var(--ui-type-list-subtitle-lh)",
   color: "var(--v5-ink-3)",
 };
 // A list amount (01 §1.2): General Sans figures with tabular-nums, at most 500 at 14px and below; the row's key figure in brand
 // (01 §1.1.1 #4, counted per row in a list card).
+// Sized as the row's title (10.1 list title); ≈ USD under it is the auxiliary figure 12/16 (10.1 辅助数值／右侧摘要).
 const activityNexStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontVariantNumeric: "tabular-nums",
-  fontSize: "13px",
+  fontSize: "var(--ui-type-list-title)",
+  lineHeight: "var(--ui-type-list-title-lh)",
   fontWeight: 500,
   color: "var(--v5-brand)",
 };
 const activityUsdStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontVariantNumeric: "tabular-nums",
-  fontSize: "12px",
+  fontSize: "var(--ui-type-meta)",
+  lineHeight: "var(--ui-type-meta-lh)",
   color: "var(--v5-ink-3)",
 };
 

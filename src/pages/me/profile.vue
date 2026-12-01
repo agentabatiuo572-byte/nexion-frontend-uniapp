@@ -25,12 +25,13 @@
               <image v-if="avatarUrl" :src="avatarUrl" mode="aspectFill" style="width: 64px; height: 64px" />
               <text v-else class="nx-avatar-letter" :style="avatarTextStyle">{{ initial }}</text>
             </view>
-            <!-- The shared round S button (03 §3.1): a 32px badge on the avatar's corner inside a 44px target (01 §1.3). It is disabled
+            <!-- The shared round S button in brand glass (03 §3.1 卡片内次操作; 保存 stays the screen's one primary): a 32px badge on the
+                 avatar's corner inside a 44px target (01 §1.3). It is disabled
                  while a write cannot start (refused, or no confirmed profile yet), with the reason under the nickname. -->
             <NxButton
               class="profile-avatar-regen"
               :class="{ 'profile-avatar-regen--locked': avatarLocked && !avatarWriteDisabled }"
-              variant="primary"
+              variant="brand"
               size="small"
               round
               :label="t.profile.avatarRegenerate"
@@ -78,7 +79,7 @@
                next step; changing the nickname and the avatar wait until a read is allowed again (03 §3.1, §3.4). -->
           <view v-if="profileEditDenied" class="profile-denied">
             <svg class="profile-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
-            <text id="profile-denied-reason" class="profile-denied__title" role="status" tabindex="-1">{{ t.rewards.readDenied }}</text>
+            <text id="profile-denied-reason" class="profile-denied__title" role="status" tabindex="-1">{{ t.rewards.readDeniedShort }}</text>
             <NxButton class="profile-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
           </view>
           <!-- No confirmed profile to write over yet, or its read failed: why the nickname and avatar wait, in the hint's place

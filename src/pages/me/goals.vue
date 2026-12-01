@@ -32,7 +32,9 @@
       </view>
 
       <view v-if="remoteApiEnabled && !editorDisplayReady" class="mx-4" :style="emptyStateStyle" role="status" :aria-busy="goalsStore.status !== 'error'">
-        <text>{{ goalReadMessage }}</text>
+        <text>{{ goalsStore.readDenied === 'unknown' ? t.rewards.readDeniedShort : goalReadMessage }}</text>
+        <!-- After a refusal the next step is 联系客服 (03 §3.4 无权限), the shared muted text link (03 §3.9). -->
+        <NxButton v-if="goalsStore.readDenied" class="goal-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
         <!-- The read blocks the editor and 保存目标, so its reload stays in place (03 §3.5.2) as the shared text button 重新加载
              (03 §3.1, 10.2 13/18 500): busy while it reads; inside the 429 window dimmed with the reason under it (PLAN R5). -->
         <NxButton v-if="goalsStore.status === 'error' || goalsReloading" class="goal-reload" variant="text" size="small" :label="t.ui.reload" :busy="goalsReloading" :disabled="goalsReloadCooling" :aria-describedby="goalsReloadCooling && !goalsReloading ? 'goal-reload-note' : undefined" @click="reloadGoals" />
@@ -131,7 +133,7 @@
 
 <script setup lang="ts">
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
-import { navReset } from "@/lib/route";
+import { navReset, navTo } from "@/lib/route";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
@@ -583,7 +585,8 @@ const recHeaderStyle: CSSProperties = {
   fontSize: "12px",
   lineHeight: "16px",
   letterSpacing: "normal",
-  color: "var(--v5-brand)",
+  // A field label, not an action or a selection: auxiliary ink (01 §1.1.1 rule 4).
+  color: "var(--v5-ink-3)",
 };
 const recPathStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
@@ -751,5 +754,6 @@ const emptyStateStyle: CSSProperties = {
 /* The shared text button keeps its 44px target; it sits centred under the centred read result, as the page result does
    (03 §3.4), with the cooldown reason under it. */
 .goal-reload.goal-reload { display: flex; width: fit-content; margin: 8px auto 0; }
+.goal-support.goal-support { display: flex; width: fit-content; margin: 8px auto 0; }
 .goal-reload-note { display: block; margin-top: 4px; text-align: center; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 </style>

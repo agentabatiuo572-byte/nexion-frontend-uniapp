@@ -39,7 +39,7 @@
          icon, the line, 联系客服 ›. A temporary failure without a snapshot stays unknown and recovers on its own. -->
     <view v-if="remoteApiEnabled && app.remoteAssignmentDenied" class="earn-history-result" role="status" tabindex="-1" data-task-history-result>
       <svg class="earn-history-result__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
-      <text class="earn-history-result__text">{{ t.rewards.readDenied }}</text>
+      <text class="earn-history-result__text">{{ t.rewards.readDeniedShort }}</text>
       <NxButton class="earn-history-result__support" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
     </view>
     <view v-else-if="remoteApiEnabled && app.remoteAssignmentStatus === 'error' && !app.remoteAssignmentHasSnapshot" class="pb-4" style="min-height:44px;color:var(--v5-ink-3)"><text>—</text></view>

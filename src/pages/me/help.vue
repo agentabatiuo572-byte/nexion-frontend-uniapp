@@ -194,7 +194,7 @@ async function loadMoreFaqs() {
   const nextPage = faqPageNum.value + 1;
   const path = supportFaqPagePath(serverLanguage(requestedLanguage), undefined, "Help Center", nextPage, FAQ_PAGE_SIZE);
   if (Date.now() < (apiClient.readCooldownUntil?.(path) ?? 0)) {
-    toast.error(t.value.empty.errorDesc);
+    toast.error(t.value.help.loadMoreFailed);
     return;
   }
   faqLoadError.value = false;
@@ -215,7 +215,7 @@ async function loadMoreFaqs() {
       }
       faqLoadError.value = true;
       faqAppendFailed.value = true;
-      toast.error(t.value.empty.errorDesc);
+      toast.error(t.value.help.loadMoreFailed);
     }
   } finally {
     if (requestGeneration === faqRequestGeneration && remoteAccountScope.isCurrent(requestScope)) faqLoading.value = false;

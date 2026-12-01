@@ -7,7 +7,8 @@
     <AuthProviderGrid v-if="labels.length || providersLoading" :providers="labels" :linked="linkedLabels" :placeholders="providersLoading ? providerCount : 0"
       :busy="!!flow || submitting || providersDisabled" :preserve-appearance="providersDisabled && !flow && !submitting && !providerUnavailableReason && !linkedUnknown"
       :unavailable-reason="providerUnavailableReason || (linkedUnknown ? t.thirdParty.linkedLoading : undefined)" @select="start" />
-    <text v-if="linkedUnknown || linkedDenied" class="oauth-copy">{{ providerUnavailableReason || t.thirdParty.linkedLoading }}</text>
+    <!-- Why the tiles are dimmed, under them (03 §3.1 禁用 + 原因), including a reason the page passes in. -->
+    <text v-if="linkedUnknown || providerUnavailableReason" class="oauth-copy">{{ providerUnavailableReason || t.thirdParty.linkedLoading }}</text>
     <component :is="sheet && intent === 'LINK' ? NxSheet : 'view'" v-if="flow && !linkedDenied" :open="!!flow" :title="t.thirdParty.linkTitle" :class="sheet ? 'oauth-panel-sheet' : 'oauth-panel'"
       :close-locked-by="submitting ? 'oauth-panel-status' : undefined" aria-live="polite" @close="cancelFromUser">
       <!-- The panel's status line. While submitting it says why 取消 and the sheet's close wait (03 §3.1: the reason may sit in
@@ -149,7 +150,8 @@ useAutoRecovery({
 const linkedReadBlocksLinking = computed(() => linkedFailed.value && (linked.value === null || !linkedRetryable.value));
 const providerUnavailableReason = computed(() => {
   const denied = linkedDenied.value;
-  if (denied === "unknown") return t.value.rewards.readDenied;
+  // Linking lives on the security page, which carries 联系客服 once at its top: the unknown refusal does not repeat it.
+  if (denied === "unknown") return t.value.rewards.readDeniedShort;
   if (denied === "unavailable") return t.value.bankBinding.regionUnavailable;
   if (denied) return t.value.geoPolicy[denied];
   return props.unavailableReason ?? (linkedReadBlocksLinking.value ? t.value.wallet.syncFailedTitle : undefined);

@@ -4,7 +4,7 @@
       <SubPageHeader design back="/pages/me/me" :title="t.learning.centerTitle" />
       <view v-if="loading && !overview && !error" class="learning-state" role="status"><text>{{ t.learning.centerLoading }}</text></view>
       <!-- Inside a 429 window 重新加载 is dimmed with the reason under it (03 §3.5.2, PLAN R5). -->
-      <EmptyState v-else-if="error && !overview" kind="recoverable-error" page title-id="courses-result" :title="errorText" :cta-label="t.ui.reload" :cta-busy="loading" :cta-disabled="coursesCooling" :cta-note="coursesCooling ? t.ui.refreshFailed : undefined" @cta="retryCourses" />
+      <EmptyState v-else-if="error && !overview" kind="recoverable-error" page :title="errorText" :cta-label="t.ui.reload" :cta-busy="loading" :cta-disabled="coursesCooling" :cta-note="coursesCooling ? t.ui.refreshFailed : undefined" @cta="retryCourses" />
       <view v-if="!overview && !error" class="learning-summary">
         <view class="learning-summary__line"><text class="learning-summary__progress">{{ fmt(pageCopy.progress, {done:'—',total:'—'}) }}</text><view class="learning-summary__earned"><text>{{ pageCopy.earned }}</text><text class="learning-reward">— UVT</text></view></view>
         <view class="course-list__heading"><text class="course-list__title">{{ pageCopy.allCourses }}</text><text class="course-list__count">—</text></view>

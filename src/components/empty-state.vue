@@ -46,6 +46,8 @@
     </view>
     <!-- Why the button is disabled, one auxiliary line under it (03 §3.1 禁用). -->
     <text v-if="ctaLabel && ctaNote" :id="noteId" class="nx-empty__cta-note">{{ ctaNote }}</text>
+    <!-- The result's own next step when it has no CTA, e.g. 联系客服 after a refusal (03 §3.4 无权限). -->
+    <slot />
   </view>
 </template>
 

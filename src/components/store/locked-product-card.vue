@@ -185,7 +185,7 @@ watch(foregroundReadAllowed, allowed => {
 async function handleNotify() {
   if (notifyBusy.value || notificationStatus.value === "loading") return;
   if (notificationStatus.value !== "ready") {
-    toast.error(t.value.authOtp.errorServiceUnavailable);
+    toast.error(t.value.store.lockedNotifyFailed);
     return;
   }
   const scope = captureAccountScope();
@@ -205,13 +205,13 @@ async function handleNotify() {
       serverSubscribed.value = nextSubscribed;
       if (nextSubscribed) toast.success(fmt(t.value.store.notifyToast, { name: (props.product.name) }));
     } else {
-      toast.error(t.value.authOtp.errorServiceUnavailable);
+      toast.error(t.value.store.lockedNotifyFailed);
     }
   } catch {
     if (!requestIsCurrent(scope, epoch, accountKey, productNo)) return;
     // A failed request is not a subscription. Keep the CTA available for a
     // retry and avoid claiming success from stale UI state.
-    toast.error(t.value.authOtp.errorServiceUnavailable);
+    toast.error(t.value.store.lockedNotifyFailed);
   } finally {
     if (requestIsCurrent(scope, epoch, accountKey, productNo)) notifyBusy.value = false;
   }

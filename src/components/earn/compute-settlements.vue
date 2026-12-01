@@ -20,7 +20,7 @@
     <!-- A refused list is a result in place with its next step (R4; as 最近充值's refused bank rows): icon, one line, 联系客服 ›. -->
     <view v-if="listDenied" class="compute-settlements__result" role="status" tabindex="-1" data-settlements-result>
       <svg class="compute-settlements__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
-      <text class="compute-settlements__result-text">{{ t.rewards.readDenied }}</text>
+      <text class="compute-settlements__result-text">{{ t.rewards.readDeniedShort }}</text>
       <NxButton class="compute-settlements__support" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
     </view>
     <text v-else-if="(error || listStatus === 'unavailable') && listStatus !== 'ready' && !batches.length" class="block">—</text>
@@ -50,7 +50,7 @@
     <!-- A detail that does not recover on its own is a result in place, not an alert (03 §3.4); a refusal adds its next step (R4). -->
     <view v-else-if="detailOpen && !detail && detailError" class="compute-settlements__result" role="status">
       <svg class="compute-settlements__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
-      <text class="compute-settlements__result-text">{{ detailDenied ? t.rewards.readDenied : copy.unavailable }}</text>
+      <text class="compute-settlements__result-text">{{ detailDenied ? t.rewards.readDeniedShort : copy.unavailable }}</text>
       <NxButton v-if="detailDenied" class="compute-settlements__support" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
     </view>
     <view v-if="detailOpen && detail" class="compute-settlements__detail">
