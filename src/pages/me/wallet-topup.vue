@@ -174,7 +174,7 @@ const topupReturn = useTopupReturn();
 const { sessionReady, trialTopupId, orderFunded, trialFunded, purchaseFunded, returningToTrial, backToOrder } = topupReturn;
 // #ifdef APP-PLUS
 onUnload(() => {
-  if (!topupReturn.forwarding()) clearTrialTopup(app.accountKey, trialTopupId.value);
+  if (!topupReturn.forwarding() && !topupReturn.trialFundingDenied.value) clearTrialTopup(app.accountKey, trialTopupId.value);
 });
 // #endif
 function openBank() {

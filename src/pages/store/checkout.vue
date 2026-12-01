@@ -30,7 +30,7 @@
       <view v-else-if="remoteTradeinRecoveryError && !settledResultReplay" class="checkout-recovery-state nx-empty--page" role="status">
         <text>{{ tradeinRecoveryText }}</text>
       </view>
-      <CheckoutResult ref="storeResult" v-else-if="remoteApiEnabled && settledResultReplay && (!receiptWriteFailure || activeSession)" :order-no="orderId" payment-confirmed :state="checkoutResultState" :delivery="checkoutResultReadDenied ? undefined : completedOrder?.deviceDelivery" :inventory-fallback-device-id="!checkoutResultReadDenied && completedOrder?.status === 'inventory' ? completedOrder.deviceId : undefined" :product-name="checkoutResultReadDenied ? undefined : completedOrder?.productName" :product-image="checkoutResultReadDenied ? undefined : completedOrder?.imageUrl" :amount="checkoutResultAmount" :currency="checkoutResultCurrency" :amount-precision="checkoutResultReadDenied ? 'full' : undefined" :order-denied="checkoutResultReadDenied" :voucher-settled="checkoutResultReadDenied && verifiedCheckoutPayment?.receipt.paymentMethod === 'VOUCHER'" :error="checkoutResultDenialMessage" @devices="viewPurchasedDevices" @support="contactResultSupport" @order="goTrack" />
+      <CheckoutResult ref="storeResult" v-else-if="remoteApiEnabled && settledResultReplay && (!receiptWriteFailure || activeSession)" :order-no="orderId" :payment-confirmed="checkoutResultPaymentConfirmed" :state="checkoutResultState" :delivery="checkoutResultReadDenied ? undefined : completedOrder?.deviceDelivery" :inventory-fallback-device-id="!checkoutResultReadDenied && completedOrder?.status === 'inventory' ? completedOrder.deviceId : undefined" :product-name="checkoutResultReadDenied ? undefined : completedOrder?.productName" :product-image="checkoutResultReadDenied ? undefined : completedOrder?.imageUrl" :amount="checkoutResultAmount" :currency="checkoutResultCurrency" :amount-precision="checkoutResultReadDenied ? 'full' : undefined" :order-denied="checkoutResultReadDenied" :voucher-settled="checkoutResultReadDenied && verifiedCheckoutPayment?.receipt.paymentMethod === 'VOUCHER'" :error="checkoutResultDenialMessage" @devices="viewPurchasedDevices" @support="contactResultSupport" @order="goTrack" />
       <view v-else-if="catalogStatus === 'loading' && !trialOriginal && !trialReadDenialMessage" class="text-center" style="padding: var(--v5-space-5)">
         <text class="block" style="font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3); margin-bottom: var(--v5-space-3)">{{ t.store.catalogLoadingTitle }}</text>
       </view>
@@ -58,7 +58,7 @@
           </view>
         </view>
       </view>
-      <EmptyState v-else-if="trialQuoteScreenUnavailable" kind="recoverable-error" page :title="trialReadDenialMessage || purchaseCopy.coLoadFailed" :cta-label="t.ui.reload" :cta-busy="trialPermissionReading || freeTrial.authorityStatus === 'loading'" @cta="reloadTrialCheckout" />
+      <EmptyState v-else-if="trialQuoteScreenUnavailable" kind="recoverable-error" page :title="trialReadDenialMessage || purchaseCopy.coLoadFailed" :cta-label="t.ui.reload" :cta-disabled="trialReloadCooling" :cta-busy="trialPermissionReading || freeTrial.authorityStatus === 'loading'" @cta="reloadTrialCheckout" />
 
       <!-- Product not found -->
       <view v-else-if="!product && !trialOriginal" class="text-center" style="padding: var(--v5-space-5)">
@@ -116,15 +116,15 @@
                 <view class="checkout-voucher-choices" role="radiogroup" :aria-label="t.promotion.voucher" :aria-describedby="voucherLockedByOrder ? 'checkout-voucher-lock' : undefined">
                   <!-- Single-select rows (03 §3.5): the checked row is the one tab stop; arrows move to the other choice and select it; Space/Enter select.
                        Written out (no v-for) so the radio-group keyboard gate sees both members. -->
-                  <view class="checkout-voucher-choice" role="radio" data-automatic="true" :aria-checked="voucherAutomatic === true" :aria-disabled="!canChangeVoucher()" :tabindex="canChangeVoucher() && voucherAutomatic === true ? 0 : -1" @click="canChangeVoucher() && selectAutomaticVoucher(true)"
-                    @keydown.space.stop.prevent="canChangeVoucher() && selectAutomaticVoucher(true)" @keydown.enter.stop.prevent="canChangeVoucher() && selectAutomaticVoucher(true)"
+                  <view class="checkout-voucher-choice" role="radio" data-automatic="true" :aria-checked="voucherAutomatic === true" :aria-disabled="!canChangeVoucher(true)" :tabindex="canChangeVoucher(true) && voucherAutomatic === true ? 0 : -1" @click="selectAutomaticVoucher(true)"
+                    @keydown.space.stop.prevent="selectAutomaticVoucher(true)" @keydown.enter.stop.prevent="selectAutomaticVoucher(true)"
                     @keydown.down.stop.prevent="moveVoucherChoice(true)" @keydown.right.stop.prevent="moveVoucherChoice(true)" @keydown.up.stop.prevent="moveVoucherChoice(true)" @keydown.left.stop.prevent="moveVoucherChoice(true)">
                     <view class="checkout-voucher-choice__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z" /><path d="M9 9h.01" /><path d="m15 9-6 6" /><path d="M15 15h.01" /></svg></view>
                     <text class="checkout-voucher-choice__label">{{ reviewCopy.automaticVoucher }}</text>
                     <view class="checkout-voucher-radio" :class="{ 'checkout-voucher-radio--on': voucherAutomatic === true }" aria-hidden="true" />
                   </view>
-                  <view class="checkout-voucher-choice" role="radio" data-automatic="false" :aria-checked="voucherAutomatic === false" :aria-disabled="!canChangeVoucher()" :tabindex="canChangeVoucher() && voucherAutomatic === false ? 0 : -1" @click="canChangeVoucher() && selectAutomaticVoucher(false)"
-                    @keydown.space.stop.prevent="canChangeVoucher() && selectAutomaticVoucher(false)" @keydown.enter.stop.prevent="canChangeVoucher() && selectAutomaticVoucher(false)"
+                  <view class="checkout-voucher-choice" role="radio" data-automatic="false" :aria-checked="voucherAutomatic === false" :aria-disabled="!canChangeVoucher(false)" :tabindex="canChangeVoucher(false) && voucherAutomatic === false ? 0 : -1" @click="selectAutomaticVoucher(false)"
+                    @keydown.space.stop.prevent="selectAutomaticVoucher(false)" @keydown.enter.stop.prevent="selectAutomaticVoucher(false)"
                     @keydown.down.stop.prevent="moveVoucherChoice(false)" @keydown.right.stop.prevent="moveVoucherChoice(false)" @keydown.up.stop.prevent="moveVoucherChoice(false)" @keydown.left.stop.prevent="moveVoucherChoice(false)">
                     <view class="checkout-voucher-choice__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z" /><path d="m9.5 14.5 5-5" /><path d="m9.5 9.5 5 5" /></svg></view>
                     <text class="checkout-voucher-choice__label">{{ t.promotion.noVoucher }}</text>
@@ -440,7 +440,7 @@ import { apiRuntimeConfig, deviceE3Api, orderApi, purchaseEligibilityApi, remote
 import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal } from "@/api/errors";
 import { executeSelectedPurchase } from "@/lib/selected-purchase-payment";
 import { executePaymentWithPassword } from "@/lib/authorized-payment";
-import { discoverOrderPayment, hasTradeinPurchaseIntent, pendingOrderPayment, markTradeinPurchaseExpired, onPurchaseRecordReleased, prepareTradeinPaymentRecovery, originalPurchaseReadDenied, recoverOriginalPurchaseRead, readTrialPurchasePayment, refreshPendingPayments, refusedPurchasePayment, resumeTrialPurchasePayment, showTerminalTrialPurchasePayment, trialExternalCreatePending, type PurchasePaymentReadDenial, unfinishedOrderPayment, usePurchasePayment } from "@/store/purchase-payment";
+import { discoverOrderPayment, hasTradeinPurchaseIntent, pendingOrderPayment, markTradeinPurchaseExpired, onPurchaseRecordReleased, prepareTradeinPaymentRecovery, originalPurchaseReadDenied, recoverOriginalPurchaseRead, recoverTrialPurchaseCommandRead, readTrialPurchasePayment, refreshPendingPayments, refusedPurchasePayment, resumeTrialPurchasePayment, showTerminalTrialPurchasePayment, trialExternalCreatePending, trialPurchaseCommandDenial, type PurchasePaymentReadDenial, unfinishedOrderPayment, usePurchasePayment } from "@/store/purchase-payment";
 import { paidOrderReceipt } from "@/api/order-api";
 import { isCanonicalPaidOrder } from "@/api/order-readback";
 import { parseTrialConvertReceipt, trialPriceChanged as trialPriceRefused, type TrialAuthorityState, type TrialConversionQuote, type TrialOriginalPurchase, type TrialPurchaseOption } from "@/api/trial-api";
@@ -1238,10 +1238,12 @@ const originalTrialReadDenial = computed(() => {
   const paymentNo = trialOriginalPaymentNo.value;
   return paymentNo ? originalPurchaseReadDenied("TRIAL_CONVERT", paymentNo) : undefined;
 });
+const trialCommandReadDenial = computed(() => trialPurchaseCommandDenial(freeTrial.authorityClaimNo, productId.value));
 const checkoutTrialDenial = shallowRef<PurchasePaymentReadDenial | null>(null);
 const trialSourceDenial = computed(() => {
   if (freeTrial.stateAccess.status === "denied") return freeTrial.stateAccess.cause;
   if (originalTrialReadDenial.value) return originalTrialReadDenial.value;
+  if (trialCommandReadDenial.value) return trialCommandReadDenial.value.cause;
   const denied = checkoutTrialDenial.value;
   if (denied?.accountKey === app.accountKey && denied.claimNo === freeTrial.authorityClaimNo) return denied.cause;
   const access = trialOptions.current.access;
@@ -1599,6 +1601,12 @@ const trialQuoteScreenUnavailable = computed(() => ((trialRoute.value && !!trial
   && (!!trialReadDenialMessage.value || !(trialRoute.value && (pendingTrialPurchase.value || legacyTrialResume.value)))
   && (!!trialReadDenialMessage.value || trialReviewStatus.value !== "legacy" || trialQuoteIncomplete.value
     || (freeTrial.authorityStatus !== "ready" && !(freeTrial.authorityStatus === "loading" && freeTrial.authorityServerState !== null))));
+const trialReloadRetryNotBefore = computed(() => {
+  void nowTick.value;
+  return Math.max(freeTrial.stateRetryNotBefore(), multiTrialCheckout.value ? trialOptions.retryNotBefore() : 0);
+});
+const trialReloadCooling = computed(() => trialQuoteScreenUnavailable.value && !trialSourceDenial.value
+  && Date.now() < trialReloadRetryNotBefore.value);
 // Why an ordinary checkout waits on the trial state, for the page and its tray only (what may be paid stays trialQuoteUnavailable):
 // a start or cancel still being confirmed, a read under way with no failure behind it (as trial.vue), else a failed read.
 const trialWaitReason = computed(() => trialReadDenialMessage.value ? "failed" : freeTrial.authorityResultUnknown ? "confirming"
@@ -1663,9 +1671,11 @@ const VOUCHER_PREFERENCE_KEY = 'nexgrid-checkout-voucher-preference-v1';
 const voucherAutomatic = ref(true);
 const voucherSelecting = ref(false);
 const pendingAutomaticVoucher = shallowRef<CheckoutRouteScope | null>(null);
-const voucherAuthorityRequired = computed(() => remoteApiEnabled && !promotionRoute.value && !trialCheckoutSource.value
-  && !trialConversionMode.value && !hasOriginalCheckout.value && voucherAutomatic.value);
-const voucherPurchaseBlocked = computed(() => !!pendingAutomaticVoucher.value || voucherAuthorityRequired.value && voucher.remoteStatus !== "ready");
+const voucherChoiceRelevant = computed(() => remoteApiEnabled && !promotionRoute.value && !trialCheckoutSource.value
+  && !trialConversionMode.value && !hasOriginalCheckout.value);
+const voucherAuthorityRequired = computed(() => voucherChoiceRelevant.value && voucherAutomatic.value);
+const voucherPurchaseBlocked = computed(() => !!pendingAutomaticVoucher.value && !voucher.remoteDenial
+  || voucherAuthorityRequired.value && voucher.remoteStatus !== "ready");
 const voucherAmountUnknown = computed(() => voucherAuthorityRequired.value && !voucher.catalogLoadedAt);
 const voucherAmountFromLastRead = computed(() => voucherAuthorityRequired.value && !voucherAmountUnknown.value
   && voucher.remoteStatus === "error" && !voucher.remoteDenial);
@@ -1676,8 +1686,9 @@ const voucherCooling = computed(() => {
   void nowTick.value;
   return Date.now() < voucher.retryNotBefore();
 });
-const voucherChoiceWaitReason = computed(() => voucherCooling.value ? "rate-limited"
-  : pendingAutomaticVoucher.value ? voucher.remoteDenial ? "denied" : "awaiting-vouchers" : null);
+const voucherAutomaticDenial = computed(() => voucherChoiceRelevant.value ? voucher.remoteDenial : undefined);
+const voucherChoiceWaitReason = computed(() => voucherAutomaticDenial.value ? "denied"
+  : voucherCooling.value ? "rate-limited" : pendingAutomaticVoucher.value ? "awaiting-vouchers" : null);
 function toggleVoucherDetails() {
   if (!multiTrialCheckout.value) voucherDetailsOpen.value = !voucherDetailsOpen.value;
 }
@@ -1685,13 +1696,13 @@ watch([()=>app.accountKey,()=>app.accountBindingEpoch,productId],()=>{
   try { voucherAutomatic.value=readAccountRow<Record<string,boolean>>(VOUCHER_PREFERENCE_KEY,app.accountKey,true)?.[productId.value]!==false; }
   catch { voucherAutomatic.value=false; }
 },{immediate:true});
-function canChangeVoucher():boolean {
+function canChangeVoucher(automatic: boolean): boolean {
   if (trialConversionMode.value) return false;
+  if (voucherAutomaticDenial.value ? automatic : voucherCooling.value || pendingAutomaticVoucher.value) return false;
   return pageAlive&&pageVisible&&quantityReady.value&&checkoutRouteInitialized&&!activeCheckoutLoad
     &&!promotionRoute.value&&!!product.value&&!purchaseUnavailable.value
     &&(step.value==='select-payment'||step.value==='confirm')
     &&!voucherSelecting.value&&!quantitySwitching.value&&!confirming&&!purchaseConfirmationOpen&&dialogsOpen===0
-    &&!voucherCooling.value&&!pendingAutomaticVoucher.value
     &&!remoteTradeinRecoveryRequired.value&&!activeSession.value&&!resumeSessionId&&!orderId.value
     &&!remoteOrderFailure.value&&!receiptWriteFailure.value&&!createdCheckoutOrder.value&&!pendingCheckoutCreate.value;
 }
@@ -1711,10 +1722,12 @@ function finishAutomaticVoucherSelection() {
   try { saveVoucherPreference(scope, true); }
   catch { toast.warn(t.value.store.coRecoverOriginalOrder); }
 }
-defineExpose({ keepRecoveryOperation, keepRecoveryProduct, keepResumeAllowed, openKeepResume,
-  voucherChoiceWaitReason, voucherAmountFromLastRead, voucherAmountUnknown });
 async function selectAutomaticVoucher(enabled:boolean):Promise<void> {
-  if(!canChangeVoucher())return;
+  if (!canChangeVoucher(enabled)) return;
+  if (!enabled && !voucherAutomatic.value && pendingAutomaticVoucher.value) {
+    pendingAutomaticVoucher.value = null;
+    return;
+  }
   const scope=captureCheckoutRoute();voucherSelecting.value=true;
   try {
     if(await resumeServerOrder(scope)||!isCurrentCheckoutRoute(scope))return;
@@ -1724,7 +1737,7 @@ async function selectAutomaticVoucher(enabled:boolean):Promise<void> {
     }
     if (enabled && remoteApiEnabled) {
       if (!await voucher.readBackRemote(() => isCurrentCheckoutRoute(scope))) {
-        if (isCurrentCheckoutRoute(scope) && !voucherAutomatic.value && voucher.remoteStatus === "error" && !voucher.remoteDenial) {
+        if (isCurrentCheckoutRoute(scope) && !voucherAutomatic.value && voucher.remoteStatus === "error") {
           pendingAutomaticVoucher.value = scope;
         }
         if (isCurrentCheckoutRoute(scope) && voucherWaitNote.value) toast.warn(voucherWaitNote.value);
@@ -1801,7 +1814,15 @@ const tradeinCommandAccess = shallowRef<{ key: string; access: PaymentAccess } |
 const tradeinReview = shallowRef<{ key: string; quote: CanonicalTradeinQuote } | null>(null);
 const tradeinInputChanged = ref(false);
 const tradeinLayerDenial = shallowRef<PurchasePaymentReadDenial | null>(null);
+const tradeinReviewRefusal = shallowRef<{ key: string; reason: string } | null>(null);
+defineExpose({ keepRecoveryOperation, keepRecoveryProduct, keepResumeAllowed, openKeepResume,
+  voucherChoiceWaitReason, voucherAutomaticDenial, voucherAmountFromLastRead, voucherAmountUnknown,
+  trialReloadRetryNotBefore, trialReloadCooling, tradeinReviewRefusal });
 const tradeinQuotePath = "/api/app/trade-in/quote";
+function tradeinReviewRefusalReason(cause: unknown) {
+  if (isApiRefusal(cause, 409, "TRADEIN_SOURCE_NOT_ACTIVE_OR_NOT_OWNED", "TRADEIN_DISABLED")
+      || isApiRefusal(cause, 403, "TRADEIN_ELIGIBILITY_NOT_MET")) return asApiError(cause).message;
+}
 const tradeinReadDenial = computed(() => {
   const access = [tradeinCommandAccess.value?.access, remotePurchaseEligibilityAccess.value, tradeinQuoteAccess.value?.access]
     .find(value => value?.status === "denied");
@@ -1815,6 +1836,7 @@ watch([() => app.accountBindingEpoch, productId, () => apiRuntimeConfig.environm
   tradeinReview.value = null;
   tradeinInputChanged.value = false;
   tradeinLayerDenial.value = null;
+  tradeinReviewRefusal.value = null;
 }, { flush: "sync" });
 
 function readTradeinQuoteAccess(source: number, target: string): PaymentAccess {
@@ -1843,8 +1865,9 @@ async function readCheckoutTradeinQuote(scope: CheckoutRouteScope, reviewed: Can
     return fresh;
   } catch (cause) {
     if (applies()) {
-      const failure = paymentReadFailure(cause, tradeinQuotePath, "POST");
-      setAccess(previous.status === "denied" && failure.status !== "denied" ? previous : failure,
+      const refusal = tradeinReviewRefusalReason(cause);
+      const failure: PaymentAccess = refusal ? { status: "changed" } : paymentReadFailure(cause, tradeinQuotePath, "POST");
+      setAccess(!refusal && previous.status === "denied" && failure.status !== "denied" ? previous : failure,
         failure.status === "limited" ? failure.retryNotBefore : 0);
     }
     throw cause;
@@ -2167,7 +2190,7 @@ const { imageSrc: checkoutImage, imageError: checkoutImageError } = useProductIm
 const voucherDetailsOpen = ref(false);
 /** Arrow keys on the voucher choices: two choices, so any arrow selects the other one; focus follows the choice that ends up checked (03 §3.5). */
 async function moveVoucherChoice(automatic: boolean) {
-  if (!canChangeVoucher()) return;
+  if (!canChangeVoucher(!automatic)) return;
   // uni-app hands handlers a normalized target: find the radio through the focused element's group.
   const group = (document.activeElement as HTMLElement | null)?.closest('[role="radiogroup"]');
   await selectAutomaticVoucher(!automatic);
@@ -2247,14 +2270,20 @@ const verifiedCheckoutTradein = computed(() => {
     && purchase.receipt.orderNo === orderId.value ? purchase.receipt : null;
 });
 const checkoutResultReadDenied = computed(() => settledResultReplay.value && Boolean(checkoutResultReadDenial.value || orders.remoteListDenied));
+const paidTradeinOrderReadDenied = computed(() => !!verifiedCheckoutTradein.value && checkoutResultReadDenied.value);
+const checkoutResultPaymentConfirmed = computed(() => !checkoutResultReadDenied.value
+  || !!(verifiedCheckoutPayment.value || verifiedCheckoutTradein.value || verifiedCheckoutCapacity.value));
 const checkoutResultDenialMessage = computed(() => checkoutResultReadDenied.value
   ? geoPolicyUserMessage(checkoutResultReadDenial.value || orders.remoteListDenial, t.value.geoPolicy) || flowCopy.value.orderDataDenied : undefined);
 const checkoutResultAmount = computed(() => {
   const receipt = verifiedCheckoutPayment.value?.receipt;
-  if (!checkoutResultReadDenied.value && completedOrder.value) return completedOrder.value.paidTotal ?? completedOrder.value.total;
-  if (receipt) return receipt.paymentMethod === "WALLET" ? receipt.amountUsdt : receipt.paidTotalUsdt ?? receipt.amountUsdt;
   const replacement = verifiedCheckoutTradein.value ?? verifiedCheckoutCapacity.value?.receipt;
-  if (replacement) return replacement.paymentMethod ? replacement.paidTotalUsdt : replacement.walletDebitUsdt;
+  if (!checkoutResultReadDenied.value && completedOrder.value) {
+    if (completedOrder.value.paidTotal !== undefined) return completedOrder.value.paidTotal;
+    if (!replacement?.paymentMethod) return completedOrder.value.total;
+  }
+  if (receipt) return receipt.paymentMethod === "WALLET" ? receipt.amountUsdt : receipt.paidTotalUsdt ?? receipt.amountUsdt;
+  if (replacement) return replacement.paymentMethod ? replacement.paidTotalUsdt ?? null : replacement.walletDebitUsdt;
 });
 const checkoutResultCurrency = computed(() => ((!checkoutResultReadDenied.value ? completedOrder.value?.paymentMethod : undefined)
   ?? verifiedCheckoutPayment.value?.receipt.paymentMethod ?? verifiedCheckoutTradein.value?.paymentMethod
@@ -2940,7 +2969,7 @@ async function submitMultiTrialReview() {
     if (!fresh || !option || !claimNo || trialNeedsTopup.value) return;
     const current = () => routeCurrent() && !trialOriginalLocked.value && trialCheckout.authority?.claimNo === claimNo;
     const { productNo, productName, imageUrl, productType } = option;
-    const walletOnly = trialWalletOnly.value;
+    const walletOnly = fresh.amountUSD === 0 || trialWalletOnly.value;
     const confirmedAmountUSD = walletOnly && (fresh.amountUSD === 0 || trialDueBelowCent(fresh.amountUSD))
       ? Number(formatPlainAmount(fresh.amountUSD)) : confirmedCeiling;
     const readAccess = () => trialPaymentAccess(scope, claimNo);
@@ -2949,6 +2978,7 @@ async function submitMultiTrialReview() {
       if (access.status !== "ready") return access;
       const latest = trialReviewQuote.value;
       if (!current() || !latest || latest.quoteVersion !== fresh.quoteVersion
+          || (fresh.amountUSD === 0 && latest.amountUSD !== 0)
           || Number(formatPlainAmount(latest.amountUSD)) > confirmedAmountUSD) return { status: "changed" };
       return paymentAccessReady;
     };
@@ -3517,11 +3547,13 @@ function openClosedOriginal() {
   const showList = !orderNo || !originalOrderReadDenied.value && originalCheckoutClosed.value === 'missing';
   void navTo(showList ? '/pages/store/orders' : '/pages/store/order-detail?id=' + encodeURIComponent(orderNo));
 }
-function reviewChangedOrderAmount() {
+function reviewChangedOrderAmount(voucherAlreadyRead = false) {
   step.value = 'select-payment';
   toast.warn(t.value.store.coTotalQuoteChanged);
-  refreshVisibleCheckout(true, 'read-only');
-  void voucher.refreshRemote();
+  if (!voucherAlreadyRead) {
+    refreshVisibleCheckout(true, 'read-only');
+    void voucher.refreshRemote();
+  }
 }
 
 async function retryOriginalCheckout() {
@@ -3848,7 +3880,11 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
       if (readOnly && !remoteTradeinRecoveryError.value) throw new Error("PAYMENT_RESULT_UNRESOLVED");
       const sku = await refreshPurchaseEligibility(submissionScope, false, recoverDenied);
       if (!stillOwnsKey() || sku !== "eligible") throw new Error("TRADEIN_REVIEW_UNAVAILABLE");
-      const fresh = await readCheckoutTradeinQuote(submissionScope, reviewedQuote, stillOwnsKey, recoverDenied);
+      const fresh = await readCheckoutTradeinQuote(submissionScope, reviewedQuote, stillOwnsKey, recoverDenied).catch(cause => {
+        const reason = tradeinReviewRefusalReason(cause);
+        if (reason && stillOwnsKey()) tradeinReviewRefusal.value = { key, reason };
+        throw cause;
+      });
       if (!fresh || !stillOwnsKey()) throw new Error("TRADEIN_REVIEW_UNAVAILABLE");
       const needsReview = !sameTradeinTerms(reviewedQuote, fresh) || !!tradeinReview.value || readOnly;
       if (needsReview) {
@@ -4072,6 +4108,7 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope,
     return true;
   }
   remoteTradeinRecoveryRequired.value = true;
+  if (tradeinReviewRefusal.value?.key === key) return true;
   if (remoteTradeinRecoveryBusy.value || tradeinReadDenial.value && !recoverDenied) return true;
   remoteTradeinRecoveryBusy.value = true;
   try {
@@ -4370,7 +4407,7 @@ async function submitRemoteOrder(): Promise<void> {
         ? voucher.bestVoucherFor(p.id, pendingCreate.subtotal) : voucherMatch.value;
       if ((match?.def.id ?? null) !== requestedVoucherId || (match?.discountUSD ?? 0) !== voucherQuote.discount
         || (!pendingCreate && (ordinaryOrderAmount.value !== reviewedOrderAmount || !totalStillConfirmed(quotedTotal)))) {
-        reviewChangedOrderAmount();
+        reviewChangedOrderAmount(true);
         return;
       }
     }
@@ -4488,7 +4525,7 @@ async function submitRemoteOrder(): Promise<void> {
     confirmedCheckoutPayment.value = { receipt: paid, account: captureAccountScope(), productNo: p.id, paymentKey };
     if (orders.remoteListDenied) checkoutResultReadDenial.value = orders.remoteListDenial;
     remoteOrderFailure.value = null;
-    if (requestedVoucherId) void voucher.readBackRemote(scopeIsCurrent);
+    if (requestedVoucherId) void voucher.readBackAfterPayment();
     presentSettledPurchase(false);
     const settled = await orders.ensureRemoteOrder(created.orderNo, { fresh: true }).catch(() => undefined);
     if (!scopeIsCurrent()) return;
@@ -4676,7 +4713,7 @@ useAutoRecovery({
 });
 let releaseVoucherPermissionPull = () => {};
 async function recoverCheckoutVoucher() {
-  if (!(voucherAuthorityRequired.value || pendingAutomaticVoucher.value) || !voucher.remoteDenial || !isTopCheckoutPage()) return false;
+  if (!voucherAutomaticDenial.value || !isTopCheckoutPage()) return false;
   const recovered = await voucher.refreshRemote(true);
   if (recovered) finishAutomaticVoucherSelection();
   return recovered;
@@ -4684,7 +4721,7 @@ async function recoverCheckoutVoucher() {
 function registerCheckoutVoucherPermission() {
   releaseVoucherPermissionPull();
   releaseVoucherPermissionPull = registerPageRecovery({
-    failed: () => (voucherAuthorityRequired.value || !!pendingAutomaticVoucher.value) && !!voucher.remoteDenial,
+    failed: () => !!voucherAutomaticDenial.value,
     pending: () => false, retry: recoverCheckoutVoucher, quiet: () => false,
   });
 }
@@ -4712,16 +4749,21 @@ function registerCheckoutCommandPull() {
   releaseCheckoutCommandPull();
   releaseCheckoutCommandPull = registerPageRecovery({
     failed: () => !!(pendingCreateDenied.value || checkoutPaymentCommandDenial.value || verifiedCheckoutCapacity.value && orders.remoteListDenied
+      || paidTradeinOrderReadDenied.value
       || trialRoute.value && trialSourceDenial.value || tradeinReadDenial.value),
     pending: () => checkoutPaymentCommandReading.value,
     retry: async () => {
       if (pendingCreateDenied.value) await readPendingCheckoutCreate(true);
       if (checkoutPaymentCommandDenial.value) await recoverCheckoutPaymentCommand(true);
       if (orders.remoteListDenied) await verifiedCheckoutCapacity.value?.recoverDenied();
+      if (paidTradeinOrderReadDenied.value) {
+        checkoutPermissionPending = true;
+        await recoverDeniedCheckoutOrder();
+      }
       if (trialRoute.value && trialSourceDenial.value) await reloadTrialCheckout();
       if (tradeinReadDenial.value) await recoverDeniedTradein();
       return !pendingCreateDenied.value && !checkoutPaymentCommandDenial.value && !(verifiedCheckoutCapacity.value && orders.remoteListDenied)
-        && !(trialRoute.value && trialSourceDenial.value) && !tradeinReadDenial.value;
+        && !paidTradeinOrderReadDenied.value && !(trialRoute.value && trialSourceDenial.value) && !tradeinReadDenial.value;
     },
     quiet: () => false,
   });
@@ -4745,6 +4787,7 @@ useAutoRecovery({
 useAutoRecovery({
   failed: () => remoteApiEnabled && pageAlive && pageVisible && auth.isAuthenticated
     && !promotionRoute.value && remoteTradeinRecoveryError.value && !remoteTradeinRecoveryBusy.value && !tradeinReadDenial.value
+    && !tradeinReviewRefusal.value
     && !(verifiedCheckoutTradein.value && orders.remoteListDenied)
     && !serverOrderRecovery.value && !purchasePayment.state.open && !checkoutLeaving.value,
   retry: () => resumePendingRemoteTradein(captureCheckoutRoute(), { navigate: !verifiedCheckoutTradein.value, readOnly: true }),
@@ -4921,10 +4964,17 @@ async function refreshKnownCheckoutOrder(scope: CheckoutRouteScope, orderNo: str
 const trialPermissionReading = ref(false);
 let checkoutShown = false;
 async function reloadTrialCheckout() {
-  if (trialPermissionReading.value || !pageVisible || !foregroundReadAllowed()) return false;
+  if (trialPermissionReading.value || trialReloadCooling.value || !pageVisible || !foregroundReadAllowed()) return false;
   const scope = captureCheckoutRoute();
   trialPermissionReading.value = true;
   try {
+    const original = trialCommandReadDenial.value;
+    if (original) {
+      const current = () => isCurrentCheckoutRoute(scope) && foregroundReadAllowed()
+        && freeTrial.authorityClaimNo === original.claimNo;
+      if (!await recoverTrialPurchaseCommandRead(scope.accountKey, original.commandKey, original.claimNo, scope.productNo, current)) return false;
+      if (checkoutTrialDenial.value?.commandKey === original.commandKey) checkoutTrialDenial.value = null;
+    }
     const denial = checkoutTrialDenial.value;
     if (denial?.recoverQuote) {
       if (!await denial.recoverQuote() || !isCurrentCheckoutRoute(scope)) return false;
@@ -4963,11 +5013,9 @@ function showCheckout() {
   registerCheckoutVoucherPermission();
   registerCheckoutCommandPull();
   if (!checkoutPermissionPending) recoverCheckoutCommands();
-  if (voucherAuthorityRequired.value) {
-    if (voucher.remoteDenial) void recoverCheckoutVoucher();
-    else void voucher.refreshRemote();
-  }
-  if (checkoutPermissionPending || orders.remoteListDenied && verifiedCheckoutCapacity.value) {
+  if (voucherAutomaticDenial.value) void recoverCheckoutVoucher();
+  else if (voucherAuthorityRequired.value) void voucher.refreshRemote();
+  if (checkoutPermissionPending || orders.remoteListDenied && verifiedCheckoutCapacity.value || returning && paidTradeinOrderReadDenied.value) {
     checkoutPermissionPending = true;
     void nextTick(recoverDeniedCheckoutOrder);
   }

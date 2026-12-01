@@ -47,7 +47,7 @@
                  From the claim request to its read-back the tapped 领取 shows the shared busy spinner at a locked width (03 §3.1);
                  the other cards' 领取 keep their normal look, and onClaim's single in-flight guard stops a second request. -->
             <view class="vcs-cta">
-              <NxButton :disabled="voucher.isClaimed(v.id) && voucherTargetStatus(v) === 'unavailable'" :aria-describedby="voucherTargetStatus(v) === 'unavailable' ? `vcs-target-${v.id}` : undefined" :variant="voucher.isClaimed(v.id) ? 'text' : 'brand'" size="medium" :label="voucher.isClaimed(v.id) ? t.voucher.useCta : t.voucher.claimCta" :icon="voucher.isClaimed(v.id) ? 'arrow-right' : undefined" :busy="voucher.claimingVoucherId === v.id" @click="voucher.isClaimed(v.id) ? onUse(v) : onClaim(v)" />
+              <NxButton :disabled="voucher.isClaimed(v.id) ? voucherTargetStatus(v) === 'unavailable' : claimReadBlocked" :aria-describedby="voucherTargetStatus(v) === 'unavailable' ? `vcs-target-${v.id}` : undefined" :variant="voucher.isClaimed(v.id) ? 'text' : 'brand'" size="medium" :label="voucher.isClaimed(v.id) ? t.voucher.useCta : t.voucher.claimCta" :icon="voucher.isClaimed(v.id) ? 'arrow-right' : undefined" :busy="voucher.claimingVoucherId === v.id" @click="voucher.isClaimed(v.id) ? onUse(v) : onClaim(v)" />
             </view>
           </view>
         </view>
@@ -82,6 +82,10 @@ import NxIcon from "@/components/ui/nx-icon.vue";
 const sheet = useVoucherClaimSheet();
 const voucher = useVoucher();
 const t = useT();
+const claimReadBlocked = computed(() => remoteApiEnabled && (voucher.remoteStatus !== "ready" || !!voucher.remoteDenial));
+const claimReadStatus = computed(() => voucher.remoteStatus);
+const claimReadError = computed(() => voucher.remoteError);
+defineExpose({ claimReadBlocked, claimReadStatus, claimReadError, claimRetryNotBefore: voucher.retryNotBefore });
 watch(() => voucher.remoteDenial, denial => {
   if (denial && sheet.open) sheet.hide();
 }, { immediate: true, flush: 'sync' });
@@ -130,7 +134,7 @@ function hide() {
 }
 async function onClaim(v: VoucherDef) {
   if (remoteApiEnabled) {
-    if (voucher.claimingVoucherId !== null) return;
+    if (claimReadBlocked.value || voucher.claimingVoucherId !== null) return;
     if (await voucher.claimRemote(v.id, sheet.surface)) toast.success(t.value.voucher.claimedToast);
     else toast.error(voucher.remoteStatus === 'ready' ? t.value.promotion.eventVoucherUnavailable : t.value.authOtp.errorServiceUnavailable);
     return;

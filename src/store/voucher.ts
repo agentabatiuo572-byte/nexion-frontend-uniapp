@@ -4,7 +4,7 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
-import { ref, shallowRef, computed, onScopeDispose } from "vue";
+import { ref, shallowRef, computed, onScopeDispose, watch } from "vue";
 import { apiClient, apiRuntimeClientOrigin, apiRuntimeConfig, remoteApiEnabled, voucherApi } from "@/api/runtime";
 import { ApiError } from "@/api/errors";
 import type { CanonicalVoucher, VoucherSnapshot } from "@/api/voucher-api";
@@ -100,6 +100,8 @@ export const useVoucher = defineStore("voucher", () => {
   const environmentCurrent = () => apiRuntimeConfig.environment === apiRuntimeClientOrigin.environment
     && apiRuntimeConfig.baseUrl === apiRuntimeClientOrigin.baseUrl;
   let readInFlight: { generation: number; promise: Promise<boolean> } | null = null;
+  let paidReadPending = false;
+  let paidReadTimer: ReturnType<typeof setTimeout> | undefined;
   /**
    * 目录是否已到货。mock 档目录是同步字面量,恒为 true;remote 档要等 refreshRemote 落地。
    * 🔴 存在的意义:空目录有**两种**含义 —— 「还没拉回来」与「拉回来了确实没有可领券」。
@@ -202,6 +204,37 @@ export const useVoucher = defineStore("voucher", () => {
     return current() && await refreshRemote() && current();
   }
 
+  function clearPaidRead() {
+    clearTimeout(paidReadTimer);
+    paidReadTimer = undefined;
+    paidReadPending = false;
+  }
+
+  function schedulePaidRead() {
+    if (!paidReadPending || paidReadTimer !== undefined || !foregroundReadAllowed()) return;
+    paidReadTimer = setTimeout(() => {
+      paidReadTimer = undefined;
+      if (Date.now() < retryNotBefore()) { schedulePaidRead(); return; }
+      clearPaidRead();
+      void refreshRemote();
+    }, Math.max(0, retryNotBefore() - Date.now()));
+  }
+  watch(foregroundReadAllowed, allowed => {
+    if (allowed) schedulePaidRead();
+    else { clearTimeout(paidReadTimer); paidReadTimer = undefined; }
+  });
+  onScopeDispose(clearPaidRead);
+
+  /** The voucher owner reads back redemption even if its paid checkout has closed. */
+  async function readBackAfterPayment() {
+    const request = remoteAccountEpoch.snapshot();
+    const authority = remoteAuthorityGeneration;
+    const current = () => environmentCurrent() && remoteAccountEpoch.isCurrent(request) && authority === remoteAuthorityGeneration;
+    if (await readBackRemote(current) || !current() || remoteDenial.value || Date.now() >= retryNotBefore()) return;
+    paidReadPending = true;
+    schedulePaidRead();
+  }
+
   async function readRemote(): Promise<boolean> {
     if (!remoteApiEnabled) return true;
     const request = remoteAccountEpoch.snapshot();
@@ -215,6 +248,7 @@ export const useVoucher = defineStore("voucher", () => {
     try {
       const snapshot = await voucherApi.state();
       if (!remoteRequestIsCurrent(request, runScope, generation)) return false;
+      clearPaidRead();
       remoteDenial.value = undefined;
       applyRemoteSnapshot(snapshot);
       saveTabSnapshot(snapshotWrite, "vouchers", presentationOffers.value.filter(offer => !presentationClaimable.value.some(item => item.id === offer.id) || voucherSupportsSurface(offer, "store")).map(offer => ({
@@ -224,7 +258,10 @@ export const useVoucher = defineStore("voucher", () => {
       return true;
     } catch (cause) {
       if (!remoteRequestIsCurrent(request, runScope, generation)) return false;
-      if (isReadAuthorizationDenial(cause)) remoteDenial.value = cause;
+      if (isReadAuthorizationDenial(cause)) {
+        remoteDenial.value = cause;
+        clearPaidRead();
+      }
       if (!isTransientReadFailure(cause)) { clearRemoteFacts(); invalidateTabSnapshots(["vouchers"], snapshotWrite); }
       // 拉取失败也算「等到头了」:再等下去只会把自动弹层无限期卡住,让位给下一个候选。
       catalogReady.value = true;
@@ -301,6 +338,7 @@ export const useVoucher = defineStore("voucher", () => {
   /** 账号切换重绑:装载该账号的券包账本。 */
   function bindAccount(rawAccountKey: string) {
     if (remoteApiEnabled) {
+      clearPaidRead();
       remoteAccountEpoch.bind(rawAccountKey);
       remoteDenial.value = undefined;
       claimingVoucherId.value = null;
@@ -313,6 +351,7 @@ export const useVoucher = defineStore("voucher", () => {
   }
   const unsubscribeCommerceRun = subscribeRuntimeRevision((_scope, reason) => {
     if (reason === "authority") {
+      clearPaidRead();
       remoteAuthorityGeneration += 1;
       remoteDenial.value = undefined;
     }
@@ -501,6 +540,7 @@ export const useVoucher = defineStore("voucher", () => {
     refreshRemote,
     retryRemoteRead,
     readBackRemote,
+    readBackAfterPayment,
     revalidateRemote,
     retryNotBefore,
     markPopupSeen,

@@ -389,6 +389,7 @@ let lastTrialNoticeStatus: ReturnType<typeof useFreeTrial>["status"] = "none";
 // #ifdef APP-PLUS
 let nativeTrialTopupRestored = false;
 let nativeTrialTopupReadPending = false;
+let nativeTrialTopupTriedBinding = "";
 // #endif
 
 function refreshVisibleResource(route: string) {
@@ -417,10 +418,12 @@ function runScheduledReads(route: string, reconnected = false) {
   if (route !== "pages/index/index") nativeTrialTopupRestored = true;
   if (!nativeTrialTopupRestored && !nativeTrialTopupReadPending && (resumed || reconnected)) {
     nativeTrialTopupReadPending = true;
+    const recoverDenied = nativeTrialTopupTriedBinding === binding;
+    nativeTrialTopupTriedBinding = binding;
     const accountKey = app.accountKey, accountEpoch = app.accountBindingEpoch;
     const current = () => !nativeTrialTopupRestored && app.accountKey === accountKey && app.accountBindingEpoch === accountEpoch
       && readCurrentRoute() === "pages/index/index" && foregroundReadAllowed();
-    void pendingTrialTopupHref(accountKey, current).then(href => {
+    void pendingTrialTopupHref(accountKey, current, recoverDenied).then(href => {
       if (!current()) return;
       nativeTrialTopupRestored = true;
       if (href) void navReplace(href);

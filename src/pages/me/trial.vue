@@ -862,9 +862,10 @@ watch(pageVisible, (visible, _, onCleanup) => {
   if (!visible) return;
   const unregisterPresenter = trialResults.registerPresenter(result => displayState.value?.claimNo === result.claimNo);
   const unregisterRefresh = registerActivePageRefresh(async () => {
-    if ((freeTrial.stateReadDenied || freeTrial.eligibilityReadDenied || originalPaymentDenied.value) && !await recoverTrialPermission()) return;
+    const stateWasDenied = freeTrial.stateReadDenied;
+    if ((stateWasDenied || freeTrial.eligibilityReadDenied || originalPaymentDenied.value) && !await recoverTrialPermission()) return;
     if (purchaseClaim.value) {
-      if (!freeTrial.lastReadFailed && !freeTrial.authorityIncomplete && !claimSheet.open) await freeTrial.refreshRemote();
+      if (!stateWasDenied && !freeTrial.lastReadFailed && !freeTrial.authorityIncomplete && !claimSheet.open) await freeTrial.refreshRemote();
       if (!purchaseConfirmation.value) await optionsRead.refresh();
     }
   }, "pages/me/trial");

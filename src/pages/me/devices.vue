@@ -301,7 +301,7 @@ import DeviceArt from "@/components/device-art.vue";
 import EmptyState from "@/components/empty-state.vue";
 import DeviceDeactivateSheet from "@/components/me/device-deactivate-sheet.vue";
 import TrialDeviceRow from "@/components/trial-device-row.vue";
-import { useTrialPresentation } from "@/composables/use-trial-presentation";
+import { useTrialPresentation, useTrialStatePermissionRecovery } from "@/composables/use-trial-presentation";
 import { useTrialPurchaseConfirmation } from "@/composables/use-trial-credit-option";
 import { trialExternalPaymentActive } from "@/store/purchase-payment";
 import { useDeviceDeactivation } from "@/composables/use-device-deactivation";
@@ -408,6 +408,8 @@ onUnmounted(() => { inventoryPageVisible.value = false; });
 const trialPurchaseConfirmation = useTrialPurchaseConfirmation();
 const trialConfirming = computed(() => !!trial.pendingCancel || trialPurchaseConfirmation.value);
 const trialPresentation = useTrialPresentation(undefined, { retainWhileConfirming: () => trialConfirming.value });
+const trialStateReadDenial = useTrialStatePermissionRecovery(() => inventoryPageVisible.value);
+defineExpose({ trialStateReadDenial });
 const trialCopy = useTrialFleetCopy();
 const cancelTrialBusy = ref(false);
 const trialCancelConflict = shallowRef<ReturnType<typeof useFreeTrial>["displayState"]>(null);
@@ -455,8 +457,9 @@ useAutoRecovery({
 });
 useAutoRecovery({
   active: () => !trialClaimSheet.open && !trialConfirming.value,
-  failed: () => remoteApiEnabled && trial.lastReadFailed && !trial.authorityResultUnknown,
+  failed: () => remoteApiEnabled && trial.lastReadFailed && !trial.stateReadDenied && !trial.authorityResultUnknown,
   retry: () => trial.refreshRemote(),
+  retryNotBefore: trial.stateRetryNotBefore,
   repeatMs: 30_000,
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
