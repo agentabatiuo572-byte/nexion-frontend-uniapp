@@ -722,6 +722,9 @@ const { retry: recoverStatus } = useAutoRecovery({
 </script>
 
 <style scoped>
+/* Focus lands on the page result after a refusal withdraws the preview; it is a result, not a control, so no ring (as
+   the shared non-control landings). */
+:global(#agent-application-result:focus) { outline: none; }
 .detail-page { color: var(--v5-ink); }
 .detail-loading { padding: var(--v5-space-8) var(--v5-space-4) 0; text-align: center; color: var(--v5-ink-3); }
 .detail-content { display: flex; flex-direction: column; padding-top: var(--v5-space-4); }

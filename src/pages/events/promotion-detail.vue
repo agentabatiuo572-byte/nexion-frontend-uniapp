@@ -728,6 +728,8 @@ useAutoRecovery({
 
 <style src="../../components/promotion/promotion.css"></style>
 <style scoped>
+/* Focus lands on the page result after a refusal withdraws terms or the poster; a result, not a control: no ring. */
+:global(#promotion-detail-result:focus) { outline: none; }
 .lp-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .lp-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 /* Theme strengths from the P-58 boards: ambient light and the stage floor. */
