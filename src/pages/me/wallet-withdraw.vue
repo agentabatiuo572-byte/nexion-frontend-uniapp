@@ -854,6 +854,7 @@ const eligibilityRetryNotBefore = ref(0);
 let refreshedConflictVersion = "";
 let remoteEligibilityEpoch = 0;
 let eligibilityInFlight: number | null = null;
+let eligibilityPreviewPending = false;
 
 // ── 地址管理入口 + 换址后 24h 冻结(RM01a ⑤)──────────────────────
 // 管理入口常开:在途单 / 频控拦截由地址管理页与 store 的**同一个**判据呈现
@@ -1349,6 +1350,7 @@ async function readRemoteEligibility(
 
   const epoch = ++remoteEligibilityEpoch;
   eligibilityInFlight = epoch;
+  eligibilityPreviewPending = false;
   const account = app.accountKey;
   const binding = app.accountBindingEpoch;
   const scope = captureRuntimeRevision();
@@ -1407,10 +1409,10 @@ watch([liveFeeDetailReady, quoteInputs, () => !!withdrawalPolicy.value && !withd
     shownQuoteInputs.value = shown && !!quote && !pendingAttempt.value ? inputs : null;
   }, { immediate: true });
 let eligibilityPermissionReadPending = false;
-watch([quoteInputs, boundAddress, maxWithdrawable, dailyFacts, eligibilityReadReady, eligibilityPageActive, withdrawalCommandBusy],
-  ([inputs, address, , , ready, active, busy], [previousInputs, previousAddress, , , , wasActive], onCleanup) => {
-    // Only a refresh of the same inputs can retain the last quote on screen.
-    const changed = address !== previousAddress || !previousInputs || inputs.some((input, index) => input !== previousInputs[index]);
+watch([quoteInputs, maxWithdrawable, dailyFacts, eligibilityReadReady, eligibilityPageActive, withdrawalCommandBusy],
+  ([inputs, max, daily, ready, active, busy], [previousInputs, previousMax, previousDaily, wasReady, wasActive], onCleanup) => {
+    // The displayed address owns the snapshot. The current binding gates dispatch and submission.
+    const changed = !previousInputs || inputs.some((input, index) => input !== previousInputs[index]);
     if (changed || !active) {
       remoteEligibilityEpoch += 1;
       eligibilityInFlight = null;
@@ -1418,6 +1420,9 @@ watch([quoteInputs, boundAddress, maxWithdrawable, dailyFacts, eligibilityReadRe
     if (changed) {
       remoteEligibility.value = null;
       remoteEligibilityFailed.value = Date.now() < eligibilityRetryNotBefore.value && !remoteEligibilityDenial.value;
+    }
+    if (changed || !active || (ready && !wasReady) || max !== previousMax || daily !== previousDaily) {
+      eligibilityPreviewPending = true;
     }
     if (active && !wasActive && remoteEligibilityDenial.value) eligibilityPermissionReadPending = true;
     if (!ready || busy) return;
@@ -1430,7 +1435,7 @@ watch([quoteInputs, boundAddress, maxWithdrawable, dailyFacts, eligibilityReadRe
     }
     eligibilityPermissionReadPending = false;
     // Recovery owns failed reads for unchanged quote inputs.
-    if (remoteEligibilityFailed.value) return;
+    if (!eligibilityPreviewPending || remoteEligibilityFailed.value) return;
     const timer = setTimeout(() => void readRemoteEligibility(), 250);
     onCleanup(() => clearTimeout(timer));
   }, { immediate: true });
