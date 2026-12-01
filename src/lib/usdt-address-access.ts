@@ -34,9 +34,16 @@ export const depositPolicyRetryNotBefore = () => apiClient.readCooldownUntil?.(P
 
 export function readDepositPolicy(recoverDenied = false): Promise<boolean> {
   const scope = depositScope();
-  if (!scope || !foregroundReadAllowed() || !protectedReadReady() || Date.now() < depositPolicyRetryNotBefore()
-    || depositPolicy().access.status === "denied" && !recoverDenied) return Promise.resolve(false);
+  if (!scope || !foregroundReadAllowed() || !protectedReadReady()) return Promise.resolve(false);
+  const previous = depositPolicy();
+  if (previous.access.status === "denied" && !recoverDenied) return Promise.resolve(false);
   if (policyRead?.scope === scope) return policyRead.request;
+  const retryNotBefore = depositPolicyRetryNotBefore();
+  if (Date.now() < retryNotBefore) {
+    if (previous.access.status !== "denied" && (previous.access.status !== "limited" || previous.access.retryNotBefore !== retryNotBefore))
+      policyState.value = { scope, access: { status: "limited", retryNotBefore }, rows: previous.rows };
+    return Promise.resolve(false);
+  }
   const request = cregisDepositApi.policy().then(rows => {
     if (depositScope() !== scope) return false;
     policyState.value = { scope, access: paymentAccessReady, rows };
