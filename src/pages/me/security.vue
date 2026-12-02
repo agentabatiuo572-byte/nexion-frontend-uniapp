@@ -245,7 +245,7 @@
     <!-- Wallet debt blocks deletion: top up is the way forward, support stays one tap away, cancel only closes. -->
     <NxNoticeDialog :open="deletionDebtOpen" :title="t.security.deleteAccountBlockedTitle" :body="fmt(t.security.deleteAccountBlockedByDebt, { usdt: formatAmount(-app.user.usdtBalance, 'full') })"
       :primary="t.security.deleteAccountTopUp" :secondary="t.ui.cancel" @primary="leaveForDebt('/pages/me/wallet-topup')" @secondary="deletionDebtOpen = false">
-      <view class="security-debt-support" role="link" tabindex="0" @click="leaveForDebt('/pages/support/chat?start=support')" @keydown.enter.prevent="leaveForDebt('/pages/support/chat?start=support')"><text>{{ t.help.contactSupport }}</text></view>
+      <NxButton class="security-debt-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="leaveForDebt('/pages/support/chat?start=support')" />
     </NxNoticeDialog>
     <CountryCodeSheet :open="showPhoneCountries" :model-value="'+' + phoneCountry" @select="selectPhoneCountry" @close="showPhoneCountries = false" />
   </AppChassis>
@@ -1918,9 +1918,8 @@ const dangerLabelStyle: CSSProperties = rowLabelStyle;
 .security-reason-ph { color:var(--v5-ink-4); }
 /* uni's textarea placeholder breaks anywhere; keep whole words (decision 8). */
 .security-reason-input :deep(.uni-textarea-placeholder) { word-break:normal; overflow-wrap:break-word; }
-.security-debt-support { display:flex; align-items:center; justify-content:center; min-height:44px; margin-top:8px; padding:0 12px; border-radius:var(--v5-radius-full); font:400 14px/20px var(--font-v5); color:var(--v5-ink-2); text-decoration:underline; text-underline-offset:3px; }
-.security-debt-support:active { opacity:.7; }
-.security-debt-support:focus-visible { outline:2px solid var(--v5-brand); outline-offset:2px; }
+/* 联系客服 opens the next layer: the shared text link with › (03 §3.1), as on orders and order detail; its 44px hit area sits where the old 44px row was. */
+.security-debt-support { display:flex; width:max-content; margin:21px auto 13px; }
 </style>
 
 <style scoped>

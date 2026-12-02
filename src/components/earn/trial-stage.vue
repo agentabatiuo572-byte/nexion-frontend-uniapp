@@ -87,7 +87,7 @@ function goBuy() { if (presentation.actionsReady.value) goDetails(); }
 .trial-stage__dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--v5-ink-4); }
 .trial-stage__dot.nx-online-dot { background: var(--v5-success); }
 .trial-stage__credit { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; margin-top: 10px; text-align: center; }
-.trial-stage__credit-label { font: 400 13px/18px var(--font-v5); color: var(--v5-ink-2); }
+.trial-stage__credit-label { font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); color: var(--v5-ink-2); }
 .trial-stage__credit-value { font: 500 30px/34px var(--font-metric); color: var(--v5-ink); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 /* Unit after a figure (01 §1.2): max(12px, .4em) (12px for the 30px credit and the 17px stats), 500, auxiliary. */
 .trial-stage__unit { font: 500 max(12px, .4em)/1 var(--font-v5); letter-spacing: 0; color: var(--v5-ink-3); }
