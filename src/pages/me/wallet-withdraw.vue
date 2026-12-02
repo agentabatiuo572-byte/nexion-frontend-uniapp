@@ -91,8 +91,8 @@
           </view>
           <view class="wd-k wd-min"><text v-if="balanceDisplayable">{{ minAmountLine }}</text><text v-else>—</text></view>
           <text v-if="(withdrawalFactsNeedsRetry || (!withdrawalQuoteRefreshing && !withdrawalActionsFresh))
-            && !(submitHintVisible && !submitting && submitDisabledReason === withdrawalReadStatusText)"
-            class="wd-line" role="status">{{ withdrawalReadStatusText }}</text>
+            && !(submitHintVisible && !submitting)"
+            class="wd-line" role="status">{{ withdrawalActionStatusText }}</text>
           <text v-if="balanceDisplayable && withdrawalRatioLine" class="wd-line">{{ withdrawalRatioLine }}</text>
           <text v-if="balanceDisplayable && withdrawalPolicySnapshot && displayLimitFacts.perWithdrawalMaximum < displayedMaxWithdrawable" class="wd-line">{{ perWithdrawalLimitText }}</text>
         </view>
@@ -590,9 +590,7 @@ const balanceDisplayable = computed(() => !remoteApiEnabled || (
 const quotaDisplayable = computed(() => balanceDisplayable.value
   && (!remoteApiEnabled || app.remoteWithdrawalListHasSnapshot));
 const withdrawalFactsDisplayable = computed(() => factsDisplayable(withdrawalFactsState.value));
-const withdrawalFactsFresh = computed(() => withdrawalFactsState.value === "ready");
 const withdrawalFactsRefreshing = computed(() => withdrawalFactsState.value === "refreshing");
-const withdrawalFactsStale = computed(() => withdrawalFactsState.value === "stale");
 const withdrawalFactsNeedsRetry = computed(() =>
   withdrawalFactsState.value === "stale"
   || withdrawalFactsState.value === "unavailable"
@@ -606,18 +604,9 @@ const withdrawalActionsFresh = computed(() => withdrawalFactsActionsFresh(
   withdrawalFactsState.value,
   dailyFactsState.value,
 ));
-function factsStatusText(state: FinancialFactState): string {
+const withdrawalActionStatusText = computed(() => {
   if (withdrawalPolicyError.value) return withdrawalPolicyError.value;
-  if (state === "loading" || state === "refreshing") return t.value.help.loadingMore;
-  if (state === "stale") return t.value.wallet.fundsStaleBody;
-  return t.value.walletV3.withdrawReadRetrying;
-}
-const withdrawalFactsStatusText = computed(() => factsStatusText(withdrawalFactsState.value));
-const dailyFactsStatusText = computed(() => factsStatusText(dailyFactsState.value));
-const withdrawalActionStatusText = computed(() => withdrawalFactsFresh.value ? dailyFactsStatusText.value : withdrawalFactsStatusText.value);
-const withdrawalReadStatusText = computed(() => {
-  const failed = [withdrawalFactsState.value, dailyFactsState.value].find(state => state === "unavailable" || state === "stale");
-  return failed ? factsStatusText(failed) : withdrawalActionStatusText.value;
+  return withdrawalFactsNeedsRetry.value ? t.value.walletV3.withdrawReadRetrying : t.value.help.loadingMore;
 });
 
 const withdrawalPageVisible = ref(false);
@@ -680,6 +669,8 @@ function invalidateWithdrawalFacts(): void {
   remoteEligibilityEpoch += 1;
   eligibilityInFlight = null;
   remoteEligibility.value = null;
+  shownQuote.value = null;
+  replacementQuote.value = null;
   remoteEligibilityFailed.value = false;
   remoteEligibilityDenial.value = null;
   eligibilityRetryNotBefore.value = 0;
@@ -991,9 +982,25 @@ const feeConfigUsable = computed(() => {
 // 骨架条:形状对齐真实明细行(标签窄、数值宽),非通用转圈。
 const feeSkeletonValueStyle = "width: 56px; height: 13px; border-radius: 4px; background: var(--v5-surface-3)";
 const submittingQuote = ref<WithdrawalQuote | null>(null);
-const activeQuote = computed(() => submittingQuote.value ?? (pendingAttempt.value
-  ? pendingAttempt.value.confirmedQuote
-  : remoteEligibility.value?.quote));
+const quoteInputs = computed(() => [amountNum.value, network.value, displayedAddress.value, offsetWithNex.value,
+  pendingAttempt.value?.key, app.accountKey, app.accountBindingEpoch, withdrawalPolicySnapshot.value?.policyVersion] as const);
+type ScopedQuote = { inputs: typeof quoteInputs.value; quote: WithdrawalQuote };
+const shownQuote = ref<ScopedQuote | null>(null);
+const replacementQuote = ref<ScopedQuote | null>(null);
+function quoteForCurrentInputs(snapshot: ScopedQuote | null): WithdrawalQuote | null {
+  return snapshot && quoteInputs.value.every((input, index) => input === snapshot.inputs[index]) ? snapshot.quote : null;
+}
+const liveQuote = computed(() => quoteForCurrentInputs(replacementQuote.value) ?? remoteEligibility.value?.quote);
+const quoteFactsCurrent = computed(() => withdrawalActionsFresh.value && payoutReadStatus.value === "ready");
+const retainedQuote = computed(() => quotaDisplayable.value && remoteSessionReady.value && !pendingAttempt.value
+  && !payout.remoteReadDenied && !withdrawalPolicyDenied.value && !remoteEligibilityDenial.value
+  && remoteEligibility.value?.route !== "reject" ? quoteForCurrentInputs(shownQuote.value) : null);
+const activeQuote = computed(() => {
+  if (submittingQuote.value) return submittingQuote.value;
+  if (pendingAttempt.value) return pendingAttempt.value.confirmedQuote;
+  if (quoteBlocked.value) return null;
+  return !quoteFactsCurrent.value || remoteEligibilityFailed.value ? retainedQuote.value : liveQuote.value;
+});
 function formatNetworkConfirmationFee(fee: string | number): string {
   return (Number(fee) === 0 ? "0" : "−" + formatTruncatedAmount(fee)) + "\u00A0USDT";
 }
@@ -1191,25 +1198,20 @@ function amountParts(text: string): [string, string] {
 // 风控提示按命中原因给业务话术(工程码不直出;空时退回通用文案;码表单源 lib/risk-reason-text)。
 // ── 🔴 小额免审快车道的**双向告知**(走查:能力在跑,但一个字都没告诉用户)──
 /** 小额线(后台 D5 可配,禁写死 —— 运营调了这里必须跟着变)。 */
-// Keep the server quote readable during background revalidation. An insufficient
-// net amount is still a quote, and the user can adjust the amount or offset.
-const quoteDisplayBlocked = computed(() =>
-  !pendingAttempt.value && amountNum.value > 0
-  && !withdrawalQuoteRefreshing.value
-  && disabledReasonFor(amountNum.value, eligibility.value, true) !== "",
-);
+// Revalidation can only keep a quote that passed the settled display gate for these inputs.
+const quoteBlocked = computed(() => {
+  if (pendingAttempt.value) return !withdrawalFactsDisplayable.value || !dailyFactsDisplayable.value;
+  if (!quoteFactsCurrent.value) return !retainedQuote.value;
+  return amountNum.value > 0 && (!!remoteEligibilityDenial.value
+    || disabledReasonFor(amountNum.value, eligibility.value, true) !== "");
+});
 const quoteRowsVisible = computed(() => !!activeQuote.value || remoteEligibilityFailed.value || !!pendingAttempt.value);
 const liveFeeDetailReady = computed(() => (pendingAttempt.value || NETWORKS.value.length > 0)
   && feeConfigUsable.value && amountNum.value > 0 && !quoteBlocked.value && quoteRowsVisible.value);
-// A policy refresh failure keeps only the detail the live gate showed for these same quote inputs (03 §3.4).
-const shownQuoteInputs = ref<readonly unknown[] | null>(null);
-const retainedFeeDetailReady = computed(() => !withdrawalPolicy.value && !!withdrawalPolicyError.value
-  && !!withdrawalPolicySnapshot.value && !pendingAttempt.value && !!remoteEligibility.value?.quote
-  && !!shownQuoteInputs.value && quoteInputs.value.every((input, index) => input === shownQuoteInputs.value?.[index]));
-const feeDetailReady = computed(() => retainedFeeDetailReady.value || liveFeeDetailReady.value);
-const quoteBlocked = computed(() =>
-  quoteDisplayBlocked.value || !withdrawalFactsDisplayable.value || !dailyFactsDisplayable.value,
-);
+const keepingShownQuote = computed(() => !quoteFactsCurrent.value && !!retainedQuote.value);
+const retainedFeeDetailReady = computed(() => keepingShownQuote.value
+  && (withdrawalFactsNeedsRetry.value || !!withdrawalPolicyError.value || payoutReadStatus.value === "error"));
+const feeDetailReady = computed(() => keepingShownQuote.value || liveFeeDetailReady.value);
 // One review notice under the amount: the risk route's, or the policy's compliance review before the route is read.
 const reviewNoticeVisible = computed(() => withdrawalRiskNotice.value || complianceHoldEnabled.value);
 const rejectNotice = computed(() => withdrawalRiskNotice.value && eligibility.value.route === "reject");
@@ -1267,7 +1269,7 @@ function disabledReasonFor(amount: number, decision: WithdrawalEligibility, forQ
   // 但提交必须明确说明通道关闭，不能伪装成费率拉取失败。
   if (!feeConfigUsable.value) return t.value.walletV3.submitReasonFeeConfigUnavailable;
   if (withdrawalPolicy.value?.withdrawalEnabled !== true) return t.value.walletV3.submitReasonWithdrawalClosed;
-  if (!forQuoteDisplay || !activeQuote.value || !displayedAddress.value) {
+  if (!forQuoteDisplay) {
     if (payoutReadStatus.value === "error") return payoutReadCopy.value.addressUnavailable;
     if (payoutReadStatus.value !== "ready") return payoutReadCopy.value.addressLoading;
   }
@@ -1405,6 +1407,8 @@ async function readRemoteEligibility(
         maxWithdrawable.value, dailyFacts.value, amountNum.value, policyVersion ?? "", offsetWithNex.value);
       if (!isCurrent()) return null;
       remoteEligibility.value = snapshot;
+      replacementQuote.value = null;
+      if (snapshot.route === "reject") shownQuote.value = null;
       remoteEligibilityFailed.value = false;
       remoteEligibilityDenial.value = null;
       eligibilityRetryNotBefore.value = 0;
@@ -1416,13 +1420,19 @@ async function readRemoteEligibility(
       }
       if (cause instanceof ApiError && !cause.sessionEndedReason && isReadAuthorizationDenial(cause)) {
         remoteEligibility.value = null;
+        shownQuote.value = null;
+        replacementQuote.value = null;
         remoteEligibilityFailed.value = false;
         remoteEligibilityDenial.value = cause;
         return null;
       }
       if (remoteEligibilityDenial.value) return null;
       remoteEligibilityFailed.value = true;
-      if (!isTransientReadFailure(cause)) remoteEligibility.value = null;
+      if (!isTransientReadFailure(cause)) {
+        remoteEligibility.value = null;
+        shownQuote.value = null;
+        replacementQuote.value = null;
+      }
       if (cause instanceof ApiError && cause.message === "WITHDRAWAL_POLICY_VERSION_CONFLICT") {
         // A changed version starts a new read. Do not keep reloading an unchanged policy.
         if (refreshedConflictVersion !== policyVersion) {
@@ -1440,16 +1450,6 @@ async function readRemoteEligibility(
   }
 }
 
-const quoteInputs = computed(() => [amountNum.value, network.value, displayedAddress.value, offsetWithNex.value,
-  pendingAttempt.value?.key, app.accountBindingEpoch, withdrawalPolicySnapshot.value?.policyVersion] as const);
-// Recorded only while the policy is current and settled: a re-read keeps any quote readable without vouching for it,
-// and a failed refresh must not reveal a quote the settled gate hid.
-watch([liveFeeDetailReady, quoteInputs, () => !!withdrawalPolicy.value && !withdrawalQuoteRefreshing.value,
-  () => remoteEligibility.value?.quote],
-  ([shown, inputs, policySettled, quote]) => {
-    if (!policySettled) return;
-    shownQuoteInputs.value = shown && !!quote && !pendingAttempt.value ? inputs : null;
-  }, { immediate: true });
 let eligibilityPermissionReadPending = false;
 watch([quoteInputs, maxWithdrawable, dailyFacts, eligibilityReadReady, eligibilityPageActive, withdrawalCommandBusy],
   ([inputs, max, daily, ready, active, busy], [previousInputs, previousMax, previousDaily, wasReady, wasActive], onCleanup) => {
@@ -1461,6 +1461,8 @@ watch([quoteInputs, maxWithdrawable, dailyFacts, eligibilityReadReady, eligibili
     }
     if (changed) {
       remoteEligibility.value = null;
+      shownQuote.value = null;
+      if (!quoteForCurrentInputs(replacementQuote.value)) replacementQuote.value = null;
       remoteEligibilityFailed.value = Date.now() < eligibilityRetryNotBefore.value && !remoteEligibilityDenial.value;
     }
     if (changed || !active || (ready && !wasReady) || max !== previousMax || daily !== previousDaily) {
@@ -1480,6 +1482,11 @@ watch([quoteInputs, maxWithdrawable, dailyFacts, eligibilityReadReady, eligibili
     if (!eligibilityPreviewPending || remoteEligibilityFailed.value) return;
     const timer = setTimeout(() => void readRemoteEligibility(), 250);
     onCleanup(() => clearTimeout(timer));
+  }, { immediate: true });
+watch([liveFeeDetailReady, quoteInputs, quoteFactsCurrent, liveQuote, remoteEligibilityFailed],
+  ([shown, inputs, current, quote, failed]) => {
+    if (!current || failed || pendingAttempt.value) return;
+    shownQuote.value = shown && quote ? { inputs, quote } : null;
   }, { immediate: true });
 useAutoRecovery({
   active: () => eligibilityReadReady() && !withdrawalCommandBusy.value,
@@ -1536,12 +1543,12 @@ async function handleSubmit() {
   };
   const ownsRequest = () => remoteSessionReady.value && app.accountKey === snap.account
     && app.accountBindingEpoch === snap.binding && isCurrentRuntimeRevision(scope);
-  let fresh: WithdrawalEligibility | null = null;
   let confirmedQuote = pending?.confirmedQuote;
 
   confirmingSubmit.value = true;
   try {
     if (!pending) {
+      let fresh: WithdrawalEligibility;
       submitting.value = true;
       try {
         const result = await readRemoteEligibility({ confirm: true });
@@ -1724,13 +1731,19 @@ async function handleSubmit() {
       case "quote-changed":
         if (ownsRequest() && !pendingAttempt.value) {
           if (pending) restoreWithdrawInputs(pending);
-          if (err instanceof WithdrawalQuoteChangedError && err.quote && err.policyVersion === snap.policyVersion
-            && network.value === snap.network && boundAddress.value === snap.address && fresh) {
+          remoteEligibility.value = null;
+          if (err instanceof WithdrawalQuoteChangedError && err.quote
+            && err.policyVersion === snap.policyVersion && err.policyVersion === withdrawalPolicySnapshot.value?.policyVersion
+            && network.value === snap.network && displayedAddress.value === snap.address
+            && amountNum.value === snap.amount && offsetWithNex.value === snap.offset && !remoteEligibilityDenial.value) {
+            // The 409 supplies pricing only. The normal eligibility read still owns permission to confirm.
             remoteEligibilityEpoch += 1;
-            remoteEligibility.value = { ...fresh, quote: err.quote, canSubmit: Number(err.quote.netReceive) > 0 };
+            replacementQuote.value = { inputs: quoteInputs.value, quote: err.quote };
             remoteEligibilityFailed.value = false;
+            eligibilityPreviewPending = true;
           } else {
-            remoteEligibility.value = null;
+            replacementQuote.value = null;
+            shownQuote.value = null;
             void readRemoteEligibility();
           }
         }
