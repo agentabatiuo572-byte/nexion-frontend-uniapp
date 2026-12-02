@@ -36,9 +36,9 @@
            auto-recovery keeps reading; a running read is one loading line. A refused save stays readable under either. -->
       <view v-if="step === 'unknown'" class="mx-4 nx-rebind-read-status" role="status" aria-live="polite" :aria-busy="remoteRefreshPending">
         <text v-if="networkPolicyStatus === 'ready' && !NETWORKS.length" class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ t.wallet.withdrawalChannelsClosed }}</text>
-        <EmptyState v-else-if="readFailureShown" kind="recoverable-error" page :title="payout.remoteReadDenied ? t.rewards.readDenied : t.pageLoad.unknown" :cta-label="t.ui.reload" :cta-busy="remoteRefreshPending" @cta="retryRemoteSnapshot" />
-        <text v-else class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ copy.addressLoading }}</text>
-        <text v-if="otpError" class="block nx-rebind-refusal" :style="errorTextStyle">{{ otpError }}</text>
+        <EmptyState v-else-if="readFailureShown" kind="recoverable-error" page :title="payout.remoteReadDenied ? t.rewards.readDenied : cooldownRefused ? t.addrRebind.cooldownActive : t.pageLoad.unknown" :cta-label="t.ui.reload" :cta-busy="remoteRefreshPending" @cta="retryRemoteSnapshot" />
+        <text v-else class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ cooldownRefused ? t.addrRebind.cooldownActive : copy.addressLoading }}</text>
+        <text v-if="otpError && !cooldownRefused" class="block nx-rebind-refusal" :style="errorTextStyle">{{ otpError }}</text>
       </view>
       <!-- ── 成功态 ── -->
       <view v-else-if="step === 'success'" class="mx-4 nx-step-in" :data-effective-at="currentEffectiveAt" :data-address-effective="addressEffective">
@@ -69,14 +69,15 @@
           inputmode="numeric"
           maxlength="6"
           :value="otpCode"
+          :disabled="!!pendingAddressSave"
           :placeholder="t.addrRebind.otpPlaceholder"
           :aria-label="t.addrRebind.otpPlaceholder"
           @input="onOtpInput"
         />
-        <view v-if="otpError"><text class="block" :style="errorTextStyle">{{ otpError }}</text></view>
+        <view v-if="otpFeedback"><text class="block" :style="errorTextStyle">{{ otpFeedback }}</text></view>
         <view class="flex items-center" style="margin-top: 10px; gap: 12px">
-          <view class="inline-flex items-center" :class="{ 'active:opacity-70': resendLeft <= 0 && !otpSending }" style="min-height: 44px" role="button" tabindex="0" :aria-disabled="resendLeft > 0 || otpSending ? 'true' : 'false'" @click="resendCode">
-            <view class="nx-rebind-resend-label" :style="{ color: resendLeft > 0 || otpSending ? 'var(--v5-ink-4)' : 'var(--v5-brand)' }">
+          <view class="inline-flex items-center" :class="{ 'active:opacity-70': !resendBlocked }" style="min-height: 44px" role="button" tabindex="0" :aria-disabled="resendBlocked ? 'true' : 'false'" @click="resendCode">
+            <view class="nx-rebind-resend-label" :style="{ color: resendBlocked ? 'var(--v5-ink-4)' : 'var(--v5-brand)' }">
               <view v-if="resendLeft > 0" class="flex items-center">
                 <text>{{ resendLabelParts[0] }}</text>
                 <text class="nx-rebind-resend-seconds" :style="{ width: `${resendDigits}ch` }">{{ resendLeft }}</text>
@@ -222,10 +223,10 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useTrayHeight } from "@/composables/use-tray-height";
 import { formatDisplayDateTime } from "@/lib/display-date";
-import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch, type CSSProperties } from "vue";
+import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type CSSProperties } from "vue";
 import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
 import { subscribeRuntimeRevision } from "@/api/order-api";
-import { asApiError } from "@/api/errors";
+import { ApiError, asApiError, isApiRefusal } from "@/api/errors";
 import { apiRuntimeConfig, payoutAddressServerEnabled, withdrawalApi } from "@/api/runtime";
 import type { WithdrawalPolicy } from "@/api/withdrawal-api";
 import AppChassis from "@/components/app-chassis.vue";
@@ -295,6 +296,9 @@ type Step = "base" | "form" | "otp" | "success";
 const explicitStep = ref<Step>("base");
 const mode = ref<"add" | "change">("add");
 const successIsChange = ref(false);
+type AddressSave = { input: Parameters<typeof payout.saveRemoteAddress>[0]; isChange: boolean };
+const pendingAddressSave = shallowRef<(AddressSave & { phase: "saving" | "checking" | "unconfirmed" }) | null>(null);
+const cooldownRefused = ref(false);
 const current = computed(() => payout.currentFor(network.value));
 const hasDisplayableAddress = computed(() => !!payout.displayCurrentFor(app.accountKey, network.value));
 const remoteReadStatus = computed(() => payout.readStatusFor(app.accountKey));
@@ -305,6 +309,7 @@ const historyDesc = computed(() => [...history.value].reverse());
 const historyOpen = ref(false);
 const step = computed<"unknown" | "view" | "form" | "otp" | "success">(() => {
   if (explicitStep.value === "success") return "success";
+  if (pendingAddressSave.value) return "otp";
   if (!addressReadReady.value || !networkAvailable.value) {
     return networkDisplayable.value && hasDisplayableAddress.value ? "view" : "unknown";
   }
@@ -314,7 +319,7 @@ const step = computed<"unknown" | "view" | "form" | "otp" | "success">(() => {
 });
 // base 态推导 mode:空槽 = add;显式进入更换 = change。
 function switchNetwork(id: ChainDepositChannel) {
-  if (network.value === id || !NETWORKS.value.some((nw) => nw.id === id)) return;
+  if (pendingAddressSave.value || network.value === id || !NETWORKS.value.some((nw) => nw.id === id)) return;
   invalidatePageCommand();
   network.value = id;
   explicitStep.value = "base";
@@ -357,17 +362,19 @@ const effectiveMode = computed<"add" | "change">(() => (current.value ? mode.val
 
 // ── 拦截判定(store 单一判据:在途单 > 频控;页面不自算)──
 const changeBlock = computed(() => {
-  return payout.changeBlockReason(network.value, projectedServerNow.value);
+  const reason = payout.changeBlockReason(network.value, projectedServerNow.value);
+  return cooldownRefused.value && reason !== "withdrawal-in-flight" ? null : reason;
 });
 // A change starts from current reads only: the address and, with the server, the network policy (03 §3.4).
-const changeBlockedByRead = computed(() => hasDisplayableAddress.value && (remoteReadStatus.value !== "ready"
+const changeBlockedByRead = computed(() => cooldownRefused.value || hasDisplayableAddress.value && (remoteReadStatus.value !== "ready"
   || (payoutAddressServerEnabled && networkPolicyStatus.value !== "ready")));
 const changeAvailable = computed(() => step.value === "view" && !changeBlock.value && networkAvailable.value && !changeBlockedByRead.value);
 const changeReadBlocked = computed(() => step.value === "view" && !changeBlock.value && changeBlockedByRead.value);
 // The note tray's height follows its wrap (04 §4.0: content clears the tray's height + 38).
 const noteTray = ref<unknown>(null);
 // The reason names the read that is not current: the address first, then the withdrawal rules.
-const changeReadBlockedText = computed(() => remoteReadStatus.value === "loading" ? copy.value.addressLoading
+const changeReadBlockedText = computed(() => cooldownRefused.value ? t.value.addrRebind.cooldownActive
+  : remoteReadStatus.value === "loading" ? copy.value.addressLoading
   : remoteReadStatus.value !== "ready" ? copy.value.addressUnavailable
   : networkPolicyStatus.value === "loading" ? t.value.addrRebind.refreshingStatus : t.value.walletV3.withdrawReadRetrying);
 const noteTrayHeight = useTrayHeight(noteTray, ".rb-bar--note", () => [changeReadBlocked.value, changeReadBlockedText.value, t.value.addrRebind.changeCta]);
@@ -400,7 +407,7 @@ const otpBodyText = computed(() =>
 const otpRequestId = ref<string | null>(null);
 const otpCode = ref("");
 const otpError = ref("");
-const cooldownRefused = ref(false);
+const otpFeedback = computed(() => cooldownRefused.value ? t.value.addrRebind.cooldownActive : otpError.value);
 const otpSending = ref(false);
 const otpVerifying = ref(false);
 // 码已核验但事务未落(用户取消了二次确认弹窗)→ 再次点确认不重复消费验证码。
@@ -412,14 +419,15 @@ const resendLabelParts = computed(() => t.value.addrRebind.otpResendIn.split("{s
 const resendDigits = ref(2);
 const showCaptcha = ref(false);
 let resendTimer: ReturnType<typeof setInterval> | undefined;
-const otpReady = computed(() => networkAvailable.value && !cooldownRefused.value
+const otpReady = computed(() => networkAvailable.value && !pendingAddressSave.value && !cooldownRefused.value
   && (!payoutAddressServerEnabled || remoteReadStatus.value === "ready")
   && otpCode.value.trim().length === 6 && !!otpRequestId.value);
+const resendBlocked = computed(() => resendLeft.value > 0 || otpSending.value || !!pendingAddressSave.value);
 function clearOtpError() {
   otpError.value = "";
-  cooldownRefused.value = false;
 }
 function onOtpInput(e: Event) {
+  if (pendingAddressSave.value) return;
   otpCode.value = detailVal(e).replace(/[^0-9]/g, "").slice(0, 6);
   clearOtpError();
 }
@@ -433,16 +441,18 @@ function startResendCountdown(sec: number) {
   }, 1000);
 }
 function resetOtp() {
+  pendingAddressSave.value = null;
   otpRequestId.value = null;
   otpCode.value = "";
   clearOtpError();
+  cooldownRefused.value = false;
   otpVerifiedOnce.value = false;
   otpCommandKey.value = null;
   resendLeft.value = 0;
   if (resendTimer) clearInterval(resendTimer);
 }
 async function sendCode(captchaTicket?: string) {
-  if (otpSending.value) return;
+  if (otpSending.value || pendingAddressSave.value) return;
   if (changeBlock.value === "withdrawal-in-flight") {
     if (step.value === "otp") otpError.value = t.value.addrRebind.inFlightBlocked;
     else addrError.value = t.value.addrRebind.inFlightBlocked;
@@ -508,8 +518,12 @@ function onCaptchaOk(ticket: string) {
   void sendCode(ticket);
 }
 function resendCode() {
-  if (resendLeft.value > 0 || otpSending.value) return;
+  if (resendBlocked.value) return;
   void sendCode();
+}
+function payoutAddressesMatch(network: ChainDepositChannel, current: string | undefined, draft: string): boolean {
+  if (!current) return false;
+  return network === "usdt-trc20" ? current === draft.trim() : current.toLowerCase() === draft.trim().toLowerCase();
 }
 function proceedToOtp() {
   if (!canProceed.value || otpSending.value) return;
@@ -518,18 +532,24 @@ function proceedToOtp() {
     addrError.value = t.value.addrRebind.invalidAddress; // 字段级红字,永不静默截断/自动纠正
     return;
   }
-  if (effectiveMode.value === "change" && payout.currentFor(network.value)?.address === addr.trim()) {
+  if (effectiveMode.value === "change" && payoutAddressesMatch(network.value, current.value?.address, addr)) {
     addrError.value = t.value.addrRebind.sameAddress;
     return;
   }
   void sendCode();
 }
-async function confirmOtp() {
-  if (!otpReady.value || otpVerifying.value) return;
+async function confirmOtp(retryOriginal = false) {
+  const pending = pendingAddressSave.value;
+  if (otpVerifying.value || (retryOriginal ? pending?.phase !== "unconfirmed" : !otpReady.value)) return;
   const scope = captureCommandScope();
   if (!commandIsCurrent(scope)) return;
   otpVerifying.value = true;
   try {
+    // Only an explicit retry action can replay the pending command.
+    if (retryOriginal && pending) {
+      await submitRemoteAddress(pending);
+      return;
+    }
     if (payoutAddressServerEnabled) {
       await applyAfterOtp(scope);
       return;
@@ -580,28 +600,7 @@ async function applyAfterOtp(scope = captureCommandScope()) {
   if (!addressReadReady.value || !networkAvailable.value) return;
 
   if (payoutAddressServerEnabled) {
-    try {
-      await payout.saveRemoteAddress(input);
-      if (!draftIsCurrent()) return;
-      successIsChange.value = isChange;
-      explicitStep.value = "success";
-      resetOtp();
-    } catch (cause) {
-      if (!draftIsCurrent()) return;
-      const error = asApiError(cause);
-      if (error.message === "PAYOUT_ADDRESS_OTP_INVALID") otpError.value = t.value.addrRebind.startFailed;
-      else if (error.message === "PAYOUT_ADDRESS_CHANGE_BLOCKED_BY_WITHDRAWAL") otpError.value = t.value.addrRebind.inFlightBlocked;
-      else if (error.message === "PAYOUT_ADDRESS_CHANGE_COOLDOWN") {
-        cooldownRefused.value = true;
-        otpError.value = t.value.addrRebind.cooldownActive;
-        await payout.refreshRemote();
-        if (!draftIsCurrent()) return;
-        otpError.value = remoteReadStatus.value === "ready" ? cooldownUntilText.value : t.value.addrRebind.cooldownActive;
-      }
-      else if (error.message === "PAYOUT_ADDRESS_FORMAT_INVALID") otpError.value = t.value.addrRebind.invalidAddress;
-      else if (error.message === "PAYOUT_ADDRESS_NETWORK_INVALID" || error.message === "WITHDRAWAL_NETWORK_DISABLED") otpError.value = t.value.bankWithdrawal.networkUnavailable;
-      else otpError.value = t.value.addrRebind.startFailed;
-    }
+    await submitRemoteAddress({ input, isChange });
     return;
   }
 
@@ -636,6 +635,52 @@ async function applyAfterOtp(scope = captureCommandScope()) {
   explicitStep.value = "success";
   resetOtp();
 }
+
+function finishRemoteAddressSave(save: AddressSave) {
+  successIsChange.value = save.isChange;
+  explicitStep.value = "success";
+  resetOtp();
+}
+
+async function submitRemoteAddress(save: AddressSave) {
+  const attempt = { ...save, phase: "saving" as const };
+  pendingAddressSave.value = attempt;
+  clearOtpError();
+  try {
+    await payout.saveRemoteAddress(attempt.input);
+    if (pendingAddressSave.value === attempt) finishRemoteAddressSave(attempt);
+  } catch (cause) {
+    if (pendingAddressSave.value !== attempt) return;
+    const error = asApiError(cause);
+    const status = error.kind === "business" ? error.code : error.status;
+    if (cause instanceof ApiError && (error.kind === "network" || status === 408 || (status ?? 0) >= 500)) {
+      const checking = { ...save, phase: "checking" as const };
+      pendingAddressSave.value = checking;
+      const read = await payout.refreshRemoteAfterSave();
+      if (pendingAddressSave.value !== checking) return;
+      const { network, address } = checking.input;
+      if (read && addressReadReady.value && payoutAddressesMatch(network, payout.currentFor(network)?.address, address)) {
+        finishRemoteAddressSave(checking);
+      } else {
+        pendingAddressSave.value = { ...save, phase: "unconfirmed" };
+      }
+      return;
+    }
+    pendingAddressSave.value = null;
+    if (isApiRefusal(cause, 409, "PAYOUT_ADDRESS_CHANGE_COOLDOWN")) {
+      cooldownRefused.value = true;
+      await payout.refreshRemoteAfterSave();
+    } else if (error.message === "PAYOUT_ADDRESS_CHANGE_BLOCKED_BY_WITHDRAWAL") {
+      otpError.value = t.value.addrRebind.inFlightBlocked;
+    } else if (error.message === "PAYOUT_ADDRESS_FORMAT_INVALID") {
+      otpError.value = t.value.addrRebind.invalidAddress;
+    } else if (error.message === "PAYOUT_ADDRESS_NETWORK_INVALID" || error.message === "WITHDRAWAL_NETWORK_DISABLED") {
+      otpError.value = t.value.bankWithdrawal.networkUnavailable;
+    } else {
+      otpError.value = t.value.addrRebind.startFailed;
+    }
+  }
+}
 // A step's own control unmounts when it is used: keep keyboard focus on the page (the new step's title or the way back in).
 function focusSoon(selectors: string[]) {
   void nextTick(() => {
@@ -664,10 +709,6 @@ const mockNow = ref(mockServerNow());
 const monotonicNow = ref<number | null>(readTrustedMonotonicNowMs());
 const clockFault = ref(false);
 const readApiOrigin = ref({ ...apiRuntimeConfig });
-watch([() => addressReadReady.value && networkAvailable.value, () => payout.stateFor(network.value).nextChangeAt], ([readsReady, at]) => {
-  if (!readsReady || !cooldownRefused.value || at === null) return;
-  backToBase();
-}, { flush: "sync" });
 const remoteRefreshPending = computed(() => remoteReadStatus.value === "loading" || networkPolicyStatus.value === "loading");
 const remoteReadFailed = computed(() => remoteReadStatus.value === "error" || networkPolicyStatus.value === "error");
 watch(() => [networkPolicyStatus.value, remoteReadStatus.value] as const, ([policyStatus, addressStatus]) => {
@@ -807,6 +848,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
   pageVisible = false;
+  pendingAddressSave.value = null;
   invalidatePageCommand();
   clearNetworkPolicy();
   stopRuntimeRead();
@@ -821,6 +863,13 @@ const projectedServerNow = computed<number | null>(() => {
     ? projectServerNow(anchor.serverNowEpochMs, anchor.receivedMonotonicAt, monotonicNow.value)
     : null;
 });
+watch([
+  () => addressReadReady.value && networkAvailable.value,
+  () => payout.stateFor(network.value).nextChangeAt,
+  () => projectedServerNow.value !== null,
+], ([readsReady, at, clockReady]) => {
+  if (readsReady && at !== null && clockReady && cooldownRefused.value) backToBase();
+}, { flush: "sync" });
 const currentEffectiveAt = computed<number | null>(() => {
   const address = current.value;
   if (!address) return null;
