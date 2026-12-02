@@ -6,8 +6,8 @@
 
       <HowHero v-if="hero" kind="ledger" :title="hero.title" :sub="hero.body" :sections="directory.length <= 6 ? directory : undefined" :nav-label="guideCopy.contents" />
 
-      <view v-if="state.loading && !state.snapshot" class="commission-guide-state" role="status" aria-busy="true"><text>{{ content.copy.loading }}</text></view>
-      <EmptyState v-else-if="state.error || !content.blocks.length" kind="recoverable-error" page :title="content.copy.unavailable" :cta-label="t.ui.reload" @cta="reload" />
+      <view v-if="state.loading && !state.snapshot && !state.error" class="commission-guide-state" role="status" aria-busy="true"><text>{{ content.copy.loading }}</text></view>
+      <EmptyState v-else-if="state.error || !content.blocks.length" kind="recoverable-error" page :title="content.copy.unavailable" :cta-label="t.ui.reload" :cta-busy="state.loading" @cta="reload" />
 
       <template v-if="content.blocks.length">
         <HowSection v-if="overview" anchor="overview" :title="overview.title" :body="overview.body" />
@@ -175,7 +175,7 @@ function makeResource() {
     },
     apply: next => {
       if (!isCurrentAccountScope(owner) || language !== locale.code || !environmentCurrent()) return;
-      if (next.loading && state.value.snapshot) { state.value = { ...state.value, loading: true, error: false }; return; }
+      if (next.loading && (state.value.snapshot || state.value.error)) { state.value = { ...state.value, loading: true }; return; }
       rereadFailed.value = next.transientFailure === true && !!state.value.snapshot;
       state.value = rereadFailed.value ? { ...state.value, loading: false, error: false } : next;
     },
