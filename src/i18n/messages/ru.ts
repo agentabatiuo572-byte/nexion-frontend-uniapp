@@ -6091,6 +6091,7 @@ export const ru: Messages = {
     hostedSecureNote: "Получите счёт получателя или QR-код на странице оплаты. Проверьте сумму перед переводом.",
     hostedPendingNote: "Заказ подтверждается. Страница обновится автоматически после подтверждения.",
     hostedRejectedTitle: "Платёжное поручение не создано",
+    hostedUnavailableTitle: "Платёжное поручение недоступно",
     createPendingTitle: "Проверяем это пополнение",
     createPendingBody: "Страница обновится, когда результат подтвердится.",
     createPendingReplayCta: "Отправить повторно",

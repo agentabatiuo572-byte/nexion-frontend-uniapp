@@ -5765,6 +5765,7 @@ openSeaErrorPool: {
     hostedSecureNote: "Vui lòng lấy tài khoản nhận hoặc mã QR trên trang thanh toán, kiểm tra số tiền rồi chuyển khoản.",
     hostedPendingNote: "Đơn đang được xác nhận. Trang sẽ tự cập nhật khi xác nhận xong.",
     hostedRejectedTitle: "Chưa tạo được lệnh thanh toán",
+    hostedUnavailableTitle: "Lệnh thanh toán không khả dụng",
     createPendingTitle: "Đang xác nhận khoản nạp này",
     createPendingBody: "Trang này sẽ cập nhật khi có kết quả.",
     createPendingReplayCta: "Gửi lại lệnh này",

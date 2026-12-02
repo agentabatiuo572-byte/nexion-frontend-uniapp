@@ -6091,6 +6091,7 @@ export const kk: Messages = {
     hostedSecureNote: "Ақша түсетін шот деректерін не QR-кодты төлем бетінен алыңыз. Аудармас бұрын соманы тексеріңіз.",
     hostedPendingNote: "Тапсырысыңыз расталуда. Расталғаннан кейін бет автоматты түрде жаңарады.",
     hostedRejectedTitle: "Төлем тапсырысы жасалмады",
+    hostedUnavailableTitle: "Төлем тапсырысы қолжетімсіз",
     createPendingTitle: "Бұл толтыру расталуда",
     createPendingBody: "Нәтиже расталғанда бұл бет жаңарады.",
     createPendingReplayCta: "Қайта жіберу",
