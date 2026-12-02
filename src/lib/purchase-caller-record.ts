@@ -25,7 +25,7 @@ export function legacyTrialExternalMatches(accountKey: string, commandKey: strin
 
 /** Each purchase keeps its own recovery record under the payment's key. When the server no longer holds that payment the
  *  record goes too, from storage, so this works on any page and after a reload. Nothing here starts another payment. */
-export function releasePurchaseCallerRecord(accountKey: string, kind: PurchaseKind, commandKey: string): void {
+export function releasePurchaseCallerRecord(accountKey: string, kind: PurchaseKind, commandKey: string, throwOnStorageError = false): void {
   if (kind === 'ORDER_PAY') {
     const rows = readAccountRow<Record<string, PromotionCheckoutRecord>>(PROMOTION_CHECKOUT_TABLE, accountKey, true) ?? {};
     const released = Object.fromEntries(Object.entries(rows).map(([intent, record]) => [intent, withoutPromotionPayment(record, commandKey)]));
@@ -33,7 +33,7 @@ export function releasePurchaseCallerRecord(accountKey: string, kind: PurchaseKi
       throw new Error('ACCOUNT_COMMAND_STORAGE_UNAVAILABLE');
     }
   } else if (kind === 'TRIAL_CONVERT') {
-    releaseAccountCommandByKey(TRIAL_CONVERT_COMMANDS_TABLE, accountKey, commandKey);
+    releaseAccountCommandByKey(TRIAL_CONVERT_COMMANDS_TABLE, accountKey, commandKey, throwOnStorageError);
   } else if (kind === 'TRADE_IN') {
     releaseCheckoutTradein(accountKey, commandKey);
   } else {
@@ -41,6 +41,6 @@ export function releasePurchaseCallerRecord(accountKey: string, kind: PurchaseKi
     if (pending?.key === commandKey && !writeAccountRow(CAPACITY_RECOVERY_TABLE, accountKey, { pending: null })) {
       throw new Error('ACCOUNT_COMMAND_STORAGE_UNAVAILABLE');
     }
-    releaseAccountCommandByKey(CAPACITY_COMMAND_TABLE, accountKey, commandKey);
+    releaseAccountCommandByKey(CAPACITY_COMMAND_TABLE, accountKey, commandKey, throwOnStorageError);
   }
 }
