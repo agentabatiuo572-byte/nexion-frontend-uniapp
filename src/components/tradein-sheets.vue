@@ -407,7 +407,7 @@ import { CAPACITY_REPLACEMENT_PURCHASE_RETIRED, tradeinPaymentRejection, tradein
 import { asApiError, isApiRefusal } from "@/api/errors";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
-import { releaseAccountCommandKey, readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
+import { releaseAccountCommandKey, readAccountRow, writeAccountRow, type AccountCommandRow } from "@/store/account-scoped-storage";
 import { readCheckoutTradein, type CheckoutTradeinRecovery } from "@/lib/checkout-order-recovery";
 import { CAPACITY_RECOVERY_TABLE, capacityIntent, capacityPaymentKind, readCapacityPending, type CapacityPending } from '@/lib/capacity-command-recovery';
 import { releasePurchaseCallerRecord } from '@/lib/purchase-caller-record';
@@ -1429,7 +1429,12 @@ function writeCapacityPending(accountKey:string,pending:CapacityPending|null):vo
 }
 
 function clearCapacityPurchase(accountKey: string, original: CapacityPending) {
-  if (!releaseAccountCommandKey(CAPACITY_COMMAND_TABLE, accountKey, original.intent, original.key)) throw new Error('CAPACITY_COMMAND_RELEASE_FAILED');
+  const stored = readAccountRow<AccountCommandRow>(CAPACITY_COMMAND_TABLE, accountKey, true);
+  const savedKey = stored?.commands?.[original.intent];
+  if (savedKey !== undefined
+      && !releaseAccountCommandKey(CAPACITY_COMMAND_TABLE, accountKey, original.intent, original.key)) {
+    throw new Error('CAPACITY_COMMAND_RELEASE_FAILED');
+  }
   if (readCapacityPending(accountKey)?.key === original.key) writeCapacityPending(accountKey, null);
 }
 
@@ -1916,6 +1921,7 @@ async function submitCanonicalKeepBuy(
     key = recovered.key;
     const receipt = recovered.receipt;
     const activeAtPurchase = receipt.deviceStatus === "ACTIVE";
+    let deliveredInstanceNo: string | undefined;
     let orderSourceCurrent = () => false;
     await completeVerifiedMutation({
       submit: async () => {
@@ -1945,6 +1951,7 @@ async function submitCanonicalKeepBuy(
             || Math.abs(persisted.discountUsdt) > 0.000001) {
           throw new Error("CAPACITY_KEEP_ORDER_READBACK_MISMATCH");
         }
+        deliveredInstanceNo = persisted.targetDeviceInstanceNo;
       },
       refreshFleet: async () => {
         requireCurrentAccount();
@@ -1954,7 +1961,8 @@ async function submitCanonicalKeepBuy(
       verifyFleet(submitted) {
         requireCurrentAccount();
         const target = app.devices.find((device) => device.id === String(submitted.targetDeviceId));
-        if (!target || target.activationUnconfirmed || (activeAtPurchase && target.activatedAt == null)) {
+        // The verified order proves the delivery state. The owner may later deactivate this device.
+        if (!target || target.activationUnconfirmed || target.instanceNo !== deliveredInstanceNo) {
           throw new Error("CAPACITY_KEEP_FLEET_READBACK_MISMATCH");
         }
       },
