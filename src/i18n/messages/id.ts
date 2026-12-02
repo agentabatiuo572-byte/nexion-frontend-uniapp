@@ -2327,6 +2327,7 @@ export const id: Messages = {
     entry: "Hadiah saya",
     secAvailable: "Voucher tersedia",
     secExpired: "Voucher kedaluwarsa",
+    secUnavailable: "Sementara tidak tersedia",
     empty: "Belum ada hadiah",
     emptyHint: "Voucher dan hadiah aktivitas yang diklaim akan muncul di sini.",
     retainedTotals: "Hadiah USDT dan UVT menampilkan jumlah yang terakhir dikonfirmasi.",

@@ -2327,6 +2327,7 @@ export const ru: Messages = {
     entry: "Мои награды",
     secAvailable: "Доступные купоны",
     secExpired: "Купоны с истёкшим сроком",
+    secUnavailable: "Временно недоступны",
     empty: "Наград пока нет",
     emptyHint: "Здесь появятся полученные купоны и награды по акциям.",
     retainedTotals: "Награды USDT и UVT показаны по последним подтверждённым данным.",

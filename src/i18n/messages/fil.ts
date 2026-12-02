@@ -2327,6 +2327,7 @@ export const fil: Messages = {
     entry: "Aking mga reward",
     secAvailable: "Available na voucher",
     secExpired: "Expired na voucher",
+    secUnavailable: "Pansamantalang hindi magagamit",
     empty: "Wala pang reward",
     emptyHint: "Lalabas dito ang mga na-claim na voucher at reward sa aktibidad.",
     retainedTotals: "Ipinapakita ng USDT at UVT rewards ang huling nakumpirmang halaga.",

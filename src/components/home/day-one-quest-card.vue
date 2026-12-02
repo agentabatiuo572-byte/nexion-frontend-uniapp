@@ -316,8 +316,9 @@ function isDone(task: QuestTask) {
 }
 
 function onClaim() {
-  if (!props.active || questUnavailable.value || !claimState.value.claimCode || quest.dayOneClaiming) return;
-  void quest.claimDayOne();
+  const code = claimState.value.claimCode;
+  if (!props.active || questUnavailable.value || !code || quest.dayOneClaiming) return;
+  void quest.claimDayOne(code);
 }
 
 function taskNavigationState(task: QuestTask): "missing-route" | "closed-target" | "available" {

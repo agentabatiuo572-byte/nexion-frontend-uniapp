@@ -263,23 +263,23 @@ export const useQuest = defineStore("quest", () => {
     }
   }
 
-  async function claimDayOne(): Promise<boolean> {
+  async function claimDayOne(code: string): Promise<boolean> {
     if (!remoteApiEnabled || !canClaim.value || dayOneClaiming.value) return false;
-    const code = dayOneClaimState(
-      remoteQuests.value, dayOneRequiredTaskCount.value, dayOneSnapshotStatus.value, Date.now(),
-    ).claimCode;
-    if (!code) return false;
-    const instanceKey = remoteQuests.value.find(row => row.questCode === code)?.instanceKey;
+    const instanceKey = remoteQuests.value.find(row => row.layer === "DAY_ONE" && row.questCode === code)?.instanceKey;
+    if (!instanceKey) return false;
     const epoch = accountEpoch;
     dayOneClaiming.value = true;
     dayOneClaimError.value = false;
     try {
-      const refreshed = await refreshRemote();
+      const snapshot = await readRemoteSnapshot().catch(() => null);
       if (epoch !== accountEpoch) return false;
-      if (!refreshed || dayOneClaimState(
-        remoteQuests.value, dayOneRequiredTaskCount.value, dayOneSnapshotStatus.value, Date.now(),
-      ).claimCode !== code
-          || remoteQuests.value.find(row => row.questCode === code)?.instanceKey !== instanceKey) {
+      const current = snapshot?.quests.find(row => row.questCode === code && row.instanceKey === instanceKey);
+      if (!snapshot || !current || dayOneClaimState(
+        snapshot.quests, snapshot.dayOneRequiredTaskCount, snapshot.dayOneSnapshotStatus, Date.now(),
+      ).claimCode !== code) {
+        if (snapshot?.dayOneSnapshotStatus === "SNAPSHOT" && current?.status === "EXPIRED") {
+          claimNotice.value = "expired";
+        }
         dayOneClaimError.value = true;
         return false;
       }
