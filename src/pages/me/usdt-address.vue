@@ -122,7 +122,7 @@ import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
 import { registerPageRecovery } from "@/lib/active-page-refresh";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { landFocusOnPage } from "@/composables/use-dialog-a11y";
-import { openTopupBank, topupContextQuery, withTopupContext } from "@/lib/topup-context";
+import { openTopupBank, previousRouteIs, topupContextQuery, withTopupContext } from "@/lib/topup-context";
 import { navBack, navReplace, navTo } from "@/lib/route";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
@@ -443,7 +443,7 @@ const { bankHidden } = useBankChannelHidden("pages/me/usdt-address");
 const barAction = computed<{ label: string; run: () => void } | null>(() => {
   if (denialMessage.value) return { label: t.value.help.contactSupport, run: goSupport };
   if (addrState.value === "paused") {
-    if (otherNetworkOpen.value) return { label: t.value.topupFlow.otherNet, run: () => navBack(networkPageHref.value) };
+    if (otherNetworkOpen.value) return { label: t.value.topupFlow.otherNet, run: chooseOtherNetwork };
     return !bankHidden.value ? { label: t.value.topupChrome.useBankInstead, run: () => openTopupBank(context.value) }
       : { label: t.value.help.contactSupport, run: goSupport };
   }
@@ -458,6 +458,10 @@ watch(policy, (current) => { if (!current) rulesOpen.value = false; });
 function supportFromRules() {
   rulesOpen.value = false;
   goSupport();
+}
+function chooseOtherNetwork() {
+  if (previousRouteIs("pages/me/usdt-topup")) navBack(networkPageHref.value);
+  else void navReplace(networkPageHref.value);
 }
 function goSupport() { void navTo("/pages/support/messages"); }
 </script>
