@@ -547,7 +547,7 @@ function openTrustUrl(raw: string) {
 }
 const faqs = computed(() => {
   const f = t.value.store.faq;
-  return [f.location, f.withdraw, f.demand, ...(!isShare.value ? [f.refund] : [])];
+  return [isShare.value ? f.locationShare : f.location, f.withdraw, f.demand, ...(!isShare.value ? [f.refund] : [])];
 });
 
 // ── text helpers (toFixed / toLocaleString / fmt out of template) ──

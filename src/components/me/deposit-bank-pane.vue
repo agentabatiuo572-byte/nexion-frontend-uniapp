@@ -79,7 +79,7 @@
           <!-- Use the existing result head for an unknown create, a read denial (R4: neutral, 03 §3.8 不可用) or a rejected create.
                Only confirmed orders show payment details. Keyed per state so each result mounts its own head, as the App's three
                branches do: a denial is read out once where focus lands, not again by the previous head's live region. -->
-          <view v-if="createPending || hostedRejected" :key="createPending ? 'pending' : readDenialMessage ? 'denied' : 'rejected'" :id="readDenialMessage ? 'nx-bank-denied' : undefined" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead :tone="createPending ? 'warning' : readDenialMessage ? 'neutral' : 'danger'" :icon="readDenialMessage ? 'alert' : undefined" :title="createPending ? t.bankPane.createPendingTitle : unavailableTitle" :description="createPending ? t.bankPane.createPendingBody : undefined" /></view>
+          <view v-if="createPending || hostedRejected" :key="createPending ? 'pending' : readDenialMessage ? 'denied' : 'rejected'" :id="readDenialMessage ? 'nx-bank-denied' : undefined" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead :tone="createPending ? 'warning' : readDenialMessage || !confirmedCreateRejection ? 'neutral' : 'danger'" :icon="!createPending && (readDenialMessage || !confirmedCreateRejection) ? 'alert' : undefined" :title="createPending ? t.bankPane.createPendingTitle : unavailableTitle" :description="createPending ? t.bankPane.createPendingBody : undefined" /></view>
           <view v-else class="nx-bank-stage">
             <view class="nx-bank-stage__aura" aria-hidden="true"><view /><view /></view>
             <view class="nx-bank-slab nx-bank-pay nx-tint">
@@ -346,7 +346,7 @@ const existingHostedUnavailable = computed(() => intent.value?.paymentMode === "
   && intent.value.providerStatus === "rejected"
   && (intent.value.status === "awaiting_payment" || intent.value.status === "expired"));
 const unavailableTitle = computed(() => readDenialMessage.value
-  || (confirmedCreateRejection.value ? t.value.bankPane.hostedRejectedTitle : t.value.bankPane.hostedOpenFailed));
+  || (confirmedCreateRejection.value ? t.value.bankPane.hostedRejectedTitle : t.value.bankPane.hostedUnavailableTitle));
 const retainedPayment = computed(() => !!intent.value
   && (dep.paymentListConfirmedAt !== null && !!dep.paymentListFailure
     || !!selectedIntentNo.value && dep.paymentDetailFailures.has(selectedIntentNo.value)));
