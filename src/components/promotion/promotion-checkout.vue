@@ -102,7 +102,7 @@
               <PromotionAction v-if="eventVoucherStatus==='claimable'" class="promotion-action primary" role="button" tabindex="0" :aria-disabled="busy" @click="claimEventVoucher"><text>{{ p.claimEventVoucher }}</text></PromotionAction>
               <text v-else-if="eventVoucherStatus==='unavailable'" class="promotion-notice">{{ p.eventVoucherUnavailable }}</text>
               <!-- The same voucher already has a claim awaiting its result (03 §3.5.2): a neutral line, no failure, no action. -->
-              <text v-else-if="eventVoucherStatus==='pending'" class="checkout-discount-description" role="status">{{ t.voucher.claimChecking }}</text>
+              <text v-else-if="eventVoucherStatus==='pending'" class="checkout-discount-description" role="status">{{ eventVoucherClaimState==='unconfirmed' ? t.voucher.claimUnconfirmed : t.voucher.claimChecking }}</text>
             </view>
             <text v-if="voucherOnlyDiscount!==undefined" class="checkout-discount-value">{{ formatDiscount(voucherOnlyDiscount) }}</text>
           </view>
