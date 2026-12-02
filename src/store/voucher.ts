@@ -386,6 +386,11 @@ export const useVoucher = defineStore("voucher", () => {
         "H7_VOUCHER_INVENTORY_EXHAUSTED",
         "VOUCHER_ALREADY_CLAIMED")) {
         if (original) pendingClaims.value.delete(id);
+        const refreshed = await readBackRemote(claimIsCurrent);
+        if (!claimIsCurrent()) return "skipped";
+        if (isApiRefusal(cause, 409, "VOUCHER_ALREADY_CLAIMED")) {
+          return refreshed && isClaimed(id) ? "claimed" : "skipped";
+        }
         return "rejected";
       }
       if (trackUnknown && isAmbiguousEnvelopeOutcome(cause)) {
