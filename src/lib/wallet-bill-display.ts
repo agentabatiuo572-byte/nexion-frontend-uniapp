@@ -46,7 +46,7 @@ export function formatWalletBillDecimal(exact: string | undefined, fallback: num
 }
 
 export function formatWalletBillBalance(exact: string | undefined, fallback: number, symbol: "USDT" | "UVT", locale: string): string {
-  return formatWalletBillValue(exact ?? fallback, symbol, locale);
+  return formatWalletBillValue(exact ?? fallback, symbol, locale, symbol === "USDT");
 }
 
 function formatWalletBillValue(amount: string | number, symbol: "USDT" | "UVT", locale: string, full = false): string {

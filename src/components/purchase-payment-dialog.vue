@@ -16,7 +16,7 @@
   <view v-if="sheetOpen && !s.notice" class="pp-mask nx-sheet-fade-in">
     <!-- The tap-to-close layer is a sibling under the sheet (as in NxSheet): uni H5 hands handlers plain-object targets, so
          @click.self never matched and a mask tap closed nothing. It dismisses the sheet; taps on the sheet never reach it. -->
-    <view class="pp-scrim" aria-hidden="true" @click="payment.close" />
+    <view class="pp-scrim" aria-hidden="true" @click="closeSheet" />
     <view id="pp-sheet" class="pp-sheet nx-glass-sheet nx-sheet-slide-up" role="dialog" aria-modal="true" :aria-label="sheetTitle">
       <view class="pp-head">
         <!-- Payment steps close only (user 2026-11-22): no back arrow; closing and paying again starts at the methods. -->
@@ -758,7 +758,7 @@ function openPaidOrder() { if (s.kind === 'ORDER_PAY' && s.orderNo) payment.open
 function continuePaying() { dismiss(); if (isBank.value && ready.value) payment.openCashier(); }
 
 // A notice over the sheet owns Escape, Tab and back until it is answered.
-useDialogA11y(computed(() => sheetOpen.value && !s.notice), '#pp-sheet', payment.close, true, 3);
+useDialogA11y(computed(() => sheetOpen.value && !s.notice), '#pp-sheet', closeSheet, true, 3);
 useDialogA11y(computed(() => pageOpen.value && !(s.cashier && cashierUrl.value) && !s.notice), '#pp-page', leavePage, true, 3);
 useDialogA11y(computed(() => active.value && s.open && s.cashier && !!cashierUrl.value), '.pp-cashier', payment.closeCashier, true, 4);
 
