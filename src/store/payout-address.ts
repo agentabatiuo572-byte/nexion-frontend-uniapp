@@ -294,6 +294,12 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
     return promise;
   }
 
+  function refreshRemoteAfterSave(): Promise<boolean> {
+    // A list request sent before the write response cannot establish the write's result.
+    remoteReadInFlight = null;
+    return refreshRemote();
+  }
+
   // prepareProductCatalog also notifies API-origin changes through this channel.
   // Catalog publications/failures do not change the address book's authority:
   // keep both the snapshot and any in-flight read when its scope is still current.
@@ -346,8 +352,7 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
 
     // The write is final. Start a fresh list read for action readiness and let
     // the existing read recovery handle any failure after the save.
-    remoteReadInFlight = null;
-    void refreshRemote();
+    void refreshRemoteAfterSave();
     const savedAddress = row !== null && row.network === TO_SERVER_NETWORK[input.network]
       && runtimeProvenanceValid(row) && isChainAddressValid(input.network, row.address)
       ? remoteNetworkState(row)
@@ -528,6 +533,7 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
     addAddress,
     changeAddress,
     refreshRemote, retryNotBefore, remoteReadDenied,
+    refreshRemoteAfterSave,
     sendRemoteOtp,
     saveRemoteAddress,
     bindAccount,
