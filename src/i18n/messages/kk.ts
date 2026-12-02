@@ -2390,7 +2390,7 @@ export const kk: Messages = {
     goalFocusReplaced: "Табыс мақсатыңыз {name} құрылғысын ұсынды, бірақ ол енді дүкен каталогында жоқ. Бүгін сатып алуға болатын құрылғылар төменде.",
     goalFocusCatalogPending: "Табыс мақсатыңыз ұсынған құрылғылар жүктелуде…",
     secMoreTiers: "Басқа модельдер",
-    catalogLoadingTitle: "Құрылғы каталогы жаңартылуда",
+    catalogLoadingTitle: "Каталог жаңартылуда",
     catalogLoadingBody: "Тауарлар, бағалар мен Trade-in құрылғылары жүктелуде. Күте тұрыңыз.",
     catalogErrorTitle: "Дүкен каталогы жүктелмеді",
     catalogEmptyTitle: "Қазір қолжетімді құрылғы жоқ",
