@@ -119,7 +119,8 @@ import { useCommission } from "@/store/commission";
 import { useProductPhase } from "@/composables/use-product-phase";
 import { BINARY_SETTLE_PERIOD, SETTLE_PERIOD_DAYS } from "@/lib/binary-settlement";
 import { apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime";
-import { onShow } from "@dcloudio/uni-app";
+import { onHide, onShow, onUnload } from "@dcloudio/uni-app";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { navTo } from "@/lib/route";
 import NxButton from "@/components/ui/nx-button.vue";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
@@ -161,11 +162,12 @@ const displayEnvironmentCurrent = () => !environmentInvalidated && displayEnviro
 const snapshotPresentation = ref<NonNullable<typeof commission.binarySnapshot> | null>(null);
 let rejectedsnapshotSource: NonNullable<typeof commission.binarySnapshot> | null = null;
 watch(() => [commission.binaryStatus, commission.binarySnapshot, commission.binaryTransientFailure] as const, ([status, value, transient]) => {
+  // Read the settled store state so a successful retry can replace the retained snapshot.
   // A temporary read failure keeps the confirmed snapshot on screen while recovery reads again (03 §3.4).
   const retained = status === 'error' && transient && value !== null;
   if (!value || (status === 'error' && !retained)) { snapshotPresentation.value = null; rejectedsnapshotSource = value; }
   else if ((status === 'ready' || retained) && auth.isAuthenticated && displayEnvironmentCurrent() && value !== rejectedsnapshotSource) snapshotPresentation.value = value;
-}, { immediate: true, flush: 'sync' });
+}, { immediate: true });
 watch(() => [app.accountKey, app.accountBindingEpoch, auth.isAuthenticated, locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, () => {
   rejectedsnapshotSource = commission.binarySnapshot; snapshotPresentation.value = null;
   if (auth.isAuthenticated && displayEnvironmentCurrent()) void retryCanonicalData();
@@ -394,9 +396,24 @@ onMounted(() => {
   // owns the actual A/B members shown inside each wing.
   if (remoteApiEnabled) retryCanonicalData();
 });
+
+async function refreshVisibleBinary() {
+  if (!remoteSessionReady.value || !displayEnvironmentCurrent()) return;
+  // AppChassis already retries failed sections through their recovery registrations.
+  await Promise.all([
+    commission.binaryStatus === "error" ? undefined : commission.refreshCanonicalBinary(),
+    network.remoteStatus === "error" ? undefined : network.refreshCanonicalNetwork(),
+  ]);
+}
+
+let releaseActiveRefresh = () => {};
 onShow(() => {
+  releaseActiveRefresh();
+  releaseActiveRefresh = registerActivePageRefresh(refreshVisibleBinary, "pages/team/binary");
   if (remoteApiEnabled) retryCanonicalData();
 });
+onHide(() => releaseActiveRefresh());
+onUnload(() => releaseActiveRefresh());
 
 const blockedStyle: CSSProperties = { padding: "16px 0", gap: "10px" };
 function wingStyle(_isWeak: boolean): CSSProperties { return { padding: "14px 0" }; }
