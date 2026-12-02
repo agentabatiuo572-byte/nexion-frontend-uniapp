@@ -16,6 +16,10 @@ const REASONS = {
 
 export const CAPACITY_REPLACEMENT_PURCHASE_RETIRED = 'CAPACITY_REPLACEMENT_PURCHASE_RETIRED';
 
+export function orderTrialConversionRequired(error: unknown): boolean {
+  return isApiRefusal(error, 409, 'ORDER_TRIAL_DEVICE_REQUIRES_CONVERSION');
+}
+
 const TRADEIN_REASONS = new Map<string, 'rejectTradeinBusy' | 'rejectTradeinOwner' | 'rejectTradeinPriceChanged' | 'rejectCapacitySourceChanged' | 'rejectCapacityPurchaseRetired'>([
   ['TRADEIN_QUOTE_CHANGED', 'rejectTradeinPriceChanged'],
   ['TRADEIN_SOURCE_CURRENT_PRICE_UNAVAILABLE', 'rejectTradeinPriceChanged'],
