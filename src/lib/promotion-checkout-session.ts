@@ -1,6 +1,20 @@
 import type { PromotionItem, Quote } from '../api/promotion-api';
 import type { OrderReceipt, PromotionApi, PromotionOperation, PromotionOrder } from '../api/promotion-api';
 import { checkoutCreateBlock, parsePromotedOrder, type CheckoutCreateBlock } from '../api/promotion-api';
+import { ApiError } from '../api/errors';
+import { orderTrialConversionRequired } from './order-payment-rejection';
+
+export function plainPromotionOrderProduct(order: PromotionOrder | null): string | undefined {
+  if (order?.paymentStatus !== 'PENDING' || order.quantity !== 1 || (order.orderType && order.orderType !== 'SINGLE')
+      || order.items?.length !== 1 || order.items[0].quantity !== 1 || order.rewards?.length !== 0
+      || Number(order.discountUsdt) !== 0 || Number(order.promotionDiscountUsdt) > 0) return;
+  return order.items[0].productNo;
+}
+
+function plainQuoteProduct(quote: Quote | null, voucherId?: string | null): string | undefined {
+  if (quote?.activityId !== null || voucherId || quote.items.length !== 1 || quote.items[0].quantity !== 1) return;
+  return quote.items[0].productNo;
+}
 
 export interface PromotionPendingCommand { key: string; operation: PromotionOperation; targetId: string; paymentMethod?: 'WALLET' | 'EXTERNAL' }
 export interface PromotionCheckoutRecord { quote: Quote | null; order: PromotionOrder | null; pending: PromotionPendingCommand | null; previousPayment?: PromotionPendingCommand; voucherId?:string|null; voucherMode?:'auto'|'manual'; leavePromptShown?:boolean; paymentIntentRevision?:number }
@@ -52,6 +66,7 @@ export interface PromotionSessionPorts {
   releaseKey(intent: string, key: string): boolean;
   current(): boolean;
   isExternalPaymentRefused(key: string): boolean;
+  onTrialConversionRequired?(productNo: string): void;
 }
 /** One durable original command. Querying never issues or retries a mutation. */
 export class PromotionCheckoutSession {
@@ -143,6 +158,19 @@ export class PromotionCheckoutSession {
     return !this.busy&&!this.unknown&&(!pending||(operation==='payOrder'||operation==='cancelOrder')&&this.externalPaymentRefused||(this.retryOriginal&&(pending.operation===operation
       ||operation==='cancelOrder'&&pending.operation==='payOrder'&&pending.key===this.unseenPaymentKey)));
   }
+  private finishTrialRefusal(pending: PromotionPendingCommand, productNo: string | undefined): boolean {
+    if (!productNo || this.record.pending?.key !== pending.key) return false;
+    const payment = pending.operation === 'payOrder';
+    const next = payment ? withoutPromotionPayment(this.record, pending.key) : { ...this.record, quote: null, pending: null };
+    if (!this.persist(next)) return false;
+    if (!payment) this.ports.releaseKey(`${pending.operation}:${pending.targetId}`, pending.key);
+    this.commandUnknown = false;
+    this.confirmed = payment && !!this.record.order;
+    this.retryOriginal = false;
+    this.unseenPaymentKey = null;
+    this.ports.onTrialConversionRequired?.(productNo);
+    return true;
+  }
   async create(): Promise<CheckoutCreateBlock | null> {
     const q = this.record.quote;
     if (!q || q.eligibility !== 'ELIGIBLE' || this.record.order) throw new Error('QUOTE_NOT_CONFIRMABLE');
@@ -150,9 +178,11 @@ export class PromotionCheckoutSession {
       await this.mutate(q.items.length > 1 ? 'createBundle' : 'createOrder', q.quoteId, key => this.ports.api.create(q, key,this.record.voucherId??null));
       return null;
     } catch (cause) {
+      const pending = this.record.pending;
+      if (pending && this.ports.current() && orderTrialConversionRequired(cause)
+          && this.finishTrialRefusal(pending, plainQuoteProduct(q, this.record.voucherId))) return null;
       const refusal = checkoutCreateBlock(cause);
       if (!refusal || !this.ports.current()) throw cause;
-      const pending = this.record.pending;
       if (!this.persist({ ...this.record, quote: null, pending: null })) throw cause;
       if (pending) this.ports.releaseKey(`${pending.operation}:${pending.targetId}`, pending.key);
       this.commandUnknown = false;
@@ -179,7 +209,14 @@ export class PromotionCheckoutSession {
   async pay(authorization?: import('@/api/payment-password-api').PaymentPasswordAuthorization): Promise<void> {
     const order = this.record.order;
     if (!order || !this.confirmed || order.paymentStatus !== 'PENDING') throw new Error('ORDER_NOT_CONFIRMED');
-    await this.mutate('payOrder', order.orderNo, key => this.ports.api.pay(order.orderNo, key, authorization));
+    try {
+      await this.mutate('payOrder', order.orderNo, key => this.ports.api.pay(order.orderNo, key, authorization));
+    } catch (cause) {
+      const pending = this.record.pending;
+      if (pending?.operation === 'payOrder' && this.ports.current() && orderTrialConversionRequired(cause)
+          && this.finishTrialRefusal(pending, order.items?.[0]?.productNo)) return;
+      throw cause;
+    }
   }
   async cancel(): Promise<void> {
     const order = this.record.order;
@@ -335,6 +372,8 @@ export class PromotionCheckoutSession {
           this.retryOriginal = false;
           if (payment.status === 'SUCCEEDED' && payment.order) this.acceptPayment(payment.order, pending.targetId);
           else if (payment.status === 'REJECTED') {
+            const failure = new ApiError({ kind: 'http', status: payment.code, code: payment.code, message: payment.message ?? '' });
+            if (orderTrialConversionRequired(failure) && this.finishTrialRefusal(pending, this.record.order?.items?.[0]?.productNo)) return;
             const order = await this.ports.api.findOrder(pending.targetId);
             if (!this.ports.current()) return;
             if (order) this.acceptOrder(order,true);
@@ -375,6 +414,9 @@ export class PromotionCheckoutSession {
             this.paidReceiptKey = pending.key;
           }
         } else if(result.status==='FAILED'&&!result.order){
+          const failure = result.error && new ApiError({ kind: 'http', status: result.error.code, code: result.error.code, message: result.error.message });
+          if (pending.operation === 'createOrder' && orderTrialConversionRequired(failure)
+              && this.finishTrialRefusal(pending, plainQuoteProduct(this.record.quote, this.record.voucherId))) return;
           if(this.record.order){
             const order=await this.ports.api.findOrder(this.record.order.orderNo);
             if(!this.ports.current())return;

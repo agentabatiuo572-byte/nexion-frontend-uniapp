@@ -196,7 +196,7 @@
           <text v-else-if="walletCommandWaitReason" id="order-wallet-wait-note" class="nx-tray-note w-full" role="status">{{ walletCommandWaitReason }}</text>
           <!-- Cancel looks the way its guard decides (I03): dimmed whenever handleCancel would stop, so it never looks usable and does
                nothing; an external payment keeps it usable to say why (cancelBlocked). -->
-          <NxButton v-if="!order.promotionQuoteId" class="order-hero__cancel nx-reverse-action" variant="secondary" :label="t.orders.cancelOrder" :busy="cancellingOrder"
+          <NxButton v-if="!order.promotionQuoteId || ownTrialOrderProduct" class="order-hero__cancel nx-reverse-action" variant="secondary" :label="t.orders.cancelOrder" :busy="cancellingOrder"
             :disabled="!externalPayment && !cancellingOrder && !canCancelCurrentOrder()" :aria-describedby="externalPayment ? undefined : orderReadFailed ? 'order-read-wait-note' : originalPaymentDenialText ? 'order-payment-denied-note' : undefined" @click="handleCancel" />
           <!-- One verb for paying an open order on every surface (结算页, 外付中, 钱包待付): 继续付款; the name also says the amount. -->
           <NxButton v-if="ownTrialOrderProduct" variant="primary" :label="t.store.buyWithTrialCredit" @click="navTo(trialConversionReviewHref(ownTrialOrderProduct))"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
@@ -826,14 +826,14 @@ const orderReadFailed = computed(() => orderReadBlocksActions.value && !remoteOr
 const detailPaymentReadAuthorized = computed(() => !remoteApiEnabled || (
   remoteOrderAsOf.value !== null && !remoteOrderDenied.value && !remoteOrderError.value
   && !originalPaymentReadDenial.value && !orders.remoteListError && !orders.failedOrderReadbacks.has(id.value)));
-function currentOrderPayable(): boolean {
+function currentOrderPayable(allowTrialOrderCancel = false): boolean {
   return !orderEnvironmentInvalidated.value && detailPaymentReadAuthorized.value && liveOrder.value?.status === "placed"
-    && !liveOrder.value.promotionQuoteId
+    && (!liveOrder.value.promotionQuoteId || (allowTrialOrderCancel && !!ownTrialOrderProduct.value))
     && !remoteOrderRefreshing.value && !remoteOrderError.value
     && !walletPaymentConfirmed.value
     && !payingFromWallet.value;
 }
-function canCancelCurrentOrder():boolean {return currentOrderPayable()&&!orderAction.value&&!orderCommandUnavailable.value;}
+function canCancelCurrentOrder():boolean {return currentOrderPayable(true)&&!orderAction.value&&!orderCommandUnavailable.value;}
 function restoreOrderAction():void {
   resumePaymentAllowed.value=false;
   try {
@@ -1014,7 +1014,8 @@ const canPayFromWallet = computed(() => remoteApiEnabled
   && !walletRefreshing.value && !paymentExpired.value);
 const freeTrial = useFreeTrial();
 function plainTrialOrderProduct(original: Order) {
-  if (original.promotionQuoteId || Number(original.promotionDiscountUsdt) > 0 || original.discount > 0
+  if ((original.promotionQuoteId && original.hasPromotionActivity !== false) || Number(original.promotionDiscountUsdt) > 0 || original.discount > 0
+      || (original.orderType && original.orderType.toUpperCase() !== 'SINGLE')
       || original.tradeInDeviceId || original.trialReward || original.quantity !== 1
       || (original.lineItems && (original.lineItems.length !== 1 || original.lineItems[0]?.quantity !== 1))) return null;
   return original.lineItems?.[0]?.sku ?? original.productId;
