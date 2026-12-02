@@ -155,6 +155,7 @@ const titleStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontSize: "var(--ui-type-hero-title)",
   fontWeight: "var(--ui-type-hero-title-weight)",
+  lineHeight: "var(--ui-type-hero-title-lh)",
   color: "var(--v5-ink)",
 };
 const taskCardStyle: CSSProperties = {
