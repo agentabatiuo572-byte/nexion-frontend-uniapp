@@ -67,7 +67,7 @@ export type PurchasePaymentContext = PurchasePaymentAccess & { kind: PurchaseKin
   onTrialWalletRequired?: () => void;
   refusedPaymentKey?: string; tradeinKey?: string; onReplacementRefused?: (reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>) => void;
   onTrialConversionRequired?: () => void; orderNo?: string; deadlineAt?: number | null; image?: string; reorder?: () => void; navigate?: (href: string, replace?: boolean) => void; onOrderReadDenied?: (orderNo: string) => void };
-export type PurchaseContextCheck = 'current' | 'changed' | 'abandoned';
+export type PurchaseContextCheck = 'current' | 'changed' | 'abandoned' | 'wallet-required';
 type PendingExternal = { fingerprint: string; kind: PurchaseKind; commandKey: string; paymentQuoteId: string;
   paymentMethod?: PurchaseQuote['paymentMethod']; network?: PurchaseQuote['network'];
   intentNo?: string; lookupOnly?: boolean; resumedOnThisDevice?: boolean; useOrderTopup?: boolean; quotaRefusal?: DefinitePaymentNotice; summary: string; startedAt?: number;
@@ -1055,7 +1055,7 @@ function goOrderTopup(method = state.method) {
  *  the amount the sheet opened with (trade-in and keep quotes are frozen and rechecked by the server at payment). */
 function topupAmount(): number {
   const latest = state.kind === 'TRIAL_CONVERT' ? context?.currentAmount?.() : undefined;
-  return latest !== undefined && Number.isFinite(latest) && latest > 0 ? latest : Number(state.amount);
+  return latest !== undefined && Number.isFinite(latest) && latest >= 0 ? latest : Number(state.amount);
 }
 /** A routed trial reads its due again through the checkout's own check; false when the sheet must not go on. */
 async function refreshTrialDue(expected: PurchasePaymentContext, method: PurchaseMethod, version: number, accountKey: string) {
@@ -1078,8 +1078,8 @@ async function refreshTrialDue(expected: PurchasePaymentContext, method: Purchas
   state.loading = false;
   if (paused || !foregroundReadAllowed()) return false;
   trialDueCheckPending = false;
-  if (check === 'abandoned') { finish(null); return false; }
   if (check === 'changed') { state.notice = 'changed'; return false; }
+  if (!acceptQuoteContext(check, expected)) return false;
   state.amount = topupAmount();
   return canOperate('topup', method);
 }
@@ -1185,9 +1185,14 @@ function scheduleQuote(method: ExternalPaymentMethod, version: number, accountKe
     if (owns(version, accountKey) && !paused && foregroundReadAllowed()) void select(method, undefined, true);
   }, Math.max(delay, until - Date.now(), cooldown(QUOTES) - Date.now()));
 }
-function acceptQuoteContext(check: PurchaseContextCheck): boolean {
+function acceptQuoteContext(check: PurchaseContextCheck, expected: PurchasePaymentContext): boolean {
   if (check === 'changed') throw new Error('PURCHASE_CONTEXT_CHANGED');
   if (check === 'abandoned') { finish(null); return false; }
+  if (check === 'wallet-required') {
+    finish(null);
+    expected.onTrialWalletRequired?.();
+    return false;
+  }
   return true;
 }
 function readExternalQuote(expected: PurchasePaymentContext, method: ExternalPaymentMethod) {
@@ -1224,7 +1229,7 @@ async function select(method: PurchaseMethod, step?: PurchaseStep, refresh = fal
   state.loading = true;
   try {
     const before = expected.checkCurrent ? await expected.checkCurrent(method) : expected.current() ? 'current' : 'changed';
-    if (!owns(version, accountKey) || paused || !canOperate('quote', method) || !acceptQuoteContext(before)) return;
+    if (!owns(version, accountKey) || paused || !canOperate('quote', method) || !acceptQuoteContext(before, expected)) return;
     const quote = await readExternalQuote(expected, method);
     if (!owns(version, accountKey)) return;
     if ('status' in quote) {
@@ -1232,7 +1237,7 @@ async function select(method: PurchaseMethod, step?: PurchaseStep, refresh = fal
       return;
     }
     const after = expected.checkCurrent ? await expected.checkCurrent(method) : expected.current() ? 'current' : 'changed';
-    if (!owns(version, accountKey) || !canOperate('quote', method) || !acceptQuoteContext(after)) return;
+    if (!owns(version, accountKey) || !canOperate('quote', method) || !acceptQuoteContext(after, expected)) return;
     if (!isVisiblePayment(quote)) { finish(null); return; }
     // A trial's offset grows with accrual under one quote version, so only its rise needs a new confirmation.
     const amountChanged = expected.kind === 'TRIAL_CONVERT' ? Number(quote.subtotalUsdt) > Number(expected.amount) : formatAmount(quote.subtotalUsdt) !== formatAmount(expected.amount);
@@ -1663,8 +1668,8 @@ async function confirm() {
     try {
       const check = await expected.checkCurrent(state.method);
       if (!owns(version, accountKey) || state.notice !== notice) return;
-      if (check === 'abandoned') { finish(null); return; }
       if (check === 'changed') { state.notice = 'changed'; return; }
+      if (!acceptQuoteContext(check, expected)) return;
     } catch (cause) {
       if (owns(version, accountKey) && isReadAuthorizationDenial(cause)) enforceDenial(cause);
       else if (owns(version, accountKey)) state.quoteAccess = paymentReadFailure(cause, QUOTES, 'POST');

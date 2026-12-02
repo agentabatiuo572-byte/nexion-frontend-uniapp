@@ -3191,9 +3191,10 @@ async function submitMultiTrialReview() {
           const latest = await checkQuote();
           if (!latest) return "changed";
           // The existing review must own the new wallet-only amount before presenting PIN.
-          if (latest.amountUSD === 0 || trialDueBelowCent(latest.amountUSD)) return method === "WALLET" ? "changed" : "abandoned";
+          if (latest.amountUSD === 0 || trialDueBelowCent(latest.amountUSD)) return method === "WALLET" ? "changed" : "wallet-required";
           return "current";
         },
+        onTrialWalletRequired: () => { if (current()) trialExternalWalletOnly.value = true; },
         parseReceipt: raw => { trialCheckout.settleExternal(claimNo, parseTrialConvertReceipt(raw)); },
       });
       if (!refused && routeCurrent() && !trialSourceDenial.value && !trialOriginalLocked.value && trialCheckout.outcome === beforePayment)
@@ -3350,7 +3351,7 @@ async function onConfirmPay() {
               if (!isCurrentCheckoutRoute(confirmationScope)) return "abandoned";
               if (!foregroundReadAllowed()) return "changed";
               if (!ready || !paymentCurrent()) return "changed";
-              return trialDueBelowCent(exactTrialDue.value) || exactTrialDue.value === 0 ? "abandoned" : "current";
+              return trialDueBelowCent(exactTrialDue.value) || exactTrialDue.value === 0 ? "wallet-required" : "current";
             },
             onTrialWalletRequired: () => {
               if (paymentCurrent()) trialExternalWalletOnly.value = true;
