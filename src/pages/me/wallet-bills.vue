@@ -364,7 +364,7 @@ function runningBalanceLabel(b: Bill): string {
   return `${t.value.bills.runningBalance} ${formatWalletBillBalance(b.balanceAfterExact, b.balanceAfter!, b.symbol, dateLocale())}`;
 }
 function fmtAmount(b: Bill): string {
-  return formatWalletBillDecimal(b.amountExact, b.amount, b.symbol, dateLocale(), b.chainTopup);
+  return formatWalletBillDecimal(b.amountExact, b.amount, b.symbol, dateLocale(), b.symbol === "USDT" || b.chainTopup);
 }
 function fmtTime(ts: number): string {
   return walletBillTimeLabel(ts, dateLocale());
