@@ -209,6 +209,7 @@ async function forwardEntry() {
   const account = app.accountKey, binding = app.accountBindingEpoch;
   // A late policy answer forwards only while this page still shows, in the foreground, for the same account (PRD §9.2).
   const live = () => topupVisible.value && foregroundReadAllowed() && app.accountKey === account && app.accountBindingEpoch === binding;
+  if (!live()) return;
   const networkPage = () => navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value, `network=${network}`));
   if (!readAddressConsent(account)[network]) { void networkPage(); return; }
   const read = await readDepositPolicy();

@@ -304,7 +304,7 @@ import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
 import DeviceStatusBar from '@/components/device/device-status-bar.vue';
 import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
 import { depositPolicy } from '@/lib/usdt-address-access';
-import { appDeviceOffline, appReadOnline, foregroundReadAllowed } from '@/lib/foreground-read';
+import { appDeviceOffline, foregroundReadAllowed } from '@/lib/foreground-read';
 import { useApp } from '@/store/app';
 import { useLocaleStore } from '@/store/locale';
 import { useT } from '@/i18n/use-t';
@@ -901,8 +901,8 @@ const appHide = () => { appHidden = true; payment.pause(); };
 const appShow = () => { appHidden = false; if (active.value && s.open) payment.wake(); };
 function visibility() { if (typeof document === 'undefined' || !s.open) return; if (document.hidden) payment.pause(); else if (active.value) payment.wake(); }
 watch([() => app.accountKey, () => app.accountBindingEpoch], () => payment.close());
-watch(appReadOnline, online => {
-  if (online && active.value && s.open && foregroundReadAllowed()) payment.wake();
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && active.value && s.open) payment.wake();
 });
 // Channel availability is read when the method sheet opens.
 watch(() => active.value && s.open && !s.concluded && !s.pending && s.policy === null, load => { if (load) void payment.loadPolicy(); }, { immediate: true });

@@ -22,7 +22,7 @@ import { orderTopupHref } from '@/lib/order-usdt-topup';
 import { depositPolicy, readDepositPolicy } from '@/lib/usdt-address-access';
 import { holdTopupEntry } from '@/lib/topup-context';
 import { foregroundReadAllowed } from '@/lib/foreground-read';
-import { tradeinPaymentRejection, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
+import { orderTrialConversionRequired, tradeinPaymentRejection, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
 import { getT } from '@/i18n/use-t';
 import { toast } from './ui';
 import { useLocaleStore } from './locale';
@@ -65,8 +65,9 @@ export type PurchasePaymentContext = PurchasePaymentAccess & { kind: PurchaseKin
   legacyTrialExpiry?: boolean;
   onTrialRefusal?: (refusal: TrialExternalRefusal) => void;
   onTrialWalletRequired?: () => void;
-  refusedPaymentKey?: string; tradeinKey?: string; onReplacementRefused?: (reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>) => void; orderNo?: string; deadlineAt?: number | null; image?: string; reorder?: () => void; navigate?: (href: string, replace?: boolean) => void; onOrderReadDenied?: (orderNo: string) => void };
-export type PurchaseContextCheck = 'current' | 'changed' | 'abandoned';
+  refusedPaymentKey?: string; tradeinKey?: string; onReplacementRefused?: (reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>) => void;
+  onTrialConversionRequired?: () => void; orderNo?: string; deadlineAt?: number | null; image?: string; reorder?: () => void; navigate?: (href: string, replace?: boolean) => void; onOrderReadDenied?: (orderNo: string) => void };
+export type PurchaseContextCheck = 'current' | 'changed' | 'abandoned' | 'wallet-required';
 type PendingExternal = { fingerprint: string; kind: PurchaseKind; commandKey: string; paymentQuoteId: string;
   paymentMethod?: PurchaseQuote['paymentMethod']; network?: PurchaseQuote['network'];
   intentNo?: string; lookupOnly?: boolean; resumedOnThisDevice?: boolean; useOrderTopup?: boolean; quotaRefusal?: DefinitePaymentNotice; summary: string; startedAt?: number;
@@ -143,6 +144,8 @@ let reviewedQuote: PurchaseQuote | null = null, confirmedQuote: PurchaseQuote | 
 let activeChoice: { promise: Promise<PurchaseChoice | null>; resolve: (result: PurchaseChoice | null) => void; onExpired?: () => void; onTerminalDismiss?: () => void; denial?: unknown } | null = null;
 let requestVersion = 0, quoteFailures = 0, pollFailures = 0, paused = false, openCashierOnReady = false;
 let activeTrialRefreshPending = false;
+let topupPolicyRefreshPending = false;
+let trialDueCheckPending = false;
 let policyVersion = 0;
 let policyRead: Promise<void> | null = null;
 let policyTimer: ReturnType<typeof setTimeout> | undefined, policyFailures = 0;
@@ -747,6 +750,13 @@ function releaseUncreatedPayment(pending: PendingExternal, accountKey: string) {
   Object.assign(state, { pending: null, quote: null, intent: null });
 }
 
+function finishOrderTrialRefusal() {
+  const owner = context;
+  finish(null);
+  if (owner?.onTrialConversionRequired) owner.onTrialConversionRequired();
+  else if (foregroundReadAllowed()) void useFreeTrial().refreshRemote(true);
+}
+
 function rememberTrialCreateRefusal(pending: PendingExternal, refusal: TrialExternalRefusal) {
   const readOnly = { ...pending, lookupOnly: true, trialCreateRefusal: refusal };
   state.pending = readOnly;
@@ -798,6 +808,8 @@ function finish(result: PurchaseChoice | null, readDenied = false) {
   const expired = !readDenied && isUnpaidPaymentTerminal(state.intent, hasLegacyTrialExpiry(state.pending));
   requestVersion++; policyVersion++; stopTimers(); openCashierOnReady = false;
   activeTrialRefreshPending = false;
+  topupPolicyRefreshPending = false;
+  trialDueCheckPending = false;
   policyRead = null; resumeAccess = undefined; activeReadScope = ''; topupNetwork = undefined; readTopupIntent = undefined;
   reviewedQuote = confirmedQuote = null;
   Object.assign(state, { open: false, loading: false, retrying: false, reading: false, confirming: false, busy: false, cashier: false, notice: '', concluded: false,
@@ -1034,7 +1046,7 @@ function usdtOffered() {
   return orderTopupMethods.some(method => methodOffered(method, topupNetworks));
 }
 function goOrderTopup(method = state.method) {
-  if (state.kind !== 'ORDER_PAY' || frozenOrderPayment(state.kind, state.accountKey)
+  if (paused || !foregroundReadAllowed() || state.kind !== 'ORDER_PAY' || frozenOrderPayment(state.kind, state.accountKey)
     || !orderTopupMethod(method) || !available(method) || !canOperate('topup', method) || !state.orderNo) return false;
   closeAndNavigate(orderTopupHref(state.orderNo, method === 'CREGIS_USDT_ERC20' ? 'ERC20' : 'BEP20', state.summary));
   return true;
@@ -1043,17 +1055,20 @@ function goOrderTopup(method = state.method) {
  *  the amount the sheet opened with (trade-in and keep quotes are frozen and rechecked by the server at payment). */
 function topupAmount(): number {
   const latest = state.kind === 'TRIAL_CONVERT' ? context?.currentAmount?.() : undefined;
-  return latest !== undefined && Number.isFinite(latest) && latest > 0 ? latest : Number(state.amount);
+  return latest !== undefined && Number.isFinite(latest) && latest >= 0 ? latest : Number(state.amount);
 }
 /** A routed trial reads its due again through the checkout's own check; false when the sheet must not go on. */
 async function refreshTrialDue(expected: PurchasePaymentContext, method: PurchaseMethod, version: number, accountKey: string) {
   if (expected.kind !== 'TRIAL_CONVERT' || !expected.checkCurrent) return true;
+  trialDueCheckPending = true;
   state.loading = true;
   let check: PurchaseContextCheck;
   try { check = await expected.checkCurrent(method); }
   catch (cause) {
     if (owns(version, accountKey)) {
       state.loading = false;
+      if (paused || !foregroundReadAllowed()) return false;
+      trialDueCheckPending = false;
       state.quoteAccess = paymentReadFailure(cause, QUOTES, 'POST');
       if (state.quoteAccess.status === 'denied') enforceDenial(state.quoteAccess.cause);
     }
@@ -1061,8 +1076,10 @@ async function refreshTrialDue(expected: PurchasePaymentContext, method: Purchas
   }
   if (!owns(version, accountKey)) return false;
   state.loading = false;
-  if (check === 'abandoned') { finish(null); return false; }
+  if (paused || !foregroundReadAllowed()) return false;
+  trialDueCheckPending = false;
   if (check === 'changed') { state.notice = 'changed'; return false; }
+  if (!acceptQuoteContext(check, expected)) return false;
   state.amount = topupAmount();
   return canOperate('topup', method);
 }
@@ -1090,10 +1107,11 @@ function purchaseTopupHref(shortfall: number | null, network?: OrderTopupNetwork
 }
 async function goPurchaseTopup(method = state.method) {
   // While an existing payment is being checked nothing new starts (PRD 核对中不显示付款按钮).
-  if (!purchaseTopupRouted() || !orderTopupMethod(method) || !available(method) || !canOperate('topup', method) || state.originalRecovery || state.loading) return false;
+  if (paused || !foregroundReadAllowed() || !purchaseTopupRouted() || !orderTopupMethod(method)
+    || !available(method) || !canOperate('topup', method) || state.originalRecovery || state.loading) return false;
   const expected = context, version = requestVersion, accountKey = state.accountKey;
   if (expected && !await refreshTrialDue(expected, method, version, accountKey)) return true;
-  if (!owns(version, accountKey) || !canOperate('topup', method)) return true;
+  if (!owns(version, accountKey) || paused || !foregroundReadAllowed() || !canOperate('topup', method)) return true;
   const shortfall = walletShortfall();
   // The balance read already covers this purchase: pay from it here instead of topping up.
   if (shortfall !== null && shortfall <= 0) {
@@ -1110,10 +1128,21 @@ const goTopup = (method = state.method) => state.kind === 'ORDER_PAY' ? goOrderT
 /** The server answered that this USDT goes through a top-up: read the policy again, then top up, or fall back to the wallet. */
 async function redirectUsdtTopup(method: PurchaseMethod, version: number, accountKey: string) {
   // The refused quote is this redirect's own request: the re-read must not cancel it as a stale quote (readPolicy).
-  state.loading = false;
+  clearTimeout(quoteTimer); quoteTimer = undefined;
+  reviewedQuote = confirmedQuote = null;
+  Object.assign(state, { quote: null, quoteAccess: { status: 'pending' }, loading: false, retrying: false });
+  if (state.notice === 'reminder' || state.notice === 'timeShort') state.notice = '';
+  if (paused || !foregroundReadAllowed()) {
+    topupPolicyRefreshPending = true;
+    return;
+  }
   await loadPolicy(true);
   if (!owns(version, accountKey)) return;
-  if (!await goTopup(method)) {
+  if (paused || !foregroundReadAllowed()) {
+    topupPolicyRefreshPending = true;
+    return;
+  }
+  if (!await goTopup(method) && owns(version, accountKey) && !paused && foregroundReadAllowed()) {
     if (context && canOperate('method', 'WALLET')) choose('WALLET');
     else if (!context) finish(null);
   }
@@ -1156,9 +1185,14 @@ function scheduleQuote(method: ExternalPaymentMethod, version: number, accountKe
     if (owns(version, accountKey) && !paused && foregroundReadAllowed()) void select(method, undefined, true);
   }, Math.max(delay, until - Date.now(), cooldown(QUOTES) - Date.now()));
 }
-function acceptQuoteContext(check: PurchaseContextCheck): boolean {
+function acceptQuoteContext(check: PurchaseContextCheck, expected: PurchasePaymentContext): boolean {
   if (check === 'changed') throw new Error('PURCHASE_CONTEXT_CHANGED');
   if (check === 'abandoned') { finish(null); return false; }
+  if (check === 'wallet-required') {
+    finish(null);
+    expected.onTrialWalletRequired?.();
+    return false;
+  }
   return true;
 }
 function readExternalQuote(expected: PurchasePaymentContext, method: ExternalPaymentMethod) {
@@ -1195,7 +1229,7 @@ async function select(method: PurchaseMethod, step?: PurchaseStep, refresh = fal
   state.loading = true;
   try {
     const before = expected.checkCurrent ? await expected.checkCurrent(method) : expected.current() ? 'current' : 'changed';
-    if (!owns(version, accountKey) || paused || !canOperate('quote', method) || !acceptQuoteContext(before)) return;
+    if (!owns(version, accountKey) || paused || !canOperate('quote', method) || !acceptQuoteContext(before, expected)) return;
     const quote = await readExternalQuote(expected, method);
     if (!owns(version, accountKey)) return;
     if ('status' in quote) {
@@ -1203,7 +1237,7 @@ async function select(method: PurchaseMethod, step?: PurchaseStep, refresh = fal
       return;
     }
     const after = expected.checkCurrent ? await expected.checkCurrent(method) : expected.current() ? 'current' : 'changed';
-    if (!owns(version, accountKey) || !canOperate('quote', method) || !acceptQuoteContext(after)) return;
+    if (!owns(version, accountKey) || !canOperate('quote', method) || !acceptQuoteContext(after, expected)) return;
     if (!isVisiblePayment(quote)) { finish(null); return; }
     // A trial's offset grows with accrual under one quote version, so only its rise needs a new confirmation.
     const amountChanged = expected.kind === 'TRIAL_CONVERT' ? Number(quote.subtotalUsdt) > Number(expected.amount) : formatAmount(quote.subtotalUsdt) !== formatAmount(expected.amount);
@@ -1223,6 +1257,10 @@ async function select(method: PurchaseMethod, step?: PurchaseStep, refresh = fal
     if (!owns(version, accountKey)) return;
     if (expected.scopeCurrent?.() === false) { finish(null); return; }
     const cause = asApiError(error);
+    if (expected.kind === 'ORDER_PAY' && orderTrialConversionRequired(cause)) {
+      finishOrderTrialRefusal();
+      return;
+    }
     if (expected.kind === 'TRIAL_CONVERT'
         && isApiRefusal(cause, 409, 'ZERO_PAYMENT_REQUIRES_WALLET', 'TRIAL_PAYMENT_AMOUNT_REQUIRES_WALLET')) {
       if (expected.onTrialRefusal) finishTrialRefusal({ status: 'refused', action: 'wallet' });
@@ -1494,6 +1532,12 @@ async function submitOriginal(manualRetry = false) {
       // A definite HTTP/business refusal before an intent exists permits a new review;
       // ambiguous transport outcomes keep the original key and quote for read-only query.
       const cause = asApiError(error);
+      if (pending.kind === 'ORDER_PAY' && !pending.intentNo && orderTrialConversionRequired(cause)) {
+        // The backend returns an accepted intent before this refusal check.
+        releaseUncreatedPayment(pending, accountKey);
+        finishOrderTrialRefusal();
+        return;
+      }
       if (pending.kind === 'TRIAL_CONVERT' && isApiRefusal(error, 409, 'TRIAL_PAYMENT_AMOUNT_REQUIRES_WALLET')) {
         rememberTrialCreateRefusal(pending, { status: 'refused', action: 'review', reasonCode: cause.message });
         lookup = true;
@@ -1624,8 +1668,8 @@ async function confirm() {
     try {
       const check = await expected.checkCurrent(state.method);
       if (!owns(version, accountKey) || state.notice !== notice) return;
-      if (check === 'abandoned') { finish(null); return; }
       if (check === 'changed') { state.notice = 'changed'; return; }
+      if (!acceptQuoteContext(check, expected)) return;
     } catch (cause) {
       if (owns(version, accountKey) && isReadAuthorizationDenial(cause)) enforceDenial(cause);
       else if (owns(version, accountKey)) state.quoteAccess = paymentReadFailure(cause, QUOTES, 'POST');
@@ -1958,9 +2002,14 @@ function wake() {
     void query();
     return;
   }
-  void loadPolicy(false, true).then(() => {
-    if (state.open && !state.concluded && !state.loading && !state.busy && !state.pending && state.method !== 'WALLET'
-        && !usdtTopupStep()) void select(state.method, undefined, true);
+  const refreshTopupPolicy = topupPolicyRefreshPending;
+  topupPolicyRefreshPending = false;
+  void loadPolicy(refreshTopupPolicy, true).then(() => {
+    if (!state.open || state.concluded || state.loading || state.busy || state.pending || paused || !foregroundReadAllowed()) return;
+    if (trialDueCheckPending && context?.kind === 'TRIAL_CONVERT' && state.step === 'network'
+        && purchaseTopupRouted() && orderTopupMethod(state.method)) {
+      void refreshTrialDue(context, state.method, requestVersion, state.accountKey);
+    } else if (state.method !== 'WALLET' && !usdtTopupStep()) void select(state.method, undefined, true);
   });
 }
 export function usePurchasePayment() {
