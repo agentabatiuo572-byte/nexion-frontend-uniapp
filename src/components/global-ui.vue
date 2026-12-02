@@ -229,7 +229,8 @@ useDialogA11y(computed(() => ui.netError.visible), ".nx-mask--neterr", undefined
 .nx-modal__row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 40px; padding: 8px 0; box-sizing: border-box; }
 .nx-modal__row + .nx-modal__row { border-top: 1px solid var(--v5-border); }
 .nx-modal__k { min-width: 0; max-width: 55%; overflow-wrap: break-word; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
-.nx-modal__v { min-width: 0; overflow-wrap: break-word; color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); text-align: right; font-variant-numeric: tabular-nums; }
+/* Plain amounts and names in the list-subtitle role and interface face (01.2), as the bank confirm's .cfm-v; codes stay mono. */
+.nx-modal__v { min-width: 0; overflow-wrap: break-word; color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); text-align: right; font-variant-numeric: tabular-nums; }
 /* A code row (payout address): the whole string on its own line under the label, mono, wrapping evenly (03 §3.6.1). */
 .nx-modal__row--code { flex-direction: column; align-items: stretch; gap: 4px; }
 .nx-modal__row--code .nx-modal__k { max-width: none; }
