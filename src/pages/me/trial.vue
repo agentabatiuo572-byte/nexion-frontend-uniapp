@@ -86,10 +86,16 @@
               <text class="trial-total__breakdown">{{ totalBreakdown }}</text>
               <view class="trial-total__line">
                 <text class="trial-total__label">{{ detail.totalLabel }}</text>
-                <text class="nx-sr-only">{{ totalParts[1] ? `${totalParts[0]}.${totalParts[1]}` : totalParts[0] }}&nbsp;USDT</text>
-                <TrialCountAmount :config="totalCount.config.value" :parts="totalParts" tone="total" />
-                <text class="trial-unit-small trial-total__unit" aria-hidden="true">USDT</text>
-                <text v-if="purchaseQuote.rewardNEX > 0" class="trial-total__uvt">+ {{ visibility.mask(formatGroupedAmount(purchaseQuote.rewardNEX)) }}<text class="trial-unit-small">&nbsp;UVT</text></text>
+                <!-- Each currency is one group that never splits from its unit; a UVT that wraps starts under the USDT figure,
+                     in the amount column, never under the label (03 §3.6.1). -->
+                <view class="trial-total__amounts">
+                  <view class="trial-total__usdt">
+                    <text class="nx-sr-only">{{ totalParts[1] ? `${totalParts[0]}.${totalParts[1]}` : totalParts[0] }}&nbsp;USDT</text>
+                    <TrialCountAmount :config="totalCount.config.value" :parts="totalParts" tone="total" />
+                    <text class="trial-unit-small trial-total__unit" aria-hidden="true">USDT</text>
+                  </view>
+                  <text v-if="purchaseQuote.rewardNEX > 0" class="trial-total__uvt">+ {{ visibility.mask(formatGroupedAmount(purchaseQuote.rewardNEX)) }}<text class="trial-unit-small">&nbsp;UVT</text></text>
+                </view>
               </view>
             </view>
 
@@ -536,7 +542,11 @@ const totalSource = computed(() => (purchaseQuote.value && !authorityScreenUnava
   ? Number(formatAmount(discountTotal.value + purchaseQuote.value.remainderUSD)) : null));
 const totalCount = useViewCountUp(totalSource, "grouped", { follow: true });
 const totalParts = computed<[string, string]>(() => (visibility.hidden ? [visibility.mask(0), ""] : amountParts(totalSource.value ?? 0)));
-const dueParts = computed(() => amountParts(purchaseQuote.value?.amountUSD ?? 0));
+// A positive due under one cent reads "<0.01 USDT", never 0.00 or a rounded 0.01 (trial PRD ⑧, as checkout writes it);
+// exactly 0 keeps its own figure.
+const dueBelowCent = computed(() => { const due = purchaseQuote.value?.amountUSD ?? 0; return due > 0 && due < 0.01; });
+const dueParts = computed<[string, string]>(() => (dueBelowCent.value ? ["<0", "01"] : amountParts(purchaseQuote.value?.amountUSD ?? 0)));
+const dueText = computed(() => (dueBelowCent.value ? "<0.01\u00A0USDT" : usdt(purchaseQuote.value?.amountUSD ?? 0)));
 // The discount this order really gets, at the two decimals its row shows.
 const earlySaving = computed(() => !!earlyQuote.value && ticketDiscounts.value.early > 0);
 const ticketDeviceName = computed(() => {
@@ -605,12 +615,12 @@ const trialBuyCtaText = computed(() => {
   if (usePurchaseOptions.value) {
     if (waitingForReselection.value) return detail.value.chooseDevice;
     return selectedOption.value && purchaseQuote.value
-      ? fmt(detail.value.buyCta, { amount: usdt(purchaseQuote.value.amountUSD) }) : fleetCopy.value.buy;
+      ? fmt(detail.value.buyCta, { amount: dueText.value }) : fleetCopy.value.buy;
   }
   if (productCatalogState.status === "error") return t.value.store.catalogErrorTitle;
   if (trialCatalogLoading.value) return w.value.buyCtaPlain;
   if (trialProductUnavailable.value) return t.value.store.temporarilyOutOfStock;
-  if (purchaseQuote.value) return fmt(detail.value.buyCta, { amount: usdt(purchaseQuote.value.amountUSD) });
+  if (purchaseQuote.value) return fmt(detail.value.buyCta, { amount: dueText.value });
   return w.value.buyCtaPlain;
 });
 // none-state eligibility (异常2 — concrete reason, never a generic error).
@@ -992,6 +1002,9 @@ useDialogA11y(computed(() => rulesOpen.value), ".trs-root", () => { rulesOpen.va
 .trial-ticket__body > .trial-total:first-child { margin-top:0; }
 .trial-total__breakdown { display:block;color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);font-variant-numeric:tabular-nums; }
 .trial-total__line { display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;margin-top:6px; }
+/* Basis 0 with the content minimum: the amounts stay beside the label while their widest group fits, and fill the rest. */
+.trial-total__amounts { flex:1 1 0;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px; }
+.trial-total__usdt { display:flex;align-items:baseline;column-gap:4px;white-space:nowrap; }
 .trial-total__label { font:500 13px/18px var(--font-v5); }
 .trial-total__unit { color:var(--v5-ink-3);font-weight:500; }
 .trial-total__uvt { color:var(--v5-nex-ink);font:500 15px/20px var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
