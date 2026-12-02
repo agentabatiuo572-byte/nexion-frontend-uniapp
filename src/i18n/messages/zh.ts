@@ -1858,6 +1858,7 @@ chooseMethod: "选择方式，开始接入 UVEL 网络",
     claimUnconfirmed: "领取结果未确认",
     claimRetry: "按原操作重试",
     claimExhausted: "这张代金券已领完",
+    claimUnavailable: "这张代金券当前无法领取",
 
 },
   // 我的奖励 —— 优惠券(可用/过期)+ 系统奖励(USDT/UVT)。

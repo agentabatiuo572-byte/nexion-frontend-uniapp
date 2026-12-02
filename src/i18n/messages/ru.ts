@@ -2325,6 +2325,7 @@ export const ru: Messages = {
     claimUnconfirmed: "Получение купона не подтверждено",
     claimRetry: "Повторить",
     claimExhausted: "Эти купоны закончились",
+    claimUnavailable: "Этот купон сейчас нельзя получить",
   },
   rewards: {
     title: "Мои награды",

@@ -2325,6 +2325,7 @@ export const ms: Messages = {
     claimUnconfirmed: "Tuntutan baucar belum disahkan",
     claimRetry: "Tuntut semula",
     claimExhausted: "Baucar ini sudah habis dituntut",
+    claimUnavailable: "Baucar ini tidak dapat dituntut buat masa ini",
   },
   rewards: {
     title: "Ganjaran saya",
