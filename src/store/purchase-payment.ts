@@ -1079,13 +1079,8 @@ async function refreshTrialDue(expected: PurchasePaymentContext, method: Purchas
   state.loading = false;
   if (paused || !foregroundReadAllowed()) return false;
   trialDueCheckPending = false;
-  if (check === 'abandoned') { finish(null); return false; }
   if (check === 'changed') { state.notice = 'changed'; return false; }
-  if (check === 'wallet-required') {
-    finish(null);
-    expected.onTrialWalletRequired?.();
-    return false;
-  }
+  if (!acceptQuoteContext(check, expected)) return false;
   state.amount = topupAmount();
   return canOperate('topup', method);
 }
