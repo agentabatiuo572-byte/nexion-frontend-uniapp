@@ -89,6 +89,7 @@ export function useTopupReturn() {
   });
   let trialFundingRead: Promise<boolean> | null = null;
   const returningToTrial = ref(false);
+  const requestedTrialScope = ref("");
   let forwardingTrialReturn = false;
   const trialFundingScope = computed(() => {
     const target = trialReturn.value;
@@ -158,27 +159,23 @@ export function useTopupReturn() {
   const trialFunded = computed(() => trialFundingCurrent.value && topupCovered.value);
   /** A trade-in or keep-old-device purchase (no order, no trial record) once the balance covers it (B157). */
   const purchaseFunded = computed(() => !!orderTopup.value && !orderTopup.value.orderNo && !trialReturn.value && walletAllowed() && topupCovered.value);
+  function continueTrialPayment(trialTopup: string) {
+    if (trialReturn.value?.id !== trialTopup) return;
+    requestedTrialScope.value = trialFundingScope.value;
+    void refreshTrialFunding();
+  }
+  function cancelTrialPayment() {
+    requestedTrialScope.value = "";
+  }
   async function backToOrder() {
     const target = trialReturn.value;
     if (target) {
-      if (returningToTrial.value) return;
+      if (returningToTrial.value || requestedTrialScope.value) return;
       // From a USDT sub-page that read the return as funded, the home under it forwards, so its unload keeps the trial
       // record (patch ND4). The home itself (or a sub-page with no home under it) judges on a fresh read of the trial
       // quote and the wallet below, never on what it read before it was hidden (review N01).
       if (trialFunded.value && returnThroughTopupHome(target.id)) return;
-      const scope = trialFundingScope.value;
-      returningToTrial.value = true;
-      try {
-        if (!await refreshTrialFunding() || scope !== trialFundingScope.value || !trialFunded.value) return;
-        if (!markTrialTopupCheckout(target)) {
-          toast.error(t.value.errors.txNotSavedTitle, t.value.errors.txNotSavedMsg);
-          return;
-        }
-        forwardingTrialReturn = true;
-        if (!await navReplace(trialTopupCheckoutHref(target))) forwardingTrialReturn = false;
-      } finally {
-        returningToTrial.value = false;
-      }
+      continueTrialPayment(target.id);
       return;
     }
     if (purchaseFunded.value) { returnToPurchase(); return; }
@@ -196,6 +193,31 @@ export function useTopupReturn() {
   watch([trialFundingScope, visible, foregroundReadAllowed], ([scope, shown, allowed], previous) => {
     if (scope && shown && allowed) void refreshTrialFunding(previous?.[0] === scope && (!previous[1] || !previous[2]));
   }, { immediate: true, flush: "post" });
+  // A wallet refresh after a detected credit can supersede the first funding read.
+  // Keep the tap until the existing read recovery resolves the same trial.
+  watch([requestedTrialScope, trialFundingScope, visible, foregroundReadAllowed, orderTopupLeft,
+    trialFundingDenied, () => app.remoteWalletAccess.status], async ([requested, scope, shown, allowed, left, denied, wallet]) => {
+    if (!requested) return;
+    if (!shown || requested !== scope || denied || wallet === "denied") {
+      cancelTrialPayment();
+      return;
+    }
+    const target = trialReturn.value;
+    if (!allowed || left === null || !target) return;
+    cancelTrialPayment();
+    if (left !== 0 || returningToTrial.value) return;
+    if (!markTrialTopupCheckout(target)) {
+      toast.error(t.value.errors.txNotSavedTitle, t.value.errors.txNotSavedMsg);
+      return;
+    }
+    returningToTrial.value = true;
+    forwardingTrialReturn = true;
+    try {
+      if (!await navReplace(trialTopupCheckoutHref(target))) forwardingTrialReturn = false;
+    } finally {
+      returningToTrial.value = false;
+    }
+  }, { flush: "post" });
   useVisibleInterval(() => { void nextTick(() => refreshTrialFunding()); }, 10_000,
     () => !!trialFundingScope.value && trialFundingReady.value && !trialFundingDenied.value);
   useAutoRecovery({
@@ -218,7 +240,8 @@ export function useTopupReturn() {
 
   return {
     load, sessionReady, trialTopupId, trialReturn, orderTopup, orderTopupLeft, shortfallPrecision, topupCovered, orderCloseLeft,
-    orderFunded, trialFunded, purchaseFunded, returningToTrial, backToOrder, trialFundingDenied, trialFundingDenial, trialFundingFromLastRead,
+    orderFunded, trialFunded, purchaseFunded, returningToTrial, backToOrder, continueTrialPayment, cancelTrialPayment,
+    trialFundingDenied, trialFundingDenial, trialFundingFromLastRead,
     /** True once 「返回继续支付」 has handed this trial return on to the checkout (the home then keeps its record on unload). */
     forwarding: () => forwardingTrialReturn,
   };
