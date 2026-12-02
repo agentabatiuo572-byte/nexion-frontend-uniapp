@@ -139,9 +139,9 @@ const titleStyle: CSSProperties = {
 const descStyle: CSSProperties = {
   marginTop: "6px",
   fontFamily: "var(--font-v5)",
-  fontSize: "13px",
-  lineHeight: "18px",
-  fontWeight: 400,
+  fontSize: "var(--ui-type-empty-note)",
+  lineHeight: "var(--ui-type-empty-note-lh)",
+  fontWeight: "var(--ui-type-empty-note-weight)" as CSSProperties["fontWeight"],
   color: "var(--v5-ink-3)",
   maxWidth: "260px",
   textWrap: "pretty",
