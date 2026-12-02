@@ -44,6 +44,7 @@ import { useStaking } from "@/store/staking";
 import { useTicker } from "@/composables/use-ticker";
 import { useViewCountUp } from "@/composables/use-count-up";
 import { remoteApiEnabled } from "@/api/runtime";
+import { readTabSnapshot, tabSnapshotPeriodCurrent } from "@/lib/tab-first-screen-snapshot";
 import { useDataVisibility } from "@/store/data-visibility";
 import DataVisibilityToggle from "@/components/ui/data-visibility-toggle.vue";
 
@@ -57,9 +58,11 @@ const staking = useStaking();
 // 创世节点不再计入「今日 USD 收益」——分红延期改造后它是上所后 NEX 排放（在 holder 页按
 // NEX 展示），非每日 USD 现金，故从首页每日聚合移除（去旧「平台交易量日分红」雷）。
 const todayTotal = computed(() => app.earnings.today + commission.todayUSDT() + staking.todayAccruedUSDT());
-const remoteToday = computed<number | null>(() => remoteApiEnabled
-  ? app.homeTruthStatus === 'error' && !app.homeTruthTransientFailure ? null : app.homeTruth?.earnings.today.usdt ?? null
-  : null);
+const remoteToday = computed<number | null>(() => {
+  if (!remoteApiEnabled || (app.homeTruthStatus === "error" && !app.homeTruthTransientFailure)) return null;
+  if (app.homeTruth) return app.homeTruth.earnings.today.usdt;
+  return tabSnapshotPeriodCurrent("home", "today") ? readTabSnapshot("home")?.earnings.today.usdt ?? null : null;
+});
 
 // Today minus yesterday comes only from the server field; it is never derived from the percentage.
 const vsYesterday = computed<number | null>(() => remoteApiEnabled && remoteToday.value !== null
