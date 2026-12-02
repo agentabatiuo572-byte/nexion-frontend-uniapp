@@ -273,9 +273,9 @@ watch(() => [app.accountKey, app.accountBindingEpoch], () => {
 const heroStyle: CSSProperties = {
   margin: "4px 20px 16px",
   fontFamily: "var(--font-v5)",
-  fontSize: "20px",
-  fontWeight: 600,
-  lineHeight: "28px",
+  fontSize: "var(--ui-type-hero-title)",
+  fontWeight: "var(--ui-type-hero-title-weight)" as CSSProperties["fontWeight"],
+  lineHeight: "var(--ui-type-hero-title-lh)",
   color: "var(--v5-ink)",
 };
 const cardStyle: CSSProperties = { boxShadow: "var(--nx-glass-edge)",
@@ -322,9 +322,9 @@ const circleStyle: CSSProperties = {
 const hintStyle: CSSProperties = {
   margin: "8px 24px 0",
   textAlign: "center",
-  fontSize: "12px",
+  fontSize: "var(--ui-type-note)",
   color: "var(--v5-ink-3)",
-  lineHeight: 1.6,
+  lineHeight: "var(--ui-type-note-lh)",
 };
 
 
@@ -343,14 +343,13 @@ const hintStyle: CSSProperties = {
 .reward-tile { position: relative; padding: var(--v5-space-4); border-radius: var(--ui-radius-surface); color: var(--v5-ink); cursor: pointer; animation: reward-enter 480ms cubic-bezier(.16,1,.3,1) both; }
 .reward-tile:not(.nx-tint) { background: var(--v5-surface); }
 .reward-tile:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
-.reward-tile__title { display: block; font: 500 15px/22px var(--font-v5); }
+.reward-tile__title { display: block; font: var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); }
 .reward-tile__amount { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: var(--v5-space-2); font: 500 28px/34px var(--font-amount); letter-spacing: -.02em; }
 .reward-tile__unit { font: 500 12px/16px var(--font-v5); color: var(--v5-ink-3); }
-.reward-tile__desc { display: block; margin-top: 6px; font: 400 12px/18px var(--font-v5); color: var(--v5-ink-3); overflow-wrap: break-word; }
+.reward-tile__desc { display: block; margin-top: 6px; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); overflow-wrap: break-word; }
 /* The USDT card keeps its coral corner light as one uniform tint (.nx-tint). */
 .reward-tile--usdt { --nx-tint: var(--v5-brand-2); grid-column: 1 / -1; padding: 18px; }
 .reward-tile--usdt .reward-tile__amount { font-size: 40px; line-height: 48px; margin-top: 6px; padding-right: 28px; }
-.reward-tile--usdt .reward-tile__desc { font-size: 13px; line-height: 20px; }
 .reward-arrow { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; }
 .reward-tile--usdt .reward-arrow { position: absolute; top: 14px; right: 14px; color: var(--v5-ink-2); }
 .reward-tile--uvt, .reward-tile--voucher { min-height: 168px; box-sizing: border-box; animation-delay: 70ms; }
@@ -382,7 +381,7 @@ const hintStyle: CSSProperties = {
 .reward-tile__unit { letter-spacing:0; }
 
 
-.reward-tile--promotion .reward-tile__desc { font-size:13px; line-height:20px; margin-top:1px; }
+.reward-tile--promotion .reward-tile__desc { margin-top:1px; }
 .reward-tile--promotion .reward-arrow { margin-right:-8px; }
 .reward-voucher-unit { font-weight:400; }
 
