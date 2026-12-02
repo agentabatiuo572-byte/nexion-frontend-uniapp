@@ -71,7 +71,7 @@ async function load() {
   catch { if (request === generation) failed.value = true; }
   finally { if (request === generation) loading.value = false; }
 }
-useAutoRecovery({ failed: () => failed.value && !loading.value, retry: load });
+useAutoRecovery({ failed: () => failed.value && !loading.value, retry: load, repeatMs: 30_000 });
 function goBack() { navBack(returnTo.value); }
 onLoad((options) => {
   returnTo.value = resolvePrivacyReturn(options?.return);
