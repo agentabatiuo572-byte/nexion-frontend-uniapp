@@ -23,9 +23,8 @@
 
         <view class="mt-3 flex items-center weekly-actions">
           <view class="flex items-baseline weekly-reward" style="gap: var(--v5-space-1)">
-            <!-- Page H1 24 / 600 warning amber + tabular -->
-            <text class="tabular-nums" :style="rewardStyle">+{{ rewardDisplay }}</text>
-            <text :style="nexUnitStyle">UVT</text>
+            <!-- Amount and UVT in one inline run joined by a no-break space (03 §3.6.1), so they never split; the multiplier tag may wrap. -->
+            <text><text class="tabular-nums" :style="rewardStyle">+{{ rewardDisplay }}</text><text :style="nexUnitStyle">{{ '\u00A0' }}UVT</text></text>
             <NxTag v-if="mult > 1" class="weekly-promo" tone="brand" :label="promoChipText" />
           </view>
         </view>
