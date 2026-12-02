@@ -6,8 +6,10 @@ import { runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRe
 import { defineStore } from "pinia";
 import { ref, shallowRef, computed, onScopeDispose, watch } from "vue";
 import { apiClient, apiRuntimeClientOrigin, apiRuntimeConfig, remoteApiEnabled, voucherApi } from "@/api/runtime";
-import { ApiError } from "@/api/errors";
+import { ApiError, isAmbiguousEnvelopeOutcome, isApiRefusal } from "@/api/errors";
 import type { CanonicalVoucher, VoucherSnapshot } from "@/api/voucher-api";
+import { getT } from "@/i18n/use-t";
+import { toast } from "@/store/ui";
 import {
   captureRuntimeRevision,
   isCurrentRuntimeRevision,
@@ -27,6 +29,7 @@ import {
   voucherAppliesToSku,
   VOUCHER_POPUP,
   type VoucherDef,
+  type VoucherSurface,
 } from "@/mock/vouchers";
 
 /**
@@ -63,6 +66,13 @@ interface ClaimRecord {
   usedAt: number | null;
 }
 
+type PendingClaim = {
+  surface: VoucherSurface;
+  key: string;
+  status: "checking" | "unconfirmed";
+};
+type ClaimOutcome = "claimed" | "rejected" | "unknown" | "pending" | "cooldown" | "skipped";
+
 // 旧设备级单键 "nexgrid-voucher-v1" 废弃(存量无账号归属,mock 可重建);券包账本按账号分行。
 const ACCOUNTS_KEY = "nexgrid-voucher-accounts-v1"; // { [accountKey]: { claimed: ClaimRecord[] } }
 
@@ -90,6 +100,11 @@ export const useVoucher = defineStore("voucher", () => {
   const remoteError = ref("");
   const remoteDenial = shallowRef<unknown>();
   const claimingVoucherId = ref<string | null>(null);
+  const pendingClaims = ref(new Map<string, PendingClaim>());
+  const needsClaimRead = computed(() => [...pendingClaims.value.keys()].some(id => id !== claimingVoucherId.value));
+  function claimState(id: string) {
+    return pendingClaims.value.get(id)?.status;
+  }
   // Display only: runtime invalidation still clears every selectable voucher.
   const presentationOffers = ref<VoucherDef[]>([]);
   const presentationClaimable = ref<VoucherDef[]>([]);
@@ -137,6 +152,21 @@ export const useVoucher = defineStore("voucher", () => {
     remoteError.value = "";
     presentationClaimable.value = claimableVouchers.value;
     presentationOffers.value = [...new Map([...claimableVouchers.value, ...claimedUnused.value].map(offer => [offer.id, offer])).values()];
+  }
+
+  function resolvePendingClaims(snapshot?: VoucherSnapshot) {
+    let confirmed = false;
+    for (const [id, pending] of pendingClaims.value) {
+      if (id === claimingVoucherId.value) continue;
+      const grant = snapshot?.vouchers.find(voucher => voucher.id === id);
+      if (grant?.grantId && grant.grantStatus !== "UNCLAIMED") {
+        pendingClaims.value.delete(id);
+        confirmed = true;
+      } else {
+        pending.status = "unconfirmed";
+      }
+    }
+    if (confirmed) toast.success(getT().voucher.claimedToast);
   }
 
   function remoteRequestIsCurrent(
@@ -258,6 +288,7 @@ export const useVoucher = defineStore("voucher", () => {
       clearPaidRead();
       remoteDenial.value = undefined;
       applyRemoteSnapshot(snapshot);
+      resolvePendingClaims(snapshot);
       saveTabSnapshot(snapshotWrite, "vouchers", presentationOffers.value.filter(offer => !presentationClaimable.value.some(item => item.id === offer.id) || voucherSupportsSurface(offer, "store")).map(offer => ({
         id: offer.id, startAt: offer.startAt, endAt: offer.endAt, claimableOnStore: presentationClaimable.value.some(item => item.id === offer.id && voucherSupportsSurface(item, "store")),
         type: offer.type, amountUSD: offer.amountUSD ?? null, percent: offer.percent ?? null, maxDiscountUSD: offer.maxDiscountUSD ?? null,
@@ -275,6 +306,7 @@ export const useVoucher = defineStore("voucher", () => {
       remoteStatus.value = "error";
       if (!remoteDenial.value || !isHttpReadRateLimit(cause))
         remoteError.value = cause instanceof Error ? cause.message : "VOUCHER_CATALOG_UNAVAILABLE";
+      resolvePendingClaims();
       return false;
     }
   }
@@ -297,9 +329,26 @@ export const useVoucher = defineStore("voucher", () => {
     }
   }
 
-  async function claimRemote(id: string, surface: VoucherDef["claimSurfaces"][number]): Promise<boolean> {
-    if (!remoteApiEnabled || remoteDenial.value || remoteStatus.value !== "ready"
-      || claimingVoucherId.value !== null || Date.now() < retryNotBefore()) return false;
+  function claimRemote(id: string, surface: VoucherSurface): Promise<ClaimOutcome> {
+    return submitRemoteClaim(id, surface, false);
+  }
+
+  function claimFromSheet(id: string, surface: VoucherSurface): Promise<ClaimOutcome> {
+    return submitRemoteClaim(id, surface, true);
+  }
+
+  function retryClaimFromSheet(id: string): Promise<ClaimOutcome> {
+    const pending = pendingClaims.value.get(id);
+    if (pending?.status !== "unconfirmed") return Promise.resolve("skipped");
+    return submitRemoteClaim(id, pending.surface, true, pending);
+  }
+
+  async function submitRemoteClaim(id: string, surface: VoucherSurface, trackUnknown: boolean, original?: PendingClaim): Promise<ClaimOutcome> {
+    if (!original && pendingClaims.value.has(id)) return "pending";
+    if (!remoteApiEnabled || remoteDenial.value || claimingVoucherId.value !== null) return "skipped";
+    if (original ? !environmentCurrent() || !protectedReadReady(remoteAccountEpoch.accountKey())
+      : remoteStatus.value !== "ready") return "skipped";
+    if (Date.now() < retryNotBefore()) return original ? "cooldown" : "skipped";
     const request = remoteAccountEpoch.snapshot();
     const runScope = captureRuntimeRevision();
     const generation = remoteGeneration;
@@ -314,19 +363,47 @@ export const useVoucher = defineStore("voucher", () => {
         return false;
       }
     };
+    const key = original?.key ?? `h7-voucher-claim:${id}`;
     claimingVoucherId.value = id;
+    if (original) original.status = "checking";
     try {
-      const receipt = await voucherApi.claim(id, surface, `h7-voucher-claim:${id}`);
+      const receipt = await voucherApi.claim(id, surface, key);
       if (receipt.voucherId !== id) throw new ApiError({ kind: "protocol", message: "VOUCHER_CLAIM_RESPONSE_INVALID" });
-      if (!claimIsCurrent()) return false;
+      if (!claimIsCurrent()) return "skipped";
+      if (original) pendingClaims.value.delete(id);
       // The receipt confirms the claim. Current usability comes from the voucher catalogue.
       await readBackRemote(claimIsCurrent);
-      return claimIsCurrent();
-    } catch {
-      if (claimIsCurrent()) await recoverCurrentRemoteRead(request, runScope, generation);
-      return false;
+      return claimIsCurrent() ? "claimed" : "skipped";
+    } catch (cause) {
+      if (!claimIsCurrent()) return "skipped";
+      // Only these business conflicts settle the claim. Idempotency conflicts still need read-back.
+      if (isApiRefusal(cause, 409,
+        "USER_EVENT_ATTRIBUTION_UNAVAILABLE",
+        "VOUCHER_NOT_CLAIMABLE_FROM_SURFACE",
+        "VOUCHER_AUDIENCE_NOT_ELIGIBLE",
+        "H7_VOUCHER_USER_NOT_ACTIVE",
+        "H7_VOUCHER_NOT_GRANTABLE",
+        "H7_VOUCHER_INVENTORY_EXHAUSTED",
+        "VOUCHER_ALREADY_CLAIMED")) {
+        if (original) pendingClaims.value.delete(id);
+        const refreshed = await readBackRemote(claimIsCurrent);
+        if (!claimIsCurrent()) return "skipped";
+        if (isApiRefusal(cause, 409, "VOUCHER_ALREADY_CLAIMED")) {
+          return refreshed && isClaimed(id) ? "claimed" : "skipped";
+        }
+        return "rejected";
+      }
+      if (trackUnknown && isAmbiguousEnvelopeOutcome(cause)) {
+        // A catalogue request started before the submission finished cannot check this attempt.
+        remoteGeneration += 1;
+        pendingClaims.value.set(id, { surface, key, status: "checking" });
+        return "unknown";
+      }
+      if (original) pendingClaims.value.delete(id);
+      await recoverCurrentRemoteRead(request, runScope, generation);
+      return claimIsCurrent() ? "rejected" : "skipped";
     } finally {
-      if (remoteAccountEpoch.isCurrent(request)) claimingVoucherId.value = null;
+      if (authority === remoteAuthorityGeneration && remoteAccountEpoch.isCurrent(request)) claimingVoucherId.value = null;
     }
   }
 
@@ -349,6 +426,7 @@ export const useVoucher = defineStore("voucher", () => {
       remoteAccountEpoch.bind(rawAccountKey);
       remoteDenial.value = undefined;
       claimingVoucherId.value = null;
+      pendingClaims.value.clear();
       remoteGeneration += 1;
       clearRemoteFacts();
       void refreshRemote();
@@ -361,6 +439,8 @@ export const useVoucher = defineStore("voucher", () => {
       clearPaidRead();
       remoteAuthorityGeneration += 1;
       remoteDenial.value = undefined;
+      claimingVoucherId.value = null;
+      pendingClaims.value.clear();
     }
     if (!remoteApiEnabled || remoteAccountEpoch.snapshot().accountKey === "default") return;
     // A runtime revision invalidates both in-flight reads and existing voucher
@@ -374,6 +454,8 @@ export const useVoucher = defineStore("voucher", () => {
     remoteAuthorityGeneration += 1;
     clearPaidRead();
     remoteDenial.value = undefined;
+    claimingVoucherId.value = null;
+    pendingClaims.value.clear();
     clearRemoteFacts();
   }, { flush: "sync" });
   onScopeDispose(unsubscribeCommerceRun);
@@ -549,6 +631,10 @@ export const useVoucher = defineStore("voucher", () => {
     isUsed,
     claim,
     claimRemote,
+    claimFromSheet,
+    retryClaimFromSheet,
+    claimState,
+    needsClaimRead,
     claimingVoucherId,
     markUsed, release,
     refreshRemote,

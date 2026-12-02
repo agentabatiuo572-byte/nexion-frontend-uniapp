@@ -101,6 +101,8 @@
             <view class="promotion-grow"><text class="checkout-discount-title">{{ p.eventVoucher }}</text><text class="checkout-discount-description">{{ p.eventVoucherTerms }}</text>
               <PromotionAction v-if="eventVoucherStatus==='claimable'" class="promotion-action primary" role="button" tabindex="0" :aria-disabled="busy" @click="claimEventVoucher"><text>{{ p.claimEventVoucher }}</text></PromotionAction>
               <text v-else-if="eventVoucherStatus==='unavailable'" class="promotion-notice">{{ p.eventVoucherUnavailable }}</text>
+              <!-- The same voucher already has a claim awaiting its result (03 §3.5.2): a neutral line, no failure, no action. -->
+              <text v-else-if="eventVoucherStatus==='pending'" class="checkout-discount-description" role="status">{{ eventVoucherClaimState==='unconfirmed' ? t.voucher.claimUnconfirmed : t.voucher.claimChecking }}</text>
             </view>
             <text v-if="voucherOnlyDiscount!==undefined" class="checkout-discount-value">{{ formatDiscount(voucherOnlyDiscount) }}</text>
           </view>
@@ -455,7 +457,11 @@ const paymentEntryChecking=ref(false);
 const eventVoucherId=props.voucherId?.trim()??'';
 const ordinaryMultiItemEntry = !openedOriginal && !props.orderNo && !props.activityId && !eventVoucherId
   && props.items.reduce((quantity, item) => quantity + item.quantity, 0) > 1;
-const eventVoucherStatus=ref<'loading'|'claimable'|'available'|'unavailable'>('loading');
+const eventVoucherReadStatus=ref<'loading'|'claimable'|'available'|'unavailable'>('loading');
+const eventVoucherClaimState = computed(() => eventVoucherId && selection.value.length === 1
+  ? voucher.claimState(eventVoucherId) : undefined);
+const eventVoucherStatus = computed(() => eventVoucherClaimState.value && !voucher.remoteDenial
+  ? 'pending' : eventVoucherReadStatus.value);
 const voucherId=ref(session.record.voucherId??(openedOriginal?null:eventVoucherId||null));const selectedVoucherName=computed(()=>voucher.catalog.find(v=>v.id===voucherId.value)?.name??p.value.noVoucher);
 // The API has no voucher-specific amount. Attribute the total to the selected
 // voucher only when this quote explicitly reports zero promotion discount.
@@ -738,7 +744,7 @@ async function loadQuote(recheckCapacity=false,foreground=false,recoverVoucherDe
       if(eventVoucherId){
         const available=voucher.claimedUnused.some(offer=>offer.id===eventVoucherId);
         const claimable=voucher.claimableVouchers.some(offer=>offer.id===eventVoucherId&&(!offer.claimSurfaces.length||offer.claimSurfaces.includes('store')));
-        eventVoucherStatus.value=requestedItems.length!==1?'unavailable':available?'available':claimable?'claimable':'unavailable';
+        eventVoucherReadStatus.value=requestedItems.length!==1?'unavailable':available?'available':claimable?'claimable':'unavailable';
         if(eventVoucherStatus.value!=='available'){quotePresentation.value=null;promotion.value=null;return;}
         voucherId.value=eventVoucherId;activityId=null;
         if(props.upgradeActivityId){
@@ -815,11 +821,18 @@ useAutoRecovery({
 });
 useAutoRecovery({
   active: () => visible.value && current() && auth.isAuthenticated,
-  failed: () => voucherSourceRequired() && !voucher.remoteDenial && voucher.remoteStatus === 'error',
-  retry: loadQuote,
+  failed: () => voucherSourceRequired() && !voucher.remoteDenial
+    && (!!eventVoucherClaimState.value || voucher.remoteStatus === 'error'),
+  retry: async () => {
+    if (!eventVoucherClaimState.value) return loadQuote();
+    const dispatched = await voucher.retryRemoteRead();
+    if (dispatched && !eventVoucherClaimState.value) await loadQuote(false, true, false, false, true);
+    return dispatched;
+  },
   retryNotBefore: voucher.retryNotBefore,
   repeatMs: 30_000,
-  repeatWhile: () => !hasVisiblePullRefresh(),
+  repeatWhile: () => !!eventVoucherClaimState.value || !hasVisiblePullRefresh(),
+  quiet: () => !!eventVoucherClaimState.value,
 });
 function recoverDeniedVoucher() {
   if (!voucherSourceRequired() || !voucher.remoteDenial || !visible.value || !current()) return Promise.resolve(false);
@@ -832,7 +845,7 @@ watch(() => voucher.remoteDenial, denial => {
   freshQuoteReady.value = false;
   quoteFresh.value = false;
   receivedAt = null;
-  if (eventVoucherId) eventVoucherStatus.value = 'unavailable';
+  if (eventVoucherId) eventVoucherReadStatus.value = 'unavailable';
 }, { flush: 'sync' });
 watch(foregroundReadAllowed, allowed => {
   if (allowed) { void recoverDeniedVoucher(); void recoverDeniedExternalPayment(); }
@@ -840,10 +853,17 @@ watch(foregroundReadAllowed, allowed => {
 async function claimEventVoucher(){
   if(!eventVoucherId||eventVoucherStatus.value!=='claimable'||voucherQuoteBlocked.value||busy.value||!visible.value||!current()||openedOriginal||session.record.pending||order.value)return;
   const generation=readGeneration;
-  let claimed=false;
-  await run(async()=>{claimed=await voucher.claimRemote(eventVoucherId,'store');if(!claimed&&readCurrent(generation))throw new Error('VOUCHER_CLAIM_FAILED');});
+  let refreshQuote = false;
+  await run(async () => {
+    const outcome = await voucher.claimRemote(eventVoucherId, 'store');
+    if (outcome === 'claimed') refreshQuote = true;
+    if (outcome === 'rejected' && readCurrent(generation)) {
+      refreshQuote = voucher.remoteStatus === 'ready';
+      throw new Error('VOUCHER_CLAIM_FAILED');
+    }
+  });
   // A repeated claim receipt is idempotent; only a fresh voucher-state read can authorize use.
-  if((claimed||voucher.remoteStatus==='ready')&&readCurrent(generation))await loadQuote();
+  if (refreshQuote && readCurrent(generation)) await loadQuote();
 }
 async function chooseVoucher(){
   if(eventVoucherId||openedOriginal||props.orderNo||busy.value||voucherLoading.value||session.record.pending||order.value||items.value.length!==1)return;

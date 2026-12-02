@@ -30,6 +30,9 @@
       <text class="earnings-feedback__key">{{ t.home.techVsYesterdaySamePeriod }}</text>
       <text class="earnings-feedback__value" :class="deltaTone">{{ deltaText }}</text>
     </view>
+    <!-- A refresh failed after a confirmed amount was shown: the amount stays with one status line, no button (03 §3.4).
+         The line holds no figure, so the privacy mask leaves it as it is. -->
+    <view v-if="amountRetained" class="earn-hero__retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
   </view>
 </template>
 
@@ -44,6 +47,7 @@ import { useStaking } from "@/store/staking";
 import { useTicker } from "@/composables/use-ticker";
 import { useViewCountUp } from "@/composables/use-count-up";
 import { remoteApiEnabled } from "@/api/runtime";
+import { readTabSnapshot, tabSnapshotPeriodCurrent } from "@/lib/tab-first-screen-snapshot";
 import { useDataVisibility } from "@/store/data-visibility";
 import DataVisibilityToggle from "@/components/ui/data-visibility-toggle.vue";
 
@@ -57,9 +61,11 @@ const staking = useStaking();
 // 创世节点不再计入「今日 USD 收益」——分红延期改造后它是上所后 NEX 排放（在 holder 页按
 // NEX 展示），非每日 USD 现金，故从首页每日聚合移除（去旧「平台交易量日分红」雷）。
 const todayTotal = computed(() => app.earnings.today + commission.todayUSDT() + staking.todayAccruedUSDT());
-const remoteToday = computed<number | null>(() => remoteApiEnabled
-  ? app.homeTruthStatus === 'error' && !app.homeTruthTransientFailure ? null : app.homeTruth?.earnings.today.usdt ?? null
-  : null);
+const remoteToday = computed<number | null>(() => {
+  if (!remoteApiEnabled || (app.homeTruthStatus === "error" && !app.homeTruthTransientFailure)) return null;
+  if (app.homeTruth) return app.homeTruth.earnings.today.usdt;
+  return tabSnapshotPeriodCurrent("home", "today") ? readTabSnapshot("home")?.earnings.today.usdt ?? null : null;
+});
 
 // Today minus yesterday comes only from the server field; it is never derived from the percentage.
 const vsYesterday = computed<number | null>(() => remoteApiEnabled && remoteToday.value !== null
@@ -81,6 +87,8 @@ const deltaTone = computed(() => visibility.hidden || vsYesterday.value === null
 const display = useTicker(() => remoteToday.value ?? Math.max(todayTotal.value, 0.06), 0.0009, 1100, !remoteApiEnabled);
 const todayCount = useViewCountUp(remoteToday, "fixed-4");
 
+// Stays through the automatic re-reads (status flips to loading each time) and clears on the first successful read.
+const amountRetained = computed(() => remoteApiEnabled && app.homeTruthTransientFailure && remoteToday.value !== null);
 const amountParts = computed(() => formatGroupedAmount(remoteToday.value ?? display.value, "fixed-4").split("."));
 const intPart = computed(() => amountParts.value[0]);
 const cents = computed(() => amountParts.value[1]);
@@ -120,6 +128,8 @@ export default countUpView;
 .earnings-feedback__value.is-up { color:var(--v5-success-ink); }
 .earnings-feedback__value.is-down { color:var(--v5-danger); }
 .earnings-feedback__value.is-none { color:var(--v5-ink-3); }
+.earn-hero__retained { display:flex; align-items:flex-start; gap:8px; margin-top:var(--ui-space-inline); color:var(--v5-warning-ink); font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
+.earn-hero__retained > .nx-retained__icon { flex:none; margin-top:2px; }
 @keyframes earn-glow-in { from { opacity:0; transform:translateY(60px) scale(.8); } }
 @keyframes earn-grid-in { from { opacity:0; } }
 @keyframes earn-rise { from { opacity:0; transform:translateY(8px); } }

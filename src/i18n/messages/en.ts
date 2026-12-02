@@ -1873,6 +1873,9 @@ chooseMethod: "Choose how to join the UVEL network",
     deniedTitle: "Vouchers are unavailable right now",
     deniedNote: "Vouchers are unavailable right now. Please contact support.",
     quoteChanged: "Voucher discount changed — review the updated total before paying",
+    claimChecking: "Confirming your claim. This updates automatically.",
+    claimUnconfirmed: "Claim not confirmed",
+    claimRetry: "Retry claim",
 
 },
   // My Rewards (我的奖励) — vouchers (available/expired) + system rewards (USDT/UVT).
