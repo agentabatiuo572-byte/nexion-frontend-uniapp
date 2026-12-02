@@ -374,9 +374,19 @@ export const useVoucher = defineStore("voucher", () => {
       return claimIsCurrent() ? "claimed" : "skipped";
     } catch (cause) {
       if (!claimIsCurrent()) return "skipped";
-      // These exact conflicts are definitive voucher refusals, unlike a generic idempotency conflict.
-      if (trackUnknown && isAmbiguousEnvelopeOutcome(cause)
-        && !isApiRefusal(cause, 409, "VOUCHER_NOT_CLAIMABLE_FROM_SURFACE", "VOUCHER_AUDIENCE_NOT_ELIGIBLE")) {
+      // Only these business conflicts settle the claim. Idempotency conflicts still need read-back.
+      if (isApiRefusal(cause, 409,
+        "USER_EVENT_ATTRIBUTION_UNAVAILABLE",
+        "VOUCHER_NOT_CLAIMABLE_FROM_SURFACE",
+        "VOUCHER_AUDIENCE_NOT_ELIGIBLE",
+        "H7_VOUCHER_USER_NOT_ACTIVE",
+        "H7_VOUCHER_NOT_GRANTABLE",
+        "H7_VOUCHER_INVENTORY_EXHAUSTED",
+        "VOUCHER_ALREADY_CLAIMED")) {
+        if (original) pendingClaims.value.delete(id);
+        return "rejected";
+      }
+      if (trackUnknown && isAmbiguousEnvelopeOutcome(cause)) {
         // A catalogue request started before the submission finished cannot check this attempt.
         remoteGeneration += 1;
         pendingClaims.value.set(id, { surface, key, status: "checking" });
