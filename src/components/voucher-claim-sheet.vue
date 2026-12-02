@@ -283,17 +283,20 @@ useDialogA11y(computed(() => sheet.open), ".vcs-root", hide);
   flex-direction: column;
   gap: 12px;
 }
+/* Card rhythm (01 §1.3): 16px inset, 12px between the stub and the details. */
 .vcs-card {
   display: flex;
   align-items: stretch;
-  gap: 14px;
+  gap: 12px;
   border-radius: 16px;
-  padding: 14px;
+  padding: 16px;
   background: color-mix(in srgb, var(--v5-brand) 6%, var(--v5-surface-2));
 }
+/* The stub is as wide as its face value (at least 104px): the value stays whole on one line, the condition wraps under it. */
 .vcs-card-l {
   flex-shrink: 0;
-  width: 104px;
+  width: min-content;
+  min-width: 104px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -308,6 +311,7 @@ useDialogA11y(computed(() => sheet.open), ".vcs-root", hide);
   color: var(--v5-brand);
   text-align: center;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 /* Conditions and expiry carry information: auxiliary ink, never the disabled ink (01 §1.1.1). */
 .vcs-cond {
@@ -353,6 +357,15 @@ useDialogA11y(computed(() => sheet.open), ".vcs-root", hide);
   min-height: 44px;
   display: flex;
   align-items: center;
+}
+/* Text actions in the card (去使用, 按原操作重试) press like the card action: 60% opacity, no scale; → is 16px (03 §3.1 P-67). */
+.vcs-cta .vcs-text-action:not(.nx-button--disabled):active {
+  transform: none;
+  opacity: 0.6;
+}
+.vcs-cta .vcs-text-action :deep(.nx-icon) {
+  width: 16px;
+  height: 16px;
 }
 .vcs-dismiss {
   margin-top: 16px;
