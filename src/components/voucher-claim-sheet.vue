@@ -49,7 +49,7 @@
                  From the claim request to its read-back the tapped 领取 shows the shared busy spinner at a locked width (03 §3.1);
                  the other cards' 领取 keep their normal look, and onClaim's single in-flight guard stops a second request. -->
             <view class="vcs-cta">
-              <NxButton :disabled="voucher.isClaimed(v.id) ? voucherTargetStatus(v) === 'unavailable' : claimReadBlocked" :aria-describedby="voucherTargetStatus(v) === 'unavailable' ? `vcs-target-${v.id}` : !voucher.isClaimed(v.id) && claimWaitText ? `vcs-wait-${v.id}` : undefined" :variant="voucher.isClaimed(v.id) ? 'text' : 'brand'" size="medium" :label="voucher.isClaimed(v.id) ? t.voucher.useCta : t.voucher.claimCta" :icon="voucher.isClaimed(v.id) ? 'arrow-right' : undefined" :busy="voucher.claimingVoucherId === v.id" @click="voucher.isClaimed(v.id) ? onUse(v) : onClaim(v)" />
+              <NxButton :disabled="voucher.isClaimed(v.id) ? voucherTargetStatus(v) === 'unavailable' : claimReadBlocked || !!voucher.claimState(v.id)" :aria-describedby="voucherTargetStatus(v) === 'unavailable' ? `vcs-target-${v.id}` : !voucher.isClaimed(v.id) && claimWaitText ? `vcs-wait-${v.id}` : undefined" :variant="voucher.isClaimed(v.id) ? 'text' : 'brand'" size="medium" :label="voucher.isClaimed(v.id) ? t.voucher.useCta : t.voucher.claimCta" :icon="voucher.isClaimed(v.id) ? 'arrow-right' : undefined" :busy="voucher.claimingVoucherId === v.id" @click="voucher.isClaimed(v.id) ? onUse(v) : onClaim(v)" />
             </view>
           </view>
         </view>
@@ -140,9 +140,10 @@ function hide() {
 }
 async function onClaim(v: VoucherDef) {
   if (remoteApiEnabled) {
-    if (claimReadBlocked.value || voucher.claimingVoucherId !== null) return;
-    if (await voucher.claimRemote(v.id, sheet.surface)) toast.success(t.value.voucher.claimedToast);
-    else toast.error(voucher.remoteStatus === 'ready' ? t.value.promotion.eventVoucherUnavailable : t.value.authOtp.errorServiceUnavailable);
+    if (claimReadBlocked.value || voucher.claimingVoucherId !== null || voucher.claimState(v.id)) return;
+    const outcome = await voucher.claimFromSheet(v.id, sheet.surface);
+    if (outcome === "claimed") toast.success(t.value.voucher.claimedToast);
+    if (outcome === "rejected") toast.error(voucher.remoteStatus === 'ready' ? t.value.promotion.eventVoucherUnavailable : t.value.authOtp.errorServiceUnavailable);
     return;
   }
   const r = voucher.claim(v.id);

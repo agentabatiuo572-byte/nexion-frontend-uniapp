@@ -626,8 +626,8 @@ const voucherReadHost = computed(() => pageVisible.value && props.hostVisible &&
   "pages/index/index", "pages/store/store", "pages/me/me", "pages/me/rewards", "pages/me/rewards-list",
 ].includes(route.value.split("?")[0]));
 useAutoRecovery({
-  active: () => voucherReadHost.value && voucherClaimSheet.open,
-  failed: () => voucher.remoteStatus === "error" && !voucher.remoteDenial,
+  active: () => voucherReadHost.value && (voucherClaimSheet.open || voucher.needsClaimRead),
+  failed: () => !voucher.remoteDenial && (voucher.needsClaimRead || (voucherClaimSheet.open && voucher.remoteStatus === "error")),
   retry: voucher.retryRemoteRead,
   retryNotBefore: voucher.retryNotBefore,
   eventRead: true,
