@@ -102,8 +102,8 @@
                 <view v-for="code in eventCodes(e)" :key="code.label" class="commission-code"><text class="commission-code__label">{{ code.label }}</text><NxCodeValue class="commission-code__value" :value="code.value" :label="code.label" /></view>
               </view>
               <view class="text-right" style="max-width: 48%; overflow-wrap: break-word">
-                <text v-if="e.amountUSDT > 0" class="block font-mono-tabular tabular-nums" :style="commissionAmountStyle(e, 'usdt')">{{ commissionAmountLabel(e) }}</text>
-                <text v-if="e.amountNEX > 0" class="block font-mono-tabular tabular-nums" :style="commissionAmountStyle(e, 'uvt')">{{ commissionNexLabel(e) }}</text>
+                <text v-if="e.amountUSDT > 0" class="block nx-num-amount" :style="commissionAmountStyle(e, 'usdt')">{{ commissionAmountLabel(e) }}</text>
+                <text v-if="e.amountNEX > 0" class="block nx-num-amount" :style="commissionAmountStyle(e, 'uvt')">{{ commissionNexLabel(e) }}</text>
                 <text v-if="e.status === 'cooling'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-warning-ink)', marginTop: '2px' }">{{ t.myRank.cooling }}</text>
                 <text v-else-if="e.status === 'unlocked'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-success-ink)', marginTop: '2px' }">{{ t.myRank.credited }}</text>
                 <text v-else-if="e.status === 'withdrawn'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-ink-3)', marginTop: '2px' }">{{ t.commissions.withdrawnTag }}</text>
@@ -237,9 +237,10 @@ function kindFilterLabel(kind: CommissionKind) {
 const KIND_ORDER: CommissionKind[] = ["direct_purchase", "direct_device_earning", "unilevel", "binary", "peer", "cultivation", "leadership", "genesis", "promotion", "vrank_salary", "other"];
 
 // Record icons are the shared NxIconTile (01 §1.3), one tone per business, the same as on the team reward pages:
-// purchases sky and device earnings device (unilevel.vue), team balance device (team.vue, binary.vue).
+// purchases sky and device earnings device (unilevel.vue), team balance device (team.vue, binary.vue); pools and rank rewards
+// amber (01 §1.1.2), the friend rank-up reward coral: no bright-green tile (01 §1.3) and no UVT purple off UVT marks.
 interface KindSpec {
-  tone: "brand" | "device" | "purple" | "amber" | "coral" | "sky" | "muted";
+  tone: "device" | "amber" | "coral" | "sky" | "muted";
   paths: string[];
 }
 const GENERIC_REWARD_ICON: KindSpec = { tone: "muted", paths: ["M4 4h16v16H4z", "M8 12h8"] };
@@ -249,9 +250,9 @@ const KIND: Record<CommissionKind, KindSpec> = {
   unilevel: { tone: "sky", paths: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"] },
   binary: { tone: "device", paths: ["M13 2 4.5 13.5H11l-1 8.5L19.5 10H13z"] },
   peer: { tone: "coral", paths: ["m11 17 2 2a1 1 0 1 0 3-3", "m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4", "M21 3v9h-9"] },
-  cultivation: { tone: "brand", paths: ["M7 20h10", "M10 20c5.5-2.5.8-6.4 3-10", "M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z", "M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"] },
-  leadership: { tone: "purple", paths: ["m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zM5 20h14"] },
-  promotion: { tone: "coral", paths: ["M12 3v18M5 10l7-7 7 7"] },
+  cultivation: { tone: "coral", paths: ["M7 20h10", "M10 20c5.5-2.5.8-6.4 3-10", "M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z", "M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"] },
+  leadership: { tone: "amber", paths: ["m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zM5 20h14"] },
+  promotion: { tone: "amber", paths: ["M12 3v18M5 10l7-7 7 7"] },
   // Monthly reward (DESIGN 第 9 节 glyph-salary): amber, the reward hue (01 §1.1.2).
   vrank_salary: { tone: "amber", paths: ["M6.5 5h11a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-11a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z", "M3.5 10h17M8 3v4M16 3v4", "M12 13a2 2 0 1 0 0 4 2 2 0 1 0 0-4z"] },
   other: GENERIC_REWARD_ICON,
@@ -399,7 +400,9 @@ function commissionAmountStyle(e: CommissionEvent, asset: "usdt" | "uvt"): CSSPr
   // Credited and pending money reads in the brand colour; settled-out or held rows stay neutral.
   const live = asset === "usdt" && color === "var(--v5-ink)" && ["unlocked", "cooling", "waiting_calculation"].includes(e.status);
   const uvt = e.status === "frozen" ? "var(--v5-brand-2-ink)" : "var(--v5-ink-3)";
-  return { fontSize: asset === "usdt" ? "15px" : "12px", fontWeight: asset === "usdt" ? 500 : 400, color: live ? "var(--v5-brand)" : asset === "uvt" ? uvt : color };
+  // Montserrat amounts (01 §1.2): USDT in the in-card main-figure role, the UVT line in the auxiliary-figure role (10.1).
+  const role = asset === "usdt" ? "card-figure" : "meta";
+  return { fontSize: `var(--ui-type-${role})`, lineHeight: `var(--ui-type-${role}-lh)`, fontWeight: `var(--ui-type-${role}-weight)` as CSSProperties["fontWeight"], color: live ? "var(--v5-brand)" : asset === "uvt" ? uvt : color };
 }
 
 function go(url: string) {

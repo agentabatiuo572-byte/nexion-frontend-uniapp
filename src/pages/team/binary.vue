@@ -84,7 +84,7 @@
                 <view v-if="!visibility.hidden" class="binary-recent-unit" aria-hidden="true"><text>USDT</text></view>
                 <view v-for="(e, i) in recentBinaries" :key="e.id" class="binary-recent-row" :style="recentRowStyle(i === recentBinaries.length - 1)">
                   <NxIconTile tone="device" size="s"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4.5 13.5H11l-1 8.5L19.5 10H13z" /></svg></NxIconTile>
-                  <view class="binary-recent-source"><text class="binary-record-name">{{ e.sourceUserName }}</text><text class="binary-note">{{ formatTrialDate(e.ts, dateLocale()) }}</text></view>
+                  <view class="binary-recent-source"><text class="binary-record-name">{{ t.commissions.kind.binary }}</text><text class="binary-note">{{ formatTrialDate(e.ts, dateLocale()) }}</text></view>
                   <view class="reward-match-amount"><text class="binary-record-value nx-num-metric" :style="{ color: binaryAmountColor(e.status) }">{{ visibility.mask(binaryAmountLabel(e)) }}<text v-if="!visibility.hidden" class="nx-sr-only"> USDT</text></text><text v-if="'amountNEX' in e" class="binary-record-uvt">{{ visibility.mask(formatFinanceAmount(e.amountNEX)) }} UVT</text><text v-if="binaryStatusLabel(e.status)" class="binary-record-status" :style="{ color: binaryStatusColor(e.status) }">{{ binaryStatusLabel(e.status) }}</text></view>
                 </view>
               </view>
@@ -515,7 +515,7 @@ useAutoRecovery({
 .reward-wing { min-width: 0; padding: var(--v5-space-4) !important; border-radius: 24px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
 .reward-wing-member__body { min-width: 0; }
 .reward-wing-member__body > .binary-label { font-size: var(--ui-type-meta); line-height: var(--ui-type-meta-lh); }
-.reward-wing-member__name { display: block; font-size: 14px; line-height: 20px; font-weight: 500; overflow-wrap: break-word; }
+.reward-wing-member__name { display: block; font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap: break-word; }
 .reward-wing-member__facts { display: flex; align-items: center; gap: var(--ui-space-row-y); min-width: 0; }
 .reward-wing-member__rank { flex: none; }
 .reward-wing-member__rank :deep(.nx-vbadge__level) { display: none; }
