@@ -75,7 +75,7 @@
       <!-- ── OTP 确认(添加/更换共用;走既有发码冷却 / 次数上限 / 失效重取)── -->
       <view v-else-if="step === 'otp'" class="mx-4 nx-step-in">
         <view style="margin-top: 18px"><text class="block" :style="stateTitleStyle">{{ t.addrRebind.otpTitle }}</text></view>
-        <view><text class="block" style="margin-top: 6px; font-size: 12px; color: var(--v5-ink-3); line-height: 1.5">{{ otpBodyText }}</text></view>
+        <view><text class="block" style="margin-top: 6px; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3)">{{ otpBodyText }}</text></view>
         <input
           class="nx-rebind-otp-input mt-3 w-full font-mono-tabular"
           :style="addressInputStyle"
@@ -100,11 +100,11 @@
         </view>
         <view class="flex items-center" style="margin-top: 10px; gap: 12px">
           <view class="inline-flex items-center" :class="{ 'active:opacity-70': !resendBlocked }" style="min-height: 44px" role="button" tabindex="0" :aria-disabled="resendBlocked ? 'true' : 'false'" @click="resendCode">
-            <view class="nx-rebind-resend-label" :style="{ color: resendBlocked ? 'var(--v5-ink-4)' : 'var(--v5-brand)' }">
+            <view class="nx-rebind-resend-label" :class="{ 'nx-rebind-resend-label--off': resendBlocked }">
               <view v-if="resendLeft > 0" class="flex items-center">
-                <text>{{ resendLabelParts[0] }}</text>
+                <text class="rb-resend__part">{{ resendLabelParts[0] }}</text>
                 <text class="nx-rebind-resend-seconds" :style="{ width: `${resendDigits}ch` }">{{ resendLeft }}</text>
-                <text>{{ resendLabelParts[1] }}</text>
+                <text class="rb-resend__part">{{ resendLabelParts[1] }}</text>
               </view>
               <text v-else>{{ t.addrRebind.otpResendCta }}</text>
             </view>
@@ -171,7 +171,7 @@
 
         <!-- 更换入口 / 拦截态(在途单 > 频控,原因 + 下一步;规格 ② 异常2/3) -->
         <view v-if="changeBlock === 'withdrawal-in-flight'" class="mt-3 flex" :style="blockBoxStyle">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 1px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 3px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
           <view class="flex-1 min-w-0">
             <text class="block" :style="warnTextStyle">{{ t.addrRebind.inFlightBlocked }}</text>
             <view class="nx-rebind-goto-tracking inline-flex items-center active:opacity-70" style="min-height: 44px" role="button" tabindex="0" @click="goTracking">
@@ -180,11 +180,11 @@
           </view>
         </view>
         <view v-else-if="changeBlock === 'cooldown'" class="mt-3 flex" :style="blockBoxStyle">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 1px"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 3px"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
           <view class="flex-1 min-w-0"><text :style="warnTextStyle">{{ cooldownUntilText }}</text></view>
         </view>
         <view v-else-if="changeBlock === 'time-unknown'" class="mt-3 flex" :style="blockBoxStyle">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 1px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 3px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
           <view class="flex-1 min-w-0">
             <text class="block" :style="warnTextStyle">{{ t.addrRebind.timeStatusUnavailable }}</text>
             <!-- The read blocks the change, so its in-place entry stays (03 §3.5.2): the shared recovery text button, 13/18 (10.2).
@@ -1001,16 +1001,20 @@ const addressInputStyle: CSSProperties = {
   lineHeight: "var(--ui-type-input-lh)",
   color: "var(--v5-ink)",
 };
+// Field errors and the blocking blocks' lines use the description role (10.1); a blocking block's line is a warning
+// line beside its warning icon, in main ink (10.2 提示行).
 const errorTextStyle: CSSProperties = {
   marginTop: "6px",
-  fontSize: "12px",
+  fontSize: "var(--ui-type-description)",
+  lineHeight: "var(--ui-type-description-lh)",
+  fontWeight: "var(--ui-type-description-weight)",
   color: "var(--v5-danger)",
-  lineHeight: 1.4,
 };
 const warnTextStyle: CSSProperties = {
-  fontSize: "12px",
-  color: "var(--v5-ink-3)",
-  lineHeight: 1.5,
+  fontSize: "var(--ui-type-description)",
+  lineHeight: "var(--ui-type-description-lh)",
+  fontWeight: "var(--ui-type-description-weight)",
+  color: "var(--v5-ink)",
 };
 const blockBoxStyle: CSSProperties = {
   padding: "12px",
@@ -1050,17 +1054,20 @@ const successIconBoxStyle: CSSProperties = {
   borderRadius: "999px",
   background: "color-mix(in srgb, var(--v5-success) 14%, transparent)",
 };
+// Step and result titles use the overview-title role, their descriptions the description role (10.1).
 const stateTitleStyle: CSSProperties = {
   marginTop: "14px",
-  fontSize: "20px",
-  fontWeight: 600,
+  fontSize: "var(--ui-type-hero-title)",
+  lineHeight: "var(--ui-type-hero-title-lh)",
+  fontWeight: "var(--ui-type-hero-title-weight)",
   color: "var(--v5-ink)",
 };
 const stateBodyStyle: CSSProperties = {
   marginTop: "8px",
-  fontSize: "13px",
+  fontSize: "var(--ui-type-description)",
+  lineHeight: "var(--ui-type-description-lh)",
+  fontWeight: "var(--ui-type-description-weight)",
   color: "var(--v5-ink-3)",
-  lineHeight: 1.55,
   maxWidth: "300px",
   // Short centred results wrap into even lines, never one character alone on the last line.
   textWrap: "balance",
@@ -1071,12 +1078,15 @@ const successRowStyle: CSSProperties = {
   background: "var(--v5-surface)",
   gap: "8px",
 };
+// The success row is a label and value pair in the list-subtitle role (10.1): label auxiliary, value main ink.
 const successRowLabelStyle: CSSProperties = {
-  fontSize: "12px",
+  fontSize: "var(--ui-type-list-subtitle)",
+  lineHeight: "var(--ui-type-list-subtitle-lh)",
   color: "var(--v5-ink-3)",
 };
 const successRowValStyle: CSSProperties = {
   fontSize: "var(--ui-type-list-subtitle)",
+  lineHeight: "var(--ui-type-list-subtitle-lh)",
   color: "var(--v5-ink)",
 };
 
@@ -1139,8 +1149,12 @@ const successRowValStyle: CSSProperties = {
 .rb-bar--note { flex-direction: column; }
 .rb-bar__main { display: flex; flex: 1 1 0; }
 @media (prefers-reduced-motion: reduce) { .rb-net { transition: none; } .rb-net:active { transform: none; } }
-.nx-rebind-resend-label { display: flex; align-items: center; white-space: pre; font-size: 12px; }
-.nx-rebind-resend-seconds { display: inline-block; flex-shrink: 0; text-align: center; font-family: monospace; font-variant-numeric: tabular-nums; }
+/* Resend is a retained in-place text button (10.2: 13/18, 500, brand); while counting down it is disabled at 50% (03 §3.1).
+   Each part keeps its own spaces: uni-text collapses a trailing space at the end of its box otherwise. */
+.nx-rebind-resend-label { display: flex; align-items: center; white-space: pre; color: var(--v5-brand); font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); }
+.nx-rebind-resend-label--off { opacity: .5; }
+.rb-resend__part { white-space: pre; }
+.nx-rebind-resend-seconds { display: inline-block; flex-shrink: 0; text-align: center; font-variant-numeric: tabular-nums; }
 
 :deep(.nx-rebind-address-input .uni-input-input),
 :deep(.nx-rebind-otp-input .uni-input-input) {
