@@ -4,7 +4,7 @@ import { invalidateBeforePassiveTabRead, runForegroundStoreRead, runPassiveTabRe
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
-import { useTrialConfig, computeDiscountedPrice, computeTrialOffset, resolveTrialCheckoutProductId, resolveTrialDeviceName, type TrialConfig } from "./trial-config";
+import { useTrialConfig, computeDiscountedPrice, computeTrialOffset, resolveTrialCheckoutProductId, resolveTrialDeviceName, sameTrialCheckoutProduct, type TrialConfig } from "./trial-config";
 import { useTrialPurchaseResult } from "./trial-purchase-result";
 import { mockServerNow, ONE_DAY_MS } from "./server-time";
 import { normalizeAccountKey } from "./account-cloud";
@@ -791,7 +791,7 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   function isOwnTrialDevice(productNo: string): boolean {
     const latest = latestCheckoutState();
     return !!latest?.claimNo && (latest.status === "active" || latest.status === "grace")
-      && !!productNo && productNo === resolveTrialCheckoutProductId(latest.config.trialProductId);
+      && sameTrialCheckoutProduct(productNo, latest.config.trialProductId);
   }
 
   /**
@@ -807,7 +807,7 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     const latestLive = latest.status === "active" || latest.status === "grace";
     if (snapshotLive !== latestLive) return false;
     const sku = resolveTrialCheckoutProductId(snapshot.config.trialProductId);
-    if (snapshotLive) return !!sku && sku === resolveTrialCheckoutProductId(latest.config.trialProductId) && productNo !== sku;
+    if (snapshotLive) return !!sku && sameTrialCheckoutProduct(sku, latest.config.trialProductId) && !sameTrialCheckoutProduct(productNo, sku);
     // No claim in the snapshot. A start that is still being confirmed may already have claimed the trial device.
     let command: LifecycleCommand | null;
     try {
@@ -819,7 +819,7 @@ export const useFreeTrial = defineStore("freeTrial", () => {
     // A start known not to have run stops counting once a later /state read still shows no claim.
     if (command.state === "retry" && !pendingLifecycle.value && checkoutStateSequence > lifecycleRetrySequence) return true;
     const target = resolveTrialCheckoutProductId(useTrialConfig().config.trialProductId);
-    return !!sku && !!target && productNo !== sku && productNo !== target;
+    return !!sku && !!target && !sameTrialCheckoutProduct(productNo, sku) && !sameTrialCheckoutProduct(productNo, target);
   }
 
   function showPromo(): boolean {

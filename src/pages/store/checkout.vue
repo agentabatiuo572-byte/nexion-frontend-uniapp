@@ -446,7 +446,7 @@ import { useAuth } from "@/store/auth";
 import { acquireAccountCommandKey, readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
 import { readCheckoutOrderPointer, rememberCheckoutOrder, recoverCheckoutOrder, forgetCheckoutOrder, readCheckoutTradein, finishCheckoutTradein, hasKnownCheckoutTradeinStatus, type CheckoutTradeinRecovery } from "@/lib/checkout-order-recovery";
 import { checkoutCreateRequest, confirmedOrderAmountUsdt, readCheckoutCreate, rememberCheckoutCreate, forgetCheckoutCreate, completeFailedCheckoutCreate, type PendingCheckoutCreate } from '@/lib/checkout-create-recovery';
-import { orderPaymentRejection, orderTrialConversionRequired, tradeinPaymentRejection, tradeinRejectionKey, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
+import { orderPaymentRejection, orderTrialConversionRequired, trialConversionReviewHref, tradeinPaymentRejection, tradeinRejectionKey, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
 import { CheckoutRouteFence, type CheckoutRouteScope } from "@/lib/checkout-route-fence";
 import { postMoneyBill, postReceiptOnce, postReceiptOnly, reportStuckFunds, type ReceiptDraft } from "@/lib/money-receipt";
 import { useVoucher } from "@/store/voucher";
@@ -1709,7 +1709,7 @@ const trialWaitNote = computed(() => {
 // The trial detail preselects the product from this checkout (04 普通结算与本人试用设备).
 const ownTrialOrderExit = computed(() => !multiTrialCheckout.value && (hasOriginalCheckout.value || trialConversionRefused.value) && trialQuoteUnavailable.value
   && trialWaitReason.value === "ownTrialDeviceOrder");
-function openOwnTrialPurchase() { navTo('/pages/me/trial?product=' + encodeURIComponent(productId.value)); }
+function openOwnTrialPurchase() { navTo(trialConversionReviewHref(productId.value)); }
 function showTrialConversionRequired() {
   trialConversionRefused.value = true;
   if (foregroundReadAllowed()) void freeTrial.refreshRemote(true);
