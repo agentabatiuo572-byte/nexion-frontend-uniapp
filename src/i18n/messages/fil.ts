@@ -2331,6 +2331,9 @@ export const fil: Messages = {
     deniedTitle: "Hindi pa makikita ang mga voucher",
     deniedNote: "Hindi makita ang mga voucher ngayon. Makipag-ugnayan sa support.",
     quoteChanged: "Nagbago ang diskwento ng voucher — suriin ang bagong total bago magbayad",
+    claimChecking: "Kinukumpirma ang pag-claim ng voucher. Kusang mag-a-update kapag nakumpirma.",
+    claimUnconfirmed: "Hindi pa nakumpirma ang pag-claim",
+    claimRetry: "I-claim muli",
   },
   rewards: {
     title: "Aking mga reward",

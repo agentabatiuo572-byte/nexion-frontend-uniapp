@@ -1861,6 +1861,9 @@ chooseMethod: "Chọn cách kết nối mạng UVEL",
     deniedTitle: "Hiện chưa thể xem voucher",
     deniedNote: "Hiện chưa thể xem voucher. Vui lòng liên hệ hỗ trợ.",
     quoteChanged: "Ưu đãi voucher đã thay đổi — vui lòng xem lại tổng mới trước khi thanh toán",
+    claimChecking: "Đang xác nhận việc nhận voucher, sẽ tự cập nhật sau khi xác nhận.",
+    claimUnconfirmed: "Chưa xác nhận kết quả nhận",
+    claimRetry: "Nhận lại",
 
 },
   rewards: {

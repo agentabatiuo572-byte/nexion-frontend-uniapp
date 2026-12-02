@@ -2331,6 +2331,9 @@ export const ms: Messages = {
     deniedTitle: "Baucar belum boleh dilihat buat masa ini",
     deniedNote: "Baucar belum boleh dilihat buat masa ini. Sila hubungi khidmat pelanggan.",
     quoteChanged: "Diskaun baucar berubah — semak jumlah terkini sebelum membayar",
+    claimChecking: "Tuntutan baucar sedang disahkan. Dikemas kini automatik selepas disahkan.",
+    claimUnconfirmed: "Tuntutan baucar belum disahkan",
+    claimRetry: "Tuntut semula",
   },
   rewards: {
     title: "Ganjaran saya",
