@@ -71,7 +71,7 @@ type PendingClaim = {
   key: string;
   status: "checking" | "unconfirmed";
 };
-type ClaimOutcome = "claimed" | "rejected" | "unknown" | "skipped";
+type ClaimOutcome = "claimed" | "rejected" | "unknown" | "pending" | "skipped";
 
 // 旧设备级单键 "nexgrid-voucher-v1" 废弃(存量无账号归属,mock 可重建);券包账本按账号分行。
 const ACCOUNTS_KEY = "nexgrid-voucher-accounts-v1"; // { [accountKey]: { claimed: ClaimRecord[] } }
@@ -329,8 +329,8 @@ export const useVoucher = defineStore("voucher", () => {
     }
   }
 
-  async function claimRemote(id: string, surface: VoucherSurface): Promise<boolean> {
-    return (await submitRemoteClaim(id, surface, false)) === "claimed";
+  function claimRemote(id: string, surface: VoucherSurface): Promise<ClaimOutcome> {
+    return submitRemoteClaim(id, surface, false);
   }
 
   function claimFromSheet(id: string, surface: VoucherSurface): Promise<ClaimOutcome> {
@@ -344,9 +344,10 @@ export const useVoucher = defineStore("voucher", () => {
   }
 
   async function submitRemoteClaim(id: string, surface: VoucherSurface, trackUnknown: boolean, original?: PendingClaim): Promise<ClaimOutcome> {
+    if (!original && pendingClaims.value.has(id)) return "pending";
     if (!remoteApiEnabled || remoteDenial.value || claimingVoucherId.value !== null || Date.now() < retryNotBefore()) return "skipped";
     if (original ? !environmentCurrent() || !protectedReadReady(remoteAccountEpoch.accountKey())
-      : pendingClaims.value.has(id) || remoteStatus.value !== "ready") return "skipped";
+      : remoteStatus.value !== "ready") return "skipped";
     const request = remoteAccountEpoch.snapshot();
     const runScope = captureRuntimeRevision();
     const generation = remoteGeneration;
