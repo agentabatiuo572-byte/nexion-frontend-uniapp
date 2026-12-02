@@ -18,9 +18,9 @@
       <text class="trial-device-row__note">{{ copy.creditNote }}</text></view>
       <view class="trial-device-row__actions">
         <view v-if="variant === 'inventory' && showCancel && cancelLocked && presentation.status.value === 'active'" class="trial-device-row__cancel trial-device-row__cancel--inline nx-reverse-action"><text>{{ detailCopy.cancelLocked }}</text></view>
-        <view v-if="variant === 'inventory' && showCancel && !cancelLocked && presentation.status.value === 'active'" class="trial-device-row__cancel trial-device-row__cancel--inline nx-reverse-action" :style="{ opacity: presentation.presentationReady.value && !presentation.actionsReady.value && !cancelBusy ? 1 : undefined }" role="button" :tabindex="presentation.actionsReady.value && !cancelBusy ? 0 : -1" :aria-disabled="!presentation.actionsReady.value || cancelBusy" @click="requestCancel" @keydown.enter.stop.prevent="requestCancel" @keydown.space.stop.prevent="requestCancel"><text>{{ cancelBusy ? copy.cancelBusy : copy.cancel }}</text></view>
-        <view class="trial-device-row__details" role="button" tabindex="0" :aria-label="copy.details" @click="goDetails" @keydown.enter.stop.prevent="goDetails" @keydown.space.stop.prevent="goDetails"><text>{{ copy.detailsAction }}</text></view>
-        <view class="trial-device-row__buy" :style="{ opacity: presentation.presentationReady.value && !presentation.actionsReady.value ? 1 : undefined }" role="button" :tabindex="presentation.actionsReady.value ? 0 : -1" :aria-disabled="!presentation.actionsReady.value" @click="goBuy" @keydown.enter.stop.prevent="goBuy" @keydown.space.stop.prevent="goBuy"><text>{{ copy.buy }}</text><NxIcon name="arrow-right" /></view>
+        <view v-if="variant === 'inventory' && showCancel && !cancelLocked && presentation.status.value === 'active'" class="trial-device-row__cancel trial-device-row__cancel--inline nx-reverse-action" role="button" :tabindex="presentation.actionsReady.value && !cancelBusy ? 0 : -1" :aria-disabled="!presentation.actionsReady.value || cancelBusy" @click="requestCancel" @keydown.enter.stop.prevent="requestCancel" @keydown.space.stop.prevent="requestCancel"><text>{{ cancelBusy ? copy.cancelBusy : copy.cancel }}</text></view>
+        <NxButton class="trial-device-row__details" size="small" variant="secondary" :label="copy.details" @click="goDetails"><text>{{ copy.detailsAction }}</text></NxButton>
+        <NxButton class="trial-device-row__buy" size="small" variant="brand" icon="arrow-right" :label="copy.buy" :disabled="!presentation.actionsReady.value" @click="goBuy" />
       </view>
       <view v-if="variant !== 'inventory' && showCancel && cancelLocked && presentation.status.value === 'active'" class="trial-device-row__cancel"><text>{{ detailCopy.cancelLocked }}</text></view>
       <view v-if="variant !== 'inventory' && showCancel && !cancelLocked && presentation.status.value === 'active'" class="trial-device-row__cancel" :style="{ opacity: presentation.presentationReady.value && !presentation.actionsReady.value && !cancelBusy ? 1 : undefined }" role="button" :tabindex="presentation.actionsReady.value && !cancelBusy ? 0 : -1" :aria-disabled="!presentation.actionsReady.value || cancelBusy" @click="requestCancel" @keydown.enter.stop.prevent="requestCancel" @keydown.space.stop.prevent="requestCancel"><text>{{ cancelBusy ? copy.cancelBusy : copy.cancel }}</text></view>
@@ -29,7 +29,7 @@
 </template>
 
 <script setup lang="ts">
-import NxIcon from "@/components/ui/nx-icon.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import { useFreeTrial } from "@/store/free-trial";
 import { useDataVisibility } from "@/store/data-visibility";
@@ -120,14 +120,12 @@ function requestCancel() { if (presentation.actionsReady.value && !props.cancelB
 .trial-device-row__note { display:block; margin-top:8px; font:400 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color:var(--v5-ink-3); }
 .trial-device-row__actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 8px; margin-top:8px; }
 /* Keep the mobile hit area while the visible pill remains a compact 32px. */
-.trial-device-row__actions > view { position:relative; display:inline-flex; flex:0 1 auto; align-items:center; justify-content:center; min-height:44px; max-width:100%; box-sizing:border-box; padding:8px 12px; border-radius:var(--v5-radius-full); font:500 clamp(12px,3.34vw,13px)/18px var(--font-v5); text-align:center; }
-.trial-device-row__actions > view::before { content:""; position:absolute; inset:6px 0; border-radius:inherit; pointer-events:none; }
-.trial-device-row__actions > view > text { position:relative; }
-.trial-device-row__details { color:var(--v5-ink-2); }
-.trial-device-row__details::before { border:1px solid var(--v5-border); }
-.trial-device-row__buy { gap:6px; margin-left:auto; color:var(--v5-brand); }
-.trial-device-row__buy::before { background:var(--v5-brand-soft); }
-.trial-device-row__buy[aria-disabled="true"],.trial-device-row__cancel[aria-disabled="true"] { opacity:.5; }
+.trial-device-row__actions > view:not(.nx-button) { position:relative; display:inline-flex; flex:0 1 auto; align-items:center; justify-content:center; min-height:44px; max-width:100%; box-sizing:border-box; padding:8px 12px; border-radius:var(--v5-radius-full); font:500 clamp(12px,3.34vw,13px)/18px var(--font-v5); text-align:center; }
+.trial-device-row__actions > view:not(.nx-button)::before { content:""; position:absolute; inset:6px 0; border-radius:inherit; pointer-events:none; }
+.trial-device-row__actions > view:not(.nx-button) > text { position:relative; }
+/* 详情 and 购买 are the shared NxButton S (03 §3.1 卡片内次操作): neutral glass and brand glass, 50% when disabled. */
+.trial-device-row__buy { margin-left:auto; }
+.trial-device-row__cancel[aria-disabled="true"] { opacity:.5; }
 .trial-device-row__cancel:not(.trial-device-row__cancel--inline) { display:flex; align-items:center; justify-content:center; min-height:44px; margin-top:8px; border-top:1px solid var(--v5-border); color:var(--v5-ink-3); font:400 12px/18px var(--font-v5); }
 .trial-device-row--home .trial-device-row__heading { min-height:64px; padding:10px 16px; gap:12px; }
 .trial-device-row--home .trial-device-row__main { gap:12px; }
@@ -173,23 +171,12 @@ function requestCancel() { if (presentation.actionsReady.value && !props.cancelB
 /* A reverse action stays findable but quiet (user): bare text in the secondary ink, no pill, no error colour; the
    confirm dialog after it carries the consequence. */
 .trial-device-row__actions > .trial-device-row__cancel--inline { display:flex; align-items:center; margin:0 auto 0 0; min-height:44px; padding-inline:0; }
-.trial-device-row--inventory .trial-device-row__actions > view:not(.nx-reverse-action) { font:var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); white-space:nowrap; }
 .trial-device-row--inventory .trial-device-row__main { gap:12px; }
 .trial-device-row--inventory .trial-device-row__status { font:400 13px/18px var(--font-v5); }
 .trial-device-row--inventory .trial-device-row__note { font:400 12px/18px var(--font-v5); }
 .trial-device-row--inventory .trial-device-row__estimate { margin-top:8px; line-height:16px; }
 .trial-device-row--inventory .trial-device-row__estimate > text:last-child { color:var(--v5-ink-2); font:500 12px/16px var(--font-metric); }
 .trial-device-row--inventory .trial-device-row__dec { opacity:.72; }
-/* Compact actions are glass pills: neutral for details, brand-tinted for buying early. */
-.trial-device-row--inventory .trial-device-row__details { color:var(--v5-ink); }
-.trial-device-row--inventory .trial-device-row__buy { gap:4px; }
-.trial-device-row--inventory .trial-device-row__details::before,.trial-device-row--inventory .trial-device-row__buy::before { border:0;
-  background:linear-gradient(145deg,rgba(255,255,255,.06),transparent 38%,transparent 66%,rgba(255,255,255,.06)),var(--trial-pill-fill,color-mix(in srgb,var(--v5-ink) 7%,transparent));
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.10),inset 0 3px 6px -2px rgba(255,255,255,.24),inset 2px 0 8px -4px rgba(255,255,255,.24),inset 0 -4px 9px -4px rgba(0,0,0,.28); }
-[data-theme="light"] .trial-device-row--inventory .trial-device-row__details::before,[data-theme="light"] .trial-device-row--inventory .trial-device-row__buy::before {
-  background:linear-gradient(145deg,rgba(255,255,255,.30),transparent 38%,transparent 66%,rgba(255,255,255,.30)),var(--trial-pill-fill,color-mix(in srgb,var(--v5-ink) 7%,transparent));
-  box-shadow:inset 0 0 0 1px rgba(73,94,125,.12),inset 0 3px 6px -2px rgba(255,255,255,.85),inset 2px 0 8px -4px rgba(255,255,255,.85),inset 0 -4px 9px -4px rgba(87,115,155,.18); }
-.trial-device-row--inventory .trial-device-row__buy { --trial-pill-fill:color-mix(in srgb,var(--v5-brand) 14%,transparent); }
 .trial-device-row--inventory .trial-device-row__buy { margin-left:0; }
 [role="button"] { cursor:pointer; }
 [role="button"]:focus-visible { outline:2px solid var(--v5-brand); outline-offset:2px; }
