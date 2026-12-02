@@ -398,6 +398,7 @@ let remoteOrderRefreshSequence = 0;
 let activeRemoteOrderScope: DetailRequestScope | null = null;
 let remoteOrderRead: Promise<boolean> | null = null;
 let paymentLookup: { scope: DetailRequestScope; result: ReturnType<typeof discoverOrderPayment>; settled: boolean } | null = null;
+const noOriginalPayment = shallowRef<DetailRequestScope>();
 const failedPaymentDiscovery = shallowRef<DetailRequestScope>();
 
 // An explicit continue (fresh) joins a lookup still in flight for this scope, but asks again once an earlier one has
@@ -410,7 +411,9 @@ function lookupOrderPayment(scope: DetailRequestScope, order: Order, { fresh = f
   void result.then(outcome => {
     lookup.settled = true;
     if (paymentLookup !== lookup || !current()) return;
-    if (outcome !== 'unavailable' || originalPaymentReadDenial.value) failedPaymentDiscovery.value = undefined;
+    noOriginalPayment.value = outcome === 'none' ? scope : undefined;
+    if (outcome === 'none' || originalPaymentReadDenial.value
+        || pendingOrderPayment(scope.accountScope.accountKey, scope.orderNo, true)) failedPaymentDiscovery.value = undefined;
     else if (recoverUnavailable) failedPaymentDiscovery.value = scope;
   }, () => { lookup.settled = true; });
   paymentLookup = lookup;
@@ -797,6 +800,7 @@ watch(() => orders.remoteListDenial, denial => {
   remoteOrderMissing.value = false;
   orderPresentation.value = null;
   paymentLookup = null;
+  noOriginalPayment.value = undefined;
   failedPaymentDiscovery.value = undefined;
   paymentResultOrder.value = null;
   paymentResultVisible.value = false;
@@ -828,7 +832,9 @@ function currentOrderPayable(): boolean {
     && !walletPaymentConfirmed.value
     && !payingFromWallet.value;
 }
-function canCancelCurrentOrder():boolean {return currentOrderPayable()&&!orderAction.value&&!orderCommandUnavailable.value;}
+function canCancelCurrentOrder():boolean {
+  return currentOrderPayable() && !trialOrderPaymentUnresolved.value && !orderAction.value && !orderCommandUnavailable.value;
+}
 function restoreOrderAction():void {
   resumePaymentAllowed.value=false;
   try {
@@ -1009,10 +1015,17 @@ function plainTrialOrderProduct(original: Order) {
   return original.lineItems?.[0]?.sku ?? original.productId;
 }
 const trialOrderProduct = computed(() => order.value?.status === 'placed' ? plainTrialOrderProduct(order.value) : null);
+const trialOrderPaymentUnresolved = computed(() => {
+  const sku = trialOrderProduct.value;
+  return remoteApiEnabled && automaticPaymentDiscovery && !!sku && !walletPaymentConfirmed.value
+    && !pendingExternalPayment.value?.intentNo && !refusedPayment.value && !freeTrial.canConfirmOrdinaryProduct(sku)
+    && (!noOriginalPayment.value || !isCurrentDetailScope(noOriginalPayment.value));
+});
 const trialOrderWaitReason = computed(() => {
   const productNo = trialOrderProduct.value;
   if (!remoteApiEnabled || walletPaymentConfirmed.value || !productNo) return null;
   if (pendingExternalPayment.value?.intentNo || freeTrial.canConfirmOrdinaryProduct(productNo)) return null;
+  if (trialOrderPaymentUnresolved.value) return 'loading';
   if (!trialOrderReadStarted.value || freeTrial.authorityStatus === 'unknown') return 'loading';
   if (freeTrial.authorityStatus === 'loading') return freeTrial.lastReadFailed ? 'failed' : 'loading';
   if (freeTrial.authorityStatus === 'error') return 'failed';
@@ -1097,7 +1110,10 @@ watch(() => purchasePaymentState.open, (open, wasOpen) => {
   void nextTick(() => document.getElementById('order-payment-denied-note')?.focus({ preventScroll: true }));
 });
 watch(() => purchasePaymentState.notice, notice => {
-  if (notice === 'existing' && purchasePaymentState.orderNo === id.value) paymentLookup = null;
+  if (notice === 'existing' && purchasePaymentState.orderNo === id.value) {
+    paymentLookup = null;
+    noOriginalPayment.value = undefined;
+  }
 });
 const heroImage = computed(() => order.value?.imageUrl);
 
@@ -1259,12 +1275,14 @@ async function recheckOrderBeforeCancel(sameOrder: () => boolean): Promise<boole
   const payment = await discoverOrderPayment(scope.accountScope.accountKey, scope.orderNo, order.productName, current);
   if (!current()) return false;
   if (payment === 'active' || externalPayment.value) {
+    noOriginalPayment.value = undefined;
     paymentNotice.value = '';
     cancelBlocked.value = true;
     return false;
   }
   if (payment === 'unavailable') {
     paymentLookup = null;
+    noOriginalPayment.value = undefined;
     remoteOrderError.value = true;
     return false;
   }
@@ -1279,7 +1297,8 @@ function showCancelPaymentRefusal(): void {
   const order = liveOrder.value;
   if (order?.status === 'placed' && !externalPayment.value) {
     paymentLookup = null;
-    lookupOrderPayment(scope, order);
+    noOriginalPayment.value = undefined;
+    lookupOrderPayment(scope, order, { recoverUnavailable: true });
   }
 }
 
