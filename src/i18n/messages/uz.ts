@@ -2331,6 +2331,9 @@ export const uz: Messages = {
     deniedTitle: "Vaucherlarni hozircha koʻrib boʻlmaydi",
     deniedNote: "Vaucherlarni hozircha koʻrib boʻlmaydi. Yordam xizmatiga murojaat qiling.",
     quoteChanged: "Vaucher chegirmasi oʻzgardi — toʻlashdan oldin yangi summani tekshiring",
+    claimChecking: "Vaucher olinishi tasdiqlanmoqda. Tasdiqlangach, oʻzi yangilanadi.",
+    claimUnconfirmed: "Vaucher olinishi tasdiqlanmadi",
+    claimRetry: "Qayta olish",
   },
   rewards: {
     title: "Mukofotlarim",

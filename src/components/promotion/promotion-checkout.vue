@@ -101,6 +101,8 @@
             <view class="promotion-grow"><text class="checkout-discount-title">{{ p.eventVoucher }}</text><text class="checkout-discount-description">{{ p.eventVoucherTerms }}</text>
               <PromotionAction v-if="eventVoucherStatus==='claimable'" class="promotion-action primary" role="button" tabindex="0" :aria-disabled="busy" @click="claimEventVoucher"><text>{{ p.claimEventVoucher }}</text></PromotionAction>
               <text v-else-if="eventVoucherStatus==='unavailable'" class="promotion-notice">{{ p.eventVoucherUnavailable }}</text>
+              <!-- The same voucher already has a claim awaiting its result (03 §3.5.2): a neutral line, no failure, no action. -->
+              <text v-else-if="eventVoucherStatus==='pending'" class="checkout-discount-description" role="status">{{ t.voucher.claimChecking }}</text>
             </view>
             <text v-if="voucherOnlyDiscount!==undefined" class="checkout-discount-value">{{ formatDiscount(voucherOnlyDiscount) }}</text>
           </view>
@@ -459,7 +461,6 @@ const ordinaryMultiItemEntry = !openedOriginal && !props.orderNo && !props.activ
 const eventVoucherReadStatus=ref<'loading'|'claimable'|'available'|'unavailable'>('loading');
 const eventVoucherClaimState = computed(() => eventVoucherId && selection.value.length === 1
   ? voucher.claimState(eventVoucherId) : undefined);
-// TODO(visual): Show checking/unconfirmed from eventVoucherClaimState in the existing event voucher row.
 const eventVoucherStatus = computed(() => eventVoucherClaimState.value && !voucher.remoteDenial
   ? 'pending' : eventVoucherReadStatus.value);
 const voucherId=ref(session.record.voucherId??(openedOriginal?null:eventVoucherId||null));const selectedVoucherName=computed(()=>voucher.catalog.find(v=>v.id===voucherId.value)?.name??p.value.noVoucher);

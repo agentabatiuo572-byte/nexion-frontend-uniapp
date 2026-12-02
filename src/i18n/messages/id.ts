@@ -2331,6 +2331,9 @@ export const id: Messages = {
     deniedTitle: "Voucher belum bisa dilihat saat ini",
     deniedNote: "Voucher belum bisa dilihat saat ini. Hubungi layanan pelanggan.",
     quoteChanged: "Potongan voucher berubah — tinjau total terbaru sebelum membayar",
+    claimChecking: "Klaim voucher sedang dikonfirmasi. Diperbarui otomatis setelah dikonfirmasi.",
+    claimUnconfirmed: "Klaim voucher belum terkonfirmasi",
+    claimRetry: "Klaim ulang",
   },
   rewards: {
     title: "Hadiah saya",
