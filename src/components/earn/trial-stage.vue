@@ -56,8 +56,9 @@ const loopRef = loops.elRef;
 
 const name = computed(() => presentation.deviceName.value || "—");
 const art = computed(() => getProductMedia(presentation.productId.value)?.src ?? null);
-const online = computed(() => presentation.displayReady.value && presentation.status.value === "active");
-const statusText = computed(() => !presentation.displayReady.value ? copy.value.statusUnknown
+const statusKnown = computed(() => presentation.displayReady.value && !trial.lastReadFailed);
+const online = computed(() => statusKnown.value && presentation.status.value === "active");
+const statusText = computed(() => !statusKnown.value ? copy.value.statusUnknown
   : online.value ? t.value.earn.online : copy.value.grace);
 const remaining = computed(() => presentation.remainingMs.value === null ? "—" : formatTrialCountdown(presentation.remainingMs.value));
 const gaugeProgress = computed(() => visibility.hidden || presentation.offsetProgress.value === null ? null : Math.round(presentation.offsetProgress.value * 100));
