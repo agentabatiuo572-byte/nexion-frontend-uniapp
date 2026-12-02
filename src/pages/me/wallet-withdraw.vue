@@ -259,7 +259,7 @@ import { formatDisplayDateTime } from "@/lib/display-date";
 import { formatFinanceAmount as formatAmount } from "@/lib/finance-amount-display";
 import { formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display";
 import { ref, computed, onUnmounted, watch, type CSSProperties } from "vue";
-import { platformDayIndex } from "@/store/withdrawal-eligibility-core";
+import { nextDayResetAt, platformDayIndex } from "@/store/withdrawal-eligibility-core";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { onLoad, onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
@@ -745,6 +745,8 @@ const displayLimitFacts = computed(() => withdrawalLimitFacts({
   withdrawals: dailyFacts.value.withdrawals,
   now: nowTick.value,
 }));
+const currentDailyLimitReached = computed(() => remoteApiEnabled && withdrawalActionsFresh.value
+  && displayLimitFacts.value.dailyRemainingCount === 0);
 const perWithdrawalLimitText = computed(() => fmt(t.value.wallet.perWithdrawalLimit, {
   amount: formatTruncatedAmount(displayLimitFacts.value.perWithdrawalMaximum),
 }));
@@ -797,7 +799,8 @@ const dailyLimitReachedText = computed(() => {
   // 🔴 给「MM-DD HH:mm」绝对时刻,不写「明日」。平台日按越南时区(UTC+7)切,
   // 用户本地时钟未必同一天 —— 独立验收实测本地 08-01 02:00 时重置点也在 08-01,
   // 文案却说「明日」。绝对时刻在任何时区都不会说错。
-  const stamp = formatDisplayDateTime(eligibility.value.dailyCountResetAt, dateLocale());
+  const resetAt = currentDailyLimitReached.value ? nextDayResetAt(nowTick.value) : eligibility.value.dailyCountResetAt;
+  const stamp = formatDisplayDateTime(resetAt, dateLocale());
   return fmt(t.value.walletV3.dailyLimitReached, { time: stamp });
 });
 // 重放时撞上日限,话术必须与首次提交不同:首次是「今天不能提了」,
@@ -1280,6 +1283,11 @@ function disabledReasonFor(amount: number, decision: WithdrawalEligibility, forQ
   if (amount < minWithdrawable.value) {
     return fmt(t.value.walletV3.submitReasonMinAmount, { n: formatTruncatedAmount(minWithdrawable.value) });
   }
+  // 已刷新的额度和余额可以先判定本笔不合格，不需要等新的资格报价。
+  if (currentDailyLimitReached.value) return dailyLimitReachedText.value;
+  if (remoteApiEnabled && amount > maxWithdrawable.value) {
+    return fmt(t.value.walletV3.submitReasonMaxAmount, { n: formatTruncatedAmount(maxWithdrawable.value) });
+  }
   if (!forQuoteDisplay && remoteEligibilityFailed.value) {
     // The kept fee and net say they are the last confirmed ones in the fee card; the bar says why 提交 waits (03 §3.1, §3.4).
     return t.value.walletV3.withdrawReadRetrying;
@@ -1453,17 +1461,18 @@ watch([quoteInputs, maxWithdrawable, dailyFacts, eligibilityReadReady, eligibili
   ([inputs, max, daily, ready, active, busy], [previousInputs, previousMax, previousDaily, wasReady, wasActive], onCleanup) => {
     // The displayed address owns the snapshot. The current binding gates dispatch and submission.
     const changed = !previousInputs || inputs.some((input, index) => input !== previousInputs[index]);
-    if (changed || !active) {
+    const factsRevalidated = ready && (!wasReady || max !== previousMax || daily !== previousDaily);
+    if (changed || !active || factsRevalidated) {
       remoteEligibilityEpoch += 1;
       eligibilityInFlight = null;
     }
+    if (changed || factsRevalidated) remoteEligibility.value = null;
     if (changed) {
-      remoteEligibility.value = null;
       shownQuote.value = null;
       if (!quoteForCurrentInputs(replacementQuote.value)) replacementQuote.value = null;
       remoteEligibilityFailed.value = Date.now() < eligibilityRetryNotBefore.value && !remoteEligibilityDenial.value;
     }
-    if (changed || !active || (ready && !wasReady) || max !== previousMax || daily !== previousDaily) {
+    if (changed || !active || factsRevalidated) {
       eligibilityPreviewPending = true;
     }
     if (active && !wasActive && remoteEligibilityDenial.value) eligibilityPermissionReadPending = true;
@@ -1481,9 +1490,11 @@ watch([quoteInputs, maxWithdrawable, dailyFacts, eligibilityReadReady, eligibili
     const timer = setTimeout(() => void readRemoteEligibility(), 250);
     onCleanup(() => clearTimeout(timer));
   }, { immediate: true });
-watch([liveFeeDetailReady, quoteInputs, quoteFactsCurrent, liveQuote, remoteEligibilityFailed],
-  ([shown, inputs, current, quote, failed]) => {
-    if (!current || failed || pendingAttempt.value) return;
+watch([liveFeeDetailReady, quoteInputs, quoteFactsCurrent, liveQuote, remoteEligibilityFailed, quoteBlocked],
+  ([shown, inputs, current, quote, failed, blocked]) => {
+    if (!current || pendingAttempt.value) return;
+    // Keep the last shown quote available for a failed re-read while the new result is pending.
+    if (!blocked && (failed || (!quote && !remoteEligibility.value))) return;
     shownQuote.value = shown && quote ? { inputs, quote } : null;
   }, { immediate: true });
 useAutoRecovery({
