@@ -138,7 +138,9 @@ export function useTopupReturn() {
     const topup = orderTopup.value;
     const includesDebt = balanceKnown.value ? app.user.usdtBalance < 0
       : topup && topup.shortfall !== null && topup.shortfall > topup.amount;
-    return includesDebt ? 6 : 2;
+    const left = orderTopupLeft.value;
+    const tinyOrdinaryShortfall = !trialReturn.value && left !== null && left > 0 && left < 0.005;
+    return includesDebt || tinyOrdinaryShortfall ? 6 : 2;
   });
   const topupCovered = computed(() => orderTopupLeft.value === 0);
   const orderCloseLeft = computed(() => {
