@@ -253,11 +253,14 @@
       <iframe :src="cashierUrl" :title="copy.bankPage" referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox" />
       <!-- #endif -->
     </view>
-    <!-- Docked under the bank page, never over it (its QR code stays clear): a note above the action, as in a tray (04 §4.0).
-         The bank page does not close itself; returning keeps the automatic checks running. -->
-    <view class="pp-cashier__foot" :style="{ paddingBottom: cashierFootPad + 'px' }">
-      <text class="pp-cashier__note">{{ copy.autoReturn }}</text>
-      <NxButton class="pp-cashier__done" :label="copy.paidReturn" variant="primary" @click="payment.confirmCashierPayment" />
+    <!-- The shared bottom tray (04 §4.0): the note above the action. The bank page ends above the tray's reserved space, so its
+         QR code is never covered (CASHIER_FOOT). The bank page does not close itself; returning keeps the automatic checks running. -->
+    <view class="pp-cashier__foot" aria-hidden="true" />
+    <view class="pp-cashier__tray nx-glass-bar">
+      <text class="pp-cashier__note nx-tray-note">{{ copy.autoReturn }}</text>
+      <view class="pp-cashier__row2">
+        <NxButton class="pp-cashier__done" :label="copy.paidReturn" variant="primary" @click="payment.confirmCashierPayment" />
+      </view>
     </view>
   </view>
 
@@ -298,7 +301,7 @@ import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
 import DeviceStatusBar from '@/components/device/device-status-bar.vue';
 import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
 import { depositPolicy } from '@/lib/usdt-address-access';
-import { appDeviceOffline, appReadOnline, foregroundReadAllowed } from '@/lib/foreground-read';
+import { appDeviceOffline, foregroundReadAllowed } from '@/lib/foreground-read';
 import { useApp } from '@/store/app';
 import { useLocaleStore } from '@/store/locale';
 import { useT } from '@/i18n/use-t';
@@ -321,8 +324,9 @@ const payment = usePurchasePayment(), s = payment.state, app = useApp(), locale 
 // Orders and the order detail show their payments in place, so they hide the floating bar.
 const props = withDefaults(defineProps<{ showResume?: boolean }>(), { showResume: true });
 const URGENT_MS = 5 * 60000;
-// Height of the bank page footer above the safe area: 12 top + 32 note (two lines) + 8 gap + 48 button.
-const CASHIER_FOOT = 100;
+// Space the bank page leaves for the tray (04 §4.0 multi-row tray: its height + 38): tray 108 (8 + note 4 + 32 for two
+// lines + gap 8 + button 48 + 8) + 22 off the screen bottom + 16 above it, so the native view never resizes.
+const CASHIER_FOOT = 146;
 const active = ref(true);
 const copy = computed(() => purchasePaymentCopy(locale.code));
 const t = useT();
@@ -444,7 +448,6 @@ onUnmounted(() => {
 watch(() => barShown.value && s.revision, shown => { if (shown !== false) setTimeout(placeBar, 50); }, { immediate: true });
 useVisibleInterval(placeBar, 2000, () => barShown.value);
 const statusBar = (() => { try { return uni.getSystemInfoSync().statusBarHeight || h5DevicePreviewStatusBarHeight(); } catch { return h5DevicePreviewStatusBarHeight(); } })();
-const cashierFootPad = (() => { try { return Math.max(uni.getSystemInfoSync().safeAreaInsets?.bottom ?? 0, 30); } catch { return 30; } })();
 
 useDepositPolicyRecovery(() => active.value && s.open && !s.walletOnly && !s.pending);
 const balanceKnown = computed(() => Number.isFinite(app.user.usdtBalance) && app.remoteFleetHasSnapshot);
@@ -771,7 +774,7 @@ watch(() => active.value && s.open && s.cashier ? cashierUrl.value : '', url => 
   cashierView?.close(); cashierView = null;
   if (!url) return;
   const plus = (globalThis as unknown as { plus: PlusRuntime }).plus;
-  cashierView = plus.webview.create(url, `uvel-purchase-cashier-${Date.now()}`, { top: `${statusBar + 82}px`, bottom: `${cashierFootPad + CASHIER_FOOT}px` });
+  cashierView = plus.webview.create(url, `uvel-purchase-cashier-${Date.now()}`, { top: `${statusBar + 82}px`, bottom: `${CASHIER_FOOT}px` });
   cashierView.overrideUrlLoading({ mode: 'allow', match: hostedPaymentUrlPattern }, event => plus.runtime.openURL(event.url));
   plus.webview.currentWebview().append(cashierView);
 });
@@ -784,8 +787,8 @@ const appHide = () => { appHidden = true; payment.pause(); };
 const appShow = () => { appHidden = false; if (active.value && s.open) payment.wake(); };
 function visibility() { if (typeof document === 'undefined' || !s.open) return; if (document.hidden) payment.pause(); else if (active.value) payment.wake(); }
 watch([() => app.accountKey, () => app.accountBindingEpoch], () => payment.close());
-watch(appReadOnline, online => {
-  if (online && active.value && s.open && foregroundReadAllowed()) payment.wake();
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && active.value && s.open) payment.wake();
 });
 // Channel availability is read when the method sheet opens.
 watch(() => active.value && s.open && !s.concluded && !s.pending && s.policy === null, load => { if (load) void payment.loadPolicy(); }, { immediate: true });
@@ -948,10 +951,13 @@ onUnmounted(() => { uni.offAppHide(appHide); uni.offAppShow(appShow); if (active
 .pp-cashier__lock { position: relative; z-index: 120; height: 26px; display: flex; align-items: center; justify-content: center; gap: var(--v5-space-1); color: var(--v5-ink-3); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .pp-cashier__frame { flex: 1; min-height: 0; background: #fff; }
 .pp-cashier__frame iframe { display: block; width: 100%; height: 100%; border: 0; }
-/* Fixed height (CASHIER_FOOT + safe area): the native bank webview ends where it starts. The note keeps two lines. */
-.pp-cashier__foot { flex: none; box-sizing: content-box; height: 88px; padding: var(--v5-space-3) var(--v5-space-4) 0; display: flex; flex-direction: column; align-items: stretch; gap: var(--v5-space-2); background: var(--v5-surface); box-shadow: 0 -1px 0 var(--v5-border); }
-.pp-cashier__note { display: flex; align-items: center; justify-content: center; height: 32px; text-align: center; color: var(--v5-ink-3); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); text-wrap: pretty; overflow-wrap: break-word; }
-.pp-cashier__done { display: flex; width: 100%; }
+/* Reserved space under the bank page (CASHIER_FOOT); the native bank webview ends where it starts. */
+.pp-cashier__foot { flex: none; height: 146px; }
+.pp-cashier__tray { position: fixed; z-index: 1; display: flex; flex-direction: column; }
+/* The note keeps two lines in every language so the tray height never changes. */
+.pp-cashier__note { box-sizing: content-box; height: 32px; display: flex; align-items: center; justify-content: center; overflow-wrap: break-word; }
+.pp-cashier__row2 { display: flex; gap: 8px; }
+.pp-cashier__done { flex: 1; }
 
 /* Amber status bar (user 2026-11-24, board A): the unread amber, solid in both themes, with one light shadow. placeBar puts
    it 12px above the tab pill or the page's action tray; until it measures, the default sits about there. */

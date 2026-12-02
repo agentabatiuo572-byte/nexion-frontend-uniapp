@@ -220,7 +220,7 @@ import { getProduct as readProduct } from '@/mock/products';import { refreshProd
 import { navTo,navBack,navReplace,navReset } from '@/lib/route';import { confirm,toast,useUI } from '@/store/ui';
 import { fmt } from '@/i18n/format';
 import { confirmInventoryPlacement,type InventoryPlacement } from '@/lib/inventory-placement-confirm';
-import { PromotionCheckoutSession,selectPromotionCheckoutRecord,type PromotionCheckoutRecord,PROMOTION_CHECKOUT_TABLE } from '@/lib/promotion-checkout-session';
+import { plainPromotionOrderProduct,PromotionCheckoutSession,selectPromotionCheckoutRecord,type PromotionCheckoutRecord,PROMOTION_CHECKOUT_TABLE } from '@/lib/promotion-checkout-session';
 import { acquireAccountCommandKey,releaseAccountCommandKey,readAccountRow,writeAccountRow } from '@/store/account-scoped-storage';
 import { registerCheckoutLeaveGuard } from '@/lib/promotion-leave-guard';
 import { readTrustedMonotonicNowMs,projectServerNow } from '@/lib/server-deadline-clock';
@@ -232,7 +232,9 @@ import type { OrderTopupNetwork, OrderUsdtTopupRead } from '@/api/purchase-payme
 import { confirmOrderTopupPayment, hasUsdt, orderTopupHref, orderTopupPayable, orderTopupPaymentChanged } from '@/lib/order-usdt-topup';
 import { discoverOrderPayment, onPurchaseRecordReleased, orderPaymentReadDenial, pendingOrderPayment, recoverOrderPaymentRead, unfinishedOrderPayment, refusedPurchasePayment, replaceWithOrder, usePurchasePayment } from '@/store/purchase-payment';
 import { attributedBundleDiscount } from '@/api/bundle-quote';
-import { orderPaymentRejection } from '@/lib/order-payment-rejection';
+import { orderPaymentRejection,trialConversionReviewHref } from '@/lib/order-payment-rejection';
+import { useFreeTrial } from '@/store/free-trial';
+import { useTrialPurchaseCopy } from '@/i18n/trial-purchase';
 import { PromotionOrderReadLimited } from "@/api/promotion-api";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
@@ -321,11 +323,18 @@ try{records=readAccountRow<Record<string,PromotionCheckoutRecord>>(TABLE,account
 const {intent,record:stored,openedOriginal}=selectPromotionCheckoutRecord(records,props);
 const reopenPaidOnEntry=ref(!openedOriginal&&!props.orderNo&&props.items.length>0
   &&stored?.order?.paymentStatus==='PAID'&&!stored.pending);
+const freeTrial=useFreeTrial(),trialPurchaseCopy=useTrialPurchaseCopy();
+const trialConversionProduct=ref<string|null>(null);
+function showTrialConversionRequired(productNo:string) {
+  if (!current() || !visible.value) return;
+  trialConversionProduct.value=productNo;
+  if (foregroundReadAllowed()) void freeTrial.refreshRemote(true);
+}
 const session=new PromotionCheckoutSession({api:{
   ...promotionApi,
   paymentCommand: key => readOriginalCommand(key, () => promotionApi.paymentCommand(key)),
   command: (key, operation, targetId) => readOriginalCommand(key, () => promotionApi.command(key, operation, targetId)),
-},isExternalPaymentRefused:key=>!!refusedPurchasePayment(account,key),current:()=>current()&&(recoveryGeneration===null||readCurrent(recoveryGeneration)),key:key=>acquireAccountCommandKey('nexgrid-promotion-commands-v1',account,key,'promotion'),releaseKey:(intent,key)=>releaseAccountCommandKey('nexgrid-promotion-commands-v1',account,intent,key),read:()=>readAccountRow<Record<string,PromotionCheckoutRecord>>(TABLE,account,true)?.[intent]??null,save:record=>{if(!storageReadable)throw new Error('STORAGE_UNAVAILABLE');const rows=readAccountRow<Record<string,PromotionCheckoutRecord>>(TABLE,account,true)??{};if(!writeAccountRow(TABLE,account,{...rows,[intent]:record}))throw new Error('STORAGE_UNAVAILABLE');}},stored);
+},onTrialConversionRequired:showTrialConversionRequired,isExternalPaymentRefused:key=>!!refusedPurchasePayment(account,key),current:()=>current()&&(recoveryGeneration===null||readCurrent(recoveryGeneration)),key:key=>acquireAccountCommandKey('nexgrid-promotion-commands-v1',account,key,'promotion'),releaseKey:(intent,key)=>releaseAccountCommandKey('nexgrid-promotion-commands-v1',account,intent,key),read:()=>readAccountRow<Record<string,PromotionCheckoutRecord>>(TABLE,account,true)?.[intent]??null,save:record=>{if(!storageReadable)throw new Error('STORAGE_UNAVAILABLE');const rows=readAccountRow<Record<string,PromotionCheckoutRecord>>(TABLE,account,true)??{};if(!writeAccountRow(TABLE,account,{...rows,[intent]:record}))throw new Error('STORAGE_UNAVAILABLE');}},stored);
 const stopReleaseWatch=onPurchaseRecordReleased((accountKey,key)=>{if(accountKey===account&&current()&&session.releaseExternalPayment(key))revision.value++;});
 const quotePresentation=shallowRef<{key:string;quote:Quote}|null>(null);
 const freshQuoteReady=ref(false),revision=ref(0),quote=computed(()=>{revision.value;return session.record.pending||session.record.order||(freshQuoteReady.value&&quotePresentation.value?.key===quotePresentationKey())?session.record.quote:null;}),order=computed(()=>{revision.value;return session.record.order;}),unknown=computed(()=>{revision.value;return session.unknown;});
@@ -495,7 +504,7 @@ function voucherTerms(subtotal: number, selected: string | null): string {
   return JSON.stringify(relevant.map(({ def, discount }) => [def.id, discount]));
 }
 let quotedVoucherTerms: string | undefined;
-const voucherOptions=computed(()=>eligibleVouchers(Number(quote.value?.subtotalUsdt)));
+const voucherOptions=computed(()=>eligibleVouchers(Number((trialConversionProduct.value ? displayQuote.value : quote.value)?.subtotalUsdt)));
 function voucherCondition(def:VoucherDef):string {
   const scope=def.applicableSkus.length?def.applicableSkus.map(id=>selectedItemName({productNo:id})).join(' / '):p.value.voucherAllProducts;
   return [scope,fmt(p.value.voucherMinimum,{amount:formatAmount(def.minPurchaseUSD??0)}),def.endAt?p.value.deadline+' · '+displayDeadline(new Date(def.endAt).toISOString(),locale.code):''].filter(Boolean).join(' · ');
@@ -586,6 +595,7 @@ async function changeQuantity(productNo:string,delta:-1|1,event?:KeyboardEvent):
   const next=selection.value.map(item=>item.productNo===productNo?{...item,quantity:item.quantity+delta}:item);
   validatePromotionItems(next);
   quoteBlock.value=null;
+  trialConversionProduct.value=null;
   selection.value=next;
   await loadQuote();
 }
@@ -649,10 +659,10 @@ watch(()=>productCatalogState.status,status=>{
     quoteBlock.value='unavailable';
   }
 });
-const canCreate=computed(()=>current()&&visible.value&&auth.isAuthenticated&&!busy.value&&!createBlock.value&&!quoteBlock.value
+const canCreate=computed(()=>current()&&visible.value&&auth.isAuthenticated&&!busy.value&&!createBlock.value&&!quoteBlock.value&&!trialConversionProduct.value
   &&!voucherQuoteBlocked.value&&(session.retryOriginal || quoteSource.value.access.status==='ready' && productCatalogState.status==='ready')&&!unknown.value&&!keepRecoveryTarget.value&&(liteSelectionAllowed.value||session.retryOriginal)
   &&completeTerms.value&&(quoteFresh.value||session.retryOriginal)&&quote.value?.eligibility==='ELIGIBLE'&&session.canExecute(quote.value.items.length>1?'createBundle':'createOrder'));
-const canPay=computed(()=>!originalReadDenied.value&&!originalPaymentReadDenial.value&&!busy.value&&!recoveryRead.value&&!recoveryReadFailed.value&&!paymentEligibilityRecoveryBusy.value&&!externalPaying.value&&!unknown.value&&completeTerms.value&&session.confirmed&&order.value?.paymentStatus==='PENDING'&&payWindow.value===true&&session.canExecute('payOrder'));
+const canPay=computed(()=>!originalReadDenied.value&&!originalPaymentReadDenial.value&&!trialConversionProduct.value&&!busy.value&&!recoveryRead.value&&!recoveryReadFailed.value&&!paymentEligibilityRecoveryBusy.value&&!externalPaying.value&&!unknown.value&&completeTerms.value&&session.confirmed&&order.value?.paymentStatus==='PENDING'&&payWindow.value===true&&session.canExecute('payOrder'));
 const canCancel=computed(()=>{revision.value;return !originalReadDenied.value&&!originalPaymentReadDenial.value&&!busy.value&&!unknown.value&&session.confirmed&&order.value?.paymentStatus==='PENDING'
   &&order.value.orderNo!==props.externalOrderNo&&session.canExecute('cancelOrder');});
 const canStartNew=computed(()=>{revision.value;return !originalReadDenied.value&&!busy.value&&!unknown.value&&session.confirmed&&!session.record.pending&&!!order.value&&['PAID','CANCELLED','EXPIRED','REFUNDED'].includes(order.value.paymentStatus);});
@@ -873,7 +883,21 @@ watch(() => voucher.remoteDenial, denial => {
   if (eventVoucherId) eventVoucherReadStatus.value = 'unavailable';
 }, { flush: 'sync' });
 watch(foregroundReadAllowed, allowed => {
-  if (allowed) { void recoverDeniedVoucher(); void recoverDeniedExternalPayment(); }
+  if (allowed) {
+    void recoverDeniedVoucher(); void recoverDeniedExternalPayment();
+    if (trialConversionProduct.value && current() && visible.value) void freeTrial.refreshRemote(true);
+  }
+});
+watch(() => freeTrial.authorityStatus, status => {
+  const productNo=trialConversionProduct.value;
+  if (status !== 'ready' || !productNo || !freeTrial.canConfirmOrdinaryProduct(productNo)) return;
+  trialConversionProduct.value=null;
+  if (!order.value && !quote.value && !busy.value && foregroundReadAllowed()) void loadQuote();
+});
+useAutoRecovery({
+  active:()=>visible.value&&current(),
+  failed:()=>!!trialConversionProduct.value&&freeTrial.authorityStatus==='error'&&!freeTrial.stateReadDenied,
+  retry:()=>freeTrial.refreshRemote(),retryNotBefore:freeTrial.stateRetryNotBefore,repeatMs:30_000,
 });
 async function claimEventVoucher(){
   if(!eventVoucherId||eventVoucherStatus.value!=='claimable'||voucher.claimingVoucherId!==null||voucherQuoteBlocked.value||busy.value||!visible.value||!current()||openedOriginal||session.record.pending||order.value)return;
@@ -905,6 +929,7 @@ async function selectVoucher(id:string|null){
   if(id!==null&&(voucher.remoteStatus !== 'ready'||!voucherOptions.value.some(option=>option.def.id===id)))return;
   try{session.selectVoucher(id);}catch{error.value=p.value.errorNote;return;}
   if(voucherId.value!==id)quoteBlock.value=null;
+  if(id!==null)trialConversionProduct.value=null;
   voucherId.value=id;voucherOpen.value=false;await loadQuote();
 }
 // count is the quote's inventory estimate (the server adds buyer gift devices); purchased says whether bought devices are
@@ -1032,6 +1057,16 @@ async function pay(orderJustRead = false){
       return;
     }
     if(discovery==='unavailable'){error.value=flowCopy.value.queryFailed;return;}
+    const trialSku=plainPromotionOrderProduct(expectedOrder);
+    if(trialSku&&!freeTrial.canConfirmOrdinaryProduct(trialSku)){
+      await freeTrial.refreshRemote(true);
+      if(!entryCurrent()||!foregroundReadAllowed())return;
+      if(freeTrial.authorityStatus==='ready'&&freeTrial.isOwnTrialDevice(trialSku)){
+        trialConversionProduct.value=trialSku;
+        return;
+      }
+      if(!freeTrial.canConfirmOrdinaryProduct(trialSku)){error.value=trialPurchaseCopy.value.coLoadFailed;return;}
+    }
     let facts:OrderUsdtTopupRead|undefined;
     if(network){
       if(expectedOrder.orderNo!==props.orderNo||!expectedOrder.promotionQuoteId)return;
@@ -1120,6 +1155,10 @@ async function confirmPayment(topup?:OrderUsdtTopupRead){
         paymentCurrent,{refusedPaymentKey:session.externalPaymentRefused?session.record.pending?.key:undefined,kind:'ORDER_PAY',payload:{orderNo},walletOnly,orderNo,deadlineAt:Date.parse(payBy!),
           navigate:(href,replace)=>{paymentDestination=href;paymentReplace=!!replace;paymentLeaveApproved=routeLeavesPurchase(href);},
           onOrderReadDenied: deniedOrderNo => { if (deniedOrderNo === orderNo) deniedOrderTarget = deniedOrderNo; },
+          onTrialConversionRequired: () => {
+            const productNo=expectedOrder.items?.[0]?.productNo;
+            if(productNo&&readCurrent(generation))showTrialConversionRequired(productNo);
+          },
           reorder:()=>{
             const fromOrdinaryBundle=props.fromBundle&&!openedOriginal&&!props.orderNo&&!props.activityId
               &&new Set(expectedOrder.items?.map(item=>item.productNo)).size>=2&&expectedOrder.rewards?.length===0;
@@ -1593,6 +1632,13 @@ const footer = computed(() => {
   if (originalReadDenied.value || coldOriginalReadFailed.value || loading.value || reopenPaidOnEntry.value || !auth.isAuthenticated || unknown.value || externalPaying.value || keepRecoveryTarget.value || (!order.value&&!liteSelectionAllowed.value&&!session.retryOriginal)) return null;
   const rawAmount = order.value?.amountUsdt ?? displayQuote.value?.amountUsdt;
   const currency='USD' as const,amount=formatCheckoutReviewAmount(rawAmount,currency,{unit:true}),amountValue=rawAmount;
+  const trialSku=trialConversionProduct.value;
+  if(trialSku&&(!order.value||order.value.paymentStatus==='PENDING')&&!originalPaymentReadDenial.value
+      &&freeTrial.authorityStatus==='ready'&&freeTrial.isOwnTrialDevice(trialSku)){
+    return { amount, amountValue, currency, amountless:true, label:t.value.store.buyWithTrialCredit,
+      disabled:busy.value||leaving.value||paymentConfirming.value||paymentEntryChecking.value,
+      action:()=>navTo(trialConversionReviewHref(trialSku)),note:order.value?trialPurchaseCopy.value.coOwnTrialOrder:undefined };
+  }
   // A failed original-order read keeps 继续支付 disabled until the status is confirmed (R2/R3 例外): its reason above it (03 §3.1).
   if (order.value?.paymentStatus === 'PENDING') return { amount, amountValue, currency, label: t.value.orders.paymentInProgressContinue, disabled: rawAmount==null||!canPay.value||leaving.value||paymentConfirming.value||paymentEntryChecking.value, action: () => pay(),
     note: recoveryReadFailed.value ? flowCopy.value.continueAfterRefresh
@@ -1624,6 +1670,9 @@ const footer = computed(() => {
 // The tray's note above its button (04 §4.0): one line, the most pressing of the page's notices (decision ⑦): cannot buy or
 // quote expired > terms missing > goes to inventory > quote warning. Each keeps the condition it had on the page.
 const trayNotice=computed(()=>{
+  if(trialConversionProduct.value){
+    return freeTrial.authorityStatus==='error' ? trialPurchaseCopy.value.coLoadFailed : '';
+  }
   const current=quote.value;
   if(auth.isAuthenticated&&!order.value&&!unknown.value&&current){
     if(current.eligibility!=='ELIGIBLE')return p.value.disabledNote;

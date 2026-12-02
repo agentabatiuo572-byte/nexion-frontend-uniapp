@@ -75,6 +75,8 @@ export interface Order {
   /** Server-reported amount actually paid incl. channel and network fees. */
   paidTotal?: string;
   promotionQuoteId?: string;
+  hasPromotionActivity?: boolean;
+  orderType?: string;
   paymentMethod: string;    // "usdt-trc20" etc
   status: OrderStatus;
   deviceDelivery?: OrderDeviceDelivery;
@@ -288,6 +290,8 @@ export const useOrders = defineStore("orders", () => {
       total: row.amountUsdt,
       ...(row.paidTotalUsdt !== undefined && { paidTotal: row.paidTotalUsdt }),
       ...(row.promotionQuoteId && { promotionQuoteId: row.promotionQuoteId }),
+      hasPromotionActivity: row.hasPromotionActivity,
+      orderType: row.orderType,
       paymentMethod: row.paymentMethod ?? "wallet",
       status,
       ...(row.deviceDelivery && { deviceDelivery: row.deviceDelivery }),

@@ -1,5 +1,7 @@
 import { asApiError, isApiRefusal } from '@/api/errors';
 import type { LocaleCode } from '@/i18n';
+import { PRODUCTS } from '@/mock/products';
+import { sameTrialCheckoutProduct } from '@/store/trial-config';
 import { checkoutFlowCopy } from './checkout-flow-copy';
 
 // Definitive /pay refusals: nothing was charged and the order is unchanged.
@@ -15,6 +17,15 @@ const REASONS = {
 } as const;
 
 export const CAPACITY_REPLACEMENT_PURCHASE_RETIRED = 'CAPACITY_REPLACEMENT_PURCHASE_RETIRED';
+
+export function orderTrialConversionRequired(error: unknown): boolean {
+  return isApiRefusal(error, 409, 'ORDER_TRIAL_DEVICE_REQUIRES_CONVERSION');
+}
+
+export function trialConversionReviewHref(productNo: string): string {
+  const catalogProductNo = PRODUCTS.find(product => sameTrialCheckoutProduct(product.id, productNo))?.id;
+  return `/pages/me/trial?product=${encodeURIComponent(catalogProductNo ?? productNo)}`;
+}
 
 const TRADEIN_REASONS = new Map<string, 'rejectTradeinBusy' | 'rejectTradeinOwner' | 'rejectTradeinPriceChanged' | 'rejectCapacitySourceChanged' | 'rejectCapacityPurchaseRetired'>([
   ['TRADEIN_QUOTE_CHANGED', 'rejectTradeinPriceChanged'],

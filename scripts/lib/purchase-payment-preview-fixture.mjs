@@ -2,7 +2,7 @@
 // design walkthrough. Never imported by src. The bank page URL points at the real
 // provider host (the App only frames trusted hosts), so that frame shows the provider's
 // reply for an unknown order; no payment is created anywhere.
-import {demoAccountOrders,demoAssignablePurchaseSlots,demoCapacityReplacementSource,demoFixture,demoFleetFacts,demoHasAccountOrder,demoOrderDelivery,demoOrderPaymentDeadline,demoPaidOrderDelivery,demoProducts,demoReplacementSourceCheck,demoTimedOutOrder,paymentWindow,addDemoPaymentQuotaHold,removeDemoPaymentQuotaHold,requireDemoExternalPaymentQuota,requireDemoExternalOrderGate,requireDemoPurchase,requireDemoQuoteStock,reserveDemoPaymentQuotaHold} from './prototype-demo-data.mjs';
+import {demoAccountOrders,demoAssignablePurchaseSlots,demoCapacityReplacementSource,demoFixture,demoFleetFacts,demoHasAccountOrder,demoOrderDelivery,demoOrderPaymentDeadline,demoOrderRequiresTrialConversion,demoPaidOrderDelivery,demoProducts,demoReplacementSourceCheck,demoTimedOutOrder,demoTrialConversionRequired,paymentWindow,addDemoPaymentQuotaHold,removeDemoPaymentQuotaHold,requireDemoExternalPaymentQuota,requireDemoExternalOrderGate,requireDemoPurchase,requireDemoQuoteStock,reserveDemoPaymentQuotaHold} from './prototype-demo-data.mjs';
 import {demoDepositNetworkDisabledReason} from './prototype-demo-deposit-network.mjs';
 import {demoPurchasingAccountId,previewAccountId} from './prototype-demo-identity.mjs';
 import {demoPaymentIntentMissing,demoPaymentScenario,purchaseRoutesPublished} from './prototype-demo-payment-mode.mjs';
@@ -431,6 +431,8 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
       const order = kind === 'ORDER_PAY' ? ordersOf(url.origin).find(row => row.orderNo === subject.orderNo) : null;
       if (kind === 'ORDER_PAY' && !order) return refused(404, 'ORDER_NOT_FOUND');
       if (order && (order.paymentStatus !== 'PENDING' || order.orderStatus !== 'PENDING_PAYMENT')) return refused(409, 'ORDER_NOT_PAYABLE');
+      if (order && !historicalSeed && demoOrderRequiresTrialConversion(url, locale(), state, order, products))
+        return refused(409, demoTrialConversionRequired);
       const bank = body.paymentMethod === 'HDPAY_BANK', erc20 = body.paymentMethod === 'CREGIS_USDT_ERC20';
       const trial = kind === 'TRIAL_CONVERT' ? trialPricing(url, request, payload) : null;
       if (trial) {
@@ -523,6 +525,8 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
       if (subject.kind === 'ORDER_PAY') {
         if (!order) return refused(404, 'ORDER_NOT_FOUND');
         if (order.paymentStatus !== 'PENDING' || order.orderStatus !== 'PENDING_PAYMENT') return refused(409, 'ORDER_NOT_PAYABLE');
+        if (!historicalSeed && demoOrderRequiresTrialConversion(url, locale(), state, order))
+          return refused(409, demoTrialConversionRequired);
       }
       // Reprice the trial at the original quote time while applying the current policy.
       let trial = null;

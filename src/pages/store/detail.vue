@@ -684,8 +684,9 @@ function publishStickyCTA() {
       sticky.show({
         href: `/pages/store/detail?id=${product.value.id}`,
         amount: `${priceText.value}`,
-        amountSubtext: t.value.store.temporarilyOutOfStock,
-        buttonLabel: t.value.store.temporarilyOutOfStock,
+        // Out of stock: the reason sits above the disabled button, which keeps its short label (03 §3.1, 04 §4.0).
+        note: t.value.store.temporarilyOutOfStock,
+        buttonLabel: t.value.store.cardBuyNow,
         disabled: true,
         showTabBar: false,
       }, stickyOwner);
