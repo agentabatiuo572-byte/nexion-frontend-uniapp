@@ -479,7 +479,7 @@ import { discoverOrderPayment, hasTradeinPurchaseIntent, orderPaymentReadDenial,
 import { paidOrderReceipt } from "@/api/order-api";
 import { isCanonicalPaidOrder } from "@/api/order-readback";
 import { parseTrialConvertReceipt, trialPriceChanged as trialPriceRefused, type TrialAuthorityState, type TrialConversionQuote, type TrialOriginalPurchase, type TrialPurchaseOption } from "@/api/trial-api";
-import { trialDeviceNeedsReselection, trialPurchaseReasonMessage } from "@/lib/trial-purchase-reason";
+import { trialDeviceNeedsReselection, trialPurchaseReasonMessage, trialQualificationRefused } from "@/lib/trial-purchase-reason";
 import { paymentAccessReady, paymentReadFailure, walletPaymentAccess, type PaymentAccess } from "@/store/payment-password";
 import type { PurchasePaymentIntent } from "@/api/purchase-payment-api";
 import { formatTrialDiscountCap, hasTrialDiscountTerms, trialDiscountDisplay, trialDiscountTerms } from "@/lib/trial-discount-display";
@@ -1473,6 +1473,10 @@ async function recoverRoutedTrialPurchase(scope: CheckoutRouteScope, state: Tria
   }
   if (result.legacyRefusal || !trialsCanConvert(state.status)) {
     return leaveTrialReview(trialRefusalCopy(result.refusal.reasonCode, locale.code), trialRefusalResultKey(claimNo, key));
+  }
+  if (trialQualificationRefused(result.refusal.reasonCode)) {
+    trialOptions.bindClaim(claimNo);
+    return reselectTrialDevice(scope, trialRefusalCopy(result.refusal.reasonCode, locale.code), trialRefusalResultKey(claimNo, key));
   }
   routedTrialRefusal.value = result;
   trialRefusalNo = key;
@@ -2988,6 +2992,10 @@ function applyTrialCheckoutOutcome(scope: CheckoutRouteScope, reviewAlreadyRead 
     if (reselectTrialDevice(scope)) trialResults.consume(resultKey, true);
     return;
   }
+  if (trialQualificationRefused(reasonCode)) {
+    reselectTrialDevice(scope, trialRefusalCopy(reasonCode, locale.code), resultKey);
+    return;
+  }
   if (reasonCode === "TRIAL_WALLET_INSUFFICIENT") {
     trialServerShortfall.value = true;
     void refreshCheckoutWallet();
@@ -3010,9 +3018,9 @@ function applyTrialCheckoutOutcome(scope: CheckoutRouteScope, reviewAlreadyRead 
   trialResults.consume(resultKey, true);
 }
 
-function reselectTrialDevice(scope: CheckoutRouteScope) {
+function reselectTrialDevice(scope: CheckoutRouteScope, message?: string, refusalResultKey?: string) {
   if (trialOptions.claimNo === trialCheckout.authority?.claimNo) trialOptions.invalidateSelection(scope.productNo);
-  return leaveTrialReview();
+  return leaveTrialReview(message, refusalResultKey);
 }
 
 async function reloadTrialRefusal(scope: CheckoutRouteScope, reason: string, amount: number | null, resultKey?: string, reviewAlreadyRead = false) {
