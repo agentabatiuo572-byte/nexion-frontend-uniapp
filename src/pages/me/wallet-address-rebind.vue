@@ -238,7 +238,7 @@
       <!-- Result unknown: the way out reads 返回 (nothing is cancelled), and once 未确认 the main action is the explicit retry of
            the original request (03 §3.1 提交动作重试: the page's own main action, already in the bottom bar). -->
       <view v-else-if="step === 'otp'" class="rb-bar nx-glass-bar">
-        <NxButton class="nx-rebind-otp-cancel" variant="secondary" :label="saveOutcomeText ? t.profile.back : t.addrRebind.cancelCta" @click="returnToView" />
+        <NxButton class="nx-rebind-otp-cancel" variant="secondary" :label="pendingAddressSave ? t.profile.back : t.addrRebind.cancelCta" @click="returnToView" />
         <NxButton class="rb-bar__main nx-rebind-otp-confirm" variant="primary" :label="saveUnconfirmed ? copy.addressRetryOriginal : t.addrRebind.otpConfirmCta" :disabled="!saveUnconfirmed && !otpReady" :busy="otpVerifying" @click="saveUnconfirmed ? confirmOtp(true) : confirmOtp()" />
       </view>
       <view v-else-if="step === 'success'" class="rb-bar nx-glass-bar"><NxButton class="rb-bar__single nx-rebind-done-cta" variant="primary" :label="successCtaLabel" @click="finish" /></view>
