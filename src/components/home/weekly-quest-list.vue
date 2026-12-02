@@ -41,11 +41,13 @@
         </view>
 
         <!-- completed: claimable button -->
-        <view v-else-if="isCompleted(q)" class="weekly-quest-row weekly-claimable flex items-center px-4 py-3" :style="completedRowStyle">
+        <!-- 03 §3.6 卡片里文字＋按钮: title and status stay beside the claim action while each fits in two lines; past that the
+               text takes the row's full width and the action drops to the bottom-right (CSS, not per language). -->
+          <view v-else-if="isCompleted(q)" class="weekly-quest-row weekly-claimable flex flex-wrap items-center px-4 py-3" :style="completedRowStyle">
           <view class="grid place-items-center shrink-0" :style="sparkBoxStyle">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="var(--v5-on-brand)" aria-hidden="true"><path d="m12 2 3.1 6.9L22 12l-6.9 3.1L12 22l-3.1-6.9L2 12l6.9-3.1z"/></svg>
           </view>
-          <view class="flex-1">
+          <view class="weekly-claimable__text" :style="{ flexBasis: rowTextBasis(titleOf(q), claimOutcomeUnknown(q) ? w.claimOutcomeUnknown : t.growthUi.weekReady) }">
             <text class="block" :style="pendingLabelStyle">{{ titleOf(q) }}</text>
             <!-- An unknown claim outcome takes the description slot until the server confirms it (03 §3.5.2 状态文字保留);
                  a definite failure is a toast from onClaimRow (03 §3.5.1). -->
@@ -53,7 +55,7 @@
             <text v-else class="block" :style="categoryLabelStyle">{{ t.growthUi.weekReady }}</text>
           </view>
           <!-- In-card claim is a text action, not a glass button (03 §3.1 P-67). -->
-          <view class="nx-card-action weekly-claim-action" :class="{ 'weekly-claim-action--busy': wq.claiming === q.questCode }" role="button" tabindex="0" :aria-busy="wq.claiming === q.questCode" :aria-label="claimTextFor(q)" @click="onClaimRow(q)" @keydown.enter.prevent="!$event.repeat && onClaimRow(q)" @keydown.space.prevent="!$event.repeat && onClaimRow(q)">
+          <view class="nx-card-action weekly-claim-action" :class="{ 'weekly-claim-action--busy': wq.claiming === q.questCode }" role="button" :tabindex="wq.claimReadPending ? -1 : 0" :aria-disabled="wq.claimReadPending" :aria-busy="wq.claiming === q.questCode" :aria-label="claimTextFor(q)" @click="onClaimRow(q)" @keydown.enter.prevent="!$event.repeat && onClaimRow(q)" @keydown.space.prevent="!$event.repeat && onClaimRow(q)">
             <text>{{ claimTextFor(q) }}</text>
             <view v-if="wq.claiming === q.questCode" class="weekly-claim-action__spinner" aria-hidden="true" />
           </view>
@@ -95,6 +97,7 @@ import { useApp } from "@/store/app";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useDataVisibility } from "@/store/data-visibility";
 import { formatAmount } from "@/lib/amount-display";
+import { footerNoteBasis } from "@/lib/footer-note-basis";
 import { computed, inject, onMounted, ref, type CSSProperties } from "vue";
 import { onHide, onShow } from "@/composables/use-tab-page-lifecycle";
 import type { CanonicalQuest } from "@/api/quest-api";
@@ -197,8 +200,9 @@ function categoryOf(q: CanonicalQuest): string {
     social: t.value.home.dayOneCatSocial,
   })[q.category];
 }
+// The row whose claim the page is still reading back (BUG-831); every claim waits at 50% meanwhile (03 §3.1 临时互斥).
 function claimOutcomeUnknown(q: CanonicalQuest): boolean {
-  return wq.claimErrorQuestCode === q.questCode && wq.error === "WEEKLY_QUEST_CLAIM_OUTCOME_UNKNOWN";
+  return wq.claimReadPending && wq.claimErrorQuestCode === q.questCode;
 }
 function claimTextFor(q: CanonicalQuest): string {
   return fmt(w.value.claim, { n: formatAmount(wq.pendingRewardOf(q)) });
@@ -279,6 +283,8 @@ const claimedRewardStyle: CSSProperties = {
   fontWeight: "var(--ui-type-meta-weight)",
   color: "var(--v5-nex-ink)",
 };
+// The text column's font size is the title's, so the 12px status line is scaled to it.
+const rowTextBasis = (title: string, status: string) => `max(${footerNoteBasis(title)}, ${footerNoteBasis(status, 12 / 14)})`;
 const completedRowStyle: CSSProperties = { gap: "12px", minHeight: "60px", background: "color-mix(in srgb, var(--v5-warning) 10%, transparent)" };
 const sparkBoxStyle: CSSProperties = { width: "24px", height: "24px", borderRadius: "var(--v5-radius-full)", background: "var(--v5-warning)" };
 const pendingRowStyle: CSSProperties = { gap: "12px", minHeight: "60px" };
@@ -362,6 +368,9 @@ const bonusDoneStyle: CSSProperties = {
 .weekly-list-heading {padding:14px 16px 6px !important;}
 .weekly-number--inactive { opacity: .5; }
 .weekly-claim-action > text { white-space: nowrap; }
+.weekly-claimable { row-gap: 8px; }
+.weekly-claimable__text { flex-grow: 1; flex-shrink: 1; min-width: 0; font-size: var(--ui-type-list-title); }
+.weekly-claimable .weekly-claim-action { margin-left: auto; }
 /* Busy (03 §3.1): the spinner sits over the hidden label so the width holds; busy is not disabled. */
 .weekly-claim-action--busy > text { opacity: 0; }
 .weekly-claim-action__spinner { position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; box-sizing: border-box; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 800ms linear infinite; }
