@@ -3,9 +3,9 @@
     <SubPageHeader back="/pages/events/events?source=legacy" :title="copy.title" />
     <text class="raffle-copy">{{ copy.intro }}</text>
     <view class="raffle-status" role="status" aria-live="polite">
-      <text v-if="loading && !snapshot">{{ copy.loading }}</text>
+      <text v-if="loading && !snapshot && !error">{{ copy.loading }}</text>
     </view>
-    <EmptyState v-if="error && !snapshot && !loading" kind="recoverable-error" page :title="copy.error" :cta-label="uiT.ui.reload" @cta="load" />
+    <EmptyState v-if="error && !snapshot" kind="recoverable-error" page :title="copy.error" :cta-label="uiT.ui.reload" :cta-busy="loading" @cta="load" />
     <template v-if="snapshot">
       <view class="raffle-row"><text>{{ copy.available }}</text><text class="raffle-number">{{ snapshot.availableTickets }}</text></view>
       <text v-if="!snapshot.draws.length" class="raffle-copy">{{ copy.empty }}</text>
@@ -93,18 +93,18 @@ function scheduleBoundary() {
 }
 const accountScope = () => `${apiRuntimeConfig.baseUrl}:${app.accountKey}`;
 const identity = () => `${accountScope()}:${app.accountBindingEpoch}:${language.value}:${captureRuntimeRevision().epoch}`;
-function reset() { clearBoundaryTimer(); generation += 1; snapshot.value = null; pending.value = {}; tickets.value = {}; notice.value = {}; busy.value = ""; }
+function reset() { clearBoundaryTimer(); generation += 1; snapshot.value = null; error.value = false; pending.value = {}; tickets.value = {}; notice.value = {}; busy.value = ""; }
 async function load() {
   if (!visible) return;
   clearBoundaryTimer();
   const request = ++generation, scope = identity(), account = accountScope();
-  loading.value = true; error.value = false;
+  loading.value = true;
   const current = () => visible && request === generation && scope === identity();
   try {
     const value = await api.state();
     if (!current()) return;
     const entries = Object.fromEntries(value.draws.map(draw => [draw.id, pendingRaffleEntry(account, draw.id)]));
-    snapshot.value = value; pending.value = entries; now.value = Date.now();
+    snapshot.value = value; pending.value = entries; error.value = false; now.value = Date.now();
   } catch { if (current()) error.value = true; }
   finally { if (current()) { loading.value = false; scheduleBoundary(); } }
 }

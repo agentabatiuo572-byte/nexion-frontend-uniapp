@@ -26,7 +26,7 @@ subscribeRuntimeRevision((_scope, reason) => {
 export function refreshPublishedTrust(force = false): Promise<boolean> {
   if (!force && status.value === "ready") return Promise.resolve(true);
   if (inflight) return inflight;
-  status.value = "loading";
+  if (status.value !== "error" || hasSnapshot.value) status.value = "loading";
   const generation = authorityGeneration;
   inflight = trustSectionApi.current().then((next) => {
     if (generation !== authorityGeneration) return false;

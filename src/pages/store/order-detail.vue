@@ -764,7 +764,6 @@ const paymentResultState = computed<'activated'|'inventory'|'processing'|'error'
   if (status === 'provisioning_failed') return 'failed';
   if (status === 'activated' || status === 'inventory') return status;
   if (paymentResultReceipt.value) return paymentResultReceipt.value.canonicalStatus;
-  if (remoteOrderError.value) return 'error';
   return walletPaymentConfirmed.value || status === 'paid' || status === 'provisioning' ? 'processing' : 'error';
 });
 const payingFromWallet = ref(false);
