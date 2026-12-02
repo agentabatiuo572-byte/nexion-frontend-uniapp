@@ -90,6 +90,9 @@
               :runtime-confirmed="!remoteApiEnabled || app.remoteFleetStatus === 'ready' || app.remoteFleetStatus === 'loading'"
               :tasks-confirmed="tasksConfirmed"
               :show-action="canControlDevice(d)"
+              :undo-label="oldRowUndo(d) ? replacementCopy.cancel : undefined"
+              :undo-disabled="replacementBusy || replacementHeld(d, 'cancel-replacement')"
+              @undo="cancelSlotReplacement(d)"
               :activate-label="t.myDevices.inventoryRowActivate"
               :deactivate-label="t.myDevices.inventoryRowDeactivate"
               :slots-full-label="t.myDevices.inventoryRowSlotsFull"
@@ -102,8 +105,9 @@
               @tradein="handleTradein(d)"
             >
               <!-- Board S6: the waiting pair as a warning strip; name and instance number never split. -->
-              <template v-if="d.replacement" #replacement-status>
-                <view class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><template v-for="(part, i) in replacementNoteParts(d.replacement, 'old')" :key="i"><view v-if="part.key" class="device-replacement-name"><text class="device-replacement-name__text">{{ part.text }}</text><NxCodeValue v-if="part.code" class="device-replacement-code" :value="part.code" :label="part.text" :copyable="false" /></view><text v-else>{{ part.text }}</text></template></view></view>
+              <template v-if="d.replacement || replacementConfirming(d)" #replacement-status>
+                <view v-if="replacementConfirming(d)" class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><text>{{ replacementCopy.confirming }}</text></view></view>
+                <view v-else-if="d.replacement" class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><template v-for="(part, i) in replacementNoteParts(d.replacement, 'old')" :key="i"><view v-if="part.key" class="device-replacement-name"><text class="device-replacement-name__text">{{ part.text }}</text><NxCodeValue v-if="part.code" class="device-replacement-code" :value="part.code" :label="part.text" :copyable="false" /></view><text v-else>{{ part.text }}</text></template></view></view>
               </template>
             </DeviceInventoryRow>
           </view>
@@ -135,17 +139,18 @@
               @toggle="handleActivate(d)"
               @tradein="handleTradein(d)"
             >
-              <template v-if="d.replacement" #replacement-status>
-                <view class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><template v-for="(part, i) in replacementNoteParts(d.replacement, 'new')" :key="i"><view v-if="part.key" class="device-replacement-name"><text class="device-replacement-name__text">{{ part.text }}</text><NxCodeValue v-if="part.code" class="device-replacement-code" :value="part.code" :label="part.text" :copyable="false" /></view><text v-else>{{ part.text }}</text></template></view></view>
+              <template v-if="d.replacement || replacementConfirming(d)" #replacement-status>
+                <view v-if="replacementConfirming(d)" class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><text>{{ replacementCopy.confirming }}</text></view></view>
+                <view v-else-if="d.replacement" class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><template v-for="(part, i) in replacementNoteParts(d.replacement, 'new')" :key="i"><view v-if="part.key" class="device-replacement-name"><text class="device-replacement-name__text">{{ part.text }}</text><NxCodeValue v-if="part.code" class="device-replacement-code" :value="part.code" :label="part.text" :copyable="false" /></view><text v-else>{{ part.text }}</text></template></view></view>
               </template>
               <!-- Undoing is a reverse action (03 §3.1): plain ink-3 text, no container. With no candidate the entry stays,
                    greyed, and the reason with its way out sits on the line below (board S9). A waiting device whose other end
                    is not in the fleet list at all gets no action: neither undo nor a plain activate the server would refuse. -->
               <template v-if="d.replacement || canStartSlotReplacement(d)" #inventory-action>
-                <view v-if="d.replacement" class="device-replacement-undo nx-reverse-action" role="button" :tabindex="replacementBusy ? -1 : 0" :aria-disabled="replacementBusy"
+                <view v-if="d.replacement" class="device-replacement-undo nx-reverse-action" role="button" :tabindex="replacementBusy || replacementHeld(d, 'cancel-replacement') ? -1 : 0" :aria-disabled="replacementBusy || replacementHeld(d, 'cancel-replacement')"
                   @click="cancelSlotReplacement(d)" @keydown.enter.prevent="cancelSlotReplacement(d)" @keydown.space.prevent="cancelSlotReplacement(d)"><text>{{ replacementCopy.cancel }}</text></view>
                 <NxButton v-else size="small" variant="brand" :label="replacementCopy.replace"
-                  :disabled="replacementBusy || !replacementCandidates.length" :aria-describedby="replacementCandidates.length ? undefined : `device-replacement-reason-${d.id}`" @click="openSlotReplacement(d)" />
+                  :disabled="replacementBusy || replacementHeld(d, 'replace') || !replacementCandidates.length" :aria-describedby="replacementCandidates.length ? undefined : `device-replacement-reason-${d.id}`" @click="openSlotReplacement(d)" />
               </template>
               <template v-if="!d.replacement && canStartSlotReplacement(d) && !replacementCandidates.length" #inventory-action-note>
                 <text :id="`device-replacement-reason-${d.id}`" class="device-replacement-reason"><template v-for="(part, i) in slotCopyParts(canDeactivateActive ? replacementCopy.noCandidateReason : replacementCopy.noCandidateLine)" :key="i"><svg v-if="part.key" class="device-replacement-reason__more" role="img" :aria-label="t.myDevices.inventoryMoreActions" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg><text v-else>{{ part.text }}</text></template></text>
@@ -340,6 +345,23 @@ type ReplacementReadback = {
 };
 const replacementReadback = shallowRef<ReplacementReadback | null>(null);
 const replacementOutcomePending = computed(() => replacementReadback.value !== null);
+// BUG-745 item 1: while a replace or undo has no known outcome, both rows of that pair say so (03 §3.5.2), and only the
+// same command stays available; other replace and undo entries dim (03 §3.1 临时互斥).
+function replacementConfirming(device: Device) {
+  const payload = replacementReadback.value?.payload;
+  return !!payload && (String(payload.oldDeviceId) === device.id || String(payload.newDeviceId) === device.id);
+}
+// BUG-745 item 4: the old row carries the undo only when its new device has no row of its own here (hidden or not listed)
+// but the full device read has that device's id and version.
+function oldRowUndo(device: Device) {
+  const successor = replacementSuccessor(device);
+  return !!successor && !inactiveDevices.value.some(item => item.id === successor.id);
+}
+function replacementHeld(device: Device, operation: ReplacementReadback["operation"]) {
+  const command = replacementReadback.value;
+  if (!command) return false;
+  return command.operation !== operation || (operation === "replace" ? String(command.payload.newDeviceId) !== device.id : !replacementConfirming(device));
+}
 // The decision runSlotReplacement waits for: the sheet's confirm step (replace) or the undo dialog (cancel).
 const replacementDecision = ref<{ cancel: boolean; oldDevice: Device; newDevice: Device } | null>(null);
 const replacementSubmitting = ref(false);

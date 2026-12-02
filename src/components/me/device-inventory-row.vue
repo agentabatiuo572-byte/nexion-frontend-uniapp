@@ -73,6 +73,13 @@
                 <text class="device-inventory-row__menu-label">{{ tradeinCtaLabel }}</text>
                 <view class="device-inventory-row__menu-chevron"><NxIcon name="chevron-right" :size="16" /></view>
               </view>
+              <!-- Undo for a waiting replacement whose new device this list does not show (BUG-745 item 4): the same reverse action
+                   as on the new device's row, as a neutral row in this sheet (03 §3.1 撤销, §3.5.1 选择). -->
+              <view v-if="undoLabel" class="device-inventory-row__menu-row" role="button" :tabindex="undoDisabled ? -1 : 0" :aria-disabled="undoDisabled"
+                @click="chooseMenu('undo')" @keydown.enter.stop.prevent="chooseMenu('undo')" @keydown.space.stop.prevent="chooseMenu('undo')">
+                <view class="device-inventory-row__menu-icon device-inventory-row__menu-icon--neutral" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></view>
+                <text class="device-inventory-row__menu-label">{{ undoLabel }}</text>
+              </view>
               <view class="device-inventory-row__menu-row device-inventory-row__menu-row--danger" role="button" :tabindex="actionDisabled ? -1 : 0" :aria-disabled="actionDisabled"
                 @click="chooseMenu('toggle')" @keydown.enter.stop.prevent="chooseMenu('toggle')" @keydown.space.stop.prevent="chooseMenu('toggle')">
                 <view class="device-inventory-row__menu-icon device-inventory-row__menu-icon--neutral" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10" /><path d="M6.3 5.3a9 9 0 1 0 11.4 0" /></svg></view>
@@ -182,13 +189,15 @@ const props = withDefaults(
     tradeinQuoteRead?: TradeinStripQuoteRead;
     quoteInfoOpen?: boolean;
     tradeinCtaLabel?: string;
+    undoLabel?: string;
+    undoDisabled?: boolean;
     tradeinDisabledText?: string;
     tradeinLadderConfig?: TradeinLadderConfig;
     tradeinLadderQuote?: TradeinLadderQuote;
   }>(),
   { disabled: false, actionDisabled: false, showAction: true, runtimeConfirmed: true, tasksConfirmed: true, quoteInfoOpen: false },
 );
-const emit = defineEmits<{ (e: "toggle"): void; (e: "tradein"): void; (e: "quote-info", open: boolean): void }>();
+const emit = defineEmits<{ (e: "toggle"): void; (e: "tradein"): void; (e: "undo"): void; (e: "quote-info", open: boolean): void }>();
 const quoteInfoId = computed(() => `device-inventory-details-${encodeURIComponent(props.device.id)}-quote-info`);
 const earnedText = computed(() => visibility.mask(props.runtimeConfirmed ? fmtMoney(props.device.cumulativeEarningsUsdt) : "—"));
 const todayText = computed(() => visibility.mask(props.runtimeConfirmed ? `+${fmtMoney(props.device.todayEarnings)}` : "—"));
@@ -271,9 +280,9 @@ function onAction() {
 // the deactivate row is disabled with its reason; the button itself is disabled only when nothing else is left in it.
 const menuOpen = ref(false);
 const moreLabel = computed(() => `${t.value.myDevices.inventoryMoreActions} · ${deviceName(t.value, props.device)}`);
-const moreDisabled = computed(() => actionDisabled.value && !props.tradeinCtaLabel);
-async function chooseMenu(action: "toggle" | "tradein") {
-  if (action === "toggle" && actionDisabled.value) return;
+const moreDisabled = computed(() => actionDisabled.value && !props.tradeinCtaLabel && !props.undoLabel);
+async function chooseMenu(action: "toggle" | "tradein" | "undo") {
+  if ((action === "toggle" && actionDisabled.value) || (action === "undo" && props.undoDisabled)) return;
   // The sheet closes first and hands focus back to 更多, so the confirm or trade-in sheet that opens next returns it there.
   menuOpen.value = false;
   await nextTick();
@@ -281,7 +290,8 @@ async function chooseMenu(action: "toggle" | "tradein") {
   if (action === "tradein") {
     emit("quote-info", false);
     emit("tradein");
-  } else onAction();
+  } else if (action === "undo") emit("undo");
+  else onAction();
 }
 </script>
 
