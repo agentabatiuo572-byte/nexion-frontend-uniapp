@@ -156,22 +156,24 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     // Only an external runtime change reaches here; join/start its current read once.
     return ensureRemote();
   }
-  function ensureRemote(maxAgeMs = 0): Promise<boolean> {
+  function ensureRemote(maxAgeMs = 0, allowDenied = false): Promise<boolean> {
     const request = remoteAccountEpoch.snapshot();
     if (!protectedReadReady(request.accountKey)) {
       clearRemoteFacts();
       return Promise.resolve(false);
     }
+    if (remoteReadDenial.value && !allowDenied) return Promise.resolve(false);
     if (Date.now() < retryAt) return Promise.resolve(false);
     const read = () => {
       const key = readScopeKey(request);
-      return readInFlight?.key === key ? readInFlight.promise : refreshRemote(request);
+      return readInFlight?.key === key ? readInFlight.promise : refreshRemote(request, allowDenied);
     };
     return maxAgeMs > 0 ? runPassiveTabRead("points", read, [request, captureRuntimeRevision()]) : read();
   }
 
-  function refreshRemote(request: RemoteAccountRequest = remoteAccountEpoch.snapshot()): Promise<boolean> {
+  function refreshRemote(request: RemoteAccountRequest = remoteAccountEpoch.snapshot(), allowDenied = false): Promise<boolean> {
     if (!protectedReadReady(request.accountKey) || !remoteAccountEpoch.isCurrent(request)) return Promise.resolve(false);
+    if (remoteReadDenial.value && !allowDenied) return Promise.resolve(false);
     invalidateBeforePassiveTabRead("points");
     if (Date.now() < retryAt) return Promise.resolve(false);
     const key = readScopeKey(request);
@@ -181,6 +183,9 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     const clear = () => { if (readInFlight?.promise === promise) readInFlight = null; };
     void promise.then(clear, clear);
     return promise;
+  }
+  function recoverDeniedRead(): Promise<boolean> {
+    return refreshRemote(remoteAccountEpoch.snapshot(), true);
   }
   async function readRemote(request: RemoteAccountRequest): Promise<boolean> {
     if (!remoteApiEnabled) return true;
@@ -456,7 +461,7 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     history, lastSignedInAt, signInStreak, longestStreak, streakSavers, claimedMilestones,
     remoteCheckedInToday, remoteNextResetAt, remoteReadState, remoteHasSnapshot, remoteReadRetryable, remoteReadDenial, retryNotBefore,
     topStreakers, remoteMilestones, remotePowerUps, remoteRules,
-    signIn, useSaver, claimMilestone, bindAccount, refreshRemote, ensureRemote,
+    signIn, useSaver, claimMilestone, bindAccount, refreshRemote, ensureRemote, recoverDeniedRead,
     checkInRemote, claimMilestoneRemote, useSaverRemote,
   };
 });

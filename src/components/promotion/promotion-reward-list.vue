@@ -5,7 +5,9 @@
     <!-- Embedded in the reward records the list is one block: a failed first read shows the unknown placeholder and
          recovers on its own (03 §3.5.2). On its own page it is the whole page and keeps the one 重新加载. -->
     <view v-if="embedded && error && !rewards.length" class="promotion-flat"><text>—</text></view>
-    <EmptyState v-else-if="error && !rewards.length" kind="recoverable-error" page title-id="promotion-rewards-result" :title="t.promotion.error" :cta-label="t.ui.reload" :cta-busy="loading" :cta-disabled="coolingDown && !loading" :cta-note="coolingDown && !loading ? t.ui.refreshFailed : undefined" @cta="load(true)" />
+    <EmptyState v-else-if="error && !rewards.length" kind="recoverable-error" page title-id="promotion-rewards-result" :title="readDenial ? (geoPolicyUserMessage(readDenial, t.geoPolicyShort) || t.rewards.readDeniedShort) : t.promotion.error" :cta-label="t.ui.reload" :cta-busy="loading" :cta-disabled="coolingDown && !loading" :cta-note="coolingDown && !loading && !readDenial ? t.ui.refreshFailed : undefined" @cta="load(true, true)">
+      <NxButton v-if="readDenial" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+    </EmptyState>
     <view v-else-if="sessionReady && !loading && !rewards.length && !error" class="promotion-flat">
       <text class="promotion-title">{{ t.promotion.emptyRewards }}</text>
       <text class="promotion-copy">{{ t.promotion.emptyNote }}</text>
@@ -27,8 +29,10 @@
 
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import { useNow } from "@/composables/use-now";
-import { readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { toast } from "@/store/ui";
 import EmptyState from "@/components/empty-state.vue";
@@ -57,11 +61,18 @@ const sessionReady = computed(() => binarySessionReady({
 }));
 const rewards = ref<Reward[]>([]), state = ref<RewardState | null>(null);
 const loading = ref(true), error = ref(false), hasMore = ref(false);
+const readDenial = ref<unknown>();
 const retryAt = ref(0);
 const now = useNow();
 const coolingDown = computed(() => retryAt.value > now.value * 1000);
 const retryNotBefore = () => Math.max(retryAt.value, promotionApi.rewardsRetryNotBefore(filters(null)));
-useAutoRecovery({ failed: () => error.value, retry: () => load(true), retryNotBefore });
+useAutoRecovery({
+  failed: () => error.value && !readDenial.value,
+  denied: () => !!readDenial.value,
+  retry: () => load(true),
+  retryOnPullOrReconnect: () => load(true, true),
+  retryNotBefore,
+});
 let cursor: string | null = null, generation = 0, visible = true;
 let reading = false;
 function filters(requestedCursor: string | null) {
@@ -80,11 +91,13 @@ function clearRead() {
   cursor = null;
   hasMore.value = false;
   error.value = false;
+  readDenial.value = undefined;
   loading.value = false;
   reading = false; retryAt.value = 0;
 }
-async function load(reset: boolean) {
+async function load(reset: boolean, allowDenied = false) {
   if (!visible || !sessionReady.value || reading) return;
+  if (reset && readDenial.value && !allowDenied) return;
   const query = filters(reset ? null : cursor);
   const deadline = Math.max(retryAt.value, promotionApi.rewardsRetryNotBefore(query));
   if (Date.now() < deadline) {
@@ -102,15 +115,18 @@ async function load(reset: boolean) {
   try {
     const page = await promotionApi.rewards(query);
     if (!current()) return;
-    retryAt.value = 0; error.value = false;
+    retryAt.value = 0; error.value = false; readDenial.value = undefined;
     rewards.value = reset ? page.items : [...rewards.value, ...page.items];
     cursor = page.nextCursor;
     hasMore.value = page.hasMore;
   } catch (cause) {
     if (current()) {
       retryAt.value = promotionApi.rewardsRetryNotBefore(query) || readRateLimitDeadline(cause);
-      if (reset) error.value = true;
-      else toast.error(t.value.promotion.error);
+      if (reset) {
+        if (isReadAuthorizationDenial(cause)) readDenial.value = cause;
+        if (readDenial.value || !isTransientReadFailure(cause)) rewards.value = [];
+        error.value = true;
+      } else toast.error(isReadAuthorizationDenial(cause) ? (geoPolicyUserMessage(cause, t.value.geoPolicyShort) || t.value.rewards.readDeniedShort) : t.value.promotion.error);
     }
   } finally {
     if (current()) { loading.value = false; reading = false; }

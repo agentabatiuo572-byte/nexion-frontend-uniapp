@@ -7,8 +7,10 @@
          and says why; a refusal says so with no cooldown note. It stays through a retry until a read confirms the config. With an
          unresolved USDT withdrawal stored here (pending) the cards stay as they are, so its original command can still be resumed. -->
     <EmptyState v-if="pageResult" kind="recoverable-error" page role="status" title-id="withdraw-methods-result"
-      :title="configDenied ? t.rewards.readDenied : t.empty.errorTitle" :cta-label="t.ui.reload" :cta-disabled="cooling"
-      :cta-note="cooling && !configDenied ? t.ui.refreshFailed : undefined" :cta-busy="checking" @cta="load" />
+      :title="configDenied ? t.rewards.readDeniedShort : t.empty.errorTitle" :cta-label="t.ui.reload" :cta-disabled="cooling"
+      :cta-note="cooling && !configDenied ? t.ui.refreshFailed : undefined" :cta-busy="checking" @cta="load">
+      <NxButton v-if="configDenied" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+    </EmptyState>
     <view v-else class="withdraw-methods">
       <text class="intro">{{ t.bankWithdrawal.chooseMethodHint }}</text>
       <view class="method" role="button" tabindex="0" data-testid="withdraw-method-usdt" :aria-disabled="!canOpenUsdt" @click="openUsdt" @keydown.enter.prevent="openUsdt" @keydown.space.prevent="openUsdt">
@@ -42,6 +44,7 @@ import { onShow, onHide, onUnload } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxObjectIcon from "@/components/ui/nx-object-icon.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import EmptyState from "@/components/empty-state.vue";
 import { useT } from "@/i18n/use-t";
 import { useApp } from "@/store/app";

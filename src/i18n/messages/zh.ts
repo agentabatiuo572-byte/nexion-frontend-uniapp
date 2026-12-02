@@ -5902,7 +5902,7 @@ openSeaErrorPool: {
     rewardGranted: "已发放 {nex}\u00A0UVT",
     rewardNotGranted: "奖励尚未发放",
     rewardNone: "本课程无 UVT 奖励",
-    pendingSubmission: "上次提交尚未确认，答案已锁定；再次提交会继续确认这份答案。",
+    pendingSubmission: "上次提交未生效，可再次提交",
     resultConfirming: "正在确认结果",
     courseUpdated: "课程内容已更新",
     submitUnconfirmed: "提交结果尚未确认",

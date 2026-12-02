@@ -549,6 +549,14 @@ useAutoRecovery({
   retry: () => bills.refreshSummary(),
   retryNotBefore: bills.summaryRetryNotBefore,
 });
+useAutoRecovery({
+  active: () => entryRead.ready.value,
+  failed: () => remoteApiEnabled && !!vrank.remoteError && !vrank.readDenial,
+  denied: () => !!vrank.readDenial,
+  retry: () => vrank.refreshCanonicalVRank(),
+  retryOnPullOrReconnect: vrank.recoverDeniedRead,
+  retryNotBefore: vrank.retryNotBefore,
+});
 
 async function refreshRemoteSecurity(fresh = false) {
   if (!remoteApiEnabled || !remoteMeActive.value || !binarySessionReady({
@@ -606,7 +614,7 @@ async function refreshRemoteMe(explicit = false) {
       ["vouchers", () => voucher.revalidateRemote()],
       ["bills", () => bills.summaryStatus === "error" && !bills.summaryDenied ? undefined : runPassiveTabRead('bills-summary', () => bills.refreshSummary(), undefined, () => bills.summaryStatus === 'ready')],
     ] as const : []),
-    ["rank", () => vrank.ensureCanonicalVRank()],
+    ["rank", () => explicit && vrank.readDenial ? vrank.recoverDeniedRead() : vrank.ensureCanonicalVRank()],
     ["genesis", () => genesis.ensureSummary()],
     ["market", () => runPassiveTabRead('market', () => market.syncRemote())],
     ["config", () => config.configStatus === "failed" ? undefined : config.revalidate()],
@@ -670,6 +678,7 @@ watch([remoteMeActive, foregroundReadAllowed], ([active, allowed], [, wasAllowed
     if (!orders.remoteListDenied && !orders.remoteListFailed) void refreshRemoteOrders(true).catch(() => {});
     if (quest.readDenial) void refreshMissionDots(true, true);
     else if (!missionReadFailed.value) void refreshMissionDots();
+    if (vrank.readDenial) void vrank.recoverDeniedRead();
     if (!receiptSummaryFailed.value) void refreshReceiptDots().catch(() => {});
     if (app.remoteFleetStatus !== "error") void refreshFleetDots();
   }

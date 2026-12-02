@@ -76,7 +76,10 @@
     <template #pageFixed>
       <!-- 04 §4.0 tray: why submitting waits above the button. An unconfirmed course start retains its recovery action. -->
       <view v-if="courseTrayVisible && displayCourse" class="course-sticky nx-glass-bar">
-        <text v-if="submitNote" id="course-submit-note" class="nx-tray-note" role="status">{{ submitNote }}</text>
+        <view v-if="submitNote" class="course-tray-note-row">
+          <text id="course-submit-note" class="nx-tray-note" role="status">{{ submitNote }}</text>
+          <NxButton v-if="quizReceiptReadBlock === 'denied'" class="course-tray-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </view>
         <NxButton v-if="submitRecovery" class="course-tray-recovery" variant="secondary" size="large" :label="submitRecovery.label" :busy="submitRecovery.busy" :data-testid="submitRecovery.testid" @click="submitRecovery.run" />
         <NxButton class="course-submit" variant="primary" size="large" :disabled="!canSubmit" :aria-describedby="submitNote ? 'course-submit-note' : undefined" :label="displayCourse.questions.length ? t.learning.submitQuiz : t.learning.completeCourse" @click="finish" />
       </view>
@@ -154,6 +157,7 @@ const answers = ref<number[]>([]);
 const pendingAttempt = ref<LearningPendingAttempt | null>(null);
 const pendingReceiptStatus = ref<LearningQuizReceiptStatus | null>(null);
 const quizReceiptReadBlock = ref<"denied" | "non-retryable" | null>(null);
+const quizReceiptDenial = ref<GeoPolicyErrorKind | "unknown" | null>(null);
 const quizReceiptRetryAt = ref(0);
 const startState = ref<CourseStartState>("idle");
 const startFailure = ref<LearningCourseStartFailure>();
@@ -172,7 +176,10 @@ const errorText = computed(() => {
 const startFailureText = computed(() => startFailure.value?.reason === "network"
   ? t.value.learning.courseStartNetwork : t.value.learning.courseStartUnconfirmed);
 const confirmingQuizResult = computed(() => pendingAttempt.value !== null
+  && quizReceiptReadBlock.value !== "denied"
   && (pendingReceiptStatus.value === "PENDING" || pendingReceiptStatus.value === "UNKNOWN"));
+const quizReceiptDeniedText = computed(() => !quizReceiptDenial.value ? ""
+  : quizReceiptDenial.value === "unknown" ? t.value.rewards.readDeniedShort : t.value.geoPolicyShort[quizReceiptDenial.value]);
 const allAnswered = computed(() => !!course.value
   && validAnswersForCourse(course.value, answers.value));
 const resultDetails = computed(() => answeringAgain.value && !result.value ? null : learningResultDetails(course.value, result.value));
@@ -218,11 +225,13 @@ const rewardStatusLine = computed(() => {
   if (details.rewardGranted) return fmt(t.value.learning.rewardGranted, { nex: formatAmount(details.rewardNex) });
   return Number(details.rewardNex) > 0 ? t.value.learning.rewardNotGranted : t.value.learning.rewardNone;
 });
-const pendingStatusText = computed(() => confirmingQuizResult.value
-  ? t.value.learning.resultConfirming
-  : t.value.learning.pendingSubmission);
+const pendingStatusText = computed(() => quizReceiptReadBlock.value === "denied"
+  ? (quizReceiptDeniedText.value || t.value.rewards.readDeniedShort)
+  : confirmingQuizResult.value
+    ? t.value.learning.resultConfirming
+    : t.value.learning.pendingSubmission);
 const courseTrayVisible = computed(() => !!displayCourse.value && !displayCompleted.value && !error.value
-  && (!displayResultDetails.value || displayResultDetails.value.passed));
+  && (!displayResultDetails.value || displayResultDetails.value.passed || !!pendingAttempt.value));
 // One line in the tray, the first that holds, in the order canSubmit checks them: the start record, a submission whose
 // result is being confirmed (「正在确认结果」 until the read-back settles it) or kept for resubmitting, unanswered questions.
 const submitNote = computed(() => {
@@ -309,6 +318,7 @@ function clearQuizReceiptState() {
   pendingAttempt.value = null;
   pendingReceiptStatus.value = null;
   quizReceiptReadBlock.value = null;
+  quizReceiptDenial.value = null;
   quizReceiptRetryAt.value = 0;
 }
 
@@ -330,7 +340,8 @@ function restorePendingAttempt(expectedCourse: LearningCourse) {
 async function readPendingQuizReceipt(recheckBlocked = false) {
   const expectedCourse = course.value;
   const pending = pendingAttempt.value;
-  if (!expectedCourse || !pending || !confirmingQuizResult.value || courseDenial.value
+  const awaitingReceipt = confirmingQuizResult.value || (recheckBlocked && quizReceiptReadBlock.value === "denied");
+  if (!expectedCourse || !pending || !awaitingReceipt || courseDenial.value
     || (quizReceiptReadBlock.value && !recheckBlocked) || Date.now() < quizReceiptRetryAt.value
     || !foregroundReadAllowed() || !protectedReadReady(app.accountKey)) return;
   const scope = fence();
@@ -340,6 +351,7 @@ async function readPendingQuizReceipt(recheckBlocked = false) {
     const receipt = await learningApi.quizReceipt(expectedCourse.id, expectedCourse.version, pending.key);
     if (!stillCurrent()) return;
     quizReceiptRetryAt.value = 0;
+    quizReceiptDenial.value = null;
     pendingReceiptStatus.value = receipt.status;
     const action = learningAttemptRecoveryAction(pending, receipt.status);
     if (action === "RESTORE") {
@@ -361,8 +373,10 @@ async function readPendingQuizReceipt(recheckBlocked = false) {
       error.value = "courseUpdated";
       return;
     }
-    if (isReadAuthorizationDenial(cause)) quizReceiptReadBlock.value = "denied";
-    else if (quizReceiptReadBlock.value !== "denied") {
+    if (isReadAuthorizationDenial(cause)) {
+      quizReceiptReadBlock.value = "denied";
+      quizReceiptDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
+    } else if (quizReceiptReadBlock.value !== "denied") {
       quizReceiptReadBlock.value = isTransientReadFailure(cause) ? null : "non-retryable";
     }
     quizReceiptRetryAt.value = readRateLimitDeadline(cause);
@@ -753,7 +767,9 @@ useAutoRecovery({ failed: () => remoteApiEnabled && serverCompleted.value && nex
 .course-lesson__reward { padding: var(--v5-space-1) 8px; border-radius: var(--v5-radius-full); color: var(--v5-nex); background: color-mix(in srgb,var(--v5-nex) 18%,transparent); }
 .course-lesson__body { display:block; white-space:pre-line; margin-top:var(--v5-space-5); font:400 15px/24px var(--font-v5); color:var(--v5-ink-2); }
 .course-sticky { position:absolute; z-index:36; display:flex; flex-wrap:wrap; }.course-sticky > * { flex:1; }
-.course-sticky > .nx-tray-note { flex:1 1 100%; }
+.course-sticky > .course-tray-note-row { flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 8px; }
+.course-sticky > .course-tray-note-row > .nx-tray-note { flex:1 1 180px; }
+.course-sticky > .course-tray-note-row > .course-tray-support { flex:0 0 auto; }
 .course-sticky > .course-tray-recovery { flex:0 0 auto; }
 /* A tray with its note line above the button is taller; the lesson keeps its last line clear of it (04 §4.0). */
 .learning-course.learning-course--tray-note { padding-bottom: calc(168px + env(safe-area-inset-bottom)); }

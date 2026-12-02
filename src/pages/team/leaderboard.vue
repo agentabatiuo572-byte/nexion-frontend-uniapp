@@ -4,7 +4,9 @@
       <SubPageHeader back="/pages/team/team" :title="pointsCopy.title" />
       <view class="leader-content">
         <GlassSegments class="nx-leader-periods" surface="glass" selection="flat" :label="pointsCopy.title" :model-value="period" @select="selectPeriod" :options="periodOptions" />
-        <EmptyState v-if="remoteApiEnabled && remoteState === 'error' && !remoteSnapshot" kind="recoverable-error" page title-id="leaderboard-result" :title="t.leaderboard.loadError" :cta-label="t.ui.reload" :cta-busy="boardReloading" :cta-disabled="boardCooling && !boardReloading" :cta-note="boardCooling && !boardReloading ? t.ui.refreshFailed : undefined" @cta="reloadBoard" />
+        <EmptyState v-if="remoteApiEnabled && remoteState === 'error' && !remoteSnapshot" kind="recoverable-error" page title-id="leaderboard-result" :title="boardDenial ? (geoPolicyUserMessage(boardDenial, t.geoPolicyShort) || t.rewards.readDeniedShort) : t.leaderboard.loadError" :cta-label="t.ui.reload" :cta-busy="boardReloading" :cta-disabled="boardCooling && !boardReloading" :cta-note="boardCooling && !boardReloading && !boardDenial ? t.ui.refreshFailed : undefined" @cta="reloadBoard">
+          <NxButton v-if="boardDenial" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </EmptyState>
         <view v-else-if="remoteApiEnabled && remoteState === 'loading' && !remoteSnapshot" class="leader-state" role="status" aria-busy="true"><text>{{ t.leaderboard.loading }}</text></view>
         <template v-if="!remoteApiEnabled || remoteSnapshot !== null">
           <view v-if="paused" role="status" aria-live="polite" class="leader-state">
@@ -63,7 +65,8 @@
 
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
-import { isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useDataVisibility } from "@/store/data-visibility";
@@ -111,6 +114,7 @@ const PERIODS: LeaderPeriod[] = ["today", "week", "month", "all"];
 const period = ref<LeaderPeriod>("week");
 const remoteSnapshot = ref<TeamLeaderboardSnapshot | null>(null);
 const remoteState = ref<"loading" | "ready" | "error">(remoteApiEnabled ? "loading" : "ready");
+const boardDenial = ref<unknown>();
 let leaderboardRetryAt = 0;
 const remoteLoadingMore = ref(false);
 const remoteLoadMoreError = ref(false);
@@ -119,10 +123,10 @@ let mounted = true;
 // One screen's worth per load — reduces initial render + (future) server load.
 const PAGE_SIZE = 20;
 const visibleCount = ref(PAGE_SIZE);
-watch(period, () => { leaderboardRetryAt = 0; remoteSnapshot.value = null; visibleCount.value = PAGE_SIZE; if (remoteApiEnabled) void loadRemote(1, false); }, { flush: 'sync' });
+watch(period, () => { leaderboardRetryAt = 0; boardDenial.value = undefined; remoteSnapshot.value = null; visibleCount.value = PAGE_SIZE; if (remoteApiEnabled) void loadRemote(1, false); }, { flush: 'sync' });
 watch(() => [app.accountKey, app.accountBindingEpoch, auth.isAuthenticated, locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, () => {
   if (!remoteApiEnabled) return;
-  remoteRequest += 1; leaderboardRetryAt = 0; remoteSnapshot.value = null; remoteState.value = 'loading';
+  remoteRequest += 1; leaderboardRetryAt = 0; boardDenial.value = undefined; remoteSnapshot.value = null; remoteState.value = 'loading';
   if (auth.isAuthenticated && environmentCurrent()) void loadRemote(1, false);
 }, { flush: 'sync' });
 
@@ -166,10 +170,11 @@ const boardClock = useNow();
 const boardCooling = computed(() => { void boardClock.value; return Date.now() < leaderboardRetryAt; });
 function reloadBoard() {
   boardReloading.value = true;
-  void loadRemote().finally(() => { boardReloading.value = false; });
+  void loadRemote(1, false, true).finally(() => { boardReloading.value = false; });
 }
-async function loadRemote(page = 1, append = false) {
+async function loadRemote(page = 1, append = false, allowDenied = false) {
   if (!pageVisible || !auth.isAuthenticated || !environmentCurrent() || !protectedReadReady(app.accountKey)) return;
+  if (!append && boardDenial.value && !allowDenied) return;
   if (Date.now() < leaderboardRetryAt) {
     if (append) toast.error(t.value.leaderboard.loadError);
     return;
@@ -218,12 +223,13 @@ async function loadRemote(page = 1, append = false) {
       remoteSnapshot.value = snapshot;
     }
     leaderboardRetryAt = 0;
+    boardDenial.value = undefined;
     remoteState.value = "ready";
   } catch (error) {
     if (!current()) return;
     leaderboardRetryAt = readRateLimitDeadline(error);
     const apiError = asApiError(error);
-    if (append) toast.error(t.value.leaderboard.loadError);
+    if (append) toast.error(isReadAuthorizationDenial(error) ? (geoPolicyUserMessage(error, t.value.geoPolicyShort) || t.value.rewards.readDeniedShort) : t.value.leaderboard.loadError);
     if (append && apiError.message === "TEAM_LEADERBOARD_SNAPSHOT_STALE") {
       // The server deliberately refuses a continuation after its five-minute
       // frozen candidate snapshot expires; restart from page one rather than
@@ -231,6 +237,7 @@ async function loadRemote(page = 1, append = false) {
       void loadRemote(1, false);
     } else if (append) remoteLoadMoreError.value = true;
     else {
+      if (isReadAuthorizationDenial(error)) boardDenial.value = error;
       if (!isTransientReadFailure(error)) remoteSnapshot.value = null;
       remoteState.value = "error";
     }
@@ -291,7 +298,13 @@ function movePeriod(delta: -1 | 1) {
 const footerNoteStyle: CSSProperties = { paddingTop: "8px", fontSize: "12px", color: "var(--v5-ink-3)", lineHeight: 1.625 };
 import GlassSegments from "@/components/glass-segments.vue";
 const periodOptions = computed(() => PERIODS.map(value => ({ value, label: t.value.leaderboard.periods[value] })));
-useAutoRecovery({ failed: () => remoteApiEnabled && remoteState.value === "error" && !remoteLoadingMore.value, retry: () => loadRemote(), retryNotBefore: () => leaderboardRetryAt });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && remoteState.value === "error" && !remoteLoadingMore.value && !boardDenial.value,
+  denied: () => remoteApiEnabled && !!boardDenial.value,
+  retry: () => loadRemote(),
+  retryOnPullOrReconnect: () => loadRemote(1, false, true),
+  retryNotBefore: () => leaderboardRetryAt,
+});
 </script>
 
 <style scoped>

@@ -68,9 +68,8 @@ const firstReadDue = computed(() => remoteApiEnabled ? !conversations.inboxRead 
 const failed = computed(() => !!(conversations.error || conversations.categoryAvailabilityStatus === "failed"));
 const readFailureMessage = computed(() => {
   const denial = conversations.inboxDenial || conversations.categoryDenial;
-  if (denial === "unknown") return t.value.rewards.readDenied;
-  if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
-  return denial ? t.value.geoPolicy[denial] : t.value.conversations.loadUnavailable;
+  if (denial === "unknown") return t.value.rewards.readDeniedShort;
+  return denial ? t.value.geoPolicyShort[denial] : t.value.conversations.loadUnavailable;
 });
 // View only: the store clears its error when a re-read starts, so the shown failure is held until a read
 // succeeds or rows arrive; while that re-read runs the button is disabled instead of the state flashing away.

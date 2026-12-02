@@ -5899,7 +5899,7 @@ openSeaErrorPool: {
     rewardGranted: "Đã phát {nex}\u00A0UVT",
     rewardNotGranted: "Phần thưởng chưa được phát",
     rewardNone: "Bài học này không có phần thưởng UVT",
-    pendingSubmission: "Lần nộp trước chưa được xác nhận. Câu trả lời đã được khóa; nộp lại sẽ tiếp tục xác nhận những câu trả lời này.",
+    pendingSubmission: "Lần nộp trước chưa được ghi nhận. Bạn có thể nộp lại.",
     resultConfirming: "Đang xác nhận kết quả",
     courseUpdated: "Bài học đã được cập nhật",
     submitUnconfirmed: "Chưa xác nhận kết quả nộp bài",

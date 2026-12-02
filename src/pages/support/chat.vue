@@ -896,7 +896,7 @@ const headerName = computed(() => {
   if (advisorApplies.value && convStore.advisorError) return t.value.conversations.typeAdvisor;
   if (advisorApplies.value && convStore.advisorLoading) return t.value.conversations.typeAdvisor;
   if (conv.value) return displayAgentName(conv.value.agentName);
-  return humanType.value ? t.value.conversations.typeAdvisor : "";
+  return humanType.value ? t.value.conversations.typeAdvisor : t.value.conversations.typeSupport;
 });
 
 function displayAgentName(name: string): string {

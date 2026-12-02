@@ -521,8 +521,9 @@ watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environme
   quotaEntryFailed.value = false; quotaEntryDenied.value = false;
   quotaEntryVisible.value = !remoteApiEnabled;
 }, { flush: "sync" });
-async function refreshRemotePool(passive = false) {
+async function refreshRemotePool(passive = false, allowDenied = false) {
   if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value || !protectedReadReady(app.accountKey)) return;
+  if (remotePoolDenied.value && !allowDenied) return;
   if (remotePool.value && Date.parse(remotePool.value.nextPayoutAt) <= Date.now()) remotePool.value = null;
   if (Date.now() < remotePoolRetryAt) return;
   // A pull invalidates the passive cache, but still joins this owner's active read.
@@ -720,15 +721,33 @@ watch([pendingShareIntent, invitePageVisible, () => inviteCard.value?.shareReady
 }, { flush: 'post' });
 const teamSummaryStatus = computed(() => remoteApiEnabled ? network.remoteStatus : "ready");
 // Shared card and sheet readers recover once per source on the Team page.
-useAutoRecovery({ failed: () => remoteApiEnabled && network.remoteStatus === "error", retry: () => network.refreshCanonicalNetwork(), retryNotBefore: network.retryNotBefore });
-useAutoRecovery({ failed: () => remoteApiEnabled && commission.binaryStatus === "error", retry: () => commission.refreshCanonicalBinary(), retryNotBefore: commission.binaryRetryNotBefore });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && network.remoteStatus === "error" && !network.readDenial,
+  denied: () => remoteApiEnabled && !!network.readDenial,
+  retry: () => network.refreshCanonicalNetwork(),
+  retryOnPullOrReconnect: () => network.recoverDeniedRead(),
+  retryNotBefore: network.retryNotBefore,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && commission.binaryStatus === "error" && !commission.binaryDenial,
+  denied: () => remoteApiEnabled && !!commission.binaryDenial,
+  retry: () => commission.refreshCanonicalBinary(),
+  retryOnPullOrReconnect: () => commission.recoverDeniedBinary(),
+  retryNotBefore: commission.binaryRetryNotBefore,
+});
 useAutoRecovery({
   failed: () => quotaEntryFailed.value && !quotaEntryDenied.value,
   denied: () => quotaEntryDenied.value,
   retry: () => refreshQuotaEntry(), retryOnPullOrReconnect: () => refreshQuotaEntry(true),
   retryNotBefore: () => quotaRetryAt,
 });
-useAutoRecovery({ failed: () => remoteApiEnabled && remotePoolState.value === "error", retry: () => refreshRemotePool(), retryNotBefore: () => remotePoolRetryAt });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && remotePoolState.value === "error" && !remotePoolDenied.value,
+  denied: () => remoteApiEnabled && remotePoolDenied.value,
+  retry: () => refreshRemotePool(),
+  retryOnPullOrReconnect: () => refreshRemotePool(false, true),
+  retryNotBefore: () => remotePoolRetryAt,
+});
 // Every card here waits for a current catalogue proof; a cold failure must recover it, or recovered reads never show.
 useAutoRecovery({ failed: () => remoteApiEnabled && productCatalogState.status === "error", retry: () => refreshProductCatalog(true) });
 useAutoRecovery({

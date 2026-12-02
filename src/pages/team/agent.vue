@@ -313,7 +313,7 @@ function resetAgentPageState(): void {
   policy.value = null;
 }
 function discardDraft(): void {
-  if (submitting.value || !agentMounted || pageReadState.value !== "ready" || !draftAccessible.value) return;
+  if (submitting.value || !agentMounted || pageReadState.value !== "ready") return;
   clearAmbassadorDraft(draft.value, String(policy.value?.defaultBudgetUsdt ?? 3000));
 }
 

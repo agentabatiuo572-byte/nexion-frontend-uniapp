@@ -80,6 +80,7 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 const { embedded = false } = defineProps<{ embedded?: boolean }>();
 import { formatAmount } from "@/lib/amount-display";
 import { ref, computed, nextTick, onMounted, onUnmounted, watch, type CSSProperties } from "vue";
@@ -173,7 +174,7 @@ const eventActionLabels = computed<EventActionLabels>(() => ({
 }));
 
 async function loadRemoteEvents(allowDenied = false) {
-  if (!remoteApiEnabled || !mounted || !sessionVault.read() || Date.now() < eventListRetryAt
+  if (!remoteApiEnabled || !mounted || !protectedReadReady(app.accountKey) || Date.now() < eventListRetryAt
     || eventListDenial.value && !allowDenied) return;
   if (eventListRead && remoteRequestFence.isCurrent(eventListRead)) return;
   const scope = remoteRequestFence.capture();
@@ -250,7 +251,7 @@ watch([() => String(app.accountKey), () => app.accountBindingEpoch, () => langua
   remoteEvents.value = null;
   remoteEventsError.value = false; eventListDenial.value = undefined; eventListRetryAt = 0; eventListRead = null;
   remoteEventsLoading.value = true;
-  void loadRemoteEvents();
+  void nextTick(() => void loadRemoteEvents());
 });
 
 // Enrich each event with live join/claim state from the store.

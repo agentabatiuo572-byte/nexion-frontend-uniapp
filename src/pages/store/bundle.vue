@@ -449,9 +449,8 @@ const checkoutPolicyBlock = computed(() => {
 });
 
 function checkoutBlock(list: Product[], target: BundleReviewTarget): string {
-  if (policyDenial.value === "unknown") return t.value.rewards.readDenied;
-  if (policyDenial.value === "unavailable") return t.value.bankBinding.regionUnavailable;
-  if (policyDenial.value) return t.value.geoPolicy[policyDenial.value];
+  if (policyDenial.value === "unknown") return t.value.rewards.readDeniedShort;
+  if (policyDenial.value) return t.value.geoPolicyShort[policyDenial.value];
   if (target === "legacy-inline" && !orders.remoteListDenied) return checkoutPolicyBlock.value;
   if (isRecoveryTarget(target)) return "";
   if (catalogNote.value) return catalogNote.value;
