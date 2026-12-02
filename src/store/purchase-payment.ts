@@ -215,16 +215,16 @@ function saveExpiry(accountKey: string, commandKey: string, kind: PurchaseKind, 
 export function markTradeinPurchaseExpired(accountKey: string, commandKey: string) {
   saveExpiry(accountKey, commandKey, 'TRADE_IN');
 }
-function retire(pending: PendingExternal, accountKey: string) {
+function removePendingPayment(pending: PendingExternal, accountKey: string) {
   const records = { ...rows(accountKey).records }; delete records[pending.commandKey];
   if (!writeAccountRow(TABLE, accountKey, { records })) throw new Error('ACCOUNT_COMMAND_STORAGE_UNAVAILABLE');
-  releaseAccountCommandKey(KEYS, accountKey, pending.fingerprint, pending.commandKey);
-  state.revision++;
 }
 /** Ends this intent's record and, when it was the order's payment key, renews that key. */
 function release(pending: PendingExternal, accountKey: string, orderNo: string) {
   const orderKey = pending.kind === 'ORDER_PAY' && !!orderNo && readOrderAction(accountKey, orderNo)?.key === pending.commandKey;
-  retire(pending, accountKey);
+  removePendingPayment(pending, accountKey);
+  releaseAccountCommandKey(KEYS, accountKey, pending.fingerprint, pending.commandKey);
+  state.revision++;
   if (orderKey) clearOrderAction(accountKey, orderNo, pending.commandKey, true);
   return orderKey;
 }
@@ -551,8 +551,10 @@ export function refreshPendingPayments(accountKey: string, current: () => boolea
 function projectPassivePayment(accountKey: string, pending: PendingExternal, intent: PurchasePaymentIntent | null): string | undefined {
   if (!intent) {
     if (pending.intentNo) {
-      const orderNo = pending.kind === 'ORDER_PAY' ? JSON.parse(pending.fingerprint)[1].orderNo : '';
-      releaseMissingPayment(pending, accountKey, orderNo);
+      const original = rows(accountKey).records[pending.commandKey];
+      if (!original || original.kind !== pending.kind || original.intentNo !== pending.intentNo) return;
+      const orderNo = original.kind === 'ORDER_PAY' ? JSON.parse(original.fingerprint)[1].orderNo : '';
+      releaseMissingPayment(original, accountKey, orderNo);
     }
     return;
   }
@@ -715,8 +717,17 @@ function accept(intent: PurchasePaymentIntent, pending: PendingExternal) {
 }
 /** The server holds no payment for this command: release it and its fences. Only the user may start another one, from the order. */
 function releaseMissingPayment(pending: PendingExternal, accountKey: string, orderNo: string) {
-  release(pending, accountKey, orderNo);
-  releasePurchaseCallerRecord(accountKey, pending.kind, pending.commandKey);
+  if (pending.intentNo) {
+    // Keep the original payment available for the next read until its local cleanup succeeds.
+    releaseAccountCommandKey(KEYS, accountKey, pending.fingerprint, pending.commandKey, true);
+    releasePurchaseCallerRecord(accountKey, pending.kind, pending.commandKey, true);
+    if (pending.kind === 'ORDER_PAY' && orderNo) clearOrderAction(accountKey, orderNo, pending.commandKey, true);
+    removePendingPayment(pending, accountKey);
+    state.revision++;
+  } else {
+    release(pending, accountKey, orderNo);
+    releasePurchaseCallerRecord(accountKey, pending.kind, pending.commandKey);
+  }
   releaseListeners.forEach(listener => listener(accountKey, pending.commandKey));
 }
 function gone(pending: PendingExternal, accountKey: string) {

@@ -120,26 +120,28 @@ export function releaseAccountCommandKey(
   accountKey: string,
   intent: string,
   expectedKey: string,
+  throwOnStorageError = false,
 ): boolean {
   const normalizedIntent = intent.trim();
   if (!tableKey.trim() || !normalizedIntent || !expectedKey.trim()) return false;
-  const persisted = readAccountRow<AccountCommandRow>(tableKey, accountKey);
+  const persisted = readAccountRow<AccountCommandRow>(tableKey, accountKey, throwOnStorageError);
   if (persisted?.commands?.[normalizedIntent] !== expectedKey) return false;
   const commands = { ...persisted.commands };
   delete commands[normalizedIntent];
   const payloads = { ...persisted.payloads };
   delete payloads[normalizedIntent];
-  if (!writeAccountRow<AccountCommandRow>(tableKey, accountKey, {
+  const released = writeAccountRow<AccountCommandRow>(tableKey, accountKey, {
     commands, ...(Object.keys(payloads).length ? { payloads } : {}),
-  })) return false;
-  return readAccountRow<AccountCommandRow>(tableKey, accountKey)?.commands?.[normalizedIntent] === undefined;
+  }) && readAccountRow<AccountCommandRow>(tableKey, accountKey, throwOnStorageError)?.commands?.[normalizedIntent] === undefined;
+  if (!released && throwOnStorageError) throw new Error("ACCOUNT_COMMAND_STORAGE_UNAVAILABLE");
+  return released;
 }
 
 /** Releases a command by its key when the caller no longer knows the intent it was minted for. */
-export function releaseAccountCommandByKey(tableKey: string, accountKey: string, key: string): boolean {
-  const commands = readAccountRow<AccountCommandRow>(tableKey, accountKey)?.commands ?? {};
+export function releaseAccountCommandByKey(tableKey: string, accountKey: string, key: string, throwOnStorageError = false): boolean {
+  const commands = readAccountRow<AccountCommandRow>(tableKey, accountKey, throwOnStorageError)?.commands ?? {};
   const intent = Object.keys(commands).find(candidate => commands[candidate] === key);
-  return !!intent && releaseAccountCommandKey(tableKey, accountKey, intent, key);
+  return !!intent && releaseAccountCommandKey(tableKey, accountKey, intent, key, throwOnStorageError);
 }
 
 /**
