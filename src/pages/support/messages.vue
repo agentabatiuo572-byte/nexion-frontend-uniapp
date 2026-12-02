@@ -12,7 +12,14 @@
       <SubPageHeader back="/pages/me/me" :title="t.conversations.title" />
 
       <view class="nx-conv-center">
-        <GlassSegments v-if="typeOptions.length > 1" v-model="selectedType" :options="typeOptions" class="nx-conv-rail" :label="t.conversations.typeGroupLabel" />
+        <GlassSegments v-if="typeOptions.length > 1" v-model="selectedType" :options="typeOptions" class="nx-conv-rail" :label="t.conversations.typeGroupLabel">
+          <!-- 01 §1.1: a category's unread count is the same amber numbered badge as the rows; an untrusted count is a plain 「—」. -->
+          <template #option="{ option }">
+            <text class="nx-conv-rail-label">{{ option.label }}</text>
+            <text v-if="option.count === '—'" class="nx-conv-unread-unknown">—</text>
+            <view v-else-if="option.count !== undefined" class="nx-conv-unread"><text class="nx-conv-unread-t">{{ option.count }}</text></view>
+          </template>
+        </GlassSegments>
 
         <!-- Conversation list -->
         <view class="nx-conv-listcol">
@@ -447,11 +454,13 @@ useAutoRecovery({
   background: var(--v5-brand-2);
   border: 1.5px solid var(--v5-bg);
 }
+/* Same type role as the shared filter labels (10.1 segment); 14px and below stay at 500 or less (01 §1.2). */
 .nx-conv-rail-label {
   font-family: var(--font-v5);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: -0.005em;
+  font-size: var(--ui-type-segment);
+  font-weight: var(--ui-type-segment-weight);
+  line-height: var(--ui-type-segment-lh);
+  white-space: nowrap;
 }
 .nx-conv-listcol {
   flex: 1;

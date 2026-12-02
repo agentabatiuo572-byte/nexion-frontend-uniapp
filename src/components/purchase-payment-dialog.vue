@@ -133,7 +133,9 @@
       <view v-else class="pp-circ nx-frosted-button" role="button" tabindex="0" :aria-label="copy.close" @click="leavePage" @keydown.enter.prevent="leavePage">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
       </view>
-      <text class="pp-nav__t" role="heading">{{ pageTitle }}</text>
+      <!-- Waiting: the nav title is the page's level-1 heading. Received: the result head below holds the only level-1 heading
+           (BUG-594); the nav line stays as plain text, the dialog already carries the same name. -->
+      <text class="pp-nav__t" :role="received ? undefined : 'heading'" :aria-level="received ? undefined : 1">{{ pageTitle }}</text>
       <view class="pp-nav__gap" aria-hidden="true" />
     </view>
 
