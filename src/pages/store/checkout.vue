@@ -479,7 +479,7 @@ import { discoverOrderPayment, hasTradeinPurchaseIntent, orderPaymentReadDenial,
 import { paidOrderReceipt } from "@/api/order-api";
 import { isCanonicalPaidOrder } from "@/api/order-readback";
 import { parseTrialConvertReceipt, trialPriceChanged as trialPriceRefused, type TrialAuthorityState, type TrialConversionQuote, type TrialOriginalPurchase, type TrialPurchaseOption } from "@/api/trial-api";
-import { trialDeviceNeedsReselection, trialPurchaseReasonMessage } from "@/lib/trial-purchase-reason";
+import { trialDeviceNeedsReselection, trialPurchaseReasonMessage, trialQualificationRefused } from "@/lib/trial-purchase-reason";
 import { paymentAccessReady, paymentReadFailure, walletPaymentAccess, type PaymentAccess } from "@/store/payment-password";
 import type { PurchasePaymentIntent } from "@/api/purchase-payment-api";
 import { formatTrialDiscountCap, hasTrialDiscountTerms, trialDiscountDisplay, trialDiscountTerms } from "@/lib/trial-discount-display";
@@ -1398,16 +1398,26 @@ const trialShare = computed(() => multiTrialCheckout.value
 const checkoutQuantityLabel = computed(() => trialShare.value
   ? fmt(landingCopy(locale.code).qtyGift, { n: 1 }).replace(/^×\s*/, "") : "1");
 
-function leaveTrialReview(message: string | null = trialDetailCopy.value.deviceGone, refusalResultKey?: string) {
+type TrialQualificationExit = { scope: CheckoutRouteScope; claimNo: string };
+
+function leaveTrialReview(message: string | null = trialDetailCopy.value.deviceGone, refusalResultKey?: string,
+  qualificationExit?: TrialQualificationExit) {
   if (trialReviewStatus.value === "unavailable") return false;
   trialReviewStatus.value = "unavailable";
   clearTrialReviewQuote();
   clearTrialTopup(app.accountKey, trialTopupId.value);
   if (message && (!refusalResultKey || trialResults.consume(refusalResultKey, true))) toast.warn(message);
-  const pages = getCurrentPages();
-  if (!paymentFlowBusy.value && pages[pages.length - 2]?.route === "pages/me/trial") navBack("/pages/me/trial");
-  else void navReplace("/pages/me/trial");
+  if (qualificationExit && paymentFlowBusy.value) pendingTrialQualificationExit = qualificationExit;
+  else navigateFromTrialReview(qualificationExit?.claimNo);
   return true;
+}
+
+function navigateFromTrialReview(claimNo?: string) {
+  const pages = getCurrentPages<{ $?: { exposed?: { isCheckoutOriginForClaim?: (claimNo: string) => boolean } } }>();
+  const previous = pages[pages.length - 2];
+  if (!paymentFlowBusy.value && previous?.route === "pages/me/trial"
+      && (!claimNo || previous.$?.exposed?.isCheckoutOriginForClaim?.(claimNo))) navBack("/pages/me/trial");
+  else void navReplace("/pages/me/trial");
 }
 
 async function recoverRoutedTrialPurchase(scope: CheckoutRouteScope, state: TrialAuthorityState, recoverDenied = false): Promise<boolean> {
@@ -1471,6 +1481,10 @@ async function recoverRoutedTrialPurchase(scope: CheckoutRouteScope, state: Tria
   }
   if (result.legacyRefusal || !trialsCanConvert(state.status)) {
     return leaveTrialReview(trialRefusalCopy(result.refusal.reasonCode, locale.code), trialRefusalResultKey(claimNo, key));
+  }
+  if (trialQualificationRefused(result.refusal.reasonCode)) {
+    trialOptions.bindClaim(claimNo);
+    return reselectTrialDevice(scope, { claimNo, reason: result.refusal.reasonCode, resultKey: trialRefusalResultKey(claimNo, key) });
   }
   routedTrialRefusal.value = result;
   trialRefusalNo = key;
@@ -2913,6 +2927,14 @@ let purchaseConfirmationOpen = false;
 const paymentSheetOpen = ref(false);
 const paymentSheetAmount = ref(0);
 const paymentFlowBusy = ref(false);
+let pendingTrialQualificationExit: TrialQualificationExit | null = null;
+watch(paymentFlowBusy, busy => {
+  if (busy || !pendingTrialQualificationExit) return;
+  const { scope, claimNo } = pendingTrialQualificationExit;
+  pendingTrialQualificationExit = null;
+  if (isCurrentCheckoutRoute(scope) && isTopCheckoutPage() && trialCheckout.authority?.claimNo === claimNo)
+    navigateFromTrialReview(claimNo);
+}, { flush: "post" });
 // The review page stays in dollars; the payment sheet shows the chosen method's currency.
 function reviewMoney(amount: Parameters<typeof formatCheckoutReviewAmount>[0], discount = false, unit = false, precision: 2 | 6 = 2) {
   return amount === null ? "—" : formatCheckoutReviewAmount(amount, "USD", { discount, unit, precision });
@@ -3006,6 +3028,10 @@ function applyTrialCheckoutOutcome(scope: CheckoutRouteScope, reviewAlreadyRead 
     if (reselectTrialDevice(scope)) trialResults.consume(resultKey, true);
     return;
   }
+  if (trialQualificationRefused(reasonCode)) {
+    reselectTrialDevice(scope, { claimNo: state.claimNo, reason: reasonCode, resultKey });
+    return;
+  }
   if (reasonCode === "TRIAL_WALLET_INSUFFICIENT") {
     trialServerShortfall.value = true;
     void refreshCheckoutWallet();
@@ -3028,9 +3054,11 @@ function applyTrialCheckoutOutcome(scope: CheckoutRouteScope, reviewAlreadyRead 
   trialResults.consume(resultKey, true);
 }
 
-function reselectTrialDevice(scope: CheckoutRouteScope) {
+function reselectTrialDevice(scope: CheckoutRouteScope, qualification?: { claimNo: string; reason: string; resultKey: string }) {
   if (trialOptions.claimNo === trialCheckout.authority?.claimNo) trialOptions.invalidateSelection(scope.productNo);
-  return leaveTrialReview();
+  return qualification
+    ? leaveTrialReview(trialRefusalCopy(qualification.reason, locale.code), qualification.resultKey, { scope, claimNo: qualification.claimNo })
+    : leaveTrialReview();
 }
 
 async function reloadTrialRefusal(scope: CheckoutRouteScope, reason: string, amount: number | null, resultKey?: string, reviewAlreadyRead = false) {

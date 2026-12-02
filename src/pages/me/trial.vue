@@ -315,7 +315,7 @@ import { originalPurchaseReadDenied, recoverOriginalPurchaseRead, resumeTrialPur
 import TrialDevicePicker from "@/components/trial/trial-device-picker.vue";
 import TrialOriginalPurchaseCard from "@/components/trial/trial-original-purchase-card.vue";
 import { productDailyEstimateRange } from "@/lib/product-estimates";
-import { trialDeviceNeedsReselection, trialPurchaseReasonMessage } from "@/lib/trial-purchase-reason";
+import { trialDeviceNeedsReselection, trialPurchaseReasonMessage, trialQualificationRefused } from "@/lib/trial-purchase-reason";
 import { trialDiscountDisplay, trialDiscountTerms } from "@/lib/trial-discount-display";
 
 const t = useT();
@@ -711,10 +711,16 @@ function claim() {
 function purchaseVisit(claimNo = displayState.value?.claimNo) {
   const binding = app.accountBindingEpoch;
   const sameClaim = () => binding === app.accountBindingEpoch && claimNo === displayState.value?.claimNo;
-  return { sameClaim, current: () => pageVisible.value && sameClaim() };
+  return { claimNo, sameClaim, current: () => pageVisible.value && sameClaim() };
 }
 
+let checkoutOrigin: ReturnType<typeof purchaseVisit> | undefined;
+defineExpose({
+  isCheckoutOriginForClaim: (claimNo: string) => checkoutOrigin?.claimNo === claimNo && checkoutOrigin.sameClaim(),
+});
+
 function checkoutHref(productNo: string, recovery?: { kind: "resume" | "refusal"; submissionNo: string }) {
+  checkoutOrigin = purchaseVisit();
   const query = new URLSearchParams({ product: productNo, source: "trial" });
   if (recovery) query.set(recovery.kind === "resume" ? "trialResume" : "trialRefusal", recovery.submissionNo);
   return `/pages/store/checkout?${query}`;
@@ -780,7 +786,8 @@ watch(() => hasScopedOptions.value ? trialOptions.current.invalidatedProductNo :
   if (outcome.status === "refused" && outcome.claimNo === purchaseClaim.value && outcome.productNo === invalidated) {
     const reason = outcome.refusal.reasonCode;
     const optionReason = trialOptions.current.options.find(option => option.productNo === invalidated)?.reasonCode;
-    if ((reason === optionReason || reason === "TRIAL_PRODUCT_NOT_AVAILABLE" || trialDeviceNeedsReselection(reason))
+    if ((reason === optionReason || reason === "TRIAL_PRODUCT_NOT_AVAILABLE" || trialDeviceNeedsReselection(reason)
+        || trialQualificationRefused(reason))
         && trialResults.takeAnnouncedRefusal(trialRefusalResultKey(outcome.claimNo, outcome.submissionNo))) return;
   }
   toast.warn(detail.value.deviceGone);
@@ -847,10 +854,12 @@ watch([pageVisible, displayState, () => freeTrial.confirmedLegacyConversion, () 
     if (trialResults.wasDelivered(key)) return;
     handledRefusal = outcome.submissionNo;
     const reason = outcome.refusal.reasonCode;
-    if (trialDeviceNeedsReselection(reason)) {
+    const qualificationRefused = trialQualificationRefused(reason);
+    if (trialDeviceNeedsReselection(reason) || qualificationRefused) {
       if (trialOptions.claimNo === state.claimNo) trialOptions.invalidateSelection(outcome.productNo);
-      toast.warn(detail.value.deviceGone);
+      toast.warn(qualificationRefused ? trialRefusalCopy(reason) : detail.value.deviceGone);
       trialResults.consume(key, true);
+      if (qualificationRefused) void freeTrial.refreshRemote();
       void optionsRead.refresh().catch(() => {});
     } else if (reason === "TRIAL_NOT_CONVERTIBLE") {
       toast.warn(trialRefusalCopy(reason));

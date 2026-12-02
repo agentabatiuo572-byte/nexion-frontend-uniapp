@@ -134,7 +134,7 @@ onUnmounted(() => uni.offWindowResize(onWindowResize));
 watch(() => [rows.value.map(row => `${row.productNo}:${row.claimPrice}:${row.was}`).join(), copy.value.claimPrice, copy.value.thisTrialTag], () => { void placeClaimLabels(); }, { flush: "post" });
 // Roving tab stop: the checked row, else the first selectable one (03 §3.5).
 const tabStop = computed(() => rows.value.find(row => row.checked)?.productNo ?? rows.value.find(row => row.selectable)?.productNo ?? null);
-const showBalanceNote = computed(() => !showSkeleton.value && props.options.some(option => !option.isTrialProduct) && props.options.some(option => option.canBuy));
+const showBalanceNote = computed(() => !showSkeleton.value && props.options.some(option => !option.isTrialProduct && option.canBuy));
 
 function choose(row: { selectable: boolean; productNo: string }) {
   if (row.selectable) emit("select", row.productNo);
