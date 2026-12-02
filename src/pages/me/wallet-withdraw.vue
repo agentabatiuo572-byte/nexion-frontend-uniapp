@@ -936,7 +936,7 @@ const complianceHoldEnabled = computed(() =>
 const submittingNexBalance = ref<number | null>(null);
 const nexBalance = computed(() => submittingNexBalance.value ?? app.user.nexBalance);
 const offsetWithNex = ref(pendingAttempt.value?.offset ?? false);
-function restoreWithdrawInputs(attempt: WithdrawAttempt) {
+function restoreWithdrawInputs(attempt: Pick<WithdrawAttempt, "network" | "amount" | "offset">) {
   selectedNetwork.value = attempt.network;
   amount.value = attempt.amount.toFixed(2);
   offsetWithNex.value = attempt.offset;
@@ -1730,19 +1730,21 @@ async function handleSubmit() {
       isDailyLimit: isDailyLimitRejection(err),
       isGeo: geo !== null,
     });
-    if (verdict.fate === "retire") {
-      forgetWithdrawAttempt(snap.account, snap.idempotencyKey);
-      refreshPendingAttempt();
-    } else {
-      refreshPendingAttempt();
-    }
+    const displayedAttemptKey = pendingAttempt.value?.key;
+    const retired = verdict.fate === "retire" && forgetWithdrawAttempt(snap.account, snap.idempotencyKey);
+    refreshPendingAttempt();
     // 🔴 刷费率只跟着判决走:重放时刷了 policyVersion 就变,而重放的 body 冻着旧版本,
     // 刷完再重放 = 同 key 异 body → 409 + 安全事件。
     if (verdict.refreshPolicy) await loadWithdrawalPolicy();
     switch (verdict.kind) {
       case "quote-changed":
         if (ownsRequest() && !pendingAttempt.value) {
-          if (pending) restoreWithdrawInputs(pending);
+          // Foreground recovery can adopt this first submission while its POST is still in flight.
+          // Clearing that same attempt resets the form, so restore the frozen inputs for its 409.
+          if (pending || (retired && displayedAttemptKey === snap.idempotencyKey
+            && network.value === snap.network && displayedAddress.value === snap.address)) {
+            restoreWithdrawInputs(snap);
+          }
           remoteEligibility.value = null;
           if (err instanceof WithdrawalQuoteChangedError && err.quote
             && err.policyVersion === snap.policyVersion && err.policyVersion === withdrawalPolicySnapshot.value?.policyVersion
