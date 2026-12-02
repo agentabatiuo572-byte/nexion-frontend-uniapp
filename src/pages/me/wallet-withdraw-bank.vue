@@ -357,6 +357,8 @@ const money = (value: number) => formatAmount(value);
 // Quote, confirm and result amounts (principal, fee, net, refund): two decimals cut off, never rounded. Display only.
 const usdt2 = (value: number) => formatTruncatedAmount(value);
 const displayDate = (value: string) => formatBankDateTime(value, dateLocale());
+// The next-withdrawal moment as one unit (03 §3.6.1): minutes and UTC+7, no-break spaces so date, time and zone never split.
+const resetTime = (value: string) => formatBankDateTime(value, dateLocale(), false).replace(/ /g, "\u00A0");
 const quoteExpired = computed(() => !!quote.value && (parseServerTimestamp(quote.value.expiresAt) ?? 0) <= now.value);
 const quoteLimitsChanged = computed(() => {
   const current = quote.value;
@@ -379,7 +381,7 @@ const configBlockReason = computed(() => {
   if (shown.beneficiary && !bankBeneficiaryReady(shown.beneficiary)) return c.value.accountStatus[bankAccountNotice(shown.beneficiary)];
   if (shown.beneficiary && (!shown.policy || !shown.capacity)) return c.value.capacityUnavailable;
   if (shown.capacity?.withdrawalEnabled === false) return c.value.unavailable;
-  if (shown.capacity?.dailyRemainingCount === 0) return `${c.value.dailyExhausted} ${displayDate(shown.capacity.dailyCountResetAt)}`;
+  if (shown.capacity?.dailyRemainingCount === 0) return format(c.value.dailyExhausted, { time: resetTime(shown.capacity.dailyCountResetAt) });
   if (configRefreshFailed.value && shown.beneficiary) return c.value.capacityUnavailable;
   // Balance reasons need a bound account: unbound, the only action is 添加收款账户.
   if (shown.beneficiary && shown.policy && shown.capacity && shown.capacity.maxWithdrawableUsdt < shown.policy.minAmountUsd) {

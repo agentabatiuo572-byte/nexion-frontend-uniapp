@@ -123,7 +123,7 @@ export const vi: Messages = {
     rangeUnknown: "Mỗi giao dịch:\u00A0—",
     availableLabel: "Số dư có thể rút: {amount}\u00A0USDT",
     dailyLabel: "Còn {remaining} lượt hôm nay / {total} lượt mỗi ngày",
-    dailyExhausted: "Đã hết lượt rút hôm nay. Có thể rút lại từ:",
+    dailyExhausted: "Đã hết lượt rút hôm nay. Có thể rút lại từ: {time}",
     capacityUnavailable: "Chưa tải được hạn mức rút tiền. Đang tự động thử lại.",
     bankRoutingUnverified: "Rút về ngân hàng hiện chưa khả dụng. Bạn vẫn có thể xem các lệnh rút đã gửi.",
     feeIncluded: "Phí quy đổi đã gồm trong tổng số tiền trừ.",

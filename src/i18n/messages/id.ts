@@ -460,7 +460,7 @@ export const id: Messages = {
     rangeUnknown: "Per transaksi:\u00A0—",
     availableLabel: "Dapat ditarik: {amount}\u00A0USDT",
     dailyLabel: "Sisa {remaining} kali hari ini / {total} per hari",
-    dailyExhausted: "Jatah penarikan harian habis. Tersedia lagi pada:",
+    dailyExhausted: "Jatah penarikan harian habis. Tersedia lagi pada: {time}",
     capacityUnavailable: "Batas penarikan gagal dimuat. Mencoba lagi otomatis.",
     bankRoutingUnverified: "Penarikan bank sedang tidak tersedia. Penarikan yang sudah dikirim tetap bisa dicek.",
     feeIncluded: "Biaya penukaran sudah termasuk dalam total dipotong.",
