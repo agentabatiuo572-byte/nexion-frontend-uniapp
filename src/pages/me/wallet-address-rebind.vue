@@ -236,6 +236,7 @@ import NxButton from "@/components/ui/nx-button.vue";
 import EmptyState from "@/components/empty-state.vue";
 import { useT } from "@/i18n/use-t";
 import { dateLocale, fmt } from "@/i18n/format";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { navBack, navTo, takeNavigationQuery } from "@/lib/route";
 import { requireAccountPhone } from "@/lib/require-account-phone";
 import { confirm as uiConfirm, toast, useUI } from "@/store/ui";
@@ -642,6 +643,14 @@ function finishRemoteAddressSave(save: AddressSave) {
   resetOtp();
 }
 
+function finishAddressSaveFromRead(save: AddressSave): boolean {
+  const { network: targetNetwork, address } = save.input;
+  if (!pageVisible || !foregroundReadAllowed() || !addressReadReady.value || targetNetwork !== network.value
+    || !payoutAddressesMatch(targetNetwork, payout.currentFor(targetNetwork)?.address, address)) return false;
+  finishRemoteAddressSave(save);
+  return true;
+}
+
 async function submitRemoteAddress(save: AddressSave) {
   const attempt = { ...save, phase: "saving" as const };
   pendingAddressSave.value = attempt;
@@ -656,12 +665,9 @@ async function submitRemoteAddress(save: AddressSave) {
     if (cause instanceof ApiError && (error.kind === "network" || status === 408 || (status ?? 0) >= 500)) {
       const checking = { ...save, phase: "checking" as const };
       pendingAddressSave.value = checking;
-      const read = await payout.refreshRemoteAfterSave();
+      const read = pageVisible && foregroundReadAllowed() && await payout.refreshRemoteAfterSave();
       if (pendingAddressSave.value !== checking) return;
-      const { network, address } = checking.input;
-      if (read && addressReadReady.value && payoutAddressesMatch(network, payout.currentFor(network)?.address, address)) {
-        finishRemoteAddressSave(checking);
-      } else {
+      if (!read || !finishAddressSaveFromRead(checking)) {
         pendingAddressSave.value = { ...save, phase: "unconfirmed" };
       }
       return;
@@ -746,8 +752,14 @@ watch(() => payout.serverClock, (anchor) => {
   clockFault.value = now === null || !anchor || now < anchor.receivedMonotonicAt;
 }, { immediate: true, flush: "sync" });
 
+// Provenance is published only when the store accepts a fresh authoritative list for its current scope.
+watch(() => payout.provenance, () => {
+  const pending = pendingAddressSave.value;
+  if (pending?.phase === "unconfirmed") finishAddressSaveFromRead(pending);
+});
 useAutoRecovery({
-  failed: () => payoutAddressServerEnabled && remoteReadStatus.value === "error" && !payout.remoteReadDenied,
+  failed: () => payoutAddressServerEnabled && !payout.remoteReadDenied
+    && (remoteReadStatus.value === "error" || pendingAddressSave.value?.phase === "unconfirmed"),
   retry: () => payout.refreshRemote(), retryNotBefore: payout.retryNotBefore, repeatMs: 30_000,
 });
 useAutoRecovery({
