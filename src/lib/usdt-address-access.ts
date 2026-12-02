@@ -107,7 +107,8 @@ function recordConsent(accountKey: string, network: UsdtDepositNetwork, consent:
 
 export type AddressReply =
   | { kind: "ready"; address: string; snapshot: CregisAddress }
-  | { kind: "preparing" | "paused" | "verify" | "unknown" }
+  | { kind: "preparing" | "paused" | "verify" }
+  | { kind: "unknown"; retainConfirmed?: true }
   | { kind: "denied"; cause: unknown };
 
 /**
@@ -127,9 +128,15 @@ export async function requestDepositAddress(accountKey: string, network: UsdtDep
     // CREGIS_ADDRESS_REQUIRES_REVIEW / CREGIS_PROJECT_ADDRESS_CONFLICT: support has to look, nothing is fetched again.
     if (cause instanceof ApiError && (cause.status === 409 || cause.code === 409)) return { kind: "verify" };
     const failure = paymentAccessForReadFailure(cause);
-    return failure.status === "denied" ? { kind: "denied", cause } : { kind: "unknown" };
+    if (failure.status === "denied") return { kind: "denied", cause };
+    // A service outage is distinct from an address gate or configuration rejection.
+    if (cause instanceof ApiError && cause.status === 503
+      && cause.message !== "CREGIS_ADDRESS_POOL_PAUSED" && cause.message !== "CREGIS_CONFIRMATIONS_INVALID") {
+      return { kind: "unknown", retainConfirmed: true };
+    }
+    return { kind: "unknown" };
   }
-  if (depositScope() !== scope || depositPolicy().access.status !== "ready") return { kind: "unknown" };
+  if (depositScope() !== scope || !protectedReadReady(accountKey) || depositPolicy().access.status !== "ready") return { kind: "unknown" };
   if (snapshot.enabled && snapshot.address) {
     recordConsent(accountKey, network, "obtained");
     return { kind: "ready", address: snapshot.address, snapshot };
@@ -143,14 +150,18 @@ export async function requestDepositAddress(accountKey: string, network: UsdtDep
 }
 
 // The confirm's reply is shown on the address page as it is, so the page does not ask again the moment it opens.
-let handoff: { accountKey: string; network: UsdtDepositNetwork; reply: AddressReply; at: number } | null = null;
+let handoff: { scope: string; accountKey: string; network: UsdtDepositNetwork; reply: AddressReply; at: number } | null = null;
 export function handOffAddressReply(accountKey: string, network: UsdtDepositNetwork, reply: AddressReply): void {
-  handoff = { accountKey, network, reply, at: Date.now() };
+  handoff = { scope: depositScope(), accountKey, network, reply, at: Date.now() };
 }
 export function takeAddressReply(accountKey: string, network: UsdtDepositNetwork): AddressReply | null {
   const taken = handoff;
   handoff = null;
-  return taken && taken.accountKey === accountKey && taken.network === network && Date.now() - taken.at < 60_000 ? taken.reply : null;
+  if (!taken?.scope || taken.scope !== depositScope() || !protectedReadReady(accountKey)
+    || taken.accountKey !== accountKey || taken.network !== network || Date.now() - taken.at >= 60_000) return null;
+  const { access, rows } = depositPolicy();
+  if (taken.reply.kind === "ready" && (access.status !== "ready" || !rows.some(row => row.network === network && row.enabled))) return null;
+  return taken.reply;
 }
 
 /**

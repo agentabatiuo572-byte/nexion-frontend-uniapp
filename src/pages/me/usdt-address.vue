@@ -96,7 +96,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -177,11 +177,13 @@ const denialMessage = computed(() => {
   return cause ? geoPolicyUserMessage(cause, t.value.geoPolicy) || t.value.rewards.readDenied : "";
 });
 const addrState = computed<AddrState>(() => {
+  if (!sessionReady.value) return "loading";
   if (denialMessage.value) return "failed";
   if (networkClosed.value) return "paused";
   const access = depositPolicy.value.access.status;
   if (access === "transient" || access === "limited") return "failed";
-  return access === "ready" ? addressState.value : "loading";
+  if (access !== "ready") return "loading";
+  return addressState.value === "failed" && address.value ? "ready" : addressState.value;
 });
 const address = ref("");
 const creditPaused = ref(false);
@@ -190,6 +192,11 @@ const snapshot = ref<{ min?: string | number; fee?: string | number; confirmatio
 const addrReadingGen = shallowRef(-1);
 const addrReading = () => addrReadingGen.value === pageGen;
 let nextAddrAt = 0;
+function clearAddress() {
+  address.value = "";
+  snapshot.value = {};
+  creditPaused.value = false;
+}
 function applyReply(reply: AddressReply): void {
   if (reply.kind === "ready") {
     const snap = reply.snapshot;
@@ -198,16 +205,13 @@ function applyReply(reply: AddressReply): void {
     creditPaused.value = snap.creditEnabled !== true;
     addressState.value = "ready";
   } else if (reply.kind === "unknown") {
-    addressState.value = "failed";
-  } else if (reply.kind === "denied") {
-    address.value = "";
-    snapshot.value = {};
-    creditPaused.value = false;
-    addressDenial.value = reply.cause;
+    // A 503 can leave the confirmed ticket visible while the failed read retries.
+    if (!reply.retainConfirmed) clearAddress();
     addressState.value = "failed";
   } else {
-    address.value = "";
-    addressState.value = reply.kind;
+    clearAddress();
+    if (reply.kind === "denied") addressDenial.value = reply.cause;
+    addressState.value = reply.kind === "denied" ? "failed" : reply.kind;
   }
   // 准备中 re-reads at the current 5–10 s; an address or a pause at the current 30–45 s (inventory §3.7); needs-review is
   // never fetched again, and a failure is left to the automatic recovery.
@@ -217,7 +221,7 @@ function applyReply(reply: AddressReply): void {
 }
 // The read-only policy first, then the agreed network's address (review R03): a policy known to close the network takes
 // the address and QR down and no address is read; the policy is then read again at the paused pace for the network to
-// reopen. A policy read that fails leaves it unknown and the agreed address is still read. A paused reply reads the policy
+// reopen. A failed policy read blocks the address read until policy recovers. A paused reply reads the policy
 // again for its way out. A reply for an older showing, another account or a backgrounded App is dropped (review R06).
 async function loadAddress(recoverDenied = false): Promise<boolean> {
   const net = network.value;
@@ -229,7 +233,9 @@ async function loadAddress(recoverDenied = false): Promise<boolean> {
   addrReadingGen.value = gen;
   nextAddrAt = Number.POSITIVE_INFINITY;
   try {
-    if (depositPolicy.value.access.status === "ready" && addressState.value !== "failed") await readDepositPolicy();
+    if (depositPolicy.value.access.status === "ready" && (addressState.value !== "failed" || address.value)) {
+      if (!await readDepositPolicy()) return false;
+    }
     if (stale()) return false;
     if (networkClosed.value) {
       nextAddrAt = Date.now() + 30_000 + Math.random() * 15_000;
@@ -237,7 +243,7 @@ async function loadAddress(recoverDenied = false): Promise<boolean> {
     }
     if (depositPolicy.value.access.status !== "ready") return false;
     const reply = await requestDepositAddress(account, net);
-    if (stale() || depositPolicy.value.access.status !== "ready") return true;
+    if (stale() || depositPolicy.value.access.status !== "ready" || networkClosed.value) return true;
     if (reply.kind !== "unknown" && reply.kind !== "denied") addressDenial.value = undefined;
     applyReply(reply);
     if (reply.kind === "paused") void readDepositPolicy();
@@ -246,15 +252,15 @@ async function loadAddress(recoverDenied = false): Promise<boolean> {
     if (addrReadingGen.value === gen) addrReadingGen.value = -1;
   }
 }
-watch(depositPolicy, (policy, previous) => {
-  if (policy.access.status === "denied") {
-    address.value = "";
-    snapshot.value = {};
-    creditPaused.value = false;
+watch(depositPolicy, (current, previous) => {
+  const denied = current.access.status === "denied";
+  if (denied || (address.value && (current.access.status !== "ready" || networkClosed.value))) {
+    clearAddress();
     addressState.value = "loading";
-    rulesOpen.value = false;
+    nextAddrAt = 0;
   }
-  if (policy.access.status === "ready" && previous.access.status !== "ready" && !addressDenial.value) nextAddrAt = 0;
+  if (denied) rulesOpen.value = false;
+  if (current.access.status === "ready" && previous.access.status !== "ready" && !addressDenial.value) nextAddrAt = 0;
 });
 
 // ── 到账进度: this network's on-chain deposits, newest first, at most three ──
@@ -322,12 +328,10 @@ async function loadRecords(recoverDenied = false): Promise<boolean> {
   return true;
 }
 
-function resetForAccount() {
+function resetForScope() {
   pageGen++;
-  address.value = "";
-  creditPaused.value = false;
+  clearAddress();
   addressState.value = "loading";
-  snapshot.value = {};
   addressDenial.value = undefined;
   recordsDenied.value = false;
   allRecords.value = [];
@@ -346,10 +350,14 @@ onLoad((query) => {
   if (entryReply) applyReply(entryReply);
 });
 watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch, () => apiRuntimeConfig.environment,
-  () => apiRuntimeConfig.baseUrl], ([ready]) => {
+  () => apiRuntimeConfig.baseUrl, network], ([ready]) => {
   entryReply = null;
-  resetForAccount();
-  if (ready) void readDepositPolicy();
+  resetForScope();
+  if (ready) {
+    const gen = pageGen;
+    // The sign-in flow binds the protected-read scope after the app account changes.
+    void nextTick(() => { if (gen === pageGen) void readDepositPolicy(); });
+  }
 }, { flush: "sync" });
 
 // One clock while the page is visible (paused while hidden): the address, then the progress, each when it is due.
@@ -424,7 +432,7 @@ const stateTitle = computed(() => {
   if (denialMessage.value) return denialMessage.value;
   const f = t.value.topupFlow;
   if (addrState.value === "preparing") return f.preparingTitle;
-  if (addressState.value === "paused") return fmt(f.pausedTitle, { network: network.value ?? "" });
+  if (addrState.value === "paused") return fmt(f.pausedTitle, { network: network.value ?? "" });
   if (addrState.value === "verify") return f.verifyTitle;
   return t.value.topupChrome.addrLoadFailed;
 });
