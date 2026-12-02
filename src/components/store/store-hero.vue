@@ -10,7 +10,9 @@
   >
     <view ref="auroraRef" aria-hidden class="store-hero__aurora" :class="{ 'is-paused': !auroraLoop.running.value }" />
     <view class="relative min-w-0">
-      <text class="block font-mono-tabular" style="font-size: 12px; color: var(--v5-brand-2-ink)">{{ t.store.heroEyebrow }}</text>
+      <!-- Localized eyebrow: interface font in the label role (06 §6.3: no monospace on marketing labels; 10.1 标签), auxiliary ink
+           (01 §1.1.1 text roles; §1.1.2 gives accent hues to non-text elements only). -->
+      <text class="block" style="font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5); color: var(--v5-ink-3)">{{ t.store.heroEyebrow }}</text>
       <text v-if="multiplier !== null" class="block" :style="titleStyle">{{ t.store.heroTitlePre }} <text style="color: var(--v5-brand-2-ink)">{{ multiplierText }}</text> {{ t.store.heroTitlePost }}</text>
       <text v-else class="block" :style="titleStyle">{{ t.store.secMoreTiers }}</text>
       <text class="block" style="margin-top: 8px; font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3); line-height: 1.45">{{ t.store.heroSub }}</text>
@@ -52,14 +54,15 @@ const rootStyle: CSSProperties = {
   gap: "12px",
 };
 
+// Display-title role (10.1 展示标题, 26/34 at 390).
 const titleStyle: CSSProperties = {
   marginTop: "6px",
   fontFamily: "var(--font-v5)",
-  fontWeight: 600,
-  fontSize: "26px",
+  fontWeight: "var(--ui-type-display-title-weight)",
+  fontSize: "var(--ui-type-display-title)",
+  lineHeight: "var(--ui-type-display-title-lh)",
   color: "var(--v5-ink)",
   letterSpacing: "-0.024em",
-  lineHeight: 1.1,
 };
 
 

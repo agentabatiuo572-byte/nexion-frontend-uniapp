@@ -111,8 +111,9 @@ const hasMeasuredProgress = computed(() => { const { event, targetValue } = deta
 const ruleRows = computed(() => eventDetailRules(detail.value?.rules ?? {}, copy.value));
 const action = computed(() => detail.value ? eventDetailAction(detail.value) : null);
 // The button is only unavailable while the shown state is a stale snapshot (a failed read); a read in progress does not
-// grey it (03 §3.1). The reason sits above it in the tray; otherwise an unknown result says it is being confirmed.
-const barNote = computed(() => error.value && action.value !== "open" ? copy.value.staleNote : receiptDenial.value ? uiT.value.rewards.readDenied : commandError.value ? copy.value.pending : "");
+// grey it (03 §3.1). The reason sits above it in the tray, in the page's order: a refused receipt read, then a submit whose
+// result is still being confirmed (03 §3.5.2 keeps that status), then the stale snapshot.
+const barNote = computed(() => receiptDenial.value ? uiT.value.rewards.readDenied : commandError.value ? copy.value.pending : error.value && action.value !== "open" ? copy.value.staleNote : "");
 function openSupport() { navTo('/pages/me/support'); }
 // State tag tones (03 §3.8): claimable success, running but not met warning, closed or done neutral; 「暂未开放」-type
 // unavailability takes the spec's unavailable tone (neutral fill, auxiliary text). READY is success only for a reward
