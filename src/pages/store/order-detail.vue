@@ -782,7 +782,6 @@ const walletCommandBlocksPayment = computed(() => !externalPayment.value && (!!o
   || orderCommandUnavailable.value || orderAction.value?.kind === 'pay' && !resumePaymentAllowed.value));
 const walletCommandWaitReason = computed(() => !walletCommandBlocksPayment.value ? ''
   : orderCommandDenial.value ? orderCommandDenialMessage.value : recoveryCopy.value.paymentPending);
-defineExpose({ walletCommandWaitReason });
 const orderCommandRetryAt = () => orderAction.value?.kind === 'pay'
   ? paymentCommandRetryNotBefore(apiClient, 'order-pay', orderAction.value.key) : 0;
 const orderCommandQuerying = ref(false);
@@ -1028,6 +1027,8 @@ const trialOrderPaymentUnresolved = computed(() => {
     && !pendingExternalPayment.value?.intentNo && !refusedPayment.value && !freeTrial.canConfirmOrdinaryProduct(sku)
     && (!noOriginalPayment.value || !isCurrentDetailScope(noOriginalPayment.value));
 });
+const trialOrderPaymentDiscoveryFailed = computed(() => trialOrderPaymentUnresolved.value && paymentDiscoveryFailed());
+defineExpose({ walletCommandWaitReason, trialOrderPaymentDiscoveryFailed });
 const trialOrderWaitReason = computed(() => {
   const productNo = trialOrderProduct.value;
   if (!remoteApiEnabled || walletPaymentConfirmed.value || !productNo) return null;
