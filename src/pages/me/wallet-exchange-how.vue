@@ -7,6 +7,8 @@
 <template>
   <AppChassis active="me">
     <HowPublishedContent v-if="remoteApiEnabled && exchangeAvailable === true" content-key="wallet-exchange-how" back="/pages/me/wallet-exchange">
+      <!-- Both first reads (capabilities here, the publication inside) show the same guide-shaped placeholder (03 §3.4). -->
+      <template #loading><ExchangeGuideLoading /></template>
       <template #default="{ blocks }">
         <ExchangeGuide v-bind="publishedGuide(blocks)" :back-label="w.ctaBack" :directory-label="t.howPublished.contents" @back="goBack" />
       </template>
@@ -20,9 +22,7 @@
            and focus from the shared NxButton. The header back stays. -->
       <view v-else class="exchange-how-state" role="status" aria-live="polite">
         <EmptyState v-if="exchangeAvailable === false" kind="locked-or-no-permission" page :title="w.pausedTitle" :desc="w.pausedBody" :cta-label="w.ctaBack" cta-size="large" @cta="goBack" />
-        <view v-else class="mx-4" style="padding: 24px 2px; color: var(--v5-ink-2)">
-          <text class="block" style="font-size: var(--ui-type-card-title); font-weight: var(--ui-type-card-title-weight)">{{ t.howPublished.loading }}</text>
-        </view>
+        <ExchangeGuideLoading v-else />
       </view>
     </view>
     <view v-if="!remoteApiEnabled" style="padding-bottom: 32px">
@@ -46,6 +46,7 @@ import { useApp } from "@/store/app";
 import type { HowContentBlock } from "@/api/how-content-api";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import ExchangeGuide from "@/components/me/exchange-guide.vue";
+import ExchangeGuideLoading from "@/components/me/exchange-guide-loading.vue";
 import { useT } from "@/i18n/use-t";
 
 const t = useT();
