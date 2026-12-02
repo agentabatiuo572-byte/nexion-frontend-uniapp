@@ -42,7 +42,7 @@
             <view v-if="c.key === 'voucher'" class="reward-perf" aria-hidden="true" />
             <text class="reward-tile__desc">{{ c.desc }}</text>
           </view>
-          <view v-if="c.key === 'usdt' || c.key === 'promotion'" class="reward-arrow" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path v-if="c.key === 'usdt'" d="M5 12h14M13 6l6 6-6 6" /><path v-else d="m9 5 7 7-7 7" /></svg></view>
+          <view v-if="c.key === 'usdt' || c.key === 'promotion'" class="reward-arrow" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6" /></svg></view>
         </view>
       </view>
 
