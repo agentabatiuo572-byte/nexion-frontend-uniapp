@@ -15,7 +15,7 @@
   <view v-if="cta" class="scb-outer" :style="outerStyle">
     <view class="scb-bar nx-glass-bar">
       <view v-if="cta.status" class="nx-tray-status" role="status"><text>{{ cta.status }}</text></view>
-      <text v-if="cta.note" class="scb-note nx-tray-note" role="status">{{ cta.note }}</text>
+      <text v-if="cta.note" id="scb-note" class="scb-note nx-tray-note" role="status">{{ cta.note }}</text>
       <view v-if="cta.amount" class="scb-info nx-tray-copy">
         <!-- Eyebrow — explicitly labels the number as PRICE so it isn't
              confused with yield/earnings shown elsewhere on the page. -->
@@ -43,6 +43,7 @@
         role="button"
         :tabindex="cta.disabled ? -1 : 0"
         :aria-disabled="cta.disabled ? 'true' : 'false'"
+        :aria-describedby="cta.disabled && cta.note ? 'scb-note' : undefined"
         @click="onTap"
         @keydown.enter.prevent="onTap"
         @keydown.space.prevent="onTap"
