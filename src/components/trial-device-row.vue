@@ -120,9 +120,9 @@ function requestCancel() { if (presentation.actionsReady.value && !props.cancelB
 .trial-device-row__note { display:block; margin-top:8px; font:400 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color:var(--v5-ink-3); }
 .trial-device-row__actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 8px; margin-top:8px; }
 /* Keep the mobile hit area while the visible pill remains a compact 32px. */
-.trial-device-row__actions > view:not(.nx-button) { position:relative; display:inline-flex; flex:0 1 auto; align-items:center; justify-content:center; min-height:44px; max-width:100%; box-sizing:border-box; padding:8px 12px; border-radius:var(--v5-radius-full); font:500 clamp(12px,3.34vw,13px)/18px var(--font-v5); text-align:center; }
-.trial-device-row__actions > view:not(.nx-button)::before { content:""; position:absolute; inset:6px 0; border-radius:inherit; pointer-events:none; }
-.trial-device-row__actions > view:not(.nx-button) > text { position:relative; }
+.trial-device-row__actions > view:where(:not(.nx-button)) { position:relative; display:inline-flex; flex:0 1 auto; align-items:center; justify-content:center; min-height:44px; max-width:100%; box-sizing:border-box; padding:8px 12px; border-radius:var(--v5-radius-full); font:500 clamp(12px,3.34vw,13px)/18px var(--font-v5); text-align:center; }
+.trial-device-row__actions > view:where(:not(.nx-button))::before { content:""; position:absolute; inset:6px 0; border-radius:inherit; pointer-events:none; }
+.trial-device-row__actions > view:where(:not(.nx-button)) > text { position:relative; }
 /* 详情 and 购买 are the shared NxButton S (03 §3.1 卡片内次操作): neutral glass and brand glass, 50% when disabled. */
 .trial-device-row__buy { margin-left:auto; }
 .trial-device-row__cancel[aria-disabled="true"] { opacity:.5; }
