@@ -11,6 +11,7 @@ export interface PendingDeviceReplacement {
   newDeviceId: number;
   oldDeviceName: string;
   newDeviceName: string;
+  newExpectedVersion?: number;
 }
 
 export type SlotReplacementTiming = "IMMEDIATE" | "PENDING" | "UNKNOWN";
@@ -315,7 +316,8 @@ function device(value: unknown): CanonicalE3Device {
     if (oldDeviceId === newDeviceId || (id !== oldDeviceId && id !== newDeviceId)
         || !Number.isSafeInteger(oldDeviceId) || !Number.isSafeInteger(newDeviceId)) return invalid();
     replacement = { oldDeviceId, newDeviceId, oldDeviceName: string(pending.oldDeviceName),
-      newDeviceName: string(pending.newDeviceName) };
+      newDeviceName: string(pending.newDeviceName),
+      ...(pending.newExpectedVersion != null && { newExpectedVersion: integer(pending.newExpectedVersion) }) };
   }
   const timing = source.slotReplacementTiming;
   return {

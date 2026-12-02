@@ -351,8 +351,7 @@ function replacementConfirming(device: Device) {
   const payload = replacementReadback.value?.payload;
   return !!payload && (String(payload.oldDeviceId) === device.id || String(payload.newDeviceId) === device.id);
 }
-// BUG-745 item 4: the old row carries the undo only when its new device has no row of its own here (hidden or not listed)
-// but the full device read has that device's id and version.
+// When the new device has no Lite row, the old row uses the version in the pending relationship.
 function oldRowUndo(device: Device) {
   const successor = replacementSuccessor(device);
   return !!successor && !inactiveDevices.value.some(item => item.id === successor.id);
@@ -363,14 +362,17 @@ function replacementHeld(device: Device, operation: ReplacementReadback["operati
   return command.operation !== operation || (operation === "replace" ? String(command.payload.newDeviceId) !== device.id : !replacementConfirming(device));
 }
 // The decision runSlotReplacement waits for: the sheet's confirm step (replace) or the undo dialog (cancel).
-const replacementDecision = ref<{ cancel: boolean; oldDevice: Device; newDevice: Device } | null>(null);
+type ReplacementDecision =
+  | { cancel: false; oldDevice: Device; newDevice: Device }
+  | { cancel: true; oldDevice: Device; newDevice?: Device; newDeviceId: number; newVersion: number };
+const replacementDecision = ref<ReplacementDecision | null>(null);
 const replacementSubmitting = ref(false);
 let resolveReplacementDecision: ((accepted: boolean) => void) | null = null;
 let replacementPageEpoch = 0;
 let replacementToastId: string | undefined;
-function askReplacementDecision(cancel: boolean, oldDevice: Device, newDevice: Device) {
+function askReplacementDecision(decision: ReplacementDecision) {
   resolveReplacementDecision?.(false);
-  replacementDecision.value = { cancel, oldDevice, newDevice };
+  replacementDecision.value = decision;
   return new Promise<boolean>((resolve) => { resolveReplacementDecision = resolve; });
 }
 function settleReplacementDecision(accepted: boolean) {
@@ -567,7 +569,7 @@ const undoSides = computed(() => {
   if (!decision?.cancel) return [];
   // A device outside Lite's view (a phone) gets no block: its name and art stay hidden (Lite PRD §5.0).
   return [{ device: decision.oldDevice, fate: replacementCopy.value.cancelKeepsOld }, { device: decision.newDevice, fate: replacementCopy.value.cancelKeepsNew }]
-    .filter(side => isLiteShownDevice(side.device.id, app.visibleDevices));
+    .filter((side): side is { device: Device; fate: string } => !!side.device && isLiteShownDevice(side.device.id, app.visibleDevices));
 });
 function deviceSide(device: Device) {
   return { name: deviceName(t.value, device), code: device.instanceNo };
@@ -731,23 +733,29 @@ function openSlotReplacement(device: Device) {
 async function confirmSlotReplacement(oldDevice: Device) {
   const newDevice = replacementDevice.value;
   if (!newDevice) return;
-  await runSlotReplacement(oldDevice, newDevice, false);
+  await runSlotReplacement({ cancel: false, oldDevice, newDevice });
 }
 
 function replacementSuccessor(oldDevice: Device) {
   const pair = oldDevice.replacement;
   if (pair?.oldDeviceId !== Number(oldDevice.id) || oldDevice.rowVersion == null) return;
   const device = app.devices.find(item => item.id === String(pair.newDeviceId));
-  return device?.rowVersion == null ? undefined : device;
+  const rowVersion = device?.rowVersion ?? pair.newExpectedVersion;
+  if (rowVersion != null) return { id: String(pair.newDeviceId), rowVersion, device };
 }
 
 async function cancelSlotReplacement(device: Device) {
   const pair = device.replacement;
   if (!pair) return;
-  const oldSide = pair.oldDeviceId === Number(device.id);
-  const oldDevice = oldSide ? device : replacementCounterpart(device);
-  const newDevice = oldSide ? replacementSuccessor(device) : device;
-  if (oldDevice && newDevice) await runSlotReplacement(oldDevice, newDevice, true);
+  if (pair.oldDeviceId === Number(device.id)) {
+    const successor = replacementSuccessor(device);
+    if (successor) await runSlotReplacement({ cancel: true, oldDevice: device, newDevice: successor.device,
+      newDeviceId: pair.newDeviceId, newVersion: successor.rowVersion });
+    return;
+  }
+  const oldDevice = replacementCounterpart(device);
+  if (oldDevice && device.rowVersion != null) await runSlotReplacement({ cancel: true, oldDevice, newDevice: device,
+    newDeviceId: pair.newDeviceId, newVersion: device.rowVersion });
 }
 
 function isSlotReplacementRefusal(error: unknown): boolean {
@@ -787,7 +795,7 @@ function reconcileReplacement() {
     if (pair?.oldDeviceId === oldDeviceId && pair.newDeviceId === newDeviceId) status = "PENDING";
     else if (latestNew && latestOld && latestNew.activatedAt !== null && latestOld.activatedAt === null
       && !latestOld.activationUnconfirmed) status = "COMPLETED";
-  } else if (latestNew && latestOld && latestNew.activatedAt === null && !latestNew.replacement
+  } else if (latestOld && (!latestNew || (latestNew.activatedAt === null && !latestNew.replacement))
       && latestOld.activatedAt !== null && !latestOld.pendingDeactivate && !latestOld.replacement
       && latestOld.rowVersion != null && latestOld.rowVersion > oldExpectedVersion) {
     status = "CANCELLED";
@@ -798,13 +806,15 @@ function reconcileReplacement() {
   showReplacementResult(status);
 }
 
-async function runSlotReplacement(oldDevice: Device, newDevice: Device, cancel: boolean) {
+async function runSlotReplacement(decision: ReplacementDecision) {
   if (replacementBusy.value) return;
+  const { oldDevice, cancel } = decision;
   const unresolved = replacementReadback.value;
   const operation = cancel ? "cancel-replacement" : "replace";
   const oldVersion = oldDevice.rowVersion;
-  const newVersion = newDevice.rowVersion;
-  const pairKey = [oldDevice.id, newDevice.id, newVersion].join(":");
+  const newDeviceId = decision.cancel ? decision.newDeviceId : Number(decision.newDevice.id);
+  const newVersion = decision.cancel ? decision.newVersion : decision.newDevice.rowVersion;
+  const pairKey = [oldDevice.id, newDeviceId, newVersion].join(":");
   // An explicit retry may reuse the original command while the readback is still inconclusive.
   if (unresolved && (unresolved.operation !== operation || unresolved.pairKey !== pairKey
       || unresolved.payload.oldExpectedVersion !== oldVersion)) return;
@@ -815,14 +825,14 @@ async function runSlotReplacement(oldDevice: Device, newDevice: Device, cancel: 
   replacementBusy.value = true;
   let refresh = false;
   try {
-    const accepted = await askReplacementDecision(cancel, oldDevice, newDevice);
+    const accepted = await askReplacementDecision(decision);
     if (!accepted || !currentPage() || unresolved !== replacementReadback.value) return;
     replacementSubmitting.value = true;
     if (oldVersion == null || newVersion == null) {
       toast.warn(replacementCopy.value.retry);
       return;
     }
-    const payload = { oldDeviceId: Number(oldDevice.id), newDeviceId: Number(newDevice.id),
+    const payload = { oldDeviceId: Number(oldDevice.id), newDeviceId,
       oldExpectedVersion: oldVersion, newExpectedVersion: newVersion };
     const command: ReplacementReadback = { accountKey, scope, operation, pairKey, payload };
     let key: string;
