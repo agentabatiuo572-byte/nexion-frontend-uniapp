@@ -1996,6 +1996,10 @@ chooseMethod: "Choose how to join the UVEL network",
         q: "Where will the device be deployed?",
         a: "Each device is assigned to one of our data centers at delivery. The data center is shown on your order.",
       },
+      locationShare: {
+        q: "Where will my compute share run?",
+        a: "At delivery, your compute share is assigned to one of our data centers. The data center is shown on your order.",
+      },
       withdraw: {
         q: "How can I withdraw earnings?",
         a: "Request a withdrawal from your wallet. Minimum amounts, fees and processing arrangements follow the current rules shown on the withdrawal page.",

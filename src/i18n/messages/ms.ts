@@ -2438,6 +2438,10 @@ export const ms: Messages = {
         q: "Di manakah peranti akan ditempatkan?",
         a: "Semasa penghantaran, peranti ditempatkan di salah satu pusat data kami. Pusat data itu dipaparkan pada pesanan anda.",
       },
+      locationShare: {
+        q: "Di manakah bahagian pengkomputeran saya dijalankan?",
+        a: "Semasa penghantaran, bahagian pengkomputeran anda ditempatkan di salah satu pusat data kami. Pusat data itu dipaparkan pada pesanan anda.",
+      },
       withdraw: {
         q: "Bagaimana mengeluarkan pendapatan?",
         a: "Buat permohonan pengeluaran dari dompet anda. Jumlah minimum, caj dan proses pengeluaran mengikut peraturan semasa yang dipaparkan di halaman pengeluaran.",

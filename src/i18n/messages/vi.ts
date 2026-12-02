@@ -1969,6 +1969,10 @@ chooseMethod: "Chọn cách kết nối mạng UVEL",
         q: "Thiết bị sẽ được triển khai ở đâu?",
         a: "Khi bàn giao, thiết bị được phân bổ vào một trong các trung tâm dữ liệu của chúng tôi. Trung tâm dữ liệu sẽ hiển thị trên đơn hàng của bạn.",
       },
+      locationShare: {
+        q: "Phần công suất tính toán sẽ chạy ở đâu?",
+        a: "Khi bàn giao, phần công suất tính toán của bạn được phân bổ vào một trong các trung tâm dữ liệu của chúng tôi. Trung tâm dữ liệu sẽ hiển thị trên đơn hàng của bạn.",
+      },
       withdraw: {
         q: "Làm thế nào để rút thu nhập?",
         a: "Có thể yêu cầu rút tiền trong ví. Số tiền tối thiểu, phí và quy trình xử lý tuân theo quy định hiện hành hiển thị trên trang rút tiền.",
