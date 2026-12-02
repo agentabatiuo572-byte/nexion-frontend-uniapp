@@ -103,7 +103,7 @@
               </view>
               <view class="text-right" style="max-width: 48%; overflow-wrap: break-word">
                 <text v-if="e.amountUSDT > 0" class="block nx-num-amount" :style="commissionAmountStyle(e, 'usdt')">{{ commissionAmountLabel(e) }}</text>
-                <text v-if="e.amountNEX > 0" class="block nx-num-amount" :style="commissionAmountStyle(e, 'uvt')">{{ commissionNexLabel(e) }}</text>
+                <text v-if="e.amountNEX > 0" class="block nx-num-amount" :style="commissionAmountStyle(e, 'uvt')">{{ commissionNexLabel(e) }}<text :class="{ 'commission-uvt-unit': !(e.amountUSDT > 0) }">{{ '\u00A0' }}UVT</text></text>
                 <text v-if="e.status === 'cooling'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-warning-ink)', marginTop: '2px' }">{{ t.myRank.cooling }}</text>
                 <text v-else-if="e.status === 'unlocked'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-success-ink)', marginTop: '2px' }">{{ t.myRank.credited }}</text>
                 <text v-else-if="e.status === 'withdrawn'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-ink-3)', marginTop: '2px' }">{{ t.commissions.withdrawnTag }}</text>
@@ -383,7 +383,8 @@ function commissionAmountLabel(e: CommissionEvent): string {
 }
 
 function commissionNexLabel(e: CommissionEvent): string {
-  const amount = `${visibility.mask(formatGroupedAmount(e.amountNEX, "full"))}\u00A0UVT`;
+  // The unit is rendered after the label, so a UVT main figure can colour it (01 §1.1.1 rule 4).
+  const amount = visibility.mask(formatGroupedAmount(e.amountNEX, "full"));
   if (e.status === "reversed") return `−${amount}`;
   if (e.status === "frozen" || e.status === "rejected" || e.status === "recovery_pending") return amount;
   return `+${amount}`;
@@ -397,12 +398,15 @@ function commissionAmountStyle(e: CommissionEvent, asset: "usdt" | "uvt"): CSSPr
       : e.status === "reversed"
         ? "var(--v5-ink-4)"
         : "var(--v5-ink)";
+  // A row whose only amount is UVT shows it as the row's main figure, the same as a USDT amount (01 §1.2, 10.1).
+  const main = asset === "usdt" || !(e.amountUSDT > 0);
   // Credited and pending money reads in the brand colour; settled-out or held rows stay neutral.
+  // A UVT figure stays in its status colour: plain UVT numbers keep the main ink (01 §1.1.1 rule 4).
   const live = asset === "usdt" && color === "var(--v5-ink)" && ["unlocked", "cooling", "waiting_calculation"].includes(e.status);
   const uvt = e.status === "frozen" ? "var(--v5-brand-2-ink)" : "var(--v5-ink-3)";
   // Montserrat amounts (01 §1.2): USDT in the in-card main-figure role, the UVT line in the auxiliary-figure role (10.1).
-  const role = asset === "usdt" ? "card-figure" : "meta";
-  return { fontSize: `var(--ui-type-${role})`, lineHeight: `var(--ui-type-${role}-lh)`, fontWeight: `var(--ui-type-${role}-weight)` as CSSProperties["fontWeight"], color: live ? "var(--v5-brand)" : asset === "uvt" ? uvt : color };
+  const role = main ? "card-figure" : "meta";
+  return { fontSize: `var(--ui-type-${role})`, lineHeight: `var(--ui-type-${role}-lh)`, fontWeight: `var(--ui-type-${role}-weight)` as CSSProperties["fontWeight"], color: live ? "var(--v5-brand)" : main ? color : uvt };
 }
 
 function go(url: string) {
@@ -518,6 +522,8 @@ watch([filter, filterOptions, filterOptionsConfirmed], ([selected, options, conf
 .commission-day__label { padding: 0 4px; font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); }
 .commission-day__card { padding: 0 var(--ui-space-inset); border-radius: 24px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
 /* Record title: list-title role; the name wraps in full (03 §3.6.1) and the 好友／团队 NxTag follows it, onto the next line when it has no room. */
+/* UVT unit on a UVT main figure: UVT ink (01 §1.1.1 rule 4). */
+.commission-uvt-unit { color: var(--v5-nex-ink); }
 .commission-event-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .commission-event-title__name { min-width: 0; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap: break-word; }
 .reward-income-event { align-items: center; }
