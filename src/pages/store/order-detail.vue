@@ -1615,7 +1615,7 @@ const trialLifecycle = useTrialLifecycleCopy();
 function goDevices() {
   void navReset("/pages/me/devices");
 }
-const usdt = (value: number | string) => `${formatAmount(value)} USDT`;
+const usdt = (value: number | string) => `${formatAmount(value)}\u00a0USDT`;
 // Only subtotal and total rows carry the unit.
 function summaryMoney(value: number | string, unit = false): string {
   if (!unit) return formatAmount(value);
@@ -1635,8 +1635,8 @@ function discountMoney(value: number): string {
 const trialRewardText = computed(() => {
   const reward = order.value?.trialReward;
   if (!reward || (reward.usdt <= 0 && reward.nex <= 0)) return "";
-  const nex = `${formatAmount(reward.nex)} UVT`;
-  return reward.usdt > 0 ? `${formatAmount(reward.usdt)} USDT · ${nex}` : nex;
+  const nex = `${formatAmount(reward.nex)}\u00a0UVT`;
+  return reward.usdt > 0 ? `${formatAmount(reward.usdt)}\u00a0USDT · ${nex}` : nex;
 });
 const orderSaved = computed(() => {
   const current = order.value;
