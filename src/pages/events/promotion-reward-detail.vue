@@ -1,7 +1,9 @@
 <template>
   <AppChassis active="me"><view class="promotion promotion-main promotion-reward-detail">
     <view v-if="loading && !error && !reward" class="promotion-flat" role="status"><text>{{ p.loading }}</text></view>
-    <EmptyState v-if="error && !reward" kind="recoverable-error" page title-id="promotion-reward-result" :title="p.error" :cta-label="id ? t.ui.reload : undefined" :cta-busy="loading" :cta-disabled="coolingDown && !loading" :cta-note="coolingDown && !loading ? t.ui.refreshFailed : undefined" @cta="load" />
+    <EmptyState v-if="error && !reward" kind="recoverable-error" page title-id="promotion-reward-result" :title="rewardDenial ? (geoPolicyUserMessage(rewardDenial, t.geoPolicyShort) || t.rewards.readDeniedShort) : p.error" :cta-label="id ? t.ui.reload : undefined" :cta-busy="loading" :cta-disabled="coolingDown && !loading" :cta-note="coolingDown && !loading && !rewardDenial ? t.ui.refreshFailed : undefined" @cta="load(true)">
+      <NxButton v-if="rewardDenial" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+    </EmptyState>
     <view v-if="error && !reward && !loading" class="promotion-link" role="button" tabindex="0" @click="navTo('/pages/me/rewards-list?cat=promotion')" @keydown.enter.prevent="navTo('/pages/me/rewards-list?cat=promotion')" @keydown.space.prevent="navTo('/pages/me/rewards-list?cat=promotion')"><text>{{ p.back }}</text></view>
     <template v-if="reward">
       <view class="promotion-flat"><text class="promotion-title">{{ localized(reward.disclosure.title,locale.code) }}</text><!-- A refresh failed after this reward was confirmed: its amount stays with one warning line, no button (03 §3.4, R2/R3). --><view v-if="error" class="promotion-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view><RewardRows :rewards="[reward]" :link-details="false" /><text class="promotion-copy">{{ displayDeadline(reward.updatedAt,locale.code) }}</text><view v-if="['RETRYABLE_FAILED','MANUAL_REVIEW'].includes(reward.state)" class="promotion-link" role="button" tabindex="0" @click="navTo('/pages/me/support')"><text>{{ t.help.contactSupport }}</text></view></view>
@@ -19,7 +21,9 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useNow } from "@/composables/use-now";
 import { useSetPageHeader } from "@/composables/use-page-header";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
-import { readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import NxButton from "@/components/ui/nx-button.vue";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { navTo, takeNavigationQuery } from "@/lib/route";
 import { localized, displayDeadline } from "@/lib/promotion-display";
@@ -38,6 +42,7 @@ const t = useT(), p = computed(() => t.value.promotion), app = useApp(), locale 
 useSetPageHeader(() => ({ title: p.value["reward-detail"], backHref: "/pages/me/rewards-list?cat=promotion" }));
 const reward = ref<Reward | null>(null), progress = ref<ReferralProgress | null>(null);
 const loading = ref(false), error = ref(false), progressFailed = ref(false);
+const rewardDenial = ref<unknown>(), progressDenial = ref<unknown>();
 const retryAt = ref(0);
 const now = useNow();
 const coolingDown = computed(() => retryAt.value > now.value * 1000);
@@ -49,33 +54,37 @@ const currentRead = () => {
   return () => visible && request === generation && scope === owner();
 };
 
-async function loadProgress() {
+async function loadProgress(allowDenied = false) {
   const activity = reward.value?.beneficiaryRole === "DIRECT_INVITER" ? reward.value.activityId : null;
-  if (!activity || !visible || progressReading || Date.now() < progressRetryAt) return;
+  if (!activity || !visible || progressReading || (progressDenial.value && !allowDenied) || Date.now() < progressRetryAt) return;
   const current = currentRead();
   progressReading = true;
   try {
     const value = await promotionApi.referral(activity);
     if (!current() || reward.value?.activityId !== activity) return;
-    progress.value = value; progressFailed.value = false; progressRetryAt = 0;
+    progress.value = value; progressFailed.value = false; progressDenial.value = undefined; progressRetryAt = 0;
   } catch (cause) {
     if (!current()) return;
+    if (isReadAuthorizationDenial(cause)) progressDenial.value = cause;
+    if (progressDenial.value || !isTransientReadFailure(cause)) progress.value = null;
     progressFailed.value = true; progressRetryAt = readRateLimitDeadline(cause);
   } finally { if (current()) progressReading = false; }
 }
-async function load() {
+async function load(allowDenied = false) {
   if (!id) { error.value = true; return; }
-  if (!visible || !protectedReadReady(app.accountKey) || loading.value || Date.now() < retryAt.value) return;
+  if (!visible || !protectedReadReady(app.accountKey) || loading.value || (rewardDenial.value && !allowDenied) || Date.now() < retryAt.value) return;
   const current = currentRead();
   loading.value = true;
   try {
     const item = await promotionApi.reward(id);
     if (!current()) return;
     if (reward.value?.activityId !== item.activityId || item.beneficiaryRole !== "DIRECT_INVITER") progress.value = null;
-    reward.value = item; error.value = false; retryAt.value = 0;
-    void loadProgress();
+    reward.value = item; error.value = false; rewardDenial.value = undefined; retryAt.value = 0;
+    void loadProgress(allowDenied);
   } catch (cause) {
     if (!current()) return;
+    if (isReadAuthorizationDenial(cause)) rewardDenial.value = cause;
+    if (rewardDenial.value || !isTransientReadFailure(cause)) { reward.value = null; progress.value = null; }
     error.value = true; retryAt.value = readRateLimitDeadline(cause);
   } finally { if (current()) loading.value = false; }
 }
@@ -87,6 +96,7 @@ onLoad(options => {
 watch(owner, () => {
   generation++;
   reward.value = null; progress.value = null; loading.value = error.value = progressFailed.value = false;
+  rewardDenial.value = progressDenial.value = undefined;
   retryAt.value = progressRetryAt = 0; progressReading = false;
   void load();
 }, { flush: "sync" });
@@ -94,7 +104,7 @@ let releaseActiveRefresh = () => {};
 onShow(() => {
   visible = true;
   releaseActiveRefresh();
-  releaseActiveRefresh = registerActivePageRefresh(() => error.value ? undefined : load(), "pages/events/promotion-reward-detail");
+  releaseActiveRefresh = registerActivePageRefresh(() => error.value ? undefined : load(true), "pages/events/promotion-reward-detail");
   void load();
 });
 function hide() {
@@ -102,8 +112,20 @@ function hide() {
 }
 onHide(hide);
 onBeforeUnmount(hide);
-useAutoRecovery({ failed: () => error.value && !!id, retry: load, retryNotBefore: () => retryAt.value });
-useAutoRecovery({ failed: () => progressFailed.value, retry: loadProgress, retryNotBefore: () => progressRetryAt });
+useAutoRecovery({
+  failed: () => error.value && !!id && !rewardDenial.value,
+  denied: () => !!id && !!rewardDenial.value,
+  retry: () => load(),
+  retryOnPullOrReconnect: () => load(true),
+  retryNotBefore: () => retryAt.value,
+});
+useAutoRecovery({
+  failed: () => progressFailed.value && !progressDenial.value,
+  denied: () => !!progressDenial.value,
+  retry: () => loadProgress(),
+  retryOnPullOrReconnect: () => loadProgress(true),
+  retryNotBefore: () => progressRetryAt,
+});
 </script>
 <style src="../../components/promotion/promotion.css"></style>
 <style scoped>

@@ -330,8 +330,8 @@ const readError = computed(() => readDenialMessage.value
     || originalUnconfirmed.value || !!selectedIntentNo.value && !dep.canUseRemoteVietQrPayment(selectedIntentNo.value)
     ? t.value.topupChrome.depositReadRetrying : ""));
 const replayRefusalNote = computed(() => dep.remoteBankCreateRefusal
-  ? geoResult(dep.remoteBankCreateRefusal)
-    ?? (dep.remoteBankCreateRefusal === "HDPAY_ORDER_NOT_PAYABLE" ? t.value.bankPane.hostedPendingNote : t.value.rewards.readDenied)
+  ? geoPolicyUserMessage(dep.remoteBankCreateRefusal, t.value.geoPolicyShort)
+    ?? (dep.remoteBankCreateRefusal === "HDPAY_ORDER_NOT_PAYABLE" ? t.value.bankPane.hostedPendingNote : t.value.rewards.readDeniedShort)
   : "");
 const createPending = computed(() => paymentSessionReady.value && !readDenialMessage.value && dep.remoteBankCreatePending
   && (!viewIntentId.value || viewIntentId.value === dep.remoteBankCreateIntentNo));
@@ -859,7 +859,7 @@ const createReason = computed(() => {
   if (readError.value) return readError.value;
   if (!paymentAllowed.value) return t.value.topupChrome.depositReadRetrying;
   if (paymentSessionReady.value && fx.readDenial) {
-    return geoPolicyUserMessage(fx.readDenial, t.value.geoPolicy) ?? t.value.rewards.readDenied;
+    return geoPolicyUserMessage(fx.readDenial, t.value.geoPolicyShort) ?? t.value.rewards.readDeniedShort;
   }
   if (paymentSessionReady.value && fx.syncFailed) return t.value.bankPane.fxReadRetrying;
   if (!fxUsable.value) return t.value.bankPane.createFxUnavailable;

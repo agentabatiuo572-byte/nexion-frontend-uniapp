@@ -322,6 +322,13 @@ useAutoRecovery({
   failed: () => remoteApiEnabled && config.configStatus === "failed",
   retry: () => config.load(),
 });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !!vRank.remoteError && !vRank.readDenial,
+  denied: () => !!vRank.readDenial,
+  retry: () => vRank.refreshCanonicalVRank(),
+  retryOnPullOrReconnect: vRank.recoverDeniedRead,
+  retryNotBefore: vRank.retryNotBefore,
+});
 
 watch([() => String(app.accountKey), () => app.accountBindingEpoch], () => {
   if (!remoteApiEnabled || !remoteMounted) return;
@@ -349,7 +356,7 @@ onShow(() => {
       if (remoteError.value) throw new Error("PROOF_READ_UNAVAILABLE");
     });
     void refreshRemoteProof();
-    void vRank.refreshCanonicalVRank();
+    void (vRank.readDenial ? vRank.recoverDeniedRead() : vRank.refreshCanonicalVRank());
   }
 });
 

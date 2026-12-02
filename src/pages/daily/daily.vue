@@ -405,16 +405,18 @@ useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open &
 useAutoRecovery({
   failed: () => remoteApiEnabled && !remoteRefreshing.value && faucet.remoteReadState === "error" && faucet.remoteReadRetryable,
   denied: () => !!faucet.remoteReadDenial,
-  retry: refreshDaily,
+  retry: () => refreshDaily(false),
+  retryOnPullOrReconnect: () => refreshDaily(true),
   retryNotBefore: faucet.retryNotBefore,
 });
-async function refreshDaily() {
+async function refreshDaily(allowDenied = false) {
   if (!remoteApiEnabled || !remoteSessionReady.value || !pageActive || remoteRefreshing.value) return;
+  if (faucet.remoteReadDenial && !allowDenied) return;
   const request = ++dailyRefreshRequest;
   remoteRefreshing.value = true;
   remoteRefreshError.value = false;
   try {
-    const ok = await faucet.ensureRemote();
+    const ok = await (allowDenied ? faucet.recoverDeniedRead() : faucet.ensureRemote());
     if (request === dailyRefreshRequest && !ok) remoteRefreshError.value = true;
   } catch {
     if (request === dailyRefreshRequest) remoteRefreshError.value = true;
@@ -433,14 +435,16 @@ function readDailyPage(allowDenied = false) {
     ? JSON.stringify([scope.accountKey, scope.accountBindingEpoch, runtime.runId, runtime.epoch]) : null;
   if (dailyPageScope !== scopeKey) {
     dailyPageScope = scopeKey;
-    dailyRefreshRequest += 1;
-    remoteRefreshing.value = false;
-    remoteRefreshError.value = false;
-    remoteInitialLoading.value = true;
+    if (!faucet.remoteReadDenial || allowDenied) {
+      dailyRefreshRequest += 1;
+      remoteRefreshing.value = false;
+      remoteRefreshError.value = false;
+      remoteInitialLoading.value = true;
+    }
     readCoalescer = createScopedReadCoalescer();
   }
   if (scopeKey === null) return;
-  if (allowDenied && faucet.remoteReadDenial) void refreshDaily();
+  if (allowDenied && faucet.remoteReadDenial) void refreshDaily(true);
   void readCoalescer.run(scope, () => Promise.all([
     faucet.remoteReadDenial ? undefined : refreshDaily(), refreshLedger(), refreshBalance(),
   ]).then(() => undefined));

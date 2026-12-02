@@ -98,9 +98,8 @@ const notificationDenied = ref<GeoPolicyErrorKind | "unknown" | null>(null);
 const notificationRetryable = ref(false);
 const notificationRetryNotBefore = () => apiClient.readCooldownUntil?.(`/api/store/notifications/${encodeURIComponent(props.product.id)}`) ?? 0;
 const notificationDenialLabel = computed(() => {
-  if (notificationDenied.value === "unknown") return t.value.rewards.readDenied;
-  if (notificationDenied.value === "unavailable") return t.value.bankBinding.regionUnavailable;
-  return notificationDenied.value ? t.value.geoPolicy[notificationDenied.value] : "";
+  if (notificationDenied.value === "unknown") return t.value.rewards.readDeniedShort;
+  return notificationDenied.value ? t.value.geoPolicyShort[notificationDenied.value] : "";
 });
 let notificationEpoch = 0;
 let notificationMounted = true;

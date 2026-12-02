@@ -7,7 +7,9 @@
       <view class="pool-content">
 
 
-        <EmptyState v-if="remoteApiEnabled && !remotePool && (remoteState === 'error' || remoteState === 'hold')" kind="recoverable-error" page title-id="pool-result" :title="remoteState === 'hold' ? t.pool.settlementHold : t.pool.loadError" :cta-label="remoteState === 'hold' ? t.pool.retry : t.ui.reload" :cta-busy="poolReloading" :cta-disabled="poolCooling && !poolReloading" :cta-note="poolCooling && !poolReloading && remoteState === 'error' ? t.ui.refreshFailed : undefined" @cta="retryRemotePool" />
+        <EmptyState v-if="remoteApiEnabled && !remotePool && (remoteState === 'error' || remoteState === 'hold')" kind="recoverable-error" page title-id="pool-result" :title="poolDenial ? (geoPolicyUserMessage(poolDenial, t.geoPolicyShort) || t.rewards.readDeniedShort) : remoteState === 'hold' ? t.pool.settlementHold : t.pool.loadError" :cta-label="remoteState === 'hold' ? t.pool.retry : t.ui.reload" :cta-busy="poolReloading" :cta-disabled="poolCooling && !poolReloading" :cta-note="poolCooling && !poolReloading && remoteState === 'error' && !poolDenial ? t.ui.refreshFailed : undefined" @cta="retryRemotePool">
+          <NxButton v-if="poolDenial" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </EmptyState>
         <template v-else>
         <view class="pool-hero nx-tint">
           <view class="pool-share">
@@ -103,7 +105,9 @@ import { networkReauditCopy } from "@/i18n/network-reaudit";
 import { useLocaleStore } from "@/store/locale";
 import { apiRuntimeConfig, remoteApiEnabled, teamInsightsApi } from "@/api/runtime";
 import type { TeamLeadershipPoolSnapshot } from "@/api/team-insights-api";
-import { readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import NxButton from "@/components/ui/nx-button.vue";
 import { leadershipPoolReadFailure } from "@/lib/leadership-pool-state";
 import { createPayoutClock } from "@/lib/payout-clock";
 import { useAuth } from '@/store/auth';
@@ -253,18 +257,19 @@ function historyAmount(value: number | null | undefined): string {
   return `${value > 0 ? '+' : ''}$${formatFinanceAmount(value)}`;
 }
 // 重新加载 shows its own busy state and stays grey with the reason until the shared cooldown ends (03 §3.4, R5).
+const poolDenial = ref<unknown>();
 const poolReloading = ref(false);
 const poolClock = useNow();
 const poolCooling = computed(() => { void poolClock.value; return Date.now() < poolRetryAt; });
 function retryRemotePool() {
   if (remoteState.value === 'loading') return;
   poolReloading.value = true;
-  void loadRemotePool().finally(() => { poolReloading.value = false; });
+  void loadRemotePool(true, false, true).finally(() => { poolReloading.value = false; });
 }
 
-async function loadRemotePool(refreshRank = true, passive = false) {
+async function loadRemotePool(refreshRank = true, passive = false, allowDenied = false) {
   if (!remoteApiEnabled || !mounted || !pageVisible || !auth.isAuthenticated || !environmentCurrent()
-    || !protectedReadReady(app.accountKey) || poolReading || Date.now() < poolRetryAt) return;
+    || !protectedReadReady(app.accountKey) || poolReading || (poolDenial.value && !allowDenied) || Date.now() < poolRetryAt) return;
   const request = ++remoteRequest;
   const accountKey = app.accountKey;
   const accountScope = captureAccountScope();
@@ -285,9 +290,11 @@ async function loadRemotePool(refreshRank = true, passive = false) {
     remotePool.value = snapshot;
     poolRules.value = { unlockRank: snapshot.unlockRank, injectRate: snapshot.injectRate };
     poolRetryAt = 0;
+    poolDenial.value = undefined;
     remoteState.value = "ready";
   } catch (cause) {
     if (!current()) return;
+    if (isReadAuthorizationDenial(cause)) poolDenial.value = cause;
     const failure = leadershipPoolReadFailure(cause);
     if (!failure.retainSnapshot) {
       remotePool.value = null;
@@ -303,7 +310,7 @@ async function loadRemotePool(refreshRank = true, passive = false) {
 const poolOwner = () => [app.accountKey, app.accountBindingEpoch, auth.isAuthenticated, locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const;
 watch(poolOwner, () => {
   if (!remoteApiEnabled) return;
-  remoteRequest += 1; remotePool.value = null; poolRules.value = null; poolRetryAt = 0; poolReading = false; remoteState.value = 'loading';
+  remoteRequest += 1; remotePool.value = null; poolRules.value = null; poolRetryAt = 0; poolDenial.value = undefined; poolReading = false; remoteState.value = 'loading';
   rejectedRankSource = vState.ladder; rankPresentation.value = null;
 }, { flush: 'sync' });
 const poolReadRevision = ref(0);
@@ -357,7 +364,13 @@ const pastHeadStyle: CSSProperties = { padding: "0 0 12px", fontSize: "var(--ui-
 function historyRowStyle(isLast: boolean): CSSProperties {
   return { padding: "12px 16px", borderBottom: isLast ? "none" : "1px solid var(--v5-border)" };
 }
-useAutoRecovery({ failed: () => remoteApiEnabled && remoteState.value === "error", retry: () => loadRemotePool(false), retryNotBefore: () => poolRetryAt });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && remoteState.value === "error" && !poolDenial.value,
+  denied: () => remoteApiEnabled && !!poolDenial.value,
+  retry: () => loadRemotePool(false),
+  retryOnPullOrReconnect: () => loadRemotePool(false, false, true),
+  retryNotBefore: () => poolRetryAt,
+});
 useAutoRecovery({
   failed: () => remoteApiEnabled && !!vState.remoteError && !vState.readDenial,
   denied: () => !!vState.readDenial,

@@ -89,10 +89,14 @@ export function serverTagline(t: Messages, p: Product, locale?: LocaleCode): str
   // A Chinese catalog can carry these exact strings as published translations.
   // Keep that snapshot intact while the next language is loading.
   if (p.catalogRequestLocale === "zh") return p.tagline;
-  if (p.seriesCode === "CLOUD_SHARE" && normalizedPublishedTagline(p.tagline) === zh.store.cloudShareLowBarrierTagline) {
+  const normalized = normalizedPublishedTagline(p.tagline);
+  if (p.seriesCode === "CLOUD_SHARE" && normalized === zh.store.cloudShareLowBarrierTagline) {
     return t.store.cloudShareLowBarrierTagline;
   }
-  if (p.seriesCode === "PRO" && normalizedPublishedTagline(p.tagline) === PRO_PUBLISHED_TAGLINE && locale && locale !== "zh") {
+  if (locale && (
+    (normalized === PRO_PUBLISHED_TAGLINE && locale !== "zh")
+    || (normalized === PRO_TAGLINE_LABEL.en && locale !== "en")
+  )) {
     return PRO_TAGLINE_LABEL[uiLocale(locale)];
   }
   return p.tagline;

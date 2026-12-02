@@ -10,13 +10,15 @@
           kind="recoverable-error"
           page
           title-id="commissions-result"
-          :title="t.network.projectionErrorTitle"
+          :title="commission.eventsDenial ? (geoPolicyUserMessage(commission.eventsDenial, t.geoPolicyShort) || t.rewards.readDeniedShort) : t.network.projectionErrorTitle"
           :cta-label="t.ui.reload"
           :cta-busy="ledgerReloading"
           :cta-disabled="ledgerCooling && !ledgerReloading"
-          :cta-note="ledgerCooling && !ledgerReloading ? t.ui.refreshFailed : undefined"
+          :cta-note="ledgerCooling && !ledgerReloading && !commission.eventsDenial ? t.ui.refreshFailed : undefined"
           @cta="reloadLedger"
-        />
+        >
+          <NxButton v-if="commission.eventsDenial" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </EmptyState>
         <!-- No ledger yet (first read or a re-read): a still placeholder in the loaded layout, not the empty art (03 §3.4).
              The empty state below is only for a read that succeeded with no rows. -->
         <view v-else-if="remoteApiEnabled && !ledger" class="commission-loading" role="status" aria-busy="true" :aria-label="t.network.projectionLoadingTitle">
@@ -149,6 +151,9 @@ import NxIcon from "@/components/ui/nx-icon.vue";
 import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
 import { teamRedesignCopy } from "@/i18n/team-redesign";
 import { navTo } from "@/lib/route";
+import NxButton from "@/components/ui/nx-button.vue";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { ref, computed, watch, onMounted, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import { toast } from "@/store/ui";
@@ -208,8 +213,15 @@ const ledgerClock = useNow();
 const ledgerCooling = computed(() => { void ledgerClock.value; return Date.now() < commission.eventsRetryNotBefore(); });
 function reloadLedger() {
   ledgerReloading.value = true;
-  void Promise.resolve(commission.refreshCanonicalEvents()).finally(() => { ledgerReloading.value = false; });
+  void Promise.resolve(commission.recoverDeniedEvents()).finally(() => { ledgerReloading.value = false; });
 }
+useAutoRecovery({
+  failed: () => remoteApiEnabled && commission.eventsStatus === "error" && !commission.eventsDenial,
+  denied: () => remoteApiEnabled && !!commission.eventsDenial,
+  retry: () => commission.refreshCanonicalEvents(),
+  retryOnPullOrReconnect: () => commission.recoverDeniedEvents(),
+  retryNotBefore: commission.eventsRetryNotBefore,
+});
 const ledgerRetained = computed(() => remoteApiEnabled && ledger.value !== null && commission.eventsReadFailed && commission.eventsTransientFailure);
 
 type Filter = "all" | CommissionKind;

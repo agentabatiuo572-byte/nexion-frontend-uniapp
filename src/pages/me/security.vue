@@ -1719,8 +1719,8 @@ const rowLabelStyle: CSSProperties = {
 const rowSubStyle: CSSProperties = {
   marginTop: "2px",
   fontFamily: "var(--font-v5)",
-  fontSize: "12px",
-  lineHeight: "16px",
+  fontSize: "var(--ui-type-list-subtitle)",
+  lineHeight: "var(--ui-type-list-subtitle-lh)",
   color: "var(--v5-ink-3)",
 };
 // A device row is a content row, its name over a subtitle: list-title role at 500, the list-subtitle role 4px under it
@@ -1738,7 +1738,7 @@ const sessionMetaStyle: CSSProperties = {
   lineHeight: "var(--ui-type-list-subtitle-lh)",
   color: "var(--v5-ink-3)",
 };
-const passwordHintStyle: CSSProperties = { ...rowSubStyle, lineHeight: "16px", whiteSpace: "normal", overflowWrap: "break-word" };
+const passwordHintStyle: CSSProperties = { ...rowSubStyle, whiteSpace: "normal", overflowWrap: "break-word" };
 const chevronStyle: CSSProperties = { flexShrink: 0 };
 const footerStyle: CSSProperties = {
   marginTop: "var(--v5-space-2)",

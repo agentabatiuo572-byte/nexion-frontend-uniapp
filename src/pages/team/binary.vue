@@ -6,10 +6,12 @@
         <view class="binary-content">
           <view ref="comparisonRef">
           <EmptyState v-if="remoteApiEnabled && (pageState.primary === 'error' || (binaryReloading && !snapshot))" kind="recoverable-error"
-            title-id="binary-result" :title="t.network.projectionErrorTitle" :cta-label="t.ui.reload"
+            title-id="binary-result" :title="commission.binaryDenial ? (geoPolicyUserMessage(commission.binaryDenial, t.geoPolicyShort) || t.rewards.readDeniedShort) : t.network.projectionErrorTitle" :cta-label="t.ui.reload"
             :cta-busy="binaryReloading" :cta-disabled="binaryCooling && !binaryReloading"
-            :cta-note="binaryCooling && !binaryReloading ? t.ui.refreshFailed : undefined"
-            page @cta="retryCanonicalData" />
+            :cta-note="binaryCooling && !binaryReloading && !commission.binaryDenial ? t.ui.refreshFailed : undefined"
+            page @cta="retryCanonicalData(true)">
+            <NxButton v-if="commission.binaryDenial" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+          </EmptyState>
           <view v-else-if="remoteApiEnabled && pageState.primary === 'loading' && !snapshot" class="binary-loading"
             role="status" aria-live="polite" aria-busy="true" />
             <view v-if="pageState.primary === 'ready' || (pageState.primary === 'loading' && snapshot !== null)" class="binary-comparison-section">
@@ -119,6 +121,8 @@ import { BINARY_SETTLE_PERIOD, SETTLE_PERIOD_DAYS } from "@/lib/binary-settlemen
 import { apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { onShow } from "@dcloudio/uni-app";
 import { navTo } from "@/lib/route";
+import NxButton from "@/components/ui/nx-button.vue";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { binaryPageState } from "@/lib/binary-page-state";
 import { binaryBlockedGuidance } from "@/lib/binary-blocked-guidance";
 import { binarySessionReady } from "@/lib/binary-session-ready";
@@ -366,7 +370,7 @@ function binaryAmountColor(status?: string): string {
 const binaryReloading = ref(false);
 const binaryClock = useNow();
 const binaryCooling = computed(() => { void binaryClock.value; return Date.now() < commission.binaryRetryNotBefore(); });
-function retryCanonicalData(): void {
+function retryCanonicalData(allowDenied = false): void {
   if (!remoteSessionReady.value) return;
   binaryReloading.value = true;
   const scope = {
@@ -375,8 +379,8 @@ function retryCanonicalData(): void {
     runtime: captureRuntimeRevision(),
   };
   void canonicalReadCoalescer.run(scope, () => Promise.all([
-    commission.refreshCanonicalBinary(),
-    network.refreshCanonicalNetwork(),
+    allowDenied ? commission.recoverDeniedBinary() : commission.refreshCanonicalBinary(),
+    allowDenied ? network.recoverDeniedRead() : network.refreshCanonicalNetwork(),
   ]).then(() => undefined)).finally(() => { binaryReloading.value = false; });
 }
 
@@ -404,8 +408,20 @@ const recentGroupStyle: CSSProperties = {};
 function recentRowStyle(isLast: boolean): CSSProperties {
   return { padding: "14px 0", gap: "12px", borderBottom: isLast ? "none" : "1px solid var(--v5-border)" };
 }
-useAutoRecovery({ failed: () => remoteSessionReady.value && commission.binaryStatus === "error", retry: () => remoteSessionReady.value ? commission.refreshCanonicalBinary() : Promise.resolve(), retryNotBefore: commission.binaryRetryNotBefore });
-useAutoRecovery({ failed: () => remoteSessionReady.value && network.remoteStatus === "error", retry: () => remoteSessionReady.value ? network.refreshCanonicalNetwork() : Promise.resolve(false), retryNotBefore: network.retryNotBefore });
+useAutoRecovery({
+  failed: () => remoteSessionReady.value && commission.binaryStatus === "error" && !commission.binaryDenial,
+  denied: () => remoteSessionReady.value && !!commission.binaryDenial,
+  retry: () => remoteSessionReady.value ? commission.refreshCanonicalBinary() : Promise.resolve(),
+  retryOnPullOrReconnect: () => remoteSessionReady.value ? commission.recoverDeniedBinary() : Promise.resolve(),
+  retryNotBefore: commission.binaryRetryNotBefore,
+});
+useAutoRecovery({
+  failed: () => remoteSessionReady.value && network.remoteStatus === "error" && !network.readDenial,
+  denied: () => remoteSessionReady.value && !!network.readDenial,
+  retry: () => remoteSessionReady.value ? network.refreshCanonicalNetwork() : Promise.resolve(false),
+  retryOnPullOrReconnect: () => remoteSessionReady.value ? network.recoverDeniedRead() : Promise.resolve(false),
+  retryNotBefore: network.retryNotBefore,
+});
 </script>
 
 <style scoped>

@@ -1,10 +1,10 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { runPassiveTabRead, invalidatePassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
-import { isHttpReadRateLimit, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { normalizeAccountKey } from "@/store/account-cloud";
 import { defineStore } from "pinia";
-import { onScopeDispose, ref, watch } from "vue";
+import { onScopeDispose, ref, shallowRef, watch } from "vue";
 import { sumComputePoints } from "@/i18n/compute-points";
 import type { VRank } from "./v-rank";
 import { apiRuntimeConfig, remoteApiEnabled, teamNetworkApi } from "@/api/runtime";
@@ -152,6 +152,7 @@ export const useNetwork = defineStore("network", () => {
   const hasRemoteSnapshot = ref(false);
   const remoteRateLimited = ref(false);
   const remoteTransientFailure = ref(false);
+  const readDenial = shallowRef<unknown>();
 
   let retryAt = 0;
   let environmentInvalidated = false;
@@ -164,7 +165,7 @@ export const useNetwork = defineStore("network", () => {
     refreshSequence += 1;
 
     remoteTransientFailure.value = false;
-    if (!preserveCooldown) { retryAt = 0; remoteRateLimited.value = false; }
+    if (!preserveCooldown) { retryAt = 0; remoteRateLimited.value = false; readDenial.value = undefined; }
     members.value = [];
     totalMembers.value = 0;
     totalMonthVolumeUSD.value = 0;
@@ -186,13 +187,13 @@ export const useNetwork = defineStore("network", () => {
   onScopeDispose(unsubscribeCommerceRun);
 
   function ensureCanonicalNetwork(): Promise<boolean> {
-    if (!protectedReadReady(boundKey) || Date.now() < retryAt) return Promise.resolve(false);
+    if (!protectedReadReady(boundKey) || readDenial.value || Date.now() < retryAt) return Promise.resolve(false);
     return runPassiveTabRead("network", () => inFlight && inFlight.epoch === accountEpoch && isCurrentRuntimeRevision(inFlight.runtime)
       ? inFlight.promise : refreshCanonicalNetwork(), [accountEpoch, captureRuntimeRevision()]);
   }
 
-  function refreshCanonicalNetwork(): Promise<boolean> {
-    if (!protectedReadReady(boundKey) || environmentInvalidated || Date.now() < retryAt) return Promise.resolve(false);
+  function refreshCanonicalNetwork(allowDenied = false): Promise<boolean> {
+    if (!protectedReadReady(boundKey) || environmentInvalidated || (readDenial.value && !allowDenied) || Date.now() < retryAt) return Promise.resolve(false);
     if (inFlight && inFlight.epoch === accountEpoch && isCurrentRuntimeRevision(inFlight.runtime)) return inFlight.promise;
     invalidateBeforePassiveTabRead("network");
     const epoch = accountEpoch;
@@ -203,6 +204,9 @@ export const useNetwork = defineStore("network", () => {
     const clear = () => { if (inFlight?.promise === promise) inFlight = null; };
     void promise.then(clear, clear);
     return promise;
+  }
+  function recoverDeniedRead(): Promise<boolean> {
+    return refreshCanonicalNetwork(true);
   }
 
   async function readCanonicalNetwork(): Promise<boolean> {
@@ -237,6 +241,7 @@ export const useNetwork = defineStore("network", () => {
       totalMonthComputePoints.value = snapshot.monthComputePoints;
       totalLifetimeComputePoints.value = snapshot.lifetimeComputePoints;
       retryAt = 0;
+      readDenial.value = undefined;
       remoteStatus.value = "ready";
       remoteRateLimited.value = false;
       remoteTransientFailure.value = false;
@@ -252,7 +257,11 @@ export const useNetwork = defineStore("network", () => {
       if (isTransientReadFailure(cause)) {
         remoteRateLimited.value = isHttpReadRateLimit(cause);
         remoteTransientFailure.value = true;
-      } else { clearRemoteNetwork(); invalidateTabSnapshots(["network"], snapshotWrite); }
+      } else {
+        clearRemoteNetwork();
+        if (isReadAuthorizationDenial(cause)) readDenial.value = cause;
+        invalidateTabSnapshots(["network"], snapshotWrite);
+      }
       remoteStatus.value = "error";
       return false;
     }
@@ -270,7 +279,7 @@ export const useNetwork = defineStore("network", () => {
 
     accountEpoch += 1; inFlight = null;
     clearRemoteNetwork(true);
-    if (Date.now() < retryAt) remoteStatus.value = "error";
+    if (Date.now() < retryAt || readDenial.value) remoteStatus.value = "error";
   }
 
   function bindAccount(accountKey: string): void {
@@ -356,6 +365,6 @@ export const useNetwork = defineStore("network", () => {
   return {
     members, totalMembers, totalMonthVolumeUSD, totalAllTimeVolumeUSD, totalMonthComputePoints, totalLifetimeComputePoints,
     byLayer, byBinary, leftVolumeMonth, rightVolumeMonth,
-    binaryMatchToday, vDownlineCounts, addSpillover, remoteStatus, remoteRateLimited, remoteTransientFailure, hasRemoteSnapshot, retryNotBefore, refreshCanonicalNetwork, ensureCanonicalNetwork, invalidateReadOwner, bindAccount,
+    binaryMatchToday, vDownlineCounts, addSpillover, remoteStatus, remoteRateLimited, remoteTransientFailure, readDenial, hasRemoteSnapshot, retryNotBefore, refreshCanonicalNetwork, ensureCanonicalNetwork, recoverDeniedRead, invalidateReadOwner, bindAccount,
   };
 });

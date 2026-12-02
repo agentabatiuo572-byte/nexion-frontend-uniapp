@@ -19,6 +19,7 @@ import { useOrders } from "@/store/orders";
 import { apiRuntimeConfig, orderApi, promotionApi, remoteApiEnabled } from "@/api/runtime";
 import { PromotionOrderReadLimited, type PromotionOrder, type Reward } from "@/api/promotion-api";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { navTo } from "@/lib/route";
 import RewardRows from "./reward-rows.vue";
 
@@ -26,6 +27,7 @@ const props = defineProps<{ orderNo: string }>();
 const t = useT(), app = useApp(), orders = useOrders();
 const receipt = ref<PromotionOrder | null>(null), rewards = ref<Reward[]>([]);
 const orderFailed = ref(false), rewardFailed = ref(false);
+const orderDenial = ref<unknown>(), rewardDenial = ref<unknown>();
 const orderLoading = ref(false), rewardLoading = ref(false);
 let orderRead = false, rewardsRead = false;
 const loading = computed(() => orderLoading.value || rewardLoading.value);
@@ -36,8 +38,8 @@ const filters = () => ({ orderNo: props.orderNo, limit: 100 });
 const lookupRetryAt = () => promotionApi.orderLookupRetryNotBefore(props.orderNo);
 const rewardsRetryAt = () => promotionApi.rewardsRetryNotBefore(filters());
 
-async function readOrder() {
-  if (!ready() || orders.remoteListDenied || orderLoading.value) return false;
+async function readOrder(allowDenied = false) {
+  if (!ready() || orders.remoteListDenied || orderLoading.value || (orderDenial.value && !allowDenied)) return false;
   if (Date.now() < lookupRetryAt()) { orderFailed.value = true; return false; }
   const request = generation;
   const currentOrder = orderApi.captureListRead();
@@ -48,9 +50,12 @@ async function readOrder() {
     receipt.value = result;
     orderRead = true;
     orderFailed.value = false;
+    orderDenial.value = undefined;
     return true;
   } catch (cause) {
     if (request !== generation || !currentOrder()) return false;
+    if (isReadAuthorizationDenial(cause)) orderDenial.value = cause;
+    if (orderDenial.value || !isTransientReadFailure(cause)) receipt.value = null;
     orderFailed.value = true;
     return !(cause instanceof PromotionOrderReadLimited) || cause.dispatched;
   } finally {
@@ -58,8 +63,8 @@ async function readOrder() {
   }
 }
 
-async function readRewards() {
-  if (!ready() || rewardLoading.value) return false;
+async function readRewards(allowDenied = false) {
+  if (!ready() || rewardLoading.value || (rewardDenial.value && !allowDenied)) return false;
   if (Date.now() < rewardsRetryAt()) { rewardFailed.value = true; return false; }
   const request = generation;
   const current = () => request === generation;
@@ -70,8 +75,11 @@ async function readRewards() {
     rewards.value = page.items;
     rewardsRead = true;
     rewardFailed.value = false;
-  } catch {
+    rewardDenial.value = undefined;
+  } catch (cause) {
     if (!current()) return false;
+    if (isReadAuthorizationDenial(cause)) rewardDenial.value = cause;
+    if (rewardDenial.value || !isTransientReadFailure(cause)) rewards.value = [];
     rewardFailed.value = true;
   } finally {
     if (request === generation) rewardLoading.value = false;
@@ -79,14 +87,29 @@ async function readRewards() {
   return true;
 }
 
-useAutoRecovery({ failed: () => orderFailed.value && !orders.remoteListDenied, retry: readOrder, retryNotBefore: lookupRetryAt, eventRead: true });
-useAutoRecovery({ failed: () => rewardFailed.value, retry: readRewards, retryNotBefore: rewardsRetryAt, eventRead: true });
+useAutoRecovery({
+  failed: () => orderFailed.value && !orders.remoteListDenied && !orderDenial.value,
+  denied: () => !orders.remoteListDenied && !!orderDenial.value,
+  retry: () => readOrder(),
+  retryOnPullOrReconnect: () => readOrder(true),
+  retryNotBefore: lookupRetryAt,
+  eventRead: true,
+});
+useAutoRecovery({
+  failed: () => rewardFailed.value && !rewardDenial.value,
+  denied: () => !!rewardDenial.value,
+  retry: () => readRewards(),
+  retryOnPullOrReconnect: () => readRewards(true),
+  retryNotBefore: rewardsRetryAt,
+  eventRead: true,
+});
 function load() { void readOrder(); void readRewards(); }
 watch(() => [props.orderNo, app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
   generation++;
   receipt.value = null;
   rewards.value = [];
   orderRead = rewardsRead = false;
+  orderDenial.value = rewardDenial.value = undefined;
   orderLoading.value = rewardLoading.value = orderFailed.value = rewardFailed.value = false;
   load();
 }, { immediate: true });

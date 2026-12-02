@@ -6006,7 +6006,7 @@ openSeaErrorPool: {
     rewardGranted: "{nex}\u00A0UVT granted",
     rewardNotGranted: "Reward not granted yet",
     rewardNone: "This course has no UVT reward",
-    pendingSubmission: "Your last submission is not confirmed. Answers are locked; submitting again will continue confirming these answers.",
+    pendingSubmission: "Your last submission didn't go through. You can submit again.",
     resultConfirming: "Confirming the result",
     courseUpdated: "This course was updated",
     submitUnconfirmed: "The submission result is not confirmed",

@@ -35,10 +35,11 @@
   </view>
 </template>
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
+import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
 import { onShow, onHide } from '@/composables/use-tab-page-lifecycle';
 import { useNexFaucet } from '@/store/nex-faucet';
 import { useApp } from '@/store/app';
+import { useLocaleStore } from '@/store/locale';
 import { remoteApiEnabled } from '@/api/runtime';
 import { navTo } from '@/lib/route';
 import { fmt } from '@/i18n/format';
@@ -52,7 +53,7 @@ import type { CanonicalDailyMilestone } from '@/api/points-api';
 import NxButton from '@/components/ui/nx-button.vue';
 import { useLoopsInView } from '@/composables/use-loops-in-view';
 import { useAutoRecovery } from '@/composables/use-auto-recovery';
-const faucet = useNexFaucet(), app = useApp(), copy = useAuditUiCopy(), t = useT();
+const faucet = useNexFaucet(), app = useApp(), locale = useLocaleStore(), copy = useAuditUiCopy(), t = useT();
 // Today's ping runs only while the row is on screen and its page is shown.
 const loops = useLoopsInView('.daily-check-in-row');
 const loopRef = loops.elRef;
@@ -100,22 +101,27 @@ const railFill = computed(() => {
   const done = ready.value ? days.value.filter(day => day.done).length : 0;
   return `${done ? (done - 1) / 6 * 100 : 0}%`;
 });
-function refresh() { if (visible && remoteApiEnabled) void faucet.ensureRemote(10_000); }
+function refresh(maxAgeMs = 10_000) { if (visible && remoteApiEnabled) void faucet.ensureRemote(maxAgeMs); }
 useAutoRecovery({
   failed: () => faucet.remoteReadState === 'error' && faucet.remoteReadRetryable,
   denied: () => !!faucet.remoteReadDenial,
   retry: () => faucet.ensureRemote(),
+  retryOnPullOrReconnect: () => faucet.recoverDeniedRead(),
   retryNotBefore: faucet.retryNotBefore,
 });
 function openDaily() {
   if (!visible) return;
   navTo('/pages/daily/daily');
 }
-onMounted(refresh);
+onMounted(() => refresh());
 onShow(() => { visible = true; refresh(); });
 onHide(() => { visible = false; visit++; rewardFeedback.value = null; filledToday.value = false; });
 onUnmounted(() => { visible = false; visit++; });
-watch(() => [app.accountKey, app.accountBindingEpoch], () => { rewardFeedback.value = null; filledToday.value = false; refresh(); });
+watch(() => [app.accountKey, app.accountBindingEpoch, locale.code], () => {
+  rewardFeedback.value = null;
+  filledToday.value = false;
+  void nextTick(() => refresh(0));
+});
 async function checkIn() {
   if (submitting.value || !visible || refreshingSnapshot.value) return;
   if (faucet.remoteReadState !== 'ready' || checked.value) { navTo('/pages/daily/daily'); return; }
