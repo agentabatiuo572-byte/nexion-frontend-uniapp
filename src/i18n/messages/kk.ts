@@ -4579,12 +4579,9 @@ export const kk: Messages = {
     feeOffsetOnPartial: "{nex}\u00A0UVT жұмсалады · {waived}\u00A0USDT жабылады, {rest} төлеу қажет.",
     feeOffsetNoNex: "Комиссияны жабатын UVT жоқ. UVT-ні белгі қою және құрылғы тапсырмалары арқылы табыңыз.",
     feeOffsetFreeNetwork: "Бұл желі қазір комиссия алмайды — жабудың қажеті жоқ.",
-    feeWhyTitle: "Комиссия туралы",
     feeWhyClose: "Жабу",
-    feeWhyNetworkTitle: "Желідегі растау ақысы",
     feeWhyNetworkBody: "Таңдалған желіге қарай әр шығару үшін алынады, оны UVT арқылы өтеуге болады.",
-    feeWhyOffsetTitle: "Комиссияны UVT-мен төлеу",
-    feeWhyOffsetBody: "Қосулы болса, UVT комиссияны жабады. UVT жетпесе, қалғаны шығару сомасынан шегеріледі.",
+    feeWhyOffsetBody: "Қосулы болса, комиссия UVT арқылы жабылады, ал UVT жетпесе, қалғаны шығару сомасынан шегеріледі.",
     withdrawRules: {
       title: "Шығару ережелері",
       amountTitle: "Шығару сомасы",
