@@ -332,7 +332,7 @@ const hintStyle: CSSProperties = {
 
 <style scoped>
 /* Retained line (03 §3.4; design rules: incomplete-read notices in the warning colour with an icon), as the records page: 辅助说明 role. */
-.reward-retained { display: flex; align-items: flex-start; gap: 8px; margin: calc(-1 * var(--v5-space-1)) var(--v5-space-5) var(--v5-space-3); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.reward-retained { display: flex; align-items: flex-start; gap: 8px; margin: calc(-1 * var(--v5-space-3)) var(--v5-space-5) var(--v5-space-4); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .reward-retained__icon { flex: none; margin-top: 2px; }
 /* The refused result keeps the icon, puts the line in main ink and 联系客服 › at the right (03 §3.1 文字链接). */
 .reward-retained--result { align-items: center; min-height: 44px; }
