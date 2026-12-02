@@ -58,6 +58,8 @@ import { useConfig } from "@/store/config";
 import { useMeEntrySeen } from "@/store/me-entry-seen";
 import { WEEKLY_QUEST_PAGE_READ_SETTLED } from "@/lib/weekly-quest-page-read";
 import { useQuest } from "@/store/quest";
+import { useWeeklyQuest } from "@/store/weekly-quest";
+import { toast } from "@/store/ui";
 import { questProductNo } from "@/lib/quest-presentation";
 import { useLocaleStore } from "@/store/locale";
 import { createRemoteAccountEpoch } from "@/lib/remote-account-epoch";
@@ -75,6 +77,7 @@ const panels = computed(() => [
 const eventQuest = useEventQuest();
 const app = useApp();
 const quest = useQuest();
+const weeklyQuest = useWeeklyQuest();
 const dayOneExpanded = ref(true);
 const locale = useLocaleStore();
 const language = computed(() => locale.code);
@@ -118,19 +121,31 @@ watch([missionRead.visible, missionRead.ready, () => app.accountBindingEpoch], (
   }
   if (remoteApiEnabled && visible && ready) void refreshMissionTasks(false, !!quest.readDenial);
 });
+const weeklyClaimPending = () => activePanel.value === "week" && weeklyQuest.claimReadPending;
+async function recoverMissionTasks(allowDenied = false) {
+  if (!weeklyClaimPending() || quest.readDenial) return refreshMissionTasks(true, allowDenied);
+  const read = missionRead.capture("missions");
+  const result = await weeklyQuest.readPendingClaim();
+  if (!read.current()) return;
+  missionReadFailed.value = quest.remoteReadFailed;
+  if (result === "claimed") toast.success(t.value.questClaim.alreadyClaimed);
+  else if (result === "not_claimed") toast.error(t.value.weeklyQuest.claimFailed);
+}
 useAutoRecovery({
   active: () => missionRead.ready.value,
-  failed: () => (missionReadFailed.value || quest.remoteReadFailed) && !quest.readDenial,
+  failed: () => (missionReadFailed.value || quest.remoteReadFailed || weeklyClaimPending()) && !quest.readDenial,
   denied: () => !!quest.readDenial,
-  retry: () => refreshMissionTasks(true),
-  retryOnPullOrReconnect: () => refreshMissionTasks(true, true),
+  retry: () => recoverMissionTasks(),
+  retryOnPullOrReconnect: () => recoverMissionTasks(true),
   retryNotBefore: quest.retryNotBefore,
+  repeatMs: 30_000,
+  repeatWhile: weeklyClaimPending,
 });
 let releaseActiveRefresh = () => {};
 function activatePageRefresh() {
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(async () => {
-    await Promise.all([activePanel.value === "events" ? undefined : refreshRemoteEvents(true), missionReadFailed.value || quest.remoteReadFailed ? undefined : refreshMissionTasks(true)]);
+    await Promise.all([activePanel.value === "events" ? undefined : refreshRemoteEvents(true), missionReadFailed.value || quest.remoteReadFailed || weeklyClaimPending() ? undefined : refreshMissionTasks(true)]);
   });
 }
 async function refreshRemoteEvents(allowDenied = false): Promise<void> {
