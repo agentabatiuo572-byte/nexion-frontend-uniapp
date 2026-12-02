@@ -23,6 +23,7 @@ export default countUpView;
 <style scoped>
 .trial-earned__value { font:600 44px/50px var(--font-amount);font-variant-numeric:tabular-nums;letter-spacing:-0.024em;white-space:nowrap; }
 .trial-dim { color:var(--v5-ink-3); }
-.trial-total__value { color:var(--v5-brand);font:600 32px/38px var(--font-amount);font-variant-numeric:tabular-nums;letter-spacing:-0.02em;white-space:nowrap; }
-.trial-total__dec { opacity:.72; }
+/* The ticket's key amount: 30px+ main-amount size (10.1 钱包主金额上限, 10.2 弹层主金额), weight 500 (01 §1.2). */
+.trial-total__value { color:var(--v5-brand);font:var(--ui-type-card-figure-weight) var(--ui-type-wallet-amount)/var(--ui-type-wallet-amount-lh) var(--font-amount);font-variant-numeric:tabular-nums;letter-spacing:-0.02em;white-space:nowrap; }
+.trial-total__dec { color:var(--v5-ink-3); }
 </style>
