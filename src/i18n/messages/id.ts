@@ -2380,7 +2380,7 @@ export const id: Messages = {
     goalFocusReplaced: "Target pendapatan Anda merekomendasikan {name}, yang sudah tidak ada di katalog toko. Di bawah ini perangkat yang bisa Anda beli hari ini.",
     goalFocusCatalogPending: "Memuat perangkat yang direkomendasikan target pendapatan Anda…",
     secMoreTiers: "Model lainnya",
-    catalogLoadingTitle: "Menyinkronkan katalog perangkat",
+    catalogLoadingTitle: "Memuat katalog perangkat",
     catalogLoadingBody: "Memuat produk, penawaran harga, dan perangkat yang bisa ditukar tambah. Mohon tunggu.",
     catalogErrorTitle: "Katalog toko gagal dimuat",
     catalogEmptyTitle: "Belum ada perangkat yang tersedia",
