@@ -637,7 +637,8 @@ function createSecurityRead(lane: SecurityRead, read: (isCurrent: () => boolean,
     const pageScope = securityPageFence.capture(lane);
     const accountScope = captureAccountScope();
     const accountKey = auth.accountId;
-    const isCurrent = () => isCurrentSecurityRequest(pageScope, accountScope, accountKey);
+    const isCurrent = (): boolean => securityReadsInFlight.get(lane) === request
+      && isCurrentSecurityRequest(pageScope, accountScope, accountKey);
     const request = Promise.resolve().then(() => {
       return isCurrent() && canReadRemoteSecurity() ? read(isCurrent, accountKey) : false;
     }).finally(() => {
@@ -1205,7 +1206,11 @@ async function submitPasswordChange() {
     }
   } catch (cause) {
     if (!isCurrentSecurityRequest(pageScope, accountScope, accountKey)) return;
-    if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) clearSecurityAccountState();
+    if (isApiRefusal(cause, 401, "CURRENT_PASSWORD_INVALID")) {
+      pwdErrorField.value = PWD_FIELD_CURRENT;
+    } else if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
+      clearSecurityAccountState();
+    }
     // Keep the operation number until a committed receipt is confirmed; never store passwords.
     err.value = securityErrorMessage(cause);
   } finally {
@@ -1622,6 +1627,12 @@ async function handleCancelAccountDeletion() {
     if (!isCurrentSecurityRequest(pageScope, accountScope, accountKey)) return;
     const unauthorized = cause instanceof ApiError && (cause.status === 401 || cause.status === 403);
     if (unauthorized) clearSecurityAccountState();
+    if (isApiRefusal(cause, 409, "ACCOUNT_DELETION_VERSION_CONFLICT", "ACCOUNT_DELETION_CONCURRENT_UPDATE")) {
+      // Only a GET started after the conflict can make the cancellation actionable again.
+      securityReadsInFlight.delete("deletion");
+      deletionStatusCurrent.value = false;
+      deletionStatusLoading.value = false;
+    }
     toast.error(securityErrorMessage(cause));
     if (!unauthorized) await loadRemoteDeletionStatus();
   } finally {
