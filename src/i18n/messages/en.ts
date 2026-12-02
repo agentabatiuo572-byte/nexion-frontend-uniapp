@@ -1887,6 +1887,7 @@ chooseMethod: "Choose how to join the UVEL network",
     claimUnconfirmed: "Claim not confirmed",
     claimRetry: "Retry claim",
     claimExhausted: "This voucher is fully claimed",
+    claimUnavailable: "This voucher can't be claimed right now",
 
 },
   // My Rewards (我的奖励) — vouchers (available/expired) + system rewards (USDT/UVT).

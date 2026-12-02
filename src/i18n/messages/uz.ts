@@ -2335,6 +2335,7 @@ export const uz: Messages = {
     claimUnconfirmed: "Vaucher olinishi tasdiqlanmadi",
     claimRetry: "Qayta olish",
     claimExhausted: "Bu vaucherlar tugadi",
+    claimUnavailable: "Bu vaucherni hozir olib boʻlmaydi",
   },
   rewards: {
     title: "Mukofotlarim",

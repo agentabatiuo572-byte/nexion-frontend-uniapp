@@ -2335,6 +2335,7 @@ export const id: Messages = {
     claimUnconfirmed: "Klaim voucher belum terkonfirmasi",
     claimRetry: "Klaim ulang",
     claimExhausted: "Voucher ini sudah habis diklaim",
+    claimUnavailable: "Voucher ini belum bisa diklaim saat ini",
   },
   rewards: {
     title: "Hadiah saya",
