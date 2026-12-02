@@ -16,7 +16,10 @@ import { useTrialPurchaseResult } from "./trial-purchase-result";
 
 type TrialBalancePurchase = Extract<TrialOriginalPurchase, { kind: "BALANCE" }>;
 type TrialRefusal = Extract<TrialPurchaseConvertResult, { status: "refused" }>;
-type Submission = Omit<TrialBalancePurchase, "status">;
+type Submission = Omit<TrialBalancePurchase, "status"> & {
+  /** Display only. Without the marker, the stored amount is just the confirmation ceiling. */
+  belowCent?: boolean;
+};
 type SubmissionResultTarget = Pick<Submission, "claimNo" | "submissionNo" | "confirmedAmountUSD"> & { device: Pick<Submission["device"], "productNo"> };
 type ConfirmedSubmission = Submission & { confirmedAmountUSD: number; quoteVersion: string };
 
@@ -73,7 +76,7 @@ export const useTrialCheckout = defineStore("trial-checkout", () => {
       productType: value.device?.productType, expectedAmountUsdt: value.confirmedAmountUSD, quoteVersion: value.quoteVersion,
     });
     if (parsed.kind !== "BALANCE") throw new Error("TRIAL_SUBMISSION_INVALID");
-    return parsed;
+    return typeof value.belowCent === "boolean" ? { ...parsed, belowCent: value.belowCent } : parsed;
   }
 
   function readLocal(claimNo: string | null): Submission | null {
@@ -87,6 +90,14 @@ export const useTrialCheckout = defineStore("trial-checkout", () => {
     return true;
   }
 
+  function withLocalAmountDisplay(purchase: TrialBalancePurchase): Submission {
+    const saved = local.value;
+    if (!saved || !sameSubmission(saved, purchase)
+        || (purchase.quoteVersion !== null && saved.quoteVersion !== purchase.quoteVersion)
+        || (purchase.confirmedAmountUSD !== null && saved.confirmedAmountUSD !== purchase.confirmedAmountUSD)) return purchase;
+    return { ...purchase, belowCent: saved.belowCent };
+  }
+
   function adoptOriginal(purchase: TrialOriginalPurchase) {
     if (authority.value?.claimNo && authority.value.claimNo !== purchase.claimNo) return;
     const current = outcome.value;
@@ -95,7 +106,7 @@ export const useTrialCheckout = defineStore("trial-checkout", () => {
         && (purchase.confirmedAmountUSD === null || current.submission.confirmedAmountUSD === purchase.confirmedAmountUSD)) return;
     outcome.value = purchase.kind === "EXTERNAL"
       ? { status: "original", originalPurchase: purchase }
-      : { status: "processing", submission: purchase };
+      : { status: "processing", submission: withLocalAmountDisplay(purchase) };
   }
 
   function adoptAuthority(next: TrialAuthorityState) {
@@ -297,7 +308,8 @@ export const useTrialCheckout = defineStore("trial-checkout", () => {
         const original = next.originalPurchase;
         if (reply.status === "PROCESSING" && original?.kind === "BALANCE" && sameSubmission(submission, original)) {
           const saved = readLocal(submission.claimNo);
-          const exact = confirmed(original) ? original : saved && sameSubmission(saved, original)
+          const withDisplay = withLocalAmountDisplay(original);
+          const exact = confirmed(withDisplay) ? withDisplay : saved && sameSubmission(saved, original)
             && (original.quoteVersion === null || saved.quoteVersion === original.quoteVersion)
             && (original.confirmedAmountUSD === null || saved.confirmedAmountUSD === original.confirmedAmountUSD) ? saved : null;
           if (exact && confirmed(exact)) outcome.value = { status: "resumable", submission: exact, accepted: true };
