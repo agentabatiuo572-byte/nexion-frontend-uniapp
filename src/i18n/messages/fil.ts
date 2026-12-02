@@ -2428,6 +2428,10 @@ export const fil: Messages = {
         q: "Saan ide-deploy ang device?",
         a: "Sa paghahatid, itatalaga ang device sa isa sa aming mga data center. Makikita ang data center sa iyong order.",
       },
+      locationShare: {
+        q: "Saan tatakbo ang compute share ko?",
+        a: "Sa paghahatid, itatalaga ang compute share mo sa isa sa aming mga data center. Makikita ang data center sa iyong order.",
+      },
       withdraw: {
         q: "Paano mag-withdraw ng kita?",
         a: "Mag-request ng withdrawal mula sa iyong wallet. Ang minimum na halaga, fee at proseso ay ayon sa kasalukuyang patakarang nakikita sa page ng withdrawal.",

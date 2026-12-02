@@ -2428,6 +2428,10 @@ export const id: Messages = {
         q: "Di mana perangkat akan ditempatkan?",
         a: "Saat pengiriman, perangkat ditempatkan di salah satu pusat data kami. Pusat data tersebut ditampilkan di pesanan Anda.",
       },
+      locationShare: {
+        q: "Di mana porsi komputasi saya dijalankan?",
+        a: "Saat pengiriman, porsi komputasi Anda ditempatkan di salah satu pusat data kami. Pusat data tersebut ditampilkan di pesanan Anda.",
+      },
       withdraw: {
         q: "Bagaimana cara menarik pendapatan?",
         a: "Ajukan penarikan dari dompet Anda. Jumlah minimum, biaya, dan pengaturan proses mengikuti aturan terbaru yang ditampilkan di halaman penarikan.",

@@ -2428,6 +2428,10 @@ export const uz: Messages = {
         q: "Qurilma qayerda joylashtiriladi?",
         a: "Qurilma topshirilganda maʼlumotlar markazlarimizdan biriga biriktiriladi. Maʼlumotlar markazi buyurtmangizda koʻrsatiladi.",
       },
+      locationShare: {
+        q: "Hisoblash quvvati ulushim qayerda ishlaydi?",
+        a: "Topshirilganda hisoblash quvvati ulushingiz maʼlumotlar markazlarimizdan biriga biriktiriladi. Maʼlumotlar markazi buyurtmangizda koʻrsatiladi.",
+      },
       withdraw: {
         q: "Daromadni qanday yechib olaman?",
         a: "Hamyonda pul yechish soʻrovini yuboring. Eng kam summa, komissiya va koʻrib chiqish tartibi pul yechish sahifasidagi amaldagi qoidalarga muvofiq.",
