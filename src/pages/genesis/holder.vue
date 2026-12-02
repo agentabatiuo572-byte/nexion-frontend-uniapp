@@ -314,6 +314,7 @@ const t = useT();
 const locale = useLocaleStore();
 const consumerCopy = computed(() => genesisConsumerCopyFor(locale.code));
 const genesis = useGenesis();
+const app = useApp();
 async function loadMoreEmissionPage() {
   const cursor = genesis.emissionPage.cursor;
   if (genesis.emissionPage.busy || genesis.emissionLoading || !cursor || genesis.emissionDenied) return;
@@ -321,9 +322,9 @@ async function loadMoreEmissionPage() {
     toast.error(t.value.ui.loadMoreFailed);
     return;
   }
-  const epoch = useApp().accountBindingEpoch;
+  const epoch = app.accountBindingEpoch;
   await genesis.loadMoreEmissions();
-  if (epoch === useApp().accountBindingEpoch && genesis.emissionPage.error) toast.error(t.value.ui.loadMoreFailed);
+  if (epoch === app.accountBindingEpoch && genesis.emissionPage.error) toast.error(t.value.ui.loadMoreFailed);
 }
 const config = useConfig();
 onShow(() => { void config.load(); });
@@ -375,8 +376,10 @@ function hideHolder() {
 }
 onHide(hideHolder);
 onUnmounted(hideHolder);
-watch(foregroundReadAllowed, allowed => {
-  if (allowed && holderVisible && genesis.emissionDenied) void readDeniedEmissions();
+watch([foregroundReadAllowed, () => app.accountBindingEpoch], ([allowed, epoch], [wasAllowed, previousEpoch]) => {
+  if (!allowed || !holderVisible) return;
+  if (epoch !== previousEpoch || (!wasAllowed && genesis.remoteAccountReadState !== "ready")) void genesis.syncRemote();
+  if (!wasAllowed && genesis.emissionDenied) void readDeniedEmissions();
 });
 const notHolderBodyText = computed(() =>
   blockText.value ?? consumerCopy.value.holderIntro,
