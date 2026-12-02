@@ -8,7 +8,7 @@ import { useTrialConfig, computeDiscountedPrice, computeTrialOffset, resolveTria
 import { useTrialPurchaseResult } from "./trial-purchase-result";
 import { mockServerNow, ONE_DAY_MS } from "./server-time";
 import { normalizeAccountKey } from "./account-cloud";
-import { acquireAccountCommandKey, readAccountRow, releaseAccountCommandKey, removeAccountRow, writeAccountRow } from "./account-scoped-storage";
+import { acquireAccountCommand, readAccountRow, releaseAccountCommandKey, removeAccountRow, writeAccountRow, type AccountCommandRow } from "./account-scoped-storage";
 import { remoteApiEnabled, trialApi, apiClient, apiRuntimeConfig, sessionVault } from "@/api/runtime";
 import { isTrialAuthorizationRefusal, parseTrialConvertReceipt, type TrialConvertReceipt } from "@/api/trial-api";
 import { readPaymentCommand } from "@/api/payment-command-api";
@@ -79,7 +79,8 @@ export function isTrialStartDenied(reason: TrialStartFailure | undefined): boole
 type TrialConversionFailure = TrialIneligibleReason | "insufficient-funds" | "quote-changed" | "rejected"
   | "refusal-readback" | "storage-unavailable" | "payment-required";
 const CONVERT_COMMANDS_KEY = TRIAL_CONVERT_COMMANDS_TABLE;
-type ConversionCommands = { commands: Record<string, string> };
+// Display metadata for the original key, separate from its request intent.
+const LEGACY_CONVERSION_BELOW_CENT = "below-cent";
 type LegacyConversion = {
   claimNo: string;
   productNo: string;
@@ -87,8 +88,9 @@ type LegacyConversion = {
   key: string;
   amount: number | null;
   quoteVersion: string | null;
+  belowCent: boolean;
 };
-type ConversionResult = { ok: boolean; reason?: TrialConversionFailure; orderNo?: string };
+type ConversionResult = { ok: boolean; reason?: TrialConversionFailure; orderNo?: string; eligibilityRefusal?: string };
 type TrialReadStreak = { consecutiveReads: number; lastCountedAt?: number };
 const LIFECYCLE_COMMAND_KEY = "nexgrid-trial-lifecycle-commands-v1";
 const TRIAL_TERMS_CHANGED = "TRIAL_TERMS_CHANGED";
@@ -122,8 +124,18 @@ function confirmedByThreeReads(streak: TrialReadStreak, serverNow: number): bool
 
 // These structured refusals happen before settlement in the conversion contract.
 // Other 4xx/idempotency errors retain the original intent until its result is known.
+export function isLegacyTrialEligibilityRefusal(code?: string): boolean {
+  return code !== undefined && [
+    "ORDER_MONTHLY_QUOTA_EXHAUSTED", "ORDER_MONTHLY_QUOTA_CONFLICT", "ORDER_MONTHLY_QUOTA_PAUSED",
+    "ORDER_MONTHLY_QUOTA_REQUIREMENTS_NOT_MET", "PURCHASE_GATE_NOT_MET", "PURCHASE_GATE_SOLD_OUT",
+    "TRIAL_PRODUCT_NOT_ELIGIBLE",
+  ].includes(code);
+}
+
 function conversionRefusal(error: unknown): TrialConversionFailure | null {
   const failure = asApiError(error);
+  if (isLegacyTrialEligibilityRefusal(failure.message) && failure.code !== undefined
+      && [403, 409, 422].includes(failure.code) && isApiRefusal(failure, failure.code, failure.message)) return "rejected";
   if (!["business", "http"].includes(failure.kind) || ![409, 422].includes(failure.code ?? 0)) return null;
   if (failure.kind === "http" && failure.status !== failure.code) return null;
   if (failure.message === "TRIAL_WALLET_INSUFFICIENT") return "insufficient-funds";
@@ -795,31 +807,32 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   }
 
   /**
-   * Only /state can establish the claim identity used by ordinary checkout. The backend sells the claimed trial
-   * device at full price through an ordinary order, so the one product that may be that device waits for authority;
-   * every other product is an ordinary purchase (R13), also while a conversion of this claim is still in progress.
+   * A confirmed claim identifies the trial SKU. While a new claim is unresolved, its saved start payload
+   * can rule out a different SKU without authorizing any trial purchase.
    */
   function canConfirmOrdinaryProduct(productNo: string): boolean {
     const snapshot = checkoutState.value, latest = latestCheckoutState();
-    if (!snapshot || !latest || !productNo || snapshot.claimNo !== latest.claimNo
-        || (lastReadFailed.value && !transientReadFailure.value)) return false;
-    const snapshotLive = snapshot.status === "active" || snapshot.status === "grace";
-    const latestLive = latest.status === "active" || latest.status === "grace";
-    if (snapshotLive !== latestLive) return false;
-    const sku = resolveTrialCheckoutProductId(snapshot.config.trialProductId);
-    if (snapshotLive) return !!sku && sku === resolveTrialCheckoutProductId(latest.config.trialProductId) && productNo !== sku;
-    // No claim in the snapshot. A start that is still being confirmed may already have claimed the trial device.
+    if (!productNo || (lastReadFailed.value && !transientReadFailure.value)) return false;
+    if (snapshot && latest) {
+      const snapshotLive = snapshot.status === "active" || snapshot.status === "grace";
+      const latestLive = latest.status === "active" || latest.status === "grace";
+      if (snapshot.claimNo !== latest.claimNo || snapshotLive !== latestLive) return false;
+      const sku = resolveTrialCheckoutProductId(snapshot.config.trialProductId);
+      if (snapshotLive) return !!sku && sku === resolveTrialCheckoutProductId(latest.config.trialProductId) && productNo !== sku;
+    }
     let command: LifecycleCommand | null;
     try {
       command = pendingLifecycle.value?.command ?? readLifecycleCommand(boundKey, true);
     } catch {
       return false;
     }
-    if (command?.kind !== "start") return true;
+    if (!snapshot || !latest) {
+      if (command?.kind !== "start" || command.state !== "pending") return false;
+    } else if (command?.kind !== "start") return true;
     // A start known not to have run stops counting once a later /state read still shows no claim.
     if (command.state === "retry" && !pendingLifecycle.value && checkoutStateSequence > lifecycleRetrySequence) return true;
-    const target = resolveTrialCheckoutProductId(useTrialConfig().config.trialProductId);
-    return !!sku && !!target && productNo !== sku && productNo !== target;
+    const target = resolveTrialCheckoutProductId(command.trialProductId);
+    return !!target && productNo !== target;
   }
 
   function showPromo(): boolean {
@@ -1165,7 +1178,8 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   // 绝不信任调用方(结算页)缓存的 now 或内存里的旧 status —— 用户离线跨过宽限期
   // 后趁 poll 未跑下单,这里按真实时点判到 ended 即拒绝(边界推进结果已落盘)。
   async function convert(productNo?: string, expectedAmountUsdt?: number, quoteVersion?: string | null,
-    authorization?: PaymentPasswordAuthorization, onSubmission?: (submission: Pick<LegacyConversion, "claimNo" | "key">) => void): Promise<ConversionResult> {
+    authorization?: PaymentPasswordAuthorization, onSubmission?: (submission: Pick<LegacyConversion, "claimNo" | "key">) => void,
+    belowCent = false): Promise<ConversionResult> {
     const requestedProductNo = productNo ?? useTrialConfig().config.trialProductId;
     if (remoteApiEnabled) {
       const requestedEpoch = accountBindingEpoch;
@@ -1205,8 +1219,10 @@ export const useFreeTrial = defineStore("freeTrial", () => {
         const intent = JSON.stringify(version ? [claimNo, requestedProductNo, expectedAmountUsdt, version]
           : [claimNo, requestedProductNo, expectedAmountUsdt]);
         try {
-          const key = acquireAccountCommandKey(CONVERT_COMMANDS_KEY, account, intent, "h2-convert");
-          pending = { claimNo, productNo: requestedProductNo, intent, key, amount: expectedAmountUsdt, quoteVersion: version };
+          const { key, payload } = acquireAccountCommand(CONVERT_COMMANDS_KEY, account, intent, "h2-convert",
+            belowCent ? LEGACY_CONVERSION_BELOW_CENT : undefined);
+          pending = { claimNo, productNo: requestedProductNo, intent, key, amount: expectedAmountUsdt, quoteVersion: version,
+            belowCent: payload === LEGACY_CONVERSION_BELOW_CENT };
         } catch {
           return { ok: false, reason: "storage-unavailable" };
         }
@@ -1232,7 +1248,9 @@ export const useFreeTrial = defineStore("freeTrial", () => {
         const refusal = conversionRefusal(error);
         if (refusal && !resuming) {
           if (refusal === "quote-changed") void refreshRemote(true);
-          return { ok: false, reason: releaseLegacyConversion(submission) ? refusal : "storage-unavailable" };
+          if (!releaseLegacyConversion(submission)) return { ok: false, reason: "storage-unavailable" };
+          const code = asApiError(error).message;
+          return { ok: false, reason: refusal, eligibilityRefusal: isLegacyTrialEligibilityRefusal(code) ? code : undefined };
         }
       } finally {
         if (requestedEpoch === accountBindingEpoch && legacyConversionWriting === submission.key) legacyConversionWriting = null;
@@ -1257,7 +1275,8 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   }
 
   function readLegacyConversions(): LegacyConversion[] {
-    const commands = readAccountRow<ConversionCommands>(CONVERT_COMMANDS_KEY, boundKey, true)?.commands ?? {};
+    const row = readAccountRow<AccountCommandRow>(CONVERT_COMMANDS_KEY, boundKey, true);
+    const commands = row?.commands ?? {};
     const byClaim = new Map<string, LegacyConversion>();
     for (const [intent, key] of Object.entries(commands)) {
       if (hasExternalTrialPaymentRecord(boundKey, key)) continue;
@@ -1271,7 +1290,8 @@ export const useFreeTrial = defineStore("freeTrial", () => {
         throw new Error("TRIAL_CONVERSION_INTENT_INVALID");
       }
       const [claimNo, productNo, amount, quoteVersion] = original;
-      byClaim.set(claimNo, { claimNo, productNo, intent, key, amount, quoteVersion: quoteVersion ?? null });
+      byClaim.set(claimNo, { claimNo, productNo, intent, key, amount, quoteVersion: quoteVersion ?? null,
+        belowCent: row?.payloads?.[intent] === LEGACY_CONVERSION_BELOW_CENT });
     }
     return [...byClaim.values()];
   }
@@ -1280,7 +1300,7 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   function pendingConversion(productNo: string) {
     const submission = legacyConversion.value;
     return submission?.productNo === productNo
-      ? { key: submission.key, amount: submission.amount, quoteVersion: submission.quoteVersion } : null;
+      ? { key: submission.key, amount: submission.amount, quoteVersion: submission.quoteVersion, belowCent: submission.belowCent } : null;
   }
 
   function releaseLegacyConversion(submission: LegacyConversion): boolean {

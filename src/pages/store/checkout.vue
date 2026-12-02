@@ -452,7 +452,7 @@ import { postMoneyBill, postReceiptOnce, postReceiptOnly, reportStuckFunds, type
 import { useVoucher } from "@/store/voucher";
 import { useTradeinSheet } from "@/store/tradein-sheet";
 import type { PurchaseEligibilitySnapshot } from "@/api/purchase-eligibility-api";
-import { trialReservesSlotNow, useFreeTrial } from "@/store/free-trial";
+import { isLegacyTrialEligibilityRefusal, trialReservesSlotNow, useFreeTrial } from "@/store/free-trial";
 import { useTrialCheckout } from "@/store/trial-checkout";
 import { trialOrderResultKey, trialRefusalResultKey, useTrialPurchaseResult } from "@/store/trial-purchase-result";
 import { trialOptionReadFailed, useTrialPurchaseOptions } from "@/store/trial-purchase-options";
@@ -2602,8 +2602,17 @@ const trialPrincipalFromLastRead = computed(() => trialOriginal.value?.kind === 
 const shownConfirmationTotal = computed(() => trialOriginal.value?.kind === "EXTERNAL" ? originalTrialPrincipal.value?.amount ?? null
   : legacyTrialResume.value?.amount ?? trialOriginal.value?.confirmedAmountUSD
     ?? (trialUnavailablePrice.value ? retainedTrialReviewQuote.value?.amountUSD ?? null : voucherAmountUnknown.value ? null : confirmationTotal.value));
-const shownTrialDueBelowCent = computed(() => !trialOriginal.value && !legacyTrialResume.value
-  && trialDueBelowCent(exactTrialDue.value ?? retainedTrialReviewQuote.value?.amountUSD));
+const shownTrialDueBelowCent = computed(() => {
+  const original = trialOriginal.value;
+  if (original?.kind === "EXTERNAL") return false;
+  const legacy = legacyTrialResume.value;
+  if (legacy) return legacy.belowCent;
+  if (original?.kind === "BALANCE") {
+    const outcome = activeTrialOutcome.value;
+    return !!outcome && "submission" in outcome && outcome.submission.belowCent === true;
+  }
+  return trialDueBelowCent(exactTrialDue.value ?? retainedTrialReviewQuote.value?.amountUSD);
+});
 const shownTrialDiscounts = computed(() => {
   const frozen = originalTrialBreakdown.value;
   if (frozen) return trialDiscountDisplay(frozen);
@@ -2766,7 +2775,7 @@ async function submitReview() {
     const current = () => isCurrentCheckoutRoute(scope) && legacyTrialResume.value?.key === original.key;
     confirming = paymentFlowBusy.value = true;
     try {
-      const result = await executePaymentWithPassword({ amount, currency: "USDT", summary: product.value.name, canAccess },
+      const result = await executePaymentWithPassword({ amount, currency: "USDT", summary: product.value.name, canAccess, belowCent: original.belowCent },
         authorization => canAccess().status === "ready" ? convertLegacyTrial(scope, amount, original.quoteVersion, authorization) : Promise.resolve(null), current);
       if (result?.ok && result.orderNo) await openTrialOrder(result.orderNo, scope);
     } finally {
@@ -2910,14 +2919,14 @@ async function openTrialOrder(orderNo: string, scope: CheckoutRouteScope, replay
 }
 
 async function convertLegacyTrial(scope: CheckoutRouteScope, amount: number, quoteVersion: string | null,
-  authorization?: Parameters<typeof freeTrial.convert>[3]) {
+  authorization?: Parameters<typeof freeTrial.convert>[3], belowCent?: boolean) {
   let key: string | undefined;
   try {
     return await freeTrial.convert(scope.productNo, amount, quoteVersion, authorization, submission => {
       if (!isCurrentCheckoutRoute(scope)) return;
       key = submission.key;
       legacyTrialResultOwner.value = { scope, claimNo: submission.claimNo, key };
-    });
+    }, belowCent);
   } finally {
     if (key && legacyTrialResultOwner.value?.key === key && freeTrial.pendingConversion(scope.productNo)?.key !== key
         && freeTrial.confirmedLegacyConversion?.key !== key && freeTrial.deniedLegacyConversion?.key !== key)
@@ -3071,6 +3080,7 @@ async function submitMultiTrialReview() {
       const canAccess = () => trialWalletAccess(submission.confirmedAmountUSD,
         () => trialPaymentAccess(scope, submission.claimNo, false));
       await executePaymentWithPassword({ amount: submission.confirmedAmountUSD, currency: "USDT", canAccess,
+        belowCent: submission.belowCent,
         summary: productDisplayName(submission.device.productNo, t.value.headerTitles.storeProduct, submission.device.productName) },
         authorization => canAccess().status === "ready" ? trialCheckout.submit(submission, authorization) : Promise.resolve(),
         () => routeCurrent() && activeTrialOutcome.value?.status === "resumable"
@@ -3109,15 +3119,15 @@ async function submitMultiTrialReview() {
           || Number(formatPlainAmount(latest.amountUSD)) > confirmedAmountUSD) return { status: "changed" };
       return paymentAccessReady;
     };
+    const password = { ...trialPasswordContext(confirmedAmountUSD, productName), canAccess: canPayWallet };
     const wallet = async (authorization: Parameters<typeof trialCheckout.submit>[1]) => {
       if (canPayWallet().status !== "ready" || (trialBalanceShortfallUSD.value ?? 0) > 0) return;
       trialQuoteChange.value = null;
       await trialCheckout.submit({
         claimNo, device: { productNo, productName, imageUrl, productType },
-        confirmedAmountUSD, quoteVersion: shown.quoteVersion,
+        confirmedAmountUSD, quoteVersion: shown.quoteVersion, belowCent: password.belowCent,
       }, authorization);
     };
-    const password = { ...trialPasswordContext(confirmedAmountUSD, productName), canAccess: canPayWallet };
     if (walletOnly) {
       await executePaymentWithPassword(password, wallet, current);
     } else {
@@ -3308,12 +3318,12 @@ async function onConfirmPay() {
             confirmLabel: copy.resume, cancelLabel: t.value.store.coCancel, icon: "warn", owner: dialogOwner });
           if (!accepted || !isCurrentCheckoutRoute(confirmationScope)) { confirming = false; return; }
         }
-        const password = { ...(replay ? { amount: originalAmount, currency: "USDT", summary: p.name }
+        const password = { ...(replay ? { amount: originalAmount, currency: "USDT", summary: p.name, belowCent: replay.belowCent }
           : trialPasswordContext(originalAmount, p.name)), canAccess: canPayWallet };
         const authorized = await executeSelectedPurchase(password,
           async authorization=>{
             if (!paymentCurrent() || canPayWallet().status !== "ready") return null;
-            return convertLegacyTrial(confirmationScope, originalAmount, originalVersion, authorization);
+            return convertLegacyTrial(confirmationScope, originalAmount, originalVersion, authorization, password.belowCent);
           },
           paymentCurrent,
           {kind:'TRIAL_CONVERT',claimNo: claimNo ?? undefined,canAccess: legacyAccess, onReadDenied: rememberCheckoutTrialDenial,payload:{productNo:p.id,expectedAmountUsdt:originalAmount,quoteVersion:originalVersion},
@@ -3341,6 +3351,10 @@ async function onConfirmPay() {
       confirming = false;
       if (!conversion.ok || !conversion.orderNo) {
         if (conversion.reason === "refusal-readback") return;
+        if (conversion.eligibilityRefusal) {
+          leaveTrialReview(trialRefusalCopy(conversion.eligibilityRefusal, locale.code));
+          return;
+        }
         if (conversion.reason === "insufficient-funds") {
           if (!replay && trialWalletOnly.value) {
             trialServerShortfall.value = true;
@@ -4792,7 +4806,9 @@ watch(() => freeTrial.deniedLegacyConversion, result => {
   const owned = ownsLegacyTrialResult(result);
   if (!owned && (legacyTrialResultOwner.value || !trialRoute.value || freeTrial.displayState?.claimNo !== result.claimNo)) return;
   const key = trialRefusalResultKey(result.claimNo, result.key);
-  if (trialResults.consume(key, true)) toast.warn(trialRefusalCopy(result.reason, locale.code));
+  const message = trialRefusalCopy(result.reason, locale.code);
+  if (owned && isLegacyTrialEligibilityRefusal(result.reason)) leaveTrialReview(message, key);
+  else if (trialResults.consume(key, true)) toast.warn(message);
   if (owned) legacyTrialResultOwner.value = null;
 });
 watch(() => trialCheckout.outcome, state => {
