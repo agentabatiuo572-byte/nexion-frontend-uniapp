@@ -68,11 +68,10 @@
         <text v-if="bankAction.note" id="topup-bank-note" class="nx-tray-note" role="status">{{ bankAction.note }}</text>
         <NxButton v-if="bankSecondary" :class="['topup-sticky__btn', bankSecondary.className]" variant="secondary" :label="bankSecondary.label" @click="bankSecondary.run()" />
         <!-- A grey action's screen-reader description is its reason above it, then the pane's result when it names one (03 §3.1). -->
-        <NxButton :class="['topup-sticky__btn', bankAction.className]" variant="primary" :label="bankAction.label" :disabled="!bankAction.enabled"
+        <NxButton :class="['topup-sticky__btn', bankAction.className]" variant="primary" :label="bankAction.label" :disabled="!bankAction.enabled" :busy="bankAction.busy"
           :aria-describedby="bankAction.enabled ? undefined : [bankAction.note ? 'topup-bank-note' : '', bankAction.describedBy ?? ''].filter(Boolean).join(' ') || undefined"
           @click="bankAction.run()">
           <view class="topup-sticky__label">
-            <view v-if="bankAction.busy" class="topup-sticky__spin" />
             <text>{{ bankAction.label }}</text>
             <svg v-if="bankAction.external" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9" /></svg>
           </view>
@@ -330,7 +329,6 @@ watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
 .topup-sticky--note { flex-direction: column; align-items: stretch; }
 .topup-order-clear { height: calc(var(--nx-tray-clearance) + 40px); }
 .topup-sticky__label { display: inline-flex; align-items: center; gap: 8px; }
-.topup-sticky__spin { width: 16px; height: 16px; flex: none; box-sizing: border-box; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: spin 1s linear infinite; }
 /* 充值首页 (boards 01, 02): 区块标题 then two equal solid channel cards (01 §1.1.2 纯色; 04.0 two items: two equal columns). */
 .topup-home { padding: 0 16px; }
 .topup-sec { display: block; margin: 4px 0 12px; color: var(--v5-ink); font: var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); }
@@ -353,5 +351,4 @@ watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
 .topup-chan--one .topup-chan__body { margin-top: 0; }
 .topup-chan--one .topup-chan__tags { margin-top: 0; padding-top: 8px; }
 .topup-chan--one .topup-chan__chev, .topup-chan--one .topup-chan__c > .nx-native-svg { position: static; flex: none; }
-@media (prefers-reduced-motion: reduce) { .topup-sticky__spin { animation-duration: 2s; } }
 </style>
