@@ -15,10 +15,14 @@
       <SubPageHeader back="/pages/me/wallet-exchange" />
       <!-- A failed capability read leaves the guide with nothing to show: the shared whole-page result, as on every other guide. -->
       <EmptyState v-if="capsFailed && exchangeAvailable === null" kind="recoverable-error" page :title="t.howPublished.unavailableTitle" :cta-label="t.ui.reload" :cta-busy="exchangeLoading" @cta="loadExchangeCaps" />
-      <view v-else class="mx-4" role="status" aria-live="polite" style="padding: 24px 2px; color: var(--v5-ink-2)">
-        <text class="block" style="font-size: var(--ui-type-card-title); font-weight: var(--ui-type-card-title-weight)">{{ exchangeAvailable === false ? w.pausedTitle : t.howPublished.loading }}</text>
-        <text v-if="exchangeAvailable === false" class="block" style="margin-top: 8px; font-size: var(--ui-type-list-subtitle); line-height: 1.6">{{ w.pausedBody }}</text>
-        <view v-if="exchangeAvailable === false" role="button" tabindex="0" style="margin-top: 16px; color: var(--v5-brand)" @click="goBack"  @keydown.enter.prevent="goBack" @keydown.space.prevent="goBack"><text>{{ w.ctaBack }}</text></view>
+      <!-- One live region from loading to the result, so a confirmed pause is read out. A pause is a whole-page unavailable
+           result (03 §3.4 无权限／不可用) whose way on is a return: neutral glass L at full width (03 §3.1), 48px, keyboard
+           and focus from the shared NxButton. The header back stays. -->
+      <view v-else class="exchange-how-state" role="status" aria-live="polite">
+        <EmptyState v-if="exchangeAvailable === false" kind="locked-or-no-permission" page :title="w.pausedTitle" :desc="w.pausedBody" :cta-label="w.ctaBack" cta-size="large" @cta="goBack" />
+        <view v-else class="mx-4" style="padding: 24px 2px; color: var(--v5-ink-2)">
+          <text class="block" style="font-size: var(--ui-type-card-title); font-weight: var(--ui-type-card-title-weight)">{{ t.howPublished.loading }}</text>
+        </view>
       </view>
     </view>
     <view v-if="!remoteApiEnabled" style="padding-bottom: 32px">
