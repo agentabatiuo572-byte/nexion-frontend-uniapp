@@ -197,7 +197,7 @@ export const vi: Messages = {
   },
   privacy: {
     "title": "Chính sách quyền riêng tư",
-    "unavailable": "Chính sách quyền riêng tư tạm thời chưa khả dụng. Vui lòng thử lại sau.",
+    "unavailable": "Chính sách quyền riêng tư tạm thời chưa khả dụng",
     "version": "Phiên bản",
     "back": "Quay lại"
   },
@@ -3974,7 +3974,7 @@ timeHoursAgo: "{n} giờ",
     linkUnavailable: "Liên kết hiện không khả dụng",
     errorUnavailable: "Công bố tạm thời không khả dụng. Vui lòng thử lại sau.",
     nexNarrativeLoading: "Đang tải thông tin UVT…",
-    nexNarrativeError: "Thông tin UVT tạm thời chưa khả dụng. Vui lòng thử lại sau.",
+    nexNarrativeError: "Thông tin UVT tạm thời chưa khả dụng",
     nexNarrativeUnavailable: "Chưa có thông tin UVT",
   },
 

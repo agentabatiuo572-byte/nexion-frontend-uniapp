@@ -27,7 +27,6 @@
         class="nx-device-detail__error mx-4"
         kind="recoverable-error" page
         :title="t.empty.errorTitle"
-        :desc="t.empty.errorDesc"
         :cta-label="t.ui.reload"
         emphasis
         @cta="retryFleet"
@@ -39,7 +38,6 @@
         class="nx-device-detail__empty mx-4"
         kind="recoverable-error" page
         :title="t.earn.deviceNotFound"
-        :desc="t.empty.errorDesc"
       />
       <!-- back 按钮独立保留:走查脚本 r7-device-detail-runtime.mjs 按 .nx-device-detail__back 定位它 -->
       <view

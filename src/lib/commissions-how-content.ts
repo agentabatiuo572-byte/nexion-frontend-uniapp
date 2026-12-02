@@ -23,7 +23,7 @@ const COPY = {
   zh: {
     purchaseRankRate: "按算奖励时你的等级",
     purchaseBudget: "好友购买奖励比例", purchaseReplacement: "奖励中的 UVT 部分已包含该笔购买的额外 UVT 奖励，不重复发放", purchaseOriginal: "好友购买和团队购买奖励按当前规则发放", networkPurchase: "团队购买奖励含额外 UVT 奖励，以实际发放为准", deviceScope: "好友设备收益奖励只发给邀请人，由平台额外发放，不影响好友自己的收益", deviceScopeL2: "好友和好友的好友的设备收益奖励由平台额外发放，不影响他们自己的收益",
-    loading: "正在加载说明…", unavailable: "说明暂时无法加载，请重新加载。", missing: "规则暂时无法加载", none: "暂无可展示的奖励", retry: "重新加载",
+    loading: "正在加载说明…", unavailable: "说明暂时无法加载", missing: "规则暂时无法加载", none: "暂无可展示的奖励", retry: "重新加载",
     days: "天", settlementPeriod: "发放周期", minRank: "参与起点",
     daily: "每日", weekly: "每周", monthly: "每月", paused: "已暂停", unpaused: "正常发放",
     hold: "团队激励池暂未开放发放", unsupported: "暂未开放", supported: "以实际发放为准",
@@ -35,7 +35,7 @@ const COPY = {
   en: {
     purchaseRankRate: "Based on your rank when the reward is calculated",
     purchaseBudget: "Friend purchase reward rate", purchaseReplacement: "The UVT share already includes this purchase's extra UVT reward; it isn't paid twice", purchaseOriginal: "Friend and team purchase rewards are paid under the current rules", networkPurchase: "Team purchase rewards include extra UVT and are subject to actual payout", deviceScope: "Friend device earnings rewards go only to the inviter, are paid extra by the platform, and don't reduce your friends' earnings", deviceScopeL2: "Device earnings rewards from your friends and their friends are paid extra by the platform and don't reduce their earnings",
-    loading: "Loading…", unavailable: "This guide couldn't load. Please reload.", missing: "Rules couldn't load", none: "No rewards to display", retry: "Reload",
+    loading: "Loading…", unavailable: "This guide couldn't load", missing: "Rules couldn't load", none: "No rewards to display", retry: "Reload",
     days: "days", settlementPeriod: "Payout period", minRank: "entry rank",
     daily: "daily", weekly: "weekly", monthly: "monthly", paused: "paused", unpaused: "paying normally",
     hold: "Team incentive pool payouts aren't open yet", unsupported: "Not open yet", supported: "Subject to actual payout",
@@ -47,7 +47,7 @@ const COPY = {
   vi: {
     purchaseRankRate: "Theo hạng của bạn khi tính thưởng",
     purchaseBudget: "Tỷ lệ thưởng bạn bè mua hàng", purchaseReplacement: "Phần UVT đã bao gồm thưởng UVT bổ sung của giao dịch mua này và không được chi trả hai lần", purchaseOriginal: "Thưởng mua hàng của bạn bè và của nhóm được chi trả theo quy tắc hiện hành", networkPurchase: "Thưởng mua hàng của nhóm bao gồm UVT bổ sung, theo kết quả chi trả thực tế", deviceScope: "Thưởng thu nhập thiết bị của bạn bè chỉ dành cho người mời, do nền tảng chi trả thêm và không làm giảm thu nhập của bạn bè", deviceScopeL2: "Thưởng thu nhập thiết bị của bạn bè và bạn của bạn bè do nền tảng chi trả thêm và không làm giảm thu nhập của họ",
-    loading: "Đang tải…", unavailable: "Chưa tải được hướng dẫn. Vui lòng tải lại.", missing: "Chưa tải được quy tắc", none: "Chưa có phần thưởng để hiển thị", retry: "Tải lại",
+    loading: "Đang tải…", unavailable: "Chưa tải được hướng dẫn", missing: "Chưa tải được quy tắc", none: "Chưa có phần thưởng để hiển thị", retry: "Tải lại",
     days: "ngày", settlementPeriod: "Kỳ chi trả", minRank: "hạng tham gia",
     daily: "hằng ngày", weekly: "hằng tuần", monthly: "hằng tháng", paused: "đã tạm dừng", unpaused: "chi trả bình thường",
     hold: "Quỹ thưởng nhóm chưa mở chi trả", unsupported: "Chưa mở", supported: "Theo kết quả chi trả thực tế",
@@ -59,7 +59,7 @@ const COPY = {
   id: {
     purchaseRankRate: "Sesuai peringkat Anda saat hadiah dihitung",
     purchaseBudget: "Persentase hadiah pembelian teman", purchaseReplacement: "Porsi UVT sudah termasuk hadiah UVT ekstra dari pembelian ini; tidak dibayarkan dua kali", purchaseOriginal: "Hadiah pembelian teman dan tim dibayarkan sesuai aturan saat ini", networkPurchase: "Hadiah pembelian tim termasuk UVT ekstra dan mengikuti pembayaran aktual", deviceScope: "Hadiah pendapatan perangkat teman hanya untuk pengundang, dibayarkan ekstra oleh platform, dan tidak mengurangi pendapatan teman Anda", deviceScopeL2: "Hadiah pendapatan perangkat teman dan teman mereka dibayarkan ekstra oleh platform dan tidak mengurangi pendapatan mereka",
-    loading: "Memuat…", unavailable: "Panduan ini gagal dimuat. Muat ulang.", missing: "Aturan gagal dimuat", none: "Belum ada hadiah untuk ditampilkan", retry: "Muat ulang",
+    loading: "Memuat…", unavailable: "Panduan ini gagal dimuat", missing: "Aturan gagal dimuat", none: "Belum ada hadiah untuk ditampilkan", retry: "Muat ulang",
     days: "hari", settlementPeriod: "Periode pembayaran", minRank: "peringkat awal",
     daily: "harian", weekly: "mingguan", monthly: "bulanan", paused: "dijeda", unpaused: "dibayarkan seperti biasa",
     hold: "Pembayaran pool insentif tim belum dibuka", unsupported: "Belum dibuka", supported: "Mengikuti pembayaran aktual",
@@ -71,7 +71,7 @@ const COPY = {
   ms: {
     purchaseRankRate: "Mengikut pangkat anda semasa ganjaran dikira",
     purchaseBudget: "Kadar ganjaran pembelian rakan", purchaseReplacement: "Bahagian UVT sudah termasuk ganjaran UVT tambahan bagi pembelian ini; ia tidak dibayar dua kali", purchaseOriginal: "Ganjaran pembelian rakan dan pasukan dibayar mengikut peraturan semasa", networkPurchase: "Ganjaran pembelian pasukan termasuk UVT tambahan dan tertakluk kepada pembayaran sebenar", deviceScope: "Ganjaran pendapatan peranti rakan hanya untuk penjemput, dibayar tambahan oleh platform, dan tidak mengurangkan pendapatan rakan anda", deviceScopeL2: "Ganjaran pendapatan peranti rakan dan rakan mereka dibayar tambahan oleh platform dan tidak mengurangkan pendapatan mereka",
-    loading: "Memuatkan…", unavailable: "Panduan ini gagal dimuatkan. Sila muat semula.", missing: "Peraturan gagal dimuatkan", none: "Tiada ganjaran untuk dipaparkan", retry: "Muat semula",
+    loading: "Memuatkan…", unavailable: "Panduan ini gagal dimuatkan", missing: "Peraturan gagal dimuatkan", none: "Tiada ganjaran untuk dipaparkan", retry: "Muat semula",
     days: "hari", settlementPeriod: "Tempoh bayaran", minRank: "pangkat permulaan",
     daily: "harian", weekly: "mingguan", monthly: "bulanan", paused: "dijeda", unpaused: "dibayar seperti biasa",
     hold: "Bayaran dana insentif pasukan belum dibuka", unsupported: "Belum dibuka", supported: "Tertakluk kepada bayaran sebenar",
@@ -83,7 +83,7 @@ const COPY = {
   fil: {
     purchaseRankRate: "Ayon sa rank mo kapag kinakalkula ang reward",
     purchaseBudget: "Rate ng reward sa pagbili ng kaibigan", purchaseReplacement: "Kasama na sa UVT na bahagi ang dagdag na reward na UVT ng pagbiling ito; hindi ito ibibigay nang dalawang beses", purchaseOriginal: "Ibinibigay ang reward sa pagbili ng kaibigan at ng team ayon sa kasalukuyang patakaran", networkPurchase: "May dagdag na UVT ang reward sa pagbili ng team at batay sa aktuwal na payout", deviceScope: "Sa nag-imbita lang ibinibigay ang reward sa kita ng device ng kaibigan, dagdag ito mula sa platform, at hindi nito binabawasan ang kita ng mga kaibigan mo", deviceScopeL2: "Dagdag mula sa platform ang reward sa kita ng device ng mga kaibigan mo at ng kaibigan nila, at hindi nito binabawasan ang kita nila",
-    loading: "Naglo-load…", unavailable: "Hindi ma-load ang gabay. I-reload.", missing: "Hindi ma-load ang patakaran", none: "Walang reward na maipapakita", retry: "I-reload",
+    loading: "Naglo-load…", unavailable: "Hindi ma-load ang gabay", missing: "Hindi ma-load ang patakaran", none: "Walang reward na maipapakita", retry: "I-reload",
     days: "araw", settlementPeriod: "Panahon ng payout", minRank: "simulang rank",
     daily: "araw-araw", weekly: "lingguhan", monthly: "buwanan", paused: "naka-pause", unpaused: "normal ang payout",
     hold: "Hindi pa bukas ang payout ng incentive pool ng team", unsupported: "Hindi pa bukas", supported: "Batay sa aktuwal na payout",
@@ -95,7 +95,7 @@ const COPY = {
   ru: {
     purchaseRankRate: "По вашему рангу на момент расчёта награды",
     purchaseBudget: "Ставка награды за покупки друзей", purchaseReplacement: "Доля UVT уже включает доп. награду UVT за эту покупку; дважды она не выплачивается", purchaseOriginal: "Награды за покупки друзей и команды выплачиваются по текущим правилам", networkPurchase: "Награды за покупки команды включают доп. UVT, по фактической выплате", deviceScope: "Награду за доход устройств друзей получает только пригласивший; её дополнительно выплачивает платформа, доход друзей не уменьшается", deviceScopeL2: "Награду за доход устройств друзей и их друзей дополнительно выплачивает платформа, их доход не уменьшается",
-    loading: "Загрузка…", unavailable: "Не удалось загрузить описание. Обновите страницу.", missing: "Правила не загрузились", none: "Наград для показа нет", retry: "Обновить",
+    loading: "Загрузка…", unavailable: "Не удалось загрузить описание", missing: "Правила не загрузились", none: "Наград для показа нет", retry: "Обновить",
     days: "дн.", settlementPeriod: "Период выплат", minRank: "Участие с",
     daily: "ежедневно", weekly: "еженедельно", monthly: "ежемесячно", paused: "на паузе", unpaused: "выплачивается",
     hold: "Выплаты из пула наград команды пока не открыты", unsupported: "Пока закрыто", supported: "По фактической выплате",
@@ -107,7 +107,7 @@ const COPY = {
   kk: {
     purchaseRankRate: "Сыйақы есептелген кездегі дәрежеңіз бойынша",
     purchaseBudget: "Дос сатып алғандағы сыйақы мөлшерлемесі", purchaseReplacement: "Сыйақының UVT бөлігіне осы сатып алудың қосымша UVT сыйақысы кірген; ол екі рет төленбейді", purchaseOriginal: "Достар мен команда мүшелерінің сатып алулары үшін сыйақылар ағымдағы ережелер бойынша төленеді", networkPurchase: "Команданың сатып алулары үшін сыйақыға қосымша UVT кіреді, нақты төленген сома негізге алынады", deviceScope: "Достың құрылғы табысына берілетін сыйақы тек шақырушыға төленеді, оны платформа қосымша төлейді және достарыңыздың табысы азаймайды", deviceScopeL2: "Достарыңыз бен олардың достарының құрылғы табысына берілетін сыйақыны платформа қосымша төлейді, олардың табысы азаймайды",
-    loading: "Жүктелуде…", unavailable: "Бұл нұсқаулық жүктелмеді. Қайта жүктеңіз.", missing: "Ережелер жүктелмеді", none: "Көрсететін сыйақы жоқ", retry: "Жаңарту",
+    loading: "Жүктелуде…", unavailable: "Бұл нұсқаулық жүктелмеді", missing: "Ережелер жүктелмеді", none: "Көрсететін сыйақы жоқ", retry: "Жаңарту",
     days: "күн", settlementPeriod: "Төлем кезеңі", minRank: "бастапқы дәреже",
     daily: "күн сайын", weekly: "апта сайын", monthly: "ай сайын", paused: "тоқтатылды", unpaused: "қалыпты төленуде",
     hold: "Ынталандыру қорынан төлем әлі ашылмаған", unsupported: "Әлі ашылмаған", supported: "Нақты төлем негізге алынады",
@@ -119,7 +119,7 @@ const COPY = {
   uz: {
     purchaseRankRate: "Mukofot hisoblanayotgandagi darajangiz boʻyicha",
     purchaseBudget: "Doʻst xaridi mukofoti koʻrsatkichi", purchaseReplacement: "UVT ulushiga shu xarid uchun qoʻshimcha UVT mukofoti kiritilgan; u ikki marta toʻlanmaydi", purchaseOriginal: "Doʻst va jamoa xaridi mukofotlari amaldagi qoidalar boʻyicha toʻlanadi", networkPurchase: "Jamoa xaridi mukofotlariga qoʻshimcha UVT kiradi, yakuniy summa haqiqiy toʻlov boʻyicha", deviceScope: "Doʻstlar qurilmalari daromadi mukofoti faqat taklif qilgan foydalanuvchiga beriladi, platforma tomonidan qoʻshimcha toʻlanadi va doʻstlaringiz daromadini kamaytirmaydi", deviceScopeL2: "Doʻstlaringiz va ularning doʻstlari qurilmalari daromadi mukofotini platforma qoʻshimcha toʻlaydi, ularning daromadi kamaymaydi",
-    loading: "Yuklanmoqda…", unavailable: "Qoʻllanmani yuklab boʻlmadi. Qayta yuklang.", missing: "Qoidalar yuklanmadi", none: "Koʻrsatiladigan mukofot yoʻq", retry: "Yangilash",
+    loading: "Yuklanmoqda…", unavailable: "Qoʻllanmani yuklab boʻlmadi", missing: "Qoidalar yuklanmadi", none: "Koʻrsatiladigan mukofot yoʻq", retry: "Yangilash",
     days: "kun", settlementPeriod: "Toʻlov davri", minRank: "boshlash darajasi",
     daily: "har kuni", weekly: "har hafta", monthly: "har oy", paused: "toʻxtatilgan", unpaused: "odatdagidek toʻlanmoqda",
     hold: "Jamoa ragʻbat fondi toʻlovlari hali ochilmagan", unsupported: "Hali ochilmagan", supported: "Haqiqiy toʻlov boʻyicha",

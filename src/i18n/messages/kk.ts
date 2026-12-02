@@ -575,7 +575,7 @@ export const kk: Messages = {
   },
   privacy: {
     title: "Құпиялылық саясаты",
-    unavailable: "Құпиялылық саясаты уақытша қолжетімсіз. Кейінірек қайталап көріңіз.",
+    unavailable: "Құпиялылық саясаты уақытша қолжетімсіз",
     version: "Нұсқа",
     back: "Артқа",
   },
@@ -4411,7 +4411,7 @@ export const kk: Messages = {
     linkUnavailable: "Сілтеме уақытша қолжетімсіз",
     errorUnavailable: "Ашық ақпарат қолжетімсіз. Кейінірек қайталап көріңіз.",
     nexNarrativeLoading: "UVT ақпараты жүктелуде…",
-    nexNarrativeError: "UVT ақпараты қолжетімсіз. Кейінірек қайталап көріңіз.",
+    nexNarrativeError: "UVT ақпараты қолжетімсіз",
     nexNarrativeUnavailable: "UVT ақпараты жоқ",
   },
   genesisEligibility: {

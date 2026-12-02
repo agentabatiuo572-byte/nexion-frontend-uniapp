@@ -575,7 +575,7 @@ export const ms: Messages = {
   },
   privacy: {
     title: "Dasar Privasi",
-    unavailable: "Dasar privasi tidak tersedia buat sementara. Sila cuba lagi nanti.",
+    unavailable: "Dasar privasi tidak tersedia buat sementara",
     version: "Versi",
     back: "Kembali",
   },
@@ -4411,7 +4411,7 @@ export const ms: Messages = {
     linkUnavailable: "Pautan tidak tersedia",
     errorUnavailable: "Pendedahan tidak tersedia. Sila cuba lagi nanti.",
     nexNarrativeLoading: "Memuatkan maklumat UVT…",
-    nexNarrativeError: "Maklumat UVT tidak tersedia. Sila cuba lagi nanti.",
+    nexNarrativeError: "Maklumat UVT tidak tersedia",
     nexNarrativeUnavailable: "Tiada maklumat UVT",
   },
   genesisEligibility: {

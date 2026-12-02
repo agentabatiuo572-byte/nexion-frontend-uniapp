@@ -197,7 +197,7 @@ export const zh: Messages = {
   },
   privacy: {
     "title": "隐私政策",
-    "unavailable": "隐私政策暂不可用，请稍后重试。",
+    "unavailable": "隐私政策暂不可用",
     "version": "版本",
     "back": "返回"
   },
@@ -3987,7 +3987,7 @@ timeHoursAgo: "{n}小时前",
     linkUnavailable: "链接暂不可用",
     errorUnavailable: "公开披露暂不可用，请稍后重试。",
     nexNarrativeLoading: "正在加载 UVT 说明…",
-    nexNarrativeError: "UVT 说明暂不可用，请稍后重试。",
+    nexNarrativeError: "UVT 说明暂不可用",
     nexNarrativeUnavailable: "暂无 UVT 说明",
   },
 

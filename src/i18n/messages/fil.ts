@@ -575,7 +575,7 @@ export const fil: Messages = {
   },
   privacy: {
     title: "Patakaran sa privacy",
-    unavailable: "Pansamantalang hindi available ang patakaran sa privacy. Subukan ulit mamaya.",
+    unavailable: "Pansamantalang hindi available ang patakaran sa privacy",
     version: "Bersyon",
     back: "Bumalik",
   },
@@ -4411,7 +4411,7 @@ export const fil: Messages = {
     linkUnavailable: "Hindi available ang link ngayon",
     errorUnavailable: "Hindi available ang disclosure. Subukan ulit mamaya.",
     nexNarrativeLoading: "Nilo-load ang info ng UVT…",
-    nexNarrativeError: "Hindi available ang impormasyon ng UVT. Subukan ulit mamaya.",
+    nexNarrativeError: "Hindi available ang impormasyon ng UVT",
     nexNarrativeUnavailable: "Walang impormasyon ng UVT",
   },
   genesisEligibility: {
