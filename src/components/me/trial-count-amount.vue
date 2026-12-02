@@ -23,6 +23,6 @@ export default countUpView;
 <style scoped>
 .trial-earned__value { font:600 44px/50px var(--font-amount);font-variant-numeric:tabular-nums;letter-spacing:-0.024em;white-space:nowrap; }
 .trial-dim { color:var(--v5-ink-3); }
-.trial-total__value { color:var(--v5-brand);font:600 32px/38px var(--font-amount);font-variant-numeric:tabular-nums;letter-spacing:-0.02em;white-space:nowrap; }
+.trial-total__value { color:var(--v5-brand);font:500 32px/38px var(--font-amount);font-variant-numeric:tabular-nums;letter-spacing:-0.02em;white-space:nowrap; }
 .trial-total__dec { opacity:.72; }
 </style>
