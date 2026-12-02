@@ -41,13 +41,13 @@
           </HowSection>
         </template>
 
-        <HowSection v-if="channelIntro || channels.length" anchor="channels" :title="channelIntro?.title" :lead="channels.length ? channelIntro?.body : undefined" :body="channels.length ? undefined : channelIntro?.body" :list="!!channels.length">
+        <HowSection v-if="channelSection" :anchor="channelSection.id" :title="channelSection.title" :lead="channels.length ? channelIntro?.body : undefined" :body="channels.length ? undefined : channelIntro?.body" :list="!!channels.length">
           <HowItem v-for="(item, index) in channels" :key="item.id" :n="index + 1" :title="item.title" :body="item.body" />
         </HowSection>
 
         <TeamRuleDocument v-if="additionalBlocks.length" :blocks="additionalBlocks" />
 
-        <HowSection v-if="lifecycle || statuses.length || coolingNote" anchor="lifecycle" :title="lifecycle?.title" :lead="hasStatuses ? lifecycle?.body : undefined" :body="hasStatuses ? undefined : lifecycle?.body" :list="hasStatuses">
+        <HowSection v-if="lifecycleSection" :anchor="lifecycleSection.id" :title="lifecycleSection.title" :lead="hasStatuses ? lifecycle?.body : undefined" :body="hasStatuses ? undefined : lifecycle?.body" :list="hasStatuses">
           <view v-if="statuses.length" class="commission-guide-statuses">
             <template v-for="(status, index) in statuses" :key="status.id">
               <view class="commission-guide-status__tag" :class="{ 'commission-guide-status--next': index > 0 }"><NxTag :tone="status.tone">{{ status.title }}</NxTag></view>
@@ -57,7 +57,7 @@
           <HowNote v-if="coolingNote" tone="note" :title="coolingNote.title" :body="coolingNote.body" />
         </HowSection>
 
-        <HowSection v-if="example || exampleBase || exampleRows.length || exampleTotal || exampleNote" anchor="example" :title="example?.title" :lead="example?.body">
+        <HowSection v-if="exampleSection" :anchor="exampleSection.id" :title="exampleSection.title" :lead="example?.body">
           <view class="commission-guide-example">
             <view v-if="exampleBase" class="commission-guide-example__base">
               <view class="commission-guide-example__row"><text class="commission-guide-example__label">{{ exampleBase.title }}</text><text v-if="exampleBase.amount" class="commission-guide-example__base-value">{{ exampleBase.amount }}</text></view>
@@ -75,7 +75,7 @@
           </view>
         </HowSection>
 
-        <HowSection v-if="faq || faqs.length" anchor="faq" :title="faq?.title" :body="faqs.length ? undefined : faq?.body" :list="!!faqs.length">
+        <HowSection v-if="faqSection" :anchor="faqSection.id" :title="faqSection.title" :body="faqs.length ? undefined : faq?.body" :list="!!faqs.length">
           <HowFaqRow v-for="item in faqs" :key="item.id" :q="item.title" :a="item.body" :initial-open="item.id === 'faq-order'" />
         </HowSection>
 
@@ -243,20 +243,6 @@ const deviceLead = computed(() => devicePaused.value ? t.value.directReferral.di
   : publishedDevice.value?.body ?? (deviceL2On.value ? rankCopy.value.f1DevLead : guideCopy.value.deviceBody));
 const deviceItemOffset = computed(() => publishedDevice.value?.items?.length ?? 0);
 
-function directoryEntry(block: HowContentBlock | undefined, id?: string, title?: string) {
-  if (block) return block.kind === "callout" ? [] : [{ id: block.id, title: block.title }];
-  return id && title ? [{ id, title }] : [];
-}
-// The directory follows the rendered anchors, with at most six entries (design system 04.7).
-const directory = computed(() => [
-  ...directoryEntry(overview.value),
-  ...directoryEntry(publishedPurchase.value[0], "friend-purchase", policy.value ? rankCopy.value.f1Sec : undefined),
-  ...directoryEntry(publishedRates.value, "purchase-rates", showRateTable.value ? ratesTitle.value : undefined),
-  ...directoryEntry(publishedDevice.value, "device-earnings", showDevicePolicy.value ? deviceTitle.value : undefined),
-  ...directoryEntry(channelIntro.value),
-  ...additionalBlocks.value.flatMap(block => directoryEntry(block)),
-  ...[lifecycle.value, example.value, faq.value].flatMap(block => directoryEntry(block)),
-]);
 const deviceRateTitle = computed(() => {
   const rule = policy.value?.deviceEarning;
   const a = pct(rule ? rule.totalRatePct : null);
@@ -291,6 +277,32 @@ const exampleRows = computed(() => {
     return [{ id: section.id, label: section.title, detail: section.body === amount ? "" : section.body, amount, color }];
   });
 });
+
+function groupedSection(id: string, hasChildren: boolean, fallbackTitle: string) {
+  const intro = s(id);
+  if (!intro && !hasChildren) return undefined;
+  return { id, title: intro?.title || fallbackTitle, kind: intro?.kind ?? "text" };
+}
+const channelSection = computed(() => groupedSection("channels", channels.value.length > 0, guideCopy.value.sources));
+const lifecycleSection = computed(() => groupedSection("lifecycle", hasStatuses.value, t.value.commissionsHowItWorks.s3Title));
+const exampleSection = computed(() => groupedSection("example", !!(exampleBase.value || exampleRows.value.length || exampleTotal.value || exampleNote.value), t.value.commissionsHowItWorks.s4Title));
+const faqSection = computed(() => groupedSection("faq", faqs.value.length > 0, t.value.commissionsHowItWorks.faqTitle));
+
+function directoryEntry(block: Pick<HowContentBlock, "id" | "title" | "kind"> | undefined, id?: string, title?: string) {
+  if (block) return block.kind === "callout" ? [] : [{ id: block.id, title: block.title }];
+  return id && title ? [{ id, title }] : [];
+}
+// The directory follows the rendered anchors, with at most six entries (design system 04.7).
+const directory = computed(() => [
+  ...directoryEntry(overview.value),
+  ...directoryEntry(publishedPurchase.value[0], "friend-purchase", policy.value ? rankCopy.value.f1Sec : undefined),
+  ...directoryEntry(publishedRates.value, "purchase-rates", showRateTable.value ? ratesTitle.value : undefined),
+  ...directoryEntry(publishedDevice.value, "device-earnings", showDevicePolicy.value ? deviceTitle.value : undefined),
+  ...directoryEntry(channelSection.value),
+  ...additionalBlocks.value.flatMap(block => directoryEntry(block)),
+  ...[lifecycleSection.value, exampleSection.value, faqSection.value].flatMap(block => directoryEntry(block)),
+]);
+
 function reload() {
   if (!isCurrentAccountScope(resourceOwner)) resetResource();
   return environmentCurrent() && auth.isAuthenticated ? resource.load(locale.code) : Promise.resolve();

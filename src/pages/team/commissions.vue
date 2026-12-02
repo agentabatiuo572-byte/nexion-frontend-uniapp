@@ -451,6 +451,12 @@ const filterOptions = computed(() => [
     .filter(value => !(['peer', 'leadership', 'cultivation'] as CommissionKind[]).includes(value) || (byKind.value[value]?.count ?? 0) > 0)
     .map(value => ({ value, label: kindFilterLabel(value), fullLabel: t.value.commissions.kind[value], count: byKind.value[value].count })),
 ]);
+const filterOptionsConfirmed = computed(() => !remoteApiEnabled || (
+  ledger.value !== null && commission.eventsStatus === "ready" && commission.eventsLoadMoreStatus === "idle" && !hasMoreEvents.value
+));
+watch([filter, filterOptions, filterOptionsConfirmed], ([selected, options, confirmed]) => {
+  if (confirmed && selected !== "all" && !options.some(option => option.value === selected)) selectFilter("all");
+});
 </script>
 
 <style scoped>
