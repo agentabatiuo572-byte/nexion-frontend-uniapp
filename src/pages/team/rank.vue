@@ -407,10 +407,14 @@ const { phase: salaryPhase, pending: salaryAttempt, receiptInFlight: salaryRecei
       toast.warn(copy.toastFailTitle, desc);
       await vState.refreshCanonicalVRank();
     } else if (code === "SALARY_ALREADY_CLAIMED" || code === "SALARY_NOT_CLAIMABLE" || code === "SALARY_AMOUNT_CHANGED") {
+      const previousSalary = vState.salary;
       await vState.refreshCanonicalVRank();
       if (!isVisible()) return;
-      if (code === "SALARY_NOT_CLAIMABLE" && vState.salary && !vState.salary.months.some(month => month.month === item.month)) {
-        toast.warn(dates.sentence(fmt(copy.expiredToast, { m: dates.month(item.month) })));
+      if (code === "SALARY_NOT_CLAIMABLE") {
+        const currentSalary = vState.salary;
+        const expired = vState.remoteReady && currentSalary && currentSalary !== previousSalary
+          && !currentSalary.months.some(month => month.month === item.month);
+        toast.warn(expired ? dates.sentence(fmt(copy.expiredToast, { m: dates.month(item.month) })) : copy.toastFailTitle);
       }
       if (result.status === "REJECTED" && code === "SALARY_AMOUNT_CHANGED" && result.amountUsdt !== undefined) {
         reconfirm.value = { month: item.month, amountUsdt: result.amountUsdt };
@@ -674,13 +678,16 @@ type DetailRow = { key: string; name: string; current: string | null; target: st
 const detail = computed(() => {
   const def = rankDefs.value.find(rank => rank.v === expandedRank.value);
   if (!def) return null;
-  // Earlier tiers show their attained thresholds. The current tier can have gaps while being retained.
+  // Earlier tiers are a milestone, carried by the 已达成 tag: their rows give today's published threshold with no per-row
+  // tick, since a threshold changed since then is no proof of each old condition (BUG-731 #3, option A). The current tier
+  // can have gaps while being retained. Hidden stats mask every tier alike, so the rows do not reveal the current rank.
   const c = def.conditions, rows: DetailRow[] = [];
+  const lowerTier = !visibility.hidden && def.v < myRank.value;
   const add = (key: string, name: string, current: number | undefined, required: number, people: boolean) => {
     if (!(required > 0)) return; // 门槛为 0 的条件不列（rank-rules）
     const actual = rankRequirementStatus(current, required);
-    const state = visibility.hidden ? 'hidden' : def.v < myRank.value ? 'met' : actual;
-    const compact = def.v <= myRank.value && state === 'met';
+    const state = visibility.hidden || lowerTier ? 'hidden' : actual;
+    const compact = lowerTier || (def.v === myRank.value && state === 'met');
     rows.push({ key, name, current: compact ? null : visibility.mask(number(actual === 'unknown' ? undefined : current)), target: number(required), unit: people ? t.value.myRank.people : '', state });
   };
   add('self', t.value.myRank.self, previewData.value.selfComputePoints, c.selfComputePoints ?? 0, false);

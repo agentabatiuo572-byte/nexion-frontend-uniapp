@@ -390,18 +390,18 @@ useAutoRecovery({
 .pool-dollar { margin-right: 2px; font-size: 18px; color: var(--v5-ink-3); }
 .pool-decimals { color: var(--v5-ink-3); }
 .pool-payout { display: flex; align-items: center; gap: var(--v5-space-2); min-height: 44px; margin-top: var(--v5-space-4); padding: var(--ui-space-row-y) var(--v5-space-4); border-radius: 16px; background: var(--v5-surface-2); color: var(--v5-ink); font-size: 14px; font-weight: 600; }
-.pool-payout > svg, .pool-payout > .nx-native-svg { color: var(--v5-nex); flex: none; }
+.pool-payout > svg, .pool-payout > .nx-native-svg { color: var(--v5-warning); flex: none; }
 .pool-payout__days { font-size: 18px; line-height: 22px; font-weight: 700; }
-/* Personal share (P-41): ring for my share, dot grid for votes, faint violet tint (DS-28/29). */
+/* Personal share (P-41): ring for my share, dot grid for votes, amber accent (01 §1.1.2: pool amber, UVT purple only on UVT marks) (DS-28/29). */
 .pool-personal { padding: var(--v5-space-4); border-radius: 24px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
 .pool-share { display: flex; align-items: center; gap: var(--v5-space-4); }
-.pool-ring { display: grid; place-items: center; flex: none; width: 132px; height: 132px; border-radius: 999px; background: conic-gradient(var(--v5-nex) calc(var(--nx-viz-ring) * 1%), var(--v5-surface-3) 0); }
+.pool-ring { display: grid; place-items: center; flex: none; width: 132px; height: 132px; border-radius: 999px; background: conic-gradient(var(--v5-warning) calc(var(--nx-viz-ring) * 1%), var(--v5-surface-3) 0); }
 /* Round arc ends: a dot at the start and one at the current end of the share arc. */
 @supports (width: calc(sin(1deg) * 1px)) {
-  .pool-ring--capped { background: radial-gradient(circle at calc(50% + sin(calc(var(--nx-viz-ring) * 3.6deg)) * 60px) calc(50% - cos(calc(var(--nx-viz-ring) * 3.6deg)) * 60px), var(--v5-nex) 5.5px, transparent 6px), radial-gradient(circle at 50% 6px, var(--v5-nex) 5.5px, transparent 6px), conic-gradient(var(--v5-nex) calc(var(--nx-viz-ring) * 1%), var(--v5-surface-3) 0); }
+  .pool-ring--capped { background: radial-gradient(circle at calc(50% + sin(calc(var(--nx-viz-ring) * 3.6deg)) * 60px) calc(50% - cos(calc(var(--nx-viz-ring) * 3.6deg)) * 60px), var(--v5-warning) 5.5px, transparent 6px), radial-gradient(circle at 50% 6px, var(--v5-warning) 5.5px, transparent 6px), conic-gradient(var(--v5-warning) calc(var(--nx-viz-ring) * 1%), var(--v5-surface-3) 0); }
 }
 .pool-ring__hole { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 108px; height: 108px; border-radius: 999px; background: var(--v5-surface); }
-.pool-ring__pct { font: 600 20px/28px var(--font-metric); color: var(--v5-nex-ink); }
+.pool-ring__pct { font: 600 20px/28px var(--font-metric); color: var(--v5-ink); }
 .pool-ring__label { font-size: var(--ui-type-meta); line-height: var(--ui-type-meta-lh); color: var(--v5-ink-3); }
 .pool-share__copy { display: flex; flex-direction: column; gap: var(--v5-space-1); min-width: 0; }
 .pool-share__note { font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); }
@@ -413,13 +413,13 @@ useAutoRecovery({
 .pool-participated { flex: none; padding: var(--v5-space-1) var(--ui-space-row-y); border-radius: 999px; background: color-mix(in srgb, var(--v5-brand) 16%, transparent); color: var(--v5-brand); font-size: 12px; line-height: 16px; font-weight: 500; }
 .pool-dots { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; margin-top: var(--ui-space-inset); }
 .pool-dot { aspect-ratio: 1; border-radius: 4px; background: var(--v5-surface-3); }
-.pool-dot--mine { background: var(--v5-nex); }
+.pool-dot--mine { background: var(--v5-warning); }
 .pool-history-row { display: flex; align-items: center; justify-content: space-between; gap: var(--v5-space-3); min-height: 64px; padding: 0 var(--ui-space-inset); background: var(--v5-surface); }
 .pool-history-row:first-of-type { border-radius: var(--ui-radius-surface) var(--ui-radius-surface) 0 0; }
 .pool-history-row:last-of-type { border-radius: 0 0 var(--ui-radius-surface) var(--ui-radius-surface); }
 .pool-history-row:only-of-type { border-radius: var(--ui-radius-surface); }
 .pool-history-row > view { flex: 1; min-width: 0; }
-.pool-history-row > .pool-record-icon { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border-radius: 12px; color: var(--v5-nex); background: color-mix(in srgb, var(--v5-nex) 16%, transparent); }
+.pool-history-row > .pool-record-icon { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border-radius: 12px; color: var(--v5-warning); background: color-mix(in srgb, var(--v5-warning) 16%, transparent); }
 .pool-record-amount { color: var(--v5-brand); font-size: var(--ui-type-list-title); line-height: var(--ui-type-list-title-lh); font-weight: 600; }
 .pool-history-row > text { max-width: 52%; text-align: right; overflow-wrap: break-word; }
 .pool-action { display: inline-flex; align-items: center; justify-content: space-between; gap: var(--v5-space-3); min-height: 44px; color: var(--v5-ink-2); font-size: var(--ui-type-button); line-height: var(--ui-type-button-lh); }
