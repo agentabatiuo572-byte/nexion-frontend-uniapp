@@ -523,7 +523,8 @@ watch([filter, filterOptions, filterOptionsConfirmed], ([selected, options, conf
 .commission-day__card { padding: 0 var(--ui-space-inset); border-radius: 24px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
 /* Record title: list-title role; the name wraps in full (03 §3.6.1) and the 好友／团队 NxTag follows it, onto the next line when it has no room. */
 /* UVT unit on a UVT main figure: UVT ink (01 §1.1.1 rule 4). */
-.commission-uvt-unit { color: var(--v5-nex-ink); }
+/* Units of figures under 30px use the auxiliary-figure role 12/16 (01 §1.2 amount composition). */
+.commission-uvt-unit { color: var(--v5-nex-ink); font-size: var(--ui-type-meta); line-height: var(--ui-type-meta-lh); font-weight: 500; }
 .commission-event-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .commission-event-title__name { min-width: 0; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap: break-word; }
 .reward-income-event { align-items: center; }
