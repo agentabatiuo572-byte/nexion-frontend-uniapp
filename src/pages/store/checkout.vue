@@ -833,6 +833,10 @@ function isCurrentCheckoutRoute(scope: CheckoutRouteScope): boolean {
     && checkoutRouteFence.isCurrent(scope, checkoutRouteIdentity());
 }
 
+function isForegroundCheckoutRoute(scope: CheckoutRouteScope): boolean {
+  return isCurrentCheckoutRoute(scope) && foregroundReadAllowed();
+}
+
 const checkoutCatalogCheckFailed = ref(false);
 const remotePurchaseEligibilityAccess = shallowRef<PaymentAccess>({ status: "pending" });
 async function settleCheckoutCatalogRefresh(scope: CheckoutRouteScope, read: Promise<boolean>): Promise<boolean> {
@@ -1424,7 +1428,7 @@ async function recoverRoutedTrialPurchase(scope: CheckoutRouteScope, state: Tria
     }
     return original.kind === "BALANCE";
   };
-  const current = () => isCurrentCheckoutRoute(scope) && trialCheckout.authority?.claimNo === claimNo;
+  const current = () => isForegroundCheckoutRoute(scope) && trialCheckout.authority?.claimNo === claimNo;
   if (await handleCurrentOriginal() || !current()) return true;
   if (paymentNo) {
     const intent = await readCheckoutTrialPayment(scope, paymentNo, claimNo, recoverDenied);
@@ -1491,6 +1495,7 @@ async function refreshMultiTrialReview(scope: CheckoutRouteScope, quiet = false,
     leaveTrialReview();
     return true;
   }
+  if (!isForegroundCheckoutRoute(scope)) return true;
   if (trialReviewStatus.value === "unavailable") return true;
   if (trialReviewStatus.value === "terminal") {
     // The result closed without its own exit (another original opened, the page was hidden): do not stay on an idle page.
@@ -1504,7 +1509,7 @@ async function refreshMultiTrialReview(scope: CheckoutRouteScope, quiet = false,
   if (!trialSourceDenial.value && (!quiet || trialReviewStatus.value !== "ready")) trialReviewStatus.value = "loading";
   try {
     if (!reuseEntryRead || recoverDenied) await readCheckoutTrialState(scope, !!trialPaymentNo, recoverDenied);
-    if (!isCurrentCheckoutRoute(scope)) return true;
+    if (!isForegroundCheckoutRoute(scope)) return true;
     const state = freeTrial.stateAccess.status === "ready" && freeTrial.authorityStatus === "ready" ? freeTrial.displayState : null;
     if (!state) throw new Error("TRIAL_STATE_UNAVAILABLE");
     const before = trialCheckout.outcome;
@@ -1518,7 +1523,7 @@ async function refreshMultiTrialReview(scope: CheckoutRouteScope, quiet = false,
     }
     if (hasRoutedTrialIdentity()) {
       if (await recoverRoutedTrialPurchase(scope, state, recoverDenied)) return true;
-      if (!isCurrentCheckoutRoute(scope)) return true;
+      if (!isForegroundCheckoutRoute(scope)) return true;
     }
     if (!routedTrialRefusal.value && before.status === "settled" && before.claimNo === state.claimNo) {
       await openTrialOrder(state.conversion?.orderNo ?? before.receipt.orderNo, scope);
@@ -1547,7 +1552,7 @@ async function refreshMultiTrialReview(scope: CheckoutRouteScope, quiet = false,
     }
     if (trialOptions.claimNo !== state.claimNo) trialOptions.bindClaim(state.claimNo);
     if (trialOptions.current.status !== "unsupported" && trialOptions.current.status !== "not-convertible") await trialOptions.refresh(recoverDenied);
-    if (!isCurrentCheckoutRoute(scope) || trialCheckout.authority?.claimNo !== state.claimNo || trialOptions.claimNo !== state.claimNo) return true;
+    if (!isForegroundCheckoutRoute(scope) || trialCheckout.authority?.claimNo !== state.claimNo || trialOptions.claimNo !== state.claimNo) return true;
     if (trialOptions.current.status === "unsupported") {
       if (scope.productNo !== trialDeviceNo.value) {
         leaveTrialReview();
@@ -1585,7 +1590,7 @@ async function refreshMultiTrialReview(scope: CheckoutRouteScope, quiet = false,
     }
     return true;
   } catch {
-    if (isCurrentCheckoutRoute(scope)) trialReviewStatus.value = "failed";
+    if (isForegroundCheckoutRoute(scope)) trialReviewStatus.value = "failed";
     return true;
   }
 }
@@ -2907,11 +2912,11 @@ function confirmPaymentSheet() { paymentFlowBusy.value = true; paymentSheetOpen.
 let trialResultOpening = false;
 async function openTrialOrder(orderNo: string, scope: CheckoutRouteScope, replay = false) {
   const resultKey = trialOrderResultKey(orderNo);
-  if (!isCurrentCheckoutRoute(scope) || trialResultOpening || (!replay && trialResults.wasDelivered(resultKey))) return;
+  if (!isForegroundCheckoutRoute(scope) || trialResultOpening || (!replay && trialResults.wasDelivered(resultKey))) return;
   trialResultOpening = true;
   try {
     if (!replay) await freeTrial.refreshRemote(true);
-    if (!isCurrentCheckoutRoute(scope)) return;
+    if (!isForegroundCheckoutRoute(scope)) return;
     orderId.value = orderNo;
     if (await trialResults.deliverOrder(orderNo, () => navReplace(`/pages/store/order-detail?id=${encodeURIComponent(orderNo)}&result=trial`), replay)) {
       clearTrialTopup(scope.accountKey, trialTopupId.value);
@@ -2924,7 +2929,7 @@ async function openTrialOrder(orderNo: string, scope: CheckoutRouteScope, replay
 }
 
 function applyTrialCheckoutOutcome(scope: CheckoutRouteScope, reviewAlreadyRead = false) {
-  if (!isCurrentCheckoutRoute(scope) || (hasRoutedTrialIdentity() && !routedTrialRefusal.value)) return;
+  if (!isForegroundCheckoutRoute(scope) || (hasRoutedTrialIdentity() && !routedTrialRefusal.value)) return;
   const state = activeTrialOutcome.value;
   if (state?.status === "settled") {
     void openTrialOrder(state.receipt.orderNo, scope);
@@ -3079,7 +3084,7 @@ async function submitMultiTrialReview() {
     const confirmedCeiling = Number(formatPlainAmount(shown.amountUSD));
     const checkQuote = async () => {
       await refreshMultiTrialReview(scope, true);
-      if (!routeCurrent() || trialOriginalLocked.value) return;
+      if (!routeCurrent() || !foregroundReadAllowed() || trialOriginalLocked.value) return;
       const fresh = trialReviewQuote.value;
       if (!fresh) return;
       if (fresh.quoteVersion !== shown.quoteVersion || Number(formatPlainAmount(fresh.amountUSD)) > confirmedCeiling) {
@@ -3329,6 +3334,7 @@ async function onConfirmPay() {
               if (method === "WALLET" || replay) return paymentCurrent() ? "current" : "changed";
               const state = await freeTrial.refreshCheckoutState(true);
               if (!isCurrentCheckoutRoute(confirmationScope)) return "abandoned";
+              if (!foregroundReadAllowed()) return "changed";
               if (!state || !paymentCurrent()) return "changed";
               const due = state.quote?.amountUSD;
               if (due === undefined) return "changed";

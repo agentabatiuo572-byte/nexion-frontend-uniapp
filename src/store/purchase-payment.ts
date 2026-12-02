@@ -146,6 +146,7 @@ let activeChoice: { promise: Promise<PurchaseChoice | null>; resolve: (result: P
 let requestVersion = 0, quoteFailures = 0, pollFailures = 0, paused = false, openCashierOnReady = false;
 let activeTrialRefreshPending = false;
 let topupPolicyRefreshPending = false;
+let trialDueCheckPending = false;
 let policyVersion = 0;
 let policyRead: Promise<void> | null = null;
 let policyTimer: ReturnType<typeof setTimeout> | undefined, policyFailures = 0;
@@ -809,6 +810,7 @@ function finish(result: PurchaseChoice | null, readDenied = false) {
   requestVersion++; policyVersion++; stopTimers(); openCashierOnReady = false;
   activeTrialRefreshPending = false;
   topupPolicyRefreshPending = false;
+  trialDueCheckPending = false;
   policyRead = null; resumeAccess = undefined; activeReadScope = ''; topupNetwork = undefined; readTopupIntent = undefined;
   reviewedQuote = confirmedQuote = null;
   Object.assign(state, { open: false, loading: false, retrying: false, reading: false, confirming: false, busy: false, cashier: false, notice: '', concluded: false,
@@ -1059,6 +1061,7 @@ function topupAmount(): string | number {
 /** A routed trial reads its due again through the checkout's own check; false when the sheet must not go on. */
 async function refreshTrialDue(expected: PurchasePaymentContext, method: PurchaseMethod, version: number, accountKey: string) {
   if (expected.kind !== 'TRIAL_CONVERT' || !expected.checkCurrent) return true;
+  trialDueCheckPending = true;
   state.loading = true;
   let check: PurchaseContextCheck;
   try { check = await expected.checkCurrent(method); }
@@ -1066,6 +1069,7 @@ async function refreshTrialDue(expected: PurchasePaymentContext, method: Purchas
     if (owns(version, accountKey)) {
       state.loading = false;
       if (paused || !foregroundReadAllowed()) return false;
+      trialDueCheckPending = false;
       state.quoteAccess = paymentReadFailure(cause, QUOTES, 'POST');
       if (state.quoteAccess.status === 'denied') enforceDenial(state.quoteAccess.cause);
     }
@@ -1074,6 +1078,7 @@ async function refreshTrialDue(expected: PurchasePaymentContext, method: Purchas
   if (!owns(version, accountKey)) return false;
   state.loading = false;
   if (paused || !foregroundReadAllowed()) return false;
+  trialDueCheckPending = false;
   if (check === 'abandoned') { finish(null); return false; }
   if (check === 'changed') { state.notice = 'changed'; return false; }
   if (check === 'wallet-required') {
@@ -2008,8 +2013,11 @@ function wake() {
   const refreshTopupPolicy = topupPolicyRefreshPending;
   topupPolicyRefreshPending = false;
   void loadPolicy(refreshTopupPolicy, true).then(() => {
-    if (state.open && !state.concluded && !state.loading && !state.busy && !state.pending && state.method !== 'WALLET'
-        && !usdtTopupStep()) void select(state.method, undefined, true);
+    if (!state.open || state.concluded || state.loading || state.busy || state.pending || paused || !foregroundReadAllowed()) return;
+    if (trialDueCheckPending && context?.kind === 'TRIAL_CONVERT' && state.step === 'network'
+        && purchaseTopupRouted() && orderTopupMethod(state.method)) {
+      void refreshTrialDue(context, state.method, requestVersion, state.accountKey);
+    } else if (state.method !== 'WALLET' && !usdtTopupStep()) void select(state.method, undefined, true);
   });
 }
 export function usePurchasePayment() {
