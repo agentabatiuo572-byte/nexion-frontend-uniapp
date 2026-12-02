@@ -37,6 +37,7 @@ const copy = {
     pending: "作业结束后换下",
     completed: "设备已替换。",
     cancelled: "已撤销替换。",
+    confirming: "正在确认替换结果",
     retry: "暂时无法完成，下拉刷新后再试",
   },
   en: {
@@ -71,6 +72,7 @@ const copy = {
     pending: "Will be swapped out after the current job",
     completed: "The device was replaced.",
     cancelled: "Replacement cancelled.",
+    confirming: "Confirming the replacement",
     retry: "Couldn't complete this right now. Pull down to refresh, then try again.",
   },
   vi: {
@@ -105,6 +107,7 @@ const copy = {
     pending: "Sẽ thay ra khi xong tác vụ hiện tại",
     completed: "Đã thay thiết bị.",
     cancelled: "Đã hủy thay thế.",
+    confirming: "Đang xác nhận kết quả thay thế",
     retry: "Chưa thể hoàn tất, kéo xuống để tải lại rồi thử lại",
   },
   ru: {
@@ -139,6 +142,7 @@ const copy = {
     pending: "Снимется после текущей задачи",
     completed: "Устройство заменено.",
     cancelled: "Замена отменена.",
+    confirming: "Проверяем результат замены",
     retry: "Сейчас не удалось выполнить. Потяните вниз, чтобы обновить, и повторите",
   },
   kk: {
@@ -173,6 +177,7 @@ const copy = {
     pending: "Ағымдағы жұмыс біткен соң шығады",
     completed: "Құрылғы ауыстырылды.",
     cancelled: "Ауыстыру тоқтатылды.",
+    confirming: "Ауыстыру нәтижесін тексерудеміз",
     retry: "Қазір орындау мүмкін болмады. Төмен тартып жаңартып, қайталаңыз",
   },
   id: {
@@ -207,6 +212,7 @@ const copy = {
     pending: "Akan dilepas setelah tugas saat ini selesai",
     completed: "Perangkat berhasil diganti.",
     cancelled: "Penggantian dibatalkan.",
+    confirming: "Mengonfirmasi hasil penggantian",
     retry: "Belum bisa diselesaikan. Tarik ke bawah untuk memuat ulang, lalu coba lagi",
   },
   ms: {
@@ -241,6 +247,7 @@ const copy = {
     pending: "Akan dikeluarkan selepas kerja semasa tamat",
     completed: "Peranti telah diganti.",
     cancelled: "Penggantian dibatalkan.",
+    confirming: "Mengesahkan keputusan penggantian",
     retry: "Tidak dapat diselesaikan buat masa ini. Tarik ke bawah untuk muat semula, kemudian cuba lagi",
   },
   fil: {
@@ -275,6 +282,7 @@ const copy = {
     pending: "Aalisin pagkatapos ng kasalukuyang job",
     completed: "Napalitan ang device.",
     cancelled: "Kinansela ang pagpapalit.",
+    confirming: "Kinukumpirma ang resulta ng pagpapalit",
     retry: "Hindi ito natapos ngayon. Hilahin pababa para i-refresh at subukan muli",
   },
   uz: {
@@ -309,6 +317,7 @@ const copy = {
     pending: "Joriy ish tugagach chiqariladi",
     completed: "Qurilma almashtirildi.",
     cancelled: "Almashtirish bekor qilindi.",
+    confirming: "Almashtirish natijasi tekshirilmoqda",
     retry: "Hozir bajarib boʻlmadi. Yangilash uchun pastga torting va qayta urining",
   },
 };
