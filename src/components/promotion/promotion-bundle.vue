@@ -52,7 +52,7 @@
     </view>
     <PromotionTerms v-if="activity" :open="termsOpen" :title="localized(activity.title,locale.code)" :terms="ruleTerms" :rules="firstPurchaseTermsRules(activity.firstPurchaseCondition,locale.code)" :disclosures="promotionDisclosures(activity)" @close="termsOpen=false" />
     <!-- Keeps the last link clear of the page's bottom tray (04 §4.0): an invisible copy of the tray's rows. -->
-    <view v-if="singleActivityProduct" class="bundle-bar-space" aria-hidden="true"><text class="bundle-bar-space__cta bundle-bar-space__cta--wide">{{ commerceCopy(locale.code).singlePurchase }}</text></view>
+    <view v-if="single" class="bundle-bar-space" aria-hidden="true"><text class="bundle-bar-space__cta bundle-bar-space__cta--wide">{{ commerceCopy(locale.code).singlePurchase }}</text></view>
     <view v-if="footer" class="bundle-bar-space" aria-hidden="true">
       <text v-if="footer.note" class="bundle-bar-space__note">{{ footer.note }}</text>
       <template v-if="footer.signedIn">
@@ -414,6 +414,8 @@ function freshQuote(){return !!quote.value&&isEntryQuoteFresh(quote.value.expire
 function expireQuote(){
   invalidate();
   quoteExpired.value=true;
+  // The inventory confirmation asked about the expired quote: it closes with it (BUG-765/5); a new quote asks again.
+  useUI().clearConfirmsBy(inventoryDialogOwner);
 }
 async function continueCheckout(){
   if(resumesOriginalCheckout()){void navTo(promotionCheckoutHref(selection.value,scopeId.value));return;}
