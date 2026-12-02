@@ -82,9 +82,10 @@
           <!-- Read denied (R4): the payment guidance is withdrawn and the order's result is not known from here, so a neutral
                unavailable head (03 §3.8 暂未开放 → neutral), never a failure; the blocked action stays grey in the bar. -->
           <view v-else-if="readDenialMessage" id="nx-bank-denied" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead tone="neutral" icon="alert" :title="readDenialMessage" /></view>
-          <!-- Rejected before it was created: the shared result head (03 §3.6.1), not the countdown stage, and no payable summary:
+          <!-- Rejected before it was created (danger), or a rejected order reopened from the list (neutral unavailable, 03 §3.8):
+               the shared result head (03 §3.6.1), not the countdown stage, and no payable summary:
                no payment order exists, so there is nothing to pay or to credit. -->
-          <view v-else-if="hostedRejected" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead tone="danger" :title="unavailableTitle" /></view>
+          <view v-else-if="hostedRejected" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead :tone="confirmedCreateRejection ? 'danger' : 'neutral'" :icon="confirmedCreateRejection ? undefined : 'alert'" :title="unavailableTitle" /></view>
           <view v-else-if="intent" class="nx-bank-stage">
             <view class="nx-bank-stage__aura" aria-hidden="true"><view /><view /></view>
             <view class="nx-bank-slab nx-bank-pay nx-tint">
@@ -358,7 +359,7 @@ const existingHostedUnavailable = computed(() => intent.value?.paymentMode === "
   && intent.value.providerStatus === "rejected"
   && (intent.value.status === "awaiting_payment" || intent.value.status === "expired"));
 const unavailableTitle = computed(() => readDenialMessage.value
-  || (confirmedCreateRejection.value ? t.value.bankPane.hostedRejectedTitle : t.value.bankPane.hostedOpenFailed));
+  || (confirmedCreateRejection.value ? t.value.bankPane.hostedRejectedTitle : t.value.bankPane.hostedUnavailableTitle));
 const retainedPayment = computed(() => !!intent.value
   && (dep.paymentListConfirmedAt !== null && !!dep.paymentListFailure
     || !!selectedIntentNo.value && dep.paymentDetailFailures.has(selectedIntentNo.value)));

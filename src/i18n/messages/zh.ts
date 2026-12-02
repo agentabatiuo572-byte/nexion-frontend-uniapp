@@ -154,7 +154,7 @@ export const zh: Messages = {
     backToWallet: "返回钱包",
     orderNumber: "提现单号",
     amountErrors: {"format": "请输入大于 0 的金额，最多 6 位小数。", "range": "金额超出当前单笔限额，请按显示范围填写。", "balance": "金额超过当前可提现余额。", "daily": "今日提现次数已用完，请在次日再试。", "unavailable": "提现额度暂不可用。"},
-    resultNotes: {"review": "提现申请已提交，正在等待处理。", "processing": "等待银行处理，到账后这里会更新，无需重复提现。", "held": "核对完成后这里会更新，请勿重复提现。", "paid": "银行到账结果已确认。", "refunded": "本次提现金额已退回钱包。"},
+    resultNotes: {"review": "处理完成后这里会更新，无需重复提现。", "processing": "到账后这里会更新，无需重复提现。", "held": "核对完成后这里会更新，请勿重复提现。", "paid": "可在账单中查看这笔提现。", "refunded": "可在账单中查看。"},
     chooseMethod: "选择提现方式", chooseMethodHint: "请选择收款方式。",
     usdtMethodHint: "USDT 转入钱包地址", bankMethod: "银行卡", bankMethodHint: "VND 转入越南银行账户",
     routeFrom: "UVEL 钱包",
@@ -1962,6 +1962,10 @@ chooseMethod: "选择方式，开始接入 UVEL 网络",
       location: {
         q: "设备会部署在哪里？",
         a: "设备在交付时分配到我们的某个数据中心，所在机房会显示在订单上。",
+      },
+      locationShare: {
+        q: "算力份额在哪里运行？",
+        a: "交付时，你的算力份额会分配到我们的某个数据中心，所在机房会显示在订单上。",
       },
       withdraw: {
         q: "收益如何提现？",
@@ -5768,6 +5772,7 @@ openSeaErrorPool: {
     hostedSecureNote: "请在付款页获取收款账户或二维码，核对金额后转账。",
     hostedPendingNote: "订单确认中，确认后这里会自动更新。",
     hostedRejectedTitle: "付款单未生成",
+    hostedUnavailableTitle: "付款单不可用",
     createPendingTitle: "正在确认这笔充值",
     createPendingBody: "结果确认后这里会更新。",
     createPendingReplayCta: "重新提交这笔",

@@ -495,6 +495,7 @@ async function handleSave() {
       owner: confirmOwner,
       title: t.value.profile.nicknameConfirmTitle,
       message: t.value.profile.nicknameConfirmMessage.replace("{days}", String(days)),
+      confirmLabel: t.value.ui.save,
     });
     if (!ok || !isCurrentProfileRequest(pageScope, accountScope, accountKey) || isSaving.value) return;
   }
