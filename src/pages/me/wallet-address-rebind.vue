@@ -16,28 +16,42 @@
       <!-- ── 网络:上下排列的单选行(选中 = 品牌描边 + 实心点),与充值页同语汇 ── -->
       <view v-if="!(step === 'unknown' && readFailureShown)" class="mx-4 rb-nets-wrap">
         <text class="rb-k">{{ t.addrRebind.networkLabel }}</text>
-        <view class="rb-nets" role="radiogroup" :aria-label="t.addrRebind.networkLabel">
+        <!-- While a save is pending the network cannot change (03 §3.5 单选行, 整组暂时不能改选): every row at 50%, the reason
+             in one line under the group title, the original network kept. -->
+        <text v-if="networkLocked" id="rebind-network-lock" class="rb-nets-lock">{{ copy.networkLocked }}</text>
+        <view class="rb-nets" :class="{ 'rb-nets--locked': networkLocked }" role="radiogroup" :aria-label="t.addrRebind.networkLabel" :aria-describedby="networkLocked ? 'rebind-network-lock' : undefined">
           <view
             v-for="nw in NETWORKS"
             :key="nw.id"
             :class="['nx-rebind-network-radio', `nx-rebind-net-${nw.label.toLowerCase()}`, 'rb-net', { 'rb-net--on': network === nw.id }]"
             role="radio" :tabindex="network === nw.id ? 0 : -1"
             :aria-checked="network === nw.id"
+            :aria-disabled="networkLocked ? 'true' : 'false'"
             @click="switchNetwork(nw.id)"
             @keydown.enter.prevent="switchNetwork(nw.id)" @keydown.space.prevent="switchNetwork(nw.id)" @keydown.left.prevent="moveNetwork(-1)" @keydown.right.prevent="moveNetwork(1)" @keydown.up.prevent="moveNetwork(-1)" @keydown.down.prevent="moveNetwork(1)"
           >
             <view class="rb-net__nm"><text class="rb-net__name">{{ nw.label }}</text></view>
             <view class="rb-net__ck" aria-hidden="true" />
           </view>
+          <!-- First read (03 §3.4 初始加载, §3.5 单选行 读取中): still rows of the same size until the network policy lands. -->
+          <template v-if="!NETWORKS.length && networkPolicyStatus !== 'ready'">
+            <view v-for="n in 2" :key="n" class="rb-net rb-net--skel" aria-hidden="true"><view class="rb-net__nm"><view class="rb-skel-bar rb-skel-bar--net" /></view><view class="rb-net__ck" /></view>
+          </template>
         </view>
       </view>
 
       <!-- Nothing to show yet (03 §3.4, §3.5.2): a failed read is the page's one centred result and its one 重新加载, while
-           auto-recovery keeps reading; a running read is one loading line. A refused save stays readable under either. -->
+           auto-recovery keeps reading; a running read is a still placeholder where the address card lands, its loading line
+           kept for screen readers. A refused save stays readable under either. -->
       <view v-if="step === 'unknown'" class="mx-4 nx-rebind-read-status" role="status" aria-live="polite" :aria-busy="remoteRefreshPending">
         <text v-if="networkPolicyStatus === 'ready' && !NETWORKS.length" class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ t.wallet.withdrawalChannelsClosed }}</text>
         <EmptyState v-else-if="readFailureShown" kind="recoverable-error" page :title="payout.remoteReadDenied ? t.rewards.readDenied : cooldownRefused ? t.addrRebind.cooldownActive : t.pageLoad.unknown" :cta-label="t.ui.reload" :cta-busy="remoteRefreshPending" @cta="retryRemoteSnapshot" />
-        <text v-else class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ cooldownRefused ? t.addrRebind.cooldownActive : copy.addressLoading }}</text>
+        <text v-else-if="cooldownRefused" class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ t.addrRebind.cooldownActive }}</text>
+        <view v-else class="rb-skel">
+          <text class="nx-sr-only">{{ copy.addressLoading }}</text>
+          <view class="rb-skel-bar rb-skel-bar--label" aria-hidden="true" />
+          <view class="nx-glass-card" :style="currentCardStyle" aria-hidden="true"><view class="rb-skel-bar rb-skel-bar--addr" /><view class="rb-skel-bar rb-skel-bar--meta" /></view>
+        </view>
         <text v-if="otpError && !cooldownRefused" class="block nx-rebind-refusal" :style="errorTextStyle">{{ otpError }}</text>
       </view>
       <!-- ── 成功态 ── -->
@@ -75,6 +89,15 @@
           @input="onOtpInput"
         />
         <view v-if="otpFeedback"><text class="block" :style="errorTextStyle">{{ otpFeedback }}</text></view>
+        <!-- A save whose result is not known (03 §3.5.2 提交结果未知): a neutral line while it is checked, then 未确认 with the
+             retry as the bottom bar's main action. Never worded as a failure; nothing is resent on its own. -->
+        <view role="status" aria-live="polite">
+          <view v-if="saveOutcomeText" class="rb-save-status" :class="{ 'rb-save-status--unconfirmed': saveUnconfirmed }">
+            <svg v-if="saveUnconfirmed" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+            <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
+            <text>{{ saveOutcomeText }}</text>
+          </view>
+        </view>
         <view class="flex items-center" style="margin-top: 10px; gap: 12px">
           <view class="inline-flex items-center" :class="{ 'active:opacity-70': !resendBlocked }" style="min-height: 44px" role="button" tabindex="0" :aria-disabled="resendBlocked ? 'true' : 'false'" @click="resendCode">
             <view class="nx-rebind-resend-label" :style="{ color: resendBlocked ? 'var(--v5-ink-4)' : 'var(--v5-brand)' }">
@@ -164,15 +187,17 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 1px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
           <view class="flex-1 min-w-0">
             <text class="block" :style="warnTextStyle">{{ t.addrRebind.timeStatusUnavailable }}</text>
-            <!-- The read blocks the change, so its in-place entry stays (03 §3.5.2): the shared recovery text button, 13/18 (10.2). -->
+            <!-- The read blocks the change, so its in-place entry stays (03 §3.5.2): the shared recovery text button, 13/18 (10.2).
+                 While its read runs (03 §3.1 处理中) the label keeps its place, transparent, so the width holds, with a ring in
+                 the button ink on it. -->
             <view
               class="nx-rebind-refresh-time nx-card-recovery-action nx-card-recovery-action--inline"
-              :class="{ 'opacity-50': remoteRefreshPending }"
-              role="button" tabindex="0"
+              role="button" :tabindex="remoteRefreshPending ? -1 : 0"
               :aria-disabled="remoteRefreshPending ? 'true' : 'false'"
+              :aria-busy="remoteRefreshPending ? 'true' : 'false'"
               @click="retryRemoteSnapshot"
               @keydown.enter.prevent="retryRemoteSnapshot" @keydown.space.prevent="retryRemoteSnapshot"
-            ><text>{{ remoteRefreshPending ? t.addrRebind.refreshingStatus : t.addrRebind.refreshTimeStatusCta }}</text></view>
+            ><text class="rb-refresh__label">{{ t.addrRebind.refreshTimeStatusCta }}</text><view v-if="remoteRefreshPending" class="rb-refresh__spinner" aria-hidden="true" /></view>
           </view>
         </view>
 
@@ -210,9 +235,11 @@
         <NxButton class="nx-rebind-cancel-link" variant="secondary" :label="t.addrRebind.cancelCta" @click="cancelForm" />
         <NxButton class="rb-bar__main nx-rebind-start-cta" variant="primary" :label="t.addrRebind.otpSendCta" :disabled="!canProceed" :busy="otpSending" @click="proceedToOtp" />
       </view>
+      <!-- Result unknown: the way out reads 返回 (nothing is cancelled), and once 未确认 the main action is the explicit retry of
+           the original request (03 §3.1 提交动作重试: the page's own main action, already in the bottom bar). -->
       <view v-else-if="step === 'otp'" class="rb-bar nx-glass-bar">
-        <NxButton class="nx-rebind-otp-cancel" variant="secondary" :label="t.addrRebind.cancelCta" @click="returnToView" />
-        <NxButton class="rb-bar__main nx-rebind-otp-confirm" variant="primary" :label="t.addrRebind.otpConfirmCta" :disabled="!otpReady" :busy="otpVerifying" @click="confirmOtp" />
+        <NxButton class="nx-rebind-otp-cancel" variant="secondary" :label="saveOutcomeText ? t.profile.back : t.addrRebind.cancelCta" @click="returnToView" />
+        <NxButton class="rb-bar__main nx-rebind-otp-confirm" variant="primary" :label="saveUnconfirmed ? copy.addressRetryOriginal : t.addrRebind.otpConfirmCta" :disabled="!saveUnconfirmed && !otpReady" :busy="otpVerifying" @click="saveUnconfirmed ? confirmOtp(true) : confirmOtp()" />
       </view>
       <view v-else-if="step === 'success'" class="rb-bar nx-glass-bar"><NxButton class="rb-bar__single nx-rebind-done-cta" variant="primary" :label="successCtaLabel" @click="finish" /></view>
     </template>
@@ -300,6 +327,10 @@ const successIsChange = ref(false);
 type AddressSave = { input: Parameters<typeof payout.saveRemoteAddress>[0]; isChange: boolean };
 const pendingAddressSave = shallowRef<(AddressSave & { phase: "saving" | "checking" | "unconfirmed" }) | null>(null);
 const cooldownRefused = ref(false);
+const networkLocked = computed(() => !!pendingAddressSave.value);
+const saveUnconfirmed = computed(() => pendingAddressSave.value?.phase === "unconfirmed");
+const saveOutcomeText = computed(() => pendingAddressSave.value?.phase === "checking" ? copy.value.addressSaveChecking
+  : saveUnconfirmed.value ? copy.value.addressSaveUnconfirmed : "");
 const current = computed(() => payout.currentFor(network.value));
 const hasDisplayableAddress = computed(() => !!payout.displayCurrentFor(app.accountKey, network.value));
 const remoteReadStatus = computed(() => payout.readStatusFor(app.accountKey));
@@ -1057,16 +1088,40 @@ const successRowValStyle: CSSProperties = {
 .rb-nets-wrap { margin-top: 15px; }
 .rb-k { display: block; margin: 0 4px 8px; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .rb-nets { display: flex; flex-direction: column; gap: 8px; }
-.rb-net { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 16px; box-sizing: border-box; border-radius: var(--v5-radius-m); background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); cursor: pointer; transition: transform 120ms cubic-bezier(.2,.8,.2,1); }
+.rb-net { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 0 16px; box-sizing: border-box; border-radius: var(--v5-radius-m); background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); cursor: pointer; transition: transform 120ms cubic-bezier(.2,.8,.2,1); }
 .rb-net:active { transform: scale(.97); }
 .rb-net:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
-.rb-net--on { background: color-mix(in srgb, var(--v5-brand) 10%, var(--v5-surface)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--v5-brand) 60%, transparent); }
+.rb-net--on { background: color-mix(in srgb, var(--v5-brand) 10%, var(--v5-surface)); box-shadow: inset 0 0 0 1.5px var(--v5-brand); }
 .rb-net__nm { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
 .rb-net__name { color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
 .rb-net--on .rb-net__name { color: var(--v5-brand); }
-.rb-net__ck { position: relative; flex: none; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--v5-ink-4); }
+.rb-net__ck { position: relative; flex: none; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--v5-ink-3); }
 .rb-net--on .rb-net__ck { box-shadow: inset 0 0 0 2px var(--v5-brand); }
 .rb-net--on .rb-net__ck::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: var(--v5-brand); }
+/* Row height 64, 56 on compact widths (10.3). */
+@media (max-width: 374px) { .rb-net { min-height: 56px; } }
+/* The whole group cannot change for now (03 §3.5 单选行): rows at 50%, no press feedback; the reason 4px under the title. */
+.rb-nets-lock { display: block; margin: -4px 4px 8px; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.rb-nets--locked > .rb-net { opacity: .5; cursor: default; }
+.rb-nets--locked > .rb-net:active { transform: none; }
+/* First-read placeholder (03 §3.4): still bars on the lines they stand for, as the exchange guide's placeholder. */
+.rb-skel-bar { height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.rb-net--skel { cursor: default; }
+.rb-net--skel:active { transform: none; }
+.rb-net--skel .rb-net__ck { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.rb-skel-bar--net { width: 64px; }
+.rb-skel { padding-top: 16px; }
+.rb-skel-bar--label { width: 72px; margin: 3px 4px 11px; }
+.rb-skel-bar--addr { width: 78%; margin: 4px 0; }
+.rb-skel-bar--meta { width: 52%; margin: 9px 0 3px; }
+/* Save result unknown (03 §3.5.2): a status line under the code, neutral while checking, warning ink once 未确认. */
+.rb-save-status { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.rb-save-status > svg { flex: none; margin-top: 2px; }
+.rb-save-status--unconfirmed { color: var(--v5-warning-ink); }
+/* Refresh-time busy (03 §3.1 处理中). */
+.nx-rebind-refresh-time[aria-busy="true"] > .rb-refresh__label { opacity: 0; }
+.rb-refresh__spinner { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 800ms linear infinite; }
+@media (prefers-reduced-motion: reduce) { .rb-refresh__spinner { animation: none; } }
 .rb-form { margin-top: 24px; }
 .rb-title:focus, .nx-rebind-success-title:focus { outline: none; }
 .rb-title { display: block; padding: 0 4px; color: var(--v5-ink); font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); }
