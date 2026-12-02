@@ -1854,6 +1854,9 @@ chooseMethod: "选择方式，开始接入 UVEL 网络",
     deniedTitle: "代金券暂时无法查看",
     deniedNote: "代金券暂时无法查看，请联系客服",
     quoteChanged: "代金券抵扣已变化,请重新确认最新金额后再支付",
+    claimChecking: "领取结果确认中，确认后自动更新",
+    claimUnconfirmed: "领取结果未确认",
+    claimRetry: "按原操作重试",
 
 },
   // 我的奖励 —— 优惠券(可用/过期)+ 系统奖励(USDT/UVT)。
