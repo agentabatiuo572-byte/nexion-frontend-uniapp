@@ -499,7 +499,7 @@ export const id: Messages = {
     },
     resultNotes: {
       review: "Permintaan Anda sudah terkirim dan menunggu diproses.",
-      processing: "Menunggu hasil dari bank. Halaman ini diperbarui setelah dana masuk, tidak perlu menarik ulang.",
+      processing: "Halaman ini diperbarui setelah dana masuk, tidak perlu menarik ulang.",
       held: "Halaman ini diperbarui setelah pengecekan selesai. Jangan ajukan penarikan lagi.",
       paid: "Dana sudah dikonfirmasi masuk ke rekening.",
       refunded: "Jumlah penarikan sudah dikembalikan ke dompet Anda.",

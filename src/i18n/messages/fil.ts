@@ -499,7 +499,7 @@ export const fil: Messages = {
     },
     resultNotes: {
       review: "Naisumite ang request mo at hinihintay itong maproseso.",
-      processing: "Hinihintay ang resulta mula sa bangko. Mag-a-update ang page na ito kapag pumasok na ang pera — hindi na kailangang mag-withdraw ulit.",
+      processing: "Mag-a-update ang page na ito kapag pumasok na ang pera — hindi na kailangang mag-withdraw ulit.",
       held: "Mag-a-update ang page na ito kapag tapos na ang pagsusuri. Huwag magsumite ng panibagong withdrawal.",
       paid: "Kumpirmadong natanggap ng bangko.",
       refunded: "Naibalik sa wallet mo ang halaga ng withdrawal.",

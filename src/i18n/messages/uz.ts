@@ -499,7 +499,7 @@ export const uz: Messages = {
     },
     resultNotes: {
       review: "Soʻrovingiz yuborildi va koʻrib chiqilishini kutmoqda.",
-      processing: "Bank natijasi kutilmoqda. Pul tushgach, bu sahifa yangilanadi — qayta yechish shart emas.",
+      processing: "Pul tushgach, bu sahifa yangilanadi — qayta yechish shart emas.",
       held: "Tekshiruv tugagach, bu sahifa yangilanadi. Boshqa pul yechish soʻrovini yubormang.",
       paid: "Bankka tushgani tasdiqlandi.",
       refunded: "Yechish summasi hamyoningizga qaytarildi.",
