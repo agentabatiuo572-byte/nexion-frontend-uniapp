@@ -3,7 +3,7 @@
   Top→bottom: dev-only ?dev=1 地址重置 → 换址冻结横幅(24h 倒计时,按所选网络)→
   compliance-hold banner (P5+) → amount input (Use Max) → 网络(只读标签,来自「选择提现网络」页的
   ?network=,每网络独立当前地址)→ 地址行(掩码中段 + 「管理」入口)/ 空态引导卡(添加提现地址)
-  → fee summary (single network-confirm fee row + "?" fee-why bottom sheet) → warnings →
+  → fee summary (single network-confirm fee row + fee-why hint bubble) → warnings →
   StakeAlternativeCard (configured minimum) → NEX offset toggle (default OFF) → sticky submit.
 
   Gates: 该网络已设提现地址(payout-address store 单源), 换址冻结窗口 (submit greyed),
@@ -151,17 +151,18 @@
         <NxButton v-if="NETWORKS.length > 0" variant="text" size="small" :label="t.bankWithdrawal.rechooseNetwork" @click="chooseNetworkAgain" />
       </view>
       <view v-else class="wd-fee__r">
-        <view class="inline-flex items-center" style="gap: 2px">
+        <!-- How the fee is worked out is a hint bubble beside the fee it explains (03 §3.5.1 提示气泡); the full rules stay
+             behind 提现说明 and in the submit confirm. -->
+        <view class="wd-fee__label">
           <text class="wd-k">{{ t.walletV3.feeConfirmRow }}</text>
-          <view class="grid place-items-center active:opacity-60" style="min-width: 44px; min-height: 44px; flex-shrink: 0" role="button" tabindex="0" :aria-label="t.walletV3.feeWhyTitle" @click="feeWhyOpen = true"  @keydown.enter.prevent="feeWhyOpen = true" @keydown.space.prevent="feeWhyOpen = true">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></svg>
-          </view>
+          <NxHintBubble :text="[t.walletV3.feeWhyNetworkBody, t.walletV3.feeWhyOffsetBody]" />
         </view>
         <view v-if="!withdrawalPolicySnapshot && !withdrawalPolicyError && !pendingAttempt" :style="feeSkeletonValueStyle" aria-hidden="true" />
         <text v-else class="wd-fee__v">{{ networkConfirmationFeeText }}</text>
       </view>
-      <!-- NEX 抵扣开关(FEAT-WD02:用户自选,默认关)。🔴 费率不可用时整块隐藏:凡是吃费用数据的区块都挂 feeConfigUsable 门。 -->
-      <view v-if="feeConfigUsable && amountNum > 0 && !quoteBlocked" class="wd-fee__offset">
+      <!-- NEX 抵扣开关(FEAT-WD02:用户自选,默认关)。🔴 费率不可用时整块隐藏:凡是吃费用数据的区块都挂 feeConfigUsable 门。
+           A failed policy refresh that keeps the shown quote keeps this row too, locked at the choice it was quoted with (03 §3.4). -->
+      <view v-if="(feeConfigUsable || offsetRetained) && amountNum > 0 && !quoteBlocked" class="wd-fee__offset">
         <view class="wd-fee__r">
           <text class="wd-k">{{ t.walletV3.feeOffsetToggle }}</text>
           <!-- 自绘开关(禁用原生 button/switch 元素,uni 默认样式过重):外层 44pt 热区,内层 track+knob。
@@ -170,7 +171,7 @@
             class="nx-fee-offset-switch grid place-items-center shrink-0"
             role="switch"
             :aria-checked="offsetWithNex ? 'true' : 'false'"
-            :aria-disabled="inputsLocked || (offsetToggleDisabled && !offsetWithNex) ? 'true' : 'false'"
+            :aria-disabled="inputsLocked || offsetRetained || (offsetToggleDisabled && !offsetWithNex) ? 'true' : 'false'"
             :aria-label="t.walletV3.feeOffsetToggle"
             tabindex="0"
             :style="switchHitStyle"
@@ -181,7 +182,9 @@
             <NxSwitch :checked="offsetWithNex" />
           </view>
         </view>
-        <text class="wd-fee__hint">{{ offsetHintText }}</text>
+        <!-- Locked by a kept quote: the card's one retained line stands here, under the switch it locks, instead of the hint. -->
+        <view v-if="retainedLineAtOffset" class="wd-retained" role="status" data-testid="withdraw-retained"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
+        <text v-else class="wd-fee__hint">{{ offsetHintText }}</text>
         <!-- NEX=0:开关置灰 + 去赚 NEX 入口(复用 earn 路由;去了再回来,页面实例保留,开关状态不丢) -->
         <NxButton v-if="offsetToggleDisabled" class="wd-fee__act" variant="text" size="small" icon="arrow-right" :label="t.walletV3.earnNexCta" @click="goEarnNex" />
       </view>
@@ -201,7 +204,7 @@
         </view>
         <!-- R2/R3: a failed or rate-limited eligibility re-read, or a failed policy refresh, keeps the last confirmed fee and net,
              and says so here, where they show (03 §3.4); the bar keeps why 提交 is grey. Gone once a read succeeds. -->
-        <view v-if="(remoteEligibilityFailed && !!activeQuote && !pendingAttempt) || retainedFeeDetailReady" class="wd-retained" role="status" data-testid="withdraw-retained"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
+        <view v-if="((remoteEligibilityFailed && !!activeQuote && !pendingAttempt) || retainedFeeDetailReady) && !retainedLineAtOffset" class="wd-retained" role="status" data-testid="withdraw-retained"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
       </template>
       </view>
 
@@ -221,14 +224,6 @@
 
       <!-- Reverse-talk staking alternative -->
       <StakeAlternativeCard v-if="amountNum > 0 && amountNum >= minWithdrawable && !quoteBlocked && !remoteEligibilityFailed" :amount-num="amountNum" />
-
-      <!-- 费用说明:用户点「?」主动查看的说明,底部 sheet(03 §3.5.1 选择级),共享 NxSheet 的标题、圆形关闭和退出。 -->
-      <NxSheet :open="feeWhyOpen" :title="t.walletV3.feeWhyTitle" @close="feeWhyOpen = false">
-        <view class="wd-why">
-          <view class="wd-why__i"><text class="wd-why__t">{{ t.walletV3.feeWhyNetworkTitle }}</text><text class="wd-why__d">{{ t.walletV3.feeWhyNetworkBody }}</text></view>
-          <view class="wd-why__i"><text class="wd-why__t">{{ t.walletV3.feeWhyOffsetTitle }}</text><text class="wd-why__d">{{ t.walletV3.feeWhyOffsetBody }}</text></view>
-        </view>
-      </NxSheet>
 
       <!-- 提现说明(只读):居中弹窗,只有正文滚动,「确认」关闭。提交时同样的条目放进提交确认框(handleSubmit)。 -->
       <NxNoticeDialog :open="rulesOpen && rulesReady" :title="t.walletV3.withdrawRules.title" :primary="t.ui.confirm" icon="none" scroll-body dismissible focus-title
@@ -268,7 +263,7 @@ import SubPageHeader from "@/components/sub-page-header.vue";
 import StakeAlternativeCard from "@/components/me/stake-alternative-card.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
-import NxSheet from "@/components/ui/nx-sheet.vue";
+import NxHintBubble from "@/components/ui/nx-hint-bubble.vue";
 import NxSwitch from "@/components/ui/nx-switch.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import NxRulesList from "@/components/ui/nx-rules-list.vue";
@@ -1026,8 +1021,8 @@ const chargedFeeText = computed(() => fee.value > 0 && fee.value < 0.01
 /** 开关置灰判据:没有 NEX 可抵(NEX=0 → 置灰 + 去赚 NEX 入口,规格 ② 异常1)。 */
 const offsetToggleDisabled = computed(() => nexBalance.value <= 0);
 function toggleOffset() {
-  // 提交期间输入面全冻结(与金额输入 :disabled 同纪律 —— 开关也是报价的输入)。
-  if (inputsLocked.value) return;
+  // 提交期间输入面全冻结(与金额输入 :disabled 同纪律 —— 开关也是报价的输入)。A kept quote locks it too: a change would drop that quote.
+  if (inputsLocked.value || offsetRetained.value) return;
   // 置灰不可开:原因就写在下方 hint(NEX=0),旁边是去赚 NEX 出口。
   if (offsetToggleDisabled.value && !offsetWithNex.value) return;
   offsetWithNex.value = !offsetWithNex.value;
@@ -1047,8 +1042,6 @@ const offsetHintText = computed(() => {
     rest: chargedFeeText.value,
   });
 });
-/** 费用说明半屏开合。 */
-const feeWhyOpen = ref(false);
 /**
  * 🔴 让判定**跨过时间边界时重算一次**。
  *
@@ -1215,6 +1208,10 @@ const keepingShownQuote = computed(() => !quoteFactsCurrent.value && !!retainedQ
 const retainedFeeDetailReady = computed(() => keepingShownQuote.value
   && (withdrawalFactsNeedsRetry.value || !!withdrawalPolicyError.value || payoutReadStatus.value === "error"));
 const feeDetailReady = computed(() => keepingShownQuote.value || liveFeeDetailReady.value);
+// A failed policy read drops feeConfigUsable while the shown quote is kept: the offset row stays with it, read-only (03 §3.4).
+const offsetRetained = computed(() => !feeConfigUsable.value && keepingShownQuote.value);
+// The lock's reason is the retained line, moved under the switch; with no UVT the switch keeps its own reason and link.
+const retainedLineAtOffset = computed(() => offsetRetained.value && !offsetToggleDisabled.value);
 // One review notice under the amount: the risk route's, or the policy's compliance review before the route is read.
 const reviewNoticeVisible = computed(() => withdrawalRiskNotice.value || complianceHoldEnabled.value);
 const rejectNotice = computed(() => withdrawalRiskNotice.value && eligibility.value.route === "reject");
@@ -1880,6 +1877,7 @@ const switchHitStyle: CSSProperties = { minWidth: "56px", minHeight: "44px", mar
 .wd-fee__r { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; border-top: 1px solid var(--v5-border); }
 .nx-fee-offset-switch[aria-disabled="true"] { opacity: .5; }
 .wd-fee > .wd-fee__r:first-child, .wd-fee > .wd-fee__offset:first-child > .wd-fee__r, .wd-fee__r--net { border-top: 0; }
+.wd-fee__label { display: inline-flex; align-items: center; gap: 4px; }
 /* Fee and offset are plain list figures (01.2): the interface face's tabular digits in the list-subtitle role, main ink, as the
    bank quote rows. The offset value is the card's one brand figure (01 §1.1.1 rule 4); the net is the card's 卡内主数值. */
 .wd-fee__v { color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -1906,11 +1904,6 @@ const switchHitStyle: CSSProperties = { minWidth: "56px", minHeight: "44px", mar
 .wd-notice__title { display: block; color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .wd-notice__t { display: block; color: var(--v5-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .wd-notice__t--sub { color: var(--v5-ink-3); }
-/* Fee sheet items: 小标题 + 长篇规则 (10.1), 16px apart. */
-.wd-why { display: flex; flex-direction: column; gap: 16px; }
-.wd-why__i { display: flex; flex-direction: column; gap: 4px; }
-.wd-why__t { color: var(--v5-ink); font: var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); }
-.wd-why__d { color: var(--v5-ink-2); font: var(--ui-type-long-form-weight) var(--ui-type-long-form)/var(--ui-type-long-form-lh) var(--font-v5); overflow-wrap: break-word; }
 .wd-quota__pip { flex: none; width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--v5-ink-4); }
 .wd-quota__pip--used { background: var(--v5-ink-3); box-shadow: none; }
 /* Content clearance under the bar (04 §4.0): the tray's height + 38 from the screen bottom, so the last card scrolls to 16
