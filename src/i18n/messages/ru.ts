@@ -460,7 +460,7 @@ export const ru: Messages = {
     rangeUnknown: "За раз:\u00A0—",
     availableLabel: "Доступно для вывода: {amount}\u00A0USDT",
     dailyLabel: "Осталось сегодня: {remaining} из {total}",
-    dailyExhausted: "Дневной лимит выводов исчерпан. Снова доступно:",
+    dailyExhausted: "Дневной лимит выводов исчерпан. Снова доступно: {time}",
     capacityUnavailable: "Не удалось загрузить лимиты вывода. Повторяем автоматически.",
     bankRoutingUnverified: "Вывод на банковский счёт сейчас недоступен. Отправленные заявки можно проверить.",
     feeIncluded: "Комиссия за обмен уже входит в общую сумму списания.",

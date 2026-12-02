@@ -460,7 +460,7 @@ export const fil: Messages = {
     rangeUnknown: "Bawat transaksyon:\u00A0—",
     availableLabel: "Mawi-withdraw: {amount}\u00A0USDT",
     dailyLabel: "{remaining} natitira ngayon / {total} kada araw",
-    dailyExhausted: "Ubos na ang puwedeng withdrawal ngayon. Puwede ulit sa:",
+    dailyExhausted: "Ubos na ang puwedeng withdrawal ngayon. Puwede ulit sa: {time}",
     capacityUnavailable: "Hindi ma-load ang limit ng withdrawal. Awtomatikong sinusubukan ulit.",
     bankRoutingUnverified: "Hindi available ngayon ang bank withdrawal. Masusubaybayan mo pa rin ang mga naisumiteng withdrawal.",
     feeIncluded: "Kasama na ang exchange fee sa kabuuang bawas.",

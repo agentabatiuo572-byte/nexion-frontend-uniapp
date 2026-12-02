@@ -460,7 +460,7 @@ export const ms: Messages = {
     rangeUnknown: "Setiap transaksi:\u00A0—",
     availableLabel: "Boleh dikeluarkan: {amount}\u00A0USDT",
     dailyLabel: "{remaining} lagi hari ini / {total} sehari",
-    dailyExhausted: "Had pengeluaran harian dicapai. Tersedia semula pada:",
+    dailyExhausted: "Had pengeluaran harian dicapai. Tersedia semula pada: {time}",
     capacityUnavailable: "Had pengeluaran tidak dapat dimuatkan. Mencuba semula secara automatik.",
     bankRoutingUnverified: "Pengeluaran bank tidak tersedia buat masa ini. Anda masih boleh menyemak pengeluaran yang telah dihantar.",
     feeIncluded: "Caj pertukaran sudah termasuk dalam jumlah ditolak.",
