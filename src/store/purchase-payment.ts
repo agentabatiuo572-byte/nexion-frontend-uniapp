@@ -145,6 +145,7 @@ let reviewedQuote: PurchaseQuote | null = null, confirmedQuote: PurchaseQuote | 
 let activeChoice: { promise: Promise<PurchaseChoice | null>; resolve: (result: PurchaseChoice | null) => void; onExpired?: () => void; onTerminalDismiss?: () => void; denial?: unknown } | null = null;
 let requestVersion = 0, quoteFailures = 0, pollFailures = 0, paused = false, openCashierOnReady = false;
 let activeTrialRefreshPending = false;
+let topupPolicyRefreshPending = false;
 let policyVersion = 0;
 let policyRead: Promise<void> | null = null;
 let policyTimer: ReturnType<typeof setTimeout> | undefined, policyFailures = 0;
@@ -807,6 +808,7 @@ function finish(result: PurchaseChoice | null, readDenied = false) {
   const expired = !readDenied && isUnpaidPaymentTerminal(state.intent, hasLegacyTrialExpiry(state.pending));
   requestVersion++; policyVersion++; stopTimers(); openCashierOnReady = false;
   activeTrialRefreshPending = false;
+  topupPolicyRefreshPending = false;
   policyRead = null; resumeAccess = undefined; activeReadScope = ''; topupNetwork = undefined; readTopupIntent = undefined;
   reviewedQuote = confirmedQuote = null;
   Object.assign(state, { open: false, loading: false, retrying: false, reading: false, confirming: false, busy: false, cashier: false, notice: '', concluded: false,
@@ -1043,7 +1045,7 @@ function usdtOffered() {
   return orderTopupMethods.some(method => methodOffered(method, topupNetworks));
 }
 function goOrderTopup(method = state.method) {
-  if (state.kind !== 'ORDER_PAY' || frozenOrderPayment(state.kind, state.accountKey)
+  if (paused || !foregroundReadAllowed() || state.kind !== 'ORDER_PAY' || frozenOrderPayment(state.kind, state.accountKey)
     || !orderTopupMethod(method) || !available(method) || !canOperate('topup', method) || !state.orderNo) return false;
   closeAndNavigate(orderTopupHref(state.orderNo, method === 'CREGIS_USDT_ERC20' ? 'ERC20' : 'BEP20', state.summary));
   return true;
@@ -1063,6 +1065,7 @@ async function refreshTrialDue(expected: PurchasePaymentContext, method: Purchas
   catch (cause) {
     if (owns(version, accountKey)) {
       state.loading = false;
+      if (paused || !foregroundReadAllowed()) return false;
       state.quoteAccess = paymentReadFailure(cause, QUOTES, 'POST');
       if (state.quoteAccess.status === 'denied') enforceDenial(state.quoteAccess.cause);
     }
@@ -1070,6 +1073,7 @@ async function refreshTrialDue(expected: PurchasePaymentContext, method: Purchas
   }
   if (!owns(version, accountKey)) return false;
   state.loading = false;
+  if (paused || !foregroundReadAllowed()) return false;
   if (check === 'abandoned') { finish(null); return false; }
   if (check === 'changed') { state.notice = 'changed'; return false; }
   if (check === 'wallet-required') {
@@ -1104,10 +1108,11 @@ function purchaseTopupHref(shortfall: number | null, network?: OrderTopupNetwork
 }
 async function goPurchaseTopup(method = state.method) {
   // While an existing payment is being checked nothing new starts (PRD 核对中不显示付款按钮).
-  if (!purchaseTopupRouted() || !orderTopupMethod(method) || !available(method) || !canOperate('topup', method) || state.originalRecovery || state.loading) return false;
+  if (paused || !foregroundReadAllowed() || !purchaseTopupRouted() || !orderTopupMethod(method)
+    || !available(method) || !canOperate('topup', method) || state.originalRecovery || state.loading) return false;
   const expected = context, version = requestVersion, accountKey = state.accountKey;
   if (expected && !await refreshTrialDue(expected, method, version, accountKey)) return true;
-  if (!owns(version, accountKey) || !canOperate('topup', method)) return true;
+  if (!owns(version, accountKey) || paused || !foregroundReadAllowed() || !canOperate('topup', method)) return true;
   const shortfall = walletShortfall();
   // The balance read already covers this purchase: pay from it here instead of topping up.
   if (shortfall !== null && shortfall <= 0) {
@@ -1124,10 +1129,21 @@ const goTopup = (method = state.method) => state.kind === 'ORDER_PAY' ? goOrderT
 /** The server answered that this USDT goes through a top-up: read the policy again, then top up, or fall back to the wallet. */
 async function redirectUsdtTopup(method: PurchaseMethod, version: number, accountKey: string) {
   // The refused quote is this redirect's own request: the re-read must not cancel it as a stale quote (readPolicy).
-  state.loading = false;
+  clearTimeout(quoteTimer); quoteTimer = undefined;
+  reviewedQuote = confirmedQuote = null;
+  Object.assign(state, { quote: null, quoteAccess: { status: 'pending' }, loading: false, retrying: false });
+  if (state.notice === 'reminder' || state.notice === 'timeShort') state.notice = '';
+  if (paused || !foregroundReadAllowed()) {
+    topupPolicyRefreshPending = true;
+    return;
+  }
   await loadPolicy(true);
   if (!owns(version, accountKey)) return;
-  if (!await goTopup(method)) {
+  if (paused || !foregroundReadAllowed()) {
+    topupPolicyRefreshPending = true;
+    return;
+  }
+  if (!await goTopup(method) && owns(version, accountKey) && !paused && foregroundReadAllowed()) {
     if (context && canOperate('method', 'WALLET')) choose('WALLET');
     else if (!context) finish(null);
   }
@@ -1989,7 +2005,9 @@ function wake() {
     void query();
     return;
   }
-  void loadPolicy(false, true).then(() => {
+  const refreshTopupPolicy = topupPolicyRefreshPending;
+  topupPolicyRefreshPending = false;
+  void loadPolicy(refreshTopupPolicy, true).then(() => {
     if (state.open && !state.concluded && !state.loading && !state.busy && !state.pending && state.method !== 'WALLET'
         && !usdtTopupStep()) void select(state.method, undefined, true);
   });
