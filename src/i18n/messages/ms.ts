@@ -499,7 +499,7 @@ export const ms: Messages = {
     },
     resultNotes: {
       review: "Permintaan anda telah dihantar dan menunggu pemprosesan.",
-      processing: "Menunggu keputusan daripada bank. Halaman ini dikemas kini selepas wang masuk, tidak perlu mengeluarkan semula.",
+      processing: "Halaman ini dikemas kini selepas wang masuk, tidak perlu mengeluarkan semula.",
       held: "Halaman ini dikemas kini selepas semakan selesai. Jangan hantar pengeluaran lain.",
       paid: "Penerimaan oleh bank telah disahkan.",
       refunded: "Jumlah pengeluaran telah dikembalikan ke dompet anda.",
