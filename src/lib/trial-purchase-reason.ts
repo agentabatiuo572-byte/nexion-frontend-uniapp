@@ -9,7 +9,7 @@ export function trialDeviceNeedsReselection(reason?: string): boolean {
 
 export function trialQualificationRefused(reason?: string): boolean {
   return reason !== undefined && [
-    "PURCHASE_GATE_NOT_MET", "PURCHASE_GATE_SOLD_OUT", "PURCHASE_GATE_FACTS_UNAVAILABLE", "PURCHASE_GATE_INVALID",
+    "PURCHASE_GATE_NOT_MET", "PURCHASE_GATE_SOLD_OUT", "PURCHASE_GATE_INVALID",
     "ORDER_MONTHLY_QUOTA_REQUIREMENTS_NOT_MET", "ORDER_MONTHLY_QUOTA_EXHAUSTED", "ORDER_MONTHLY_QUOTA_PAUSED",
   ].includes(reason);
 }
