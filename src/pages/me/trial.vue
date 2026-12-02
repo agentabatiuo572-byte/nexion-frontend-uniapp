@@ -711,10 +711,16 @@ function claim() {
 function purchaseVisit(claimNo = displayState.value?.claimNo) {
   const binding = app.accountBindingEpoch;
   const sameClaim = () => binding === app.accountBindingEpoch && claimNo === displayState.value?.claimNo;
-  return { sameClaim, current: () => pageVisible.value && sameClaim() };
+  return { claimNo, sameClaim, current: () => pageVisible.value && sameClaim() };
 }
 
+let checkoutOrigin: ReturnType<typeof purchaseVisit> | undefined;
+defineExpose({
+  isCheckoutOriginForClaim: (claimNo: string) => checkoutOrigin?.claimNo === claimNo && checkoutOrigin.sameClaim(),
+});
+
 function checkoutHref(productNo: string, recovery?: { kind: "resume" | "refusal"; submissionNo: string }) {
+  checkoutOrigin = purchaseVisit();
   const query = new URLSearchParams({ product: productNo, source: "trial" });
   if (recovery) query.set(recovery.kind === "resume" ? "trialResume" : "trialRefusal", recovery.submissionNo);
   return `/pages/store/checkout?${query}`;
