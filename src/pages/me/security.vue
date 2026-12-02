@@ -1745,9 +1745,9 @@ const footerStyle: CSSProperties = {
   marginLeft: "var(--v5-space-5)",
   marginRight: "var(--v5-space-5)",
   fontFamily: "var(--font-v5)",
-  fontSize: "12px",
+  fontSize: "var(--ui-type-note)",
   color: "var(--v5-ink-3)",
-  lineHeight: "18px",
+  lineHeight: "var(--ui-type-note-lh)",
 };
 const mockModeBannerStyle: CSSProperties = {
   marginTop: "10px",
