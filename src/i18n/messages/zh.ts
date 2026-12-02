@@ -5778,6 +5778,7 @@ openSeaErrorPool: {
     hostedSecureNote: "请在付款页获取收款账户或二维码，核对金额后转账。",
     hostedPendingNote: "订单确认中，确认后这里会自动更新。",
     hostedRejectedTitle: "付款单未生成",
+    hostedUnavailableTitle: "付款单不可用",
     createPendingTitle: "正在确认这笔充值",
     createPendingBody: "结果确认后这里会更新。",
     createPendingReplayCta: "重新提交这笔",

@@ -6098,6 +6098,7 @@ export const id: Messages = {
     hostedSecureNote: "Dapatkan rekening penerima atau kode QR dari halaman pembayaran. Periksa jumlahnya sebelum transfer.",
     hostedPendingNote: "Pesanan Anda sedang dikonfirmasi. Halaman ini diperbarui otomatis setelah dikonfirmasi.",
     hostedRejectedTitle: "Pesanan pembayaran tidak dibuat",
+    hostedUnavailableTitle: "Pesanan pembayaran tidak tersedia",
     createPendingTitle: "Mengonfirmasi top up ini",
     createPendingBody: "Halaman ini diperbarui setelah hasilnya terkonfirmasi.",
     createPendingReplayCta: "Kirim ulang top up ini",

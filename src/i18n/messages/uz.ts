@@ -6098,6 +6098,7 @@ export const uz: Messages = {
     hostedSecureNote: "Qabul qiluvchi hisob yoki QR kodni toʻlov sahifasidan oling. Oʻtkazishdan oldin summani tekshiring.",
     hostedPendingNote: "Buyurtmangiz tasdiqlanmoqda. Tasdiqlangach, sahifa avtomatik yangilanadi.",
     hostedRejectedTitle: "Toʻlov hujjati yaratilmadi",
+    hostedUnavailableTitle: "Toʻlov hujjati mavjud emas",
     createPendingTitle: "Bu toʻldirish tasdiqlanmoqda",
     createPendingBody: "Natija tasdiqlangach, bu yer yangilanadi.",
     createPendingReplayCta: "Qayta yuborish",

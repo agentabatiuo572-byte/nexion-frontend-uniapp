@@ -346,7 +346,7 @@ const existingHostedUnavailable = computed(() => intent.value?.paymentMode === "
   && intent.value.providerStatus === "rejected"
   && (intent.value.status === "awaiting_payment" || intent.value.status === "expired"));
 const unavailableTitle = computed(() => readDenialMessage.value
-  || (confirmedCreateRejection.value ? t.value.bankPane.hostedRejectedTitle : t.value.bankPane.hostedOpenFailed));
+  || (confirmedCreateRejection.value ? t.value.bankPane.hostedRejectedTitle : t.value.bankPane.hostedUnavailableTitle));
 const retainedPayment = computed(() => !!intent.value
   && (dep.paymentListConfirmedAt !== null && !!dep.paymentListFailure
     || !!selectedIntentNo.value && dep.paymentDetailFailures.has(selectedIntentNo.value)));
