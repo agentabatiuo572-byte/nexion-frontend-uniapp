@@ -26,13 +26,13 @@
               </view>
               <view class="binary-comparison" :class="{ 'binary-comparison--wide': volumeSizes.includes('binary-points--longest') }">
                 <view v-for="(wing, index) in wings" :key="wing.key" class="binary-contribution">
-                  <view class="binary-group-heading"><text v-if="!visibility.hidden && leftMonthVol !== rightMonthVol" class="binary-group-badge" :class="{ 'binary-weak': wing.isWeak }">{{ wing.isWeak ? t.binary.weakBadge : t.binary.strongBadge }}</text></view>
+                  <view class="binary-group-heading"><NxTag v-if="!visibility.hidden && leftMonthVol !== rightMonthVol" :tone="wing.isWeak ? 'sky' : 'neutral'">{{ wing.isWeak ? t.binary.weakBadge : t.binary.strongBadge }}</NxTag></view>
                   <view class="binary-contribution-track" aria-hidden="true"><view v-if="contributionWidths && !visibility.hidden" class="binary-contribution-fill" :class="{ 'binary-contribution-fill--other': index === 1 }" :style="{ height: (comparisonInView === false ? 0 : contributionWidths[index]) + '%', transition: comparisonInView === false ? 'none' : VIZ_GROW_HEIGHT_TRANSITION, transitionDelay: comparisonInView === false ? '0ms' : vizStagger(index, 120) }" /></view>
                   <text class="binary-group-name">{{ wing.name }}</text>
                   <text class="binary-points tabular-nums" :class="[volumeSizes[index], { 'binary-points--probe': volumesStacked }]">{{ visibility.mask(formatFinanceAmount(wing.monthVol)) }}<text v-if="!visibility.hidden" class="binary-unit">&nbsp;USDT</text></text>
                   <text v-if="wing.count !== null" class="binary-note">{{ wingMembersText(wing.count) }}</text>
                 </view>
-                <view class="binary-rate"><text class="nx-num-metric">×{{ rateLabel }}%</text><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4.5 13.5H11l-1 8.5L19.5 10H13z" /></svg><text class="binary-note">{{ t.binary.weakBadge }}</text></view>
+                <view class="binary-rate"><text class="binary-rate__value nx-num-metric">×{{ rateLabel }}%</text><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4.5 13.5H11l-1 8.5L19.5 10H13z" /></svg><text class="binary-note">{{ t.binary.weakBadge }}</text></view>
               </view>
               <view v-if="volumesStacked" class="binary-volume-rows">
                 <view v-for="wing in wings" :key="wing.key" class="binary-volume-row"><text class="binary-volume-name">{{ wing.name }}</text><text class="binary-volume-amount tabular-nums">{{ formatFinanceAmount(wing.monthVol) }}<text class="binary-unit">&nbsp;USDT</text></text></view>
@@ -83,9 +83,9 @@
               <view class="binary-recent-card" :style="recentGroupStyle">
                 <view v-if="!visibility.hidden" class="binary-recent-unit" aria-hidden="true"><text>USDT</text></view>
                 <view v-for="(e, i) in recentBinaries" :key="e.id" class="binary-recent-row" :style="recentRowStyle(i === recentBinaries.length - 1)">
-                  <view class="binary-record-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11l-1 8.5L19.5 10H13z" /></svg></view>
-                  <view class="binary-recent-source"><text class="binary-record-name">{{ e.sourceUserName }}</text><text class="binary-note">{{ formatTrialDate(e.ts, dateLocale()) }}<template v-if="binaryStatusLabel(e.status)">{{ ' · ' + binaryStatusLabel(e.status) }}</template></text></view>
-                  <view class="reward-match-amount"><text class="binary-record-value nx-num-metric" :style="{ color: binaryAmountColor(e.status) }">{{ visibility.mask(binaryAmountLabel(e)) }}<text v-if="!visibility.hidden" class="nx-sr-only"> USDT</text></text><text v-if="'amountNEX' in e" class="binary-record-uvt">{{ visibility.mask(formatFinanceAmount(e.amountNEX)) }} UVT</text></view>
+                  <NxIconTile tone="device" size="s"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4.5 13.5H11l-1 8.5L19.5 10H13z" /></svg></NxIconTile>
+                  <view class="binary-recent-source"><text class="binary-record-name">{{ e.sourceUserName }}</text><text class="binary-note">{{ formatTrialDate(e.ts, dateLocale()) }}</text></view>
+                  <view class="reward-match-amount"><text class="binary-record-value nx-num-metric" :style="{ color: binaryAmountColor(e.status) }">{{ visibility.mask(binaryAmountLabel(e)) }}<text v-if="!visibility.hidden" class="nx-sr-only"> USDT</text></text><text v-if="'amountNEX' in e" class="binary-record-uvt">{{ visibility.mask(formatFinanceAmount(e.amountNEX)) }} UVT</text><text v-if="binaryStatusLabel(e.status)" class="binary-record-status" :style="{ color: binaryStatusColor(e.status) }">{{ binaryStatusLabel(e.status) }}</text></view>
                 </view>
               </view>
             </view>
@@ -123,6 +123,8 @@ import { onHide, onShow, onUnload } from "@dcloudio/uni-app";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { navTo } from "@/lib/route";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxTag from "@/components/ui/nx-tag.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { binaryPageState } from "@/lib/binary-page-state";
 import { binaryBlockedGuidance } from "@/lib/binary-blocked-guidance";
@@ -333,7 +335,7 @@ const blockedTitleText = computed(() => t.value.binary[blockedGuidance.value.tit
 const showGrowthRecoveryCta = computed(() => blockedGuidance.value.showInviteOptions);
 // Below threshold the description names the threshold (a public rule, shown under hidden stats too); the entry below is the next step.
 const blockedDetailText = computed(() => showGrowthRecoveryCta.value
-  ? fmt(t.value.binary.thresholdNotMetDetail, { amount: `${formatFinanceAmount(MIN_THRESHOLD.value)}\u00A0USDT` })
+  ? fmt(t.value.binary.thresholdNotMetDetail, { amount: `${formatGroupedAmount(MIN_THRESHOLD.value, 6)}\u00A0USDT` })
   : t.value.binary.blockReasons[snapshot.value?.blockedReason as keyof typeof t.value.binary.blockReasons]
     ?? t.value.binary.blockReasons.UNKNOWN,
 );
@@ -341,6 +343,8 @@ const spilloverTitleText = computed(() =>
   fmt(t.value.binary.spilloverTitle, { n: spilloverCount.value }),
 );
 function wingMembersText(n: number | "—"): string {
+  // An unknown group total reads as the bare missing mark (06 缺失指标), never "— 位成员"; hidden stats keep one masked line for both groups.
+  if (n === "—" && !visibility.hidden) return "—";
   return fmt(t.value.binary.monthVolMembers, { n: visibility.mask(n) });
 }
 
@@ -364,6 +368,14 @@ function binaryStatusLabel(status?: string): string {
   if (status === "reversed") return t.value.commissions.reversedTag;
   if (status === "rejected") return t.value.commissions.rejectedTag;
   return "";
+}
+
+// Status line under the amount: the shared status mapping (03 §3.8), as on the reward details list.
+function binaryStatusColor(status?: string): string {
+  if (status === "unlocked") return "var(--v5-success-ink)";
+  if (status === "cooling" || status === "frozen") return "var(--v5-warning-ink)";
+  if (status === "reversed" || status === "rejected") return "var(--v5-danger)";
+  return "var(--v5-ink-3)";
 }
 
 function binaryAmountColor(status?: string): string {
@@ -451,11 +463,12 @@ useAutoRecovery({
 .binary-loading { height: 156px; border-radius: 20px; background: var(--v5-surface-2); }
 .binary-hero { --nx-tint: var(--ui-device-ink); padding: var(--v5-space-2) var(--v5-space-4) var(--v5-space-4); border-radius: 28px; }
 .binary-hero-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--v5-space-4); }
-.binary-label { display: block; font-size: var(--ui-type-list-subtitle); line-height: var(--ui-type-list-subtitle-lh); color: var(--v5-ink-2); }
+.binary-label { display: block; font-size: var(--ui-type-list-subtitle); line-height: var(--ui-type-list-subtitle-lh); color: var(--v5-ink-3); }
 .binary-hero-heading > .binary-label { flex: 1; min-width: 0; }
 .binary-rule-link { display: flex; align-items: center; justify-content: flex-end; min-width: 44px; min-height: 44px; flex: 0 0 auto; }
 .binary-estimate { display: flex; align-items: center; justify-content: space-between; gap: var(--v5-space-3); margin-top: var(--v5-space-4); padding: 14px var(--v5-space-4); border-radius: 18px; background: color-mix(in srgb, var(--ui-device-ink) 10%, var(--v5-surface-2)); }
-.binary-estimate .binary-label { flex: 1; min-width: 0; color: var(--v5-ink-3); }
+/* Beside a long estimate the label wraps without leaving one word alone on its last line (BUG-748 #12). */
+.binary-estimate .binary-label { flex: 1; min-width: 0; color: var(--v5-ink-3); text-wrap: balance; }
 .binary-hero .reward-amount { margin: 0; max-width: 68%; font-size: 30px; line-height: 38px; font-weight: 500; letter-spacing: -.03em; overflow-wrap: break-word; }
 /* From 100,000.00 the page-title role, from 1,000,000.00 the overview-title role, so the unit never wraps under the number. */
 .binary-hero .reward-amount.reward-amount--long { font-size: var(--ui-type-page-title); }
@@ -472,11 +485,10 @@ useAutoRecovery({
 .binary-invite-link { margin-top: var(--v5-space-2); color: var(--v5-brand); font: var(--ui-type-text-link-weight) var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); }
 .binary-comparison { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 56px; margin-top: 6px; padding: 0 var(--v5-space-3); }
 .binary-contribution { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; text-align: center; }
-.binary-group-heading { display: flex; align-items: center; justify-content: center; min-height: 24px; color: var(--v5-ink-2); }
-.binary-group-badge { display: inline-flex; align-items: center; min-height: 24px; padding: 2px var(--ui-space-row-y); border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); color: var(--v5-ink-2); font: 500 12px/16px var(--font-v5); }
-.binary-weak { background: color-mix(in srgb, var(--ui-device-ink) 16%, transparent); color: var(--ui-device-ink); }
-.binary-group-name { color: var(--v5-ink-2); font-size: 13px; line-height: 18px; }
-.binary-points { display: block; color: var(--v5-ink); font: 500 15px/20px var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.binary-group-heading { display: flex; align-items: center; justify-content: center; min-height: 24px; }
+/* Group name is the field name, the volume its value (01 §1.1.1): list-subtitle role in auxiliary ink over a list-title-sized figure. */
+.binary-group-name { color: var(--v5-ink-3); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
+.binary-points { display: block; color: var(--v5-ink); font: 500 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Long volumes step down so the full number stays on one line with its unit (01 §1.2): from 100,000.00 the inline-figure
    role, from 1,000,000.00 the meta role, and the columns drop their side padding to give the number the room. */
 .binary-points--long { font-size: var(--ui-type-inline-figure); }
@@ -491,7 +503,9 @@ useAutoRecovery({
 .binary-contribution-track { position: relative; width: 64px; height: 150px; margin: var(--v5-space-1) 0; border-radius: 18px; background: var(--v5-surface-3); box-shadow: inset 0 0 0 1px var(--v5-border); overflow: hidden; }
 .binary-contribution-fill { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 18px; background: linear-gradient(180deg, var(--v5-brand), color-mix(in srgb, var(--v5-brand) 25%, transparent)); }
 .binary-contribution-fill--other { background: linear-gradient(180deg, var(--ui-device-ink), color-mix(in srgb, var(--ui-device-ink) 25%, transparent)); }
-.binary-rate { position: absolute; left: 50%; top: 132px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; width: 72px; color: var(--ui-device-ink); font: 500 14px/20px var(--font-metric); text-align: center; overflow-wrap: break-word; }
+/* The rate is an inline figure in main ink (01 §1.1.1 rule 4, 10.1); the bolt keeps the page's device hue. */
+.binary-rate { position: absolute; left: 50%; top: 132px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; width: 72px; color: var(--ui-device-ink); text-align: center; overflow-wrap: break-word; }
+.binary-rate__value { color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); }
 .binary-rate .binary-note { font-size: var(--ui-type-meta); line-height: var(--ui-type-meta-lh); }
 .reward-binary-basis { display: flex; flex-direction: column; gap: var(--v5-space-1); margin-top: var(--v5-space-3); padding-inline: var(--v5-space-1); }
 .binary-member-recovery { display: flex; align-items: center; justify-content: space-between; }
@@ -512,12 +526,13 @@ useAutoRecovery({
 .binary-recent-card { padding: 0 var(--v5-space-4); border-radius: 24px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
 .binary-recent-unit { display: flex; justify-content: flex-end; padding-top: var(--v5-space-3); font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); letter-spacing: .04em; color: var(--v5-ink-3); }
 .binary-recent-row { display: flex; align-items: center; min-height: 64px; }
-.binary-recent-row .binary-note { font-size: 12px; line-height: 16px; }
-.binary-record-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 12px; color: var(--ui-device-ink); background: color-mix(in srgb, var(--ui-device-ink) 16%, transparent); }
+.binary-recent-row .binary-note { font-size: var(--ui-type-meta); line-height: var(--ui-type-meta-lh); }
 .binary-recent-source { min-width: 0; flex: 1; }
 .binary-record-name { display: block; font-size: var(--ui-type-list-title); line-height: var(--ui-type-list-title-lh); font-weight: 500; overflow-wrap: break-word; margin-bottom: var(--v5-space-1); }
 .binary-record-value { font-size: var(--ui-type-list-title); line-height: var(--ui-type-list-title-lh); font-weight: 500; overflow-wrap: break-word; }
 .binary-record-uvt { color: var(--v5-ink-3); font: 500 12px/16px var(--font-metric); overflow-wrap: break-word; }
+/* Row status under the amount: 12/16 status text, right-aligned, coloured by the status mapping (03 §3.8). */
+.binary-record-status { font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); overflow-wrap: break-word; }
 .reward-match-amount { display: flex; flex-direction: column; align-items: flex-end; text-align: right; gap: var(--v5-space-1); max-width: 48%; }
 [role="button"]:focus-visible, [role="link"]:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
 @media (max-width: 374px) { .binary-content { padding-inline: var(--v5-space-4); gap: var(--v5-space-6); } .binary-hero { padding-inline: 14px; } .binary-comparison { gap: 48px; padding-inline: 0; } .reward-wing { padding: var(--v5-space-3) !important; } .binary-hero .reward-amount { font-size: 26px; } }
