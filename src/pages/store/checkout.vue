@@ -3107,6 +3107,7 @@ async function submitMultiTrialReview() {
       let refused = false;
       await executeSelectedPurchase(password, wallet, current, {
         kind: "TRIAL_CONVERT", claimNo, image: imageUrl ?? undefined, scopeCurrent: routeCurrent, paymentMethods: option.paymentMethods,
+        trialOriginalProduct: option.isTrialProduct,
         exactAmount: exactTrialDue.value, canAccess: phase => phase === "intent" ? trialPaymentAccess(scope, claimNo, false) : readAccess(),
         onReadDenied: rememberCheckoutTrialDenial,
         payload: { productNo, expectedAmountUsdt: confirmedAmountUSD, quoteVersion: shown.quoteVersion },
