@@ -3,7 +3,7 @@
   Top→bottom: dev-only ?dev=1 地址重置 → 换址冻结横幅(24h 倒计时,按所选网络)→
   compliance-hold banner (P5+) → amount input (Use Max) → 网络(只读标签,来自「选择提现网络」页的
   ?network=,每网络独立当前地址)→ 地址行(掩码中段 + 「管理」入口)/ 空态引导卡(添加提现地址)
-  → fee summary (single network-confirm fee row + "?" fee-why bottom sheet) → warnings →
+  → fee summary (single network-confirm fee row + fee-why hint bubble) → warnings →
   StakeAlternativeCard (configured minimum) → NEX offset toggle (default OFF) → sticky submit.
 
   Gates: 该网络已设提现地址(payout-address store 单源), 换址冻结窗口 (submit greyed),
@@ -91,8 +91,8 @@
           </view>
           <view class="wd-k wd-min"><text v-if="balanceDisplayable">{{ minAmountLine }}</text><text v-else>—</text></view>
           <text v-if="(withdrawalFactsNeedsRetry || (!withdrawalQuoteRefreshing && !withdrawalActionsFresh))
-            && !(submitHintVisible && !submitting && submitDisabledReason === withdrawalReadStatusText)"
-            class="wd-line" role="status">{{ withdrawalReadStatusText }}</text>
+            && !(submitHintVisible && !submitting)"
+            class="wd-line" role="status">{{ withdrawalActionStatusText }}</text>
           <text v-if="balanceDisplayable && withdrawalRatioLine" class="wd-line">{{ withdrawalRatioLine }}</text>
           <text v-if="balanceDisplayable && withdrawalPolicySnapshot && displayLimitFacts.perWithdrawalMaximum < displayedMaxWithdrawable" class="wd-line">{{ perWithdrawalLimitText }}</text>
         </view>
@@ -151,17 +151,18 @@
         <NxButton v-if="NETWORKS.length > 0" variant="text" size="small" :label="t.bankWithdrawal.rechooseNetwork" @click="chooseNetworkAgain" />
       </view>
       <view v-else class="wd-fee__r">
-        <view class="inline-flex items-center" style="gap: 2px">
+        <!-- How the fee is worked out is a hint bubble beside the fee it explains (03 §3.5.1 提示气泡); the full rules stay
+             behind 提现说明 and in the submit confirm. -->
+        <view class="wd-fee__label">
           <text class="wd-k">{{ t.walletV3.feeConfirmRow }}</text>
-          <view class="grid place-items-center active:opacity-60" style="min-width: 44px; min-height: 44px; flex-shrink: 0" role="button" tabindex="0" :aria-label="t.walletV3.feeWhyTitle" @click="feeWhyOpen = true"  @keydown.enter.prevent="feeWhyOpen = true" @keydown.space.prevent="feeWhyOpen = true">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></svg>
-          </view>
+          <NxHintBubble :text="[t.walletV3.feeWhyNetworkBody, t.walletV3.feeWhyOffsetBody]" />
         </view>
         <view v-if="!withdrawalPolicySnapshot && !withdrawalPolicyError && !pendingAttempt" :style="feeSkeletonValueStyle" aria-hidden="true" />
         <text v-else class="wd-fee__v">{{ networkConfirmationFeeText }}</text>
       </view>
-      <!-- NEX 抵扣开关(FEAT-WD02:用户自选,默认关)。🔴 费率不可用时整块隐藏:凡是吃费用数据的区块都挂 feeConfigUsable 门。 -->
-      <view v-if="feeConfigUsable && amountNum > 0 && !quoteBlocked" class="wd-fee__offset">
+      <!-- NEX 抵扣开关(FEAT-WD02:用户自选,默认关)。🔴 费率不可用时整块隐藏:凡是吃费用数据的区块都挂 feeConfigUsable 门。
+           A failed policy refresh that keeps the shown quote keeps this row too, locked at the choice it was quoted with (03 §3.4). -->
+      <view v-if="(feeConfigUsable || offsetRetained) && amountNum > 0 && !quoteBlocked" class="wd-fee__offset">
         <view class="wd-fee__r">
           <text class="wd-k">{{ t.walletV3.feeOffsetToggle }}</text>
           <!-- 自绘开关(禁用原生 button/switch 元素,uni 默认样式过重):外层 44pt 热区,内层 track+knob。
@@ -170,7 +171,7 @@
             class="nx-fee-offset-switch grid place-items-center shrink-0"
             role="switch"
             :aria-checked="offsetWithNex ? 'true' : 'false'"
-            :aria-disabled="inputsLocked || (offsetToggleDisabled && !offsetWithNex) ? 'true' : 'false'"
+            :aria-disabled="inputsLocked || offsetRetained || (offsetToggleDisabled && !offsetWithNex) ? 'true' : 'false'"
             :aria-label="t.walletV3.feeOffsetToggle"
             tabindex="0"
             :style="switchHitStyle"
@@ -181,18 +182,20 @@
             <NxSwitch :checked="offsetWithNex" />
           </view>
         </view>
-        <text class="wd-fee__hint">{{ offsetHintText }}</text>
+        <!-- Locked by a kept quote: the card's one retained line stands here, under the switch it locks, instead of the hint. -->
+        <view v-if="retainedLineAtOffset" class="wd-retained" role="status" data-testid="withdraw-retained"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
+        <text v-else class="wd-fee__hint">{{ offsetHintText }}</text>
         <!-- NEX=0:开关置灰 + 去赚 NEX 入口(复用 earn 路由;去了再回来,页面实例保留,开关状态不丢) -->
         <NxButton v-if="offsetToggleDisabled" class="wd-fee__act" variant="text" size="small" icon="arrow-right" :label="t.walletV3.earnNexCta" @click="goEarnNex" />
       </view>
       <template v-if="feeDetailReady">
         <view v-if="nexBurned > 0 || (offsetWithNex && !activeQuote)" class="wd-fee__r">
-          <text class="wd-k wd-k--brand">{{ t.walletV3.feeOffsetRow }}</text>
+          <text class="wd-k">{{ t.walletV3.feeOffsetRow }}</text>
           <text class="wd-fee__v wd-fee__v--brand">{{ activeQuote ? '+' + formatTruncatedAmount(feeWaived) + '\u00A0USDT · ' + fmtNex(nexBurned) + '\u00A0UVT' : '—' }}</text>
         </view>
         <view v-if="offsetWithNex" class="wd-fee__r">
           <text class="wd-k">{{ t.walletV3.feeCharged }}</text>
-          <text class="wd-fee__v" :class="{ 'wd-fee__v--brand': activeQuote && fee === 0 }">{{ activeQuote ? chargedFeeText : '—' }}</text>
+          <text class="wd-fee__v">{{ activeQuote ? chargedFeeText : '—' }}</text>
         </view>
         <view class="wd-fee__r wd-fee__r--net">
           <text class="wd-k">{{ t.wallet.receiveLabel }}</text>
@@ -201,7 +204,7 @@
         </view>
         <!-- R2/R3: a failed or rate-limited eligibility re-read, or a failed policy refresh, keeps the last confirmed fee and net,
              and says so here, where they show (03 §3.4); the bar keeps why 提交 is grey. Gone once a read succeeds. -->
-        <view v-if="(remoteEligibilityFailed && !!activeQuote && !pendingAttempt) || retainedFeeDetailReady" class="wd-retained" role="status" data-testid="withdraw-retained"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
+        <view v-if="((remoteEligibilityFailed && !!activeQuote && !pendingAttempt) || retainedFeeDetailReady) && !retainedLineAtOffset" class="wd-retained" role="status" data-testid="withdraw-retained"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
       </template>
       </view>
 
@@ -221,14 +224,6 @@
 
       <!-- Reverse-talk staking alternative -->
       <StakeAlternativeCard v-if="amountNum > 0 && amountNum >= minWithdrawable && !quoteBlocked && !remoteEligibilityFailed" :amount-num="amountNum" />
-
-      <!-- 费用说明:用户点「?」主动查看的说明,底部 sheet(03 §3.5.1 选择级),共享 NxSheet 的标题、圆形关闭和退出。 -->
-      <NxSheet :open="feeWhyOpen" :title="t.walletV3.feeWhyTitle" @close="feeWhyOpen = false">
-        <view class="wd-why">
-          <view class="wd-why__i"><text class="wd-why__t">{{ t.walletV3.feeWhyNetworkTitle }}</text><text class="wd-why__d">{{ t.walletV3.feeWhyNetworkBody }}</text></view>
-          <view class="wd-why__i"><text class="wd-why__t">{{ t.walletV3.feeWhyOffsetTitle }}</text><text class="wd-why__d">{{ t.walletV3.feeWhyOffsetBody }}</text></view>
-        </view>
-      </NxSheet>
 
       <!-- 提现说明(只读):居中弹窗,只有正文滚动,「确认」关闭。提交时同样的条目放进提交确认框(handleSubmit)。 -->
       <NxNoticeDialog :open="rulesOpen && rulesReady" :title="t.walletV3.withdrawRules.title" :primary="t.ui.confirm" icon="none" scroll-body dismissible focus-title
@@ -260,7 +255,7 @@ import { formatFinanceAmount as formatAmount } from "@/lib/finance-amount-displa
 import { USDT_WITHDRAWAL_DISPLAY_MAX } from "@/lib/withdrawal-display-limits";
 import { formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display";
 import { ref, computed, onUnmounted, watch, type CSSProperties } from "vue";
-import { platformDayIndex } from "@/store/withdrawal-eligibility-core";
+import { nextDayResetAt, platformDayIndex } from "@/store/withdrawal-eligibility-core";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { onLoad, onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
@@ -268,7 +263,7 @@ import SubPageHeader from "@/components/sub-page-header.vue";
 import StakeAlternativeCard from "@/components/me/stake-alternative-card.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
-import NxSheet from "@/components/ui/nx-sheet.vue";
+import NxHintBubble from "@/components/ui/nx-hint-bubble.vue";
 import NxSwitch from "@/components/ui/nx-switch.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import NxRulesList from "@/components/ui/nx-rules-list.vue";
@@ -590,9 +585,7 @@ const balanceDisplayable = computed(() => !remoteApiEnabled || (
 const quotaDisplayable = computed(() => balanceDisplayable.value
   && (!remoteApiEnabled || app.remoteWithdrawalListHasSnapshot));
 const withdrawalFactsDisplayable = computed(() => factsDisplayable(withdrawalFactsState.value));
-const withdrawalFactsFresh = computed(() => withdrawalFactsState.value === "ready");
 const withdrawalFactsRefreshing = computed(() => withdrawalFactsState.value === "refreshing");
-const withdrawalFactsStale = computed(() => withdrawalFactsState.value === "stale");
 const withdrawalFactsNeedsRetry = computed(() =>
   withdrawalFactsState.value === "stale"
   || withdrawalFactsState.value === "unavailable"
@@ -606,18 +599,9 @@ const withdrawalActionsFresh = computed(() => withdrawalFactsActionsFresh(
   withdrawalFactsState.value,
   dailyFactsState.value,
 ));
-function factsStatusText(state: FinancialFactState): string {
+const withdrawalActionStatusText = computed(() => {
   if (withdrawalPolicyError.value) return withdrawalPolicyError.value;
-  if (state === "loading" || state === "refreshing") return t.value.help.loadingMore;
-  if (state === "stale") return t.value.wallet.fundsStaleBody;
-  return t.value.walletV3.withdrawReadRetrying;
-}
-const withdrawalFactsStatusText = computed(() => factsStatusText(withdrawalFactsState.value));
-const dailyFactsStatusText = computed(() => factsStatusText(dailyFactsState.value));
-const withdrawalActionStatusText = computed(() => withdrawalFactsFresh.value ? dailyFactsStatusText.value : withdrawalFactsStatusText.value);
-const withdrawalReadStatusText = computed(() => {
-  const failed = [withdrawalFactsState.value, dailyFactsState.value].find(state => state === "unavailable" || state === "stale");
-  return failed ? factsStatusText(failed) : withdrawalActionStatusText.value;
+  return withdrawalFactsNeedsRetry.value ? t.value.walletV3.withdrawReadRetrying : t.value.help.loadingMore;
 });
 
 const withdrawalPageVisible = ref(false);
@@ -680,6 +664,8 @@ function invalidateWithdrawalFacts(): void {
   remoteEligibilityEpoch += 1;
   eligibilityInFlight = null;
   remoteEligibility.value = null;
+  shownQuote.value = null;
+  replacementQuote.value = null;
   remoteEligibilityFailed.value = false;
   remoteEligibilityDenial.value = null;
   eligibilityRetryNotBefore.value = 0;
@@ -754,6 +740,8 @@ const displayLimitFacts = computed(() => withdrawalLimitFacts({
   withdrawals: dailyFacts.value.withdrawals,
   now: nowTick.value,
 }));
+const currentDailyLimitReached = computed(() => remoteApiEnabled && withdrawalActionsFresh.value
+  && displayLimitFacts.value.dailyRemainingCount === 0);
 const perWithdrawalLimitText = computed(() => fmt(t.value.wallet.perWithdrawalLimit, {
   amount: formatTruncatedAmount(displayLimitFacts.value.perWithdrawalMaximum),
 }));
@@ -806,7 +794,8 @@ const dailyLimitReachedText = computed(() => {
   // 🔴 给「MM-DD HH:mm」绝对时刻,不写「明日」。平台日按越南时区(UTC+7)切,
   // 用户本地时钟未必同一天 —— 独立验收实测本地 08-01 02:00 时重置点也在 08-01,
   // 文案却说「明日」。绝对时刻在任何时区都不会说错。
-  const stamp = formatDisplayDateTime(eligibility.value.dailyCountResetAt, dateLocale());
+  const resetAt = currentDailyLimitReached.value ? nextDayResetAt(nowTick.value) : eligibility.value.dailyCountResetAt;
+  const stamp = formatDisplayDateTime(resetAt, dateLocale());
   return fmt(t.value.walletV3.dailyLimitReached, { time: stamp });
 });
 // 重放时撞上日限,话术必须与首次提交不同:首次是「今天不能提了」,
@@ -955,7 +944,7 @@ const reviewNoticeText = computed(() => complianceHoldDays.value > 0
 const submittingNexBalance = ref<number | null>(null);
 const nexBalance = computed(() => submittingNexBalance.value ?? app.user.nexBalance);
 const offsetWithNex = ref(pendingAttempt.value?.offset ?? false);
-function restoreWithdrawInputs(attempt: WithdrawAttempt) {
+function restoreWithdrawInputs(attempt: Pick<WithdrawAttempt, "network" | "amount" | "offset">) {
   selectedNetwork.value = attempt.network;
   amount.value = attempt.amount.toFixed(2);
   offsetWithNex.value = attempt.offset;
@@ -991,9 +980,25 @@ const feeConfigUsable = computed(() => {
 // 骨架条:形状对齐真实明细行(标签窄、数值宽),非通用转圈。
 const feeSkeletonValueStyle = "width: 56px; height: 13px; border-radius: 4px; background: var(--v5-surface-3)";
 const submittingQuote = ref<WithdrawalQuote | null>(null);
-const activeQuote = computed(() => submittingQuote.value ?? (pendingAttempt.value
-  ? pendingAttempt.value.confirmedQuote
-  : remoteEligibility.value?.quote));
+const quoteInputs = computed(() => [amountNum.value, network.value, displayedAddress.value, offsetWithNex.value,
+  pendingAttempt.value?.key, app.accountKey, app.accountBindingEpoch, withdrawalPolicySnapshot.value?.policyVersion] as const);
+type ScopedQuote = { inputs: typeof quoteInputs.value; quote: WithdrawalQuote };
+const shownQuote = ref<ScopedQuote | null>(null);
+const replacementQuote = ref<ScopedQuote | null>(null);
+function quoteForCurrentInputs(snapshot: ScopedQuote | null): WithdrawalQuote | null {
+  return snapshot && quoteInputs.value.every((input, index) => input === snapshot.inputs[index]) ? snapshot.quote : null;
+}
+const liveQuote = computed(() => quoteForCurrentInputs(replacementQuote.value) ?? remoteEligibility.value?.quote);
+const quoteFactsCurrent = computed(() => withdrawalActionsFresh.value && payoutReadStatus.value === "ready");
+const retainedQuote = computed(() => quotaDisplayable.value && remoteSessionReady.value && !pendingAttempt.value
+  && !payout.remoteReadDenied && !withdrawalPolicyDenied.value && !remoteEligibilityDenial.value
+  && remoteEligibility.value?.route !== "reject" ? quoteForCurrentInputs(shownQuote.value) : null);
+const activeQuote = computed(() => {
+  if (submittingQuote.value) return submittingQuote.value;
+  if (pendingAttempt.value) return pendingAttempt.value.confirmedQuote;
+  if (quoteBlocked.value) return null;
+  return !quoteFactsCurrent.value || remoteEligibilityFailed.value ? retainedQuote.value : liveQuote.value;
+});
 function formatNetworkConfirmationFee(fee: string | number): string {
   return (Number(fee) === 0 ? "0" : "−" + formatTruncatedAmount(fee)) + "\u00A0USDT";
 }
@@ -1018,6 +1023,8 @@ const offsetToggleDisabled = computed(() => nexBalance.value <= 0);
 function toggleOffset() {
   // 提交期间输入面全冻结(与金额输入 :disabled 同纪律 —— 开关也是报价的输入)。
   if (inputsLocked.value) return;
+  // A kept quote locks it too: a change would drop that quote.
+  if (offsetRetained.value) return;
   // 置灰不可开:原因就写在下方 hint(NEX=0),旁边是去赚 NEX 出口。
   if (offsetToggleDisabled.value && !offsetWithNex.value) return;
   offsetWithNex.value = !offsetWithNex.value;
@@ -1037,8 +1044,6 @@ const offsetHintText = computed(() => {
     rest: chargedFeeText.value,
   });
 });
-/** 费用说明半屏开合。 */
-const feeWhyOpen = ref(false);
 /**
  * 🔴 让判定**跨过时间边界时重算一次**。
  *
@@ -1191,25 +1196,24 @@ function amountParts(text: string): [string, string] {
 // 风控提示按命中原因给业务话术(工程码不直出;空时退回通用文案;码表单源 lib/risk-reason-text)。
 // ── 🔴 小额免审快车道的**双向告知**(走查:能力在跑,但一个字都没告诉用户)──
 /** 小额线(后台 D5 可配,禁写死 —— 运营调了这里必须跟着变)。 */
-// Keep the server quote readable during background revalidation. An insufficient
-// net amount is still a quote, and the user can adjust the amount or offset.
-const quoteDisplayBlocked = computed(() =>
-  !pendingAttempt.value && amountNum.value > 0
-  && !withdrawalQuoteRefreshing.value
-  && disabledReasonFor(amountNum.value, eligibility.value, true) !== "",
-);
+// Revalidation can only keep a quote that passed the settled display gate for these inputs.
+const quoteBlocked = computed(() => {
+  if (pendingAttempt.value) return !withdrawalFactsDisplayable.value || !dailyFactsDisplayable.value;
+  if (!quoteFactsCurrent.value) return !retainedQuote.value;
+  return amountNum.value > 0 && (!!remoteEligibilityDenial.value
+    || disabledReasonFor(amountNum.value, eligibility.value, true) !== "");
+});
 const quoteRowsVisible = computed(() => !!activeQuote.value || remoteEligibilityFailed.value || !!pendingAttempt.value);
 const liveFeeDetailReady = computed(() => (pendingAttempt.value || NETWORKS.value.length > 0)
   && feeConfigUsable.value && amountNum.value > 0 && !quoteBlocked.value && quoteRowsVisible.value);
-// A policy refresh failure keeps only the detail the live gate showed for these same quote inputs (03 §3.4).
-const shownQuoteInputs = ref<readonly unknown[] | null>(null);
-const retainedFeeDetailReady = computed(() => !withdrawalPolicy.value && !!withdrawalPolicyError.value
-  && !!withdrawalPolicySnapshot.value && !pendingAttempt.value && !!remoteEligibility.value?.quote
-  && !!shownQuoteInputs.value && quoteInputs.value.every((input, index) => input === shownQuoteInputs.value?.[index]));
-const feeDetailReady = computed(() => retainedFeeDetailReady.value || liveFeeDetailReady.value);
-const quoteBlocked = computed(() =>
-  quoteDisplayBlocked.value || !withdrawalFactsDisplayable.value || !dailyFactsDisplayable.value,
-);
+const keepingShownQuote = computed(() => !quoteFactsCurrent.value && !!retainedQuote.value);
+const retainedFeeDetailReady = computed(() => keepingShownQuote.value
+  && (withdrawalFactsNeedsRetry.value || !!withdrawalPolicyError.value || payoutReadStatus.value === "error"));
+const feeDetailReady = computed(() => keepingShownQuote.value || liveFeeDetailReady.value);
+// A failed policy read drops feeConfigUsable while the shown quote is kept: the offset row stays with it, read-only (03 §3.4).
+const offsetRetained = computed(() => !feeConfigUsable.value && keepingShownQuote.value);
+// The lock's reason is the retained line, moved under the switch; with no UVT the switch keeps its own reason and link.
+const retainedLineAtOffset = computed(() => offsetRetained.value && !offsetToggleDisabled.value);
 // One review notice under the amount: the risk route's, or the policy's compliance review before the route is read.
 const reviewNoticeVisible = computed(() => withdrawalRiskNotice.value || complianceHoldEnabled.value);
 const rejectNotice = computed(() => withdrawalRiskNotice.value && eligibility.value.route === "reject");
@@ -1267,7 +1271,7 @@ function disabledReasonFor(amount: number, decision: WithdrawalEligibility, forQ
   // 但提交必须明确说明通道关闭，不能伪装成费率拉取失败。
   if (!feeConfigUsable.value) return t.value.walletV3.submitReasonFeeConfigUnavailable;
   if (withdrawalPolicy.value?.withdrawalEnabled !== true) return t.value.walletV3.submitReasonWithdrawalClosed;
-  if (!forQuoteDisplay || !activeQuote.value || !displayedAddress.value) {
+  if (!forQuoteDisplay) {
     if (payoutReadStatus.value === "error") return payoutReadCopy.value.addressUnavailable;
     if (payoutReadStatus.value !== "ready") return payoutReadCopy.value.addressLoading;
   }
@@ -1279,6 +1283,11 @@ function disabledReasonFor(amount: number, decision: WithdrawalEligibility, forQ
   if (amount <= 0) return t.value.walletV3.submitReasonAmountRequired;
   if (amount < minWithdrawable.value) {
     return fmt(t.value.walletV3.submitReasonMinAmount, { n: formatTruncatedAmount(minWithdrawable.value) });
+  }
+  // 已刷新的额度和余额可以先判定本笔不合格，不需要等新的资格报价。
+  if (currentDailyLimitReached.value) return dailyLimitReachedText.value;
+  if (remoteApiEnabled && amount > maxWithdrawable.value) {
+    return fmt(t.value.walletV3.submitReasonMaxAmount, { n: formatTruncatedAmount(maxWithdrawable.value) });
   }
   if (!forQuoteDisplay && remoteEligibilityFailed.value) {
     // The kept fee and net say they are the last confirmed ones in the fee card; the bar says why 提交 waits (03 §3.1, §3.4).
@@ -1405,6 +1414,8 @@ async function readRemoteEligibility(
         maxWithdrawable.value, dailyFacts.value, amountNum.value, policyVersion ?? "", offsetWithNex.value);
       if (!isCurrent()) return null;
       remoteEligibility.value = snapshot;
+      replacementQuote.value = null;
+      if (snapshot.route === "reject") shownQuote.value = null;
       remoteEligibilityFailed.value = false;
       remoteEligibilityDenial.value = null;
       eligibilityRetryNotBefore.value = 0;
@@ -1416,13 +1427,19 @@ async function readRemoteEligibility(
       }
       if (cause instanceof ApiError && !cause.sessionEndedReason && isReadAuthorizationDenial(cause)) {
         remoteEligibility.value = null;
+        shownQuote.value = null;
+        replacementQuote.value = null;
         remoteEligibilityFailed.value = false;
         remoteEligibilityDenial.value = cause;
         return null;
       }
       if (remoteEligibilityDenial.value) return null;
       remoteEligibilityFailed.value = true;
-      if (!isTransientReadFailure(cause)) remoteEligibility.value = null;
+      if (!isTransientReadFailure(cause)) {
+        remoteEligibility.value = null;
+        shownQuote.value = null;
+        replacementQuote.value = null;
+      }
       if (cause instanceof ApiError && cause.message === "WITHDRAWAL_POLICY_VERSION_CONFLICT") {
         // A changed version starts a new read. Do not keep reloading an unchanged policy.
         if (refreshedConflictVersion !== policyVersion) {
@@ -1440,30 +1457,23 @@ async function readRemoteEligibility(
   }
 }
 
-const quoteInputs = computed(() => [amountNum.value, network.value, displayedAddress.value, offsetWithNex.value,
-  pendingAttempt.value?.key, app.accountBindingEpoch, withdrawalPolicySnapshot.value?.policyVersion] as const);
-// Recorded only while the policy is current and settled: a re-read keeps any quote readable without vouching for it,
-// and a failed refresh must not reveal a quote the settled gate hid.
-watch([liveFeeDetailReady, quoteInputs, () => !!withdrawalPolicy.value && !withdrawalQuoteRefreshing.value,
-  () => remoteEligibility.value?.quote],
-  ([shown, inputs, policySettled, quote]) => {
-    if (!policySettled) return;
-    shownQuoteInputs.value = shown && !!quote && !pendingAttempt.value ? inputs : null;
-  }, { immediate: true });
 let eligibilityPermissionReadPending = false;
 watch([quoteInputs, maxWithdrawable, dailyFacts, eligibilityReadReady, eligibilityPageActive, withdrawalCommandBusy],
   ([inputs, max, daily, ready, active, busy], [previousInputs, previousMax, previousDaily, wasReady, wasActive], onCleanup) => {
     // The displayed address owns the snapshot. The current binding gates dispatch and submission.
     const changed = !previousInputs || inputs.some((input, index) => input !== previousInputs[index]);
-    if (changed || !active) {
+    const factsRevalidated = ready && (!wasReady || max !== previousMax || daily !== previousDaily);
+    if (changed || !active || factsRevalidated) {
       remoteEligibilityEpoch += 1;
       eligibilityInFlight = null;
     }
+    if (changed || factsRevalidated) remoteEligibility.value = null;
     if (changed) {
-      remoteEligibility.value = null;
+      shownQuote.value = null;
+      if (!quoteForCurrentInputs(replacementQuote.value)) replacementQuote.value = null;
       remoteEligibilityFailed.value = Date.now() < eligibilityRetryNotBefore.value && !remoteEligibilityDenial.value;
     }
-    if (changed || !active || (ready && !wasReady) || max !== previousMax || daily !== previousDaily) {
+    if (changed || !active || factsRevalidated) {
       eligibilityPreviewPending = true;
     }
     if (active && !wasActive && remoteEligibilityDenial.value) eligibilityPermissionReadPending = true;
@@ -1480,6 +1490,13 @@ watch([quoteInputs, maxWithdrawable, dailyFacts, eligibilityReadReady, eligibili
     if (!eligibilityPreviewPending || remoteEligibilityFailed.value) return;
     const timer = setTimeout(() => void readRemoteEligibility(), 250);
     onCleanup(() => clearTimeout(timer));
+  }, { immediate: true });
+watch([liveFeeDetailReady, quoteInputs, quoteFactsCurrent, liveQuote, remoteEligibilityFailed, quoteBlocked],
+  ([shown, inputs, current, quote, failed, blocked]) => {
+    if (!current || pendingAttempt.value) return;
+    // Keep the last shown quote available for a failed re-read while the new result is pending.
+    if (!blocked && (failed || (!quote && !remoteEligibility.value))) return;
+    shownQuote.value = shown && quote ? { inputs, quote } : null;
   }, { immediate: true });
 useAutoRecovery({
   active: () => eligibilityReadReady() && !withdrawalCommandBusy.value,
@@ -1536,12 +1553,12 @@ async function handleSubmit() {
   };
   const ownsRequest = () => remoteSessionReady.value && app.accountKey === snap.account
     && app.accountBindingEpoch === snap.binding && isCurrentRuntimeRevision(scope);
-  let fresh: WithdrawalEligibility | null = null;
   let confirmedQuote = pending?.confirmedQuote;
 
   confirmingSubmit.value = true;
   try {
     if (!pending) {
+      let fresh: WithdrawalEligibility;
       submitting.value = true;
       try {
         const result = await readRemoteEligibility({ confirm: true });
@@ -1711,26 +1728,34 @@ async function handleSubmit() {
       isDailyLimit: isDailyLimitRejection(err),
       isGeo: geo !== null,
     });
-    if (verdict.fate === "retire") {
-      forgetWithdrawAttempt(snap.account, snap.idempotencyKey);
-      refreshPendingAttempt();
-    } else {
-      refreshPendingAttempt();
-    }
+    const displayedAttemptKey = pendingAttempt.value?.key;
+    const retired = verdict.fate === "retire" && forgetWithdrawAttempt(snap.account, snap.idempotencyKey);
+    refreshPendingAttempt();
     // 🔴 刷费率只跟着判决走:重放时刷了 policyVersion 就变,而重放的 body 冻着旧版本,
     // 刷完再重放 = 同 key 异 body → 409 + 安全事件。
     if (verdict.refreshPolicy) await loadWithdrawalPolicy();
     switch (verdict.kind) {
       case "quote-changed":
         if (ownsRequest() && !pendingAttempt.value) {
-          if (pending) restoreWithdrawInputs(pending);
-          if (err instanceof WithdrawalQuoteChangedError && err.quote && err.policyVersion === snap.policyVersion
-            && network.value === snap.network && boundAddress.value === snap.address && fresh) {
+          // Foreground recovery can adopt this first submission while its POST is still in flight.
+          // Clearing that same attempt resets the form, so restore the frozen inputs for its 409.
+          if (pending || (retired && displayedAttemptKey === snap.idempotencyKey
+            && network.value === snap.network && displayedAddress.value === snap.address)) {
+            restoreWithdrawInputs(snap);
+          }
+          remoteEligibility.value = null;
+          if (err instanceof WithdrawalQuoteChangedError && err.quote
+            && err.policyVersion === snap.policyVersion && err.policyVersion === withdrawalPolicySnapshot.value?.policyVersion
+            && network.value === snap.network && displayedAddress.value === snap.address
+            && amountNum.value === snap.amount && offsetWithNex.value === snap.offset && !remoteEligibilityDenial.value) {
+            // The 409 supplies pricing only. The normal eligibility read still owns permission to confirm.
             remoteEligibilityEpoch += 1;
-            remoteEligibility.value = { ...fresh, quote: err.quote, canSubmit: Number(err.quote.netReceive) > 0 };
+            replacementQuote.value = { inputs: quoteInputs.value, quote: err.quote };
             remoteEligibilityFailed.value = false;
+            eligibilityPreviewPending = true;
           } else {
-            remoteEligibility.value = null;
+            replacementQuote.value = null;
+            shownQuote.value = null;
             void readRemoteEligibility();
           }
         }
@@ -1806,7 +1831,6 @@ const switchHitStyle: CSSProperties = { minWidth: "56px", minHeight: "44px", mar
 <style scoped>
 /* P-45 USDT withdrawal: balance card, amount on liquid glass, route card, recessed fee well, quota pips, fixed submit. */
 .wd-k { display: block; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
-.wd-k--brand { color: var(--v5-brand); }
 /* USDT after the amount (06 §6.2, not a $ prefix): 01.2 unit, max(12px, .4em), 500, secondary ink. */
 .wd-unit { color: var(--v5-ink-3); font: 500 max(12px, .4em)/1 var(--font-v5); letter-spacing: 0; }
 .wd-dec { color: var(--v5-ink-3); }
@@ -1855,11 +1879,15 @@ const switchHitStyle: CSSProperties = { minWidth: "56px", minHeight: "44px", mar
 .wd-fee__r { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; border-top: 1px solid var(--v5-border); }
 .nx-fee-offset-switch[aria-disabled="true"] { opacity: .5; }
 .wd-fee > .wd-fee__r:first-child, .wd-fee > .wd-fee__offset:first-child > .wd-fee__r, .wd-fee__r--net { border-top: 0; }
-/* Row values in the 10.1 行内数值 role (390: 13/18, 360: 12/16, 500), as the bank quote rows; the net is the card's 卡内主数值. */
-.wd-fee__v { color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wd-fee__label { display: inline-flex; align-items: center; gap: 4px; }
+/* Fee and offset are plain list figures (01.2): the interface face's tabular digits in the list-subtitle role, main ink, as the
+   bank quote rows. The offset value is the card's one brand figure (01 §1.1.1 rule 4); the net is the card's 卡内主数值. */
+.wd-fee__v { color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wd-fee__v--brand { color: var(--v5-brand); }
 .wd-fee__hint { display: block; margin: -4px 0 10px; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
 .wd-fee__net { color: var(--v5-ink); font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Under 30px an amount's unit is the 辅助数值 role (01 §1.2). */
+.wd-fee__net .wd-unit { font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .wd-fee__msg { padding: 12px 0; }
 /* The earn link sits just under the hint and keeps the next row clear of its 44px target. */
 .wd-fee__act { margin: -2px 0 12px; }
@@ -1878,11 +1906,6 @@ const switchHitStyle: CSSProperties = { minWidth: "56px", minHeight: "44px", mar
 .wd-notice__title { display: block; color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .wd-notice__t { display: block; color: var(--v5-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .wd-notice__t--sub { color: var(--v5-ink-3); }
-/* Fee sheet items: 小标题 + 长篇规则 (10.1), 16px apart. */
-.wd-why { display: flex; flex-direction: column; gap: 16px; }
-.wd-why__i { display: flex; flex-direction: column; gap: 4px; }
-.wd-why__t { color: var(--v5-ink); font: var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); }
-.wd-why__d { color: var(--v5-ink-2); font: var(--ui-type-long-form-weight) var(--ui-type-long-form)/var(--ui-type-long-form-lh) var(--font-v5); overflow-wrap: break-word; }
 .wd-quota__pip { flex: none; width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--v5-ink-4); }
 .wd-quota__pip--used { background: var(--v5-ink-3); box-shadow: none; }
 /* Content clearance under the bar (04 §4.0): the tray's height + 38 from the screen bottom, so the last card scrolls to 16

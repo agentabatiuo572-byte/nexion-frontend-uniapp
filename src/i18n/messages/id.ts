@@ -4586,12 +4586,9 @@ export const id: Messages = {
     feeOffsetOnPartial: "Akan memakai {nex}\u00A0UVT · menutup {waived}\u00A0USDT, sisa {rest} tetap dibayar.",
     feeOffsetNoNex: "Tidak ada UVT untuk menutup biaya. Dapatkan UVT dari check-in dan tugas perangkat.",
     feeOffsetFreeNetwork: "Jaringan ini sedang bebas biaya — UVT tidak perlu digunakan.",
-    feeWhyTitle: "Tentang biaya",
     feeWhyClose: "Tutup",
-    feeWhyNetworkTitle: "Biaya konfirmasi jaringan",
     feeWhyNetworkBody: "Dikenakan per penarikan sesuai jaringan yang dipilih dan bisa ditutup dengan UVT.",
-    feeWhyOffsetTitle: "Bayar biaya dengan UVT",
-    feeWhyOffsetBody: "Jika aktif, UVT menutup biaya. Jika UVT tidak cukup, sisanya dipotong dari jumlah penarikan.",
+    feeWhyOffsetBody: "Jika aktif, UVT menutup biaya, dan jika UVT tidak cukup, sisanya dipotong dari jumlah penarikan.",
     withdrawRules: {
       title: "Ketentuan penarikan",
       amountTitle: "Jumlah penarikan",

@@ -4586,12 +4586,9 @@ export const ms: Messages = {
     feeOffsetOnPartial: "Akan guna {nex}\u00A0UVT · menampung {waived}\u00A0USDT, {rest} masih perlu dibayar.",
     feeOffsetNoNex: "Tiada UVT untuk menampung caj. Dapatkan UVT daripada daftar masuk dan tugasan peranti.",
     feeOffsetFreeNetwork: "Rangkaian ini tidak mengenakan caj buat masa ini — tiada apa perlu ditampung.",
-    feeWhyTitle: "Tentang caj",
     feeWhyClose: "Tutup",
-    feeWhyNetworkTitle: "Caj pengesahan rangkaian",
     feeWhyNetworkBody: "Dikenakan bagi setiap pengeluaran mengikut rangkaian yang dipilih dan boleh ditolak dengan UVT.",
-    feeWhyOffsetTitle: "Bayar caj dengan UVT",
-    feeWhyOffsetBody: "Apabila dihidupkan, UVT menampung caj. Jika UVT tidak mencukupi, bakinya ditolak daripada jumlah pengeluaran.",
+    feeWhyOffsetBody: "Apabila dihidupkan, UVT menampung caj, dan jika UVT tidak mencukupi, bakinya ditolak daripada jumlah pengeluaran.",
     withdrawRules: {
       title: "Peraturan pengeluaran",
       amountTitle: "Jumlah pengeluaran",

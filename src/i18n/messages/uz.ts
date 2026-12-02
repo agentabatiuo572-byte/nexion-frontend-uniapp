@@ -4586,12 +4586,9 @@ export const uz: Messages = {
     feeOffsetOnPartial: "{nex}\u00A0UVT ishlatiladi · {waived}\u00A0USDT qoplanadi, {rest} toʻlash kerak.",
     feeOffsetNoNex: "Haqni qoplash uchun UVT yoʻq. UVTni belgilanish va qurilma vazifalaridan oling.",
     feeOffsetFreeNetwork: "Bu tarmoqda hozir haq olinmaydi — qoplash shart emas.",
-    feeWhyTitle: "Haq haqida",
     feeWhyClose: "Yopish",
-    feeWhyNetworkTitle: "Tarmoq tasdiqlash haqi",
     feeWhyNetworkBody: "Tanlangan tarmoqqa qarab har bir yechish uchun olinadi, uni UVT bilan qoplash mumkin.",
-    feeWhyOffsetTitle: "Haqni UVT bilan toʻlash",
-    feeWhyOffsetBody: "Yoqilganda haq UVT bilan qoplanadi. UVT yetmasa, qolgan qismi yechish summasidan ushlab qolinadi.",
+    feeWhyOffsetBody: "Yoqilganda haq UVT bilan qoplanadi, UVT yetmasa esa qolgan qismi yechish summasidan ushlab qolinadi.",
     withdrawRules: {
       title: "Pul yechish qoidalari",
       amountTitle: "Yechish summasi",

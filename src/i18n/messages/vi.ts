@@ -4160,12 +4160,9 @@ timeHoursAgo: "{n} giờ",
     feeOffsetOnPartial: "Sẽ dùng {nex}\u00A0UVT · bù được {waived}\u00A0USDT, còn phải trả {rest}.",
     feeOffsetNoNex: "Chưa có UVT để bù phí. Bạn có thể nhận UVT qua điểm danh và nhiệm vụ thiết bị.",
     feeOffsetFreeNetwork: "Mạng này hiện miễn phí, không cần bù.",
-    feeWhyTitle: "Về khoản phí",
     feeWhyClose: "Đóng",
-    feeWhyNetworkTitle: "Phí xác nhận mạng",
     feeWhyNetworkBody: "Thu theo từng lần rút và theo mạng đã chọn, có thể dùng UVT để khấu trừ.",
-    feeWhyOffsetTitle: "Trả phí bằng UVT",
-    feeWhyOffsetBody: "Khi bật, UVT sẽ được dùng để bù phí. Nếu không đủ UVT, phần còn thiếu được trừ vào số tiền rút.",
+    feeWhyOffsetBody: "Khi bật, UVT sẽ được dùng để bù phí, nếu không đủ UVT thì phần còn thiếu được trừ vào số tiền rút.",
     // FEAT-WD02 ⑥ — hộp thoại xác nhận rút (số tiền / một dòng phí xác nhận / UVT dùng khi bật / thực nhận)
     withdrawRules: {
       title: "Quy định rút tiền",
