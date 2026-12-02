@@ -199,7 +199,7 @@
           <NxButton v-if="!order.promotionQuoteId" class="order-hero__cancel nx-reverse-action" variant="secondary" :label="t.orders.cancelOrder" :busy="cancellingOrder"
             :disabled="!externalPayment && !cancellingOrder && !canCancelCurrentOrder()" :aria-describedby="externalPayment ? undefined : orderReadFailed ? 'order-read-wait-note' : originalPaymentDenialText ? 'order-payment-denied-note' : undefined" @click="handleCancel" />
           <!-- One verb for paying an open order on every surface (结算页, 外付中, 钱包待付): 继续付款; the name also says the amount. -->
-          <NxButton v-if="ownTrialOrderProduct" variant="primary" :label="t.store.buyWithTrialCredit" @click="navTo('/pages/me/trial?product=' + encodeURIComponent(ownTrialOrderProduct))"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
+          <NxButton v-if="ownTrialOrderProduct" variant="primary" :label="t.store.buyWithTrialCredit" @click="navTo(trialConversionReviewHref(ownTrialOrderProduct))"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
           <NxButton v-else-if="remoteApiEnabled && (!paymentExpired || externalPayment)" class="order-hero__pay" data-testid="order-continue-payment" variant="primary"
             :label="t.orders.paymentInProgressContinue + ' · ' + paymentCopy.payable + ' ' + formatCheckoutReviewAmount(commerceOrderAmount(order).value, commerceOrderAmount(order).currency, { unit: true })"
             :busy-label="pendingPaymentChecking || trialOrderWaitReason === 'loading' ? pendingCopy.checking : undefined" :busy="pendingPaymentChecking || payingFromWallet || trialOrderWaitReason === 'loading'"
@@ -258,7 +258,7 @@ import DetailRow from "@/components/store/order-detail-row.vue";
 import CheckoutPaymentSheet from "@/components/checkout/CheckoutPaymentSheet.vue";
 import CheckoutResult from "@/components/checkout/CheckoutResult.vue";
 import { checkoutFlowCopy } from "@/lib/checkout-flow-copy";
-import { orderPaymentRejection, orderTrialConversionRequired } from '@/lib/order-payment-rejection';
+import { orderPaymentRejection, orderTrialConversionRequired, trialConversionReviewHref } from '@/lib/order-payment-rejection';
 import { getOrderProductMedia, getProductMedia } from "@/lib/product-media";
 import { revalidateProductCatalog } from "@/store/product-catalog";
 import CatalogMachineImage from "@/components/catalog-machine-image.vue";
