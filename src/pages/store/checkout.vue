@@ -6078,15 +6078,14 @@ button.checkout-quantity-button::after {border:0;}
 .checkout-fee { gap:var(--v5-space-4); min-height:40px; padding:6px 16px; }
 .checkout-fee :deep(uni-text),.checkout-fee :deep(text) { font-size:14px !important; line-height:20px; }
 .checkout-fee :deep(.tabular-nums) { text-align:right; flex-shrink:0; max-width:65%; overflow-wrap:break-word; }
-.checkout-fee--discount :deep(.tabular-nums) { color:var(--v5-brand) !important; }
 .checkout-fee--total { margin-top:var(--v5-space-1); padding-block:12px; min-height:55px; box-sizing:border-box; border-top:1px solid var(--v5-border); }
 /* Trial review: the note under the total carries the divider, so the total sits level between the rows and that line. */
 .checkout-fee--noted { min-height:0; border-top:0; }
 .checkout-fee--noted + .checkout-fees-note { margin-top:2px; }
-.checkout-fee--total > text,.checkout-fee--total > uni-text { font-weight:600; }
+.checkout-fee--total > text,.checkout-fee--total > uni-text { font-weight:500; }
 .checkout-fee--total :deep(.tabular-nums) { font-size:18px !important; }
 .checkout-note { display:block; margin:var(--v5-space-3) 2px 0; font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color:var(--v5-ink-3); }
-.checkout-trial-credit { display:flex; justify-content:space-between; align-items:baseline; gap:var(--v5-space-3); margin-top:var(--v5-space-3); padding:var(--v5-space-3) var(--v5-space-4); border-radius:var(--v5-radius-m); background:color-mix(in srgb, var(--v5-brand) 10%, transparent); font-size:var(--ui-type-list-subtitle); line-height:var(--ui-type-list-subtitle-lh); font-weight:600; color:var(--v5-ink-2); }
+.checkout-trial-credit { display:flex; justify-content:space-between; align-items:baseline; gap:var(--v5-space-3); margin-top:var(--v5-space-3); padding:var(--v5-space-3) var(--v5-space-4); border-radius:var(--v5-radius-m); background:color-mix(in srgb, var(--v5-brand) 10%, transparent); font-size:var(--ui-type-list-subtitle); line-height:var(--ui-type-list-subtitle-lh); font-weight:400; color:var(--v5-ink-3); }
 /* Trial checkout (04 试用结算). Text link 03 §3.9: 13/18 500 ink-3 + chevron; 44px target without growing the copy. */
 .checkout-change-device { display:flex; align-items:center; width:fit-content; min-height:44px; margin:-6px 0 -10px; color:var(--v5-ink-3); font:var(--ui-type-text-link-weight) var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); white-space:nowrap; cursor:pointer; }
 .checkout-change-device:focus-visible { outline:2px solid var(--v5-brand); outline-offset:2px; border-radius:4px; }
@@ -6097,14 +6096,14 @@ button.checkout-quantity-button::after {border:0;}
 .checkout-skeleton--total { width:88px; height:18px; align-self:center; }
 .checkout-skeleton--tray { width:104px; height:24px; }
 .checkout-trial-fee { display:flex; align-items:center; justify-content:space-between; }
-.checkout-trial-fee__label { font-size:14px; line-height:20px; color:var(--v5-ink-2); }
+.checkout-trial-fee__label { font-size:14px; line-height:20px; color:var(--v5-ink-3); }
 .checkout-trial-fee__unknown { color:var(--v5-ink-3); font:500 14px/20px var(--font-amount); }
 .checkout-fees-note { display:block; margin:var(--v5-space-2) 0 -6px; padding:var(--v5-space-3) 16px; border-top:1px solid var(--v5-border); color:var(--v5-ink-3); font:var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
 .checkout-sticky .checkout-tray-warning { display:flex; align-items:flex-start; justify-content:center; gap:4px; color:var(--v5-warning-ink); }
 .checkout-tray-warning__icon { flex:none; margin-top:0; }
 .checkout-sticky .checkout-tray-warning + .checkout-tray-consequence { padding-top:2px; }
 .checkout-total-was { margin-left:var(--v5-space-1); color:var(--v5-ink-3); text-decoration:line-through; font-variant-numeric:tabular-nums; }
-.checkout-trial-credit-value { color:var(--v5-brand); text-align:right; font-variant-numeric:tabular-nums; }
+.checkout-trial-credit-value { color:var(--v5-brand); font-weight:500; text-align:right; font-variant-numeric:tabular-nums; }
 .checkout-note--warning { padding:10px 12px; border-radius:12px; background:var(--v5-warning-soft); color:var(--v5-warning-ink); }
 /* Text buttons are their label line; the gaps keep each 44px target clear of its neighbour's. */
 .checkout-capacity-actions { display:flex; flex-wrap:wrap; align-items:center; gap:26px var(--v5-space-4); margin-top:var(--v5-space-2); }
