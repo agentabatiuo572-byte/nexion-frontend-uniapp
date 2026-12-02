@@ -92,7 +92,7 @@
                   <view class="trial-total__usdt">
                     <text class="nx-sr-only">{{ totalParts[1] ? `${totalParts[0]}.${totalParts[1]}` : totalParts[0] }}&nbsp;USDT</text>
                     <TrialCountAmount :config="totalCount.config.value" :parts="totalParts" tone="total" />
-                    <text class="trial-unit-small trial-total__unit" aria-hidden="true">USDT</text>
+                    <text class="trial-total__unit" aria-hidden="true">USDT</text>
                   </view>
                   <text v-if="purchaseQuote.rewardNEX > 0" class="trial-total__uvt">+ {{ visibility.mask(formatGroupedAmount(purchaseQuote.rewardNEX)) }}<text class="trial-unit-small">&nbsp;UVT</text></text>
                 </view>
@@ -983,7 +983,7 @@ useDialogA11y(computed(() => rulesOpen.value), ".trs-root", () => { rulesOpen.va
 .trial-earned__uvt-after { color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);white-space:nowrap; }
 .trial-earned__note { margin-top:4px;color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .trial-dim { color:var(--v5-ink-3); }
-.trial-unit-small { font-size:12px;line-height:16px; }
+.trial-unit-small { font-size:var(--ui-type-meta);line-height:var(--ui-type-meta-lh); }
 
 /* ── Payment in progress and device list ── */
 .trial-select { align-self:stretch;display:flex;flex-direction:column;gap:24px;margin:var(--ui-space-section-gap) 16px 0; }
@@ -995,7 +995,7 @@ useDialogA11y(computed(() => rulesOpen.value), ".trs-root", () => { rulesOpen.va
 .trial-ticket__tag-icon { display:inline-block;margin-right:4px;vertical-align:-2px; }
 .trial-ticket__title { display:block;font:var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5);text-wrap:pretty; }
 .trial-ticket__subtitle { display:block;margin-top:4px;color:var(--v5-ink-3);font:400 var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
-.trial-ticket__estimate { font-size:12px;line-height:16px; }
+.trial-ticket__estimate { font-size:var(--ui-type-meta);line-height:var(--ui-type-meta-lh); }
 .trial-total { margin-top:16px;padding:14px 16px;border-radius:16px;background:var(--v5-surface-2); }
 :global([data-theme="light"] .trial-total) { background:var(--v5-bg); }
 /* No title above it (trial term without a discount): the benefit block starts the ticket. */
@@ -1005,24 +1005,27 @@ useDialogA11y(computed(() => rulesOpen.value), ".trs-root", () => { rulesOpen.va
 /* Basis 0 with the content minimum: the amounts stay beside the label while their widest group fits, and fill the rest. */
 .trial-total__amounts { flex:1 1 0;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px; }
 .trial-total__usdt { display:flex;align-items:baseline;column-gap:4px;white-space:nowrap; }
-.trial-total__label { font:500 13px/18px var(--font-v5); }
-.trial-total__unit { color:var(--v5-ink-3);font-weight:500; }
-.trial-total__uvt { color:var(--v5-nex-ink);font:500 15px/20px var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
+/* Field names take the auxiliary colour, values the main one (01 §1.1.1 rule 1). */
+.trial-total__label { color:var(--v5-ink-3);font:var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
+/* Unit of a 30px+ amount: max(12px, 0.4em) of the figure, 500, auxiliary colour (01 §1.2). */
+.trial-total__unit { color:var(--v5-ink-3);font:var(--ui-type-card-figure-weight) max(12px, calc(var(--ui-type-wallet-amount) * .4))/var(--ui-type-meta-lh) var(--font-v5); }
+.trial-total__uvt { color:var(--v5-nex-ink);font:var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
 .trial-rows__head { display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:16px;color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
-.trial-rows__unit { font-weight:500; }
+.trial-rows__unit { font-weight:var(--ui-type-card-figure-weight); }
 .trial-rows { display:flex;flex-direction:column;gap:10px;margin-top:8px; }
-.trial-row { display:flex;align-items:center;justify-content:space-between;gap:12px;font:400 13px/18px var(--font-v5);font-variant-numeric:tabular-nums; }
-.trial-row__label { flex:1;min-width:0;color:var(--v5-ink-3);font:400 13px/18px var(--font-v5);font-variant-numeric:tabular-nums;text-wrap:pretty; }
+.trial-row { display:flex;align-items:center;justify-content:space-between;gap:12px;font:var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5);font-variant-numeric:tabular-nums; }
+.trial-row__label { flex:1;min-width:0;color:var(--v5-ink-3);font:var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5);font-variant-numeric:tabular-nums;text-wrap:pretty; }
 .trial-row .trial-row__label { display:flex;flex-wrap:wrap;align-items:center;column-gap:6px;row-gap:2px; }
 .trial-row__claim { flex:none;font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);white-space:nowrap; }
 .trial-row__value { flex:none;white-space:nowrap; }
 .trial-sum { display:flex;flex-direction:column;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--v5-border); }
 .trial-sum__row { display:flex;align-items:baseline;justify-content:space-between;gap:12px; }
-.trial-sum__label { font:500 13px/18px var(--font-v5); }
-.trial-sum__discount { flex:none;font:500 15px/20px var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
+.trial-sum__label { color:var(--v5-ink-3);font:var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
+.trial-sum__discount { flex:none;font:var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
 .trial-sum__price { flex:none;display:inline-flex;align-items:baseline;gap:8px;white-space:nowrap; }
-.trial-sum__strike { color:var(--v5-ink-3);font:400 13px/18px var(--font-v5);font-variant-numeric:tabular-nums;text-decoration:line-through; }
-.trial-sum__amount { font:500 24px/30px var(--font-amount);font-variant-numeric:tabular-nums;letter-spacing:-0.02em; }
+.trial-sum__strike { color:var(--v5-ink-3);font:var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5);font-variant-numeric:tabular-nums;text-decoration:line-through; }
+/* The amount to pay: page-title size like a confirm dialog's due (10.2), amount weight 500 (01 §1.2). */
+.trial-sum__amount { font:var(--ui-type-card-figure-weight) var(--ui-type-page-title)/var(--ui-type-page-title-lh) var(--font-amount);font-variant-numeric:tabular-nums;letter-spacing:-0.02em; }
 .trial-perf { position:relative;height:20px; }
 .trial-perf__notch { position:absolute;top:0;width:20px;height:20px;border-radius:50%;background:var(--v5-bg); }
 .trial-perf__notch--l { left:-10px; }
@@ -1031,8 +1034,8 @@ useDialogA11y(computed(() => rulesOpen.value), ".trs-root", () => { rulesOpen.va
 .trial-credit { padding:12px 20px 20px; }
 .trial-credit__label { display:block;color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .trial-credit__row { display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:6px; }
-.trial-credit__name { flex:1;min-width:0;color:var(--v5-ink-3);font:400 12px/16px var(--font-v5); }
-.trial-credit__value { flex:none;font:500 15px/20px var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
+.trial-credit__name { flex:1;min-width:0;color:var(--v5-ink-3);font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.trial-credit__value { flex:none;font:var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
 .trial-credit__note { display:block;margin-top:4px;color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .trial-credit__sep { color:var(--v5-ink-4); }
 .trial-credit__uvt { color:var(--v5-nex-ink); }
