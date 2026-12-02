@@ -443,13 +443,15 @@ const extendedBadgeStyle: CSSProperties = {
 const eventMetaStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink-3)", marginTop: "2px" };
 
 
+const filterBuckets = computed(() => remoteApiEnabled ? ledger.value?.aggregate.byKind : byKind.value);
 const filterOptions = computed(() => [
   { value: "all" as Filter, label: filterCopy.value.all, fullLabel: t.value.commissions.all, count: remoteApiEnabled ? ledger.value?.totalRows : commission.events.length },
-  // The old friend rank-up kind (cultivation) keeps its name on history rows but is offered as a filter only while it has rows.
-  ...KIND_ORDER.filter(value => value !== 'vrank_salary' || (remoteApiEnabled ? ledger.value?.aggregate.byKind.vrank_salary !== undefined : byKind.value.vrank_salary.count > 0))
-    // 平级奖、激励池（规则默认关闭）和成员成长没有记录时不列（rank-rules）；有记录的照常可筛。
-    .filter(value => !(['peer', 'leadership', 'cultivation'] as CommissionKind[]).includes(value) || (byKind.value[value]?.count ?? 0) > 0)
-    .map(value => ({ value, label: kindFilterLabel(value), fullLabel: t.value.commissions.kind[value], count: byKind.value[value].count })),
+  ...KIND_ORDER.filter(value => {
+    const count = filterBuckets.value?.[value]?.count;
+    if (count !== undefined) return count > 0;
+    // Keep the existing availability rules until a scoped ledger supplies counts.
+    return !["vrank_salary", "peer", "leadership", "cultivation"].includes(value);
+  }).map(value => ({ value, label: kindFilterLabel(value), fullLabel: t.value.commissions.kind[value], count: filterBuckets.value?.[value]?.count })),
 ]);
 const filterOptionsConfirmed = computed(() => !remoteApiEnabled || (
   ledger.value !== null && commission.eventsStatus === "ready" && commission.eventsLoadMoreStatus === "idle" && !hasMoreEvents.value
