@@ -203,7 +203,7 @@
               </template>
               <!-- While the original order's external payment is under way, this is the order's amount, not what that payment
                    charges (its total, fees included, lives on the payment itself). -->
-              <view class="checkout-fee checkout-fee--total checkout-summary-total" :class="{ 'checkout-fee--noted': trialCheckoutShown }"><text>{{ originalExternalPaying ? t.promotion.total : flowCopy.paymentTotal }}</text><view v-if="trialQuoteLoading" class="checkout-skeleton checkout-skeleton--total" aria-hidden="true" /><CheckoutAmount v-else :value="shownConfirmationTotal" :currency="shownTrialDueBelowCent ? 'USDT' : 'USD'" :precision="tradeinQuotePrecision" :below-cent="shownTrialDueBelowCent" /></view>
+              <view class="checkout-fee checkout-fee--total checkout-summary-total" :class="{ 'checkout-fee--noted': trialCheckoutShown }"><text>{{ originalExternalPaying ? t.promotion.total : shownTrialDueCeilingOnly ? purchaseCopy.dueCeiling : flowCopy.paymentTotal }}</text><view v-if="trialQuoteLoading" class="checkout-skeleton checkout-skeleton--total" aria-hidden="true" /><CheckoutAmount v-else :value="shownConfirmationTotal" :currency="shownTrialDueBelowCent ? 'USDT' : 'USD'" :precision="tradeinQuotePrecision" :below-cent="shownTrialDueBelowCent" /></view>
               <!-- The amounts above are the last confirmed quote while its refresh fails (R2/R3): one warning line, no button. -->
               <view v-if="trialUnavailablePrice && retainedTrialReviewQuote || trialPrincipalFromLastRead" class="checkout-fees-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
               <text v-if="trialCheckoutShown" class="checkout-fees-note">{{ trialCopy.voucherUnavailable }}</text>
@@ -361,7 +361,7 @@
           <text v-else-if="trayNotice || trialConversionMode" id="checkout-tray-note" class="nx-tray-note w-full" :role="trayNotice ? 'status' : undefined">{{ trayNotice || purchaseCopy.coTrialNotice }}</text>
           <!-- An unpaid full-price order for the device now on trial (R13): no total to pay here; the way on is the trial credit. -->
           <NxButton v-if="ownTrialOrderExit" variant="primary" :label="t.store.buyWithTrialCredit" @click="openOwnTrialPurchase"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
-          <view v-if="!ownTrialOrderExit" class="checkout-sticky-copy nx-tray-copy"><view v-if="trialQuoteLoading || (trialWaitLoading && trialQuoteScreenUnavailable)" class="checkout-skeleton checkout-skeleton--tray" aria-hidden="true" /><CheckoutAmount v-else class="checkout-total" :value="shownConfirmationTotal" :currency="shownTrialDueBelowCent ? 'USDT' : 'USD'" :precision="tradeinQuotePrecision" :below-cent="shownTrialDueBelowCent" /><text class="checkout-product-meta">{{ flowCopy.paymentTotal }}<text v-if="trialPreviousTotal" class="checkout-total-was">{{ trialPreviousTotal }}</text></text></view>
+          <view v-if="!ownTrialOrderExit" class="checkout-sticky-copy nx-tray-copy"><view v-if="trialQuoteLoading || (trialWaitLoading && trialQuoteScreenUnavailable)" class="checkout-skeleton checkout-skeleton--tray" aria-hidden="true" /><CheckoutAmount v-else class="checkout-total" :value="shownConfirmationTotal" :currency="shownTrialDueBelowCent ? 'USDT' : 'USD'" :precision="tradeinQuotePrecision" :below-cent="shownTrialDueBelowCent" /><text class="checkout-product-meta">{{ shownTrialDueCeilingOnly ? purchaseCopy.dueCeiling : flowCopy.paymentTotal }}<text v-if="trialPreviousTotal" class="checkout-total-was">{{ trialPreviousTotal }}</text></text></view>
           <NxButton v-if="!ownTrialOrderExit" variant="primary" :disabled="trayDisabled || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :busy="trayBusy || trialWaitLoading || checkoutWalletRefreshing || quantitySwitching || reAddingTradein || paymentFlowBusy || checkoutLeaving" :label="trayLabel" :aria-describedby="!multiTrialCheckout && (trayNotice || trialConversionMode) ? 'checkout-tray-note' : voucherPurchaseBlocked && voucherDeniedText ? 'checkout-voucher-denied' : undefined" @click="submitReview" />
         </template>
       </view>
@@ -1819,7 +1819,9 @@ function finishAutomaticVoucherSelection() {
 // itself; a read still on its way says so; a refusal is the result under the voucher row, not repeated here.
 const voucherChoiceWaitText = computed(() => {
   const reason = voucherChoiceWaitReason.value;
-  if (!reason || reason === "denied") return "";
+  // A choice being saved or a quantity being switched also holds both rows for a moment: that is said too (BUG-763/12).
+  if (!reason) return voucherSelecting.value || quantitySwitching.value ? t.value.help.loadingMore : "";
+  if (reason === "denied") return "";
   return reason === "rate-limited" || voucher.remoteStatus === "error" ? t.value.voucher.loadRetrying : t.value.help.loadingMore;
 });
 // Shown whichever choice is selected: a tap on 自动 that the refusal stops then has its result in place (R4), not silence.
@@ -2631,6 +2633,18 @@ const shownTrialDueBelowCent = computed(() => {
   }
   return trialDueBelowCent(exactTrialDue.value ?? retainedTrialReviewQuote.value?.amountUSD);
 });
+// A resumed original kept only as its two-decimal confirmation (an older record, or one made on another device) cannot
+// tell 0 from below a cent: at 0.01 or less the figure is named as the most it charges, never as the due (PRD ⑧). Display only.
+function trialDueCeilingOnly(amount: number | null | undefined, displayKnown: boolean | undefined): boolean {
+  return !displayKnown && amount != null && amount <= 0.01;
+}
+const shownTrialDueCeilingOnly = computed(() => {
+  const legacy = legacyTrialResume.value;
+  if (legacy) return trialDueCeilingOnly(legacy.amount, legacy.belowCent);
+  if (trialOriginal.value?.kind !== "BALANCE") return false;
+  const outcome = activeTrialOutcome.value;
+  return trialDueCeilingOnly(shownConfirmationTotal.value, !!outcome && "submission" in outcome && typeof outcome.submission.belowCent === "boolean");
+});
 const shownTrialDiscounts = computed(() => {
   const frozen = originalTrialBreakdown.value;
   if (frozen) return trialDiscountDisplay(frozen);
@@ -2794,7 +2808,8 @@ async function submitReview() {
     const current = () => isCurrentCheckoutRoute(scope) && legacyTrialResume.value?.key === original.key;
     confirming = paymentFlowBusy.value = true;
     try {
-      const result = await executePaymentWithPassword({ amount, currency: "USDT", summary: product.value.name, canAccess, belowCent: original.belowCent },
+      const result = await executePaymentWithPassword({ amount, currency: "USDT", summary: product.value.name, canAccess, belowCent: original.belowCent,
+        amountLabel: trialDueCeilingOnly(amount, original.belowCent) ? purchaseCopy.value.dueCeiling : undefined },
         authorization => canAccess().status === "ready" ? freeTrial.convert(scope.productNo, amount, original.quoteVersion, authorization,
           submission => rememberLegacyCheckoutSubmission(scope, submission)) : Promise.resolve(null), current);
       if (result?.ok && result.orderNo) await openTrialOrder(result.orderNo, scope);
@@ -3084,6 +3099,7 @@ async function submitMultiTrialReview() {
         () => trialPaymentAccess(scope, submission.claimNo, false));
       await executePaymentWithPassword({ amount: submission.confirmedAmountUSD, currency: "USDT", canAccess,
         belowCent: submission.belowCent,
+        amountLabel: trialDueCeilingOnly(submission.confirmedAmountUSD, typeof submission.belowCent === "boolean") ? purchaseCopy.value.dueCeiling : undefined,
         summary: productDisplayName(submission.device.productNo, t.value.headerTitles.storeProduct, submission.device.productName) },
         authorization => canAccess().status === "ready" ? trialCheckout.submit(submission, authorization) : Promise.resolve(),
         () => routeCurrent() && activeTrialOutcome.value?.status === "resumable"
@@ -3324,7 +3340,8 @@ async function onConfirmPay() {
             confirmLabel: copy.resume, cancelLabel: t.value.store.coCancel, icon: "warn", owner: dialogOwner });
           if (!accepted || !isCurrentCheckoutRoute(confirmationScope)) { confirming = false; return; }
         }
-        const password = { ...(replay ? { amount: originalAmount, currency: "USDT", summary: p.name, belowCent: replay.belowCent }
+        const password = { ...(replay ? { amount: originalAmount, currency: "USDT", summary: p.name, belowCent: replay.belowCent,
+            amountLabel: trialDueCeilingOnly(originalAmount, replay.belowCent) ? purchaseCopy.value.dueCeiling : undefined }
           : trialPasswordContext(originalAmount, p.name)), canAccess: canPayWallet };
         const authorized = await executeSelectedPurchase(password,
           async authorization=>{
