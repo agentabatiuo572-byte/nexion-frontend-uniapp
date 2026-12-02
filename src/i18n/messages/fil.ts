@@ -2334,6 +2334,7 @@ export const fil: Messages = {
     claimChecking: "Kinukumpirma ang pag-claim ng voucher. Kusang mag-a-update kapag nakumpirma.",
     claimUnconfirmed: "Hindi pa nakumpirma ang pag-claim",
     claimRetry: "I-claim muli",
+    claimExhausted: "Ubos na ang voucher na ito",
   },
   rewards: {
     title: "Aking mga reward",

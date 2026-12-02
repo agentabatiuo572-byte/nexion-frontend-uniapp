@@ -2334,6 +2334,7 @@ export const uz: Messages = {
     claimChecking: "Vaucher olinishi tasdiqlanmoqda. Tasdiqlangach, oʻzi yangilanadi.",
     claimUnconfirmed: "Vaucher olinishi tasdiqlanmadi",
     claimRetry: "Qayta olish",
+    claimExhausted: "Bu vaucherlar tugadi",
   },
   rewards: {
     title: "Mukofotlarim",

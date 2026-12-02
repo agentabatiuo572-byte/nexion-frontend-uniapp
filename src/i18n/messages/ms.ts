@@ -2334,6 +2334,7 @@ export const ms: Messages = {
     claimChecking: "Tuntutan baucar sedang disahkan. Dikemas kini automatik selepas disahkan.",
     claimUnconfirmed: "Tuntutan baucar belum disahkan",
     claimRetry: "Tuntut semula",
+    claimExhausted: "Baucar ini sudah habis dituntut",
   },
   rewards: {
     title: "Ganjaran saya",
