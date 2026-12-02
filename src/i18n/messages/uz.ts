@@ -460,7 +460,7 @@ export const uz: Messages = {
     rangeUnknown: "Bir martada:\u00A0—",
     availableLabel: "Yechish mumkin: {amount}\u00A0USDT",
     dailyLabel: "Bugun {remaining} ta qoldi / kuniga {total} ta",
-    dailyExhausted: "Kunlik pul yechish limiti tugadi. Keyingi imkoniyat:",
+    dailyExhausted: "Kunlik pul yechish limiti tugadi. Keyingi imkoniyat: {time}",
     capacityUnavailable: "Pul yechish limitlarini yuklab boʻlmadi. Avtomatik qayta urinilmoqda.",
     bankRoutingUnverified: "Bankka pul yechish hozir mavjud emas. Yuborilgan soʻrovlarni koʻrishingiz mumkin.",
     feeIncluded: "Ayirboshlash haqi umumiy yechiladigan summaga kiritilgan.",
