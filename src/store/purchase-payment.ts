@@ -55,6 +55,7 @@ export type PurchasePaymentContext = PurchasePaymentAccess & { kind: PurchaseKin
   /** The server allowed resuming an existing wallet command with its original key. */
   walletOnly?: boolean;
   paymentMethods?: readonly PurchaseMethod[];
+  trialOriginalProduct?: boolean;
   /** Recheck order facts after any read already in flight. */
   checkCurrent?: (method: PurchaseMethod) => Promise<PurchaseContextCheck>;
   topupHref?: (shortfall: number | null) => string | undefined;
@@ -943,14 +944,18 @@ async function readPolicy(force: boolean, recoverDenied: boolean) {
     return Date.now() >= cooldown(path) && (access?.status !== 'denied' || recoverDenied) && (force || !confirmed || !!access);
   }
   const reads: Promise<void>[] = [];
+  const readNetworks = () => readDepositPolicy(recoverDenied).then(() => { if (current()) projectPolicy(); });
+  const readingNetworks = force || depositPolicy().access.status === 'pending' || recoverDenied;
+  const firstPolicy = !feePolicy;
   if (shouldRead(CHANNEL_POLICY, !!feePolicy)) reads.push(api.policy().then(value => {
     if (!current()) return;
     readFailures.delete(CHANNEL_POLICY); feePolicy = value; projectPolicy();
+    if (firstPolicy && !readingNetworks && state.kind === 'TRIAL_CONVERT' && purchaseTopupRouted() && trialHasTopupReturn())
+      return readNetworks();
   }).catch(cause => {
     if (current()) rememberReadFailure(CHANNEL_POLICY, CHANNEL_POLICY, cause);
   }));
-  if (force || depositPolicy().access.status === 'pending' || recoverDenied)
-    reads.push(readDepositPolicy(recoverDenied).then(() => { if (current()) projectPolicy(); }));
+  if (readingNetworks) reads.push(readNetworks());
   await Promise.all(reads);
   if (!current()) return;
   const failed = [CHANNEL_POLICY].filter(path => {
@@ -1001,17 +1006,21 @@ function purchaseTopupRouted(kind = state.kind) {
 }
 /** The USDT network step is a top-up step (no quote, fees or intent): ordinary orders (B84) and routed purchases (B157). */
 const usdtTopupStep = (kind = state.kind) => kind === 'ORDER_PAY' || purchaseTopupRouted(kind);
+function trialHasTopupReturn() {
+  return !!context?.topupHref && (context.trialOriginalProduct ?? !context.paymentMethods);
+}
 function methodOffered(method: PurchaseMethod, topupNetworks: readonly ExternalPaymentMethod[]) {
   if (state.walletOnly) return method === 'WALLET';
-  if (!canSelectNewUsdtNetwork(method) || context?.paymentMethods && !context.paymentMethods.includes(method)) return false;
+  if (!canSelectNewUsdtNetwork(method)) return false;
   if (state.kind === 'ORDER_PAY' && method !== 'HDPAY_BANK' && method !== 'WALLET') {
     return !!state.orderNo && state.orderPayUsdtRoute === 'WALLET_TOPUP' && topupNetworks.includes(method);
   }
   // Routed purchases follow the top-up network policy, as ordinary orders do: BEP20 and ERC20 while open, never TRC20.
-  // A trial tops up only through its checkout's return record; a trial payment opened without one has no 去充值 to offer.
+  // The trial option's method list is a checkout snapshot. Its original device uses the current deposit networks here.
   if (purchaseTopupRouted() && method !== 'HDPAY_BANK' && method !== 'WALLET') {
-    return (state.kind !== 'TRIAL_CONVERT' || !!context?.topupHref) && topupNetworks.includes(method);
+    return (state.kind !== 'TRIAL_CONVERT' || trialHasTopupReturn()) && topupNetworks.includes(method);
   }
+  if (context?.paymentMethods && !context.paymentMethods.includes(method)) return false;
   return method === 'WALLET' || state.policy?.[method] === true;
 }
 function available(method: PurchaseMethod) {
