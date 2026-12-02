@@ -272,7 +272,7 @@ function pick(network: UsdtDepositNetwork) {
 watch([entryNetwork, () => depositPolicy.value.access.status, policyActive], ([network, status, active]) => {
   if (!network || status !== "ready" || !active) return;
   entryNetwork.value = null;
-  if (entryScope !== addressScope()) return;
+  if (!foregroundReadAllowed() || entryScope !== addressScope()) return;
   readConsent();
   if (openPolicies.value.some((policy) => policy.network === network) && !consent.value[network]) pick(network);
 });

@@ -1,7 +1,7 @@
 // Local frontend acceptance only. Never imported by src or deployed as a payment service.
 import {createHash, randomUUID} from 'node:crypto';
 import {createPaymentPinFlowFixture} from './payment-pin-flow-fixture.mjs';
-import {demoAccountOrders,demoFixture,demoOrderPaymentDeadline,demoOrderTimedOut,demoTimedOutOrder,paymentWindow} from './prototype-demo-data.mjs';
+import {demoAccountOrders,demoFixture,demoOrderPaymentDeadline,demoOrderTimedOut,demoTimedOutOrder,demoTrialConversionRequired,paymentWindow} from './prototype-demo-data.mjs';
 import {createPurchasePaymentPreviewFixture} from './purchase-payment-preview-fixture.mjs';
 import {demoPurchasingAccountId,previewAccountId} from './prototype-demo-identity.mjs';
 import {registerTrialOriginalPayment,trialPurchaseOptionsEnabled} from './prototype-demo-trial.mjs';
@@ -126,7 +126,7 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
       // Returned business envelopes retain the refusal detail. A rolled-back promotion exception only retains FAILED.
       const hasDetail = ['PRODUCT_OUT_OF_STOCK','PRODUCT_NOT_AVAILABLE','PURCHASE_GATE_BLOCKED','PRODUCT_NOT_RELEASED',
         'BUNDLE_PRODUCT_NOT_AVAILABLE','BUNDLE_PRODUCT_NOT_RELEASED','BUNDLE_QUOTE_STALE','BUNDLE_DISCOUNT_POLICY_STALE',
-        'CAPACITY_REPLACEMENT_REQUIRED'].includes(error.message);
+        'CAPACITY_REPLACEMENT_REQUIRED',demoTrialConversionRequired].includes(error.message);
       state.commands ??= {};
       state.commands[key] = {idempotencyKey:key,operation,targetId:quoteId,status:'FAILED',order:null,
         error:hasDetail?{code:error.status,message:error.message,data:null}:null};

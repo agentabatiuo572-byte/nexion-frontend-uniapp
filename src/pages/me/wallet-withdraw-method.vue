@@ -49,7 +49,7 @@ import EmptyState from "@/components/empty-state.vue";
 import { useT } from "@/i18n/use-t";
 import { useApp } from "@/store/app";
 import { readWithdrawAttempt } from "@/lib/withdraw-attempt";
-import { navTo } from "@/lib/route";
+import { navTo, rememberReturnFocus, restoreReturnFocus } from "@/lib/route";
 import { apiClient, apiRuntimeConfig } from "@/api/runtime";
 import { createBankWithdrawalApi } from "@/api/bank-withdrawal-api";
 
@@ -107,12 +107,17 @@ watch(failedResult, (shown) => {
 const cooling = computed(() => { void now.value; void checking.value; return Date.now() < bankApi.configRetryNotBefore(); });
 function reset() { failedResult.value = false; revision++; configDenied.value = readFailed.value = checking.value = false; recoveryKnown.value = false; bankIntent.value = false; pending.value = readWithdrawAttempt(app.accountKey); if (visible) void load(); }
 watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, reset);
-onShow(() => { visible = true; void load(); });
+// Back from the network list (all networks closed, or back): focus returns to USDT, else to a method still open (DS-A13).
+onShow(() => { restoreReturnFocus(".withdraw-methods .method:not([aria-disabled='true'])"); visible = true; void load(); });
 onHide(() => { visible = false; revision++; checking.value = false; });
 watch(foregroundReadAllowed, (allowed, previous) => { if (visible && allowed && !previous && readFailed.value) void load(); });
 onUnload(() => { visible = false; revision++; clearInterval(clock); });
 // An unresolved USDT attempt resumes on the withdraw page itself (it restores the frozen network); otherwise choose a network first.
-function openUsdt() { if (canOpenUsdt.value) navTo(pending.value ? "/pages/me/wallet-withdraw" : "/pages/me/wallet-withdraw-network"); }
+function openUsdt() {
+  if (!canOpenUsdt.value) return;
+  rememberReturnFocus();
+  navTo(pending.value ? "/pages/me/wallet-withdraw" : "/pages/me/wallet-withdraw-network");
+}
 function openBank() {
   pending.value = readWithdrawAttempt(app.accountKey);
   if (canOpenBank.value) navTo("/pages/me/wallet-withdraw-bank");

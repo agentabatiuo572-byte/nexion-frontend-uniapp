@@ -273,7 +273,7 @@ import { dateLocale, fmt } from "@/i18n/format";
 import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { forgetWithdrawAttempt, newWithdrawKey, readWithdrawAttempt, rememberWithdrawAttempt, type WithdrawAttempt } from "@/lib/withdraw-attempt";
 import { createAbortController } from "@/lib/abort-controller-compat";
-import { navBack, navTo, takeNavigationQuery } from "@/lib/route";
+import { navBack, navTo, rememberReturnFocus, restoreReturnFocus, takeNavigationQuery } from "@/lib/route";
 import { normalizeReviewWindowDays, normalizeSlaHours } from "@/store/withdrawal-arrival-core";
 import { computeWithdrawalMaximum, formatWithdrawalRatioPercent, resolveWithdrawalUseMax } from "@/lib/withdrawal-use-max";
 import { withdrawalLimitFacts } from "@/lib/withdrawal-limit-facts";
@@ -877,6 +877,7 @@ let eligibilityPreviewPending = false;
 // 管理入口常开:在途单 / 频控拦截由地址管理页与 store 的**同一个**判据呈现
 // (payout.changeBlockReason,问整张在途列表),提现页不自算第二份。
 function goManage() {
+  rememberReturnFocus();
   navTo(`/pages/me/wallet-address-rebind?network=${chainNetwork.value}`);
 }
 // 冻结倒计时(server 时钟 1s tick;归零自然放行)。
@@ -890,6 +891,8 @@ function stopFreezeTimer() {
 // 真正靠日限与最低额拦人的是**这一页**,而 App 端页面进栈后不销毁,不补拉就可能拿着
 // 好几天前的限额判人(R2 跨端镜头点名)。loader 自带在途守卫,重复触发是安全的。
 onShow(() => {
+  // Back from address management: focus returns to the entry, or to whichever address entry the page now shows (DS-A13).
+  restoreReturnFocus(".nx-withdraw-manage-entry, .nx-withdraw-add-address-cta");
   withdrawalEntryReadPending = true;
   withdrawalPageVisible.value = true;
   stopFreezeTimer();

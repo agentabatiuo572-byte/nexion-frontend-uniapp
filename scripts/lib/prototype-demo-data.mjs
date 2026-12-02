@@ -587,6 +587,21 @@ function genesisPublic(now) {
 // quote): occupied = activated formal devices + order and promotion reservations + one effective trial
 // (ACTIVE/GRACE) <= cap. demoFleetFacts computes it from the retained state; reads and commands all use it.
 const demoTrialSlots=(url,locale,state)=>['ACTIVE','GRACE','EXTENDED'].includes(trialDemo(new URL('/api/trial/state',url.origin),locale,state,{method:()=>'GET'},false,state.dataState==='empty'?[]:demoProducts(state,url.origin)).state)?1:0;
+export const demoTrialConversionRequired = 'ORDER_TRIAL_DEVICE_REQUIRES_CONVERSION';
+function demoTrialRequiresConversion(url, locale, state, products, productNo) {
+  const trial = trialDemo(new URL('/api/trial/state', url.origin), locale, state, {method: () => 'GET'}, false, products);
+  const sku = value => value?.trim().toLowerCase();
+  return !!trial.claimNo && ['ACTIVE', 'GRACE', 'EXTENDED'].includes(trial.state)
+    && trial.serverNowEpochMs < trial.graceEndsAtEpochMs && !!sku(productNo) && sku(productNo) === sku(trial.config.trialProductId);
+}
+export function demoOrderRequiresTrialConversion(url, locale, state, order, products = demoProducts(state, url.origin)) {
+  if (!order || order.paymentStatus !== 'PENDING' || order.orderStatus !== 'PENDING_PAYMENT'
+      || order.activationStatus !== 'WAITING_PAYMENT' || order.orderType !== 'SINGLE' || order.quantity !== 1
+      || order.voucherId || order.voucherRedemption || Number(order.discountUsdt) > 0) return false;
+  const quote = state.quotes?.[order.promotionQuoteId];
+  if (quote?.activityId || order.rewards?.length) return false;
+  return demoTrialRequiresConversion(url, locale, state, products, order.lineItems?.[0]?.sku ?? order.productNo);
+}
 // Session orders plus the state-sample rows that belong to the scenario. The paid (002) and provisioning (003)
 // samples hold slots, so they appear only in fleetState=reserved, where they are its reservations. The activated
 // sample (004) is the order of seeded device 41 and is listed only while the seed holds that device, on that device's
@@ -1565,6 +1580,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       }else requireDemoPurchase(state,products,lines,now);
     }
     const quantity=lines.reduce((s,l)=>s+l.quantity,0),discountRate=bundleRate(lines.length);
+    if (!bundle && quantity === 1 && !(quote ? quote.voucherId : voucherId) && !quote?.activityId
+        && demoTrialRequiresConversion(url, locale, state, products, product.id)) refuse(demoTrialConversionRequired);
     const pricing=demoBundlePricing(lines.map((line,index)=>lineProducts[index].price*line.quantity));
     const subtotal=pricing.subtotalUsdt;
     const voucher=demoVoucherRedemption(state,quote?quote.voucherId:voucherId,lines,subtotal,now);
@@ -1616,6 +1633,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       if(order.paymentNo!==paymentNo)refuse('ORDER_PAYMENT_STATE_CONFLICT');
     }else{
       if(order.paymentStatus!=='PENDING')refuse('ORDER_NOT_PAYABLE');
+      if(demoOrderRequiresTrialConversion(url,locale,state,order,products))refuse(demoTrialConversionRequired);
       const lines=order.lineItems.map(line=>({productNo:line.sku,quantity:line.quantity}));
       const hardwareQuotaUsedAt=requireDemoPurchase(state,products,lines,now,true);
       if(amount>0&&amount>demoWalletUsdt(state))refuse('ORDER_WALLET_INSUFFICIENT');

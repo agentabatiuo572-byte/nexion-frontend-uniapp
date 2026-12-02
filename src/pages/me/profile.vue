@@ -98,7 +98,7 @@
       <text class="block" :style="tierProgressStyle">{{ tierProgressLine }}</text>
 
       <!-- Wallet binding — navigates to address management, so it is a link. -->
-      <view class="nx-glass-card mx-4 flex items-center active:opacity-90" :style="walletCardStyle" role="link" tabindex="0" :aria-label="`${t.profile.walletAddress} · ${walletAction}`" @click="goWallet">
+      <view class="profile-wallet-entry nx-glass-card mx-4 flex items-center active:opacity-90" :style="walletCardStyle" role="link" tabindex="0" :aria-label="`${t.profile.walletAddress} · ${walletAction}`" @click="goWallet">
         <view class="grid place-items-center shrink-0" :style="walletIconStyle">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /></svg>
         </view>
@@ -139,7 +139,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { registerActivePageRefresh, hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import ProfileUid from "@/components/me/profile-uid.vue";
-import { navTo } from "@/lib/route";
+import { navTo, rememberReturnFocus, restoreReturnFocus } from "@/lib/route";
 import NxButton from "@/components/ui/nx-button.vue";
 import { displayNickname } from "@/lib/brand-copy";
 import { computed, onMounted, onUnmounted, ref, watch, type CSSProperties } from "vue";
@@ -286,6 +286,8 @@ useAutoRecovery({
 
 let releaseProfileRefresh = () => {};
 onShow(() => {
+  // Back from address management: focus returns to the address row (DS-A13).
+  restoreReturnFocus(".profile-wallet-entry");
   profilePageVisible = true;
   releaseProfileRefresh();
   releaseProfileRefresh = registerActivePageRefresh(async () => {
@@ -702,6 +704,7 @@ async function handleRegen() {
 function goWallet() {
   // 提现地址行 → 地址管理页(带展示中的网络参数,与 wallet-withdraw.goManage 同模式)
   const query = walletNetwork.value ? `?network=${walletNetwork.value}` : "";
+  rememberReturnFocus();
   navTo(`/pages/me/wallet-address-rebind${query}`);
 }
 

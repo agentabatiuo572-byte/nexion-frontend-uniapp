@@ -50,6 +50,11 @@ export function resolveTrialCheckoutProductId(productId: unknown): string | null
   return normalized;
 }
 
+export function sameTrialCheckoutProduct(left: unknown, right: unknown): boolean {
+  const productNo = resolveTrialCheckoutProductId(left);
+  return productNo !== null && productNo.toLowerCase() === resolveTrialCheckoutProductId(right)?.toLowerCase();
+}
+
 export function resolveTrialDeviceName(productId: unknown, serverName?: unknown): string | null {
   const productNo = resolveTrialCheckoutProductId(productId);
   if (productId !== "" && !productNo) return null;
