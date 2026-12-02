@@ -1757,8 +1757,9 @@ const mockModeBannerStyle: CSSProperties = {
 };
 const mockModeBannerTextStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
-  fontSize: "12px",
-  fontWeight: 600,
+  fontSize: "var(--ui-type-chip)",
+  lineHeight: "var(--ui-type-chip-lh)",
+  fontWeight: "var(--ui-type-chip-weight)" as CSSProperties["fontWeight"],
   color: "var(--v5-warning)",
 };
 // An unread value at the row's end (two-factor switch, sessions): the right-summary role, muted ink, as the shared switch's
@@ -1909,7 +1910,7 @@ const dangerLabelStyle: CSSProperties = rowLabelStyle;
 .security-reason-field { display:flex; flex-direction:column; gap:6px; min-width:0; }
 .security-reason-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; min-width:0; }
 .security-reason-label { min-width:0; font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color:var(--v5-ink-3); }
-.security-reason-count { flex:none; font:500 12px/16px var(--font-jet-mono); color:var(--v5-ink-3); }
+.security-reason-count { flex:none; font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-jet-mono); color:var(--v5-ink-3); }
 .security-reason-count--over { color:var(--v5-danger); }
 .security-reason-input { display:block; box-sizing:border-box; width:100%; height:88px; padding:10px 12px; border-radius:8px; background:var(--v5-surface-2); font-family:var(--font-v5); font-size:var(--ui-type-input); line-height:20px; color:var(--v5-ink); overflow-wrap:break-word; }
 .security-reason-input[aria-invalid="true"] { box-shadow:inset 0 0 0 1px var(--v5-danger); }
@@ -1925,7 +1926,7 @@ const dangerLabelStyle: CSSProperties = rowLabelStyle;
 <style scoped>
 .security-providers :deep(.third-party-auth) { margin-top:19px; }
 .security-providers :deep(.auth-provider-grid) { gap:var(--v5-space-2); }
-.security-providers :deep(.auth-provider__label) { font-size:13px; line-height:18px; color:var(--v5-ink); }
+.security-providers :deep(.auth-provider__label) { font-size:var(--ui-type-list-title); line-height:var(--ui-type-list-title-lh); color:var(--v5-ink); }
 .security-providers :deep(.auth-provider--linked .auth-provider__status) { color:var(--v5-success-ink); line-height:16px; }
 </style>
 
