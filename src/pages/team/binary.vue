@@ -250,10 +250,15 @@ function topOf(members: NetworkMember[]): NetworkMember | undefined {
   return [...members].sort((a, b) => (b.monthComputePoints ?? -1) - (a.monthComputePoints ?? -1))[0];
 }
 
+function groupCount(total: number | undefined, members: NetworkMember[]): number | "—" | null {
+  if (total === 0 && memberDetailsReadable.value && members.length > 0) return "—";
+  return total ?? fallbackGroupCount(members);
+}
+
 interface Wing {
   key: string;
   name: string;
-  count: number | null;
+  count: number | "—" | null;
   monthVol: number;
   isWeak: boolean;
   color: string;
@@ -263,7 +268,7 @@ const wings = computed<Wing[]>(() => [
   {
     key: "left",
     name: t.value.binary.leftWing,
-    count: snapshot.value?.trackATotalMembers ?? fallbackGroupCount(sides.value.left),
+    count: groupCount(snapshot.value?.trackATotalMembers, sides.value.left),
     monthVol: leftMonthVol.value,
     isWeak: leftMonthVol.value !== rightMonthVol.value && weakSide.value === "left",
     color: "var(--v5-ink)",
@@ -272,7 +277,7 @@ const wings = computed<Wing[]>(() => [
   {
     key: "right",
     name: t.value.binary.rightWing,
-    count: snapshot.value?.trackBTotalMembers ?? fallbackGroupCount(sides.value.right),
+    count: groupCount(snapshot.value?.trackBTotalMembers, sides.value.right),
     monthVol: rightMonthVol.value,
     isWeak: leftMonthVol.value !== rightMonthVol.value && weakSide.value === "right",
     color: "var(--v5-ink)",
@@ -335,7 +340,7 @@ const blockedDetailText = computed(() => showGrowthRecoveryCta.value
 const spilloverTitleText = computed(() =>
   fmt(t.value.binary.spilloverTitle, { n: spilloverCount.value }),
 );
-function wingMembersText(n: number): string {
+function wingMembersText(n: number | "—"): string {
   return fmt(t.value.binary.monthVolMembers, { n: visibility.mask(n) });
 }
 
