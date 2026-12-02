@@ -407,10 +407,14 @@ const { phase: salaryPhase, pending: salaryAttempt, receiptInFlight: salaryRecei
       toast.warn(copy.toastFailTitle, desc);
       await vState.refreshCanonicalVRank();
     } else if (code === "SALARY_ALREADY_CLAIMED" || code === "SALARY_NOT_CLAIMABLE" || code === "SALARY_AMOUNT_CHANGED") {
+      const previousSalary = vState.salary;
       await vState.refreshCanonicalVRank();
       if (!isVisible()) return;
-      if (code === "SALARY_NOT_CLAIMABLE" && vState.salary && !vState.salary.months.some(month => month.month === item.month)) {
-        toast.warn(dates.sentence(fmt(copy.expiredToast, { m: dates.month(item.month) })));
+      if (code === "SALARY_NOT_CLAIMABLE") {
+        const currentSalary = vState.salary;
+        const expired = vState.remoteReady && currentSalary && currentSalary !== previousSalary
+          && !currentSalary.months.some(month => month.month === item.month);
+        toast.warn(expired ? dates.sentence(fmt(copy.expiredToast, { m: dates.month(item.month) })) : copy.toastFailTitle);
       }
       if (result.status === "REJECTED" && code === "SALARY_AMOUNT_CHANGED" && result.amountUsdt !== undefined) {
         reconfirm.value = { month: item.month, amountUsdt: result.amountUsdt };
