@@ -22,7 +22,7 @@ import { orderTopupHref } from '@/lib/order-usdt-topup';
 import { depositPolicy, readDepositPolicy } from '@/lib/usdt-address-access';
 import { holdTopupEntry } from '@/lib/topup-context';
 import { foregroundReadAllowed } from '@/lib/foreground-read';
-import { tradeinPaymentRejection, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
+import { orderTrialConversionRequired, tradeinPaymentRejection, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
 import { getT } from '@/i18n/use-t';
 import { toast } from './ui';
 import { useLocaleStore } from './locale';
@@ -65,7 +65,8 @@ export type PurchasePaymentContext = PurchasePaymentAccess & { kind: PurchaseKin
   legacyTrialExpiry?: boolean;
   onTrialRefusal?: (refusal: TrialExternalRefusal) => void;
   onTrialWalletRequired?: () => void;
-  refusedPaymentKey?: string; tradeinKey?: string; onReplacementRefused?: (reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>) => void; orderNo?: string; deadlineAt?: number | null; image?: string; reorder?: () => void; navigate?: (href: string, replace?: boolean) => void; onOrderReadDenied?: (orderNo: string) => void };
+  refusedPaymentKey?: string; tradeinKey?: string; onReplacementRefused?: (reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>) => void;
+  onTrialConversionRequired?: () => void; orderNo?: string; deadlineAt?: number | null; image?: string; reorder?: () => void; navigate?: (href: string, replace?: boolean) => void; onOrderReadDenied?: (orderNo: string) => void };
 export type PurchaseContextCheck = 'current' | 'changed' | 'abandoned';
 type PendingExternal = { fingerprint: string; kind: PurchaseKind; commandKey: string; paymentQuoteId: string;
   paymentMethod?: PurchaseQuote['paymentMethod']; network?: PurchaseQuote['network'];
@@ -747,6 +748,13 @@ function releaseUncreatedPayment(pending: PendingExternal, accountKey: string) {
   Object.assign(state, { pending: null, quote: null, intent: null });
 }
 
+function finishOrderTrialRefusal() {
+  const owner = context;
+  finish(null);
+  if (owner?.onTrialConversionRequired) owner.onTrialConversionRequired();
+  else if (foregroundReadAllowed()) void useFreeTrial().refreshRemote(true);
+}
+
 function rememberTrialCreateRefusal(pending: PendingExternal, refusal: TrialExternalRefusal) {
   const readOnly = { ...pending, lookupOnly: true, trialCreateRefusal: refusal };
   state.pending = readOnly;
@@ -1223,6 +1231,10 @@ async function select(method: PurchaseMethod, step?: PurchaseStep, refresh = fal
     if (!owns(version, accountKey)) return;
     if (expected.scopeCurrent?.() === false) { finish(null); return; }
     const cause = asApiError(error);
+    if (expected.kind === 'ORDER_PAY' && orderTrialConversionRequired(cause)) {
+      finishOrderTrialRefusal();
+      return;
+    }
     if (expected.kind === 'TRIAL_CONVERT'
         && isApiRefusal(cause, 409, 'ZERO_PAYMENT_REQUIRES_WALLET', 'TRIAL_PAYMENT_AMOUNT_REQUIRES_WALLET')) {
       if (expected.onTrialRefusal) finishTrialRefusal({ status: 'refused', action: 'wallet' });
@@ -1494,6 +1506,12 @@ async function submitOriginal(manualRetry = false) {
       // A definite HTTP/business refusal before an intent exists permits a new review;
       // ambiguous transport outcomes keep the original key and quote for read-only query.
       const cause = asApiError(error);
+      if (pending.kind === 'ORDER_PAY' && !pending.intentNo && orderTrialConversionRequired(cause)) {
+        // The backend returns an accepted intent before this refusal check.
+        releaseUncreatedPayment(pending, accountKey);
+        finishOrderTrialRefusal();
+        return;
+      }
       if (pending.kind === 'TRIAL_CONVERT' && isApiRefusal(error, 409, 'TRIAL_PAYMENT_AMOUNT_REQUIRES_WALLET')) {
         rememberTrialCreateRefusal(pending, { status: 'refused', action: 'review', reasonCode: cause.message });
         lookup = true;
