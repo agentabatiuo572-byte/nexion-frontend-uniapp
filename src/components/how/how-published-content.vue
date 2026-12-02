@@ -42,8 +42,9 @@ import SubPageHeader from "@/components/sub-page-header.vue";
 import HowHero from "@/components/how/how-hero.vue";
 import HowSection from "@/components/how/how-section.vue";
 import HowCalloutBox from "@/components/how/how-callout-box.vue";
-import { ApiError } from "@/api/errors";
-import { howContentApi, remoteApiEnabled } from "@/api/runtime";
+import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { useApp } from "@/store/app";
+import { apiRuntimeConfig, howContentApi, remoteApiEnabled } from "@/api/runtime";
 import type { HowContentDocument, HowContentKey } from "@/api/how-content-api";
 import { useLocaleStore } from "@/store/locale";
 import { useT } from "@/i18n/use-t";
@@ -53,6 +54,7 @@ import { serverLanguage } from "@/i18n";
 const props = defineProps<{ contentKey: HowContentKey; back: string; neutral?: boolean }>();
 const emit = defineEmits<{ unavailable: [] }>();
 const locale = useLocaleStore();
+const app = useApp();
 const languageFallback = computed(() => !!content.value
   && content.value.locale.trim().split(/[-_]/)[0].toLowerCase()
     !== locale.code.split(/[-_]/)[0].toLowerCase());
@@ -96,7 +98,7 @@ async function load() {
     failureShown.value = false;
   } catch (failure) {
     if (!requestFence.isCurrent(generation)) return;
-    if (!(failure instanceof ApiError && failure.kind === "network")) content.value = null;
+    if (!isTransientReadFailure(failure)) content.value = null;
     error.value = true;
     failureShown.value = true;
     emit("unavailable");
@@ -107,7 +109,7 @@ async function load() {
   }
 }
 watch(
-  () => [props.contentKey, locale.code] as const,
+  () => [props.contentKey, locale.code, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const,
   () => {
     requestFence.invalidate();
     content.value = null;
