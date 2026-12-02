@@ -35,7 +35,7 @@
              line in the same note slot; a definite failure is a toast from onClaim (03 §3.5.1, §3.5.2). -->
         <view class="nx-card-footer weekly-footer">
           <text v-if="!completed && questTargetClosed" class="nx-card-footer__note">{{ w.targetClosed }}</text>
-          <text v-else-if="claimOutcomeUnknown" class="nx-card-footer__note" role="status">{{ w.claimOutcomeUnknown }}</text>
+          <text v-else-if="claimOutcomeUnknown" class="nx-card-footer__note" role="status" :style="{ flexBasis: footerNoteBasis(w.claimOutcomeUnknown) }">{{ w.claimOutcomeUnknown }}</text>
           <view
             v-if="!completed"
             class="nx-card-action weekly-action"
@@ -58,7 +58,8 @@
             class="nx-card-action weekly-action"
             :class="{ 'weekly-action--busy': claimBusy }"
             role="button"
-            tabindex="0"
+            :tabindex="wq.claimReadPending ? -1 : 0"
+            :aria-disabled="wq.claimReadPending"
             :aria-busy="claimBusy"
             :aria-label="claimText"
             @click="onClaim"
@@ -76,6 +77,7 @@
 
 <script setup lang="ts">
 import { formatAmount } from "@/lib/amount-display";
+import { footerNoteBasis } from "@/lib/footer-note-basis";
 import { computed, inject, onMounted, watch, type CSSProperties } from "vue";
 import type { CanonicalQuest } from "@/api/quest-api";
 import { WEEKLY_QUEST_PAGE_READ_SETTLED } from "@/lib/weekly-quest-page-read";
@@ -161,8 +163,9 @@ const ctaDisabled = computed(() => questTargetClosed.value || periodExpired.valu
 const claimBusy = computed(() => !!quest.value && wq.claiming === quest.value.questCode);
 const promoChipText = computed(() => fmt(w.value.promoChip, { mult: mult.value.toFixed(1) }));
 const claimText = computed(() => fmt(w.value.claim, { n: rewardDisplay.value }));
-const claimOutcomeUnknown = computed(() => !!quest.value && wq.claimErrorQuestCode === quest.value.questCode
-  && wq.error === "WEEKLY_QUEST_CLAIM_OUTCOME_UNKNOWN");
+// The claim whose outcome the page is still reading back (BUG-831): its status line stays until the server answers, and
+// every claim waits at 50% meanwhile (03 §3.5.2 提交结果未知, 03 §3.1 临时互斥).
+const claimOutcomeUnknown = computed(() => !!quest.value && wq.claimReadPending && wq.claimErrorQuestCode === quest.value.questCode);
 const periodText = computed(() => {
   const remainingMs = Date.parse(quest.value?.eligibleUntil ?? "") - nowTick.value * 1000;
   if (!Number.isFinite(remainingMs)) return '';

@@ -575,7 +575,7 @@ export const fil: Messages = {
   },
   privacy: {
     title: "Patakaran sa privacy",
-    unavailable: "Pansamantalang hindi available ang patakaran sa privacy. Subukan ulit mamaya.",
+    unavailable: "Pansamantalang hindi available ang patakaran sa privacy",
     version: "Bersyon",
     back: "Bumalik",
   },
@@ -4404,7 +4404,7 @@ export const fil: Messages = {
     linkUnavailable: "Hindi available ang link ngayon",
     errorUnavailable: "Hindi available ang disclosure. Subukan ulit mamaya.",
     nexNarrativeLoading: "Nilo-load ang info ng UVT…",
-    nexNarrativeError: "Hindi available ang impormasyon ng UVT. Subukan ulit mamaya.",
+    nexNarrativeError: "Hindi available ang impormasyon ng UVT",
     nexNarrativeUnavailable: "Walang impormasyon ng UVT",
   },
   genesisEligibility: {
@@ -5667,8 +5667,8 @@ export const fil: Messages = {
     loading: "Nilo-load ang weekly quest…",
     loadError: "Hindi available ang weekly quest · i-tap para ulitin",
     refreshError: "Nabigo ang refresh; ipinapakita ang huling na-load na quest · i-tap para ulitin",
-    claimFailed: "Nabigo ang claim. I-refresh ang status at subukan ulit.",
-    claimOutcomeUnknown: "Hindi kumpirmado ang resulta ng claim. I-refresh ang status bago subukan ulit.",
+    claimFailed: "Hindi natuloy ang claim",
+    claimOutcomeUnknown: "Kinukumpirma ang resulta ng claim",
     empty: "Walang available na weekly quest",
     retryLogin: "Mag-log in para ma-load ulit ang weekly quest",
     retryNetwork: "Suriin ang network at i-reload ang weekly quest",

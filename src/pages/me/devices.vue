@@ -27,7 +27,6 @@
         class="mx-4"
         kind="recoverable-error" page
         :title="t.empty.errorTitle"
-        :desc="t.empty.errorDesc"
         :cta-label="t.ui.reload"
         emphasis
         @cta="retryInventory"

@@ -575,7 +575,7 @@ export const uz: Messages = {
   },
   privacy: {
     title: "Maxfiylik siyosati",
-    unavailable: "Maxfiylik siyosatini vaqtincha yuklab boʻlmaydi. Keyinroq qayta urinib koʻring.",
+    unavailable: "Maxfiylik siyosatini vaqtincha yuklab boʻlmaydi",
     version: "Versiya",
     back: "Orqaga",
   },
@@ -4404,7 +4404,7 @@ export const uz: Messages = {
     linkUnavailable: "Havola hozir mavjud emas",
     errorUnavailable: "Hujjatlarni yuklab boʻlmadi. Keyinroq qayta urinib koʻring.",
     nexNarrativeLoading: "UVT maʼlumotlari yuklanmoqda…",
-    nexNarrativeError: "UVT maʼlumotlarini yuklab boʻlmadi. Keyinroq qayta urinib koʻring.",
+    nexNarrativeError: "UVT maʼlumotlarini yuklab boʻlmadi",
     nexNarrativeUnavailable: "UVT maʼlumotlari yoʻq",
   },
   genesisEligibility: {
@@ -5667,8 +5667,8 @@ export const uz: Messages = {
     loading: "Vazifalar yuklanmoqda…",
     loadError: "Haftalik vazifalar yuklanmadi · qayta urinish uchun bosing",
     refreshError: "Yangilanmadi; oxirgi yuklangan vazifalar koʻrsatilmoqda · qayta urinish uchun bosing",
-    claimFailed: "Olib boʻlmadi. Holatni yangilab, qayta urining.",
-    claimOutcomeUnknown: "Olish natijasi tasdiqlanmadi. Qayta urinishdan oldin holatni yangilang.",
+    claimFailed: "Mukofot olinmadi",
+    claimOutcomeUnknown: "Mukofot olinishi tekshirilmoqda",
     empty: "Haftalik vazifalar yoʻq",
     retryLogin: "Haftalik vazifalarni yuklash uchun kiring",
     retryNetwork: "Internetni tekshirib, vazifalarni qayta yuklang",
