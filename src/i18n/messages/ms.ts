@@ -2337,6 +2337,7 @@ export const ms: Messages = {
     entry: "Ganjaran saya",
     secAvailable: "Baucar tersedia",
     secExpired: "Baucar tamat tempoh",
+    secUnavailable: "Tidak tersedia buat sementara waktu",
     empty: "Belum ada ganjaran",
     emptyHint: "Baucar dan ganjaran aktiviti yang dituntut dipaparkan di sini.",
     retainedTotals: "Ganjaran USDT dan UVT memaparkan jumlah yang terakhir disahkan.",

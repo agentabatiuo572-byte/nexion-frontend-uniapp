@@ -2337,6 +2337,7 @@ export const uz: Messages = {
     entry: "Mukofotlarim",
     secAvailable: "Mavjud vaucherlar",
     secExpired: "Eskirgan vaucherlar",
+    secUnavailable: "Vaqtincha mavjud emas",
     empty: "Hali mukofotlar yoʻq",
     emptyHint: "Olingan vaucherlar va aksiya mukofotlari shu yerda koʻrinadi.",
     retainedTotals: "USDT va UVT mukofotlari oxirgi tasdiqlangan summada koʻrsatilgan.",

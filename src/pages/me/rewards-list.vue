@@ -3,7 +3,7 @@
   from the L1 category summary (pages/me/rewards.vue).
 
   cat=voucher → claimed-unused voucher cards ("Use" routes per scope: single
-  SKU → device detail, multi/all → mall) + expired section grayed. Catalog-
+  SKU → device detail, multi/all → mall) + unavailable section. Catalog-
   scale data → no pagination (deliberate N/A).
   cat=usdt / nex → reward-family credits for that symbol (bills.ts
   isRewardBill, single source shared with L1 totals and the Me-entry dot),
@@ -30,18 +30,18 @@
                one 重新加载, busy while it reads again once (03 §3.4, §3.5.2). -->
           <EmptyState v-if="voucherDeniedText" kind="recoverable-error" page title-id="rewards-voucher-denied" :title="voucherDeniedText"
             :cta-label="t.ui.reload" :cta-busy="voucher.remoteStatus === 'loading'" @cta="reloadDeniedVouchers" />
-          <view v-else-if="voucherReadError && !available.length && !expired.length" :style="loadingStyle"><text>—</text></view>
+          <view v-else-if="voucherReadError && !voucherGroups.length" :style="loadingStyle"><text>—</text></view>
           <!-- An empty voucher wallet is a definite conclusion only after its current remote read. -->
           <EmptyState v-if="voucherKnownEmpty" kind="empty-list" :title="t.empty.rewardsTitle" :desc="t.empty.rewardsDesc" />
 
         <template v-else>
-          <view v-if="available.length > 0">
-            <text class="block" :style="secHead(true)">{{ t.rewards.secAvailable }}</text>
-            <view v-for="v in available" :key="v.id" class="flex items-stretch" :style="ticketStyle">
-              <view class="grid place-items-center shrink-0" :style="stubStyle(false)">
+          <view v-for="(group, index) in voucherGroups" :key="group.key">
+            <text class="block" :style="secHead(index === 0)">{{ group.title }}</text>
+            <view v-for="{ v, target, expired } in group.rows" :key="v.id" class="flex items-stretch" :style="ticketStyle">
+              <view class="grid place-items-center shrink-0" :style="stubStyle(expired)">
                 <view style="text-align: center">
-                  <text class="block font-mono-tabular" :style="stubValueStyle(false)">{{ stubValue(v) }}</text>
-                  <text class="block" :style="stubLabelStyle(false)">{{ stubLabel(v) }}</text>
+                  <text class="block font-mono-tabular" :style="stubValueStyle(expired)">{{ stubValue(v) }}</text>
+                  <text class="block" :style="stubLabelStyle(expired)">{{ stubLabel(v) }}</text>
                 </view>
               </view>
               <view class="shrink-0" :style="perfStyle">
@@ -50,36 +50,13 @@
               </view>
               <view class="flex-1 min-w-0 flex items-center voucher-ticket__body" style="padding: 14px; gap: 10px">
                 <view class="voucher-ticket__text">
-                  <text class="block voucher-ticket__wrap" :style="ticketNameStyle">{{ v.name }}</text>
+                  <text class="block voucher-ticket__wrap" :style="expired ? ticketNameExpiredStyle : ticketNameStyle">{{ v.name }}</text>
                   <text class="block voucher-ticket__wrap" :style="rowSubStyle">{{ scopeText(v) }}</text>
-                  <text class="block" :style="rowSubTightStyle">{{ expiryText(v) }}</text>
-                  <!-- The product is no longer in the catalog: the reason ends the text beside the greyed 「去使用」, which points to it (03 §3.1 禁用). -->
-                  <text v-if="voucherTargetRestriction(v)" :id="`voucher-target-${v.id}`" class="block voucher-ticket__wrap" :style="rowSubTightStyle">{{ voucherTargetRestriction(v) === 'appOnly' ? t.home.dayOneAppOnlyTag : t.voucher.targetUnavailable }}</text>
+                  <text v-if="!expired" class="block" :style="rowSubTightStyle">{{ expiryText(v) }}</text>
+                  <text v-if="target" :id="`voucher-target-${v.id}`" class="block voucher-ticket__wrap" :style="rowSubTightStyle">{{ target === 'appOnly' ? t.home.dayOneAppOnlyTag : t.voucher.targetUnavailable }}</text>
                 </view>
-                <NxButton :disabled="!!voucherTargetRestriction(v)" :aria-describedby="voucherTargetRestriction(v) ? `voucher-target-${v.id}` : undefined" class="shrink-0 voucher-ticket__action" variant="brand" size="small" :label="t.rewards.useCta" @click="onUse(v)" />
-              </view>
-            </view>
-          </view>
-
-          <view v-if="expired.length > 0">
-            <text class="block" :style="secHead(available.length === 0)">{{ t.rewards.secExpired }}</text>
-            <view v-for="v in expired" :key="v.id" class="flex items-stretch" :style="ticketStyle">
-              <view class="grid place-items-center shrink-0" :style="stubStyle(true)">
-                <view style="text-align: center">
-                  <text class="block font-mono-tabular" :style="stubValueStyle(true)">{{ stubValue(v) }}</text>
-                  <text class="block" :style="stubLabelStyle(true)">{{ stubLabel(v) }}</text>
-                </view>
-              </view>
-              <view class="shrink-0" :style="perfStyle">
-                <view :style="notchStyle(true)" />
-                <view :style="notchStyle(false)" />
-              </view>
-              <view class="flex-1 min-w-0 flex items-center voucher-ticket__body" style="padding: 14px; gap: 10px">
-                <view class="voucher-ticket__text">
-                  <text class="block voucher-ticket__wrap" :style="ticketNameExpiredStyle">{{ v.name }}</text>
-                  <text class="block voucher-ticket__wrap" :style="rowSubStyle">{{ scopeText(v) }}</text>
-                </view>
-                <NxTag class="voucher-ticket__action" tone="unavailable" :label="t.rewards.expiredBadge" />
+                <NxTag v-if="expired" class="voucher-ticket__action" tone="unavailable" :label="t.rewards.expiredBadge" />
+                <NxButton v-else :disabled="!!target" :aria-describedby="target ? `voucher-target-${v.id}` : undefined" class="shrink-0 voucher-ticket__action" variant="brand" size="small" :label="t.rewards.useCta" @click="onUse(v)" />
               </view>
             </view>
           </view>
@@ -219,16 +196,29 @@ const pageTitle = computed(() =>
 );
 
 // ── vouchers ──
-const available = computed<VoucherDef[]>(() => voucher.claimedUnused);
+const claimedVouchers = computed(() => voucher.claimedUnused);
 const voucherTargetRestriction = useVoucherTargetAvailability(() =>
-  cat.value === "voucher" && remoteSessionReady.value && available.value.some(isSingleSkuVoucher));
-const expired = computed<VoucherDef[]>(() => voucher.expiredVouchers);
+  cat.value === "voucher" && remoteSessionReady.value && claimedVouchers.value.some(isSingleSkuVoucher));
+const voucherGroups = computed(() => {
+  const rows = claimedVouchers.value.map(v => ({ v, target: voucherTargetRestriction(v), expired: false }));
+  const available = rows.filter(row => row.target !== "unavailable");
+  const delisted = rows.filter(row => row.target === "unavailable");
+  const expired = voucher.expiredVouchers.map(v => ({ v, target: null, expired: true }));
+  return [
+    { key: "available", title: t.value.rewards.secAvailable, rows: available },
+    {
+      key: "unavailable",
+      title: delisted.length ? t.value.rewards.secUnavailable : t.value.rewards.secExpired,
+      rows: [...delisted, ...expired],
+    },
+  ].filter(group => group.rows.length > 0);
+});
 const voucherInitialLoading = computed(() => remoteApiEnabled
   && (voucher.remoteStatus === "idle" || voucher.remoteStatus === "loading")
-  && available.value.length === 0 && expired.value.length === 0);
+  && voucherGroups.value.length === 0);
 const voucherReadError = computed(() => remoteApiEnabled && voucher.remoteStatus === "error");
 const voucherKnownEmpty = computed(() => (!remoteApiEnabled || voucher.remoteStatus === "ready")
-  && available.value.length === 0 && expired.value.length === 0);
+  && voucherGroups.value.length === 0);
 function retryVouchers() { return voucher.refreshRemote(); }
 const voucherDeniedText = computed(() => cat.value === "voucher" && remoteApiEnabled && voucher.remoteDenial
   ? geoPolicyUserMessage(voucher.remoteDenial, t.value.geoPolicy) || t.value.rewards.readDenied : "");
