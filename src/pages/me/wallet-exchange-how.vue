@@ -36,17 +36,20 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { onShow } from "@dcloudio/uni-app";
 import { navBack } from "@/lib/route";
-import { computed, onUnmounted, ref } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import AppChassis from "@/components/app-chassis.vue";
 import EmptyState from "@/components/empty-state.vue";
 import HowPublishedContent from "@/components/how/how-published-content.vue";
-import { exchangeApi, remoteApiEnabled } from "@/api/runtime";
+import { apiRuntimeConfig, exchangeApi, remoteApiEnabled } from "@/api/runtime";
+import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { useApp } from "@/store/app";
 import type { HowContentBlock } from "@/api/how-content-api";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import ExchangeGuide from "@/components/me/exchange-guide.vue";
 import { useT } from "@/i18n/use-t";
 
 const t = useT();
+const app = useApp();
 const w = computed(() => t.value.exchangeHowItWorks);
 const exchangeAvailable = ref<boolean | null>(null);
 const exchangeLoading = ref(remoteApiEnabled);
@@ -57,19 +60,24 @@ let capsRequest = 0;
 async function loadExchangeCaps() {
   if (!remoteApiEnabled) return;
   const request = ++capsRequest;
-  exchangeAvailable.value = null;
   exchangeLoading.value = true;
   try {
     const caps = await exchangeApi.fetchCaps();
     if (request === capsRequest) { exchangeAvailable.value = caps.swapEnabled; capsFailed.value = false; }
-  } catch {
-    // Unknown is not open: the guide must not claim swaps can be submitted.
-    if (request === capsRequest) capsFailed.value = true;
+  } catch (cause) {
+    if (request !== capsRequest) return;
+    if (!isTransientReadFailure(cause)) exchangeAvailable.value = null;
+    capsFailed.value = true;
   } finally {
     if (request === capsRequest) exchangeLoading.value = false;
   }
 }
-useAutoRecovery({ failed: () => remoteApiEnabled && !exchangeLoading.value && exchangeAvailable.value === null, retry: loadExchangeCaps });
+watch(() => [app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
+  exchangeAvailable.value = null;
+  capsFailed.value = false;
+  void loadExchangeCaps();
+}, { flush: "sync" });
+useAutoRecovery({ failed: () => remoteApiEnabled && capsFailed.value && !exchangeLoading.value, retry: loadExchangeCaps });
 onShow(() => { void loadExchangeCaps(); });
 onUnmounted(() => { capsRequest += 1; });
 

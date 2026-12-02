@@ -1,4 +1,4 @@
-import type { Quote } from '../api/promotion-api';
+import type { PromotionItem, Quote } from '../api/promotion-api';
 import type { OrderReceipt, PromotionApi, PromotionOperation, PromotionOrder } from '../api/promotion-api';
 import { checkoutCreateBlock, parsePromotedOrder, type CheckoutCreateBlock } from '../api/promotion-api';
 
@@ -9,10 +9,35 @@ export const PROMOTION_CHECKOUT_TABLE='nexgrid-promotion-checkout-v1';
 export function withoutPromotionPayment(record:PromotionCheckoutRecord,key:string):PromotionCheckoutRecord{
   return record.pending?.operation==='payOrder'&&record.pending.key===key?{...record,pending:null,paymentIntentRevision:(record.paymentIntentRevision??0)+1}:record;
 }
-export function selectPromotionCheckoutRecord(records:Record<string,PromotionCheckoutRecord>,input:{activityId:string;items:{productNo:string;quantity:number}[];orderNo?:string;voucherId?:string;upgradeActivityId?:string}){
-  const requested=input.orderNo?JSON.stringify(['order',input.orderNo]):JSON.stringify([input.activityId,input.items,...(input.voucherId?[input.voucherId,input.upgradeActivityId??'']:[])]);
+function checkoutItemsKey(items: readonly PromotionItem[]): string {
+  return JSON.stringify(items.map(({ productNo, quantity }) => JSON.stringify([productNo, quantity])).sort());
+}
+
+function matchesActivityBundle(intent: string, activityId: string, itemsKey: string, voucherContext: string[]): boolean {
+  try {
+    const stored: unknown = JSON.parse(intent);
+    if (!Array.isArray(stored)) return false;
+    const [storedActivityId, storedItems, ...storedVoucherContext] = stored;
+    return storedActivityId === activityId && Array.isArray(storedItems)
+      && JSON.stringify(storedVoucherContext) === JSON.stringify(voucherContext)
+      && checkoutItemsKey(storedItems) === itemsKey;
+  } catch {
+    return false;
+  }
+}
+
+export function selectPromotionCheckoutRecord(records:Record<string,PromotionCheckoutRecord>,input:{activityId:string;items:PromotionItem[];orderNo?:string;voucherId?:string;upgradeActivityId?:string}){
+  const voucherContext = input.voucherId ? [input.voucherId, input.upgradeActivityId ?? ''] : [];
+  const requested=input.orderNo?JSON.stringify(['order',input.orderNo]):JSON.stringify([input.activityId,input.items,...voucherContext]);
   const entries=Object.entries(records),pending=entries.find(([,record])=>!!record.pending);
-  const original=input.orderNo?entries.find(([intent,record])=>intent===requested&&record.order?.orderNo===input.orderNo)??entries.find(([,record])=>record.order?.orderNo===input.orderNo):undefined;
+  let original=input.orderNo?entries.find(([intent,record])=>intent===requested&&record.order?.orderNo===input.orderNo)??entries.find(([,record])=>record.order?.orderNo===input.orderNo):undefined;
+  if (!pending && !input.orderNo && input.activityId && input.items.length > 1
+    && records[requested]?.order?.paymentStatus !== 'PENDING') {
+    const itemsKey = checkoutItemsKey(input.items);
+    // Keep the stored intent so recovery and subsequent writes address the same record.
+    original = entries.find(([intent, record]) => record.order?.paymentStatus === 'PENDING'
+      && matchesActivityBundle(intent, input.activityId, itemsKey, voucherContext));
+  }
   const intent=pending?.[0]??original?.[0]??requested;
   let record=pending?.[1]??original?.[1]??records[intent];
   const orderNo=record?.order?.orderNo;

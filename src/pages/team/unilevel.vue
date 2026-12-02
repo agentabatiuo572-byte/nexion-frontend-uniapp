@@ -68,7 +68,7 @@
         <view v-if="showSettlementDetails" class="nx-unilevel-details">
           <text v-if="filter === 'device_earning' && !devicePaused" class="block">{{ deviceL2On ? rankCopy.f2DevPays : guideCopy.deviceBody }}</text>
           <text v-else-if="filter !== 'device_earning' && rankBasedPurchase" class="block">{{ rankCopy.f2Pays }}</text>
-          <template v-if="(policyState === 'ready' || policyState === 'loading') && policy">
+          <template v-if="policy">
             <text class="block">{{ ruleDescription }}</text>
           </template>
           <text class="block">{{ rankCopy.f2Net }}</text>
