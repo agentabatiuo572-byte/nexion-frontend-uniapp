@@ -153,6 +153,7 @@ function ctaMode(v: VoucherDef): "use" | "retry" | "claim" {
 function claimFeedback(outcome: Awaited<ReturnType<typeof voucher.claimFromSheet>>) {
   if (outcome === "claimed") toast.success(t.value.voucher.claimedToast);
   if (outcome === "rejected") toast.error(voucher.remoteStatus === 'ready' ? t.value.promotion.eventVoucherUnavailable : t.value.authOtp.errorServiceUnavailable);
+  if (outcome === "cooldown") toast.info(t.value.voucher.claimChecking);
 }
 async function onClaim(v: VoucherDef) {
   if (remoteApiEnabled) {
@@ -172,7 +173,7 @@ async function onClaim(v: VoucherDef) {
 // 按原操作重试 (03 §3.5.2): the same claim, key and surface; its result uses the claim feedback above.
 async function onRetry(v: VoucherDef) {
   if (voucher.claimingVoucherId !== null) return;
-  claimFeedback(await voucher.retryClaimFromSheet(v.id, sheet.surface));
+  claimFeedback(await voucher.retryClaimFromSheet(v.id));
 }
 function onUse(v: VoucherDef) {
   if (voucher.remoteDenial || voucherTargetStatus(v) === "unavailable") return;
