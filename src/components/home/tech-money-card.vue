@@ -12,7 +12,7 @@
 
     <view class="earn-hero__head">
       <view class="earn-hero__label"><text>{{ t.home.techTodaysEarnings }}</text><DataVisibilityToggle /></view>
-      <text class="earn-hero__currency">{{ t.home.techEarningsCurrency }}</text>
+      <view class="earn-hero__currency"><text class="earn-hero__currency-text">{{ t.home.techEarningsCurrency }}</text></view>
     </view>
 
     <view :id="todayCount.hostId" class="earn-hero__amount" :class="{ 'earn-hero__amount--long': longAmount }" aria-hidden="true" :count-up="todayCount.config.value" :change:count-up="countUp.update">
@@ -105,10 +105,11 @@ export default countUpView;
 :global([data-theme="light"] .earn-hero__glow) { background:radial-gradient(closest-side,color-mix(in srgb,var(--v5-warning) 22%,transparent),transparent); }
 /* Flat 20px brand grid behind the amount only (8px above the 12px label margin, which does not collapse in this flex item). */
 .earn-hero__grid { position:absolute; inset:4px -2px -12px; z-index:-1; pointer-events:none; background-image:linear-gradient(to right,color-mix(in oklab,var(--v5-brand) 9%,transparent) 1px,transparent 1px),linear-gradient(to bottom,color-mix(in oklab,var(--v5-brand) 9%,transparent) 1px,transparent 1px); background-size:20px 20px; -webkit-mask-image:radial-gradient(ellipse 62% 72% at 40% 52%,#000 25%,transparent 72%); mask-image:radial-gradient(ellipse 62% 72% at 40% 52%,#000 25%,transparent 72%); animation:earn-grid-in 900ms ease-out both; }
-.earn-hero__head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:12px; height:20px; }
+.earn-hero__head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:12px; min-height:21px; }
 .earn-hero__label { display:flex; align-items:center; gap:2px; min-width:0; font:400 12px/16px var(--font-v5); color:var(--v5-ink-3); }
 .earn-hero__label :deep(.data-visibility-toggle) { margin:-12px -10px; }
-.earn-hero__currency { padding:2px 7px; border-radius:4px; background:var(--v5-tech-cyan-soft); color:var(--v5-tech-cyan-ink); font:500 12px/16px var(--font-jet-mono); letter-spacing:.04em; white-space:nowrap; }
+.earn-hero__currency { display:inline-flex; align-items:center; justify-content:center; flex:none; min-height:21px; padding:4px 7px; border-radius:4px; background:var(--v5-tech-cyan-soft); color:var(--v5-tech-cyan-ink); box-sizing:border-box; }
+.earn-hero__currency-text, .earn-hero__currency-text :deep(span) { display:block; font:500 12px/1 var(--font-jet-mono); letter-spacing:.04em; white-space:nowrap; text-box-trim:trim-both; text-box-edge:cap alphabetic; }
 .earn-hero__amount { display:flex; align-items:baseline; gap:4px; margin-top:10px; font-family:var(--font-amount); font-weight:600; letter-spacing:-.024em; line-height:1; color:var(--v5-ink); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .earn-hero__cur { font-size:24px; font-weight:500; color:var(--v5-ink-3); }
 .earn-hero__int { font-size:64px; }
