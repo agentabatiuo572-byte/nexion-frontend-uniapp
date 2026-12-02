@@ -122,7 +122,7 @@ export const en = {
     rangeUnknown: "Per transaction:\u00A0—",
     availableLabel: "Available to withdraw: {amount}\u00A0USDT",
     dailyLabel: "{remaining} remaining today / {total} per day",
-    dailyExhausted: "Daily withdrawal count reached. Available again at:",
+    dailyExhausted: "Daily withdrawal count reached. Available again at: {time}",
     capacityUnavailable: "Unable to load withdrawal limits. Retrying automatically.",
     bankRoutingUnverified: "Bank withdrawals are unavailable right now. You can still check submitted withdrawals.",
     feeIncluded: "The exchange fee is included in the total debit.",

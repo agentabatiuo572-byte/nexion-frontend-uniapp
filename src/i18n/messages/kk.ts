@@ -460,7 +460,7 @@ export const kk: Messages = {
     rangeUnknown: "Бір операцияға:\u00A0—",
     availableLabel: "Шығаруға қолжетімді: {amount}\u00A0USDT",
     dailyLabel: "Бүгін қалды: {remaining} / күніне {total}",
-    dailyExhausted: "Күндік шығару саны бітті. Қайта қолжетімді уақыт:",
+    dailyExhausted: "Күндік шығару саны бітті. Қайта қолжетімді уақыт: {time}",
     capacityUnavailable: "Шығару лимиттері жүктелмеді. Автоматты түрде қайталанып жатыр.",
     bankRoutingUnverified: "Банк шотына шығару қазір қолжетімсіз. Жіберілген сұрауларды қарай аласыз.",
     feeIncluded: "Айырбастау комиссиясы жалпы шегерімге кірген.",
