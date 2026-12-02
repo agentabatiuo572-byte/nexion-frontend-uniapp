@@ -53,9 +53,10 @@
           <view v-else class="hb-chev" aria-hidden="true"><svg width="100%" height="100%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg></view>
         </view>
         <view v-if="trialPending" class="hb-card hb-pend" :class="{ 'hb-pend--wide': pendingCount === 1, 'hb-pop': popTrial }" :style="{ '--hb-i': offerCount + (voucherPending ? 1 : 0) }" :data-trial-state="status" role="button" tabindex="0" :aria-label="trialPendingAria" @click="openTrialDetails" @keydown.enter.prevent="openTrialDetails" @keydown.space.prevent="openTrialDetails">
-          <view class="hb-icon" :class="{ 'hb-icon--dim': status === 'ended' }" aria-hidden="true"><image class="hb-icon__img" :src="trialArt" mode="aspectFit" /><view v-if="online" class="hb-online home-benefits__online" /></view>
+          <view class="hb-icon" :class="{ 'hb-icon--dim': status === 'ended' }" aria-hidden="true"><image class="hb-icon__img hb-icon__img--device" :src="trialArt" mode="aspectFit" /><view v-if="online" class="hb-online home-benefits__online" /></view>
           <view v-if="pendingCount === 2" class="hb-pend__text">
-            <text class="hb-pend__title">{{ status === 'active' ? copy.benefitTrialActive : status === 'grace' ? `${lifecycleCopy.cardGraceTitle} ${creditValue === null ? '—' : `${visibility.mask(creditValue.replace(/\.00$/, ''))}\u00A0USDT`}` : lifecycleCopy.endedTitle }}</text>
+            <text v-if="status === 'grace'" class="hb-pend__title"><text class="hb-pend__label">{{ `${lifecycleCopy.cardGraceTitle} ` }}</text><text class="hb-credit">{{ creditValue === null ? '—' : visibility.mask(creditValue.replace(/\.00$/, '')) }}<text v-if="creditValue !== null" class="hb-credit__unit">&nbsp;USDT</text></text></text>
+            <text v-else class="hb-pend__title">{{ status === 'active' ? copy.benefitTrialActive : lifecycleCopy.endedTitle }}</text>
             <text v-if="status !== 'ended'" class="hb-pend__sub"><text class="hb-mono font-mono-tabular">{{ countdownText }}</text></text>
           </view>
           <view v-else class="hb-pend__text">
@@ -324,22 +325,28 @@ const trialReadFailed = computed(() => trial.lastReadFailed || trial.authoritySt
 .hb-wt__row > .hb-pill,.hb-wt__row > .hb-link,.hb-half__foot > .hb-pill,.hb-half__foot > .hb-link { margin-left:auto; }
 
 /* Claimed (pending) cards */
-.hb-pend { display:flex;align-items:center;gap:8px;min-height:64px;padding:10px;border-radius:18px; }
-.hb-pend--wide { gap:10px;padding:10px 14px 10px 10px; }
-.hb-icon { position:relative;flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:12px;background:var(--v5-surface-2); }
-.hb-icon__img { width:40px;height:40px; }
+.hb-pend { display:flex;align-items:center;gap:8px;min-height:64px;padding:9px 10px;border-radius:18px; }
+.hb-pend--wide { gap:10px;padding:9px 14px 9px 10px; }
+/* Thumbnail slot without a tile: the art itself is the mark. Both drawings carry transparent margins, so they draw larger than the slot;
+   the pedestal device art (about 40% margin) draws at 1.5× like the offer cards. */
+.hb-icon { position:relative;flex:none;display:grid;place-items:center;width:44px;height:44px; }
+.hb-icon__img { width:52px;height:52px;margin:-4px; }
+.hb-icon__img--device { width:66px;height:66px;margin:-11px; }
 .hb-icon--dim .hb-icon__img { opacity:.5;filter:grayscale(1); }
-.hb-online { position:absolute;right:1px;bottom:3px;width:8px;height:8px;border-radius:50%;background:var(--v5-success);box-shadow:0 0 0 2px var(--v5-surface-2); }
+.hb-online { position:absolute;right:1px;bottom:3px;width:8px;height:8px;border-radius:50%;background:var(--v5-success);box-shadow:0 0 0 2px var(--v5-surface); }
 .hb-pend__text { flex:1;min-width:0; }
 .hb-pend__title { display:block;font:500 14px/20px var(--font-v5);color:var(--v5-ink);overflow-wrap:break-word; }
 .hb-pend--wide .hb-pend__title { font-size:15px; }
+.hb-pend__label { font-weight:400;color:var(--v5-ink-3); }
+.hb-credit { color:var(--v5-brand);white-space:nowrap; }
+.hb-credit__unit { font:500 12px/16px var(--font-v5);color:var(--v5-ink-3);white-space:nowrap; }
 .hb-pend__sub { display:block;margin-top:2px;font:400 12px/16px var(--font-v5);color:var(--v5-ink-3);overflow-wrap:break-word; }
 .hb-pend--wide .hb-pend__sub { font-size:13px;line-height:18px; }
 .hb-warn { color:var(--v5-warning-ink); }
-.hb-mono { font-size:12px;color:var(--v5-ink);white-space:nowrap; }
+.hb-mono { font-size:12px;color:var(--v5-warning-ink);white-space:nowrap; }
 .hb-act { flex:none;font:500 13px/18px var(--font-v5);color:var(--v5-brand);white-space:nowrap; }
 .hb-val { flex:none;text-align:right;font:400 12px/16px var(--font-v5);color:var(--v5-ink-3);white-space:nowrap; }
-.hb-val__amount { display:block;margin-top:2px;font:500 15px/20px var(--font-v5);color:var(--v5-ink); }
+.hb-val__amount { display:block;margin-top:2px;font:500 15px/20px var(--font-v5);color:var(--v5-brand); }
 .hb-val__unit { font:500 12px/16px var(--font-v5);color:var(--v5-ink-3); }
 .hb-chev { flex:none;width:16px;height:16px;color:var(--v5-ink-4); }
 .hb-chev :deep(svg) { display:block; }
@@ -361,12 +368,16 @@ const trialReadFailed = computed(() => trial.lastReadFailed || trial.authoritySt
   .hb-wv__art { width:64px;height:64px;margin-left:4px; }
   .hb-wv__stub { width:80px; }
   .hb-pill { padding-inline:12px; }
-  .hb-pend:not(.hb-pend--wide) { padding:10px 8px; }
-  .hb-pend:not(.hb-pend--wide) .hb-icon { width:34px;height:34px;border-radius:10px; }
-  .hb-pend:not(.hb-pend--wide) .hb-icon__img { width:36px;height:36px; }
+  .hb-pend:not(.hb-pend--wide) { padding:9px 8px; }
+  .hb-pend:not(.hb-pend--wide) .hb-icon { width:36px;height:36px; }
+  .hb-pend:not(.hb-pend--wide) .hb-icon__img { width:42px;height:42px;margin:-3px; }
+  .hb-pend:not(.hb-pend--wide) .hb-icon__img--device { width:54px;height:54px;margin:-9px; }
   .hb-pend .hb-pend__title { font-size:13px;line-height:18px; }
   .hb-pend.hb-pend--wide .hb-pend__sub { font-size:12px;line-height:16px; }
   .hb-pend:not(.hb-pend--wide) .hb-mono { font-size:11px; }
+}
+/* Below 390 the half cards drop the arrow (the whole card is the entry) so the credit figure and its unit stay on one line. */
+@media (max-width:389px) {
   .hb-pend:not(.hb-pend--wide) .hb-chev { display:none; }
 }
 @media (prefers-reduced-motion:reduce) {
