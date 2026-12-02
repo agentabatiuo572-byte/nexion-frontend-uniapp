@@ -575,7 +575,7 @@ export const uz: Messages = {
   },
   privacy: {
     title: "Maxfiylik siyosati",
-    unavailable: "Maxfiylik siyosatini vaqtincha yuklab boʻlmaydi. Keyinroq qayta urinib koʻring.",
+    unavailable: "Maxfiylik siyosatini vaqtincha yuklab boʻlmaydi",
     version: "Versiya",
     back: "Orqaga",
   },
@@ -4404,7 +4404,7 @@ export const uz: Messages = {
     linkUnavailable: "Havola hozir mavjud emas",
     errorUnavailable: "Hujjatlarni yuklab boʻlmadi. Keyinroq qayta urinib koʻring.",
     nexNarrativeLoading: "UVT maʼlumotlari yuklanmoqda…",
-    nexNarrativeError: "UVT maʼlumotlarini yuklab boʻlmadi. Keyinroq qayta urinib koʻring.",
+    nexNarrativeError: "UVT maʼlumotlarini yuklab boʻlmadi",
     nexNarrativeUnavailable: "UVT maʼlumotlari yoʻq",
   },
   genesisEligibility: {

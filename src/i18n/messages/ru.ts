@@ -575,7 +575,7 @@ export const ru: Messages = {
   },
   privacy: {
     title: "Конфиденциальность",
-    unavailable: "Политика конфиденциальности временно недоступна. Повторите попытку позже.",
+    unavailable: "Политика конфиденциальности временно недоступна",
     version: "Версия",
     back: "Назад",
   },
@@ -4404,7 +4404,7 @@ export const ru: Messages = {
     linkUnavailable: "Ссылка недоступна",
     errorUnavailable: "Опубликованные сведения временно недоступны. Повторите попытку позже.",
     nexNarrativeLoading: "Загружаем информацию об UVT…",
-    nexNarrativeError: "Информация об UVT недоступна. Повторите попытку позже.",
+    nexNarrativeError: "Информация об UVT недоступна",
     nexNarrativeUnavailable: "Информации об UVT нет",
   },
   genesisEligibility: {
