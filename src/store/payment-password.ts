@@ -40,6 +40,8 @@ export interface PaymentPasswordContext {
   /** Display precision for the authorized quote. Defaults to two decimal places. */
   precision?: 6 | 'full';
   belowCent?: boolean;
+  /** Display only: names the amount when it is not plainly the due (a two-decimal ceiling). Defaults to 应付. */
+  amountLabel?: string;
 }
 type Stage = "loading" | "read-error" | "setup" | "confirm" | "pay" | "recovery" | "reset" | "reset-confirm" | "pending";
 type ErrorKey = "" | "readFailed" | "failed" | "mismatch" | "simple" | "incorrect" | "locked" | "versionChanged" | "recoveryUnavailable" | "codeInvalid" | "proofExpired" | "changeProofExpired" | "changeNotCompleted" | "samePassword" | "verifyReenter";

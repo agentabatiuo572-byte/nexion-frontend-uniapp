@@ -197,7 +197,7 @@
           <!-- Cancel looks the way its guard decides (I03): dimmed whenever handleCancel would stop, so it never looks usable and does
                nothing; an external payment keeps it usable to say why (cancelBlocked). -->
           <NxButton v-if="!order.promotionQuoteId || ownTrialOrderProduct" class="order-hero__cancel nx-reverse-action" variant="secondary" :label="t.orders.cancelOrder" :busy="cancellingOrder"
-            :disabled="!externalPayment && !cancellingOrder && !canCancelCurrentOrder()" :aria-describedby="externalPayment ? undefined : orderReadFailed ? 'order-read-wait-note' : originalPaymentDenialText ? 'order-payment-denied-note' : undefined" @click="handleCancel" />
+            :disabled="!externalPayment && !cancellingOrder && !canCancelCurrentOrder()" :aria-describedby="externalPayment ? undefined : orderReadFailed ? 'order-read-wait-note' : originalPaymentDenialText ? 'order-payment-denied-note' : trialOrderPaymentDiscoveryFailed ? 'order-trial-wait-note' : undefined" @click="handleCancel" />
           <!-- One verb for paying an open order on every surface (结算页, 外付中, 钱包待付): 继续付款; the name also says the amount. -->
           <NxButton v-if="ownTrialOrderProduct" variant="primary" :label="t.store.buyWithTrialCredit" @click="navTo(trialConversionReviewHref(ownTrialOrderProduct))"><text>{{ t.store.buyWithTrialCredit }}</text><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></NxButton>
           <NxButton v-else-if="remoteApiEnabled && (!paymentExpired || externalPayment)" class="order-hero__pay" data-testid="order-continue-payment" variant="primary"
@@ -1057,8 +1057,11 @@ const trialOrderWaitReason = computed(() => {
   return freeTrial.isOwnTrialDevice(productNo) ? 'ownTrialDeviceOrder' : 'failed';
 });
 const ownTrialOrderProduct = computed(() => trialOrderWaitReason.value === 'ownTrialDeviceOrder' ? trialOrderProduct.value : null);
+// The original payment's lookup keeps failing: pay stays busy and cancel grey, so the tray says it is retrying (03 §3.1, §3.4).
+// A trial start or cancel still being confirmed is said as such, as checkout does, not as a failed read (04 普通结算与本人试用设备).
 const trialOrderWaitNote = computed(() => ownTrialOrderProduct.value ? purchaseCopy.value.coOwnTrialOrderDetail
-  : trialOrderWaitReason.value === 'failed' ? purchaseCopy.value.coLoadFailed : '');
+  : trialOrderPaymentDiscoveryFailed.value ? pendingCopy.value.paymentStatusRetrying
+  : trialOrderWaitReason.value === 'failed' ? freeTrial.authorityResultUnknown ? trialLifecycle.value.resultConfirming : purchaseCopy.value.coLoadFailed : '');
 useAutoRecovery({
   failed: () => trialOrderWaitReason.value === 'failed',
   retry: () => freeTrial.refreshRemote(),
@@ -1418,7 +1421,8 @@ async function requestPendingPayment(confirmedRead: false | (() => boolean) = fa
       if (trialOrderWaitReason.value !== 'ownTrialDeviceOrder') await freeTrial.refreshRemote();
       if (!current()) return;
       if (trialOrderWaitReason.value || !freeTrial.canConfirmOrdinaryProduct(trialSku)) {
-        paymentNoticeReason.value = freeTrial.isOwnTrialDevice(trialSku) ? purchaseCopy.value.coOwnTrialOrderDetail : purchaseCopy.value.coLoadFailed;
+        paymentNoticeReason.value = freeTrial.isOwnTrialDevice(trialSku) ? purchaseCopy.value.coOwnTrialOrderDetail
+          : freeTrial.authorityResultUnknown ? trialLifecycle.value.resultConfirming : purchaseCopy.value.coLoadFailed;
         paymentNotice.value = 'blocked';
         return;
       }
