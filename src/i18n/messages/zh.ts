@@ -4174,12 +4174,9 @@ timeHoursAgo: "{n}小时前",
     feeOffsetOnPartial: "将消耗 {nex}\u00A0UVT · 可抵 {waived}\u00A0USDT,仍需支付 {rest}。",
     feeOffsetNoNex: "暂无 UVT 可抵扣。签到和完成设备任务可获得 UVT。",
     feeOffsetFreeNetwork: "该网络当前免手续费,无需抵扣。",
-    feeWhyTitle: "费用说明",
     feeWhyClose: "关闭",
-    feeWhyNetworkTitle: "网络确认费",
     feeWhyNetworkBody: "按所选网络每笔收取，可用 UVT 抵扣。",
-    feeWhyOffsetTitle: "用 UVT 抵扣",
-    feeWhyOffsetBody: "开启后用 UVT 抵扣手续费；UVT 不足时，差额从提现金额中扣除。",
+    feeWhyOffsetBody: "开启后用 UVT 抵扣手续费，UVT 不足的部分从提现金额中扣除。",
     // FEAT-WD02 ⑥ — 提交确认弹窗(金额 / 单行网络确认费 / UVT 消耗(开了才显)/ 到手金额)
     withdrawRules: {
       title: "提现说明",

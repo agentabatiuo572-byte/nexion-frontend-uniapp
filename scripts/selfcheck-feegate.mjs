@@ -130,8 +130,8 @@ check("抵扣开关受会话、原单、确认中和提交中状态约束",
   && flat.includes("const inputsLocked = computed(() => !remoteSessionReady.value || !!pendingAttempt.value || submitting.value || confirmingSubmit.value);"));
 check("费用行按当前绑定网络取键(networkConfirmFeeUsd[NETWORK_FEE_KEY[network]])",
   /networkConfirmFeeUsd\[NETWORK_FEE_KEY\[network\.value\]\]/.test(code));
-check("「?」费用说明半屏存在且可开合",
-  /feeWhyOpen = true/.test(code) && /feeWhyOpen = false/.test(code) && /feeWhyNetworkBody/.test(code));
+check("费用说明是费用行旁的提示气泡(NxHintBubble 接两段说明,03 §3.5.1)",
+  /<NxHintBubble :text="\[t\.walletV3\.feeWhyNetworkBody, t\.walletV3\.feeWhyOffsetBody\]" \/>/.test(code));
 
 console.log(`\n${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
