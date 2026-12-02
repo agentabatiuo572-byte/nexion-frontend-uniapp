@@ -93,7 +93,7 @@ onMounted(() => {
 .invite-rules__summary { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
 .invite-rules__label { display: block; color: var(--v5-ink-3); font: 400 14px/20px var(--font-v5); }
 .invite-rules__amount { display: block; color: var(--v5-brand); font: 500 20px/24px var(--font-metric); }
-.invite-rules__note { display: block; color: var(--v5-ink-3); font: 400 12px/16px var(--font-v5); }
+.invite-rules__note { display: block; color: var(--v5-ink-3); font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); }
 .invite-rules__art { --team-art-size: 96px; height: 72px; }
 /* Numbered steps hang on one line like a timeline. */
 .invite-rules__steps { display: flex; flex-direction: column; padding: 4px 0; }

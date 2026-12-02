@@ -21,5 +21,6 @@
 }
 .nx-inline-recovery > .nx-inline-recovery__action[role="button"],
 .nx-button.nx-retry-action[role="button"] {
-  font: 600 13px/20px var(--font-v5);
+  /* Kept retry actions are text buttons on the compact-button role, 13/18 500 (10.1, 01 §1.2). */
+  font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5);
 }

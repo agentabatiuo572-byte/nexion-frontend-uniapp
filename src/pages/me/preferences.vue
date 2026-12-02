@@ -9,7 +9,7 @@
       <SubPageHeader back="/pages/me/me" plain />
       <!-- #ifdef APP-PLUS -->
       <view class="mx-4" style="margin-bottom: 20px" data-testid="system-notifications">
-        <text class="block" :style="headingStyle">{{ pushCopy.title }}</text>
+        <text class="block pref-heading" :style="headingStyle">{{ pushCopy.title }}</text>
         <view class="nx-glass-card" :style="cardStyle">
           <view class="push-settings-row" role="button" tabindex="0" :aria-label="nativePushPermission === 'unknown' ? pushCopy.enable : pushCopy.settings" @click="managePushPermission" @keydown.enter.prevent="managePushPermission" @keydown.space.prevent="managePushPermission">
             <view class="push-settings-icon" aria-hidden="true">
@@ -30,7 +30,7 @@
       <!-- #endif -->
       <!-- Sound -->
       <view class="mx-4">
-        <text class="block" :style="headingStyle">{{ w.feedbackHeading }}</text>
+        <text class="block pref-heading" :style="headingStyle">{{ w.feedbackHeading }}</text>
         <view class="nx-glass-card" :style="cardStyle">
           <ToggleRow :label="w.soundLabel" :hint="w.soundHint" :value="prefs.soundEnabled" last @toggle="prefs.toggleSound">
             <template #icon>
@@ -42,7 +42,7 @@
 
       <!-- Notification kinds -->
       <view class="mx-4" style="margin-top: 20px">
-        <text class="block" :style="headingStyle">{{ w.notifHeading }}</text>
+        <text class="block pref-heading" :style="headingStyle">{{ w.notifHeading }}</text>
         <view class="nx-glass-card" :style="cardStyle">
           <ToggleRow
             v-for="(k, i) in notifKinds"
@@ -70,7 +70,7 @@
       </view>
       <!-- #ifdef APP-PLUS -->
       <view class="mx-4" style="margin-top: 20px">
-        <text class="block" :style="headingStyle">{{ words.about }}</text>
+        <text class="block pref-heading" :style="headingStyle">{{ words.about }}</text>
         <view class="nx-glass-card" :style="cardStyle">
           <view class="push-settings-row" role="button" tabindex="0" @click="navTo(updateRoute)" @keydown.enter.prevent="navTo(updateRoute)">
             <text style="flex: 1">{{ words.title }}</text><text class="push-settings-action">{{ nativeVersion }}</text>
@@ -191,7 +191,6 @@ const headingStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontSize: "var(--ui-type-section)",
   fontWeight: 600,
-  letterSpacing: "-0.012em",
   color: "var(--v5-ink)",
   marginBottom: "12px",
   paddingLeft: "2px",
@@ -217,6 +216,9 @@ const footerStyle: CSSProperties = {
 <style src="@/styles/message-family.css"></style>
 
 <style scoped>
+/* Section titles: -0.01em for 17px Latin titles, none for Chinese (01 §1.2); a class, since an inline style cannot follow :lang. */
+.pref-heading { letter-spacing: -0.01em; }
+.pref-heading:lang(zh) { letter-spacing: 0; }
 .pref-notif-status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; margin-top: var(--v5-space-2); }
 .pref-notif-support { flex: none; margin-left: auto; }
 .pref-notif-status { flex: 1 1 160px; min-width: 0; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); }
