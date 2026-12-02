@@ -15,7 +15,7 @@
       <view style="color: var(--v5-ink)">
         <SubPageHeader back="/pages/me/me" :title="t.proof.title" />
 
-        <view v-if="remoteLoading && !proofDisplayReady" :style="remoteLoadingStyle" role="status" aria-busy="true"><text :style="remoteLoadingTextStyle">{{ recoveryTitle }}</text></view>
+        <view v-if="remoteLoading && !remoteError && !proofDisplayReady" :style="remoteLoadingStyle" role="status" aria-busy="true"><text :style="remoteLoadingTextStyle">{{ recoveryTitle }}</text></view>
         <!-- Nothing to show: the page's one result and 重新加载 (03 §3.4, §3.5.2); inside a 429 window it is dimmed with the reason
              under it (PLAN R5). -->
         <EmptyState v-else-if="!proofDisplayReady" kind="recoverable-error" page title-id="proof-result" :title="recoveryTitle" :cta-label="t.ui.reload" :cta-busy="remoteLoading" :cta-disabled="proofReloadCooling" :cta-note="proofReloadCooling ? t.ui.refreshFailed : undefined" @cta="refreshRemoteProof" />
@@ -399,7 +399,7 @@ const proofDisplayReady = computed(() => !remoteApiEnabled || remoteSnapshot.val
 const proofReady = computed(() => remoteMounted && !remoteLoading.value
   && (!remoteApiEnabled || (!remoteError.value && remoteSnapshot.value !== null))
   && referralLink.value.trim().length > 0);
-const recoveryTitle = computed(() => remoteLoading.value ? recoveryCopy.value.loading
+const recoveryTitle = computed(() => remoteLoading.value && !remoteError.value ? recoveryCopy.value.loading
   : remoteApiEnabled && (remoteError.value || !remoteSnapshot.value) ? recoveryCopy.value.unavailable
   : recoveryCopy.value.linkUnavailable);
 // The proof stays on screen after a failed refresh (R2): it carries the retained line, and sharing waits for a fresh read.

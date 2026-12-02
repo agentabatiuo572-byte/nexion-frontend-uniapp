@@ -2,8 +2,8 @@
   <StandalonePageShell>
     <SubPageHeader :back="returnTo" :back-action="goBack" :title="t.privacy.title" plain design />
     <view class="privacy-page">
-      <text v-if="loading" class="privacy-copy">{{ t.terms.loading }}</text>
-      <EmptyState v-else-if="failed" kind="recoverable-error" page :title="t.privacy.unavailable" :cta-label="t.ui.reload" @cta="load" />
+      <text v-if="loading && !failed" class="privacy-copy">{{ t.terms.loading }}</text>
+      <EmptyState v-else-if="failed" kind="recoverable-error" page :title="t.privacy.unavailable" :cta-label="t.ui.reload" :cta-busy="loading" @cta="load" />
       <view v-else-if="policy">
         <text class="privacy-copy">{{ t.privacy.version }} {{ policy.version }} · {{ policy.locale }}</text>
         <text class="privacy-copy">{{ platformDisplayText(policy.hero) }}</text>
@@ -43,9 +43,11 @@ const returnTo = ref("/pages/onboarding/intro");
 async function load() {
   const request = ++generation;
   loading.value = true;
-  failed.value = false;
   policy.value = null;
-  try { const value = await privacyPolicyApi.current(serverLanguage(locale.code)); if (request === generation) policy.value = value; }
+  try {
+    const value = await privacyPolicyApi.current(serverLanguage(locale.code));
+    if (request === generation) { policy.value = value; failed.value = false; }
+  }
   catch { if (request === generation) failed.value = true; }
   finally { if (request === generation) loading.value = false; }
 }
@@ -53,7 +55,7 @@ useAutoRecovery({ failed: () => failed.value && !loading.value, retry: load });
 function goBack() { navBack(returnTo.value); }
 onLoad((options) => { returnTo.value = resolvePrivacyReturn(options?.return); });
 onMounted(() => { void load(); });
-watch(() => locale.code, () => { void load(); });
+watch(() => locale.code, () => { failed.value = false; void load(); });
 onUnmounted(() => { generation += 1; });
 </script>
 
