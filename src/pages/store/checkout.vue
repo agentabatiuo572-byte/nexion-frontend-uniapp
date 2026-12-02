@@ -2601,11 +2601,14 @@ const shownConfirmationTotal = computed(() => trialOriginal.value?.kind === "EXT
     ?? (trialUnavailablePrice.value ? retainedTrialReviewQuote.value?.amountUSD ?? null : voucherAmountUnknown.value ? null : confirmationTotal.value));
 const shownTrialDueBelowCent = computed(() => {
   const original = trialOriginal.value;
+  if (original?.kind === "EXTERNAL") return false;
+  const legacy = legacyTrialResume.value;
+  if (legacy) return legacy.belowCent;
   if (original?.kind === "BALANCE") {
     const outcome = activeTrialOutcome.value;
     return !!outcome && "submission" in outcome && outcome.submission.belowCent === true;
   }
-  return !original && !legacyTrialResume.value && trialDueBelowCent(exactTrialDue.value ?? retainedTrialReviewQuote.value?.amountUSD);
+  return trialDueBelowCent(exactTrialDue.value ?? retainedTrialReviewQuote.value?.amountUSD);
 });
 const shownTrialDiscounts = computed(() => {
   const frozen = originalTrialBreakdown.value;
@@ -2770,7 +2773,7 @@ async function submitReview() {
     const current = () => isCurrentCheckoutRoute(scope) && legacyTrialResume.value?.key === original.key;
     confirming = paymentFlowBusy.value = true;
     try {
-      const result = await executePaymentWithPassword({ amount, currency: "USDT", summary: product.value.name, canAccess },
+      const result = await executePaymentWithPassword({ amount, currency: "USDT", summary: product.value.name, canAccess, belowCent: original.belowCent },
         authorization => canAccess().status === "ready" ? freeTrial.convert(scope.productNo, amount, original.quoteVersion, authorization,
           submission => rememberLegacyCheckoutSubmission(scope, submission)) : Promise.resolve(null), current);
       if (result?.ok && result.orderNo) await openTrialOrder(result.orderNo, scope);
@@ -3300,12 +3303,12 @@ async function onConfirmPay() {
             confirmLabel: copy.resume, cancelLabel: t.value.store.coCancel, icon: "warn", owner: dialogOwner });
           if (!accepted || !isCurrentCheckoutRoute(confirmationScope)) { confirming = false; return; }
         }
-        const password = { ...(replay ? { amount: originalAmount, currency: "USDT", summary: p.name }
+        const password = { ...(replay ? { amount: originalAmount, currency: "USDT", summary: p.name, belowCent: replay.belowCent }
           : trialPasswordContext(originalAmount, p.name)), canAccess: canPayWallet };
         const authorized = await executeSelectedPurchase(password,
           async authorization=>{
             if (!paymentCurrent() || canPayWallet().status !== "ready") return null;
-            return freeTrial.convert(p.id,originalAmount,originalVersion,authorization,rememberSubmission);
+            return freeTrial.convert(p.id, originalAmount, originalVersion, authorization, rememberSubmission, password.belowCent);
           },
           paymentCurrent,
           {kind:'TRIAL_CONVERT',claimNo: claimNo ?? undefined,canAccess: legacyAccess, onReadDenied: rememberCheckoutTrialDenial,payload:{productNo:p.id,expectedAmountUsdt:originalAmount,quoteVersion:originalVersion},

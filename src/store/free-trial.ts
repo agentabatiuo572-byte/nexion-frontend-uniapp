@@ -8,7 +8,7 @@ import { useTrialConfig, computeDiscountedPrice, computeTrialOffset, resolveTria
 import { useTrialPurchaseResult } from "./trial-purchase-result";
 import { mockServerNow, ONE_DAY_MS } from "./server-time";
 import { normalizeAccountKey } from "./account-cloud";
-import { acquireAccountCommandKey, readAccountRow, releaseAccountCommandKey, removeAccountRow, writeAccountRow } from "./account-scoped-storage";
+import { acquireAccountCommand, readAccountRow, releaseAccountCommandKey, removeAccountRow, writeAccountRow, type AccountCommandRow } from "./account-scoped-storage";
 import { remoteApiEnabled, trialApi, apiClient, apiRuntimeConfig, sessionVault } from "@/api/runtime";
 import { isTrialAuthorizationRefusal, parseTrialConvertReceipt, type TrialConvertReceipt } from "@/api/trial-api";
 import { readPaymentCommand } from "@/api/payment-command-api";
@@ -79,7 +79,8 @@ export function isTrialStartDenied(reason: TrialStartFailure | undefined): boole
 type TrialConversionFailure = TrialIneligibleReason | "insufficient-funds" | "quote-changed" | "rejected"
   | "refusal-readback" | "storage-unavailable" | "payment-required";
 const CONVERT_COMMANDS_KEY = TRIAL_CONVERT_COMMANDS_TABLE;
-type ConversionCommands = { commands: Record<string, string> };
+// Display metadata for the original key, separate from its request intent.
+const LEGACY_CONVERSION_BELOW_CENT = "below-cent";
 type LegacyConversion = {
   claimNo: string;
   productNo: string;
@@ -87,6 +88,7 @@ type LegacyConversion = {
   key: string;
   amount: number | null;
   quoteVersion: string | null;
+  belowCent: boolean;
 };
 type ConversionResult = { ok: boolean; reason?: TrialConversionFailure; orderNo?: string; eligibilityRefusal?: string };
 type TrialReadStreak = { consecutiveReads: number; lastCountedAt?: number };
@@ -1177,7 +1179,8 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   // 绝不信任调用方(结算页)缓存的 now 或内存里的旧 status —— 用户离线跨过宽限期
   // 后趁 poll 未跑下单,这里按真实时点判到 ended 即拒绝(边界推进结果已落盘)。
   async function convert(productNo?: string, expectedAmountUsdt?: number, quoteVersion?: string | null,
-    authorization?: PaymentPasswordAuthorization, onSubmit?: (submission: Pick<LegacyConversion, "claimNo" | "key">) => void): Promise<ConversionResult> {
+    authorization?: PaymentPasswordAuthorization, onSubmit?: (submission: Pick<LegacyConversion, "claimNo" | "key">) => void,
+    belowCent = false): Promise<ConversionResult> {
     const requestedProductNo = productNo ?? useTrialConfig().config.trialProductId;
     if (remoteApiEnabled) {
       const requestedEpoch = accountBindingEpoch;
@@ -1217,8 +1220,10 @@ export const useFreeTrial = defineStore("freeTrial", () => {
         const intent = JSON.stringify(version ? [claimNo, requestedProductNo, expectedAmountUsdt, version]
           : [claimNo, requestedProductNo, expectedAmountUsdt]);
         try {
-          const key = acquireAccountCommandKey(CONVERT_COMMANDS_KEY, account, intent, "h2-convert");
-          pending = { claimNo, productNo: requestedProductNo, intent, key, amount: expectedAmountUsdt, quoteVersion: version };
+          const { key, payload } = acquireAccountCommand(CONVERT_COMMANDS_KEY, account, intent, "h2-convert",
+            belowCent ? LEGACY_CONVERSION_BELOW_CENT : undefined);
+          pending = { claimNo, productNo: requestedProductNo, intent, key, amount: expectedAmountUsdt, quoteVersion: version,
+            belowCent: payload === LEGACY_CONVERSION_BELOW_CENT };
         } catch {
           return { ok: false, reason: "storage-unavailable" };
         }
@@ -1271,7 +1276,8 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   }
 
   function readLegacyConversions(): LegacyConversion[] {
-    const commands = readAccountRow<ConversionCommands>(CONVERT_COMMANDS_KEY, boundKey, true)?.commands ?? {};
+    const row = readAccountRow<AccountCommandRow>(CONVERT_COMMANDS_KEY, boundKey, true);
+    const commands = row?.commands ?? {};
     const byClaim = new Map<string, LegacyConversion>();
     for (const [intent, key] of Object.entries(commands)) {
       if (hasExternalTrialPaymentRecord(boundKey, key)) continue;
@@ -1285,7 +1291,8 @@ export const useFreeTrial = defineStore("freeTrial", () => {
         throw new Error("TRIAL_CONVERSION_INTENT_INVALID");
       }
       const [claimNo, productNo, amount, quoteVersion] = original;
-      byClaim.set(claimNo, { claimNo, productNo, intent, key, amount, quoteVersion: quoteVersion ?? null });
+      byClaim.set(claimNo, { claimNo, productNo, intent, key, amount, quoteVersion: quoteVersion ?? null,
+        belowCent: row?.payloads?.[intent] === LEGACY_CONVERSION_BELOW_CENT });
     }
     return [...byClaim.values()];
   }
@@ -1294,7 +1301,7 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   function pendingConversion(productNo: string) {
     const submission = legacyConversion.value;
     return submission?.productNo === productNo
-      ? { key: submission.key, amount: submission.amount, quoteVersion: submission.quoteVersion } : null;
+      ? { key: submission.key, amount: submission.amount, quoteVersion: submission.quoteVersion, belowCent: submission.belowCent } : null;
   }
 
   function releaseLegacyConversion(submission: LegacyConversion): boolean {
