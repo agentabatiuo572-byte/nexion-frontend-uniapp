@@ -575,7 +575,7 @@ export const ms: Messages = {
   },
   privacy: {
     title: "Dasar Privasi",
-    unavailable: "Dasar privasi tidak tersedia buat sementara. Sila cuba lagi nanti.",
+    unavailable: "Dasar privasi tidak tersedia buat sementara",
     version: "Versi",
     back: "Kembali",
   },
@@ -4411,7 +4411,7 @@ export const ms: Messages = {
     linkUnavailable: "Pautan tidak tersedia",
     errorUnavailable: "Pendedahan tidak tersedia. Sila cuba lagi nanti.",
     nexNarrativeLoading: "Memuatkan maklumat UVT…",
-    nexNarrativeError: "Maklumat UVT tidak tersedia. Sila cuba lagi nanti.",
+    nexNarrativeError: "Maklumat UVT tidak tersedia",
     nexNarrativeUnavailable: "Tiada maklumat UVT",
   },
   genesisEligibility: {
@@ -5674,8 +5674,8 @@ export const ms: Messages = {
     loading: "Memuatkan misi mingguan…",
     loadError: "Misi mingguan tidak tersedia · ketik untuk cuba lagi",
     refreshError: "Muat semula gagal; memaparkan misi terakhir · ketik untuk cuba lagi",
-    claimFailed: "Tuntutan gagal. Muat semula status dan cuba lagi.",
-    claimOutcomeUnknown: "Keputusan tuntutan belum disahkan. Muat semula status sebelum mencuba lagi.",
+    claimFailed: "Tuntutan tidak berjaya",
+    claimOutcomeUnknown: "Mengesahkan keputusan tuntutan",
     empty: "Tiada misi mingguan tersedia",
     retryLogin: "Log masuk untuk memuatkan misi mingguan",
     retryNetwork: "Semak rangkaian dan muat semula misi mingguan",

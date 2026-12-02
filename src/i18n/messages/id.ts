@@ -575,7 +575,7 @@ export const id: Messages = {
   },
   privacy: {
     title: "Kebijakan privasi",
-    unavailable: "Kebijakan privasi sementara tidak tersedia. Coba lagi nanti.",
+    unavailable: "Kebijakan privasi sementara tidak tersedia",
     version: "Versi",
     back: "Kembali",
   },
@@ -4411,7 +4411,7 @@ export const id: Messages = {
     linkUnavailable: "Tautan sedang tidak tersedia",
     errorUnavailable: "Pengungkapan tidak tersedia. Coba lagi nanti.",
     nexNarrativeLoading: "Memuat informasi UVT…",
-    nexNarrativeError: "Informasi UVT tidak tersedia. Coba lagi nanti.",
+    nexNarrativeError: "Informasi UVT tidak tersedia",
     nexNarrativeUnavailable: "Belum ada informasi UVT",
   },
   genesisEligibility: {
@@ -5674,8 +5674,8 @@ export const id: Messages = {
     loading: "Memuat quest mingguan…",
     loadError: "Quest mingguan tidak tersedia · ketuk untuk coba lagi",
     refreshError: "Gagal memuat ulang; menampilkan quest terakhir · ketuk untuk coba lagi",
-    claimFailed: "Klaim gagal. Muat ulang status, lalu coba lagi.",
-    claimOutcomeUnknown: "Hasil klaim belum terkonfirmasi. Muat ulang status sebelum mencoba lagi.",
+    claimFailed: "Klaim belum berhasil",
+    claimOutcomeUnknown: "Mengonfirmasi hasil klaim",
     empty: "Belum ada quest mingguan",
     retryLogin: "Masuk untuk memuat ulang quest mingguan",
     retryNetwork: "Periksa koneksi, lalu muat ulang quest mingguan",

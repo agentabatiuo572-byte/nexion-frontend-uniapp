@@ -23,7 +23,6 @@
           v-if="showRemoteReceiptInitialError"
           kind="recoverable-error" page
           :title="receiptDenial || t.empty.errorTitle"
-          :desc="receiptDenial ? undefined : t.empty.errorDesc"
           title-id="receipts-result"
           :cta-disabled="receiptInitialCooling"
           :cta-busy="receiptReadBusy"

@@ -197,7 +197,7 @@ export const zh: Messages = {
   },
   privacy: {
     "title": "隐私政策",
-    "unavailable": "隐私政策暂不可用，请稍后重试。",
+    "unavailable": "隐私政策暂不可用",
     "version": "版本",
     "back": "返回"
   },
@@ -3987,7 +3987,7 @@ timeHoursAgo: "{n}小时前",
     linkUnavailable: "链接暂不可用",
     errorUnavailable: "公开披露暂不可用，请稍后重试。",
     nexNarrativeLoading: "正在加载 UVT 说明…",
-    nexNarrativeError: "UVT 说明暂不可用，请稍后重试。",
+    nexNarrativeError: "UVT 说明暂不可用",
     nexNarrativeUnavailable: "暂无 UVT 说明",
   },
 
@@ -5340,8 +5340,8 @@ openSeaErrorPool: {
     loading: "正在加载周任务…",
     loadError: "周任务暂不可用 · 点击重试",
     refreshError: "刷新失败，显示上次加载的任务 · 点击重试",
-    claimFailed: "领取未成功，请刷新状态后重试。",
-    claimOutcomeUnknown: "领取结果未确认，请刷新状态后再操作。",
+    claimFailed: "领取未成功",
+    claimOutcomeUnknown: "正在确认领取结果",
     empty: "暂无周任务",
     retryLogin: "登录后重新加载周任务",
     retryNetwork: "检查网络后重新加载周任务",

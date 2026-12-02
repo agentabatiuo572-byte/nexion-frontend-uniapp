@@ -197,7 +197,7 @@ export const vi: Messages = {
   },
   privacy: {
     "title": "Chính sách quyền riêng tư",
-    "unavailable": "Chính sách quyền riêng tư tạm thời chưa khả dụng. Vui lòng thử lại sau.",
+    "unavailable": "Chính sách quyền riêng tư tạm thời chưa khả dụng",
     "version": "Phiên bản",
     "back": "Quay lại"
   },
@@ -3974,7 +3974,7 @@ timeHoursAgo: "{n} giờ",
     linkUnavailable: "Liên kết hiện không khả dụng",
     errorUnavailable: "Công bố tạm thời không khả dụng. Vui lòng thử lại sau.",
     nexNarrativeLoading: "Đang tải thông tin UVT…",
-    nexNarrativeError: "Thông tin UVT tạm thời chưa khả dụng. Vui lòng thử lại sau.",
+    nexNarrativeError: "Thông tin UVT tạm thời chưa khả dụng",
     nexNarrativeUnavailable: "Chưa có thông tin UVT",
   },
 
@@ -5334,8 +5334,8 @@ openSeaErrorPool: {
     loading: "Đang tải nhiệm vụ tuần…",
     loadError: "Nhiệm vụ tuần không khả dụng · chạm để thử lại",
     refreshError: "Làm mới thất bại; đang hiển thị nhiệm vụ đã tải · chạm để thử lại",
-    claimFailed: "Nhận thưởng chưa thành công. Hãy làm mới trạng thái rồi thử lại.",
-    claimOutcomeUnknown: "Chưa xác nhận được kết quả nhận thưởng. Hãy làm mới trạng thái trước khi thử lại.",
+    claimFailed: "Nhận thưởng chưa thành công",
+    claimOutcomeUnknown: "Đang xác nhận kết quả nhận thưởng",
     empty: "Chưa có nhiệm vụ tuần",
     retryLogin: "Đăng nhập để tải lại nhiệm vụ tuần",
     retryNetwork: "Kiểm tra mạng rồi tải lại nhiệm vụ tuần",

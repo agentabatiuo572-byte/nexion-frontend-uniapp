@@ -196,7 +196,7 @@ export const en = {
   },
   privacy: {
     "title": "Privacy Policy",
-    "unavailable": "The privacy policy is temporarily unavailable. Please try again later.",
+    "unavailable": "The privacy policy is temporarily unavailable",
     "version": "Version",
     "back": "Back"
   },
@@ -4055,7 +4055,7 @@ timeHoursAgo: "{n}h ago",
     linkUnavailable: "Link currently unavailable",
     errorUnavailable: "Disclosures are unavailable. Please try again later.",
     nexNarrativeLoading: "Loading UVT information…",
-    nexNarrativeError: "UVT information is unavailable. Please try again later.",
+    nexNarrativeError: "UVT information is unavailable",
     nexNarrativeUnavailable: "No UVT information available",
   },
 
@@ -5430,8 +5430,8 @@ openSeaErrorPool: {
     loading: "Loading weekly quests…",
     loadError: "Weekly quests are unavailable · tap to retry",
     refreshError: "Refresh failed; showing last loaded quests · tap to retry",
-    claimFailed: "Claim failed. Refresh the status and try again.",
-    claimOutcomeUnknown: "Claim result is unconfirmed. Refresh the status before trying again.",
+    claimFailed: "Claim didn't go through",
+    claimOutcomeUnknown: "Confirming your claim",
     empty: "No weekly quests available",
     retryLogin: "Sign in to load weekly quests again",
     retryNetwork: "Check your network and reload weekly quests",
