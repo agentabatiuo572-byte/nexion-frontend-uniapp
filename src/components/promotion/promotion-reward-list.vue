@@ -1,6 +1,9 @@
 <template>
   <view class="promotion promotion-main">
-    <PromotionAction role="button" tabindex="0" @click="chooseState" @keydown.enter.prevent="chooseState" @keydown.space.prevent="chooseState"><text>{{ state ? t.promotion[rewardStateKey(state)] : t.promotion.allStates }}</text></PromotionAction>
+    <!-- The status filter is a neutral glass S with a down chevron that opens the status sheet (03 §3.8 可点击的筛选项用 S 按钮),
+         sized to its label at the list's leading edge, not a full-width action. -->
+    <NxButton class="promotion-state-filter" size="small" variant="secondary" icon="chevron-down" :label="state ? t.promotion[rewardStateKey(state)] : t.promotion.allStates"
+      aria-haspopup="dialog" :aria-expanded="stateSheetOpen" @click="chooseState" />
     <view v-if="(loading || !sessionReady) && !error && !rewards.length" class="promotion-flat" role="status"><text>{{ t.promotion.loading }}</text></view>
     <!-- Embedded in the reward records the list is one block: a failed first read shows the unknown placeholder and
          recovers on its own (03 §3.5.2). On its own page it is the whole page and keeps the one 重新加载. -->
@@ -160,6 +163,7 @@ onBeforeUnmount(() => { visible = false; clearRead(); });
 <style scoped>
 .promotion-retained { display: flex; align-items: flex-start; gap: 8px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .promotion-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
+.promotion-state-filter { align-self:flex-start; max-width:100%; }
 .reward-state-options { display:flex; flex-direction:column; }
 .reward-state-option { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px; padding:10px 0; box-sizing:border-box; border-bottom:1px solid var(--v5-border); color:var(--v5-ink-2); font:500 14px/20px var(--font-v5); cursor:pointer; }
 .reward-state-option:last-child { border-bottom:0; }
