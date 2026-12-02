@@ -1006,8 +1006,10 @@ const chargedFeeText = computed(() => fee.value > 0 && fee.value < 0.01
 /** 开关置灰判据:没有 NEX 可抵(NEX=0 → 置灰 + 去赚 NEX 入口,规格 ② 异常1)。 */
 const offsetToggleDisabled = computed(() => nexBalance.value <= 0);
 function toggleOffset() {
-  // 提交期间输入面全冻结(与金额输入 :disabled 同纪律 —— 开关也是报价的输入)。A kept quote locks it too: a change would drop that quote.
-  if (inputsLocked.value || offsetRetained.value) return;
+  // 提交期间输入面全冻结(与金额输入 :disabled 同纪律 —— 开关也是报价的输入)。
+  if (inputsLocked.value) return;
+  // A kept quote locks it too: a change would drop that quote.
+  if (offsetRetained.value) return;
   // 置灰不可开:原因就写在下方 hint(NEX=0),旁边是去赚 NEX 出口。
   if (offsetToggleDisabled.value && !offsetWithNex.value) return;
   offsetWithNex.value = !offsetWithNex.value;

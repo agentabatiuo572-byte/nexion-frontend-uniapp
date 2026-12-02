@@ -4579,12 +4579,9 @@ export const fil: Messages = {
     feeOffsetOnPartial: "Gagamit ng {nex}\u00A0UVT · sagot ang {waived}\u00A0USDT, {rest} pa ang babayaran.",
     feeOffsetNoNex: "Walang UVT na pambayad sa fee. Kumita ng UVT sa check-in at device task.",
     feeOffsetFreeNetwork: "Walang fee sa network na ito ngayon — walang kailangang bayaran.",
-    feeWhyTitle: "Tungkol sa fee",
     feeWhyClose: "Isara",
-    feeWhyNetworkTitle: "Fee sa kumpirmasyon ng network",
     feeWhyNetworkBody: "Sinisingil bawat withdrawal ayon sa napiling network, at puwedeng bayaran ng UVT.",
-    feeWhyOffsetTitle: "Pagbayad ng fee gamit ang UVT",
-    feeWhyOffsetBody: "Kapag naka-on, UVT ang sasagot sa fee. Kapag kulang ang UVT mo, ibabawas ang kulang sa halaga ng withdrawal.",
+    feeWhyOffsetBody: "Kapag naka-on, UVT ang sasagot sa fee, at kapag kulang ang UVT mo, ibabawas ang kulang sa halaga ng withdrawal.",
     withdrawRules: {
       title: "Mga patakaran sa withdrawal",
       amountTitle: "Halaga ng withdrawal",
