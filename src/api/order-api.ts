@@ -79,6 +79,7 @@ export interface CanonicalOrder {
   promotionDiscountUsdt?: string;
   amountUsdt: number | string;
   promotionQuoteId?: string;
+  hasPromotionActivity?: boolean;
   paymentMethod: string | null;
   /** What the user actually paid incl. channel and network fees (2-place decimal); absent until the server sends it. */
   paidTotalUsdt?: string;
@@ -340,6 +341,7 @@ function canonicalOrder(value: unknown): CanonicalOrder {
     ...(source.promotionDiscountUsdt != null && { promotionDiscountUsdt: promotionDecimal(source.promotionDiscountUsdt) }),
     amountUsdt: historyAmount(source),
     ...(source.promotionQuoteId ? { promotionQuoteId: nonEmptyString(source.promotionQuoteId) } : {}),
+    ...(Array.isArray(source.rewards) && { hasPromotionActivity: source.rewards.length > 0 }),
     paymentMethod: nullableString(source.paymentMethod),
     ...paidTotalUsdt(source.paidTotalUsdt),
     paymentStatus: nonEmptyString(source.paymentStatus),

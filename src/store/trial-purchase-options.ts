@@ -5,6 +5,7 @@ import { apiClient, apiRuntimeConfig, remoteApiEnabled, trialApi } from "@/api/r
 import { readAccountRow, writeAccountRow } from "./account-scoped-storage";
 import { useApp } from "./app";
 import { useFreeTrial } from "./free-trial";
+import { sameTrialCheckoutProduct } from "./trial-config";
 import { paymentAccessForReadFailure, paymentAccessReady, type PaymentAccess } from "@/lib/remote-read-failure";
 
 const OPTIONS_PATH = "/api/trial/purchase-options";
@@ -147,9 +148,9 @@ export const useTrialPurchaseOptions = defineStore("trial-purchase-options", () 
         let invalidatedProductNo = view.invalidatedProductNo;
         let selectedProductNo: string | null = null;
         if (requested) {
-          const option = options.find(item => item.productNo === requested);
-          if (option?.canBuy || trialOptionReadFailed(option)) {
-            selectedProductNo = requested;
+          const option = options.find(item => entryProduct ? sameTrialCheckoutProduct(item.productNo, entryProduct) : item.productNo === requested);
+          if (option && (option.canBuy || trialOptionReadFailed(option))) {
+            selectedProductNo = option.productNo;
           } else {
             invalidatedProductNo = requested;
           }
