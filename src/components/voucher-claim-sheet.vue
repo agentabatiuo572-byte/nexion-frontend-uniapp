@@ -152,7 +152,13 @@ function ctaMode(v: VoucherDef): "use" | "retry" | "claim" {
 }
 function claimFeedback(outcome: Awaited<ReturnType<typeof voucher.claimFromSheet>>) {
   if (outcome === "claimed") toast.success(t.value.voucher.claimedToast);
-  if (outcome === "rejected") toast.error(voucher.remoteStatus === 'ready' ? t.value.promotion.eventVoucherUnavailable : t.value.authOtp.errorServiceUnavailable);
+  if (outcome === "rejected") {
+    // A refusal the server settled is told once, in a toast (03 §3.5.1, 3.5.2); a sold-out voucher says so. When the
+    // read-back leaves no voucher to claim or use, the sheet closes instead of staying as a title over a blank (03 §3.5).
+    if (vouchers.value.length === 0) hide();
+    toast.error(voucher.lastClaimRefusal() === "H7_VOUCHER_INVENTORY_EXHAUSTED" ? t.value.voucher.claimExhausted
+      : voucher.remoteStatus === 'ready' ? t.value.promotion.eventVoucherUnavailable : t.value.authOtp.errorServiceUnavailable);
+  }
   if (outcome === "cooldown") toast.info(t.value.voucher.claimChecking);
 }
 async function onClaim(v: VoucherDef) {

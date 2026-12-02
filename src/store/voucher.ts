@@ -101,6 +101,8 @@ export const useVoucher = defineStore("voucher", () => {
   const remoteDenial = shallowRef<unknown>();
   const claimingVoucherId = ref<string | null>(null);
   const pendingClaims = ref(new Map<string, PendingClaim>());
+  // The code of the refusal that settled the last sheet or checkout claim, so the sheet can give the real reason.
+  let lastClaimRefusal = "";
   const needsClaimRead = computed(() => [...pendingClaims.value.keys()].some(id => id !== claimingVoucherId.value));
   function claimState(id: string) {
     return pendingClaims.value.get(id)?.status;
@@ -344,6 +346,7 @@ export const useVoucher = defineStore("voucher", () => {
   }
 
   async function submitRemoteClaim(id: string, surface: VoucherSurface, trackUnknown: boolean, original?: PendingClaim): Promise<ClaimOutcome> {
+    lastClaimRefusal = "";
     if (!original && pendingClaims.value.has(id)) return "pending";
     if (!remoteApiEnabled || remoteDenial.value || claimingVoucherId.value !== null) return "skipped";
     if (original ? !environmentCurrent() || !protectedReadReady(remoteAccountEpoch.accountKey())
@@ -386,6 +389,7 @@ export const useVoucher = defineStore("voucher", () => {
         "H7_VOUCHER_INVENTORY_EXHAUSTED",
         "VOUCHER_ALREADY_CLAIMED")) {
         if (original) pendingClaims.value.delete(id);
+        lastClaimRefusal = cause instanceof ApiError ? cause.message : "";
         const refreshed = await readBackRemote(claimIsCurrent);
         if (!claimIsCurrent()) return "skipped";
         if (isApiRefusal(cause, 409, "VOUCHER_ALREADY_CLAIMED")) {
@@ -633,6 +637,7 @@ export const useVoucher = defineStore("voucher", () => {
     claimRemote,
     claimFromSheet,
     retryClaimFromSheet,
+    lastClaimRefusal: () => lastClaimRefusal,
     claimState,
     needsClaimRead,
     claimingVoucherId,

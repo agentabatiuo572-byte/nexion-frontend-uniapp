@@ -2324,6 +2324,7 @@ export const kk: Messages = {
     claimChecking: "Ваучерді алу расталуда. Расталған соң өзі жаңарады.",
     claimUnconfirmed: "Ваучерді алу расталмады",
     claimRetry: "Қайталау",
+    claimExhausted: "Бұл ваучер таусылды",
   },
   rewards: {
     title: "Менің сыйақыларым",

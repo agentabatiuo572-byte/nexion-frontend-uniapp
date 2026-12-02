@@ -1854,6 +1854,7 @@ chooseMethod: "Chọn cách kết nối mạng UVEL",
     claimChecking: "Đang xác nhận việc nhận voucher, sẽ tự cập nhật sau khi xác nhận.",
     claimUnconfirmed: "Chưa xác nhận kết quả nhận",
     claimRetry: "Nhận lại",
+    claimExhausted: "Voucher này đã được nhận hết",
 
 },
   rewards: {
