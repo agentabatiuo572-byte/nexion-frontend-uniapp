@@ -103,7 +103,7 @@
               <view v-if="stockUnavailable || (!isShare && product.stock != null && product.stock > 0)" class="detail-sales-stat detail-sales-stat--stock">
                 <text v-if="stockUnavailable" class="detail-sales-stat__status">{{ t.store.temporarilyOutOfStock }}</text>
                 <template v-else>
-                  <text class="detail-sales-stat__value font-mono-tabular">{{ product.stock }}</text>
+                  <text class="detail-sales-stat__value font-mono-tabular">{{ stockText }}</text>
                   <text class="detail-sales-stat__label">{{ t.store.weeklyStockLabel }}</text>
                 </template>
               </view>
@@ -581,8 +581,9 @@ const faqs = computed(() => {
 const stockLow = computed(
   () => !isShare.value && product.value?.stock != null && product.value.stock > 0 && product.value.stock < 50,
 );
-// Store heat figure: exact under 100, the platform band from 100 (storeHeatFigure).
+// Store heat figures (sold, stock left this week): exact under 100, the platform band from 100 (storeHeatFigure).
 const soldText = computed(() => storeHeatFigure(product.value?.sold ?? 0, locale.code));
+const stockText = computed(() => storeHeatFigure(product.value?.stock ?? 0, locale.code));
 // Per-unit team compute points: a quiet product fact, not personal data, so the hide-stats eye does not mask it.
 const computePointsLine = computed(() => {
   const points = product.value?.computePoints;

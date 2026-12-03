@@ -187,7 +187,7 @@ export function networkPopulationBand(value: number, locale: LocaleCode): string
     : value >= 100 ? `${Math.floor(value / 100) * 100}+` : '<100';
 }
 
-/** Store heat figures (sold, viewing, sold in 24h/30m): under 100 exact, from 100 the count band above. */
+/** Store heat figures (sold, viewing, sold in 24h/30m, stock left): under 100 exact, from 100 the count band above. */
 export function storeHeatFigure(value: number, locale: LocaleCode): string {
   return value < 100 ? String(value) : networkPopulationBand(value, locale);
 }

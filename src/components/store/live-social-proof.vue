@@ -186,7 +186,7 @@ onUnmounted(() => {
   if (timer) clearInterval(timer);
 });
 
-// Heat figures are exact under 100 and banded from 100 (storeHeatFigure); stock stays exact.
+// Heat figures and stock are exact under 100 and banded from 100 (storeHeatFigure); the stock row shows only under 50, so it is exact.
 type FlatRow = { n: number; label: string; color: string; hot?: boolean; exact?: boolean };
 const remoteRows = computed<FlatRow[]>(() => {
   const proof = remoteProof.value;
