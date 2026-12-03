@@ -5,6 +5,7 @@ export interface HostedPaymentAdapter {
 const DEFAULT_PAYMENT_HOSTS = new Set([
   "api.hdpayadmin.com",
   "c.gmobvfxllc.com",
+  "s.xpay.pw",
 ]);
 
 export function validateHostedPaymentUrl(raw: string): string | null {
