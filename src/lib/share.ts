@@ -138,7 +138,12 @@ export function shareIntentRecordsEvent(intentType: ShareChannelDef["intentType"
   return intentType === "web" || intentType === "system";
 }
 
+export function shareChannelAllowed(channel: Pick<ShareChannelDef, "intentType">): boolean {
+  return !remoteApiEnabled || !shareIntentRecordsEvent(channel.intentType) || !useReferralReward().codeReadDenied;
+}
+
 export async function activateChannel(def: ShareChannelDef, surface: ShareSurface, label: string): Promise<void> {
+  if (!shareChannelAllowed(def)) return;
   const t = useT();
   const accountScope = captureAccountScope();
   const referralCode = currentShareReferralCode();
@@ -150,7 +155,7 @@ export async function activateChannel(def: ShareChannelDef, surface: ShareSurfac
   // External actions cannot be recalled. Their late result belongs only to
   // the initiating account generation and its confirmed invitation link.
   const current = () => isCurrentAccountScope(accountScope)
-    && currentShareReferralCode() === referralCode && buildShareLink() === link;
+    && currentShareReferralCode() === referralCode && buildShareLink() === link && shareChannelAllowed(def);
   const remoteRewardEnabled = useReferralReward().snapshot?.rewardEnabled === true;
   const text = remoteApiEnabled
     ? referralShareText(
@@ -278,7 +283,7 @@ export async function recordShareEvent(channel: string, surface: ShareSurface): 
   // configured channel routes through another intent branch.
   if (channel === "copy" || channel === "code" || channel === "link" || channel === "poster") return false;
   if (remoteApiEnabled) {
-    if (!SHARE_EVENT_CHANNELS.has(channel as ShareEventChannel)) return false;
+    if (useReferralReward().codeReadDenied || !SHARE_EVENT_CHANNELS.has(channel as ShareEventChannel)) return false;
     const accountScope = captureAccountScope();
     const sourceEnvironment = "PRODUCTION" as const;
     const runId = "";

@@ -1,10 +1,11 @@
 import { invalidateBeforePassiveTabRead, runPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
 import { computed, reactive, ref, shallowRef, watch } from "vue";
-import { questApi, remoteApiEnabled } from "@/api/runtime";
+import { apiRuntimeConfig, questApi, remoteApiEnabled } from "@/api/runtime";
 import { readQuestState } from "@/lib/quest-state-read";
 import { remoteAccountScope, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
-import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import type { CanonicalQuest, DayOneSnapshotStatus, QuestSnapshot } from "@/api/quest-api";
 import { normalizeAccountKey } from "./account-cloud";
 import { readAccountRow, writeAccountRow } from "./account-scoped-storage";
@@ -98,6 +99,12 @@ export const useQuest = defineStore("quest", () => {
   const remoteSnapshotRead = shallowRef<{ snapshot: QuestSnapshot; scope: RemoteAccountRequest } | null>(null);
   const remoteSnapshot = computed(() => remoteSnapshotRead.value?.snapshot ?? null);
   const remoteLoading = ref(false);
+  const remoteReadFailed = ref(false);
+  const readDenial = shallowRef<unknown>();
+  let retryAt = 0;
+  const retryNotBefore = () => retryAt;
+  let pendingPermission: Promise<boolean> | null = null;
+  const canClaim = computed(() => !remoteReadFailed.value && !remoteLoading.value && remoteStatus.value === "ready");
 
   function clearRemoteFacts() {
     if (eligibilityTimer) clearTimeout(eligibilityTimer);
@@ -130,21 +137,32 @@ export const useQuest = defineStore("quest", () => {
   }
 
   function ensureRemote(): Promise<boolean> {
+    if (readDenial.value || Date.now() < retryAt) return Promise.resolve(false);
     return runPassiveTabRead("quest", () => refreshRemote(false), undefined, () => remoteSnapshot.value !== null);
   }
 
-  async function refreshRemote(force = true): Promise<boolean> {
+  async function refreshRemote(force = true, allowDenied = false): Promise<boolean> {
     if (!remoteApiEnabled) return true;
     try {
-      return (await readRemoteSnapshot(force)) !== null;
+      return (await readRemoteSnapshot(force, allowDenied)) !== null;
     } catch {
       return false;
     }
   }
 
-  async function readRemoteSnapshot(force = true): Promise<QuestSnapshot | null> {
+  function recoverDeniedRead(): Promise<boolean> {
+    if (!readDenial.value) return refreshRemote();
+    if (pendingPermission) return pendingPermission;
+    const promise = refreshRemote(true, true).finally(() => {
+      if (pendingPermission === promise) pendingPermission = null;
+    });
+    pendingPermission = promise;
+    return promise;
+  }
+
+  async function readRemoteSnapshot(force = true, allowDenied = false): Promise<QuestSnapshot | null> {
+    if (!remoteApiEnabled || !protectedReadReady(boundKey) || Date.now() < retryAt || readDenial.value && !allowDenied) return null;
     invalidateBeforePassiveTabRead("quest");
-    if (!remoteApiEnabled) return null;
     const epoch = accountEpoch;
     const scope = remoteAccountScope.snapshot();
     const requestSequence = ++refreshSequence;
@@ -155,7 +173,7 @@ export const useQuest = defineStore("quest", () => {
     // Background refreshes use stale-while-revalidate semantics: a route or
     // module switch must not erase the last server-confirmed task catalogue.
     // Account changes explicitly discard it in bindAccount() below.
-    if (!hasRemoteSnapshot) remoteStatus.value = "loading";
+    if (!hasRemoteSnapshot && !remoteReadFailed.value) remoteStatus.value = "loading";
     try {
       const snapshot = await readQuestState(useLocaleStore().code, force);
       if (!isCurrentRequest()) return null;
@@ -177,13 +195,17 @@ export const useQuest = defineStore("quest", () => {
       Object.assign(rewardMap, nextRewards);
       Object.assign(completedMap, nextCompleted);
       hasRemoteSnapshot = true;
+      readDenial.value = undefined; remoteReadFailed.value = false; retryAt = 0;
       remoteStatus.value = "ready";
       remoteSnapshotRead.value = { snapshot, scope };
       scheduleEligibilityRefresh(nextQuests);
       return snapshot;
     } catch (cause) {
       if (!isCurrentRequest()) return null;
-      if (isReadAuthorizationDenial(cause)) remoteSnapshotRead.value = null;
+      remoteReadFailed.value = true;
+      retryAt = readRateLimitDeadline(cause);
+      if (isReadAuthorizationDenial(cause)) readDenial.value = cause;
+      if (readDenial.value || !isTransientReadFailure(cause)) discardRemoteSnapshot();
       if (hasRemoteSnapshot) {
         remoteStatus.value = "ready";
       } else {
@@ -196,17 +218,23 @@ export const useQuest = defineStore("quest", () => {
     }
   }
 
-  watch(
-    () => useLocaleStore().code,
-    () => {
-      // The home carousel consumes this store directly. Refresh an already
-      // bound server catalogue so the current locale can supply authored task names.
-      if (remoteApiEnabled && boundKey !== "default") void refreshRemote();
-    },
-  );
+  function resetReadScope() {
+    refreshSequence += 1;
+    pendingPermission = null;
+    remoteLoading.value = false;
+    remoteReadFailed.value = false;
+    readDenial.value = undefined;
+    retryAt = 0;
+    discardRemoteSnapshot();
+    remoteStatus.value = remoteApiEnabled ? "idle" : "ready";
+  }
+  watch(() => [useLocaleStore().code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
+    resetReadScope();
+    if (remoteApiEnabled && boundKey !== "default") void refreshRemote();
+  }, { flush: "sync" });
 
   async function claimRemote(id: string): Promise<boolean> {
-    if (!remoteApiEnabled) return false;
+    if (!remoteApiEnabled || !canClaim.value) return false;
     const currentQuest = remoteQuests.value.find((quest) => quest.questCode === id);
     if (!currentQuest?.eligible || Date.parse(currentQuest.eligibleUntil) <= Date.now()
         || !["COMPLETED", "CLAIMABLE"].includes(currentQuest.status)) return false;
@@ -235,23 +263,23 @@ export const useQuest = defineStore("quest", () => {
     }
   }
 
-  async function claimDayOne(): Promise<boolean> {
-    if (!remoteApiEnabled || remoteStatus.value !== "ready" || dayOneClaiming.value) return false;
-    const code = dayOneClaimState(
-      remoteQuests.value, dayOneRequiredTaskCount.value, dayOneSnapshotStatus.value, Date.now(),
-    ).claimCode;
-    if (!code) return false;
-    const instanceKey = remoteQuests.value.find(row => row.questCode === code)?.instanceKey;
+  async function claimDayOne(code: string): Promise<boolean> {
+    if (!remoteApiEnabled || !canClaim.value || dayOneClaiming.value) return false;
+    const instanceKey = remoteQuests.value.find(row => row.layer === "DAY_ONE" && row.questCode === code)?.instanceKey;
+    if (!instanceKey) return false;
     const epoch = accountEpoch;
     dayOneClaiming.value = true;
     dayOneClaimError.value = false;
     try {
-      const refreshed = await refreshRemote();
+      const snapshot = await readRemoteSnapshot().catch(() => null);
       if (epoch !== accountEpoch) return false;
-      if (!refreshed || dayOneClaimState(
-        remoteQuests.value, dayOneRequiredTaskCount.value, dayOneSnapshotStatus.value, Date.now(),
-      ).claimCode !== code
-          || remoteQuests.value.find(row => row.questCode === code)?.instanceKey !== instanceKey) {
+      const current = snapshot?.quests.find(row => row.questCode === code && row.instanceKey === instanceKey);
+      if (!snapshot || !current || dayOneClaimState(
+        snapshot.quests, snapshot.dayOneRequiredTaskCount, snapshot.dayOneSnapshotStatus, Date.now(),
+      ).claimCode !== code) {
+        if (snapshot?.dayOneSnapshotStatus === "SNAPSHOT" && current?.status === "EXPIRED") {
+          claimNotice.value = "expired";
+        }
         dayOneClaimError.value = true;
         return false;
       }
@@ -277,15 +305,12 @@ export const useQuest = defineStore("quest", () => {
   /** 账号切换重绑:清空并装载该账号的任务完成态(P2-8 设备级泄漏修复)。 */
   function bindAccount(rawAccountKey: string) {
     accountEpoch += 1;
-    refreshSequence += 1;
-    remoteLoading.value = false;
     claimSequence += 1;
     boundKey = normalizeAccountKey(rawAccountKey);
     dayOneClaiming.value = false;
     dayOneClaimError.value = false;
     claimNotice.value = null;
-    discardRemoteSnapshot();
-    remoteStatus.value = remoteApiEnabled ? "idle" : "ready";
+    resetReadScope();
     if (remoteApiEnabled) {
       void ensureRemote();
       return;
@@ -341,5 +366,5 @@ export const useQuest = defineStore("quest", () => {
     persist();
   }
 
-  return { completedMap, remoteQuests, dayOneRewardNex, dayOneRequiredTaskCount, dayOneSnapshotStatus, QUEST_TASKS, isComplete, rewardFor, markComplete, reset, bindAccount, ensureRemote, refreshRemote, readRemoteSnapshot, remoteSnapshot, remoteSnapshotRead, remoteLoading, claimRemote, remoteStatus, claimNotice, claimDayOne, dayOneClaiming, dayOneClaimError };
+  return { completedMap, remoteQuests, dayOneRewardNex, dayOneRequiredTaskCount, dayOneSnapshotStatus, QUEST_TASKS, isComplete, rewardFor, markComplete, reset, bindAccount, ensureRemote, refreshRemote, readRemoteSnapshot, remoteSnapshot, remoteSnapshotRead, remoteLoading, remoteReadFailed, readDenial, retryNotBefore, recoverDeniedRead, canClaim, claimRemote, remoteStatus, claimNotice, claimDayOne, dayOneClaiming, dayOneClaimError };
 });

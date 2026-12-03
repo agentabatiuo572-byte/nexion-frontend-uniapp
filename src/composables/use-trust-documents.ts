@@ -19,7 +19,7 @@ subscribeRuntimeRevision(() => {
 
 export function refreshTrustDocuments(): Promise<boolean> {
   if (inflight) return inflight;
-  status.value = "loading";
+  if (status.value !== "error") status.value = "loading";
   const generation = authorityGeneration;
   const operation = trustDocumentApi.current().then((next) => {
     if (generation !== authorityGeneration) return false;

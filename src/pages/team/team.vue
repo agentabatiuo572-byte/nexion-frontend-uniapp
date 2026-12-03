@@ -18,7 +18,7 @@
         />
 
         <!-- Invite hero -->
-        <InviteEarnCard ref="inviteCard" />
+        <InviteEarnCard ref="inviteCard" :share-wait-text="shareWaitText" />
 
         <view class="team-overview-grid">
         <TeamSummaryCard
@@ -48,7 +48,7 @@
 
         </view>
 
-        <ReferralProgress @share="inviteCard?.openPoster()" />
+        <ReferralProgress ref="referralProgress" :share-ready="inviteCard?.shareReady === true" @share="inviteCard?.openPoster()" />
 
         <!-- Rewards: one card per reward with its own accent and mini visual (P-41) -->
         <view>
@@ -80,8 +80,8 @@
                 <text class="team-bento__caption">{{ designCopy.twoGroupRewards }}<template v-if="!binarySettlementNotDue"> ·&nbsp;<text class="team-bento__muted">{{ designCopy.estimated }}</text></template></text>
               </view>
             </view>
-            <view class="nx-team-leadership-pool-link team-bento__card team-bento__card--wide team-bento__card--violet" role="link" tabindex="0" @click="go('/pages/team/leadership-pool')" @keydown.enter.prevent="go('/pages/team/leadership-pool')">
-              <view class="team-bento__head"><NxIconTile tone="purple" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zM5 20h14" /></svg></NxIconTile><svg class="team-bento__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></view>
+            <view class="nx-team-leadership-pool-link team-bento__card team-bento__card--wide team-bento__card--amber" role="link" tabindex="0" @click="go('/pages/team/leadership-pool')" @keydown.enter.prevent="go('/pages/team/leadership-pool')">
+              <view class="team-bento__head"><NxIconTile tone="amber" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zM5 20h14" /></svg></NxIconTile><svg class="team-bento__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></view>
               <view class="team-bento__pool">
                 <view class="team-bento__foot">
                   <view class="team-estimate"><text v-if="leadershipPoolUnlocked && remotePoolReadable" class="team-estimate__label">{{ designCopy.estimated }}</text><text v-if="poolAmountParts && !visibility.hidden" class="team-bento__value team-bento__amount nx-num-amount"><text class="team-bento__currency">{{ poolAmountParts.prefix }}</text>{{ poolAmountParts.integer }}<text class="team-bento__fraction">.{{ poolAmountParts.fraction }}</text></text><text v-else class="team-bento__value team-bento__amount nx-num-amount">{{ visibility.mask(leadershipPoolPrimary) }}</text></view>
@@ -92,6 +92,10 @@
               </view>
             </view>
           </view>
+          <!-- The pool kept from the last same-week read while a refresh fails (03 §3.4, R2/R3): one warning line under the card,
+               no button. A refused read is a result in place with its next step (R4): the line and 联系客服 ›. -->
+          <view v-if="remotePoolRetained && remotePoolReadable" class="team-pool-note" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedPool }}</text></view>
+          <view v-else-if="remotePoolDenied && !remotePoolReadable" class="team-pool-note team-pool-note--result" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text class="team-pool-note__text">{{ t.rewards.readDenied }}</text><NxButton class="team-pool-note__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="go('/pages/me/support')" /></view>
         </view>
 
         <view>
@@ -111,6 +115,7 @@
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import { readTabSnapshot, tabSnapshotPeriodCurrent } from "@/lib/tab-first-screen-snapshot";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useScrollGrowProgress, PROGRESS_GROW_TRANSITION, VIZ_GROW_HEIGHT_TRANSITION, VIZ_RING_TRANSITION, vizStagger } from "@/composables/use-scroll-grow-progress";
@@ -128,6 +133,7 @@ import { takeNavigationQuery } from "@/lib/route";
 import AppChassis from "@/components/tab-page-frame.vue";
 import { teamRedesignCopy } from '@/i18n/team-redesign';
 import InviteEarnCard from "@/components/team/invite-earn-card.vue";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import TeamLedgerCard from "@/components/team/team-ledger-card.vue";
 import TeamRankEmblem from "@/components/team/team-rank-emblem.vue";
 import { teamRankProgress } from "@/lib/team-rank-progress";
@@ -145,7 +151,9 @@ import { apiRuntimeConfig, remoteApiEnabled, teamInsightsApi, teamQuotaApi } fro
 import { productCatalogState, productCatalogDisplayProof, productCatalogPresentation, isProductCatalogDisplayCurrent, refreshProductCatalog } from "@/store/product-catalog";
 import type { CanonicalBinaryState } from "@/api/commission-config-api";
 import type { TeamCommissionSnapshot, TeamLeadershipPoolSnapshot } from "@/api/team-insights-api";
-import { leadershipPoolFailureState } from "@/lib/leadership-pool-state";
+import { leadershipPoolReadFailure } from "@/lib/leadership-pool-state";
+import { createPayoutClock } from "@/lib/payout-clock";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { useConfig } from "@/store/config";
 import { useReferralReward } from "@/store/referral-reward";
 import { useApp } from "@/store/app";
@@ -189,18 +197,39 @@ const networkReadable = computed(() => !remoteApiEnabled || network.remoteStatus
     || (network.remoteStatus === "error" && network.remoteTransientFailure))));
 const pool = useLeadershipPool();
 const referralRewards = useReferralReward();
-const remotePool = ref<TeamLeadershipPoolSnapshot | null>(null);
+const poolSnapshotScope = () => `${app.accountBindingEpoch}:${passiveTabReadScope(false)}`;
+const remotePool = computed<TeamLeadershipPoolSnapshot | null>({
+  get: () => pool.readTeamSnapshot(poolSnapshotScope()),
+  set: snapshot => pool.saveTeamSnapshot(poolSnapshotScope(), snapshot),
+});
 const remotePoolState = ref<"idle" | "loading" | "ready" | "error" | "hold">(remoteApiEnabled ? "idle" : "ready");
-const remotePoolReadable = computed(() => !remoteApiEnabled || remotePoolState.value === "ready"
-  || (remotePoolState.value === "loading" && remotePool.value !== null));
+const remotePoolReadable = computed(() => !remoteApiEnabled || remotePool.value !== null);
+// Display flags only: the card says when it shows a kept same-week snapshot, and when the read was refused (03 §3.4).
+const remotePoolRetained = ref(false);
+const remotePoolDenied = ref(false);
 let remotePoolRequest = 0;
+let remotePoolInFlight: { scope: string; request: number; promise: Promise<void> } | null = null;
 let remotePoolMounted = true;
+let remotePoolRetryAt = 0;
+const payoutClock = createPayoutClock({
+  tick: () => {},
+  nextPayoutAt: () => Date.parse(remotePool.value?.nextPayoutAt ?? ""),
+  refresh: () => {
+    remotePool.value = null;
+    if (remotePoolState.value !== "loading") return refreshRemotePool();
+  },
+});
 const quotaEntryVisible = ref(!remoteApiEnabled);
 let quotaRead = 0;
+let quotaRetryAt = 0;
+let quotaInFlight: Promise<void> | null = null;
+const quotaEntryFailed = ref(false);
+const quotaEntryDenied = ref(false);
 function clearTeamPresentation() {
   ledgerFailureFeedback.value = false;
   ledgerPresentation.value = null; rankPresentation.value = null; binaryPresentation.value = null;
   remotePoolRequest += 1; remotePool.value = null; remotePoolState.value = "idle";
+  remotePoolRetained.value = false; remotePoolDenied.value = false;
 }
 watch([ledgerFailed, () => network.remoteStatus === "ready" && commission.eventsStatus === "ready"], ([failed, ready]) => {
   if (failed) ledgerFailureFeedback.value = true;
@@ -428,7 +457,9 @@ async function refreshVisibleTeam() {
     vrank.remoteError ? undefined : vrank.ensureCanonicalVRank(), commission.binaryStatus === "error" ? undefined : commission.ensureCanonicalBinary(),
     commission.eventsStatus === "error" ? undefined : commission.ensureCanonicalEvents(),
     network.remoteStatus === "error" ? undefined : network.ensureCanonicalNetwork(),
-    referralRewards.error ? undefined : referralRewards.ensure(), refreshRemotePool(), refreshQuotaEntry(),
+    referralRewards.error ? undefined : referralRewards.ensure(),
+    remotePoolState.value === "error" ? undefined : refreshRemotePool(),
+    quotaEntryFailed.value ? undefined : refreshQuotaEntry(),
   ]);
 }
 onMounted(() => {
@@ -441,6 +472,7 @@ onShow(() => {
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(refreshVisibleTeam, "pages/team/team");
   if (!remoteApiEnabled) return;
+  payoutClock.start();
   void vrank.ensureCanonicalVRank();
   void commission.ensureCanonicalBinary();
   void commission.ensureCanonicalEvents();
@@ -448,46 +480,86 @@ onShow(() => {
   void refreshRemotePool(true);
   void refreshQuotaEntry();
 });
-onHide(() => { releaseActiveRefresh(); remotePoolVisible = false; remotePoolRequest += 1; });
-async function refreshQuotaEntry() {
-  if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value || !protectedReadReady(app.accountKey)) return;
+onHide(() => { releaseActiveRefresh(); remotePoolVisible = false; remotePoolRequest += 1; quotaRead += 1; quotaInFlight = null; payoutClock.stop(); });
+function refreshQuotaEntry(recoverDenied = false): Promise<void> {
+  if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value || !protectedReadReady(app.accountKey)
+    || Date.now() < quotaRetryAt || quotaEntryDenied.value && !recoverDenied) return Promise.resolve();
+  if (quotaInFlight) return quotaInFlight;
   const request = ++quotaRead;
   const account = captureAccountScope();
   const runtime = captureRuntimeRevision();
-  let visible = true;
-  try {
-    await runPassiveTabRead("team-quota-entry", () => teamQuotaApi.snapshot(), runtime);
-  } catch (error) {
-    visible = !isApiRefusal(error, 503, "TEAM_QUOTA_NOT_READY");
-  }
-  if (remotePoolMounted && remotePoolVisible && request === quotaRead
-    && isCurrentAccountScope(account) && isCurrentRuntimeRevision(runtime)) quotaEntryVisible.value = visible;
+  const current = () => remotePoolMounted && remotePoolVisible && request === quotaRead
+    && isCurrentAccountScope(account) && isCurrentRuntimeRevision(runtime);
+  const read = () => teamQuotaApi.snapshot();
+  const promise = (quotaEntryFailed.value ? read() : runPassiveTabRead("team-quota-entry", read, runtime))
+    .then(() => {
+      if (!current()) return;
+      quotaEntryVisible.value = true;
+      quotaEntryFailed.value = false; quotaEntryDenied.value = false; quotaRetryAt = 0;
+    }).catch(cause => {
+      if (!current()) return;
+      if (isApiRefusal(cause, 503, "TEAM_QUOTA_NOT_READY") && !quotaEntryDenied.value) {
+        quotaEntryVisible.value = false;
+        quotaEntryFailed.value = false;
+        return;
+      }
+      if (isReadAuthorizationDenial(cause)) {
+        quotaEntryVisible.value = false;
+        quotaEntryDenied.value = true;
+        invalidatePassiveTabRead("team-quota-entry");
+      }
+      quotaEntryFailed.value = true;
+      quotaRetryAt = readRateLimitDeadline(cause);
+    }).finally(() => { if (quotaInFlight === promise) quotaInFlight = null; });
+  quotaInFlight = promise;
+  return promise;
 }
 watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
-  quotaRead += 1;
+  remotePoolRetryAt = 0;
+  remotePoolRetained.value = false; remotePoolDenied.value = false;
+  quotaRead += 1; quotaInFlight = null; quotaRetryAt = 0;
+  quotaEntryFailed.value = false; quotaEntryDenied.value = false;
   quotaEntryVisible.value = !remoteApiEnabled;
 }, { flush: "sync" });
-async function refreshRemotePool(passive = false) {
+async function refreshRemotePool(passive = false, allowDenied = false) {
   if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value || !protectedReadReady(app.accountKey)) return;
+  if (remotePoolDenied.value && !allowDenied) return;
+  if (remotePool.value && Date.parse(remotePool.value.nextPayoutAt) <= Date.now()) remotePool.value = null;
+  if (Date.now() < remotePoolRetryAt) return;
+  // A pull invalidates the passive cache, but still joins this owner's active read.
+  const readScope = passiveTabReadScope(false);
+  if (remotePoolInFlight?.scope === readScope && remotePoolInFlight.request === remotePoolRequest) {
+    return remotePoolInFlight.promise;
+  }
   const request = ++remotePoolRequest;
   const accountKey = app.accountKey;
   const accountScope = captureAccountScope();
-  const readScope = passiveTabReadScope();
   const runScope = captureRuntimeRevision();
   if (!passive || !["error", "hold"].includes(remotePoolState.value)) remotePoolState.value = "loading";
   const current = () => remotePoolMounted && remotePoolVisible && request === remotePoolRequest
     && accountKey === app.accountKey && isCurrentAccountScope(accountScope)
-    && isCurrentRuntimeRevision(runScope) && readScope === passiveTabReadScope();
-  try {
-    const snapshot = await (passive ? runPassiveTabRead('leadership-pool', () => teamInsightsApi.leadershipPool()) : (invalidatePassiveTabRead('leadership-pool'), teamInsightsApi.leadershipPool()));
+    && isCurrentRuntimeRevision(runScope) && readScope === passiveTabReadScope(false);
+  if (!passive) invalidatePassiveTabRead('leadership-pool');
+  const read = passive ? runPassiveTabRead('leadership-pool', () => teamInsightsApi.leadershipPool()) : teamInsightsApi.leadershipPool();
+  const promise = read.then(snapshot => {
     if (!current()) return;
-    remotePool.value = snapshot;
+    remotePool.value = Date.parse(snapshot.nextPayoutAt) > Date.now() ? snapshot : null;
+    remotePoolRetryAt = 0;
+    remotePoolRetained.value = false; remotePoolDenied.value = false;
     remotePoolState.value = "ready";
-  } catch (cause) {
+  }).catch(cause => {
     if (!current()) return;
-    remotePool.value = null;
-    remotePoolState.value = leadershipPoolFailureState(cause);
-  }
+    const failure = leadershipPoolReadFailure(cause);
+    if (!failure.retainSnapshot || (remotePool.value && Date.parse(remotePool.value.nextPayoutAt) <= Date.now())) remotePool.value = null;
+    if (isHttpReadRateLimit(cause)) remotePoolRetryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
+    remotePoolRetained.value = remotePool.value !== null;
+    remotePoolDenied.value = isReadAuthorizationDenial(cause);
+    remotePoolState.value = failure.state;
+  }).finally(() => {
+    if (remotePoolInFlight?.request === request) remotePoolInFlight = null;
+  });
+  remotePoolInFlight = { scope: readScope, request, promise };
+  return promise;
 }
 const poolReadRevision = ref(0);
 watch(() => [app.accountKey, app.accountBindingEpoch, poolReadRevision.value], () => {
@@ -504,11 +576,11 @@ const unsubscribeRemotePoolRun = subscribeRuntimeRevision(scope => {
 });
 onUnmounted(() => {
   releaseActiveRefresh();
+  payoutClock.stop();
   if (unlockTimer) clearInterval(unlockTimer);
   unsubscribeRemotePoolRun();
   remotePoolMounted = false;
   remotePoolRequest += 1;
-  remotePool.value = null;
 });
 
 // ─── styles ───
@@ -610,9 +682,31 @@ const toolSubStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink-3)"
 
 import TeamSummaryCard from "@/components/team/team-summary-card.vue";
 const inviteCard = ref<InstanceType<typeof InviteEarnCard> | null>(null);
+const referralProgress = ref<InstanceType<typeof ReferralProgress> | null>(null);
 // Consume an explicit invitation intent once the invite card has its code and share link.
 const pendingShareIntent = ref(false);
 const invitePageVisible = ref(false);
+const recoveryConfig = useConfig();
+const shareIntentWait = computed(() => {
+  if (!pendingShareIntent.value || !invitePageVisible.value || inviteCard.value?.shareReady) return null;
+  if (!remoteApiEnabled || !referralRewards.referralCode) {
+    const cause = remoteApiEnabled ? referralRewards.error : null;
+    const status = !remoteApiEnabled ? 'pending' : referralRewards.codeReadDenied ? 'denied'
+      : referralRewards.rateLimited ? 'limited' : referralRewards.transientFailure ? 'transient' : cause ? 'failed' : 'pending';
+    return { waitingFor: 'referral-code' as const, status, cause, retryAt: remoteApiEnabled ? referralRewards.retryNotBefore() : 0 };
+  }
+  const status = recoveryConfig.configStatus !== 'failed' ? 'pending' : recoveryConfig.transientFailure ? 'transient' : 'failed';
+  return { waitingFor: 'share-config' as const, status, cause: null, retryAt: recoveryConfig.recoveryNotBefore() };
+});
+// Why the poster a share link asked for has not opened (S14): the invite card says it in its wait line. A read still on its
+// way says nothing (03 §3.1 临时互斥); a refused code read gives the refusal, a failing one or the share config the retry line.
+const shareWaitText = computed(() => {
+  const wait = shareIntentWait.value;
+  if (!wait || wait.status === 'pending') return '';
+  if (wait.waitingFor === 'share-config') return t.value.share.linkUnavailable;
+  return wait.status === 'denied' ? geoPolicyUserMessage(wait.cause, t.value.geoPolicy) || t.value.rewards.readDenied : t.value.share.codeRetrying;
+});
+defineExpose({ shareIntentWait });
 onLoad((query) => {
   const fallback = new URLSearchParams(takeNavigationQuery('/pages/team/team'));
   pendingShareIntent.value = (query?.intent ?? fallback.get('intent')) === 'share';
@@ -620,36 +714,65 @@ onLoad((query) => {
 onShow(() => { invitePageVisible.value = true; });
 onHide(() => { invitePageVisible.value = false; pendingShareIntent.value = false; });
 watch(() => app.accountKey, () => { pendingShareIntent.value = false; });
-watch([pendingShareIntent, invitePageVisible, inviteCard, () => referralRewards.referralCode, () => useConfig().configStatus], () => {
-  if (!pendingShareIntent.value || !invitePageVisible.value || !inviteCard.value) return;
-  if (remoteApiEnabled && !referralRewards.referralCode) return;
-  // The poster needs the share link, which waits for the share config to settle.
-  if (remoteApiEnabled && ['idle', 'loading'].includes(useConfig().configStatus)) return;
+watch([pendingShareIntent, invitePageVisible, () => inviteCard.value?.shareReady], () => {
+  if (!pendingShareIntent.value || !invitePageVisible.value || !inviteCard.value?.shareReady) return;
   pendingShareIntent.value = false;
   inviteCard.value.openPoster();
 }, { flush: 'post' });
 const teamSummaryStatus = computed(() => remoteApiEnabled ? network.remoteStatus : "ready");
 // Shared card and sheet readers recover once per source on the Team page.
-const recoveryConfig = useConfig();
-useAutoRecovery({ failed: () => remoteApiEnabled && network.remoteStatus === "error", retry: () => network.refreshCanonicalNetwork(), retryNotBefore: network.retryNotBefore });
-useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents() });
-useAutoRecovery({ failed: () => remoteApiEnabled && commission.binaryStatus === "error", retry: () => commission.refreshCanonicalBinary() });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && network.remoteStatus === "error" && !network.readDenial,
+  denied: () => remoteApiEnabled && !!network.readDenial,
+  retry: () => network.refreshCanonicalNetwork(),
+  retryOnPullOrReconnect: () => network.recoverDeniedRead(),
+  retryNotBefore: network.retryNotBefore,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && commission.binaryStatus === "error" && !commission.binaryDenial,
+  denied: () => remoteApiEnabled && !!commission.binaryDenial,
+  retry: () => commission.refreshCanonicalBinary(),
+  retryOnPullOrReconnect: () => commission.recoverDeniedBinary(),
+  retryNotBefore: commission.binaryRetryNotBefore,
+});
+useAutoRecovery({
+  failed: () => quotaEntryFailed.value && !quotaEntryDenied.value,
+  denied: () => quotaEntryDenied.value,
+  retry: () => refreshQuotaEntry(), retryOnPullOrReconnect: () => refreshQuotaEntry(true),
+  retryNotBefore: () => quotaRetryAt,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && remotePoolState.value === "error" && !remotePoolDenied.value,
+  denied: () => remoteApiEnabled && remotePoolDenied.value,
+  retry: () => refreshRemotePool(),
+  retryOnPullOrReconnect: () => refreshRemotePool(false, true),
+  retryNotBefore: () => remotePoolRetryAt,
+});
 // Every card here waits for a current catalogue proof; a cold failure must recover it, or recovered reads never show.
 useAutoRecovery({ failed: () => remoteApiEnabled && productCatalogState.status === "error", retry: () => refreshProductCatalog(true) });
-useAutoRecovery({ failed: () => remoteApiEnabled && !!vrank.remoteError, retry: () => vrank.refreshCanonicalVRank() });
-const inviteRulesOpen = () => inviteCard.value?.rulesOpen === true;
 useAutoRecovery({
-  failed: () => remoteApiEnabled && !!referralRewards.error && !referralRewards.loading,
+  failed: () => remoteApiEnabled && !!vrank.remoteError && !vrank.readDenial,
+  denied: () => !!vrank.readDenial,
+  retry: () => vrank.refreshCanonicalVRank(),
+  retryOnPullOrReconnect: vrank.recoverDeniedRead,
+  retryNotBefore: vrank.retryNotBefore,
+});
+const inviteSheetOpen = () => inviteCard.value?.inviteSheetOpen === true || referralProgress.value?.inviteSheetOpen === true;
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !!referralRewards.error && !referralRewards.loading && !referralRewards.codeReadDenied,
+  denied: () => referralRewards.codeReadDenied,
   retry: () => referralRewards.refresh(),
+  retryOnPullOrReconnect: referralRewards.recoverRead,
+  retryNotBefore: () => referralRewards.retryNotBefore(),
   // Pull is locked while the rules sheet is open; keep reading every 30 s until it closes (03 §3.5.2).
-  repeatMs: 30_000, repeatWhile: inviteRulesOpen,
+  repeatMs: 30_000, repeatWhile: inviteSheetOpen,
 });
 useAutoRecovery({
   failed: () => recoveryConfig.configStatus === "failed" && !recoveryConfig.loading,
   retry: () => recoveryConfig.recover(),
   retryNotBefore: () => recoveryConfig.recoveryNotBefore(),
   // Pull is locked while the rules sheet is open; keep reading every 30 s until it closes (03 §3.5.2).
-  repeatMs: 30_000, repeatWhile: inviteRulesOpen,
+  repeatMs: 30_000, repeatWhile: inviteSheetOpen,
 });
 </script>
 
@@ -682,13 +805,21 @@ useAutoRecovery({
 .team-estimate { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .team-estimate__label { font: 400 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 /* Reward cards (P-41): flat surface with a faint accent tint, accent icon and a mini visual. */
+/* Same form as the records pages' retained and refused lines (03 §3.4): warning icon, description type, link on the right. */
+.team-pool-note { display: flex; align-items: flex-start; gap: 8px; margin-top: var(--ui-space-inline); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.team-pool-note > .nx-retained__icon { flex: none; margin-top: 2px; }
+.team-pool-note--result { align-items: center; min-height: 44px; }
+.team-pool-note--result > .nx-retained__icon { margin-top: 0; }
+.team-pool-note__text { flex: 1; min-width: 0; color: var(--v5-ink); }
+.team-pool-note__support { flex: none; }
 .team-bento { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-space-inline); }
 .team-bento__card { --accent: var(--v5-brand); position: relative; display: flex; flex-direction: column; gap: var(--ui-space-inline); min-width: 0; min-height: 168px; box-sizing: border-box; padding: var(--ui-space-inset); overflow: hidden; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
 .team-bento__card--wide { grid-column: span 2; min-height: 132px; }
 .team-bento__card--gold { --accent: var(--v5-warning); }
 .team-bento__card--brand { --accent: var(--v5-brand); }
 .team-bento__card--cyan { --accent: var(--ui-device-ink); }
-.team-bento__card--violet { --accent: var(--v5-nex); }
+/* Team incentive pool: the pool-entry amber (01 §1.1.2); UVT purple stays on UVT marks. */
+.team-bento__card--amber { --accent: var(--v5-warning); }
 .team-bento__card:focus-visible, .team-tool:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
 .team-bento__head { display: flex; align-items: center; justify-content: space-between; }
 .team-bento__chev { color: var(--v5-ink-4); }
@@ -732,15 +863,16 @@ useAutoRecovery({
 .team-bento__split > view { height: 8px; min-width: 0; border-radius: 999px; background: var(--ui-device-ink); }
 .team-bento__split > view:last-child { background: color-mix(in srgb, var(--ui-device-ink) 35%, transparent); }
 .team-bento__pool { display: grid; grid-template-columns: minmax(0, 1fr) 92px; align-items: end; gap: var(--v5-space-3); margin-top: auto; }
-.team-bento__ring { display: grid; place-items: center; width: 92px; height: 92px; border-radius: 999px; background: conic-gradient(var(--v5-nex) calc(var(--nx-viz-ring) * 1%), var(--v5-surface-3) 0); }
+.team-bento__ring { display: grid; place-items: center; width: 92px; height: 92px; border-radius: 999px; background: conic-gradient(var(--v5-warning) calc(var(--nx-viz-ring) * 1%), var(--v5-surface-3) 0); }
 /* Round arc ends, as on the pool page. */
 @supports (width: calc(sin(1deg) * 1px)) {
-  .team-bento__ring--capped { background: radial-gradient(circle at calc(50% + sin(calc(var(--nx-viz-ring) * 3.6deg)) * 42px) calc(50% - cos(calc(var(--nx-viz-ring) * 3.6deg)) * 42px), var(--v5-nex) 3.5px, transparent 4px), radial-gradient(circle at 50% 4px, var(--v5-nex) 3.5px, transparent 4px), conic-gradient(var(--v5-nex) calc(var(--nx-viz-ring) * 1%), var(--v5-surface-3) 0); }
+  .team-bento__ring--capped { background: radial-gradient(circle at calc(50% + sin(calc(var(--nx-viz-ring) * 3.6deg)) * 42px) calc(50% - cos(calc(var(--nx-viz-ring) * 3.6deg)) * 42px), var(--v5-warning) 3.5px, transparent 4px), radial-gradient(circle at 50% 4px, var(--v5-warning) 3.5px, transparent 4px), conic-gradient(var(--v5-warning) calc(var(--nx-viz-ring) * 1%), var(--v5-surface-3) 0); }
 }
 .team-bento__ring > view { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 76px; height: 76px; padding: 0 var(--v5-space-1); box-sizing: border-box; border-radius: 999px; background: var(--v5-surface); text-align: center; }
-.team-bento__ring-value { font: 600 15px/18px var(--font-metric); color: var(--v5-nex-ink); font-variant-numeric: tabular-nums; overflow-wrap: break-word; }
+/* The 68px hole fits "100.00%" only at the list-title size; a figure never breaks mid-number. */
+.team-bento__ring-value { font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-metric); color: var(--v5-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* "Unlocks at V2" is words, not a figure: text face at 12px so a long word (ru «откроется») fits the 68px hole whole. */
-.team-bento__ring-value--text { font: 600 12px/16px var(--font-v5); }
+.team-bento__ring-value--text { font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .team-bento__ring-label { font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); }
 .team-bento__pool .team-estimate { align-items: flex-start; gap: 2px; }
 /* More tools: four glass icon buttons in one row. */

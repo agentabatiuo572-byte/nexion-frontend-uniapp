@@ -202,7 +202,9 @@
       <view class="dly-sec">
         <view class="dly-sh"><text class="dly-sh__h">{{ t.daily.recent }}</text></view>
         <view class="dly-hs">
-          <view v-if="remoteApiEnabled && summaryForDisplay == null" class="dly-hs__msg">
+          <!-- A refused ledger read is a result in place with its next step (R4): the line, then 联系客服 ›. -->
+          <view v-if="remoteApiEnabled && summaryForDisplay == null && bills.summaryDenied" class="dly-denied" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text class="dly-denied__text">{{ t.rewards.readDenied }}</text><NxButton class="dly-denied__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view>
+          <view v-else-if="remoteApiEnabled && summaryForDisplay == null" class="dly-hs__msg">
             <text>{{ bills.summaryStatus === 'error' ? '—' : t.home.quickFactsLoading }}</text>
 
           </view>
@@ -233,7 +235,14 @@
             <text v-if="countdownParts.after">{{ countdownParts.after }}</text>
           </view>
         </view>
-        <view v-else-if="!checkInStateConfirmed" class="dly-cta dly-cta--sync" role="status"><text>{{ t.daily.checkInUnconfirmed }}</text></view>
+        <!-- Refused read: the result and its next step as the tray's own reason line, a short status in the capsule under it
+             (04 §4.0 悬浮托盘, 03 §3.1 底部操作栏, R4). -->
+        <template v-else-if="!checkInStateConfirmed && faucet.remoteReadDenial">
+          <view class="nx-tray-note dly-note" role="status"><text>{{ checkInUnavailableText }}</text><NxButton class="dly-note__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view>
+          <view class="nx-tray-status"><text>{{ t.daily.checkInUnavailable }}</text></view>
+        </template>
+        <!-- State not confirmed yet: one short status capsule while the read recovers on its own (04 §4.0 状态胶囊, 03 §3.5.2). -->
+        <view v-else-if="!checkInStateConfirmed" class="nx-tray-status" role="status"><text>{{ t.daily.checkInUnconfirmed }}</text></view>
         <view v-else class="dly-cta active:opacity-90" role="button" tabindex="0" :aria-busy="checkInSubmitting ? 'true' : 'false'" :aria-disabled="lastSignedToday || remoteRefreshing || checkInSubmitting || !checkInStateConfirmed ? 'true' : 'false'" @click="handleCheckIn" @keydown.enter.prevent="handleCheckIn" @keydown.space.prevent="handleCheckIn">
           <view class="dly-cta__sheen" aria-hidden="true" />
           <view v-if="checkInSubmitting" class="dly-cta__spin" aria-hidden="true" />
@@ -252,6 +261,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useSlotActionSheet } from "@/store/slot-action-sheet";
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
 import { navTo } from "@/lib/route";
+import NxButton from "@/components/ui/nx-button.vue";
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
@@ -324,14 +334,7 @@ const app = useApp();
 const locale = useLocaleStore();
 const auth = useAuth();
 // Presentation never authorizes check-in, milestone claims or saver commands.
-const dailyHasRead = ref(faucet.remoteReadState === 'ready');
-watch(() => faucet.remoteReadState, state => {
-  if (state === 'ready') dailyHasRead.value = true;
-  else if (state === 'idle' || state === 'error') dailyHasRead.value = false;
-}, { flush: 'sync' });
-watch(() => [app.accountKey, app.accountBindingEpoch, locale.code], () => { dailyHasRead.value = false; }, { flush: 'sync' });
-watch(() => apiRuntimeConfig?.environment, () => { dailyHasRead.value = false; }, { flush: 'sync' });
-const dailyFactsVisible = computed(() => !remoteApiEnabled || (!summaryEnvironmentInvalidated.value && dailyHasRead.value));
+const dailyFactsVisible = computed(() => !remoteApiEnabled || faucet.remoteHasSnapshot);
 const remoteSessionReady = computed(() => accountSessionReady({
   remote: remoteApiEnabled, authenticated: auth.isAuthenticated,
   accountId: auth.accountId, appAccountKey: app.accountKey,
@@ -349,7 +352,7 @@ watch(() => apiRuntimeConfig?.environment, () => { summaryEnvironmentInvalidated
 watch([() => bills.summary, () => bills.summaryStatus], () => {
   if (bills.summaryStatus === 'ready' && bills.summary) summaryReadScope.value = summaryScope.value;
 }, { immediate: true, flush: 'sync' });
-const summaryForDisplay = computed(() => !summaryEnvironmentInvalidated.value && bills.summaryStatus !== 'error' && summaryReadScope.value === summaryScope.value ? bills.summary : null);
+const summaryForDisplay = computed(() => !summaryEnvironmentInvalidated.value && summaryReadScope.value === summaryScope.value ? bills.summaryForDisplay : null);
 
 async function refreshBalance(coalesce = true) {
   if (remoteApiEnabled && remoteSessionReady.value && pageActive) await (coalesce ? app.ensureRemoteFleet() : app.refreshRemoteFleet()).catch(() => false);
@@ -397,17 +400,27 @@ const remoteInitialLoading = ref(remoteApiEnabled);
 // 冷会话围栏复用 lib/binary-session-ready,不另造第二套。
 const checkInStateConfirmed = computed(() => !remoteApiEnabled
   || (remoteSessionReady.value && faucet.remoteReadState === 'ready' && !remoteRefreshError.value));
+const checkInUnavailableText = computed(() => faucet.remoteReadDenial
+  ? geoPolicyUserMessage(faucet.remoteReadDenial, t.value.geoPolicy) || t.value.rewards.readDenied
+  : t.value.daily.checkInUnconfirmed);
 let dailyRefreshRequest = 0;
-useAutoRecovery({ failed: () => remoteApiEnabled && bills.summaryStatus === "error", retry: () => refreshLedger(true) });
+useAutoRecovery({ failed: () => remoteApiEnabled && bills.summaryStatus === "error" && !bills.summaryDenied, retry: () => refreshLedger(true), retryNotBefore: bills.summaryRetryNotBefore });
 useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && app.remoteFleetStatus === "error", retry: () => refreshBalance(false) });
-useAutoRecovery({ failed: () => remoteApiEnabled && !remoteRefreshing.value && (remoteRefreshError.value || faucet.remoteReadState === "error"), retry: refreshDaily });
-async function refreshDaily() {
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !remoteRefreshing.value && faucet.remoteReadState === "error" && faucet.remoteReadRetryable,
+  denied: () => !!faucet.remoteReadDenial,
+  retry: () => refreshDaily(false),
+  retryOnPullOrReconnect: () => refreshDaily(true),
+  retryNotBefore: faucet.retryNotBefore,
+});
+async function refreshDaily(allowDenied = false) {
   if (!remoteApiEnabled || !remoteSessionReady.value || !pageActive || remoteRefreshing.value) return;
+  if (faucet.remoteReadDenial && !allowDenied) return;
   const request = ++dailyRefreshRequest;
   remoteRefreshing.value = true;
   remoteRefreshError.value = false;
   try {
-    const ok = await faucet.ensureRemote();
+    const ok = await (allowDenied ? faucet.recoverDeniedRead() : faucet.ensureRemote());
     if (request === dailyRefreshRequest && !ok) remoteRefreshError.value = true;
   } catch {
     if (request === dailyRefreshRequest) remoteRefreshError.value = true;
@@ -418,7 +431,7 @@ async function refreshDaily() {
     }
   }
 }
-function readDailyPage() {
+function readDailyPage(allowDenied = false) {
   if (!remoteApiEnabled || !pageActive) return;
   const runtime = captureRuntimeRevision();
   const scope = {accountKey: app.accountKey, accountBindingEpoch: app.accountBindingEpoch, runtime};
@@ -426,22 +439,27 @@ function readDailyPage() {
     ? JSON.stringify([scope.accountKey, scope.accountBindingEpoch, runtime.runId, runtime.epoch]) : null;
   if (dailyPageScope !== scopeKey) {
     dailyPageScope = scopeKey;
-    dailyRefreshRequest += 1;
-    remoteRefreshing.value = false;
-    remoteRefreshError.value = false;
-    remoteInitialLoading.value = true;
+    if (!faucet.remoteReadDenial || allowDenied) {
+      dailyRefreshRequest += 1;
+      remoteRefreshing.value = false;
+      remoteRefreshError.value = false;
+      remoteInitialLoading.value = true;
+    }
     readCoalescer = createScopedReadCoalescer();
   }
   if (scopeKey === null) return;
-  void readCoalescer.run(scope, () => Promise.all([refreshDaily(), refreshLedger(), refreshBalance()]).then(() => undefined));
+  if (allowDenied && faucet.remoteReadDenial) void refreshDaily(true);
+  void readCoalescer.run(scope, () => Promise.all([
+    faucet.remoteReadDenial ? undefined : refreshDaily(), refreshLedger(), refreshBalance(),
+  ]).then(() => undefined));
 }
-watch(() => [app.accountKey, app.accountBindingEpoch] as const, readDailyPage);
-watch(remoteSessionReady, readDailyPage, { immediate: true, flush: 'post' });
+watch(() => [app.accountKey, app.accountBindingEpoch] as const, () => readDailyPage());
+watch(remoteSessionReady, () => readDailyPage(), { immediate: true, flush: 'post' });
 watch(() => locale.code, () => { void nextTick(readDailyPage); });
 // Catalog preparation publishes before the remaining account-scoped stores bind.
 const unsubscribeDailyRuntime = subscribeRuntimeRevision(() => { void nextTick(readDailyPage); });
 onHide(() => { pageActive = false; pageVisit += 1; });
-onShow(() => { pageActive = true; readDailyPage(); });
+onShow(() => { pageActive = true; readDailyPage(true); });
 onUnmounted(() => { pageActive = false; dailyRefreshRequest += 1; unsubscribeDailyRuntime(); });
 
 // Per-second tick for the countdown.
@@ -452,7 +470,7 @@ function startTick() {
   if (timer) return;
   timer = setInterval(() => {
     tick.value += 1;
-    if (remoteApiEnabled && faucet.remoteNextResetAt > 0
+    if (remoteApiEnabled && !faucet.remoteReadDenial && faucet.remoteNextResetAt > 0
         && Date.now() >= faucet.remoteNextResetAt && tick.value % 30 === 0 && !remoteRefreshing.value) {
       void refreshDaily();
     }
@@ -1096,8 +1114,12 @@ watch(() => [app.accountKey, app.accountBindingEpoch], clearCheckInSuccess);
 .dly-cta svg { flex: none; }
 .dly-cta__sheen { position: absolute; top: 0; bottom: 0; left: 0; width: 60px; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .28), transparent); transform: translateX(-120%) skewX(-18deg); animation: dly-sheen 1200ms ease-out 900ms 1 both; pointer-events: none; }
 .dly-cta__spin { flex: none; width: 18px; height: 18px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: dly-spin 800ms linear infinite; }
-.dly-cta--sync { background: none; color: var(--v5-ink); }
-.dly-cta--sync svg { color: var(--v5-warning-ink); }
+.dly-denied { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 16px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.dly-denied > .nx-retained__icon { flex: none; }
+.dly-denied__text { flex: 1; min-width: 0; color: var(--v5-ink); }
+.dly-denied__support { flex: none; }
+.dly-bar .dly-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 4px; }
+.dly-note__support { flex: none; }
 .dly-done { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 18px 0 8px; box-sizing: border-box; border-radius: 999px; }
 .dly-done__ok { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: color-mix(in srgb, var(--v5-success-ink) 16%, transparent); color: var(--v5-success-ink); }
 .dly-done__t { flex: 1; min-width: 0; font: 500 15px/20px var(--font-v5); color: var(--v5-ink); }

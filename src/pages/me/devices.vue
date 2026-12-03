@@ -27,7 +27,6 @@
         class="mx-4"
         kind="recoverable-error" page
         :title="t.empty.errorTitle"
-        :desc="t.empty.errorDesc"
         :cta-label="t.ui.reload"
         emphasis
         @cta="retryInventory"
@@ -71,6 +70,8 @@
       <view v-if="inventoryReady" class="mx-4">
         <!-- 空库存:《06》no-owned-asset 插画 + 引导(只在库存读完后出现,加载中不冒充空态)。
              「去商店」主按钮常驻底部固定栏,这里不再给第二个同义 CTA。 -->
+        <!-- A refused trial state read (R4, review T04): the result where the trial row would be, above the list. -->
+        <TrialStateDenied v-if="trialStateReadDenial" style="margin-top: 12px" :cause="trialStateReadDenial" />
         <EmptyState v-if="inventoryEmpty" kind="no-owned-asset" compact :title="t.empty.devicesTitle" :desc="t.empty.devicesDesc" />
         <!-- Trial and activated devices share one list; the count describes rows, not capacity. -->
         <view v-if="activeDevices.length > 0 || trialListed" class="device-inventory-section" data-inventory-section="devices">
@@ -100,8 +101,9 @@
               @tradein="handleTradein(d)"
             >
               <!-- Board S6: the waiting pair as a warning strip; name and instance number never split. -->
-              <template v-if="d.replacement" #replacement-status>
-                <view class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><template v-for="(part, i) in slotCopyParts(replacementCopy.oldWaiting, pairSides(d.replacement))" :key="i"><view v-if="part.key" class="device-replacement-name"><text class="device-replacement-name__text">{{ part.text }}</text><NxCodeValue v-if="part.code" class="device-replacement-code" :value="part.code" :label="part.text" :copyable="false" /></view><text v-else>{{ part.text }}</text></template></view></view>
+              <template v-if="d.replacement || replacementConfirming(d)" #replacement-status>
+                <view v-if="replacementConfirming(d)" class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><text>{{ replacementCopy.confirming }}</text></view></view>
+                <view v-else-if="d.replacement" class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><template v-for="(part, i) in slotCopyParts(replacementCopy.oldWaiting, pairSides(d.replacement))" :key="i"><view v-if="part.key" class="device-replacement-name"><text class="device-replacement-name__text">{{ part.text }}</text><NxCodeValue v-if="part.code" class="device-replacement-code" :value="part.code" :label="part.text" :copyable="false" /></view><text v-else>{{ part.text }}</text></template></view></view>
               </template>
             </DeviceInventoryRow>
           </view>
@@ -133,16 +135,17 @@
               @toggle="handleActivate(d)"
               @tradein="handleTradein(d)"
             >
-              <template v-if="d.replacement" #replacement-status>
-                <view class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><template v-for="(part, i) in slotCopyParts(replacementCopy.newWaiting, pairSides(d.replacement))" :key="i"><view v-if="part.key" class="device-replacement-name"><text class="device-replacement-name__text">{{ part.text }}</text><NxCodeValue v-if="part.code" class="device-replacement-code" :value="part.code" :label="part.text" :copyable="false" /></view><text v-else>{{ part.text }}</text></template></view></view>
+              <template v-if="d.replacement || replacementConfirming(d)" #replacement-status>
+                <view v-if="replacementConfirming(d)" class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><text>{{ replacementCopy.confirming }}</text></view></view>
+                <view v-else-if="d.replacement" class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><template v-for="(part, i) in slotCopyParts(replacementCopy.newWaiting, pairSides(d.replacement))" :key="i"><view v-if="part.key" class="device-replacement-name"><text class="device-replacement-name__text">{{ part.text }}</text><NxCodeValue v-if="part.code" class="device-replacement-code" :value="part.code" :label="part.text" :copyable="false" /></view><text v-else>{{ part.text }}</text></template></view></view>
               </template>
               <!-- Undoing is a reverse action (03 §3.1): plain ink-3 text, no container. With no candidate the entry stays,
                    greyed, and the reason with its way out sits on the line below (board S9). -->
               <template v-if="d.replacement || canStartSlotReplacement(d)" #inventory-action>
-                <view v-if="d.replacement" class="device-replacement-undo nx-reverse-action" role="button" :tabindex="replacementBusy ? -1 : 0" :aria-disabled="replacementBusy"
+                <view v-if="d.replacement" class="device-replacement-undo nx-reverse-action" role="button" :tabindex="replacementBusy || replacementHeld(d, 'cancel-replacement') ? -1 : 0" :aria-disabled="replacementBusy || replacementHeld(d, 'cancel-replacement')"
                   @click="cancelSlotReplacement(d)" @keydown.enter.prevent="cancelSlotReplacement(d)" @keydown.space.prevent="cancelSlotReplacement(d)"><text>{{ replacementCopy.cancel }}</text></view>
                 <NxButton v-else size="small" variant="brand" :label="replacementCopy.replace"
-                  :disabled="replacementBusy || !replacementCandidates.length" :aria-describedby="replacementCandidates.length ? undefined : `device-replacement-reason-${d.id}`" @click="openSlotReplacement(d)" />
+                  :disabled="replacementBusy || replacementHeld(d, 'replace') || !replacementCandidates.length" :aria-describedby="replacementCandidates.length ? undefined : `device-replacement-reason-${d.id}`" @click="openSlotReplacement(d)" />
               </template>
               <template v-if="!d.replacement && canStartSlotReplacement(d) && !replacementCandidates.length" #inventory-action-note>
                 <text :id="`device-replacement-reason-${d.id}`" class="device-replacement-reason"><template v-for="(part, i) in slotCopyParts(canDeactivateActive ? replacementCopy.noCandidateReason : replacementCopy.noCandidateLine)" :key="i"><svg v-if="part.key" class="device-replacement-reason__more" role="img" :aria-label="t.myDevices.inventoryMoreActions" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg><text v-else>{{ part.text }}</text></template></text>
@@ -301,7 +304,8 @@ import DeviceArt from "@/components/device-art.vue";
 import EmptyState from "@/components/empty-state.vue";
 import DeviceDeactivateSheet from "@/components/me/device-deactivate-sheet.vue";
 import TrialDeviceRow from "@/components/trial-device-row.vue";
-import { useTrialPresentation } from "@/composables/use-trial-presentation";
+import TrialStateDenied from "@/components/trial/trial-state-denied.vue";
+import { useTrialPresentation, useTrialStatePermissionRecovery } from "@/composables/use-trial-presentation";
 import { useTrialPurchaseConfirmation } from "@/composables/use-trial-credit-option";
 import { trialExternalPaymentActive } from "@/store/purchase-payment";
 import { useDeviceDeactivation } from "@/composables/use-device-deactivation";
@@ -323,9 +327,9 @@ import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import { useTrialCheckout } from "@/store/trial-checkout";
 import type { Device } from "@/store/types";
-import { confirm as uiConfirm, toast } from "@/store/ui";
+import { confirm as uiConfirm, toast, useUI } from "@/store/ui";
 import { apiRuntimeConfig, deviceE3Api, remoteApiEnabled } from "@/api/runtime";
-import type { CanonicalTradeinConfig, PendingDeviceReplacement } from "@/api/device-e3-api";
+import type { CanonicalTradeinConfig, DeviceReplacementRequest, DeviceReplacementResult, PendingDeviceReplacement } from "@/api/device-e3-api";
 import { isApiRefusal } from "@/api/errors";
 import { acquireDeviceCommandKey, finishDeviceCommand } from "@/lib/device-command-key";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
@@ -340,11 +344,32 @@ const replacementCopy = useDeviceSlotReplacementCopy();
 const visibility = useDataVisibility();
 const replacementDevice = ref<Device | null>(null);
 const replacementBusy = ref(false);
+type ReplacementReadback = {
+  accountKey: string;
+  scope: ReturnType<typeof captureAccountScope>;
+  operation: "cancel-replacement" | "replace";
+  pairKey: string;
+  payload: DeviceReplacementRequest;
+};
+const replacementReadback = shallowRef<ReplacementReadback | null>(null);
+const replacementOutcomePending = computed(() => replacementReadback.value !== null);
+// BUG-745 item 1: while a replace or undo has no known outcome, both rows of that pair say so (03 §3.5.2), and only the
+// same command stays available; other replace and undo entries dim (03 §3.1 临时互斥).
+function replacementConfirming(device: Device) {
+  const payload = replacementReadback.value?.payload;
+  return !!payload && (String(payload.oldDeviceId) === device.id || String(payload.newDeviceId) === device.id);
+}
+function replacementHeld(device: Device, operation: ReplacementReadback["operation"]) {
+  const command = replacementReadback.value;
+  if (!command) return false;
+  return command.operation !== operation || (operation === "replace" ? String(command.payload.newDeviceId) !== device.id : !replacementConfirming(device));
+}
 // The decision runSlotReplacement waits for: the sheet's confirm step (replace) or the undo dialog (cancel).
 const replacementDecision = ref<{ cancel: boolean; oldDevice: Device; newDevice: Device } | null>(null);
 const replacementSubmitting = ref(false);
 let resolveReplacementDecision: ((accepted: boolean) => void) | null = null;
 let replacementPageEpoch = 0;
+let replacementToastId: string | undefined;
 function askReplacementDecision(cancel: boolean, oldDevice: Device, newDevice: Device) {
   resolveReplacementDecision?.(false);
   replacementDecision.value = { cancel, oldDevice, newDevice };
@@ -362,15 +387,23 @@ function closeReplacementSheet() {
   settleReplacementDecision(false);
   replacementDevice.value = null;
 }
+function closeReplacementToast() {
+  if (replacementToastId) useUI().dismissToast(replacementToastId);
+  replacementToastId = undefined;
+}
 function closeReplacementDialogs() {
   replacementPageEpoch += 1;
+  closeReplacementToast();
   replacementDevice.value = null;
   const resolve = resolveReplacementDecision;
   resolveReplacementDecision = null;
   replacementDecision.value = null;
   resolve?.(false);
 }
-watch([() => app.accountKey, () => app.accountBindingEpoch], closeReplacementDialogs);
+watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
+  replacementReadback.value = null;
+  closeReplacementDialogs();
+}, { flush: "sync" });
 const session = useSession();
 const nativePhoneAvailable = hasNativePhoneRuntime();
 const phoneActivationGuidance = computed(() => resolvePhoneActivationGuidance(nativePhoneAvailable, t.value.myDevices));
@@ -384,6 +417,7 @@ const entrySeen = useMeEntrySeen();
 async function readShownInventory(load: () => Promise<boolean>) {
   const read = inventoryRead.capture("inventory");
   if (!await load()) return;
+  reconcileReplacement();
   await nextTick();
   if (!read.current() || !app.remoteFleetHasSnapshot) return;
   const ids = app.visibleDevices.filter(isShownInventoryDevice).map(device => device.id);
@@ -408,6 +442,8 @@ onUnmounted(() => { inventoryPageVisible.value = false; });
 const trialPurchaseConfirmation = useTrialPurchaseConfirmation();
 const trialConfirming = computed(() => !!trial.pendingCancel || trialPurchaseConfirmation.value);
 const trialPresentation = useTrialPresentation(undefined, { retainWhileConfirming: () => trialConfirming.value });
+const trialStateReadDenial = useTrialStatePermissionRecovery(() => inventoryPageVisible.value);
+defineExpose({ trialStateReadDenial, replacementOutcomePending });
 const trialCopy = useTrialFleetCopy();
 const cancelTrialBusy = ref(false);
 const trialCancelConflict = shallowRef<ReturnType<typeof useFreeTrial>["displayState"]>(null);
@@ -423,7 +459,7 @@ const trialCancelLocked = computed(() => {
     || state === trialCancelConflict.value;
 });
 watch(() => trial.displayState, state => {
-  if (state && state !== trialCancelConflict.value) trialCancelConflict.value = null;
+  if (trial.stateReadDenied || state && state !== trialCancelConflict.value) trialCancelConflict.value = null;
 });
 const quoteInfoDeviceId = ref<string | null>(null);
 watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
@@ -447,16 +483,23 @@ async function retryInventory() {
 useAutoRecovery({
   failed: () => remoteApiEnabled && app.remoteFleetStatus !== "loading"
     && productCatalogState.status !== "loading" && (app.remoteFleetStatus === "error"
-      || app.remoteAssignmentStatus === "error"
+      || (replacementOutcomePending.value && app.remoteWalletAccess.status !== "denied")
+      || (app.remoteAssignmentStatus === "error" && !app.remoteAssignmentDenied)
       || (app.remoteFleetHasSnapshot && !app.remoteAssignmentHasSnapshot && app.remoteAssignmentStatus === "idle")
       || (apiRuntimeConfig.environment === "dev" && productCatalogState.status === "error")),
   retry: refreshInventory,
+  retryNotBefore: () => replacementOutcomePending.value || app.remoteFleetStatus === "error"
+    ? app.fleetRetryNotBefore() : app.assignmentRetryNotBefore(),
   retryOnPullOrReconnect: () => refreshInventory(true),
+  repeatMs: 30_000,
+  repeatWhile: () => replacementOutcomePending.value && app.remoteWalletAccess.status !== "denied",
+  quiet: () => replacementOutcomePending.value && app.remoteFleetHasSnapshot && app.remoteFleetStatus !== "error",
 });
 useAutoRecovery({
   active: () => !trialClaimSheet.open && !trialConfirming.value,
-  failed: () => remoteApiEnabled && trial.lastReadFailed && !trial.authorityResultUnknown,
+  failed: () => remoteApiEnabled && trial.lastReadFailed && !trial.stateReadDenied && !trial.authorityResultUnknown,
   retry: () => trial.refreshRemote(),
+  retryNotBefore: trial.stateRetryNotBefore,
   repeatMs: 30_000,
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
@@ -621,7 +664,7 @@ onLoad(async options => {
   if (device) await handleDeactivate(device);
 });
 
-const { tradeinStrip: readTradeinStrip, handleTradein, tradeinQuote, refreshRemoteTradeinQuote } = useTradeinStrip();
+const { tradeinStrip: readTradeinStrip, handleTradein, tradeinQuote } = useTradeinStrip(() => inventoryPageVisible.value);
 const ladderConfig = ref<Pick<CanonicalTradeinConfig, "creditRatesPct" | "outputRatioCutsPct"> | null>(null);
 const ladderConfigFailed = ref(false);
 let ladderConfigGeneration = 0;
@@ -653,17 +696,9 @@ onUnmounted(() => { ladderConfigGeneration += 1; });
 useAutoRecovery({
   active: () => openedTradeinInfo() !== null,
   failed: () => {
-    const id = openedTradeinInfo();
-    return id !== null && (ladderConfigFailed.value || tradeinQuote(id) === null);
+    return openedTradeinInfo() !== null && ladderConfigFailed.value;
   },
-  retry: async () => {
-    const id = openedTradeinInfo();
-    if (id === null) return;
-    await Promise.all([
-      ladderConfigFailed.value ? loadLadderConfig(true) : undefined,
-      tradeinQuote(id) === null ? refreshRemoteTradeinQuote(Number(id)) : undefined,
-    ]);
-  },
+  retry: () => loadLadderConfig(true),
   repeatMs: 30_000,
 });
 
@@ -679,6 +714,8 @@ function tradeinStrip(device: Device) {
 
 function openSlotReplacement(device: Device) {
   if (replacementBusy.value || device.kind === "phone" || device.replacement) return;
+  const unresolved = replacementReadback.value;
+  if (unresolved && (unresolved.operation !== "replace" || String(unresolved.payload.newDeviceId) !== device.id)) return;
   if (!replacementCandidates.value.length) {
     toast.info(replacementCopy.value.noCandidate);
     return;
@@ -712,66 +749,106 @@ function isSlotReplacementRefusal(error: unknown): boolean {
       "IDEMPOTENCY_KEY_REQUIRED", "IDEMPOTENCY_KEY_INVALID");
 }
 
+function finishReplacement(command: ReplacementReadback) {
+  try {
+    finishDeviceCommand(command.accountKey, command.operation, command.pairKey, command.payload.oldExpectedVersion);
+  } catch {
+    // A local storage failure cannot change a confirmed server result.
+  }
+}
+function showReplacementResult(status: DeviceReplacementResult["status"]) {
+  if (!inventoryPageVisible.value) return;
+  closeReplacementToast();
+  if (status === "PENDING") replacementToastId = toast.info(replacementCopy.value.pending);
+  if (status === "COMPLETED") replacementToastId = toast.success(replacementCopy.value.completed);
+  if (status === "CANCELLED") replacementToastId = toast.success(replacementCopy.value.cancelled);
+}
+function reconcileReplacement() {
+  const command = replacementReadback.value;
+  if (!command || !isCurrentAccountScope(command.scope) || app.remoteFleetStatus !== "ready") return;
+  const { oldDeviceId, newDeviceId, oldExpectedVersion } = command.payload;
+  const latestNew = app.devices.find(device => device.id === String(newDeviceId));
+  const latestOld = app.devices.find(device => device.id === String(oldDeviceId));
+  const pair = latestNew?.replacement ?? latestOld?.replacement;
+  let status: DeviceReplacementResult["status"] | undefined;
+  if (command.operation === "replace") {
+    if (pair?.oldDeviceId === oldDeviceId && pair.newDeviceId === newDeviceId) status = "PENDING";
+    else if (latestNew && latestOld && latestNew.activatedAt !== null && latestOld.activatedAt === null
+      && !latestOld.activationUnconfirmed) status = "COMPLETED";
+  } else if (latestNew && latestOld && latestNew.activatedAt === null && !latestNew.replacement
+      && latestOld.activatedAt !== null && !latestOld.pendingDeactivate && !latestOld.replacement
+      && latestOld.rowVersion != null && latestOld.rowVersion > oldExpectedVersion) {
+    status = "CANCELLED";
+  }
+  if (!status) return;
+  replacementReadback.value = null;
+  finishReplacement(command);
+  showReplacementResult(status);
+}
+
 async function runSlotReplacement(oldDevice: Device, newDevice: Device, cancel: boolean) {
   if (replacementBusy.value) return;
+  const unresolved = replacementReadback.value;
+  const operation = cancel ? "cancel-replacement" : "replace";
+  const oldVersion = oldDevice.rowVersion;
+  const newVersion = newDevice.rowVersion;
+  const pairKey = [oldDevice.id, newDevice.id, newVersion].join(":");
+  // An explicit retry may reuse the original command while the readback is still inconclusive.
+  if (unresolved && (unresolved.operation !== operation || unresolved.pairKey !== pairKey
+      || unresolved.payload.oldExpectedVersion !== oldVersion)) return;
   const scope = captureAccountScope();
   const accountKey = app.accountKey;
   const pageEpoch = replacementPageEpoch;
   const currentPage = () => pageEpoch === replacementPageEpoch && isCurrentAccountScope(scope);
-  const closeDecision = () => {
-    replacementSubmitting.value = false;
-    if (!currentPage()) return;
-    replacementDecision.value = null;
-    if (!cancel) replacementDevice.value = null;
-  };
   replacementBusy.value = true;
+  let refresh = false;
   try {
     const accepted = await askReplacementDecision(cancel, oldDevice, newDevice);
-    if (!accepted || !currentPage()) return;
+    if (!accepted || !currentPage() || unresolved !== replacementReadback.value) return;
     replacementSubmitting.value = true;
-    const oldVersion = oldDevice.rowVersion;
-    const newVersion = newDevice.rowVersion;
     if (oldVersion == null || newVersion == null) {
       toast.warn(replacementCopy.value.retry);
       return;
     }
-    const operation = cancel ? "cancel-replacement" : "replace";
-    const pairKey = `${oldDevice.id}:${newDevice.id}:${newVersion}`;
     const payload = { oldDeviceId: Number(oldDevice.id), newDeviceId: Number(newDevice.id),
       oldExpectedVersion: oldVersion, newExpectedVersion: newVersion };
-    let refused = false;
+    const command: ReplacementReadback = { accountKey, scope, operation, pairKey, payload };
+    let key: string;
     try {
-      const key = acquireDeviceCommandKey(accountKey, operation, pairKey, oldVersion);
-      if (cancel) await deviceE3Api.cancelDeviceReplacement(payload, key);
-      else await deviceE3Api.replaceDevice(payload, key);
-      finishDeviceCommand(accountKey, operation, pairKey, oldVersion);
-    } catch (error) {
-      refused = isSlotReplacementRefusal(error);
-      if (refused) finishDeviceCommand(accountKey, operation, pairKey, oldVersion);
-      // The command may have committed. Keep its key until a fresh read confirms the outcome.
-    }
-    closeDecision();
-    if (refused && currentPage()) toast.warn(replacementCopy.value.retry);
-    if (!isCurrentAccountScope(scope) || !await app.refreshRemoteFleet() || refused || !currentPage()) return;
-    const latestNew = app.visibleDevices.find(device => device.id === newDevice.id);
-    const latestOld = app.visibleDevices.find(device => device.id === oldDevice.id);
-    if (!latestNew || !latestOld) return;
-    const pair = latestNew.replacement;
-    if (!cancel && pair?.oldDeviceId === payload.oldDeviceId && pair.newDeviceId === payload.newDeviceId) {
-      toast.info(replacementCopy.value.pending);
-    } else if (!cancel && latestNew.activatedAt !== null && latestOld.activatedAt === null && !latestOld.activationUnconfirmed) {
-      toast.success(replacementCopy.value.completed);
-    } else if (cancel && latestNew.activatedAt === null && !latestNew.replacement
-      && latestOld.activatedAt !== null && !latestOld.pendingDeactivate && !latestOld.replacement
-      && latestOld.rowVersion != null && latestOld.rowVersion > oldVersion) {
-      toast.success(replacementCopy.value.cancelled);
-    } else {
+      key = acquireDeviceCommandKey(accountKey, operation, pairKey, oldVersion);
+    } catch {
+      toast.warn(replacementCopy.value.retry);
       return;
     }
-    finishDeviceCommand(accountKey, operation, pairKey, oldVersion);
+    refresh = true;
+    try {
+      const result = await (cancel
+        ? deviceE3Api.cancelDeviceReplacement(payload, key)
+        : deviceE3Api.replaceDevice(payload, key));
+      finishReplacement(command);
+      if (replacementReadback.value === unresolved) {
+        replacementReadback.value = null;
+        if (currentPage()) showReplacementResult(result.status);
+      }
+    } catch (error) {
+      if (isSlotReplacementRefusal(error)) {
+        finishReplacement(command);
+        if (replacementReadback.value === unresolved) {
+          replacementReadback.value = null;
+          if (currentPage()) toast.warn(replacementCopy.value.retry);
+        }
+      } else if (isCurrentAccountScope(scope) && replacementReadback.value === unresolved) {
+        replacementReadback.value = command;
+      }
+    }
   } finally {
-    closeDecision();
+    replacementSubmitting.value = false;
     replacementBusy.value = false;
+    if (currentPage()) {
+      replacementDecision.value = null;
+      if (!cancel) replacementDevice.value = null;
+    }
+    if (refresh && isCurrentAccountScope(scope) && await app.refreshRemoteFleet()) reconcileReplacement();
   }
 }
 

@@ -3,6 +3,7 @@ import { reactive } from "vue";
 import { eventsApi, remoteApiEnabled } from "@/api/runtime";
 import { normalizeAccountKey } from "./account-cloud";
 import { readAccountRow, writeAccountRow } from "./account-scoped-storage";
+import { isReadAuthorizationDenial, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 
 /**
@@ -47,6 +48,7 @@ export const useEventQuest = defineStore("eventQuest", () => {
   const claimedMap = reactive<Record<string, boolean>>({});
   const remoteAccountEpoch = createRemoteAccountEpoch(boundKey);
   let refreshGeneration = 0;
+  let retryAt = 0;
   for (const id of init.joined) joinedMap[id] = true;
   for (const id of init.claimed) claimedMap[id] = true;
 
@@ -57,17 +59,22 @@ export const useEventQuest = defineStore("eventQuest", () => {
 
   async function refreshRemote(request: RemoteAccountRequest = remoteAccountEpoch.snapshot()): Promise<boolean> {
     if (!remoteApiEnabled) return true;
+    if (Date.now() < retryAt) return false;
     const generation = ++refreshGeneration;
     try {
       const snapshot = await eventsApi.state();
       if (!remoteAccountEpoch.isCurrent(request) || generation !== refreshGeneration) return false;
-      clearRemoteFacts();
+      retryAt = 0; clearRemoteFacts();
       for (const event of snapshot.events) {
         if (["JOINED", "CLAIMABLE", "CLAIMED"].includes(event.userStatus)) joinedMap[event.eventCode] = true;
         if (event.userStatus === "CLAIMED") claimedMap[event.eventCode] = true;
       }
       return true;
-    } catch {
+    } catch (cause) {
+      if (remoteAccountEpoch.isCurrent(request) && generation === refreshGeneration) {
+        retryAt = readRateLimitDeadline(cause);
+        if (isReadAuthorizationDenial(cause)) clearRemoteFacts();
+      }
       return false;
     }
   }
@@ -112,7 +119,7 @@ export const useEventQuest = defineStore("eventQuest", () => {
   function bindAccount(rawAccountKey: string) {
     boundKey = normalizeAccountKey(rawAccountKey);
     remoteAccountEpoch.bind(boundKey);
-    clearRemoteFacts();
+    retryAt = 0; clearRemoteFacts();
     if (remoteApiEnabled) {
       void refreshRemote(remoteAccountEpoch.snapshot());
       return;

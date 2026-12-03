@@ -52,7 +52,7 @@
     </view>
     <PromotionTerms v-if="activity" :open="termsOpen" :title="localized(activity.title,locale.code)" :terms="ruleTerms" :rules="firstPurchaseTermsRules(activity.firstPurchaseCondition,locale.code)" :disclosures="promotionDisclosures(activity)" @close="termsOpen=false" />
     <!-- Keeps the last link clear of the page's bottom tray (04 §4.0): an invisible copy of the tray's rows. -->
-    <view v-if="singleActivityProduct" class="bundle-bar-space" aria-hidden="true"><text class="bundle-bar-space__cta bundle-bar-space__cta--wide">{{ commerceCopy(locale.code).singlePurchase }}</text></view>
+    <view v-if="single" class="bundle-bar-space" aria-hidden="true"><text class="bundle-bar-space__cta bundle-bar-space__cta--wide">{{ commerceCopy(locale.code).singlePurchase }}</text></view>
     <view v-if="footer" class="bundle-bar-space" aria-hidden="true">
       <text v-if="footer.note" class="bundle-bar-space__note">{{ footer.note }}</text>
       <template v-if="footer.signedIn">
@@ -77,7 +77,7 @@ import { bundleDiscountForCount } from '@/store/cart';
 import type { BundleDiscountSnapshot } from '@/api/bundle-discount-api';
 import { quoteBundleAmountUsdt } from '@/api/bundle-quote';
 import { asApiError } from '@/api/errors';
-import { hasVisiblePullRefresh } from '@/lib/active-page-refresh';
+import { hasVisiblePullRefresh, registerPageRecovery } from '@/lib/active-page-refresh';
 import { foregroundReadAllowed } from '@/lib/foreground-read';
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { computed,onBeforeUnmount,ref,watch } from 'vue';
@@ -96,6 +96,7 @@ import { isBundleHardwareAvailable } from '@/store/bundle-catalog-guard';
 import { usePromotionContext } from '@/composables/use-promotion-context';
 import { readAccountRow,writeAccountRow } from '@/store/account-scoped-storage';
 import { PROMOTION_CHECKOUT_TABLE,selectPromotionCheckoutRecord,type PromotionCheckoutRecord } from '@/lib/promotion-checkout-session';
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useUI } from '@/store/ui';
 import { productTaskLevelsText } from '@/lib/product-copy';
 import { checkoutQuoteBlockCopy,localized,displayDeadline,rewardSummary } from '@/lib/promotion-display';
@@ -108,7 +109,8 @@ import PromotionTerms from './promotion-terms.vue';
 const props=defineProps<{activityId:string;initialItems:EntryItem[];policy:BundleDiscountSnapshot|null}>();
 const app=useApp(),locale=useLocaleStore(),t=useT(),phase=useProductPhase();
 const scopeId=ref(props.activityId),selection=ref<EntryItem[]>([]),termsOpen=ref(false);
-const {activity,status:contextStatus,available,refresh:refreshContext}=usePromotionContext(scopeId,true);
+const {activity,status:contextStatus,available,refresh:refreshContext,denial:contextDenial,recoverDenied:recoverContext,retryNotBefore:contextRetryNotBefore}=usePromotionContext(scopeId,true);
+watch(contextDenial, denial => { if (denial) termsOpen.value = false; });
 const quote=ref<Quote|null>(null),quoteStatus=ref<'idle'|'loading'|'ready'|'error'>('idle');
 const quoteBlock=ref<CheckoutQuoteBlock|null>(null);
 const quoteExpired=ref(false),quoteIneligible=ref(false);
@@ -126,7 +128,9 @@ restore(props.initialItems);
 const catalogStatus=computed(()=>productCatalogState.status);
 const repeatWithoutPull = { repeatMs: 30_000, repeatWhile: () => !hasVisiblePullRefresh() };
 useAutoRecovery({ ...repeatWithoutPull, failed: () => catalogStatus.value === "error", retry: () => refreshProductCatalog(true) });
-useAutoRecovery({ ...repeatWithoutPull, failed: () => contextStatus.value === "error", retry: () => refreshContext() });
+useAutoRecovery({ ...repeatWithoutPull, failed: () => contextStatus.value === "error" && !contextDenial.value,
+  denied: () => !!contextDenial.value, retry: () => refreshContext(),
+  retryOnPullOrReconnect: recoverContext, retryNotBefore: contextRetryNotBefore });
 const catalog=computed(()=>productCatalogPresentation.value?.products??[]);
 const productFor=(id:string)=>catalog.value.find(product=>product.id===id);
 const levelsFor=(id:string)=>productTaskLevelsText(t.value,productFor(id)?.taskLevels??[]);
@@ -187,11 +191,16 @@ function rewardTotals(list:ExpectedReward[]){
     return {amount:type==='UVT'?formatGroupedAmount(value,'full'):formatGroupedAmount(value,2).replace(/\.00$/,''),unit:'\u00a0'+platformDisplayText(type),uvt:type==='UVT'};
   }),...devices];
 }
-const orderRewards=computed(()=>quote.value?rewardTotals(quote.value.expectedRewards):[]);
+function visibleQuote() {
+  const previous = quote.value ?? sourceQuote.value.quote;
+  return !sourceDenied() && previous && (!activity.value || previous.activityVersion === activity.value.version) ? previous : null;
+}
+const orderRewards=computed(()=>rewardTotals(visibleQuote()?.expectedRewards ?? []));
 function rewardsFor(productNo:string){
-  if(!quote.value)return [];
-  const lines=quote.value.items.filter(line=>line.productNo===productNo).map(line=>line.lineId);
-  return rewardTotals(quote.value.expectedRewards.filter(entry=>lines.includes(entry.lineId)));
+  const shown = visibleQuote();
+  if(!shown)return [];
+  const lines=shown.items.filter(line=>line.productNo===productNo).map(line=>line.lineId);
+  return rewardTotals(shown.expectedRewards.filter(entry=>lines.includes(entry.lineId)));
 }
 const quoteWarning = computed(() => {
   const current = quote.value;
@@ -267,12 +276,27 @@ const selectionBlock = computed(() => selection.value.map(item => selectedProduc
 const productsReady = computed(() => catalogStatus.value === 'ready' && !selectionBlock.value);
 const canReadQuote=computed(()=>visible.value&&foregroundReadAllowed()&&signedIn.value&&app.accountKey!=='default'
   &&validEntryItems(selection.value,2)&&productsReady.value&&(!scopeId.value||contextStatus.value==='ready'&&available.value));
-const canContinue=computed(()=>canReadQuote.value&&quoteStatus.value==='ready'&&quote.value?.eligibility==='ELIGIBLE'&&!termsMissing.value);
+const quoteInput = computed(() => ({ items: selection.value, activityId: scopeId.value || null, locale: locale.code }));
+const sourceQuote = computed(() => {
+  void app.accountBindingEpoch;
+  return promotionApi.quoteRead(quoteInput.value);
+});
+const sourceRetryAt = () => sourceQuote.value.retryNotBefore;
+const sourceDenied = () => sourceQuote.value.access.status === 'denied';
+watch(sourceDenied, denied => {
+  if (!denied) return;
+  quote.value = null;
+  termsOpen.value = false;
+  useUI().clearConfirmsBy(inventoryDialogOwner);
+});
+const canContinue=computed(()=>canReadQuote.value&&sourceQuote.value.access.status==='ready'&&quoteStatus.value==='ready'&&quote.value?.eligibility==='ELIGIBLE'&&!termsMissing.value);
 const canOpenDevices=computed(()=>visible.value&&signedIn.value&&!selectionBlock.value&&!activityProductsBlock.value&&quoteBlock.value==='capacity');
 useAutoRecovery({
   active:()=>visible.value,
-  failed:()=>canReadQuote.value&&(quoteStatus.value==='error'||quoteBlock.value==='unavailable'),
+  failed:()=>canReadQuote.value&&!sourceDenied()&&(quoteStatus.value==='error'||quoteBlock.value==='unavailable'),
   retry:()=>refreshQuote(),
+  retryNotBefore: sourceRetryAt,
+  eventRead: true,
   ...repeatWithoutPull,
 });
 function invalidate(preserveBlock=false){
@@ -303,36 +327,51 @@ function remove(productNo:string){selection.value=selection.value.filter(item=>i
 function changeQuantity(productNo:string,delta:number){const item=selection.value.find(entry=>entry.productNo===productNo);if(!item||item.quantity+delta<1||totalUnits.value+delta>100)return;selection.value=selection.value.map(entry=>entry.productNo===productNo?{...entry,quantity:entry.quantity+delta}:entry);}
 function clearScope(){invalidate();void navTo(promotionStoreHref());}
 function signIn(){void navTo('/pages/login/login?return='+encodeURIComponent(promotionBundleHref(scopeId.value,selection.value)));}
-async function refreshQuote(recheckCapacity=false){
+async function refreshQuote(recheckCapacity=false, recoverDenied=false){
   const block=quoteBlock.value;
-  if(block&&block!=='unavailable'&&!(recheckCapacity&&block==='capacity'))return;
-  if(!canReadQuote.value||quoteStatus.value==='loading')return;
+  if(block&&block!=='unavailable'&&!(recheckCapacity&&block==='capacity'))return false;
+  if(!canReadQuote.value||quoteStatus.value==='loading')return false;
+  const source = sourceQuote.value;
+  if (source.access.status === 'denied' && !recoverDenied || Date.now() < sourceRetryAt()) {
+    quoteStatus.value = 'error';
+    return false;
+  }
   const ticket=fence.next(),identity=`${app.accountKey}:${app.accountBindingEpoch}`,chosen=selection.value.map(item=>({...item}));
-  quote.value=null;quoteStatus.value='loading';
+  clearTimeout(expiryTimer);
+  quoteStatus.value='loading';
   try{
-    const result=await promotionApi.quote(chosen,scopeId.value||null);
-    if(!visible.value||!fence.current(ticket)||identity!==`${app.accountKey}:${app.accountBindingEpoch}`)return;
+    const result=await promotionApi.quote({...quoteInput.value, items: chosen}, recoverDenied);
+    if(!visible.value||!fence.current(ticket)||identity!==`${app.accountKey}:${app.accountBindingEpoch}`)return false;
     quoteBlock.value=null;
     const lifetime = Date.parse(result.expiresAt) - Date.parse(result.serverTime);
     if (!isEntryQuoteFresh(result.expiresAt, result.serverTime, 0)) {
       quoteExpired.value = true;
       quoteStatus.value = 'error';
-      return;
+      return true;
+    }
+    if (activity.value && result.activityVersion !== activity.value.version) {
+      quoteStatus.value = 'error';
+      return true;
     }
     quoteExpired.value=false;quoteReceivedAt=clockNow();quote.value=result;quoteStatus.value='ready';
     expiryTimer = setTimeout(expireQuote, lifetime);
   }catch(cause){
-    if(!visible.value||!fence.current(ticket)||identity!==`${app.accountKey}:${app.accountBindingEpoch}`)return;
+    if(!visible.value||!fence.current(ticket)||identity!==`${app.accountKey}:${app.accountBindingEpoch}`)return false;
+    if (!sourceQuote.value.quote) quote.value = null;
     quoteBlock.value=checkoutQuoteBlock(cause);
     quoteIneligible.value=asApiError(cause).message==='PROMOTION_NOT_ELIGIBLE_OR_UNAVAILABLE';
     quoteStatus.value=quoteBlock.value||quoteIneligible.value?'idle':'error';
   }
+  return true;
 }
 const footerNote = computed(() => {
   if (scopeId.value && contextStatus.value === 'ready' && !available.value)
     return localized(activity.value?.eligibilityMessage,locale.code) || t.value.promotion.disabled;
   if (selectionBlock.value) return selectionBlock.value;
   if (activityProductsBlock.value) return activityProductsBlock.value;
+  const access = sourceQuote.value.access;
+  if (access.status === 'denied') return geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
+  if (access.status === 'limited' || access.status === 'transient') return checkoutQuoteBlockCopy('unavailable', t.value);
   if (quoteIneligible.value || (quote.value && quote.value.eligibility !== 'ELIGIBLE')) return t.value.promotion.disabledNote;
   // Expired quotes are read again on their own (03 §3.5.2), so the note only says it is updating; the checkout keeps
   // its own quoteExpired copy.
@@ -355,8 +394,8 @@ const footer=computed(()=>!originalCheckout.value&&(singleActivityProduct.value|
   signedIn:signedIn.value,canContinue:originalCheckout.value||canOpenDevices.value||canContinue.value,
   continueLabel:originalCheckout.value?t.value.promotion.resume:canOpenDevices.value?t.value.myDevices.inventoryTitle:t.value.bundle.checkout,
   showTotal:selection.value.length>=2&&!originalCheckout.value,
-  total:!originalCheckout.value&&quote.value&&quoteStatus.value==='ready'?quote.value.amountUsdt:null,
-  saved:!originalCheckout.value&&quote.value&&quoteStatus.value==='ready'&&Number(quote.value.discountUsdt)>0?quote.value.discountUsdt:null,
+  total:!originalCheckout.value ? visibleQuote()?.amountUsdt ?? null : null,
+  saved:!originalCheckout.value&&Number(visibleQuote()?.discountUsdt)>0?visibleQuote()?.discountUsdt:null,
   devices:!originalCheckout.value&&canOpenDevices.value,
   continue:continueCheckout,signIn,
 });
@@ -367,6 +406,8 @@ function freshQuote(){return !!quote.value&&isEntryQuoteFresh(quote.value.expire
 function expireQuote(){
   invalidate();
   quoteExpired.value=true;
+  // The inventory confirmation asked about the expired quote: it closes with it (BUG-765/5); a new quote asks again.
+  useUI().clearConfirmsBy(inventoryDialogOwner);
 }
 async function continueCheckout(){
   if(resumesOriginalCheckout()){void navTo(promotionCheckoutHref(selection.value,scopeId.value));return;}
@@ -383,14 +424,25 @@ async function continueCheckout(){
 onHide(()=>{visible.value=false;capacityRecheckPending.value=false;invalidate(true);termsOpen.value=false;useUI().clearConfirmsBy(inventoryDialogOwner);});
 onShow(()=>{
   const recheckCapacity=!visible.value&&quoteBlock.value==='capacity';
+  const returning = !visible.value;
   visible.value=true;invalidate(recheckCapacity);originalRead.value++;
   if(recheckCapacity)capacityRecheckPending.value=true;
+  else if(returning && sourceDenied()) void refreshQuote(false, true);
 });
 watch(()=>capacityRecheckPending.value&&quoteBlock.value==='capacity'&&canReadQuote.value,ready=>{
   if(!ready)return;
   capacityRecheckPending.value=false;
   void refreshQuote(true);
 },{flush:'post'});
+watch(visible, (shown, _, onCleanup) => {
+  if (shown) onCleanup(registerPageRecovery({
+    failed: () => canReadQuote.value && sourceDenied(), pending: () => quoteStatus.value === 'loading',
+    retry: async () => { await refreshQuote(false, true); return !sourceDenied(); }, quiet: () => false,
+  }));
+}, { immediate: true });
+watch(foregroundReadAllowed, (allowed, previous) => {
+  if (allowed && !previous && visible.value && sourceDenied()) void refreshQuote(false, true);
+});
 onBeforeUnmount(()=>{visible.value=false;fence.invalidate();clearTimeout(expiryTimer);useUI().clearConfirmsBy(inventoryDialogOwner);});
 </script>
 <style src="./promotion.css"></style>

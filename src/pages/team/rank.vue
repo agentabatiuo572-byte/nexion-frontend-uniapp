@@ -137,7 +137,7 @@
           </view>
         </view>
         </template>
-        <EmptyState v-else-if="vState.remoteError" kind="recoverable-error" page :title="t.rank.loadError" :cta-label="t.ui.reload" @cta="retryRank" />
+        <EmptyState v-else-if="vState.remoteError" kind="recoverable-error" page title-id="rank-result" :title="rankReadTitle" :cta-label="t.ui.reload" :cta-busy="rankReloading" :cta-disabled="rankCooling && !rankReloading" :cta-note="rankCooling && !rankReloading && !vState.readDenial ? t.ui.refreshFailed : undefined" @cta="retryRank" />
         <!-- 首次加载（03 §3.4）：焦点卡、月薪卡、横条按各自尺寸的静止占位，不闪烁；读到数据后换成真实内容。 -->
         <view v-else class="rank-loading" role="status" aria-busy="true" :aria-label="t.rank.loading">
           <view class="rank-focus nx-tint rank-loading__focus" aria-hidden="true">
@@ -200,6 +200,7 @@ import { isEntitlementVRankReward } from "@/lib/rank-entitlement-label";
 import { RANK_ASSETS, rankAsset, rankTierStyle, rankTierVars, type RankPerk } from "@/lib/rank-tier-style";
 import { computed, getCurrentInstance, inject, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import TeamRankEmblem from '@/components/team/team-rank-emblem.vue';
@@ -220,6 +221,7 @@ import { useTheme } from "@/store/theme";
 import { useDataVisibility } from "@/store/data-visibility";
 import { remoteApiEnabled } from "@/api/runtime";
 import type { RankSalary, RankSalaryAttempt, RankSalaryClaim } from "@/api/v-rank-api";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useRankSalaryClaim } from "@/composables/use-rank-salary-claim";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
@@ -405,10 +407,14 @@ const { phase: salaryPhase, pending: salaryAttempt, receiptInFlight: salaryRecei
       toast.warn(copy.toastFailTitle, desc);
       await vState.refreshCanonicalVRank();
     } else if (code === "SALARY_ALREADY_CLAIMED" || code === "SALARY_NOT_CLAIMABLE" || code === "SALARY_AMOUNT_CHANGED") {
+      const previousSalary = vState.salary;
       await vState.refreshCanonicalVRank();
       if (!isVisible()) return;
-      if (code === "SALARY_NOT_CLAIMABLE" && vState.salary && !vState.salary.months.some(month => month.month === item.month)) {
-        toast.warn(dates.sentence(fmt(copy.expiredToast, { m: dates.month(item.month) })));
+      if (code === "SALARY_NOT_CLAIMABLE") {
+        const currentSalary = vState.salary;
+        const expired = vState.remoteReady && currentSalary && currentSalary !== previousSalary
+          && !currentSalary.months.some(month => month.month === item.month);
+        toast.warn(expired ? dates.sentence(fmt(copy.expiredToast, { m: dates.month(item.month) })) : copy.toastFailTitle);
       }
       if (result.status === "REJECTED" && code === "SALARY_AMOUNT_CHANGED" && result.amountUsdt !== undefined) {
         reconfirm.value = { month: item.month, amountUsdt: result.amountUsdt };
@@ -543,11 +549,14 @@ onMounted(() => {
   // Local rank data is not used in remote mode; the ladder and member progress arrive together.
   if (remoteApiEnabled) void vState.ensureCanonicalVRank();
 });
+const rankReadTitle = computed(() => vState.readDenial
+  ? geoPolicyUserMessage(vState.readDenial, t.value.geoPolicy) || t.value.rewards.readDenied
+  : t.value.rank.loadError);
 const rankReadFailed = () => remoteApiEnabled && salaryPhase.value === "idle" && (!!vState.remoteError || vState.salary === null);
 let releaseRankRefresh = () => {};
 onShow(() => {
   if (!remoteApiEnabled) return;
-  void vState.ensureCanonicalVRank();
+  void (vState.readDenial ? vState.recoverDeniedRead() : vState.ensureCanonicalVRank());
   releaseRankRefresh();
   releaseRankRefresh = registerActivePageRefresh(() => {
     // The shared pull handler retries sections that were already failing.
@@ -557,8 +566,15 @@ onShow(() => {
 onHide(() => releaseRankRefresh());
 onUnmounted(() => releaseRankRefresh());
 
+// The page result's 重新加载: busy while it reads, grey with the reason inside the shared cooldown; a refusal gets no
+// cooldown note (03 §3.4, R4′, R5).
+const rankReloading = ref(false);
+const rankClock = useNow();
+const rankCooling = computed(() => { void rankClock.value; return Date.now() < vState.retryNotBefore(); });
 function retryRank() {
-  if (remoteApiEnabled) void vState.refreshCanonicalVRank();
+  if (!remoteApiEnabled) return;
+  rankReloading.value = true;
+  void Promise.resolve(vState.recoverDeniedRead()).finally(() => { rankReloading.value = false; });
 }
 
 function rowStatus(v: VRank): "done" | "current" | "next" | "locked" {
@@ -662,13 +678,16 @@ type DetailRow = { key: string; name: string; current: string | null; target: st
 const detail = computed(() => {
   const def = rankDefs.value.find(rank => rank.v === expandedRank.value);
   if (!def) return null;
-  // Earlier tiers show their attained thresholds. The current tier can have gaps while being retained.
+  // Earlier tiers are a milestone, carried by the 已达成 tag: their rows give today's published threshold with no per-row
+  // tick, since a threshold changed since then is no proof of each old condition (BUG-731 #3, option A). The current tier
+  // can have gaps while being retained. Hidden stats mask every tier alike, so the rows do not reveal the current rank.
   const c = def.conditions, rows: DetailRow[] = [];
+  const lowerTier = !visibility.hidden && def.v < myRank.value;
   const add = (key: string, name: string, current: number | undefined, required: number, people: boolean) => {
     if (!(required > 0)) return; // 门槛为 0 的条件不列（rank-rules）
     const actual = rankRequirementStatus(current, required);
-    const state = visibility.hidden ? 'hidden' : def.v < myRank.value ? 'met' : actual;
-    const compact = def.v <= myRank.value && state === 'met';
+    const state = visibility.hidden || lowerTier ? 'hidden' : actual;
+    const compact = lowerTier || (def.v === myRank.value && state === 'met');
     rows.push({ key, name, current: compact ? null : visibility.mask(number(actual === 'unknown' ? undefined : current)), target: number(required), unit: people ? t.value.myRank.people : '', state });
   };
   add('self', t.value.myRank.self, previewData.value.selfComputePoints, c.selfComputePoints ?? 0, false);
@@ -715,8 +734,11 @@ useAutoRecovery({
   retry: () => commission.ensureCanonicalConfig(),
 });
 useAutoRecovery({
-  failed: rankReadFailed,
+  failed: () => rankReadFailed() && !vState.readDenial,
+  denied: () => !!vState.readDenial,
   retry: () => vState.refreshCanonicalVRank(),
+  retryOnPullOrReconnect: vState.recoverDeniedRead,
+  retryNotBefore: vState.retryNotBefore,
   repeatMs: 30_000,
   quiet: false,
 });

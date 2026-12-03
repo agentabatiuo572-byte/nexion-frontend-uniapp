@@ -119,12 +119,12 @@
                 <text>{{ fmt(t.orders.pendingCloseIn, { min: pendingCloseMinutes(item)! }) }}</text>
               </view>
               <!-- The store's current status is not confirmed (R2/R3 例外): 继续支付 waits for it and says why beside it (03 §3.1 P-67). -->
-              <text v-if="payReadFailed(item)" :id="'order-pay-note-' + item.id" class="order-card__pay-note">{{ flowCopy.continueAfterRefresh }}</text>
+              <text v-if="payBlockReason(item)" :id="'order-pay-note-' + item.id" class="order-card__pay-note">{{ payBlockReason(item) }}</text>
             </view>
             <!-- Stops the tap here so the card does not also open the plain detail. -->
             <view class="order-card__pay" @click.stop>
               <view class="nx-card-action" :class="{ 'order-card__pay-action--blocked': payBlocked(item) }" role="button" :tabindex="payBlocked(item) ? -1 : 0"
-                :aria-disabled="payBlocked(item) ? 'true' : undefined" :aria-describedby="payReadFailed(item) ? 'order-pay-note-' + item.id : undefined" @click="goOrderPayment(item)" @keydown.enter.prevent="!$event.repeat && goOrderPayment(item)" @keydown.space.prevent="!$event.repeat && goOrderPayment(item)"><text>{{ t.orders.pendingContinue }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view>
+                :aria-disabled="payBlocked(item) ? 'true' : undefined" :aria-describedby="payBlockReason(item) ? 'order-pay-note-' + item.id : undefined" @click="goOrderPayment(item)" @keydown.enter.prevent="!$event.repeat && goOrderPayment(item)" @keydown.space.prevent="!$event.repeat && goOrderPayment(item)"><text>{{ t.orders.pendingContinue }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view>
             </view>
           </view>
         </view>
@@ -175,7 +175,7 @@ import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import { landFocusOnPage } from "@/composables/use-dialog-a11y";
 import ConversationSwipeRow from "@/components/support/conversation-swipe-row.vue";
-import { frozenOrderPayment, hasUnfinishedOrderPayment, isOrdersPurchaseRecord, isReleasedLateTrialPayment, isUnfinishedPurchaseRecord, orderPaymentDeadline, purchaseRecordPayload, refreshPendingPayments, rememberOrderPaymentBeforeHide, usePurchasePayment } from "@/store/purchase-payment";
+import { frozenOrderPayment, hasUnfinishedOrderPayment, isOrdersPurchaseRecord, isReleasedLateTrialPayment, isUnfinishedPurchaseRecord, orderPaymentDeadline, orderPaymentReadDenial, purchaseRecordPayload, recoverOrderPaymentRead, refreshPendingPayments, rememberOrderPaymentBeforeHide, usePurchasePayment } from "@/store/purchase-payment";
 import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
 import { checkoutFlowCopy } from "@/lib/checkout-flow-copy";
 import { useDeviceSlotReplacementCopy } from "@/i18n/device-slot-replacement";
@@ -265,7 +265,7 @@ const paymentCards = computed<PaymentCard[]>(() => paymentRecords.value.flatMap(
     startedAt: Number.isFinite(row.startedAt) ? row.startedAt : undefined };
   const currency = commercePaymentCurrency(row.paymentMethod);
   if (row.kind === "ORDER_PAY") {
-    if (typeof payload.orderNo !== "string") return [];
+    if (typeof payload.orderNo !== "string" || orderPaymentReadDenial(payload.orderNo)) return [];
     const order = orders.getById(payload.orderNo);
     // An absent order needs the expired order facts saved at hide confirmation.
     if (order?.status === "placed") return [];
@@ -360,7 +360,8 @@ const deniedSources = computed(() => [
   ...(orders.remoteListDenial ? [{ source: "store", title: t.value.orders.storeDenied }] : []),
   ...(genesis.orderDenial ? [{ source: "genesis", title: t.value.orders.genesisDenied }] : []),
 ]);
-const orderDenialReason = computed(() => geoPolicyUserMessage(orders.remoteListDenial || genesis.orderDenial, t.value.geoPolicy) || "");
+// Shown beside 联系客服, so the short region sentence (no 请联系客服).
+const orderDenialReason = computed(() => geoPolicyUserMessage(orders.remoteListDenial || genesis.orderDenial, t.value.geoPolicyShort) || "");
 // Kept rows of a source whose first page failed for now or is cooling down (R2/R3); manual paging never sets these flags.
 // Judged on the cards the current filter actually shows (review F03): no kept card on screen, no note.
 const ordersRetained = computed(() => filteredCards.value.some(card => card.kind === "genesis" ? genesis.orderFailed
@@ -459,6 +460,23 @@ useVisibleInterval(() => {
     () => ordersPageActive.value && watchesPayments(),
     row => orderPaymentReadKeys.value.has(row.commandKey), true));
 }, 15000, watchesPayments);
+async function recoverVisibleOrderPayments(): Promise<boolean> {
+  if (!readReady() || orders.remoteListDenied) return false;
+  const activeVisit = visit;
+  const accountKey = app.accountKey, epoch = app.accountBindingEpoch;
+  const current = () => readReady() && visit === activeVisit && app.accountKey === accountKey && app.accountBindingEpoch === epoch;
+  const targets = new Map<string, string>();
+  for (const order of orderList.value) {
+    if (order.kind === "commerce" && orderPaymentReadDenial(order.id)) targets.set(order.id, order.productName);
+  }
+  for (const row of paymentRecords.value) {
+    if (row.kind !== "ORDER_PAY" || !orderPaymentReadKeys.value.has(row.commandKey)) continue;
+    const { orderNo } = purchaseRecordPayload(row);
+    if (typeof orderNo === "string" && orderPaymentReadDenial(orderNo) && !targets.has(orderNo)) targets.set(orderNo, row.summary);
+  }
+  const results = await Promise.all(Array.from(targets, ([orderNo, summary]) => recoverOrderPaymentRead(accountKey, orderNo, summary, current)));
+  return current() && results.every(Boolean);
+}
 async function readCommerce(recoverDenied = false) {
   if (!readReady()) return false;
   const seenRead = ordersEntryRead.capture("orders");
@@ -501,7 +519,8 @@ async function refreshOrders(explicitPull: boolean) {
     explicitPull || needsCommerce() ? orders.remoteListFailed ? commerceRecovery.retry() : readCommerce(true) : true,
     explicitPull || needsGenesis() ? genesis.orderFailed ? genesisRecovery.retry() : genesis.refreshOrders(true) : true,
   ]);
-  if (explicitPull && current() && (orders.remoteListDenial || orders.remoteListError || genesis.orderDenial || genesis.orderError
+  const paymentsRecovered = current() && await recoverVisibleOrderPayments();
+  if (explicitPull && current() && (!paymentsRecovered || orders.remoteListDenial || orders.remoteListError || genesis.orderDenial || genesis.orderError
     || results.some(result => result.status === "rejected" || !result.value))) {
     throw new Error("ORDER_PAGE_PULL_UNAVAILABLE");
   }
@@ -534,12 +553,14 @@ const scrollPager = useManualScrollLoadMore(scrollAnchor, {
   loadMore: loadMoreOrders,
 });
 onShow(() => {
+  const returning = visit > 0;
   ordersPageActive.value = true;
   visit += 1;
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(() => refreshOrders(true));
   preserveOrdersOriginInH5();
   readOrdinaryOrders();
+  if (returning) void recoverVisibleOrderPayments();
 });
 function leaveOrders() {
   ordersPageActive.value = false;
@@ -562,8 +583,11 @@ watch(remoteSessionReady, (ready, wasReady) => {
 });
 watch(foregroundReadAllowed, allowed => {
   if (!allowed || !readReady()) return;
-  if (orders.remoteListDenied) void readCommerce(true).catch(() => {});
-  else if (!orders.remoteListAsOf && !orders.remoteListFailed) void readCommerce().catch(() => {});
+  if (orders.remoteListDenied) void readCommerce(true).then(recoverVisibleOrderPayments).catch(() => {});
+  else {
+    if (!orders.remoteListAsOf && !orders.remoteListFailed) void readCommerce().catch(() => {});
+    void recoverVisibleOrderPayments();
+  }
   if (genesis.orderDenial) void genesis.refreshOrders(true).catch(() => {});
   else if (!genesis.orderAsOf && !genesis.orderFailed) void genesis.refreshOrders().catch(() => {});
 });
@@ -662,14 +686,17 @@ function goOrder(order: OrderListItem) {
   navTo(order.kind === "genesis" ? "/pages/genesis/holder" : `/pages/store/order-detail?id=${encodeURIComponent(order.id)}&from=${ordersBackHref.value === "/me" ? "me" : "store"}`);
 }
 function payBlocked(order: OrderListItem): boolean {
-  return remoteApiEnabled && (!commercePaymentAllowed.value || orders.failedOrderReadbacks.has(order.id));
+  return remoteApiEnabled && (!commercePaymentAllowed.value || orders.failedOrderReadbacks.has(order.id) || !!orderPaymentReadDenial(order.id));
 }
 // The reason shows only once a read has failed; while a read is merely in flight the action only dims (03 §3.1 临时互斥).
-function payReadFailed(order: OrderListItem): boolean {
-  return remoteApiEnabled && (orders.remoteListFailed || orders.failedOrderReadbacks.has(order.id));
+function payBlockReason(order: OrderListItem): string {
+  if (!remoteApiEnabled) return "";
+  const denial = orderPaymentReadDenial(order.id);
+  if (denial) return geoPolicyUserMessage(denial.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
+  return orders.remoteListFailed || orders.failedOrderReadbacks.has(order.id) ? flowCopy.value.continueAfterRefresh : "";
 }
 function goOrderPayment(order: OrderListItem) {
-  if (!commercePaymentAllowed.value || orders.failedOrderReadbacks.has(order.id)) return;
+  if (payBlocked(order)) return;
   navTo(`/pages/store/order-detail?id=${encodeURIComponent(order.id)}&from=${ordersBackHref.value === "/me" ? "me" : "store"}&pay=1`);
 }
 

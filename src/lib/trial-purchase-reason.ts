@@ -7,6 +7,13 @@ export function trialDeviceNeedsReselection(reason?: string): boolean {
   return TRIAL_DEVICE_RESELECTION_CODES.some(code => code === reason);
 }
 
+export function trialQualificationRefused(reason?: string): boolean {
+  return reason !== undefined && [
+    "PURCHASE_GATE_NOT_MET", "PURCHASE_GATE_SOLD_OUT", "PURCHASE_GATE_INVALID",
+    "ORDER_MONTHLY_QUOTA_REQUIREMENTS_NOT_MET", "ORDER_MONTHLY_QUOTA_EXHAUSTED", "ORDER_MONTHLY_QUOTA_PAUSED",
+  ].includes(reason);
+}
+
 export function trialPurchaseReasonMessage(t: Messages, reason?: string, locale?: LocaleCode): string | undefined {
   switch (reason) {
     case "TRIAL_WALLET_INSUFFICIENT":

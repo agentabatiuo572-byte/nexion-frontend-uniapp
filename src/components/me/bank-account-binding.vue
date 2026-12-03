@@ -14,21 +14,26 @@
       </view>
       <!-- A result for the page: binding not offered, the read denied (03 §3.4, R4), or the change blocked by a withdrawal that
            has not finished; a blocked bottom-bar action points its screen-reader description here (03 §3.1). -->
-      <view v-if="screen !== 'load-failed' && bindingNotice" id="bank-binding-result" class="notice-line" role="status" tabindex="-1" data-testid="bank-binding-unavailable"><svg class="notice-line__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg><text>{{ bindingNotice }}</text></view>
+      <!-- The user's own binding is not confirmed yet: the page's result head says so (03 §3.6.1 结果头, 03 §3.5.2 never as a
+           failure); its line and the recheck line are 辅助说明, as the withdraw page's held block (10.1). -->
+      <NxResultHead v-if="state.phase === 'uncertain'" class="binding-pending" tone="warning" icon="clock" :title="c.pendingTitle" :description="!state.hasReceipt ? c.unknown : state.configRead === 'denied' ? c.confirmHeld : c.confirming" title-testid="bank-binding-unknown">
+        <text v-if="state.hasReceipt && state.configRead === 'denied'" class="status-line" data-testid="bank-binding-recheck">{{ c.recheckOnReturn }}</text>
+        <!-- A Retry-After while the receipt waits and reads do resume on their own: its own line, the pending status above
+             stays (D03). Without a receipt the reason sits above the grey 核对原绑定结果 in the tray instead (actionReason). -->
+        <text v-else-if="pendingConfigCoolingDown && state.hasReceipt" class="status-line" role="status" data-testid="bank-binding-paused">{{ c.confirmPaused }}</text>
+      </NxResultHead>
+      <view v-if="screen !== 'load-failed' && bindingNotice" id="bank-binding-result" class="notice-line" role="status" tabindex="-1" data-testid="bank-binding-unavailable"><svg class="notice-line__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg><text>{{ state.configRead === 'denied' ? (state.denial ? t.geoPolicyShort[state.denial] : t.rewards.readDeniedShort) : bindingNotice }}</text></view>
+      <!-- A refused read's next step (03 §3.4 无权限), as the withdraw page's held block: a text link under the result, outside the
+           live region and described by it. -->
+      <NxButton v-if="screen !== 'load-failed' && state.configRead === 'denied'" class="notice-link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" aria-describedby="bank-binding-result" data-testid="bank-binding-support" @click="navTo('/pages/me/support')" />
       <view v-if="screen !== 'overview' && withdrawalBlock" class="link-row" role="link" tabindex="0" @click="viewWithdrawalProgress" @keydown.enter.prevent="viewWithdrawalProgress"><text>{{ c.viewWithdrawal }}</text><NxIcon name="chevron-right" /></view>
-      <!-- The result of the user's own binding is not known yet: the status stays while it is checked, never as a failure (03 §3.5.2). -->
-      <!-- With a receipt the status says it is confirming automatically, except while a denied read holds reads frozen (R4′):
-           then a neutral pending status, and when the one permitted check comes (foreground, reconnect, pull-down). -->
-      <text v-if="state.phase === 'uncertain'" class="hint" role="status" data-testid="bank-binding-unknown">{{ !state.hasReceipt ? c.unknown : state.configRead === 'denied' ? c.confirmHeld : c.confirming }}</text>
-      <text v-if="state.phase === 'uncertain' && state.hasReceipt && state.configRead === 'denied'" class="hint" role="status" data-testid="bank-binding-recheck">{{ c.recheckOnReturn }}</text>
-      <!-- A Retry-After while the receipt waits and reads do resume on their own: its own line, the pending status above
-           stays (D03). Without a receipt the reason sits above the grey 核对原绑定结果 in the tray instead (actionReason). -->
-      <text v-else-if="pendingConfigCoolingDown && state.hasReceipt" class="hint" role="status" data-testid="bank-binding-paused">{{ c.confirmPaused }}</text>
+      <!-- With a receipt the head's line says it is confirming automatically, except while a denied read holds reads frozen (R4′):
+           then a neutral pending line, and when the one permitted check comes (foreground, reconnect, pull-down). -->
 
       <!-- Nothing to show: one result in the middle of the page and its only 重新加载, dimmed while a Retry-After runs with a short reason under it (03 §3.1, §3.4, §3.5.2). -->
       <!-- A denied read keeps its result through a Retry-After on the one permitted re-read: no cooldown line, the dimmed
            重新加载 is described by the result above it (PLAN R4′, 03 §3.1). -->
-      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page title-id="bank-binding-result" :title="bindingNotice || c.loadError" :cta-label="t.ui.reload" :cta-disabled="configCoolingDown" :cta-note="configCoolingDown && state.configRead !== 'denied' ? c.reloadLater : undefined" :cta-busy="state.reading" @cta="reloadConfig" />
+      <EmptyState v-if="screen === 'load-failed'" kind="recoverable-error" page title-id="bank-binding-result" :title="bindingNotice || c.loadError" :cta-label="t.ui.reload" :cta-disabled="configCoolingDown" :cta-note="configCoolingDown && state.configRead !== 'denied' ? t.ui.refreshFailed : undefined" :cta-busy="state.reading" @cta="reloadConfig" />
 
       <!-- Saved: first binding or a completed change. -->
       <view v-if="screen === 'saved'" class="binding-done">
@@ -176,6 +181,8 @@ import { requireAccountPhone } from "@/lib/require-account-phone";
 import { useFinanceReviewCopy } from "@/lib/finance-review-copy";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import EmptyState from "@/components/empty-state.vue";
+import NxButton from "@/components/ui/nx-button.vue";
+import NxResultHead from "@/components/ui/nx-result-head.vue";
 import { toast } from "@/store/ui";
 import { landFocusOnPage, useDialogA11y } from "@/composables/use-dialog-a11y";
 
@@ -441,6 +448,9 @@ function viewWithdrawalProgress() {
 /* A blocking result line on the page floor: 16px warning icon, warning ink, description role (01 §1.1.1, 10.1). */
 .notice-line { display: flex; align-items: flex-start; gap: 8px; padding: 0 4px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .notice-line__icon { flex: none; margin-top: 2px; }
+.notice-link { display: flex; width: max-content; margin: 8px 0 0 28px; }
+.binding-pending { margin-bottom: 20px; }
+.status-line { display: block; margin-top: 4px; color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); text-align: center; overflow-wrap: break-word; }
 /* Current account */
 .account-card { display: flex; flex-direction: column; gap: 12px; padding: var(--ui-space-inset-hero); border: 1px solid var(--v5-border); border-radius: var(--ui-radius-surface); background: var(--v5-surface); }
 .account-head { display: flex; align-items: center; gap: 12px; }

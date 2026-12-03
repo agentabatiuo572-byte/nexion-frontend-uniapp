@@ -22,7 +22,7 @@
       </view>
 
       <view v-else class="usdt-net-body" :class="{ 'usdt-net-body--bar': orderFunded || trialFunded || purchaseFunded }">
-        <text class="usdt-net-sec">{{ t.topupFlow.netTitle }}</text>
+        <text class="usdt-net-sec" role="heading" aria-level="2">{{ t.topupFlow.netTitle }}</text>
         <text class="usdt-net-lead">{{ t.topupFlow.netLead }}</text>
 
         <view v-if="policyState === 'loading'" class="usdt-net-card" role="status" :aria-label="t.bankWithdrawal.loading">
@@ -36,21 +36,30 @@
         <view v-else-if="policyState === 'failed'" class="usdt-net-card">
           <view class="usdt-net-state" role="status">
             <view class="usdt-net-state__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></svg></view>
-            <text class="usdt-net-state__t">{{ t.topupFlow.netLoadFailed }}</text>
-            <text class="usdt-net-state__d">{{ t.topupFlow.autoRetry }}</text>
+            <!-- A refused policy read (R4) is a result with its next step, not a load that retries by itself. -->
+            <text class="usdt-net-state__t">{{ policyDenied ? policyDeniedText : t.topupFlow.netLoadFailed }}</text>
+            <text v-if="!policyDenied" class="usdt-net-state__d">{{ t.topupFlow.autoRetry }}</text>
+            <NxButton v-else class="usdt-net-closed__link" variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" />
           </view>
         </view>
 
         <view v-else class="usdt-net-card">
-          <view v-for="policy in openPolicies" :key="policy.network" class="usdt-net-row usdt-net-row--entry" role="button" tabindex="0" aria-haspopup="dialog" @click="pick(policy.network)">
-            <UsdtNetworkTile :network="policy.network" />
+          <!-- A network whose address read was refused (F06, R4) stays in the list but cannot be entered: tile 50%, name ink-3, the
+               refusal in the description's place (03 §3.5, reason before other description), no chevron; its way on is the
+               sibling 联系客服 link under it, outside the row. -->
+          <template v-for="policy in openPolicies" :key="policy.network">
+          <view class="usdt-net-row usdt-net-row--entry" :class="{ 'usdt-net-row--blocked': addressRequestBlocked(policy.network) }" role="button" :tabindex="addressRequestBlocked(policy.network) ? -1 : 0" aria-haspopup="dialog" :aria-disabled="addressRequestBlocked(policy.network)" :aria-describedby="addressRequestBlocked(policy.network) ? `usdt-net-denied-${policy.network}` : undefined" @click="pick(policy.network)">
+            <UsdtNetworkTile class="usdt-net-row__tile" :network="policy.network" />
             <view class="usdt-net-row__main">
               <text class="usdt-net-row__t">{{ policy.network }}</text>
-              <text class="usdt-net-row__s">{{ chainName(t, policy.network) }}{{ '\u00A0·\u00A0' }}{{ netFeeText(t, policy.feeUsdtExact) }}</text>
+              <text v-if="addressRequestBlocked(policy.network)" :id="`usdt-net-denied-${policy.network}`" class="usdt-net-row__s">{{ addressDeniedText(policy.network) }}</text>
+              <text v-else class="usdt-net-row__s">{{ chainName(t, policy.network) }}{{ '\u00A0·\u00A0' }}{{ netFeeText(t, policy.feeUsdtExact) }}</text>
               <view v-if="obtained(policy.network)" class="usdt-net-row__tag"><NxTag :label="t.topupFlow.netObtained" /></view>
             </view>
-            <svg class="usdt-net-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+            <svg v-if="!addressRequestBlocked(policy.network)" class="usdt-net-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
+          <view v-if="addressRequestBlocked(policy.network)" class="usdt-net-row-exit"><NxButton variant="link" icon="chevron-right" :label="t.help.contactSupport" @click="goSupport" /></view>
+          </template>
         </view>
 
         <view class="usdt-net-card usdt-net-card--gap">
@@ -81,7 +90,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, ref, shallowReactive, watch } from "vue";
 import { onShow, onHide, onLoad } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -95,13 +104,15 @@ import TopupOrderBanner from "@/components/me/topup-order-banner.vue";
 import { useTopupReturn } from "@/composables/use-topup-return";
 import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
 import { useLocaleStore } from "@/store/locale";
-import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { cregisDepositApi, fundsServerEnabled, sessionVault } from "@/api/runtime";
+import { apiRuntimeConfig, fundsServerEnabled, sessionVault } from "@/api/runtime";
 import type { CregisNetworkPolicy } from "@/api/cregis-deposit-api";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { chainName, netFeeText, usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
 import { navTo } from "@/lib/route";
-import { depositFactsKey, handOffAddressReply, readAddressConsent, requestDepositAddress, type AddressConsentRow } from "@/lib/usdt-address-access";
+import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { depositAddressRetryNotBefore, depositFactsKey, handOffAddressReply, readDepositPolicy, useDepositPolicyRecovery, readAddressConsent, requestDepositAddress, type AddressConsentRow } from "@/lib/usdt-address-access";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { registerPageRecovery } from "@/lib/active-page-refresh";
 import { openTopupBank, topupContextQuery, withTopupContext } from "@/lib/topup-context";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
 import { useApp } from "@/store/app";
@@ -117,15 +128,15 @@ const { orderFunded, trialFunded, purchaseFunded, returningToTrial, backToOrder 
 const locale = useLocaleStore();
 const payCopy = computed(() => purchasePaymentCopy(locale.code));
 // The payment sheet's 去充值 fixes a network (B157): its confirm opens once, when the policy first reads it as open.
-let entryNetwork: UsdtDepositNetwork | null = null;
+const entryNetwork = ref<UsdtDepositNetwork | null>(null);
 // The account and binding the sheet's network was chosen for: another account's policy read never opens that confirm.
 let entryScope = "";
 onLoad((query) => {
-  entryNetwork = usdtDepositNetwork(query?.network);
-  entryScope = `${app.accountKey}|${app.accountBindingEpoch}`;
+  entryScope = addressScope();
   context.value = topupContextQuery(query);
   const params = new URLSearchParams(context.value);
   topupReturn.load((key) => params.get(key));
+  entryNetwork.value = usdtDepositNetwork(query?.network);
 });
 const auth = useAuth();
 const sessionReady = computed(() => {
@@ -138,41 +149,25 @@ const sessionReady = computed(() => {
 
 // ── Network policy (GET /api/deposits/policy, never the address) ──
 type Policy = CregisNetworkPolicy & { network: UsdtDepositNetwork };
-const policies = ref<Policy[]>([]);
-const policyState = ref<"loading" | "failed" | "ready">("loading");
-let generation = 0;
-// Reactive, so the recovery getter below sees the read end after a failure and schedules its retry (review F01).
-const reading = shallowRef(false);
-let pageVisible = true;
-async function loadPolicy(): Promise<void> {
-  if (!sessionReady.value || !pageVisible || reading.value) return;
-  const current = ++generation;
-  const account = app.accountKey;
-  reading.value = true;
-  try {
-    const rows = await cregisDepositApi.policy();
-    if (current !== generation || account !== app.accountKey) return;
-    policies.value = rows.filter((row): row is Policy => usdtDepositNetwork(row.network) !== null);
-    policyState.value = "ready";
-  } catch {
-    // A refresh that fails keeps the rows it has (03 §3.4); only a first read shows the in-card note.
-    if (current === generation && policyState.value !== "ready") policyState.value = "failed";
-  } finally {
-    if (current === generation) reading.value = false;
-  }
-}
-useAutoRecovery({ failed: () => sessionReady.value && !reading.value && policyState.value === "failed", retry: loadPolicy, repeatMs: 30_000 });
-watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([ready]) => {
-  generation++;
-  reading.value = false;
-  policies.value = [];
-  policyState.value = "loading";
-  if (ready) void loadPolicy();
-}, { immediate: true, flush: "sync" });
-onShow(() => { pageVisible = true; void loadPolicy(); });
-onHide(() => { pageVisible = false; });
-
-const openPolicies = computed(() => policies.value.filter((policy) => policy.enabled));
+const pageVisible = ref(true);
+const policyActive = () => sessionReady.value && pageVisible.value;
+const addressScope = () => JSON.stringify([app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl]);
+const depositPolicy = useDepositPolicyRecovery(policyActive);
+const policyState = computed(() => depositPolicy.value.access.status === "pending" ? "loading"
+  : depositPolicy.value.access.status === "ready" || depositPolicy.value.rows.length ? "ready" : "failed");
+// A refused read names its region rule when it has one; otherwise the plain result, since 联系客服 sits right under it.
+const policyDenied = computed(() => depositPolicy.value.access.status === "denied");
+const policyDeniedText = computed(() => {
+  const access = depositPolicy.value.access;
+  if (access.status !== "denied") return "";
+  return geoPolicyErrorKind(access.cause) === "unavailable" ? t.value.topupChrome.regionUnavailable
+    : geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.topupFlow.netLoadFailed;
+});
+const openPolicies = computed(() => depositPolicy.value.rows
+  .filter((row): row is Policy => row.enabled && usdtDepositNetwork(row.network) !== null));
+watch(policyActive, active => { if (active) void readDepositPolicy(); }, { immediate: true });
+onShow(() => { pageVisible.value = true; void reloadPolicyAndAddresses(); });
+onHide(() => { pageVisible.value = false; });
 const closed = computed(() => policyState.value === "ready" && openPolicies.value.length === 0);
 
 // This device's record for the account (04 §4.4 本机记录): 「已获取地址」 once the server answered an address; any agreed
@@ -203,24 +198,35 @@ let gateRun = 0;
 let gateFacts: string | null = null;
 const gateFactsFailed = ref(false);
 const policyFacts = (policy: Policy | null) => policy ? depositFactsKey(policy.minDepositUsdtExact, policy.feeUsdtExact, policy.confirmations) : null;
+type AddressDenial = { cause: unknown; facts: string; needsConsent?: boolean };
+const addressDenials = shallowReactive(new Map<UsdtDepositNetwork, AddressDenial>());
+const addressRecovery = new Map<UsdtDepositNetwork, Promise<void>>();
+function addressDeniedText(network: UsdtDepositNetwork) {
+  const cause = addressDenials.get(network)?.cause;
+  return geoPolicyErrorKind(cause) === "unavailable" ? t.value.topupChrome.regionUnavailable
+    : geoPolicyUserMessage(cause, t.value.geoPolicy) || t.value.rewards.readDenied;
+}
+function addressRequestBlocked(network: UsdtDepositNetwork) {
+  const denial = addressDenials.get(network);
+  return !!denial && !denial.needsConsent;
+}
 function closeGate() {
   gateRun++;
   gateOpen.value = false;
   gateBusy.value = false;
+  gateChecked.value = false;
+  gateUnknown.value = false;
   gateFactsFailed.value = false;
 }
 async function recheckGateFacts(): Promise<"same" | "changed" | "failed"> {
+  const run = gateRun;
   const account = app.accountKey;
-  let rows: CregisNetworkPolicy[];
-  try {
-    rows = await cregisDepositApi.policy();
-  } catch {
+  const ready = await readDepositPolicy();
+  if (run !== gateRun || account !== app.accountKey || !policyActive()) return "failed";
+  if (!ready) {
     gateFactsFailed.value = true;
     return "failed";
   }
-  if (account !== app.accountKey) return "failed";
-  policies.value = rows.filter((row): row is Policy => usdtDepositNetwork(row.network) !== null);
-  policyState.value = "ready";
   gateFactsFailed.value = false;
   const next = policyFacts(gatePolicy.value);
   if (next === gateFacts) return "same";
@@ -229,17 +235,28 @@ async function recheckGateFacts(): Promise<"same" | "changed" | "failed"> {
   gateChecked.value = false;
   return "changed";
 }
-useAutoRecovery({ failed: () => gateOpen.value && !gateBusy.value && gateFactsFailed.value, retry: recheckGateFacts, repeatMs: 30_000 });
+watch(depositPolicy, ({ access }) => {
+  if (access.status === "ready" && gateOpen.value && gateFactsFailed.value) {
+    const next = policyFacts(gatePolicy.value);
+    if (next !== gateFacts) { gateFacts = next; gateChecked.value = false; }
+    gateFactsFailed.value = false;
+  }
+});
 // Another account's choice never stays open, and a network the policy no longer lists takes its confirm with it: the
 // user picks again, and no address is fetched for another network in its place.
-watch(() => app.accountKey, closeGate);
+watch(addressScope, () => {
+  addressDenials.clear();
+  addressRecovery.clear();
+  closeGate();
+}, { flush: "sync" });
 watch(gatePolicy, (policy) => { if (!policy && gateOpen.value) closeGate(); });
 function addressHref(network: UsdtDepositNetwork) {
   return withTopupContext("/pages/me/usdt-address", context.value, `network=${network}`);
 }
 function pick(network: UsdtDepositNetwork) {
+  if (addressRequestBlocked(network) || depositPolicy.value.access.status !== "ready" || !openPolicies.value.some(row => row.network === network)) return;
   readConsent();
-  if (consent.value[network]) {
+  if (consent.value[network] && !addressDenials.has(network)) {
     void navTo(addressHref(network));
     return;
   }
@@ -252,41 +269,83 @@ function pick(network: UsdtDepositNetwork) {
 }
 // Only the confirm opens here: an agreed network was sent to its address page by the sheet, and this page never forwards
 // on its own, so a back or a reload always lands on the list. A closed network or a failed read leaves the list as it is.
-watch(policyState, (state) => {
-  if (state !== "ready" || !entryNetwork) return;
-  const network = entryNetwork;
-  entryNetwork = null;
-  if (entryScope !== `${app.accountKey}|${app.accountBindingEpoch}`) return;
+watch([entryNetwork, () => depositPolicy.value.access.status, policyActive], ([network, status, active]) => {
+  if (!network || status !== "ready" || !active) return;
+  entryNetwork.value = null;
+  if (!foregroundReadAllowed() || entryScope !== addressScope()) return;
   readConsent();
   if (openPolicies.value.some((policy) => policy.network === network) && !consent.value[network]) pick(network);
 });
 // The first address request for this account and network, sent only from here and only for the network shown.
 async function submitGate() {
   const network = gatePolicy.value?.network;
-  if (!network || !gateChecked.value || gateBusy.value || gateFactsFailed.value) return;
+  if (!network || !gateFacts || addressRequestBlocked(network) || !gateChecked.value || gateBusy.value || gateFactsFailed.value
+      || Date.now() < depositAddressRetryNotBefore(network)) return;
   const run = ++gateRun;
   const account = app.accountKey;
   gateBusy.value = true;
   gateUnknown.value = false;
   const facts = await recheckGateFacts();
   if (run !== gateRun) return;
-  if (facts !== "same") {
+  if (facts !== "same" || !gateFacts) {
     gateBusy.value = false;
     return;
   }
+  const confirmedFacts = gateFacts;
   const reply = await requestDepositAddress(account, network);
   if (run !== gateRun) return;
   gateBusy.value = false;
+  if (reply.kind === "denied") {
+    addressDenials.set(network, { cause: reply.cause, facts: confirmedFacts });
+    closeGate();
+    return;
+  }
   if (reply.kind === "unknown") {
     gateUnknown.value = true;
     return;
   }
+  addressDenials.delete(network);
   readConsent();
   gateOpen.value = false;
   // Address, 准备中, paused and needs-review all continue on the address page, which shows this reply without asking again.
   handOffAddressReply(account, network, reply);
   void navTo(addressHref(network));
 }
+
+async function reloadPolicyAndAddresses() {
+  const scope = addressScope();
+  if (!policyActive() || !foregroundReadAllowed() || !await readDepositPolicy(true)) return false;
+  const current = () => scope === addressScope() && policyActive() && foregroundReadAllowed();
+  if (!current()) return false;
+  const account = app.accountKey;
+  const reads = Array.from(addressDenials, ([network, denial]) => {
+    const facts = policyFacts(openPolicies.value.find(row => row.network === network) ?? null);
+    if (!facts || Date.now() < depositAddressRetryNotBefore(network)) return;
+    if (facts !== denial.facts) {
+      // The old consent no longer covers these terms. Only a new confirmation can request this network.
+      if (!denial.needsConsent) addressDenials.set(network, { ...denial, needsConsent: true });
+      return;
+    }
+    const existing = addressRecovery.get(network);
+    if (existing) return existing;
+    const read = requestDepositAddress(account, network).then(reply => {
+      if (!current() || addressDenials.get(network) !== denial) return;
+      if (reply.kind === "denied") addressDenials.set(network, { cause: reply.cause, facts });
+      else if (reply.kind !== "unknown") { addressDenials.delete(network); readConsent(); }
+    }).finally(() => { if (addressRecovery.get(network) === read) addressRecovery.delete(network); });
+    addressRecovery.set(network, read);
+    return read;
+  });
+  await Promise.all(reads);
+  return current() && addressDenials.size === 0;
+}
+watch(foregroundReadAllowed, allowed => { if (allowed && addressDenials.size) void reloadPolicyAndAddresses(); });
+watch(policyActive, (active, _, onCleanup) => {
+  if (active) onCleanup(registerPageRecovery({
+    failed: () => addressDenials.size > 0, pending: () => addressRecovery.size > 0,
+    retry: reloadPolicyAndAddresses, quiet: () => false,
+  }));
+}, { immediate: true });
 
 function goGuide() { void navTo(withTopupContext("/pages/me/usdt-guide", context.value)); }
 function goSupport() { void navTo("/pages/support/messages"); }
@@ -308,6 +367,12 @@ function useBank() { openTopupBank(context.value); }
 .usdt-net-row--entry { cursor: pointer; }
 .usdt-net-row--entry:active { background: var(--v5-surface-2); }
 .usdt-net-row--entry:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: -2px; }
+.usdt-net-row--blocked { cursor: default; }
+.usdt-net-row--blocked:active { background: none; }
+.usdt-net-row--blocked .usdt-net-row__tile { opacity: .5; }
+.usdt-net-row--blocked .usdt-net-row__t { color: var(--v5-ink-3); }
+.usdt-net-row-exit { display: flex; justify-content: flex-end; padding: 0 16px 8px; }
+.usdt-net-row-exit + .usdt-net-row { border-top: 1px solid var(--v5-border); }
 .usdt-net-row__main { flex: 1; min-width: 0; }
 .usdt-net-row__t { display: block; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
 .usdt-net-row__t--menu { font-weight: 400; }

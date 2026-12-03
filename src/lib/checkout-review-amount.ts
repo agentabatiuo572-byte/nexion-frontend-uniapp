@@ -14,5 +14,5 @@ export function formatCheckoutReviewAmount(amount: Amount, currency: CheckoutRev
   const sign = discount && value !== '—' && !value.startsWith('-') && /[1-9]/.test(value) ? '−' : '';
   if (discount && currency === 'USD' && value !== '—') return sign + '$' + value;
   if (!unit) return sign + value;
-  return sign + (currency === 'USD' ? '$' + value : value + ' USDT');
+  return sign + (currency === 'USD' ? '$' + value : value + '\u00a0USDT');
 }

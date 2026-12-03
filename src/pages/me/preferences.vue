@@ -9,7 +9,7 @@
       <SubPageHeader back="/pages/me/me" plain />
       <!-- #ifdef APP-PLUS -->
       <view class="mx-4" style="margin-bottom: 20px" data-testid="system-notifications">
-        <text class="block" :style="headingStyle">{{ pushCopy.title }}</text>
+        <text class="block pref-heading" :style="headingStyle">{{ pushCopy.title }}</text>
         <view class="nx-glass-card" :style="cardStyle">
           <view class="push-settings-row" role="button" tabindex="0" :aria-label="nativePushPermission === 'unknown' ? pushCopy.enable : pushCopy.settings" @click="managePushPermission" @keydown.enter.prevent="managePushPermission" @keydown.space.prevent="managePushPermission">
             <view class="push-settings-icon" aria-hidden="true">
@@ -30,7 +30,7 @@
       <!-- #endif -->
       <!-- Sound -->
       <view class="mx-4">
-        <text class="block" :style="headingStyle">{{ w.feedbackHeading }}</text>
+        <text class="block pref-heading" :style="headingStyle">{{ w.feedbackHeading }}</text>
         <view class="nx-glass-card" :style="cardStyle">
           <ToggleRow :label="w.soundLabel" :hint="w.soundHint" :value="prefs.soundEnabled" last @toggle="prefs.toggleSound">
             <template #icon>
@@ -42,13 +42,15 @@
 
       <!-- Notification kinds -->
       <view class="mx-4" style="margin-top: 20px">
-        <text class="block" :style="headingStyle">{{ w.notifHeading }}</text>
+        <text class="block pref-heading" :style="headingStyle">{{ w.notifHeading }}</text>
         <view class="nx-glass-card" :style="cardStyle">
           <ToggleRow
             v-for="(k, i) in notifKinds"
             :key="k"
             :label="w.notifKinds[k]"
             :value="prefs.remoteReady ? prefs.notifPrefs[k] : null"
+            :locked="notifSwitchesUnwritable"
+            :busy="!prefs.canWrite"
             :unknown-label="w.notifUnknown"
             :last="i === notifKinds.length - 1"
             @toggle="saveNotificationPreference(k)"
@@ -59,12 +61,16 @@
           </ToggleRow>
         </view>
         <!-- Until the server answers, the switches show "—"; one line under the card says why, so the card itself never moves (03 §3.4). -->
-        <text v-if="!prefs.remoteReady" class="block mx-1 pref-notif-status" role="status" aria-live="polite">{{ prefs.readFailedWithoutData ? w.notifUnavailable : w.loading }}</text>
+        <!-- A refusal is the short result with its next step, 联系客服 (03 §3.4 无权限; 03 §3.9 文字链接). -->
+        <view v-if="notifSwitchesUnwritable" class="mx-1 pref-notif-status-row">
+          <text class="pref-notif-status" role="status" aria-live="polite">{{ notificationStatus }}</text>
+          <NxButton v-if="prefs.readDenied" class="pref-notif-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </view>
         <text class="block mx-1" :style="footerStyle">{{ w.notifFooter }}</text>
       </view>
       <!-- #ifdef APP-PLUS -->
       <view class="mx-4" style="margin-top: 20px">
-        <text class="block" :style="headingStyle">{{ words.about }}</text>
+        <text class="block pref-heading" :style="headingStyle">{{ words.about }}</text>
         <view class="nx-glass-card" :style="cardStyle">
           <view class="push-settings-row" role="button" tabindex="0" @click="navTo(updateRoute)" @keydown.enter.prevent="navTo(updateRoute)">
             <text style="flex: 1">{{ words.title }}</text><text class="push-settings-action">{{ nativeVersion }}</text>
@@ -79,7 +85,8 @@
 
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
-import { computed, onUnmounted, ref, type CSSProperties } from "vue";
+import NxButton from "@/components/ui/nx-button.vue";
+import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import ToggleRow from "@/components/me/preference-toggle-row.vue";
@@ -93,6 +100,7 @@ import { remoteApiEnabled } from "@/api/runtime";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { toast } from "@/store/ui";
 // #ifdef APP-PLUS
 import { nativePushPermission, nativePushRegistrationUnavailable, manageNativePushPermission, refreshNativePush } from "@/services/native-push";
@@ -114,12 +122,20 @@ function managePushPermission() {
 const t = useT();
 const w = computed(() => t.value.preferences);
 const prefs = usePreferences();
-useAutoRecovery({
-  failed: () => remoteApiEnabled && !!prefs.readError,
-  retry: () => prefs.refreshRemote(),
+const notifSwitchesUnwritable = computed(() => remoteApiEnabled && (!prefs.remoteReady || prefs.readDenied));
+const notificationStatus = computed(() => {
+  if (prefs.readDenied) {
+    return prefs.readDenial ? t.value.geoPolicyShort[prefs.readDenial] : t.value.rewards.readDeniedShort;
+  }
+  return prefs.readError ? w.value.notifUnavailable : w.value.loading;
 });
-function refreshHealthyPreferences() {
-  if (remoteApiEnabled && !prefs.readError && !prefs.loading) return prefs.refreshRemote();
+useAutoRecovery({
+  failed: () => remoteApiEnabled && prefs.readRetryable && !prefs.loading,
+  retry: () => prefs.refreshRemote(),
+  retryNotBefore: prefs.readRetryNotBefore,
+});
+function refreshPreferencesOnEvent() {
+  if (remoteApiEnabled && !prefs.readRetryable && foregroundReadAllowed()) return prefs.refreshRemote(true);
 }
 let pageVisit = 0;
 let pageVisible = false;
@@ -127,8 +143,13 @@ let releaseActiveRefresh = () => {};
 onShow(() => {
   pageVisible = true;
   releaseActiveRefresh();
-  releaseActiveRefresh = registerActivePageRefresh(refreshHealthyPreferences, "pages/me/preferences");
-  void refreshHealthyPreferences();
+  releaseActiveRefresh = registerActivePageRefresh(async () => {
+    if (await refreshPreferencesOnEvent() === false) throw new Error("NOTIFICATION_PREFERENCES_READ_UNAVAILABLE");
+  }, "pages/me/preferences");
+  void refreshPreferencesOnEvent();
+});
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && pageVisible) void refreshPreferencesOnEvent();
 });
 function leavePreferences() {
   pageVisible = false;
@@ -141,7 +162,7 @@ onUnmounted(leavePreferences);
 onShow(() => refreshNativePush());
 // #endif
 async function saveNotificationPreference(kind: NotifKind) {
-  if (!pageVisible || !prefs.remoteReady) return;
+  if (!pageVisible || !prefs.canWrite) return;
   const visit = pageVisit;
   const account = remoteAccountScope.snapshot();
   const result = await prefs.toggleNotifKind(kind);
@@ -170,7 +191,6 @@ const headingStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontSize: "var(--ui-type-section)",
   fontWeight: 600,
-  letterSpacing: "-0.012em",
   color: "var(--v5-ink)",
   marginBottom: "12px",
   paddingLeft: "2px",
@@ -182,11 +202,12 @@ const cardStyle: CSSProperties = { boxShadow: "var(--nx-glass-edge)",
   background: "var(--nx-glass-fill)",
   overflow: "hidden",
 };
+// The note states a rule, so it is read: auxiliary ink in the note role, never the disabled ink (01 §1.1.1, 10.1 注释).
 const footerStyle: CSSProperties = {
   marginTop: "8px",
-  fontSize: "12px",
-  color: "var(--v5-ink-4)",
-  lineHeight: 1.625,
+  fontSize: "var(--ui-type-note)",
+  lineHeight: "var(--ui-type-note-lh)",
+  color: "var(--v5-ink-3)",
 };
 
 
@@ -195,7 +216,12 @@ const footerStyle: CSSProperties = {
 <style src="@/styles/message-family.css"></style>
 
 <style scoped>
-.pref-notif-status { margin-top: var(--v5-space-2); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); }
+/* Section titles: -0.01em for 17px Latin titles, none for Chinese (01 §1.2); a class, since an inline style cannot follow :lang. */
+.pref-heading { letter-spacing: -0.01em; }
+.pref-heading:lang(zh) { letter-spacing: 0; }
+.pref-notif-status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; margin-top: var(--v5-space-2); }
+.pref-notif-support { flex: none; margin-left: auto; }
+.pref-notif-status { flex: 1 1 160px; min-width: 0; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); }
 .push-settings-row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 12px 14px; cursor: pointer; }
 .push-settings-row:active { opacity: .75; }
 .push-settings-icon { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 6px; background: var(--v5-surface-2); color: var(--v5-brand); }

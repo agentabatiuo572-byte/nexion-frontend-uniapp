@@ -77,15 +77,18 @@
         <view
           v-else
           class="w-full inline-flex items-center justify-center"
-          :class="{ 'active:opacity-85': !purchasing }"
+          :class="{ 'active:opacity-85': !submitDisabled }"
           role="button" tabindex="0"
-          :aria-disabled="purchasing ? 'true' : 'false'"
+          :aria-disabled="submitDisabled ? 'true' : 'false'"
+          :aria-describedby="submitWaitText ? 'genesis-purchase-wait' : undefined"
           :style="submitStyle"
           @click="handlePurchase"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
           <text>{{ t.genesis.confirmCta }}</text>
         </view>
+        <!-- Why the confirm is grey while the eligibility read is out (03 §3.1: one line under the button, the button described by it). -->
+        <text v-if="!sheetBlocked && submitWaitText" id="genesis-purchase-wait" class="genesis-purchase-wait" role="status">{{ submitWaitText }}</text>
       </view>
     </transition>
   </view>
@@ -161,6 +164,34 @@ watch(showSuccess, async (open) => {
  * 所有创世购买永久锁死。复位交给 finally + 下面的 open watcher 兜底。
  */
 const purchasing = ref(false);
+const submitDisabled = computed(() => purchasing.value
+  || remoteApiEnabled && (!gate.value.eligible || qty.value > gate.value.capRemaining));
+const eligibilityWaitReason = computed(() => !remoteApiEnabled || gate.value.eligible ? ''
+  : geoPolicyUserMessage(genesis.remoteEligibilityDenial, t.value.geoPolicy)
+    || (genesis.remoteEligibilityDenial ? t.value.rewards.readDenied : gate.value.reasons[0] ?? 'GENESIS_ELIGIBILITY_UNAVAILABLE'));
+defineExpose({ eligibilityWaitReason });
+// The reason in words: a region rule or a refusal as the store words it; an eligibility read that failed and retries by
+// itself; else the eligibility result's own reason (the eligibility sheet's wording). Never a code (06 §6.1).
+const eligibilityWaitText = computed(() => {
+  const reason = eligibilityWaitReason.value;
+  if (!reason || genesis.remoteEligibilityDenial) return reason;
+  if (genesis.remoteEligibilityError) return t.value.genesisEligibility.loadRetrying;
+  const copy = t.value.genesisEligibility;
+  const byCode: Record<string, string> = {
+    SALE_POLICY_UNAVAILABLE: copy.loadRetrying,
+    GENESIS_ELIGIBILITY_UNAVAILABLE: copy.loadRetrying,
+    ACCOUNT_AGE_REQUIRED: copy.reasonAccountAge,
+    COUNTRY_REQUIRED: copy.reasonCountry,
+    GEO_BLOCKED: copy.reasonGeoBlocked,
+    PRESALE_NOT_OPEN: copy.reasonPresaleClosed,
+    USER_CAP_REACHED: copy.reasonCapReached,
+    MARKET_DISABLED: copy.reasonMarketDisabled,
+  };
+  return byCode[reason] ?? copy.reasonUnavailable;
+});
+// An eligible account asking for more than it may still hold: the cap is the reason (a purchase in flight needs none, 03 §3.1).
+const submitWaitText = computed(() => eligibilityWaitText.value
+  || (remoteApiEnabled && !purchasing.value && qty.value > gate.value.capRemaining ? t.value.genesisEligibility.toastCapReached : ""));
 
 /** 半屏是否已被阻断(市场关闭 / 熔断 / 配置未知)。**售罄与预售不在此列** ——
  *  半屏只在可购买时才被打开,那两态由调用方拦在门外;这里管的是「开着的时候翻脸」。 */
@@ -205,7 +236,7 @@ function emitClose() {
 }
 
 async function handlePurchase() {
-  if (purchasing.value) return;
+  if (submitDisabled.value) return;
   if (sheetBlocked.value) {
     toast.error(sheetBlockText.value, t.value.genesis.marketClosed.holdingsSafe);
     return;
@@ -434,13 +465,15 @@ const blockedSubStyle: CSSProperties = {
 };
 const submitStyle = computed<CSSProperties>(() => ({
   marginTop: "16px",
-  height: "50px",
-  padding: "0 28px",
+  height: "48px",
+  padding: "0 20px",
   borderRadius: "999px",
   gap: "8px",
-  background: purchasing.value ? "var(--v5-surface-2)" : "var(--v5-brand)",
-  boxShadow: purchasing.value ? "none" : "var(--v5-spotlight-brand)",
-  color: purchasing.value ? "var(--v5-ink-4)" : "var(--v5-on-brand)",
+  // Primary L in a sheet (03 §3.1): 48 high, 20 side padding; disabled is the same face at 50%, not a new grey.
+  background: "var(--v5-brand)",
+  boxShadow: submitDisabled.value ? "none" : "var(--v5-spotlight-brand)",
+  color: "var(--v5-on-brand)",
+  opacity: submitDisabled.value ? 0.5 : 1,
   fontFamily: "var(--font-v5)",
   fontWeight: 500,
   fontSize: "var(--ui-type-button)",
@@ -454,6 +487,7 @@ const submitStyle = computed<CSSProperties>(() => ({
 </script>
 
 <style scoped>
+.genesis-purchase-wait { display: block; margin-top: 8px; text-align: center; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .nx-sheet-backdrop {
   position: fixed;
   inset: 0;

@@ -1,5 +1,6 @@
 import { reactive } from "vue";
 import type { WalletBillsSnapshot } from "@/api/wallet-bills-api";
+import { isHttpReadRateLimit, isReadAuthorizationDenial } from "@/lib/remote-read-failure";
 import type { Bill } from "./bills";
 
 export type LedgerLoadStatus = "idle" | "loading" | "ready" | "error";
@@ -7,9 +8,12 @@ export interface WalletLedgerPager {
   rows: Bill[];
   status: LedgerLoadStatus;
   error: string;
+  readDenied: boolean;
+  hasSnapshot: boolean;
   loadingMore: boolean;
   hasMore: boolean;
   total: number;
+  retryNotBefore(): number;
   refresh(options?: { force?: boolean }): Promise<void>;
   loadMore(): Promise<void>;
   reset(): void;
@@ -26,16 +30,25 @@ export function createWalletLedgerPager(
   let nextPage = 1;
   let firstFlight: Promise<void> | null = null;
   let moreFlight: Promise<void> | null = null;
+  let retryAt = 0;
+  let moreRetryAt = 0;
   let seenCursors = new Set<string>(["start"]);
   const state: WalletLedgerPager = reactive({ rows: [] as Bill[], status: "idle" as LedgerLoadStatus, error: "",
-    loadingMore: false, hasMore: false, total: 0, refresh, loadMore, reset });
+    readDenied: false, hasSnapshot: false, loadingMore: false, hasMore: false, total: 0, retryNotBefore: () => retryAt, refresh, loadMore, reset });
 
   function reset() {
     generation++;
+    retryAt = moreRetryAt = 0;
     firstFlight = moreFlight = null;
     nextCursor = null; nextPage = 1;
     seenCursors = new Set(["start"]);
-    Object.assign(state, { rows: [], status: "idle", error: "", loadingMore: false, hasMore: false, total: 0 });
+    Object.assign(state, { rows: [], status: "idle", error: "", readDenied: false, hasSnapshot: false, loadingMore: false, hasMore: false, total: 0 });
+  }
+
+  function withdrawDeniedLedger() {
+    reset();
+    state.readDenied = true;
+    state.status = "error";
   }
 
   function accept(snapshot: WalletBillsSnapshot, cursor: string, append: boolean) {
@@ -53,21 +66,30 @@ export function createWalletLedgerPager(
     if (nextCursor !== null) seenCursors.add(nextCursor);
     nextPage = snapshot.nextPage ?? snapshot.page + 1;
     state.hasMore = nextCursor !== null;
+    state.readDenied = false;
+    state.hasSnapshot = true;
     state.status = "ready";
   }
 
   function refresh(options: { force?: boolean } = {}): Promise<void> {
-    if (!canRefresh()) return Promise.resolve();
+    if (!canRefresh() || Date.now() < retryAt) return Promise.resolve();
     if (firstFlight && !options.force) return firstFlight;
     const expected = ++generation;
-    seenCursors = new Set(["start"]);
     moreFlight = null; state.loadingMore = false;
-    state.status = "loading"; state.error = "";
+    if (!state.readDenied) state.status = "loading";
     const request = fetch(1, "start").then(snapshot => {
       if (expected !== generation) throw new Error("WALLET_BILLS_REQUEST_SUPERSEDED");
+      seenCursors = new Set(["start"]);
       accept(snapshot, "start", false);
+      retryAt = moreRetryAt = 0;
+      state.error = "";
     }).catch(cause => {
-      if (expected === generation) { state.status = "error"; state.error = cause instanceof Error ? cause.message : "WALLET_BILLS_REFRESH_FAILED"; }
+      if (expected === generation) {
+        if (isReadAuthorizationDenial(cause)) withdrawDeniedLedger();
+        if (isHttpReadRateLimit(cause)) retryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
+        state.status = "error";
+        state.error = cause instanceof Error ? cause.message : "WALLET_BILLS_REFRESH_FAILED";
+      }
       throw cause;
     }).finally(() => { if (expected === generation) firstFlight = null; });
     firstFlight = request;
@@ -77,15 +99,23 @@ export function createWalletLedgerPager(
   function loadMore(): Promise<void> {
     if (firstFlight) return firstFlight;
     if (moreFlight) return moreFlight;
-    if (!nextCursor || !state.hasMore || state.status !== "ready") return Promise.resolve();
+    if (!canRefresh() || !nextCursor || !state.hasMore || !state.hasSnapshot || state.readDenied) return Promise.resolve();
+    if (Date.now() < moreRetryAt) return Promise.reject(new Error("WALLET_BILLS_PAGE_COOLDOWN"));
     const expected = generation;
     const cursor = nextCursor;
     state.loadingMore = true; state.error = "";
     const request = fetch(nextPage, cursor).then(snapshot => {
       if (expected !== generation) throw new Error("WALLET_BILLS_REQUEST_SUPERSEDED");
+      const firstPageFailed = state.status === "error";
       accept(snapshot, cursor, true);
+      if (firstPageFailed) state.status = "error";
+      moreRetryAt = 0;
     }).catch(cause => {
-      if (expected === generation) state.error = cause instanceof Error ? cause.message : "WALLET_BILLS_LOAD_MORE_FAILED";
+      if (expected === generation) {
+        if (isReadAuthorizationDenial(cause)) withdrawDeniedLedger();
+        if (isHttpReadRateLimit(cause)) moreRetryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
+        state.error = cause instanceof Error ? cause.message : "WALLET_BILLS_LOAD_MORE_FAILED";
+      }
       throw cause;
     }).finally(() => { if (expected === generation) { state.loadingMore = false; moreFlight = null; } });
     moreFlight = request;

@@ -39,15 +39,22 @@
             <text class="vcs-name">{{ v.name }}</text>
             <text class="vcs-scope">{{ scopeText(v) }}</text>
             <text class="vcs-expiry">{{ expiryText(v) }}</text>
+            <!-- A claim whose result is unknown (03 §3.5.2 提交结果未知): a neutral state line, never a failure, until the read-back
+                 settles it; once the read-back cannot see it, the line says so and the action below retries the same claim. It comes first:
+                 while a claim is pending, the pending state is what the user needs to read. -->
+            <text v-if="!voucher.isClaimed(v.id) && voucher.claimState(v.id)" :id="`vcs-state-${v.id}`" class="vcs-reason">{{ voucher.claimState(v.id) === 'unconfirmed' ? t.voucher.claimUnconfirmed : t.voucher.claimChecking }}</text>
             <!-- The product is no longer in the catalog: the reason sits right above the greyed 「马上去使用」, which points to it (03 §3.1 禁用). -->
-            <text v-if="voucherTargetStatus(v) === 'unavailable'" :id="`vcs-target-${v.id}`" class="vcs-reason">{{ t.voucher.targetUnavailable }}</text>
+            <text v-else-if="voucherTargetStatus(v) === 'unavailable'" :id="`vcs-target-${v.id}`" class="vcs-reason">{{ t.voucher.targetUnavailable }}</text>
+            <!-- Why 领取 is grey while the voucher read is on its way or failing (review P04, 03 §3.1): the same place, described by it. -->
+            <text v-else-if="!voucher.isClaimed(v.id) && claimWaitText" :id="`vcs-wait-${v.id}`" class="vcs-reason">{{ claimWaitText }}</text>
             <!-- One control whose role follows the voucher (03 §3.1, 3.9; ticket-material voucher cards keep brand glass for 领取,
                  04 §4.1 福利与代金券): 领取 repeated down a list is brand glass M; once claimed, 「去使用」 is an inline brand
                  text action with a trailing arrow into the next page. The same node stays, and the slot keeps the 44px row.
                  From the claim request to its read-back the tapped 领取 shows the shared busy spinner at a locked width (03 §3.1);
-                 the other cards' 领取 keep their normal look, and onClaim's single in-flight guard stops a second request. -->
+                 the other cards' 领取 keep their normal look, and onClaim's single in-flight guard stops a second request.
+                 An unconfirmed claim turns the same node into the retry text button (03 §3.1 提交动作重试, 10 §10.2: 13/18 500). -->
             <view class="vcs-cta">
-              <NxButton :disabled="voucher.isClaimed(v.id) && voucherTargetStatus(v) === 'unavailable'" :aria-describedby="voucherTargetStatus(v) === 'unavailable' ? `vcs-target-${v.id}` : undefined" :variant="voucher.isClaimed(v.id) ? 'text' : 'brand'" size="medium" :label="voucher.isClaimed(v.id) ? t.voucher.useCta : t.voucher.claimCta" :icon="voucher.isClaimed(v.id) ? 'arrow-right' : undefined" :busy="voucher.claimingVoucherId === v.id" @click="voucher.isClaimed(v.id) ? onUse(v) : onClaim(v)" />
+              <NxButton :class="{ 'vcs-text-action': ctaMode(v) !== 'claim' }" :disabled="ctaMode(v) === 'use' ? voucherTargetStatus(v) === 'unavailable' : ctaMode(v) === 'retry' ? voucher.claimingVoucherId !== null && voucher.claimingVoucherId !== v.id : claimReadBlocked || !!voucher.claimState(v.id)" :aria-describedby="!voucher.isClaimed(v.id) && voucher.claimState(v.id) ? `vcs-state-${v.id}` : voucherTargetStatus(v) === 'unavailable' ? `vcs-target-${v.id}` : !voucher.isClaimed(v.id) && claimWaitText ? `vcs-wait-${v.id}` : undefined" :variant="ctaMode(v) === 'claim' ? 'brand' : 'text'" :size="ctaMode(v) === 'retry' ? 'small' : 'medium'" :label="ctaMode(v) === 'use' ? t.voucher.useCta : ctaMode(v) === 'retry' ? t.voucher.claimRetry : t.voucher.claimCta" :icon="ctaMode(v) === 'use' ? 'arrow-right' : undefined" :busy="voucher.claimingVoucherId === v.id" @click="ctaMode(v) === 'use' ? onUse(v) : ctaMode(v) === 'retry' ? onRetry(v) : onClaim(v)" />
             </view>
           </view>
         </view>
@@ -64,7 +71,7 @@
 <script setup lang="ts">
 import { formatDisplayDate } from "@/lib/display-date";
 import { formatAmount } from "@/lib/amount-display";
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import { useVoucherClaimSheet } from "@/store/voucher-claim-sheet";
 import { useVoucher } from "@/store/voucher";
 import { isSingleSkuVoucher, listVouchers, type VoucherDef } from "@/mock/vouchers";
@@ -82,6 +89,17 @@ import NxIcon from "@/components/ui/nx-icon.vue";
 const sheet = useVoucherClaimSheet();
 const voucher = useVoucher();
 const t = useT();
+const claimReadBlocked = computed(() => remoteApiEnabled && (voucher.remoteStatus !== "ready" || !!voucher.remoteDenial));
+const claimReadStatus = computed(() => voucher.remoteStatus);
+const claimReadError = computed(() => voucher.remoteError);
+defineExpose({ claimReadBlocked, claimReadStatus, claimReadError, claimRetryNotBefore: voucher.retryNotBefore });
+// The words for a blocked 领取: a failing or cooling read retries by itself (no time is promised, copy rules); a read on its
+// way says so. A refusal closes the sheet, so it has no line here.
+const claimWaitText = computed(() => !claimReadBlocked.value || voucher.remoteDenial ? ""
+  : claimReadStatus.value === "error" ? t.value.voucher.loadRetrying : t.value.help.loadingMore);
+watch(() => voucher.remoteDenial, denial => {
+  if (denial && sheet.open) sheet.hide();
+}, { immediate: true, flush: 'sync' });
 
 // Showable = claimable (unclaimed) ∪ claimed-unused (ready to use), in stable
 // catalog order so a card never jumps position when its CTA flips claim→use.
@@ -125,11 +143,32 @@ function expiryText(v: VoucherDef): string {
 function hide() {
   sheet.hide();
 }
+// The card's one control: 去使用 once claimed; the retry of the original claim while its result is unconfirmed (and while
+// that retry runs, so the busy spinner stays on the same button); otherwise 领取.
+function ctaMode(v: VoucherDef): "use" | "retry" | "claim" {
+  if (voucher.isClaimed(v.id)) return "use";
+  const state = voucher.claimState(v.id);
+  return state === "unconfirmed" || (state === "checking" && voucher.claimingVoucherId === v.id) ? "retry" : "claim";
+}
+function claimFeedback(outcome: Awaited<ReturnType<typeof voucher.claimFromSheet>>) {
+  if (outcome === "claimed") toast.success(t.value.voucher.claimedToast);
+  if (outcome === "rejected") {
+    // A refusal the server settled is told once, in a toast (03 §3.5.1, 3.5.2), whether or not the read-back after it
+    // succeeded: a sold-out voucher says so, any other settled refusal is one neutral line (copy rules: not how it was
+    // judged). A failure with no settled refusal keeps the general wording. When the read-back leaves no voucher to claim
+    // or use, the sheet closes instead of staying as a title over a blank (03 §3.5).
+    const refusal = voucher.lastClaimRefusal();
+    if (vouchers.value.length === 0) hide();
+    toast.error(refusal === "H7_VOUCHER_INVENTORY_EXHAUSTED" ? t.value.voucher.claimExhausted
+      : refusal ? t.value.voucher.claimUnavailable
+      : voucher.remoteStatus === 'ready' ? t.value.promotion.eventVoucherUnavailable : t.value.authOtp.errorServiceUnavailable);
+  }
+  if (outcome === "cooldown") toast.info(t.value.voucher.claimChecking);
+}
 async function onClaim(v: VoucherDef) {
   if (remoteApiEnabled) {
-    if (voucher.claimingVoucherId !== null) return;
-    if (await voucher.claimRemote(v.id, sheet.surface)) toast.success(t.value.voucher.claimedToast);
-    else toast.error(voucher.remoteStatus === 'ready' ? t.value.promotion.eventVoucherUnavailable : t.value.authOtp.errorServiceUnavailable);
+    if (claimReadBlocked.value || voucher.claimingVoucherId !== null || voucher.claimState(v.id)) return;
+    claimFeedback(await voucher.claimFromSheet(v.id, sheet.surface));
     return;
   }
   const r = voucher.claim(v.id);
@@ -141,8 +180,13 @@ async function onClaim(v: VoucherDef) {
     toast.warn(t.value.errors.staleTitle, t.value.errors.staleMsg);
   }
 }
+// 按原操作重试 (03 §3.5.2): the same claim, key and surface; its result uses the claim feedback above.
+async function onRetry(v: VoucherDef) {
+  if (voucher.claimingVoucherId !== null) return;
+  claimFeedback(await voucher.retryClaimFromSheet(v.id));
+}
 function onUse(v: VoucherDef) {
-  if (voucherTargetStatus(v) === "unavailable") return;
+  if (voucher.remoteDenial || voucherTargetStatus(v) === "unavailable") return;
   sheet.hide();
   if (isSingleSkuVoucher(v)) {
     // navTo() per project convention (maps /store/detail → /pages/store/detail).
@@ -250,17 +294,20 @@ useDialogA11y(computed(() => sheet.open), ".vcs-root", hide);
   flex-direction: column;
   gap: 12px;
 }
+/* Card rhythm (01 §1.3): 16px inset, 12px between the stub and the details. */
 .vcs-card {
   display: flex;
   align-items: stretch;
-  gap: 14px;
+  gap: 12px;
   border-radius: 16px;
-  padding: 14px;
+  padding: 16px;
   background: color-mix(in srgb, var(--v5-brand) 6%, var(--v5-surface-2));
 }
+/* The stub is as wide as its face value (at least 104px): the value stays whole on one line, the condition wraps under it. */
 .vcs-card-l {
   flex-shrink: 0;
-  width: 104px;
+  width: min-content;
+  min-width: 104px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -275,6 +322,7 @@ useDialogA11y(computed(() => sheet.open), ".vcs-root", hide);
   color: var(--v5-brand);
   text-align: center;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 /* Conditions and expiry carry information: auxiliary ink, never the disabled ink (01 §1.1.1). */
 .vcs-cond {
@@ -320,6 +368,15 @@ useDialogA11y(computed(() => sheet.open), ".vcs-root", hide);
   min-height: 44px;
   display: flex;
   align-items: center;
+}
+/* Text actions in the card (去使用, 按原操作重试) press like the card action: 60% opacity, no scale; → is 16px (03 §3.1 P-67). */
+.vcs-cta .vcs-text-action:not(.nx-button--disabled):active {
+  transform: none;
+  opacity: 0.6;
+}
+.vcs-cta .vcs-text-action :deep(.nx-icon) {
+  width: 16px;
+  height: 16px;
 }
 .vcs-dismiss {
   margin-top: 16px;

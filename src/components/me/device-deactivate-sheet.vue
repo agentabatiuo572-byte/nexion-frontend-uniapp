@@ -18,8 +18,8 @@
           <text class="block" :style="titleStyle">{{ t.deactivateSheet.title }}</text>
           <text class="nx-deactivate-desc">{{ descLine }}</text>
         </view>
-        <!-- The shared sheet close (same as NxSheet): neutral glass M with the close icon, 03 §3.1／§3.5. -->
-        <NxButton class="nx-deactivate-close" :label="t.ui.close" size="medium" @click="emit('dismiss')"><NxIcon name="close" :size="18" /></NxButton>
+        <!-- The shared sheet close (same as NxSheet): a round neutral glass M with the close icon, 03 §3.1／§3.5. -->
+        <NxButton class="nx-deactivate-close" :label="t.ui.close" size="medium" round @click="emit('dismiss')"><NxIcon name="close" :size="18" /></NxButton>
       </view>
 
       <!-- Task progress preview -->
@@ -155,6 +155,7 @@ const titleStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
   fontSize: "var(--ui-type-hero-title)",
   fontWeight: "var(--ui-type-hero-title-weight)",
+  lineHeight: "var(--ui-type-hero-title-lh)",
   color: "var(--v5-ink)",
 };
 const taskCardStyle: CSSProperties = {

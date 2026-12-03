@@ -1,6 +1,9 @@
 import { computed, ref, shallowRef, watch } from "vue";
-import { bundleDiscountApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
-import { ApiError } from "@/api/errors";
+import { apiClient, apiRuntimeConfig, bundleDiscountApi, remoteApiEnabled } from "@/api/runtime";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import type { BundleDiscountSnapshot } from "@/api/bundle-discount-api";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
@@ -13,27 +16,36 @@ export function useBundleDiscountPolicy(enabled: () => boolean = () => true) {
   const shown = ref(false);
   const policy = shallowRef<BundleDiscountSnapshot | null>(null);
   const failed = ref(false);
+  const denied = ref<GeoPolicyErrorKind | "unknown" | null>(null);
+  const retryable = ref(false);
+  const retryNotBefore = () => apiClient.readCooldownUntil?.("/api/store/bundle-discount") ?? 0;
   const active = computed(() => {
     void app.accountBindingEpoch;
     return shown.value && enabled() && remoteApiEnabled
-      && app.accountKey !== "default" && !!sessionVault.read();
+      && protectedReadReady(app.accountKey);
   });
-  let pending: Promise<void> | null = null;
+  let pending: Promise<BundleDiscountSnapshot | null> | null = null;
 
-  function refresh(): Promise<void> {
-    if (!active.value) return Promise.resolve();
-    if (pending) return pending;
+  function refresh({ fresh = false, recoverDenied = false } = {}): Promise<BundleDiscountSnapshot | null> {
+    if (!active.value || !foregroundReadAllowed() || (denied.value && !recoverDenied)
+      || Date.now() < retryNotBefore()) return Promise.resolve(null);
+    if (pending && !fresh) return pending;
     const scope = captureAccountScope();
-    const current = () => active.value && isCurrentAccountScope(scope);
+    const current = () => pending === read && active.value && isCurrentAccountScope(scope);
     const read = bundleDiscountApi.current().then(snapshot => {
-      if (!current()) return;
+      if (!current()) return null;
       policy.value = snapshot.serverCanonical === true ? snapshot : null;
       failed.value = !policy.value;
+      denied.value = null;
+      retryable.value = false;
+      return policy.value;
     }).catch((cause: unknown) => {
-      if (!current()) return;
-      // An invalid response cannot supply a rate. A transport failure leaves the last valid rate available.
-      if (cause instanceof ApiError && cause.kind === "protocol") policy.value = null;
+      if (!current()) return null;
+      if (isReadAuthorizationDenial(cause)) denied.value = geoPolicyErrorKind(cause) ?? "unknown";
+      retryable.value = !denied.value && isTransientReadFailure(cause);
+      if (!retryable.value) policy.value = null;
       failed.value = true;
+      return null;
     }).finally(() => {
       if (pending === read) pending = null;
     });
@@ -43,20 +55,26 @@ export function useBundleDiscountPolicy(enabled: () => boolean = () => true) {
 
   onShow(() => { shown.value = true; });
   onHide(() => { shown.value = false; });
-  watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
+  watch([() => app.accountKey, () => app.accountBindingEpoch, () => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl], () => {
     policy.value = null;
     failed.value = false;
+    denied.value = null;
+    retryable.value = false;
     pending = null;
     void refresh();
   });
-  watch(active, ready => { if (ready) void refresh(); });
+  watch(active, ready => { if (ready) void refresh({ recoverDenied: true }); });
+  watch(foregroundReadAllowed, allowed => {
+    if (allowed && active.value && !retryable.value) void refresh({ recoverDenied: true });
+  });
   useAutoRecovery({
     active: () => active.value,
-    failed: () => failed.value,
-    retry: refresh,
+    failed: () => retryable.value,
+    retry: () => refresh(),
+    retryNotBefore,
     repeatMs: 30_000,
     repeatWhile: () => !hasVisiblePullRefresh(),
   });
 
-  return { policy, failed, refresh };
+  return { policy, failed, denied, retryable, retryNotBefore, refresh };
 }

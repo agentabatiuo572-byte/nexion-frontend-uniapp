@@ -1,9 +1,12 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { normalizeAccountKey } from "./account-cloud";
 import { readAccountRow, writeAccountRow } from "./account-scoped-storage";
-import { paymentMethodApi, remoteApiEnabled } from "@/api/runtime";
+import { apiClient, apiRuntimeConfig, paymentMethodApi, remoteApiEnabled } from "@/api/runtime";
+
+import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 
 // Ported from Nexion-prototype/lib/store/cards.ts (zustand → Pinia).
 // Bank/credit card binding — saved-cards repository for the Card payment
@@ -66,6 +69,14 @@ export const useCards = defineStore("cards", () => {
   const init = remoteApiEnabled ? { cards: [], defaultTokenId: null } : hydrate(boundKey);
   const cards = ref<SavedCard[]>(init.cards);
   const defaultTokenId = ref<string | null>(init.defaultTokenId);
+  const remoteReadDenied = ref(false);
+  let readGeneration = 0;
+  const retryNotBefore = () => apiClient.readCooldownUntil?.("/api/payment-methods") ?? 0;
+  watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
+    readGeneration++;
+    if (remoteApiEnabled) clearRemoteFacts();
+    remoteReadDenied.value = false;
+  }, { flush: "sync" });
 
   function persist() {
     if (remoteApiEnabled) return;
@@ -75,17 +86,25 @@ export const useCards = defineStore("cards", () => {
   function clearRemoteFacts() { cards.value = []; defaultTokenId.value = null; }
   async function refreshRemote(request: RemoteAccountRequest = remoteAccountEpoch.snapshot()): Promise<boolean> {
     if (!remoteApiEnabled) return true;
+    if (!protectedReadReady(request.accountKey) || Date.now() < retryNotBefore()) return false;
+    const generation = ++readGeneration;
+    const current = () => generation === readGeneration && remoteAccountEpoch.isCurrent(request);
     try {
       const remote = await paymentMethodApi.list();
-      if (!remoteAccountEpoch.isCurrent(request)) return true;
+      if (!current()) return true;
+      remoteReadDenied.value = false;
       const nextCards = remote.map((card) => ({ tokenId: card.tokenId, brand: card.brand, last4: card.last4, expiry: card.expiry, holder: card.holder, boundAt: Date.parse(card.boundAt), status: card.status, version: card.version }));
       const nextDefaultTokenId = remote.find((card) => card.isDefault)?.tokenId ?? null;
       cards.value = nextCards;
       defaultTokenId.value = nextDefaultTokenId;
       return true;
-    } catch {
-      // A response from a superseded account is not an error for the current account.
-      return !remoteAccountEpoch.isCurrent(request);
+    } catch (cause) {
+      if (!current()) return true;
+      if (isReadAuthorizationDenial(cause)) {
+        remoteReadDenied.value = true;
+        clearRemoteFacts();
+      }
+      return false;
     }
   }
 
@@ -93,7 +112,7 @@ export const useCards = defineStore("cards", () => {
   function bindAccount(rawAccountKey: string) {
     boundKey = normalizeAccountKey(rawAccountKey);
     remoteAccountEpoch.bind(boundKey);
-    if (remoteApiEnabled) { clearRemoteFacts(); void refreshRemote(remoteAccountEpoch.snapshot()); return; }
+    if (remoteApiEnabled) { remoteReadDenied.value = false; clearRemoteFacts(); void refreshRemote(remoteAccountEpoch.snapshot()); return; }
     const next = hydrate(boundKey);
     cards.value = next.cards;
     defaultTokenId.value = next.defaultTokenId;
@@ -172,5 +191,5 @@ export const useCards = defineStore("cards", () => {
   }
 
   if (remoteApiEnabled) void refreshRemote(remoteAccountEpoch.snapshot());
-  return { cards, defaultTokenId, add, remove, setDefault, getCard, bindAccount, refreshRemote };
+  return { cards, defaultTokenId, add, remove, setDefault, getCard, bindAccount, refreshRemote, remoteReadDenied, retryNotBefore };
 });

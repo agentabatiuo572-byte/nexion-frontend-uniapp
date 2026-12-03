@@ -60,7 +60,7 @@ const speaks = computed(() => props.live && armed.value);
 /* Chinese breaks at its punctuation first, so a two-clause title never splits a word such as 「订/单」; a run longer than
    the line still wraps (overflow-wrap) instead of overflowing. */
 :lang(zh) .nx-result-head__title { word-break: keep-all; overflow-wrap: break-word; }
-.nx-result-head__desc { display: block; max-width: 320px; margin-top: var(--v5-space-1); color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); text-wrap: pretty; }
+.nx-result-head__desc { display: block; max-width: 320px; margin-top: var(--v5-space-1); color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 /* In a sheet: overview title (17–23px titles at -0.01em, Chinese 0; 01 §1.2), 12px under the icon; the line in the regular
    short body role and body ink, filling its width. The sheet gives the head its own placement. */
 .nx-result-head--sheet { padding-top: 0; }

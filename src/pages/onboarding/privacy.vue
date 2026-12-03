@@ -2,8 +2,18 @@
   <StandalonePageShell>
     <SubPageHeader :back="returnTo" :back-action="goBack" :title="t.privacy.title" plain design />
     <view class="privacy-page">
-      <text v-if="loading" class="privacy-copy">{{ t.terms.loading }}</text>
-      <EmptyState v-else-if="failed" kind="recoverable-error" page :title="t.privacy.unavailable" :cta-label="t.ui.reload" @cta="load" />
+      <text v-if="loading && !failed" class="privacy-copy">{{ t.terms.loading }}</text>
+      <!-- Keep the JPush disclosure and decline visible on the first screen after a policy read fails (BUG-598). -->
+      <EmptyState
+        v-else-if="failed"
+        kind="recoverable-error"
+        :page="!jpush"
+        :compact="jpush"
+        :title="t.privacy.unavailable"
+        :cta-label="t.ui.reload"
+        :cta-busy="loading"
+        @cta="load"
+      />
       <view v-else-if="policy">
         <text class="privacy-copy">{{ t.privacy.version }} {{ policy.version }} · {{ policy.locale }}</text>
         <text class="privacy-copy">{{ platformDisplayText(policy.hero) }}</text>
@@ -14,9 +24,11 @@
       </view>
       <view v-if="jpush" class="jpush-privacy">
         <text class="privacy-copy">{{ jpushCopy.details }}</text>
-        <button @click="openJPushPolicy">{{ jpushCopy.sdkPolicy }}</button>
-        <button v-if="policy" @click="decideJPush(true)">{{ jpushCopy.accept }}</button>
-        <button @click="decideJPush(false)">{{ jpushCopy.decline }}</button>
+        <NxButton class="jpush-privacy__link" variant="link" icon="arrow-up-right" :label="jpushCopy.sdkPolicy" @click="openJPushPolicy" />
+        <view class="jpush-privacy__actions">
+          <NxButton v-if="policy" variant="primary" :label="jpushCopy.accept" @click="decideJPush(true)" />
+          <NxButton variant="secondary" :label="jpushCopy.decline" @click="decideJPush(false)" />
+        </view>
       </view>
     </view>
     <ToastHost />
@@ -26,6 +38,7 @@
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import EmptyState from "@/components/empty-state.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import ToastHost from "@/components/toast-host.vue";
 import { onLoad } from "@dcloudio/uni-app";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
@@ -63,13 +76,15 @@ const returnTo = ref("/pages/onboarding/intro");
 async function load() {
   const request = ++generation;
   loading.value = true;
-  failed.value = false;
   policy.value = null;
-  try { const value = await privacyPolicyApi.current(serverLanguage(locale.code)); if (request === generation) policy.value = value; }
+  try {
+    const value = await privacyPolicyApi.current(serverLanguage(locale.code));
+    if (request === generation) { policy.value = value; failed.value = false; }
+  }
   catch { if (request === generation) failed.value = true; }
   finally { if (request === generation) loading.value = false; }
 }
-useAutoRecovery({ failed: () => failed.value && !loading.value, retry: load });
+useAutoRecovery({ failed: () => failed.value && !loading.value, retry: load, repeatMs: 30_000 });
 function goBack() { navBack(returnTo.value); }
 onLoad((options) => {
   returnTo.value = resolvePrivacyReturn(options?.return);
@@ -79,7 +94,7 @@ onLoad((options) => {
   // #endif
 });
 onMounted(() => { void load(); });
-watch(() => locale.code, () => { void load(); });
+watch(() => locale.code, () => { failed.value = false; void load(); });
 onUnmounted(() => { generation += 1; });
 </script>
 
@@ -87,8 +102,10 @@ onUnmounted(() => { generation += 1; });
 .privacy-page { padding: 0 20px 48px; color: var(--v5-ink); }
 .privacy-back { color: var(--v5-brand); padding: 8px 0; cursor: pointer; }
 .privacy-section { margin-top: 24px; }
-.jpush-privacy { display: grid; gap: 12px; margin-top: 24px; }
-.jpush-privacy button { width: 100%; }
-.privacy-section-title { display: block; font-size: var(--ui-type-section); font-weight: 600; }
+.jpush-privacy { display: flex; flex-direction: column; margin-top: 24px; }
+/* The link's 44px target is a layer outside its line (NxButton), so 12px clears it from the text above. */
+.jpush-privacy__link { align-self: flex-start; margin-top: 12px; }
+.jpush-privacy__actions { display: flex; flex-direction: column; gap: 12px; margin-top: 24px; }
+.privacy-section-title { display: block; font: var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); }
 .privacy-copy { display: block; font-size: var(--ui-type-long-form); line-height: var(--ui-type-long-form-lh); white-space: pre-wrap; overflow-wrap: break-word; margin-top: 10px; color: var(--v5-ink-2); }
 </style>

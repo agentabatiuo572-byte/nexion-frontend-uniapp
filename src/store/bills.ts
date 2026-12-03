@@ -1,12 +1,13 @@
 import { defineStore } from "pinia";
 import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { protectedReadReady } from "@/lib/protected-read-ready";
-import { computed, ref } from "vue";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { computed, ref, watch } from "vue";
 import { mockServerId } from "./mock-id";
 import { mockServerNow } from "./server-time";
 import { normalizeAccountKey } from "./account-cloud";
 import { readAccountRow, writeAccountRow } from "./account-scoped-storage";
-import { fundsServerEnabled, walletBillsApi } from "@/api/runtime";
+import { apiRuntimeClientOrigin, apiRuntimeConfig, fundsServerEnabled, walletBillsApi } from "@/api/runtime";
 import type { WalletBillRow, WalletBillFilters, WalletBillsSummary, WalletBillDeposit } from "@/api/wallet-bills-api";
 import { createWalletLedgerPager, type LedgerLoadStatus, type WalletLedgerPager } from "./wallet-ledger-pager";
 
@@ -191,6 +192,8 @@ export const useBills = defineStore("bills", () => {
   let boundKey = "default";
   const localBills = ref<Bill[]>(fundsServerEnabled ? [] : hydrate(boundKey));
   let requestGeneration = 0;
+  const environmentCurrent = () => apiRuntimeConfig.environment === apiRuntimeClientOrigin.environment
+    && apiRuntimeConfig.baseUrl === apiRuntimeClientOrigin.baseUrl;
   const ledgers = new Map<string, WalletLedgerPager>();
   function getLedger(filters: WalletBillFilters = {}): WalletLedgerPager {
     const key = `${filters.asset ?? ""}|${filters.direction ?? ""}|${filters.category ?? ""}`;
@@ -200,7 +203,7 @@ export const useBills = defineStore("bills", () => {
       pager = createWalletLedgerPager(
         (page, cursor) => walletBillsApi.list(page, 20, { ...stableFilters, cursor }),
         productionBill,
-        () => protectedReadReady(boundKey),
+        () => environmentCurrent() && protectedReadReady(boundKey),
       );
       ledgers.set(key, pager);
     }
@@ -221,10 +224,15 @@ export const useBills = defineStore("bills", () => {
   const serverStatus = computed(() => fundsServerEnabled ? defaultLedger.status : "ready");
   const serverError = computed(() => fundsServerEnabled ? defaultLedger.error : "");
   const summary = ref<(Omit<WalletBillsSummary, "recentNexBills"> & { recentNexBills: Bill[] }) | null>(null);
+  const summaryForDisplay = ref<typeof summary.value>(null);
+  const summaryShowingRetained = ref(false);
+  const summaryDenied = ref(false);
   const summaryStatus = ref<LedgerLoadStatus>("idle");
   const summaryError = ref("");
   let summaryFlight: Promise<void> | null = null;
   let summaryGeneration = 0;
+  let summaryRetryAt = 0;
+  const summaryRetryNotBefore = () => summaryRetryAt;
 
   function persist(): boolean {
     if (fundsServerEnabled) return false;
@@ -420,18 +428,28 @@ export const useBills = defineStore("bills", () => {
 
   /** Coalesce only active reads; a later read must see newly posted financial events. */
   function refreshSummary(options: { force?: boolean } = {}): Promise<void> {
-    if (!fundsServerEnabled || !protectedReadReady(boundKey)) return Promise.resolve();
+    if (!fundsServerEnabled || !environmentCurrent() || !protectedReadReady(boundKey)
+        || Date.now() < summaryRetryAt) return Promise.resolve();
     if (summaryFlight && !options.force) return summaryFlight;
     const expectedAccount = requestGeneration;
     const expected = ++summaryGeneration;
-    summaryStatus.value = "loading"; summaryError.value = "";
+    if (!summaryDenied.value) summaryStatus.value = "loading";
     const request = walletBillsApi.summary().then(snapshot => {
       if (expectedAccount !== requestGeneration || expected !== summaryGeneration) throw new Error("WALLET_SUMMARY_REQUEST_SUPERSEDED");
       summary.value = { ...snapshot, recentNexBills: snapshot.recentNexBills.filter(visibleServerBill).map(productionBill) };
+      summaryForDisplay.value = summary.value;
+      summaryShowingRetained.value = false;
+      summaryDenied.value = false;
+      summaryError.value = "";
+      summaryRetryAt = 0;
       summaryStatus.value = "ready";
     }).catch(cause => {
       if (expectedAccount === requestGeneration && expected === summaryGeneration) {
         summary.value = null;
+        if (!isTransientReadFailure(cause)) summaryForDisplay.value = null;
+        if (isReadAuthorizationDenial(cause)) summaryDenied.value = true;
+        summaryShowingRetained.value = summaryForDisplay.value !== null;
+        if (isHttpReadRateLimit(cause)) summaryRetryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
         summaryStatus.value = "error";
         summaryError.value = cause instanceof Error ? cause.message : "WALLET_SUMMARY_REFRESH_FAILED";
       }
@@ -441,14 +459,23 @@ export const useBills = defineStore("bills", () => {
     return request;
   }
 
+  function resetRemoteReads() {
+    for (const pager of ledgers.values()) pager.reset();
+    summaryGeneration++; summaryFlight = null; summaryRetryAt = 0;
+    summary.value = null; summaryForDisplay.value = null; summaryShowingRetained.value = false;
+    summaryDenied.value = false;
+    summaryStatus.value = "idle"; summaryError.value = "";
+  }
+  watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
+    if (fundsServerEnabled) resetRemoteReads();
+  }, { flush: "sync" });
+
   /** 账号切换重绑:装载该账号的账单行(变更处处即时 persist,旧账号无需先落盘)。 */
   function bindAccount(rawAccountKey: string) {
     requestGeneration += 1;
     boundKey = normalizeAccountKey(rawAccountKey);
     if (fundsServerEnabled) {
-      for (const pager of ledgers.values()) pager.reset();
-      summaryGeneration++; summaryFlight = null;
-      summary.value = null; summaryStatus.value = "idle"; summaryError.value = "";
+      resetRemoteReads();
       // Binding must not fetch the entire ledger (or any detail page).
       if (boundKey !== "default") void refreshSummary().catch(() => { /* summaryError owns the visible failure */ });
       return;
@@ -636,7 +663,7 @@ export const useBills = defineStore("bills", () => {
 
   return {
     bills, serverStatus, serverError,
-    summary, summaryStatus, summaryError, refreshSummary, getLedger, findChainTopup,
+    summary, summaryForDisplay, summaryShowingRetained, summaryDenied, summaryStatus, summaryError, summaryRetryNotBefore, refreshSummary, getLedger, findChainTopup,
     add, addMany, addManyForAccountOnce, addOnce, seed, settleByRef, bindAccount,
     refreshServerLedger,
   };

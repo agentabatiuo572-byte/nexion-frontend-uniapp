@@ -1,9 +1,12 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { notificationPreferencesApi, remoteApiEnabled } from "@/api/runtime";
-import type { EarningPush, NotificationPreferences } from "@/api/notification-preferences-api";
+import { apiClient, apiRuntimeConfig, notificationPreferencesApi, remoteApiEnabled } from "@/api/runtime";
+import { NOTIFICATION_PREFERENCES_PATH, type EarningPush, type NotificationPreferences } from "@/api/notification-preferences-api";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { accountErrorMessageKey, type AccountErrorMessageKey } from "@/lib/account-error-message";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 
 /**
  * User preferences. Ported from Nexion-prototype/lib/store/preferences.ts
@@ -77,9 +80,14 @@ export const usePreferences = defineStore("preferences", () => {
   const loading = ref(false);
   const remoteReady = ref(!remoteApiEnabled);
   const readError = ref<AccountErrorMessageKey | null>(null);
+  const readDenied = ref(false);
+  const readDenial = ref<GeoPolicyErrorKind | null>(null);
+  const readRetryable = ref(false);
+  const readRetryNotBefore = () => apiClient.readCooldownUntil?.(NOTIFICATION_PREFERENCES_PATH) ?? 0;
   const mutationError = ref<AccountErrorMessageKey | null>(null);
   const error = computed(() => mutationError.value ?? readError.value);
   const readFailedWithoutData = computed(() => !!readError.value && !remoteReady.value);
+  const canWrite = computed(() => !remoteApiEnabled || (remoteReady.value && !readDenied.value && !loading.value));
   const remoteAccountEpoch = createRemoteAccountEpoch("default");
   let generation = 0;
   let canonicalNotifPrefs: NotificationPreferences = init.notifPrefs;
@@ -89,6 +97,7 @@ export const usePreferences = defineStore("preferences", () => {
   const failedNotifMutations = new Map<RemotePreferenceKey, AccountErrorMessageKey>();
   let nextReadRequestId = 0;
   let activeReadRequestId = 0;
+  let readInFlight: Promise<boolean> | null = null;
 
   function isCurrent(request: RemoteAccountRequest, expectedGeneration: number): boolean {
     return generation === expectedGeneration && remoteAccountEpoch.isCurrent(request);
@@ -111,7 +120,9 @@ export const usePreferences = defineStore("preferences", () => {
 
   function applyVisibleNotifPrefs() {
     const visible = { ...canonicalNotifPrefs };
-    for (const pending of pendingNotifMutations.values()) Object.assign(visible, pending.patch);
+    if (!readDenied.value) {
+      for (const pending of pendingNotifMutations.values()) Object.assign(visible, pending.patch);
+    }
     // Remote mandatory delivery is enforced by the server. Retain its confirmed
     // value on failure rather than disguising legacy false data as a successful write.
     if (!remoteApiEnabled) {
@@ -150,6 +161,7 @@ export const usePreferences = defineStore("preferences", () => {
   }
 
   function saveRemoteNotifPreference<K extends RemotePreferenceKey>(k: K, value: NonNullable<NotificationPreferences[K]>) {
+    if (!canWrite.value || !protectedReadReady(remoteAccountEpoch.accountKey())) return Promise.resolve("superseded" as const);
     const request = remoteAccountEpoch.snapshot();
     const mutationId = ++nextMutationId;
     const patch = { [k]: value };
@@ -162,23 +174,30 @@ export const usePreferences = defineStore("preferences", () => {
     // the settings screen in a perpetual read-loading state when that old
     // response is intentionally discarded by the generation guard.
     loading.value = false;
+    readInFlight = null;
 
     const run = async (): Promise<"saved" | "failed" | "superseded"> => {
       if (!remoteAccountEpoch.isCurrent(request)) return "superseded";
+      if (readDenied.value) {
+        if (pendingNotifMutations.get(k)?.id === mutationId) pendingNotifMutations.delete(k);
+        return "superseded";
+      }
       try {
         const canonical = await notificationPreferencesApi.patch(patch);
         if (!remoteAccountEpoch.isCurrent(request)) return "superseded";
-        generation += 1;
-        canonicalNotifPrefs = canonical;
-        remoteReady.value = true;
         if (pendingNotifMutations.get(k)?.id === mutationId) pendingNotifMutations.delete(k);
         failedNotifMutations.delete(k);
+        if (!readDenied.value) {
+          generation += 1;
+          canonicalNotifPrefs = canonical;
+          remoteReady.value = true;
+        }
         applyVisibleNotifPrefs();
         syncMutationError();
         return "saved";
       } catch (cause) {
         if (!remoteAccountEpoch.isCurrent(request)) return "superseded";
-        generation += 1;
+        if (!readDenied.value) generation += 1;
         if (pendingNotifMutations.get(k)?.id !== mutationId) return "superseded";
         pendingNotifMutations.delete(k);
         failedNotifMutations.set(k, accountErrorMessageKey(cause instanceof Error ? cause : "NOTIFICATION_PREFERENCES_UPDATE_FAILED"));
@@ -192,26 +211,48 @@ export const usePreferences = defineStore("preferences", () => {
     return operation;
   }
 
-  async function refreshRemote(request: RemoteAccountRequest = remoteAccountEpoch.snapshot()) {
+  function refreshRemote(recoverDenied = false): Promise<boolean> {
+    const request = remoteAccountEpoch.snapshot();
+    if (!remoteApiEnabled || !protectedReadReady(request.accountKey) || (readDenied.value && !recoverDenied)
+      || Date.now() < readRetryNotBefore()) return Promise.resolve(false);
+    if (readInFlight) return readInFlight;
     const expectedGeneration = generation;
-    if (!remoteApiEnabled || !isCurrent(request, expectedGeneration)) return;
+    const environment = apiRuntimeConfig.environment;
+    const baseUrl = apiRuntimeConfig.baseUrl;
     const readRequestId = ++nextReadRequestId;
     activeReadRequestId = readRequestId;
     loading.value = true;
-    try {
-      const canonical = await notificationPreferencesApi.get();
-      if (!isCurrentRead(request, expectedGeneration, readRequestId)) return;
+    const current = () => isCurrentRead(request, expectedGeneration, readRequestId)
+      && environment === apiRuntimeConfig.environment && baseUrl === apiRuntimeConfig.baseUrl;
+    const promise = notificationPreferencesApi.get().then(canonical => {
+      if (!current()) return false;
       canonicalNotifPrefs = canonical;
       remoteReady.value = true;
       readError.value = null;
+      readDenied.value = false;
+      readDenial.value = null;
+      readRetryable.value = false;
       applyVisibleNotifPrefs();
-    } catch (cause) {
-      if (isCurrentRead(request, expectedGeneration, readRequestId)) {
-        readError.value = accountErrorMessageKey(cause);
+      return true;
+    }).catch(cause => {
+      if (!current()) return false;
+      if (isReadAuthorizationDenial(cause)) {
+        readDenied.value = true;
+        readDenial.value = geoPolicyErrorKind(cause);
+        remoteReady.value = false;
+        canonicalNotifPrefs = defaultNotifPrefs();
+        applyVisibleNotifPrefs();
       }
-    } finally {
-      if (remoteAccountEpoch.isCurrent(request) && activeReadRequestId === readRequestId) loading.value = false;
-    }
+      if (!readDenied.value || isReadAuthorizationDenial(cause)) readError.value = accountErrorMessageKey(cause);
+      readRetryable.value = !readDenied.value && isTransientReadFailure(cause);
+      return false;
+    }).finally(() => {
+      if (readInFlight !== promise) return;
+      readInFlight = null;
+      loading.value = false;
+    });
+    readInFlight = promise;
+    return promise;
   }
 
   function bindAccount(accountKey: string) {
@@ -225,7 +266,11 @@ export const usePreferences = defineStore("preferences", () => {
       mutationTail = Promise.resolve();
       applyVisibleNotifPrefs();
       loading.value = false;
+      readInFlight = null;
       readError.value = null;
+      readDenied.value = false;
+      readDenial.value = null;
+      readRetryable.value = false;
       mutationError.value = null;
       void refreshRemote();
       return;
@@ -236,5 +281,5 @@ export const usePreferences = defineStore("preferences", () => {
     notifPrefs.value = local.notifPrefs;
   }
 
-  return { soundEnabled, notifPrefs, earningPush, loading, remoteReady, error, readError, mutationError, readFailedWithoutData, toggleSound, toggleNotifKind, setEarningPush, bindAccount, refreshRemote };
+  return { soundEnabled, notifPrefs, earningPush, loading, remoteReady, canWrite, error, readError, mutationError, readFailedWithoutData, readDenied, readDenial, readRetryable, readRetryNotBefore, toggleSound, toggleNotifKind, setEarningPush, bindAccount, refreshRemote };
 });

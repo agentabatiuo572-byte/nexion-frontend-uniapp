@@ -39,7 +39,8 @@
         <view v-if="quoteHeld" id="bank-quote-held" class="held" role="status" tabindex="-1" data-testid="bank-quote-held">
           <svg class="held__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
           <view class="held__copy">
-            <text id="bank-quote-held-title" class="held__title">{{ error }}</text>
+            <!-- 联系客服 sits right under this block, so the denial is the short sentence (no 请联系客服). -->
+            <text id="bank-quote-held-title" class="held__title">{{ geoPolicyUserMessage(quoteReadDenial, useTranslations.geoPolicyShort) ?? useTranslations.rewards.readDeniedShort }}</text>
             <text class="held__desc">{{ c.confirmHeld }}</text>
             <text class="held__desc">{{ c.recheckOnReturn }}</text>
           </view>
@@ -115,7 +116,8 @@
             </view>
           </view>
           <text class="hint pad" data-testid="bank-daily">{{ format(c.dailyLabel, { remaining: displayConfig.capacity?.dailyRemainingCount ?? "—", total: displayConfig.capacity?.dailyLimitCount ?? "—" }) }}</text>
-          <view v-if="!quoteExpired" class="consent" role="checkbox" tabindex="0" data-testid="bank-consent" :aria-checked="accepted" :aria-disabled="busy" @click="toggleConsent" @keydown.enter.prevent="toggleConsent" @keydown.space.prevent="toggleConsent"><view class="checkbox" :class="{ checked: accepted }" aria-hidden="true"><svg v-if="accepted" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5" /></svg></view><text>{{ c.consent }}</text></view>
+          <!-- The shared confirmation tick (03 §3.3 勾选框); toggleConsent keeps the busy and expired guards, submit checks again. -->
+          <NxCheckbox v-if="!quoteExpired" class="consent" data-testid="bank-consent" :model-value="accepted" :label="c.consent" :locked="busy" @update:model-value="toggleConsent" />
           <text class="hint pad">{{ c.confirmNotice }}</text>
           <NxButton class="page-text-action nx-reverse-action" variant="text" size="small" :label="c.backToAmount" data-testid="bank-abandon" :disabled="busy" @click="abandon" />
         </template>
@@ -160,7 +162,7 @@
            number can never load, so its result says no record was found and offers the way back (neutral glass L, 03 §3.1). -->
       <template v-else-if="requestedOrder !== null || !pendingAttempt">
         <EmptyState v-if="error && orderRouteInvalid" kind="empty-list" page :title="useTranslations.wallet.withdrawalNotFound" :cta-label="c.backToWallet" cta-size="large" @cta="backToWallet" />
-        <EmptyState v-else-if="error" kind="recoverable-error" page :title="useTranslations.pageLoad.unknown" :cta-label="c.reload" :cta-busy="busy" @cta="load" />
+        <EmptyState v-else-if="error" kind="recoverable-error" page  :title="configDeniedMessage || useTranslations.pageLoad.unknown" :cta-label="c.reload" :cta-busy="busy" @cta="load" />
       </template>
       <NxButton v-else-if="error" class="page-text-action" variant="text" size="small" :label="c.reload" data-testid="bank-refresh" :disabled="busy" @click="load" />
       </template>
@@ -184,13 +186,15 @@
         <view class="bar-space bar-space--result" />
       </view>
     </view>
-    <!-- Main actions in the fixed bottom bar (DS-30): account → change + continue; amount → quote; quote → confirm; result → new withdrawal + back to wallet. -->
+    <!-- Main actions in the fixed bottom bar (DS-30): account → change + continue; amount → quote; quote → confirm; result → new withdrawal + back to wallet.
+         A result with only 返回钱包 is a way back, neutral glass L floating on its own (03 §3.1 返回, 04 §4.0 悬浮按钮); with
+         再次提现 beside it the tray keeps one primary. -->
     <template #pageFixed>
       <!-- While a still placeholder stands in: the tray in its place, empty until the read lands. -->
       <view v-if="stillPlaceholder()" class="bar bar--first-read nx-glass-bar" aria-hidden="true"><view class="bar__hold" /></view>
       <view v-if="remoteSessionReady && order" class="bar bar--result nx-glass-bar">
         <NxButton v-if="terminal" variant="secondary" :label="c.newWithdrawal" data-testid="bank-new" :disabled="busy || !newWithdrawalAllowed" :style="{ opacity: silentRead ? 1 : undefined }" @click="startNew" />
-        <NxButton variant="primary" :label="c.backToWallet" :disabled="busy" :style="{ opacity: silentRead ? 1 : undefined }" @click="backToWallet" />
+        <NxButton :variant="terminal ? 'primary' : 'secondary'" :label="c.backToWallet" :disabled="busy" :style="{ opacity: silentRead ? 1 : undefined }" @click="backToWallet" />
       </view>
       <view v-if="displayConfig && remoteSessionReady && (!pendingAttempt || quote) && !order && !(uncertain || displayIntents.length || displayConfig.unresolvedIntent === undefined)" class="bar nx-glass-bar">
         <template v-if="quote">
@@ -218,7 +222,7 @@
       @primary="rulesPrimary" @secondary="rulesMode = null" @dismiss="rulesMode = null">
       <template v-if="rulesMode === 'submit' && quote">
         <view class="cfm-rows" data-testid="bank-confirm-rows">
-          <view class="cfm-row"><text class="cfm-k">{{ useTranslations.bankBinding.accountRoutedLabel }}</text><text class="cfm-v">{{ dots(quote.maskedAccount) }}</text></view>
+          <view class="cfm-row"><text class="cfm-k">{{ useTranslations.bankBinding.accountRoutedLabel }}</text><text class="cfm-v cfm-v--code">{{ dots(quote.maskedAccount) }}</text></view>
           <view class="cfm-row"><text class="cfm-k">{{ c.totalDebit }}</text><text class="cfm-v">{{ usdt2(quote.amountUsdt) }}<text class="cfm-u">{{ '\u00A0USDT' }}</text></text></view>
           <view class="cfm-row cfm-row--amount"><text class="cfm-k">{{ c.receive }}</text><text class="cfm-v">{{ formatAmount(quote.amountVnd, 'VND') }}<text class="cfm-cur">{{ '\u00A0₫' }}</text></text></view>
         </view>
@@ -243,6 +247,7 @@ import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import NxResultHead from "@/components/ui/nx-result-head.vue";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxCheckbox from "@/components/ui/nx-checkbox.vue";
 import EmptyState from "@/components/empty-state.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import NxRulesList from "@/components/ui/nx-rules-list.vue";
@@ -291,6 +296,11 @@ watch([() => app.accountKey, () => app.accountBindingEpoch, remoteSessionReady],
 const api = createBankWithdrawalApi(apiClient);
 const config = ref<BankConfig | null>(null);
 const configRefreshFailed = ref(false);
+const configReadDenial = ref<unknown>(null);
+const configDeniedMessage = computed(() => {
+  const cause = configReadDenial.value;
+  return cause ? geoPolicyUserMessage(cause, useTranslations.value.geoPolicy) ?? useTranslations.value.rewards.readDenied : "";
+});
 watch(config, () => { configRefreshFailed.value = false; }, { flush: "sync" });
 const quote = ref<BankQuote | null>(null);
 const refusedQuoteNo = ref<string | null>(null);
@@ -347,6 +357,8 @@ const money = (value: number) => formatAmount(value);
 // Quote, confirm and result amounts (principal, fee, net, refund): two decimals cut off, never rounded. Display only.
 const usdt2 = (value: number) => formatTruncatedAmount(value);
 const displayDate = (value: string) => formatBankDateTime(value, dateLocale());
+// The next-withdrawal moment as one unit (03 §3.6.1): minutes and UTC+7, no-break spaces so date, time and zone never split.
+const resetTime = (value: string) => formatBankDateTime(value, dateLocale(), false).replace(/ /g, "\u00A0");
 const quoteExpired = computed(() => !!quote.value && (parseServerTimestamp(quote.value.expiresAt) ?? 0) <= now.value);
 const quoteLimitsChanged = computed(() => {
   const current = quote.value;
@@ -369,7 +381,7 @@ const configBlockReason = computed(() => {
   if (shown.beneficiary && !bankBeneficiaryReady(shown.beneficiary)) return c.value.accountStatus[bankAccountNotice(shown.beneficiary)];
   if (shown.beneficiary && (!shown.policy || !shown.capacity)) return c.value.capacityUnavailable;
   if (shown.capacity?.withdrawalEnabled === false) return c.value.unavailable;
-  if (shown.capacity?.dailyRemainingCount === 0) return `${c.value.dailyExhausted} ${displayDate(shown.capacity.dailyCountResetAt)}`;
+  if (shown.capacity?.dailyRemainingCount === 0) return format(c.value.dailyExhausted, { time: resetTime(shown.capacity.dailyCountResetAt) });
   if (configRefreshFailed.value && shown.beneficiary) return c.value.capacityUnavailable;
   // Balance reasons need a bound account: unbound, the only action is 添加收款账户.
   if (shown.beneficiary && shown.policy && shown.capacity && shown.capacity.maxWithdrawableUsdt < shown.policy.minAmountUsd) {
@@ -522,7 +534,7 @@ function load() {
   return loadConfig(false);
 }
 async function loadConfig(recoverConfig: boolean) {
-  if (orderRouteInvalid.value) return;
+  if (orderRouteInvalid.value || Date.now() < bankPageRetryNotBefore() || (recoverConfig && configReadDenial.value)) return;
   await run(async current => {
     const owner = app.accountKey, epoch = app.accountBindingEpoch;
     const readingReceipt = requestedOrder !== null || !!order.value;
@@ -549,14 +561,20 @@ async function loadConfig(recoverConfig: boolean) {
     try {
       loaded = await api.config();
     } catch (err) {
-      if (current() && warmRead) {
+      if (current()) {
+        if (isReadAuthorizationDenial(err)) {
+          configReadDenial.value = err;
+          configPresentation.value = null;
+          config.value = null;
+        }
         configRefreshFailed.value = true;
-        if (!recoverConfig) return;
+        if (warmRead && !recoverConfig && !configReadDenial.value) return;
       }
       throw err;
     }
     if (!current() || (recoverConfig && readingConfig.value && !canReadVisibleBankPage())) return;
     readingConfig.value = false;
+    configReadDenial.value = null;
     config.value = loaded;
     configPresentation.value = { owner, epoch, value: loaded };
     const nextQuoteNo = selectConfiguredIntent(loaded, displayedQuote);
@@ -738,11 +756,16 @@ watch([canReadVisibleBankPage, quoteReadDenial], ([active, denied], _previous, o
 });
 // Re-read missing limits and failed refreshes through the same recovery owner (03 §3.5.2).
 const limitsMissing = computed(() => !!config.value?.enabled && !!config.value.beneficiary && (!config.value.policy || !config.value.capacity));
-const canRereadConfig = () => !order.value && !uncertain.value && (configRefreshFailed.value || limitsMissing.value);
+const canRereadConfig = () => !configReadDenial.value && !order.value && !uncertain.value && (configRefreshFailed.value || limitsMissing.value);
 const canRereadOrderLink = () => requestedOrder !== null && !order.value && !!error.value && !orderRouteInvalid.value;
+function bankPageRetryNotBefore(): number {
+  const orderNo = requestedOrder ?? order.value?.withdrawalNo;
+  return orderNo ? api.orderRetryNotBefore(orderNo) : api.configRetryNotBefore();
+}
 useAutoRecovery({
   failed: () => canReadVisibleBankPage() && !busy.value && (canRereadConfig() || canRereadOrderLink()),
   retry: () => loadConfig(true),
+  retryNotBefore: bankPageRetryNotBefore,
   repeatMs: 30_000,
 });
 
@@ -750,6 +773,10 @@ watch([visible, foregroundReadAllowed, remoteSessionReady, () => auth.isAuthenti
   if (!isVisible || !allowed || !sessionReady || !authenticated) return;
   if (quoteReadDenial.value && (!wasVisible || !wasAllowed) && !busy.value) {
     void retryOriginalQuote(true);
+    return;
+  }
+  if (configReadDenial.value && (!wasVisible || !wasAllowed) && !busy.value) {
+    void load();
     return;
   }
   // Orders and unknown results have one read owner; load() would reset consent.
@@ -887,7 +914,7 @@ function clearScope() {
   quoteReadDenial.value = null; quoteReadFailed.value = false;
   pendingQuoteNo.value = null; refusedQuoteNo.value = null; capacityRefusalQuoteNo = null; orderReadGeneration++;
   orderRouteInvalid.value = false;
-  revision++; configPresentation.value = null; config.value = null; quote.value = null; order.value = null; operationBusy.value = false; silentRead.value = false; readingConfig.value = false; configReadInFlight.value = false; operationError.value = ""; uncertain.value = false;
+  revision++; configReadDenial.value = null; configPresentation.value = null; config.value = null; quote.value = null; order.value = null; operationBusy.value = false; silentRead.value = false; readingConfig.value = false; configReadInFlight.value = false; operationError.value = ""; uncertain.value = false;
   amount.value = ""; formStep.value = "account"; accepted.value = false; lastCapacityResetRead = "";
 }
 function invalidate() {
@@ -942,7 +969,9 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 /* 联系客服 under the result's text column (4 inset + 16 icon + 8 gap), 8px below it as a related element (01.3); the shared
    text link (03 §3.9: 13/18, 500, secondary ink, chevron) keeps its 44px target. */
 .bank-withdraw .held__link { display: flex; width: max-content; margin: 8px 0 20px 28px; }
-.warn { color: var(--v5-warning); }
+/* The expired countdown is a status: warning ink, not the accent (01 §1.1.1 rules 4 and 7: 4.5:1 in light). Compound,
+   so it outranks the countdown's own ink further down. */
+.cdw__s.warn { color: var(--v5-warning-ink); }
 /* In-page buttons are the shared NxButton (03 §3.1); the page sets only layout. Full-width: the USDT entry and the intent
    rows (neutral glass L). Text buttons sit centred on their label
    line with the shared 44px hit layer: 重新加载 in brand; 重新填写金额 and 返回收款账户 give up or step back, so they take
@@ -953,8 +982,8 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 .bank-withdraw .page-text-action { display: flex; width: max-content; margin: 21px auto 13px; }
 /* Margins collapse, so a second text button right below takes 34: the two 44px hit layers keep 8 between them. */
 .bank-withdraw .page-text-action + .page-text-action { margin-top: 34px; }
-[aria-disabled="true"]:not(.nx-button) { opacity: .4; cursor: default; }
-.consent:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
+/* NxCheckbox locks at its own 50% (03 §3.3). */
+[aria-disabled="true"]:not(.nx-button, .nx-checkbox) { opacity: .4; cursor: default; }
 .amount-input { display: flex; align-items: center; gap: 8px; border: 1px solid var(--v5-border-strong); border-radius: 12px; padding: 8px 12px; }
 .amount-input input { flex: 1; min-width: 0; font-size: 26px; height: 44px; color: var(--v5-ink); }
 .limits { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--v5-ink-3); margin-top: 12px; line-height: 1.5; }
@@ -978,10 +1007,8 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 /* Result: centred head, then the amount; actions sit in the fixed bar. */
 .result-head { margin: var(--v5-space-2) 0 var(--v5-space-1); }
 .intent-code { max-width: 100%; color: inherit; }
-/* Confirmation row: 10.1 辅助说明 role in secondary ink; 44px target (01.3). */
-.consent { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; margin: 16px 4px 0; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); cursor: pointer; }
-.checkbox { width: 20px; height: 20px; flex-shrink: 0; border: 1px solid var(--v5-border-strong); border-radius: 4px; display: flex; align-items: center; justify-content: center; }
-.checkbox.checked { background: var(--v5-brand); color: var(--v5-on-brand); border-color: var(--v5-brand); }
+/* The confirmation tick: placement only; box, text role, target and lock are NxCheckbox's. */
+.consent { margin: 16px 4px 0; }
 /* P-45 bank withdrawal: physical bank card, compact account row, amount on glass, quote ticket, fixed actions. */
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* Field names in the 10.1 辅助数值 role. */
@@ -1049,10 +1076,13 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 /* The remaining time comes in as a CSS variable on the real .cdw view: on the App the svg is written through NxNativeSvg,
    and a per-second attribute change would rewrite it (no transition). */
 .cdw__val { fill: none; stroke: var(--v5-brand); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 63; stroke-dashoffset: var(--cdw-offset); transition: stroke-dashoffset 1s linear; }
-.cdw__s { color: var(--v5-ink); font: 500 13px/18px var(--font-metric); }
+/* A live figure: the 行内数值 role in mono (01.2, 10.1). */
+.cdw__s { color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); }
 .ticket__rows { padding: 0 16px 12px; }
 .qrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
-.qrow__v { color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); font-variant-numeric: tabular-nums; }
+/* Fee, net and rate are plain list figures (01.2): the interface face's tabular digits in the list-subtitle role, main ink,
+   as the result rows below show the same fee and net. */
+.qrow__v { color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
 .tear { position: relative; height: 0; margin: 0 18px; border-top: 1.5px dashed var(--v5-border-strong); }
 .tear::before, .tear::after { content: ""; position: absolute; top: -11px; width: 20px; height: 20px; border-radius: 50%; background: var(--v5-bg); }
 .tear::before { left: -28px; } .tear::after { right: -28px; }
@@ -1066,14 +1096,15 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 .ticket__net .hint { margin-top: 6px; }
 .acct__change { position: relative; flex: none; display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: var(--v5-radius-full); color: var(--v5-ink); font: 500 13px/18px var(--font-v5); cursor: pointer; }
 .acct__change::after { content: ""; position: absolute; inset: -6px -2px; }
-.consent .checkbox { width: 22px; height: 22px; border-radius: 7px; font-size: 13px; }
 /* Confirm: this withdrawal's rows above the rules, the recessed detail list of the USDT submit confirm. */
 /* An info block inside the dialog (01.3): surface-2, 12px corners, no shadow. */
 .cfm-rows { padding: 4px 14px; border-radius: 12px; background: var(--v5-surface-2); }
 .cfm-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 40px; padding: 8px 0; box-sizing: border-box; }
 .cfm-row + .cfm-row { border-top: 1px solid var(--v5-border); }
 .cfm-k { min-width: 0; overflow-wrap: break-word; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
-.cfm-v { flex: none; white-space: nowrap; color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); font-variant-numeric: tabular-nums; }
+/* Plain amounts in the list-subtitle role and interface face (01.2), as .qrow__v; the masked account stays a code in mono. */
+.cfm-v { flex: none; white-space: nowrap; color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
+.cfm-v--code { font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); }
 .cfm-row--amount .cfm-v { color: var(--v5-ink); font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); }
 /* 01.2 amount anatomy, as on the ticket: under 30px the unit takes the 辅助数值 role, the currency symbol max(12px, .55em) 500; both secondary ink. */
 .cfm-u { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }

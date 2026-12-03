@@ -85,11 +85,12 @@
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
 import { readTabSnapshot, invalidateTabSnapshots, type PromotionEntrySnapshot } from "@/lib/tab-first-screen-snapshot";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { toast } from "@/store/ui";
 import { fmt } from '@/i18n/format';
-import { computed,onBeforeUnmount,onMounted,ref,watch } from 'vue';
+import { computed,nextTick,onBeforeUnmount,onMounted,ref,watch } from 'vue';
 import { onHide,onShow } from '@/composables/use-tab-page-lifecycle';
 import { apiRuntimeConfig,promotionApi,remoteApiEnabled,sessionVault } from '@/api/runtime';
 import type { PublicPromotion } from '@/api/promotion-contracts';
@@ -110,7 +111,7 @@ import CatalogMachineImage from '@/components/catalog-machine-image.vue';
 import { promotionMachineSlots } from '@/components/catalog-machine-image';
 import { productImageCacheKey } from '@/lib/product-image-cache';
 import { useLoopsInView } from '@/composables/use-loops-in-view';
-import { getHomePromotions,readHomePromotions } from '@/store/home-promotions';
+import { getHomePromotions,homePromotionsRetryNotBefore,readHomePromotions } from '@/store/home-promotions';
 import { landingCopy } from '@/i18n/promotion-landing';
 import { activityPageKind,landingKind,landingProductName,promotionLandingHref,promotionRemaining,promotionTermsRules,promotionTermsText,rewardParts,rewardPartsText } from '@/lib/promotion-landing';
 const props=withDefaults(defineProps<{mode?:'home'|'events';activities?:PublicPromotion[];active?:boolean;tinted?:boolean}>(),{mode:'home',active:true,tinted:false});
@@ -123,7 +124,17 @@ const initialPage=props.activities===undefined&&props.mode==='home'?getHomePromo
 const initialItems=props.activities??initialPage?.items;
 const liveItems=ref<PublicPromotion[]>((initialItems??[]).filter(isPromotionActive)),status=ref<'idle'|'loading'|'ready'|'error'>(initialItems!==undefined?'ready':'idle');
 const liveListRead=ref(initialItems!==undefined);
-useAutoRecovery({ failed: () => props.active && status.value === "error", retry: () => load(true) });
+const listDenial = ref<unknown>();
+let listRetryAt = 0;
+const listScope = () => `${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`;
+const listRetryNotBefore = () => Math.max(listRetryAt, props.mode === 'home' ? homePromotionsRetryNotBefore(listScope(), !!sessionVault.read()) : 0);
+useAutoRecovery({
+  failed: () => props.active && status.value === "error" && !listDenial.value,
+  denied: () => props.active && !!listDenial.value,
+  retry: () => load(true),
+  retryOnPullOrReconnect: () => load(true, false, true),
+  retryNotBefore: listRetryNotBefore,
+});
 type EntryPromotion = PublicPromotion | PromotionEntrySnapshot;
 const cachedItems=computed(()=>props.activities===undefined&&props.mode==='home'?readTabSnapshot('promotions'):null);
 const items=computed<EntryPromotion[]>(()=>liveListRead.value?liveItems.value:cachedItems.value??liveItems.value);
@@ -205,11 +216,17 @@ async function openTerms(activity:EntryPromotion){
     if(visible&&identity===`${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`)termsActivity.value=current;
   }catch(cause){if(visible&&identity===`${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`){
     if(!isTransientReadFailure(cause)){invalidateTabSnapshots(['promotions']);clear();}
-    toast.error(t.value.promotion.error);
+    toast.error(isReadAuthorizationDenial(cause) ? (geoPolicyUserMessage(cause, t.value.geoPolicyShort) || t.value.rewards.readDeniedShort) : t.value.promotion.error);
   }}
 }
-async function load(reset:boolean,preserveImages=false){
+async function load(reset:boolean,preserveImages=false,allowDenied=false){
   if(!visible)return;
+  if (props.activities === undefined && listDenial.value && !allowDenied) return;
+  if (props.activities === undefined && Date.now() < listRetryNotBefore()) {
+    if (!reset) toast.error(t.value.promotion.error);
+    else status.value = 'error';
+    return;
+  }
   if(!reset&&(status.value==='loading'||!hasMore.value)) return;
   if(props.activities===undefined&&pendingTicket!==null&&fence.current(pendingTicket))return;
   if(reset&&!preserveImages){imageRefresh.value++;loadedBanners.value.clear();termsActivity.value=null;}
@@ -218,21 +235,23 @@ async function load(reset:boolean,preserveImages=false){
   if(props.activities!==undefined){fence.invalidate();liveItems.value=props.activities.filter(isPromotionActive);liveListRead.value=true;cursor.value=null;hasMore.value=false;activeIndex.value=Math.min(activeIndex.value,Math.max(0,items.value.length-1));status.value='ready';return;}
   const ticket=fence.next(),identity=`${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`;
   pendingTicket=ticket;
-  status.value='loading';
+  if (reset && status.value !== 'error') status.value='loading';
   if(!remoteApiEnabled){clear();status.value=props.mode==='home'?'ready':'error';return;}
   try{
-    const read=props.mode==='home'&&reset?readHomePromotions(identity,!!sessionVault.read(),!preserveImages)
+    const read=props.mode==='home'&&reset?readHomePromotions(identity,!!sessionVault.read(),!preserveImages,allowDenied)
       :promotionApi.list({limit:20,cursor:reset?null:cursor.value,...(props.mode==='home'?{placement:'home.purchase-promotion' as const}:{})},!!sessionVault.read());
     const page=await read;
     if(!fence.current(ticket)||identity!==`${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`)return;
     const rows=reset?[]:liveItems.value;
     liveItems.value=[...new Map([...rows,...page.items.filter(isPromotionActive)].map(item=>[item.activityId,item])).values()];
     activeIndex.value=Math.min(activeIndex.value,Math.max(0,items.value.length-1));
-    cursor.value=page.nextCursor;hasMore.value=page.hasMore;status.value='ready';
+    listRetryAt=0;listDenial.value=undefined;cursor.value=page.nextCursor;hasMore.value=page.hasMore;status.value='ready';
     liveListRead.value=true;
   }catch(cause){if(fence.current(ticket)&&identity===`${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`){
+    listRetryAt=readRateLimitDeadline(cause);
+    if(isReadAuthorizationDenial(cause)) listDenial.value = cause;
     if(!isTransientReadFailure(cause)){clear();if(props.mode==='home')invalidateTabSnapshots(['promotions']);}
-    if(reset)status.value='error';else{status.value='ready';toast.error(t.value.promotion.error);}
+    if(reset)status.value='error';else{status.value='ready';toast.error(isReadAuthorizationDenial(cause) ? (geoPolicyUserMessage(cause, t.value.geoPolicyShort) || t.value.rewards.readDeniedShort) : t.value.promotion.error);}
   }}finally{if(pendingTicket===ticket)pendingTicket=null;}
 }
 async function move(delta:number){
@@ -240,15 +259,15 @@ async function move(delta:number){
   if(next>=items.value.length&&hasMore.value)await load(false);
   if(next<items.value.length)activeIndex.value=next;
 }
-watch([()=>app.accountKey,()=>app.accountBindingEpoch,()=>locale.code],()=>{
-  fence.invalidate();clear();status.value='idle';
-  if(visible)void load(true);
+watch([()=>app.accountKey,()=>app.accountBindingEpoch,()=>locale.code,()=>apiRuntimeConfig.environment,()=>apiRuntimeConfig.baseUrl],()=>{
+  fence.invalidate();clear();listRetryAt=0;listDenial.value=undefined;status.value='idle';
+  void nextTick(()=>{if(visible)void load(true);});
 },{flush:'sync'});
 watch(()=>props.activities,(next,previous)=>{if(visible&&(next!==undefined||previous!==undefined))void load(true,true);},{immediate:true});
 watch(()=>theme.resolved,()=>{imageRefresh.value++;loadedBanners.value.clear();});
 watch([()=>items.value.length,()=>props.active,termsActivity,activeIndex],startAutoplay);
 onMounted(()=>{void load(true,true);startAutoplay();});onShow(()=>{visible=true;void load(true,true);startAutoplay();});
-onHide(()=>{visible=false;termsActivity.value=null;stopAutoplay();});
+onHide(()=>{visible=false;fence.invalidate();pendingTicket=null;termsActivity.value=null;stopAutoplay();});
 onBeforeUnmount(()=>{visible=false;stopAutoplay();fence.invalidate();clear();});
 </script>
 <style src="./promotion.css"></style>

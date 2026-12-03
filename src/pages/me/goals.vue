@@ -11,7 +11,7 @@
 -->
 <template>
   <AppChassis active="me">
-    <view class="growth-goals" :class="{ 'growth-goals--featured': !!featuredGoal }" style="color: var(--v5-ink)">
+    <view class="growth-goals" :class="{ 'growth-goals--featured': !!featuredGoal, 'growth-goals--tray-note': !!goalsSaveReason }" style="color: var(--v5-ink)">
       <SubPageHeader back="/pages/me/me" :title="t.goals.navTitle" />
 
       <view v-if="featuredGoal" class="goal-hero nx-soft-glass mx-4">
@@ -20,14 +20,25 @@
           <text class="goal-hero__amount"><text class="amount-cur">$</text>{{ formatAmount(lifeTimeEarnings).split('.')[0] }}<text class="amount-dec">{{ '.' + formatAmount(lifeTimeEarnings).split('.')[1] }}</text></text><text class="goal-hero__of">/ ${{ formatAmount(featuredGoal.targetUSDT) }}</text><text class="goal-hero__pct">{{ goalPct(featuredGoal.targetUSDT).toFixed(0) }}%</text>
         </GrowthProgress>
       </view>
+      <!-- A later read failed and the last confirmed goals and lifetime earnings stay on screen: one line under them, no button
+           (03 §3.4, R2). -->
+      <view v-if="goalsRetained" class="goal-retained mx-4" role="status">
+        <svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+        <text>{{ t.rewards.retainedData }}</text>
+      </view>
       <view class="goal-intro mx-4" :style="heroStyle">
         <text class="block" :style="heroTitleStyle">{{ t.growthUi.goalHeading }}</text>
         <text v-if="editorDisplayReady" class="block" :style="heroSubStyle">{{ heroSubLine }}</text>
       </view>
 
       <view v-if="remoteApiEnabled && !editorDisplayReady" class="mx-4" :style="emptyStateStyle" role="status" :aria-busy="goalsStore.status !== 'error'">
-        <text>{{ goalsStore.status === 'error' ? t.goals.serverUnavailable : t.goals.loading }}</text>
-        <view v-if="goalsStore.status === 'error'" class="inline-flex items-center active:opacity-80" :style="recCtaStyle" role="button" tabindex="0" :aria-label="t.ui.retry" @click="retryGoals"><text :style="[recCtaLabelStyle, { font: '600 13px/20px var(--font-v5)' }]">{{ t.ui.retry }}</text></view>
+        <text>{{ goalsStore.readDenied ? (goalsStore.readDenied === 'unknown' ? t.rewards.readDeniedShort : t.geoPolicyShort[goalsStore.readDenied]) : goalReadMessage }}</text>
+        <!-- After a refusal the next step is 联系客服 (03 §3.4 无权限), the shared muted text link (03 §3.9). -->
+        <NxButton v-if="goalsStore.readDenied" class="goal-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        <!-- The read blocks the editor and 保存目标, so its reload stays in place (03 §3.5.2) as the shared text button 重新加载
+             (03 §3.1, 10.2 13/18 500): busy while it reads; inside the 429 window dimmed with the reason under it (PLAN R5). -->
+        <NxButton v-if="goalsStore.status === 'error' || goalsReloading" class="goal-reload" variant="text" size="small" :label="t.ui.reload" :busy="goalsReloading" :disabled="goalsReloadCooling" :aria-describedby="goalsReloadCooling && !goalsReloading ? 'goal-reload-note' : undefined" @click="reloadGoals" />
+        <text v-if="goalsStore.status === 'error' && goalsReloadCooling && !goalsReloading" id="goal-reload-note" class="goal-reload-note">{{ t.ui.refreshFailed }}</text>
       </view>
 
       <!-- Setter — de-carded: labels + L1-filled input sit on the page floor -->
@@ -87,9 +98,6 @@
       <view v-else-if="editorHasSnapshot && target > 0 && remoteApiEnabled && goalsStore.recommendationStatus === 'error'" class="mx-4" :style="recCardStyle">
         <text class="block" :style="recHeaderStyle">{{ t.goals.recHeader }}</text>
         <text class="block" :style="recReasonStyle">{{ goalsStore.recommendationError === 'GOAL_NO_ELIGIBLE_PRODUCT' ? t.goals.noEligibleProduct : t.goals.serverUnavailable }}</text>
-        <view v-if="goalsStore.recommendationError !== 'GOAL_NO_ELIGIBLE_PRODUCT'" class="inline-flex items-center active:opacity-80" :style="recCtaStyle" role="button" tabindex="0" :aria-label="t.ui.retry" @click="retryGoals">
-          <text :style="[recCtaLabelStyle, { font: '600 13px/20px var(--font-v5)' }]">{{ t.ui.retry }}</text>
-        </view>
       </view>
       <view v-else-if="target > 0 && (!remoteApiEnabled || (!editorBlocked && goalsStore.recommendationStatus === 'ready' && goalsStore.recommendation?.purchaseRequired === true && goalsStore.recommendation.targetUsdt === target))" class="mx-4 goal-recommendation" :style="recCardStyle">
         <text class="block" :style="recHeaderStyle">{{ t.goals.recHeader }}</text>
@@ -117,19 +125,21 @@
       </view>
     </view>
     <template #pageFixed>
-      <view class="goal-sticky nx-glass-bar"><NxButton variant="primary" size="large" :label="t.goals.saveCta" :disabled="saveBlocked" :busy="savePending" @click="onSave"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></svg><text>{{ t.goals.saveCta }}</text></NxButton></view>
+      <!-- Save waits for a fresh read of the goals: the reason sits above the grey button in the tray (03 §3.1, 04 §4.0). -->
+      <view class="goal-sticky nx-glass-bar"><text v-if="goalsSaveReason" id="goals-save-reason" class="nx-tray-note" role="status">{{ goalsSaveReason }}</text><NxButton variant="primary" size="large" :label="t.goals.saveCta" :disabled="saveBlocked" :busy="savePending" :aria-describedby="goalsSaveReason ? 'goals-save-reason' : undefined" @click="onSave"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></svg><text>{{ t.goals.saveCta }}</text></NxButton></view>
     </template>
   </AppChassis>
 </template>
 
 <script setup lang="ts">
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
-import { navReset } from "@/lib/route";
+import { navReset, navTo } from "@/lib/route";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxButton from "@/components/ui/nx-button.vue";
+import { useNow } from "@/composables/use-now";
 import NxTag from "@/components/ui/nx-tag.vue";
 import GrowthProgress from "@/components/ui/growth-progress.vue";
 import GoalProgressBar from "@/components/me/goal-progress-bar.vue";
@@ -139,6 +149,9 @@ import { useGoals, type Goal } from "@/store/goals";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
 import { remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 
 const PRESET_TARGETS = [500, 1000, 5000, 10000];
 const PRESET_DEADLINES_DAYS = [30, 90, 180, 365];
@@ -160,7 +173,20 @@ const savedCustomDeadline = computed(() => restoredGoal.value && !PRESET_DEADLIN
 const editorDisplayReady = ref(!remoteApiEnabled);
 let editorEnvironmentInvalidated = false;
 watch(() => apiRuntimeConfig?.environment, () => { editorEnvironmentInvalidated = true; editorDisplayReady.value = false; editorReadEpoch += 1; }, { flush: 'sync' });
-watch(() => goalsStore.status, status => { if (status === 'error') editorDisplayReady.value = false; }, { flush: 'sync' });
+watch(() => goalsStore.status, status => {
+  if (status === "error" && !goalsStore.readRetryable) editorDisplayReady.value = false;
+}, { flush: "sync" });
+const goalReadMessage = computed(() => {
+  const denial = goalsStore.readDenied;
+  if (denial === "unknown") return t.value.rewards.readDenied;
+  if (denial === "unavailable") return t.value.bankBinding.regionUnavailable;
+  if (denial) return t.value.geoPolicy[denial];
+  return goalsStore.error ? t.value.goals.serverUnavailable : t.value.goals.loading;
+});
+const goalsRetained = computed(() => remoteApiEnabled && goalsStore.status === "error" && goalsStore.readRetryable
+  && editorDisplayReady.value && !!featuredGoal.value);
+const goalsSaveReason = computed(() => remoteApiEnabled && editorDisplayReady.value && goalsStore.status === "error"
+  && goalsStore.readRetryable && !savePending.value ? t.value.goals.serverUnavailable : "");
 const editorReadPending = ref(remoteApiEnabled && goalsStore.status !== "ready");
 const editorHasSnapshot = computed(() => !remoteApiEnabled || (!editorReadPending.value && goalsStore.status === "ready"));
 const editorBlocked = computed(() => savePending.value || !editorHasSnapshot.value || !editorDisplayReady.value);
@@ -170,6 +196,7 @@ type GoalSaveIntent = { targetUSDT: number; days: number; deadlineMs: number; id
 const retryableSaveIntents = new Map<string, GoalSaveIntent>();
 let saveEpoch = 0;
 let editorReadEpoch = 0;
+let editorWasConfirmed = false;
 let restoringEditor = false;
 let deleteFeedbackVisible = true;
 let deleteFeedbackGeneration = 0;
@@ -203,15 +230,16 @@ const recPathLine = computed(() =>
 
 const recommendationPresentation = ref<{ target: number; days: number; path: string } | null>(null);
 const recommendationWarmDisplay = computed(() => editorDisplayReady.value && recommendationPresentation.value?.target === target.value
-  && recommendationPresentation.value.days === days.value && (editorReadPending.value || goalsStore.recommendationStatus === 'loading')
+  && recommendationPresentation.value.days === days.value && (editorReadPending.value || goalsStore.recommendationStatus === 'loading' || goalsStore.recommendationRetryable)
   ? recommendationPresentation.value.path : '');
 watch(() => goalsStore.recommendationStatus, status => {
-  if (status === 'error') recommendationPresentation.value = null;
+  if (status === 'error' && !goalsStore.recommendationRetryable) recommendationPresentation.value = null;
   if (status === 'ready' && editorDisplayReady.value && goalsStore.recommendation?.purchaseRequired
     && goalsStore.recommendation.targetUsdt === target.value)
     recommendationPresentation.value = {target: target.value, days: days.value, path: recPathLine.value};
 }, {flush:'sync'});
 watch(() => [app.accountKey, app.accountBindingEpoch, t.value] as const, () => {
+  editorWasConfirmed = false;
   editorReadEpoch += 1; editorDisplayReady.value = false; recommendationPresentation.value = null;
   void refreshRemoteGoals();
 }, {flush:'sync'});
@@ -275,6 +303,7 @@ watch(() => goalsStore.accountEpoch, () => {
 
 // A same-account bind also replaces the store's pending read.
 watch(() => goalsStore.readBindingEpoch, () => {
+  editorWasConfirmed = false;
   editorDisplayReady.value = false; recommendationPresentation.value = null;
   void refreshRemoteGoals();
 }, { flush: 'sync' });
@@ -295,7 +324,7 @@ function latestActiveGoal(): Goal | undefined {
 
 if (remoteApiEnabled && goalsStore.status === "ready") restoreEditorFromGoal(latestActiveGoal());
 
-async function refreshRemoteGoals(force = false): Promise<void> {
+async function refreshRemoteGoals(force = false, recoverDenied = false): Promise<void> {
   if (!remoteApiEnabled || editorEnvironmentInvalidated) return;
   const expectedReadEpoch = ++editorReadEpoch;
   const expectedAccountEpoch = goalsStore.accountEpoch;
@@ -304,7 +333,7 @@ async function refreshRemoteGoals(force = false): Promise<void> {
   const binding = goalsStore.captureReadBinding();
   if (binding.accountKey !== String(app.accountKey).trim().toLowerCase()) { editorReadPending.value = false; return; }
   const successRevision = goalsStore.readSuccessRevision;
-  const list = force ? goalsStore.refresh() : goalsStore.ensure();
+  const list = force ? goalsStore.refresh(undefined, recoverDenied) : goalsStore.ensure();
   await list;
   if (expectedReadEpoch !== editorReadEpoch || expectedAccountEpoch !== goalsStore.accountEpoch
     || owner[0] !== app.accountKey || owner[1] !== app.accountBindingEpoch || owner[2] !== t.value
@@ -314,32 +343,59 @@ async function refreshRemoteGoals(force = false): Promise<void> {
     editorReadPending.value = false;
     return;
   }
+  const wasReady = editorWasConfirmed;
+  editorWasConfirmed = true;
   editorDisplayReady.value = true;
   const latestActive = latestActiveGoal();
-  restoreEditorFromGoal(latestActive);
+  if (!wasReady) restoreEditorFromGoal(latestActive);
   editorReadPending.value = false;
-  await goalsStore.refreshRecommendation(target.value, latestActive?.deadlineMs ?? Date.now() + days.value * ONE_DAY_MS);
+  if (!wasReady || goalsStore.recommendationStatus === "idle") {
+    await goalsStore.refreshRecommendation(target.value, latestActive?.deadlineMs ?? Date.now() + days.value * ONE_DAY_MS);
+  } else if (!goalsStore.recommendationRetryable) await goalsStore.retryRecommendation();
 }
 
 function retryGoals() {
-  void refreshRemoteGoals(true);
+  return refreshRemoteGoals(true, true);
 }
+// Display only: the cold block's 重新加载 stays on screen, busy, while the read it started runs.
+const goalsReloading = ref(false);
+async function reloadGoals() {
+  if (goalsReloading.value) return;
+  goalsReloading.value = true;
+  try { await retryGoals(); } finally { goalsReloading.value = false; }
+}
+const goalsClock = useNow(() => remoteApiEnabled);
+const goalsReloadCooling = computed(() => { void goalsClock.value; return Date.now() < goalsStore.readRetryNotBefore(); });
 
 onMounted(() => {
   void refreshRemoteGoals();
 });
 
+let releaseGoalRefresh = () => {};
 onShow(() => {
   deleteFeedbackVisible = true;
-  void refreshRemoteGoals();
+  releaseGoalRefresh();
+  releaseGoalRefresh = registerActivePageRefresh(async () => {
+    await retryGoals();
+    if (goalsStore.error) throw new Error("GOALS_READ_UNAVAILABLE");
+  });
+  void refreshRemoteGoals(true, true);
+});
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && deleteFeedbackVisible && goalsStore.readDenied) void retryGoals();
 });
 
 function invalidateDeleteFeedback(): void {
+  releaseGoalRefresh();
   deleteFeedbackVisible = false;
   deleteFeedbackGeneration += 1;
 }
 onHide(invalidateDeleteFeedback);
 onUnmounted(invalidateDeleteFeedback);
+useAutoRecovery({ failed: () => goalsStore.readRetryable && !editorReadPending.value,
+  retry: () => refreshRemoteGoals(true), retryNotBefore: goalsStore.readRetryNotBefore, pullManagedByPage: true });
+useAutoRecovery({ failed: () => goalsStore.recommendationRetryable && goalsStore.recommendationStatus !== "loading",
+  retry: goalsStore.retryRecommendation, retryNotBefore: goalsStore.recommendationRetryNotBefore });
 
 watch([target, days], () => {
   if (!restoringEditor && remoteApiEnabled && goalsStore.status === "ready" && target.value >= 100 && days.value > 0) {
@@ -394,7 +450,7 @@ async function onSave() {
 }
 
 async function remove(id: string) {
-  if (!deleteFeedbackVisible) return;
+  if (!deleteFeedbackVisible || editorBlocked.value) return;
   const removedGoal = goalsStore.goals.find((goal) => goal.id === id);
   const expectedAccountKey = app.accountKey;
   const expectedBindingEpoch = app.accountBindingEpoch;
@@ -529,7 +585,8 @@ const recHeaderStyle: CSSProperties = {
   fontSize: "12px",
   lineHeight: "16px",
   letterSpacing: "normal",
-  color: "var(--v5-brand)",
+  // A field label, not an action or a selection: auxiliary ink (01 §1.1.1 rule 4).
+  color: "var(--v5-ink-3)",
 };
 const recPathStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
@@ -660,7 +717,12 @@ const emptyStateStyle: CSSProperties = {
 .goal-intro { margin-top: var(--v5-space-8); }.goal-deadlines { padding: var(--v5-space-1); border-radius: var(--v5-radius-full); position: relative; }
 .nx-goal-target-preset, .nx-goal-deadline-preset { position: relative; cursor: pointer; }.nx-goal-target-preset::after, .nx-goal-deadline-preset::after { content:''; position:absolute; inset:-6px 0; }
 .nx-goal-target-preset:focus-visible, .nx-goal-deadline-preset:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
-.goal-sticky { position: absolute; z-index: 36; display: flex; }.goal-sticky > * { flex: 1; }
+.goal-sticky { position: absolute; z-index: 36; display: flex; flex-wrap: wrap; }.goal-sticky > * { flex: 1; }.goal-sticky > .nx-tray-note { flex: 1 1 100%; }
+/* Kept goals after a failed read: the batch's retained line (warning icon and one line, as the bank top-up's .nx-bank-retained). */
+.goal-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.goal-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
+/* With a reason above Save the bar becomes a tray (up to two note lines + 48 button + paddings): the last row stays above it. */
+.growth-goals--tray-note { padding-bottom: calc(148px + env(safe-area-inset-bottom)); }
 .goal-daily { display:block; margin-top:6px; font:500 24px/30px var(--font-metric); letter-spacing:-.01em; }.goal-device-name { flex:1; font:500 15px/22px var(--font-v5); color:var(--v5-ink); }
 .goal-device-name {margin-right:12px;}.goal-builder ~ view [aria-label] .goal-device-name {font-weight:500;}
 
@@ -689,4 +751,9 @@ const emptyStateStyle: CSSProperties = {
 .goal-device-well { margin-top:14px!important; }
 .goal-recommendation { padding-top:20px!important; }
 
+/* The shared text button keeps its 44px target; it sits centred under the centred read result, as the page result does
+   (03 §3.4), with the cooldown reason under it. */
+.goal-reload.goal-reload { display: flex; width: fit-content; margin: 8px auto 0; }
+.goal-support.goal-support { display: flex; width: fit-content; margin: 8px auto 0; }
+.goal-reload-note { display: block; margin-top: 4px; text-align: center; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 </style>

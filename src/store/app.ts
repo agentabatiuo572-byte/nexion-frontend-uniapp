@@ -3,7 +3,7 @@ import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { runForegroundStoreRead, runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import type { Device, CurrentTask, CompletedTask, UserState, EarningsState, GlobalStats, Withdrawal, EarningBucketRoute } from "./types";
 import type { DeviceKind } from "./types";
 import { TASK_CATEGORY_LABEL } from "./types";
@@ -70,7 +70,7 @@ import { toCanonicalWithdrawal, type WithdrawalQuote } from "@/api/withdrawal-ap
 import { isCanonicalDeviceActiveLifecycle, type CanonicalE3Device } from "@/api/device-e3-api";
 import type { CanonicalTaskAssignment, CanonicalTaskAssignments } from "@/api/task-assignment-api";
 import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal } from "@/api/errors";
-import { READ_RECOVERY_DELAYS_MS, isHttpReadRateLimit, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { READ_RECOVERY_DELAYS_MS, isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline, paymentAccessForReadFailure, paymentAccessReady, type PaymentAccess } from "@/lib/remote-read-failure";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import type { UserSession } from "@/api/contracts";
 import { captureRuntimeRevision, isCurrentRuntimeRevision } from "@/api/order-api";
@@ -419,6 +419,10 @@ export const useApp = defineStore("app", () => {
   let homeTruthOwnerEpoch = 0;
 
   let homeTruthRetryAt = 0;
+  const homeTruthRetryNotBefore = () => homeTruthRetryAt;
+  const fleetRetryNotBefore = () => deviceE3Api.fleetReadCooldownUntil() ?? 0;
+  let withdrawalListRetryAt = 0;
+  const withdrawalListRetryNotBefore = () => withdrawalListRetryAt;
   let homeTruthEnvironmentInvalidated = false;
   let homeTruthRefreshInFlight: { key: string; request: Promise<boolean> } | null = null;
   function invalidateHomeTruth(): void {
@@ -440,6 +444,7 @@ export const useApp = defineStore("app", () => {
       invalidateHomeTruth();
       invalidateRemoteFleet();
       devices.value = [];
+      remoteWalletAccess.value = { status: "pending" };
       remoteFleetStatus.value = "idle";
       remoteFleetHasSnapshot.value = false;
       remoteRealizedToday.value = null;
@@ -449,12 +454,20 @@ export const useApp = defineStore("app", () => {
       withdrawals.value = [];
       lastCloudSnapshot = { ...lastCloudSnapshot, withdrawals: [] };
       remoteWithdrawalListRefreshSequence += 1;
+      withdrawalListRetryAt = assignmentRetryAt = 0;
+      remoteAssignmentDenied.value = false;
+      assignmentDenial = undefined;
+      lastConfirmedAssignments = null;
+      invalidateRemoteTaskAssignments();
       remoteWithdrawalListStatus.value = "idle";
       remoteWithdrawalListHasSnapshot.value = false;
     }, { flush: "sync" });
   }
   const remoteFleetStatus = ref<"idle" | "loading" | "ready" | "error">(remoteApiEnabled ? "idle" : "ready");
   const remoteFleetError = ref("");
+  const remoteWalletAccess = shallowRef<PaymentAccess>(remoteApiEnabled ? { status: "pending" } : paymentAccessReady);
+  let fleetDispatch = 0;
+  let fleetPublished = 0;
   const remoteFleetHasSnapshot = ref(!remoteApiEnabled);
   /**
    * The fleet's own "today" total, which the backend defines as zero-safe
@@ -480,9 +493,15 @@ export const useApp = defineStore("app", () => {
   const remotePendingEarned = ref<import("@/api/task-assignment-api").PendingComputeEarning[] | null>(null);
   const remoteComputeProtocolVersion = ref<1 | 2 | 3>(1);
   let nativePhoneBinding: { accountKey: string; epoch: number; deviceId: number } | null = null;
+  let nativeBindingDenied = false;
+  let nativeBindingRetryAt = 0;
   /** The account's phone device when the server says this installation is bound to it; null until read or when another phone is bound. */
   const nativeBoundPhoneId = ref<string | null>(null);
   let phoneRecovery: { sessionKey: string; retryAfter: number } | null = null;
+  const remoteAssignmentDenied = ref(false);
+  let assignmentDenial: unknown;
+  let assignmentRetryAt = 0;
+  const assignmentRetryNotBefore = () => assignmentRetryAt;
   let lastConfirmedAssignments: { request: RemoteAccountRequest; state: CanonicalTaskAssignments; receivedMonotonicAt: number } | null = null;
   let remoteTaskSyncInFlightKey: string | null = null;
   let remoteTaskSyncAfter = 0;
@@ -502,7 +521,8 @@ export const useApp = defineStore("app", () => {
     remoteTaskForegroundEpoch += 1;
     if (foreground) {
       remoteTaskSyncAfter = 0;
-      void syncRemoteTaskAssignments();
+      void syncRemoteTaskAssignments(true);
+      if (remoteAssignmentDenied.value) void refreshVisibleTaskAssignments(true);
     }
   }
   function acceptPhoneActivation(): void {
@@ -513,6 +533,8 @@ export const useApp = defineStore("app", () => {
     nativePhoneConfigWaitDeviceId.value = null;
     nativePhoneTaskRecoveryDeviceId.value = null;
     nativePhoneBinding = null;
+    nativeBindingDenied = false;
+    nativeBindingRetryAt = 0;
     phoneRecovery = null;
     invalidateRemoteTaskAssignments();
     void syncRemoteTaskAssignments();
@@ -878,7 +900,7 @@ export const useApp = defineStore("app", () => {
     return `${request.accountKey}:${request.epoch}:${remoteTaskForegroundEpoch}:${taskAssignmentReadEpoch}`;
   }
 
-  function readRemoteTaskAssignments(request: RemoteAccountRequest, bypassTransientBackoff = false): Promise<CanonicalTaskAssignments> {
+  function readRemoteTaskAssignments(request: RemoteAccountRequest, bypassTransientBackoff = false, reauthorize = false): Promise<CanonicalTaskAssignments> {
     const readEpoch = taskAssignmentReadEpoch;
     const key = taskAssignmentReadKey(request);
     const foregroundEpoch = remoteTaskForegroundEpoch;
@@ -889,6 +911,8 @@ export const useApp = defineStore("app", () => {
     }
     if (taskAssignmentSnapshotInFlight?.key === key)
       return taskAssignmentSnapshotInFlight.request;
+    if (remoteAssignmentDenied.value && !reauthorize) return Promise.reject(assignmentDenial);
+    if (now < assignmentRetryAt) return Promise.reject(taskAssignmentFailure?.cause ?? new ApiError({ kind: "http", status: 429, message: "TASK_ASSIGNMENT_READ_COOLDOWN", retryAfterMs: assignmentRetryAt - now }));
     const failure = taskAssignmentFailure?.key === key ? taskAssignmentFailure : null;
     const explicitRecovery = failure && bypassTransientBackoff && isTransientReadFailure(failure.cause);
     if (failure) {
@@ -901,17 +925,33 @@ export const useApp = defineStore("app", () => {
     const requireCurrent = () => {
       if (!remoteAccountEpoch.isCurrent(request)) throw new Error("REMOTE_ACCOUNT_CHANGED");
       if (foregroundEpoch !== remoteTaskForegroundEpoch) throw new Error("REMOTE_FOREGROUND_CHANGED");
-      if (readEpoch !== taskAssignmentReadEpoch) throw new Error("REMOTE_ASSIGNMENT_READ_SUPERSEDED");
+      if (readEpoch !== taskAssignmentReadEpoch || homeTruthEnvironmentInvalidated) throw new Error("REMOTE_ASSIGNMENT_READ_SUPERSEDED");
     };
     const pending = taskAssignmentApi.state(true, requireCurrent).then((state) => {
       requireCurrent();
       taskAssignmentFailure = null;
+      assignmentRetryAt = 0;
       taskAssignmentSnapshot = { key, receivedAt: Date.now(), receivedMonotonicAt: readMonotonicNowMs(), state };
       return state;
     }).catch((cause: unknown) => {
       requireCurrent();
+      if (isReadAuthorizationDenial(cause)) {
+        assignmentDenial = cause;
+        remoteAssignmentDenied.value = true;
+        lastConfirmedAssignments = taskAssignmentSnapshot = null;
+        remotePendingEarned.value = null;
+        remoteAssignmentHasSnapshot.value = false;
+        remoteAssignmentStatus.value = "error";
+        remoteAssignmentError.value = cause instanceof Error ? cause.message : "TASK_ASSIGNMENT_STATE_UNAVAILABLE";
+        devices.value = devices.value.map(device => ({
+          ...device, taskServerNow: undefined, taskServerNowReceivedAt: undefined,
+          currentTask: null, recentTasks: [], taskLockUntil: null, phoneValidUntil: null,
+          recoveryPending: false, recoveryReason: null, simulationState: undefined,
+        }));
+      }
       const delayIndex = explicitRecovery ? 0 : Math.min(failure?.attempts ?? 0, READ_RECOVERY_DELAYS_MS.length);
       const cooldown = isHttpReadRateLimit(cause) ? (cause.retryAfterMs ?? 30_000) : 0;
+      assignmentRetryAt = cooldown ? Date.now() + cooldown : 0;
       const delay = READ_RECOVERY_DELAYS_MS[Math.min(delayIndex, READ_RECOVERY_DELAYS_MS.length - 1)];
       taskAssignmentFailure = { key, attempts: delayIndex + 1, cause,
         after: Date.now() + Math.max(delay, cooldown) };
@@ -952,15 +992,18 @@ export const useApp = defineStore("app", () => {
       visibleTaskReadAfter = Date.now() + VISIBLE_TASK_READ_MS;
       nativePhoneTaskRecoveryDeviceId.value = null;
     }
+    remoteAssignmentDenied.value = false;
+    assignmentDenial = undefined;
     remoteAssignmentHasSnapshot.value = true;
     remoteAssignmentStatus.value = "ready";
     remoteAssignmentError.value = "";
   }
 
   // All visible task pages share one account read window and in-flight request.
-  async function refreshVisibleTaskAssignments(): Promise<void> {
+  async function refreshVisibleTaskAssignments(reauthorize = false): Promise<void> {
     if (!remoteApiEnabled || !remoteTaskForeground || !taskReadPages.size
-      || miningPaused.value || Date.now() < visibleTaskReadAfter) return;
+      || miningPaused.value || (!reauthorize && (remoteAssignmentDenied.value || Date.now() < visibleTaskReadAfter))
+      || Date.now() < assignmentRetryAt) return;
     const request = remoteAccountEpoch.snapshot();
     const activeSession = sessionVault.read();
     if (!activeSession || request.accountKey !== `user:${activeSession.user.userId}`) return;
@@ -969,13 +1012,13 @@ export const useApp = defineStore("app", () => {
     await remotePhoneRuntimeReportTail;
     if (!remoteTaskForeground || !taskReadPages.size || foregroundEpoch !== remoteTaskForegroundEpoch
       || !remoteAccountEpoch.isCurrent(request) || !isCurrentRuntimeRevision(runScope)) return;
-    if (taskAssignmentFailure?.key === taskAssignmentReadKey(request) && Date.now() < taskAssignmentFailure.after) return;
+    if (!reauthorize && taskAssignmentFailure?.key === taskAssignmentReadKey(request) && Date.now() < taskAssignmentFailure.after) return;
     const readEpoch = taskAssignmentReadEpoch;
     try {
-      const state = await readRemoteTaskAssignments(request);
+      const state = await readRemoteTaskAssignments(request, reauthorize, reauthorize);
       if (!remoteTaskForeground || foregroundEpoch !== remoteTaskForegroundEpoch
         || readEpoch !== taskAssignmentReadEpoch || !remoteAccountEpoch.isCurrent(request)
-        || !isCurrentRuntimeRevision(runScope) || Date.now() < visibleTaskReadAfter) return;
+        || !isCurrentRuntimeRevision(runScope) || (!reauthorize && Date.now() < visibleTaskReadAfter)) return;
       if (!remoteFleetHasSnapshot.value) {
         if (remoteFleetStatus.value === "idle") await ensureRemoteFleet();
         return;
@@ -1029,13 +1072,13 @@ export const useApp = defineStore("app", () => {
     }
   }
 
-  async function syncRemoteTaskAssignments(): Promise<void> {
+  async function syncRemoteTaskAssignments(recoverBindingDenied = false): Promise<void> {
     const calledAt = Date.now();
     if (!remoteApiEnabled || !remoteTaskForeground) return;
     const request = remoteAccountEpoch.snapshot();
     const activeSession = sessionVault.read();
     if (!activeSession || request.accountKey !== `user:${activeSession.user.userId}`) return;
-    if (hasNativePhoneRuntime()) void checkPhoneRecovery(request, activeSession.appSessionVersion);
+    if (hasNativePhoneRuntime() && !nativeBindingDenied) void checkPhoneRecovery(request, activeSession.appSessionVersion);
     if (miningPaused.value || calledAt < remoteTaskSyncAfter) return;
     const foregroundEpoch = remoteTaskForegroundEpoch;
     const syncKey = `${request.accountKey}:${request.epoch}:${foregroundEpoch}`;
@@ -1049,12 +1092,30 @@ export const useApp = defineStore("app", () => {
             if (!remoteTaskForeground || foregroundEpoch !== remoteTaskForegroundEpoch
               || !remoteAccountEpoch.isCurrent(request)) return;
             if (nativePhoneBinding?.accountKey !== request.accountKey || nativePhoneBinding.epoch !== request.epoch) {
+              if ((nativeBindingDenied && !recoverBindingDenied) || Date.now() < nativeBindingRetryAt) return;
               const installationId = getDeviceId();
-              const binding = await onboardingCalibrationApi.result(installationId);
+              let binding;
+              try {
+                binding = await onboardingCalibrationApi.result(installationId);
+              } catch (cause) {
+                if (remoteTaskForeground && foregroundEpoch === remoteTaskForegroundEpoch && remoteAccountEpoch.isCurrent(request)) {
+                  nativeBindingRetryAt = readRateLimitDeadline(cause);
+                  if (isReadAuthorizationDenial(cause)) {
+                    nativeBindingDenied = true;
+                    nativeBoundPhoneId.value = null;
+                    nativePhoneConfigWaitDeviceId.value = null;
+                    nativePhoneTaskRecoveryDeviceId.value = null;
+                    remotePhoneBindingInvalid.value = false;
+                  }
+                }
+                throw cause;
+              }
               if (!remoteTaskForeground || foregroundEpoch !== remoteTaskForegroundEpoch
                 || !remoteAccountEpoch.isCurrent(request)) return;
               if (`user:${binding.userId}` !== request.accountKey || binding.deviceId !== installationId)
                 throw new Error("PHONE_BINDING_IDENTITY_MISMATCH");
+              nativeBindingDenied = false;
+              nativeBindingRetryAt = 0;
               const boundPhoneId = binding.activationStatus === "ACTIVE" ? binding.userDeviceId : null;
               nativeBoundPhoneId.value = boundPhoneId == null ? null : String(boundPhoneId);
               // Calibrated here before, but the server no longer binds this installation (replaced, or calibrated
@@ -1169,8 +1230,6 @@ export const useApp = defineStore("app", () => {
       homeTruthStatus.value = "loading";
       homeTruthError.value = null;
 
-      homeTruthRateLimited.value = false;
-      homeTruthTransientFailure.value = false;
       try {
         const projection = await appHomeApi.fetch();
         if (!current()) return false;
@@ -1179,6 +1238,8 @@ export const useApp = defineStore("app", () => {
         applyHomeEarnings(projection);
 
         homeTruthRetryAt = 0;
+        homeTruthRateLimited.value = false;
+        homeTruthTransientFailure.value = false;
         homeTruthStatus.value = "ready";
         saveTabSnapshot(snapshotWrite, "home", { earnings: { today: projection.earnings.today, week: projection.earnings.week, month: projection.earnings.month, all: projection.earnings.all }, latest: projection.earningsLedger[0] ?? null }, projection.generatedAt);
         return true;
@@ -1221,15 +1282,60 @@ export const useApp = defineStore("app", () => {
       () => remoteFleetHasSnapshot.value);
   }
 
+  function publishFleetFailure(cause: unknown, dispatch: number, snapshotWrite: ReturnType<typeof captureTabSnapshotWrite>) {
+    if (dispatch < fleetPublished) return;
+    fleetPublished = dispatch;
+    const failure = paymentAccessForReadFailure(cause, fleetRetryNotBefore());
+    if (remoteWalletAccess.value.status === "denied" && failure.status !== "denied") return;
+    remoteWalletAccess.value = failure;
+    remoteFleetStatus.value = "error";
+    remoteFleetError.value = cause instanceof Error ? cause.message : "E3_FLEET_UNAVAILABLE";
+    if (!isTransientReadFailure(cause)) {
+      invalidateTabSnapshots(["wallet"], snapshotWrite);
+      remoteFleetHasSnapshot.value = false;
+      remoteRealizedToday.value = null;
+      remoteSlotUsage.value = null;
+      devices.value = [];
+      remoteAssignmentHasSnapshot.value = false;
+      remotePendingEarned.value = null;
+    }
+  }
+
+  async function readRemoteFleetClock(current: () => boolean): Promise<number | null> {
+    const request = remoteAccountEpoch.snapshot();
+    const runtime = captureRuntimeRevision();
+    if (homeTruthEnvironmentInvalidated || remoteWalletAccess.value.status === "denied" || Date.now() < fleetRetryNotBefore())
+      return null;
+    const dispatch = ++fleetDispatch;
+    const snapshotWrite = captureTabSnapshotWrite();
+    const belongs = () => !homeTruthEnvironmentInvalidated && remoteAccountEpoch.isCurrent(request)
+      && isCurrentRuntimeRevision(runtime) && current();
+    try {
+      const fleet = await deviceE3Api.fleet();
+      return belongs() && dispatch >= fleetPublished ? fleet.serverNow : null;
+    } catch (cause) {
+      if (belongs()) publishFleetFailure(cause, dispatch, snapshotWrite);
+      throw cause;
+    }
+  }
+
   async function refreshRemoteFleet(
     request: RemoteAccountRequest = remoteAccountEpoch.snapshot(),
-    options: RemoteFleetRefreshOptions & { retryTransientAssignments?: boolean } = {},
+    options: RemoteFleetRefreshOptions & { retryTransientAssignments?: boolean; recoverDenied?: boolean } = {},
   ): Promise<boolean> {
     // A request captured for a previous account must not disturb the current account's fleet reads.
     if (!remoteAccountEpoch.isCurrent(request)) return false;
-    // A cooldown recorded by another caller must reach this store's error path once.
-    if (options.coalesce && remoteFleetStatus.value === "error"
-      && Date.now() < (deviceE3Api.fleetReadCooldownUntil() ?? 0)) return false;
+    if (remoteWalletAccess.value.status === "denied" && !options.recoverDenied) return false;
+    const retryAt = fleetRetryNotBefore();
+    if (Date.now() < retryAt) {
+      const session = sessionVault.read();
+      if (remoteApiEnabled && !homeTruthEnvironmentInvalidated && session && request.accountKey === `user:${session.user.userId}`
+          && remoteFleetStatus.value === "idle") {
+        remoteWalletAccess.value = { status: "limited", retryNotBefore: retryAt };
+        remoteFleetStatus.value = "error";
+      }
+      return false;
+    }
     invalidateBeforePassiveTabRead("remote-fleet");
     if (!remoteApiEnabled) return true;
     if (homeTruthEnvironmentInvalidated) return false;
@@ -1248,44 +1354,50 @@ export const useApp = defineStore("app", () => {
     // default-account rebind into an authenticated request: its late
     // unauthorized callback could otherwise clear a newer restored session.
     return rememberPassiveTabRead("remote-fleet", remoteFleetRefreshCoordinator.refresh(scope, async (lease) => {
-      let refreshSequence: number | null = null;
+      const activeSession = sessionVault.read();
+      if (!activeSession || expectedAccountKey !== `user:${activeSession.user.userId}`
+        || !remoteAccountEpoch.isCurrent(request) || !isCurrentRuntimeRevision(runScope)) return false;
+      const refreshSequence = ++remoteFleetRefreshSequence;
+      const dispatch = ++fleetDispatch;
+      const sameLease = () => remoteAccountEpoch.isCurrent(request) && !homeTruthEnvironmentInvalidated
+        && remoteFleetRefreshCoordinator.isCurrent(lease) && refreshSequence === remoteFleetRefreshSequence;
+      const current = () => sameLease() && isCurrentRuntimeRevision(runScope);
       const assignmentReadEpochAtStart = taskAssignmentReadEpoch;
-      try {
-        const activeSession = sessionVault.read();
-        if (!activeSession || expectedAccountKey !== `user:${activeSession.user.userId}`) return false;
-        if (!remoteAccountEpoch.isCurrent(request)) return false;
-        if (!isCurrentRuntimeRevision(runScope)) return false;
-        refreshSequence = ++remoteFleetRefreshSequence;
+      const assignmentCurrent = () => current() && taskAssignmentReadEpoch === assignmentReadEpochAtStart;
+      if (remoteWalletAccess.value.status !== "denied") {
+        if (remoteWalletAccess.value.status === "ready") remoteWalletAccess.value = { status: "pending" };
         remoteFleetStatus.value = "loading";
         remoteFleetError.value = "";
+      }
+      if (!remoteAssignmentDenied.value) {
         remoteAssignmentStatus.value = "loading";
         remoteAssignmentError.value = "";
-        const [fleetResult, assignmentResult] = await Promise.allSettled([
-          deviceE3Api.fleet(), readRemoteTaskAssignments(request, options.retryTransientAssignments),
-        ]);
-        if (!remoteAccountEpoch.isCurrent(request)
-          || !isCurrentRuntimeRevision(runScope)
-          || !remoteFleetRefreshCoordinator.isCurrent(lease)
-          || refreshSequence !== remoteFleetRefreshSequence) {
-          throw new Error("REMOTE_FLEET_REQUEST_SUPERSEDED");
+      }
+      const fleetRead = deviceE3Api.fleet();
+      let confirmedAssignments: CanonicalTaskAssignments | undefined;
+      let fleetSettled = false;
+      void readRemoteTaskAssignments(request, options.retryTransientAssignments).then(assignments => {
+        if (!assignmentCurrent()) return;
+        confirmedAssignments = assignments;
+        if (!fleetSettled) return;
+        if (remoteFleetHasSnapshot.value) {
+          projectTaskAssignments(devices.value, request, assignments);
+          syncDeviceRuntime(devices.value, true);
+        } else remoteAssignmentStatus.value = "idle";
+      }).catch(cause => {
+        if (!assignmentCurrent()) return;
+        remoteAssignmentStatus.value = "error";
+        remoteAssignmentError.value = cause instanceof Error ? cause.message : "TASK_ASSIGNMENT_STATE_UNAVAILABLE";
+      });
+      try {
+        const fleet = await fleetRead;
+        if (!current() || dispatch < fleetPublished) {
+          // Catalog publication can supersede the initial read during bootstrap.
+          if (sameLease() && !isCurrentRuntimeRevision(runScope))
+            return refreshRemoteFleet(request, { ...options, force: true, retryTransientAssignments: false });
+          return false;
         }
-        const assignmentReadCurrent = assignmentReadEpochAtStart === taskAssignmentReadEpoch;
-        if (assignmentReadCurrent && assignmentResult.status === "rejected") {
-          remoteAssignmentStatus.value = "error";
-          remoteAssignmentError.value = assignmentResult.reason instanceof Error
-            ? assignmentResult.reason.message : "TASK_ASSIGNMENT_STATE_UNAVAILABLE";
-        }
-        if (fleetResult.status === "rejected") {
-          if (assignmentReadCurrent && assignmentResult.status === "fulfilled") {
-            if (remoteFleetHasSnapshot.value && isTransientReadFailure(fleetResult.reason)) {
-              projectTaskAssignments(devices.value, request, assignmentResult.value);
-            } else {
-              remoteAssignmentStatus.value = "idle";
-            }
-          }
-          throw fleetResult.reason;
-        }
-        const fleet = fleetResult.value;
+        fleetPublished = dispatch;
         slotCap.value = fleet.slotCap;
         if (fleet.devices.length > 0) installCanonicalLifecycleConfig(fleet.capacitySchedule);
         const capacitySnapshotReceivedAt = readMonotonicNowMs();
@@ -1294,14 +1406,12 @@ export const useApp = defineStore("app", () => {
           fleet.serverNow,
           capacitySnapshotReceivedAt,
         ));
-        const confirmedAssignments = lastConfirmedAssignments?.request.accountKey === request.accountKey
-            && lastConfirmedAssignments.request.epoch === request.epoch
-            ? lastConfirmedAssignments.state
-            : null;
-        if (assignmentReadCurrent && assignmentResult.status === "fulfilled") {
-          projectTaskAssignments(canonicalDevices, request, assignmentResult.value);
+        const previousAssignments = lastConfirmedAssignments?.request.accountKey === request.accountKey
+            && lastConfirmedAssignments.request.epoch === request.epoch ? lastConfirmedAssignments.state : null;
+        if (assignmentCurrent() && confirmedAssignments) {
+          projectTaskAssignments(canonicalDevices, request, confirmedAssignments);
         } else {
-          devices.value = confirmedAssignments ? applyRemoteAssignments(canonicalDevices, confirmedAssignments) : canonicalDevices;
+          devices.value = previousAssignments ? applyRemoteAssignments(canonicalDevices, previousAssignments) : canonicalDevices;
         }
         syncDeviceRuntime(devices.value, true);
         user.value = {
@@ -1319,37 +1429,18 @@ export const useApp = defineStore("app", () => {
         remoteRealizedToday.value = { usdt: fleet.realizedTodayUsdt, nex: fleet.realizedTodayNex };
         remoteWalletReceiptHasSnapshot.value = false;
         remoteFleetStatus.value = "ready";
+        remoteWalletAccess.value = paymentAccessReady;
         saveTabSnapshot(snapshotWrite, "wallet", { usdt: fleet.walletUsdt, nex: fleet.walletNex, today: { usdt: fleet.realizedTodayUsdt, nex: fleet.realizedTodayNex } }, new Date(fleet.serverNow).toISOString());
         return true;
       } catch (cause) {
-        // A catalog publish advances the runtime revision while this read is in flight (production starts both
-        // together). Nothing else re-reads the fleet for that, so read again under the new revision instead of
-        // leaving the fleet "loading" with no snapshot.
-        if (!isCurrentRuntimeRevision(runScope)
-          && remoteAccountEpoch.isCurrent(request)
-          && remoteFleetRefreshCoordinator.isCurrent(lease)
-          && refreshSequence != null
-          && refreshSequence === remoteFleetRefreshSequence) {
-          return refreshRemoteFleet(request, { ...options, retryTransientAssignments: false });
-        }
-        if (remoteAccountEpoch.isCurrent(request)
-          && isCurrentRuntimeRevision(runScope)
-          && remoteFleetRefreshCoordinator.isCurrent(lease)
-          && refreshSequence != null
-          && refreshSequence === remoteFleetRefreshSequence) {
-          remoteFleetStatus.value = "error";
-          remoteFleetError.value = cause instanceof Error ? cause.message : "E3_FLEET_UNAVAILABLE";
-          if (!isTransientReadFailure(cause)) {
-            invalidateTabSnapshots(["wallet"], snapshotWrite);
-            remoteFleetHasSnapshot.value = false;
-            remoteRealizedToday.value = null;
-            remoteSlotUsage.value = null;
-            devices.value = [];
-            remoteAssignmentHasSnapshot.value = false;
-            remotePendingEarned.value = null;
-          }
+        if (current()) publishFleetFailure(cause, dispatch, snapshotWrite);
+        if (assignmentCurrent() && confirmedAssignments) {
+          if (remoteFleetHasSnapshot.value) projectTaskAssignments(devices.value, request, confirmedAssignments);
+          else remoteAssignmentStatus.value = "idle";
         }
         return false;
+      } finally {
+        fleetSettled = true;
       }
     }, options), undefined, undefined, () => remoteFleetHasSnapshot.value);
   }
@@ -1369,6 +1460,7 @@ export const useApp = defineStore("app", () => {
       remoteWithdrawalListStatus.value = "idle";
       remoteWithdrawalListHasSnapshot.value = false;
       lastCloudSnapshot = createServerEmptySnapshot(key, rawAccountKey, surface);
+      remoteWalletAccess.value = { status: "pending" };
       remoteFleetStatus.value = "idle";
       remoteFleetError.value = "";
       remoteFleetHasSnapshot.value = false;
@@ -1377,10 +1469,15 @@ export const useApp = defineStore("app", () => {
       remoteSlotUsage.value = null;
       remoteWalletReceiptHasSnapshot.value = false;
       remoteAssignmentStatus.value = "idle";
+      remoteAssignmentDenied.value = false;
+      assignmentDenial = undefined;
+      assignmentRetryAt = withdrawalListRetryAt = 0;
       remotePhoneBindingInvalid.value = false;
       nativePhoneConfigWaitDeviceId.value = null;
       nativePhoneTaskRecoveryDeviceId.value = null;
       nativePhoneBinding = null;
+      nativeBindingDenied = false;
+      nativeBindingRetryAt = 0;
       nativeBoundPhoneId.value = null;
       remoteAssignmentError.value = "";
       remoteAssignmentHasSnapshot.value = false;
@@ -1432,7 +1529,7 @@ export const useApp = defineStore("app", () => {
 
   /** Account/API-origin scoped: catalogue events do not invalidate withdrawal reads. */
   async function refreshRemoteWithdrawalList(expectedAccountKey = accountKey.value): Promise<boolean> {
-    if (!remoteApiEnabled || expectedAccountKey !== accountKey.value) return false;
+    if (!remoteApiEnabled || expectedAccountKey !== accountKey.value || Date.now() < withdrawalListRetryAt) return false;
     const request = withdrawalRequestScope();
     const activeSession = sessionVault.read();
     if (!activeSession || expectedAccountKey !== `user:${activeSession.user.userId}`) return false;
@@ -1446,15 +1543,17 @@ export const useApp = defineStore("app", () => {
       const canonical = rows.map((row) => toCanonicalWithdrawal(row, row.targetAddress ?? "", row.createdAt));
       withdrawals.value = canonical;
       lastCloudSnapshot = { ...lastCloudSnapshot, withdrawals: canonical };
+      withdrawalListRetryAt = 0;
       remoteWithdrawalListHasSnapshot.value = true;
       remoteWithdrawalListStatus.value = "ready";
       return true;
-    } catch {
+    } catch (cause) {
       if (withdrawalScopeIsCurrent(request)
         && expectedAccountKey === accountKey.value
         && refreshSequence === remoteWithdrawalListRefreshSequence) {
         // Keep a prior same-account list readable, but make its age explicit to
         // consumers; first-read failures have no snapshot and stay unknown.
+        if (isHttpReadRateLimit(cause)) withdrawalListRetryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
         remoteWithdrawalListStatus.value = "error";
       }
       return false;
@@ -2764,7 +2863,7 @@ export const useApp = defineStore("app", () => {
     accountKey, accountBindingEpoch, entrySurface, accountCloudUpdatedAt,
     user, devices, visibleDevices, slotDevices, activeSlotCount, slotCap, remoteSlotUsage, remoteSlotsUsed, myTotalHashrateAt, earnings, global,
     homeTruth, homeTruthStatus, homeTruthError, homeTruthRateLimited, homeTruthTransientFailure,
-    remoteFleetStatus, remoteFleetError, remoteFleetHasSnapshot, remoteRealizedToday, activeJobsDisplay, remoteWithdrawalListStatus, remoteWithdrawalListHasSnapshot, remoteWalletReceiptHasSnapshot, remoteAssignmentStatus, remoteAssignmentError, remoteAssignmentHasSnapshot, remotePendingEarned, remoteComputeProtocolVersion, remotePhoneBindingInvalid, nativeBoundPhoneId, nativePhoneConfigWaitDeviceId, nativePhoneTaskRecoveryDeviceId,
+    remoteFleetStatus, remoteFleetError, remoteFleetHasSnapshot, remoteWalletAccess, homeTruthRetryNotBefore, fleetRetryNotBefore, withdrawalListRetryNotBefore, assignmentRetryNotBefore, remoteAssignmentDenied, readRemoteFleetClock, remoteRealizedToday, activeJobsDisplay, remoteWithdrawalListStatus, remoteWithdrawalListHasSnapshot, remoteWalletReceiptHasSnapshot, remoteAssignmentStatus, remoteAssignmentError, remoteAssignmentHasSnapshot, remotePendingEarned, remoteComputeProtocolVersion, remotePhoneBindingInvalid, nativeBoundPhoneId, nativePhoneConfigWaitDeviceId, nativePhoneTaskRecoveryDeviceId,
     withdrawals, latestWithdrawal, inFlightWithdrawals, primaryWithdrawal, miningPaused,
     bindAccount, projectServerIdentity, persistAccountSnapshot, ensureHomeTruth, refreshHomeTruth, ensureRemoteFleet, refreshRemoteFleet, invalidateRemoteFleet, captureRemoteAccountRequest, adoptCommerceWallet, adoptDevelopmentCommerceWallet, adoptDevelopmentGenesisWallet, syncRemoteTaskAssignments, setRemoteTaskForeground, setTaskReadPageVisible, refreshVisibleTaskAssignments, invalidateRemoteTaskAssignments, pauseLocalPhoneRuntimeBeforeSignOut,
     tick, settle, setPhoneRuntime, interruptAllTasks, resumeMining, acceptPhoneActivation,

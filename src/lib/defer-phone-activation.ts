@@ -30,7 +30,7 @@ export async function confirmDeferredPhoneActivation(
   let command = original;
   if (!command) {
     let current = options.current ?? null;
-    if (!current) {
+    if (options.current === undefined) {
       try {
         current = await onboardingCalibrationApi.result(options.deviceId);
         if (!options.accept(current)) stale();

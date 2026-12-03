@@ -25,7 +25,7 @@
       <view v-if="publicOnly" class="promotion promotion-main" data-testid="promotion-public-detail">
         <text class="promotion-title promotion-title--section">{{ activity?localized(activity.title,locale.code):promotionStatus==='ready'?t.promotion.disabled:promotionStatus==='error'?t.promotion.error:t.promotion.loading }}</text>
         <text v-if="!activity&&(promotionStatus==='loading'||promotionStatus==='idle')" class="promotion-copy" role="status">{{ t.promotion.loading }}</text>
-        <text v-else-if="promotionStatus === 'error'" class="promotion-copy">—</text>
+        <text v-else-if="promotionStatus === 'error'" class="promotion-copy">{{ contextDenial ? geoPolicyUserMessage(contextDenial, t.geoPolicy) || t.rewards.readDenied : '—' }}</text>
         <text v-else-if="activity&&promotionStatus==='ready'&&!promotionAvailable" class="promotion-copy">{{ localized(activity.eligibilityMessage,locale.code)||t.promotion.disabledNote }}</text>
         <PromotionProduct v-if="activity" :activity="activity" :product-no="id" expanded public-only />
         <view v-if="activity||voucherContext.voucherId" class="promotion-action primary" role="button" tabindex="0" @click="navTo('/pages/login/login?return='+encodeURIComponent(promotionDetailHref(id,activityId,voucherContext)))"><text>{{ t.promotion.signIn }}</text></view>
@@ -119,7 +119,7 @@
         <view v-if="activityId" class="mx-4 mt-3 promotion promotion-flat" data-testid="detail-promotion">
           <text class="promotion-title">{{ activity?t.promotion.gift:promotionStatus==='ready'?t.promotion.disabled:promotionStatus==='error'?t.promotion.error:t.promotion.loading }}</text>
           <text v-if="!activity&&(promotionStatus==='loading'||promotionStatus==='idle')" class="promotion-copy" role="status">{{ t.promotion.loading }}</text>
-          <text v-else-if="promotionStatus === 'error'" class="promotion-copy">—</text>
+          <text v-else-if="promotionStatus === 'error'" class="promotion-copy">{{ contextDenial ? geoPolicyUserMessage(contextDenial, t.geoPolicy) || t.rewards.readDenied : '—' }}</text>
           <text v-else-if="activity&&promotionStatus==='ready'&&(!promotionAvailable||!activity.productNos.includes(product.id))" class="promotion-copy">{{ localized(activity.eligibilityMessage,locale.code)||t.promotion.disabledNote }}</text>
           <PromotionProduct v-if="activity" :activity="activity" :product-no="product.id" expanded />
           <view v-if="bundleActivityVisible" :aria-disabled="!canBundleActivity" class="promotion-link" role="button" tabindex="0" @click="canBundleActivity && navTo(promotionBundleHref(activityId,[{productNo:product.id,quantity:qty}]))"><text>{{ t.promotion.bundle }}</text></view>
@@ -235,6 +235,7 @@
 </template>
 
 <script setup lang="ts">
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 function formatAmount(value: Parameters<typeof formatPlainAmount>[0]): string {
@@ -316,8 +317,10 @@ const id = ref("");
 const activityId=ref('');
 const voucherContext=ref<VoucherEntryContext>({});
 const publicOnly=computed(()=>{void app.accountKey;void app.accountBindingEpoch;return !sessionVault.read();});
-const {activity,status:promotionStatus,available:promotionAvailable,refresh:refreshPromotion}=usePromotionContext(activityId, true);
-useAutoRecovery({ failed: () => promotionStatus.value === "error", retry: () => refreshPromotion() });
+const {activity,status:promotionStatus,available:promotionAvailable,refresh:refreshPromotion,denial:contextDenial,recoverDenied:recoverContext,retryNotBefore:contextRetryNotBefore}=usePromotionContext(activityId, true);
+useAutoRecovery({ failed: () => promotionStatus.value === "error" && !contextDenial.value,
+  denied: () => !!contextDenial.value, retry: () => refreshPromotion(),
+  retryOnPullOrReconnect: recoverContext, retryNotBefore: contextRetryNotBefore });
 const catalogRetrying = ref(false);
 const stickyPageVisible = ref(true);
 let detailPageVisible = false;
@@ -450,7 +453,7 @@ watch([catalogStatus, () => product.value?.id, showEstimatedReturns], () => {
 // Per-user purchase gate — local V-rank/team snapshots are mock-only. Remote
 // mode consumes only the account-scoped server eligibility response.
 const localPurchaseGate = remoteApiEnabled ? null : usePurchaseGate(product);
-const { eligibility, retry: retryEligibility } = useRemotePurchaseEligibility(
+const { eligibility, retry: retryEligibility, retryDenied, retryNotBefore } = useRemotePurchaseEligibility(
   () => product.value?.id ?? "",
   () => stickyPageVisible.value && foregroundReadAllowed(),
 );
@@ -461,9 +464,10 @@ const purchaseEligibilityMessage = computed(() => resolvePurchaseEligibilityMess
 ));
 useAutoRecovery({
   active: () => stickyPageVisible.value,
-  failed: () => remoteApiEnabled && !stockUnavailable.value && (eligibility.value.status === "error"
+  failed: () => remoteApiEnabled && !stockUnavailable.value && !eligibility.value.denial && (eligibility.value.status === "error"
     || eligibility.value.status === "ready" && purchaseEligibilityMessage.value === "error"),
-  retry: retryEligibility,
+  denied: () => !!eligibility.value.denial,
+  retry: retryEligibility, retryOnPullOrReconnect: retryDenied, retryNotBefore,
 });
 const purchaseGate = computed(() => remoteApiEnabled
   ? {
@@ -570,7 +574,7 @@ function openTrustUrl(raw: string) {
 }
 const faqs = computed(() => {
   const f = t.value.store.faq;
-  return [f.location, f.withdraw, f.demand, ...(!isShare.value ? [f.refund] : [])];
+  return [isShare.value ? f.locationShare : f.location, f.withdraw, f.demand, ...(!isShare.value ? [f.refund] : [])];
 });
 
 // ── text helpers (toFixed / toLocaleString / fmt out of template) ──
@@ -711,8 +715,9 @@ function publishStickyCTA() {
       sticky.show({
         href: `/pages/store/detail?id=${product.value.id}`,
         amount: `${priceText.value}`,
-        amountSubtext: t.value.store.temporarilyOutOfStock,
-        buttonLabel: t.value.store.temporarilyOutOfStock,
+        // Out of stock: the reason sits above the disabled button, which keeps its short label (03 §3.1, 04 §4.0).
+        note: t.value.store.temporarilyOutOfStock,
+        buttonLabel: t.value.store.cardBuyNow,
         disabled: true,
         showTabBar: false,
       }, stickyOwner);

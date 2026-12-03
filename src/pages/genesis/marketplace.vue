@@ -58,7 +58,7 @@
               <text> {{ t.marketplace.past7d }}</text>
             </text>
           </view>
-<view v-if="secondaryBlock !== null" class="marketplace-closed" role="status"><view class="marketplace-lock" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></view><view><text class="marketplace-closed-title">{{ secondaryBlockText }}</text><text class="marketplace-closed-sub">{{ secondaryBlockSub }}</text></view></view>
+<view v-if="secondaryBlock !== null" id="marketplace-closed" class="marketplace-closed" role="status"><view class="marketplace-lock" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></view><view><text class="marketplace-closed-title">{{ secondaryBlockText }}</text><text class="marketplace-closed-sub">{{ secondaryBlockSub }}</text></view></view>
         </view>
 
         <!-- 市场关闭说明(FEAT-GEN10 ⑥:二级市场一并锁闭**并说明**)。
@@ -71,6 +71,16 @@
 
         <!-- LISTINGS TAB -->
         <template v-if="tab === 'listings'">
+          <!-- A refused eligibility read (R4, 03 §3.4 无权限): the result where the buy buttons are, its next step support; each
+               card's grey Buy is described by it. -->
+          <view v-if="eligibilityDenialText" class="marketplace-denied">
+            <svg class="marketplace-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+            <view class="marketplace-denied__copy" role="status">
+              <text id="marketplace-denied-title" class="marketplace-denied__title" role="heading" aria-level="2" tabindex="-1">{{ t.genesisEligibility.deniedTitle }}</text>
+              <text v-if="eligibilityRegionReason" class="marketplace-denied__desc">{{ eligibilityRegionReason }}</text>
+            </view>
+            <NxButton class="marketplace-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+          </view>
           <!-- A closed market and a failed read are independent. Keep read feedback
                compact when closed, and never present an unread list as empty. -->
           <EmptyState v-if="!publicDisplayReady && genesis.remotePublicReadState !== 'unavailable'" kind="empty-list" :compact="secondaryBlock !== null"
@@ -92,7 +102,7 @@
             </scroll-view>
 
             <view class="grid grid-cols-2" style="gap: var(--ui-space-row-y)">
-              <ListingCard v-for="l in sortedListings" :key="l.tokenId" :l="l" :disabled="secondaryBlock !== null || buyPending || !marketplaceCommandsReady" @buy="handleBuy(l)" />
+              <ListingCard v-for="l in sortedListings" :key="l.tokenId" :l="l" :disabled="secondaryBlock !== null || buyPending || !marketplaceCommandsReady || !!eligibilityDenialText" :described-by="eligibilityDenialText ? 'marketplace-denied-title' : secondaryBlock !== null ? 'marketplace-closed' : undefined" @buy="handleBuy(l)" />
             </view>
           </template>
           <!-- 一条挂单都没有 ——《06 缺省页规范》禁空容器/白屏。排序 pill 一并撤:
@@ -171,7 +181,7 @@ import { genesisConsumerCopyFor } from "./genesis-consumer-copy";
 import { fmt } from "@/i18n/format";
 import { useGenesis, GENESIS_ELIGIBILITY_POLICY } from "@/store/genesis";
 import { useGenesisConfig } from "@/store/genesis-config";
-import { useGenesisEligibility } from "@/composables/use-genesis-eligibility";
+import { useGenesisEligibility, useGenesisEligibilityRecovery } from "@/composables/use-genesis-eligibility";
 import { useGenesisSaleGate } from "@/composables/use-genesis-sale-gate";
 import { toast } from "@/store/ui";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
@@ -317,6 +327,11 @@ onUnmounted(() => {
   stopMarketplaceRevision();
 });
 const { gate, eligible, gatesSecondary } = useGenesisEligibility();
+useGenesisEligibilityRecovery();
+const eligibilityDenialText = computed(() => genesis.remoteEligibilityDenial
+  ? geoPolicyUserMessage(genesis.remoteEligibilityDenial, t.value.geoPolicy) || t.value.rewards.readDenied : '');
+defineExpose({ eligibilityDenialText });
+const eligibilityRegionReason = computed(() => geoPolicyUserMessage(genesis.remoteEligibilityDenial, t.value.geoPolicy) || "");
 const { block, marketClosed, secondaryBlock, blockText } = useGenesisSaleGate();
 const primaryAvailable = computed(() => block.value === null && secondaryBlock.value === null);
 const primaryEntryLabel = computed(() => primaryAvailable.value ? t.value.marketplace.reservePrimary : consumerCopy.value.learn);
@@ -441,7 +456,7 @@ const mergedActivity = computed<ActivityEvent[]>(() => {
 
 const buyPending = ref(false);
 async function handleBuy(listing: Listing) {
-  if (!marketplaceCommandsReady.value) return;
+  if (!marketplaceCommandsReady.value || genesis.remoteEligibilityDenial) return;
   if (buyPending.value || !marketplacePageVisible) return;
   if (secondaryBlock.value !== null) {
     toast.error(secondaryBlockText.value, secondaryBlockSub.value);
@@ -506,7 +521,7 @@ function goGenesis() {
 /** 资格 sheet 达标态「立即认购」→ 关 sheet 去预售页(资格已解锁,留本页承接亦可)。 */
 function onEligSubscribe() {
   eligSheetOpen.value = false;
-  goGenesis();
+  if (eligible.value && !gate.value.capReached) goGenesis();
 }
 
 // ── styles ──
@@ -667,6 +682,12 @@ const sortOptions = computed(() => [
 .marketplace-hero > .grid > view + view { padding-left:10px; border-left:1px solid var(--v5-border); }
 .marketplace-hero > .grid > view > text:first-child { display:block; font:500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-metric)!important; letter-spacing:.02em!important; color:var(--v5-ink-3)!important; }
 .marketplace-hero > .grid > view > text:nth-child(2) { margin-top:6px!important; font:500 16px/20px var(--font-metric)!important; color:var(--v5-ink)!important; }
+.marketplace-denied { display:flex; flex-wrap:wrap; align-items:flex-start; gap:4px 8px; margin-bottom:12px; }
+.marketplace-denied__icon { flex:none; margin-top:2px; color:var(--v5-warning-ink); }
+.marketplace-denied__copy { flex:1 1 160px; min-width:0; display:flex; flex-direction:column; gap:4px; }
+.marketplace-denied__title { color:var(--v5-ink); font:500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
+.marketplace-denied__desc { color:var(--v5-ink-3); font:400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
+.marketplace-denied__link { flex:none; margin-left:auto; }
 .marketplace-closed { display:flex; align-items:center; gap:var(--v5-space-2); margin-top:var(--v5-space-4); padding-top:14px; border-top:1px solid var(--v5-border); }
 .marketplace-lock { display:grid; place-items:center; flex:none; width:28px; height:28px; border-radius:50%; background:var(--v5-surface-3); color:var(--v5-ink-2); }
 .marketplace-closed-title { display:block; color:var(--v5-ink); font-size:15px; line-height:20px; font-weight:500; }

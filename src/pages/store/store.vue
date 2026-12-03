@@ -110,7 +110,7 @@ import NxSection from "@/components/ui/nx-section.vue";
 import NxListGroup from "@/components/ui/nx-list-group.vue";
 import NxListRow from "@/components/ui/nx-list-row.vue";
 import { PRODUCTS, type Product } from "@/mock/products";
-import { productCatalogState, productCatalogPresentation, productCatalogDisplayProof, productCatalogLanguageReadFailed, refreshProductCatalog, revalidateProductCatalog } from "@/store/product-catalog";
+import { productCatalogState, productCatalogPresentation, productCatalogDisplayProof, refreshProductCatalog, revalidateProductCatalog } from "@/store/product-catalog";
 import { ensureServerProductPhase, refreshServerProductPhase } from "@/store/server-product-phase";
 import { useProductPhase } from "@/composables/use-product-phase";
 import { isProductAvailable, isProductReleased, productOutOfStock } from "@/store/product-availability";
@@ -349,13 +349,14 @@ const upgradeBaseDailyRange = computed(() => upgradeBaseProduct.value
   ? productPublishedDailyUsdtRange(upgradeBaseProduct.value) : null);
 const voucherClaimable = computed(() => (remoteApiEnabled ? voucher.presentationClaimable : voucher.claimableVouchers).filter(offer => voucherSupportsSurface(offer, 'store')));
 const voucherOffers = computed(() => remoteApiEnabled
-  ? voucher.remoteStatus === "ready" || voucher.presentationOffers.length ? voucher.presentationOffers.filter(offer => !voucher.presentationClaimable.some(item => item.id === offer.id) || voucherSupportsSurface(offer, 'store'))
+  ? voucher.remoteDenial ? [] : voucher.remoteStatus === "ready" || voucher.presentationOffers.length ? voucher.presentationOffers.filter(offer => !voucher.presentationClaimable.some(item => item.id === offer.id) || voucherSupportsSurface(offer, 'store'))
     : (readTabSnapshot("vouchers") ?? []).map(offer => ({ ...offer, amountUSD: offer.amountUSD ?? undefined, percent: offer.percent ?? undefined, maxDiscountUSD: offer.maxDiscountUSD ?? undefined }))
   : [...new Map([...voucherClaimable.value, ...voucher.claimedUnused].map(offer => [offer.id, offer])).values()]);
 const voucherBenefit = computed(() => voucherBenefitSummary(voucherOffers.value));
-const voucherClaimHint = computed(() => !remoteApiEnabled || voucher.remoteStatus === "ready" || voucher.presentationOffers.length
-  ? voucherClaimable.value.length > 0 : readTabSnapshot("vouchers")?.some(offer => offer.claimableOnStore) ?? false);
+const voucherClaimHint = computed(() => !voucher.remoteDenial && (!remoteApiEnabled || voucher.remoteStatus === "ready" || voucher.presentationOffers.length
+  ? voucherClaimable.value.length > 0 : readTabSnapshot("vouchers")?.some(offer => offer.claimableOnStore) ?? false));
 async function openStoreVouchers() {
+  if (voucher.remoteDenial) return;
   if (remoteApiEnabled && voucher.remoteStatus !== "ready") await voucher.refreshRemote();
   if (voucher.remoteStatus === 'ready' && voucher.claimableVouchers.some(offer => voucherSupportsSurface(offer, 'store'))) voucherClaimSheet.show('store');
   else if (voucherOffers.value.length) navTo('/pages/me/rewards-list?cat=voucher');
@@ -413,12 +414,6 @@ function retryCatalog() {
 }
 const phoneTierReadFailed = () => earnConfig.status.value === "error";
 useAutoRecovery({ active: () => !publicOnly.value, failed: phoneTierReadFailed, retry: earnConfig.refresh });
-useAutoRecovery({
-  failed: () => catalogStatus.value === "error" || productCatalogLanguageReadFailed.value,
-  retry: () => refreshProductCatalog(true),
-  repeatMs: 30_000,
-  repeatWhile: () => voucherClaimSheet.open && voucherClaimSheet.surface === "store",
-});
 
 // "热门" tag — border line removed per request, soft bg kept (V5 inner-chip rule:
 // soft bg tint + content color, no border).

@@ -328,6 +328,12 @@ export function installBrowserBackGuard(): void {
       if (expected !== "any" && from !== expected) { ignoredPops.push("any"); history.forward(); }
       return;
     }
+    // A direct address-bar hash change creates an entry without router state.
+    // Let the router render that destination and release the old page's layers.
+    if (from !== null && ev.state === null) {
+      forwardFrom = null;
+      return;
+    }
     const landedState = ev.state as { current?: unknown; position?: unknown } | null;
     if (landedState && stalePageEntries.some((entry) => entry.current === landedState.current && entry.position === landedState.position)) {
       ev.stopImmediatePropagation();

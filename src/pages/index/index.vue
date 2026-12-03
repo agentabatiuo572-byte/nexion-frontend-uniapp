@@ -7,6 +7,8 @@
       </view>
       <DailyCheckInRow />
       <HomeBenefits />
+      <!-- A refused trial state read (R4, review T04): the result where the trial's card would be, not a silent gap. -->
+      <TrialStateDenied v-if="trialStateReadDenial" :cause="trialStateReadDenial" />
       <HomeActionList ref="homeActions" />
       <MyFleetSection />
       <PromotionEntry v-if="homePromotions.length" mode="home" :activities="homePromotions" />
@@ -23,6 +25,8 @@
 import { onUnmounted, ref, watch } from 'vue';
 import { onShow, onHide, onLoad } from '@/composables/use-tab-page-lifecycle';
 import { useAutoRecovery } from '@/composables/use-auto-recovery';
+import { isTransientReadFailure } from '@/lib/remote-read-failure';
+import { useTrialStatePermissionRecovery } from '@/composables/use-trial-presentation';
 import AppChassis from '@/components/tab-page-frame.vue';
 import GreetingHeader from '@/components/home/greeting-header.vue';
 import TechMoneyCard from '@/components/home/tech-money-card.vue';
@@ -31,6 +35,7 @@ import HomeActionList from '@/components/home/action-list.vue';
 import MyFleetSection from '@/components/home/my-fleet-section.vue';
 import PromotionEntry from '@/components/promotion/promotion-entry.vue';
 import HomeBenefits from '@/components/home/home-benefits.vue';
+import TrialStateDenied from '@/components/trial/trial-state-denied.vue';
 import LiveFeedCard from '@/components/home/live-feed-card.vue';
 import OnGridSection from '@/components/home/on-grid-section.vue';
 import DoTheMathCard from '@/components/home/do-the-math-card.vue';
@@ -45,7 +50,7 @@ import { useTrialClaimSheet } from '@/store/trial-claim-sheet';
 import { remoteApiEnabled, sessionVault } from '@/api/runtime';
 import type { PublicPromotion } from '@/api/promotion-contracts';
 import { createPromotionReadFence, isPromotionActive } from '@/lib/promotion-entry';
-import { readHomePromotions } from '@/store/home-promotions';
+import { homePromotionsRetryNotBefore, readHomePromotions } from '@/store/home-promotions';
 import { hasVisiblePullRefresh, registerActivePageRefresh } from '@/lib/active-page-refresh';
 import { useNexFaucet } from '@/store/nex-faucet';
 import { useProfile } from '@/store/profile';
@@ -54,10 +59,12 @@ import { revalidateProductCatalog, settleProductCatalogRefresh } from '@/store/p
 import { useTabFirstLoad } from '@/lib/tab-first-load';
 const t = useT(), locale = useLocaleStore(), config = useConfig(), app = useApp();
 const trial = useFreeTrial(), trialSheet = useTrialClaimSheet();
+const faucet = useNexFaucet();
 useAutoRecovery({
   active: () => !trialSheet.open,
-  failed: () => remoteApiEnabled && trial.lastReadFailed && !trial.authorityResultUnknown,
+  failed: () => remoteApiEnabled && trial.lastReadFailed && !trial.stateReadDenied && !trial.authorityResultUnknown,
   retry: () => trial.refreshRemote(),
+  retryNotBefore: trial.stateRetryNotBefore,
   repeatMs: 30_000,
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
@@ -66,8 +73,17 @@ const readVisibleTrial = () => trial.lastReadFailed || trialSheet.open ? undefin
 const homePromotions = ref<PublicPromotion[]>([]);
 const homePromotionStatus = ref<'idle'|'loading'|'ready'|'error'>('idle');
 const homePromotionRead=ref(false);
+const promotionScope = () => `${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`;
+const promotionRetryNotBefore = () => homePromotionsRetryNotBefore(promotionScope(), !!sessionVault.read());
 const fence = createPromotionReadFence();
 const visible = ref(true);
+const trialStateReadDenial = useTrialStatePermissionRecovery(() => visible.value);
+defineExpose({ trialStateReadDenial });
+useAutoRecovery({
+  active: () => visible.value,
+  failed: () => remoteApiEnabled && homePromotionStatus.value === 'error',
+  retry: () => refresh(), retryNotBefore: promotionRetryNotBefore, pullManagedByPage: true,
+});
 let pendingTicket:number|null=null;
 let releaseActiveRefresh = () => {};
 const homeActions = ref<{ refresh: (pull?: boolean) => Promise<boolean | undefined> } | null>(null);
@@ -76,7 +92,7 @@ const homeTrust = ref<{ refresh: () => Promise<unknown> } | null>(null);
 useTabFirstLoad(visible, async current => {
   await Promise.allSettled([
     app.ensureHomeTruth(), readVisibleTrial(),
-    useNexFaucet().ensureRemote(10_000), useProfile().ensureAvatar(),
+    faucet.ensureRemote(10_000), useProfile().ensureAvatar(),
     useVoucher().revalidateRemote(), config.revalidate(), homeActions.value?.refresh(),
     (async () => {
       const ready = await settleProductCatalogRefresh(revalidateProductCatalog());
@@ -92,18 +108,19 @@ async function refreshVisibleHome() {
     homeActions.value?.refresh(true),
     refresh(), app.ensureHomeTruth(), app.ensureRemoteFleet(),
     readVisibleTrial(),
-    useNexFaucet().ensureRemote(), useProfile().ensureAvatar(),
+    faucet.remoteReadRetryable || faucet.remoteReadDenial ? undefined : faucet.ensureRemote(),
+    useProfile().ensureAvatar(),
     homeGrid.value?.refresh(), homeTrust.value?.refresh(),
   ]);
   if (visible.value && account === app.accountKey && epoch === app.accountBindingEpoch
     && (orders.status === "rejected" || orders.value === false)) throw new Error("HOME_ORDER_PULL_UNAVAILABLE");
 }
 async function refresh(passive=false) {
-  if (!visible.value) return;
+  if (!visible.value || Date.now() < promotionRetryNotBefore()) return;
   if(pendingTicket!==null&&fence.current(pendingTicket))return;
-  const ticket = fence.next(), scope = `${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`;
+  const ticket = fence.next(), scope = promotionScope();
   pendingTicket=ticket;
-  homePromotionStatus.value = 'loading';
+  if (homePromotionStatus.value !== 'error') homePromotionStatus.value = 'loading';
   void config.revalidate();
   if (!remoteApiEnabled) { homePromotions.value = []; homePromotionStatus.value = 'ready'; return; }
   try {
@@ -114,7 +131,7 @@ async function refresh(passive=false) {
     homePromotionRead.value=true;
   } catch (cause) {
     if (fence.current(ticket) && scope === `${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`) {
-      if(cause instanceof Error&&'status' in cause&&(cause.status===401||cause.status===403))homePromotions.value=[];
+      if (!isTransientReadFailure(cause)) { homePromotions.value = []; homePromotionRead.value = false; }
       homePromotionStatus.value = 'error';
     }
   } finally {if(pendingTicket===ticket)pendingTicket=null;}

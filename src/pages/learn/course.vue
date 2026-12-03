@@ -1,6 +1,6 @@
 <template>
   <AppChassis class="growth-course-chassis" active="me">
-    <view class="learning-course">
+    <view class="learning-course" :class="{ 'learning-course--tray-note': courseTrayVisible && !!submitNote }">
       <view v-if="displayCourse && displayCompleted && !error" class="course-result-header">
         <view class="course-result-header__close nx-design-glass" role="button" tabindex="0" :aria-label="auditCopy.close" @click="navBack(courseBack)">
           <LiquidGlass :radius="22" tone="navigation" />
@@ -11,10 +11,15 @@
       <SubPageHeader v-else design :back="courseBack" :title="displayCourse?.title" />
       <GrowthProgress v-if="displayCourse && !displayCompleted && !error" class="course-read-progress" :value="displayCourse.progress" :label="displayCourse.title" />
       <view v-if="loading && !displayCourse" class="course-state" role="status"><text>{{ t.learning.courseLoading }}</text></view>
+      <!-- Nothing else to show (03 §3.4 整页): one centred result. A refusal's next step is 联系客服 (03 §3.4 无权限); a link
+           without a course id goes back to the course center; any other failure gets the page's one 重新加载, busy while
+           its read runs and dimmed with the reason under it inside a 429 window (03 §3.1, §3.5.2). -->
       <view v-else-if="error" class="course-state" role="alert" aria-live="assertive">
-        <text class="block" style="text-wrap: pretty">{{ errorText }}</text>
-        <text v-if="error === 'courseIdMissing'" class="block active:opacity-70" style="margin-top: var(--v5-space-3); color: var(--v5-brand)" role="button" tabindex="0" :aria-label="t.learning.centerTitle" @click="backToCourses">{{ t.learning.centerTitle }}</text>
-        <text v-else class="block active:opacity-70" style="margin-top: var(--v5-space-3); min-height: 44px; font: 600 13px/20px var(--font-v5); color: var(--v5-brand)" role="button" tabindex="0" :aria-label="t.ui.retry" @click="retryCourse">{{ t.ui.retry }}</text>
+        <EmptyState v-if="courseDenial" kind="locked-or-no-permission" page :title="courseDenial === 'unknown' ? t.rewards.readDeniedShort : t.geoPolicyShort[courseDenial]">
+          <NxButton class="course-state__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </EmptyState>
+        <EmptyState v-else-if="error === 'courseIdMissing'" kind="empty-list" page :title="errorText" :cta-label="t.learning.centerTitle" @cta="backToCourses" />
+        <EmptyState v-else kind="recoverable-error" page :title="errorText" :cta-label="t.ui.reload" :cta-busy="loading" :cta-disabled="courseCooling" :cta-note="courseCooling ? t.ui.refreshFailed : undefined" @cta="retryCourse" />
       </view>
       <view v-else-if="displayCourse && displayCompleted" class="course-completed">
         <view class="course-result" role="status" aria-live="polite">
@@ -40,10 +45,12 @@
         <text class="block" style="font-size: var(--ui-type-page-title); line-height: var(--ui-type-page-title-lh); font-weight: 600">{{ displayCourse.title }}</text>
         <view class="course-lesson__meta"><text>{{ courseDurationText(displayCourse.duration, t.learning.durationMinutes) }} · {{ t.privacy.version }} {{ displayCourse.version }}</text><text class="course-lesson__reward">{{ completionCopy.reward }} {{ formatAmount(displayCourse.rewardNex) }} UVT</text></view>
         <view class="course-lesson__body"><text v-for="(paragraph, index) in displayCourse.body.split(/\n+/)" :key="index" class="course-lesson__paragraph">{{ paragraph }}</text></view>
-        <text v-if="startState === 'pending' && !warmCourseRead" class="block" style="margin-top: var(--v5-space-2); color: var(--v5-ink-3); text-wrap: pretty" role="status" aria-live="polite">{{ t.learning.courseStartConfirming }}</text>
-        <view v-else-if="startState === 'unconfirmed'" style="margin-top: var(--v5-space-2)">
-          <text class="block" style="color: var(--v5-ink-3); text-wrap: pretty" role="alert" aria-live="assertive">{{ startFailureText }}</text>
-          <NxButton data-testid="learning-start-recovery" style="margin-top: var(--v5-space-2)" variant="secondary" :label="t.ui.retry" @click="recoverStart" />
+        <!-- With the bottom bar on screen, why submitting waits sits in the bar above the button (03 §3.1 底部操作栏); only a
+             failed result, which hides the bar, keeps these lines here. -->
+        <text v-if="!courseTrayVisible && startState === 'pending' && !warmCourseRead" class="course-lesson__status" role="status" aria-live="polite">{{ t.learning.courseStartConfirming }}</text>
+        <view v-else-if="!courseTrayVisible && startState === 'unconfirmed'" class="course-lesson__status-row">
+          <text class="course-lesson__status" role="alert" aria-live="assertive">{{ startFailureText }}</text>
+          <NxButton data-testid="learning-start-recovery" variant="text" size="small" :label="t.ui.retry" @click="recoverStart" />
         </view>
 
         <view v-for="(question, index) in displayCourse.questions" :key="question.questionId" style="margin-top: var(--v5-space-4)">
@@ -59,16 +66,22 @@
           </view>
         </view>
 
-        <text v-if="displayCourse.questions.length && !pendingAttempt && !allAnswered && !displayCompleted" class="block" style="margin-top: 6px; font-size: 12px; color: var(--v5-ink-3)">{{ t.learning.answerAllFirst }}</text>
-        <text v-if="pendingAttempt" class="block active:opacity-70" style="margin-top: 6px; font-size: 12px; color: var(--v5-ink-3); text-wrap: pretty" role="button" tabindex="0" :aria-label="pendingStatusText" @click="retryCourse">{{ pendingStatusText }}</text>
+        <!-- A submission whose result is unknown is read back by the page on its own (03 §3.5.2): a status, no query button. -->
+        <text v-if="!courseTrayVisible && pendingAttempt" class="course-lesson__status" role="status">{{ pendingStatusText }}</text>
         <view v-if="displayResultDetails" data-testid="learning-result-details" class="course-quiz-result" role="status"><text class="course-quiz-result__title">{{ displayResultDetails.passed ? t.learning.resultPassed : t.learning.resultFailed }}</text><text class="course-quiz-result__score">{{ scoreLine }}</text><text class="course-quiz-result__meta">{{ attemptsLine }} · {{ rewardStatusLine }}</text>
           <NxButton v-if="!displayResultDetails.passed && !interactionLocked" class="course-quiz-result__retry" variant="primary" :label="retryQuizLabel" @click="restartQuiz" />
         </view>
       </view>
     </view>
     <template #pageFixed>
-      <view v-if="displayCourse && !displayCompleted && !error && (!displayResultDetails || displayResultDetails.passed)" class="course-sticky nx-glass-bar">
-        <NxButton class="course-submit" variant="primary" size="large" :disabled="!canSubmit" :label="displayCourse.questions.length ? t.learning.submitQuiz : t.learning.completeCourse" @click="finish" />
+      <!-- 04 §4.0 tray: why submitting waits above the button. An unconfirmed course start retains its recovery action. -->
+      <view v-if="courseTrayVisible && displayCourse" class="course-sticky nx-glass-bar">
+        <view v-if="submitNote" class="course-tray-note-row">
+          <text id="course-submit-note" class="nx-tray-note" role="status">{{ submitNote }}</text>
+          <NxButton v-if="quizReceiptReadBlock === 'denied'" class="course-tray-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </view>
+        <NxButton v-if="submitRecovery" class="course-tray-recovery" variant="secondary" size="large" :label="submitRecovery.label" :busy="submitRecovery.busy" :data-testid="submitRecovery.testid" @click="submitRecovery.run" />
+        <NxButton class="course-submit" variant="primary" size="large" :disabled="!canSubmit" :aria-describedby="submitNote ? 'course-submit-note' : undefined" :label="displayCourse.questions.length ? t.learning.submitQuiz : t.learning.completeCourse" @click="finish" />
       </view>
     </template>
   </AppChassis>
@@ -78,13 +91,15 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import GrowthProgress from "@/components/ui/growth-progress.vue";
 import NxButton from "@/components/ui/nx-button.vue";
+import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import { useAuditUiCopy } from "@/i18n/audit-ui";
 import { selectRecommendedCourse } from "@/lib/learning-recommendation";
 import type { LearningOverview } from "@/api/learning-api";
 import { formatAmount } from "@/lib/amount-display";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
-import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { hasVisiblePullRefresh, registerActivePageRefresh } from "@/lib/active-page-refresh";
 import AppChassis from "@/components/app-chassis.vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -98,10 +113,14 @@ import {
 import { learningApi } from "@/api/learning-runtime";
 import { invalidateLearningContent, projectStartedLearningCourse, readLearningCourse, readLearningCourses } from "@/store/published-content";
 import { passiveTabReadScope } from "@/lib/passive-tab-read";
-import { remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
+import { apiClient, remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
 import { captureRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
 import type { LearningCourse, LearningQuizReceiptStatus, LearningResult } from "@/api/learning-api";
 import { ApiError } from "@/api/errors";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { navTo, navBack, navReplace, takeNavigationQuery } from "@/lib/route";
 import { courseDurationText } from "@/lib/course-duration";
 import { preserveCourseSourceInH5, resolveCourseNavigation } from "./course-navigation";
@@ -137,34 +156,60 @@ const confirmedAttempts = ref(0);
 const answers = ref<number[]>([]);
 const pendingAttempt = ref<LearningPendingAttempt | null>(null);
 const pendingReceiptStatus = ref<LearningQuizReceiptStatus | null>(null);
+const quizReceiptReadBlock = ref<"denied" | "non-retryable" | null>(null);
+const quizReceiptDenial = ref<GeoPolicyErrorKind | "unknown" | null>(null);
+const quizReceiptRetryAt = ref(0);
 const startState = ref<CourseStartState>("idle");
 const startFailure = ref<LearningCourseStartFailure>();
 const loading = ref(true);
 const error = ref<CourseError>("");
+const courseRetryable = ref(false);
+const courseDenial = ref<GeoPolicyErrorKind | "unknown" | null>(null);
+let answersVersion = "";
 
-const errorText = computed(() => error.value ? t.value.learning[error.value] : "");
+const errorText = computed(() => {
+  if (courseDenial.value === "unknown") return t.value.rewards.readDenied;
+  if (courseDenial.value === "unavailable") return t.value.bankBinding.regionUnavailable;
+  if (courseDenial.value) return t.value.geoPolicy[courseDenial.value];
+  return error.value ? t.value.learning[error.value] : "";
+});
 const startFailureText = computed(() => startFailure.value?.reason === "network"
   ? t.value.learning.courseStartNetwork : t.value.learning.courseStartUnconfirmed);
+const confirmingQuizResult = computed(() => pendingAttempt.value !== null
+  && quizReceiptReadBlock.value !== "denied"
+  && (pendingReceiptStatus.value === "PENDING" || pendingReceiptStatus.value === "UNKNOWN"));
+const quizReceiptDeniedText = computed(() => !quizReceiptDenial.value ? ""
+  : quizReceiptDenial.value === "unknown" ? t.value.rewards.readDeniedShort : t.value.geoPolicyShort[quizReceiptDenial.value]);
 const allAnswered = computed(() => !!course.value
   && validAnswersForCourse(course.value, answers.value));
 const resultDetails = computed(() => answeringAgain.value && !result.value ? null : learningResultDetails(course.value, result.value));
-const displayResultDetails = computed(() => answeringAgain.value && !result.value ? null : resultDetails.value ?? learningResultDetails(displayCourse.value, null));
-const displayCompleted = computed(() => !!displayCourse.value?.completed || serverCompleted.value);
+const displayResultDetails = computed(() => confirmingQuizResult.value || (answeringAgain.value && !result.value)
+  ? null : resultDetails.value ?? learningResultDetails(displayCourse.value, null));
+const displayCompleted = computed(() => !confirmingQuizResult.value && (!!displayCourse.value?.completed || serverCompleted.value));
 const serverCompleted = computed(() => !!course.value?.completed || !!result.value?.completed);
 const pendingAnswersValid = computed(() => !!course.value
   && !!pendingAttempt.value
   && validAnswersForCourse(course.value, pendingAttempt.value.answers));
 const startConfirmed = computed(() => startState.value === "confirmed");
-const interactionLocked = computed(() => !startConfirmed.value || !!pendingAttempt.value);
+const courseActionsReady = computed(() => course.value !== null && !courseDenial.value && startConfirmed.value);
+const interactionLocked = computed(() => !courseActionsReady.value || !!pendingAttempt.value);
 // 失败结果允许重新作答；已通过的服务端结果才禁止重复提交。
 const canSubmit = computed(() => !!course.value
   && !loading.value
-  && startConfirmed.value
+  && courseActionsReady.value
   && !serverCompleted.value
   && (!course.value.questions.length || (pendingAttempt.value
     ? pendingAnswersValid.value && ["ABSENT", "FAILED"].includes(String(pendingReceiptStatus.value))
     : allAnswered.value)));
 const language = computed(() => serverLanguage(locale.code));
+const courseRetryNotBefore = () => apiClient.readCooldownUntil?.(
+  `/api/content/learning/courses/${encodeURIComponent(courseId.value)}?language=${encodeURIComponent(language.value)}`,
+) ?? 0;
+const courseClock = useNow();
+const courseCooling = computed(() => { void courseClock.value; return Date.now() < courseRetryNotBefore(); });
+const nextRetryNotBefore = () => apiClient.readCooldownUntil?.(
+  `/api/content/learning/courses?language=${encodeURIComponent(language.value)}`,
+) ?? 0;
 const versionLine = computed(() => displayCourse.value
   ? fmt(t.value.learning.courseVersionMeta, { version: displayCourse.value.version, nex: formatAmount(displayCourse.value.rewardNex) })
   : "");
@@ -180,9 +225,27 @@ const rewardStatusLine = computed(() => {
   if (details.rewardGranted) return fmt(t.value.learning.rewardGranted, { nex: formatAmount(details.rewardNex) });
   return Number(details.rewardNex) > 0 ? t.value.learning.rewardNotGranted : t.value.learning.rewardNone;
 });
-const pendingStatusText = computed(() => pendingReceiptStatus.value === "UNKNOWN"
-  ? t.value.learning.submissionResultUnknown
-  : t.value.learning.pendingSubmission);
+const pendingStatusText = computed(() => quizReceiptReadBlock.value === "denied"
+  ? (quizReceiptDeniedText.value || t.value.rewards.readDeniedShort)
+  : confirmingQuizResult.value
+    ? t.value.learning.resultConfirming
+    : t.value.learning.pendingSubmission);
+const courseTrayVisible = computed(() => !!displayCourse.value && !displayCompleted.value && !error.value
+  && (!displayResultDetails.value || displayResultDetails.value.passed || !!pendingAttempt.value));
+// One line in the tray, the first that holds, in the order canSubmit checks them: the start record, a submission whose
+// result is being confirmed (「正在确认结果」 until the read-back settles it) or kept for resubmitting, unanswered questions.
+const submitNote = computed(() => {
+  if (!displayCourse.value) return "";
+  if (startState.value === "pending" && !warmCourseRead.value) return t.value.learning.courseStartConfirming;
+  if (startState.value === "unconfirmed") return startFailureText.value;
+  if (pendingAttempt.value) return pendingStatusText.value;
+  if (displayCourse.value.questions.length && !allAnswered.value && !displayCompleted.value) return t.value.learning.answerAllFirst;
+  return "";
+});
+const submitRecovery = computed(() => {
+  if (startState.value === "unconfirmed") return { label: t.value.ui.retry, busy: loading.value, testid: "learning-start-recovery", run: recoverStart };
+  return null;
+});
 
 let accountEpoch = 0;
 let generation = 0;
@@ -251,140 +314,171 @@ function moveAnswer(questionIndex: number, optionIndex: number, delta: number) {
 function isCourseVersionConflict(cause: unknown): boolean {
   return cause instanceof ApiError && cause.message === "LEARNING_COURSE_VERSION_CONFLICT";
 }
-function retireAttempt(identity: LearningAttemptIdentity | null, attemptKey: string) {
-  if (identity) finishPendingLearningAttempt(identity, attemptKey);
+function clearQuizReceiptState() {
   pendingAttempt.value = null;
   pendingReceiptStatus.value = null;
+  quizReceiptReadBlock.value = null;
+  quizReceiptDenial.value = null;
+  quizReceiptRetryAt.value = 0;
 }
 
-async function recoverPendingReceipt(scope: LearningPageFence, expectedCourse: LearningCourse): Promise<boolean> {
+function retireAttempt(identity: LearningAttemptIdentity | null, attemptKey: string) {
+  if (identity) finishPendingLearningAttempt(identity, attemptKey);
+  clearQuizReceiptState();
+}
+
+function restorePendingAttempt(expectedCourse: LearningCourse) {
   const identity = attemptIdentity(expectedCourse);
-  if (!identity) return false;
+  if (!identity || pendingAttempt.value) return;
   const pending = currentPendingLearningAttempt(identity);
-  if (!pending) return false;
+  if (!pending) return;
   pendingAttempt.value = pending;
+  pendingReceiptStatus.value = "UNKNOWN";
   if (validAnswersForCourse(expectedCourse, pending.answers)) answers.value = [...pending.answers!];
+}
+
+async function readPendingQuizReceipt(recheckBlocked = false) {
+  const expectedCourse = course.value;
+  const pending = pendingAttempt.value;
+  const awaitingReceipt = confirmingQuizResult.value || (recheckBlocked && quizReceiptReadBlock.value === "denied");
+  if (!expectedCourse || !pending || !awaitingReceipt || courseDenial.value
+    || (quizReceiptReadBlock.value && !recheckBlocked) || Date.now() < quizReceiptRetryAt.value
+    || !foregroundReadAllowed() || !protectedReadReady(app.accountKey)) return;
+  const scope = fence();
+  const identity = attemptIdentity(expectedCourse);
+  const stillCurrent = () => current(scope) && pendingAttempt.value?.key === pending.key;
   try {
     const receipt = await learningApi.quizReceipt(expectedCourse.id, expectedCourse.version, pending.key);
-    if (!current(scope)) return false;
+    if (!stillCurrent()) return;
+    quizReceiptRetryAt.value = 0;
+    quizReceiptDenial.value = null;
     pendingReceiptStatus.value = receipt.status;
     const action = learningAttemptRecoveryAction(pending, receipt.status);
-    const recovered = matchingReceiptResult(expectedCourse, receipt);
     if (action === "RESTORE") {
-      if (!recovered) {
+      const recovered = matchingReceiptResult(expectedCourse, receipt);
+      if (!recovered || !acceptResult(scope, expectedCourse, identity, pending.key, recovered)) {
+        quizReceiptReadBlock.value = "non-retryable";
         pendingReceiptStatus.value = "UNKNOWN";
-        return false;
       }
-      result.value = recovered;
-      confirmedAttempts.value = Math.max(confirmedAttempts.value, recovered.attempts);
-      retireAttempt(identity, pending.key);
-      return true;
+      return;
     }
+    quizReceiptReadBlock.value = null;
     if (action === "RETIRE" || (action === "REPLAY" && !validAnswersForCourse(expectedCourse, pending.answers))) {
       retireAttempt(identity, pending.key);
     }
-    return false;
-  } catch {
-    // Older backend versions cannot distinguish an absent receipt from an
-    // in-flight request. Hold the original key until a later refresh resolves it.
+  } catch (cause) {
+    if (!stillCurrent()) return;
+    if (isCourseVersionConflict(cause)) {
+      retireAttempt(identity, pending.key);
+      error.value = "courseUpdated";
+      return;
+    }
+    if (isReadAuthorizationDenial(cause)) {
+      quizReceiptReadBlock.value = "denied";
+      quizReceiptDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
+    } else if (quizReceiptReadBlock.value !== "denied") {
+      quizReceiptReadBlock.value = isTransientReadFailure(cause) ? null : "non-retryable";
+    }
+    quizReceiptRetryAt.value = readRateLimitDeadline(cause);
     pendingReceiptStatus.value = "UNKNOWN";
-    return false;
   }
 }
 
 let courseEnvironmentInvalidated = false;
 watch(() => apiRuntimeConfig?.environment, () => { courseEnvironmentInvalidated = true; generation += 1; coursePresentation.value = null; resetLoadCoalescer(); resetCourseState(); error.value = 'courseUnavailable'; }, { flush: 'sync' });
-async function performLoad() {
-  if (courseEnvironmentInvalidated) return;
+async function performLoad(allowStart: boolean, recoverDenied = false) {
+  if (courseEnvironmentInvalidated || (remoteApiEnabled && !protectedReadReady(app.accountKey))
+    || (courseDenial.value && !recoverDenied) || Date.now() < courseRetryNotBefore()) return;
   if (coursePresentationScope !== passiveTabReadScope(false)) coursePresentation.value = null;
   generation += 1;
   const scope = fence();
   const requestedCourseId = courseId.value;
   warmCourseRead.value = coursePresentation.value !== null;
   loading.value = true;
-  error.value = "";
-  course.value = null;
-  answers.value = [];
-  result.value = null;
-  answeringAgain.value = false;
-  confirmedAttempts.value = 0;
-  pendingAttempt.value = null;
-  pendingReceiptStatus.value = null;
-  startState.value = "idle";
-  startFailure.value = undefined;
-  // 🔴 zentao #240:缺课程 ID 与「没有网络」是两件事,此前共用一条分支 ——
-  //   深链没带 courseId(或参数丢失)时报的是「课程需要在受信任网络中获取」,
-  //   把用户引向检查网络这个错误方向,而真正该做的是从教程中心重新进入。
-  if (!requestedCourseId.trim()) {
+  if (!requestedCourseId.trim() || !remoteApiEnabled) {
     if (!current(scope)) return;
     loading.value = false;
-    error.value = "courseIdMissing";
+    error.value = requestedCourseId.trim() ? "courseOffline" : "courseIdMissing";
     return;
   }
-  if (!remoteApiEnabled) {
+  function publish(published: LearningCourse, start: CourseStartState, failure?: LearningCourseStartFailure) {
     if (!current(scope)) return;
-    loading.value = false;
-    error.value = "courseOffline";
-    return;
-  }
-  try {
-    const loaded = await loadPublishedCourseWithStart({
-      courseId: requestedCourseId,
-      language: language.value,
-      read: readLearningCourse,
-      start: (...args) => learningApi.start(...args).then(started => {
-        if (current(scope) && started.id === args[0] && started.version === args[2]) projectStartedLearningCourse(started, args[1]);
-        return started;
-      }),
-      isCurrent: () => current(scope),
-      publish: (published, start, failure) => {
-        if (!current(scope)) return;
-        if (failure?.kind === "auth" || failure?.status === 401 || failure?.status === 403 || failure?.code === 401 || failure?.code === 403) {
-          course.value = null; coursePresentation.value = null; startState.value = 'unconfirmed';
-          startFailure.value = failure; loading.value = false; error.value = 'courseUnavailable'; return;
-        }
-        course.value = published;
-        coursePresentation.value = published;
-        coursePresentationScope = passiveTabReadScope(false);
-        confirmedAttempts.value = published.attempts;
-        answers.value = initialQuizAnswers(published);
-        startState.value = start;
-        startFailure.value = failure;
-        loading.value = false;
-      },
-    });
-    if (loaded.kind === "stale" || !current(scope)) return;
-    if (loaded.kind === "invalid") {
+    if (failure?.kind === "auth" || failure?.status === 401 || failure?.status === 403 || failure?.code === 401 || failure?.code === 403) {
+      courseDenial.value = "unknown";
+      course.value = null;
       coursePresentation.value = null;
+      courseRetryable.value = false;
       error.value = "courseUnavailable";
       return;
     }
-    startState.value = loaded.start;
-    if (startConfirmed.value) await recoverPendingReceipt(scope, loaded.course);
+    const version = `${published.id}:${published.version}`;
+    if (version !== answersVersion) {
+      answersVersion = version;
+      result.value = null;
+      answeringAgain.value = false;
+      clearQuizReceiptState();
+      confirmedAttempts.value = published.attempts;
+      answers.value = initialQuizAnswers(published);
+    } else confirmedAttempts.value = Math.max(confirmedAttempts.value, published.attempts);
+    course.value = published;
+    coursePresentation.value = published;
+    coursePresentationScope = passiveTabReadScope(false);
+    courseRetryable.value = false;
+    courseDenial.value = null;
+    error.value = "";
+    startState.value = start;
+    startFailure.value = failure;
+  }
+  try {
+    const published = await readLearningCourse(requestedCourseId, language.value, !allowStart);
+    if (!current(scope)) return;
+    if (published.id !== requestedCourseId) throw new Error("LEARNING_COURSE_SCOPE_MISMATCH");
+    if (published.completed || published.progress > 0 || !allowStart) {
+      publish(published, published.completed || published.progress > 0 ? "confirmed" : "unconfirmed");
+    } else {
+      await loadPublishedCourseWithStart({
+        courseId: requestedCourseId,
+        language: language.value,
+        read: () => Promise.resolve(published),
+        start: (...args) => learningApi.start(...args).then(started => {
+          if (current(scope) && started.id === args[0] && started.version === args[2]) projectStartedLearningCourse(started, args[1]);
+          return started;
+        }),
+        isCurrent: () => current(scope),
+        publish,
+      });
+    }
+    if (current(scope) && startConfirmed.value && course.value) {
+      restorePendingAttempt(course.value);
+      if (quizReceiptReadBlock.value) await readPendingQuizReceipt(true);
+    }
   } catch (cause) {
-    if (current(scope)) {
-      if (cause instanceof ApiError && cause.kind === "network" && coursePresentation.value) {
-        startState.value = "unconfirmed";
-        startFailure.value = { reason: "network", kind: "network" };
-      } else {
-        course.value = null;
-        coursePresentation.value = null;
-        error.value = cause instanceof ApiError && cause.kind === "network" ? "courseOffline" : "courseUnavailable";
-      }
+    if (!current(scope)) return;
+    if (isReadAuthorizationDenial(cause)) courseDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
+    courseRetryable.value = !courseDenial.value && isTransientReadFailure(cause);
+    if (!courseRetryable.value || !coursePresentation.value) {
+      course.value = null;
+      coursePresentation.value = null;
+      error.value = cause instanceof ApiError && cause.kind === "network" ? "courseOffline" : "courseUnavailable";
     }
   } finally {
     if (current(scope)) loading.value = false;
   }
 }
 
-let startLoad = createLearningCourseStartLoadCoalescer(performLoad);
+let startLoad = createLearningCourseStartLoadCoalescer(() => performLoad(true));
+let displayLoad = createLearningCourseStartLoadCoalescer(() => performLoad(false, true));
 function load(): Promise<void> { return startLoad(); }
-function resetLoadCoalescer() { startLoad = createLearningCourseStartLoadCoalescer(performLoad); }
-function retryCourse() { invalidateLearningContent(); return load(); }
+function resetLoadCoalescer() {
+  startLoad = createLearningCourseStartLoadCoalescer(() => performLoad(true));
+  displayLoad = createLearningCourseStartLoadCoalescer(() => performLoad(false, true));
+}
+function retryCourse() { return displayLoad(); }
 
 function recoverStart() {
   if (!mounted || loading.value || startState.value !== "unconfirmed" || !displayCourse.value) return;
-  return retryCourse();
+  invalidateLearningContent();
+  return load();
 }
 
 // 回读服务端课程快照。completed、lastScore、attempts、rewardGranted 都是当前
@@ -434,7 +528,7 @@ async function finish() {
       return;
     }
     pendingAttempt.value = pending;
-    pendingReceiptStatus.value = pendingReceiptStatus.value ?? "ABSENT";
+    pendingReceiptStatus.value = "PENDING";
     attemptKey = pending.key;
     submittedAnswers = [...pending.answers];
   }
@@ -453,42 +547,8 @@ async function finish() {
       return;
     }
     if (submittedCourse.questions.length) {
-      try {
-        const receipt = await learningApi.quizReceipt(submittedCourse.id, submittedCourse.version, attemptKey);
-        if (!current(scope)) return;
-        pendingReceiptStatus.value = receipt.status;
-        const recovered = matchingReceiptResult(submittedCourse, receipt);
-        if (recovered && acceptResult(scope, submittedCourse, identity, attemptKey, recovered)) return;
-        const action = learningAttemptRecoveryAction(
-          pendingAttempt.value ?? { key: attemptKey, answers: submittedAnswers },
-          receipt.status,
-        );
-        if (action === "HOLD" || action === "RESTORE") return;
-        if (action === "RETIRE") {
-          retireAttempt(identity, attemptKey);
-          return;
-        }
-
-        // ABSENT/FAILED proves there is no committed in-flight result. Replaying
-        // the immutable body with the same key cannot create a second attempt.
-        const replay = await learningApi.submitQuiz(submittedCourse.id, submittedCourse.version, submittedAnswers, attemptKey).finally(invalidateLearningContent);
-        if (acceptResult(scope, submittedCourse, identity, attemptKey, replay)) return;
-        throw new Error("LEARNING_RESULT_SCOPE_MISMATCH");
-      } catch (recoveryCause) {
-        if (isCourseVersionConflict(recoveryCause)) {
-          retireAttempt(identity, attemptKey);
-          error.value = "courseUpdated";
-          return;
-        }
-        try {
-          if (await recoverAuthoritative(scope, submittedCourse)) {
-            retireAttempt(identity, attemptKey);
-            return;
-          }
-        } catch { /* Preserve the unresolved attempt below. */ }
-        pendingReceiptStatus.value = "UNKNOWN";
-        return;
-      }
+      pendingReceiptStatus.value = "UNKNOWN";
+      return;
     }
     try {
       if (await recoverAuthoritative(scope, submittedCourse)) return;
@@ -501,12 +561,14 @@ async function finish() {
 
 function resetCourseState() {
   course.value = null;
+  courseRetryable.value = false;
+  courseDenial.value = null;
+  answersVersion = "";
   result.value = null;
   answeringAgain.value = false;
   confirmedAttempts.value = 0;
   answers.value = [];
-  pendingAttempt.value = null;
-  pendingReceiptStatus.value = null;
+  clearQuizReceiptState();
   startState.value = "idle";
   startFailure.value = undefined;
   error.value = "";
@@ -531,17 +593,21 @@ onLoad((options) => {
   resetCourseState();
   if (mounted) void load();
 });
-const courseVisibility = createPageVisibilityRefresh(() => { void load(); });
+const courseVisibility = createPageVisibilityRefresh(reason => {
+  if (reason === "initial") void load();
+  else void displayLoad();
+});
 let releaseActiveRefresh = () => {};
 bindPageVisibilityRefresh(courseVisibility, {
   mounted: (callback) => onMounted(() => { mounted = true; callback(); }),
   shown: (callback) => onShow(() => {
     mounted = true;
     releaseActiveRefresh();
-    releaseActiveRefresh = registerActivePageRefresh(() => {
-      invalidateLearningContent();
-      resetLoadCoalescer();
-      return load();
+    releaseActiveRefresh = registerActivePageRefresh(async () => {
+      if (courseRetryable.value) return;
+      const receiptWasBlocked = quizReceiptReadBlock.value !== null;
+      await displayLoad();
+      if (!receiptWasBlocked) await quizReceiptRecovery.retry();
     });
     preserveCourseSourceInH5(courseId.value, courseSource.value);
     callback();
@@ -551,7 +617,6 @@ bindPageVisibilityRefresh(courseVisibility, {
     mounted = false;
     generation += 1;
     resetLoadCoalescer();
-    resetCourseState();
     callback();
   }),
 });
@@ -559,7 +624,13 @@ onUnmounted(() => { releaseActiveRefresh(); mounted = false; generation += 1; re
 watch(() => String(app.accountKey), refreshForScopeChange, { flush: "sync" });
 watch(() => app.accountBindingEpoch, refreshForScopeChange, { flush: "sync" });
 watch(() => language.value, refreshForScopeChange, { flush: "sync" });
-const stopRuntimeRefresh = subscribeRuntimeRevision(() => {
+watch(foregroundReadAllowed, allowed => {
+  if (!allowed || !mounted) return;
+  if (courseDenial.value) void displayLoad();
+  else if (quizReceiptReadBlock.value && !loading.value) void readPendingQuizReceipt(true);
+});
+const stopRuntimeRefresh = subscribeRuntimeRevision((_scope, reason) => {
+  if (reason !== "authority") return;
   coursePresentation.value = null;
   accountEpoch += 1; generation += 1; resetLoadCoalescer(); resetCourseState();
   if (mounted) void load();
@@ -570,6 +641,7 @@ const auditCopy = useAuditUiCopy();
 const nextOverview = ref<LearningOverview | null>(null);
 const nextLoading = ref(false);
 const nextError = ref(false);
+const nextRetryable = ref(false);
 const completionCopy = computed(() => ({
   zh: { quizPassed: "测验通过", progress: "已学完 {done}/{total} 课", credited: "+{n} UVT 已到账", questions: "{n} 道小测", reward: "奖励", startNext: "开始下一课", backToCenter: "返回教程中心", nextLoading: "正在读取下一课…", nextUnavailable: "下一课暂不可用，请重试。" },
   en: { quizPassed: "Quiz passed", progress: "{done}/{total} courses completed", credited: "+{n} UVT credited", questions: "{n} quiz questions", reward: "Reward", startNext: "Start next course", backToCenter: "Back to learning center", nextLoading: "Loading next course…", nextUnavailable: "The next course is unavailable. Please retry." },
@@ -600,18 +672,30 @@ function openNextCourse() {
   if (next) navTo(`/pages/learn/course?id=${encodeURIComponent(next.id)}`);
 }
 let nextRequest = 0;
-function resetNextCourses(keepPresentation = false) { nextRequest++; if (!keepPresentation) nextOverview.value = null; nextLoading.value = false; nextError.value = false; }
+function resetNextCourses(keepPresentation = false) {
+  nextRequest++;
+  if (!keepPresentation) { nextOverview.value = null; nextError.value = false; nextRetryable.value = false; }
+  nextLoading.value = false;
+}
 async function loadNextCourses(force = false) {
+  if (!serverCompleted.value || !remoteApiEnabled || !mounted || Date.now() < nextRetryNotBefore()) return;
   resetNextCourses(true);
-  if (!serverCompleted.value || !remoteApiEnabled || !mounted) return;
   const request = nextRequest;
   const scope = fence();
   nextLoading.value = true;
   try {
     const next = await readLearningCourses(language.value, force);
-    if (request === nextRequest && current(scope) && serverCompleted.value) nextOverview.value = next;
-  } catch {
-    if (request === nextRequest && current(scope)) { nextOverview.value = null; nextError.value = true; }
+    if (request === nextRequest && current(scope) && serverCompleted.value) {
+      nextOverview.value = next;
+      nextError.value = false;
+      nextRetryable.value = false;
+    }
+  } catch (cause) {
+    if (request === nextRequest && current(scope)) {
+      nextRetryable.value = isTransientReadFailure(cause);
+      if (!nextRetryable.value) nextOverview.value = null;
+      nextError.value = true;
+    }
   } finally {
     if (request === nextRequest && current(scope)) nextLoading.value = false;
   }
@@ -622,7 +706,18 @@ watch(() => [courseId.value, app.accountKey, app.accountBindingEpoch, language.v
 watch(() => displayCourse.value, value => { if (!value) resetNextCourses(); }, { flush: "sync" });
 onHide(() => resetNextCourses(true));
 onUnmounted(resetNextCourses);
-useAutoRecovery({ failed: () => remoteApiEnabled && serverCompleted.value && nextError.value && !nextLoading.value, retry: () => loadNextCourses(true) });
+useAutoRecovery({ failed: () => courseRetryable.value && !loading.value, retry: retryCourse, retryNotBefore: courseRetryNotBefore });
+const quizReceiptRecovery = useAutoRecovery({
+  failed: () => confirmingQuizResult.value && !!course.value && !loading.value && !courseDenial.value && !quizReceiptReadBlock.value,
+  retry: readPendingQuizReceipt,
+  retryNotBefore: () => quizReceiptRetryAt.value,
+  repeatMs: 30_000,
+  repeatWhile: () => !hasVisiblePullRefresh(),
+  quiet: true,
+  pullManagedByPage: true,
+});
+useAutoRecovery({ failed: () => remoteApiEnabled && serverCompleted.value && nextRetryable.value && !nextLoading.value,
+  retry: () => loadNextCourses(true), retryNotBefore: nextRetryNotBefore });
 </script>
 
 <style scoped>
@@ -630,6 +725,7 @@ useAutoRecovery({ failed: () => remoteApiEnabled && serverCompleted.value && nex
 .learning-course { --learning-reward: var(--v5-nex); padding-bottom: var(--v5-space-6); color: var(--v5-ink); font-family: var(--font-v5); }
 .learning-course :deep(.spv--design) { grid-template-columns: 56px minmax(0, 1fr) 56px; margin: 0; }
 .course-state, .course-lesson { padding: var(--v5-space-5) 16px 0; }
+.course-state__support { margin-top: 8px; }
 .course-result-header { display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; align-items: center; box-sizing: border-box; min-height: 56px; padding: 0 6px; }
 .course-result-header__close { position: relative; display: grid; place-items: center; width: 44px; height: 44px; margin-left: 6px; border-radius: 50%; color: var(--v5-ink-2); cursor: pointer; }
 .course-result-header__close > svg, .course-result-header__close > .nx-native-svg { position: relative; z-index: 1; }
@@ -670,7 +766,17 @@ useAutoRecovery({ failed: () => remoteApiEnabled && serverCompleted.value && nex
 .course-lesson__meta { display:flex; align-items:center; flex-wrap:wrap; gap:var(--v5-space-2); margin-top:10px; font:400 12px/16px var(--font-v5); color:var(--v5-ink-3); }
 .course-lesson__reward { padding: var(--v5-space-1) 8px; border-radius: var(--v5-radius-full); color: var(--v5-nex); background: color-mix(in srgb,var(--v5-nex) 18%,transparent); }
 .course-lesson__body { display:block; white-space:pre-line; margin-top:var(--v5-space-5); font:400 15px/24px var(--font-v5); color:var(--v5-ink-2); }
-.course-sticky { position:absolute; z-index:36; display:flex; }.course-sticky > * { flex:1; }
+.course-sticky { position:absolute; z-index:36; display:flex; flex-wrap:wrap; }.course-sticky > * { flex:1; }
+.course-sticky > .course-tray-note-row { flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 8px; }
+.course-sticky > .course-tray-note-row > .nx-tray-note { flex:1 1 180px; }
+.course-sticky > .course-tray-note-row > .course-tray-support { flex:0 0 auto; }
+.course-sticky > .course-tray-recovery { flex:0 0 auto; }
+/* A tray with its note line above the button is taller; the lesson keeps its last line clear of it (04 §4.0). */
+.learning-course.learning-course--tray-note { padding-bottom: calc(168px + env(safe-area-inset-bottom)); }
+/* Only when the tray is hidden (a failed result): the start or submission state stays under the lesson as a 辅助说明 line. */
+.course-lesson__status { display:block; margin-top:var(--v5-space-2); color:var(--v5-ink-3); font:400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.course-lesson__status-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 8px; margin-top:var(--v5-space-2); }
+.course-lesson__status-row > .course-lesson__status { flex:1 1 200px; margin-top:0; }
 .course-lesson [role="radio"] { position:relative; padding:var(--v5-space-3); border-radius:14px; background:color-mix(in srgb,var(--v5-ink) 6%,transparent); }.course-lesson [role="radio"][aria-checked="true"] { --ui-button-fill:color-mix(in srgb,var(--v5-brand) 14%,transparent); color:var(--v5-brand); }
 
 /* Approved growth board geometry and material. */

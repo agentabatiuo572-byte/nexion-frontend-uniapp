@@ -1,7 +1,9 @@
 <template>
   <view>
     <SubPageHeader :back="back" />
-    <view v-if="loading && !content && !failureShown" class="mx-4" style="padding: 28px 0; color: var(--v5-ink-3);" role="status"><text>{{ t.howPublished.loading }}</text></view>
+    <!-- A page may give the first read its own placeholder in the shape it will show (03 §3.4); the others keep the line. -->
+    <view v-if="loading && !content && !failureShown && $slots.loading" role="status"><slot name="loading" /></view>
+    <view v-else-if="loading && !content && !failureShown" class="mx-4" style="padding: 28px 0; color: var(--v5-ink-3);" role="status"><text>{{ t.howPublished.loading }}</text></view>
     <view v-if="content" class="pb-8">
       <view v-if="languageFallback" class="mx-4" style="margin: 16px; padding: 14px; border-radius: 12px; background: var(--v5-surface-2);" role="status" aria-live="polite">
         <text class="block" :style="bodyStyle">{{ t.howPublished.languageFallback }}</text>
@@ -42,8 +44,9 @@ import SubPageHeader from "@/components/sub-page-header.vue";
 import HowHero from "@/components/how/how-hero.vue";
 import HowSection from "@/components/how/how-section.vue";
 import HowCalloutBox from "@/components/how/how-callout-box.vue";
-import { ApiError } from "@/api/errors";
-import { howContentApi, remoteApiEnabled } from "@/api/runtime";
+import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { useApp } from "@/store/app";
+import { apiRuntimeConfig, howContentApi, remoteApiEnabled } from "@/api/runtime";
 import type { HowContentDocument, HowContentKey } from "@/api/how-content-api";
 import { useLocaleStore } from "@/store/locale";
 import { useT } from "@/i18n/use-t";
@@ -53,6 +56,7 @@ import { serverLanguage } from "@/i18n";
 const props = defineProps<{ contentKey: HowContentKey; back: string; neutral?: boolean }>();
 const emit = defineEmits<{ unavailable: [] }>();
 const locale = useLocaleStore();
+const app = useApp();
 const languageFallback = computed(() => !!content.value
   && content.value.locale.trim().split(/[-_]/)[0].toLowerCase()
     !== locale.code.split(/[-_]/)[0].toLowerCase());
@@ -96,7 +100,7 @@ async function load() {
     failureShown.value = false;
   } catch (failure) {
     if (!requestFence.isCurrent(generation)) return;
-    if (!(failure instanceof ApiError && failure.kind === "network")) content.value = null;
+    if (!isTransientReadFailure(failure)) content.value = null;
     error.value = true;
     failureShown.value = true;
     emit("unavailable");
@@ -107,7 +111,7 @@ async function load() {
   }
 }
 watch(
-  () => [props.contentKey, locale.code] as const,
+  () => [props.contentKey, locale.code, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const,
   () => {
     requestFence.invalidate();
     content.value = null;

@@ -16,7 +16,7 @@
     </view>
 
     <view v-if="remoteApiEnabled && remoteState !== 'ready'" class="mt-3" style="min-height: 48px">
-      <text style="font-size: 12px; color: var(--v5-ink-3)">{{ remoteState === 'loading' ? t.pool.loading : t.pool.loadError }}</text>
+      <text style="font-size: 12px; color: var(--v5-ink-3)">{{ remoteState === 'loading' ? t.pool.loading : poolDenial ? (geoPolicyUserMessage(poolDenial, t.geoPolicyShort) || t.rewards.readDeniedShort) : t.pool.loadError }}</text>
     </view>
 
     <view v-else class="mt-1.5 grid gap-3 items-end" style="grid-template-columns: 1fr auto">
@@ -47,6 +47,8 @@ import { remoteApiEnabled, teamInsightsApi } from "@/api/runtime";
 import type { TeamLeadershipPoolSnapshot } from "@/api/team-insights-api";
 import { useApp } from "@/store/app";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
+import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import {
   captureRuntimeRevision,
   isCurrentRuntimeRevision,
@@ -60,6 +62,7 @@ const pool = useLeadershipPool();
 const app = useApp();
 const remotePool = ref<TeamLeadershipPoolSnapshot | null>(null);
 const remoteState = ref<"loading" | "ready" | "error">(remoteApiEnabled ? "loading" : "ready");
+const poolDenial = ref<unknown>();
 let remoteRequest = 0;
 let mounted = true;
 
@@ -93,15 +96,17 @@ async function loadRemotePool() {
     const snapshot = await teamInsightsApi.leadershipPool();
     if (!current()) return;
     remotePool.value = snapshot;
+    poolDenial.value = undefined;
     remoteState.value = "ready";
-  } catch {
+  } catch (cause) {
     if (!current()) return;
+    if (isReadAuthorizationDenial(cause)) poolDenial.value = cause;
     remotePool.value = null;
     remoteState.value = "error";
   }
 }
 
-watch(() => app.accountKey, () => { void loadRemotePool(); });
+watch(() => app.accountKey, () => { poolDenial.value = undefined; void loadRemotePool(); });
 const unsubscribeRemotePoolRun = subscribeRuntimeRevision(() => {
   remoteRequest += 1;
   remotePool.value = null;

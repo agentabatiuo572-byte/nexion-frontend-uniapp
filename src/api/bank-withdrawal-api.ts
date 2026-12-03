@@ -171,8 +171,10 @@ function forQuote(value: BankRecovery, quoteNo: string): BankRecovery {
 export function createBankWithdrawalApi(client: ApiClient) {
   const base = "/api/withdrawals/bank";
   const configPath = `${base}/config`;
+  const orderPath = (orderNo: string) => `${base}/orders/${encodeURIComponent(orderNo)}`;
   const quotePath = (quoteNo: string) => `${base}/quotes/${encodeURIComponent(quoteNo)}`;
   return {
+    orderRetryNotBefore: (orderNo: string) => client.readCooldownUntil?.(orderPath(orderNo)) ?? 0,
     configRetryNotBefore: () => client.readCooldownUntil?.(configPath) ?? 0,
     quoteRetryNotBefore: (quoteNo: string) => client.readCooldownUntil?.(quotePath(quoteNo)) ?? 0,
     async config(): Promise<BankConfig> {
@@ -219,7 +221,7 @@ export function createBankWithdrawalApi(client: ApiClient) {
       return forQuote(parseBankRecovery(await client.request({ path: `${base}/quotes/${encodeURIComponent(quoteNo)}/abandon`, method: "POST", authenticated: true })), quoteNo);
     },
     async get(orderNo: string): Promise<BankOrder> {
-      const r = parseBankRecovery(await client.request({ method: "GET", path: `${base}/orders/${encodeURIComponent(orderNo)}`,
+      const r = parseBankRecovery(await client.request({ method: "GET", path: orderPath(orderNo),
         authenticated: true }));
       if (r.state !== "COMMITTED" || r.withdrawalNo !== orderNo) throw invalid(); return r;
     },

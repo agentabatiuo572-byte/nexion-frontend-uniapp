@@ -20,7 +20,7 @@
       <view v-if="$slots['history-prefix']" class="nx-conv-history-prefix" :class="{ 'nx-conv-history-prefix--measured': historyPrefixMeasured }" :style="{ height: historyPrefixMeasured ? historyPrefixHeight + 'px' : undefined }">
         <view ref="historyPrefixHost" class="nx-conv-history-content"><slot name="history-prefix" /></view>
       </view>
-      <view v-if="messages.length === 0 && emptyHint" class="nx-conv-empty">
+      <view v-if="messages.length === 0 && emptyHint" id="nx-conv-empty" class="nx-conv-empty" role="status">
         <text class="nx-conv-empty-t">{{ emptyHint }}</text>
       </view>
 
@@ -139,10 +139,12 @@
     <!-- Input row -->
     <view v-else-if="!closed" ref="composerHost" class="nx-conv-composer">
     <view class="nx-conv-input-row">
-      <view v-if="imageLabels" class="nx-conv-attach-trigger family-control" role="button" :tabindex="attachDisabled ? -1 : 0" :aria-label="attachDisabled && attachUnavailable ? imageLabels.attach + ' · ' + attachUnavailable : imageLabels.attach" :aria-disabled="attachDisabled ? 'true' : 'false'" :style="attachDisabled ? { opacity: 0.45 } : undefined" @click="!attachDisabled && emit('attach')" @keydown.enter.prevent="!attachDisabled && emit('attach')" @keydown.space.prevent="!attachDisabled && emit('attach')"><LiquidGlass rendering="frosted" :radius="22" /><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></view>
+      <view v-if="imageLabels" class="nx-conv-attach-trigger family-control" role="button" :tabindex="attachDisabled ? -1 : 0" :aria-label="attachDisabled && attachUnavailable ? imageLabels.attach + ' · ' + attachUnavailable : imageLabels.attach" :aria-disabled="attachDisabled ? 'true' : 'false'" :style="attachDisabled ? { opacity: 0.5 } : undefined" @click="!attachDisabled && emit('attach')" @keydown.enter.prevent="!attachDisabled && emit('attach')" @keydown.space.prevent="!attachDisabled && emit('attach')"><LiquidGlass rendering="frosted" :radius="22" /><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></view>
       <view class="nx-conv-compose-field" :style="composerLightStyle">
       <LiquidGlass rendering="sampled" backdrop=".nx-conv-list" :radius="25" :blur="24" />
       <view class="nx-conv-compose-content">
+      <!-- Why the input is locked, inside the field it locks (05 §5.3; 03 §3.1 禁用 + 原因), with the kept draft on its own line. -->
+      <view v-if="inputNotes?.length" id="nx-conv-input-note" class="nx-conv-input-note" role="status" tabindex="-1"><text v-for="note in inputNotes" :key="note">{{ note }}</text></view>
       <textarea
         class="nx-conv-input"
         :value="draft"
@@ -154,6 +156,7 @@
         :fixed="true"
         :placeholder="inputPlaceholder"
         :aria-label="inputLabel"
+        :aria-describedby="[inputDescribedBy, inputNotes?.length ? 'nx-conv-input-note' : ''].filter(Boolean).join(' ') || undefined"
         placeholder-class="nx-conv-input-ph"
         confirm-type="return"
         @input="onDraft"
@@ -203,6 +206,10 @@ const props = defineProps<{
   timeLocale?: string;
   inputPlaceholder: string;
   inputDisabled?: boolean;
+  /** Lines shown in the field above the text while it is locked: the reason, then the kept-draft state. */
+  inputNotes?: string[];
+  /** Id of a line outside the composer that says why the input is locked (the empty body's status). */
+  inputDescribedBy?: string;
   /** 输入框的**名称**(稳定),与 inputPlaceholder(提示,随可用性变)分开。
       见 lib/a11y-field-label.ts 的契约:placeholder 在输入后就消失,不是稳定的名称,
       名称不能跟着提示走。 */
@@ -1031,12 +1038,12 @@ watch(closedHost, () => {
 watch(() => [props.closedNote, props.restartLabel], measureClosed);
 onScopeDispose(() => closedResizeObserver?.disconnect());
 watch(() => [inputHeight.value, showInputLength.value, inputOverLimit.value, composerVisible.value,
-  props.attachRetry, props.imageLabels?.retryPolicy, props.inputLimitHint, props.timeLocale], () => {
+  props.attachRetry, props.imageLabels?.retryPolicy, props.inputLimitHint, props.timeLocale, props.inputNotes?.join('\n')], () => {
   const node = scroller();
   const atTail = followingTail && (!node || node.scrollHeight - node.clientHeight - node.scrollTop <= 24);
   // Native fallback is ready immediately; layout measurement replaces it with
   // the exact input, counter and safe-area height once the bridge responds.
-  composerSpace.value = inputHeight.value + 62 + (showInputLength.value ? 36 : 0) + (inputOverLimit.value ? 36 : 0) + (props.attachRetry ? 44 : 0);
+  composerSpace.value = inputHeight.value + 62 + (showInputLength.value ? 36 : 0) + (inputOverLimit.value ? 36 : 0) + (props.attachRetry ? 44 : 0) + (props.inputNotes?.length ? props.inputNotes.length * 20 + 4 : 0);
   composerMeasured.value = false;
   measureComposer(atTail);
   if (atTail && threadVisible.value && !pendingPosition) scrollToEnd();
@@ -1466,6 +1473,10 @@ function onKeyboardActivate(event: KeyboardEvent, action: () => void) {
 .nx-conv-compose-field .nx-conv-send { flex-shrink: 0; }
 .nx-conv-compose-field :deep(textarea:focus-within),
 .nx-conv-compose-field .nx-conv-input:focus-within { outline: none; }
+.nx-conv-input-note { display:flex; flex-direction:column; padding:10px 0 0; margin-bottom:-6px; color:var(--v5-ink-3); font:400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap:break-word; }
+/* Focus lands here when a refusal locks the input: the shared brand ring, rounded like the field, not the browser's box. */
+.nx-conv-input-note:focus { outline:none; }
+.nx-conv-input-note:focus-visible { outline:2px solid var(--v5-brand); outline-offset:2px; border-radius:8px; }
 .nx-conv-length { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px 8px; padding:0 0 4px; overflow-wrap:break-word; color:var(--v5-ink-3); font-size:var(--ui-type-meta); line-height:var(--ui-type-meta-lh); }
 .nx-conv-length--over { color:var(--v5-danger); }
 /* Transparent host in the composer's place; the tray itself sits 12 from the sides and --nx-tray-bottom from the

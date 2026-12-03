@@ -1,10 +1,10 @@
-import type { CanonicalCapacityReplaceQuote } from '@/api/device-e3-api';
+import type { CanonicalCapacityKeepResult, CanonicalCapacityReplaceQuote, CanonicalTradeinResult } from '@/api/device-e3-api';
 import { readAccountRow } from '@/store/account-scoped-storage';
 import { CAPACITY_COMMAND_TABLE, readPendingKeepCommand, type PendingKeepCommand } from './keep-command-recovery';
 
 export const CAPACITY_RECOVERY_TABLE = "nexgrid-e3-capacity-payment-accounts-v1";
-export type CapacityPending = {operation:"replace"|"keep";intent:string;key:string;quote:CanonicalCapacityReplaceQuote}
-  | (PendingKeepCommand & {operation:"keep";quote:null});
+export type CapacityPending = ({operation:"replace"|"keep";intent:string;key:string;quote:CanonicalCapacityReplaceQuote}
+  | (PendingKeepCommand & {operation:"keep";quote:null})) & { receipt?: CanonicalTradeinResult | CanonicalCapacityKeepResult };
 
 export function capacityPaymentKind(operation: CapacityPending["operation"]) {
   return operation === "keep" ? "CAPACITY_KEEP" : "CAPACITY_REPLACE";

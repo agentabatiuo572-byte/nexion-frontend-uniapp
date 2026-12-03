@@ -4,6 +4,7 @@ export interface PendingBundleCommand {
   key: string;
   expectedAmountUsdt: number;
   productNos: string[];
+  orderNo?: string;
 }
 export type BundleCommandRestore =
   | { command: PendingBundleCommand }
@@ -29,5 +30,6 @@ export function restoreBundleCommand(stored: unknown): BundleCommandRestore | nu
   const productNos = normalizedProducts(row.productNos);
   return expectedAmountUsdt === null || productNos === null
     ? { recoveryKey: row.key.trim() }
-    : { command: { key: row.key.trim(), expectedAmountUsdt, productNos } };
+    : { command: { key: row.key.trim(), expectedAmountUsdt, productNos,
+      ...(typeof row.orderNo === "string" && row.orderNo.trim() && { orderNo: row.orderNo.trim() }) } };
 }

@@ -2,8 +2,9 @@
   <AppChassis active="me">
     <view class="learning-center">
       <SubPageHeader design back="/pages/me/me" :title="t.learning.centerTitle" />
-      <view v-if="loading && !overview" class="learning-state" role="status"><text>{{ t.learning.centerLoading }}</text></view>
-      <EmptyState v-else-if="error && !overview" kind="recoverable-error" page :title="errorText" :cta-label="t.ui.reload" @cta="retryCourses" />
+      <view v-if="loading && !overview && !error" class="learning-state" role="status"><text>{{ t.learning.centerLoading }}</text></view>
+      <!-- Inside a 429 window 重新加载 is dimmed with the reason under it (03 §3.5.2, PLAN R5). -->
+      <EmptyState v-else-if="error && !overview" kind="recoverable-error" page :title="errorText" :cta-label="t.ui.reload" :cta-busy="loading" :cta-disabled="coursesCooling" :cta-note="coursesCooling ? t.ui.refreshFailed : undefined" @cta="retryCourses" />
       <view v-if="!overview && !error" class="learning-summary">
         <view class="learning-summary__line"><text class="learning-summary__progress">{{ fmt(pageCopy.progress, {done:'—',total:'—'}) }}</text><view class="learning-summary__earned"><text>{{ pageCopy.earned }}</text><text class="learning-reward">— UVT</text></view></view>
         <view class="course-list__heading"><text class="course-list__title">{{ pageCopy.allCourses }}</text><text class="course-list__count">—</text></view>
@@ -55,6 +56,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatAmount } from "@/lib/amount-display";
 import { navTo } from "@/lib/route";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useNow } from "@/composables/use-now";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import AppChassis from "@/components/app-chassis.vue";
@@ -66,7 +68,9 @@ import SubPageHeader from "@/components/sub-page-header.vue";
 import { ApiError } from "@/api/errors";
 import { readLearningCourses } from "@/store/published-content";
 import { passiveTabReadScope } from "@/lib/passive-tab-read";
-import { remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
+import { apiClient, remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
+import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { fmt } from "@/i18n/format";
 import { courseDurationText } from "@/lib/course-duration";
 import { learningRecommendationCopy } from '@/i18n/learning-recommendation';
@@ -88,6 +92,8 @@ const t = useT(); const locale = useLocaleStore(); const app = useApp(); const o
 const errorText = computed(() => error.value ? t.value.learning[error.value] : "");
 const featuredCourse = computed(() => selectRecommendedCourse(overview.value?.courses ?? []));
 const language = computed(() => serverLanguage(locale.code));
+const retryable = ref(false);
+const retryNotBefore = () => apiClient.readCooldownUntil?.(`/api/content/learning/courses?language=${encodeURIComponent(language.value)}`) ?? 0;
 const pageCopy = computed(() => ({
   zh: { progress: "已学完 {done}/{total} 课", earned: "已获", allCourses: "全部课程", allCoursesUnit: "全部课程（UVT）", courseCount: "{n} 门", recommended: "推荐", questions: "{n} 道小测", reward: "奖励" },
   en: { progress: "{done}/{total} courses completed", earned: "Earned", allCourses: "All courses", allCoursesUnit: "All courses (UVT)", courseCount: "{n} courses", recommended: "Suggested", questions: "{n} quiz questions", reward: "Reward" },
@@ -127,15 +133,14 @@ const fenceReader = createLearningPageFenceReader(
 function fence(): LearningPageFence { return fenceReader.capture(); }
 function current(scope: LearningPageFence): boolean { return fenceReader.isCurrent(scope); }
 let environmentInvalidated = false;
-watch(() => apiRuntimeConfig?.environment, () => { environmentInvalidated = true; accountEpoch += 1; generation += 1; overview.value = null; error.value = 'centerUnavailable'; }, { flush: 'sync' });
+watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => { environmentInvalidated = true; accountEpoch += 1; generation += 1; overview.value = null; error.value = 'centerUnavailable'; }, { flush: 'sync' });
 async function load(force = false) {
-  if (environmentInvalidated) return;
+  if (environmentInvalidated || (remoteApiEnabled && !protectedReadReady(app.accountKey)) || Date.now() < retryNotBefore()) return;
   const displayScope = passiveTabReadScope(false);
   if (overviewScope !== displayScope) overview.value = null;
   generation += 1;
   const scope = fence();
   loading.value = true;
-  error.value = "";
   if (!remoteApiEnabled) {
     if (!current(scope)) return;
     loading.value = false;
@@ -144,21 +149,24 @@ async function load(force = false) {
   }
   try {
     const value = await readLearningCourses(language.value, force);
-    if (current(scope)) { overview.value = value; overviewScope = displayScope; }
+    if (current(scope)) { overview.value = value; overviewScope = displayScope; error.value = ""; retryable.value = false; }
   } catch (cause) {
     if (current(scope)) {
       if (cause instanceof ApiError && (cause.kind === "auth" || cause.status === 401 || cause.status === 403 || cause.code === 401 || cause.code === 403)) overview.value = null;
+      retryable.value = isTransientReadFailure(cause);
       error.value = cause instanceof Error && cause.message.includes("GEO_COUNTRY_UNRESOLVED") ? "centerGeoUnresolved" : "centerUnavailable";
     }
   } finally {
     if (current(scope)) loading.value = false;
   }
 }
+const coursesClock = useNow();
+const coursesCooling = computed(() => { void coursesClock.value; return Date.now() < retryNotBefore(); });
 function retryCourses() { void load(true); }
 function open(id: string) { navTo(`/pages/learn/course?id=${encodeURIComponent(id)}`); }
 const courseVisibility = createPageVisibilityRefresh((reason) => {
   if (reason === "return") generation += 1;
-  void load();
+  void load(reason === "return");
 });
 let releaseActiveRefresh = () => {};
 bindPageVisibilityRefresh(courseVisibility, {
@@ -169,7 +177,7 @@ bindPageVisibilityRefresh(courseVisibility, {
   shown: (callback) => onShow(() => {
     mounted = true;
     releaseActiveRefresh();
-    releaseActiveRefresh = registerActivePageRefresh(() => error.value ? undefined : load(true), "pages/learn/courses");
+    releaseActiveRefresh = registerActivePageRefresh(() => retryable.value ? undefined : load(true), "pages/learn/courses");
     callback();
   }),
   hidden: (callback) => onHide(() => {
@@ -185,16 +193,18 @@ function refreshForScopeChange() {
   generation += 1;
   overview.value = null;
   error.value = "";
+  retryable.value = false;
   if (mounted) void load();
 }
 watch(() => String(app.accountKey), refreshForScopeChange, { flush: "sync" });
 watch(() => app.accountBindingEpoch, refreshForScopeChange, { flush: "sync" });
 watch(() => language.value, refreshForScopeChange, { flush: "sync" });
-const stopRuntimeRefresh = subscribeRuntimeRevision(refreshForScopeChange);
+const stopRuntimeRefresh = subscribeRuntimeRevision((_scope, reason) => { if (reason === "authority") refreshForScopeChange(); });
 onUnmounted(stopRuntimeRefresh);
 
 
-useAutoRecovery({ failed: () => remoteApiEnabled && !!error.value && !loading.value && !environmentInvalidated, retry: () => load(true) });
+useAutoRecovery({ failed: () => remoteApiEnabled && retryable.value && !loading.value && !environmentInvalidated,
+  retry: () => load(true), retryNotBefore });
 </script>
 
 <style scoped>

@@ -17,7 +17,7 @@
       <slot v-else />
       <view class="nx-notice__actions">
         <NxButton :class="{ 'nx-notice__primary--danger': primaryTone === 'danger' }" :label="primary" variant="primary" :busy="busy" :disabled="disabled" :aria-describedby="primaryDescribedby" @click="$emit('primary')" />
-        <NxButton v-if="secondary" :label="secondary" variant="text" :disabled="busy && !secondaryWhileBusy" @click="$emit('secondary')" />
+        <NxButton v-if="secondary" :label="secondary" variant="text" :disabled="secondaryDisabled || busy && !secondaryWhileBusy" @click="$emit('secondary')" />
       </view>
     </view>
   </view>
@@ -35,7 +35,7 @@ const props = withDefaults(defineProps<{ open: boolean; title: string; body?: st
   // A primary that is not available yet (03 §3.3: a consent checkbox above it is unticked), separate from busy: 50% and inert,
   // while the quiet exit, Esc and back stay live. primaryDescribedby points the primary's description at whatever holds the
   // reason (03 §3.1), e.g. that checkbox.
-  disabled?: boolean; primaryDescribedby?: string;
+  disabled?: boolean; secondaryDisabled?: boolean; primaryDescribedby?: string;
   // A busy primary that only reads (no write in flight) can still be left: the quiet exit, Esc and back stay live (03 §3.5.2).
   secondaryWhileBusy?: boolean;
   // A decision whose primary is the destructive step (03 §3.1: the last step of a confirm may use the error colour).

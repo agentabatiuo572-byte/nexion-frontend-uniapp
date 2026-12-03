@@ -1,10 +1,29 @@
-import { computed, ref, shallowRef, watchEffect } from "vue";
+import { computed, ref, shallowRef, watch, watchEffect } from "vue";
 import { remoteApiEnabled } from "@/api/runtime";
+import { registerPageRecovery } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { useApp } from "@/store/app";
 import { liveShadowNEX, liveShadowUSD, useFreeTrial } from "@/store/free-trial";
+import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
 import { computeTrialOffset, resolveTrialCheckoutProductId, resolveTrialDeviceName, useTrialConfig, type TrialConfig } from "@/store/trial-config";
 import type { TrialRowSnapshot } from "@/store/trial-boundary";
 import { useNow } from "./use-now";
+
+export function useTrialStatePermissionRecovery(visible: () => boolean) {
+  const trial = useFreeTrial();
+  const sheet = useTrialClaimSheet();
+  const denied = () => !sheet.open && trial.stateReadDenied;
+  const recover = () => denied() ? trial.recoverVisible(undefined, true) : Promise.resolve(false);
+  watch(visible, (shown, _, onCleanup) => {
+    if (remoteApiEnabled && shown) onCleanup(registerPageRecovery({
+      failed: denied, pending: () => false, retry: recover, quiet: () => false,
+    }));
+  }, { immediate: true });
+  watch([visible, foregroundReadAllowed], ([shown, allowed], previous) => {
+    if (shown && allowed && (!previous?.[0] || !previous?.[1])) void recover();
+  }, { immediate: true, flush: "post" });
+  return computed(() => trial.stateAccess.status === "denied" ? trial.stateAccess.cause : undefined);
+}
 
 /** A retained row is presentation only. Mutations must still require a fresh authority. */
 export function useTrialPresentation(displayActive?: () => boolean, options: {
@@ -19,7 +38,7 @@ export function useTrialPresentation(displayActive?: () => boolean, options: {
     & { config: TrialConfig; offsetUSD: number | null };
   const retained = shallowRef<TrialPresentationRow | null>(null);
   let binding = `${app.accountKey}:${app.accountBindingEpoch}`;
-  const authorityRead = computed(() => !remoteApiEnabled || trial.authorityServerState !== null);
+  const authorityRead = computed(() => !remoteApiEnabled || !trial.stateReadDenied && trial.authorityServerState !== null);
   // A cancel still being confirmed holds its row until it settles, also after a read already shows the trial cancelled.
   const holding = ref(false);
   const presentationReady = computed(() => authorityRead.value && !holding.value);
@@ -38,6 +57,11 @@ export function useTrialPresentation(displayActive?: () => boolean, options: {
     }
     // While held the row reads as an unknown result, as when the read fails (03 §3.5.2); it leaves with the one
     // confirmation toast, as when the cancel receipt is read directly (04 §4.6 设备页试用行).
+    if (trial.stateReadDenied) {
+      holding.value = false;
+      retained.value = null;
+      return;
+    }
     const held = retained.value;
     const next = authorityRead.value ? trial.snapshot() : null;
     const hold = !!options.retainWhileConfirming?.() && !!trial.pendingCancel && (held?.status === "active" || held?.status === "grace")

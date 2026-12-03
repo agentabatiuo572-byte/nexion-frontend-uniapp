@@ -55,7 +55,9 @@
       :entrance-ready="humanOpenRequest === null && !humanHistoryRetryBusy && !humanEarlierBusy"
 	      :input-placeholder="inputPlaceholder"
 	      :input-label="inputLabel"
-	      :input-disabled="awaitingHumanDetail"
+	      :input-disabled="humanReplyReadBlock !== null"
+	      :input-notes="inputNotes"
+	      :input-described-by="inputDisabledByBody ? 'nx-conv-empty' : undefined"
 	      :send-label="t.conversations.send"
       :status-labels="t.conversations.delivery"
       :send-success-revision="sendSuccessRevision"
@@ -72,15 +74,15 @@
       :max-input-length="MESSAGE_MAX_LENGTH"
       :input-limit-hint="fmt(t.conversations.messageTooLong, { n: MESSAGE_MAX_LENGTH })"
       :image-labels="t.conversations.image"
-      :attach-disabled="awaitingHumanDetail || !supportSessionReady || attachmentPolicy?.available !== true"
-      :attach-unavailable="attachmentPolicy?.available !== true ? (!remoteApiEnabled || attachmentPolicyError || attachmentPolicy?.available === false ? t.conversations.image.unavailable : t.conversations.image.checkingPolicy) : undefined"
+      :attach-disabled="awaitingHumanDetail || humanReadBlocksReply || !supportSessionReady || !attachmentPolicyCurrent || attachmentPolicy?.available !== true"
+      :attach-unavailable="humanReadBlocksReply ? t.conversations.sendUnavailable : !attachmentPolicyCurrent || attachmentPolicy?.available !== true ? attachmentDenialLabel || (!remoteApiEnabled || attachmentPolicyError || attachmentPolicy?.available === false ? t.conversations.image.unavailable : t.conversations.image.checkingPolicy) : undefined"
       :attachment-draft="attachmentDisplay"
       :attachment-preview-src="imageDraft?.filePath"
       :failed-send-label="failedHumanLabel"
       :can-discard-send="failedHumanSend?.settled"
       :can-retry-send="isReplyAllowed && supportSessionReady && failedHumanSend?.retryable !== false && !humanSendBusy"
       :can-check-send="canCheckHumanSend()"
-      :send-blocked="!supportSessionReady || !!failedHumanSend || humanSendBusy"
+      :send-blocked="!supportSessionReady || !!failedHumanSend || humanSendBusy || humanOpenRequest !== null"
       @send="onSend"
       @draft-change="draftText = $event"
       @attach="chooseSupportImage"
@@ -140,7 +142,10 @@ import { h5DevicePreviewStatusBarHeight } from "@/lib/device-preview";
 import { useConversations, type CategoryRefreshOutcome, type HumanComposer } from "@/store/conversations";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
-import { sessionVault, remoteApiEnabled, supportApi } from "@/api/runtime";
+import { apiClient, apiRuntimeConfig, sessionVault, remoteApiEnabled, supportApi } from "@/api/runtime";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { binarySessionReady as accountSessionReady } from "@/lib/binary-session-ready";
 import { toast } from "@/store/ui";
 import type { ConversationType, ConvMessage } from "@/domain/support";
@@ -184,16 +189,34 @@ function noteSendSuccess() {
 const draftText = ref("");
 const attachmentPolicy = ref<SupportAttachmentPolicy | null>(null);
 const attachmentPolicyError = ref(false);
+const attachmentPolicyCurrent = ref(false);
+const attachmentRetryable = ref(false);
+const attachmentDenial = ref<GeoPolicyErrorKind | "unknown" | null>(null);
+const attachmentRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/app/support/attachments/policy") ?? 0;
+// The short form: inside the support chat 「请联系客服」 would point at the chat itself.
+function readDenialLabel(denial: GeoPolicyErrorKind | "unknown" | null | undefined) {
+  if (denial === "unknown") return t.value.rewards.readDeniedShort;
+  return denial ? t.value.geoPolicyShort[denial] : "";
+}
+const attachmentDenialLabel = computed(() => readDenialLabel(attachmentDenial.value));
 let attachmentPolicyGeneration = 0;
+let attachmentPolicyRead: Promise<void> | null = null;
 type SupportImagePicker = { allowHidden: boolean; current: () => boolean };
 let supportImagePicker: SupportImagePicker | null = null;
 function resetAttachmentPolicy() {
   supportImagePicker = null;
   attachmentPolicyGeneration++;
+  attachmentPolicyRead = null;
   attachmentPolicy.value = null; attachmentPolicyError.value = false;
+  attachmentPolicyCurrent.value = false;
+  attachmentRetryable.value = false;
+  attachmentDenial.value = null;
 }
 const imageSources = ref<Record<string, string>>({});
 const imageFailures = ref<Record<string, boolean>>({});
+const imageRetryAt = ref<Record<string, number>>({});
+const imageDenials = new Set<string>();
+const imageRetryNotBefore = () => Math.min(...Object.values(imageRetryAt.value), Infinity);
 let imageEpoch = 0;
 let humanComposerResetting = false;
 let imageLoads = new Set<string>();
@@ -202,6 +225,8 @@ function clearPrivateImages() {
   imageLoads = new Set();
   for (const source of Object.values(imageSources.value)) if (source.startsWith("blob:") && typeof URL !== "undefined") URL.revokeObjectURL(source);
   imageSources.value = {}; imageFailures.value = {};
+  imageRetryAt.value = {};
+  imageDenials.clear();
 }
 watch(() => [app.accountBindingEpoch, convStore.scopeInvalidated], ([binding], [previousBinding]) => {
   humanComposerResetting = true;
@@ -211,7 +236,11 @@ watch(() => [app.accountBindingEpoch, convStore.scopeInvalidated], ([binding], [
   } finally { humanComposerResetting = false; }
   if (pageVisible && remoteApiEnabled && supportSessionReady.value) { void convStore.refreshAdvisor(); void loadAttachmentPolicy(); }
 }, { flush: "sync" });
-async function loadPrivateImages() {
+watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
+  clearPrivateImages();
+  resetAttachmentPolicy();
+});
+async function loadPrivateImages(recoverDenied = false) {
   if (!supportSessionReady.value) return;
   const epoch = imageEpoch, binding = app.accountBindingEpoch, scope = convStore.scopeInvalidated;
   const conversationId = conv.value?.id;
@@ -239,7 +268,8 @@ async function loadPrivateImages() {
       } }] : []),
     ];
     for (const { id, read } of targets) {
-    if (!id || imageSources.value[id] || imageFailures.value[id] || imageLoads.has(id)) continue;
+    if (!id || imageSources.value[id] || imageLoads.has(id) || Date.now() < (imageRetryAt.value[id] ?? 0)) continue;
+    if (imageFailures.value[id] && !(id in imageRetryAt.value) && !(recoverDenied && imageDenials.has(id))) continue;
     imageLoads.add(id);
     try {
       const source = await read();
@@ -248,7 +278,17 @@ async function loadPrivateImages() {
         return;
       }
       imageSources.value = { ...imageSources.value, [id]: source };
-    } catch { if (epoch === imageEpoch) imageFailures.value = { ...imageFailures.value, [id]: true }; }
+      delete imageFailures.value[id];
+      delete imageRetryAt.value[id];
+      imageDenials.delete(id);
+    } catch (cause) {
+      if (epoch !== imageEpoch || binding !== app.accountBindingEpoch || scope !== convStore.scopeInvalidated
+        || !pageVisible || conv.value?.id !== conversationId) continue;
+      imageFailures.value[id] = true;
+      if (isReadAuthorizationDenial(cause)) imageDenials.add(id);
+      if (!imageDenials.has(id) && isTransientReadFailure(cause)) imageRetryAt.value[id] = readRateLimitDeadline(cause);
+      else delete imageRetryAt.value[id];
+    }
     finally { if (epoch === imageEpoch) imageLoads.delete(id); }
     }
   }
@@ -271,17 +311,17 @@ const failedHumanLabel = computed(() => failedHumanSend.value
   : undefined);
 
 async function chooseSupportImage() {
-  if (chatDisposed || !pageVisible || !supportSessionReady.value || awaitingHumanDetail.value || supportImagePicker) return;
+  if (chatDisposed || !pageVisible || !supportSessionReady.value || awaitingHumanDetail.value || humanReadBlocksReply.value || supportImagePicker) return;
   if (imageDraft.value || failedHumanSend.value) return;
   const account = app.accountKey, binding = app.accountBindingEpoch, scope = convStore.scopeInvalidated, key = humanComposerKey.value;
   const current = () => !chatDisposed && supportSessionReady.value && account === app.accountKey && binding === app.accountBindingEpoch
     && scope === convStore.scopeInvalidated && key === humanComposerKey.value;
   let picker: SupportImagePicker | null = null;
   try {
-    if (!attachmentPolicy.value) await loadAttachmentPolicy();
+    if (!attachmentPolicyCurrent.value) await loadAttachmentPolicy();
     if (!pageVisible || !current() || supportImagePicker) return;
     const policy = attachmentPolicy.value, generation = attachmentPolicyGeneration;
-    if (!policy?.available) return;
+    if (!attachmentPolicyCurrent.value || !policy?.available) return;
     picker = { allowHidden: false, current: () => current() && generation === attachmentPolicyGeneration && attachmentPolicy.value === policy };
     // #ifdef APP-PLUS
     // The native album/camera hides this page while its one picker owns the result.
@@ -321,24 +361,37 @@ async function chooseSupportImage() {
     toast.error(t.value.conversations.image.uploadFailed, "");
   }
 }
-async function loadAttachmentPolicy() {
-  if (!supportSessionReady.value || !remoteApiEnabled || !pageVisible || chatDisposed) return;
-  if (supportImagePicker?.allowHidden && supportImagePicker.current()) return;
+function loadAttachmentPolicy(recoverDenied = false): Promise<void> {
+  if (!supportSessionReady.value || !remoteApiEnabled || !pageVisible || chatDisposed
+    || (attachmentDenial.value && !recoverDenied) || Date.now() < attachmentRetryNotBefore()
+    || (supportImagePicker?.allowHidden && supportImagePicker.current())) return Promise.resolve();
+  if (attachmentPolicyRead) return attachmentPolicyRead;
   const binding = app.accountBindingEpoch, scope = convStore.scopeInvalidated, key = humanComposerKey.value;
   const generation = ++attachmentPolicyGeneration;
   const current = () => generation === attachmentPolicyGeneration && !chatDisposed && pageVisible && supportSessionReady.value
     && binding === app.accountBindingEpoch && scope === convStore.scopeInvalidated && key === humanComposerKey.value;
-  attachmentPolicy.value = null;
-  attachmentPolicyError.value = false;
-  try {
-    const result = await supportApi.attachmentPolicy();
-    if (current()) attachmentPolicy.value = result;
-  } catch {
-    if (current()) { attachmentPolicy.value = null; attachmentPolicyError.value = true; }
-  }
+  attachmentPolicyCurrent.value = false;
+  const promise = supportApi.attachmentPolicy().then(result => {
+    if (current()) {
+      attachmentPolicy.value = result;
+      attachmentPolicyCurrent.value = true;
+      attachmentPolicyError.value = false;
+      attachmentRetryable.value = false;
+      attachmentDenial.value = null;
+    }
+  }).catch(cause => {
+    if (current()) {
+      if (isReadAuthorizationDenial(cause)) attachmentDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
+      attachmentRetryable.value = !attachmentDenial.value && isTransientReadFailure(cause);
+      if (!attachmentRetryable.value) attachmentPolicy.value = null;
+      attachmentPolicyError.value = true;
+    }
+  }).finally(() => { if (attachmentPolicyRead === promise) attachmentPolicyRead = null; });
+  attachmentPolicyRead = promise;
+  return promise;
 }
 async function retrySupportUpload() {
-  if (chatDisposed || !supportSessionReady.value) return;
+  if (chatDisposed || !supportSessionReady.value || !attachmentPolicyCurrent.value || !attachmentPolicy.value?.available || humanReadBlocksReply.value) return;
   const draft = imageDraft.value;
   if (!draft || draft.state === "ready" || draft.replaceOnly || !draft.filePath) return;
   const binding = app.accountBindingEpoch, scope = convStore.scopeInvalidated, key = humanComposerKey.value;
@@ -383,8 +436,9 @@ async function replaceSupportAttachment() {
 }
 function retryPrivateImage(id: string) {
   if (!conv.value?.messages.some(message => message.attachmentId === id)) return;
+  if (Date.now() < (imageRetryAt.value[id] ?? 0)) return;
   delete imageFailures.value[id];
-  void loadPrivateImages();
+  void loadPrivateImages(true);
 }
 async function retryHumanSend() {
   if (!isReplyAllowed.value || !supportSessionReady.value) return;
@@ -564,7 +618,6 @@ function restoreCompletedHumanCreate(activateRealtime = false) {
 
 function stopHumanThreadPolling() {
   humanOpenRequest.value = null;
-  humanDetailRead.value = null;
   humanDetailInterrupted.value = false;
   humanRealtime.stop();
 }
@@ -580,18 +633,20 @@ const humanDetailRead = shallowRef<{ id: string; binding: number } | null>(null)
 const humanDetailInterrupted = ref(false);
 const awaitingHumanDetail = computed(() => {
   const detail = humanDetailRead.value;
-  return !!cid.value && (detail?.id !== cid.value || detail.binding !== app.accountBindingEpoch);
+  return !!cid.value && (detail?.id !== cid.value || detail.binding !== app.accountBindingEpoch
+    || !convStore.get(cid.value));
 });
-async function openHumanConversation(epoch: number, id: string) {
+async function openHumanConversation(epoch: number, id: string, recoverDenied = false) {
   if (!supportSessionReady.value) return;
   const request = { epoch, id, binding: app.accountBindingEpoch, scope: convStore.scopeInvalidated };
   humanOpenRequest.value = request;
-  const current = () => humanOpenRequest.value === request && request.binding === app.accountBindingEpoch
+  const current = () => pageVisible && supportSessionReady.value && humanOpenRequest.value === request
+    && request.binding === app.accountBindingEpoch
     && humanRealtime.isCurrent(request.epoch, request.id);
   try {
     await convStore.open(id, current, () => {
       humanDetailRead.value = { id, binding: request.binding };
-    });
+    }, { recoverDenied, markRead: () => request.scope === convStore.scopeInvalidated });
     if (current()) {
       humanDetailInterrupted.value = awaitingHumanDetail.value;
       startHumanThreadPolling(epoch, id);
@@ -605,7 +660,12 @@ async function openHumanConversation(epoch: number, id: string) {
       }
       return;
     }
-    if (current()) navBack("/pages/support/messages");
+    if (!current()) return;
+    if (convStore.detailDenials[id] || isTransientReadFailure(cause) || (cause instanceof Error && cause.message === "SUPPORT_DETAIL_READ_DEFERRED")) {
+      humanDetailInterrupted.value = !convStore.detailDenials[id];
+      return;
+    }
+    navBack("/pages/support/messages");
   } finally {
     if (humanOpenRequest.value === request) humanOpenRequest.value = null;
   }
@@ -616,11 +676,21 @@ watch([() => app.accountBindingEpoch, supportSessionReady, humanShowRevision], (
   if (pageVisible) void activateHumanPage();
 }, { flush: "post" });
 
-async function activateHumanPage() {
+let humanActivation: { owner: string; promise: Promise<void> } | null = null;
+function activateHumanPage(): Promise<void> {
+  const owner = JSON.stringify([app.accountBindingEpoch, convStore.scopeInvalidated, humanShowRevision.value, cid.value, startType.value]);
+  if (humanActivation?.owner === owner) return humanActivation.promise;
+  const promise = readHumanPage().finally(() => {
+    if (humanActivation?.promise === promise) humanActivation = null;
+  });
+  humanActivation = { owner, promise };
+  return promise;
+}
+async function readHumanPage() {
   if (!pageVisible || !supportSessionReady.value) return;
   stopHumanThreadPolling();
   const epoch = humanRealtime.show(), binding = app.accountBindingEpoch, scope = convStore.scopeInvalidated;
-  void convStore.refreshAdvisor(); void loadAttachmentPolicy();
+  void convStore.refreshAdvisor(); void loadAttachmentPolicy(true);
   restoreCompletedHumanCreate();
   restoreRecoveredComposer(convStore.composer(humanComposerKey.value), humanComposerKey.value);
   const id = cid.value, type = startType.value;
@@ -639,10 +709,11 @@ async function activateHumanPage() {
     if (!current()) return;
   }
   if (type && !id && remoteApiEnabled && !originalPending) {
-    const gate: NonNullable<typeof categoryGate> = { category: type, promise: convStore.refreshCategories() };
+    const gate: NonNullable<typeof categoryGate> = { category: type, promise: convStore.refreshCategories(undefined, true) };
     categoryGate = gate;
     const outcome = await gate.promise;
     if (!current() || categoryGate !== gate || outcome === "stale") return;
+    if (convStore.categoryDenial || convStore.categoryRetryable) return;
     if (outcome === "failed" || !convStore.categoryEnabled(type)) {
       toast.info(t.value.conversations.categoryDisabled, ""); navBack("/pages/support/messages"); return;
     }
@@ -652,8 +723,8 @@ async function activateHumanPage() {
     try { await convStore.refresh(current); if (current()) humanHistoryListError.value = false; }
     catch { if (current()) humanHistoryListError.value = true; }
     if (!opening()) return;
-    await openHumanConversation(epoch, id);
-    if (opening()) void loadPrivateImages();
+    await openHumanConversation(epoch, id, true);
+    if (opening()) void loadPrivateImages(true);
   }
 }
 
@@ -696,12 +767,18 @@ onShow(() => {
   pageVisible = true;
   humanShowRevision.value += 1;
 });
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && pageVisible && supportSessionReady.value) void activateHumanPage();
+});
 onHide(() => {
   pageVisible = false;
   topOverlayMeasureEpoch++;
-  if (!supportImagePicker?.allowHidden || !supportImagePicker.current()) resetAttachmentPolicy();
+  if (!supportImagePicker?.allowHidden || !supportImagePicker.current()) {
+    attachmentPolicyGeneration++;
+    attachmentPolicyRead = null;
+    attachmentPolicyCurrent.value = false;
+  }
   cancelHistoryRetry();
-  clearPrivateImages();
   categoryGate = null;
   stopHumanThreadPolling();
 });
@@ -724,8 +801,6 @@ async function retryHumanHistory() {
     await convStore.refresh(current);
     if(current()) {
       humanHistoryListError.value=false; humanHistoryRetry.value++;
-      const opening = humanDetailInterrupted.value && !humanOpenRequest.value ? humanRealtime.capture(id) : null;
-      if (opening) await openHumanConversation(opening.epoch, opening.id);
       await nextTick();
       await humanHistoryRead;
     }
@@ -752,7 +827,9 @@ watch([cid, () => app.accountBindingEpoch, supportSessionReady, () => humanHisto
       for (const row of humanHistory.value) {
         if (!current || !pageVisible) return;
         if (row.id === id) continue;
-        try { await convStore.open(row.id,()=>current && pageVisible); } catch { if(current)humanHistoryError.value=true; }
+        if (convStore.detailDenials[row.id]) continue;
+        try { await convStore.open(row.id,()=>current && pageVisible, undefined, { markRead: false }); }
+        catch { if(current && !convStore.detailDenials[row.id]) humanHistoryError.value=true; }
       }
     } finally { if(current) humanHistoryLoading.value=false; }
   })();
@@ -773,9 +850,23 @@ const writableConversationNo = computed(() => {
 });
 const transferredSessionNotice = computed(() => writableConversationNo.value
   ? t.value.conversations.sessionTransferredOpenCurrent : t.value.conversations.sessionTransferred);
-const isReplyAllowed = computed(() => !awaitingHumanDetail.value && !isTransferredSession.value
+const humanReadDenial = computed(() => cid.value ? convStore.detailDenials[cid.value] : convStore.categoryDenial);
+const humanReplyReadBlock = computed(() => {
+  if (humanReadDenial.value) return { kind: "denied" as const, denial: humanReadDenial.value };
+  if (cid.value ? !awaitingHumanDetail.value : !startType.value || convStore.categoryAvailabilityStatus === "ready") return null;
+  const retryNotBefore = cid.value ? convStore.detailRetryNotBefore(cid.value) : convStore.categoryRetryNotBefore();
+  if (retryNotBefore > Date.now()) return { kind: "cooldown" as const, retryNotBefore };
+  const failed = cid.value ? humanDetailInterrupted.value : convStore.categoryAvailabilityStatus === "failed";
+  return { kind: failed ? "failed" as const : "loading" as const };
+});
+const humanReadBlocksReply = computed(() => humanReplyReadBlock.value !== null);
+watch(humanReadDenial, denied => {
+  if (denied && cid.value) { humanDetailRead.value = null; clearPrivateImages(); }
+});
+const isReplyAllowed = computed(() => !awaitingHumanDetail.value && !humanReadBlocksReply.value && !isTransferredSession.value
   && (!conv.value || replyAllowedStatuses.has(conv.value.status)));
-const isClosedSession = computed(() => !!conv.value && !awaitingHumanDetail.value && !isReplyAllowed.value);
+const isClosedSession = computed(() => !!conv.value && !awaitingHumanDetail.value
+  && (isTransferredSession.value || !replyAllowedStatuses.has(conv.value.status)));
 const pendingIndexRevision = ref(0);
 function onPendingIndexStorage(event: StorageEvent) {
   if (event.key === null || event.key.startsWith("support-pending-commands:")) pendingIndexRevision.value++;
@@ -784,7 +875,7 @@ onMounted(() => { if (typeof window !== "undefined") window.addEventListener("st
 onUnmounted(() => { if (typeof window !== "undefined") window.removeEventListener("storage", onPendingIndexStorage); });
 function canCheckHumanSend(): boolean {
   const failed = failedHumanSend.value;
-  if (!supportSessionReady.value || !cid.value || failed?.settled !== false || humanSendBusy.value) return false;
+  if (!supportSessionReady.value || !cid.value || humanReadDenial.value || failed?.settled !== false || humanSendBusy.value) return false;
   if (isClosedSession.value) return conv.value?.writeState?.canReply === false;
   void pendingIndexRevision.value; void humanShowRevision.value;
   return isReplyAllowed.value && failed.retryable && !convStore.hasIndexedHumanSend(humanComposerKey.value, failed);
@@ -805,7 +896,7 @@ const headerName = computed(() => {
   if (advisorApplies.value && convStore.advisorError) return t.value.conversations.typeAdvisor;
   if (advisorApplies.value && convStore.advisorLoading) return t.value.conversations.typeAdvisor;
   if (conv.value) return displayAgentName(conv.value.agentName);
-  return humanType.value ? t.value.conversations.typeAdvisor : "";
+  return humanType.value ? t.value.conversations.typeAdvisor : t.value.conversations.typeSupport;
 });
 
 function displayAgentName(name: string): string {
@@ -828,6 +919,15 @@ const humanPresence = computed(() => {
   };
 });
 const headerRole = computed(() => {
+  // The refusal's sentence is said by the locked input (inputNotes); the capsule holds only its short state, as a
+  // read-only session's 「已断开」 (05 §5.1). Every region refusal there reads as the one short 「当前地区暂未开放」.
+  const denial = humanReadDenial.value;
+  if (denial) return denial === "unknown" ? t.value.rewards.readDeniedShort
+    : denial === "unavailable" ? t.value.geoPolicyShort.unavailable : t.value.conversations.regionClosed;
+  // While the empty body says 「正在恢复连接…」, that line is the state; the capsule adds no sentence of its own, as long as
+  // it has a name to show (an empty capsule would read as broken).
+  if (connectingInBody.value && headerName.value) return "";
+  if (humanDetailInterrupted.value && awaitingHumanDetail.value) return t.value.conversations.loadError;
   if (!supportSessionReady.value || awaitingHumanDetail.value) return t.value.conversations.connecting;
   if (advisorApplies.value && convStore.advisorError) return "";
   if (startType.value && advisorApplies.value && convStore.advisor?.assignmentState === "UNBOUND") return t.value.conversations.waitingAgent;
@@ -874,11 +974,40 @@ const dotStyle = computed<CSSProperties>(() =>
 const inputPlaceholder = computed(() => t.value.conversations.inputPlaceholder);
 const inputLabel = computed(() => t.value.conversations.inputPlaceholder);
 const emptyHint = computed(() => {
+  if (humanReadDenial.value) return "";
   if (advisorApplies.value && convStore.advisorError) return "";
   if (!supportSessionReady.value || awaitingHumanDetail.value) return t.value.conversations.connecting;
   if (waitingForAgent.value) return t.value.conversations.image.unassignedHint;
   return humanType.value === "advisor" ? t.value.conversations.listEmptyAdvisor : t.value.conversations.listEmptySupport;
 });
+
+// The empty body's 「正在恢复连接…」 is the one line for a conversation still being read or recovering after a failed read:
+// the capsule says nothing more and the locked input points at it (aria-describedby) instead of saying it again.
+const connectingInBody = computed(() => threadMessages.value.length === 0 && emptyHint.value === t.value.conversations.connecting);
+const inputDisabledByBody = computed(() => humanReplyReadBlock.value !== null && humanReplyReadBlock.value.kind !== "denied" && connectingInBody.value);
+// Why replying is locked, in the input itself (03 §3.1 禁用 + 原因), unless the body already says it. A refusal in the
+// support chat says only that sending is unavailable: the capsule holds its short state, and 「请联系客服」 would point at
+// this very chat. A failed or rate-limited read the body does not cover says it resumes on its own (useAutoRecovery below).
+// A kept draft says so on its own line. A read still loading only locks the input for that moment (03 §3.1 临时互斥).
+const inputNotes = computed(() => {
+  const block = humanReplyReadBlock.value;
+  if (!block || block.kind === "loading") return [];
+  const reason = block.kind === "denied" ? t.value.conversations.sendUnavailable
+    : connectingInBody.value ? "" : t.value.conversations.replyPaused;
+  return [reason, draftText.value.trim() ? t.value.conversations.draftKept : ""].filter(Boolean);
+});
+// A refusal disables the input under the user's caret: focus that sat in the composer (or fell to the page root) moves to
+// the line that says why instead of being lost (03 §3.5), as on the notifications and service lists.
+watch(humanReadDenial, (denial, was) => {
+  if (!denial || was || typeof document === "undefined") return;
+  const focused = document.activeElement;
+  if (focused !== document.body && !(focused instanceof HTMLElement && focused.closest(".nx-conv-composer"))) return;
+  void nextTick(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== focused && !(active instanceof HTMLElement && active.closest(".nx-conv-composer"))) return;
+    document.getElementById("nx-conv-input-note")?.focus({ preventScroll: true });
+  });
+}, { flush: "sync" });
 
 // Keep the latest outgoing receipt and explicitly supplied incoming receipts.
 // An incoming read status is this user's server-acknowledged read, never inferred.
@@ -1032,7 +1161,7 @@ function acquireSendSlot(): boolean {
 async function onSend(text: string, restore?: () => void, settled?: (accepted?: boolean) => void) {
   let accepted = false;
   try {
-  if (awaitingHumanDetail.value) { restore?.(); return; }
+  if (humanReadBlocksReply.value) { restore?.(); return; }
   try { text = normalizeMessageText(text, { allowEmpty: imageDraft.value?.state === 'ready' }); }
   catch { restore?.(); toast.warn(fmt(t.value.conversations.messageTooLong, { n: MESSAGE_MAX_LENGTH })); return; }
   if (!supportSessionReady.value) { restore?.(); return; }
@@ -1281,12 +1410,33 @@ import SupportAvatar from "@/components/support/support-avatar.vue";
 import { useTheme } from "@/store/theme";
 const theme = useTheme();
 // This page has no pull-to-refresh, so reads keep repeating after the three retries.
-useAutoRecovery({ failed: () => remoteApiEnabled && supportSessionReady.value && attachmentPolicyError.value, retry: loadAttachmentPolicy, repeatMs: 30_000 });
-useAutoRecovery({ failed: () => remoteApiEnabled && advisorApplies.value && convStore.advisorError && !convStore.advisorLoading, retry: () => convStore.refreshAdvisor(), repeatMs: 30_000 });
+useAutoRecovery({ failed: () => remoteApiEnabled && supportSessionReady.value && attachmentRetryable.value, retry: loadAttachmentPolicy,
+  retryNotBefore: attachmentRetryNotBefore, repeatMs: 30_000 });
+useAutoRecovery({ failed: () => remoteApiEnabled && Object.keys(imageRetryAt.value).length > 0,
+  retry: () => loadPrivateImages(), retryNotBefore: imageRetryNotBefore, repeatMs: 30_000 });
+useAutoRecovery({ failed: () => remoteApiEnabled && advisorApplies.value && convStore.advisorRetryable && !convStore.advisorLoading,
+  retry: () => convStore.refreshAdvisor(), retryNotBefore: convStore.advisorRetryNotBefore, repeatMs: 30_000 });
+useAutoRecovery({
+  failed: () => !!startType.value && !cid.value && convStore.categoryRetryable && !convStore.categoryLoading,
+  retry: () => convStore.refreshCategories(() => pageVisible),
+  retryNotBefore: convStore.categoryRetryNotBefore,
+  repeatMs: 30_000,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && supportSessionReady.value && !!cid.value && !humanOpenRequest.value
+    && !humanReadDenial.value && (humanDetailInterrupted.value || !!convStore.detailFailed[cid.value]),
+  retry: async () => {
+    const opening = humanRealtime.capture(cid.value);
+    if (opening) await openHumanConversation(opening.epoch, opening.id);
+  },
+  retryNotBefore: () => convStore.detailRetryNotBefore(cid.value),
+  repeatMs: 30_000,
+});
 useAutoRecovery({
   failed: () => remoteApiEnabled && supportSessionReady.value && !humanHistoryRetryBusy.value && !humanEarlierBusy.value && !humanHistoryLoading.value
-    && (humanHistoryError.value || humanHistoryListError.value || (humanDetailInterrupted.value && !humanOpenRequest.value)),
+    && !convStore.inboxDenial && (humanHistoryError.value || humanHistoryListError.value),
   retry: retryHumanHistory,
+  retryNotBefore: convStore.inboxRetryNotBefore,
   repeatMs: 30_000,
 });
 </script>

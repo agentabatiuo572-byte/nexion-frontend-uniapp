@@ -55,8 +55,9 @@ const loopRef = loops.elRef;
 
 const name = computed(() => presentation.deviceName.value || "—");
 const art = presentation.imageUrl;
-const online = computed(() => presentation.displayReady.value && presentation.status.value === "active");
-const statusText = computed(() => !presentation.displayReady.value ? copy.value.statusUnknown
+const statusKnown = computed(() => presentation.displayReady.value && !trial.lastReadFailed);
+const online = computed(() => statusKnown.value && presentation.status.value === "active");
+const statusText = computed(() => !statusKnown.value ? copy.value.statusUnknown
   : online.value ? t.value.earn.online : copy.value.grace);
 const remaining = computed(() => presentation.remainingMs.value === null ? "—" : formatTrialCountdown(presentation.remainingMs.value));
 const gaugeProgress = computed(() => visibility.hidden || presentation.offsetProgress.value === null ? null : Math.round(presentation.offsetProgress.value * 100));
@@ -81,12 +82,12 @@ function goBuy() { if (presentation.actionsReady.value) goDetails(); }
 .trial-stage--online::before { content: ""; position: absolute; left: 50%; top: 70px; width: 260px; height: 190px; margin-left: -130px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--v5-success) 13%, transparent), transparent); pointer-events: none; }
 .trial-stage__top { position: relative; }
 .trial-stage__name-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.trial-stage__name { font: 600 20px/28px var(--font-v5); }
-.trial-stage__status { display: flex; align-items: center; gap: 6px; margin-top: 2px; font: 400 13px/18px var(--font-v5); color: var(--v5-ink-3); }
+.trial-stage__name { font: var(--ui-type-hero-title-weight) var(--ui-type-hero-title)/var(--ui-type-hero-title-lh) var(--font-v5); }
+.trial-stage__status { display: flex; align-items: center; gap: 6px; margin-top: 2px; font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); color: var(--v5-ink-3); }
 .trial-stage__dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--v5-ink-4); }
 .trial-stage__dot.nx-online-dot { background: var(--v5-success); }
 .trial-stage__credit { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; margin-top: 10px; text-align: center; }
-.trial-stage__credit-label { font: 400 13px/18px var(--font-v5); color: var(--v5-ink-2); }
+.trial-stage__credit-label { font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); color: var(--v5-ink-2); }
 .trial-stage__credit-value { font: 500 30px/34px var(--font-metric); color: var(--v5-ink); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 /* Unit after a figure (01 §1.2): max(12px, .4em) (12px for the 30px credit and the 17px stats), 500, auxiliary. */
 .trial-stage__unit { font: 500 max(12px, .4em)/1 var(--font-v5); letter-spacing: 0; color: var(--v5-ink-3); }
@@ -94,8 +95,8 @@ function goBuy() { if (presentation.actionsReady.value) goDetails(); }
 .trial-stage__stats { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 16px; padding: 12px 0; border-top: 1px solid var(--v5-border); border-bottom: 1px solid var(--v5-border); }
 .trial-stage__stat { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 0 4px; text-align: center; }
 .trial-stage__stat + .trial-stage__stat { border-left: 1px solid var(--v5-border); }
-.trial-stage__label { font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); }
-.trial-stage__value { font: 500 17px/22px var(--font-metric); color: var(--v5-ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.trial-stage__label { font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); }
+.trial-stage__value { font: var(--ui-type-metric-value-weight) var(--ui-type-metric-value)/var(--ui-type-metric-value-lh) var(--font-metric); color: var(--v5-ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .trial-stage__note { position: relative; display: block; margin-top: 10px; font: 400 12px/18px var(--font-v5); color: var(--v5-ink-3); text-align: center; }
 .trial-stage__reason { position: relative; display: block; margin: calc(-1 * var(--v5-space-1)) 0 var(--v5-space-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); text-align: right; }
 .trial-stage__actions { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 52px; margin-top: 6px; }

@@ -4,14 +4,14 @@
     <view class="payment-pin-page">
       <text v-if="!state" class="payment-pin-page__note">{{ t.paymentPin.purpose }}</text>
       <template v-if="pendingVisible">
-        <text class="payment-pin-page__note" role="status">{{ ui.pendingOperation === 'change' ? t.paymentPin.changePending : t.paymentPin.pending }}</text>
+        <!-- The original receipt's read was refused (F03, R4): the refusal replaces 「正在确认」, which would otherwise wait forever. -->
+        <text class="payment-pin-page__note" role="status">{{ receiptDenialText || (ui.pendingOperation === 'change' ? t.paymentPin.changePending : t.paymentPin.pending) }}</text>
       </template>
-      <view v-else-if="loading && !state?.configured" role="status"><text class="payment-pin-page__note">{{ t.paymentPin.loading }}</text></view>
-      <!-- Nothing to show (03 §3.4, §3.5.2): one sentence in the middle of the page and the page's single reload. -->
-      <view v-else-if="!state" class="payment-pin-page__empty">
-        <text class="payment-pin-page__empty-text" role="alert">{{ t.paymentPin.readFailed }}</text>
-        <view class="nx-card-recovery-action" role="button" tabindex="0" @click="load">{{ t.paymentPin.reload }}</view>
-      </view>
+      <view v-else-if="loading && !statusReadFailed && !state?.configured" role="status"><text class="payment-pin-page__note">{{ t.paymentPin.loading }}</text></view>
+      <!-- The only reload waits for cooldown; a permission recovery that hits 429 keeps the original refusal as its only result (R4′). -->
+      <EmptyState v-else-if="!state" kind="recoverable-error" page title-id="payment-pin-result" :title="statusDenialText || t.paymentPin.readFailed"
+        :cta-label="t.paymentPin.reload" :cta-busy="loading" :cta-disabled="ui.busy || statusReloadCooling"
+        :cta-note="statusReloadCooling && !loading && !statusReadDenial ? t.ui.refreshFailed : undefined" @cta="reloadStatus" />
       <template v-else-if="!state.configured">
         <view class="payment-vault-stage"><view class="payment-vault-aura payment-vault-aura--outer" aria-hidden="true" /><view class="payment-vault nx-tint">
           <view class="payment-vault-lock" aria-hidden="true"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14.5v2.5"/></svg></view>
@@ -35,7 +35,7 @@
         <text v-else-if="stepError" id="pin-change-error" class="pin-change__error" role="alert">{{ stepError }}</text>
         <text v-else-if="stepStatus" id="pin-change-status" class="pin-change__status" role="status">{{ stepStatus }}</text>
         <view v-if="step === 'verify'" class="pin-change__links">
-          <view v-if="retryVerification || (lockNeedsRead && statusReadFailed && !loading)" class="pin-change__link" role="button" tabindex="0" @click="retryVerification ? verifyCurrent() : load()">{{ t.paymentPin.retry }}</view>
+          <view v-if="retryVerification || (lockNeedsRead && statusReadFailed && !loading)" class="pin-change__link" role="button" tabindex="0" @click="retryVerification ? verifyCurrent() : reloadStatus()">{{ t.paymentPin.retry }}</view>
           <view class="pin-change__link" role="button" :tabindex="actionBusy ? -1 : 0" :aria-disabled="actionBusy" @click="recover">{{ t.paymentPin.forgot }}</view>
         </view>
         <view v-else-if="step === 'confirm'" class="pin-change__links">
@@ -83,10 +83,22 @@ import { sessionVault } from "@/api/runtime";
 import { isAmbiguousOutcome } from "@/api/errors";
 import type { PaymentPasswordChangeProof, PaymentPasswordChangeVerification } from "@/api/payment-password-api";
 import { requireCryptoUuid } from "@/lib/secure-command-id";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import EmptyState from "@/components/empty-state.vue";
 const pin = usePaymentPassword(); const ui = pin.ui; const state = computed(() => ui.state); const t = useT();
 const passwords = reactive({ current: "", new: "", confirm: "" }); const loading = ref(true);
-const active = ref(true);
+const active = ref(false);
 const statusReadFailed = ref(false);
+const statusReadDenial = computed(() => ui.statusAccess.status === "denied" ? ui.statusAccess : null);
+const receiptReadDenial = computed(() => ui.receiptAccess.status === "denied" ? ui.receiptAccess : null);
+const statusReloadCooling = computed(() => {
+  void ui.now;
+  return Date.now() < pin.statusRetryNotBefore();
+});
+const statusReloadBlocked = computed(() => loading.value || ui.busy || statusReloadCooling.value);
+const statusDenialText = computed(() => statusReadDenial.value ? geoPolicyUserMessage(statusReadDenial.value.cause, t.value.geoPolicy) || t.value.rewards.readDenied : "");
+const receiptDenialText = computed(() => receiptReadDenial.value ? geoPolicyUserMessage(receiptReadDenial.value.cause, t.value.geoPolicy) || t.value.rewards.readDenied : "");
 const verifying = ref(false);
 const verificationAttempt = shallowRef<PaymentPasswordChangeVerification>();
 const verifiedChange = shallowRef<PaymentPasswordChangeProof & { expectedCredentialVersion: number }>();
@@ -244,35 +256,45 @@ watch(() => ui.changeError, key => {
 watch(() => ui.changeRecheckRevision, () => {
   if (active.value && !ui.visible) void readStatus(true);
 });
-async function readStatus(keepSnapshot = false) {
+const pageReadAllowed = () => active.value && !ui.visible && foregroundReadAllowed();
+async function readStatus(keepSnapshot = false, recoverDenied = false) {
   const generation = pageGeneration;
-  const isCurrent = () => active.value && generation === pageGeneration;
-  if (!isCurrent() || !sessionVault.read()) return;
+  const isCurrent = () => pageReadAllowed() && generation === pageGeneration;
+  if (!isCurrent() || !sessionVault.read() || Date.now() < pin.statusRetryNotBefore()
+      || statusReadDenial.value && !recoverDenied) return false;
   loading.value = true;
-  const result = await pin.refreshStatus({ isCurrent, silent: keepSnapshot || changeLocked.value, keepTransientSnapshot: true });
-  if (isCurrent()) {
-    statusReadFailed.value = !result;
-    loading.value = false;
+  try {
+    const result = await pin.refreshStatus({ isCurrent, silent: keepSnapshot || changeLocked.value, keepTransientSnapshot: true, recoverDenied });
+    if (isCurrent()) statusReadFailed.value = !result;
+  } finally {
+    if (generation === pageGeneration) loading.value = false;
   }
+  return true;
 }
-async function load() {
-  if (!sessionVault.read()) return;
+function readReceipt(recoverDenied = false) {
+  const generation = pageGeneration;
+  return pin.query(() => pageReadAllowed() && generation === pageGeneration, recoverDenied);
+}
+async function load(recoverDenied = false) {
+  if (!pageReadAllowed() || !sessionVault.read()) return;
   try { pin.restorePendingRead(); }
   catch { if (active.value) { ui.changeError = "failed"; loading.value = false; } return; }
-  await readStatus();
+  const status = readStatus(false, recoverDenied);
+  const receipt = recoverDenied && pendingVisible.value && receiptReadDenial.value ? readReceipt(true) : undefined;
+  await Promise.all([status, receipt]);
+}
+function reloadStatus() {
+  if (!statusReloadBlocked.value) void load(true);
 }
 useAutoRecovery({
-  active: () => active.value && !ui.visible,
-  failed: () => !loading.value && !ui.busy && !ui.pendingOperation && (statusReadFailed.value || lockNeedsRead.value),
-  retry: readStatus, repeatMs: 30_000, quiet: false,
+  active: pageReadAllowed,
+  failed: () => !loading.value && !ui.busy && !ui.pendingOperation && !statusReadDenial.value && (statusReadFailed.value || lockNeedsRead.value),
+  retry: () => readStatus(), retryNotBefore: pin.statusRetryNotBefore, eventRead: true, repeatMs: 30_000, quiet: false,
 });
 useAutoRecovery({
-  active: () => active.value && !ui.visible,
-  failed: () => !loading.value && pendingVisible.value && !ui.busy && !ui.reading,
-  retry: () => {
-    const generation = pageGeneration;
-    return pin.query(() => active.value && generation === pageGeneration && !ui.visible);
-  }, repeatMs: 15_000, quiet: true,
+  active: pageReadAllowed,
+  failed: () => !loading.value && pendingVisible.value && !ui.busy && !ui.reading && !receiptReadDenial.value,
+  retry: () => readReceipt(), retryNotBefore: pin.receiptRetryNotBefore, repeatMs: 15_000, quiet: true,
 });
 async function setup() { await pin.waitForQuery(); if (!await pin.setup()) await load(); }
 async function recover() { await pin.waitForQuery(); if (actionBusy.value) return; clear(); if (!await pin.recover()) await load(); }
@@ -299,19 +321,19 @@ const unsubscribe = sessionVault.subscribe?.((_previous, next, continuation) => 
   statusReadFailed.value = false;
   if (next && active.value) void load();
 });
-function hide() { pageGeneration++; active.value = false; clear(); }
-function visibility() { if (typeof document !== "undefined" && document.hidden) hide(); }
-onShow(() => { active.value = true; void load(); }); onHide(hide); onUnload(hide);
+function clearPageRead() { pageGeneration++; loading.value = false; clear(); }
+function hide() { active.value = false; clearPageRead(); }
+function visibility() { if (typeof document !== "undefined" && document.hidden) clearPageRead(); }
+watch(foregroundReadAllowed, allowed => { if (allowed && active.value) void load(true); });
+onShow(() => { active.value = true; void load(true); }); onHide(hide); onUnload(hide);
 useVisibleInterval(pin.tick, 1000, () => active.value && !ui.visible);
 onMounted(() => { if (typeof document !== "undefined") document.addEventListener("visibilitychange", visibility); });
 onUnmounted(() => { clear(); unsubscribe?.(); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", visibility); });
 </script>
 <style scoped>
-.payment-pin-page { padding: var(--v5-space-4) var(--v5-space-5) calc(var(--v5-space-6) + var(--v5-space-1) + env(safe-area-inset-bottom)); max-width: 480px; margin: 0 auto; color: var(--v5-ink); }
+.payment-pin-page { box-sizing: border-box; width: 100%; padding: var(--v5-space-4) var(--v5-space-5) calc(var(--v5-space-6) + var(--v5-space-1) + env(safe-area-inset-bottom)); max-width: 480px; margin: 0 auto; color: var(--v5-ink); }
 .payment-pin-page__note { display: block; font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-2); line-height: 1.65; margin-bottom: var(--v5-space-4); }
 /* Whole page unreadable (03 §3.4): one centred sentence (empty-state line, 10 §10.1: 13/18, ink-3) and the one reload. */
-.payment-pin-page__empty { min-height: 50vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--v5-space-2); text-align: center; }
-.payment-pin-page__empty-text { font-size: 13px; line-height: 18px; color: var(--v5-ink-3); }
 /* Step screen: progress, heading (overview title role), one 4px-close hint, then the six digits. */
 .pin-change { display: flex; flex-direction: column; padding-top: var(--v5-space-1); }
 .pin-change__progress { display: flex; align-items: center; gap: 10px; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }

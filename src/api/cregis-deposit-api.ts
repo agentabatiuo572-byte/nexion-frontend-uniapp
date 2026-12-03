@@ -52,9 +52,13 @@ export function exactDepositAmount(value: number, exact?: string): string | null
 }
 
 export function createCregisDepositApi(client: ApiClient) {
+  const policyPath = "/api/deposits/policy";
+  const listPath = "/api/deposits";
   return {
+    policyRetryNotBefore: () => client.readCooldownUntil?.(policyPath) ?? 0,
+    listRetryNotBefore: () => client.readCooldownUntil?.(listPath) ?? 0,
     async policy(): Promise<CregisNetworkPolicy[]> {
-      const value = await client.request<{ networks?: unknown }>({ method: "GET", path: "/api/deposits/policy" });
+      const value = await client.request<{ networks?: unknown }>({ method: "GET", path: policyPath });
       const networks = value?.networks;
       // Two-network legacy servers omit TRC20; omission never enables a channel.
       if (!Array.isArray(networks) || networks.length < 2 || networks.length > 3
@@ -96,7 +100,7 @@ export function createCregisDepositApi(client: ApiClient) {
       return value;
     },
     async list(): Promise<CregisDeposit[]> {
-      const rows = await client.request<unknown>({ method: "GET", path: "/api/deposits" });
+      const rows = await client.request<unknown>({ method: "GET", path: listPath });
       if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== "object"
           || (row.network !== undefined && !NETWORKS.includes(row.network))
           || typeof row.depositId !== "string" || !/^CR-[0-9]+$/.test(row.depositId)

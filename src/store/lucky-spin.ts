@@ -1,5 +1,7 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { apiRuntimeConfig, eventsApi, remoteApiEnabled } from "@/api/runtime";
 import { ApiError } from "@/api/errors";
 import type { EventSpinHistory, EventSpinSegment } from "@/api/events-api";
@@ -153,6 +155,10 @@ export const useLuckySpin = defineStore("luckySpin", () => {
   const remoteHistory = ref<EventSpinHistory[]>([]);
   const remoteLoading = ref(false);
   const remoteError = ref(false);
+  const readDenial = ref<unknown>();
+  let retryAt = 0;
+  const retryNotBefore = () => retryAt;
+  let stateRead: Promise<boolean> | null = null;
   const remoteFailure = ref<SpinFailure | null>(null);
   const pendingSpin = ref<PendingSpin | null>(null);
   const pendingStorageError = ref(false);
@@ -215,7 +221,7 @@ export const useLuckySpin = defineStore("luckySpin", () => {
     remoteSegments.value = [];
     remoteHistory.value = [];
     remoteLoading.value = false;
-    remoteError.value = false;
+    remoteError.value = false; readDenial.value = undefined; retryAt = 0; stateRead = null;
     remoteEnded.value = false;
     const next = rows.bind(rawAccountKey) ?? defaults();
     bonusTickets.value = next.bonusTickets;
@@ -268,15 +274,15 @@ export const useLuckySpin = defineStore("luckySpin", () => {
     };
   }
 
-  async function refreshRemoteState(eventCode = activeEventCode.value): Promise<boolean> {
-    if (!remoteApiEnabled) return false;
-    const generation = remoteGeneration;
-    const scope = pendingScope();
+  function refreshRemoteState(eventCode = activeEventCode.value, allowDenied = false): Promise<boolean> {
+    if (!remoteApiEnabled || !open.value || eventCode !== activeEventCode.value || !protectedReadReady(boundAccount)
+      || readDenial.value && !allowDenied || Date.now() < retryAt) return Promise.resolve(false);
+    if (stateRead) return stateRead;
+    const generation = remoteGeneration, scope = pendingScope();
+    const current = () => generation === remoteGeneration && scope === pendingScope();
     remoteLoading.value = true;
-    remoteError.value = false;
-    try {
-      const next = await eventsApi.spinState(eventCode);
-      if (generation !== remoteGeneration || scope !== pendingScope()) return false;
+    const promise = eventsApi.spinState(eventCode).then(next => {
+      if (!current()) return false;
       remoteEnded.value = next.ended === true;
       remoteState.value = {
         eventId: next.eventId,
@@ -291,39 +297,47 @@ export const useLuckySpin = defineStore("luckySpin", () => {
       history.value = [];
       if (phase.value === "idle") remoteSegments.value = next.segments.map(mapRemoteSegment);
       remoteHistory.value = next.history;
+      remoteError.value = false; readDenial.value = undefined; retryAt = 0;
       return true;
-    } catch {
-      if (generation === remoteGeneration && scope === pendingScope()) {
-        remoteState.value = null;
-        remoteError.value = true;
+    }).catch(cause => {
+      if (!current()) return false;
+      if (isReadAuthorizationDenial(cause)) readDenial.value = cause;
+      if (readDenial.value || !isTransientReadFailure(cause)) {
+        remoteState.value = null; remoteSegments.value = []; remoteHistory.value = []; remoteEnded.value = false;
       }
+      remoteError.value = true;
+      retryAt = readRateLimitDeadline(cause);
       return false;
-    } finally {
-      if (generation === remoteGeneration && scope === pendingScope()) remoteLoading.value = false;
-    }
+    }).finally(() => {
+      if (stateRead === promise) { stateRead = null; remoteLoading.value = false; }
+    });
+    stateRead = promise;
+    return promise;
   }
+  const recoverDeniedRead = () => refreshRemoteState(activeEventCode.value, true);
 
   // ── actions ──
   function openSheet(eventCode = "evt-spring-spin") {
     remoteGeneration += 1;
     remoteFailure.value = null;
+    const sameEvent = activeEventCode.value === eventCode;
     activeEventCode.value = eventCode;
     pendingSpin.value = null;
     if (remoteApiEnabled) { try { loadPendingSpin(); } catch { /* Show the storage recovery state. */ } }
-    remoteState.value = null;
-    remoteSegments.value = [];
-    remoteHistory.value = [];
-    remoteError.value = false;
-    remoteEnded.value = false;
+    if (!sameEvent) {
+      remoteState.value = null; remoteSegments.value = []; remoteHistory.value = [];
+      remoteError.value = false; readDenial.value = undefined; retryAt = 0; remoteEnded.value = false;
+    }
+    stateRead = null;
     open.value = true;
     phase.value = "idle";
     lastWonPrizeId.value = null;
-    if (remoteApiEnabled) void refreshRemoteState();
+    if (remoteApiEnabled) void recoverDeniedRead();
   }
 
   function closeSheet() {
     remoteGeneration += 1;
-    remoteLoading.value = false;
+    stateRead = null; remoteLoading.value = false;
     open.value = false;
     phase.value = "idle";
     lastWonPrizeId.value = null;
@@ -375,7 +389,7 @@ export const useLuckySpin = defineStore("luckySpin", () => {
     recoveryOnly = false,
   ): Promise<{ ok: boolean; prizeId: string | null; stale?: boolean; failure?: SpinFailure }> {
     if (!remoteApiEnabled) return spin();
-    if (eventCode !== activeEventCode.value) return { ok: false, prizeId: null, stale: true };
+    if (eventCode !== activeEventCode.value || readDenial.value) return { ok: false, prizeId: null, stale: true };
     if (remoteSubmitting) return { ok: false, prizeId: null, stale: true };
     const generation = remoteGeneration;
     const scope = pendingScope();
@@ -507,6 +521,10 @@ export const useLuckySpin = defineStore("luckySpin", () => {
     remoteHistory,
     remoteLoading,
     remoteError,
+    readDenial,
+    retryNotBefore,
+    recoverDeniedRead,
+    hasRemoteSnapshot: computed(() => remoteState.value !== null),
     remoteFailure,
     pendingSpin,
     pendingStorageError,

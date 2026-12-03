@@ -27,7 +27,6 @@
         class="nx-device-detail__error mx-4"
         kind="recoverable-error" page
         :title="t.empty.errorTitle"
-        :desc="t.empty.errorDesc"
         :cta-label="t.ui.reload"
         emphasis
         @cta="retryFleet"
@@ -39,7 +38,6 @@
         class="nx-device-detail__empty mx-4"
         kind="recoverable-error" page
         :title="t.earn.deviceNotFound"
-        :desc="t.empty.errorDesc"
       />
       <!-- back 按钮独立保留:走查脚本 r7-device-detail-runtime.mjs 按 .nx-device-detail__back 定位它 -->
       <view
@@ -88,7 +86,7 @@ const expanded = ref(true);
 const requestedSection = ref('');
 const fleetReadStatus = ref<"idle" | "loading" | "ready" | "error">("idle");
 let fleetReadSequence = 0;
-useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && fleetReadStatus.value !== "loading" && (fleetReadStatus.value === "error" || app.remoteFleetStatus === "error" || app.remoteAssignmentStatus === "error"), retry: retryFleet });
+useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && fleetReadStatus.value !== "loading" && (fleetReadStatus.value === "error" || app.remoteFleetStatus === "error" || (app.remoteAssignmentStatus === "error" && !app.remoteAssignmentDenied)), retry: retryFleet, retryNotBefore: () => app.remoteFleetStatus === "error" ? app.fleetRetryNotBefore() : app.assignmentRetryNotBefore() });
 
 onLoad((options) => {
   const routeOptions = (options || {}) as Record<string, string>;

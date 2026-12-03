@@ -47,6 +47,8 @@ export function capacityCheckoutHref(target: string): string {
 
 export const checkoutKeepResumeKey: InjectionKey<ShallowRef<CheckoutKeepResume | null>> = Symbol("checkout-keep-resume");
 export const checkoutCapacityUnreadableTargetKey: InjectionKey<ShallowRef<string | null>> = Symbol("checkout-capacity-unreadable-target");
+export const checkoutCapacityPaidKey: InjectionKey<(original: CapacityPending & Required<Pick<CapacityPending, "receipt">>,
+  recoverDenied: () => Promise<void>) => void> = Symbol("checkout-capacity-paid");
 export const reportCheckoutKeepResumeKey: InjectionKey<(resume: CheckoutKeepResume | null) => void> = Symbol("report-checkout-keep-resume");
 export type CheckoutCapacityPaymentRow = { kind: PurchaseKind; commandKey: string; intentNo?: string };
 export type OwnsCheckoutCapacityPayment = (row: CheckoutCapacityPaymentRow) => boolean;

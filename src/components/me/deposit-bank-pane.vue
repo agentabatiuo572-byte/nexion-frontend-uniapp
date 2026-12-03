@@ -82,9 +82,10 @@
           <!-- Read denied (R4): the payment guidance is withdrawn and the order's result is not known from here, so a neutral
                unavailable head (03 §3.8 暂未开放 → neutral), never a failure; the blocked action stays grey in the bar. -->
           <view v-else-if="readDenialMessage" id="nx-bank-denied" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead tone="neutral" icon="alert" :title="readDenialMessage" /></view>
-          <!-- Rejected before it was created: the shared result head (03 §3.6.1), not the countdown stage, and no payable summary:
+          <!-- Rejected before it was created (danger), or a rejected order reopened from the list (neutral unavailable, 03 §3.8):
+               the shared result head (03 §3.6.1), not the countdown stage, and no payable summary:
                no payment order exists, so there is nothing to pay or to credit. -->
-          <view v-else-if="hostedRejected" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead tone="danger" :title="unavailableTitle" /></view>
+          <view v-else-if="hostedRejected" class="nx-bank-state" tabindex="-1" data-pane-result><NxResultHead :tone="confirmedCreateRejection ? 'danger' : 'neutral'" :icon="confirmedCreateRejection ? undefined : 'alert'" :title="unavailableTitle" /></view>
           <view v-else-if="intent" class="nx-bank-stage">
             <view class="nx-bank-stage__aura" aria-hidden="true"><view /><view /></view>
             <view class="nx-bank-slab nx-bank-pay nx-tint">
@@ -327,8 +328,12 @@ const replayingCreate = ref(false);
 function geoResult(cause: unknown): string | null {
   return geoPolicyErrorKind(cause) === "unavailable" ? t.value.topupChrome.regionUnavailable : geoPolicyUserMessage(cause, t.value.geoPolicy);
 }
-const readDenialMessage = computed(() => dep.paymentDenial
-  ? geoResult(dep.paymentDenial.cause) ?? t.value.rewards.readDenied : "");
+// The short result; its next step, 联系客服, is the link under the head (03 §3.4 无权限).
+const readDenialMessage = computed(() => {
+  if (!dep.paymentDenial) return "";
+  const kind = geoPolicyErrorKind(dep.paymentDenial.cause);
+  return kind ? t.value.geoPolicyShort[kind] : t.value.rewards.readDeniedShort;
+});
 const bankSnapshot = computed(() => selectedIntentNo.value ? dep.currentBankSnapshot(selectedIntentNo.value) : undefined);
 const originalUnconfirmed = computed(() => !!props.originalIntentNo && !dep.remoteVietQrDetail(props.originalIntentNo));
 const paymentAllowed = computed(() => !remoteApiEnabled || (canDispatch() && !originalUnconfirmed.value
@@ -338,8 +343,8 @@ const readError = computed(() => readDenialMessage.value
     || originalUnconfirmed.value || !!selectedIntentNo.value && !dep.canUseRemoteVietQrPayment(selectedIntentNo.value)
     ? t.value.topupChrome.depositReadRetrying : ""));
 const replayRefusalNote = computed(() => dep.remoteBankCreateRefusal
-  ? geoResult(dep.remoteBankCreateRefusal)
-    ?? (dep.remoteBankCreateRefusal === "HDPAY_ORDER_NOT_PAYABLE" ? t.value.bankPane.hostedPendingNote : t.value.rewards.readDenied)
+  ? geoPolicyUserMessage(dep.remoteBankCreateRefusal, t.value.geoPolicyShort)
+    ?? (dep.remoteBankCreateRefusal === "HDPAY_ORDER_NOT_PAYABLE" ? t.value.bankPane.hostedPendingNote : t.value.rewards.readDeniedShort)
   : "");
 const createPending = computed(() => paymentSessionReady.value && !readDenialMessage.value && dep.remoteBankCreatePending
   && (!viewIntentId.value || viewIntentId.value === dep.remoteBankCreateIntentNo));
@@ -354,7 +359,7 @@ const existingHostedUnavailable = computed(() => intent.value?.paymentMode === "
   && intent.value.providerStatus === "rejected"
   && (intent.value.status === "awaiting_payment" || intent.value.status === "expired"));
 const unavailableTitle = computed(() => readDenialMessage.value
-  || (confirmedCreateRejection.value ? t.value.bankPane.hostedRejectedTitle : t.value.bankPane.hostedOpenFailed));
+  || (confirmedCreateRejection.value ? t.value.bankPane.hostedRejectedTitle : t.value.bankPane.hostedUnavailableTitle));
 const retainedPayment = computed(() => !!intent.value
   && (dep.paymentListConfirmedAt !== null && !!dep.paymentListFailure
     || !!selectedIntentNo.value && dep.paymentDetailFailures.has(selectedIntentNo.value)));
@@ -429,8 +434,9 @@ watch(detailRetryAt, (next, previous) => {
 });
 useAutoRecovery({
   active: visible,
-  failed: () => fx.syncFailed && !fx.loading,
+  failed: () => fx.canRecover && !fx.loading,
   retry: () => fx.load(),
+  retryNotBefore: fx.retryNotBefore,
   repeatMs: 30_000,
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
@@ -866,6 +872,9 @@ const createReason = computed(() => {
   if (ctaEnabled.value || creating.value) return "";
   if (readError.value) return readError.value;
   if (!paymentAllowed.value) return t.value.topupChrome.depositReadRetrying;
+  if (paymentSessionReady.value && fx.readDenial) {
+    return geoPolicyUserMessage(fx.readDenial, t.value.geoPolicyShort) ?? t.value.rewards.readDeniedShort;
+  }
   if (paymentSessionReady.value && fx.syncFailed) return t.value.bankPane.fxReadRetrying;
   if (!fxUsable.value) return t.value.bankPane.createFxUnavailable;
   if (dailyCapacityExhausted.value) return todayRemainingDeposit.value > 0

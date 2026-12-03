@@ -1,8 +1,9 @@
 import { runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { ref, shallowRef } from "vue";
 import { pointsApi, remoteApiEnabled } from "@/api/runtime";
 import { protectedReadReady } from "@/lib/protected-read-ready";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import type { CanonicalTopStreaker, CanonicalDailyMilestone, CanonicalDailyPowerUp } from "@/api/points-api";
 import { createAccountRowCommit } from "./account-scoped-storage";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
@@ -110,12 +111,17 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
   const remoteAccountEpoch = createRemoteAccountEpoch();
   const remoteReadState = ref<"idle" | "loading" | "ready" | "error">(remoteApiEnabled ? "idle" : "ready");
   const remoteHasSnapshot = ref(false);
+  const remoteReadRetryable = ref(false);
+  const remoteReadDenial = shallowRef<unknown>();
   let remoteRefreshGeneration = 0;
 
   let retryAt = 0;
+  const retryNotBefore = () => retryAt;
 
   function clearRemoteFacts() {
     remoteHasSnapshot.value = false;
+    remoteReadRetryable.value = false;
+    remoteReadDenial.value = undefined;
 
     retryAt = 0;
     remoteReadState.value = "idle";
@@ -145,26 +151,29 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     if (generation !== remoteRefreshGeneration) {
       return readInFlight?.key === readScopeKey(request) ? readInFlight.promise : Promise.resolve(false);
     }
+    if (remoteReadDenial.value) return Promise.resolve(false);
     if (Date.now() < retryAt) { remoteReadState.value = "error"; return Promise.resolve(false); }
     // Only an external runtime change reaches here; join/start its current read once.
     return ensureRemote();
   }
-  function ensureRemote(maxAgeMs = 0): Promise<boolean> {
+  function ensureRemote(maxAgeMs = 0, allowDenied = false): Promise<boolean> {
     const request = remoteAccountEpoch.snapshot();
     if (!protectedReadReady(request.accountKey)) {
       clearRemoteFacts();
       return Promise.resolve(false);
     }
+    if (remoteReadDenial.value && !allowDenied) return Promise.resolve(false);
     if (Date.now() < retryAt) return Promise.resolve(false);
     const read = () => {
       const key = readScopeKey(request);
-      return readInFlight?.key === key ? readInFlight.promise : refreshRemote(request);
+      return readInFlight?.key === key ? readInFlight.promise : refreshRemote(request, allowDenied);
     };
     return maxAgeMs > 0 ? runPassiveTabRead("points", read, [request, captureRuntimeRevision()]) : read();
   }
 
-  function refreshRemote(request: RemoteAccountRequest = remoteAccountEpoch.snapshot()): Promise<boolean> {
+  function refreshRemote(request: RemoteAccountRequest = remoteAccountEpoch.snapshot(), allowDenied = false): Promise<boolean> {
     if (!protectedReadReady(request.accountKey) || !remoteAccountEpoch.isCurrent(request)) return Promise.resolve(false);
+    if (remoteReadDenial.value && !allowDenied) return Promise.resolve(false);
     invalidateBeforePassiveTabRead("points");
     if (Date.now() < retryAt) return Promise.resolve(false);
     const key = readScopeKey(request);
@@ -175,11 +184,14 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     void promise.then(clear, clear);
     return promise;
   }
+  function recoverDeniedRead(): Promise<boolean> {
+    return refreshRemote(remoteAccountEpoch.snapshot(), true);
+  }
   async function readRemote(request: RemoteAccountRequest): Promise<boolean> {
     if (!remoteApiEnabled) return true;
     const refreshGeneration = ++remoteRefreshGeneration;
     const runtime = captureRuntimeRevision();
-    remoteReadState.value = "loading";
+    if (!remoteReadDenial.value) remoteReadState.value = "loading";
     try {
       const snapshot = await pointsApi.state();
       if (!isCurrentRuntimeRevision(runtime)) return recoverRuntimeRead(request, refreshGeneration);
@@ -203,21 +215,25 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
         .map((milestone) => [milestone.milestoneDay, milestone.milestoneId]));
       remoteReadState.value = "ready";
       remoteHasSnapshot.value = true;
+      remoteReadRetryable.value = false;
+      remoteReadDenial.value = undefined;
 
       retryAt = 0;
       return true;
     } catch (cause) {
-      if (remoteAccountEpoch.isCurrent(request) && refreshGeneration === remoteRefreshGeneration && cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
+      if (!isCurrentRuntimeRevision(runtime)) return recoverRuntimeRead(request, refreshGeneration);
+      const current = remoteAccountEpoch.isCurrent(request) && refreshGeneration === remoteRefreshGeneration;
+      if (current && isReadAuthorizationDenial(cause)) {
         clearRemoteFacts();
+        remoteReadDenial.value = cause;
         remoteReadState.value = "error";
         return false;
       }
-      if (!isCurrentRuntimeRevision(runtime)) {
-        if (remoteAccountEpoch.isCurrent(request) && refreshGeneration === remoteRefreshGeneration && cause instanceof ApiError && cause.status === 429) retryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
-        return recoverRuntimeRead(request, refreshGeneration);
+      if (current && isHttpReadRateLimit(cause)) {
+        retryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
       }
-      if (remoteAccountEpoch.isCurrent(request) && refreshGeneration === remoteRefreshGeneration && isCurrentRuntimeRevision(runtime)) {
-        if (cause instanceof ApiError && cause.status === 429) retryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
+      if (current) {
+        remoteReadRetryable.value = !remoteReadDenial.value && isTransientReadFailure(cause);
         remoteReadState.value = "error";
       }
       return false;
@@ -443,9 +459,9 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
 
   return {
     history, lastSignedInAt, signInStreak, longestStreak, streakSavers, claimedMilestones,
-    remoteCheckedInToday, remoteNextResetAt, remoteReadState, remoteHasSnapshot,
+    remoteCheckedInToday, remoteNextResetAt, remoteReadState, remoteHasSnapshot, remoteReadRetryable, remoteReadDenial, retryNotBefore,
     topStreakers, remoteMilestones, remotePowerUps, remoteRules,
-    signIn, useSaver, claimMilestone, bindAccount, refreshRemote, ensureRemote,
+    signIn, useSaver, claimMilestone, bindAccount, refreshRemote, ensureRemote, recoverDeniedRead,
     checkInRemote, claimMilestoneRemote, useSaverRemote,
   };
 });

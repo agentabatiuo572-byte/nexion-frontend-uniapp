@@ -29,7 +29,7 @@
         <view class="trial-read-skeleton__body" aria-hidden="true" />
         <text class="nx-sr-only">{{ lifecycle.loading }}</text>
       </view>
-      <EmptyState v-else-if="authorityScreenUnavailable" kind="recoverable-error" page :title="lifecycle.pageUnavailable" :cta-label="t.ui.reload" :cta-busy="freeTrial.authorityStatus === 'loading'" @cta="freeTrial.refreshRemote()" />
+      <EmptyState v-else-if="authorityScreenUnavailable" kind="recoverable-error" page :title="trialStateDeniedText || lifecycle.pageUnavailable" :cta-label="t.ui.reload" :cta-busy="freeTrial.authorityStatus === 'loading'" @cta="freeTrial.refreshRemote(false, undefined, true)" />
 
       <!-- ═══ active / grace — running cycle ═══ -->
       <view v-else-if="isActiveCycle" class="trial-state" :class="{ 'trial-state--grace': isGrace }">
@@ -86,10 +86,16 @@
               <text class="trial-total__breakdown">{{ totalBreakdown }}</text>
               <view class="trial-total__line">
                 <text class="trial-total__label">{{ detail.totalLabel }}</text>
-                <text class="nx-sr-only">{{ totalParts[1] ? `${totalParts[0]}.${totalParts[1]}` : totalParts[0] }}&nbsp;USDT</text>
-                <TrialCountAmount :config="totalCount.config.value" :parts="totalParts" tone="total" />
-                <text class="trial-unit-small trial-total__unit" aria-hidden="true">USDT</text>
-                <text v-if="purchaseQuote.rewardNEX > 0" class="trial-total__uvt">+ {{ visibility.mask(formatGroupedAmount(purchaseQuote.rewardNEX)) }}<text class="trial-unit-small">&nbsp;UVT</text></text>
+                <!-- Each currency is one group that never splits from its unit; a UVT that wraps starts under the USDT figure,
+                     in the amount column, never under the label (03 §3.6.1). -->
+                <view class="trial-total__amounts">
+                  <view class="trial-total__usdt">
+                    <text class="nx-sr-only">{{ totalParts[1] ? `${totalParts[0]}.${totalParts[1]}` : totalParts[0] }}&nbsp;USDT</text>
+                    <TrialCountAmount :config="totalCount.config.value" :parts="totalParts" tone="total" />
+                    <text class="trial-total__unit" aria-hidden="true">USDT</text>
+                  </view>
+                  <text v-if="purchaseQuote.rewardNEX > 0" class="trial-total__uvt">+ {{ visibility.mask(formatGroupedAmount(purchaseQuote.rewardNEX)) }}<text class="trial-unit-small">&nbsp;UVT</text></text>
+                </view>
               </view>
             </view>
 
@@ -217,12 +223,12 @@
     <template #pageFixed>
       <view v-if="!authorityScreenUnavailable" class="trial-bar nx-glass-bar" :class="{ 'trial-bar--pair': conversionRefunded }">
         <template v-if="isActiveCycle || (status === 'ended' && !claimVisible)">
-          <view v-if="barNoteWarn" class="trial-bar__note trial-bar__note--warn nx-tray-note" role="status"><svg class="trial-bar__note-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v5" /><path d="M12 16.5v.01" /></svg><text>{{ barNote }}</text></view>
-          <text v-else-if="barNote" class="trial-bar__note nx-tray-note" role="status">{{ barNote }}</text>
+          <view v-if="barNoteWarn" id="trial-bar-note" class="trial-bar__note trial-bar__note--warn nx-tray-note" role="status"><svg class="trial-bar__note-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v5" /><path d="M12 16.5v.01" /></svg><text>{{ barNote }}</text></view>
+          <text v-else-if="barNote" id="trial-bar-note" class="trial-bar__note nx-tray-note" role="status">{{ barNote }}</text>
           <view v-if="barRetry" class="trial-bar__retry"><NxButton variant="text" size="small" :label="t.store.catalogRetry" @click="retryCatalog" /></view>
           <!-- A balance payment still confirming has nothing to press (03 §3.5.2): the read runs on its own, the tray only says so. -->
           <view v-if="originalConfirming" class="nx-tray-status trial-bar__status" role="status"><text>{{ purchase.coConfirming }}</text></view>
-          <NxButton v-else class="trial-bar__main" variant="primary" :label="trialBuyCtaText" :disabled="trialBuyDisabled" :busy="trialBuyBusy && !listLoading" :aria-busy="trialBuyBusy" @click="goCheckout">
+          <NxButton v-else class="trial-bar__main" variant="primary" :label="trialBuyCtaText" :disabled="trialBuyDisabled" :busy="trialBuyBusy && !listLoading" :aria-busy="trialBuyBusy" :aria-describedby="trialBuyDisabled && barNote ? 'trial-bar-note' : undefined" @click="goCheckout">
             <!-- Reading the list keeps the label beside the spinner (board S6a); a press in progress uses the shared busy state. -->
             <view v-if="listLoading" class="trial-bar__spinner" aria-hidden="true" />
             <svg v-else-if="isActiveCycle && !originalPurchase && !trialBuyDisabled" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3z" /></svg>
@@ -305,11 +311,11 @@ import { useLocaleStore } from "@/store/locale";
 import { trialOptionReadFailed, useTrialPurchaseOptions } from "@/store/trial-purchase-options";
 import { useTrialCreditOptionsRead, useTrialPurchaseConfirmation } from "@/composables/use-trial-credit-option";
 import { parseTrialConvertReceipt, trialPriceChanged } from "@/api/trial-api";
-import { resumeTrialPurchasePayment, TRIAL_PAYMENT_CARD_KEY, usePurchasePayment } from "@/store/purchase-payment";
+import { originalPurchaseReadDenied, recoverOriginalPurchaseRead, resumeTrialPurchasePayment, TRIAL_PAYMENT_CARD_KEY, usePurchasePayment } from "@/store/purchase-payment";
 import TrialDevicePicker from "@/components/trial/trial-device-picker.vue";
 import TrialOriginalPurchaseCard from "@/components/trial/trial-original-purchase-card.vue";
 import { productDailyEstimateRange } from "@/lib/product-estimates";
-import { trialDeviceNeedsReselection, trialPurchaseReasonMessage } from "@/lib/trial-purchase-reason";
+import { trialDeviceNeedsReselection, trialPurchaseReasonMessage, trialQualificationRefused } from "@/lib/trial-purchase-reason";
 import { trialDiscountDisplay, trialDiscountTerms } from "@/lib/trial-discount-display";
 
 const t = useT();
@@ -398,6 +404,10 @@ const optionsRead = useTrialCreditOptionsRead(() => pageVisible.value, () => {
 });
 const purchaseClaim = computed(() => isActiveCycle.value ? displayState.value?.claimNo ?? null : null);
 const originalPurchase = computed(() => purchaseClaim.value ? checkout.originalPurchase : null);
+const originalPaymentDenied = computed(() => {
+  const original = originalPurchase.value;
+  return original?.kind === "EXTERNAL" ? originalPurchaseReadDenied("TRIAL_CONVERT", original.paymentNo) : undefined;
+});
 const purchaseConfirmation = useTrialPurchaseConfirmation();
 const trialResultConfirming = computed(() => (freeTrial.authorityResultUnknown && (!freeTrial.startRetryable || !displayState.value))
   || (purchaseConfirmation.value && !originalPurchase.value));
@@ -406,6 +416,9 @@ provide(TRIAL_PAYMENT_CARD_KEY, () => {
   return pageVisible.value && !authorityScreenUnavailable.value && original?.kind === "EXTERNAL" ? original.paymentNo : null;
 });
 const hasScopedOptions = computed(() => purchaseClaim.value !== null && purchaseClaim.value === trialOptions.claimNo);
+// The trial state read was refused (R4): the page result says so instead of "page unavailable".
+const trialStateDeniedText = computed(() => freeTrial.stateAccess.status === "denied"
+  ? geoPolicyUserMessage(freeTrial.stateAccess.cause, t.value.geoPolicy) || t.value.rewards.readDenied : "");
 const purchaseOptionsView = computed(() => hasScopedOptions.value ? trialOptions.current : { status: "idle" as const, options: [] });
 const devicePickerOptions = computed(() => purchaseOptionsView.value.options.map(option => {
   if (option.imageUrl || productCatalogState.status !== "ready") return option;
@@ -529,7 +542,11 @@ const totalSource = computed(() => (purchaseQuote.value && !authorityScreenUnava
   ? Number(formatAmount(discountTotal.value + purchaseQuote.value.remainderUSD)) : null));
 const totalCount = useViewCountUp(totalSource, "grouped", { follow: true });
 const totalParts = computed<[string, string]>(() => (visibility.hidden ? [visibility.mask(0), ""] : amountParts(totalSource.value ?? 0)));
-const dueParts = computed(() => amountParts(purchaseQuote.value?.amountUSD ?? 0));
+// A positive due under one cent reads "<0.01 USDT", never 0.00 or a rounded 0.01 (trial PRD ⑧, as checkout writes it);
+// exactly 0 keeps its own figure.
+const dueBelowCent = computed(() => { const due = purchaseQuote.value?.amountUSD ?? 0; return due > 0 && due < 0.01; });
+const dueParts = computed<[string, string]>(() => (dueBelowCent.value ? ["<0", "01"] : amountParts(purchaseQuote.value?.amountUSD ?? 0)));
+const dueText = computed(() => (dueBelowCent.value ? "<0.01\u00A0USDT" : usdt(purchaseQuote.value?.amountUSD ?? 0)));
 // The discount this order really gets, at the two decimals its row shows.
 const earlySaving = computed(() => !!earlyQuote.value && ticketDiscounts.value.early > 0);
 const ticketDeviceName = computed(() => {
@@ -583,7 +600,7 @@ const openingPurchase = ref(false);
 const trialBuyBusy = computed(() => openingPurchase.value || (originalPurchase.value ? false
   : usePurchaseOptions.value ? purchaseOptionLoading.value : trialCatalogLoading.value));
 const listLoading = computed(() => purchaseOptionLoading.value && !originalPurchase.value);
-const trialBuyDisabled = computed(() => authorityUnavailable.value || (originalPurchase.value ? false
+const trialBuyDisabled = computed(() => authorityUnavailable.value || !!originalPaymentDenied.value || (originalPurchase.value ? false
   : usePurchaseOptions.value ? !selectedOption.value || !purchaseQuote.value
     : trialProductUnavailable.value && !trialCatalogLoading.value));
 // A balance payment whose result is still being read: no button in the tray, only its status (03 §3.5.2 提交结果未知).
@@ -598,12 +615,12 @@ const trialBuyCtaText = computed(() => {
   if (usePurchaseOptions.value) {
     if (waitingForReselection.value) return detail.value.chooseDevice;
     return selectedOption.value && purchaseQuote.value
-      ? fmt(detail.value.buyCta, { amount: usdt(purchaseQuote.value.amountUSD) }) : fleetCopy.value.buy;
+      ? fmt(detail.value.buyCta, { amount: dueText.value }) : fleetCopy.value.buy;
   }
   if (productCatalogState.status === "error") return t.value.store.catalogErrorTitle;
   if (trialCatalogLoading.value) return w.value.buyCtaPlain;
   if (trialProductUnavailable.value) return t.value.store.temporarilyOutOfStock;
-  if (purchaseQuote.value) return fmt(detail.value.buyCta, { amount: usdt(purchaseQuote.value.amountUSD) });
+  if (purchaseQuote.value) return fmt(detail.value.buyCta, { amount: dueText.value });
   return w.value.buyCtaPlain;
 });
 // none-state eligibility (异常2 — concrete reason, never a generic error).
@@ -638,6 +655,8 @@ const barNote = computed(() => {
   if (staleDisplay.value) return lifecycle.value.autoRetrying;
   if (claimVisible.value) return canStartNow.value ? "" : ineligibleReasonText.value;
   if (restartProductUnconfigured.value) return lifecycle.value.deviceUnclaimable;
+  // The original payment's read was refused (R4): buying is off, and the tray says why above it (03 §3.1 底部操作栏).
+  if (originalPaymentDenied.value) return geoPolicyUserMessage(originalPaymentDenied.value, t.value.geoPolicy) || t.value.rewards.readDenied;
   if (originalPurchase.value) return originalPurchase.value.status === "RESUMABLE" ? purchase.value.coUnfinished : "";
   if (usePurchaseOptions.value) {
     const only = purchaseOptionsView.value.options[0];
@@ -646,6 +665,9 @@ const barNote = computed(() => {
         : trialPurchaseReasonMessage(t.value, only.reasonCode) ?? detail.value.optionUnavailable;
     }
     if (waitingForReselection.value) return "";
+    // A refused options read (R4) is a result, not a load that retries by itself.
+    const optionsAccess = trialOptions.current.access;
+    if (purchaseOptionsFailed.value && optionsAccess.status === "denied") return geoPolicyUserMessage(optionsAccess.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
     if (purchaseOptionsFailed.value) return detail.value.listFailed;
     if (purchaseOptionsView.value.status === "not-convertible") return detail.value.optionUnavailable;
     if (noBuyableDevices.value) return isGrace.value ? detail.value.noneBuyableGrace : detail.value.noneBuyable;
@@ -689,10 +711,16 @@ function claim() {
 function purchaseVisit(claimNo = displayState.value?.claimNo) {
   const binding = app.accountBindingEpoch;
   const sameClaim = () => binding === app.accountBindingEpoch && claimNo === displayState.value?.claimNo;
-  return { sameClaim, current: () => pageVisible.value && sameClaim() };
+  return { claimNo, sameClaim, current: () => pageVisible.value && sameClaim() };
 }
 
+let checkoutOrigin: ReturnType<typeof purchaseVisit> | undefined;
+defineExpose({
+  isCheckoutOriginForClaim: (claimNo: string) => checkoutOrigin?.claimNo === claimNo && checkoutOrigin.sameClaim(),
+});
+
 function checkoutHref(productNo: string, recovery?: { kind: "resume" | "refusal"; submissionNo: string }) {
+  checkoutOrigin = purchaseVisit();
   const query = new URLSearchParams({ product: productNo, source: "trial" });
   if (recovery) query.set(recovery.kind === "resume" ? "trialResume" : "trialRefusal", recovery.submissionNo);
   return `/pages/store/checkout?${query}`;
@@ -709,6 +737,7 @@ async function goCheckout() {
     if (original?.kind === "EXTERNAL") {
       const name = productDisplayName(original.device.productNo, t.value.headerTitles.storeProduct, original.device.productName);
       await resumeTrialPurchasePayment(original.paymentNo, original.claimNo, original.device.productNo, name, visit.current, {
+        canAccess: () => freeTrial.stateAccess,
         onDelivered: completion => {
           if (visit.current()) checkout.settleExternal(original.claimNo, parseTrialConvertReceipt(completion.receipt));
         },
@@ -734,7 +763,7 @@ async function goCheckout() {
     }
   } catch {
     if (!visit.current()) return;
-    if (original?.kind === "EXTERNAL") toast.warn(purchase.value.coPurchaseUnavailable);
+    if (original?.kind === "EXTERNAL" && !originalPaymentDenied.value) toast.warn(purchase.value.coPurchaseUnavailable);
     else if (!original) toast.warn(detail.value.listFailed);
   } finally {
     if (visit.sameClaim()) openingPurchase.value = false;
@@ -757,7 +786,8 @@ watch(() => hasScopedOptions.value ? trialOptions.current.invalidatedProductNo :
   if (outcome.status === "refused" && outcome.claimNo === purchaseClaim.value && outcome.productNo === invalidated) {
     const reason = outcome.refusal.reasonCode;
     const optionReason = trialOptions.current.options.find(option => option.productNo === invalidated)?.reasonCode;
-    if ((reason === optionReason || reason === "TRIAL_PRODUCT_NOT_AVAILABLE" || trialDeviceNeedsReselection(reason))
+    if ((reason === optionReason || reason === "TRIAL_PRODUCT_NOT_AVAILABLE" || trialDeviceNeedsReselection(reason)
+        || trialQualificationRefused(reason))
         && trialResults.takeAnnouncedRefusal(trialRefusalResultKey(outcome.claimNo, outcome.submissionNo))) return;
   }
   toast.warn(detail.value.deviceGone);
@@ -824,10 +854,12 @@ watch([pageVisible, displayState, () => freeTrial.confirmedLegacyConversion, () 
     if (trialResults.wasDelivered(key)) return;
     handledRefusal = outcome.submissionNo;
     const reason = outcome.refusal.reasonCode;
-    if (trialDeviceNeedsReselection(reason)) {
+    const qualificationRefused = trialQualificationRefused(reason);
+    if (trialDeviceNeedsReselection(reason) || qualificationRefused) {
       if (trialOptions.claimNo === state.claimNo) trialOptions.invalidateSelection(outcome.productNo);
-      toast.warn(detail.value.deviceGone);
+      toast.warn(qualificationRefused ? trialRefusalCopy(reason) : detail.value.deviceGone);
       trialResults.consume(key, true);
+      if (qualificationRefused) void freeTrial.refreshRemote();
       void optionsRead.refresh().catch(() => {});
     } else if (reason === "TRIAL_NOT_CONVERTIBLE") {
       toast.warn(trialRefusalCopy(reason));
@@ -842,12 +874,25 @@ watch([pageVisible, displayState, () => freeTrial.confirmedLegacyConversion, () 
     }
   }
 }, { flush: "post" });
+async function recoverTrialPermission() {
+  if (freeTrial.stateReadDenied) await freeTrial.refreshRemote(false, undefined, true);
+  if (freeTrial.eligibilityReadDenied && !claimSheet.open) await freeTrial.refreshEligibilityRemote(true);
+  const original = originalPurchase.value;
+  if (original?.kind === "EXTERNAL" && originalPaymentDenied.value)
+    await recoverOriginalPurchaseRead("TRIAL_CONVERT", original.paymentNo, purchaseVisit(original.claimNo).current);
+  return !freeTrial.stateReadDenied && !freeTrial.eligibilityReadDenied && !originalPaymentDenied.value;
+}
+watch([pageVisible, foregroundReadAllowed], ([visible, allowed], [wasVisible, wasAllowed]) => {
+  if (visible && allowed && (!wasVisible || !wasAllowed)) void recoverTrialPermission();
+});
 watch(pageVisible, (visible, _, onCleanup) => {
   if (!visible) return;
   const unregisterPresenter = trialResults.registerPresenter(result => displayState.value?.claimNo === result.claimNo);
   const unregisterRefresh = registerActivePageRefresh(async () => {
+    const stateWasDenied = freeTrial.stateReadDenied;
+    if ((stateWasDenied || freeTrial.eligibilityReadDenied || originalPaymentDenied.value) && !await recoverTrialPermission()) return;
     if (purchaseClaim.value) {
-      if (!freeTrial.lastReadFailed && !freeTrial.authorityIncomplete && !claimSheet.open) await freeTrial.refreshRemote();
+      if (!stateWasDenied && !freeTrial.lastReadFailed && !freeTrial.authorityIncomplete && !claimSheet.open) await freeTrial.refreshRemote();
       if (!purchaseConfirmation.value) await optionsRead.refresh();
     }
   }, "pages/me/trial");
@@ -856,10 +901,11 @@ watch(pageVisible, (visible, _, onCleanup) => {
 
 useAutoRecovery({
   active: () => !claimSheet.open,
-  failed: () => remoteApiEnabled && !freeTrial.authorityResultUnknown && !purchaseConfirmation.value
+  failed: () => remoteApiEnabled && !freeTrial.stateReadDenied && !freeTrial.authorityResultUnknown && !purchaseConfirmation.value
     && freeTrial.authorityStatus !== "loading"
     && (freeTrial.authorityStatus === "error" || freeTrial.authorityIncomplete),
   retry: () => freeTrial.refreshRemote(),
+  retryNotBefore: freeTrial.stateRetryNotBefore,
   repeatMs: 30_000,
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
@@ -946,7 +992,7 @@ useDialogA11y(computed(() => rulesOpen.value), ".trs-root", () => { rulesOpen.va
 .trial-earned__uvt-after { color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);white-space:nowrap; }
 .trial-earned__note { margin-top:4px;color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .trial-dim { color:var(--v5-ink-3); }
-.trial-unit-small { font-size:12px;line-height:16px; }
+.trial-unit-small { font-size:var(--ui-type-meta);line-height:var(--ui-type-meta-lh); }
 
 /* ── Payment in progress and device list ── */
 .trial-select { align-self:stretch;display:flex;flex-direction:column;gap:24px;margin:var(--ui-space-section-gap) 16px 0; }
@@ -958,32 +1004,37 @@ useDialogA11y(computed(() => rulesOpen.value), ".trs-root", () => { rulesOpen.va
 .trial-ticket__tag-icon { display:inline-block;margin-right:4px;vertical-align:-2px; }
 .trial-ticket__title { display:block;font:var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5);text-wrap:pretty; }
 .trial-ticket__subtitle { display:block;margin-top:4px;color:var(--v5-ink-3);font:400 var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
-.trial-ticket__estimate { font-size:12px;line-height:16px; }
+.trial-ticket__estimate { font-size:var(--ui-type-meta);line-height:var(--ui-type-meta-lh); }
 .trial-total { margin-top:16px;padding:14px 16px;border-radius:16px;background:var(--v5-surface-2); }
 :global([data-theme="light"] .trial-total) { background:var(--v5-bg); }
 /* No title above it (trial term without a discount): the benefit block starts the ticket. */
 .trial-ticket__body > .trial-total:first-child { margin-top:0; }
 .trial-total__breakdown { display:block;color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);font-variant-numeric:tabular-nums; }
 .trial-total__line { display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;margin-top:6px; }
-.trial-total__label { font:500 13px/18px var(--font-v5); }
-.trial-total__unit { color:var(--v5-ink-3);font-weight:500; }
-.trial-total__uvt { color:var(--v5-nex-ink);font:500 15px/20px var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
+/* Basis 0 with the content minimum: the amounts stay beside the label while their widest group fits, and fill the rest. */
+.trial-total__amounts { flex:1 1 0;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px; }
+.trial-total__usdt { display:flex;align-items:baseline;column-gap:4px;white-space:nowrap; }
+/* Field names take the auxiliary colour, values the main one (01 §1.1.1 rule 1). */
+.trial-total__label { color:var(--v5-ink-3);font:var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
+/* Unit of a 30px+ amount: max(12px, 0.4em) of the figure, 500, auxiliary colour (01 §1.2). */
+.trial-total__unit { color:var(--v5-ink-3);font:var(--ui-type-card-figure-weight) max(12px, calc(var(--ui-type-wallet-amount) * .4))/var(--ui-type-meta-lh) var(--font-v5); }
+.trial-total__uvt { color:var(--v5-nex-ink);font:var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
 .trial-rows__head { display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:16px;color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
-.trial-rows__unit { font-weight:500; }
+.trial-rows__unit { font-weight:var(--ui-type-card-figure-weight); }
 .trial-rows { display:flex;flex-direction:column;gap:10px;margin-top:8px; }
-.trial-row { display:flex;align-items:center;justify-content:space-between;gap:12px;font:400 13px/18px var(--font-v5);font-variant-numeric:tabular-nums; }
-.trial-row__label { flex:1;min-width:0;color:var(--v5-ink-3);font:400 13px/18px var(--font-v5);font-variant-numeric:tabular-nums;text-wrap:pretty; }
+.trial-row { display:flex;align-items:center;justify-content:space-between;gap:12px;font:var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5);font-variant-numeric:tabular-nums; }
+.trial-row__label { flex:1;min-width:0;color:var(--v5-ink-3);font:var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5);font-variant-numeric:tabular-nums;text-wrap:pretty; }
 .trial-row .trial-row__label { display:flex;flex-wrap:wrap;align-items:center;column-gap:6px;row-gap:2px; }
 .trial-row__claim { flex:none;font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);white-space:nowrap; }
 .trial-row__value { flex:none;white-space:nowrap; }
-.trial-ticket .trial-limit-tag { height:20px;padding:0 6px; }
 .trial-sum { display:flex;flex-direction:column;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--v5-border); }
 .trial-sum__row { display:flex;align-items:baseline;justify-content:space-between;gap:12px; }
-.trial-sum__label { font:500 13px/18px var(--font-v5); }
-.trial-sum__discount { flex:none;font:500 15px/20px var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
+.trial-sum__label { color:var(--v5-ink-3);font:var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
+.trial-sum__discount { flex:none;font:var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
 .trial-sum__price { flex:none;display:inline-flex;align-items:baseline;gap:8px;white-space:nowrap; }
-.trial-sum__strike { color:var(--v5-ink-3);font:400 13px/18px var(--font-v5);font-variant-numeric:tabular-nums;text-decoration:line-through; }
-.trial-sum__amount { font:600 24px/30px var(--font-amount);font-variant-numeric:tabular-nums;letter-spacing:-0.02em; }
+.trial-sum__strike { color:var(--v5-ink-3);font:var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5);font-variant-numeric:tabular-nums;text-decoration:line-through; }
+/* The amount to pay: page-title size like a confirm dialog's due (10.2), amount weight 500 (01 §1.2). */
+.trial-sum__amount { font:var(--ui-type-card-figure-weight) var(--ui-type-page-title)/var(--ui-type-page-title-lh) var(--font-amount);font-variant-numeric:tabular-nums;letter-spacing:-0.02em; }
 .trial-perf { position:relative;height:20px; }
 .trial-perf__notch { position:absolute;top:0;width:20px;height:20px;border-radius:50%;background:var(--v5-bg); }
 .trial-perf__notch--l { left:-10px; }
@@ -992,8 +1043,8 @@ useDialogA11y(computed(() => rulesOpen.value), ".trs-root", () => { rulesOpen.va
 .trial-credit { padding:12px 20px 20px; }
 .trial-credit__label { display:block;color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .trial-credit__row { display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:6px; }
-.trial-credit__name { flex:1;min-width:0;color:var(--v5-ink-3);font:400 12px/16px var(--font-v5); }
-.trial-credit__value { flex:none;font:500 15px/20px var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
+.trial-credit__name { flex:1;min-width:0;color:var(--v5-ink-3);font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.trial-credit__value { flex:none;font:var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap; }
 .trial-credit__note { display:block;margin-top:4px;color:var(--v5-ink-3);font:400 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .trial-credit__sep { color:var(--v5-ink-4); }
 .trial-credit__uvt { color:var(--v5-nex-ink); }

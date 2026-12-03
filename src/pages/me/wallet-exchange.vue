@@ -181,6 +181,9 @@
 import UvtCoin from "@/components/ui/uvt-coin.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import UsdtCoin from "@/components/ui/usdt-coin.vue";
+import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { platformDisplayText } from "@/lib/brand-copy";
@@ -198,7 +201,7 @@ import { dateLocale, fmt } from "@/i18n/format";
 import { businessOffsetLabel } from "@/lib/business-calendar";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { remoteAuthorityStatus } from "@/lib/remote-authority-display";
-import { toast, confirm } from "@/store/ui";
+import { toast, confirm, useUI } from "@/store/ui";
 import { useApp } from "@/store/app";
 import { postMoneyBills } from "@/lib/money-receipt";
 import { createExchangePendingMutationStore, executeExchangeSwap, recoverExchangeSwap, ExchangeRejectedError, ExchangeOutcomeUnknownError, type ExchangeSwapIntent } from "@/lib/exchange-pending-mutation";
@@ -210,7 +213,7 @@ import { canonicalExchangeAmount, sanitizeExchangeAmountInput } from "@/lib/exch
 import { resolveWithdrawalUseMax } from "@/lib/withdrawal-use-max";
 import { createRemoteAuthorityCoordinator } from "@/lib/remote-authority-coordinator";
 import { refreshWalletAfterCommittedExchange } from "@/lib/remote-commerce-refresh";
-import { exchangeApi, remoteApiEnabled } from "@/api/runtime";
+import { apiClient, exchangeApi, remoteApiEnabled } from "@/api/runtime";
 import type { ExchangeOrder, ExchangeSnapshot } from "@/api/exchange-api";
 import { useExchange, type SwapEvent } from "@/store/exchange";
 import { useExchangeV3, USER_DAILY_CAP_USD, dailyUserPctUsed } from "@/store/exchange-v3";
@@ -222,6 +225,9 @@ const app = useApp();
 const exchange = useExchange();
 const v3 = useExchangeV3();
 const remoteState = ref<ExchangeSnapshot | null>(null);
+const exchangeReadDenial = ref<unknown>(null);
+const exchangeConfirmationOwner = "wallet-exchange";
+const exchangeRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/exchange?pageNum=1&pageSize=20") ?? 0;
 const remoteError = ref<string | null>(null);
 const remoteSnapshotReceivedAt = ref(0);
 const remoteSnapshotNeedsRefresh = ref(false);
@@ -239,6 +245,7 @@ const exchangeAuthorityStatus = computed(() => {
 });
 const exchangeSnapshotCurrent = computed(() => exchangeAuthorityStatus.value === "ready");
 const exchangeAuthorityHint = computed(() => {
+  if (exchangeReadDenial.value) return geoPolicyUserMessage(exchangeReadDenial.value, t.value.geoPolicy) ?? t.value.rewards.readDenied;
   if (exchangeAuthorityStatus.value === "stale") return t.value.exchange.staleSnapshot;
   if (exchangeAuthorityStatus.value === "loading") return t.value.wallet.loadingTransactions;
   if (exchangeAuthorityStatus.value === "unavailable") return t.value.exchange.remoteUnavailableClosed;
@@ -260,6 +267,7 @@ const historyLoadingMore = ref(false);
 const remoteAuthority = createRemoteAuthorityCoordinator();
 let exchangeMounted = true;
 let exchangePageEpoch = 0;
+let releaseExchangePull = () => {};
 
 function captureExchangeScope() {
   return { ...captureAccountScope(), pageEpoch: exchangePageEpoch };
@@ -287,6 +295,7 @@ function refreshExchangeScope() {
   invalidateRemoteReads();
   commitRemoteSnapshot(null);
   remoteError.value = null;
+  exchangeReadDenial.value = null;
   remoteSnapshotReceivedAt.value = 0;
   pendingExchangeRevision.value += 1;
   if (exchangeMounted && remoteApiEnabled) void syncRemoteState().catch(() => {});
@@ -297,6 +306,7 @@ const unsubscribeExchangeRuntime = subscribeRuntimeRevision(refreshExchangeScope
 let remoteReadGeneration = 0;
 let remoteSnapshotVersion = 0;
 const remoteFirstPagePending = ref(false);
+let remoteFirstPageRead: Promise<boolean> | null = null;
 function commitRemoteSnapshot(snapshot: ExchangeSnapshot | null) {
   remoteSnapshotVersion += 1;
   remoteState.value = snapshot;
@@ -306,6 +316,7 @@ function invalidateRemoteReads() {
   remoteReadGeneration += 1;
   remoteSnapshotVersion += 1;
   historyLoadingMore.value = false;
+  remoteFirstPageRead = null;
   remoteFirstPagePending.value = false;
 }
 function beginRemoteMutation(accountKey: string) {
@@ -313,21 +324,33 @@ function beginRemoteMutation(accountKey: string) {
   return remoteAuthority.beginMutation(accountKey);
 }
 
-async function syncRemoteState(
+function syncRemoteState(
   scope = captureExchangeScope(),
   runScope = captureRuntimeRevision(),
+  reauthorize = false,
 ): Promise<boolean> {
-  if (!remoteApiEnabled) return true;
-  if (!remoteScopeCurrent(scope, runScope)) return false;
-  if (remoteFirstPagePending.value) return false;
+  if (!remoteApiEnabled) return Promise.resolve(true);
+  if (!remoteScopeCurrent(scope, runScope) || !foregroundReadAllowed() || Date.now() < exchangeRetryNotBefore()
+    || exchangeReadDenial.value && !reauthorize) return Promise.resolve(false);
+  if (remoteFirstPageRead) return remoteFirstPageRead;
   const readGeneration = ++remoteReadGeneration;
   const snapshotVersion = remoteSnapshotVersion;
-  historyLoadingMore.value = false;
-  remoteFirstPagePending.value = true;
   const current = () => remoteScopeCurrent(scope, runScope)
     && readGeneration === remoteReadGeneration && snapshotVersion === remoteSnapshotVersion;
+  const read = readRemoteFirstPage(scope.accountKey, current).finally(() => {
+    if (remoteFirstPageRead !== read) return;
+    remoteFirstPageRead = null;
+    remoteFirstPagePending.value = false;
+  });
+  remoteFirstPageRead = read;
+  remoteFirstPagePending.value = true;
+  historyLoadingMore.value = false;
+  return read;
+}
+
+async function readRemoteFirstPage(accountKey: string, current: () => boolean): Promise<boolean> {
   try {
-    const snapshot = await remoteAuthority.guardedRead(scope.accountKey, () => exchangeApi.fetchState(1, 20));
+    const snapshot = await remoteAuthority.guardedRead(accountKey, () => exchangeApi.fetchState(1, 20));
     if (!snapshot) return false;
     if (!current()) return false;
     if (snapshot.ordersPage.pageNum !== 1
@@ -336,21 +359,29 @@ async function syncRemoteState(
       throw new Error("EXCHANGE_HISTORY_PAGINATION_INVALID");
     }
     commitRemoteSnapshot(snapshot);
+    exchangeReadDenial.value = null;
     remoteError.value = null;
     remoteSnapshotReceivedAt.value = Date.now();
     return true;
-  } catch {
+  } catch (cause) {
     if (!current()) return false;
+    if (isReadAuthorizationDenial(cause)) withdrawExchangeDisplay(cause);
     // Retain the last accepted snapshot for display while the read recovers.
     remoteError.value = "G2_REMOTE_AUTHORITY_UNAVAILABLE";
-    throw new Error(remoteError.value);
-  } finally {
-    if (readGeneration === remoteReadGeneration) remoteFirstPagePending.value = false;
+    throw cause;
   }
 }
 
+function withdrawExchangeDisplay(cause: unknown) {
+  exchangeReadDenial.value = cause;
+  useUI().clearConfirmsBy(exchangeConfirmationOwner);
+  remoteError.value = "G2_REMOTE_AUTHORITY_UNAVAILABLE";
+  commitRemoteSnapshot(null);
+  remoteSnapshotReceivedAt.value = 0;
+}
+
 const canLoadMoreHistory = computed(() => remoteApiEnabled
-  && exchangeSnapshotCurrent.value
+  && !exchangeReadDenial.value
   && !remoteFirstPagePending.value
   && !!remoteState.value
   && remoteState.value.orders.length < remoteState.value.ordersPage.total);
@@ -367,6 +398,9 @@ async function loadMoreHistory() {
     && remoteState.value === baseline;
   const nextPage = baseline.ordersPage.pageNum + 1;
   const snapshotId = baseline.ordersPage.snapshotId;
+  const pagePath = `/api/exchange?pageNum=${nextPage}&pageSize=${baseline.ordersPage.pageSize}`
+    + (snapshotId ? `&snapshotId=${encodeURIComponent(snapshotId)}` : "");
+  if (Date.now() < (apiClient.readCooldownUntil?.(pagePath) ?? 0)) { toast.error(t.value.ui.loadMoreFailed); return; }
   historyLoadingMore.value = true;
   try {
     const next = await remoteAuthority.guardedRead(scope.accountKey,
@@ -384,10 +418,15 @@ async function loadMoreHistory() {
       throw new Error("EXCHANGE_HISTORY_DUPLICATE");
     }
     if (merged.length > next.ordersPage.total) throw new Error("EXCHANGE_HISTORY_PAGINATION_INVALID");
-    commitRemoteSnapshot({ ...next, orders: merged });
-    remoteSnapshotReceivedAt.value = Date.now();
-  } catch {
-    if (current()) toast.error(t.value.exchange.remoteUnavailableToast);
+    if (remoteError.value) remoteState.value = { ...baseline, orders: merged, ordersPage: next.ordersPage };
+    else {
+      commitRemoteSnapshot({ ...next, orders: merged });
+      remoteSnapshotReceivedAt.value = Date.now();
+    }
+  } catch (cause) {
+    if (!current()) return;
+    if (isReadAuthorizationDenial(cause)) withdrawExchangeDisplay(cause);
+    else toast.error(t.value.ui.loadMoreFailed);
   } finally {
     if (readGeneration === remoteReadGeneration) historyLoadingMore.value = false;
   }
@@ -395,7 +434,7 @@ async function loadMoreHistory() {
 
 async function cancelRemoteOrder(exchangeNo: string): Promise<"cancelled" | "unknown" | "stale" | "not-cancellable"> {
   await pendingRecoveryRead?.catch(() => {});
-  if (!remoteApiEnabled) return "unknown";
+  if (!remoteApiEnabled || exchangeReadDenial.value) return "unknown";
   const scope = captureExchangeScope();
   const runScope = captureRuntimeRevision();
   if (!remoteScopeCurrent(scope, runScope) || !exchangeSnapshotCurrent.value) return "stale";
@@ -411,6 +450,7 @@ async function cancelRemoteOrder(exchangeNo: string): Promise<"cancelled" | "unk
     const snapshot = await exchangeApi.cancel(exchangeNo, key);
     if (!isCurrentExchangeCancelScope(scope, captureExchangeScope()) || !remoteScopeCurrent(scope, runScope)) return "stale";
     commitRemoteSnapshot(snapshot);
+    exchangeReadDenial.value = null;
     remoteError.value = null;
     remoteSnapshotReceivedAt.value = Date.now();
     const updated = snapshot.orders.find((order) => order.exchangeNo === exchangeNo);
@@ -518,7 +558,9 @@ onShow(() => {
     const scope = captureExchangeScope();
     const runScope = captureRuntimeRevision();
     // The inline authority state owns read failures and its refresh action.
-    void syncRemoteState(scope, runScope).catch(() => undefined);
+    releaseExchangePull();
+    releaseExchangePull = registerActivePageRefresh(() => reloadExchange(), "pages/me/wallet-exchange");
+    void syncRemoteState(scope, runScope, true).catch(() => undefined);
     return;
   }
   // Explicit mock mode only: local counters and local wallet receipts are never remote success.
@@ -545,6 +587,7 @@ onShow(() => {
   }, 500);
 });
 onHide(() => {
+  releaseExchangePull();
   exchangeMounted = false;
   exchangePageEpoch += 1;
   pendingRecoveryGeneration += 1;
@@ -557,6 +600,7 @@ onHide(() => {
   agoTimer = null;
 });
 onUnmounted(() => {
+  releaseExchangePull();
   exchangeMounted = false;
   exchangePageEpoch += 1;
   pendingRecoveryGeneration += 1;
@@ -568,7 +612,7 @@ onUnmounted(() => {
 
 function recoverPendingExchange(): Promise<void> {
   if (pendingRecoveryRead) return pendingRecoveryRead;
-  if (!remoteApiEnabled || !exchangeMounted || submitting.value || cancellingOrderNo.value) return Promise.resolve();
+  if (!remoteApiEnabled || exchangeReadDenial.value || !exchangeMounted || submitting.value || cancellingOrderNo.value) return Promise.resolve();
   const scope = captureExchangeScope(), runScope = captureRuntimeRevision();
   if (!remoteScopeCurrent(scope, runScope)) return Promise.resolve();
   const leases = pendingExchangeMutations.list(scope.accountKey);
@@ -707,9 +751,16 @@ function flip() {
   input.value = "";
 }
 
+async function reloadExchange() {
+  if (!(await syncRemoteState(undefined, undefined, true))) throw new Error("EXCHANGE_READ_NOT_CONFIRMED");
+}
+watch(foregroundReadAllowed, (allowed, previous) => {
+  if (allowed && !previous && exchangeMounted && exchangeReadDenial.value) void reloadExchange().catch(() => {});
+});
 useAutoRecovery({
-  failed: () => remoteApiEnabled && remoteError.value !== null && !remoteFirstPagePending.value && !historyLoadingMore.value,
+  failed: () => remoteApiEnabled && !exchangeReadDenial.value && remoteError.value !== null && !remoteFirstPagePending.value && !historyLoadingMore.value,
   retry: () => syncRemoteState(),
+  retryNotBefore: exchangeRetryNotBefore,
 });
 function goHowItWorks() {
   navTo("/pages/me/wallet-exchange-how");
@@ -796,6 +847,7 @@ async function handleConfirm() {
   try {
     if (remoteApiEnabled) {
       const ok = await confirm({
+        owner: exchangeConfirmationOwner,
         title: t.value.exchange.confirm,
         message: `${platformDisplayText(snap.fromSym)} ${amtLabel(snap.fromAmount)} → ${t.value.exchange.netReceive}: ${platformDisplayText(snap.toSym)} ${amtLabel(snap.toAmount)}\n${t.value.exchange.exchangeFee}: ${amtLabel(snap.feeUsdt)} USDT\n${t.value.exchange.quoteEstimate}`,
         icon: "info",

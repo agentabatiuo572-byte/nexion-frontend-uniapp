@@ -40,7 +40,7 @@ export const productCatalogState = reactive<{
   revision: null,
 });
 
-let refreshInFlight: { locale: ServerLanguage; promise: Promise<boolean>; keepReady: boolean } | null = null;
+let refreshInFlight: { locale: ServerLanguage; promise: Promise<boolean> } | null = null;
 let catalogEpoch = 0;
 
 let retryAt = 0;
@@ -48,9 +48,10 @@ let publishedCatalogSignature: string | null = null;
 let publishedCatalogLocale: ServerLanguage | null = null;
 const languageReadFailed = shallowRef(false);
 export const productCatalogLanguageReadFailed = shallowReadonly(languageReadFailed);
+const retryableCatalogRead = shallowRef(false);
+export const productCatalogReadRetryable = shallowReadonly(retryableCatalogRead);
 export const productCatalogRetryAt = () => retryAt;
-// Display only. Purchase authority remains productCatalogState + a fresh
-// eligibility response; a failed read still clears the compatibility catalog.
+// Confirmed display can survive temporary reads. Checkout still requires a fresh read.
 const presentation = shallowRef<ProductCatalogSnapshot | null>(null);
 export const productCatalogPresentation = shallowReadonly(presentation);
 
@@ -79,6 +80,7 @@ subscribeRuntimeRevision((scope: RuntimeRevisionScope) => {
   publishedCatalogSignature = null;
   publishedCatalogLocale = null;
   languageReadFailed.value = false;
+  retryableCatalogRead.value = false;
   invalidateTabSnapshots(["representativeCatalogYield", "commission", "network", "rank", "referral"]);
   displayProof.value = null;
 
@@ -118,6 +120,7 @@ export function prepareProductCatalog(): void {
   publishedCatalogSignature = null;
   publishedCatalogLocale = null;
   languageReadFailed.value = false;
+  retryableCatalogRead.value = false;
 
   retryAt = 0;
   refreshInFlight = null;
@@ -180,8 +183,7 @@ function readProductCatalog(force: boolean, languageOnly: boolean): Promise<bool
   }
   const alreadyReady = productCatalogState.status === "ready";
   if (!force && alreadyReady && publishedCatalogLocale === locale && !languageReadFailed.value) return Promise.resolve(true);
-  const keepReady = alreadyReady && (languageOnly || pending?.keepReady === true
-    || publishedCatalogLocale !== locale || languageReadFailed.value);
+  const keepReady = alreadyReady;
 
   // A visible-page refresh is a newer observation, not merely another caller
   // waiting for an older request. Advance the epoch so its late success/failure
@@ -228,6 +230,7 @@ function readProductCatalog(force: boolean, languageOnly: boolean): Promise<bool
       if (!current()) return false;
       publishedCatalogLocale = locale;
       languageReadFailed.value = false;
+      retryableCatalogRead.value = false;
       productCatalogState.status = "ready";
       if (!current()) return false;
 
@@ -251,6 +254,7 @@ function readProductCatalog(force: boolean, languageOnly: boolean): Promise<bool
     .catch((error: unknown) => {
       if (!current()) return false;
       const transient = transientCatalogRead(error);
+      retryableCatalogRead.value = transient;
       if (transient && error instanceof ApiError && error.kind === "http" && error.status === 429) retryAt = Date.now() + (error.retryAfterMs ?? 30_000);
       if (keepReady && transient) {
         languageReadFailed.value = true;
@@ -286,6 +290,6 @@ function readProductCatalog(force: boolean, languageOnly: boolean): Promise<bool
       if (refreshInFlight?.promise === request) refreshInFlight = null;
     });
   rememberPassiveTabRead("product-catalog", request, [requestBinding, locale]);
-  refreshInFlight = { locale, promise: request, keepReady };
+  refreshInFlight = { locale, promise: request };
   return request;
 }

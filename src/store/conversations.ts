@@ -9,7 +9,8 @@ import { conversationPeerKey, groupConversationThreads, type ConversationThread 
 import type { ConversationUserClear } from '@/api/conversation-management';
 import { remoteApiEnabled } from "@/api/runtime";
 import { ApiError, asApiError } from "@/api/errors";
-import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
 import { awaitMessageOutcome, isConversationDeliveryAmbiguous, isConversationPeerChanged, isConversationUserClearRejected, MESSAGE_ACK_TIMEOUT_MS, MESSAGE_READBACK_TIMEOUT_MS, SupportReplyRejected } from '@/lib/conversation-delivery-policy';
 import { isSupportAttachmentNotReady, type ConversationDismissal, type CurrentAdvisor, type SupportCommandResult } from "@/api/support-api";
 import type { Conversation, ConversationCategoryAvailability, ConversationType } from "@/domain/support";
@@ -19,7 +20,7 @@ import { maintainRemoteSession } from "@/auth/remote-session-maintenance";
 import { useConfig } from "@/store/config";
 import { passiveTabReadScope } from "@/lib/passive-tab-read";
 import { protectedReadReady } from "@/lib/protected-read-ready";
-import { captureRuntimeRevision } from "@/api/order-api";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import {
   HUMAN_OUTBOX_PREFIX, LEGACY_PENDING_PREFIX, HUMAN_SEND_PREFIX, HUMAN_MIGRATION_PREFIX, HUMAN_PENDING_TTL_MS,
   humanMigrationKey, humanOutboxKey, humanOutboxStorage, humanSendSlot, humanSendStorageKey, readHumanMigration,
@@ -43,6 +44,7 @@ type SnapshotScope = { accountKey: string; epoch: number; runId: string };
 type AccountScope = Pick<SnapshotScope, "accountKey" | "epoch">;
 export type CategoryRefreshOutcome = "applied" | "stale" | "failed";
 export type CategoryAvailabilityStatus = "loading" | "ready" | "failed";
+type ReadDenial = GeoPolicyErrorKind | "unknown" | null;
 export type HumanComposer = {
   text: string;
   imageDraft: { filePath: string; clientUploadId: string; key: string; state: "uploading" | "ready" | "failed"; attachmentId?: string; error?: "tooLarge" | "unsupported" | "uploadFailed" | "expired"; replaceOnly?: boolean } | null;
@@ -60,7 +62,7 @@ export const useConversations = defineStore("conversations", () => {
   const dismissalAvailable = ref(false);
   const deletionAvailable = ref(false), deletingIds = ref<Record<string, boolean>>({});
   const clearedThrough = new Map<string, number>();
-  const humanThreads = computed(() => groupConversationThreads(conversations.value)
+  const humanThreads = computed(() => inboxDenial.value ? [] : groupConversationThreads(conversations.value)
     .filter(thread => thread.conversationIds.some(id => visibleInInbox(get(id)!))));
   function getThread(id: string): ConversationThread | undefined {
     return groupConversationThreads(conversations.value).find(thread => thread.conversationIds.includes(id));
@@ -83,7 +85,7 @@ export const useConversations = defineStore("conversations", () => {
     return getThread(id);
   }
   async function deleteConversation(id: string): Promise<void> {
-    if (!deletionAvailable.value) throw new Error('SUPPORT_HISTORY_DELETION_UNAVAILABLE');
+    if (!deletionAvailable.value || inboxDenial.value || managementDenial.value) throw new Error('SUPPORT_HISTORY_DELETION_UNAVAILABLE');
     const thread = getThread(id);
     if (!thread || deletingIds.value[id]) return;
     const account = { accountKey: accountKeyValue, epoch: accountEpoch };
@@ -158,7 +160,7 @@ export const useConversations = defineStore("conversations", () => {
   }
   async function dismissConversation(id: string): Promise<void> {
     const conversation = get(id);
-    if (!conversation || dismissingIds.value[id]) return;
+    if (!conversation || !dismissalAvailable.value || inboxDenial.value || dismissingIds.value[id]) return;
     const throughMessageId = latestPublicMessageId(conversation);
     if (!throughMessageId) throw new Error("SUPPORT_DISMISSAL_BOUNDARY_INVALID");
     const scope = snapshotScope();
@@ -174,6 +176,22 @@ export const useConversations = defineStore("conversations", () => {
   const loading = ref(false);
   const mutating = ref(false);
   const error = ref<string | null>(null);
+  const inboxDenial = ref<ReadDenial>(null);
+  const managementDenial = ref<ReadDenial>(null);
+  const inboxRetryable = ref(false);
+  let inboxRetryAt = 0;
+  const inboxRetryNotBefore = () => inboxRetryAt;
+  const categoryDenial = ref<ReadDenial>(null);
+  const categoryHasSnapshot = ref(false);
+  const categoryRetryable = ref(false);
+  const categoryRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/app/support/conversation-categories") ?? 0;
+  const advisorRetryable = ref(false);
+  const advisorRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/app/support/advisor") ?? 0;
+  const detailDenials = ref<Record<string, Exclude<ReadDenial, null>>>({});
+  const detailFailed = ref<Record<string, boolean>>({});
+  const detailRetryAt = new Map<string, number>();
+  const detailRetryNotBefore = (id: string) => detailRetryAt.get(id) ?? 0;
+  const deniedInboxReads = new Map<string, Promise<Conversation>>();
   const typingIds = ref<Record<string, boolean>>({});
   const onlineIds = ref<Record<string, boolean>>({});
   const realtimeReady = ref(false);
@@ -514,6 +532,12 @@ export const useConversations = defineStore("conversations", () => {
   let realtime: ConversationRealtime | null = null;
   let watchedId: string | null = null;
   let typingExpiry: ReturnType<typeof setTimeout> | undefined;
+  async function readWatchedDetail(id: string | null, active: () => boolean): Promise<void> {
+    const current = () => active() && foregroundReadAllowed() && watchedId === id;
+    if (!id || !current() || detailDenials.value[id] || Date.now() < detailRetryNotBefore(id)) return;
+    await open(id, current);
+  }
+
   function startRealtime() {
     if (realtime || !remoteApiEnabled || !accountKeyValue.startsWith("user:")) return;
     const session = sessionVault.read();
@@ -523,7 +547,13 @@ export const useConversations = defineStore("conversations", () => {
     instance = new ConversationRealtime({
       url: `${apiRuntimeConfig.baseUrl.replace(/^http/, "ws").replace(/\/$/, "")}/ws/conversations`,
       ticket: signal => apiClient.request({ method: "POST", path: "/api/app/support/realtime-ticket", signal }), socket: createUniRealtimeSocket,
-      reconcile: async signal => { const active = () => current() && !signal.aborted; if (!active()) return; await refresh(active, true); if (active() && watchedId) { const id=watchedId; await open(id,()=>active()&&watchedId===id); } },
+      reconcile: async signal => {
+        const active = () => current() && !signal.aborted;
+        // A queued reconciliation also yields if the preceding inbox read enters recovery.
+        const canRefreshInbox = () => active() && !inboxRetryable.value;
+        if (canRefreshInbox()) await refresh(canRefreshInbox, true);
+        await readWatchedDetail(watchedId, active);
+      },
       state: (ready, _terminal, unavailable) => { if (current()) { realtimeReady.value = ready; realtimeFallback.value = unavailable; } },
       presence: value => { if (!current()) return; clearTimeout(typingExpiry); if (!value) { typingIds.value={}; onlineIds.value={}; return; } onlineIds.value[value.conversationNo]=value.online; typingIds.value[value.conversationNo]=value.typing; typingExpiry=setTimeout(()=>{if(current())typingIds.value[value.conversationNo]=false;},value.expiresIn??5000); },
       authRejected: () => { if (current()) maintainRemoteSession(true); },
@@ -536,9 +566,11 @@ export const useConversations = defineStore("conversations", () => {
         stopRealtime();
         unreadAvailable.value = false;
         scopeInvalidated.value += 1;
+        const invalidation = scopeInvalidated.value;
         startRealtime();
         if (watched) watchRealtime(watched);
-        void Promise.allSettled([refreshAdvisor(), refreshCategories(), refresh().then(() => watched ? open(watched) : undefined)]);
+        const active = () => epoch === accountEpoch && invalidation === scopeInvalidated.value;
+        void Promise.allSettled([refreshAdvisor(), refreshCategories(), refresh().then(() => readWatchedDetail(watched, active))]);
       },
     });
     realtime=instance; setAppConversationRealtime(instance); instance.watch(watchedId); instance.start();
@@ -556,16 +588,23 @@ export const useConversations = defineStore("conversations", () => {
   }
 
   async function refreshAdvisor(): Promise<void> {
-    if (!remoteApiEnabled || !readReady()) return;
+    if (!remoteApiEnabled || !readReady() || advisorLoading.value || Date.now() < advisorRetryNotBefore()) return;
     const scope = { accountKey: accountKeyValue, epoch: accountEpoch };
     const requestGeneration = ++advisorRequestGeneration;
     advisorLoading.value = true;
-    advisorError.value = false;
     try {
       const result = await supportApi.advisor();
-      if (accountScopeIsCurrent(scope) && requestGeneration === advisorRequestGeneration) advisor.value = result;
-    } catch {
-      if (accountScopeIsCurrent(scope) && requestGeneration === advisorRequestGeneration) { advisor.value = null; advisorError.value = true; }
+      if (accountScopeIsCurrent(scope) && requestGeneration === advisorRequestGeneration) {
+        advisor.value = result;
+        advisorError.value = false;
+        advisorRetryable.value = false;
+      }
+    } catch (cause) {
+      if (accountScopeIsCurrent(scope) && requestGeneration === advisorRequestGeneration) {
+        advisorRetryable.value = isTransientReadFailure(cause);
+        if (!advisorRetryable.value) advisor.value = null;
+        advisorError.value = true;
+      }
     } finally {
       if (accountScopeIsCurrent(scope) && requestGeneration === advisorRequestGeneration) advisorLoading.value = false;
     }
@@ -830,6 +869,7 @@ export const useConversations = defineStore("conversations", () => {
   }
 
   function replace(conversation: Conversation) {
+    if (detailDenials.value[conversation.id]) return;
     if (conversation.userClearedThroughMessageId !== undefined) applyUserClear({ scope: 'USER_VIEW', userScopeCleared: true,
       peerKey: conversationPeerKey(conversation), throughMessageId: conversation.userClearedThroughMessageId, conversationNos: [conversation.id] });
     const visible = userVisibleSnapshot(conversation);
@@ -860,82 +900,93 @@ export const useConversations = defineStore("conversations", () => {
   function mergeConversations(items: Conversation[]) { for (const conversation of items) replace(conversation); }
 
   function inboxReadAuthority() {
-    return JSON.stringify([scopeInvalidated.value, passiveTabReadScope(false, false), captureRuntimeRevision().epoch]);
+    return JSON.stringify([scopeInvalidated.value, passiveTabReadScope(false, false)]);
   }
 
-  async function readInbox(current: () => boolean, currentAuthority: () => boolean) {
-    function track<T>(request: Promise<T> | T) {
-      return Promise.resolve(request).catch(cause => {
-        // A failed sibling request must not hide a later loss of read authority.
-        if (isReadAuthorizationDenial(cause) ? currentAuthority() : current() && !isTransientReadFailure(cause)) {
-          unreadAvailable.value = false;
-        }
-        throw cause;
-      });
+  async function readInbox(currentAuthority: () => boolean, recoverDenied = false) {
+    const management = managementDenial.value && !recoverDenied ? undefined : supportApi.conversationManagement?.();
+    const [page, dismissals, capability] = await Promise.allSettled([
+      supportApi.conversations(), supportApi.conversationDismissals(), management,
+    ] as const);
+    if (!currentAuthority()) return null;
+    inboxRetryAt = Math.max(0, ...[page, dismissals, capability].map(result =>
+      result.status === "rejected" ? readRateLimitDeadline(result.reason) : 0));
+    if (capability.status === "rejected") {
+      deletionAvailable.value = false;
+      managementUnavailable.value = true;
+      if (isReadAuthorizationDenial(capability.reason)) managementDenial.value = geoPolicyErrorKind(capability.reason) ?? "unknown";
+    } else if (capability.value !== undefined) {
+      managementDenial.value = null;
+      managementUnavailable.value = false;
     }
-    const management = supportApi.conversationManagement?.().catch((cause: unknown) => {
-      if (isReadAuthorizationDenial(cause) || (!isTransientReadFailure(cause)
-        && !(cause instanceof ApiError && cause.kind === "protocol"))) throw cause;
-      // The cursor list already enforces server-side history visibility.
-      return null;
-    });
-    const reads = [
-      track(supportApi.conversations()),
-      track(supportApi.conversationDismissals()),
-      track(management),
-    ] as const;
-    // Keep realtime reconciliation active until both visibility and list reads have settled.
-    await Promise.allSettled(reads);
-    return Promise.all(reads);
+    if (page.status === "rejected" || dismissals.status === "rejected") {
+      const failures = [page, dismissals].flatMap(result => result.status === "rejected" ? [result.reason] : []);
+      throw failures.find(isReadAuthorizationDenial) ?? failures[0];
+    }
+    const retryManagement = capability.status === "rejected" && isTransientReadFailure(capability.reason);
+    return { page: page.value, dismissals: dismissals.value, capability: capability.status === "fulfilled" ? capability.value : undefined, retryManagement };
   }
 
-  function applyInbox([page, dismissals, capability]: Awaited<ReturnType<typeof readInbox>>) {
+  function applyInbox({ page, dismissals, capability, retryManagement }: NonNullable<Awaited<ReturnType<typeof readInbox>>>) {
     for (const marker of capability?.clearedPeers ?? []) applyUserClear(marker);
     mergeConversations(page.items); mergeDismissals(dismissals);
     deletionAvailable.value = capability?.clearUserHistory === true;
     // Rows kept for open threads may be absent from the authoritative cursor list.
     unreadConversationIds.value = new Set(page.items.map(row => row.id));
-    managementUnavailable.value = capability === null;
+    inboxDenial.value = null;
+    inboxRetryable.value = retryManagement;
+    error.value = null;
     unreadAvailable.value = !humanWritesBlocked;
   }
 
-  function refresh(active:()=>boolean=()=>true, fresh = false): Promise<void> {
-    if (!readReady()) return Promise.resolve();
-    const owner = JSON.stringify([accountKeyValue, accountEpoch, scopeInvalidated.value, passiveTabReadScope(), captureRuntimeRevision().epoch]);
+  function rejectInboxRead(cause: unknown) {
+    if (isReadAuthorizationDenial(cause)) {
+      inboxDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
+      unreadConversationIds.value = null;
+      dismissedThrough.value = {};
+      dismissalAvailable.value = false;
+    }
+    inboxRetryable.value = !inboxDenial.value && isTransientReadFailure(cause);
+    if (!inboxRetryable.value) unreadAvailable.value = false;
+    error.value = cause instanceof Error ? cause.message : "SUPPORT_CONVERSATIONS_LOAD_FAILED";
+  }
+
+  function refresh(active:()=>boolean=()=>true, fresh = false, recoverDenied = false): Promise<void> {
+    if (!readReady() || (inboxDenial.value && !recoverDenied) || Date.now() < inboxRetryAt) return Promise.resolve();
+    const readOwner = () => JSON.stringify([accountKeyValue, accountEpoch, scopeInvalidated.value, passiveTabReadScope()]);
+    const owner = readOwner();
     const previous = listPending?.owner === owner ? listPending : null;
     if (previous && (!fresh || !previous.dispatched)) {
       previous.active.push(active);
       return previous.promise;
     }
     const readers = [active];
-    const current = () => owner === JSON.stringify([accountKeyValue, accountEpoch, scopeInvalidated.value, passiveTabReadScope(), captureRuntimeRevision().epoch])
-      && readers.some(isActive => isActive());
+    const current = () => owner === readOwner() && readers.some(isActive => isActive());
     const epoch = accountEpoch;
     const promise = Promise.resolve().then(async () => {
       // An event cannot be reconciled by a GET issued before that event.
       // Queued readers share the next read even if the preceding read failed.
       if (previous) await Promise.allSettled([previous.promise]);
-      if (!current()) return;
+      if (!current() || (inboxDenial.value && !recoverDenied) || Date.now() < inboxRetryAt) return;
       const requestGeneration = ++listRequestGeneration;
       loading.value = true;
-      error.value = null;
       try {
         await preparePendingRun();
         const scope = snapshotScope();
         if (scope.epoch !== epoch || requestGeneration !== listRequestGeneration || !current()) return;
-        await reconcilePending();
+        if (!inboxDenial.value) await reconcilePending();
         if (!snapshotIsCurrent(scope) || requestGeneration !== listRequestGeneration || !current()) return;
         deletionAvailable.value = false;
+        dismissalAvailable.value = false;
         pending.dispatched = true;
         const authority = inboxReadAuthority();
         const latest = () => snapshotIsCurrent(scope) && requestGeneration === listRequestGeneration;
         const canApply = () => latest() && current();
-        const inbox = await readInbox(canApply, () => latest() && authority === inboxReadAuthority());
-        if (canApply()) applyInbox(inbox);
+        const inbox = await readInbox(() => latest() && authority === inboxReadAuthority(), recoverDenied);
+        if (inbox && canApply()) applyInbox(inbox);
       } catch (cause) {
         if (epoch === accountEpoch && requestGeneration === listRequestGeneration && current()) {
-          if (!isTransientReadFailure(cause)) unreadAvailable.value = false;
-          error.value = cause instanceof Error ? cause.message : "SUPPORT_CONVERSATIONS_LOAD_FAILED";
+          rejectInboxRead(cause);
         }
         throw cause;
       } finally {
@@ -947,9 +998,9 @@ export const useConversations = defineStore("conversations", () => {
     return promise;
   }
 
-  async function refreshCategories(active: () => boolean = () => true): Promise<CategoryRefreshOutcome> {
+  async function refreshCategories(active: () => boolean = () => true, recoverDenied = false): Promise<CategoryRefreshOutcome> {
     if (!remoteApiEnabled) return "applied";
-    if (!readReady()) return "stale";
+    if (!readReady() || (categoryDenial.value && !recoverDenied) || Date.now() < categoryRetryNotBefore()) return "stale";
     const account = { epoch: accountEpoch, accountKey: accountKeyValue };
     const requestGeneration = ++categoryRequestGeneration;
     categoryLoading.value = true;
@@ -958,10 +1009,19 @@ export const useConversations = defineStore("conversations", () => {
       if (!accountScopeIsCurrent(account) || requestGeneration !== categoryRequestGeneration || !active()) return "stale";
       categoryAvailability.value = next;
       categoryAvailabilityStatus.value = "ready";
+      categoryHasSnapshot.value = true;
+      categoryRetryable.value = false;
+      categoryDenial.value = null;
       return "applied";
-    } catch {
+    } catch (cause) {
       if (!accountScopeIsCurrent(account) || requestGeneration !== categoryRequestGeneration || !active()) return "stale";
       categoryAvailabilityStatus.value = "failed";
+      if (isReadAuthorizationDenial(cause)) {
+        categoryDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
+        categoryAvailability.value = { advisor: false, support: false, ai: false };
+        categoryHasSnapshot.value = false;
+      }
+      categoryRetryable.value = !categoryDenial.value && isTransientReadFailure(cause);
       return "failed";
     } finally {
       if (accountScopeIsCurrent(account) && requestGeneration === categoryRequestGeneration) categoryLoading.value = false;
@@ -969,7 +1029,7 @@ export const useConversations = defineStore("conversations", () => {
   }
 
   function categoryEnabled(type: ConversationType): boolean {
-    return categoryAvailabilityStatus.value === "ready" && categoryAvailability.value[type === "support" ? "advisor" : type] === true;
+    return !categoryLoading.value && categoryAvailabilityStatus.value === "ready" && categoryAvailability.value[type === "support" ? "advisor" : type] === true;
   }
 
   /** Older pages prepend immutable messages; their write state describes the current assignment. */
@@ -984,9 +1044,11 @@ export const useConversations = defineStore("conversations", () => {
   }
 
   function byType(type: ConversationType): Conversation[] {
+    if (inboxDenial.value) return [];
     return conversations.value.filter((row) => row.type === type && visibleInInbox(row)).sort((a, b) => b.lastTs - a.lastTs);
   }
   function unreadByType(type: ConversationType): number {
+    if (inboxDenial.value) return 0;
     const included = unreadConversationIds.value;
     return conversations.value.reduce((sum, row) =>
       row.type === type && visibleInInbox(row) && (included === null || included.has(row.id))
@@ -997,26 +1059,70 @@ export const useConversations = defineStore("conversations", () => {
   }
   function get(id: string): Conversation | undefined { return conversations.value.find((row) => row.id === id); }
 
-  async function open(id: string, active: () => boolean = () => true, onDetailApplied?: () => void): Promise<Conversation> {
+  function rejectDetailRead(id: string, cause: unknown) {
+    if (isReadAuthorizationDenial(cause)) {
+      detailDenials.value[id] = geoPolicyErrorKind(cause) ?? "unknown";
+      conversations.value = conversations.value.filter(row => row.id !== id);
+      delete typingIds.value[id];
+      delete onlineIds.value[id];
+    }
+    detailFailed.value[id] = !detailDenials.value[id] && isTransientReadFailure(cause);
+    const cutoff = readRateLimitDeadline(cause);
+    if (cutoff) detailRetryAt.set(id, cutoff);
+  }
+
+  async function recheckDeniedInboxDetails(active: () => boolean): Promise<boolean> {
+    const members = unreadConversationIds.value;
+    if (!active() || !foregroundReadAllowed() || !readReady() || inboxDenial.value || !members) return true;
+    const account = { accountKey: accountKeyValue, epoch: accountEpoch };
+    const authority = inboxReadAuthority();
+    const current = () => accountScopeIsCurrent(account) && authority === inboxReadAuthority()
+      && foregroundReadAllowed() && !inboxDenial.value;
+    const deniedIds = [...members].filter(id => detailDenials.value[id]);
+    await Promise.allSettled(deniedIds.map(id => {
+      const pending = deniedInboxReads.get(id);
+      if (pending) return pending;
+      const stillListed = () => current() && unreadConversationIds.value?.has(id) === true;
+      const read = open(id, stillListed, undefined, { recoverDenied: true, markRead: false }).finally(() => {
+        if (deniedInboxReads.get(id) === read) deniedInboxReads.delete(id);
+      });
+      deniedInboxReads.set(id, read);
+      return read;
+    }));
+    return !active() || !current() || deniedIds.every(id => !unreadConversationIds.value?.has(id) || !detailDenials.value[id]);
+  }
+
+  async function open(id: string, active: () => boolean = () => true, onDetailApplied?: () => void,
+    { markRead = true, recoverDenied = false }: { markRead?: boolean | (() => boolean); recoverDenied?: boolean } = {}): Promise<Conversation> {
+    if (!readReady() || (detailDenials.value[id] && !recoverDenied) || Date.now() < detailRetryNotBefore(id)) {
+      throw new Error("SUPPORT_DETAIL_READ_DEFERRED");
+    }
     const epoch = accountEpoch;
     const accountKey = accountKeyValue;
     const requestGeneration = (openGeneration.get(id) ?? 0) + 1;
     openGeneration.set(id, requestGeneration);
-    error.value = null;
     await preparePendingRun();
     if (epoch !== accountEpoch || accountKey !== accountKeyValue || openGeneration.get(id) !== requestGeneration || !active()) {
       throw new Error("SUPPORT_ACCOUNT_SCOPE_CHANGED");
     }
     const runId = pendingRunId;
-    let conversation = await supportApi.conversation(id);
-    if (epoch !== accountEpoch || accountKey !== accountKeyValue || runId !== pendingRunId || openGeneration.get(id) !== requestGeneration || !active()) {
-      throw new Error("SUPPORT_ACCOUNT_SCOPE_CHANGED");
-    }
     const current=()=>epoch===accountEpoch&&accountKey===accountKeyValue&&runId===pendingRunId&&openGeneration.get(id)===requestGeneration&&active();
-    conversation=await catchUpConversation(conversation,get(id),(no,before)=>supportApi.conversation(no,before),current);
+    let conversation;
+    try {
+      conversation = await supportApi.conversation(id);
+      if (!current()) throw new Error("SUPPORT_ACCOUNT_SCOPE_CHANGED");
+      conversation = await catchUpConversation(conversation, get(id), (no, before) => supportApi.conversation(no, before), current);
+    } catch (cause) {
+      if (current()) rejectDetailRead(id, cause);
+      throw cause;
+    }
     if(!current())throw new Error("SUPPORT_ACCOUNT_SCOPE_CHANGED");
+    delete detailDenials.value[id];
+    delete detailFailed.value[id];
+    detailRetryAt.delete(id);
     const lastAgent = [...conversation.messages].reverse().find(message => message.sender === "agent");
-    if (conversation.unread > 0 && lastAgent) {
+    if (conversation.unread > 0 && lastAgent && foregroundReadAllowed()
+      && (typeof markRead === "function" ? markRead() : markRead)) {
       try {
         const acknowledged=await supportApi.markConversationRead(conversation, Number(lastAgent.id));
         if(!current())return conversation;
@@ -1024,7 +1130,9 @@ export const useConversations = defineStore("conversations", () => {
       } catch (cause) {
         if(!current())return conversation;
         if (mustReadBack(cause)) {
-          try { conversation = mergeConversationMessages(conversation,await supportApi.conversation(id)); } catch { /* retain the prior server snapshot */ }
+          try { conversation = mergeConversationMessages(conversation,await supportApi.conversation(id)); } catch (readCause) {
+            if (current()) rejectDetailRead(id, readCause);
+          }
         }
         if(!current())return conversation;
         error.value = cause instanceof Error ? cause.message : "SUPPORT_CONVERSATION_READ_FAILED";
@@ -1046,9 +1154,17 @@ export const useConversations = defineStore("conversations", () => {
     const runId = pendingRunId;
     const requestGeneration = (openGeneration.get(id) ?? 0) + 1;
     openGeneration.set(id, requestGeneration);
-    const older = await supportApi.conversation(id, beforeMessageId);
-    if (epoch !== accountEpoch || accountKey !== accountKeyValue || runId !== pendingRunId
-        || openGeneration.get(id) !== requestGeneration || !active()) return get(id);
+    const isCurrent = () => epoch === accountEpoch && accountKey === accountKeyValue && runId === pendingRunId
+        && openGeneration.get(id) === requestGeneration && active();
+    const path = `/api/app/support/conversations/${encodeURIComponent(id)}?beforeMessageId=${beforeMessageId}`;
+    if (Date.now() < (apiClient.readCooldownUntil?.(path) ?? 0)) throw new Error("SUPPORT_HISTORY_COOLING_DOWN");
+    let older;
+    try { older = await supportApi.conversation(id, beforeMessageId); }
+    catch (cause) {
+      if (isCurrent() && isReadAuthorizationDenial(cause)) rejectDetailRead(id, cause);
+      throw cause;
+    }
+    if (!isCurrent()) return get(id);
     const latest = get(id);
     if (!latest) return older;
     const merged = prependHistory(latest, older);
@@ -1057,20 +1173,16 @@ export const useConversations = defineStore("conversations", () => {
   }
 
   async function reconcile(id: string, account: AccountScope): Promise<void> {
-    if (!accountScopeIsCurrent(account)) return;
+    if (!accountScopeIsCurrent(account) || detailDenials.value[id] || Date.now() < detailRetryNotBefore(id)) return;
     try {
-      const runId = pendingRunId;
-      const requestGeneration = (openGeneration.get(id) ?? 0) + 1;
-      openGeneration.set(id, requestGeneration);
-      const conversation = await supportApi.conversation(id);
-      if (accountScopeIsCurrent(account) && runId === pendingRunId && openGeneration.get(id) === requestGeneration) replace(conversation);
+      await open(id, () => accountScopeIsCurrent(account), undefined, { markRead: () => watchedId === id });
     } catch {
       // The original failure remains authoritative; reconciliation is best effort.
     }
   }
 
   async function reconcileAll(account: AccountScope): Promise<void> {
-    if (!accountScopeIsCurrent(account)) return;
+    if (!accountScopeIsCurrent(account) || inboxDenial.value || Date.now() < inboxRetryAt) return;
     const visibility = scopeInvalidated.value;
     const readScope = passiveTabReadScope();
     const current = () => accountScopeIsCurrent(account) && visibility === scopeInvalidated.value
@@ -1082,17 +1194,16 @@ export const useConversations = defineStore("conversations", () => {
       const scope = snapshotScope();
       requestGeneration = ++listRequestGeneration;
       loading.value = true;
-      error.value = null;
       deletionAvailable.value = false;
+      dismissalAvailable.value = false;
       const authority = inboxReadAuthority();
       const latest = () => snapshotIsCurrent(scope) && requestGeneration === listRequestGeneration;
       const canApply = () => latest() && current();
-      const inbox = await readInbox(canApply, () => latest() && authority === inboxReadAuthority());
-      if (canApply()) applyInbox(inbox);
+      const inbox = await readInbox(() => latest() && authority === inboxReadAuthority());
+      if (inbox && canApply()) applyInbox(inbox);
     } catch (cause) {
       if (current() && requestGeneration === listRequestGeneration) {
-        if (!isTransientReadFailure(cause)) unreadAvailable.value = false;
-        error.value = cause instanceof Error ? cause.message : "SUPPORT_CONVERSATIONS_LOAD_FAILED";
+        rejectInboxRead(cause);
       }
       // The original command failure remains authoritative for its caller.
     } finally {
@@ -1125,6 +1236,8 @@ export const useConversations = defineStore("conversations", () => {
     } catch { /* A readable index can still reconcile. */ }
     for (const [key, { fingerprint, retained }] of candidates) {
       if (!scopeIsCurrent(scope) || humanWritesBlocked) return;
+      if (retained?.composerKey.startsWith("start:") && categoryDenial.value) continue;
+      if (retained?.composerKey.startsWith("conversation:") && detailDenials.value[retained.composerKey.slice(13)]) continue;
       const stillPending = () => {
         if (!retained) return scope.pending.get(fingerprint) === key;
         const current = readRetainedHumanSend(retained.storageKey);
@@ -1173,6 +1286,7 @@ export const useConversations = defineStore("conversations", () => {
     return scope.pending.has(opaqueSupportIntentSlot(`conversation-create:${type}:${attachmentId ?? "text"}:${openingText.trim()}`));
   }
   async function startConversation(type: Exclude<ConversationType, "ai">, openingText: string, attachmentId?: string, onDispatch?: (key: string) => void, expectedKey?: string): Promise<string> {
+    if (categoryDenial.value) throw new Error("SUPPORT_CATEGORY_UNAVAILABLE");
     const account = { epoch: accountEpoch, accountKey: accountKeyValue };
     const intent = `conversation-create:${type}:${attachmentId ?? "text"}:${openingText.trim()}`;
     const originalScope = remoteApiEnabled ? await commandScope() : undefined;
@@ -1185,8 +1299,11 @@ export const useConversations = defineStore("conversations", () => {
     let conversation: Conversation;
     try {
       conversation = await command(intent,
-        key => originalScope ? dispatchStart(type, openingText, key, attachmentId, originalScope, !!originalKey)
-          : supportApi.startConversation(type, openingText, key, attachmentId), async (key, scope) => {
+        key => {
+          if (categoryDenial.value) throw new Error("SUPPORT_CATEGORY_UNAVAILABLE");
+          return originalScope ? dispatchStart(type, openingText, key, attachmentId, originalScope, !!originalKey)
+            : supportApi.startConversation(type, openingText, key, attachmentId);
+        }, async (key, scope) => {
           const result = await readCommandResult(scope, key);
           if (result?.kind === "reply-rejected" && matchesReplyRejection(result, result.conversationNo, key)
               && matchesReusedStart(scope, key, result.conversationNo))
@@ -1207,6 +1324,7 @@ export const useConversations = defineStore("conversations", () => {
   }
 
   async function sendUser(id: string, text: string, attachmentId?: string, onDispatch?: (key: string) => void, originalKey?: string): Promise<boolean> {
+    if (detailDenials.value[id] || (detailFailed.value[id] && !get(id))) throw new Error("SUPPORT_DETAIL_UNAVAILABLE");
     const account = { epoch: accountEpoch, accountKey: accountKeyValue };
     const current = get(id) ?? await open(id);
     if (!accountScopeIsCurrent(account)) throw new Error("SUPPORT_ACCOUNT_SCOPE_CHANGED");
@@ -1214,7 +1332,10 @@ export const useConversations = defineStore("conversations", () => {
     let conversation: Conversation;
     try {
       conversation = await command(`conversation-reply:${id}:${attachmentId ?? "text"}:${text.trim()}`,
-        key => supportApi.replyConversation(current, text, key, attachmentId), async (key, scope) => {
+        key => {
+          if (detailDenials.value[id]) throw new Error("SUPPORT_DETAIL_UNAVAILABLE");
+          return supportApi.replyConversation(current, text, key, attachmentId);
+        }, async (key, scope) => {
           const result = await readCommandResult(scope, key);
           if (matchesReplyRejection(result, id, key)) throw new SupportReplyRejected(result.businessCode, result.businessReason);
           return result?.kind === "conversation" ? result.conversation : null;
@@ -1237,6 +1358,18 @@ export const useConversations = defineStore("conversations", () => {
     unreadAvailable.value = !remoteApiEnabled;
     unreadConversationIds.value = null;
     managementUnavailable.value = false;
+    inboxDenial.value = null;
+    managementDenial.value = null;
+    inboxRetryable.value = false;
+    inboxRetryAt = 0;
+    advisorRetryable.value = false;
+    categoryDenial.value = null;
+    categoryHasSnapshot.value = !remoteApiEnabled;
+    categoryRetryable.value = false;
+    detailDenials.value = {};
+    detailFailed.value = {};
+    detailRetryAt.clear();
+    deniedInboxReads.clear();
     accountEpoch += 1; conversations.value = []; error.value = null; loading.value = false; typingIds.value = {};
     advisor.value = null; advisorLoading.value = false; advisorError.value = false;
     peerChangedReadbacks.value = {};
@@ -1268,5 +1401,5 @@ export const useConversations = defineStore("conversations", () => {
     }).catch(() => undefined);
   }
 
-  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,readReady,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, totalUnread, unreadAvailable, inboxRead, unreadByType, managementUnavailable, loading, mutating, error, refresh, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
+  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,advisorRetryable,advisorRetryNotBefore,readReady,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, categoryHasSnapshot, categoryDenial, categoryRetryable, categoryRetryNotBefore, totalUnread, unreadAvailable, inboxRead, inboxDenial, inboxRetryable, inboxRetryNotBefore, unreadByType, managementUnavailable, managementDenial, detailDenials, detailFailed, detailRetryNotBefore, loading, mutating, error, refresh, recheckDeniedInboxDetails, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
 });

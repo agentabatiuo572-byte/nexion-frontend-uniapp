@@ -14,7 +14,7 @@
 -->
 <template>
   <AppChassis active="me">
-    <view class="pb-6" style="color: var(--v5-ink)">
+    <view class="profile-page" :class="{ 'profile-page--tray-note': !!saveTrayNote }" style="color: var(--v5-ink)">
       <SubPageHeader back="/pages/me/me" :title="t.profile.title" />
 
       <!-- Avatar + email — de-carded: identity sits on the page floor. -->
@@ -25,17 +25,22 @@
               <image v-if="avatarUrl" :src="avatarUrl" mode="aspectFill" style="width: 64px; height: 64px" />
               <text v-else class="nx-avatar-letter" :style="avatarTextStyle">{{ initial }}</text>
             </view>
-            <view
-              class="grid place-items-center active:opacity-80"
-              :style="[regenBtnStyle, avatarLocked ? { opacity: 0.5 } : {}]"
-              role="button"
-              tabindex="0"
-              aria-disabled="false"
-              :aria-label="t.profile.avatarRegenerate"
+            <!-- The shared round S button in brand glass (03 §3.1 卡片内次操作; 保存 stays the screen's one primary): a 32px badge on the
+                 avatar's corner inside a 44px target (01 §1.3). It is disabled
+                 while a write cannot start (refused, or no confirmed profile yet), with the reason under the nickname. -->
+            <NxButton
+              class="profile-avatar-regen"
+              :class="{ 'profile-avatar-regen--locked': avatarLocked && !avatarWriteDisabled }"
+              variant="brand"
+              size="small"
+              round
+              :label="t.profile.avatarRegenerate"
+              :disabled="avatarWriteDisabled"
+              :aria-describedby="avatarDenied ? 'profile-denied-reason' : avatarWriteDisabled ? 'profile-wait-reason' : undefined"
               @click="handleRegen"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-on-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M3 21v-5h5" /></svg>
-            </view>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M3 21v-5h5" /></svg>
+            </NxButton>
           </view>
           <view class="flex-1 min-w-0">
             <text class="block truncate" :style="nameStyle">{{ displayName }}</text>
@@ -59,17 +64,28 @@
           </view>
           <view
             class="flex items-center active:opacity-80"
-            :style="nameRowStyle"
+            :style="[nameRowStyle, profileEditDenied || profileWaitReason ? { opacity: 0.5 } : {}]"
             role="button"
             tabindex="0"
-            aria-disabled="false"
+            :aria-disabled="profileEditDenied || profileWaitReason ? 'true' : 'false'"
+            :aria-describedby="profileEditDenied ? 'profile-denied-reason' : profileWaitReason ? 'profile-wait-reason' : undefined"
             :aria-label="t.profile.nicknameChange"
             @click="openNicknameSheet"
           >
             <text class="flex-1 truncate" :style="nameValueStyle">{{ displayNickname(name) }}</text>
             <text class="shrink-0" :style="[nameChangeStyle, nicknameLocked ? { color: 'var(--v5-ink-4)' } : {}]">{{ t.profile.nicknameChange }}</text>
           </view>
-          <text class="block" :style="fieldHintStyle">{{ nicknameHint }}</text>
+          <!-- The server refused the profile or its nickname choices (R4): the result in the hint's place, with support as the
+               next step; changing the nickname and the avatar wait until a read is allowed again (03 §3.1, §3.4). -->
+          <view v-if="profileEditDenied" class="profile-denied">
+            <svg class="profile-denied__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+            <text id="profile-denied-reason" class="profile-denied__title" role="status" tabindex="-1">{{ t.rewards.readDeniedShort }}</text>
+            <NxButton class="profile-denied__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+          </view>
+          <!-- No confirmed profile to write over yet, or its read failed: why the nickname and avatar wait, in the hint's place
+               (03 §3.1 禁用 + 原因). A re-read over a confirmed profile keeps the look; taps wait for it. -->
+          <text v-else-if="profileWaitReason" id="profile-wait-reason" class="block" :style="fieldHintStyle" role="status">{{ profileWaitReason }}</text>
+          <text v-else class="block" :style="fieldHintStyle">{{ nicknameHint }}</text>
         </view>
 
       </view>
@@ -82,7 +98,7 @@
       <text class="block" :style="tierProgressStyle">{{ tierProgressLine }}</text>
 
       <!-- Wallet binding — navigates to address management, so it is a link. -->
-      <view class="nx-glass-card mx-4 flex items-center active:opacity-90" :style="walletCardStyle" role="link" tabindex="0" :aria-label="`${t.profile.walletAddress} · ${walletAction}`" @click="goWallet">
+      <view class="profile-wallet-entry nx-glass-card mx-4 flex items-center active:opacity-90" :style="walletCardStyle" role="link" tabindex="0" :aria-label="`${t.profile.walletAddress} · ${walletAction}`" @click="goWallet">
         <view class="grid place-items-center shrink-0" :style="walletIconStyle">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /></svg>
         </view>
@@ -96,15 +112,6 @@
         <text :style="walletActionStyle">{{ walletAction }}</text>
       </view>
 
-      <!-- Save bar -->
-      <view style="padding: 0 16px; margin-top: var(--ui-space-section)">
-        <!-- 未改动时这个按钮点了没用,原先只是「不给按下反馈」—— 那是把禁用态藏起来。
-             显式 aria-disabled 让读屏用户也知道现在按不动(《05》§6.1 disabled 公式)。 -->
-        <view class="w-full flex items-center justify-center" :class="dirty ? 'active:opacity-90' : ''" :style="saveBtnStyle" role="button" tabindex="0" :aria-disabled="dirty ? 'false' : 'true'" :aria-label="t.profile.saveChanges" @click="handleSave">
-          <text :style="saveLabelStyle">{{ t.profile.saveChanges }}</text>
-        </view>
-        <text v-if="saveFeedback" class="block text-center" :style="saveFeedbackStyle">{{ saveFeedback }}</text>
-      </view>
 
       <NicknameSheet
         :open="nicknameSheetOpen"
@@ -115,13 +122,25 @@
         @reroll="loadProfileCandidates"
       />
     </view>
+    <template #pageFixed>
+      <!-- Saving is the page's main action, so it sits in the bottom bar (04 §4.0) as the shared primary L (03 §3.1). It is
+           disabled only while a changed nickname cannot be written; the reason then sits above it. With nothing changed it
+           stays tappable: it answers 「没有需要保存的修改」 or claims the setup-profile reward (handleSave). -->
+      <view class="profile-save-bar nx-glass-bar">
+        <text v-if="saveTrayNote" id="profile-save-note" class="nx-tray-note" role="status">{{ saveTrayNote }}</text>
+        <NxButton variant="primary" size="large" :label="t.profile.saveChanges" :disabled="saveWriteBlocked" :busy="isSaving" :aria-describedby="saveTrayNote ? 'profile-save-note' : undefined" @click="handleSave" />
+      </view>
+    </template>
   </AppChassis>
 </template>
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { registerActivePageRefresh, hasVisiblePullRefresh } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import ProfileUid from "@/components/me/profile-uid.vue";
-import { navTo } from "@/lib/route";
+import { navTo, rememberReturnFocus, restoreReturnFocus } from "@/lib/route";
+import NxButton from "@/components/ui/nx-button.vue";
 import { displayNickname } from "@/lib/brand-copy";
 import { computed, onMounted, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
@@ -225,27 +244,30 @@ function refreshProfileForCurrentAccount() {
   // The account-binding watcher refreshes after successful session restore.
   if (!sessionVault.read()?.accessToken) return;
   void refreshPayoutForCurrentAccount();
-  void loadProfileCandidates();
+  if (!profile.candidatesRetryable) void profile.refreshNicknameCandidates(true);
   void loadRemoteProfile(true);
   void refreshVRankForCurrentAccount();
 }
 
 const rankReadPending = ref(false);
-async function refreshVRankForCurrentAccount() {
+async function refreshVRankForCurrentAccount(recoverDenied = false) {
   const pageScope = profilePageFence.capture("v-rank");
   const accountScope = captureAccountScope();
   const accountKey = auth.accountId;
   if (!isCurrentProfileRequest(pageScope, accountScope, accountKey)) return;
   rankReadPending.value = true;
-  try { await vRank.refreshCanonicalVRank(); } finally { rankReadPending.value = false; }
+  try { await (recoverDenied ? vRank.recoverDeniedRead() : vRank.refreshCanonicalVRank()); } finally { rankReadPending.value = false; }
   // The store fences account, request generation, and runtime revision before
   // applying its projection; this page fence prevents a hidden/rebound page
   // from treating the completed read as current work.
   if (!isCurrentProfileRequest(pageScope, accountScope, accountKey)) return;
 }
 useAutoRecovery({
-  failed: () => remoteApiEnabled && !!vRank.remoteError && !rankReadPending.value,
+  failed: () => remoteApiEnabled && !!vRank.remoteError && !rankReadPending.value && !vRank.readDenial,
+  denied: () => !!vRank.readDenial,
   retry: refreshVRankForCurrentAccount,
+  retryOnPullOrReconnect: () => refreshVRankForCurrentAccount(true),
+  retryNotBefore: vRank.retryNotBefore,
 });
 
 async function refreshPayoutForCurrentAccount() {
@@ -253,17 +275,29 @@ async function refreshPayoutForCurrentAccount() {
   const accountScope = captureAccountScope();
   const accountKey = auth.accountId;
   if (!isCurrentProfileRequest(pageScope, accountScope, accountKey)) return;
-  await payout.refreshRemote().catch(() => undefined);
+  await payout.refreshRemote(true).catch(() => undefined);
   if (!isCurrentProfileRequest(pageScope, accountScope, accountKey)) return;
 }
 useAutoRecovery({
-  failed: () => remoteApiEnabled && payout.readStatusFor(app.accountKey) === "error",
+  failed: () => remoteApiEnabled && payout.readStatusFor(app.accountKey) === "error" && !payout.remoteReadDenied,
   retry: () => payout.refreshRemote(),
+  retryNotBefore: payout.retryNotBefore,
 });
 
+let releaseProfileRefresh = () => {};
 onShow(() => {
+  // Back from address management: focus returns to the address row (DS-A13).
+  restoreReturnFocus(".profile-wallet-entry");
   profilePageVisible = true;
+  releaseProfileRefresh();
+  releaseProfileRefresh = registerActivePageRefresh(async () => {
+    const results = await Promise.all([loadRemoteProfile(false, true), profile.refreshNicknameCandidates(true)]);
+    if (results.includes(false)) throw new Error("PROFILE_READ_UNAVAILABLE");
+  });
   refreshProfileForCurrentAccount();
+});
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && profilePageVisible && (profile.profileDenied || profile.candidatesDenied)) refreshProfileForCurrentAccount();
 });
 const unsubscribeProfileRankRuntime = subscribeRuntimeRevision(() => {
   if (!profilePageVisible || !remoteApiEnabled) return;
@@ -271,10 +305,12 @@ const unsubscribeProfileRankRuntime = subscribeRuntimeRevision(() => {
 });
 onHide(() => {
   profilePageVisible = false;
+  releaseProfileRefresh();
   clearProfileAccountState();
 });
 onUnmounted(() => {
   unsubscribeProfileRankRuntime();
+  releaseProfileRefresh();
   profilePageVisible = false;
   clearProfileAccountState();
 });
@@ -333,7 +369,36 @@ const tierProgressLine = computed(() => {
 const joinedDate = computed(() => formatJoinedDate(app.user.joinedAt, dateLocale()));
 
 const dirty = computed(() => name.value !== profile.displayName);
+// Display only: a write that cannot start now. Before a profile is confirmed (or after its read failed) the nickname and
+// avatar wait with a reason; a re-read over a confirmed profile keeps their look (03 §3.5.2 查询过程不提示).
+const profileWaitReason = computed(() => {
+  const reason = profileWriteBlockReason.value;
+  if (!reason || reason === "denied" || (reason === "loading" && profile.profileSnapshot)) return "";
+  return reason === "unavailable" ? t.value.profile.editWaitUnavailable : t.value.profile.editWaitLoading;
+});
+const avatarWriteDisabled = computed(() => avatarDenied.value
+  || (!!avatarWriteBlockReason.value && !(avatarWriteBlockReason.value === "loading" && !!profile.profileSnapshot)));
+const saveWriteBlocked = computed(() => dirty.value && (profileEditDenied.value || !!profileWaitReason.value));
+const saveTrayNote = computed(() => saveWriteBlocked.value
+  // The refusal's 联系客服 is in the result beside the nickname, so the tray says only the short reason for 保存 (03 §3.1 底部操作栏).
+  ? (profileEditDenied.value ? t.value.profile.saveUnavailable : profileWaitReason.value) : saveFeedback.value);
 
+const profileEditDenied = computed(() => remoteApiEnabled && (profile.profileDenied || profile.candidatesDenied));
+const avatarDenied = computed(() => remoteApiEnabled && profile.profileDenied);
+// A refusal that closes the nickname sheet, or meets focus on the page root, hands focus to the result beside the now
+// disabled entry: the next step, not the page title (03 §3.5). Focus elsewhere on the page stays.
+watch(profileEditDenied, (denied, was) => {
+  if (!denied || was || typeof document === "undefined") return;
+  const from = document.activeElement;
+  if (from && from !== document.body && !from.closest(".nx-nickname-sheet-root")) return;
+  let tries = 0;
+  const land = () => {
+    const result = document.getElementById("profile-denied-reason");
+    if (!result || document.querySelector(".nx-nickname-sheet-root")) { if (++tries < 20) setTimeout(land, 50); return; }
+    result.focus({ preventScroll: true });
+  };
+  setTimeout(land, 0);
+}, { flush: "sync" });
 const nicknameLocked = computed(() => (nicknameChangeAvailableAt.value ?? 0) > Date.now());
 const avatarLocked = computed(() => (avatarChangeAvailableAt.value ?? 0) > Date.now());
 const nicknameHint = computed(() => {
@@ -374,7 +439,7 @@ async function openNicknameSheet() {
   const pageScope = profilePageFence.capture("nickname-sheet");
   const accountScope = captureAccountScope();
   const accountKey = auth.accountId;
-  if (!isCurrentProfileRequest(pageScope, accountScope, accountKey)) return;
+  if (!isCurrentProfileRequest(pageScope, accountScope, accountKey) || (remoteApiEnabled && !profileWriteReady())) return;
   if (remoteApiEnabled && nicknameLocked.value) {
     showChangeLocked("nickname");
     return;
@@ -432,9 +497,11 @@ async function handleSave() {
       owner: confirmOwner,
       title: t.value.profile.nicknameConfirmTitle,
       message: t.value.profile.nicknameConfirmMessage.replace("{days}", String(days)),
+      confirmLabel: t.value.ui.save,
     });
     if (!ok || !isCurrentProfileRequest(pageScope, accountScope, accountKey) || isSaving.value) return;
   }
+  if (remoteApiEnabled && !profileWriteReady()) return;
   isSaving.value = true;
   try {
     let outcome: { saved: boolean; questPending: boolean; claimNotice: typeof quest.claimNotice };
@@ -475,31 +542,70 @@ async function handleSave() {
 
 const profileReadFailed = ref(false);
 const profileReadPending = ref(false);
-async function loadRemoteProfile(passive = false) {
+const avatarWriteBlockReason = computed(() => {
+  if (!remoteApiEnabled) return null;
+  if (profile.profileDenied) return "denied";
+  if (profileReadPending.value) return "loading";
+  if (profileReadFailed.value) return "unavailable";
+  return profile.profileSnapshot ? null : "unconfirmed";
+});
+const profileWriteBlockReason = computed(() => {
+  if (profileEditDenied.value) return "denied";
+  return avatarWriteBlockReason.value ?? (remoteApiEnabled && profile.candidatesRetryable ? "unavailable" : null);
+});
+defineExpose({ avatarWriteBlockReason, profileWriteBlockReason });
+
+function profileWriteReady() {
+  return profileWriteBlockReason.value === null;
+}
+async function loadRemoteProfile(passive = false, recoverDenied = false) {
   const pageScope = profilePageFence.capture("profile");
   const scope = captureAccountScope();
   const accountKey = auth.accountId;
-  if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return;
-  profileReadFailed.value = false;
+  if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return false;
   profileReadPending.value = true;
+  let projection = null;
   try {
-    const projection = await (passive ? profile.ensureRemoteProfile() : profile.refreshRemoteProfile());
-    if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return;
-    if (!projection) { profileReadFailed.value = true; return; }
+    projection = await (passive && !profile.profileDenied ? profile.ensureRemoteProfile()
+      : profile.refreshRemoteProfile(passive || recoverDenied));
+  } catch {
+    // The store retains the last confirmation for the current account.
+  }
+  if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return false;
+  profileReadPending.value = false;
+  profileReadFailed.value = !projection;
+  const display = projection ?? profile.profileSnapshot;
+  if (projection) {
     name.value = reconcileProfileEdit(profile.displayName, name.value, projection.nickname);
     profile.projectServerNickname(projection.nickname);
-    avatarUrl.value = projection.avatarUrl;
-    avatarRevision.value = projection.avatarRevision;
-    changeIntervalDays.value = projection.changeIntervalDays;
-    nicknameChangeAvailableAt.value = projection.nicknameChangeAvailableAt;
-    avatarChangeAvailableAt.value = projection.avatarChangeAvailableAt;
-  } catch {
-    if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return;
-    profileReadFailed.value = true;
-  } finally { profileReadPending.value = false; }
+  }
+  avatarUrl.value = display?.avatarUrl ?? "";
+  avatarRevision.value = display?.avatarRevision ?? "";
+  changeIntervalDays.value = display?.changeIntervalDays ?? null;
+  nicknameChangeAvailableAt.value = display?.nicknameChangeAvailableAt ?? null;
+  avatarChangeAvailableAt.value = display?.avatarChangeAvailableAt ?? null;
+  return !!projection;
 }
 
-useAutoRecovery({ failed: () => remoteApiEnabled && profileReadFailed.value && !profileReadPending.value, retry: loadRemoteProfile });
+watch(() => profile.profileDenied || profile.candidatesDenied, denied => {
+  if (!denied) return;
+  nicknameSheetOpen.value = false;
+  ui.clearConfirmsBy(confirmOwner);
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && profile.profileRetryable && !profileReadPending.value,
+  retry: loadRemoteProfile,
+  retryNotBefore: profile.profileRetryNotBefore,
+  pullManagedByPage: true,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && profile.candidatesRetryable,
+  retry: () => profile.refreshNicknameCandidates(),
+  retryNotBefore: profile.candidatesRetryNotBefore,
+  repeatMs: 30_000,
+  repeatWhile: () => !hasVisiblePullRefresh(),
+  pullManagedByPage: true,
+});
 
 async function handleRegen() {
   if (avatarUploading.value) return;
@@ -508,6 +614,7 @@ async function handleRegen() {
   const accountKey = auth.accountId;
   if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return;
   if (remoteApiEnabled) {
+    if (avatarWriteBlockReason.value) return;
     if (avatarLocked.value) {
       showChangeLocked("avatar");
       return;
@@ -548,6 +655,7 @@ async function handleRegen() {
       if (!head.startsWith("89504e470d0a1a0a") && !head.startsWith("ffd8ff")
           && !(head.startsWith("52494646") && head.slice(16, 24) === "57454250")) { showAvatarRejected("type"); return; }
       // #endif
+      if (profileReadPending.value || profileReadFailed.value || profile.profileDenied) return;
       avatarUploading.value = true;
       const key = `app-profile:avatar:${requireCryptoUuid()}`;
       const before = avatarRevision.value;
@@ -596,6 +704,7 @@ async function handleRegen() {
 function goWallet() {
   // 提现地址行 → 地址管理页(带展示中的网络参数,与 wallet-withdraw.goManage 同模式)
   const query = walletNetwork.value ? `?network=${walletNetwork.value}` : "";
+  rememberReturnFocus();
   navTo(`/pages/me/wallet-address-rebind${query}`);
 }
 
@@ -615,17 +724,6 @@ const avatarStyle: CSSProperties = {
 const avatarTextStyle: CSSProperties = {
   fontSize: "38px",
   color: "var(--v5-on-brand)",
-};
-const regenBtnStyle: CSSProperties = {
-  position: "absolute",
-  bottom: "-6px",
-  right: "-6px",
-  width: "28px",
-  // 🔴 不抬到 44:这是叠在头像右下角的圆形角标,撑到 44 会盖住头像大半 ——
-  // 视觉形态是本质约束(WCAG 2.5.8 Essential)。28×28 ≥ AA 下限 24×24,已进 tap 台账豁免。
-  height: "28px",
-  borderRadius: "999px",
-  background: "var(--v5-brand)",
 };
 const nameStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
@@ -691,7 +789,8 @@ const fieldHintStyle: CSSProperties = {
   marginTop: "4px",
   fontFamily: "var(--font-v5)",
   fontSize: "12px",
-  color: "var(--v5-ink-4)",
+  // The rule it states is read, so auxiliary ink, never the disabled ink (01 §1.1.1).
+  color: "var(--v5-ink-3)",
 };
 const readOnlyHoldStyle: CSSProperties = {
   marginTop: "6px",
@@ -757,23 +856,26 @@ const walletActionStyle = computed<CSSProperties>(() => ({
   fontWeight: 500,
   color: paired.value ? "var(--v5-ink-2)" : "var(--v5-brand)",
 }));
-const saveBtnStyle = computed<CSSProperties>(() => ({
-  height: "44px",
-  borderRadius: "12px",
-  background: dirty.value ? "var(--v5-brand)" : "var(--v5-surface-2)",
-}));
-const saveLabelStyle = computed<CSSProperties>(() => ({
-  fontFamily: "var(--font-v5)",
-  fontSize: "13px",
-  fontWeight: 600,
-  color: dirty.value ? "var(--v5-on-brand)" : "var(--v5-ink-4)",
-}));
-const saveFeedbackStyle: CSSProperties = {
-  marginTop: "8px",
-  fontFamily: "var(--font-v5)",
-  fontSize: "12px",
-  color: "var(--v5-ink-3)",
-};
 
 
 </script>
+
+<style scoped>
+/* Refused profile read (R4): warning icon, the result in the description role, support as a text link on the right,
+   as the orders page's refused source (03 §3.4). */
+.profile-denied { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; margin-top: 4px; }
+.profile-denied__icon { flex: none; margin-top: 2px; color: var(--v5-warning-ink); }
+.profile-denied__title { flex: 1 1 160px; min-width: 0; color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.profile-denied__link { flex: none; margin-left: auto; }
+/* Bottom bar (04 §4.0): the page's own position only; its form and skin come from the shared .nx-glass-bar rules. The page
+   clears a floating L button (48 + bar offset + 16), or the note-and-button tray (92 + offset + 16). */
+.profile-page { padding-bottom: calc(48px + var(--nx-tray-bottom) + 16px); }
+.profile-page--tray-note { padding-bottom: calc(92px + var(--nx-tray-bottom) + 16px); }
+.profile-save-bar { position: absolute; z-index: 36; display: flex; flex-wrap: wrap; }
+.profile-save-bar > * { flex: 1; }
+.profile-save-bar > .nx-tray-note { flex: 1 1 100%; }
+/* The badge's 32px surface sits on the avatar's corner where the old 28px badge was; its 44px target overhangs the avatar,
+   which takes no taps (01 §1.3). The doubled class outranks the button's own position. */
+.profile-avatar-regen.profile-avatar-regen { position: absolute; right: -14px; bottom: -14px; }
+.profile-avatar-regen--locked { opacity: .5; }
+</style>

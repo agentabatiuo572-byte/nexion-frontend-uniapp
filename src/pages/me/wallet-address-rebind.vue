@@ -16,29 +16,43 @@
       <!-- ── 网络:上下排列的单选行(选中 = 品牌描边 + 实心点),与充值页同语汇 ── -->
       <view v-if="!(step === 'unknown' && readFailureShown)" class="mx-4 rb-nets-wrap">
         <text class="rb-k">{{ t.addrRebind.networkLabel }}</text>
-        <view class="rb-nets" role="radiogroup" :aria-label="t.addrRebind.networkLabel">
+        <!-- While a save is pending the network cannot change (03 §3.5 单选行, 整组暂时不能改选): every row at 50%, the reason
+             in one line under the group title, the original network kept. -->
+        <text v-if="networkLocked" id="rebind-network-lock" class="rb-nets-lock">{{ copy.networkLocked }}</text>
+        <view class="rb-nets" :class="{ 'rb-nets--locked': networkLocked }" role="radiogroup" :aria-label="t.addrRebind.networkLabel" :aria-describedby="networkLocked ? 'rebind-network-lock' : undefined">
           <view
             v-for="nw in NETWORKS"
             :key="nw.id"
             :class="['nx-rebind-network-radio', `nx-rebind-net-${nw.label.toLowerCase()}`, 'rb-net', { 'rb-net--on': network === nw.id }]"
             role="radio" :tabindex="network === nw.id ? 0 : -1"
             :aria-checked="network === nw.id"
+            :aria-disabled="networkLocked ? 'true' : 'false'"
             @click="switchNetwork(nw.id)"
             @keydown.enter.prevent="switchNetwork(nw.id)" @keydown.space.prevent="switchNetwork(nw.id)" @keydown.left.prevent="moveNetwork(-1)" @keydown.right.prevent="moveNetwork(1)" @keydown.up.prevent="moveNetwork(-1)" @keydown.down.prevent="moveNetwork(1)"
           >
             <view class="rb-net__nm"><text class="rb-net__name">{{ nw.label }}</text></view>
             <view class="rb-net__ck" aria-hidden="true" />
           </view>
+          <!-- First read (03 §3.4 初始加载, §3.5 单选行 读取中): still rows of the same size until the network policy lands. -->
+          <template v-if="!NETWORKS.length && networkPolicyStatus !== 'ready'">
+            <view v-for="n in 2" :key="n" class="rb-net rb-net--skel" aria-hidden="true"><view class="rb-net__nm"><view class="rb-skel-bar rb-skel-bar--net" /></view><view class="rb-net__ck" /></view>
+          </template>
         </view>
       </view>
 
       <!-- Nothing to show yet (03 §3.4, §3.5.2): a failed read is the page's one centred result and its one 重新加载, while
-           auto-recovery keeps reading; a running read is one loading line. A refused save stays readable under either. -->
+           auto-recovery keeps reading; a running read is a still placeholder where the address card lands, its loading line
+           kept for screen readers. A refused save stays readable under either. -->
       <view v-if="step === 'unknown'" class="mx-4 nx-rebind-read-status" role="status" aria-live="polite" :aria-busy="remoteRefreshPending">
         <text v-if="networkPolicyStatus === 'ready' && !NETWORKS.length" class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ t.wallet.withdrawalChannelsClosed }}</text>
-        <EmptyState v-else-if="readFailureShown" kind="recoverable-error" page :title="t.pageLoad.unknown" :cta-label="t.ui.reload" :cta-busy="remoteRefreshPending" @cta="retryRemoteSnapshot" />
-        <text v-else class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ copy.addressLoading }}</text>
-        <text v-if="otpError" class="block nx-rebind-refusal" :style="errorTextStyle">{{ otpError }}</text>
+        <EmptyState v-else-if="readFailureShown" kind="recoverable-error" page :title="payout.remoteReadDenied ? t.rewards.readDenied : cooldownRefused ? t.addrRebind.cooldownActive : t.pageLoad.unknown" :cta-label="t.ui.reload" :cta-busy="remoteRefreshPending" @cta="retryRemoteSnapshot" />
+        <text v-else-if="cooldownRefused" class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ t.addrRebind.cooldownActive }}</text>
+        <view v-else class="rb-skel">
+          <text class="nx-sr-only">{{ copy.addressLoading }}</text>
+          <view class="rb-skel-bar rb-skel-bar--label" aria-hidden="true" />
+          <view class="nx-glass-card" :style="currentCardStyle" aria-hidden="true"><view class="rb-skel-bar rb-skel-bar--addr" /><view class="rb-skel-bar rb-skel-bar--meta" /></view>
+        </view>
+        <text v-if="otpError && !cooldownRefused" class="block nx-rebind-refusal" :style="errorTextStyle">{{ otpError }}</text>
       </view>
       <!-- ── 成功态 ── -->
       <view v-else-if="step === 'success'" class="mx-4 nx-step-in" :data-effective-at="currentEffectiveAt" :data-address-effective="addressEffective">
@@ -61,7 +75,7 @@
       <!-- ── OTP 确认(添加/更换共用;走既有发码冷却 / 次数上限 / 失效重取)── -->
       <view v-else-if="step === 'otp'" class="mx-4 nx-step-in">
         <view style="margin-top: 18px"><text class="block" :style="stateTitleStyle">{{ t.addrRebind.otpTitle }}</text></view>
-        <view><text class="block" style="margin-top: 6px; font-size: 12px; color: var(--v5-ink-3); line-height: 1.5">{{ otpBodyText }}</text></view>
+        <view><text class="block" style="margin-top: 6px; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3)">{{ otpBodyText }}</text></view>
         <input
           class="nx-rebind-otp-input mt-3 w-full font-mono-tabular"
           :style="addressInputStyle"
@@ -69,18 +83,28 @@
           inputmode="numeric"
           maxlength="6"
           :value="otpCode"
+          :disabled="!!pendingAddressSave"
           :placeholder="t.addrRebind.otpPlaceholder"
           :aria-label="t.addrRebind.otpPlaceholder"
           @input="onOtpInput"
         />
-        <view v-if="otpError"><text class="block" :style="errorTextStyle">{{ otpError }}</text></view>
+        <view v-if="otpFeedback"><text class="block" :style="errorTextStyle">{{ otpFeedback }}</text></view>
+        <!-- A save whose result is not known (03 §3.5.2 提交结果未知): a neutral line while it is checked, then 未确认 with the
+             retry as the bottom bar's main action. Never worded as a failure; nothing is resent on its own. -->
+        <view role="status" aria-live="polite">
+          <view v-if="saveOutcomeText" class="rb-save-status" :class="{ 'rb-save-status--unconfirmed': saveUnconfirmed }">
+            <svg v-if="saveUnconfirmed" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+            <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
+            <text>{{ saveOutcomeText }}</text>
+          </view>
+        </view>
         <view class="flex items-center" style="margin-top: 10px; gap: 12px">
-          <view class="inline-flex items-center" :class="{ 'active:opacity-70': resendLeft <= 0 && !otpSending }" style="min-height: 44px" role="button" tabindex="0" :aria-disabled="resendLeft > 0 || otpSending ? 'true' : 'false'" @click="resendCode">
-            <view class="nx-rebind-resend-label" :style="{ color: resendLeft > 0 || otpSending ? 'var(--v5-ink-4)' : 'var(--v5-brand)' }">
+          <view class="inline-flex items-center" :class="{ 'active:opacity-70': !resendBlocked }" style="min-height: 44px" role="button" tabindex="0" :aria-disabled="resendBlocked ? 'true' : 'false'" @click="resendCode">
+            <view class="nx-rebind-resend-label" :class="{ 'nx-rebind-resend-label--off': resendBlocked }">
               <view v-if="resendLeft > 0" class="flex items-center">
-                <text>{{ resendLabelParts[0] }}</text>
+                <text class="rb-resend__part">{{ resendLabelParts[0] }}</text>
                 <text class="nx-rebind-resend-seconds" :style="{ width: `${resendDigits}ch` }">{{ resendLeft }}</text>
-                <text>{{ resendLabelParts[1] }}</text>
+                <text class="rb-resend__part">{{ resendLabelParts[1] }}</text>
               </view>
               <text v-else>{{ t.addrRebind.otpResendCta }}</text>
             </view>
@@ -147,7 +171,7 @@
 
         <!-- 更换入口 / 拦截态(在途单 > 频控,原因 + 下一步;规格 ② 异常2/3) -->
         <view v-if="changeBlock === 'withdrawal-in-flight'" class="mt-3 flex" :style="blockBoxStyle">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 1px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 3px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
           <view class="flex-1 min-w-0">
             <text class="block" :style="warnTextStyle">{{ t.addrRebind.inFlightBlocked }}</text>
             <view class="nx-rebind-goto-tracking inline-flex items-center active:opacity-70" style="min-height: 44px" role="button" tabindex="0" @click="goTracking">
@@ -156,22 +180,24 @@
           </view>
         </view>
         <view v-else-if="changeBlock === 'cooldown'" class="mt-3 flex" :style="blockBoxStyle">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 1px"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 3px"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
           <view class="flex-1 min-w-0"><text :style="warnTextStyle">{{ cooldownUntilText }}</text></view>
         </view>
         <view v-else-if="changeBlock === 'time-unknown'" class="mt-3 flex" :style="blockBoxStyle">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 1px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" style="margin-top: 3px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
           <view class="flex-1 min-w-0">
             <text class="block" :style="warnTextStyle">{{ t.addrRebind.timeStatusUnavailable }}</text>
-            <!-- The read blocks the change, so its in-place entry stays (03 §3.5.2): the shared recovery text button, 13/18 (10.2). -->
+            <!-- The read blocks the change, so its in-place entry stays (03 §3.5.2): the shared recovery text button, 13/18 (10.2).
+                 While its read runs (03 §3.1 处理中) the label keeps its place, transparent, so the width holds, with a ring in
+                 the button ink on it. -->
             <view
               class="nx-rebind-refresh-time nx-card-recovery-action nx-card-recovery-action--inline"
-              :class="{ 'opacity-50': remoteRefreshPending }"
-              role="button" tabindex="0"
+              role="button" :tabindex="remoteRefreshPending ? -1 : 0"
               :aria-disabled="remoteRefreshPending ? 'true' : 'false'"
+              :aria-busy="remoteRefreshPending ? 'true' : 'false'"
               @click="retryRemoteSnapshot"
               @keydown.enter.prevent="retryRemoteSnapshot" @keydown.space.prevent="retryRemoteSnapshot"
-            ><text>{{ remoteRefreshPending ? t.addrRebind.refreshingStatus : t.addrRebind.refreshTimeStatusCta }}</text></view>
+            ><text class="rb-refresh__label">{{ t.addrRebind.refreshTimeStatusCta }}</text><view v-if="remoteRefreshPending" class="rb-refresh__spinner" aria-hidden="true" /></view>
           </view>
         </view>
 
@@ -209,9 +235,11 @@
         <NxButton class="nx-rebind-cancel-link" variant="secondary" :label="t.addrRebind.cancelCta" @click="cancelForm" />
         <NxButton class="rb-bar__main nx-rebind-start-cta" variant="primary" :label="t.addrRebind.otpSendCta" :disabled="!canProceed" :busy="otpSending" @click="proceedToOtp" />
       </view>
+      <!-- Result unknown: the way out reads 返回 (nothing is cancelled), and once 未确认 the main action is the explicit retry of
+           the original request (03 §3.1 提交动作重试: the page's own main action, already in the bottom bar). -->
       <view v-else-if="step === 'otp'" class="rb-bar nx-glass-bar">
-        <NxButton class="nx-rebind-otp-cancel" variant="secondary" :label="t.addrRebind.cancelCta" @click="returnToView" />
-        <NxButton class="rb-bar__main nx-rebind-otp-confirm" variant="primary" :label="t.addrRebind.otpConfirmCta" :disabled="!otpReady" :busy="otpVerifying" @click="confirmOtp" />
+        <NxButton class="nx-rebind-otp-cancel" variant="secondary" :label="pendingAddressSave ? t.profile.back : t.addrRebind.cancelCta" @click="returnToView" />
+        <NxButton class="rb-bar__main nx-rebind-otp-confirm" variant="primary" :label="saveUnconfirmed ? copy.addressRetryOriginal : t.addrRebind.otpConfirmCta" :disabled="!saveUnconfirmed && !otpReady" :busy="otpVerifying" @click="saveUnconfirmed ? confirmOtp(true) : confirmOtp()" />
       </view>
       <view v-else-if="step === 'success'" class="rb-bar nx-glass-bar"><NxButton class="rb-bar__single nx-rebind-done-cta" variant="primary" :label="successCtaLabel" @click="finish" /></view>
     </template>
@@ -222,10 +250,10 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useTrayHeight } from "@/composables/use-tray-height";
 import { formatDisplayDateTime } from "@/lib/display-date";
-import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch, type CSSProperties } from "vue";
+import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type CSSProperties } from "vue";
 import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
 import { subscribeRuntimeRevision } from "@/api/order-api";
-import { asApiError } from "@/api/errors";
+import { ApiError, asApiError, isApiRefusal } from "@/api/errors";
 import { apiRuntimeConfig, payoutAddressServerEnabled, withdrawalApi } from "@/api/runtime";
 import type { WithdrawalPolicy } from "@/api/withdrawal-api";
 import AppChassis from "@/components/app-chassis.vue";
@@ -235,6 +263,7 @@ import NxButton from "@/components/ui/nx-button.vue";
 import EmptyState from "@/components/empty-state.vue";
 import { useT } from "@/i18n/use-t";
 import { dateLocale, fmt } from "@/i18n/format";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { navBack, navTo, takeNavigationQuery } from "@/lib/route";
 import { requireAccountPhone } from "@/lib/require-account-phone";
 import { confirm as uiConfirm, toast, useUI } from "@/store/ui";
@@ -265,6 +294,7 @@ const ALL_NETWORKS: { id: ChainDepositChannel; label: string }[] = [
   { id: "usdt-erc20", label: "ERC20" },
 ];
 const networkPolicy = ref<WithdrawalPolicy | null>(null);
+const networkPolicyRetryNotBefore = () => withdrawalApi.policyRetryNotBefore?.() ?? 0;
 const networkPolicyStatus = ref<"idle" | "loading" | "ready" | "error">("idle");
 const NETWORKS = computed(() => ALL_NETWORKS.filter((nw) => canSelectNewUsdtNetwork(nw.id)
   && (!payoutAddressServerEnabled || (networkPolicy.value?.withdrawalEnabled === true
@@ -294,6 +324,13 @@ type Step = "base" | "form" | "otp" | "success";
 const explicitStep = ref<Step>("base");
 const mode = ref<"add" | "change">("add");
 const successIsChange = ref(false);
+type AddressSave = { input: Parameters<typeof payout.saveRemoteAddress>[0]; isChange: boolean };
+const pendingAddressSave = shallowRef<(AddressSave & { phase: "saving" | "checking" | "unconfirmed" }) | null>(null);
+const cooldownRefused = ref(false);
+const networkLocked = computed(() => !!pendingAddressSave.value);
+const saveUnconfirmed = computed(() => pendingAddressSave.value?.phase === "unconfirmed");
+const saveOutcomeText = computed(() => pendingAddressSave.value?.phase === "checking" ? copy.value.addressSaveChecking
+  : saveUnconfirmed.value ? copy.value.addressSaveUnconfirmed : "");
 const current = computed(() => payout.currentFor(network.value));
 const hasDisplayableAddress = computed(() => !!payout.displayCurrentFor(app.accountKey, network.value));
 const remoteReadStatus = computed(() => payout.readStatusFor(app.accountKey));
@@ -304,6 +341,7 @@ const historyDesc = computed(() => [...history.value].reverse());
 const historyOpen = ref(false);
 const step = computed<"unknown" | "view" | "form" | "otp" | "success">(() => {
   if (explicitStep.value === "success") return "success";
+  if (pendingAddressSave.value) return "otp";
   if (!addressReadReady.value || !networkAvailable.value) {
     return networkDisplayable.value && hasDisplayableAddress.value ? "view" : "unknown";
   }
@@ -313,7 +351,7 @@ const step = computed<"unknown" | "view" | "form" | "otp" | "success">(() => {
 });
 // base 态推导 mode:空槽 = add;显式进入更换 = change。
 function switchNetwork(id: ChainDepositChannel) {
-  if (network.value === id || !NETWORKS.value.some((nw) => nw.id === id)) return;
+  if (pendingAddressSave.value || network.value === id || !NETWORKS.value.some((nw) => nw.id === id)) return;
   invalidatePageCommand();
   network.value = id;
   explicitStep.value = "base";
@@ -356,17 +394,19 @@ const effectiveMode = computed<"add" | "change">(() => (current.value ? mode.val
 
 // ── 拦截判定(store 单一判据:在途单 > 频控;页面不自算)──
 const changeBlock = computed(() => {
-  return payout.changeBlockReason(network.value, projectedServerNow.value);
+  const reason = payout.changeBlockReason(network.value, projectedServerNow.value);
+  return cooldownRefused.value && reason !== "withdrawal-in-flight" ? null : reason;
 });
 // A change starts from current reads only: the address and, with the server, the network policy (03 §3.4).
-const changeBlockedByRead = computed(() => hasDisplayableAddress.value && (remoteReadStatus.value !== "ready"
+const changeBlockedByRead = computed(() => cooldownRefused.value || hasDisplayableAddress.value && (remoteReadStatus.value !== "ready"
   || (payoutAddressServerEnabled && networkPolicyStatus.value !== "ready")));
 const changeAvailable = computed(() => step.value === "view" && !changeBlock.value && networkAvailable.value && !changeBlockedByRead.value);
 const changeReadBlocked = computed(() => step.value === "view" && !changeBlock.value && changeBlockedByRead.value);
 // The note tray's height follows its wrap (04 §4.0: content clears the tray's height + 38).
 const noteTray = ref<unknown>(null);
 // The reason names the read that is not current: the address first, then the withdrawal rules.
-const changeReadBlockedText = computed(() => remoteReadStatus.value === "loading" ? copy.value.addressLoading
+const changeReadBlockedText = computed(() => cooldownRefused.value ? t.value.addrRebind.cooldownActive
+  : remoteReadStatus.value === "loading" ? copy.value.addressLoading
   : remoteReadStatus.value !== "ready" ? copy.value.addressUnavailable
   : networkPolicyStatus.value === "loading" ? t.value.addrRebind.refreshingStatus : t.value.walletV3.withdrawReadRetrying);
 const noteTrayHeight = useTrayHeight(noteTray, ".rb-bar--note", () => [changeReadBlocked.value, changeReadBlockedText.value, t.value.addrRebind.changeCta]);
@@ -399,7 +439,7 @@ const otpBodyText = computed(() =>
 const otpRequestId = ref<string | null>(null);
 const otpCode = ref("");
 const otpError = ref("");
-const cooldownRefused = ref(false);
+const otpFeedback = computed(() => cooldownRefused.value ? t.value.addrRebind.cooldownActive : otpError.value);
 const otpSending = ref(false);
 const otpVerifying = ref(false);
 // 码已核验但事务未落(用户取消了二次确认弹窗)→ 再次点确认不重复消费验证码。
@@ -411,14 +451,15 @@ const resendLabelParts = computed(() => t.value.addrRebind.otpResendIn.split("{s
 const resendDigits = ref(2);
 const showCaptcha = ref(false);
 let resendTimer: ReturnType<typeof setInterval> | undefined;
-const otpReady = computed(() => networkAvailable.value && !cooldownRefused.value
+const otpReady = computed(() => networkAvailable.value && !pendingAddressSave.value && !cooldownRefused.value
   && (!payoutAddressServerEnabled || remoteReadStatus.value === "ready")
   && otpCode.value.trim().length === 6 && !!otpRequestId.value);
+const resendBlocked = computed(() => resendLeft.value > 0 || otpSending.value || !!pendingAddressSave.value);
 function clearOtpError() {
   otpError.value = "";
-  cooldownRefused.value = false;
 }
 function onOtpInput(e: Event) {
+  if (pendingAddressSave.value) return;
   otpCode.value = detailVal(e).replace(/[^0-9]/g, "").slice(0, 6);
   clearOtpError();
 }
@@ -432,16 +473,18 @@ function startResendCountdown(sec: number) {
   }, 1000);
 }
 function resetOtp() {
+  pendingAddressSave.value = null;
   otpRequestId.value = null;
   otpCode.value = "";
   clearOtpError();
+  cooldownRefused.value = false;
   otpVerifiedOnce.value = false;
   otpCommandKey.value = null;
   resendLeft.value = 0;
   if (resendTimer) clearInterval(resendTimer);
 }
 async function sendCode(captchaTicket?: string) {
-  if (otpSending.value) return;
+  if (otpSending.value || pendingAddressSave.value) return;
   if (changeBlock.value === "withdrawal-in-flight") {
     if (step.value === "otp") otpError.value = t.value.addrRebind.inFlightBlocked;
     else addrError.value = t.value.addrRebind.inFlightBlocked;
@@ -507,8 +550,12 @@ function onCaptchaOk(ticket: string) {
   void sendCode(ticket);
 }
 function resendCode() {
-  if (resendLeft.value > 0 || otpSending.value) return;
+  if (resendBlocked.value) return;
   void sendCode();
+}
+function payoutAddressesMatch(network: ChainDepositChannel, current: string | undefined, draft: string): boolean {
+  if (!current) return false;
+  return network === "usdt-trc20" ? current === draft.trim() : current.toLowerCase() === draft.trim().toLowerCase();
 }
 function proceedToOtp() {
   if (!canProceed.value || otpSending.value) return;
@@ -517,18 +564,24 @@ function proceedToOtp() {
     addrError.value = t.value.addrRebind.invalidAddress; // 字段级红字,永不静默截断/自动纠正
     return;
   }
-  if (effectiveMode.value === "change" && payout.currentFor(network.value)?.address === addr.trim()) {
+  if (effectiveMode.value === "change" && payoutAddressesMatch(network.value, current.value?.address, addr)) {
     addrError.value = t.value.addrRebind.sameAddress;
     return;
   }
   void sendCode();
 }
-async function confirmOtp() {
-  if (!otpReady.value || otpVerifying.value) return;
+async function confirmOtp(retryOriginal = false) {
+  const pending = pendingAddressSave.value;
+  if (otpVerifying.value || (retryOriginal ? pending?.phase !== "unconfirmed" : !otpReady.value)) return;
   const scope = captureCommandScope();
   if (!commandIsCurrent(scope)) return;
   otpVerifying.value = true;
   try {
+    // Only an explicit retry action can replay the pending command.
+    if (retryOriginal && pending) {
+      await submitRemoteAddress(pending);
+      return;
+    }
     if (payoutAddressServerEnabled) {
       await applyAfterOtp(scope);
       return;
@@ -579,28 +632,7 @@ async function applyAfterOtp(scope = captureCommandScope()) {
   if (!addressReadReady.value || !networkAvailable.value) return;
 
   if (payoutAddressServerEnabled) {
-    try {
-      await payout.saveRemoteAddress(input);
-      if (!draftIsCurrent()) return;
-      successIsChange.value = isChange;
-      explicitStep.value = "success";
-      resetOtp();
-    } catch (cause) {
-      if (!draftIsCurrent()) return;
-      const error = asApiError(cause);
-      if (error.message === "PAYOUT_ADDRESS_OTP_INVALID") otpError.value = t.value.addrRebind.startFailed;
-      else if (error.message === "PAYOUT_ADDRESS_CHANGE_BLOCKED_BY_WITHDRAWAL") otpError.value = t.value.addrRebind.inFlightBlocked;
-      else if (error.message === "PAYOUT_ADDRESS_CHANGE_COOLDOWN") {
-        cooldownRefused.value = true;
-        otpError.value = t.value.addrRebind.cooldownActive;
-        await payout.refreshRemote();
-        if (!draftIsCurrent()) return;
-        otpError.value = remoteReadStatus.value === "ready" ? cooldownUntilText.value : t.value.addrRebind.cooldownActive;
-      }
-      else if (error.message === "PAYOUT_ADDRESS_FORMAT_INVALID") otpError.value = t.value.addrRebind.invalidAddress;
-      else if (error.message === "PAYOUT_ADDRESS_NETWORK_INVALID" || error.message === "WITHDRAWAL_NETWORK_DISABLED") otpError.value = t.value.bankWithdrawal.networkUnavailable;
-      else otpError.value = t.value.addrRebind.startFailed;
-    }
+    await submitRemoteAddress({ input, isChange });
     return;
   }
 
@@ -635,6 +667,57 @@ async function applyAfterOtp(scope = captureCommandScope()) {
   explicitStep.value = "success";
   resetOtp();
 }
+
+function finishRemoteAddressSave(save: AddressSave) {
+  successIsChange.value = save.isChange;
+  explicitStep.value = "success";
+  resetOtp();
+}
+
+function finishAddressSaveFromRead(save: AddressSave): boolean {
+  const { network: targetNetwork, address } = save.input;
+  if (!pageVisible || !foregroundReadAllowed() || !addressReadReady.value || targetNetwork !== network.value
+    || !payoutAddressesMatch(targetNetwork, payout.currentFor(targetNetwork)?.address, address)) return false;
+  finishRemoteAddressSave(save);
+  return true;
+}
+
+async function submitRemoteAddress(save: AddressSave) {
+  const attempt = { ...save, phase: "saving" as const };
+  pendingAddressSave.value = attempt;
+  clearOtpError();
+  try {
+    await payout.saveRemoteAddress(attempt.input);
+    if (pendingAddressSave.value === attempt) finishRemoteAddressSave(attempt);
+  } catch (cause) {
+    if (pendingAddressSave.value !== attempt) return;
+    const error = asApiError(cause);
+    const status = error.kind === "business" ? error.code : error.status;
+    if (cause instanceof ApiError && (error.kind === "network" || status === 408 || (status ?? 0) >= 500)) {
+      const checking = { ...save, phase: "checking" as const };
+      pendingAddressSave.value = checking;
+      const read = pageVisible && foregroundReadAllowed() && await payout.refreshRemoteAfterSave();
+      if (pendingAddressSave.value !== checking) return;
+      if (!read || !finishAddressSaveFromRead(checking)) {
+        pendingAddressSave.value = { ...save, phase: "unconfirmed" };
+      }
+      return;
+    }
+    pendingAddressSave.value = null;
+    if (isApiRefusal(cause, 409, "PAYOUT_ADDRESS_CHANGE_COOLDOWN")) {
+      cooldownRefused.value = true;
+      await payout.refreshRemoteAfterSave();
+    } else if (error.message === "PAYOUT_ADDRESS_CHANGE_BLOCKED_BY_WITHDRAWAL") {
+      otpError.value = t.value.addrRebind.inFlightBlocked;
+    } else if (error.message === "PAYOUT_ADDRESS_FORMAT_INVALID") {
+      otpError.value = t.value.addrRebind.invalidAddress;
+    } else if (error.message === "PAYOUT_ADDRESS_NETWORK_INVALID" || error.message === "WITHDRAWAL_NETWORK_DISABLED") {
+      otpError.value = t.value.bankWithdrawal.networkUnavailable;
+    } else {
+      otpError.value = t.value.addrRebind.startFailed;
+    }
+  }
+}
 // A step's own control unmounts when it is used: keep keyboard focus on the page (the new step's title or the way back in).
 function focusSoon(selectors: string[]) {
   void nextTick(() => {
@@ -663,10 +746,6 @@ const mockNow = ref(mockServerNow());
 const monotonicNow = ref<number | null>(readTrustedMonotonicNowMs());
 const clockFault = ref(false);
 const readApiOrigin = ref({ ...apiRuntimeConfig });
-watch([() => addressReadReady.value && networkAvailable.value, () => payout.stateFor(network.value).nextChangeAt], ([readsReady, at]) => {
-  if (!readsReady || !cooldownRefused.value || at === null) return;
-  backToBase();
-}, { flush: "sync" });
 const remoteRefreshPending = computed(() => remoteReadStatus.value === "loading" || networkPolicyStatus.value === "loading");
 const remoteReadFailed = computed(() => remoteReadStatus.value === "error" || networkPolicyStatus.value === "error");
 watch(() => [networkPolicyStatus.value, remoteReadStatus.value] as const, ([policyStatus, addressStatus]) => {
@@ -704,7 +783,20 @@ watch(() => payout.serverClock, (anchor) => {
   clockFault.value = now === null || !anchor || now < anchor.receivedMonotonicAt;
 }, { immediate: true, flush: "sync" });
 
-useAutoRecovery({ failed: () => payoutAddressServerEnabled && remoteReadFailed.value, retry: retryRemoteSnapshot, repeatMs: 30_000 });
+// Provenance is published only when the store accepts a fresh authoritative list for its current scope.
+watch(() => payout.provenance, () => {
+  const pending = pendingAddressSave.value;
+  if (pending?.phase === "unconfirmed") finishAddressSaveFromRead(pending);
+});
+useAutoRecovery({
+  failed: () => payoutAddressServerEnabled && !payout.remoteReadDenied
+    && (remoteReadStatus.value === "error" || pendingAddressSave.value?.phase === "unconfirmed"),
+  retry: () => payout.refreshRemote(), retryNotBefore: payout.retryNotBefore, repeatMs: 30_000,
+});
+useAutoRecovery({
+  failed: () => payoutAddressServerEnabled && networkPolicyStatus.value === "error",
+  retry: refreshNetworkPolicy, retryNotBefore: networkPolicyRetryNotBefore, repeatMs: 30_000,
+});
 let withdrawalListEntryPending = true;
 function refreshWithdrawalListOnEntry() {
   // Keep one read per entry after the existing cold-session catalogue read.
@@ -722,11 +814,15 @@ async function retryRemoteSnapshot() {
   // Store-owned account/API-origin/version guards decide the final read status,
   // including reads started by account hydration rather than by this page.
   await Promise.all([
-    remoteReadStatus.value === "loading" ? Promise.resolve() : payout.refreshRemote(),
+    remoteReadStatus.value === "loading" ? Promise.resolve() : payout.refreshRemote(true),
     networkPolicyStatus.value === "loading" ? Promise.resolve() : refreshNetworkPolicy(),
   ]);
 }
 async function refreshNetworkPolicy() {
+  if (Date.now() < networkPolicyRetryNotBefore()) {
+    networkPolicyStatus.value = "error";
+    return;
+  }
   const generation = ++policyGeneration;
   const accountKey = app.accountKey;
   const bindingEpoch = app.accountBindingEpoch;
@@ -795,6 +891,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
   pageVisible = false;
+  pendingAddressSave.value = null;
   invalidatePageCommand();
   clearNetworkPolicy();
   stopRuntimeRead();
@@ -809,6 +906,13 @@ const projectedServerNow = computed<number | null>(() => {
     ? projectServerNow(anchor.serverNowEpochMs, anchor.receivedMonotonicAt, monotonicNow.value)
     : null;
 });
+watch([
+  () => addressReadReady.value && networkAvailable.value,
+  () => payout.stateFor(network.value).nextChangeAt,
+  () => projectedServerNow.value !== null,
+], ([readsReady, at, clockReady]) => {
+  if (readsReady && at !== null && clockReady && cooldownRefused.value) backToBase();
+}, { flush: "sync" });
 const currentEffectiveAt = computed<number | null>(() => {
   const address = current.value;
   if (!address) return null;
@@ -897,16 +1001,20 @@ const addressInputStyle: CSSProperties = {
   lineHeight: "var(--ui-type-input-lh)",
   color: "var(--v5-ink)",
 };
+// Field errors and the blocking blocks' lines use the description role (10.1); a blocking block's line is a warning
+// line beside its warning icon, in main ink (10.2 提示行).
 const errorTextStyle: CSSProperties = {
   marginTop: "6px",
-  fontSize: "12px",
+  fontSize: "var(--ui-type-description)",
+  lineHeight: "var(--ui-type-description-lh)",
+  fontWeight: "var(--ui-type-description-weight)",
   color: "var(--v5-danger)",
-  lineHeight: 1.4,
 };
 const warnTextStyle: CSSProperties = {
-  fontSize: "12px",
-  color: "var(--v5-ink-3)",
-  lineHeight: 1.5,
+  fontSize: "var(--ui-type-description)",
+  lineHeight: "var(--ui-type-description-lh)",
+  fontWeight: "var(--ui-type-description-weight)",
+  color: "var(--v5-ink)",
 };
 const blockBoxStyle: CSSProperties = {
   padding: "12px",
@@ -946,17 +1054,20 @@ const successIconBoxStyle: CSSProperties = {
   borderRadius: "999px",
   background: "color-mix(in srgb, var(--v5-success) 14%, transparent)",
 };
+// Step and result titles use the overview-title role, their descriptions the description role (10.1).
 const stateTitleStyle: CSSProperties = {
   marginTop: "14px",
-  fontSize: "20px",
-  fontWeight: 600,
+  fontSize: "var(--ui-type-hero-title)",
+  lineHeight: "var(--ui-type-hero-title-lh)",
+  fontWeight: "var(--ui-type-hero-title-weight)",
   color: "var(--v5-ink)",
 };
 const stateBodyStyle: CSSProperties = {
   marginTop: "8px",
-  fontSize: "13px",
+  fontSize: "var(--ui-type-description)",
+  lineHeight: "var(--ui-type-description-lh)",
+  fontWeight: "var(--ui-type-description-weight)",
   color: "var(--v5-ink-3)",
-  lineHeight: 1.55,
   maxWidth: "300px",
   // Short centred results wrap into even lines, never one character alone on the last line.
   textWrap: "balance",
@@ -967,12 +1078,15 @@ const successRowStyle: CSSProperties = {
   background: "var(--v5-surface)",
   gap: "8px",
 };
+// The success row is a label and value pair in the list-subtitle role (10.1): label auxiliary, value main ink.
 const successRowLabelStyle: CSSProperties = {
-  fontSize: "12px",
+  fontSize: "var(--ui-type-list-subtitle)",
+  lineHeight: "var(--ui-type-list-subtitle-lh)",
   color: "var(--v5-ink-3)",
 };
 const successRowValStyle: CSSProperties = {
   fontSize: "var(--ui-type-list-subtitle)",
+  lineHeight: "var(--ui-type-list-subtitle-lh)",
   color: "var(--v5-ink)",
 };
 
@@ -984,16 +1098,40 @@ const successRowValStyle: CSSProperties = {
 .rb-nets-wrap { margin-top: 15px; }
 .rb-k { display: block; margin: 0 4px 8px; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .rb-nets { display: flex; flex-direction: column; gap: 8px; }
-.rb-net { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 16px; box-sizing: border-box; border-radius: var(--v5-radius-m); background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); cursor: pointer; transition: transform 120ms cubic-bezier(.2,.8,.2,1); }
+.rb-net { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 0 16px; box-sizing: border-box; border-radius: var(--v5-radius-m); background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); cursor: pointer; transition: transform 120ms cubic-bezier(.2,.8,.2,1); }
 .rb-net:active { transform: scale(.97); }
 .rb-net:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
-.rb-net--on { background: color-mix(in srgb, var(--v5-brand) 10%, var(--v5-surface)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--v5-brand) 60%, transparent); }
+.rb-net--on { background: color-mix(in srgb, var(--v5-brand) 10%, var(--v5-surface)); box-shadow: inset 0 0 0 1.5px var(--v5-brand); }
 .rb-net__nm { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
 .rb-net__name { color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
 .rb-net--on .rb-net__name { color: var(--v5-brand); }
-.rb-net__ck { position: relative; flex: none; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--v5-ink-4); }
+.rb-net__ck { position: relative; flex: none; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--v5-ink-3); }
 .rb-net--on .rb-net__ck { box-shadow: inset 0 0 0 2px var(--v5-brand); }
 .rb-net--on .rb-net__ck::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: var(--v5-brand); }
+/* Row height 64, 56 on compact widths (10.3). */
+@media (max-width: 374px) { .rb-net { min-height: 56px; } }
+/* The whole group cannot change for now (03 §3.5 单选行): rows at 50%, no press feedback; the reason 4px under the title. */
+.rb-nets-lock { display: block; margin: -4px 4px 8px; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.rb-nets--locked > .rb-net { opacity: .5; cursor: default; }
+.rb-nets--locked > .rb-net:active { transform: none; }
+/* First-read placeholder (03 §3.4): still bars on the lines they stand for, as the exchange guide's placeholder. */
+.rb-skel-bar { height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.rb-net--skel { cursor: default; }
+.rb-net--skel:active { transform: none; }
+.rb-net--skel .rb-net__ck { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+.rb-skel-bar--net { width: 64px; }
+.rb-skel { padding-top: 16px; }
+.rb-skel-bar--label { width: 72px; margin: 3px 4px 11px; }
+.rb-skel-bar--addr { width: 78%; margin: 4px 0; }
+.rb-skel-bar--meta { width: 52%; margin: 9px 0 3px; }
+/* Save result unknown (03 §3.5.2): a status line under the code, neutral while checking, warning ink once 未确认. */
+.rb-save-status { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
+.rb-save-status > svg, .rb-save-status > .nx-native-svg { flex: none; margin-top: 2px; }
+.rb-save-status--unconfirmed { color: var(--v5-warning-ink); }
+/* Refresh-time busy (03 §3.1 处理中). */
+.nx-rebind-refresh-time[aria-busy="true"] > .rb-refresh__label { opacity: 0; }
+.rb-refresh__spinner { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 800ms linear infinite; }
+@media (prefers-reduced-motion: reduce) { .rb-refresh__spinner { animation: none; } }
 .rb-form { margin-top: 24px; }
 .rb-title:focus, .nx-rebind-success-title:focus { outline: none; }
 .rb-title { display: block; padding: 0 4px; color: var(--v5-ink); font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); }
@@ -1011,8 +1149,12 @@ const successRowValStyle: CSSProperties = {
 .rb-bar--note { flex-direction: column; }
 .rb-bar__main { display: flex; flex: 1 1 0; }
 @media (prefers-reduced-motion: reduce) { .rb-net { transition: none; } .rb-net:active { transform: none; } }
-.nx-rebind-resend-label { display: flex; align-items: center; white-space: pre; font-size: 12px; }
-.nx-rebind-resend-seconds { display: inline-block; flex-shrink: 0; text-align: center; font-family: monospace; font-variant-numeric: tabular-nums; }
+/* Resend is a retained in-place text button (10.2: 13/18, 500, brand); while counting down it is disabled at 50% (03 §3.1).
+   Each part keeps its own spaces: uni-text collapses a trailing space at the end of its box otherwise. */
+.nx-rebind-resend-label { display: flex; align-items: center; white-space: pre; color: var(--v5-brand); font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); }
+.nx-rebind-resend-label--off { opacity: .5; }
+.rb-resend__part { white-space: pre; }
+.nx-rebind-resend-seconds { display: inline-block; flex-shrink: 0; text-align: center; font-variant-numeric: tabular-nums; }
 
 :deep(.nx-rebind-address-input .uni-input-input),
 :deep(.nx-rebind-otp-input .uni-input-input) {

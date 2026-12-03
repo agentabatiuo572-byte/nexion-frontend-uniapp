@@ -18,7 +18,8 @@ import { useQuest } from '@/store/quest';
 import { useOrders } from '@/store/orders';
 import { useVoucher } from '@/store/voucher';
 import { useConfig } from '@/store/config';
-import { accountApi, remoteApiEnabled } from '@/api/runtime';
+import { accountApi, apiClient, remoteApiEnabled } from '@/api/runtime';
+import { isTransientReadFailure } from '@/lib/remote-read-failure';
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision } from '@/api/order-api';
 import { protectedReadReady } from '@/lib/protected-read-ready';
 import { foregroundReadAllowed } from '@/lib/foreground-read';
@@ -44,6 +45,9 @@ const locale = useLocaleStore(), now = useNow();
 const detailCopy = computed(() => homeActionsCopy[uiLocale(locale.code)]);
 const visible = ref(true);
 let generation = 0;
+let securityGeneration = 0;
+const securityReadRetryable = ref(false);
+const securityRetryNotBefore = () => apiClient.readCooldownUntil?.('/api/app/security') ?? 0;
 // A web sign-in or the user stopped the phone bound to this installation; offer it back only while a slot is free.
 const phoneStopped = computed(() => {
   const phones = app.visibleDevices.filter(device => device.kind === 'phone');
@@ -86,6 +90,36 @@ const orderRecovery = useAutoRecovery({
   eventRead: true,
 });
 
+async function refreshSecurity(fresh = false) {
+  if (!canReadOrders() || Date.now() < securityRetryNotBefore()) return;
+  const request = ++securityGeneration;
+  const scope = passiveTabReadScope(false);
+  const current = () => visible.value && request === securityGeneration && scope === passiveTabReadScope(false);
+  try {
+    const security = await runPassiveTabRead('security-overview', () => accountApi.securityOverview(), undefined, undefined, fresh ? 0 : undefined);
+    if (!current()) return;
+    securityNeedsAction.value = !security.twoFactorEnabled;
+    securityReadRetryable.value = false;
+  } catch (cause) {
+    if (!current()) return;
+    securityReadRetryable.value = isTransientReadFailure(cause);
+    if (!securityReadRetryable.value) securityNeedsAction.value = false;
+  }
+}
+useAutoRecovery({
+  active: () => remoteApiEnabled && visible.value,
+  failed: () => securityReadRetryable.value,
+  retry: () => refreshSecurity(true),
+  retryNotBefore: securityRetryNotBefore,
+});
+
+useAutoRecovery({
+  active: () => remoteApiEnabled && visible.value,
+  failed: () => quest.remoteReadFailed && !quest.readDenial,
+  denied: () => !!quest.readDenial,
+  retry: () => quest.refreshRemote(), retryOnPullOrReconnect: quest.recoverDeniedRead,
+  retryNotBefore: quest.retryNotBefore,
+});
 async function refresh(pull = false): Promise<boolean | undefined> {
   const request = ++generation, scope = passiveTabReadScope(false);
   if (!visible.value) return;
@@ -94,8 +128,8 @@ async function refresh(pull = false): Promise<boolean | undefined> {
   const current = () => visible.value && request === generation && scope === passiveTabReadScope(false);
   const [orderResult] = await Promise.allSettled([
     pull ? orders.remoteListFailed ? orderRecovery.retry() : refreshOrderActions(true) : refreshOrderActionsPassively(),
-    quest.ensureRemote(), voucher.revalidateRemote(),
-    runPassiveTabRead('security-overview', () => accountApi.securityOverview()).then(security => { if(current()) securityNeedsAction.value = !security.twoFactorEnabled; }).catch(() => { if(current()) securityNeedsAction.value = false; }),
+    quest.remoteReadFailed ? undefined : quest.ensureRemote(), voucher.revalidateRemote(),
+    securityReadRetryable.value ? undefined : refreshSecurity(pull),
   ]);
   if (!current()) return;
   initialPending.value = false;
@@ -103,7 +137,7 @@ async function refresh(pull = false): Promise<boolean | undefined> {
     && !orders.remoteListDenied && !orders.remoteListError;
 }
 onMounted(() => void refresh());
-onShow(() => { visible.value = true; void refresh(); });
+onShow(() => { if (quest.readDenial) void quest.recoverDeniedRead(); visible.value = true; void refresh(); });
 onHide(() => { visible.value = false; generation++; });
 const unsubscribeOrdersRevision = subscribeRuntimeRevision(() => {
   if (!canReadOrders()) return;
@@ -115,6 +149,7 @@ const unsubscribeOrdersRevision = subscribeRuntimeRevision(() => {
 });
 watch(foregroundReadAllowed, (allowed) => {
   if (!allowed || !canReadOrders()) return;
+  if (!securityReadRetryable.value) void refreshSecurity(true);
   if (orders.remoteListDenied) void refreshOrderActions(true).catch(() => {});
   else if (!orders.remoteListAsOf) void refreshOrderActionsPassively()?.catch(() => {});
 });
@@ -123,6 +158,7 @@ defineExpose({ refresh });
 watch(() => [app.accountKey,app.accountBindingEpoch], () => {
   initialPending.value = remoteApiEnabled;
   securityNeedsAction.value = false;
+  securityReadRetryable.value = false;
   expanded.value = false;
   void refresh();
 });

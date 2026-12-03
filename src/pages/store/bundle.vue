@@ -38,7 +38,9 @@
         <view class="bundle-skeleton__bar" />
         <view class="bundle-skeleton__grid"><view class="bundle-skeleton__tile" /><view class="bundle-skeleton__tile" /></view>
       </view>
-      <EmptyState v-else-if="!hasCatalog && catalogStatus === 'error'" kind="recoverable-error" page :title="t.store.catalogErrorTitle" :desc="t.store.catalogErrorBody" :cta-label="t.ui.reload" @cta="retryCatalog" />
+      <!-- The page's one result and 重新加载 (03 §3.4, §3.5.2): the title is the one sentence, no desc. Busy while the reload runs;
+           inside the catalog's 429 window it is dimmed with the reason under it (03 §3.1 禁用, PLAN R5). -->
+      <EmptyState v-else-if="!hasCatalog && catalogStatus === 'error'" kind="recoverable-error" page :title="t.store.catalogErrorTitle" :cta-label="t.ui.reload" :cta-busy="catalogReloading" :cta-disabled="catalogReloadCooling && !catalogReloading" :cta-note="catalogReloadCooling && !catalogReloading ? t.ui.refreshFailed : undefined" @cta="retryCatalog" />
       <template v-else>
 
       <!-- Legacy receipt rewrite: the user's own submitted action, so it keeps its in-place retry, a text button (03 §3.5.2, 10.2). -->
@@ -94,14 +96,14 @@
         <NxButton v-else variant="primary" :label="t.promotion.signIn" @click="promotionBundle.footer.signIn"><text>{{ t.promotion.signIn }}</text><NxIcon name="arrow-right" :size="20" /></NxButton>
       </view>
       <view v-if="!promotionActivityId && hasCatalog && !receiptWriteFailure" class="bundle-bar nx-glass-bar">
-        <text v-if="bundleTrayNote" class="nx-tray-note" role="status">{{ bundleTrayNote }}</text>
+        <text v-if="bundleTrayNote" id="bundle-tray-note" class="nx-tray-note" role="status">{{ bundleTrayNote }}</text>
         <view v-if="products.length > 0" class="bundle-bar__copy nx-tray-copy">
           <CheckoutAmount class="bundle-bar__total" :value="total" currency="USD" />
           <text class="bundle-bar__meta"><template v-if="discountUSD > 0">{{ savedParts[0] }}<text class="bundle-bar__saved">{{ moneyText(discountUSD) }}</text>{{ savedParts[1] }}</template><template v-else>{{ t.bundle.total }}</template></text>
         </view>
         <!-- Enabled whenever tapping does something: a new bundle to review, or an unpaid original to resume (its label
              says so); disabled only when nothing can run (03 §3.1, §3.4). -->
-        <NxButton variant="primary" :disabled="checkoutUnavailable" :busy="checkoutBusy" :label="ctaLabel" @click="onCheckout"><text>{{ ctaText }}</text><NxIcon v-if="!checkoutUnavailable" name="arrow-right" :size="20" /></NxButton>
+        <NxButton variant="primary" :disabled="checkoutUnavailable" :busy="checkoutBusy" :label="ctaLabel" :aria-describedby="checkoutBlockedReason && bundleTrayNote ? 'bundle-tray-note' : undefined" @click="onCheckout"><text>{{ ctaText }}</text><NxIcon v-if="!checkoutUnavailable" name="arrow-right" :size="20" /></NxButton>
       </view>
     </template>
   </AppChassis>
@@ -111,7 +113,7 @@
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useBundleDiscountPolicy } from "@/composables/use-bundle-discount-policy";
-import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
+import { useNow } from "@/composables/use-now";
 import { promotionCheckoutHref, promotionDetailHref, validEntryItems } from "@/lib/promotion-entry";
 function formatAmount(value: Parameters<typeof formatPlainAmount>[0]): string {
   return formatPlainAmount(value).replace(/\B(?=(\d{3})+\.)/g, ",");
@@ -142,13 +144,14 @@ import { useSetPageHeader } from "@/composables/use-page-header";
 import { purchaseEligibilityStore } from "@/store/purchase-eligibility";
 import { useLocaleStore } from "@/store/locale";
 import { useProductPhase } from "@/composables/use-product-phase";
-import { productCatalogPresentation, productCatalogState, refreshProductCatalog } from "@/store/product-catalog";
+import { productCatalogPresentation, productCatalogRetryAt, productCatalogState, refreshProductCatalog } from "@/store/product-catalog";
 import { bundleCatalogReady } from "@/store/bundle-catalog-guard";
 import { isProductAvailable, productHasStock, productOutOfStock } from "@/store/product-availability";
 import { ensureServerProductPhase, refreshServerProductPhase } from "@/store/server-product-phase";
 import { confirm, toast, useUI } from "@/store/ui";
 import { confirmInventoryPlacement, type InventoryPlacement } from "@/lib/inventory-placement-confirm";
-import { bundleDiscountApi, bundleOrderApi, orderApi, remoteApiEnabled } from "@/api/runtime";
+import { bundleOrderApi, orderApi, remoteApiEnabled } from "@/api/runtime";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { matchesBundleQuote, normalizeBundleExpectedAmountUsdt } from "@/api/bundle-order-api";
 import { quoteBundleAmountUsdt } from "@/api/bundle-quote";
 import { restoreBundleCommand, type PendingBundleCommand } from "@/api/bundle-command";
@@ -182,8 +185,17 @@ const pending = usePendingCheckout();
 const catalogStatus = computed(() => productCatalogState.status);
 const catalogReady = computed(() => bundleCatalogReady(remoteApiEnabled, catalogStatus.value));
 const hasCatalog = computed(() => catalogReady.value || !!productCatalogPresentation.value?.products.length);
-const { policy, failed: policyReadFailed, refresh: refreshBundlePolicy } = useBundleDiscountPolicy();
+const catalogReloading = ref(false);
+const catalogReloadRetryNotBefore = productCatalogRetryAt;
+const { policy, failed: policyReadFailed, denied: policyDenial, retryable: policyRetryable,
+  retryNotBefore: policyRetryNotBefore, refresh: refreshBundlePolicy } = useBundleDiscountPolicy();
 const reviewVisit = ref(0);
+const policyRetained = computed(() => policyRetryable.value && !policyDenial.value && policy.value !== null);
+const checkoutClock = useNow(() => remoteApiEnabled);
+let releaseBundleRefresh = () => {};
+
+defineExpose({ catalogReloading, catalogReloadRetryNotBefore });
+const catalogReloadCooling = computed(() => { void checkoutClock.value; return Date.now() < catalogReloadRetryNotBefore(); });
 
 onLoad((options) => {
   const query=(options??{}) as Record<string,string>;
@@ -194,11 +206,18 @@ onLoad((options) => {
 
 onShow(() => {
   reviewVisit.value++;
+  releaseBundleRefresh();
+  releaseBundleRefresh = registerActivePageRefresh(async () => {
+    if (policyRetryable.value) return;
+    if (!await refreshBundlePolicy({ recoverDenied: true })) throw new Error("BUNDLE_POLICY_READ_UNAVAILABLE");
+  });
   void refreshProductCatalog(true);
   void ensureServerProductPhase();
   void refreshBundleWallet();
   restoreReceiptRecovery();
 });
+onHide(() => releaseBundleRefresh());
+onUnload(() => releaseBundleRefresh());
 
 // Sticky chassis nav header — back + "Bundle" title (mirrors the prototype's
 // <SetPageHeader backHref="/store"/>, whose chassis Header resolves the route
@@ -304,11 +323,21 @@ function eligibilityUnavailable(productNo: string): boolean {
 }
 
 const failedEligibilityIds = computed(() => remoteApiEnabled
-  ? eligibilityProductIds.value.filter((id) => purchaseEligibilityStore.state(id).status === "error")
+  ? eligibilityProductIds.value.filter((id) => purchaseEligibilityStore.state(id).status === "error" && !purchaseEligibilityStore.state(id).denial)
   : []);
+const deniedEligibilityIds = computed(() => eligibilityProductIds.value.filter(id => purchaseEligibilityStore.state(id).denial));
+const readDeniedEligibility = () => Promise.all(deniedEligibilityIds.value.map(id => purchaseEligibilityStore.ensure(id, true, true)));
+onShow(() => { if (remoteApiEnabled) void readDeniedEligibility(); });
 useAutoRecovery({
   failed: () => failedEligibilityIds.value.length > 0,
+  denied: () => deniedEligibilityIds.value.length > 0,
   retry: () => Promise.all(failedEligibilityIds.value.map((id) => purchaseEligibilityStore.ensure(id, true))),
+  retryOnPullOrReconnect: () => Promise.all([
+    ...failedEligibilityIds.value.map(id => purchaseEligibilityStore.ensure(id, true)),
+    readDeniedEligibility(),
+  ]),
+  retryNotBefore: () => failedEligibilityIds.value.length
+    ? Math.min(...failedEligibilityIds.value.map(purchaseEligibilityStore.retryNotBefore)) : 0,
 });
 
 function eligibilityLabel(productNo: string, ineligible: string): string {
@@ -321,15 +350,14 @@ function eligibilityLabel(productNo: string, ineligible: string): string {
 }
 
 async function retryCatalog() {
-  await Promise.all([refreshProductCatalog(true), refreshServerProductPhase(true), refreshBundlePolicy()]);
+  if (catalogReloading.value) return;
+  catalogReloading.value = true;
+  try {
+    await Promise.all([refreshProductCatalog(true), refreshServerProductPhase(true), refreshBundlePolicy({ recoverDenied: true })]);
+  } finally {
+    catalogReloading.value = false;
+  }
 }
-useAutoRecovery({
-  active: () => !promotionActivityId.value,
-  failed: () => catalogStatus.value === "error",
-  retry: () => refreshProductCatalog(true),
-  repeatMs: 30_000,
-  repeatWhile: () => !hasVisiblePullRefresh(),
-});
 
 function retryReceiptWrite() {
   const failure = receiptWriteFailure.value;
@@ -404,8 +432,26 @@ const reviewTarget = computed(() => {
   return bundleReviewTarget(products.value);
 });
 const checkoutBusy = computed(() => submitting.value || (walletRefreshing.value && !isRecoveryTarget(reviewTarget.value)));
-const checkoutUnavailable = computed(() => checkoutBusy.value || !!checkoutBlock(products.value, reviewTarget.value));
+const checkoutBlockedReason = computed(() => checkoutBlock(products.value, reviewTarget.value));
+const checkoutUnavailable = computed(() => checkoutBusy.value || !!checkoutBlockedReason.value);
+function policyCooldownReason(): string {
+  const remainingMs = policyRetryNotBefore() - Date.now();
+  // One cooldown wording across the App (BUG-874): the reason under a dimmed reload, 「刷新失败，请稍后再试」.
+  return remainingMs > 0 ? t.value.ui.refreshFailed : "";
+}
+
+const checkoutPolicyBlock = computed(() => {
+  void checkoutClock.value;
+  const cooldown = policyCooldownReason();
+  if (cooldown) return cooldown;
+  if (policyReadFailed.value) return policyRetained.value ? t.value.exchange.staleSnapshot : t.value.bundle.buyUnavailable;
+  return "";
+});
+
 function checkoutBlock(list: Product[], target: BundleReviewTarget): string {
+  if (policyDenial.value === "unknown") return t.value.rewards.readDeniedShort;
+  if (policyDenial.value) return t.value.geoPolicyShort[policyDenial.value];
+  if (target === "legacy-inline" && !orders.remoteListDenied) return checkoutPolicyBlock.value;
   if (isRecoveryTarget(target)) return "";
   if (catalogNote.value) return catalogNote.value;
   if (list.length < 2) return t.value.promotion.selectTwo;
@@ -415,10 +461,12 @@ function checkoutBlock(list: Product[], target: BundleReviewTarget): string {
   if (list.some(product => eligibilityUnavailable(product.id))) return t.value.store.temporarilyOutOfStock;
   if (entries.some((entry) => entry.status === "error")) return t.value.store.purchaseEligibilityError;
   if (entries.some((entry) => entry.status !== "ready")) return t.value.store.purchaseEligibilityLoading;
-  return entries.some((entry) => !entry.eligible) ? t.value.store.purchaseEligibilityIneligible : "";
+  if (entries.some((entry) => !entry.eligible)) return t.value.store.purchaseEligibilityIneligible;
+  return policyRetained.value ? "" : checkoutPolicyBlock.value;
 }
 // The inventory confirm belongs to this page: leaving it answers 「取消」.
 const inventoryDialogOwner = `bundle-inventory:${Date.now()}:${Math.random()}`;
+watch(policyDenial, denial => { if (denial) useUI().clearConfirmsBy(inventoryDialogOwner); });
 onHide(() => useUI().clearConfirmsBy(inventoryDialogOwner));
 onUnload(() => useUI().clearConfirmsBy(inventoryDialogOwner));
 const bundleInventoryPlacement = computed((): InventoryPlacement | null => {
@@ -428,10 +476,12 @@ const bundleInventoryPlacement = computed((): InventoryPlacement | null => {
   return inventory <= 0 ? null : { count: inventory, full: slots === 0 };
 });
 const bundleTrayNote = computed(() => {
-  const reason = checkoutBlock(products.value, reviewTarget.value) || catalogNote.value;
+  const reason = checkoutBlockedReason.value || catalogNote.value;
   if (reason) return reason;
   const placement = bundleInventoryPlacement.value;
-  if (!placement) return "";
+  // After a failed refresh the total and 已省 come from the last confirmed discount tiers: the tray says so above the button,
+  // as the trial detail's tray does (R2; 03 §3.4; 04 §4.6). Checkout reads the tiers again before it submits.
+  if (!placement) return policyRetained.value && products.value.length > 0 ? t.value.exchange.staleSnapshot : "";
   return placement.full ? t.value.tradein.fullSlotsInventoryNotice
     : fmt(t.value.tradein.partialSlotsInventoryNotice, { count: placement.count });
 });
@@ -562,23 +612,21 @@ async function offerBundleWalletTopup(requiredUsdt: number): Promise<void> {
   if (accepted && isCurrentAccountScope(accountScope)) navTo("/pages/me/wallet-topup");
 }
 
-let confirmedBundleOriginal: { accountKey: string; accountEpoch: number; commandKey: string; orderNo: string } | null = null;
-
-function openDeniedLegacyBundle(list: Product[]) {
-  const account = captureAccountScope();
+function openLegacyBundleOriginal(list: Product[]): boolean {
+  const accountKey = orders.currentAccountKey();
   let command: ReturnType<typeof restoreBundleCommand> = null;
   try {
-    const row = readAccountRow<PendingBundleCommands>(BUNDLE_COMMAND_KEY, account.accountKey, true);
+    const row = readAccountRow<PendingBundleCommands>(BUNDLE_COMMAND_KEY, accountKey, true);
     command = restoreBundleCommand(row?.commands?.[bundleFingerprint(list)]);
   } catch { /* The original command remains in storage. */ }
-  const original = confirmedBundleOriginal;
-  if (original && original.accountKey === account.accountKey && original.accountEpoch === account.epoch
-    && command && "command" in command && original.commandKey === command.command.key) {
-    void navTo(`/pages/store/order-detail?id=${encodeURIComponent(original.orderNo)}`);
-    return;
+  if (command && "command" in command && command.command.orderNo) {
+    void navTo(`/pages/store/order-detail?id=${encodeURIComponent(command.command.orderNo)}`);
+    return true;
   }
+  if (!orders.remoteListDenied) return false;
   toast.warn(geoPolicyUserMessage(orders.remoteListDenial, t.value.geoPolicy) || t.value.rewards.readDenied);
   void navTo("/pages/store/orders");
+  return true;
 }
 
 type BundleReviewTarget = "new" | "checkout-original" | "legacy-inline" | "orders" | "storage-error";
@@ -612,9 +660,7 @@ async function openBundleReview(list: Product[], target: BundleReviewTarget): Pr
     return true;
   }
   if (target === "legacy-inline") {
-    if (!orders.remoteListDenied) return false;
-    openDeniedLegacyBundle(list);
-    return true;
+    return openLegacyBundleOriginal(list);
   }
   submitting.value = true;
   try {
@@ -661,17 +707,19 @@ async function onCheckout() {
           ? t.value.store.purchaseEligibilityError : t.value.store.gateBlockedToast);
         return;
       }
-      const latestPolicy = await bundleDiscountApi.current();
+      const priorPolicy = policy.value;
+      const latestPolicy = await refreshBundlePolicy({ fresh: true });
       if (!scopeIsCurrent()) return;
-      if (latestPolicy.serverCanonical !== true) return;
-      if (!policy.value || latestPolicy.policyVersion !== policy.value.policyVersion) {
-        policy.value = latestPolicy;
-        policyReadFailed.value = false;
+      if (!latestPolicy) {
+        if (!policyDenial.value) toast.warn(policyCooldownReason() || t.value.bundle.buyUnavailable);
+        return;
+      }
+      if (!priorPolicy || latestPolicy.policyVersion !== priorPolicy.policyVersion) {
         toast.warn(t.value.bundle.policyChanged);
         return;
       }
       if (orders.remoteListDenied) {
-        openDeniedLegacyBundle(list);
+        openLegacyBundleOriginal(list);
         return;
       }
       const command = acquireBundleCommand(list, accountKey, quotedTotal);
@@ -688,20 +736,21 @@ async function onCheckout() {
         if (!matchesBundleQuote(created, command.productNos, command.expectedAmountUsdt)) {
           throw new ApiError({ kind: "protocol", message: "BUNDLE_QUOTE_RECEIPT_MISMATCH" });
         }
-        confirmedBundleOriginal = { accountKey, accountEpoch: submissionScope.epoch, commandKey: command.key, orderNo: created.orderNo };
+        const commands = readAccountRow<PendingBundleCommands>(BUNDLE_COMMAND_KEY, accountKey, true)?.commands;
+        if (!commands || !writeAccountRow(BUNDLE_COMMAND_KEY, accountKey, {
+          commands: { ...commands, [bundleFingerprint(list)]: { ...command, orderNo: created.orderNo } },
+        })) throw new Error("ACCOUNT_COMMAND_STORAGE_UNAVAILABLE");
         if (readOrderAction(accountKey,created.orderNo)) {
           navTo(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`);
           return;
         }
-        const persisted = await orders.ensureRemoteOrder(created.orderNo, { fresh: true }).catch(cause => {
-          if (!orders.remoteListDenied) throw cause;
-          return undefined;
-        });
+        const lookup = await orders.lookupRemoteOrder(created.orderNo, { fresh: true }).catch(() => null);
         if (!scopeIsCurrent()) return;
-        if (orders.remoteListDenied) {
+        if (!lookup?.isCurrent()) {
           navTo(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`);
           return;
         }
+        const persisted = lookup.order;
         if (!persisted || persisted.total!==created.amountUsdt) throw new Error('BUNDLE_WALLET_PAYMENT_READBACK_MISMATCH');
         if (persisted.status!=='placed') {
           navTo(`/pages/store/order-detail?id=${encodeURIComponent(created.orderNo)}`);
@@ -709,7 +758,7 @@ async function onCheckout() {
         }
         let paymentKey:string|null=null;
         const sourceCurrent=orderApi.captureListRead();
-        const paymentCurrent=()=>scopeIsCurrent()&&sourceCurrent()&&bundleFingerprint(products.value)===bundleFingerprint(list)
+        const paymentCurrent=()=>scopeIsCurrent()&&sourceCurrent()&&!orders.remoteListError&&bundleFingerprint(products.value)===bundleFingerprint(list)
           &&normalizeBundleExpectedAmountUsdt(total.value)===command.expectedAmountUsdt
           &&policy.value?.policyVersion===latestPolicy.policyVersion;
         const paid = await executeSelectedPurchase({
@@ -731,7 +780,7 @@ async function onCheckout() {
         if (!paid) return;
         if (!scopeIsCurrent()) return;
         if (paid.orderNo !== created.orderNo) throw new Error("BUNDLE_WALLET_PAYMENT_RECEIPT_INVALID");
-        markOrderActionPaid(accountKey,created.orderNo);
+        markOrderActionPaid(accountKey,created.orderNo,paid);
         if (paid.paymentMethod === "WALLET"
               && (paid.walletBalanceAfterUsdt === null
                 || !app.adoptCommerceWallet(paid.walletBalanceAfterUsdt, walletReceiptScope))) {
@@ -792,6 +841,10 @@ async function onCheckout() {
           else navTo("/pages/store/orders");
           return;
         }
+        if (createdOrderNo && apiError.message !== "ORDER_WALLET_INSUFFICIENT") {
+          navTo(`/pages/store/order-detail?id=${encodeURIComponent(createdOrderNo)}`);
+          return;
+        }
         if (apiError.message === "ACCOUNT_COMMAND_STORAGE_UNAVAILABLE") {
           toast.error(t.value.errors.txNotSavedTitle, t.value.errors.txNotSavedMsg);
         } else if (apiError.message === "ORDER_WALLET_INSUFFICIENT") {
@@ -810,8 +863,7 @@ async function onCheckout() {
         navTo("/pages/store/orders");
         return;
       }
-      policyReadFailed.value = true;
-      toast.warn(t.value.store.catalogErrorBody);
+      toast.warn(t.value.bundle.buyUnavailable);
     } finally {
       submitting.value = false;
     }

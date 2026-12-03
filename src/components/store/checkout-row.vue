@@ -6,7 +6,7 @@
 -->
 <template>
   <view class="flex items-center justify-between" :class="{ 'checkout-row--code': code }">
-    <text class="checkout-row__label" style="font-size: 14px; line-height: 20px; color: var(--v5-ink-2)">{{ label }}</text>
+    <text class="checkout-row__label" style="font-size: 14px; line-height: 20px; color: var(--v5-ink-3)">{{ label }}</text>
     <NxCodeValue v-if="code" :value="value" :label="label" fill />
     <text v-else class="tabular-nums" :style="valueStyle">{{ value }}</text>
   </view>
@@ -21,8 +21,8 @@ const props = defineProps<{ label: string; value: string; big?: boolean; code?: 
 const valueStyle = computed<CSSProperties>(() => ({
   fontSize: props.big ? "18px" : "var(--ui-type-list-subtitle)",
   fontWeight: props.big ? 600 : 500,
-  // big total stays full ink; normal rows use ink/90 (source).
-  color: props.big ? "var(--v5-ink)" : "color-mix(in srgb, var(--v5-ink) 90%, transparent)",
+  // Field name ink-3, value full ink (01 §1.1.1 rules 1 and 6: no alpha for secondary text).
+  color: "var(--v5-ink)",
 }));
 </script>
 

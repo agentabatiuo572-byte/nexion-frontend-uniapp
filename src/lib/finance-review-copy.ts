@@ -9,6 +9,10 @@ const copy = {
     addressLoading: "正在读取地址与保护期…",
     addressUnavailable: "地址信息暂不可用，正在自动重试。",
     retry: "重试",
+    addressSaveChecking: "正在确认是否已保存",
+    addressSaveUnconfirmed: "未确认是否已保存",
+    addressRetryOriginal: "按原操作重试",
+    networkLocked: "保存确认前不能切换网络",
   },
   en: {
     bankFooter: "Use your own account. Changes are blocked during a withdrawal. Unsaved details are cleared when you leave.",
@@ -16,6 +20,10 @@ const copy = {
     addressLoading: "Loading address and protection period…",
     addressUnavailable: "Address details are unavailable. Retrying automatically.",
     retry: "Retry",
+    addressSaveChecking: "Checking whether it was saved",
+    addressSaveUnconfirmed: "Not confirmed whether it was saved",
+    addressRetryOriginal: "Retry same request",
+    networkLocked: "Network can't be switched until the save is confirmed",
   },
   vi: {
     bankFooter: "Dùng tài khoản của chính bạn. Không thể đổi khi đang xử lý lệnh rút. Nội dung chưa lưu sẽ bị xóa khi rời trang.",
@@ -23,6 +31,10 @@ const copy = {
     addressLoading: "Đang tải địa chỉ và thời gian bảo vệ…",
     addressUnavailable: "Chưa thể tải thông tin địa chỉ. Đang tự động thử lại.",
     retry: "Thử lại",
+    addressSaveChecking: "Đang kiểm tra đã lưu chưa",
+    addressSaveUnconfirmed: "Chưa xác nhận đã lưu hay chưa",
+    addressRetryOriginal: "Thử lại yêu cầu cũ",
+    networkLocked: "Không thể đổi mạng trước khi xác nhận đã lưu",
   },
   id: {
     bankFooter: "Gunakan rekening atas nama Anda sendiri. Rekening tidak bisa diganti saat penarikan diproses. Data yang belum disimpan hilang saat Anda meninggalkan halaman.",
@@ -30,6 +42,10 @@ const copy = {
     addressLoading: "Memuat alamat dan masa perlindungan…",
     addressUnavailable: "Detail alamat tidak tersedia. Mencoba lagi secara otomatis.",
     retry: "Coba lagi",
+    addressSaveChecking: "Memeriksa apakah sudah tersimpan",
+    addressSaveUnconfirmed: "Belum dipastikan apakah sudah tersimpan",
+    addressRetryOriginal: "Ulangi permintaan sama",
+    networkLocked: "Jaringan tidak bisa diganti sebelum penyimpanan dipastikan",
   },
   ms: {
     bankFooter: "Gunakan akaun anda sendiri. Penukaran akaun disekat semasa pengeluaran diproses. Butiran yang belum disimpan akan dipadam apabila anda meninggalkan halaman ini.",
@@ -37,6 +53,10 @@ const copy = {
     addressLoading: "Memuatkan alamat dan tempoh perlindungan…",
     addressUnavailable: "Butiran alamat tidak tersedia. Mencuba semula secara automatik.",
     retry: "Cuba lagi",
+    addressSaveChecking: "Menyemak sama ada sudah disimpan",
+    addressSaveUnconfirmed: "Belum disahkan sama ada sudah disimpan",
+    addressRetryOriginal: "Ulang permintaan sama",
+    networkLocked: "Rangkaian tidak boleh ditukar sebelum simpanan disahkan",
   },
   fil: {
     bankFooter: "Gamitin ang sarili mong account. Hindi ito mapapalitan habang may pinoprosesong withdrawal. Mabubura ang hindi na-save na detalye pag-alis mo.",
@@ -44,6 +64,10 @@ const copy = {
     addressLoading: "Nilo-load ang address at panahon ng proteksyon…",
     addressUnavailable: "Hindi available ang detalye ng address. Awtomatikong sinusubukan muli.",
     retry: "Subukan ulit",
+    addressSaveChecking: "Tinitingnan kung na-save na",
+    addressSaveUnconfirmed: "Hindi pa kumpirmado kung na-save",
+    addressRetryOriginal: "Ulitin ang request",
+    networkLocked: "Hindi mapapalitan ang network hangga't hindi kumpirmado ang pag-save",
   },
   ru: {
     bankFooter: "Используйте свой счёт. Во время вывода сменить его нельзя. Несохранённые данные стираются при выходе.",
@@ -51,6 +75,10 @@ const copy = {
     addressLoading: "Загружаем адрес и защитный период…",
     addressUnavailable: "Данные адреса недоступны. Повторяем попытку автоматически.",
     retry: "Повторить",
+    addressSaveChecking: "Проверяем, сохранён ли адрес",
+    addressSaveUnconfirmed: "Не подтверждено, сохранён ли адрес",
+    addressRetryOriginal: "Повторить тот же запрос",
+    networkLocked: "Сеть нельзя сменить, пока сохранение не подтверждено",
   },
   kk: {
     bankFooter: "Өз шотыңызды қолданыңыз. Ақша шығару сұрауы өңделіп жатқанда шотты өзгерту мүмкін емес. Сақталмаған мәлімет беттен шыққанда өшіріледі.",
@@ -58,6 +86,10 @@ const copy = {
     addressLoading: "Мекенжай мен қауіпсіздік үшін күту кезеңі жүктелуде…",
     addressUnavailable: "Мекенжай мәліметі қолжетімсіз. Автоматты түрде қайталануда.",
     retry: "Қайталау",
+    addressSaveChecking: "Сақталғаны тексерілуде",
+    addressSaveUnconfirmed: "Сақталғаны әлі расталмады",
+    addressRetryOriginal: "Сол сұрауды қайталау",
+    networkLocked: "Сақтау расталғанша желіні өзгертуге болмайды",
   },
   uz: {
     bankFooter: "Oʻz hisobingizdan foydalaning. Pul yechish jarayonida oʻzgartirib boʻlmaydi. Saqlanmagan maʼlumotlar chiqib ketganda oʻchadi.",
@@ -65,6 +97,10 @@ const copy = {
     addressLoading: "Manzil va himoya davri yuklanmoqda…",
     addressUnavailable: "Manzil maʼlumotlarini hozircha yuklab boʻlmaydi. Avtomatik qayta urinilmoqda.",
     retry: "Takrorlash",
+    addressSaveChecking: "Saqlangani tekshirilmoqda",
+    addressSaveUnconfirmed: "Saqlangani hali tasdiqlanmadi",
+    addressRetryOriginal: "Shu soʻrovni takrorlash",
+    networkLocked: "Saqlash tasdiqlanmaguncha tarmoqni oʻzgartirib boʻlmaydi",
   },
 };
 export function financeReviewCopy(locale: string) { return copy[uiLocale(locale)]; }

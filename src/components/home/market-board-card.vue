@@ -19,7 +19,7 @@
       >{{ t.home.marketBoardOpen }}</text>
     </view>
 
-    <view v-if="homeMarketRows.length" class="home-market-table" lang="en">
+    <view v-if="homeMarketRows.length" class="home-market-table home-market-table--data" lang="en">
       <view class="home-market-grid home-market-head grid">
         <text>{{ en.home.mbColTag }}</text>
         <text>{{ en.home.mbColModel }}</text>
@@ -38,7 +38,7 @@
         @click="goEarn"
         @keydown.enter.stop.prevent="goEarn"
       >
-        <NxTag class="home-market-row__tag" tone="brand" :label="displayRow(row).tag" />
+        <view class="home-market-row__tag"><NxTag tone="brand" :label="displayRow(row).tag" /></view>
         <text class="home-market-row__name">{{ displayRow(row).name }}</text>
         <view class="home-market-spark min-w-0 text-right">
           <HomeSparkline v-if="displayRow(row).sparkline" :data="displayRow(row).sparkline!" :color="deltaColor(row)" :height="18" :fill="false" />
@@ -113,7 +113,11 @@ function goEarn() {
 /* Columns: edge · NxTag (03 §3.8) · name · 1h line · price · 24h change · edge. The table is one grid and each row a
    subgrid, so the price and change columns take their longest value in any row and the name takes what is left, wrapping
    when it must (03 §3.6.1). A subgrid's own side padding would eat into its first and last tracks, so the 12px side inset
-   is a 6px edge track plus the 6px column gap. Without subgrid the rows keep fixed columns sized for the usual prices. */
+   is a 6px edge track plus the 6px column gap. Old WebViews without subgrid lay the loaded board out as a CSS table with
+   the same columns instead: cell padding stands in for the gaps and edge tracks, the head and every row share the widths
+   of the longest price and change, and the name cell (width 100%, max-width 0, the table form of minmax(0, 1fr)) takes
+   what is left. Beside that cell a column only keeps its content width, so the 1h line gets its 40px from its content.
+   The still placeholder keeps fixed columns there. */
 .home-market { --home-market-columns: 6px 44px minmax(0, 1fr) 40px max-content max-content 6px; }
 .home-market-table, .home-market-grid { column-gap: 6px; }
 .home-market-table { display: grid; grid-template-columns: var(--home-market-columns); }
@@ -123,6 +127,16 @@ function goEarn() {
   .home-market { --home-market-columns: 6px 44px minmax(0, 1fr) 40px 68px 50px 6px; }
   .home-market-table { display: block; }
   .home-market-grid { grid-template-columns: var(--home-market-columns); }
+  .home-market-table--data { display: table; width: 100%; border-spacing: 0; }
+  .home-market-table--data > .home-market-grid { display: table-row; }
+  .home-market-table--data > .home-market-grid > * { display: table-cell; vertical-align: middle; padding: var(--ui-space-row-y) 3px; }
+  .home-market-table--data > .home-market-grid > :first-child { padding-left: 12px; }
+  .home-market-table--data > .home-market-grid > :last-child { padding-right: 12px; }
+  .home-market-table--data > .home-market-head > * { padding-top: 9px; padding-bottom: 9px; border-bottom: 1px solid var(--v5-border); }
+  .home-market-table--data > .home-market-row + .home-market-row > * { border-top: 1px solid var(--v5-border); }
+  .home-market-table--data .home-market-row__tag { line-height: 0; }
+  .home-market-table--data .home-market-row__name { width: 100%; max-width: 0; }
+  .home-market-table--data .home-market-spark > * { display: inline-block; width: 40px; }
 }
 .home-market__title-note { font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); letter-spacing: 0; }
 /* A solid content card (01 §1.1.2): surface, light theme adds the soft shadow. */
@@ -134,7 +148,7 @@ function goEarn() {
 /* Rows give press feedback by opacity, never by scaling (03 §3.1, 07 §7.1.1). */
 .home-market-row:active { opacity: .6; transition-duration: .08s; }
 .home-market-row:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: -2px; }
-.home-market-row__tag { justify-self: start; }
+.home-market-row__tag { display: flex; justify-self: start; }
 .home-market-row__name { min-width: 0; font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); color: var(--v5-ink); overflow-wrap: break-word; }
 /* Market list price: list-title size and line height, JetBrains Mono 500 (10.1, 01 §1.2); unit in the aux figure role. */
 .home-market-row__price { display: block; font: 500 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-metric); color: var(--v5-ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -149,7 +163,10 @@ function goEarn() {
 @media (max-width: 360px) {
   .home-market { --home-market-columns: 6px 44px minmax(0, 1fr) max-content max-content 6px; }
   .home-market-spark { display: none; }
-  @supports not (grid-template-columns: subgrid) { .home-market { --home-market-columns: 6px 44px minmax(0, 1fr) 68px 50px 6px; } }
+  @supports not (grid-template-columns: subgrid) {
+    .home-market { --home-market-columns: 6px 44px minmax(0, 1fr) 68px 50px 6px; }
+    .home-market-table--data .home-market-spark { display: none; }
+  }
 }
 .market-board-open:focus,
 .market-board-open:focus-visible {

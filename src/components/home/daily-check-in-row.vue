@@ -6,7 +6,7 @@
     <view class="daily-check-in-row__top">
       <view class="daily-check-in-row__copy" role="link" tabindex="0" :aria-label="copy.viewDaily" @click="openDaily">
         <text class="daily-check-in-row__title">{{ ready ? fmt(copy.streak, { n: faucet.signInStreak }) : copy.daily }}</text>
-        <text v-if="subtitle" class="daily-check-in-row__meta" :class="{ 'daily-check-in-row__meta--warning': faucet.remoteReadState === 'error' }">{{ subtitle.lead }}<text v-if="subtitle.reward" class="daily-check-in-row__gift-hint">{{ subtitle.reward }}</text>{{ subtitle.tail }}</text>
+        <text v-if="subtitle" class="daily-check-in-row__meta" :class="{ 'daily-check-in-row__meta--warning': showUnconfirmed }">{{ subtitle.lead }}<text v-if="subtitle.reward" class="daily-check-in-row__gift-hint">{{ subtitle.reward }}</text>{{ subtitle.tail }}</text>
       </view>
       <NxButton class="daily-check-in-row__action" :class="{ 'daily-check-in-row__action--checked': canCheckIn && checked }" :variant="!canCheckIn ? 'secondary' : checked ? 'link' : 'brand'" :label="checkInLabel" size="small" :busy="submitting" @click="checkIn">
         <template v-if="canCheckIn && checked">
@@ -35,22 +35,25 @@
   </view>
 </template>
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
+import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
 import { onShow, onHide } from '@/composables/use-tab-page-lifecycle';
 import { useNexFaucet } from '@/store/nex-faucet';
 import { useApp } from '@/store/app';
+import { useLocaleStore } from '@/store/locale';
 import { remoteApiEnabled } from '@/api/runtime';
 import { navTo } from '@/lib/route';
 import { fmt } from '@/i18n/format';
 import { useAuditUiCopy } from '@/i18n/audit-ui';
 import { useT } from '@/i18n/use-t';
 import { toast } from '@/store/ui';
+import { geoPolicyUserMessage } from '@/api/geo-policy-error';
 import { dailyCheckInSuccessCopy } from '@/pages/daily/daily-success-copy';
 import { dailyBaseReward, dailyMilestoneRewardText, dailyRewardLabels } from '@/pages/daily/daily-reward-view';
 import type { CanonicalDailyMilestone } from '@/api/points-api';
 import NxButton from '@/components/ui/nx-button.vue';
 import { useLoopsInView } from '@/composables/use-loops-in-view';
-const faucet = useNexFaucet(), app = useApp(), copy = useAuditUiCopy(), t = useT();
+import { useAutoRecovery } from '@/composables/use-auto-recovery';
+const faucet = useNexFaucet(), app = useApp(), locale = useLocaleStore(), copy = useAuditUiCopy(), t = useT();
 // Today's ping runs only while the row is on screen and its page is shown.
 const loops = useLoopsInView('.daily-check-in-row');
 const loopRef = loops.elRef;
@@ -62,7 +65,12 @@ let visible = true, visit = 0;
 const ready = computed(() => remoteApiEnabled && (faucet.remoteReadState === 'ready'
   || (['loading','error'].includes(faucet.remoteReadState) && faucet.remoteHasSnapshot)));
 const checked = computed(() => ready.value && faucet.remoteCheckedInToday);
-const canCheckIn = computed(() => ready.value && faucet.remoteReadState !== 'error');
+// A kept snapshot looks the same while it re-reads or waits out a transient failure (R1); only a refusal or no snapshot changes it.
+const refreshingSnapshot = computed(() => faucet.remoteHasSnapshot
+  && (faucet.remoteReadState === 'loading' || faucet.remoteReadState === 'error' && faucet.remoteReadRetryable));
+const canCheckIn = computed(() => remoteApiEnabled && (faucet.remoteReadState === 'ready' || refreshingSnapshot.value));
+// A temporary first-read failure recovers on its own (03 §3.5.2): the row keeps its unknown placeholder and 查看签到.
+const showUnconfirmed = computed(() => faucet.remoteReadState === 'error' && !faucet.remoteHasSnapshot && !faucet.remoteReadRetryable);
 const baseReward = computed(() => dailyBaseReward(faucet.remoteRules));
 const checkInLabel = computed(() => !canCheckIn.value ? copy.value.viewDaily : checked.value ? copy.value.checkedIn : copy.value.checkIn);
 const days = computed(() => {
@@ -75,8 +83,9 @@ function milestoneReward(gift:CanonicalDailyMilestone){return gift.rewardType.tr
 // A reached milestone whose reward is still unclaimed comes first (with the daily "Claim" word);
 // otherwise the rail already shows today's reward, so the subtitle names the next milestone in this week.
 const subtitle = computed<{ lead: string; reward: string; tail: string } | null>(() => {
-  if (faucet.remoteReadState === 'error') return { lead: t.value.daily.checkInUnconfirmed, reward: '', tail: '' };
-  if (!ready.value) return { lead: copy.value.viewDaily, reward: '', tail: '' };
+  if (faucet.remoteReadDenial) return { lead: geoPolicyUserMessage(faucet.remoteReadDenial, t.value.geoPolicy) || t.value.rewards.readDenied, reward: '', tail: '' };
+  if (showUnconfirmed.value) return { lead: t.value.daily.checkInUnconfirmed, reward: '', tail: '' };
+  if (!ready.value) return null;
   const claimable = faucet.remoteMilestones.filter(m => m.status === 'CLAIMABLE').sort((a, b) => a.milestoneDay - b.milestoneDay)[0];
   if (claimable) return { lead: fmt(t.value.daily.milestones.dayLabel, { n: claimable.milestoneDay }) + ' ', reward: milestoneReward(claimable), tail: ' · ' + t.value.daily.milestones.claim };
   const next = days.value.find(day => day.gift && !day.done);
@@ -92,18 +101,29 @@ const railFill = computed(() => {
   const done = ready.value ? days.value.filter(day => day.done).length : 0;
   return `${done ? (done - 1) / 6 * 100 : 0}%`;
 });
-function refresh() { if (visible && remoteApiEnabled) void faucet.ensureRemote(10_000); }
+function refresh(maxAgeMs = 10_000) { if (visible && remoteApiEnabled) void faucet.ensureRemote(maxAgeMs); }
+useAutoRecovery({
+  failed: () => faucet.remoteReadState === 'error' && faucet.remoteReadRetryable,
+  denied: () => !!faucet.remoteReadDenial,
+  retry: () => faucet.ensureRemote(),
+  retryOnPullOrReconnect: () => faucet.recoverDeniedRead(),
+  retryNotBefore: faucet.retryNotBefore,
+});
 function openDaily() {
   if (!visible) return;
   navTo('/pages/daily/daily');
 }
-onMounted(refresh);
+onMounted(() => refresh());
 onShow(() => { visible = true; refresh(); });
 onHide(() => { visible = false; visit++; rewardFeedback.value = null; filledToday.value = false; });
 onUnmounted(() => { visible = false; visit++; });
-watch(() => [app.accountKey, app.accountBindingEpoch], () => { rewardFeedback.value = null; filledToday.value = false; refresh(); });
+watch(() => [app.accountKey, app.accountBindingEpoch, locale.code], () => {
+  rewardFeedback.value = null;
+  filledToday.value = false;
+  void nextTick(() => refresh(0));
+});
 async function checkIn() {
-  if (submitting.value || !visible) return;
+  if (submitting.value || !visible || refreshingSnapshot.value) return;
   if (faucet.remoteReadState !== 'ready' || checked.value) { navTo('/pages/daily/daily'); return; }
   const scope = `${app.accountKey}:${app.accountBindingEpoch}:${visit}`;
   submitting.value = true;

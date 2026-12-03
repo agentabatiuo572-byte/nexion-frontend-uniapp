@@ -63,8 +63,8 @@ const copy = useAuditUiCopy();
 const trialCopy = useTrialFleetCopy();
 const fleet = useFleetSlots();
 useAutoRecovery({
-  failed: () => !useSlotActionSheet().open && remoteApiEnabled && (app.remoteFleetStatus === "error" || app.remoteAssignmentStatus === "error"),
-  retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }),
+  failed: () => !useSlotActionSheet().open && remoteApiEnabled && (app.remoteFleetStatus === "error" || (app.remoteAssignmentStatus === "error" && !app.remoteAssignmentDenied)),
+  retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }), retryNotBefore: () => app.remoteFleetStatus === "error" ? app.fleetRetryNotBefore() : app.assignmentRetryNotBefore(),
 });
 
 // A background refresh keeps the bound account's last confirmed fleet; a first read stays unknown.
@@ -87,7 +87,7 @@ const items = computed<StageItem[]>(() => [
 // committed once the fleet and its task snapshot are known, kept while that item exists (so a task refresh never
 // swaps the stage and unmounts an open menu or sheet), replaced only when it disappears, and reset on a new visit
 // or account change. Before it is committed the stage shows that default provisionally.
-const tasksSettled = computed(() => !remoteApiEnabled || app.remoteAssignmentStatus === "ready" || app.remoteAssignmentStatus === "error"
+const tasksSettled = computed(() => !remoteApiEnabled || app.remoteAssignmentStatus === "ready" || (app.remoteAssignmentStatus === "error" && !app.remoteAssignmentDenied)
   || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot));
 const defaultKey = () => (items.value.find((item) => item.device?.currentTask != null) ?? items.value[0])?.key ?? null;
 const selectedKey = ref<string | null>(null);
