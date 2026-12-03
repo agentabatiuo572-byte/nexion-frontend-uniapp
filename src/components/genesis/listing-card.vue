@@ -8,17 +8,19 @@
     </view>
     <!-- Meta -->
     <view style="padding: 12px">
-      <text class="block" :style="priceLabelStyle">{{ t.marketplace.price }}</text>
-      <text class="block tabular-nums" :style="priceStyle">${{ priceText }}</text>
+      <!-- Field name in ink-3 over the price as the card's main figure (01 §1.1.1 字段名与数值, §1.2 主金额; 10.1 卡内主数值);
+           last sale is a meta line and the change a semantic inline figure (10.1 辅助数值, 行内数值). -->
+      <text class="listing-card__label">{{ t.marketplace.price }}</text>
+      <text class="listing-card__price nx-num-amount">${{ priceText }}</text>
       <view class="flex items-center justify-between" style="margin-top: 6px">
-        <text :style="lastSaleStyle">{{ lastSaleText }}</text>
-        <text class="tabular-nums" :style="deltaStyle">{{ deltaPct === null ? "—" : `${isUp ? "+" : ""}${deltaPct}%` }}</text>
+        <text class="listing-card__meta">{{ lastSaleText }}</text>
+        <text class="listing-card__delta nx-num-metric" :class="deltaPct === null || delta === 0 ? '' : isUp ? 'listing-card__delta--up' : 'listing-card__delta--down'">{{ deltaPct === null ? "—" : `${isUp ? "+" : ""}${deltaPct}%` }}</text>
       </view>
-      <view class="flex justify-end" style="margin-top: 10px">
-        <view class="inline-flex items-center" :class="{ 'active:scale-[0.95]': !disabled }" :style="buyBtnStyleComputed" role="button" tabindex="0" :aria-disabled="disabled ? 'true' : 'false'" :aria-label="t.marketplace.buyCta" @click="!disabled && emit('buy')">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 5px; pointer-events: none"><circle cx="8" cy="21" r="1" /><circle cx="19" cy="21" r="1" /><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12" /></svg>
-          <text style="pointer-events: none">{{ t.marketplace.buyCta }}</text>
-        </view>
+      <!-- Buy repeats in every listing on a soft-glass card (03 §3.1, P-67): the card's text action in its footer row, brand
+           ink, no fill or rim, 44px target, 50% when grey; the page's reason describes it. -->
+      <view class="nx-card-footer" style="margin-top: 12px">
+        <view class="nx-card-action" role="button" tabindex="0" :aria-disabled="disabled ? 'true' : 'false'" :aria-describedby="describedBy"
+          @click="!disabled && emit('buy')" @keydown.enter.prevent="!disabled && emit('buy')" @keydown.space.prevent="!disabled && emit('buy')"><text>{{ t.marketplace.buyCta }}</text></view>
       </view>
     </view>
   </view>
@@ -41,7 +43,8 @@ export interface Listing {
   traits: { tier: string; boost: string; mintYear: number };
 }
 
-const props = defineProps<{ l: Listing; disabled?: boolean }>();
+// describedBy: the id of the reason the page shows for a grey Buy (03 §3.1 禁用原因, 读屏描述指向它).
+const props = defineProps<{ l: Listing; disabled?: boolean; describedBy?: string }>();
 const emit = defineEmits<{ buy: [] }>();
 
 const t = useT();
@@ -91,52 +94,13 @@ const dotStyle: CSSProperties = {
   borderRadius: "999px",
   background: "var(--v5-success)",
 };
-const priceLabelStyle: CSSProperties = {
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontSize: "12px",
-  fontWeight: 500,
-  color: "var(--v5-ink-3)",
-  letterSpacing: "0.04em",
-};
-const priceStyle: CSSProperties = {
-  marginTop: "2px",
-  fontFamily: "var(--font-v5)",
-  fontWeight: 600,
-  fontSize: "15px",
-  letterSpacing: "-0.014em",
-  color: "var(--v5-ink)",
-};
-const lastSaleStyle: CSSProperties = {
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontSize: "12px",
-  fontWeight: 500,
-  color: "var(--v5-ink-3)",
-};
-const deltaStyle = computed<CSSProperties>(() => ({
-  fontFamily: "var(--font-jet-mono), ui-monospace, monospace",
-  fontSize: "12px",
-  fontWeight: 600,
-  color: isUp.value ? "var(--v5-success)" : "var(--v5-brand-2)",
-}));
-// 🔴 阻断态走《05》§6.1 disabled 派生(文字降 ink-4 + 填充降 surface 系),**不新造灰色**。
-//   独立验收 P2-13:此前关闭态下每条挂单的按钮外观全活、可点,点了才弹提示 ——
-//   规格 ⑥ 要的是「一并锁闭**并**说明」,不是「看起来能买、点了才说不行」。
-const buyBtnStyleComputed = computed<CSSProperties>(() => (props.disabled
-  ? { ...buyBtnStyle, background: "var(--v5-surface-2)", color: "var(--v5-ink-4)" }
-  : buyBtnStyle));
-const buyBtnStyle: CSSProperties = {
-  // 右下角小按钮:实心柠檬绿保留(醒目),但缩面积——不再满宽横条,auto 宽。
-  // 《07》tap≥44:高度由 36 抬到 44(它是「买」这个不可撤销动作的入口,点错代价高)。
-  height: "44px",
-  padding: "0 16px",
-  borderRadius: "999px",
-  background: "var(--v5-brand)",
-  color: "var(--v5-on-brand)",
-  fontFamily: "var(--font-v5)",
-  fontWeight: 500,
-  fontSize: "13px",
-  letterSpacing: "-0.005em",
-};
-
 import GenesisArtwork from "@/components/genesis/genesis-artwork.vue";
 </script>
+<style scoped>
+.listing-card__label { display: block; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.listing-card__price { display: block; margin-top: 4px; color: var(--v5-ink); font-weight: var(--ui-type-card-figure-weight); font-size: var(--ui-type-card-figure); line-height: var(--ui-type-card-figure-lh); }
+.listing-card__meta { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.listing-card__delta { color: var(--v5-ink-3); font-weight: var(--ui-type-inline-figure-weight); font-size: var(--ui-type-inline-figure); line-height: var(--ui-type-inline-figure-lh); }
+.listing-card__delta--up { color: var(--v5-success-ink); }
+.listing-card__delta--down { color: var(--v5-danger); }
+</style>

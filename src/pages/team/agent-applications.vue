@@ -2,7 +2,7 @@
   <AppChassis active="team">
     <view class="records-page nx-viz-motion">
       <SubPageHeader :back="AMBASSADOR_ROUTES.agent" :title="t.headerTitles.teamAgentApplications" />
-      <EmptyState v-if="readState === 'error' && !rows" kind="recoverable-error" page :title="c.recordsLoadError" :cta-label="t.ui.reload" @cta="retry" />
+      <EmptyState v-if="readState === 'error' && !rows" kind="recoverable-error" page title-id="agent-records-result" :title="readTitle" :cta-label="t.ui.reload" :cta-busy="reading" :cta-disabled="coolingDown && !reading" :cta-note="coolingDown && !reading && !denial ? t.ui.refreshFailed : undefined" @cta="retry" />
       <view v-else-if="!rows" class="records-loading" role="status" aria-busy="true"><text>{{ t.agent.loading }}</text></view>
       <EmptyState v-else-if="rows.length === 0" kind="empty-list" :title="c.recordsEmpty" />
       <CardStagger v-else class="records-content">
@@ -23,7 +23,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { onHide, onShow, onUnload } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -34,6 +34,10 @@ import AmbassadorApplicationRow from "@/components/team/ambassador-application-r
 import { ambassadorApplicationApi, apiRuntimeConfig } from "@/api/runtime";
 import type { AmbassadorApplication } from "@/api/ambassador-application-api";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { useNow } from "@/composables/use-now";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { AMBASSADOR_ROUTES } from "@/lib/ambassador-display";
 import { ambassadorCopy } from "@/i18n/ambassador";
@@ -50,6 +54,12 @@ const locale = useLocaleStore();
 const c = computed(() => ambassadorCopy(locale.code));
 const rows = ref<AmbassadorApplication[] | null>(null);
 const readState = ref<"loading" | "ready" | "error">("loading");
+const denial = shallowRef<unknown>();
+const retryAt = ref(0);
+const reading = ref(false);
+const now = useNow();
+const coolingDown = computed(() => retryAt.value > now.value * 1000);
+const readTitle = computed(() => denial.value ? geoPolicyUserMessage(denial.value, t.value.geoPolicy) || t.value.rewards.readDenied : c.value.recordsLoadError);
 // Only one application can be pending; it leads the page, the rest stay in server order (newest first).
 const pending = computed(() => rows.value?.find(row => row.status === "PENDING") ?? null);
 const past = computed(() => (rows.value ?? []).filter(row => row !== pending.value));
@@ -62,24 +72,38 @@ function scope() {
     && environment === apiRuntimeConfig.environment && baseUrl === apiRuntimeConfig.baseUrl && current === generation;
 }
 /** Resolves false only when this read failed; a readable list stays on screen while a reread fails. */
-async function load(): Promise<boolean> {
-  if (!visible || !auth.isAuthenticated) return true;
+let inFlight: Promise<boolean> | null = null;
+function load(): Promise<boolean> {
+  if (!visible || !auth.isAuthenticated || !protectedReadReady(app.accountKey)) return Promise.resolve(true);
+  if (inFlight) return inFlight;
+  if (Date.now() < retryAt.value) return Promise.resolve(false);
   const current = scope();
-  readState.value = "loading";
-  try {
-    const value = await ambassadorApplicationApi.history();
+  reading.value = true;
+  const promise = ambassadorApplicationApi.history().then(value => {
     if (!current()) return true;
     rows.value = value;
+    denial.value = undefined;
+    retryAt.value = 0;
     readState.value = "ready";
     return true;
-  } catch {
+  }).catch(cause => {
     if (!current()) return true;
+    if (isReadAuthorizationDenial(cause)) denial.value = cause;
+    if (denial.value || !isTransientReadFailure(cause)) rows.value = null;
+    retryAt.value = readRateLimitDeadline(cause);
     readState.value = "error";
     return false;
-  }
+  }).finally(() => {
+    if (inFlight === promise) { inFlight = null; reading.value = false; }
+  });
+  inFlight = promise;
+  return promise;
 }
 function retry() { void load(); }
-function reset() { generation += 1; rows.value = null; readState.value = "loading"; }
+function releaseRead() { generation += 1; inFlight = null; reading.value = false; }
+function reset() {
+  releaseRead(); rows.value = null; denial.value = undefined; retryAt.value = 0; readState.value = "loading";
+}
 
 watch([() => app.accountKey, () => app.accountBindingEpoch, () => auth.isAuthenticated, () => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl], () => {
   reset();
@@ -94,9 +118,13 @@ onShow(() => {
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(() => load().then((ok) => { if (!ok) throw new Error("AMBASSADOR_RECORDS_REFRESH_FAILED"); }), "pages/team/agent-applications");
 });
-onHide(() => { visible = false; generation += 1; releaseActiveRefresh(); });
+onHide(() => { visible = false; releaseRead(); releaseActiveRefresh(); });
 onUnload(() => { visible = false; releaseActiveRefresh(); reset(); });
-useAutoRecovery({ failed: () => readState.value === "error", retry: load });
+useAutoRecovery({
+  failed: () => readState.value === "error" && !denial.value,
+  denied: () => !!denial.value,
+  retry: load, retryNotBefore: () => retryAt.value, pullManagedByPage: true,
+});
 </script>
 
 <style scoped>

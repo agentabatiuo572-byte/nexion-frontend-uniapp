@@ -31,7 +31,11 @@
             <text>{{ !progress[activity.activityId] ? progressBusy[activity.activityId] ? t.promotion.loading : '—' : copy.noRewardRecords }}</text>
           </view>
           <view class="referral-rule-link" role="button" tabindex="0" @click="termsActivity=activity" @keydown.enter.prevent="termsActivity=activity" @keydown.space.prevent="termsActivity=activity"><text>{{ t.promotion.rulesLink }}</text><NxIcon name="chevron-right" /></view>
-          <NxButton class="referral-share" variant="primary" :label="copy.inviteFriends" @click="emit('share')" />
+          <NxButton class="referral-share" variant="primary" :label="copy.inviteFriends" :disabled="!shareReady" :aria-describedby="inviteWaitText ? 'referral-share-wait' : undefined" @click="share" />
+          <!-- Why 邀请好友 is grey, one line under it (03 §3.1): the invite code read refused, retrying, or still on its way. -->
+          <text v-if="inviteWaitText" id="referral-share-wait" class="referral-share-wait" role="status">{{ inviteWaitText }}</text>
+          <!-- A refused invite code read also gives its next step under the reason (R4). -->
+          <NxButton v-if="inviteWaitText && !shareReady && referralRewards.codeReadDenied" class="referral-share-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="openSupport" />
         </view>
       </NxSheet>
     </view>
@@ -48,6 +52,10 @@
 </template>
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
+import { navTo } from "@/lib/route";
+import { toast } from "@/store/ui";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { runPassiveTabRead, invalidatePassiveTabRead, passiveTabReadScope } from "@/lib/passive-tab-read";
 import{computed,ref,watch,onBeforeUnmount}from'vue';import{promotionApi,remoteApiEnabled,sessionVault}from'@/api/runtime';import type{PublicPromotion,ReferralProgress}from'@/api/promotion-contracts';import{useApp}from'@/store/app';import{useAuth}from'@/store/auth';import{useT}from'@/i18n/use-t';import{useLocaleStore}from'@/store/locale';import{localized}from'@/lib/promotion-display';import RewardRows from'./reward-rows.vue';
@@ -55,6 +63,7 @@ import { onHide,onShow } from '@/composables/use-tab-page-lifecycle';
 import { useDataVisibility } from '@/store/data-visibility';
 import { teamRedesignCopy } from '@/i18n/team-redesign';
 import { uiLocale } from '@/i18n';
+import { useReferralReward } from '@/store/referral-reward';
 import { formatDayMonth } from '@/lib/display-date';
 import NxButton from '@/components/ui/nx-button.vue';
 import NxTag from '@/components/ui/nx-tag.vue';
@@ -67,6 +76,8 @@ import CatalogMachineImage from '@/components/catalog-machine-image.vue';
 import { promotionMachineSlots } from '@/components/catalog-machine-image';
 import { getProduct } from '@/mock/products';
 import { productCatalogState,refreshProductCatalog,revalidateProductCatalog } from '@/store/product-catalog';
+const props = defineProps<{ shareReady: boolean }>();
+function share() { if (props.shareReady) emit('share'); }
 const emit=defineEmits<{(e:'share'):void}>(),t=useT(),app=useApp(),auth=useAuth(),locale=useLocaleStore();const activities=ref<PublicPromotion[]>([]),progress=ref<Record<string,ReferralProgress>>({}),loading=ref(false),error=ref(false),hasMore=ref(false),listRead=ref(false);let cursor:string|null=null,generation=0,alive=true,visible=true;
 const visibility=useDataVisibility();
 const copy=computed(()=>teamRedesignCopy(locale.code)),expandedActivity=ref<string|null>(null);
@@ -74,11 +85,20 @@ const termsActivity=ref<PublicPromotion|null>(null);
 const recordActivities=ref<PublicPromotion[]>([]);
 // A failed first read has no records to show yet, so its section carries the error and a retry instead.
 const earnedRecords=computed(()=>recordActivities.value.filter(p=>progress.value[p.activityId]?.ownRewards.length||(!progress.value[p.activityId]&&progressErrors.value[p.activityId])));
+const referralRewards=useReferralReward();
+const inviteWaitText=computed(()=>props.shareReady ? '' : referralRewards.codeReadDenied ? t.value.rewards.readDenied
+  : referralRewards.transientFailure ? t.value.share.codeRetrying : referralRewards.loading ? t.value.share.noCodeYet : t.value.share.linkUnavailable);
+function openSupport() { expandedActivity.value = null; navTo('/pages/me/support'); }
+const inviteSheetOpen = computed(() => !!expandedActivity.value || !!termsActivity.value);
+defineExpose({ inviteSheetOpen });
 // A short end-date chip from the activity's own window.
 const deadlineCopy={zh:'{date} 截止',en:'Ends {date}',vi:'Hết hạn {date}',id:'Berakhir {date}',ms:'Tamat {date}',fil:'Hanggang {date}',ru:'До {date}',kk:'Аяқталуы: {date}',uz:'Tugaydi: {date}'};
 function deadlineText(activity:PublicPromotion){const end=new Date(activity.endsAt);if(Number.isNaN(end.getTime()))return'';return deadlineCopy[uiLocale(locale.code)].replace('{date}',formatDayMonth(end.getMonth()+1,end.getDate(),locale.code));}
 const progressBusy=ref<Record<string,boolean>>({}),progressErrors=ref<Record<string,boolean>>({});
+const activityDenial = ref<unknown>(), progressDenials = ref<Record<string, unknown>>({});
 const imageRefresh=ref<Record<string,number>>({});
+let activityRetryAt = 0;
+let progressRetryAt: Record<string, number> = {};
 let progressTimer:ReturnType<typeof setInterval>|undefined;
 function stopProgressUpdates(){if(progressTimer!==undefined)clearInterval(progressTimer);progressTimer=undefined;}
 function startProgressUpdates(){
@@ -86,7 +106,7 @@ function startProgressUpdates(){
   if(!visible||!auth.isAuthenticated||!remoteApiEnabled)return;
   progressTimer=setInterval(()=>{
     if(!visible||loading.value||(typeof document!=='undefined'&&document.hidden))return;
-    for(const activity of [...activities.value,...recordActivities.value])void loadProgress(activity.activityId);
+    for(const activity of [...activities.value,...recordActivities.value]){if(!progressDenials.value[activity.activityId])void loadProgress(activity.activityId);}
   },30_000);
 }
 function referralImageProps(activity:PublicPromotion){
@@ -98,16 +118,18 @@ function referralImageProps(activity:PublicPromotion){
 }
 function qualifyingCount(id:string){return progress.value[id]?.qualifyingOrders??'—';}
 function showProgress(id:string){if(!visible||progressBusy.value[id]||!auth.isAuthenticated)return;expandedActivity.value=expandedActivity.value===id?null:id;if(expandedActivity.value)void loadProgress(id,true);}
-function currentRead(){const request=generation,account=app.accountKey,epoch=app.accountBindingEpoch,authenticated=auth.isAuthenticated,language=locale.code,readScope=passiveTabReadScope();return()=>alive&&visible&&request===generation&&account===app.accountKey&&epoch===app.accountBindingEpoch&&authenticated===auth.isAuthenticated&&language===locale.code&&readScope===passiveTabReadScope();}
+function currentRead(){const request=generation,account=app.accountKey,epoch=app.accountBindingEpoch,authenticated=auth.isAuthenticated,language=locale.code,readScope=passiveTabReadScope(false);return()=>alive&&visible&&request===generation&&account===app.accountKey&&epoch===app.accountBindingEpoch&&authenticated===auth.isAuthenticated&&language===locale.code&&readScope===passiveTabReadScope(false);}
 function clearRead(preserveExpanded=true){
-  generation++;activities.value=[];recordActivities.value=[];progress.value={};progressBusy.value={};progressErrors.value={};imageRefresh.value={};termsActivity.value=null;
+  generation++;activities.value=[];recordActivities.value=[];progress.value={};progressBusy.value={};progressErrors.value={};activityDenial.value=undefined;progressDenials.value={};imageRefresh.value={};termsActivity.value=null;
   if(!preserveExpanded)expandedActivity.value=null;
-  cursor=null;hasMore.value=false;error.value=false;loading.value=false;listRead.value=false;
+  cursor=null;hasMore.value=false;error.value=false;loading.value=false;listRead.value=false;activityRetryAt=0;progressRetryAt={};
 }
-async function loadActivities(reset=false,passive=false){
-  if(!visible||!remoteApiEnabled||(!reset&&loading.value))return;
+async function loadActivities(reset=false,passive=false,allowDenied=false){
+  if(!visible||!remoteApiEnabled||loading.value)return;
+  if(reset&&activityDenial.value&&!allowDenied)return;
+  if (Date.now() < activityRetryAt) { if (!reset) toast.error(t.value.promotion.error); return; }
   if(reset){generation++;progressBusy.value={};termsActivity.value=null;}
-  const current=currentRead();loading.value=true;if(!passive)error.value=false;
+  const current=currentRead();loading.value=true;
   const catalogRead=reset&&auth.isAuthenticated&&sessionVault.read()
     ?passive?revalidateProductCatalog():refreshProductCatalog(productCatalogState.status!=='loading'):Promise.resolve();
   try{
@@ -115,7 +137,7 @@ async function loadActivities(reset=false,passive=false){
     const read=()=>promotionApi.list(query,authenticated);
     const list=passive?runPassiveTabRead('promotion-list',read,{...query,authenticated}):(invalidatePassiveTabRead('promotion-list'),read());
     const [page]=await Promise.all([list,catalogRead]);if(!current())return;
-    listRead.value=true;error.value=false;
+    listRead.value=true;error.value=false;activityDenial.value=undefined;activityRetryAt=0;
     const returnedIds=new Set(page.items.map(p=>p.activityId));
     const previous=reset?[]:activities.value.filter(p=>!returnedIds.has(p.activityId));
     const previousRecords=reset?[]:recordActivities.value.filter(p=>!returnedIds.has(p.activityId));
@@ -128,15 +150,25 @@ async function loadActivities(reset=false,passive=false){
     const ids=new Set([...activities.value,...recordActivities.value].map(p=>p.activityId));
     progress.value=Object.fromEntries(Object.entries(progress.value).filter(([id])=>ids.has(id)));
     progressErrors.value=Object.fromEntries(Object.entries(progressErrors.value).filter(([id])=>ids.has(id)));
-    if(auth.isAuthenticated)await Promise.all([...activities.value,...recordActivities.value].map(p=>loadProgress(p.activityId,false,passive)));
-  }catch{if(current())error.value=true;}finally{if(current())loading.value=false;}
+    progressDenials.value=Object.fromEntries(Object.entries(progressDenials.value).filter(([id])=>ids.has(id)));
+    if(auth.isAuthenticated)await Promise.all([...activities.value,...recordActivities.value].map(p=>loadProgress(p.activityId,false,passive,allowDenied)));
+  } catch (cause) {
+    if (current()) {
+      activityRetryAt = readRateLimitDeadline(cause);
+      if (reset) {
+        if (isReadAuthorizationDenial(cause)) activityDenial.value = cause;
+        if (activityDenial.value || !isTransientReadFailure(cause)) { activities.value = []; recordActivities.value = []; progress.value = {}; }
+        error.value = true;
+      } else toast.error(isReadAuthorizationDenial(cause) ? (geoPolicyUserMessage(cause, t.value.geoPolicyShort) || t.value.rewards.readDeniedShort) : t.value.promotion.error);
+    }
+  } finally { if (current()) loading.value = false; }
 }
-async function loadProgress(id:string,refreshImage=false,passive=false){
-  if(!visible||!auth.isAuthenticated||!sessionVault.read()||progressBusy.value[id])return;
+async function loadProgress(id:string,refreshImage=false,passive=false,allowDenied=false){
+  if(!visible||!auth.isAuthenticated||!sessionVault.read()||progressBusy.value[id]||(progressDenials.value[id]&&!allowDenied)||Date.now()<(progressRetryAt[id]??0))return;
   const current=currentRead();progressBusy.value={...progressBusy.value,[id]:true};
   if(refreshImage||progressErrors.value[id])imageRefresh.value={...imageRefresh.value,[id]:(imageRefresh.value[id]??0)+1};
-  try{const read=()=>promotionApi.referral(id);const result=await(passive?runPassiveTabRead('promotion-referral',read,{id}):(invalidatePassiveTabRead('promotion-referral'),read()));if(current()){progress.value={...progress.value,[id]:result};progressErrors.value={...progressErrors.value,[id]:false};}}
-  catch{if(current())progressErrors.value={...progressErrors.value,[id]:true};}
+  try{const read=()=>promotionApi.referral(id);const result=await(passive?runPassiveTabRead('promotion-referral',read,{id}):(invalidatePassiveTabRead('promotion-referral'),read()));if(current()){progress.value={...progress.value,[id]:result};progressErrors.value={...progressErrors.value,[id]:false};const rest={...progressDenials.value};delete rest[id];progressDenials.value=rest;delete progressRetryAt[id];}}
+  catch(cause){if(current()){progressRetryAt[id]=readRateLimitDeadline(cause);if(isReadAuthorizationDenial(cause))progressDenials.value={...progressDenials.value,[id]:cause};if(progressDenials.value[id]||!isTransientReadFailure(cause)){const rest={...progress.value};delete rest[id];progress.value=rest;}progressErrors.value={...progressErrors.value,[id]:true};}}
   finally{if(current())progressBusy.value={...progressBusy.value,[id]:false};}
 }
 const readIdentity=()=>[app.accountKey,app.accountBindingEpoch,auth.isAuthenticated,locale.code];
@@ -146,10 +178,20 @@ watch(readIdentity,()=>{if(visible)void loadActivities(true,true);},{immediate:t
 onShow(()=>{visible=true;startProgressUpdates();void loadActivities(true,true);});
 onHide(()=>{visible=false;stopProgressUpdates();generation++;progressBusy.value={};loading.value=false;termsActivity.value=null;});
 onBeforeUnmount(()=>{alive=false;visible=false;stopProgressUpdates();generation++;});
-useAutoRecovery({ failed: () => remoteApiEnabled && error.value && !loading.value, retry: () => loadActivities(true) });
 useAutoRecovery({
-  failed: () => remoteApiEnabled && auth.isAuthenticated && !loading.value && Object.keys(progressErrors.value).some(id => progressErrors.value[id] && !progressBusy.value[id]),
-  retry: () => Promise.all(Object.keys(progressErrors.value).filter(id => progressErrors.value[id] && !progressBusy.value[id]).map(id => loadProgress(id, true))),
+  failed: () => remoteApiEnabled && error.value && !loading.value && !activityDenial.value,
+  denied: () => remoteApiEnabled && !loading.value && !!activityDenial.value,
+  retry: () => loadActivities(true),
+  retryOnPullOrReconnect: () => loadActivities(true, false, true),
+  retryNotBefore: () => activityRetryAt,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && auth.isAuthenticated && !loading.value && Object.keys(progressErrors.value).some(id => progressErrors.value[id] && !progressDenials.value[id] && !progressBusy.value[id]),
+  denied: () => remoteApiEnabled && auth.isAuthenticated && !loading.value && Object.keys(progressDenials.value).some(id => !!progressDenials.value[id] && !progressBusy.value[id]),
+  retry: () => Promise.all(Object.keys(progressErrors.value).filter(id => progressErrors.value[id] && !progressDenials.value[id] && !progressBusy.value[id]).map(id => loadProgress(id, true))),
+  retryOnPullOrReconnect: () => Promise.all(Object.keys(progressErrors.value).filter(id => progressErrors.value[id] && !progressBusy.value[id]).map(id => loadProgress(id, true, false, true))),
+  retryNotBefore: () => Math.min(...Object.keys(progressErrors.value).filter(id => progressErrors.value[id] && !progressDenials.value[id]).map(id => progressRetryAt[id] ?? 0)),
+  repeatMs: 30_000, repeatWhile: () => inviteSheetOpen.value,
 });
 // Footer rule (shared-layout-classes.md): the note stays beside the action while it fits in two lines.
 // Its flex-basis is about half its own one-line width (CJK about 1em, other scripts about 0.55em per character),
@@ -162,6 +204,8 @@ function noteBasis(text: string): string {
 </script>
 <style src="./promotion.css"></style>
 <style scoped>
+.referral-share-support { display: flex; width: fit-content; margin: 0 auto; }
+.referral-share-wait { display: block; margin-top: 8px; text-align: center; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .referral-progress { min-width: 0; }
 .referral-refresh-status { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Both cards keep their original brand-2 hue as a tinted solid with its shared rim (01 §1.1.2). */

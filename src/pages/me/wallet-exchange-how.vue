@@ -7,6 +7,8 @@
 <template>
   <AppChassis active="me">
     <HowPublishedContent v-if="remoteApiEnabled && exchangeAvailable === true" content-key="wallet-exchange-how" back="/pages/me/wallet-exchange">
+      <!-- Both first reads (capabilities here, the publication inside) show the same guide-shaped placeholder (03 §3.4). -->
+      <template #loading><ExchangeGuideLoading /></template>
       <template #default="{ blocks }">
         <ExchangeGuide v-bind="publishedGuide(blocks)" :back-label="w.ctaBack" :directory-label="t.howPublished.contents" @back="goBack" />
       </template>
@@ -15,10 +17,12 @@
       <SubPageHeader back="/pages/me/wallet-exchange" />
       <!-- A failed capability read leaves the guide with nothing to show: the shared whole-page result, as on every other guide. -->
       <EmptyState v-if="capsFailed && exchangeAvailable === null" kind="recoverable-error" page :title="t.howPublished.unavailableTitle" :cta-label="t.ui.reload" :cta-busy="exchangeLoading" @cta="loadExchangeCaps" />
-      <view v-else class="mx-4" role="status" aria-live="polite" style="padding: 24px 2px; color: var(--v5-ink-2)">
-        <text class="block" style="font-size: var(--ui-type-card-title); font-weight: var(--ui-type-card-title-weight)">{{ exchangeAvailable === false ? w.pausedTitle : t.howPublished.loading }}</text>
-        <text v-if="exchangeAvailable === false" class="block" style="margin-top: 8px; font-size: var(--ui-type-list-subtitle); line-height: 1.6">{{ w.pausedBody }}</text>
-        <view v-if="exchangeAvailable === false" role="button" tabindex="0" style="margin-top: 16px; color: var(--v5-brand)" @click="goBack"  @keydown.enter.prevent="goBack" @keydown.space.prevent="goBack"><text>{{ w.ctaBack }}</text></view>
+      <!-- One live region from loading to the result, so a confirmed pause is read out. A pause is a whole-page unavailable
+           result (03 §3.4 无权限／不可用) whose way on is a return: neutral glass L at full width (03 §3.1), 48px, keyboard
+           and focus from the shared NxButton. The header back stays. -->
+      <view v-else class="exchange-how-state" role="status" aria-live="polite">
+        <EmptyState v-if="exchangeAvailable === false" kind="locked-or-no-permission" page :title="w.pausedTitle" :desc="w.pausedBody" :cta-label="w.ctaBack" cta-size="large" @cta="goBack" />
+        <ExchangeGuideLoading v-else />
       </view>
     </view>
     <view v-if="!remoteApiEnabled" style="padding-bottom: 32px">
@@ -32,17 +36,21 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { onShow } from "@dcloudio/uni-app";
 import { navBack } from "@/lib/route";
-import { computed, onUnmounted, ref } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import AppChassis from "@/components/app-chassis.vue";
 import EmptyState from "@/components/empty-state.vue";
 import HowPublishedContent from "@/components/how/how-published-content.vue";
-import { exchangeApi, remoteApiEnabled } from "@/api/runtime";
+import { apiRuntimeConfig, exchangeApi, remoteApiEnabled } from "@/api/runtime";
+import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { useApp } from "@/store/app";
 import type { HowContentBlock } from "@/api/how-content-api";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import ExchangeGuide from "@/components/me/exchange-guide.vue";
+import ExchangeGuideLoading from "@/components/me/exchange-guide-loading.vue";
 import { useT } from "@/i18n/use-t";
 
 const t = useT();
+const app = useApp();
 const w = computed(() => t.value.exchangeHowItWorks);
 const exchangeAvailable = ref<boolean | null>(null);
 const exchangeLoading = ref(remoteApiEnabled);
@@ -53,19 +61,24 @@ let capsRequest = 0;
 async function loadExchangeCaps() {
   if (!remoteApiEnabled) return;
   const request = ++capsRequest;
-  exchangeAvailable.value = null;
   exchangeLoading.value = true;
   try {
     const caps = await exchangeApi.fetchCaps();
     if (request === capsRequest) { exchangeAvailable.value = caps.swapEnabled; capsFailed.value = false; }
-  } catch {
-    // Unknown is not open: the guide must not claim swaps can be submitted.
-    if (request === capsRequest) capsFailed.value = true;
+  } catch (cause) {
+    if (request !== capsRequest) return;
+    if (!isTransientReadFailure(cause)) exchangeAvailable.value = null;
+    capsFailed.value = true;
   } finally {
     if (request === capsRequest) exchangeLoading.value = false;
   }
 }
-useAutoRecovery({ failed: () => remoteApiEnabled && !exchangeLoading.value && exchangeAvailable.value === null, retry: loadExchangeCaps });
+watch(() => [app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
+  exchangeAvailable.value = null;
+  capsFailed.value = false;
+  void loadExchangeCaps();
+}, { flush: "sync" });
+useAutoRecovery({ failed: () => remoteApiEnabled && capsFailed.value && !exchangeLoading.value, retry: loadExchangeCaps });
 onShow(() => { void loadExchangeCaps(); });
 onUnmounted(() => { capsRequest += 1; });
 

@@ -49,10 +49,11 @@
           aria-haspopup="dialog" :aria-expanded="quoteInfoOpen"
           @click.stop="emit('quote-info', !quoteInfoOpen)" @keydown.enter.stop.prevent="emit('quote-info', !quoteInfoOpen)" @keydown.space.stop.prevent="emit('quote-info', !quoteInfoOpen)" @keydown.tab="emit('quote-info', false)" @keydown.esc.stop="emit('quote-info', false)">
           <text v-if="tradeinQuoteAmount !== undefined">{{ t.tradein.inventoryCreditLabel }}</text>
-          <text v-if="tradeinQuoteAmount !== undefined" class="device-inventory-row__credit">{{ visibility.mask(fmtMoney(tradeinQuoteAmount)) }}</text>
-          <text v-else class="device-inventory-row__tradein-disabled">{{ tradeinDisabledText || t.tradein.quoteUnavailable }}</text>
+          <text v-if="tradeinQuoteAmount !== undefined" class="device-inventory-row__credit" :data-tradein-amount-from-last-read="tradeinQuoteRead?.fromLastRead || undefined">{{ visibility.mask(fmtMoney(tradeinQuoteAmount)) }}</text>          <text v-else class="device-inventory-row__tradein-disabled">{{ tradeinDisabledText || t.tradein.quoteUnavailable }}</text>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-9h.01" /></svg>
         </view>
+        <!-- The credit kept from the last confirmed quote while its re-read fails (R2, S10): one warning line, no button. -->
+        <text v-if="tradeinQuoteAmount !== undefined && tradeinQuoteRead?.fromLastRead" class="device-inventory-row__retained" role="status">{{ t.rewards.retainedData }}</text>
       </view>
       <view v-if="showAction" class="device-inventory-row__actions" :class="{ 'device-inventory-row__actions--full': !active && $slots['inventory-action-note'] }">
         <!-- An activated card keeps one 更多 control; trade-in and deactivation live in its bottom sheet (03 §3.5.1 选择). -->
@@ -71,6 +72,13 @@
                 <view class="device-inventory-row__menu-icon device-inventory-row__menu-icon--brand" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4-4 4" /><path d="M3 7h18" /><path d="M7 21l-4-4 4-4" /><path d="M21 17H3" /></svg></view>
                 <text class="device-inventory-row__menu-label">{{ tradeinCtaLabel }}</text>
                 <view class="device-inventory-row__menu-chevron"><NxIcon name="chevron-right" :size="16" /></view>
+              </view>
+              <!-- Undo for a waiting replacement whose new device this list does not show (BUG-745 item 4): the same reverse action
+                   as on the new device's row, as a neutral row in this sheet (03 §3.1 撤销, §3.5.1 选择). -->
+              <view v-if="undoLabel" class="device-inventory-row__menu-row" role="button" :tabindex="undoDisabled ? -1 : 0" :aria-disabled="undoDisabled"
+                @click="chooseMenu('undo')" @keydown.enter.stop.prevent="chooseMenu('undo')" @keydown.space.stop.prevent="chooseMenu('undo')">
+                <view class="device-inventory-row__menu-icon device-inventory-row__menu-icon--neutral" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></view>
+                <text class="device-inventory-row__menu-label">{{ undoLabel }}</text>
               </view>
               <view class="device-inventory-row__menu-row device-inventory-row__menu-row--danger" role="button" :tabindex="actionDisabled ? -1 : 0" :aria-disabled="actionDisabled"
                 @click="chooseMenu('toggle')" @keydown.enter.stop.prevent="chooseMenu('toggle')" @keydown.space.stop.prevent="chooseMenu('toggle')">
@@ -147,6 +155,7 @@ import { useComputeV2Copy } from "@/i18n/compute-v2";
 import PhoneComputeStatus from "@/components/earn/phone-compute-status.vue";
 import { remoteApiEnabled } from "@/api/runtime";
 import { useLoopsInView } from "@/composables/use-loops-in-view";
+import type { TradeinStripQuoteRead } from "@/composables/use-tradein-strip";
 import type { CanonicalTradeinConfig, CanonicalTradeinQuote } from "@/api/device-e3-api";
 
 type TradeinLadderConfig = Pick<CanonicalTradeinConfig, "creditRatesPct" | "outputRatioCutsPct">;
@@ -177,15 +186,18 @@ const props = withDefaults(
     pendingChipLabel: string;
     tradeinCreditText?: string;
     tradeinQuoteAmount?: number;
+    tradeinQuoteRead?: TradeinStripQuoteRead;
     quoteInfoOpen?: boolean;
     tradeinCtaLabel?: string;
+    undoLabel?: string;
+    undoDisabled?: boolean;
     tradeinDisabledText?: string;
     tradeinLadderConfig?: TradeinLadderConfig;
     tradeinLadderQuote?: TradeinLadderQuote;
   }>(),
   { disabled: false, actionDisabled: false, showAction: true, runtimeConfirmed: true, tasksConfirmed: true, quoteInfoOpen: false },
 );
-const emit = defineEmits<{ (e: "toggle"): void; (e: "tradein"): void; (e: "quote-info", open: boolean): void }>();
+const emit = defineEmits<{ (e: "toggle"): void; (e: "tradein"): void; (e: "undo"): void; (e: "quote-info", open: boolean): void }>();
 const quoteInfoId = computed(() => `device-inventory-details-${encodeURIComponent(props.device.id)}-quote-info`);
 const earnedText = computed(() => visibility.mask(props.runtimeConfirmed ? fmtMoney(props.device.cumulativeEarningsUsdt) : "—"));
 const todayText = computed(() => visibility.mask(props.runtimeConfirmed ? `+${fmtMoney(props.device.todayEarnings)}` : "—"));
@@ -268,9 +280,9 @@ function onAction() {
 // the deactivate row is disabled with its reason; the button itself is disabled only when nothing else is left in it.
 const menuOpen = ref(false);
 const moreLabel = computed(() => `${t.value.myDevices.inventoryMoreActions} · ${deviceName(t.value, props.device)}`);
-const moreDisabled = computed(() => actionDisabled.value && !props.tradeinCtaLabel);
-async function chooseMenu(action: "toggle" | "tradein") {
-  if (action === "toggle" && actionDisabled.value) return;
+const moreDisabled = computed(() => actionDisabled.value && !props.tradeinCtaLabel && !props.undoLabel);
+async function chooseMenu(action: "toggle" | "tradein" | "undo") {
+  if ((action === "toggle" && actionDisabled.value) || (action === "undo" && props.undoDisabled)) return;
   // The sheet closes first and hands focus back to 更多, so the confirm or trade-in sheet that opens next returns it there.
   menuOpen.value = false;
   await nextTick();
@@ -278,7 +290,8 @@ async function chooseMenu(action: "toggle" | "tradein") {
   if (action === "tradein") {
     emit("quote-info", false);
     emit("tradein");
-  } else onAction();
+  } else if (action === "undo") emit("undo");
+  else onAction();
 }
 </script>
 
@@ -329,6 +342,8 @@ async function chooseMenu(action: "toggle" | "tradein") {
 .device-inventory-row__earned { margin-left: 4px; color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
 .device-inventory-row__quote { position: relative; align-self: flex-start; display: flex; align-items: center; gap: 4px; color: var(--v5-ink-3); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); white-space: nowrap; }
 .device-inventory-row__credit { color: var(--v5-ink); font-variant-numeric: tabular-nums; }
+/* A credit kept from the last confirmed quote (R2): a short warning-ink mark beside it, no button. */
+.device-inventory-row__retained { display: block; margin-top: 4px; color: var(--v5-warning-ink); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); overflow-wrap: break-word; }
 .device-inventory-row__info--open { color: var(--v5-brand); }
 /* A 44px tap target without spacing the two money lines apart (01 §1.3). It grows over the plain 收益 line above and
    only 6px down: wrapped buttons start 8px below, and their own hit boxes stay theirs. */

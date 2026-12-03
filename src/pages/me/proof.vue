@@ -15,10 +15,12 @@
       <view style="color: var(--v5-ink)">
         <SubPageHeader back="/pages/me/me" :title="t.proof.title" />
 
-        <view v-if="remoteLoading && !proofDisplayReady" :style="remoteErrorStyle" role="status" aria-busy="true"><text>{{ recoveryTitle }}</text></view>
-        <EmptyState v-else-if="!proofDisplayReady || !proofReady" kind="recoverable-error" :page="!proofDisplayReady" :title="recoveryTitle" :desc="recoveryHint" :cta-label="proofDisplayReady ? t.ui.retry : t.ui.reload" :cta-busy="remoteLoading" @cta="refreshRemoteProof" />
+        <view v-if="remoteLoading && !remoteError && !proofDisplayReady" :style="remoteLoadingStyle" role="status" aria-busy="true"><text :style="remoteLoadingTextStyle">{{ recoveryTitle }}</text></view>
+        <!-- Nothing to show: the page's one result and 重新加载 (03 §3.4, §3.5.2); inside a 429 window it is dimmed with the reason
+             under it (PLAN R5). -->
+        <EmptyState v-else-if="!proofDisplayReady" kind="recoverable-error" page title-id="proof-result" :title="recoveryTitle" :cta-label="t.ui.reload" :cta-busy="remoteLoading" :cta-disabled="proofReloadCooling" :cta-note="proofReloadCooling ? t.ui.refreshFailed : undefined" @cta="refreshRemoteProof" />
 
-      <view v-if="proofDisplayReady" :style="bodyStyle">
+      <view v-if="proofDisplayReady" class="proof-body" :style="bodyStyle">
         <!-- Variant tabs -->
         <view>
           <text class="block font-mono-tabular" :style="variantLabelStyle">{{ t.proof.variantLabel }}</text>
@@ -101,11 +103,12 @@
               <text class="block font-display" :style="refCodeStyle">{{ refCode }}</text>
               <view
                 class="inline-flex items-center active:opacity-70 font-mono-tabular"
-                :style="refLinkStyle"
+                :style="[refLinkStyle, !proofReady ? { opacity: 0.5 } : {}]"
                 role="button"
                 tabindex="0"
                 :aria-label="t.proof.shareDestinations.copy"
                 :aria-disabled="!proofReady"
+                :aria-describedby="shareWaitReason ? 'proof-share-reason' : undefined"
                 @click="copyLink"
 
                 @keydown.enter.stop.prevent="copyLink" @keydown.space.stop.prevent="copyLink"
@@ -122,23 +125,10 @@
           </view>
         </view>
 
-        <!-- Quick native share -->
-        <view style="margin-top: var(--ui-space-inline)">
-          <view
-            class="flex items-center justify-center active:scale-[0.98]"
-            :style="nativeBtnStyle"
-            role="button"
-            tabindex="0"
-            :aria-label="t.proof.shareNative"
-            :aria-disabled="!proofReady"
-            @click="copyShare"
-
-            @keydown.enter.stop.prevent="copyShare" @keydown.space.stop.prevent="copyShare"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-on-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.59" x2="15.42" y1="13.51" y2="17.49" /><line x1="15.41" x2="8.59" y1="6.51" y2="10.49" /></svg>
-            <text style="margin-left: 8px; pointer-events: none" :style="nativeBtnTextStyle">{{ t.proof.shareNative }}</text>
-          </view>
-          <text class="block" :style="nativeHintStyle">{{ t.proof.shareNativeHint }}</text>
+        <!-- A later read failed and the last confirmed proof stays on screen: one line under it, no button (03 §3.4, R2). -->
+        <view v-if="proofRetained" class="proof-retained" role="status">
+          <svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
+          <text>{{ t.rewards.retainedData }}</text>
         </view>
 
         <!-- Destination grid 6 -->
@@ -147,11 +137,12 @@
             v-for="d in destinations"
             :key="d.label"
             class="active:scale-[0.97]"
-            :style="destBtnStyle"
+            :style="[destBtnStyle, !proofReady ? { opacity: 0.5 } : {}]"
             role="button"
             tabindex="0"
             :aria-label="d.label"
             :aria-disabled="!proofReady"
+            :aria-describedby="shareWaitReason ? 'proof-share-reason' : undefined"
             @click="d.onClick"
 
             @keydown.enter.stop.prevent="d.onClick" @keydown.space.stop.prevent="d.onClick"
@@ -162,6 +153,8 @@
             <text class="block" :style="destLabelStyle" style="pointer-events: none">{{ d.label }}</text>
           </view>
         </view>
+        <!-- Why the copy row and the tiles above are dimmed is said once, in the bottom bar above 分享 (03 §3.1 底部操作栏); they
+             point at it. -->
 
         <!-- Tip -->
         <view class="flex items-start" :style="tipStyle">
@@ -179,17 +172,32 @@
         />
       </view>
     </view>
+    <template #pageFixed>
+      <!-- Sharing is the page's main action: the shared primary L in the bottom bar (04 §4.0, 03 §3.1). The note above it says
+           where the copied text goes; while the proof is read again, or its sharing link is missing, the button is disabled and
+           the reason takes the note's place. There is no separate retry block (03 §3.5.2: the read recovers by itself and on
+           pull-to-refresh). -->
+      <view v-if="proofDisplayReady" class="proof-share-bar nx-glass-bar">
+        <text id="proof-share-reason" class="nx-tray-note" role="status">{{ shareWaitReason || t.proof.shareNativeHint }}</text>
+        <NxButton variant="primary" size="large" :label="t.proof.shareNative" :disabled="!proofReady" aria-describedby="proof-share-reason" @click="copyShare">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.59" x2="15.42" y1="13.51" y2="17.49" /><line x1="15.41" x2="8.59" y1="6.51" y2="10.49" /></svg>
+          <text>{{ t.proof.shareNative }}</text>
+        </NxButton>
+      </view>
+    </template>
   </AppChassis>
 </template>
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useNow } from "@/composables/use-now";
 import { formatDisplayDate } from "@/lib/display-date";
 import { formatAmount } from "@/lib/amount-display";
 import { computed, nextTick, onUnmounted, ref, watch, type CSSProperties } from "vue";
-import { onShow, onUnload } from "@dcloudio/uni-app";
+import { onHide, onShow, onUnload } from "@dcloudio/uni-app";
 import qrcode from "qrcode-generator";
 import EmptyState from "@/components/empty-state.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import AppChassis from "@/components/app-chassis.vue";
 import BrandLockup from "@/components/brand-lockup.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -211,7 +219,9 @@ import { useConfig } from "@/store/config";
 import { proofRecoveryCopyFor } from "./proof-recovery-copy";
 import { useNetwork } from "@/store/network";
 import { useNexFaucet } from "@/store/nex-faucet";
-import { proofApi, remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
+import { apiClient, proofApi, remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import type { ProofSnapshot } from "@/api/proof-api";
 import { proofStreakFacts } from "@/lib/proof-streak";
 import { proofPosterText } from "@/lib/proof-poster-values";
@@ -248,39 +258,41 @@ function moveVariant(index: number, delta: number): void {
 const exportingPoster = ref(false);
 const remoteSnapshot = ref<ProofSnapshot | null>(null);
 const remoteError = ref(false);
+const remoteRetryable = ref(false);
+const proofRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/app/proof") ?? 0;
 const remoteLoading = ref(remoteApiEnabled);
 let remoteRequest = 0;
 let remoteMounted = true;
 let proofEnvironmentInvalidated = false;
-watch(() => apiRuntimeConfig?.environment, () => { proofEnvironmentInvalidated = true; clearRemoteProof(); }, { flush: 'sync' });
+let releaseProofRefresh = () => {};
+watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => { proofEnvironmentInvalidated = true; clearRemoteProof(); }, { flush: 'sync' });
 watch(() => locale.code, () => { if (remoteApiEnabled) { clearRemoteProof(); void refreshRemoteProof(); } }, { flush: 'sync' });
 
 function clearRemoteProof(): void {
   remoteRequest += 1;
   remoteSnapshot.value = null;
   remoteError.value = false;
+  remoteRetryable.value = false;
   remoteLoading.value = false;
 }
 
 function invalidateRemoteProof(): void {
   if (!remoteMounted) return;
+  releaseProofRefresh();
   remoteMounted = false;
   clearRemoteProof();
 }
 
 async function refreshRemoteProof() {
-  if (!remoteMounted || proofEnvironmentInvalidated) return;
+  if (!remoteMounted || proofEnvironmentInvalidated || !protectedReadReady(app.accountKey) || Date.now() < proofRetryNotBefore()) return;
   const request = ++remoteRequest;
-  remoteError.value = false;
   remoteLoading.value = true;
   void app.refreshRemoteFleet(undefined, { coalesce: true });
   const expectedAccount = app.accountKey;
   const accountScope = captureAccountScope();
-  const runScope = captureRuntimeRevision();
   const current = () => remoteMounted && request === remoteRequest
     && expectedAccount === app.accountKey
-    && isCurrentAccountScope(accountScope)
-    && isCurrentRuntimeRevision(runScope);
+    && isCurrentAccountScope(accountScope);
   try {
     // Both facts and the published link base are required for sharing. Their
     // failures stay distinct: a missing base does not invalidate proof facts.
@@ -288,9 +300,12 @@ async function refreshRemoteProof() {
     if (!current()) return;
     if (facts.status === "rejected") throw facts.reason;
     remoteSnapshot.value = facts.value;
+    remoteError.value = false;
+    remoteRetryable.value = false;
   } catch (cause) {
     if (current()) {
-      if (!isTransientReadFailure(cause)) remoteSnapshot.value = null;
+      remoteRetryable.value = isTransientReadFailure(cause);
+      if (!remoteRetryable.value) remoteSnapshot.value = null;
       remoteError.value = true;
     }
   } finally {
@@ -299,8 +314,20 @@ async function refreshRemoteProof() {
 }
 
 useAutoRecovery({
-  failed: () => remoteApiEnabled && !remoteLoading.value && (remoteError.value || config.configStatus === "failed"),
+  failed: () => remoteApiEnabled && !remoteLoading.value && remoteRetryable.value,
   retry: refreshRemoteProof,
+  retryNotBefore: proofRetryNotBefore,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && config.configStatus === "failed",
+  retry: () => config.load(),
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !!vRank.remoteError && !vRank.readDenial,
+  denied: () => !!vRank.readDenial,
+  retry: () => vRank.refreshCanonicalVRank(),
+  retryOnPullOrReconnect: vRank.recoverDeniedRead,
+  retryNotBefore: vRank.retryNotBefore,
 });
 
 watch([() => String(app.accountKey), () => app.accountBindingEpoch], () => {
@@ -308,20 +335,28 @@ watch([() => String(app.accountKey), () => app.accountBindingEpoch], () => {
   remoteRequest += 1;
   remoteSnapshot.value = null;
   remoteError.value = false;
+  remoteRetryable.value = false;
   void refreshRemoteProof();
 }, { flush: "sync" });
-const unsubscribeProofRun = subscribeRuntimeRevision(() => {
-  if (!remoteApiEnabled || !remoteMounted) return;
+const unsubscribeProofRun = subscribeRuntimeRevision((_scope, reason) => {
+  if (!remoteApiEnabled || !remoteMounted || reason !== "authority") return;
   remoteRequest += 1;
   void refreshRemoteProof();
 });
 onUnload(invalidateRemoteProof);
+onHide(() => releaseProofRefresh());
 onUnmounted(invalidateRemoteProof);
 onUnmounted(unsubscribeProofRun);
 onShow(() => {
   if (remoteApiEnabled) {
+    releaseProofRefresh();
+    releaseProofRefresh = registerActivePageRefresh(async () => {
+      if (remoteRetryable.value) return;
+      await refreshRemoteProof();
+      if (remoteError.value) throw new Error("PROOF_READ_UNAVAILABLE");
+    });
     void refreshRemoteProof();
-    void vRank.refreshCanonicalVRank();
+    void (vRank.readDenial ? vRank.recoverDeniedRead() : vRank.refreshCanonicalVRank());
   }
 });
 
@@ -364,12 +399,25 @@ const proofDisplayReady = computed(() => !remoteApiEnabled || remoteSnapshot.val
 const proofReady = computed(() => remoteMounted && !remoteLoading.value
   && (!remoteApiEnabled || (!remoteError.value && remoteSnapshot.value !== null))
   && referralLink.value.trim().length > 0);
-const recoveryTitle = computed(() => remoteLoading.value ? recoveryCopy.value.loading
+const recoveryTitle = computed(() => remoteLoading.value && !remoteError.value ? recoveryCopy.value.loading
   : remoteApiEnabled && (remoteError.value || !remoteSnapshot.value) ? recoveryCopy.value.unavailable
   : recoveryCopy.value.linkUnavailable);
-const recoveryHint = computed(() => remoteLoading.value ? recoveryCopy.value.loadingHint
-  : remoteApiEnabled && (remoteError.value || !remoteSnapshot.value) ? recoveryCopy.value.unavailableHint
-  : recoveryCopy.value.linkUnavailableHint);
+// The proof stays on screen after a failed refresh (R2): it carries the retained line, and sharing waits for a fresh read.
+const proofRetained = computed(() => remoteApiEnabled && remoteError.value && remoteSnapshot.value !== null);
+// Why sharing waits, above the disabled share button: a read in flight or failed (the proof stays on screen), or a proof
+// that came back without a sharing link.
+const shareUnavailableReason = computed(() => {
+  if (!proofDisplayReady.value || proofReady.value) return null;
+  if (remoteLoading.value) return "proof-loading";
+  if (remoteError.value) return "proof-read-failed";
+  return "link-unavailable";
+});
+const shareWaitReason = computed(() => {
+  if (!shareUnavailableReason.value) return "";
+  return shareUnavailableReason.value === "link-unavailable" ? recoveryCopy.value.linkUnavailable : recoveryCopy.value.loadingHint;
+});
+const proofClock = useNow();
+const proofReloadCooling = computed(() => { void proofClock.value; return remoteApiEnabled && Date.now() < proofRetryNotBefore(); });
 
 const topPct = computed(() => remoteApiEnabled ? remoteSnapshot.value?.topPercentile ?? null : null);
 const topPctText = computed(() => topPct.value === null ? "—" : `Top ${topPct.value}%`);
@@ -626,9 +674,10 @@ function tint(svg: string, color: string): string {
 }
 
 // ── styles ──
-const bodyStyle: CSSProperties = { padding: "0 16px 32px" };
-const remoteErrorStyle: CSSProperties = { margin: "0 16px 12px", padding: "var(--ui-space-inline)", borderRadius: "12px", background: "color-mix(in srgb, var(--v5-warning) 10%, transparent)" };
-const remoteRetryStyle: CSSProperties = { minHeight: "44px", display: "grid", placeItems: "center", marginTop: "6px", color: "var(--v5-warning)", font: "600 13px/20px var(--font-v5)" };
+const bodyStyle: CSSProperties = { padding: "0 16px" };
+// Cold loading is a neutral status line on the content's own inset, not a warning (01 §1.1.1; 10.2 状态行).
+const remoteLoadingStyle: CSSProperties = { margin: "0 16px 12px", padding: "var(--ui-space-inline)", borderRadius: "12px", background: "var(--v5-surface-2)" };
+const remoteLoadingTextStyle: CSSProperties = { display: "block", font: "var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5)", color: "var(--v5-ink-2)" };
 const variantLabelStyle: CSSProperties = {
   marginBottom: "6px",
   fontSize: "12px",
@@ -744,9 +793,6 @@ const posterCanvasStyle: CSSProperties = {
   height: `${POSTER_HEIGHT}px`,
   pointerEvents: "none",
 };
-const nativeBtnStyle: CSSProperties = { height: "48px", borderRadius: "999px", background: "var(--v5-brand)" };
-const nativeBtnTextStyle: CSSProperties = { fontSize: "var(--ui-type-button)", fontWeight: 600, color: "var(--v5-on-brand)" };
-const nativeHintStyle: CSSProperties = { marginTop: "6px", textAlign: "center", fontSize: "12px", color: "var(--v5-ink-3)" };
 // Share-destination icon grid (form b) — filled surface tiles, no border.
 const destBtnStyle: CSSProperties = {
   background: "var(--v5-surface)",
@@ -775,3 +821,15 @@ const tipBodyStyle: CSSProperties = {
 import GlassSegments from "@/components/glass-segments.vue";
 const variantOptions = computed(() => VARIANTS.map(value => ({ value, label: t.value.proof.variants[value] })));
 </script>
+
+<style scoped>
+/* Bottom bar (04 §4.0): the page sets only position; form and skin come from the shared .nx-glass-bar rules. The bar is
+   always the note-and-button tray, so the content clears it (92 + offset + 16). */
+.proof-body { padding-bottom: calc(92px + var(--nx-tray-bottom) + 16px); }
+.proof-share-bar { position: absolute; z-index: 36; display: flex; flex-wrap: wrap; }
+.proof-share-bar > * { flex: 1; }
+.proof-share-bar > .nx-tray-note { flex: 1 1 100%; }
+/* Kept proof after a failed refresh: the batch's retained line (warning icon and one line, as the bank top-up's .nx-bank-retained). */
+.proof-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: var(--ui-space-inline); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.proof-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
+</style>

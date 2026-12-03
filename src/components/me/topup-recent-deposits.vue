@@ -53,7 +53,7 @@ import { isTransientReadFailure } from "@/lib/remote-read-failure";
 import { chainDepositRecords, type DepositListRecord } from "@/lib/deposit-records";
 import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { useApp } from "@/store/app";
-import { refreshWalletAfterCredit } from "@/lib/usdt-address-access";
+import { readWalletAfterObservedCredit } from "@/lib/usdt-address-access";
 import { useAuth } from "@/store/auth";
 import { useDeposits } from "@/store/deposits";
 import { useT } from "@/i18n/use-t";
@@ -84,6 +84,10 @@ let pollTimer: ReturnType<typeof setInterval> | undefined;
 let creditedSeen: Set<string> | null = null;
 async function refreshChain(): Promise<void> {
   if (!fundsServerEnabled || !sessionReady.value || !pageVisible || chainReading.value) return;
+  if (Date.now() < cregisDepositApi.listRetryNotBefore()) {
+    chainFailed.value = true;
+    return;
+  }
   const run = generation;
   const current = () => run === generation && sessionReady.value && pageVisible;
   chainReading.value = true;
@@ -94,9 +98,10 @@ async function refreshChain(): Promise<void> {
     chainFailed.value = false;
     chainRecords.value = rows;
     const credited = rows.filter((row) => row.status === "credited").map((row) => row.depositId);
-    if (creditedSeen && credited.some((id) => !creditedSeen!.has(id))) void refreshWalletAfterCredit();
+    const seen = creditedSeen;
+    if (seen && credited.some((id) => !seen.has(id))) readWalletAfterObservedCredit();
     creditedSeen = new Set(credited);
-    nextPollAt = Date.now() + 30_000 + Math.floor(Math.random() * 15_001);
+
   } catch (cause) {
     if (!current()) return;
     if (!isTransientReadFailure(cause)) {
@@ -105,12 +110,16 @@ async function refreshChain(): Promise<void> {
     }
     chainFailed.value = true;
   } finally {
-    if (current()) chainReading.value = false;
+    if (current()) {
+      chainReading.value = false;
+      nextPollAt = Date.now() + 30_000 + Math.floor(Math.random() * 15_001);
+    }
   }
 }
 useAutoRecovery({
   failed: () => fundsServerEnabled && sessionReady.value && !chainReading.value && chainFailed.value,
   retry: refreshChain,
+  retryNotBefore: cregisDepositApi.listRetryNotBefore,
   repeatMs: 30_000,
 });
 watch([sessionReady, () => app.accountKey, () => app.accountBindingEpoch], ([ready]) => {

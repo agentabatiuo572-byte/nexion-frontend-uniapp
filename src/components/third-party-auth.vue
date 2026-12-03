@@ -5,10 +5,16 @@
     <!-- Keep the placeholder grid until available providers are known (03 §3.4, §3.5.2).
          If LINK is still waiting on its linked list, keep the provider tiles disabled with the reason below. -->
     <AuthProviderGrid v-if="labels.length || providersLoading" :providers="labels" :linked="linkedLabels" :placeholders="providersLoading ? providerCount : 0"
-      :busy="!!flow || submitting || providersDisabled" :preserve-appearance="providersDisabled && !flow && !submitting && !unavailableReason && !linkedUnknown"
-      :unavailable-reason="unavailableReason || (linkedUnknown ? t.thirdParty.linkedLoading : undefined)" @select="start" />
-    <text v-if="linkedUnknown && !unavailableReason" class="oauth-copy">{{ t.thirdParty.linkedLoading }}</text>
-    <component :is="sheet && intent === 'LINK' ? NxSheet : 'view'" v-if="flow" :open="!!flow" :title="t.thirdParty.linkTitle" :class="sheet ? 'oauth-panel-sheet' : 'oauth-panel'"
+      :busy="!!flow || submitting || providersDisabled" :preserve-appearance="providersDisabled && !flow && !submitting && !providerUnavailableReason && !linkedUnknown"
+      :unavailable-reason="providerUnavailableReason || (linkedUnknown ? t.thirdParty.linkedLoading : undefined)" :aria-describedby="reasonShownBy" @select="start" />
+    <!-- Why the tiles are dimmed, under them (03 §3.1 禁用 + 原因), including a reason the page passes in. When the page already
+         shows its refusal above (reasonShownBy), the tiles are only disabled and point at it instead of saying it again. A
+         refusal of the linked list alone is the short result with its next step, 联系客服 (03 §3.4 无权限; 03 §3.9 文字链接). -->
+    <view v-if="(linkedUnknown || providerUnavailableReason) && !reasonShownBy" class="oauth-reason-row">
+      <text class="oauth-copy">{{ providerUnavailableReason || t.thirdParty.linkedLoading }}</text>
+      <NxButton v-if="linkedDenied" class="oauth-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+    </view>
+    <component :is="sheet && intent === 'LINK' ? NxSheet : 'view'" v-if="flow && !linkedDenied" :open="!!flow" :title="t.thirdParty.linkTitle" :class="sheet ? 'oauth-panel-sheet' : 'oauth-panel'"
       :close-locked-by="submitting ? 'oauth-panel-status' : undefined" aria-live="polite" @close="cancelFromUser">
       <!-- The panel's status line. While submitting it says why 取消 and the sheet's close wait (03 §3.1: the reason may sit in
            the panel above the button); swapping its text keeps every control in place and in view. -->
@@ -54,18 +60,22 @@ import { apiClient, authApi, sessionVault } from "@/api/runtime";
 import { createOAuthProviderApi, type OAuthFlow, type ThirdPartyProvider } from "@/api/oauth-provider-api";
 import { completeSignIn } from "@/auth/complete-sign-in";
 import { stageRemoteRegistrationReceipt } from "@/auth/remote-registration-receipt";
-import { navReset } from "@/lib/route";
+import { navReset, navTo } from "@/lib/route";
 import { toast } from "@/store/ui";
 import { useLocaleStore } from "@/store/locale";
 import { ApiError } from "@/api/errors";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { validOAuthBrowserReceipt, type OAuthBrowserReceipt } from "@/auth/oauth-browser-return";
 
 // beforeStart lets the host page veto a start (e.g. an invalid typed invite code) before the provider opens.
 // sponsorRejected hands the refused invite code, as sent, back to the host page that owns the invite field.
-const props = withDefaults(defineProps<{ intent?: "LOGIN" | "LINK"; sheet?: boolean; disabled?: boolean; returnTo?: string | null; sponsorCode?: string | null; beforeStart?: (() => Promise<boolean>) | null; sponsorRejected?: ((sent: string | null) => void) | null; unavailableReason?: string }>(), {
+const props = withDefaults(defineProps<{ intent?: "LOGIN" | "LINK"; sheet?: boolean; disabled?: boolean; returnTo?: string | null; sponsorCode?: string | null; beforeStart?: (() => Promise<boolean>) | null; sponsorRejected?: ((sent: string | null) => void) | null; unavailableReason?: string; reasonShownBy?: string }>(), {
   intent: "LOGIN", disabled: false, returnTo: null, sponsorCode: null, beforeStart: null, sponsorRejected: null,
 });
 const t = useT();
@@ -91,8 +101,69 @@ function useProviderList(read: () => Promise<ThirdPartyProvider[]>, active?: () 
 }
 
 const providers = useProviderList(api.available);
-const linked = useProviderList(api.linked, () => props.intent === "LINK");
-const providersDisabled = computed(() => props.disabled || (props.intent === "LINK" && linked.value === null));
+const linked = ref<ThirdPartyProvider[] | null>(null);
+const linkedDenied = ref<GeoPolicyErrorKind | "unknown" | null>(null);
+const linkedFailed = ref(false);
+const linkedLoading = ref(false);
+const linkedRetryable = ref(false);
+const linkedRetryNotBefore = () => apiClient.readCooldownUntil?.("/auth/users/oauth/provider/linked") ?? 0;
+let linkedInFlight: Promise<boolean> | null = null;
+
+function refreshLinked(recoverDenied = true): Promise<boolean> {
+  if (props.intent !== "LINK" || disposed || !foregroundReadAllowed() || !protectedReadReady()
+    || (linkedDenied.value && !recoverDenied) || Date.now() < linkedRetryNotBefore()) return Promise.resolve(false);
+  if (linkedInFlight) return linkedInFlight;
+  const scope = remoteAccountScope.snapshot();
+  const current = () => !disposed && remoteAccountScope.isCurrent(scope);
+  linkedLoading.value = true;
+  const promise = api.linked().then(result => {
+    if (!current()) return false;
+    linked.value = result;
+    const resume = !!linkedDenied.value;
+    linkedDenied.value = null;
+    linkedFailed.value = false;
+    linkedRetryable.value = false;
+    if (resume && flow.value && !verified.value) void poll(generation);
+    return true;
+  }).catch(cause => {
+    if (!current()) return false;
+    if (isReadAuthorizationDenial(cause)) {
+      linkedDenied.value = geoPolicyErrorKind(cause) ?? "unknown";
+      linked.value = null;
+    }
+    linkedFailed.value = true;
+    linkedRetryable.value = !linkedDenied.value && isTransientReadFailure(cause);
+    return false;
+  }).finally(() => {
+    if (linkedInFlight === promise) {
+      linkedInFlight = null;
+      linkedLoading.value = false;
+    }
+  });
+  linkedInFlight = promise;
+  return promise;
+}
+useAutoRecovery({
+  active: () => props.intent === "LINK",
+  failed: () => linkedRetryable.value,
+  retry: () => refreshLinked(false),
+  retryNotBefore: linkedRetryNotBefore,
+  repeatMs: 30_000,
+  repeatWhile: () => !hasVisiblePullRefresh(),
+  pullManagedByPage: true,
+});
+const linkedReadBlocksLinking = computed(() => linkedFailed.value && (linked.value === null || !linkedRetryable.value));
+const providerUnavailableReason = computed(() => {
+  const denied = linkedDenied.value;
+  // Short sentence: 「请联系客服」 with no support entry beside it is what BUG-874 removes. When the page shows its own refusal
+  // with 联系客服 above (reasonShownBy), the line is not drawn at all.
+  if (denied === "unknown") return t.value.rewards.readDeniedShort;
+  if (denied) return t.value.geoPolicyShort[denied];
+  return props.unavailableReason ?? (linkedReadBlocksLinking.value ? t.value.wallet.syncFailedTitle : undefined);
+});
+defineExpose({ refreshLinked, providerUnavailableReason });
+const providersDisabled = computed(() => props.disabled || (props.intent === "LINK"
+  && (linked.value === null || linkedReadBlocksLinking.value || linkedLoading.value)));
 const flow = ref<OAuthFlow | null>(null);
 const selected = ref<ThirdPartyProvider>("GOOGLE");
 const verified = ref(false);
@@ -104,7 +175,7 @@ const code = ref("");
 const deliveryHint = ref("");
 const submitting = ref(false);
 const confirmLabel = computed(() => props.intent === "LINK" ? t.value.thirdParty.confirmLink : t.value.thirdParty.continueLogin);
-const completionDisabled = computed(() => submitting.value || (props.intent === "LINK" && !password.value)
+const completionDisabled = computed(() => submitting.value || (props.intent === "LINK" && (!password.value || providersDisabled.value))
   || (!!challengeNo.value && !/^\d{6}$/.test(code.value)));
 const completionReason = computed(() => props.intent === "LINK" && !password.value ? t.value.security.twoFactorPasswordRequired
   : !!challengeNo.value && !/^\d{6}$/.test(code.value) ? t.value.login.errorInvalidCode : "");
@@ -200,6 +271,7 @@ async function start(name: string) {
   try {
     // The popup above is only a blank reservation; a veto closes it before any provider page loads.
     if (props.beforeStart && !(await props.beforeStart())) { cancel(); return; }
+    if (providersDisabled.value) { cancel(); return; }
     sentSponsorCode = props.sponsorCode;
     const next = await api.start(provider, props.intent, sentSponsorCode);
     if (disposed || current !== generation || !sameSession()) { cancel(); return; }
@@ -212,7 +284,7 @@ async function start(name: string) {
   finally { submitting.value = false; }
 }
 async function poll(current: number) {
-  if (disposed || current !== generation || !flow.value || verified.value) return;
+  if (disposed || current !== generation || !flow.value || verified.value || linkedDenied.value) return;
   const request = ++pollVersion;
   if (timer) clearTimeout(timer);
   if (Date.now() >= expiresAt || !sameSession()) {
@@ -298,6 +370,7 @@ async function complete(captchaTicket?: string) {
   } finally { submitting.value = false; }
 }
 onMounted(() => {
+  if (props.intent === "LINK") void refreshLinked();
   // #ifdef H5
   window.addEventListener("message", browserMessage);
   // #endif
@@ -315,6 +388,9 @@ onUnmounted(() => {
 .oauth-title { display: block; font: var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); margin-bottom: var(--v5-space-3); }
 /* Card and sheet descriptions use the description role (10 §10.1); the sheet body is dialog body copy. */
 .oauth-copy { display: block; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); margin: var(--v5-space-2) 0; overflow-wrap: break-word; }
+.oauth-reason-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; }
+.oauth-reason-row > .oauth-copy { flex: 1 1 160px; min-width: 0; }
+.oauth-support { flex: none; margin-left: auto; }
 .oauth-panel-sheet .oauth-copy { font: var(--ui-type-body-weight) var(--ui-type-body)/var(--ui-type-body-lh) var(--font-v5); color: var(--v5-ink-2); }
 /* A plain card (01 §1.1.2): surface fill, 16px inset, default card radius, light shadow in the light theme only.
    Rendered through <component :is="'view'">, which on H5 is a raw inline element, so the card needs display: block. */

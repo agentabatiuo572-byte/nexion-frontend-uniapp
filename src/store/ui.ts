@@ -35,6 +35,9 @@ export interface ConfirmOptions {
   rows?: { label: string; value: string; amount?: boolean; fullCode?: string }[];
   /** Badge above the title in the detail layout. */
   glyph?: "withdraw";
+  /** 03 §3.5: when the confirmed object is a pending payment, the object (machine art and name, once) and its own amount
+   *  line (label and figure) stand in for the message. */
+  payment?: { name: string; image?: string | null; label: string; amount: string; currency: "USD" | "USDT"; precision?: 2 | 4 | 6 | "full" };
   /** A titled list of numbered rules under the detail rows (the withdrawal confirm carries its rules, user 2026-11-27).
    *  With it, only the rows and the rules scroll; the glyph, title and actions stay on screen. */
   rules?: { title: string; items: RuleItem[] };

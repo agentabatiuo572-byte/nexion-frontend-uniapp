@@ -5,7 +5,7 @@ import { readAccountRow, writeAccountRow, releaseAccountCommandKey, type Account
 const KEY = "nexgrid-checkout-server-order-recovery-v1";
 const COMMANDS_KEY = "nexgrid-remote-checkout-commands-v1";
 type Pointer = { productNo: string; orderNo: string; intent: string; commandKey: string;
-  tradeinQuote?: CanonicalTradeinQuote; tradeinResult?: CanonicalTradeinResult; tradeinCommandSubmitted?: boolean };
+  tradeinQuote?: CanonicalTradeinQuote; tradeinResult?: CanonicalTradeinResult; tradeinCommandSubmitted?: boolean; tradeinInputChanged?: boolean };
 export type CheckoutTradeinRecovery = Pointer & { tradeinQuote: CanonicalTradeinQuote };
 export function hasKnownCheckoutTradeinStatus(quote: CanonicalTradeinQuote): boolean {
   return quote.targetDeviceStatus === "ACTIVE" || quote.targetDeviceStatus === "INACTIVE";
@@ -29,7 +29,8 @@ export function rememberCheckoutOrder(accountKey: string, pointer: Pointer): voi
   if (!writeAccountRow(KEY, accountKey, { orders: { ...row?.orders, [pointer.productNo]: pointer } })
       || readAccountRow<Row>(KEY, accountKey)?.orders?.[pointer.productNo]?.orderNo !== pointer.orderNo
       || readAccountRow<Row>(KEY, accountKey)?.orders?.[pointer.productNo]?.commandKey !== pointer.commandKey
-      || readAccountRow<Row>(KEY, accountKey)?.orders?.[pointer.productNo]?.tradeinCommandSubmitted !== pointer.tradeinCommandSubmitted) {
+      || readAccountRow<Row>(KEY, accountKey)?.orders?.[pointer.productNo]?.tradeinCommandSubmitted !== pointer.tradeinCommandSubmitted
+      || readAccountRow<Row>(KEY, accountKey)?.orders?.[pointer.productNo]?.tradeinInputChanged !== pointer.tradeinInputChanged) {
     throw new Error("ACCOUNT_COMMAND_STORAGE_UNAVAILABLE");
   }
 }

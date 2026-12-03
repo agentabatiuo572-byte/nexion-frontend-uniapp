@@ -1,4 +1,6 @@
 import { computed, reactive, shallowRef, watch, type Ref } from "vue";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { onShow } from "@/composables/use-tab-page-lifecycle";
 import { isApiRefusal } from "@/api/errors";
 import { purchaseEligibilityApi, remoteApiEnabled } from "@/api/runtime";
 import type { PurchaseEligibilitySnapshot } from "@/api/purchase-eligibility-api";
@@ -14,9 +16,12 @@ export interface PurchaseEligibilityState {
   eligible: boolean;
   snapshot: PurchaseEligibilitySnapshot | null;
   error: string;
+  denial?: unknown;
+  retryAt: number;
 }
 
 interface PurchaseEligibilityApi {
+  readCooldownUntil?(productNo: string): number;
   get(productNo: string): Promise<PurchaseEligibilitySnapshot>;
 }
 
@@ -52,13 +57,18 @@ export function createPurchaseEligibilityStore(
         eligible: false,
         snapshot: null,
         error: "",
+        retryAt: 0,
       }) as PurchaseEligibilityState;
       entries.set(key, entry);
     }
     return entry;
   }
 
-  function ensure(productNo: string, force = false): Promise<boolean> {
+  function retryNotBefore(productNo: string): number {
+    return Math.max(state(productNo).retryAt, api.readCooldownUntil?.(productNo) ?? 0);
+  }
+
+  function ensure(productNo: string, force = false, recoverDenied = false): Promise<boolean> {
     const normalized = normalizeProductNo(productNo);
     if (!normalized) return Promise.resolve(false);
 
@@ -70,14 +80,16 @@ export function createPurchaseEligibilityStore(
       return Promise.resolve(entry.eligible);
     }
     const existing = inFlight.get(key);
-    if (!force && existing) return existing;
+    if (existing) return existing;
+    if ((entry.denial && !recoverDenied) || Date.now() < retryNotBefore(normalized)) return Promise.resolve(false);
 
-    entry.status = "loading";
+    if (!entry.denial) { entry.status = "loading"; entry.error = ""; }
     entry.eligible = false;
-    entry.error = "";
     const request = api.get(normalized)
       .then((snapshot) => {
         if (!scope.isCurrent(requestScope) || inFlight.get(key) !== request) return false;
+        entry.denial = undefined;
+        entry.retryAt = 0;
         entry.status = "ready";
         entry.snapshot = snapshot;
         entry.eligible = snapshot.eligible;
@@ -86,6 +98,13 @@ export function createPurchaseEligibilityStore(
       })
       .catch((error: unknown) => {
         if (!scope.isCurrent(requestScope) || inFlight.get(key) !== request) return false;
+        entry.retryAt = api.readCooldownUntil?.(normalized) || readRateLimitDeadline(error);
+        if (isReadAuthorizationDenial(error)) {
+          entry.denial = error;
+          entry.snapshot = null;
+        }
+        if (entry.denial) { entry.status = "error"; return false; }
+        if (!isTransientReadFailure(error)) entry.snapshot = null;
         const outOfStock = isApiRefusal(error, 409, "PRODUCT_OUT_OF_STOCK");
         if (outOfStock || isApiRefusal(error, 404, "PRODUCT_NOT_AVAILABLE")) {
           entry.snapshot = null;
@@ -111,7 +130,7 @@ export function createPurchaseEligibilityStore(
     binding.value = scope.snapshot();
   }
 
-  return { state, ensure, clear, bindingEpoch: () => binding.value.epoch };
+  return { state, ensure, clear, retryNotBefore, bindingEpoch: () => binding.value.epoch };
 }
 
 export const purchaseEligibilityStore = createPurchaseEligibilityStore(
@@ -171,5 +190,7 @@ export function bindPurchaseEligibility(
     return enabled ? store.ensure(product.value, true) : Promise.resolve(false);
   }
 
-  return { eligibility, retry };
+  const retryDenied = () => enabled && readActive.value ? store.ensure(product.value, true, true) : Promise.resolve(false);
+  onShow(() => { if (eligibility.value.denial) void retryDenied(); });
+  return { eligibility, retry, retryDenied, retryNotBefore: () => store.retryNotBefore(product.value) };
 }

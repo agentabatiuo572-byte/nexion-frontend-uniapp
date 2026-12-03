@@ -28,6 +28,8 @@
             :key="k"
             :label="w.notifKinds[k]"
             :value="prefs.remoteReady ? prefs.notifPrefs[k] : null"
+            :locked="notifSwitchesUnwritable"
+            :busy="!prefs.canWrite"
             :unknown-label="w.notifUnknown"
             :last="i === notifKinds.length - 1"
             @toggle="saveNotificationPreference(k)"
@@ -38,7 +40,11 @@
           </ToggleRow>
         </view>
         <!-- Until the server answers, the switches show "—"; one line under the card says why, so the card itself never moves (03 §3.4). -->
-        <text v-if="!prefs.remoteReady" class="block mx-1 pref-notif-status" role="status" aria-live="polite">{{ prefs.readFailedWithoutData ? w.notifUnavailable : w.loading }}</text>
+        <!-- A refusal is the short result with its next step, 联系客服 (03 §3.4 无权限; 03 §3.9 文字链接). -->
+        <view v-if="notifSwitchesUnwritable" class="mx-1 pref-notif-status-row">
+          <text class="pref-notif-status" role="status" aria-live="polite">{{ notificationStatus }}</text>
+          <NxButton v-if="prefs.readDenied" class="pref-notif-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </view>
         <text class="block mx-1" :style="footerStyle">{{ w.notifFooter }}</text>
       </view>
     </view>
@@ -46,7 +52,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, type CSSProperties } from "vue";
+import NxButton from "@/components/ui/nx-button.vue";
+import { computed, onUnmounted, watch, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -56,18 +63,28 @@ import { remoteApiEnabled } from "@/api/runtime";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { navTo } from "@/lib/route";
 import { isMandatoryNotifKind, usePreferences, type NotifKind } from "@/store/preferences";
 import { toast } from "@/store/ui";
 
 const t = useT();
 const w = computed(() => t.value.preferences);
 const prefs = usePreferences();
-useAutoRecovery({
-  failed: () => remoteApiEnabled && !!prefs.readError,
-  retry: () => prefs.refreshRemote(),
+const notifSwitchesUnwritable = computed(() => remoteApiEnabled && (!prefs.remoteReady || prefs.readDenied));
+const notificationStatus = computed(() => {
+  if (prefs.readDenied) {
+    return prefs.readDenial ? t.value.geoPolicyShort[prefs.readDenial] : t.value.rewards.readDeniedShort;
+  }
+  return prefs.readError ? w.value.notifUnavailable : w.value.loading;
 });
-function refreshHealthyPreferences() {
-  if (remoteApiEnabled && !prefs.readError && !prefs.loading) return prefs.refreshRemote();
+useAutoRecovery({
+  failed: () => remoteApiEnabled && prefs.readRetryable && !prefs.loading,
+  retry: () => prefs.refreshRemote(),
+  retryNotBefore: prefs.readRetryNotBefore,
+});
+function refreshPreferencesOnEvent() {
+  if (remoteApiEnabled && !prefs.readRetryable && foregroundReadAllowed()) return prefs.refreshRemote(true);
 }
 let pageVisit = 0;
 let pageVisible = false;
@@ -75,8 +92,13 @@ let releaseActiveRefresh = () => {};
 onShow(() => {
   pageVisible = true;
   releaseActiveRefresh();
-  releaseActiveRefresh = registerActivePageRefresh(refreshHealthyPreferences, "pages/me/preferences");
-  void refreshHealthyPreferences();
+  releaseActiveRefresh = registerActivePageRefresh(async () => {
+    if (await refreshPreferencesOnEvent() === false) throw new Error("NOTIFICATION_PREFERENCES_READ_UNAVAILABLE");
+  }, "pages/me/preferences");
+  void refreshPreferencesOnEvent();
+});
+watch(foregroundReadAllowed, allowed => {
+  if (allowed && pageVisible) void refreshPreferencesOnEvent();
 });
 function leavePreferences() {
   pageVisible = false;
@@ -87,7 +109,7 @@ onHide(leavePreferences);
 onUnmounted(leavePreferences);
 
 async function saveNotificationPreference(kind: NotifKind) {
-  if (!pageVisible || !prefs.remoteReady) return;
+  if (!pageVisible || !prefs.canWrite) return;
   const visit = pageVisit;
   const account = remoteAccountScope.snapshot();
   const result = await prefs.toggleNotifKind(kind);
@@ -144,5 +166,7 @@ const footerStyle: CSSProperties = {
 /* Section titles: -0.01em for 17px Latin titles, none for Chinese (01 §1.2); a class, since an inline style cannot follow :lang. */
 .pref-heading { letter-spacing: -0.01em; }
 .pref-heading:lang(zh) { letter-spacing: 0; }
-.pref-notif-status { margin-top: var(--v5-space-2); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); }
+.pref-notif-status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; margin-top: var(--v5-space-2); }
+.pref-notif-support { flex: none; margin-left: auto; }
+.pref-notif-status { flex: 1 1 160px; min-width: 0; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); }
 </style>

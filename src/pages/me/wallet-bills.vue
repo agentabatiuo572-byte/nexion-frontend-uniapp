@@ -40,8 +40,8 @@
 
       <!-- A receipt lookup is the whole page: one 重新加载. The ordinary list keeps its overview and shows the
            unknown placeholder while it recovers on its own (03 §3.5.2). -->
-      <EmptyState v-if="initialError && ledgerBizNo" kind="recoverable-error" page :title="t.wallet.lookupUnavailable" :cta-label="t.ui.reload" @cta="refreshLedger" />
-      <view v-else-if="initialError" :style="loadingStyle"><text>—</text></view>
+      <EmptyState v-if="initialError && ledgerBizNo" kind="recoverable-error" page :title="activePager.readDenied ? t.rewards.readDenied : t.wallet.lookupUnavailable" :cta-label="t.ui.reload" @cta="refreshLedger" />
+      <view v-else-if="activePager.readDenied || initialError" :style="loadingStyle"><text>{{ activePager.readDenied ? t.rewards.readDenied : "—" }}</text></view>
 
       <!-- Empty -->
       <view v-else-if="initialLoading" :style="loadingStyle" role="status" aria-live="polite" aria-busy="true"><text>{{ t.wallet.loadingTransactions }}</text></view>
@@ -140,6 +140,7 @@ import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { platformDisplayText } from "@/lib/brand-copy";
 
 import { computed, nextTick, onBeforeUnmount, ref, watch, type CSSProperties } from "vue";
+import type { WalletLedgerPager } from "@/store/wallet-ledger-pager";
 import { onLoad, onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
@@ -227,11 +228,12 @@ async function refreshLedger() {
   } catch { /* pager owns recoverable state */ }
   finally { if (current()) locatingReceipt.value = false; }
 }
-useAutoRecovery({ failed: () => fundsServerEnabled && app.homeTruthStatus === "error", retry: () => app.refreshHomeTruth() });
+useAutoRecovery({ failed: () => fundsServerEnabled && app.homeTruthStatus === "error", retry: () => app.refreshHomeTruth(), retryNotBefore: app.homeTruthRetryNotBefore });
 useAutoRecovery({
   failed: () => fundsServerEnabled && !locatingReceipt.value && !activePager.value.loadingMore
-    && (activePager.value.status === "error" || (!!ledgerBizNo.value && !!activePager.value.error && activePager.value.status !== "loading")),
+    && !activePager.value.readDenied && (activePager.value.status === "error" || (!!ledgerBizNo.value && !!activePager.value.error && activePager.value.status !== "loading")),
   retry: refreshLedger,
+  retryNotBefore: () => activePager.value.retryNotBefore(),
 });
 async function loadMore() {
   if (!fundsServerEnabled || !remoteSessionReady.value || !visible.value || !foregroundReadAllowed() || locatingReceipt.value) return;
@@ -241,8 +243,8 @@ function invalidateReceiptLookup() { visible.value = false; lookupGeneration++; 
 onShow(() => {
   visible.value = true;
   releaseActiveRefresh();
-  // Receipt lookup can paginate and stays an explicit entry read.
-  releaseActiveRefresh = registerActivePageRefresh(() => ledgerBizNo.value || activePager.value.status === "error" ? undefined : refreshLedger(), "pages/me/wallet-bills");
+  // Deep-link receipt lookup may paginate. The idle read stays within the visible ledger resource.
+  releaseActiveRefresh = registerActivePageRefresh(() => ledgerBizNo.value || activePager.value.status === "error" && !activePager.value.readDenied ? undefined : refreshLedger(), "pages/me/wallet-bills");
 });
 watch(() => visible.value && foregroundReadAllowed(), (allowed) => {
   if (!allowed) return;
@@ -264,12 +266,12 @@ const scrollPager = useManualScrollLoadMore(scrollAnchor, {
   loadMore,
 });
 const initialLoading = computed(() => locatingReceipt.value || (fundsServerEnabled && !activePager.value.rows.length
-  && (!remoteSessionReady.value || activePager.value.status === "idle" || activePager.value.status === "loading")));
+  && (!remoteSessionReady.value || !activePager.value.hasSnapshot && (activePager.value.status === "idle" || activePager.value.status === "loading"))));
 const initialError = computed(() => fundsServerEnabled && ((Boolean(ledgerBizNo.value) && Boolean(activePager.value.error))
-  || (activePager.value.status === "error" && activePager.value.rows.length === 0)));
+  || (activePager.value.status === "error" && !activePager.value.hasSnapshot)));
 const refreshErrorWithRows = computed(() => fundsServerEnabled && activePager.value.status === "error" && activePager.value.rows.length > 0);
 const appendError = computed(() => fundsServerEnabled && activePager.value.status === "ready" && activePager.value.rows.length > 0 && Boolean(activePager.value.error));
-const showManualLoadMore = computed(() => fundsServerEnabled && !ledgerBizNo.value && activePager.value.status === "ready" && activePager.value.hasMore && !activePager.value.loadingMore);
+const showManualLoadMore = computed(() => fundsServerEnabled && !ledgerBizNo.value && activePager.value.hasSnapshot && activePager.value.hasMore && !activePager.value.loadingMore);
 const listEnded = computed(() => !ledgerBizNo.value && (!fundsServerEnabled || (activePager.value.status === "ready" && !activePager.value.hasMore && !activePager.value.error)));
 
 // Overview: the home earnings periods for the selected asset (USDT or UVT).
@@ -357,7 +359,7 @@ function runningBalanceLabel(b: Bill): string {
   return `${t.value.bills.runningBalance} ${formatWalletBillBalance(b.balanceAfterExact, b.balanceAfter!, b.symbol, dateLocale())}`;
 }
 function fmtAmount(b: Bill): string {
-  return formatWalletBillDecimal(b.amountExact, b.amount, b.symbol, dateLocale(), b.chainTopup);
+  return formatWalletBillDecimal(b.amountExact, b.amount, b.symbol, dateLocale(), b.symbol === "USDT" || b.chainTopup);
 }
 function fmtTime(ts: number): string {
   return walletBillTimeLabel(ts, dateLocale());
@@ -380,10 +382,17 @@ function billClickable(b: Bill): boolean {
   return false;
 }
 const detail = ref<Bill | null>(null);
+let detailSource: WalletLedgerPager | null = null;
+watch(() => detail.value && detailSource?.readDenied, denied => {
+  if (denied) detail.value = null;
+});
 useDialogA11y(computed(() => detail.value !== null), ".bills-sheet", () => { detail.value = null; });
 function openBill(b: Bill) {
   if (billClickable(b)) goBill(b);
-  else detail.value = b;
+  else {
+    detailSource = fundsServerEnabled ? activePager.value : null;
+    detail.value = b;
+  }
 }
 function goBill(b: Bill) {
   if (b.type === "withdraw") {

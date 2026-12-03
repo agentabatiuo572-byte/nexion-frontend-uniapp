@@ -12,7 +12,14 @@
       <SubPageHeader back="/pages/me/me" :title="t.conversations.title" />
 
       <view class="nx-conv-center">
-        <GlassSegments v-if="typeOptions.length > 1" v-model="selectedType" :options="typeOptions" class="nx-conv-rail" :label="t.conversations.typeGroupLabel" />
+        <GlassSegments v-if="typeOptions.length > 1" v-model="selectedType" :options="typeOptions" class="nx-conv-rail" :label="t.conversations.typeGroupLabel">
+          <!-- 01 §1.1: a category's unread count is the same amber numbered badge as the rows; an untrusted count is a plain 「—」. -->
+          <template #option="{ option }">
+            <text class="nx-conv-rail-label">{{ option.label }}</text>
+            <text v-if="option.count === '—'" class="nx-conv-unread-unknown">—</text>
+            <view v-else-if="option.count !== undefined" class="nx-conv-unread"><text class="nx-conv-unread-t">{{ option.count }}</text></view>
+          </template>
+        </GlassSegments>
 
         <!-- Conversation list -->
         <view class="nx-conv-listcol">
@@ -37,7 +44,22 @@
           <view v-if="showInboxLoading" class="nx-conv-category-loading" role="status" aria-live="polite">
             <text>{{ t.help.loadingMore }}</text>
           </view>
-          <view v-else-if="humanReadFailed && !rows.length && !convStore.inboxRead" class="nx-conv-category-loading"><text>{{ t.conversations.title }}</text><text>—</text></view>
+          <!-- The inbox's first read failed and nothing is on screen: the page's one result and its one 重新加载, centred in the
+               page body (03 §3.4, §3.5.2, BUG-847 #20). Busy while a read runs; inside a 429 window it is dimmed with the reason
+               under it. A refusal keeps its result with no cooldown line, and the title then describes the dimmed button
+               (PLAN R4′, R5; 03 §3.1). -->
+          <EmptyState
+            v-else-if="inboxUnavailable"
+            kind="recoverable-error"
+            page
+            title-id="support-inbox-result"
+            :title="inboxFailureMessage"
+            :cta-label="t.ui.reload"
+            :cta-busy="reloadBusy"
+            :cta-disabled="reloadCooling"
+            :cta-note="reloadCooling && !inboxDenied ? t.ui.refreshFailed : undefined"
+            @cta="retryConversations()"
+          />
           <EmptyState
             v-else-if="convStore.categoryAvailabilityStatus === 'ready' && TYPES.length === 0"
             kind="empty-list"
@@ -106,6 +128,8 @@ import { useApp } from "@/store/app";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { formatUnreadBadge } from "@/lib/unread-badge";
+import { useNow } from "@/composables/use-now";
+import { landFocusOnPage } from "@/composables/use-dialog-a11y";
 
 const t = useT();
 const convStore = useConversations();
@@ -127,18 +151,23 @@ watch(() => [app.accountKey, app.accountBindingEpoch], () => {
 // Entering the inbox is a lazy timeout checkpoint (chat entry and session start
 // sweep too): stale-active support sessions flip to closed here (real backend
 // closes server-side and pushes the status).
-async function refreshInbox(): Promise<void> {
-  if (!inboxVisible.value || !foregroundReadAllowed() || !convStore.readReady()) return;
-  const tasks: Promise<unknown>[] = [convStore.refresh(), convStore.refreshCategories()];
+async function refreshInbox(): Promise<boolean> {
+  if (!inboxVisible.value || !foregroundReadAllowed() || !convStore.readReady()) return true;
+  const active = () => inboxVisible.value;
+  const tasks: Promise<unknown>[] = [convStore.refresh(active, false, true), convStore.refreshCategories(active, true)];
   if (remoteApiEnabled) tasks.push(convStore.refreshAdvisor());
   await Promise.allSettled(tasks);
+  return convStore.recheckDeniedInboxDetails(active);
 }
 
 let releaseActiveRefresh = () => {};
 onShow(() => {
   inboxVisible.value = true;
   releaseActiveRefresh();
-  releaseActiveRefresh = registerActivePageRefresh(() => inboxReadFailed.value ? undefined : refreshInbox());
+  releaseActiveRefresh = registerActivePageRefresh(async () => {
+    const detailsReady = await retryConversations();
+    if (detailsReady === false || humanReadFailed.value || convStore.managementDenial) throw new Error("SUPPORT_INBOX_UNAVAILABLE");
+  });
 });
 watch(() => inboxVisible.value && foregroundReadAllowed(), (allowed) => { if (allowed) void refreshInbox(); });
 function leaveInbox() {
@@ -154,13 +183,45 @@ async function retryConversations(event?: Event) {
   const generation = retryGeneration;
   retrying.value = true;
   try {
-    await refreshInbox();
+    return await refreshInbox();
   } finally { if (generation === retryGeneration) retrying.value = false; }
 }
 
 const humanConversations = computed(() => convStore.humanThreads);
 const humanReadFailed = computed(() => !!(convStore.error || convStore.categoryAvailabilityStatus === "failed"));
-const inboxReadFailed = computed(() => humanReadFailed.value || convStore.advisorError);
+const inboxUnavailable = computed(() => humanReadFailed.value && !rows.value.length && !convStore.inboxRead);
+const inboxFailureMessage = computed(() => {
+  const denial = convStore.inboxDenial || convStore.categoryDenial;
+  if (denial === "unknown") return t.value.rewards.readDeniedShort;
+  return denial ? t.value.geoPolicyShort[denial] : t.value.conversations.loadUnavailable;
+});
+const inboxDenied = computed(() => !!(convStore.inboxDenial || convStore.categoryDenial));
+const reloadBusy = computed(() => retrying.value || convStore.loading || convStore.categoryLoading);
+// Neither deadline is reactive, so the clock re-reads them each second. Only a source that failed counts; 重新加载 is dimmed
+// while every failed source is still inside its window (as the orders page's whole-page reload).
+const now = useNow();
+const reloadCooling = computed(() => {
+  void now.value;
+  const deadlines = [convStore.error && !convStore.inboxRead ? convStore.inboxRetryNotBefore() : Infinity,
+    convStore.categoryAvailabilityStatus === "failed" ? convStore.categoryRetryNotBefore() : Infinity];
+  return Math.min(...deadlines) > Date.now();
+});
+// A refusal that empties the inbox turns the page into its result (R4): focus that sat on a removed row or entry, or on the
+// page root, moves to that result instead of being lost (03 §3.5); focus on a control that is still there stays.
+watch(inboxDenied, (denied, was) => {
+  if (!denied || was || typeof document === "undefined") return;
+  const focused = document.activeElement;
+  if (focused !== document.body && !(focused instanceof HTMLElement && focused.closest(".nx-conv-listcol"))) return;
+  let tries = 0;
+  const land = () => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== focused) return;
+    if (focused !== document.body && focused?.isConnected && active === focused) { if (++tries < 20) setTimeout(land, 50); return; }
+    const result = document.getElementById("support-inbox-result");
+    if (result) result.focus({ preventScroll: true }); else if (focused !== document.body) landFocusOnPage();
+  };
+  void nextTick(land);
+}, { flush: "sync" });
 const showInboxLoading = computed(() => {
   if (humanReadFailed.value) return false;
   if (convStore.categoryAvailabilityStatus === "ready" && TYPES.value.length === 0) return false;
@@ -347,8 +408,22 @@ function avaStyle(tint: string): CSSProperties {
 import GlassSegments from "@/components/glass-segments.vue";
 const typeOptions = computed(() => TYPES.value.map(type => ({ value: type.key, label: typeLabel(type.key), icon: type.icon, tint: type.tint, count: typeUnreadBadge(type.key), className: "nx-conv-rail-item" })));
 useAutoRecovery({
-  failed: () => remoteApiEnabled && inboxReadFailed.value && !retrying.value && !convStore.loading && !convStore.categoryLoading && !convStore.advisorLoading,
-  retry: () => retryConversations(),
+  failed: () => convStore.inboxRetryable && !convStore.loading,
+  retry: () => convStore.refresh(() => inboxVisible.value),
+  retryNotBefore: convStore.inboxRetryNotBefore,
+  pullManagedByPage: true,
+});
+useAutoRecovery({
+  failed: () => convStore.categoryRetryable && !convStore.categoryLoading,
+  retry: () => convStore.refreshCategories(() => inboxVisible.value),
+  retryNotBefore: convStore.categoryRetryNotBefore,
+  pullManagedByPage: true,
+});
+useAutoRecovery({
+  failed: () => convStore.advisorRetryable && !convStore.advisorLoading,
+  retry: convStore.refreshAdvisor,
+  retryNotBefore: convStore.advisorRetryNotBefore,
+  pullManagedByPage: true,
 });
 </script>
 
@@ -379,11 +454,13 @@ useAutoRecovery({
   background: var(--v5-brand-2);
   border: 1.5px solid var(--v5-bg);
 }
+/* Same type role as the shared filter labels (10.1 segment); 14px and below stay at 500 or less (01 §1.2). */
 .nx-conv-rail-label {
   font-family: var(--font-v5);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: -0.005em;
+  font-size: var(--ui-type-segment);
+  font-weight: var(--ui-type-segment-weight);
+  line-height: var(--ui-type-segment-lh);
+  white-space: nowrap;
 }
 .nx-conv-listcol {
   flex: 1;

@@ -4,7 +4,9 @@
       <SubPageHeader back="/pages/team/team" :title="t.network.pageTitle" />
 
       <view class="network-content">
-        <EmptyState v-if="remoteApiEnabled && network.remoteStatus === 'error' && !network.hasRemoteSnapshot" kind="recoverable-error" page :title="t.network.projectionErrorTitle" :desc="t.network.projectionErrorDesc" :cta-label="t.ui.reload" @cta="network.refreshCanonicalNetwork()" />
+        <EmptyState v-if="remoteApiEnabled && (network.remoteStatus === 'error' || networkReloading) && !network.hasRemoteSnapshot" kind="recoverable-error" page title-id="network-result" :title="network.readDenial ? (geoPolicyUserMessage(network.readDenial, t.geoPolicyShort) || t.rewards.readDeniedShort) : t.network.projectionErrorTitle" :cta-label="t.ui.reload" :cta-busy="networkReloading" :cta-disabled="networkCooling && !networkReloading" :cta-note="networkCooling && !networkReloading && !network.readDenial ? t.ui.refreshFailed : undefined" @cta="reloadNetwork">
+          <NxButton v-if="network.readDenial" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </EmptyState>
         <template v-else>
         <view class="network-overview nx-tint">
           <view class="network-overview__head">
@@ -95,6 +97,7 @@ import { networkReauditCopy } from "@/i18n/network-reaudit";
 import { formatComputePoints } from "@/i18n/compute-points";
 import { computed, ref, watch, onMounted, onUnmounted, type CSSProperties } from "vue";
 import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import GlassSegments from "@/components/glass-segments.vue";
@@ -110,6 +113,8 @@ import { useDialogA11y } from "@/composables/use-dialog-a11y";
 import { remoteApiEnabled } from "@/api/runtime";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import { navTo } from "@/lib/route";
+import NxButton from "@/components/ui/nx-button.vue";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { uiLocale } from "@/i18n";
 
 const DIRECT_COLOR = "var(--v5-brand)";
@@ -248,7 +253,29 @@ function sheetStatValStyle(color: string): CSSProperties {
 useDialogA11y(computed(() => selected.value !== null), ".nx-net-sheet-wrap", () => { selected.value = null; }, true);
 
 
-useAutoRecovery({ failed: () => remoteApiEnabled && network.remoteStatus === "error", retry: () => network.refreshCanonicalNetwork(), retryNotBefore: network.retryNotBefore });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && network.remoteStatus === "error" && !network.readDenial,
+  denied: () => remoteApiEnabled && !!network.readDenial,
+  retry: () => network.refreshCanonicalNetwork(),
+  retryOnPullOrReconnect: () => network.recoverDeniedRead(),
+  retryNotBefore: network.retryNotBefore,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !!vRank.remoteError && !vRank.readDenial,
+  denied: () => remoteApiEnabled && !!vRank.readDenial,
+  retry: () => vRank.refreshCanonicalVRank(),
+  retryOnPullOrReconnect: vRank.recoverDeniedRead,
+  retryNotBefore: vRank.retryNotBefore,
+});
+// The page result's 重新加载 keeps the result with a busy state while it reads, and is grey with the reason inside the
+// network read's cooldown (03 §3.4, R5).
+const networkReloading = ref(false);
+const networkClock = useNow();
+const networkCooling = computed(() => { void networkClock.value; return Date.now() < network.retryNotBefore(); });
+function reloadNetwork() {
+  networkReloading.value = true;
+  void Promise.resolve(network.recoverDeniedRead()).finally(() => { networkReloading.value = false; });
+}
 </script>
 
 <style scoped>

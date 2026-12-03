@@ -1,10 +1,13 @@
 import { isLiteProduct } from "@/lib/lite-scope";
 import { getProduct } from "@/mock/products";
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import { normalizeAccountKey } from "./account-cloud";
 import { readAccountRow, writeAccountRow } from "./account-scoped-storage";
-import { goalsApi, remoteApiEnabled } from "@/api/runtime";
+import { apiClient, apiRuntimeConfig, goalsApi, remoteApiEnabled } from "@/api/runtime";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 
 // Ported from Nexion-prototype/lib/store/goals.ts (zustand+persist → Pinia).
 // User-defined earning goals (Sprint A-3 / F.3). Mock mode keeps the legacy
@@ -48,9 +51,17 @@ export const useGoals = defineStore("goals", () => {
   const lifetimeEarningsUsdt = ref(0);
   const status = ref<GoalsLoadStatus>(remoteApiEnabled ? "idle" : "ready");
   const error = ref("");
+  const readDenied = ref<GeoPolicyErrorKind | "unknown" | null>(null);
+  const readRetryable = ref(false);
+  const readRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/goals") ?? 0;
   const recommendation = ref<Awaited<ReturnType<typeof goalsApi.recommendation>> | null>(null);
   const recommendationStatus = ref<GoalsLoadStatus>(remoteApiEnabled ? "idle" : "ready");
   const recommendationError = ref<string | null>(null);
+  const recommendationRetryable = ref(false);
+  let recommendationRetryAt = 0;
+  const recommendationRetryNotBefore = () => recommendationRetryAt;
+  let recommendationQuery: { target: number; deadline: number } | null = null;
+  let environmentInvalidated = false;
 
   function persist() {
     if (remoteApiEnabled) return;
@@ -71,6 +82,13 @@ export const useGoals = defineStore("goals", () => {
       recommendation.value = null;
       recommendationError.value = null;
       recommendationStatus.value = "idle";
+      recommendationQuery = null;
+      recommendationRetryAt = 0;
+      recommendationRetryable.value = false;
+      readDenied.value = null;
+      readRetryable.value = false;
+      readSuccessScope.value = null;
+      error.value = "";
       status.value = "loading";
       readBindingEpoch.value = scopeEpoch;
       void ensure(scopeEpoch);
@@ -78,35 +96,48 @@ export const useGoals = defineStore("goals", () => {
       goals.value = hydrate(boundKey);
     }
   }
+  watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
+    environmentInvalidated = true;
+    bindAccount("default");
+  }, { flush: "sync" });
 
   function invalidatePendingReads() {
     readEpoch += 1;
     pendingGoalRead = null;
   }
 
-  function refresh(expectedEpoch = scopeEpoch): Promise<void> {
-    if (!remoteApiEnabled) return Promise.resolve();
+  function refresh(expectedEpoch = scopeEpoch, recoverDenied = false): Promise<void> {
+    if (!remoteApiEnabled || environmentInvalidated || !protectedReadReady(boundKey) || (readDenied.value && !recoverDenied)
+      || Date.now() < readRetryNotBefore()) return Promise.resolve();
+    if (pendingGoalRead?.scopeEpoch === expectedEpoch) return pendingGoalRead.promise;
     const expectedReadEpoch = ++readEpoch;
     status.value = "loading";
-    error.value = "";
     const promise = (async () => {
       try {
-      const snapshot = await goalsApi.list();
+        const snapshot = await goalsApi.list();
         if (expectedEpoch !== scopeEpoch || expectedReadEpoch !== readEpoch) return;
-      readSuccessRevision.value++;
-      readSuccessScope.value = captureReadBinding();
-      goals.value = snapshot.goals.map((goal) => ({
-        id: String(goal.id), targetUSDT: goal.targetUsdt, deadlineMs: goal.deadlineAt,
-        createdAt: goal.createdAt, achieved: goal.achieved,
-      }));
-      lifetimeEarningsUsdt.value = snapshot.lifetimeEarningsUsdt;
-      status.value = "ready";
+        readSuccessRevision.value++;
+        readSuccessScope.value = captureReadBinding();
+        goals.value = snapshot.goals.map((goal) => ({
+          id: String(goal.id), targetUSDT: goal.targetUsdt, deadlineMs: goal.deadlineAt,
+          createdAt: goal.createdAt, achieved: goal.achieved,
+        }));
+        lifetimeEarningsUsdt.value = snapshot.lifetimeEarningsUsdt;
+        readDenied.value = null;
+        readRetryable.value = false;
+        error.value = "";
+        status.value = "ready";
       } catch (cause) {
         if (expectedEpoch !== scopeEpoch || expectedReadEpoch !== readEpoch) return;
-      status.value = "error";
-      error.value = cause instanceof Error ? cause.message : "GOALS_UNAVAILABLE";
-      // Keep the last server-confirmed snapshot visible. The error status tells
-      // the page that the data may be stale and offers an explicit retry.
+        if (isReadAuthorizationDenial(cause)) {
+          readDenied.value = geoPolicyErrorKind(cause) ?? "unknown";
+          readSuccessScope.value = null;
+          goals.value = [];
+          lifetimeEarningsUsdt.value = 0;
+        }
+        readRetryable.value = !readDenied.value && isTransientReadFailure(cause);
+        error.value = cause instanceof Error ? cause.message : "GOALS_UNAVAILABLE";
+        status.value = "error";
       }
     })();
     const pending = { scopeEpoch: expectedEpoch, readEpoch: expectedReadEpoch, promise };
@@ -124,11 +155,16 @@ export const useGoals = defineStore("goals", () => {
   }
 
   async function refreshRecommendation(targetUSDT: number, deadlineMs: number) {
-    if (!remoteApiEnabled) return;
+    if (!remoteApiEnabled || environmentInvalidated || !protectedReadReady(boundKey)) return;
+    const sameQuery = recommendationQuery?.target === targetUSDT && recommendationQuery.deadline === deadlineMs;
+    if (!sameQuery) {
+      recommendationQuery = { target: targetUSDT, deadline: deadlineMs };
+      recommendation.value = null;
+      recommendationRetryAt = 0;
+      recommendationRetryable.value = false;
+    } else if (Date.now() < recommendationRetryAt || recommendationStatus.value === "loading") return;
     const expectedScopeEpoch = scopeEpoch;
     const expectedRecommendationEpoch = ++recommendationEpoch;
-    recommendation.value = null;
-    recommendationError.value = null;
     recommendationStatus.value = "loading";
     try {
       const nextRecommendation = await goalsApi.recommendation(targetUSDT, deadlineMs);
@@ -140,26 +176,37 @@ export const useGoals = defineStore("goals", () => {
         return;
       }
       recommendation.value = nextRecommendation;
+      recommendationRetryAt = 0;
+      recommendationRetryable.value = false;
+      recommendationError.value = null;
       recommendationStatus.value = "ready";
     } catch (cause) {
       if (expectedScopeEpoch !== scopeEpoch || expectedRecommendationEpoch !== recommendationEpoch) return;
-      recommendation.value = null;
+      recommendationRetryable.value = isTransientReadFailure(cause);
+      recommendationRetryAt = readRateLimitDeadline(cause);
+      if (!recommendationRetryable.value) recommendation.value = null;
       recommendationError.value = cause instanceof Error ? cause.message : "GOALS_RECOMMENDATION_UNAVAILABLE";
       recommendationStatus.value = "error";
     }
+  }
+  function retryRecommendation() {
+    const query = recommendationQuery;
+    if (query) return refreshRecommendation(query.target, query.deadline);
+    return Promise.resolve();
   }
 
   async function setGoal(g: GoalSaveInput): Promise<GoalSaveOutcome> {
     if (remoteApiEnabled) {
       const expectedEpoch = scopeEpoch;
       if (pendingGoalSave?.scopeEpoch === expectedEpoch) return pendingGoalSave.promise;
+      if (!protectedReadReady(boundKey) || status.value !== "ready" || readDenied.value) return "stale";
       const promise = (async () => {
         const goal = await goalsApi.create({
           targetUsdt: g.targetUSDT,
           deadlineAt: g.deadlineMs,
           idempotencyKey: g.idempotencyKey,
         });
-        if (expectedEpoch !== scopeEpoch) return "stale";
+        if (expectedEpoch !== scopeEpoch || readDenied.value) return "stale";
         invalidatePendingReads();
         goals.value = [...goals.value, {
           id: String(goal.id), targetUSDT: goal.targetUsdt, deadlineMs: goal.deadlineAt,
@@ -188,9 +235,10 @@ export const useGoals = defineStore("goals", () => {
 
   async function markAchieved(id: string) {
     if (remoteApiEnabled) {
+      if (status.value !== "ready" || readDenied.value) return;
       const expectedEpoch = scopeEpoch;
       const goal = await goalsApi.setStatus(Number(id), true);
-      if (expectedEpoch !== scopeEpoch) return;
+      if (expectedEpoch !== scopeEpoch || readDenied.value) return;
       invalidatePendingReads();
       goals.value = goals.value.map((item) => item.id === id ? { ...item, achieved: goal.achieved } : item);
       status.value = "ready";
@@ -203,9 +251,10 @@ export const useGoals = defineStore("goals", () => {
 
   async function remove(id: string) {
     if (remoteApiEnabled) {
+      if (status.value !== "ready" || readDenied.value) return;
       const expectedEpoch = scopeEpoch;
       await goalsApi.remove(Number(id));
-      if (expectedEpoch !== scopeEpoch) return;
+      if (expectedEpoch !== scopeEpoch || readDenied.value) return;
       invalidatePendingReads();
     }
     goals.value = goals.value.filter((g) => g.id !== id);
@@ -227,6 +276,7 @@ export const useGoals = defineStore("goals", () => {
 
   return {
     goals, lifetimeEarningsUsdt, status, error, recommendation, recommendationStatus, recommendationError, accountEpoch, readBindingEpoch, readSuccessRevision, readSuccessScope, captureReadBinding,
-    refresh, ensure, refreshRecommendation, setGoal, markAchieved, remove, clear, bindAccount,
+    readDenied, readRetryable, readRetryNotBefore, recommendationRetryable, recommendationRetryNotBefore,
+    refresh, ensure, refreshRecommendation, retryRecommendation, setGoal, markAchieved, remove, clear, bindAccount,
   };
 });

@@ -11,6 +11,8 @@ import { createWithdrawalApi } from "./withdrawal-api";
 import { createEarnConfigApi } from "./earn-config-api";
 import { createDeviceE3Api } from "./device-e3-api";
 import { createOrderApi } from "./order-api";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { remoteAccountScope } from "@/lib/remote-account-epoch";
 import { createPurchasePaymentApi } from "./purchase-payment-api";
 import { createPromotionApi } from "./promotion-api";
 import { createPlatformConfigApi } from "./platform-config-api";
@@ -156,7 +158,11 @@ export const dayOnePageObservationApi = createDayOnePageObservationApi(apiClient
 export const withdrawalApi = createWithdrawalApi(apiClient);
 export const earnConfigApi = createEarnConfigApi(apiClient);
 export const deviceE3Api = createDeviceE3Api(apiClient, expectedApiEnvironment);
-export const orderApi = createOrderApi(apiClient, expectedApiEnvironment);
+export const orderApi = createOrderApi(apiClient, expectedApiEnvironment, () => {
+  const session = sessionVault.read();
+  return foregroundReadAllowed() && Boolean(session?.accessToken)
+    && remoteAccountScope.accountKey() === `user:${session?.user.userId}`;
+});
 export const purchasePaymentApi = createPurchasePaymentApi(apiClient);
 export const platformConfigApi = createPlatformConfigApi(apiClient, expectedApiEnvironment);
 export const vRankApi = createVRankApi(apiClient, expectedApiEnvironment);
@@ -191,7 +197,8 @@ export const teamNetworkApi = createTeamNetworkApi(apiClient, expectedApiEnviron
 export const developerAccessApi = createDeveloperAccessApi(apiClient, expectedApiEnvironment);
 export const developerResourcesApi = createDeveloperResourcesApi(apiClient, expectedApiEnvironment);
 export const bundleOrderApi = createBundleOrderApi(apiClient);
-export const promotionApi = createPromotionApi(apiClient);
+export const promotionApi = createPromotionApi(apiClient, orderApi,
+  () => apiRuntimeConfig.environment === apiRuntimeClientOrigin.environment && apiRuntimeConfig.baseUrl === apiRuntimeClientOrigin.baseUrl);
 export const bundleDiscountApi = createBundleDiscountApi(apiClient);
 export const ambassadorApplicationApi = createAmbassadorApplicationApi(
   apiClient, "PRODUCTION",

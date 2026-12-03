@@ -12,7 +12,7 @@
         <template #actionIcon><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-2)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z" /><path d="M14 3.5V8h4M9.5 12h5M9.5 15.5h5" /></svg></template>
       </SubPageHeader>
 
-      <EmptyState v-if="!activity && status === 'error'" kind="recoverable-error" page :title="c.loadError" :desc="c.loadErrorNote" :cta-label="t.ui.reload" @cta="retry" />
+      <EmptyState v-if="!activity && status === 'error'" kind="recoverable-error" page title-id="promotion-detail-result" :title="promotionReadError" :cta-label="t.ui.reload" :cta-busy="reading" :cta-disabled="detailCoolingDown && !reading" :cta-note="detailCoolingDown && !reading && !detailDenial ? t.ui.refreshFailed : undefined" @cta="retry" />
       <view v-else-if="!activity" class="lp-body" role="status" aria-busy="true" :aria-label="t.promotion.loading">
         <view class="lp-tags"><view class="lp-skel lp-skel--tag" /><view class="lp-skel lp-skel--chip" /></view>
         <view class="lp-skel lp-skel--title" />
@@ -26,6 +26,8 @@
         </view>
         <text class="lp-title lp-rise lp-d1">{{ localized(activity.title, locale.code) }}</text>
         <text v-if="!stateView" class="lp-subtitle lp-rise lp-d1">{{ subtitle }}</text>
+        <!-- A refresh failed after the offer was confirmed: its amounts stay with one warning line, no button (03 §3.4, R2/R3). -->
+        <view v-if="status === 'error'" class="lp-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
 
         <!-- Purchase gift: the purchased model leads, the gift follows (04.2). -->
         <template v-if="kind === 'gift' && stage">
@@ -251,7 +253,9 @@
     <SharePosterSheet v-if="kind === 'referral'" :open="posterOpen" @close="closePoster" />
 
     <template #pageFixed>
-      <view v-if="bar" class="lp-bar nx-glass-bar" :class="{ 'lp-bar--wide': bar.wide }">
+      <view v-if="bar" class="lp-bar nx-glass-bar" :class="{ 'lp-bar--wide': bar.wide, 'lp-bar--note': ctaStale }">
+        <!-- The offer shown is the last confirmed one while a refresh fails: why the action is grey, above it (03 §3.1 底部操作栏). -->
+        <text v-if="ctaStale" id="lp-cta-why" class="nx-tray-note lp-bar__note" role="status">{{ staleNote }}</text>
         <view v-if="!bar.wide" class="lp-bar__info nx-tray-copy">
           <text v-if="bar.hint" class="lp-bar__hint">{{ bar.hint }}</text>
           <template v-else-if="barSummary">
@@ -261,7 +265,7 @@
           </template>
         </view>
         <!-- Offer actions keep the approved promotion action: brand fill or neutral glass with the shared glass rim. -->
-        <view class="promotion-action lp-cta" :class="bar.variant === 'primary' ? 'primary lp-cta--primary' : 'lp-cta--neutral'" role="button" :tabindex="bar.disabled ? -1 : 0" :aria-disabled="bar.disabled ? 'true' : 'false'" :aria-label="bar.label" @click="act" @keydown.enter.prevent="act" @keydown.space.prevent="act"><text>{{ bar.label }}</text></view>
+        <view class="promotion-action lp-cta" :class="bar.variant === 'primary' ? 'primary lp-cta--primary' : 'lp-cta--neutral'" role="button" :tabindex="bar.disabled || ctaWaiting ? -1 : 0" :aria-disabled="bar.disabled || ctaWaiting ? 'true' : 'false'" :aria-describedby="ctaStale ? 'lp-cta-why' : undefined" :aria-label="bar.label" @click="act" @keydown.enter.prevent="act" @keydown.space.prevent="act"><text>{{ bar.label }}</text></view>
       </view>
     </template>
   </AppChassis>
@@ -270,7 +274,7 @@
 <script setup lang="ts">
 import EmptyState from "@/components/empty-state.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { onHide, onLoad, onShow } from '@dcloudio/uni-app';
 import AppChassis from '@/components/app-chassis.vue';
 import SubPageHeader from '@/components/sub-page-header.vue';
@@ -282,16 +286,21 @@ import UvtCoin from '@/components/ui/uvt-coin.vue';
 import UsdtCoin from '@/components/ui/usdt-coin.vue';
 import NxIcon from '@/components/ui/nx-icon.vue';
 import { useDataVisibility } from '@/store/data-visibility';
-import { promotionApi, remoteApiEnabled, sessionVault } from '@/api/runtime';
+import { apiRuntimeConfig, promotionApi, remoteApiEnabled, sessionVault } from '@/api/runtime';
 import type { PublicPromotion, PublicPurchaseRule, ReferralProgress } from '@/api/promotion-contracts';
 import { useApp } from '@/store/app';
 import { useLocaleStore } from '@/store/locale';
 import { refreshProductCatalog } from '@/store/product-catalog';
 import { productOutOfStock } from '@/store/product-availability';
+import { geoPolicyUserMessage } from '@/api/geo-policy-error';
+import { useNow } from '@/composables/use-now';
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from '@/lib/remote-read-failure';
 import { useT } from '@/i18n/use-t';
 import { fmt } from '@/i18n/format';
 import { formatGroupedAmount } from '@/lib/amount-display';
 import { landingCopy } from '@/i18n/promotion-landing';
+import { eventDetailCopy } from '@/i18n/event-detail';
+import { uiLocale } from '@/i18n';
 import { ambassadorCount } from '@/i18n/ambassador';
 import { navReplace, navTo, takeNavigationQuery } from '@/lib/route';
 import { displayDeadline, localized } from '@/lib/promotion-display';
@@ -305,13 +314,28 @@ const app = useApp(), locale = useLocaleStore(), t = useT();
 const c = computed(() => landingCopy(locale.code));
 const activity = ref<PublicPromotion | null>(null), status = ref<'loading' | 'ready' | 'error'>('loading');
 const reading = ref(false);
+const detailDenial = ref<unknown>();
+const detailRetryAt = ref(0);
+const clock = useNow();
+const detailCoolingDown = computed(() => detailRetryAt.value > clock.value * 1000);
+const promotionReadError = computed(() => detailDenial.value
+  ? geoPolicyUserMessage(detailDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied
+  : c.value.loadError);
+import { useReferralReward } from "@/store/referral-reward";
+import { useConfig } from "@/store/config";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { buildShareLink } from "@/lib/share";
 const readAt = ref(0), now = ref(0), pageVisible = ref(false), termsOpen = ref(false);
 const firstOfferId = ref<string | null>(null);
 const fence = createPromotionReadFence();
 let activityId = '';
 
+const inviteRewards = useReferralReward(), inviteConfig = useConfig();
+const inviteSourceActive = () => pageVisible.value && kind.value === 'referral' && protectedReadReady(app.accountKey);
+const inviteReady = computed(() => !!buildShareLink());
 const kind = computed(() => activity.value ? activityPageKind(activity.value) : null);
 const posterOpen = ref(false), referral = ref<ReferralProgress | null>(null), referralFailed = ref(false);
+let referralReading = false, referralGeneration = 0, referralRetryAt = 0;
 const visibility = useDataVisibility();
 const inviteHero = computed(() => {
   const a = activity.value, r = rule.value;
@@ -337,10 +361,21 @@ const trackSteps = computed(() => {
 });
 const comboSkus = computed(() => (activity.value?.productNos ?? []).slice(0, 3));
 async function loadReferral() {
-  const id = activityId;
-  if (kind.value !== 'referral' || !sessionVault.read() || !pageVisible.value) return;
-  try { const value = await promotionApi.referral(id); if (id === activityId && pageVisible.value) { referral.value = value; referralFailed.value = false; } }
-  catch { if (id === activityId) referralFailed.value = true; }
+  const id = activityId, owner = readIdentity();
+  if (kind.value !== 'referral' || !protectedReadReady(app.accountKey) || !pageVisible.value
+    || referralReading || Date.now() < referralRetryAt) return;
+  const request = ++referralGeneration;
+  const current = () => request === referralGeneration && id === activityId && owner === readIdentity() && pageVisible.value;
+  referralReading = true;
+  try {
+    const value = await promotionApi.referral(id);
+    if (!current()) return;
+    referral.value = value; referralFailed.value = false; referralRetryAt = 0;
+  } catch (cause) {
+    if (!current()) return;
+    referralFailed.value = true;
+    referralRetryAt = readRateLimitDeadline(cause);
+  } finally { if (request === referralGeneration) referralReading = false; }
 }
 const repurchaseInterval = computed(() => promotionRepurchaseInterval(activity.value));
 const intervalLine = computed(() => {
@@ -362,7 +397,7 @@ const refused = computed(() => phase.value === 'active' && activity.value?.eligi
 const signInNeeded = computed(() => phase.value === 'active' && activity.value?.eligibility === 'SIGN_IN_REQUIRED');
 const stateView = computed(() => phase.value !== 'active' || refused.value || signInNeeded.value);
 const stageMode = computed(() => phase.value === 'ended' ? 'ended' : signInNeeded.value ? 'signin' : 'full');
-const readIdentity = () => `${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`;
+const readIdentity = () => JSON.stringify([app.accountKey, app.accountBindingEpoch, locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl]);
 
 // Catalog names and images follow the signed-in session; reading the account keys keeps them reactive.
 function productName(sku: string): string { void app.accountKey; void app.accountBindingEpoch; return activity.value ? landingProductName(activity.value, sku, locale.code) : c.value.deviceFallback; }
@@ -551,7 +586,7 @@ const bar = computed<Bar | null>(() => {
     if (k !== 'repurchase' || repurchaseInterval.value !== null) return { wide: true, label: copy.otherOffers, variant: 'primary', href: '/pages/events/events' };
     return firstOfferId.value ? { hint: copy.firstHint, label: copy.seeFirst, variant: 'primary', href: promotionLandingHref(firstOfferId.value) } : { wide: true, label: copy.goStore, variant: 'primary', href: promotionStoreHref() };
   }
-  if (k === 'referral') return signInNeeded.value ? { wide: true, label: c.value.signInInvite, variant: 'primary', href: '/pages/login/login?return=' + encodeURIComponent(promotionLandingHref(a.activityId)) } : { wide: true, label: c.value.invite, variant: 'primary', share: true };
+  if (k === 'referral') return signInNeeded.value ? { wide: true, label: c.value.signInInvite, variant: 'primary', href: '/pages/login/login?return=' + encodeURIComponent(promotionLandingHref(a.activityId)) } : { wide: true, label: c.value.invite, variant: 'primary', share: true, disabled: !inviteReady.value };
   if (k === 'bundle' && !signInNeeded.value) return { wide: true, label: c.value.buyBundle, variant: 'primary', href: promotionBundleHref(a.activityId) };
   if (a.productNos.length === 1 && productOutOfStock(landingProduct(a.productNos[0]))) {
     return { label: t.value.store.temporarilyOutOfStock, variant: 'primary', disabled: true };
@@ -582,19 +617,30 @@ function scrollToDevices() {
 }
 // Back from the poster (saved, copied or shared), the progress is read again.
 function closePoster() { posterOpen.value = false; void loadReferral(); }
+// Terms or poster withdrawn by a refused read: focus lands on the page result that replaced the offer, not on the
+// shared fallback heading (03 §3.5 模态焦点, R4).
+watch(() => termsOpen.value || posterOpen.value, (open, wasOpen) => {
+  if (open || !wasOpen || activity.value || !detailDenial.value || typeof document === 'undefined') return;
+  void nextTick(() => document.getElementById('promotion-detail-result')?.focus({ preventScroll: true }));
+});
+// Display only: act() does nothing until the offer read is ready, so the action shows grey; after a failed refresh the
+// reason sits above it, while a running read only greys it (03 §3.1).
+const ctaWaiting = computed(() => status.value !== "ready" || reading.value);
+const ctaStale = computed(() => status.value === "error" && !reading.value && !!activity.value);
+const staleNote = computed(() => eventDetailCopy[uiLocale(locale.code)].staleNote);
 function act() {
-  if (!bar.value || bar.value.disabled) return;
-  if (bar.value.share) { posterOpen.value = true; return; }
+  if (!bar.value || bar.value.disabled || status.value !== "ready" || reading.value) return;
+  if (bar.value.share) { if (inviteReady.value) posterOpen.value = true; return; }
   // Several devices: the list on this page is where one is picked.
   if (bar.value.devices) { scrollToDevices(); return; }
   if (bar.value.href) navTo(bar.value.href);
 }
-async function load() {
-  if (!pageVisible.value) return;
+async function load(allowDenied = false) {
+  if (!pageVisible.value || reading.value || Date.now() < detailRetryAt.value || detailDenial.value && !allowDenied) return;
   const ticket = fence.next(), identity = readIdentity(), signedIn = !!sessionVault.read();
   if (!activityId || !remoteApiEnabled) { status.value = 'error'; return; }
   reading.value = true;
-  if (!activity.value) status.value = 'loading';
+  if (!activity.value && status.value !== 'error') status.value = 'loading';
   // Join the shared catalog read so names, prices and images match the store.
   const catalogRead = signedIn ? refreshProductCatalog() : Promise.resolve(true);
   try {
@@ -604,14 +650,18 @@ async function load() {
     // Lite: phone products and their rules never appear; a phone-only offer is not shown on the web.
     const lite = litePromotion(item);
     if (!lite) { void navReplace('/pages/events/events'); return; }
+    detailDenial.value = undefined; detailRetryAt.value = 0;
     activity.value = lite; readAt.value = Date.now(); now.value = readAt.value; status.value = 'ready';
     void loadReferral();
     if (item.template === 'REPURCHASE' && item.state === 'ACTIVE' && item.eligibility === 'INELIGIBLE'
       && repurchaseInterval.value === null) void readFirstOffer(ticket, identity, signedIn).catch(() => { /* Without the offer list the store stays the next step. */ });
   } catch (cause) {
     if (!fence.current(ticket) || identity !== readIdentity()) return;
-    // A refused session drops the old account's view; any other failure keeps a shown offer as it was.
-    if (cause instanceof Error && 'status' in cause && (cause.status === 401 || cause.status === 403)) activity.value = null;
+    if (isReadAuthorizationDenial(cause)) detailDenial.value = cause;
+    if (detailDenial.value || !isTransientReadFailure(cause)) {
+      activity.value = null; firstOfferId.value = null; termsOpen.value = false; posterOpen.value = false;
+    }
+    detailRetryAt.value = readRateLimitDeadline(cause);
     status.value = 'error';
   } finally {
     if (fence.current(ticket) && identity === readIdentity()) reading.value = false;
@@ -629,17 +679,19 @@ async function readFirstOffer(ticket: number, identity: string, signedIn: boolea
   } while (cursor);
   firstOfferId.value = null;
 }
-function retry() { void load(); }
+function retry() { void load(true); }
 
 onLoad(options => {
   const query = new URLSearchParams(takeNavigationQuery('/pages/events/promotion-detail'));
   activityId = String(options?.id ?? query.get('id') ?? '').trim();
 });
-watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
-  fence.invalidate(); activity.value = null; firstOfferId.value = null; termsOpen.value = false; status.value = 'loading';
+watch(readIdentity, () => {
+  fence.invalidate(); reading.value = false; activity.value = null; firstOfferId.value = null;
+  termsOpen.value = false; posterOpen.value = false; status.value = 'loading';
+  detailDenial.value = undefined; detailRetryAt.value = 0;
+  referralGeneration++; referralReading = false; referral.value = null; referralFailed.value = false; referralRetryAt = 0;
   void load();
 }, { flush: 'sync' });
-watch(() => locale.code, () => { fence.invalidate(); void load(); });
 // Only the first-purchase countdown ticks, and only while the page is shown.
 let ticker: ReturnType<typeof setInterval> | null = null;
 watch([() => kind.value === 'first' && phase.value !== 'ended', pageVisible], ([counting, shown]) => {
@@ -657,15 +709,38 @@ watch([activity, readAt, pageVisible], () => {
   if (!Number.isFinite(delay) || delay <= 0 || delay > 2_000_000_000) return;
   boundary = setTimeout(() => { boundary = null; void load(); }, delay + 1000);
 });
-onShow(() => { pageVisible.value = true; void load(); });
-onHide(() => { pageVisible.value = false; fence.invalidate(); termsOpen.value = false; });
-useAutoRecovery({ failed: () => remoteApiEnabled && kind.value === 'referral' && referralFailed.value, retry: loadReferral });
+onShow(() => { pageVisible.value = true; void load(true); });
+onHide(() => { pageVisible.value = false; fence.invalidate(); reading.value = false; referralGeneration++; referralReading = false; termsOpen.value = false; });
+watch(inviteSourceActive, active => {
+  if (!active) return;
+  void (inviteRewards.codeReadDenied ? inviteRewards.recoverRead() : inviteRewards.ensure());
+  void inviteConfig.ensureLoaded();
+});
+useAutoRecovery({
+  active: inviteSourceActive, failed: () => !!inviteRewards.error && !inviteRewards.loading && !inviteRewards.codeReadDenied,
+  denied: () => inviteRewards.codeReadDenied,
+  retry: () => inviteRewards.refresh(), retryOnPullOrReconnect: inviteRewards.recoverRead,
+  retryNotBefore: () => inviteRewards.retryNotBefore(), repeatMs: 30_000,
+});
+useAutoRecovery({
+  active: inviteSourceActive, failed: () => inviteConfig.configStatus === 'failed' && !inviteConfig.loading,
+  retry: () => inviteConfig.recover(), retryNotBefore: () => inviteConfig.recoveryNotBefore(), repeatMs: 30_000,
+});
+useAutoRecovery({ failed: () => remoteApiEnabled && kind.value === 'referral' && referralFailed.value, retry: loadReferral, retryNotBefore: () => referralRetryAt });
 onBeforeUnmount(() => { pageVisible.value = false; fence.invalidate(); if (ticker !== null) clearInterval(ticker); if (boundary !== null) clearTimeout(boundary); });
-useAutoRecovery({ failed: () => remoteApiEnabled && !!activityId && status.value === 'error' && !reading.value, retry: load });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && status.value === 'error' && !!activityId && !detailDenial.value,
+  denied: () => !!detailDenial.value,
+  retry: () => load(), retryOnPullOrReconnect: () => load(true), retryNotBefore: () => detailRetryAt.value,
+});
 </script>
 
 <style src="../../components/promotion/promotion.css"></style>
 <style scoped>
+/* Focus lands on the page result after a refusal withdraws terms or the poster; a result, not a control: no ring. */
+:global(#promotion-detail-result:focus) { outline: none; }
+.lp-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.lp-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 /* Theme strengths from the P-58 boards: ambient light and the stage floor. */
 .lp { --lp-glow: 12%; --lp-sky: 16%; --lp-teal: 16%; --lp-floor: 6%; position: relative; overflow-x: clip; color: var(--v5-ink); }
 :global([data-theme="light"] .lp) { --lp-glow: 10%; --lp-sky: 14%; --lp-teal: 16%; --lp-floor: 10%; }
@@ -886,6 +961,8 @@ useAutoRecovery({ failed: () => remoteApiEnabled && !!activityId && status.value
 .lp-cta--neutral.promotion-action { background: color-mix(in srgb, var(--v5-ink) 7%, transparent); }
 .lp-cta.promotion-action[aria-disabled=true], .lp-cta.promotion-action[aria-disabled=true]:active { transform: none; cursor: default; }
 .lp-bar--wide .lp-cta { flex: 1; }
+.lp-bar--note { flex-wrap: wrap; }
+.lp-bar--note > .lp-bar__note { flex: 0 0 100%; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .lp-cta--neutral.promotion-action { background: var(--v5-surface-2); }
   .lp-slab.nx-soft-glass { background: var(--v5-surface-2); }

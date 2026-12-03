@@ -54,6 +54,7 @@ const trialRefusalCodes = {
     'HDPAY_CONFIGURATION_INCOMPLETE', 'CREGIS_DIRECT_PAYMENT_UNAVAILABLE', 'CREGIS_DIRECT_PAYMENT_ASSET_UNAVAILABLE', 'FX_QUOTE_UNAVAILABLE',
     'CREGIS_DIRECT_ADDRESS_POOL_UNAVAILABLE', 'CREGIS_DIRECT_ALLOCATION_ANCHOR_INVALID'],
 };
+const transientTrialQuotes = ['ORDER_MONTHLY_QUOTA_UNAVAILABLE', 'TEST_CLOUD_RESOURCE_CAPACITY_UNAVAILABLE'];
 export function trialExternalRequote(message: string): boolean {
   return trialRequoteCodes.some(code => code === message);
 }
@@ -203,16 +204,24 @@ function parseOrderTopup(value: unknown, orderNo: string, network: OrderTopupNet
     amountDueUsdt: decimal(raw.amountDueUsdt), walletAvailableUsdt: decimal(raw.walletAvailableUsdt, true), shortfallUsdt: decimal(raw.shortfallUsdt),
     minDepositUsdt: decimal(raw.minDepositUsdt), depositFeeUsdt: decimal(raw.depositFeeUsdt), suggestedTransferUsdt: decimal(raw.suggestedTransferUsdt) };
 }
+function orderTopupPath(orderNo: string, network: OrderTopupNetwork) {
+  return `/api/app/orders/${encodeURIComponent(orderNo)}/usdt-topup?network=${network}`;
+}
+
 export function createPurchasePaymentApi(client: ApiClient) {
   const base = '/api/app/purchase-payment';
   const processing = { status: 'processing' } as const;
+  const knownIntentMissing = (error: unknown) => error instanceof ApiError
+    && error.kind === 'http' && error.status === 404
+    && isApiRefusal(error, 404, 'PURCHASE_PAYMENT_INTENT_NOT_FOUND');
   const creatingIntent = (error: unknown) => error instanceof ApiError && error.kind === 'http' && error.status === 409
     && isApiRefusal(error, 409, 'PURCHASE_PAYMENT_INTENT_PROCESSING');
-  function trialRequest<T>(request: ApiRequest, parse: (data: unknown) => T) {
+  function trialRequest<T>(request: ApiRequest, parse: (data: unknown) => T, readingQuote = false) {
     return client.request<T | TrialExternalRefusal>({
       ...request,
       acceptedResponses: Object.entries(trialRefusalCodes).flatMap(([code, messages]) =>
-        messages.map(message => ({ status: Number(code), code: Number(code), message }))),
+        messages.filter(message => !readingQuote || (code !== '403' && !transientTrialQuotes.includes(message)))
+          .map(message => ({ status: Number(code), code: Number(code), message }))),
       parseResponseData(data, _, { code, message }): T | TrialExternalRefusal {
         if (code === 0) return parse(data);
         if (trialOriginalCodes.some(value => value === message))
@@ -245,8 +254,11 @@ export function createPurchasePaymentApi(client: ApiClient) {
       }
       return { channels, orderPayUsdtRoute: typeof raw.orderPayUsdtRoute === 'string' ? raw.orderPayUsdtRoute : null, purchaseUsdtRoutes };
     },
+    orderTopupRetryNotBefore(orderNo: string, network: OrderTopupNetwork) {
+      return client.readCooldownUntil?.(orderTopupPath(orderNo, network)) ?? 0;
+    },
     async orderTopup(orderNo: string, network: OrderTopupNetwork) {
-      return parseOrderTopup(await client.request({ path: `/api/app/orders/${encodeURIComponent(orderNo)}/usdt-topup?network=${network}` }), orderNo, network);
+      return parseOrderTopup(await client.request({ path: orderTopupPath(orderNo, network) }), orderNo, network);
     },
     async quote(kind: PurchaseKind, paymentMethod: ExternalPaymentMethod, payload: Record<string, unknown>) {
       return parsePurchaseQuote(await client.request({ method: 'POST', path: `${base}-quotes`, body: { kind, paymentMethod, payload } }));
@@ -254,7 +266,7 @@ export function createPurchasePaymentApi(client: ApiClient) {
     trialQuote(paymentMethod: ExternalPaymentMethod, payload: Record<string, unknown>) {
       if (typeof payload.quoteVersion !== 'string' || !payload.quoteVersion.trim())
         return Promise.reject(new ApiError({ kind: 'protocol', message: 'TRIAL_QUOTE_VERSION_REQUIRED' }));
-      return trialRequest({ method: 'POST', path: `${base}-quotes`, body: { kind: 'TRIAL_CONVERT', paymentMethod, payload } }, parsePurchaseQuote);
+      return trialRequest({ method: 'POST', path: `${base}-quotes`, body: { kind: 'TRIAL_CONVERT', paymentMethod, payload } }, parsePurchaseQuote, true);
     },
     async create(paymentQuoteId: string, commandKey: string) {
       return parsePurchaseIntent(await client.request({ method: 'POST', path: `${base}-intents`, body: { paymentQuoteId }, idempotencyKey: commandKey, retryAfterAuth: false }));
@@ -264,11 +276,11 @@ export function createPurchasePaymentApi(client: ApiClient) {
     },
     async get(intentNo: string) {
       try { return parsePurchaseIntent(await client.request({ path: `${base}-intents/${encodeURIComponent(intentNo)}` })); }
-      catch (error) { if (isApiRefusal(error, 404, 'PURCHASE_PAYMENT_INTENT_NOT_FOUND')) return null; throw error; }
+      catch (error) { if (knownIntentMissing(error)) return null; throw error; }
     },
     async snapshot(intentNo: string) {
       try { return parsePurchaseIntent(await client.request({ path: `${base}-intents/snapshots/${encodeURIComponent(intentNo)}` })); }
-      catch (error) { if (isApiRefusal(error, 404, 'PURCHASE_PAYMENT_INTENT_NOT_FOUND')) return null; throw error; }
+      catch (error) { if (knownIntentMissing(error)) return null; throw error; }
     },
     async activeByOrder(orderNo: string): Promise<string | null> {
       const data = object(await client.request({ path: `${base}-intents/by-order/${encodeURIComponent(orderNo)}` }));

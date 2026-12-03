@@ -3,6 +3,9 @@ import type { ApiClient } from "./api-client";
 import { ApiError } from "./errors";
 import type { ApiEnvironment } from "./runtime-config";
 import { parseOrderLineItems, type OrderLineItem } from "@/lib/order-line-items";
+import { shallowRef } from "vue";
+import { remoteAccountScope } from "@/lib/remote-account-epoch";
+import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
 
 export const ORDER_STATUSES = [
   "placed",
@@ -76,6 +79,7 @@ export interface CanonicalOrder {
   promotionDiscountUsdt?: string;
   amountUsdt: number | string;
   promotionQuoteId?: string;
+  hasPromotionActivity?: boolean;
   paymentMethod: string | null;
   /** What the user actually paid incl. channel and network fees (2-place decimal); absent until the server sends it. */
   paidTotalUsdt?: string;
@@ -173,7 +177,11 @@ export type OrderCreateCommand =
   | { status: "SUCCEEDED"; orderNo: string };
 
 export interface OrderApi {
-  list(beforeOrderNo?: string | null, pageSize?: number): Promise<CanonicalOrderList>;
+  list(beforeOrderNo?: string | null, pageSize?: number, recoverDenied?: boolean): Promise<CanonicalOrderList>;
+  readList<T>(beforeOrderNo: string | null, pageSize: number, parse: (payload: unknown) => T): Promise<T>;
+  listRetryNotBefore(beforeOrderNo?: string | null, pageSize?: number): number;
+  listDenial(): unknown;
+  captureListRead(): () => boolean;
   create(request: CreateOrderRequest & { expectedAmountUsdt: string }): Promise<CreatedOrder>;
   createCommand(idempotencyKey: string): Promise<OrderCreateCommand>;
   cancel(orderNo: string, idempotencyKey: string): Promise<CancelledOrder>;
@@ -333,6 +341,7 @@ function canonicalOrder(value: unknown): CanonicalOrder {
     ...(source.promotionDiscountUsdt != null && { promotionDiscountUsdt: promotionDecimal(source.promotionDiscountUsdt) }),
     amountUsdt: historyAmount(source),
     ...(source.promotionQuoteId ? { promotionQuoteId: nonEmptyString(source.promotionQuoteId) } : {}),
+    ...(Array.isArray(source.rewards) && { hasPromotionActivity: source.rewards.length > 0 }),
     paymentMethod: nullableString(source.paymentMethod),
     ...paidTotalUsdt(source.paidTotalUsdt),
     paymentStatus: nonEmptyString(source.paymentStatus),
@@ -527,35 +536,90 @@ export function paidOrderReceipt(value: unknown): PaidOrderReceipt {
   };
 }
 
-export function createOrderApi(client: ApiClient, mode: ApiEnvironment = "prod"): OrderApi {
+function orderListPath(beforeOrderNo: string | null, pageSize: number): string {
+  const cursor = beforeOrderNo?.trim();
+  if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) return invalid();
+  return `/api/orders?${cursor ? `beforeOrderNo=${encodeURIComponent(cursor)}&` : ""}pageSize=${pageSize}`;
+}
+
+export function createOrderApi(client: ApiClient, mode: ApiEnvironment = "prod", mayRead = () => true): OrderApi {
+  const denial = shallowRef<{ account: ReturnType<typeof remoteAccountScope.snapshot>; cause: unknown }>();
+  let denialRevision = 0;
+  subscribeRuntimeRevision((_scope, reason) => {
+    if (reason !== "authority") return;
+    denialRevision += 1;
+    denial.value = undefined;
+  });
+  const listDenial = () => {
+    const rejected = denial.value;
+    return rejected && remoteAccountScope.isCurrent(rejected.account) ? rejected.cause : undefined;
+  };
+  const listRetryNotBefore = (cursor: string | null = null, pageSize = 20) =>
+    client.readCooldownUntil?.(orderListPath(cursor, pageSize)) ?? 0;
+  const captureListRead = () => {
+    const account = remoteAccountScope.snapshot();
+    const revision = denialRevision;
+    const allowed = !listDenial();
+    return () => allowed && remoteAccountScope.isCurrent(account) && revision === denialRevision && !listDenial();
+  };
+  async function readList<T>(cursor: string | null, pageSize: number, parse: (payload: unknown) => T, recoverDenied = false): Promise<T> {
+    if (!mayRead()) throw new ApiError({ kind: "auth", message: "ORDER_LIST_READ_SUPERSEDED" });
+    const rejected = listDenial();
+    if (rejected && (!recoverDenied || cursor !== null || pageSize !== 20)) throw rejected;
+    const account = remoteAccountScope.snapshot();
+    const revision = denialRevision;
+    const sessionGuard = client.captureSessionGuard?.();
+    const isCurrent = () => remoteAccountScope.isCurrent(account) && revision === denialRevision;
+    const checkCurrent = () => {
+      sessionGuard?.();
+      if (!isCurrent()) throw new ApiError({ kind: "auth", message: "ORDER_LIST_READ_SUPERSEDED" });
+    };
+    let payload: unknown;
+    try {
+      payload = await client.request({
+        path: orderListPath(cursor, pageSize),
+        beforeAuthRetry: () => {
+          checkCurrent();
+          if (!mayRead()) throw new ApiError({ kind: "auth", message: "ORDER_LIST_READ_SUPERSEDED" });
+        },
+      });
+    } catch (cause) {
+      checkCurrent();
+      if (isReadAuthorizationDenial(cause)) {
+        denialRevision += 1;
+        denial.value = { account, cause };
+      }
+      throw cause;
+    }
+    checkCurrent();
+    const result = parse(payload);
+    if (rejected) denial.value = undefined;
+    return result;
+  }
+
   return {
-    async list(beforeOrderNo = null, pageSize = 20): Promise<CanonicalOrderList> {
-      const cursor = beforeOrderNo?.trim() || null;
-      if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) return invalid();
-      const query = cursor
-        ? `beforeOrderNo=${encodeURIComponent(cursor)}&pageSize=${pageSize}`
-        : `pageSize=${pageSize}`;
-      const payload = record(await client.request<unknown>({
-        method: "GET",
-        path: `/api/orders?${query}`,
-      }));
-      if (!Array.isArray(payload.orders)) return invalid();
-      const source = nonEmptyString(payload.source);
-      const sourceEnvironment = nonEmptyString(payload.sourceEnvironment);
-      const rawRunId = payload.runId;
-      if (payload.serverCanonical !== true) return invalid();
-      const production = (mode === "dev" || mode === "prod")
-        && source === "server" && sourceEnvironment === "PRODUCTION"
-        && (rawRunId === null || rawRunId === undefined);
-      if (!production) return invalid();
-      return {
-        source: "server",
-        sourceEnvironment: "PRODUCTION",
-        runId: null,
-        serverCanonical: true,
-        nextCursor: nullableString(payload.nextCursor),
-        orders: payload.orders.map(canonicalOrder),
-      };
+    listDenial, captureListRead, listRetryNotBefore, readList,
+    async list(beforeOrderNo = null, pageSize = 20, recoverDenied = false): Promise<CanonicalOrderList> {
+      return readList(beforeOrderNo, pageSize, value => {
+        const payload = record(value);
+        if (!Array.isArray(payload.orders)) return invalid();
+        const source = nonEmptyString(payload.source);
+        const sourceEnvironment = nonEmptyString(payload.sourceEnvironment);
+        const rawRunId = payload.runId;
+        if (payload.serverCanonical !== true) return invalid();
+        const production = (mode === "dev" || mode === "prod")
+          && source === "server" && sourceEnvironment === "PRODUCTION"
+          && (rawRunId === null || rawRunId === undefined);
+        if (!production) return invalid();
+        return {
+          source: "server",
+          sourceEnvironment: "PRODUCTION",
+          runId: null,
+          serverCanonical: true,
+          nextCursor: nullableString(payload.nextCursor),
+          orders: payload.orders.map(canonicalOrder),
+        };
+      }, recoverDenied);
     },
 
     async create(request): Promise<CreatedOrder> {
@@ -620,6 +684,8 @@ export function createOrderApi(client: ApiClient, mode: ApiEnvironment = "prod")
     },
 
     async cancel(orderNo, idempotencyKey): Promise<CancelledOrder> {
+      const denied = listDenial();
+      if (denied) throw denied;
       const normalized = orderNo.trim();
       if (!normalized || !idempotencyKey.trim()) return invalid();
       return cancelledOrder(await client.request<unknown>({
@@ -631,6 +697,8 @@ export function createOrderApi(client: ApiClient, mode: ApiEnvironment = "prod")
     },
 
     async hide(orderNo, idempotencyKey): Promise<void> {
+      const denied = listDenial();
+      if (denied) throw denied;
       const normalized = orderNo.trim();
       if (!normalized || !idempotencyKey.trim()) return invalid();
       const result = record(await client.request<unknown>({
@@ -642,6 +710,8 @@ export function createOrderApi(client: ApiClient, mode: ApiEnvironment = "prod")
     },
 
     async pay(orderNo, idempotencyKey, authorization): Promise<PaidOrderReceipt> {
+      const denied = listDenial();
+      if (denied) throw denied;
       const normalized = orderNo.trim();
       if (!normalized || !idempotencyKey.trim()) return invalid();
       const parsed = paidOrderReceipt(await client.request<unknown>({

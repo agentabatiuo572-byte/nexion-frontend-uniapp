@@ -1,10 +1,21 @@
 // Loopback demonstration only; never imported into the production application.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { isPasswordOk } from '../../src/auth/password-rules.ts';
 import { previewInterfaceLanguages } from './design-review-fixture.mjs';
 import { demoH4Account, demoTeamBusinessDate } from './prototype-demo-events.mjs';
 import { demoAccountId, previewAccountId } from './prototype-demo-identity.mjs';
 
 const pendingWithdrawalAmount = 100;
+
+const passwordDigest = password => createHash('sha256').update(password).digest('hex');
+const initialPasswordDigest = passwordDigest('Local404Pass!');
+// The public scenario snapshot contains the change date and session facts only.
+const securityCredentials = new WeakMap();
+
+export function demoAccountPasswordMatches(state, password, accountId = demoAccountId) {
+  return typeof password === 'string'
+    && passwordDigest(password) === (securityCredentials.get(demoSecurityAccount(state, accountId))?.digest ?? initialPasswordDigest);
+}
 
 export const demoTwoFactorAccountId = 900004;
 
@@ -14,20 +25,6 @@ export function demoSecurityAccount(state, accountId) {
     twoFactorEnabled: Number(accountId) === demoTwoFactorAccountId,
     passwordChangedAt: String(accountId) === demoAccountId ? new Date(state.previewFactsAt).toISOString() : null,
   };
-}
-
-// Every demo account starts with the shared preview password. A preview password reset replaces it for that account
-// only; a state reset recreates the security record and so restores the starting password.
-const changedDemoPasswords = new WeakMap();
-
-export function demoAccountPasswordMatches(state, password, accountId) {
-  return password === (changedDemoPasswords.get(demoSecurityAccount(state, accountId)) ?? 'Local404Pass!');
-}
-
-export function changeDemoPassword(state, accountId, newPassword) {
-  const security = demoSecurityAccount(state, accountId);
-  changedDemoPasswords.set(security, newPassword);
-  security.passwordChangedAt = new Date().toISOString();
 }
 
 const browserNames = ['Safari · iOS', 'Safari · macOS', 'Chrome · Windows'];
@@ -49,6 +46,20 @@ function activeOtherSecuritySessions(state, accountId, security) {
       },
     };
   }).filter(({ session }) => !security.revokedSessionIds?.includes(session.id));
+}
+
+// Both password commands update the credential that the preview sign-in flow reads.
+export function changeDemoPassword(state, accountId, newPassword, commandKey) {
+  const security = demoSecurityAccount(state, accountId);
+  const revokedSessionCount = commandKey ? activeOtherSecuritySessions(state, accountId, security).length : 0;
+  security.passwordChangedAt = new Date().toISOString();
+  if (commandKey) security.otherSessionsRevoked = true;
+  const credentials = securityCredentials.get(security) ?? { receipts: new Map() };
+  credentials.digest = passwordDigest(newPassword);
+  securityCredentials.set(security, credentials);
+  const receipt = { passwordChangedAt: security.passwordChangedAt, revokedSessionCount };
+  if (commandKey) credentials.receipts.set(commandKey, receipt);
+  return receipt;
 }
 
 // Java StringUtils.hasText and String.trim use different whitespace sets.
@@ -132,6 +143,30 @@ export function accountDemo(url, locale, state, request) {
     if (!others.some(({ session }) => session.id === id)) reject('SESSION_NOT_ACTIVE_OR_NOT_OWNED', 404);
     (security.revokedSessionIds ??= []).push(id);
     return { revokedSessionCount: 1 };
+  }
+  const passwordReceipt = method === 'GET' && path.match(/^\/api\/app\/security\/password\/commands\/([^/]+)$/);
+  if (passwordReceipt || (method === 'POST' && path === '/api/app/security/password')) {
+    let key;
+    try {
+      key = passwordReceipt ? decodeURIComponent(passwordReceipt[1]) : request.headers()['idempotency-key'];
+    } catch {
+      reject('PASSWORD_COMMAND_KEY_INVALID', 422);
+    }
+    if (typeof key !== 'string' || !/^[A-Za-z0-9:_-]{8,128}$/.test(key)) reject('PASSWORD_COMMAND_KEY_INVALID', 422);
+    const accountId = previewAccountId(state, request.headers());
+    if (!accountId) reject('AUTH_REQUIRED', 401);
+    const security = demoSecurityAccount(state, accountId);
+    const previous = securityCredentials.get(security)?.receipts.get(key);
+    if (passwordReceipt) return previous ?? null;
+    const { currentPassword, newPassword } = body();
+    if (previous) {
+      if (!demoAccountPasswordMatches(state, newPassword, accountId)) reject('PASSWORD_COMMAND_INPUT_CHANGED');
+      return previous;
+    }
+    if (typeof newPassword !== 'string' || !isPasswordOk(newPassword)) reject('USER_NEW_PASSWORD_POLICY_REJECTED', 422);
+    if (!demoAccountPasswordMatches(state, currentPassword, accountId)) reject('CURRENT_PASSWORD_INVALID', 401);
+    if (demoAccountPasswordMatches(state, newPassword, accountId)) reject('USER_NEW_PASSWORD_MUST_DIFFER', 422);
+    return changeDemoPassword(state, accountId, newPassword, key);
   }
   if (path === '/auth/users/login' && method === 'POST') {
     const input = body();

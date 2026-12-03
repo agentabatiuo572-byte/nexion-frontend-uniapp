@@ -1,6 +1,5 @@
 import type {
   GenesisAccountState,
-  GenesisEligibility,
   GenesisPublicState,
 } from "@/api/genesis-api";
 import { ApiError } from "@/api/errors";
@@ -8,22 +7,19 @@ import { ApiError } from "@/api/errors";
 export interface GenesisRemoteReadApi {
   state(): Promise<GenesisPublicState>;
   account(): Promise<GenesisAccountState>;
-  eligibility(): Promise<GenesisEligibility>;
 }
 
 export interface GenesisRemoteReadScope {
   hasAuthority(): boolean;
   isCurrent(): boolean;
-  clear(): void;
+  clear(accountFailure?: unknown): void;
   /** Clears only public market facts after a failed public read while keeping a
    * separately successful account projection intact. */
   clearPublic?(): void;
-  clearAccount(): void;
-  applyEligibilityError?(reason: GenesisEligibilityReadError): void;
+  clearAccount(failure?: unknown): void;
   applyPublicError?(reason: GenesisPublicReadError): void;
   applyPublicState(state: GenesisPublicState): void;
   applyAccount(state: GenesisAccountState): void;
-  applyEligibility(eligibility: GenesisEligibility): void;
 }
 
 export type GenesisEligibilityReadError = "GENESIS_ELIGIBILITY_UNAVAILABLE" | "GENESIS_SERIES_UNAVAILABLE";
@@ -34,8 +30,8 @@ function seriesUnavailable(error: unknown): boolean {
     && error.code === 503 && error.message === "GENESIS_SERIES_UNAVAILABLE";
 }
 
-function eligibilityReadError(...errors: unknown[]): GenesisEligibilityReadError {
-  return errors.length > 0 && errors.every(seriesUnavailable)
+export function eligibilityReadError(error: unknown): GenesisEligibilityReadError {
+  return seriesUnavailable(error)
     ? "GENESIS_SERIES_UNAVAILABLE" : "GENESIS_ELIGIBILITY_UNAVAILABLE";
 }
 
@@ -47,7 +43,7 @@ function publicReadError(error: unknown): GenesisPublicReadError {
  * Read Genesis projections without making the public market snapshot a
  * prerequisite for account-scoped holder facts. The public state is a
  * separate capability (sale/market controls); a schema/transport failure in
- * that capability must not erase a valid account + eligibility projection.
+ * that capability must not erase valid account facts.
  *
  * Account and RunID fences remain checked immediately before committing any
  * result. A wrong account is rejected before issuing a protected request, and
@@ -77,10 +73,9 @@ export async function readGenesisRemoteFacts(
   // Public and protected projections are independent capabilities. A fresh
   // account can temporarily lack its holder projection, but that must not
   // erase canonical public supply and make a live sale look sold out.
-  const [publicResult, accountResult, eligibilityResult] = await Promise.allSettled([
+  const [publicResult, accountResult] = await Promise.allSettled([
     api.state(),
     api.account(),
-    api.eligibility(),
   ]);
 
   if (!scope.isCurrent() || !scope.hasAuthority()) {
@@ -93,14 +88,9 @@ export async function readGenesisRemoteFacts(
   // (通常是空列表)。把两者绑成同一可用性,会让「没有资格」把已经读到的订单
   // 一起清空,订单页于是把资格故障升级成「订单目录同步失败」。
   const accountAvailable = accountResult.status === "fulfilled";
-  const eligibilityAvailable = eligibilityResult.status === "fulfilled";
-  if (!publicAvailable && !accountAvailable && !eligibilityAvailable) {
-    scope.clear();
+  if (!publicAvailable && !accountAvailable) {
+    scope.clear(accountResult.reason);
     scope.applyPublicError?.(publicReadError(publicResult.reason));
-    scope.applyEligibilityError?.(eligibilityReadError(
-      accountResult.status === "rejected" ? accountResult.reason : null,
-      eligibilityResult.status === "rejected" ? eligibilityResult.reason : null,
-    ));
     return false;
   }
   // Commit the public control plane first, then let an authenticated account
@@ -112,21 +102,6 @@ export async function readGenesisRemoteFacts(
     scope.applyPublicError?.(publicReadError(publicResult.reason));
   }
   if (accountAvailable) scope.applyAccount(accountResult.value);
-  else scope.clearAccount();
-  if (eligibilityAvailable) scope.applyEligibility(eligibilityResult.value);
-  else scope.applyEligibilityError?.(eligibilityReadError(
-    accountResult.status === "rejected" ? accountResult.reason : null,
-    eligibilityResult.status === "rejected" ? eligibilityResult.reason : null,
-  ));
-  if (!accountAvailable || !eligibilityAvailable) {
-    console.warn("GENESIS_PROTECTED_READ_UNAVAILABLE", {
-      reason: eligibilityReadError(
-        accountResult.status === "rejected" ? accountResult.reason : null,
-        eligibilityResult.status === "rejected" ? eligibilityResult.reason : null,
-      ),
-      accountAvailable,
-      eligibilityAvailable,
-    });
-  }
+  else scope.clearAccount(accountResult.reason);
   return true;
 }

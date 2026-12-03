@@ -62,11 +62,13 @@
         </LoopScope>
       </view>
       <FleetStage />
+      <!-- A refused trial state read (R4, review T04): the result under the fleet, where the trial chip and stage would be. -->
+      <TrialStateDenied v-if="trialStateReadDenial" class="mx-4" style="margin-top: 12px" :cause="trialStateReadDenial" />
       <DeviceSlotReplacementStatus class="mx-4 earn-replacement" />
 
       <EarningsLedgerCard class="mx-4 earn-block" />
       <MarketBoard class="earn-block" />
-      <TaskCenter class="earn-block" :page-visible="earnPageVisible" />
+      <TaskCenter ref="taskCenter" class="earn-block" :page-visible="earnPageVisible" />
       <!-- Lite has no phone compute way; staking is the only remaining way, so the section follows its visibility. -->
       <NxSection v-if="stakingVisible" class="mx-4 earn-block earn-more-ways" :title="auditCopy.moreWays">
         <EarnWayCard eyebrow="UVT" :title="remainderCopy.stakingTitle" :body="remainderCopy.earnWays.stakingBody"
@@ -85,6 +87,7 @@ import { onUnmounted, computed, nextTick, ref, watch } from "vue";
 import { onHide, onShow } from "@/composables/use-tab-page-lifecycle";
 import { hasVisiblePullRefresh, registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useTrialStatePermissionRecovery } from "@/composables/use-trial-presentation";
 import { useEarnConfig } from "@/store/earn-config";
 import AppChassis from "@/components/tab-page-frame.vue";
 import CardStagger from "@/components/card-stagger.vue";
@@ -100,6 +103,7 @@ import CapacityExplainerSheet from "@/components/earn/capacity-explainer-sheet.v
 import EarnHeroTile from "@/components/earn/earn-hero-tile.vue";
 
 import FleetStage from "@/components/earn/fleet-stage.vue";
+import TrialStateDenied from "@/components/trial/trial-state-denied.vue";
 import DeviceSlotReplacementStatus from "@/components/me/device-slot-replacement-status.vue";
 import SlotRing from "@/components/slot-ring.vue";
 import LoopScope from "@/components/loop-scope.vue";
@@ -132,31 +136,38 @@ function goStaking() {
 const range = ref<Range>("Today");
 const freeTrial = useFreeTrial();
 const trialClaimSheet = useTrialClaimSheet();
-const trialReadFailed = () => remoteApiEnabled && freeTrial.lastReadFailed && !freeTrial.authorityResultUnknown;
+const trialReadFailed = () => remoteApiEnabled && freeTrial.lastReadFailed && !freeTrial.stateReadDenied && !freeTrial.authorityResultUnknown;
 const readVisibleTrial = () => freeTrial.refreshVisible();
 useAutoRecovery({
   active: () => !trialClaimSheet.open,
   failed: trialReadFailed,
   retry: () => freeTrial.refreshRemote(),
+  retryNotBefore: freeTrial.stateRetryNotBefore,
   repeatMs: 30_000,
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
 const earnPageVisible = ref(false);
+const taskCenter = ref<InstanceType<typeof TaskCenter> | null>(null);
+const trialStateReadDenial = useTrialStatePermissionRecovery(() => earnPageVisible.value);
+defineExpose({ trialStateReadDenial });
 let earnObservationEpoch = 0;
 let releaseActiveRefresh = () => {};
 useAutoRecovery({
   failed: () => remoteApiEnabled && app.homeTruthStatus === "error",
   retry: () => app.refreshHomeTruth(),
+  retryNotBefore: app.homeTruthRetryNotBefore,
 });
 async function refreshVisibleEarn() {
   if (!earnPageVisible.value || !remoteApiEnabled) return;
   await Promise.allSettled([
     freeTrial.lastReadFailed || trialClaimSheet.open ? undefined : readVisibleTrial(),
+    app.remoteAssignmentDenied ? app.refreshVisibleTaskAssignments(true) : undefined,
     // Failed reads are awaited by the shared section registry, once each.
     app.remoteFleetStatus === "error" || app.remoteAssignmentStatus === "error" ? undefined : app.ensureRemoteFleet(),
     app.homeTruthStatus === "error" ? undefined : app.ensureHomeTruth(),
     useEarnConfig().ensure(),
   ]);
+  await taskCenter.value?.refreshSettlements();
 }
 
 // The banner uses the current trial projection on each visible entry.

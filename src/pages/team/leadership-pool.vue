@@ -7,7 +7,9 @@
       <view class="pool-content">
 
 
-        <EmptyState v-if="remoteApiEnabled && !remotePool && (remoteState === 'error' || remoteState === 'hold')" kind="recoverable-error" page :title="remoteState === 'hold' ? t.pool.settlementHold : t.pool.loadError" :cta-label="remoteState === 'hold' ? t.pool.retry : t.ui.reload" @cta="retryRemotePool" />
+        <EmptyState v-if="remoteApiEnabled && !remotePool && (remoteState === 'error' || remoteState === 'hold')" kind="recoverable-error" page title-id="pool-result" :title="poolDenial ? (geoPolicyUserMessage(poolDenial, t.geoPolicyShort) || t.rewards.readDeniedShort) : remoteState === 'hold' ? t.pool.settlementHold : t.pool.loadError" :cta-label="remoteState === 'hold' ? t.pool.retry : t.ui.reload" :cta-busy="poolReloading" :cta-disabled="poolCooling && !poolReloading" :cta-note="poolCooling && !poolReloading && remoteState === 'error' && !poolDenial ? t.ui.refreshFailed : undefined" @cta="retryRemotePool">
+          <NxButton v-if="poolDenial" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </EmptyState>
         <template v-else>
         <view class="pool-hero nx-tint">
           <view class="pool-share">
@@ -20,6 +22,8 @@
           </view>
           <view class="pool-payout"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><text>{{ payoutParts[0] }}</text><text v-if="payoutParts[1]" class="pool-payout__days nx-num-metric">{{ payoutParts[1] }}</text><text>{{ payoutParts[2] }}</text></view>
         </view>
+        <!-- A refresh failed after this week's pool was confirmed: the amounts stay with one warning line, no button (03 §3.4, R2/R3). -->
+        <view v-if="remoteApiEnabled && remotePool && remoteState === 'error'" class="pool-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
 
         <view class="pool-personal" :style="statusStyle">
           <template v-if="remoteApiEnabled && !remotePool">
@@ -87,6 +91,7 @@ import { navTo } from "@/lib/route";
 import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import AppChassis from "@/components/app-chassis.vue";
 import RewardPageSurface from "@/components/team/reward-page-surface.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -100,6 +105,9 @@ import { networkReauditCopy } from "@/i18n/network-reaudit";
 import { useLocaleStore } from "@/store/locale";
 import { apiRuntimeConfig, remoteApiEnabled, teamInsightsApi } from "@/api/runtime";
 import type { TeamLeadershipPoolSnapshot } from "@/api/team-insights-api";
+import { isReadAuthorizationDenial, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import NxButton from "@/components/ui/nx-button.vue";
 import { leadershipPoolReadFailure } from "@/lib/leadership-pool-state";
 import { createPayoutClock } from "@/lib/payout-clock";
 import { useAuth } from '@/store/auth';
@@ -136,6 +144,8 @@ const rankDisplayReady = computed(() => rankPresentation.value !== null);
 const poolRules = ref<Pick<TeamLeadershipPoolSnapshot, 'unlockRank' | 'injectRate'> | null>(null);
 const remotePool = ref<TeamLeadershipPoolSnapshot | null>(null);
 const remoteState = ref<"loading" | "ready" | "error" | "hold">(remoteApiEnabled ? "loading" : "ready");
+let poolRetryAt = 0;
+let poolReading = false;
 let remoteRequest = 0;
 let mounted = true;
 let pageVisible = false;
@@ -246,21 +256,28 @@ function historyAmount(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—';
   return `${value > 0 ? '+' : ''}$${formatFinanceAmount(value)}`;
 }
+// 重新加载 shows its own busy state and stays grey with the reason until the shared cooldown ends (03 §3.4, R5).
+const poolDenial = ref<unknown>();
+const poolReloading = ref(false);
+const poolClock = useNow();
+const poolCooling = computed(() => { void poolClock.value; return Date.now() < poolRetryAt; });
 function retryRemotePool() {
   if (remoteState.value === 'loading') return;
-  void loadRemotePool();
+  poolReloading.value = true;
+  void loadRemotePool(true, false, true).finally(() => { poolReloading.value = false; });
 }
 
-async function loadRemotePool(refreshRank = true, passive = false) {
+async function loadRemotePool(refreshRank = true, passive = false, allowDenied = false) {
   if (!remoteApiEnabled || !mounted || !pageVisible || !auth.isAuthenticated || !environmentCurrent()
-    || !protectedReadReady(app.accountKey)) return;
+    || !protectedReadReady(app.accountKey) || poolReading || (poolDenial.value && !allowDenied) || Date.now() < poolRetryAt) return;
   const request = ++remoteRequest;
   const accountKey = app.accountKey;
   const accountScope = captureAccountScope();
   const runScope = captureRuntimeRevision();
   const readLocale = locale.code;
   if (refreshRank) void vState.refreshCanonicalVRank();
-  remoteState.value = "loading";
+  poolReading = true;
+  if (remoteState.value !== "error") remoteState.value = "loading";
   const current = () => mounted && pageVisible && request === remoteRequest && accountKey === app.accountKey
     && isCurrentAccountScope(accountScope) && isCurrentRuntimeRevision(runScope)
     && auth.isAuthenticated && readLocale === locale.code && environmentCurrent();
@@ -272,22 +289,28 @@ async function loadRemotePool(refreshRank = true, passive = false) {
     now.value = Date.now();
     remotePool.value = snapshot;
     poolRules.value = { unlockRank: snapshot.unlockRank, injectRate: snapshot.injectRate };
+    poolRetryAt = 0;
+    poolDenial.value = undefined;
     remoteState.value = "ready";
   } catch (cause) {
     if (!current()) return;
+    if (isReadAuthorizationDenial(cause)) poolDenial.value = cause;
     const failure = leadershipPoolReadFailure(cause);
     if (!failure.retainSnapshot) {
       remotePool.value = null;
       poolRules.value = null;
     }
+    poolRetryAt = readRateLimitDeadline(cause);
     remoteState.value = failure.state;
+  } finally {
+    if (request === remoteRequest) poolReading = false;
   }
 }
 
 const poolOwner = () => [app.accountKey, app.accountBindingEpoch, auth.isAuthenticated, locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const;
 watch(poolOwner, () => {
   if (!remoteApiEnabled) return;
-  remoteRequest += 1; remotePool.value = null; poolRules.value = null; remoteState.value = 'loading';
+  remoteRequest += 1; remotePool.value = null; poolRules.value = null; poolRetryAt = 0; poolDenial.value = undefined; poolReading = false; remoteState.value = 'loading';
   rejectedRankSource = vState.ladder; rankPresentation.value = null;
 }, { flush: 'sync' });
 const poolReadRevision = ref(0);
@@ -295,10 +318,12 @@ watch(() => [...poolOwner(), poolReadRevision.value], () => { void loadRemotePoo
 const unsubscribePoolRun = subscribeRuntimeRevision(() => {
   if (!remoteApiEnabled || !mounted) return;
   remoteRequest += 1;
+  poolReading = false;
   poolReadRevision.value += 1;
 });
 onShow(() => {
   pageVisible = true;
+  if (vState.readDenial) void vState.recoverDeniedRead();
   if (remoteApiEnabled) {
     if (remotePool.value && Date.parse(remotePool.value.nextPayoutAt) <= Date.now()) remotePool.value = null;
     void loadRemotePool(true, true);
@@ -308,7 +333,7 @@ onShow(() => {
 onHide(() => {
   pageVisible = false;
   remoteRequest += 1;
-  remoteState.value = remoteApiEnabled ? "loading" : "ready";
+  poolReading = false;
   payoutClock.stop();
 });
 onUnmounted(() => {
@@ -339,11 +364,25 @@ const pastHeadStyle: CSSProperties = { padding: "0 0 12px", fontSize: "var(--ui-
 function historyRowStyle(isLast: boolean): CSSProperties {
   return { padding: "12px 16px", borderBottom: isLast ? "none" : "1px solid var(--v5-border)" };
 }
-useAutoRecovery({ failed: () => remoteApiEnabled && remoteState.value === "error", retry: () => loadRemotePool(false) });
-useAutoRecovery({ failed: () => remoteApiEnabled && !!vState.remoteError, retry: () => vState.refreshCanonicalVRank() });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && remoteState.value === "error" && !poolDenial.value,
+  denied: () => remoteApiEnabled && !!poolDenial.value,
+  retry: () => loadRemotePool(false),
+  retryOnPullOrReconnect: () => loadRemotePool(false, false, true),
+  retryNotBefore: () => poolRetryAt,
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !!vState.remoteError && !vState.readDenial,
+  denied: () => !!vState.readDenial,
+  retry: () => vState.refreshCanonicalVRank(),
+  retryOnPullOrReconnect: vState.recoverDeniedRead,
+  retryNotBefore: vState.retryNotBefore,
+});
 </script>
 
 <style scoped>
+.pool-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: var(--ui-space-inline); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.pool-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .pool-content { display: flex; flex-direction: column; gap: var(--v5-space-4); padding: var(--v5-space-3) var(--v5-space-5) var(--v5-space-6); }
 .pool-hero { --nx-tint: var(--v5-warning); position: relative; padding: var(--v5-space-5); border-radius: 28px; }
 .pool-label { color: var(--v5-ink); font-size: 13px; line-height: 18px; font-weight: 600; }
@@ -351,18 +390,18 @@ useAutoRecovery({ failed: () => remoteApiEnabled && !!vState.remoteError, retry:
 .pool-dollar { margin-right: 2px; font-size: 18px; color: var(--v5-ink-3); }
 .pool-decimals { color: var(--v5-ink-3); }
 .pool-payout { display: flex; align-items: center; gap: var(--v5-space-2); min-height: 44px; margin-top: var(--v5-space-4); padding: var(--ui-space-row-y) var(--v5-space-4); border-radius: 16px; background: var(--v5-surface-2); color: var(--v5-ink); font-size: 14px; font-weight: 600; }
-.pool-payout > svg { color: var(--v5-nex); flex: none; }
+.pool-payout > svg { color: var(--v5-warning); flex: none; }
 .pool-payout__days { font-size: 18px; line-height: 22px; font-weight: 700; }
-/* Personal share (P-41): ring for my share, dot grid for votes, faint violet tint (DS-28/29). */
+/* Personal share (P-41): ring for my share, dot grid for votes, amber accent (01 §1.1.2: pool amber, UVT purple only on UVT marks) (DS-28/29). */
 .pool-personal { padding: var(--v5-space-4); border-radius: 24px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
 .pool-share { display: flex; align-items: center; gap: var(--v5-space-4); }
-.pool-ring { display: grid; place-items: center; flex: none; width: 132px; height: 132px; border-radius: 999px; background: conic-gradient(var(--v5-nex) calc(var(--nx-viz-ring) * 1%), var(--v5-surface-3) 0); }
+.pool-ring { display: grid; place-items: center; flex: none; width: 132px; height: 132px; border-radius: 999px; background: conic-gradient(var(--v5-warning) calc(var(--nx-viz-ring) * 1%), var(--v5-surface-3) 0); }
 /* Round arc ends: a dot at the start and one at the current end of the share arc. */
 @supports (width: calc(sin(1deg) * 1px)) {
-  .pool-ring--capped { background: radial-gradient(circle at calc(50% + sin(calc(var(--nx-viz-ring) * 3.6deg)) * 60px) calc(50% - cos(calc(var(--nx-viz-ring) * 3.6deg)) * 60px), var(--v5-nex) 5.5px, transparent 6px), radial-gradient(circle at 50% 6px, var(--v5-nex) 5.5px, transparent 6px), conic-gradient(var(--v5-nex) calc(var(--nx-viz-ring) * 1%), var(--v5-surface-3) 0); }
+  .pool-ring--capped { background: radial-gradient(circle at calc(50% + sin(calc(var(--nx-viz-ring) * 3.6deg)) * 60px) calc(50% - cos(calc(var(--nx-viz-ring) * 3.6deg)) * 60px), var(--v5-warning) 5.5px, transparent 6px), radial-gradient(circle at 50% 6px, var(--v5-warning) 5.5px, transparent 6px), conic-gradient(var(--v5-warning) calc(var(--nx-viz-ring) * 1%), var(--v5-surface-3) 0); }
 }
 .pool-ring__hole { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 108px; height: 108px; border-radius: 999px; background: var(--v5-surface); }
-.pool-ring__pct { font: 600 20px/28px var(--font-metric); color: var(--v5-nex-ink); }
+.pool-ring__pct { font: 600 20px/28px var(--font-metric); color: var(--v5-ink); }
 .pool-ring__label { font-size: var(--ui-type-meta); line-height: var(--ui-type-meta-lh); color: var(--v5-ink-3); }
 .pool-share__copy { display: flex; flex-direction: column; gap: var(--v5-space-1); min-width: 0; }
 .pool-share__note { font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); }
@@ -374,13 +413,13 @@ useAutoRecovery({ failed: () => remoteApiEnabled && !!vState.remoteError, retry:
 .pool-participated { flex: none; padding: var(--v5-space-1) var(--ui-space-row-y); border-radius: 999px; background: color-mix(in srgb, var(--v5-brand) 16%, transparent); color: var(--v5-brand); font-size: 12px; line-height: 16px; font-weight: 500; }
 .pool-dots { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; margin-top: var(--ui-space-inset); }
 .pool-dot { aspect-ratio: 1; border-radius: 4px; background: var(--v5-surface-3); }
-.pool-dot--mine { background: var(--v5-nex); }
+.pool-dot--mine { background: var(--v5-warning); }
 .pool-history-row { display: flex; align-items: center; justify-content: space-between; gap: var(--v5-space-3); min-height: 64px; padding: 0 var(--ui-space-inset); background: var(--v5-surface); }
 .pool-history-row:first-of-type { border-radius: var(--ui-radius-surface) var(--ui-radius-surface) 0 0; }
 .pool-history-row:last-of-type { border-radius: 0 0 var(--ui-radius-surface) var(--ui-radius-surface); }
 .pool-history-row:only-of-type { border-radius: var(--ui-radius-surface); }
 .pool-history-row > view { flex: 1; min-width: 0; }
-.pool-history-row > .pool-record-icon { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border-radius: 12px; color: var(--v5-nex); background: color-mix(in srgb, var(--v5-nex) 16%, transparent); }
+.pool-history-row > .pool-record-icon { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border-radius: 12px; color: var(--v5-warning); background: color-mix(in srgb, var(--v5-warning) 16%, transparent); }
 .pool-record-amount { color: var(--v5-brand); font-size: var(--ui-type-list-title); line-height: var(--ui-type-list-title-lh); font-weight: 600; }
 .pool-history-row > text { max-width: 52%; text-align: right; overflow-wrap: break-word; }
 .pool-action { display: inline-flex; align-items: center; justify-content: space-between; gap: var(--v5-space-3); min-height: 44px; color: var(--v5-ink-2); font-size: var(--ui-type-button); line-height: var(--ui-type-button-lh); }

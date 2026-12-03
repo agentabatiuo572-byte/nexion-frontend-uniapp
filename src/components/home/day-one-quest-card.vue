@@ -38,13 +38,15 @@
           <view v-for="(_, segment) in tasks" :key="segment" :class="{'newcomer-task__segment--done': !visibility.hidden && !questUnavailable && segment < completedCount}" :style="{animationDelay: segment * 40 + 'ms'}" />
         </view>
         <view class="newcomer-task__progress-copy" style="margin-top: 5px; display: flex; justify-content: space-between; font-family: var(--font-jet-mono), ui-monospace, monospace; font-size: 12px">
-          <text v-if="questUnavailable" style="color: var(--v5-ink-4)">{{ unavailableLabel }}</text>
-          <template v-else>
+          <text v-if="questUnavailable && !quest.readDenial" style="color: var(--v5-ink-3)">{{ unavailableLabel }}</text>
+          <template v-else-if="!questUnavailable">
             <text style="color: var(--v5-ink-4)"><text style="color: var(--v5-ink); font-weight: 500">{{ visibility.mask(completedCount) }}</text> / {{ visibility.mask(total) }} {{ t.home.dayOneDoneSuffix }}<text v-if="missionLayout && !claimState.claimed && !claimState.unverified && !dayOneExpired"> · {{ t.home.dayOneCompleteAllHint }}</text></text>
             <text v-if="remoteApiEnabled" style="color: var(--v5-nex)">{{ claimState.empty ? t.home.dayOneNoActiveTasks : claimState.claimed ? t.home.dayOneRewardClaimed : claimState.unverified ? t.home.dayOneSnapshotUnverified : t.home.dayOneRewardUnclaimed }}</text>
             <text v-else style="color: var(--v5-nex); font-variant-numeric: tabular-nums">{{ visibility.mask(nexEarnedText === "—" ? "—" : `+${nexEarnedText}`) }} {{ t.home.dayOneEarnedSuffix }}</text>
           </template>
         </view>
+        <!-- A refused task read is a result in place with its next step (R4): the line in ink, 联系客服 › on the right. -->
+        <view v-if="questUnavailable && quest.readDenial" class="newcomer-task__denied" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text class="newcomer-task__denied-text">{{ unavailableLabel }}</text><NxButton class="newcomer-task__denied-support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /></view>
       </view>
 
       <!-- 去线(主人 2026-08-17 全站令):总间距沿用有线时代的 12+12 -->
@@ -103,7 +105,7 @@
       </view>
     </view>
 
-    <NxButton v-if="remoteApiEnabled && !questUnavailable && !claimState.empty && (claimState.claimCode || quest.dayOneClaiming)" class="newcomer-task__claim" variant="brand" size="medium" :disabled="!props.active" :busy="quest.dayOneClaiming" :label="t.home.dayOneClaimReward" :busy-label="t.home.dayOneClaiming" @click="onClaim" />
+    <NxButton v-if="remoteApiEnabled && !questUnavailable && !claimState.empty && (claimState.claimCode || quest.dayOneClaiming)" class="newcomer-task__claim" variant="brand" size="medium" :disabled="!props.active || !quest.canClaim" :busy="quest.dayOneClaiming" :label="t.home.dayOneClaimReward" :busy-label="t.home.dayOneClaiming" @click="onClaim" />
     <view v-if="expanded && observationNotices.length" class="newcomer-task__observation">
       <view v-for="task in observationNotices" :key="task.id" class="newcomer-task__observation-item">
         <text role="status">{{ task.label }} · {{ t.home.dayOneObservationUnconfirmed }}</text>
@@ -140,6 +142,7 @@
 
 <script setup lang="ts">
 import { isLiteQuest } from "@/lib/lite-scope";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
@@ -201,7 +204,12 @@ const locale = useLocaleStore();
 const nowTick = useNow();
 const { elRef, inView } = useScrollGrowProgress();
 const quest = useQuest();
-useAutoRecovery({ failed: () => remoteApiEnabled && !props.missionLayout && props.active && quest.remoteStatus === "error", retry: () => quest.refreshRemote() });
+if (!props.missionLayout) useAutoRecovery({
+  active: () => props.active,
+  failed: () => remoteApiEnabled && quest.remoteReadFailed && !quest.readDenial,
+  denied: () => !!quest.readDenial,
+  retry: () => quest.refreshRemote(), retryOnPullOrReconnect: quest.recoverDeniedRead, retryNotBefore: quest.retryNotBefore,
+});
 const app = useApp();
 const stakingDisplay = useConfig();
 const mockReward = 500;
@@ -245,7 +253,10 @@ const remoteTasks = computed<QuestTask[]>(() => {
 });
 const questUnavailable = computed(() => remoteApiEnabled && quest.remoteStatus !== "ready");
 const questLoadError = computed(() => remoteApiEnabled && quest.remoteStatus === "error");
-const unavailableLabel = computed(() => questLoadError.value ? t.value.home.dayOneUnavailable : t.value.home.dayOneLoading);
+const unavailableLabel = computed(() => quest.readDenial
+  ? geoPolicyUserMessage(quest.readDenial, t.value.geoPolicy) || t.value.rewards.readDenied
+  : questLoadError.value
+  ? t.value.home.dayOneUnavailable : t.value.home.dayOneLoading);
 const tasks = computed<QuestTask[]>(() => selectHomeQuestRows(
   remoteApiEnabled,
   quest.remoteStatus === "ready",
@@ -324,8 +335,9 @@ function isDone(task: QuestTask) {
 }
 
 function onClaim() {
-  if (!props.active || questUnavailable.value || !claimState.value.claimCode || quest.dayOneClaiming) return;
-  void quest.claimDayOne();
+  const code = claimState.value.claimCode;
+  if (!props.active || questUnavailable.value || !code || quest.dayOneClaiming) return;
+  void quest.claimDayOne(code);
 }
 
 function taskNavigationState(task: QuestTask): "app-only" | "missing-route" | "closed-target" | "available" {
@@ -478,6 +490,10 @@ const toggleStyle: CSSProperties = {
 .newcomer-task__app-copy > .nx-card-action { float: right; clear: right; margin-left: 12px; }
 .newcomer-task__app-copy > .nx-card-footer__note { display: block; }
 .newcomer-task__app-name { min-width: 0; overflow-wrap: break-word; }
+.newcomer-task__denied { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 4px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.newcomer-task__denied > .nx-retained__icon { flex: none; }
+.newcomer-task__denied-text { flex: 1; min-width: 0; color: var(--v5-ink); }
+.newcomer-task__denied-support { flex: none; }
 .newcomer-task__reason { display: block; margin-top: 2px; overflow-wrap: break-word; font: 400 var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); color: var(--v5-ink-3); }
 .newcomer-task__label--wrap { min-width: 0; overflow-wrap: break-word; }
 /* A wrapping task name never squeezes its category into a character-by-character column (03 §3.6.1). */

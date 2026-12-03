@@ -11,6 +11,7 @@ export interface PendingDeviceReplacement {
   newDeviceId: number;
   oldDeviceName: string;
   newDeviceName: string;
+  newExpectedVersion?: number;
 }
 
 export type SlotReplacementTiming = "IMMEDIATE" | "PENDING" | "UNKNOWN";
@@ -150,6 +151,7 @@ export interface CanonicalTradeinQuote {
 export interface CanonicalTradeinResult {
   paymentMethod?: 'HDPAY_BANK' | 'CREGIS_USDT_BSC' | 'CREGIS_USDT_ERC20' | 'CREGIS_USDT_TRC20';
   amountUsdt?: number;
+  paidTotalUsdt?: string;
   tradeinNo: string;
   orderNo: string;
   sourceDeviceId: number;
@@ -165,6 +167,7 @@ export interface CanonicalTradeinResult {
 export interface CanonicalCapacityKeepResult {
   paymentMethod?: 'HDPAY_BANK' | 'CREGIS_USDT_BSC' | 'CREGIS_USDT_ERC20' | 'CREGIS_USDT_TRC20';
   amountUsdt?: number;
+  paidTotalUsdt?: string;
   operationNo: string;
   orderNo: string;
   targetDeviceId: number;
@@ -313,7 +316,8 @@ function device(value: unknown): CanonicalE3Device {
     if (oldDeviceId === newDeviceId || (id !== oldDeviceId && id !== newDeviceId)
         || !Number.isSafeInteger(oldDeviceId) || !Number.isSafeInteger(newDeviceId)) return invalid();
     replacement = { oldDeviceId, newDeviceId, oldDeviceName: string(pending.oldDeviceName),
-      newDeviceName: string(pending.newDeviceName) };
+      newDeviceName: string(pending.newDeviceName),
+      ...(pending.newExpectedVersion != null && { newExpectedVersion: integer(pending.newExpectedVersion) }) };
   }
   const timing = source.slotReplacementTiming;
   return {
@@ -486,10 +490,12 @@ function purchaseReceiptRecord(value: unknown): Record<string, unknown> {
   }
   return source;
 }
-function externalPurchaseFields(source: Record<string, unknown>): { paymentMethod?: 'HDPAY_BANK' | 'CREGIS_USDT_BSC' | 'CREGIS_USDT_ERC20' | 'CREGIS_USDT_TRC20'; amountUsdt?: number } {
+function externalPurchaseFields(source: Record<string, unknown>): Pick<CanonicalTradeinResult, "paymentMethod" | "amountUsdt" | "paidTotalUsdt"> {
   if (source.paymentMethod !== 'HDPAY_BANK' && source.paymentMethod !== 'CREGIS_USDT_BSC' && source.paymentMethod !== 'CREGIS_USDT_ERC20' && source.paymentMethod !== 'CREGIS_USDT_TRC20') return {};
   if (number(source.walletDebitUsdt) !== 0) return invalid();
-  return { paymentMethod: source.paymentMethod, amountUsdt: number(source.amountUsdt) };
+  const paidTotalUsdt = source.paidTotalUsdt;
+  if (paidTotalUsdt != null && (typeof paidTotalUsdt !== 'string' || !/^(0|[1-9]\d{0,11})(\.\d{1,2})?$/.test(paidTotalUsdt))) return invalid();
+  return { paymentMethod: source.paymentMethod, amountUsdt: number(source.amountUsdt), paidTotalUsdt: paidTotalUsdt ?? undefined };
 }
 export function purchasePrincipalUsdt(receipt: CanonicalTradeinResult | CanonicalCapacityKeepResult): number {
   return receipt.paymentMethod ? receipt.amountUsdt! : receipt.walletDebitUsdt;

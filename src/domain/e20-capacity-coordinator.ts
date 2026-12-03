@@ -75,7 +75,6 @@ export interface VerifiedMutation<T, R> {
   submit(): Promise<T>;
   readback(result: T): Promise<R>;
   verifyOrder(result: T, order: R): void;
-  refreshOrders(): Promise<void>;
   refreshFleet(): Promise<void>;
   verifyFleet(result: T): void;
   commit(result: T): Promise<void> | void;
@@ -85,7 +84,6 @@ export async function completeVerifiedMutation<T, R>(steps: VerifiedMutation<T, 
   const result = await steps.submit();
   const order = await steps.readback(result);
   steps.verifyOrder(result, order);
-  await steps.refreshOrders();
   await steps.refreshFleet();
   steps.verifyFleet(result);
   await steps.commit(result);

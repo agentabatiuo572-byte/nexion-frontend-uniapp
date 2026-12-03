@@ -2,10 +2,15 @@
   <AppChassis active="team">
     <view class="quota-page nx-viz-motion">
       <SubPageHeader :back="conditionsOnly ? conditionBackHref : focusedProductId ? `/pages/store/detail?id=${encodeURIComponent(focusedProductId)}` : '/pages/team/team'" :title="conditionsOnly ? t.store.purchaseEligibilityProductPolicy : t.quota.pageTitle" plain design />
-      <view v-if="conditionsOnly && conditionPageEmpty" class="quota-content quota-page-failure" role="alert">
-        <text class="quota-page-failure__copy">{{ conditionEligibility.unavailable ? t.store.coCapacityProductUnavailable : t.store.purchaseEligibilityError }}</text>
-        <view class="nx-card-recovery-action quota-page-failure__reload" role="button" tabindex="0" @click="conditionPageAction" @keydown.enter.prevent="conditionPageAction" @keydown.space.prevent="conditionPageAction"><text>{{ conditionEligibility.unavailable ? t.profile.back : t.ui.reload }}</text></view>
-      </view>
+      <!-- Nothing to show: one page-centre result with its only action (03 §3.4, §3.5.2). A read failure keeps 重新加载 with
+           its busy state and, inside the cooldown, grey with the reason; a refusal keeps the result alone; a product that is
+           gone offers 返回. -->
+      <EmptyState v-if="conditionsOnly && (conditionPageEmpty || (conditionReloading && !conditionEligibility.displaySnapshot))" class="quota-content"
+        :kind="conditionEligibility.unavailable ? 'locked-or-no-permission' : 'recoverable-error'" page role="status" title-id="quota-condition-result"
+        :title="conditionReadError" :cta-label="conditionEligibility.unavailable ? t.profile.back : t.ui.reload"
+        :cta-busy="conditionReloading" :cta-disabled="conditionCooling && !conditionReloading && !conditionEligibility.unavailable"
+        :cta-note="conditionCooling && !conditionReloading && !conditionEligibility.unavailable && !conditionEligibility.denial ? t.ui.refreshFailed : undefined"
+        @cta="conditionPageAction" />
       <view v-else-if="conditionsOnly" class="quota-content">
         <text class="quota-headline">{{ focusedProductName }}</text>
         <PurchaseEligibilityPanel hide-title :status="conditionEligibility.displaySnapshot ? 'ready' : conditionEligibility.status" :snapshot="conditionEligibility.displaySnapshot" />
@@ -26,6 +31,8 @@
         </view>
 
         <view v-if="remoteApiEnabled && !remoteSnapshot && !remoteError" class="quota-state" role="status" aria-live="polite" :aria-busy="remoteRefreshing"><text>{{ remoteRefreshing ? auditCopy.loading : '—' }}</text></view>
+        <!-- A refused quota read is a result in place with its next step (R4): the line and 联系客服 ›. -->
+        <view v-else-if="remoteApiEnabled && !remoteSnapshot && quotaDenial" class="quota-denied" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text class="quota-denied__text">{{ remoteError }}</text><NxButton class="quota-denied__support" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="go('/pages/me/support')" /></view>
         <view v-if="remoteApiEnabled && !catalogDisplayReady" class="quota-state"><text class="quota-section-title">{{ t.quota.availableDevices }}</text><text>—</text></view>
         <view v-if="quotaReady && !focusedTiers.length" class="quota-state" role="status"><text>{{ t.empty.listTitle }}</text></view>
         <view v-if="focusedTiers.length" class="quota-devices-heading"><text class="quota-section-title">{{ t.quota.availableDevices }}</text><NxButton variant="link" size="small" :label="t.empty.devicesCta" @click="go('/pages/store/store')"><text class="nx-after-chevron">{{ t.empty.devicesCta }}</text></NxButton></view>
@@ -55,11 +62,13 @@ import { formatAmount } from "@/lib/amount-display";
 import { formatEstimate, formatEstimateRange } from "@/lib/estimate-display";
 import { productDailyUvtRange } from "@/lib/product-estimates";
 import { navBack, navTo, takeNavigationQuery } from "@/lib/route";
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { onLoad, onShow, onHide, onUnload } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxButton from '@/components/ui/nx-button.vue';
+import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import QuotaTierCard, { type QuotaTier, type QuotaCondition } from "@/components/team/quota-tier-card.vue";
 import PurchaseEligibilityPanel from "@/components/store/purchase-eligibility-panel.vue";
 import { useRemotePurchaseEligibility } from "@/store/purchase-eligibility";
@@ -72,6 +81,8 @@ import { subscribeRuntimeRevision } from "@/api/order-api";
 import type { TeamQuotaSnapshot } from "@/api/team-quota-api";
 import { getProduct as getMockProduct, annualRoiPct as mockAnnualRoiPct, type Product } from "@/mock/products";
 import { productCatalogPresentation, productCatalogDisplayProof, isProductCatalogDisplayCurrent, productCatalogState, refreshProductCatalog } from "@/store/product-catalog";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { specText } from "@/lib/product-copy";
 import { useNetwork } from "@/store/network";
@@ -94,6 +105,8 @@ const app = useApp();
 const remoteSnapshot = ref<TeamQuotaSnapshot | null>(null);
 const remoteError = ref<string | null>(null);
 const remoteRefreshing = ref(false);
+const quotaDenial = shallowRef<unknown>();
+let quotaRetryAt = 0;
 // A retained catalog proof permits presentation only; it never enables actions.
 const catalogDisplayReady = computed(() => isProductCatalogDisplayCurrent() && productCatalogPresentation.value !== null);
 let quotaMounted = true;
@@ -117,18 +130,26 @@ function resetQuotaPageState(): void {
   quotaRequestGeneration += 1;
   remoteSnapshot.value = null;
   remoteError.value = null;
+  quotaDenial.value = undefined;
+  quotaRetryAt = 0;
   remoteRefreshing.value = false;
 }
 async function refreshRemoteQuota() {
-  if (!quotaMounted || !protectedReadReady(app.accountKey) || remoteRefreshing.value) return;
+  if (!quotaMounted || !protectedReadReady(app.accountKey) || remoteRefreshing.value || Date.now() < quotaRetryAt) return;
   const request = captureQuotaRequest();
   remoteRefreshing.value = true;
-  remoteError.value = null;
   try {
     const value = await teamQuotaApi.snapshot();
-    if (quotaRequestIsCurrent(request)) remoteSnapshot.value = value;
-  } catch {
-    if (quotaRequestIsCurrent(request)) remoteError.value = auditCopy.value.quotaLoadError;
+    if (!quotaRequestIsCurrent(request)) return;
+    remoteSnapshot.value = value; remoteError.value = null; quotaDenial.value = undefined; quotaRetryAt = 0;
+  } catch (cause) {
+    if (!quotaRequestIsCurrent(request)) return;
+    if (isReadAuthorizationDenial(cause)) quotaDenial.value = cause;
+    if (quotaDenial.value || !isTransientReadFailure(cause)) remoteSnapshot.value = null;
+    quotaRetryAt = readRateLimitDeadline(cause);
+    remoteError.value = quotaDenial.value
+      ? geoPolicyUserMessage(quotaDenial.value, t.value.geoPolicy) || t.value.rewards.readDenied
+      : auditCopy.value.quotaLoadError;
   } finally {
     if (quotaRequestIsCurrent(request)) remoteRefreshing.value = false;
   }
@@ -223,18 +244,27 @@ const activeDirectText = computed(() => remoteApiEnabled && !remoteSnapshot.valu
 const focusedProductId = ref("");
 const conditionsOnly = ref(false);
 const conditionBackHref = "/pages/me/devices";
-const { eligibility: conditionEligibility, retry: readConditionEligibility } = useRemotePurchaseEligibility(
+const { eligibility: conditionEligibility, retry: readConditionEligibility, retryDenied: readDeniedCondition,
+  retryNotBefore: conditionRetryNotBefore } = useRemotePurchaseEligibility(
   focusedProductId, () => conditionsOnly.value,
 );
+const conditionReadError = computed(() => conditionEligibility.value.denial
+  ? geoPolicyUserMessage(conditionEligibility.value.denial, t.value.geoPolicy) || t.value.rewards.readDenied
+  : conditionEligibility.value.unavailable ? t.value.store.coCapacityProductUnavailable : t.value.store.purchaseEligibilityError);
 const conditionPageEmpty = computed(() => conditionEligibility.value.unavailable
   || (conditionEligibility.value.status === "error" && !conditionEligibility.value.displaySnapshot));
 function retryConditionEligibility(): Promise<boolean> {
   const { status, unavailable } = conditionEligibility.value;
   return unavailable || status === "loading" ? Promise.resolve(false) : readConditionEligibility();
 }
+const conditionReloading = ref(false);
+const conditionClock = useNow();
+const conditionCooling = computed(() => { void conditionClock.value; return Date.now() < conditionRetryNotBefore(); });
 function conditionPageAction(): void {
-  if (conditionEligibility.value.unavailable) navBack(conditionBackHref);
-  else void retryConditionEligibility();
+  if (conditionEligibility.value.unavailable) { navBack(conditionBackHref); return; }
+  conditionReloading.value = true;
+  void Promise.resolve(conditionEligibility.value.denial ? readDeniedCondition() : retryConditionEligibility())
+    .finally(() => { conditionReloading.value = false; });
 }
 // Clear synchronously, including A→B→A, before a scheduled account read can run.
 watch([() => app.accountKey, () => app.accountBindingEpoch,
@@ -242,11 +272,12 @@ watch([() => app.accountKey, () => app.accountBindingEpoch,
 watch(() => productCatalogDisplayProof.value && JSON.stringify([
   productCatalogDisplayProof.value.bindingEpoch, productCatalogDisplayProof.value.revision,
 ]), (proof, previous) => {
+  if (quotaDenial.value || conditionEligibility.value.denial) return;
   if (previous && proof !== previous) resetQuotaPageState();
   if (proof && proof !== previous && quotaMounted && remoteApiEnabled && !remoteSnapshot.value) void refreshRemoteQuota();
 }, { flush: 'sync' });
 const stopQuotaRuntime = subscribeRuntimeRevision(scope => {
-  if (!isProductCatalogDisplayCurrent(scope)) resetQuotaPageState();
+  if (!quotaDenial.value && !conditionEligibility.value.denial && !isProductCatalogDisplayCurrent(scope)) resetQuotaPageState();
 });
 const focusedProductHref = computed(() => `/pages/store/detail?id=${encodeURIComponent(focusedProductId.value)}`);
 const focusedProductName = computed(() => catalogProduct(focusedProductId.value)?.name ?? t.value.headerTitles.storeProduct);
@@ -381,20 +412,30 @@ const heroTier = computed(() => focusedTiers.value[0]);
 const quotaReady = computed(() => !remoteApiEnabled || (catalogDisplayReady.value && remoteSnapshot.value !== null && !remoteRefreshing.value && !remoteError.value && productCatalogState.status === 'ready'));
 // The reason shown under a blocked buy: a failed read says so; otherwise the read is still running.
 const quotaBlockedNote = computed(() => quotaReady.value ? "" : remoteError.value || productCatalogState.status === "error" ? t.value.quota.unconfirmedNote : t.value.quota.updatingNote);
-useAutoRecovery({ failed: () => remoteApiEnabled && !conditionsOnly.value && !!remoteError.value && !remoteRefreshing.value, retry: refreshRemoteQuota });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !conditionsOnly.value && !!remoteError.value && !remoteRefreshing.value && !quotaDenial.value,
+  denied: () => !conditionsOnly.value && !!quotaDenial.value,
+  retry: refreshRemoteQuota, retryNotBefore: () => quotaRetryAt,
+});
 useAutoRecovery({ failed: () => remoteApiEnabled && productCatalogState.status === "error", retry: () => refreshQuotaCatalog(true) });
 useAutoRecovery({ failed: () => remoteApiEnabled && conditionsOnly.value && conditionEligibility.value.status === "error"
-  && !conditionEligibility.value.unavailable, retry: retryConditionEligibility });
+  && !conditionEligibility.value.unavailable && !conditionEligibility.value.denial,
+  denied: () => conditionsOnly.value && !!conditionEligibility.value.denial,
+  retry: retryConditionEligibility,
+  retryOnPullOrReconnect: () => conditionEligibility.value.denial ? readDeniedCondition() : retryConditionEligibility(),
+  retryNotBefore: conditionRetryNotBefore,
+});
 </script>
 
 <style scoped>
+.quota-denied { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.quota-denied > .nx-retained__icon { flex: none; }
+.quota-denied__text { flex: 1; min-width: 0; color: var(--v5-ink); }
+.quota-denied__support { flex: none; }
 .quota-page { color:var(--v5-ink);padding-bottom:28px; }.quota-content { padding:var(--v5-space-3) var(--v5-space-5) 0; }
 .quota-headline { display:block;font:600 var(--ui-type-page-title)/var(--ui-type-page-title-lh) var(--font-v5);letter-spacing:-.02em;overflow-wrap:break-word; }
 .quota-body { display:block;margin-top:var(--v5-space-2);font:var(--ui-type-body-weight) var(--ui-type-body)/var(--ui-type-body-lh) var(--font-v5);color:var(--v5-ink-2);overflow-wrap:break-word; }.quota-caption { display:block;font:var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3);overflow-wrap:break-word; }
 .quota-state { padding-block:28px;display:flex;flex-direction:column;gap:var(--ui-space-inset); }
-.quota-page-failure { min-height:60vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--v5-space-2);text-align:center; }
-.quota-page-failure__copy { color:var(--v5-ink-2);font:var(--ui-type-body-weight) var(--ui-type-body)/var(--ui-type-body-lh) var(--font-v5);overflow-wrap:break-word; }
-.quota-page-failure .quota-page-failure__reload { margin:0;align-self:center; }
 @media(max-width:374px) { .quota-content { padding-inline:var(--v5-space-4); } }
 /* Hero: the page's one focal card, brand tint (01 §1.1.2); overview title, amount and the invite ring. */
 .quota-hero { --nx-tint: var(--v5-brand); margin-top: var(--v5-space-1); padding: var(--ui-space-inset-hero); border-radius: var(--ui-radius-surface); }

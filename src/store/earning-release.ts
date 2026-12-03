@@ -1,6 +1,6 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { isTransientReadFailure } from "@/lib/remote-read-failure";
-import { earningsReleaseApi, sessionVault } from "@/api/runtime";
+import { apiClient, earningsReleaseApi, sessionVault } from "@/api/runtime";
 import type { EarningsReleaseStatus } from "@/api/earnings-release-api";
 import type { RiskClusterSummary } from "@/store/risk-cluster";
 import { shallowRef } from "vue";
@@ -25,6 +25,7 @@ let activeEarningsReleaseAccountKey = "default";
 let earningsReleaseRefreshSequence = 0;
 let earningsReleasePending: { owner: string; promise: Promise<EarningsReleaseStatus> } | null = null;
 const releaseResource = "earning-release";
+export const earningsReleaseRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/earnings/release-status") ?? 0;
 const releaseReadIntervalMs = 30_000;
 const releaseReadWindow = createPassiveReadWindow();
 // Profile locale hydration can finish between startup and page entry. Release
@@ -66,6 +67,7 @@ export function refreshEarningsReleaseStatus(
   const snapshotWrite = captureTabSnapshotWrite();
   const owner = JSON.stringify([requestedAccountKey, earningsReleaseRefreshSequence, readScope]);
   if (earningsReleasePending?.owner === owner) return earningsReleasePending.promise;
+  if (Date.now() < earningsReleaseRetryNotBefore()) return earningsReleaseApi.status();
   releaseReadWindow.invalidate(releaseResource, true);
   const refreshSequence = ++earningsReleaseRefreshSequence;
   const promise = Promise.resolve().then(async () => {

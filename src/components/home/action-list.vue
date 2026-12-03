@@ -11,12 +11,14 @@ import { runPassiveTabRead, invalidatePassiveTabRead, passiveTabReadScope } from
 import { useDataVisibility } from "@/store/data-visibility";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { onShow, onHide } from '@/composables/use-tab-page-lifecycle';
+import { useAutoRecovery } from '@/composables/use-auto-recovery';
 import { useApp } from '@/store/app';
 import { useQuest } from '@/store/quest';
 import { useOrders } from '@/store/orders';
 import { useVoucher } from '@/store/voucher';
 import { useConfig } from '@/store/config';
-import { accountApi, remoteApiEnabled } from '@/api/runtime';
+import { accountApi, apiClient, remoteApiEnabled } from '@/api/runtime';
+import { isTransientReadFailure } from '@/lib/remote-read-failure';
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision } from '@/api/order-api';
 import { protectedReadReady } from '@/lib/protected-read-ready';
 import { foregroundReadAllowed } from '@/lib/foreground-read';
@@ -35,64 +37,118 @@ import HomeActionRowView, { type HomeActionRow } from './home-action-row.vue';
 import { uiLocale } from "@/i18n";
 const visibility = useDataVisibility();
 const app = useApp(), quest = useQuest(), orders = useOrders(), voucher = useVoucher(), config = useConfig(), copy = useAuditUiCopy();
-const expanded = ref(false), securityNeedsAction = ref(false), ordersReady = ref(false);
+const expanded = ref(false), securityNeedsAction = ref(false);
 const t = useT(), initialPending = ref(remoteApiEnabled);
 const locale = useLocaleStore(), now = useNow();
 const detailCopy = computed(() => homeActionsCopy[uiLocale(locale.code)]);
-let visible = true, generation = 0;
+const visible = ref(true);
+let generation = 0;
+let securityGeneration = 0;
+const securityReadRetryable = ref(false);
+const securityRetryNotBefore = () => apiClient.readCooldownUntil?.('/api/app/security') ?? 0;
 const rows = computed<HomeActionRow[]>(() => {
   const list: HomeActionRow[] = [];
   const task = quest.remoteStatus === 'ready' ? homeTaskSummary({ quests: quest.remoteQuests, dayOneRequiredTaskCount: quest.dayOneRequiredTaskCount, dayOneSnapshotStatus: quest.dayOneSnapshotStatus, dayOneRewardNex: quest.dayOneRewardNex }, now.value * 1000, config.isEnabled('stakingVisible')) : null;
   if (config.isEnabled('homeNewcomerTasksEnabled') && task) list.push({ key:'quest', title:copy.value.newcomer, href:'/pages/missions/missions', progress:{ done:task.done, total:task.total }, progressLabel:task.total ? fmt(copy.value.questProgress,{done:task.done!,total:task.total}) : detailCopy.value.viewTasks, subtitle:detailCopy.value.viewTasks, reward:task.reward ? formatAmount(task.reward).replace(/\.00$/, '') : undefined, rewardLabel:task.claimable ? detailCopy.value.claimReward : detailCopy.value.completeReward, remaining:task.remainingHours !== null ? fmt(detailCopy.value.hours,{n:task.remainingHours}) : task.remainingMinutes !== null ? fmt(detailCopy.value.minutes,{n:task.remainingMinutes}) : undefined });
-  const unpaid = ordersReady.value ? orders.visibleOrders.filter(order => order.status === 'placed' || order.status === 'payment_failed') : [];
+  const unpaid = orders.remoteListAsOf !== null && !orders.remoteListDenied ? orders.visibleOrders.filter(order => order.status === 'placed' || order.status === 'payment_failed') : [];
   if (unpaid.length) list.push({ key:'orders', title:copy.value.unpaid, subtitle:fmt(copy.value.orders,{n:visibility.mask(unpaid.length)}), tone:'attention', href:'/pages/store/orders?from=me&status=pending' });
   if (securityNeedsAction.value) list.push({ key:'security', title:copy.value.security, subtitle:copy.value.securityHint, href:'/pages/me/security' });
   const priority = ['orders', 'quest', 'security'];
   return list.sort((a, b) => priority.indexOf(a.key) - priority.indexOf(b.key));
 });
 const shown = computed(() => expanded.value ? rows.value : rows.value.slice(0,3));
-async function refreshOrderActions() {
-  if (!remoteApiEnabled || !visible || !protectedReadReady(orders.currentAccountKey()) || !foregroundReadAllowed()) return;
-  const epoch = app.accountBindingEpoch;
+const canReadOrders = () => remoteApiEnabled && visible.value && protectedReadReady(orders.currentAccountKey()) && foregroundReadAllowed();
+async function refreshOrderActions(recoverDenied = false) {
+  if (!canReadOrders()) return false;
   const runtime = captureRuntimeRevision();
-  try {
-    const batch = await runPassiveTabRead('orders', () => orders.refreshRemote());
-    if (visible && epoch === app.accountBindingEpoch && isCurrentRuntimeRevision(runtime) && batch?.isCurrent()) ordersReady.value = true;
-  } catch { /* Keep any previously loaded order snapshot. */ }
+  const batch = await orders.refreshRemote({ recoverDenied });
+  return visible.value && isCurrentRuntimeRevision(runtime) && !!batch?.isCurrent();
 }
-async function refresh() {
+function refreshOrderActionsPassively() {
+  if (!canReadOrders() || orders.remoteListFailed || orders.remoteListDenied) return;
+  return runPassiveTabRead('orders', () => orders.refreshRemote());
+}
+const orderRecovery = useAutoRecovery({
+  active: () => remoteApiEnabled && visible.value,
+  failed: () => orders.remoteListFailed,
+  retry: refreshOrderActions,
+  retryNotBefore: orders.listRetryNotBefore,
+  pullManagedByPage: true,
+  eventRead: true,
+});
+
+async function refreshSecurity(fresh = false) {
+  if (!canReadOrders() || Date.now() < securityRetryNotBefore()) return;
+  const request = ++securityGeneration;
+  const scope = passiveTabReadScope(false);
+  const current = () => visible.value && request === securityGeneration && scope === passiveTabReadScope(false);
+  try {
+    const security = await runPassiveTabRead('security-overview', () => accountApi.securityOverview(), undefined, undefined, fresh ? 0 : undefined);
+    if (!current()) return;
+    securityNeedsAction.value = !security.twoFactorEnabled;
+    securityReadRetryable.value = false;
+  } catch (cause) {
+    if (!current()) return;
+    securityReadRetryable.value = isTransientReadFailure(cause);
+    if (!securityReadRetryable.value) securityNeedsAction.value = false;
+  }
+}
+useAutoRecovery({
+  active: () => remoteApiEnabled && visible.value,
+  failed: () => securityReadRetryable.value,
+  retry: () => refreshSecurity(true),
+  retryNotBefore: securityRetryNotBefore,
+});
+
+useAutoRecovery({
+  active: () => remoteApiEnabled && visible.value,
+  failed: () => quest.remoteReadFailed && !quest.readDenial,
+  denied: () => !!quest.readDenial,
+  retry: () => quest.refreshRemote(), retryOnPullOrReconnect: quest.recoverDeniedRead,
+  retryNotBefore: quest.retryNotBefore,
+});
+async function refresh(pull = false): Promise<boolean | undefined> {
   const request = ++generation, scope = passiveTabReadScope(false);
-  if (!visible) return;
+  if (!visible.value) return;
   if (!remoteApiEnabled) { initialPending.value = false; return; }
   if (!protectedReadReady(orders.currentAccountKey())) return;
-  const current = () => visible && request === generation && scope === passiveTabReadScope(false);
-  await Promise.allSettled([
-    quest.ensureRemote(), voucher.revalidateRemote(),
-    refreshOrderActions(),
-    runPassiveTabRead('security-overview', () => accountApi.securityOverview()).then(security => { if(current()) securityNeedsAction.value = !security.twoFactorEnabled; }).catch(() => { if(current()) securityNeedsAction.value = false; }),
+  const current = () => visible.value && request === generation && scope === passiveTabReadScope(false);
+  const [orderResult] = await Promise.allSettled([
+    pull ? orders.remoteListFailed ? orderRecovery.retry() : refreshOrderActions(true) : refreshOrderActionsPassively(),
+    quest.remoteReadFailed ? undefined : quest.ensureRemote(), voucher.revalidateRemote(),
+    securityReadRetryable.value ? undefined : refreshSecurity(pull),
   ]);
-  if (current()) initialPending.value = false;
+  if (!current()) return;
+  initialPending.value = false;
+  if (pull) return orderResult.status === 'fulfilled' && orderResult.value === true
+    && !orders.remoteListDenied && !orders.remoteListError;
 }
-onMounted(refresh);
-onShow(() => { visible = true; void refresh(); });
-onHide(() => { visible = false; generation++; });
-// A new catalog revision clears orders even when the signed-in account stays
-// the same. Refill the shared list through the same passive read on Home.
+onMounted(() => void refresh());
+onShow(() => { if (quest.readDenial) void quest.recoverDeniedRead(); visible.value = true; void refresh(); });
+onHide(() => { visible.value = false; generation++; });
 const unsubscribeOrdersRevision = subscribeRuntimeRevision(() => {
-  ordersReady.value = false;
-  if (!remoteApiEnabled || !protectedReadReady(orders.currentAccountKey())) return;
+  if (!canReadOrders()) return;
   invalidatePassiveTabRead('orders');
   const binding = orders.currentAccountBindingRevision();
   void nextTick(() => {
-    if (binding === orders.currentAccountBindingRevision()) void refreshOrderActions();
+    if (binding === orders.currentAccountBindingRevision()) void refreshOrderActionsPassively()?.catch(() => {});
   });
 });
 watch(foregroundReadAllowed, (allowed) => {
-  if (allowed) void refreshOrderActions();
+  if (!allowed || !canReadOrders()) return;
+  if (!securityReadRetryable.value) void refreshSecurity(true);
+  if (orders.remoteListDenied) void refreshOrderActions(true).catch(() => {});
+  else if (!orders.remoteListAsOf) void refreshOrderActionsPassively()?.catch(() => {});
 });
-onUnmounted(() => { visible = false; generation++; unsubscribeOrdersRevision(); });
+onUnmounted(() => { visible.value = false; generation++; unsubscribeOrdersRevision(); });
 defineExpose({ refresh });
-watch(() => [app.accountKey,app.accountBindingEpoch], () => { initialPending.value = remoteApiEnabled; securityNeedsAction.value = false; ordersReady.value = false; expanded.value = false; void refresh(); });
+watch(() => [app.accountKey,app.accountBindingEpoch], () => {
+  initialPending.value = remoteApiEnabled;
+  securityNeedsAction.value = false;
+  securityReadRetryable.value = false;
+  expanded.value = false;
+  void refresh();
+});
 </script>
 <style scoped>
 .home-actions-skeleton > view { display:flex;align-items:center;gap:12px;min-height:64px;padding:12px 16px;box-sizing:border-box; }

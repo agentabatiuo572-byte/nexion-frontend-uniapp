@@ -47,6 +47,14 @@
 /* The one 重新加载 uses the shared recovery text button (03 §3.1); here it only sits centred under the sentence. */
 .message-center .message-state > .nx-card-recovery-action { margin: 0; align-self: center; }
 .message-center .message-state > .nx-card-recovery-action[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+/* 重新加载 while its read runs (03 §3.1 处理中): full ink, the label kept in place but transparent so the width holds, and
+   a ring in the button ink on it (the shared compact spinner, as EmptyState's read retry). Reduced motion keeps it still. */
+.message-center .message-state > .nx-card-recovery-action[aria-busy="true"] { opacity: 1; }
+.message-center .message-state > .nx-card-recovery-action[aria-busy="true"] > .message-state__label { opacity: 0; }
+.message-center .message-state__spinner { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 800ms linear infinite; }
+@media (prefers-reduced-motion: reduce) { .message-center .message-state__spinner { animation: none; } }
+/* Why 重新加载 is dimmed: one note-role line 4px under it (03 §3.1 禁用, 10.1), as the shared EmptyState's ctaNote. */
+.message-center .message-state > .message-state__note { margin-top: -10px; max-width: 260px; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 .message-center .notification-feed--failed { min-height: 100%; display: flex; flex-direction: column; justify-content: center; }
 .message-center .message-state--inline { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 12px 0; text-align: start; }
 .message-center .message-state--inline > text { min-width: 0; overflow-wrap: break-word; }

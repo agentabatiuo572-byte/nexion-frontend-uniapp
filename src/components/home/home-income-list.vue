@@ -52,12 +52,14 @@ const billsStore = useBills(), app = useApp();
 const pager = billsStore.getLedger({ direction: "IN" });
 const pageVisible = ref(false);
 useAutoRecovery({
-  failed: () => fundsServerEnabled && pageVisible.value && props.active && pager.status === "error",
+  failed: () => fundsServerEnabled && pageVisible.value && props.active && pager.status === "error" && !pager.readDenied,
   retry: refresh,
+  retryNotBefore: pager.retryNotBefore,
 });
 const rows = computed(() => (fundsServerEnabled ? pager.rows.filter(bill => !bill.hiddenNetwork) : billsStore.bills.filter(bill => bill.amount > 0)).slice(0, ROWS));
-const stateText = computed(() => fundsServerEnabled && pager.status !== "ready"
-  ? t.value.home.networkStatUpdating : t.value.home.incomeEmpty);
+// A refused read says so (03 §3.4); other non-ready states keep the existing wording.
+const stateText = computed(() => fundsServerEnabled && pager.readDenied ? t.value.rewards.readDenied
+  : fundsServerEnabled && !pager.hasSnapshot ? t.value.home.networkStatUpdating : t.value.home.incomeEmpty);
 function typeLabel(type: BillType): string {
   return t.value.bills[`type${type.charAt(0).toUpperCase()}${type.slice(1)}` as keyof typeof t.value.bills] as string;
 }

@@ -29,9 +29,9 @@ export function orderListPresentation(input: {
   availability: OrderSourceAvailability;
   orderCount: number;
 }): OrderListPresentation {
+  if (input.orderCount > 0) return "list";
   if (input.loading) return "loading";
   if (input.availability === "unavailable") return "unavailable";
-  if (input.orderCount > 0) return "list";
   return input.availability === "partial" ? "partial" : "empty";
 }
 

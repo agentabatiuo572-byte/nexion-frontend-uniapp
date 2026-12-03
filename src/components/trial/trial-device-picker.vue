@@ -27,7 +27,7 @@
             <view v-if="row.link" class="tdp-row__link-space" />
           </view>
           <view v-if="row.due" class="tdp-row__price">
-            <text class="tdp-row__due"><text class="tdp-row__cur">$</text>{{ row.due.whole }}<text class="tdp-row__dec">{{ row.due.decimals }}</text></text>
+            <text class="tdp-row__due">{{ row.due.whole }}<text class="tdp-row__dec">{{ row.due.decimals }}</text><text class="tdp-row__unit">&nbsp;USDT</text></text>
             <!-- A view, not a text: a uni <text> wraps its children in one span, which would leave the flex line with a single item. -->
             <view class="tdp-row__was" :class="{ 'tdp-row__was--claim': row.claimPrice }"><text v-if="row.claimPrice" class="tdp-row__claim tdp-measure" :data-row="row.productNo" data-part="label">{{ copy.claimPrice }}</text><text class="tdp-row__strike">{{ row.was }}</text></view>
           </view>
@@ -74,6 +74,8 @@ const emit = defineEmits<{ (event: "select", productNo: string): void; (event: "
 const copy = useTrialDetailCopy();
 const t = useT();
 function amountParts(value: number) {
+  // A positive due under one cent reads "<0.01", never 0.00 or a rounded 0.01 (trial PRD ⑧), as on the ticket.
+  if (value > 0 && value < 0.01) return { whole: "<0", decimals: ".01" };
   const text = formatGroupedAmount(value, 2);
   const at = text.indexOf(".");
   return at < 0 ? { whole: text, decimals: "" } : { whole: text.slice(0, at), decimals: text.slice(at) };
@@ -90,14 +92,15 @@ const rows = computed(() => props.options.map(option => {
   const estimate = range ? { label: /^\p{L}/u.test(copy.value.estShort) ? `${copy.value.estShort} · ` : `${copy.value.estShort} `,
     value: `$${formatEstimateRange(range.low, range.high)}${t.value.store.cardPerDaySuffix}` } : null;
   const due = option.canBuy && option.quote ? amountParts(option.quote.amountUSD) : null;
-  const was = option.priceUSD === null ? "" : `$${formatGroupedAmount(option.priceUSD, 2)}`;
+  // USDT amounts carry their unit, never a dollar sign (06 §6.2 金额, USDT／UVT).
+  const was = option.priceUSD === null ? "" : `${formatGroupedAmount(option.priceUSD, 2)}\u00A0USDT`;
   const claimPrice = option.isTrialProduct && option.marketPriceUSD !== undefined && option.marketPriceUSD !== option.priceUSD;
   const link = (option.reasonCode === "PURCHASE_GATE_NOT_MET" || option.reasonCode === "ORDER_MONTHLY_QUOTA_REQUIREMENTS_NOT_MET")
     && (props.conditionLinks?.includes(option.productNo) ?? true);
   const checked = !props.locked && option.canBuy && option.productNo === props.selectedProductNo;
   const productName = productDisplayName(option.productNo, t.value.headerTitles.storeProduct, option.productName);
   const aria = [productName, option.isTrialProduct ? copy.value.thisTrialTag : "", reason || (estimate ? estimate.label + estimate.value : ""),
-    due ? `${copy.value.finalPrice} $${due.whole}${due.decimals}` : "", due ? `${claimPrice ? copy.value.claimPrice : copy.value.unitPrice} ${was}` : ""].filter(Boolean).join(", ");
+    due ? `${copy.value.finalPrice} ${due.whole}${due.decimals}\u00A0USDT` : "", due ? `${claimPrice ? copy.value.claimPrice : copy.value.unitPrice} ${was}` : ""].filter(Boolean).join(", ");
   return { option, productNo: option.productNo, productName, selectable, quoteFailed, reason, estimate, due, was, claimPrice, link, checked, aria };
 }));
 // 「领取时价格」 sits beside the struck price (board S11) unless, on its own line, it would run into the name or the tag or
@@ -131,7 +134,7 @@ onUnmounted(() => uni.offWindowResize(onWindowResize));
 watch(() => [rows.value.map(row => `${row.productNo}:${row.claimPrice}:${row.was}`).join(), copy.value.claimPrice, copy.value.thisTrialTag], () => { void placeClaimLabels(); }, { flush: "post" });
 // Roving tab stop: the checked row, else the first selectable one (03 §3.5).
 const tabStop = computed(() => rows.value.find(row => row.checked)?.productNo ?? rows.value.find(row => row.selectable)?.productNo ?? null);
-const showBalanceNote = computed(() => !showSkeleton.value && props.options.some(option => !option.isTrialProduct) && props.options.some(option => option.canBuy));
+const showBalanceNote = computed(() => !showSkeleton.value && props.options.some(option => !option.isTrialProduct && option.canBuy));
 
 function choose(row: { selectable: boolean; productNo: string }) {
   if (row.selectable) emit("select", row.productNo);
@@ -188,7 +191,8 @@ function move(row: { productNo: string }, delta: number) {
 .tdp-row__price { flex: 0 1 auto; display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
 /* Proportional Montserrat digits as on the approved board: tabular figures widen the column ~9px and push names onto a second line at 360. */
 .tdp-row__due { color: var(--v5-ink); font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); white-space: nowrap; }
-.tdp-row__cur { margin-right: 1px; color: var(--v5-ink-3); font-size: var(--ui-type-meta); }
+/* Unit of an amount under 30px: the auxiliary-figure role 12/16 in the auxiliary colour (01 §1.2). */
+.tdp-row__unit { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .tdp-row__dec { color: var(--v5-ink-3); }
 .tdp-row__was { margin-top: 2px; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); white-space: nowrap; }
 /* 「领取时价格」 beside the struck price, hanging left over the free end of the tag line (board S11); placeClaimLabels moves

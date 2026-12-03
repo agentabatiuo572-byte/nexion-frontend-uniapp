@@ -46,6 +46,8 @@
     </view>
     <!-- Why the button is disabled, one auxiliary line under it (03 §3.1 禁用). -->
     <text v-if="ctaLabel && ctaNote" :id="noteId" class="nx-empty__cta-note">{{ ctaNote }}</text>
+    <!-- The result's own next step when it has no CTA, e.g. 联系客服 after a refusal (03 §3.4 无权限). -->
+    <slot />
   </view>
 </template>
 
@@ -137,9 +139,9 @@ const titleStyle: CSSProperties = {
 const descStyle: CSSProperties = {
   marginTop: "6px",
   fontFamily: "var(--font-v5)",
-  fontSize: "13px",
-  lineHeight: "18px",
-  fontWeight: 400,
+  fontSize: "var(--ui-type-empty-note)",
+  lineHeight: "var(--ui-type-empty-note-lh)",
+  fontWeight: "var(--ui-type-empty-note-weight)" as CSSProperties["fontWeight"],
   color: "var(--v5-ink-3)",
   maxWidth: "260px",
   textWrap: "pretty",

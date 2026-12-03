@@ -12,7 +12,7 @@ export type AchievementRemoteReadFailure =
 export type AchievementRemoteReadResult<T> =
   | { kind: "success"; snapshot: T }
   | { kind: "stale" }
-  | { kind: "failure"; failure: AchievementRemoteReadFailure };
+  | { kind: "failure"; failure: AchievementRemoteReadFailure; cause?: unknown };
 
 interface RemoteSession {
   accessToken: string;
@@ -84,7 +84,7 @@ export async function readAchievementsForCurrentSession<T>(
     return options.isCurrent() ? { kind: "success", snapshot } : { kind: "stale" };
   } catch (error) {
     return options.isCurrent()
-      ? { kind: "failure", failure: safeFailureKind(asApiError(error).kind) }
+      ? { kind: "failure", failure: safeFailureKind(asApiError(error).kind), cause: error }
       : { kind: "stale" };
   }
 }

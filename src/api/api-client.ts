@@ -44,7 +44,7 @@ function responseDateMs(response: HttpResponse): number | undefined {
 export interface HttpTransport {
   request(request: HttpRequest): Promise<HttpResponse>;
   upload?(request: HttpUploadRequest): Promise<HttpResponse>;
-  download?(request: HttpDownloadRequest): Promise<{ status: number; filePath?: string; blob?: Blob }>;
+  download?(request: HttpDownloadRequest): Promise<{ status: number; filePath?: string; blob?: Blob; retryAfterMs?: number }>;
 }
 
 export interface HttpUploadRequest {
@@ -609,7 +609,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     }
     if (apiRequest.signal?.aborted) throw new ApiError({ kind: "network", message: "REQUEST_ABORTED", retryable: false });
     captureSessionGuardForDownload(session.user.userId, expectedRevision);
-    if (result.status < 200 || result.status >= 300) throw new ApiError({ kind: result.status === 401 ? "auth" : "http", message: `HTTP_${result.status}`, status: result.status });
+    if (result.status < 200 || result.status >= 300) throw new ApiError({ kind: result.status === 401 ? "auth" : "http",
+      message: `HTTP_${result.status}`, status: result.status, retryAfterMs: result.retryAfterMs });
     if (result.blob) return URL.createObjectURL(result.blob);
     if (result.filePath) return result.filePath;
     throw new ApiError({ kind: "protocol", message: "FILE_DOWNLOAD_INVALID" });
@@ -765,7 +766,7 @@ export function createUniHttpTransport(): HttpTransport {
           const response = await fetch(request.url, {
             method: "GET", headers: request.headers, cache: "no-store", signal: controller.signal,
           });
-          if (!response.ok) return { status: response.status };
+          if (!response.ok) return { status: response.status, retryAfterMs: parseRetryAfterMs(response.headers.get("retry-after") ?? undefined) };
           const blob = await response.blob();
           if (request.signal?.aborted || timedOut) throw new ApiError({ kind: "network", message: request.signal?.aborted ? "REQUEST_ABORTED" : "REQUEST_TIMEOUT", retryable: !request.signal?.aborted });
           return { status: response.status, blob };
@@ -789,7 +790,11 @@ export function createUniHttpTransport(): HttpTransport {
         request.signal?.addEventListener("abort", onAbort, { once: true });
         task = uni.downloadFile({
           url: request.url, header: request.headers, timeout: request.timeoutMs,
-          success: response => finish(() => resolve({ status: response.statusCode, filePath: response.tempFilePath })),
+          success: response => finish(() => {
+            const headers = (response as typeof response & { header?: Record<string, string> }).header ?? {};
+            resolve({ status: response.statusCode, filePath: response.tempFilePath,
+              retryAfterMs: responseRetryAfterMs({ status: response.statusCode, data: null, headers }) });
+          }),
           fail: () => finish(() => reject(new ApiError({ kind: "network", message: "NETWORK_UNAVAILABLE", retryable: true }))),
         });
       });

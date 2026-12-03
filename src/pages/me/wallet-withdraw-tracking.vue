@@ -15,7 +15,7 @@
         <view :style="skelStyle('66%', '34px', '8px')" />
         <view :style="skelStyle('88%', '14px', '12px')" />
       </view>
-      <EmptyState v-else-if="trackingReadError && !wd" kind="recoverable-error" page :title="t.empty.errorDesc" :cta-label="t.ui.reload" @cta="retryTrackedWithdrawal" />
+      <EmptyState v-else-if="trackingReadError && !wd" kind="recoverable-error" page :title="t.empty.errorTitle" :cta-label="t.ui.reload" @cta="retryTrackedWithdrawal" />
       <!-- Empty — no top gap; the sub-page header already provides the 24px inset. -->
       <view v-else-if="!wd" class="px-5 text-center">
         <text class="block" :style="emptyTextStyle">{{ deepLinkMiss ? t.wallet.withdrawalNotFound : t.wallet.noActiveWithdrawal }}</text>
@@ -247,7 +247,7 @@ watch(() => wd.value, openBankTracking);
 async function refreshTrackedWithdrawal(quiet = false, refreshPrimary = false): Promise<void> {
   if (!trackingPageVisible.value || !foregroundReadAllowed() || !auth.isAuthenticated) return;
   const account = app.accountKey, epoch = app.accountBindingEpoch;
-  if (trackedId.value) await trackedWithdrawalRead.refresh(quiet);
+  if (trackedId.value && Date.now() >= trackingRetryNotBefore()) await trackedWithdrawalRead.refresh(quiet);
   if (!trackingPageVisible.value || !foregroundReadAllowed() || !auth.isAuthenticated
       || account !== app.accountKey || epoch !== app.accountBindingEpoch) return;
   // The default view resolves its primary selection on entry and manual retry.
@@ -258,7 +258,12 @@ async function refreshTrackedWithdrawal(quiet = false, refreshPrimary = false): 
 function retryTrackedWithdrawal(): Promise<void> {
   return refreshTrackedWithdrawal(false, true);
 }
-useAutoRecovery({ failed: () => trackingReadError.value && trackingReadStatus.value !== "loading" && app.remoteWithdrawalListStatus !== "loading", retry: retryTrackedWithdrawal });
+const trackingRetryNotBefore = () => deepLinkId.value
+  ? withdrawalApi.detailRetryNotBefore?.(deepLinkId.value) ?? 0 : app.withdrawalListRetryNotBefore();
+useAutoRecovery({
+  failed: () => trackingReadError.value && trackingReadStatus.value !== "loading" && app.remoteWithdrawalListStatus !== "loading",
+  retry: retryTrackedWithdrawal, retryNotBefore: trackingRetryNotBefore, repeatMs: 30_000,
+});
 
 function canPollTrackedWithdrawal(): boolean {
   return remoteApiEnabled && trackingPageVisible.value && auth.isAuthenticated && foregroundReadAllowed()
@@ -269,7 +274,7 @@ function canPollTrackedWithdrawal(): boolean {
 watch(canPollTrackedWithdrawal, (enabled, _, onCleanup) => {
   if (!enabled) return;
   const timer = setInterval(() => {
-    if (canPollTrackedWithdrawal()) void trackedWithdrawalRead.refresh(true);
+    if (canPollTrackedWithdrawal() && Date.now() >= (withdrawalApi.detailRetryNotBefore?.(trackedId.value ?? "") ?? 0)) void trackedWithdrawalRead.refresh(true);
   }, 30_000);
   onCleanup(() => clearInterval(timer));
 });
@@ -360,16 +365,29 @@ const withdrawalPolicy = ref<WithdrawalPolicy | null>(null);
  * 只是换了触发条件(R1 四份独立审计各自点名)。onShow 补拉:从提现页返回、切回前台都会重取。
  */
 const withdrawalPolicyLoading = ref(false);
+const withdrawalPolicyFailed = ref(false);
+const policyRetryNotBefore = () => withdrawalApi.policyRetryNotBefore?.() ?? 0;
+useAutoRecovery({
+  failed: () => withdrawalPolicyFailed.value && !withdrawalPolicyLoading.value,
+  retry: loadWithdrawalPolicy, retryNotBefore: policyRetryNotBefore, repeatMs: 30_000,
+});
 async function loadWithdrawalPolicy(): Promise<void> {
   // 🔴 在途守卫:抄提现页那份 loader 时我漏抄了它。onShow 与 onMounted 首次进入会各触发一次,
   // App 端每次回前台再叠一次 —— 没有守卫就会重复发请求,且**后到的响应覆盖先到的**。
-  if (withdrawalPolicyLoading.value) return;
+  if (withdrawalPolicyLoading.value || Date.now() < policyRetryNotBefore()) return;
   // After an H5 reload the session is restored after the page shows; the account watch above reads it then.
   if (remoteApiEnabled && (!foregroundReadAllowed() || !sessionVault.read())) return;
+  const account = app.accountKey, binding = app.accountBindingEpoch;
+  const current = () => account === app.accountKey && binding === app.accountBindingEpoch;
   withdrawalPolicyLoading.value = true;
   try {
-    withdrawalPolicy.value = await withdrawalApi.policy();
+    const next = await withdrawalApi.policy();
+    if (current()) {
+      withdrawalPolicy.value = next;
+      withdrawalPolicyFailed.value = false;
+    }
   } catch {
+    if (current()) withdrawalPolicyFailed.value = true;
     // 🔴 失败时**什么都不做**——保留上一次拿到的好值。
     // 清空会让限额回落 0、判定按「不限制」放行:回前台那一刻网络抖一下,「再提一笔」就解灰,
     // 点进去却被提现页拦死。仓内同类钱路径配置的既有惯例是失败朝「关」(见 genesis-config 的

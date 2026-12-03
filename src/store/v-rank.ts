@@ -6,7 +6,7 @@ import { onScopeDispose, ref, shallowRef, watch } from "vue";
 import { apiRuntimeConfig, remoteApiEnabled, vRankApi } from "@/api/runtime";
 import type { CanonicalVRankLadder, CanonicalVRankState, RankSalary, RankSalaryAttempt, RankSalaryReceipt } from "@/api/v-rank-api";
 import { asApiError } from "@/api/errors";
-import { isHttpReadRateLimit, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { normalizeAccountKey } from "@/store/account-cloud";
 import { readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
@@ -219,6 +219,7 @@ export const useVRank = defineStore("vRank", () => {
   const prizeName = ref(remoteApiEnabled ? "" : "UVEL V-Rank");
   const remoteReady = ref(!remoteApiEnabled);
   const remoteError = ref<string | null>(null);
+  const readDenial = shallowRef<unknown>();
   const remoteRateLimited = ref(false);
   const remoteTransientFailure = ref(false);
   // The rank page can display its last verified read while live facts are unavailable.
@@ -226,6 +227,7 @@ export const useVRank = defineStore("vRank", () => {
   // The rank read succeeded but its salary section did not: the page keeps the last verified salary and treats it as unconfirmed.
   const salarySectionStale = ref(false);
   let retryAt = 0;
+  const retryNotBefore = () => retryAt;
   let environmentInvalidated = false;
   let inFlight: { account: VRankRemoteRequest; runtime: RuntimeRevisionScope; promise: Promise<void> } | null = null;
   const remoteAccountEpoch = createRemoteAccountEpoch(boundKey);
@@ -290,7 +292,7 @@ export const useVRank = defineStore("vRank", () => {
     boundKey = normalizeAccountKey(rawAccountKey);
     if (remoteApiEnabled) {
       remoteAccountEpoch.bind(boundKey);
-      inFlight = null; retryAt = 0; remoteRateLimited.value = false; remoteTransientFailure.value = false;
+      inFlight = null; retryAt = 0; readDenial.value = undefined; remoteError.value = null; remoteRateLimited.value = false; remoteTransientFailure.value = false;
       clearRemoteFacts();
       void refreshCanonicalVRank(captureVRankRequest(remoteAccountEpoch));
       return;
@@ -308,7 +310,7 @@ export const useVRank = defineStore("vRank", () => {
   // server authorization failures and rate limits do not use this timer.
   const SESSION_BIND_RETRY_MILLISECONDS = 500;
   function ensureCanonicalVRank(): Promise<void> {
-    if (Date.now() < retryAt) return Promise.resolve();
+    if (readDenial.value || Date.now() < retryAt) return Promise.resolve();
     return runPassiveTabRead("v-rank", () => inFlight && remoteAccountEpoch.isCurrent(inFlight.account) && isCurrentRuntimeRevision(inFlight.runtime)
       ? inFlight.promise : refreshCanonicalVRank(), [remoteAccountEpoch.snapshot(), captureRuntimeRevision()], () => remoteReady.value);
   }
@@ -316,10 +318,13 @@ export const useVRank = defineStore("vRank", () => {
   function refreshCanonicalVRank(
     request: VRankRemoteRequest = captureVRankRequest(remoteAccountEpoch),
     runScope: RuntimeRevisionScope = captureRuntimeRevision(),
+    allowDenied = false,
   ): Promise<void> {
     invalidateBeforePassiveTabRead("v-rank");
-    if (environmentInvalidated || Date.now() < retryAt || !remoteAccountEpoch.isCurrent(request)
+    if (environmentInvalidated || readDenial.value && !allowDenied || Date.now() < retryAt || !remoteAccountEpoch.isCurrent(request)
       || !isCurrentRuntimeRevision(runScope)) return Promise.resolve();
+    if (allowDenied && readDenial.value && inFlight && remoteAccountEpoch.isCurrent(inFlight.account)
+      && isCurrentRuntimeRevision(inFlight.runtime)) return inFlight.promise;
     const promise = readCanonicalVRank(request, runScope);
     rememberPassiveTabRead("v-rank", promise, [request, runScope], undefined, () => remoteReady.value);
     inFlight = { account: request, runtime: runScope, promise };
@@ -327,6 +332,8 @@ export const useVRank = defineStore("vRank", () => {
     void promise.then(clear, clear);
     return promise;
   }
+
+  const recoverDeniedRead = () => refreshCanonicalVRank(undefined, undefined, true);
 
   async function readCanonicalVRank(
     request: VRankRemoteRequest = captureVRankRequest(remoteAccountEpoch),
@@ -340,7 +347,7 @@ export const useVRank = defineStore("vRank", () => {
       && isCurrentRuntimeRevision(runScope);
     if (isCurrent()) {
       remoteReady.value = false;
-      remoteError.value = null;
+      if (!readDenial.value) remoteError.value = null;
     }
     const apply = (remoteLadder: CanonicalVRankLadder, remoteCurrent: CanonicalVRankState) => {
       ladder.value = remoteLadder.ranks.map(canonicalRank);
@@ -360,7 +367,7 @@ export const useVRank = defineStore("vRank", () => {
         teamComputePoints: teamComputePoints.value, directRefs: directRefs.value, vDownlineCounts: vDownlineCounts.value,
         ladder: ladder.value, salary: keptSalary };
       remoteReady.value = true;
-      remoteError.value = null; retryAt = 0; remoteRateLimited.value = false; remoteTransientFailure.value = false;
+      readDenial.value = undefined; remoteError.value = null; retryAt = 0; remoteRateLimited.value = false; remoteTransientFailure.value = false;
       const progress = teamRankProgress({ myRank: myRank.value, selfComputePoints: selfComputePoints.value, directRefs: directRefs.value, teamComputePoints: teamComputePoints.value, vDownlineCounts: vDownlineCounts.value }, ladder.value);
       saveTabSnapshot(snapshotWrite, "rank", { rank: myRank.value, next: progress.next?.v ?? null, missing: progress.unmetCount,
         ...(progress.reviewPending ? { reviewPending: true } : {}),
@@ -373,7 +380,8 @@ export const useVRank = defineStore("vRank", () => {
       if (!isCurrent()) return;
       const transient = isTransientReadFailure(failure), limited = isHttpReadRateLimit(failure);
       if (isHttpReadRateLimit(failure)) retryAt = Math.max(retryAt, Date.now() + (failure.retryAfterMs ?? 30_000));
-      if (!transient) { strictFailure = true; invalidateTabSnapshots(["rank"], snapshotWrite); }
+      if (isReadAuthorizationDenial(failure)) readDenial.value = failure;
+      if (!transient || readDenial.value) { strictFailure = true; invalidateTabSnapshots(["rank"], snapshotWrite); }
       remoteRateLimited.value = limited && !strictFailure;
       remoteTransientFailure.value = transient && !strictFailure;
       clearRemoteFacts(transient && !strictFailure); remoteError.value = "V_RANK_REMOTE_AUTHORITY_UNAVAILABLE";
@@ -428,11 +436,11 @@ export const useVRank = defineStore("vRank", () => {
     remoteTransientFailure.value = false;
     refreshGeneration += 1; remoteAccountEpoch.bind(boundKey); inFlight = null;
     clearRemoteFacts();
-    remoteError.value = Date.now() < retryAt ? "V_RANK_REMOTE_AUTHORITY_UNAVAILABLE" : null;
+    remoteError.value = readDenial.value || Date.now() < retryAt ? "V_RANK_REMOTE_AUTHORITY_UNAVAILABLE" : null;
   }
 
   watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
-    environmentInvalidated = true; retryAt = 0; remoteRateLimited.value = false; invalidateReadOwner();
+    environmentInvalidated = true; retryAt = 0; readDenial.value = undefined; remoteRateLimited.value = false; invalidateReadOwner();
   }, { flush: "sync" });
 
   function setMyRank(v: VRank) {
@@ -454,7 +462,7 @@ export const useVRank = defineStore("vRank", () => {
     myRank, directRefs, vDownlineCounts, ladder, prizeName, salary,
     capabilities,
     remoteReady, remoteError, remoteRateLimited, remoteTransientFailure, rankPageSnapshot, salarySectionStale,
-    setMyRank, setProgress, bindAccount, refreshCanonicalVRank, ensureCanonicalVRank, invalidateReadOwner, applySalaryReceipt,
+    setMyRank, setProgress, bindAccount, refreshCanonicalVRank, ensureCanonicalVRank, readDenial, recoverDeniedRead, retryNotBefore, invalidateReadOwner, applySalaryReceipt,
   };
 });
 

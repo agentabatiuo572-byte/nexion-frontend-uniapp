@@ -29,12 +29,13 @@
     </ConversationSwipeRow>
     <!-- Nothing to show after a failed first read: one result and the one 重新加载, placed and styled like the
          notifications tab's cold failure (03 §3.4, §3.5.2). A failed refresh with rows stays quiet. -->
-    <view v-if="failureShown && !rows.length" class="message-state" role="alert"><text>{{ t.conversations.loadError }}</text><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="loading ? -1 : 0" :aria-disabled="loading" :aria-label="t.ui.reload" @click="reload" @keydown.enter.prevent="reload" @keydown.space.prevent="reload"><text>{{ t.ui.reload }}</text></view></view>
+    <view v-if="failureShown && !rows.length" class="message-state" role="alert"><text id="service-result" tabindex="-1">{{ readFailureMessage }}</text><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="loading || reloadCooling ? -1 : 0" :aria-disabled="loading || reloadCooling" :aria-busy="loading" :aria-label="t.ui.reload" :aria-describedby="reloadCooling ? (denied ? 'service-result' : 'service-cooling') : undefined" @click="reload" @keydown.enter.prevent="reload" @keydown.space.prevent="reload"><text class="message-state__label">{{ t.ui.reload }}</text><view v-if="loading" class="message-state__spinner" aria-hidden="true" /></view><!-- Inside a 429 window 重新加载 is dimmed with the reason under it; a refusal keeps its result alone (PLAN R4′, R5). --><text v-if="reloadCooling && !denied" id="service-cooling" class="message-state__note">{{ t.ui.refreshFailed }}</text></view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
+import { useNow } from "@/composables/use-now";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import EmptyState from "@/components/empty-state.vue";
 import ConversationSwipeRow from './conversation-swipe-row.vue';
@@ -65,14 +66,44 @@ const loading = computed(() => conversations.loading || conversations.categoryLo
 // so the list holds the first-load placeholder; only a read inbox can be empty (03 §3.4). A failed read shows the failure.
 const firstReadDue = computed(() => remoteApiEnabled ? !conversations.inboxRead : loading.value);
 const failed = computed(() => !!(conversations.error || conversations.categoryAvailabilityStatus === "failed"));
+const readFailureMessage = computed(() => {
+  const denial = conversations.inboxDenial || conversations.categoryDenial;
+  if (denial === "unknown") return t.value.rewards.readDeniedShort;
+  return denial ? t.value.geoPolicyShort[denial] : t.value.conversations.loadUnavailable;
+});
 // View only: the store clears its error when a re-read starts, so the shown failure is held until a read
 // succeeds or rows arrive; while that re-read runs the button is disabled instead of the state flashing away.
 const failureShown = ref(false);
 // The retained availability is kept when a category refresh fails and is reset to false on account change; starting the
 // chat re-reads categories before it creates anything (chat.vue), so the entry stays as long as the snapshot says so.
-const advisorEntry = computed(() => conversations.categoryEnabled("advisor")
-  || (conversations.categoryAvailabilityStatus === "failed" && conversations.categoryAvailability.advisor === true));
-function reload() { if (!loading.value) void props.retry(); }
+const advisorEntry = computed(() => !conversations.inboxDenial && !conversations.categoryDenial
+  && (conversations.categoryEnabled("advisor")
+    || (conversations.categoryAvailabilityStatus === "failed" && conversations.categoryAvailability.advisor === true)));
+const denied = computed(() => !!(conversations.inboxDenial || conversations.categoryDenial));
+// Neither deadline is reactive, so the clock re-reads them; only a failed source counts, as on the conversation center.
+const clock = useNow();
+const reloadCooling = computed(() => {
+  void clock.value;
+  const deadlines = [conversations.error && !conversations.inboxRead ? conversations.inboxRetryNotBefore() : Infinity,
+    conversations.categoryAvailabilityStatus === "failed" ? conversations.categoryRetryNotBefore() : Infinity];
+  return Math.min(...deadlines) > Date.now();
+});
+function reload() { if (!loading.value && !reloadCooling.value) void props.retry(); }
+// A refusal that empties the list turns it into its result (R4): focus that sat on a removed row or on the page root moves
+// to that result instead of being lost (03 §3.5), as on the conversation center; focus on a control still there stays.
+watch(denied, (isDenied, was) => {
+  if (!isDenied || was || typeof document === "undefined") return;
+  const focused = document.activeElement;
+  if (focused !== document.body && !(focused instanceof HTMLElement && focused.closest(".service-messages"))) return;
+  let tries = 0;
+  const land = () => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== focused) return;
+    if (focused !== document.body && focused?.isConnected && active === focused) { if (++tries < 20) setTimeout(land, 50); return; }
+    document.getElementById("service-result")?.focus({ preventScroll: true });
+  };
+  void nextTick(land);
+}, { flush: "sync" });
 const clean = (text: string) => text.replace(/\*\*/g, "").replace(/\s*\n+\s*/g, " ").trim();
 const rows = computed<Row[]>(() => {
   return conversations.humanThreads.map<Row>(c => {
@@ -124,7 +155,8 @@ function openRow(row: Row) {
 .service-time { display: block; margin-top: 5px; font-size: var(--ui-type-message-meta); line-height: var(--ui-type-message-meta-lh); color: var(--v5-ink-3); white-space: normal; overflow-wrap: break-word; }
 .service-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; margin-top: 5px; color: var(--v5-ink-3); font-size: var(--ui-type-message-preview); line-height: var(--ui-type-message-preview-lh); }
 .service-meta { flex-shrink: 0; align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 8px; }
-.service-unread { flex-shrink: 0; min-width: 21px; height: 21px; padding: 0 6px; box-sizing: border-box; border-radius: var(--v5-radius-full); display: grid; place-items: center; background: var(--ui-unread-badge); color: var(--ui-unread-badge-ink); font-size: 11px; font-weight: 600; line-height: 1; }
+/* Numbered unread badge: one size on every message surface, 18px as in support rows, the support shortcut and order filters (BUG-834). */
+.service-unread { flex-shrink: 0; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: var(--v5-radius-full); display: grid; place-items: center; background: var(--ui-unread-badge); color: var(--ui-unread-badge-ink); font-size: 11px; font-weight: 600; line-height: 1; }
 /* Unknown unread count: a plain auxiliary — in the badge's place, no amber fill or badge shape (01 §1.2, §1.1). */
 .service-unread-unknown { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 /* First-read placeholder rows: the loaded row's box (.service-row, 44px avatar) with each text line on its role's line height,

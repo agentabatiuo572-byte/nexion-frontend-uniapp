@@ -3,7 +3,7 @@ import { installTabSnapshotLifecycle, forgetTabSnapshotAccount, advanceTabSnapsh
 import { appDeviceOffline, appReadForeground, appReadOnline, documentReadVisible, foregroundReadAllowed } from "@/lib/foreground-read";
 import { runPassiveTabRead } from "@/lib/passive-tab-read";
 import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
-import { hasVisiblePullRefresh, refreshActivePage } from "@/lib/active-page-refresh";
+import { hasVisiblePullRefresh, refreshActivePage, registerPageRecovery } from "@/lib/active-page-refresh";
 import { useNotifications } from "@/store/notifications";
 import { maintainRemoteSession } from "@/auth/remote-session-maintenance";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
@@ -12,7 +12,7 @@ import { navReset } from "@/lib/route";
 import { logicalNativePage } from "@/lib/native-tab-navigation";
 import { ApiError } from "@/api/errors";
 import { reportNativeSessionStage, reportNativeSessionTiming } from "@/api/native-session-storage";
-import { watch } from "vue";
+import { onBeforeUnmount, ref, watch } from "vue";
 import { onLaunch, onShow, onHide, onPageNotFound } from "@dcloudio/uni-app";
 import { useApp } from "@/store/app";
 import { useConversations } from '@/store/conversations';
@@ -57,6 +57,7 @@ import { resolveBootstrapAccountKey } from "@/lib/bootstrap-account-key";
 import { resolveRetiredRoute } from "@/lib/retired-route-migrations";
 import { rebindAccountScopedStores } from "@/lib/account-scope";
 import { useConfig } from "@/store/config";
+import { useCommission } from "@/store/commission";
 import { useGenesisConfig } from "@/store/genesis-config";
 import { ensureEarningsReleaseStatus } from "@/store/earning-release";
 import {
@@ -78,11 +79,11 @@ import { refreshBusinessCalendar } from "@/lib/business-calendar-sync";
 import { completeSignIn } from "@/auth/complete-sign-in";
 import { sessionEndReason } from "@/auth/session-end";
 import { preserveRouteDuringSessionRestore } from '@/auth/session-restore-route';
-import { prepareProductCatalog, productCatalogLanguageReadFailed, productCatalogRetryAt, refreshProductCatalog, refreshProductCatalogLanguage } from "@/store/product-catalog";
+import { prepareProductCatalog, productCatalogReadRetryable, productCatalogRetryAt, refreshProductCatalog, refreshProductCatalogLanguage } from "@/store/product-catalog";
 import { installKeyboardActivation } from "@/lib/a11y-activate";
 import { installFieldNaming } from "@/lib/a11y-field-label";
 import { ensureEarnConfig } from "@/store/earn-config";
-import { ensureServerProductPhase, refreshServerProductPhase, serverProductPhaseState } from "@/store/server-product-phase";
+import { ensureServerProductPhase, refreshServerProductPhase, serverProductPhaseRetryNotBefore, serverProductPhaseState } from "@/store/server-product-phase";
 import { useI18nRuntime } from "@/store/i18n-runtime";
 import { useLocaleStore } from "@/store/locale";
 import { useMarket } from "@/store/market";
@@ -369,6 +370,8 @@ function stopTrialPoll() {
 const IDLE_READ_MS = 30 * 60_000;
 const trialReadRoutes = new Set(["pages/index/index", "pages/earn/earn", "pages/me/devices", "pages/me/trial",
   "pages/me/me", "pages/store/store", "pages/store/detail"]);
+const commissionRecoveryRoutes = new Set(["pages/team/team", "pages/team/commissions", "pages/me/me"]);
+const commissionRecoveryVisible = ref(false);
 let scheduledReadBinding = "";
 let idleReadOffset = 0;
 let lastIdleSlot = 0;
@@ -396,6 +399,7 @@ function runScheduledReads(route: string, reconnected = false) {
   const app = useApp();
   const auth = useAuth();
   if (!canRefreshRemoteAccount(auth) || app.accountKey !== auth.accountId) return;
+  commissionRecoveryVisible.value = commissionRecoveryRoutes.has(route);
   const binding = `${app.accountKey}:${app.accountBindingEpoch}`;
   const resumed = binding !== scheduledReadBinding;
   const now = Date.now();
@@ -474,6 +478,19 @@ function installForegroundReadSignals() {
 }
 
 if (remoteApiEnabled) {
+  const app = useApp();
+  const walletDenied = () => app.remoteWalletAccess.status === "denied";
+  const recoverWalletPermission = () => app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true, recoverDenied: true });
+  const releaseWalletPermission = registerPageRecovery({
+    failed: walletDenied, pending: () => false, retry: recoverWalletPermission, quiet: () => false,
+  });
+  onBeforeUnmount(releaseWalletPermission);
+  watch(foregroundReadAllowed, (allowed, previous) => {
+    if (allowed && !previous && walletDenied()) void recoverWalletPermission();
+  });
+}
+
+if (remoteApiEnabled) {
   const trial = useFreeTrial();
   const trialCheckout = useTrialCheckout();
   const trialResults = useTrialPurchaseResult();
@@ -492,10 +509,23 @@ if (remoteApiEnabled) {
       : reason === "not-cancellable" ? t.trial.endedTitle : t.security.opFailed);
   });
   useAutoRecovery({
-    failed: () => trial.lifecycleReadbackPending,
+    failed: () => trial.lifecycleReadbackPending && trial.lifecycleAccess.status !== "denied",
     retry: () => trial.recoverLifecycleCommand(),
+    retryNotBefore: trial.lifecycleRetryNotBefore,
     repeatMs: 30_000,
     quiet: true,
+  });
+  const lifecycleDenied = () => trial.lifecycleReadbackPending && trial.lifecycleAccess.status === "denied";
+  const recoverLifecyclePermission = async () => {
+    await trial.recoverLifecycleCommand(true);
+    return !lifecycleDenied();
+  };
+  const releaseLifecyclePermission = registerPageRecovery({
+    failed: lifecycleDenied, pending: () => false, retry: recoverLifecyclePermission, quiet: () => false,
+  });
+  onBeforeUnmount(releaseLifecyclePermission);
+  watch(foregroundReadAllowed, allowed => {
+    if (allowed && lifecycleDenied()) void recoverLifecyclePermission();
   });
   useAutoRecovery({
     failed: () => trialCheckout.outcome.status === "processing" || trial.legacyReadbackPending,
@@ -523,8 +553,38 @@ if (remoteApiEnabled) {
     }
   }, { flush: "post" });
   const repeatWithoutPull = () => !hasVisiblePullRefresh();
+  // Team, commission history and the wallet overview use one recovery budget.
+  const commission = useCommission();
   useAutoRecovery({
-    failed: () => productCatalogLanguageReadFailed.value,
+    active: () => commissionRecoveryVisible.value && commissionRecoveryRoutes.has(readCurrentRoute()),
+    failed: () => commission.eventsStatus === "error",
+    retry: () => commission.refreshCanonicalEvents(),
+    retryNotBefore: commission.eventsRetryNotBefore,
+  });
+  // Order card readbacks can originate on any page (including after the
+  // floating payment layer closes). One visible App recovery owns this queue.
+  const orderReadbacks = useOrders();
+  const { restartBackoff: restartOrderReadbacks } = useAutoRecovery({
+    failed: () => orderReadbacks.failedOrderReadbacks.size > 0 && !orderReadbacks.remoteListDenied,
+    retry: () => orderReadbacks.retryOrderReadbacks(foregroundReadAllowed),
+    retryNotBefore: orderReadbacks.readbacksRetryNotBefore,
+    eventRead: true,
+    repeatMs: 30_000,
+    repeatWhile: repeatWithoutPull,
+  });
+  watch(() => orderReadbacks.failedOrderReadbacks.size, (size, previous) => {
+    if (size > previous) restartOrderReadbacks();
+  });
+  watch(foregroundReadAllowed, allowed => {
+    if (!allowed || !orderReadbacks.remoteListDenied) return;
+    const route = readCurrentRoute();
+    // These routes confirm the affected order projection in their own foreground read.
+    if (!route || !isBusinessRoute(route) || route === "pages/index/index" || route === "pages/me/me"
+      || route === "pages/store/orders" || route === "pages/store/order-detail" || route === "pages/store/checkout") return;
+    void orderReadbacks.refreshRemote({ recoverDenied: true }).catch(() => {});
+  });
+  useAutoRecovery({
+    failed: () => productCatalogReadRetryable.value,
     retry: refreshProductCatalogLanguage,
     retryNotBefore: productCatalogRetryAt,
     repeatMs: 30_000,
@@ -534,6 +594,7 @@ if (remoteApiEnabled) {
   useAutoRecovery({
     failed: () => serverProductPhaseState.retryableError,
     retry: () => refreshServerProductPhase(true),
+    retryNotBefore: serverProductPhaseRetryNotBefore,
     repeatMs: 30_000,
     repeatWhile: repeatWithoutPull,
   });
@@ -1281,6 +1342,7 @@ function stopBusinessLoops() {
   useConversations().stopRealtime();
   businessLoopsRunning = false;
   scheduledReadBinding = "";
+  commissionRecoveryVisible.value = false;
   stopBusinessTimeouts();
   useDeposits().pauseMockEngine();
   pauseBehaviorAnalytics();

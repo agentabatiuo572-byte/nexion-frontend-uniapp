@@ -1,8 +1,9 @@
 import {readAccountRow,writeAccountRow} from '@/store/account-scoped-storage';
 import {requireCryptoUuid} from '@/lib/secure-command-id';
+import { paidOrderReceipt, type PaidOrderReceipt } from '@/api/order-api';
 
 const TABLE='nexgrid-order-action-accounts-v1';
-export type PendingOrderAction={kind:'pay'|'cancel';orderNo:string;key:string;amount:number|null;phase:'pending'|'paid';paymentMethod?:'WALLET'|'EXTERNAL'};
+export type PendingOrderAction={kind:'pay'|'cancel';orderNo:string;key:string;amount:number|null;phase:'pending'|'paid';paymentMethod?:'WALLET'|'EXTERNAL';receipt?:PaidOrderReceipt};
 type ActionRow={actions:Record<string,PendingOrderAction>;paymentKeys?:Record<string,string>};
 
 export function readOrderAction(accountKey:string,orderNo:string):PendingOrderAction|null {
@@ -15,7 +16,11 @@ export function readOrderAction(accountKey:string,orderNo:string):PendingOrderAc
         :action.key!==`wallet-pay:${orderNo}`&&!action.key.startsWith(`wallet-pay:${orderNo}:`))
       || !['pending','paid'].includes(action.phase) || (action.kind==='pay'&&(!Number.isFinite(action.amount)||action.amount!<0))
       || (action.kind==='cancel'&&(action.amount!==null||action.phase!=='pending'))) throw new Error('ORDER_COMMAND_STORAGE_INVALID');
-  return action;
+  if (!action.receipt) return action;
+  const receipt = paidOrderReceipt({ ...action.receipt, ...action.receipt.deviceDelivery });
+  if (action.kind !== 'pay' || action.phase !== 'paid' || receipt.orderNo !== orderNo || receipt.amountUsdt !== action.amount)
+    throw new Error('ORDER_COMMAND_STORAGE_INVALID');
+  return { ...action, receipt };
 }
 
 export function beginOrderAction(accountKey:string,kind:PendingOrderAction['kind'],orderNo:string,amount:number|null,paymentMethod?:'WALLET'|'EXTERNAL'):PendingOrderAction {
@@ -34,11 +39,12 @@ export function beginOrderAction(accountKey:string,kind:PendingOrderAction['kind
   return action;
 }
 
-export function markOrderActionPaid(accountKey:string,orderNo:string):void {
+export function markOrderActionPaid(accountKey:string,orderNo:string,receipt?:PaidOrderReceipt):void {
   const action=readOrderAction(accountKey,orderNo);
-  if (!action || action.kind!=='pay') throw new Error('ORIGINAL_ORDER_COMMAND_UNRESOLVED');
+  if (!action || action.kind!=='pay' || receipt && (receipt.orderNo !== orderNo || receipt.amountUsdt !== action.amount))
+    throw new Error('ORIGINAL_ORDER_COMMAND_UNRESOLVED');
   const row=readAccountRow<ActionRow>(TABLE,accountKey,true);
-  if (!writeAccountRow(TABLE,accountKey,{actions:{...row?.actions,[orderNo]:{...action,phase:'paid'}},paymentKeys:row?.paymentKeys})
+  if (!writeAccountRow(TABLE,accountKey,{actions:{...row?.actions,[orderNo]:{...action,phase:'paid',receipt:receipt??action.receipt}},paymentKeys:row?.paymentKeys})
       || readOrderAction(accountKey,orderNo)?.phase!=='paid') throw new Error('ACCOUNT_COMMAND_STORAGE_UNAVAILABLE');
 }
 

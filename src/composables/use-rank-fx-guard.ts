@@ -57,10 +57,12 @@ export function useRankFxMotion() {
 }
 
 // 帧监测：循环运行时按 2 秒一个窗口数帧，帧间隔 >34ms 的占 ≥25% 记为掉帧窗口，连续 2 个掉帧窗口就降级。
-function monitorFrames(looping: Ref<boolean>) {
-  if (monitorDecided || typeof requestAnimationFrame !== "function") return;
+function monitorFrames(looping: Ref<boolean>, onCleanup: (cleanup: () => void) => void) {
+  if (monitorDecided || typeof requestAnimationFrame !== "function" || typeof cancelAnimationFrame !== "function") return;
   let bad = 0, windows = 0, frames = 0, slow = 0, last = 0, start = 0;
+  let frame: number | undefined;
   const step = (time: number) => {
+    frame = undefined;
     if (!looping.value) return;
     if (last && time - last > 1000) { frames = 0; slow = 0; start = time; }
     else if (last) { frames++; if (time - last > 34) slow++; }
@@ -73,9 +75,12 @@ function monitorFrames(looping: Ref<boolean>) {
       if (bad >= 2) { monitorDecided = true; markLite(); return; }
       if (windows >= 5) { monitorDecided = true; return; }
     }
-    requestAnimationFrame(step);
+    frame = requestAnimationFrame(step);
   };
-  requestAnimationFrame(step);
+  frame = requestAnimationFrame(step);
+  onCleanup(() => {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+  });
 }
 
 /** V7、V8 身份区的持续循环守护。 */
@@ -84,7 +89,9 @@ export function useRankFxGuard(selector: string) {
   const { elRef, running } = useLoopsInView(selector);
   const still = computed(() => reducedMotion.value);
   const looping = computed(() => running.value && appReadForeground.value && documentReadVisible.value && !still.value && !lite.value);
-  const stop = watch(looping, (on) => { if (on) monitorFrames(looping); }, { immediate: true });
+  const stop = watch(looping, (on, _previous, onCleanup) => {
+    if (on) monitorFrames(looping, onCleanup);
+  }, { immediate: true, flush: "sync" });
   onUnmounted(stop);
   return {
     elRef,

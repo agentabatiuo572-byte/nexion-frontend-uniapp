@@ -3,8 +3,9 @@
     <SubPageHeader back="/pages/me/wallet-withdraw-method" :title="c.title" :back-action="goBack" />
     <view class="bank-withdraw" :aria-busy="!remoteSessionReady || busy">
       <template v-if="remoteSessionReady">
-      <!-- Not on the first-read failure below: its centred result already says it once. -->
-      <view v-if="error && (order || uncertain || displayIntents.length || displayConfig || (requestedOrder === null && pendingAttempt))" class="notice danger" role="alert"><text>{{ error }}</text></view>
+      <!-- Not on the first-read failure below: its centred result already says it once; not while the original quote is held
+           below, which says the denial once with it. A denied read is a result, not a failed action: warning, not error tone. -->
+      <view v-if="error && !quoteHeld && (order || uncertain || displayIntents.length || displayConfig || (requestedOrder === null && pendingAttempt))" class="notice" :class="{ danger: !quoteReadDenial }" role="alert"><text>{{ error }}</text></view>
       <!-- Not while a still placeholder below stands in: it already carries the loading status in the loaded layout's place. -->
       <text v-if="busy && !silentRead && !stillPlaceholder()" class="muted loading" role="status">{{ c.loading }}</text>
       <!-- A pending USDT withdrawal: where the quote tray already gives the reason (03 §3.1, one sentence once) only the way to
@@ -30,8 +31,24 @@
       </template>
 
       <template v-else-if="uncertain || displayIntents.length || (displayConfig && displayConfig.unresolvedIntent === undefined)">
-        <text class="screen-title">{{ c.title }}</text>
-        <view v-if="!busy || !uncertain" class="notice" role="alert"><text>{{ displayIntents.length ? c.multipleIntents : uncertain ? c.unknown : c.recoveryUnavailable }}</text></view>
+        <!-- No in-page title: the header already shows it (06 §6.1), and focus that loses its trigger lands on that title (03 §3.5). -->
+        <!-- R4′: the original quote's read is denied while it is unconfirmed. One result: the denial (geo copy, else the generic
+             one), the original still pending and not to be repeated, and when the one permitted check comes (foreground,
+             reconnect, pull-down). Nothing confirms on its own meanwhile, so no 「正在自动确认」; submit, give-up and consent
+             are gone with the quote (03 §3.4, §3.5.2). -->
+        <view v-if="quoteHeld" id="bank-quote-held" class="held" role="status" tabindex="-1" data-testid="bank-quote-held">
+          <svg class="held__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+          <view class="held__copy">
+            <!-- 联系客服 sits right under this block, so the denial is the short sentence (no 请联系客服). -->
+            <text id="bank-quote-held-title" class="held__title">{{ geoPolicyUserMessage(quoteReadDenial, useTranslations.geoPolicyShort) ?? useTranslations.rewards.readDeniedShort }}</text>
+            <text class="held__desc">{{ c.confirmHeld }}</text>
+            <text class="held__desc">{{ c.recheckOnReturn }}</text>
+          </view>
+        </view>
+        <!-- The result's next step (03 §3.4, R4): a text link under it, as on the orders and bank top-up denials; outside the live
+             region so it is not re-announced, described by the denial it answers. Leaving does not wait on reads (03 §3.5.2). -->
+        <NxButton v-if="quoteHeld" class="held__link" variant="link" size="small" icon="chevron-right" :label="useTranslations.help.contactSupport" aria-describedby="bank-quote-held-title" data-testid="bank-quote-held-support" @click="navTo('/pages/me/support')" />
+        <view v-else-if="!busy || !uncertain" class="notice" role="alert"><text>{{ displayIntents.length ? c.multipleIntents : uncertain ? c.unknown : c.recoveryUnavailable }}</text></view>
         <NxButton v-for="intent in displayIntents" :key="intent.quoteNo" class="page-action page-action--intent" variant="secondary" :disabled="busy" @click="openIntent(intent)"><NxCodeValue class="intent-code" :value="intent.withdrawalNo || intent.quoteNo" :label="c.orderNumber" :copyable="false" /></NxButton>
         <NxButton v-if="!uncertain" class="page-text-action" variant="text" size="small" :label="c.reload" data-testid="bank-refresh" :disabled="busy" @click="load" />
       </template>
@@ -99,7 +116,8 @@
             </view>
           </view>
           <text class="hint pad" data-testid="bank-daily">{{ format(c.dailyLabel, { remaining: displayConfig.capacity?.dailyRemainingCount ?? "—", total: displayConfig.capacity?.dailyLimitCount ?? "—" }) }}</text>
-          <view v-if="!quoteExpired" class="consent" role="checkbox" tabindex="0" data-testid="bank-consent" :aria-checked="accepted" :aria-disabled="busy" @click="toggleConsent" @keydown.enter.prevent="toggleConsent" @keydown.space.prevent="toggleConsent"><view class="checkbox" :class="{ checked: accepted }" aria-hidden="true"><svg v-if="accepted" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5" /></svg></view><text>{{ c.consent }}</text></view>
+          <!-- The shared confirmation tick (03 §3.3 勾选框); toggleConsent keeps the busy and expired guards, submit checks again. -->
+          <NxCheckbox v-if="!quoteExpired" class="consent" data-testid="bank-consent" :model-value="accepted" :label="c.consent" :locked="busy" @update:model-value="toggleConsent" />
           <text class="hint pad">{{ c.confirmNotice }}</text>
           <NxButton class="page-text-action nx-reverse-action" variant="text" size="small" :label="c.backToAmount" data-testid="bank-abandon" :disabled="busy" @click="abandon" />
         </template>
@@ -144,7 +162,7 @@
            number can never load, so its result says no record was found and offers the way back (neutral glass L, 03 §3.1). -->
       <template v-else-if="requestedOrder !== null || !pendingAttempt">
         <EmptyState v-if="error && orderRouteInvalid" kind="empty-list" page :title="useTranslations.wallet.withdrawalNotFound" :cta-label="c.backToWallet" cta-size="large" @cta="backToWallet" />
-        <EmptyState v-else-if="error" kind="recoverable-error" page :title="useTranslations.pageLoad.unknown" :cta-label="c.reload" :cta-busy="busy" @cta="load" />
+        <EmptyState v-else-if="error" kind="recoverable-error" page  :title="configDeniedMessage || useTranslations.pageLoad.unknown" :cta-label="c.reload" :cta-busy="busy" @cta="load" />
       </template>
       <NxButton v-else-if="error" class="page-text-action" variant="text" size="small" :label="c.reload" data-testid="bank-refresh" :disabled="busy" @click="load" />
       </template>
@@ -168,13 +186,15 @@
         <view class="bar-space bar-space--result" />
       </view>
     </view>
-    <!-- Main actions in the fixed bottom bar (DS-30): account → change + continue; amount → quote; quote → confirm; result → new withdrawal + back to wallet. -->
+    <!-- Main actions in the fixed bottom bar (DS-30): account → change + continue; amount → quote; quote → confirm; result → new withdrawal + back to wallet.
+         A result with only 返回钱包 is a way back, neutral glass L floating on its own (03 §3.1 返回, 04 §4.0 悬浮按钮); with
+         再次提现 beside it the tray keeps one primary. -->
     <template #pageFixed>
       <!-- While a still placeholder stands in: the tray in its place, empty until the read lands. -->
       <view v-if="stillPlaceholder()" class="bar bar--first-read nx-glass-bar" aria-hidden="true"><view class="bar__hold" /></view>
       <view v-if="remoteSessionReady && order" class="bar bar--result nx-glass-bar">
         <NxButton v-if="terminal" variant="secondary" :label="c.newWithdrawal" data-testid="bank-new" :disabled="busy || !newWithdrawalAllowed" :style="{ opacity: silentRead ? 1 : undefined }" @click="startNew" />
-        <NxButton variant="primary" :label="c.backToWallet" :disabled="busy" :style="{ opacity: silentRead ? 1 : undefined }" @click="backToWallet" />
+        <NxButton :variant="terminal ? 'primary' : 'secondary'" :label="c.backToWallet" :disabled="busy" :style="{ opacity: silentRead ? 1 : undefined }" @click="backToWallet" />
       </view>
       <view v-if="displayConfig && remoteSessionReady && (!pendingAttempt || quote) && !order && !(uncertain || displayIntents.length || displayConfig.unresolvedIntent === undefined)" class="bar nx-glass-bar">
         <template v-if="quote">
@@ -202,7 +222,7 @@
       @primary="rulesPrimary" @secondary="rulesMode = null" @dismiss="rulesMode = null">
       <template v-if="rulesMode === 'submit' && rulesQuoteDetails">
         <view class="cfm-rows" data-testid="bank-confirm-rows">
-          <view class="cfm-row"><text class="cfm-k">{{ useTranslations.bankBinding.accountRoutedLabel }}</text><text class="cfm-v">{{ rulesQuoteDetails.account }}</text></view>
+          <view class="cfm-row"><text class="cfm-k">{{ useTranslations.bankBinding.accountRoutedLabel }}</text><text class="cfm-v cfm-v--code">{{ rulesQuoteDetails.account }}</text></view>
           <view class="cfm-row"><text class="cfm-k">{{ c.totalDebit }}</text><text class="cfm-v">{{ rulesQuoteDetails.debit }}<text class="cfm-u">{{ '\u00A0USDT' }}</text></text></view>
           <view class="cfm-row cfm-row--amount"><text class="cfm-k">{{ c.receive }}</text><text class="cfm-v">{{ rulesQuoteDetails.receive }}<text class="cfm-cur">{{ '\u00A0₫' }}</text></text></view>
         </view>
@@ -220,12 +240,14 @@ import { formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display
 import { computed, ref, watch } from "vue";
 import { toast, type RuleItem } from "@/store/ui";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { registerPageRecovery } from "@/lib/active-page-refresh";
 import { onLoad, onShow, onHide, onUnload } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import NxResultHead from "@/components/ui/nx-result-head.vue";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxCheckbox from "@/components/ui/nx-checkbox.vue";
 import EmptyState from "@/components/empty-state.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import NxRulesList from "@/components/ui/nx-rules-list.vue";
@@ -235,7 +257,9 @@ import { dateLocale } from "@/i18n/format";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { apiClient, apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime";
-import { isApiRefusal } from "@/api/errors";
+import { ApiError, isAmbiguousOutcome, isApiRefusal } from "@/api/errors";
+import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { readWithdrawAttempt } from "@/lib/withdraw-attempt";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
@@ -271,17 +295,31 @@ watch([() => app.accountKey, () => app.accountBindingEpoch, remoteSessionReady],
 const api = createBankWithdrawalApi(apiClient);
 const config = ref<BankConfig | null>(null);
 const configRefreshFailed = ref(false);
+const configReadDenial = ref<unknown>(null);
+const configDeniedMessage = computed(() => {
+  const cause = configReadDenial.value;
+  return cause ? geoPolicyUserMessage(cause, useTranslations.value.geoPolicy) ?? useTranslations.value.rewards.readDenied : "";
+});
 watch(config, () => { configRefreshFailed.value = false; }, { flush: "sync" });
 const quote = ref<BankQuote | null>(null);
 const refusedQuoteNo = ref<string | null>(null);
 const order = ref<BankOrder | null>(null);
-const busy = ref(false);
+const operationBusy = ref(false);
+const openingOriginalQuote = ref(false);
+const busy = computed(() => operationBusy.value || openingOriginalQuote.value);
 const silentRead = ref(false);
 const readingConfig = ref(false);
 // Any config read, cold or warm, leaves the page free to navigate (03 §3.4, §3.5.2); writes (quote, submit, abandon) lock it.
 const configReadInFlight = ref(false);
-const navigationLocked = computed(() => busy.value && !readingConfig.value && !configReadInFlight.value);
-const error = ref("");
+const navigationLocked = computed(() => operationBusy.value && !configReadInFlight.value);
+const quoteReadDenial = ref<ApiError | null>(null);
+const quoteReadFailed = ref(false);
+const operationError = ref("");
+// A region that cannot be confirmed is said as a result: the page has no retry here (06 §6.1), as on the bank top-up.
+const error = computed(() => quoteReadDenial.value
+  ? geoPolicyErrorKind(quoteReadDenial.value) === "unavailable" ? useTranslations.value.topupChrome.regionUnavailable
+    : geoPolicyUserMessage(quoteReadDenial.value, useTranslations.value.geoPolicy) ?? useTranslations.value.rewards.readDenied
+  : operationError.value);
 const configPresentation = ref<{ owner: string; epoch: number; value: BankConfig } | null>(null);
 const displayConfig = computed(() => {
   const snapshot = configPresentation.value;
@@ -289,6 +327,8 @@ const displayConfig = computed(() => {
   return config.value ?? (busy.value && !error.value ? snapshot.value : null);
 });
 const uncertain = ref(false);
+// The original quote is unconfirmed and its read is denied (R4′): the page shows one held result instead of the auto-confirm status.
+const quoteHeld = computed(() => uncertain.value && !!quoteReadDenial.value && !order.value);
 // Which loaded layout a still placeholder stands in for while nothing can show yet (03 §3.4): the ?order= receipt, else the
 // account step; none once there is content or a failure to show. A function, not a computed: requestedOrder is a plain let.
 function stillPlaceholder(): "receipt" | "account" | null {
@@ -316,6 +356,8 @@ const money = (value: number) => formatAmount(value);
 // Quote, confirm and result amounts (principal, fee, net, refund): two decimals cut off, never rounded. Display only.
 const usdt2 = (value: number) => formatTruncatedAmount(value);
 const displayDate = (value: string) => formatBankDateTime(value, dateLocale());
+// The next-withdrawal moment as one unit (03 §3.6.1): minutes and UTC+7, no-break spaces so date, time and zone never split.
+const resetTime = (value: string) => formatBankDateTime(value, dateLocale(), false).replace(/ /g, "\u00A0");
 const quoteExpired = computed(() => !!quote.value && (parseServerTimestamp(quote.value.expiresAt) ?? 0) <= now.value);
 const quoteLimitsChanged = computed(() => {
   const current = quote.value;
@@ -329,7 +371,8 @@ const canSubmit = computed(() => newWithdrawalAllowed.value && !submitReason.val
   && config.value.unresolvedIntent !== undefined && config.value.unresolvedIntent?.state !== "MULTIPLE"
   && bankBeneficiaryReady(config.value.beneficiary) && hasVerifiedBankIdentity(quote.value));
 const multipleIntents = computed(() => config.value?.unresolvedIntent?.state === "MULTIPLE" ? config.value.unresolvedIntent.intents : []);
-const displayIntents = computed(() => displayConfig.value?.unresolvedIntent?.state === "MULTIPLE" ? displayConfig.value.unresolvedIntent.intents : []);
+const displayIntents = computed(() => !quote.value && !pendingQuoteNo.value && displayConfig.value?.unresolvedIntent?.state === "MULTIPLE"
+  ? displayConfig.value.unresolvedIntent.intents : []);
 const configBlockReason = computed(() => {
   const shown = displayConfig.value;
   if (!shown) return "";
@@ -337,7 +380,7 @@ const configBlockReason = computed(() => {
   if (shown.beneficiary && !bankBeneficiaryReady(shown.beneficiary)) return c.value.accountStatus[bankAccountNotice(shown.beneficiary)];
   if (shown.beneficiary && (!shown.policy || !shown.capacity)) return c.value.capacityUnavailable;
   if (shown.capacity?.withdrawalEnabled === false) return c.value.unavailable;
-  if (shown.capacity?.dailyRemainingCount === 0) return `${c.value.dailyExhausted} ${displayDate(shown.capacity.dailyCountResetAt)}`;
+  if (shown.capacity?.dailyRemainingCount === 0) return format(c.value.dailyExhausted, { time: resetTime(shown.capacity.dailyCountResetAt) });
   if (configRefreshFailed.value && shown.beneficiary) return c.value.capacityUnavailable;
   // Balance reasons need a bound account: unbound, the only action is 添加收款账户.
   if (shown.beneficiary && shown.policy && shown.capacity && shown.capacity.maxWithdrawableUsdt < shown.policy.minAmountUsd) {
@@ -349,13 +392,15 @@ const configBlockReason = computed(() => {
 const submitReason = computed(() => {
   if (!quote.value || quoteExpired.value) return "";
   // Channel, account, limits and daily count come first (PRD); a stale quote is said only when none applies. Both still block.
-  return configBlockReason.value || (quoteLimitsChanged.value ? c.value.quoteLimitsChanged : "");
+  return configBlockReason.value || (multipleIntents.value.length ? c.value.multipleIntents : "")
+    || (quoteLimitsChanged.value ? c.value.quoteLimitsChanged : "");
 });
 // Display only, the one tray line above 确认提现 (03 §3.1 bottom bar). Order: channel, account, limits and count; the quote's
 // unverified routing and a pending USDT withdrawal; a stale quote; the unticked confirmation. The guards stay as they are.
 const submitNote = computed(() => {
   if (!quote.value || quoteExpired.value) return "";
   return configBlockReason.value
+    || (multipleIntents.value.length ? c.value.multipleIntents : "")
     || (!hasVerifiedBankIdentity(quote.value) ? c.value.bankRoutingUnverified : "")
     || (pendingAttempt.value ? c.value.resumeUsdt : "")
     || (quoteLimitsChanged.value ? c.value.quoteLimitsChanged : "")
@@ -447,13 +492,21 @@ function toggleConsent() { if (!busy.value && !quoteExpired.value) accepted.valu
 function goBack() {
   if (navigationLocked.value) return;
   // The quote reference is saved, so leaving is safe; the result is read again on return.
-  if (uncertain.value || (quote.value && configReadInFlight.value)) { navBack("/pages/me/wallet-withdraw-method"); return; }
+  if (uncertain.value || (quote.value && configReadInFlight.value)) {
+    invalidateOriginalQuoteRead();
+    navBack("/pages/me/wallet-withdraw-method");
+    return;
+  }
   if (quote.value) { void abandon(); return; }
   if (!order.value && formStep.value === "amount") { formStep.value = "account"; return; }
   navBack("/pages/me/wallet-withdraw-method");
 }
-function backToWallet() { if (!busy.value) navTo("/pages/me/me"); }
-function openUsdt() { if (!busy.value && remoteSessionReady.value && pendingAttempt.value) navTo("/pages/me/wallet-withdraw"); }
+function backToWallet() { if (!navigationLocked.value) navTo("/pages/me/me"); }
+function openUsdt() {
+  if (navigationLocked.value || !remoteSessionReady.value || !pendingAttempt.value) return;
+  invalidateOriginalQuoteRead();
+  navTo("/pages/me/wallet-withdraw");
+}
 function scope() {
   const id = ++revision, owner = app.accountKey, epoch = app.accountBindingEpoch;
   const { environment, baseUrl } = apiRuntimeConfig;
@@ -468,25 +521,28 @@ function report(err: unknown) {
     orderRouteInvalid.value = (err instanceof Error && err.message === "BANK_ORDER_ROUTE_INVALID")
       || isApiRefusal(err, 404, "BANK_WITHDRAWAL_NOT_FOUND");
   }
-  error.value = c.value.error;
+  operationError.value = c.value.error;
 }
 async function run(action: (current: () => boolean) => Promise<void>, quietRead = false) {
   await orderRead?.catch(() => {}); // Continue the explicit action even when the read failed.
   if (!canReadVisibleBankPage()) return;
   if (busy.value) return;
-  const current = scope(); busy.value = true; silentRead.value = quietRead; error.value = "";
+  const current = scope(); operationBusy.value = true; silentRead.value = quietRead; operationError.value = "";
   try { await action(current); } catch (err) {
     if (current()) {
       if (readingConfig.value) throw err;
       report(err);
     }
   } finally {
-    if (current()) { readingConfig.value = false; configReadInFlight.value = false; busy.value = false; silentRead.value = false; }
+    if (current()) { readingConfig.value = false; configReadInFlight.value = false; operationBusy.value = false; silentRead.value = false; }
   }
 }
-function load() { return loadConfig(false); }
+function load() {
+  if (pendingQuoteNo.value) return readOriginalQuote(pendingQuoteNo.value, { recoverDenied: true, notify: true });
+  return loadConfig(false);
+}
 async function loadConfig(recoverConfig: boolean) {
-  if (orderRouteInvalid.value) return;
+  if (orderRouteInvalid.value || Date.now() < bankPageRetryNotBefore() || (recoverConfig && configReadDenial.value)) return;
   await run(async current => {
     const owner = app.accountKey, epoch = app.accountBindingEpoch;
     const readingReceipt = requestedOrder !== null || !!order.value;
@@ -496,8 +552,8 @@ async function loadConfig(recoverConfig: boolean) {
     const warmRead = !readingReceipt && !pending && config.value !== null;
     readingConfig.value = !readingReceipt && !pending && (warmRead || recoverConfig);
     configReadInFlight.value = true;
-    if (!readingConfig.value) config.value = null;
-    if (!displayedQuote || pending) accepted.value = false;
+    if (!readingConfig.value && !pending) config.value = null;
+    if (!displayedQuote && !pending) accepted.value = false;
     if (readingReceipt) {
       const orderNo = requestedOrder ?? order.value!.withdrawalNo;
       if (!/^WD-[A-Z0-9]+$/.test(orderNo)) throw new Error("BANK_ORDER_ROUTE_INVALID");
@@ -506,36 +562,53 @@ async function loadConfig(recoverConfig: boolean) {
       return;
     }
     if (pending) {
-      uncertain.value = true; pendingQuoteNo.value = pending;
-      const recovered = await api.recover(pending); if (!current()) return;
-      applyRecovery(recovered, pending);
-      if (recovered.state === "COMMITTED" || uncertain.value) return;
+      await readOriginalQuote(pending, { recoverDenied: true });
+      return;
     }
     let loaded: BankConfig;
     try {
       loaded = await api.config();
     } catch (err) {
-      if (current() && warmRead) {
+      if (current()) {
+        if (isReadAuthorizationDenial(err)) {
+          configReadDenial.value = err;
+          configPresentation.value = null;
+          config.value = null;
+        }
         configRefreshFailed.value = true;
-        if (!recoverConfig) return;
+        if (warmRead && !recoverConfig && !configReadDenial.value) return;
       }
       throw err;
     }
     if (!current() || (recoverConfig && readingConfig.value && !canReadVisibleBankPage())) return;
     readingConfig.value = false;
+    configReadDenial.value = null;
     config.value = loaded;
     configPresentation.value = { owner, epoch, value: loaded };
-    if (loaded.unresolvedIntent?.state === "MULTIPLE") { quote.value = null; uncertain.value = true; return; }
-    const intent = loaded.unresolvedIntent?.intents[0];
-    if (displayedQuote && !pending && (!intent || (intent.state === "NOT_SUBMITTED" && intent.quoteNo === displayedQuote.quoteNo))) return;
-    if (intent) {
-      uncertain.value = true; pendingQuoteNo.value = intent.quoteNo;
-      const recovered = await api.recover(intent.quoteNo); if (!current()) return;
-      applyRecovery(recovered, intent.quoteNo);
-    } else if (loaded.unresolvedIntent === null) {
-      quote.value = null; uncertain.value = false;
-    }
+    const nextQuoteNo = selectConfiguredIntent(loaded, displayedQuote);
+    if (nextQuoteNo) await readOriginalQuote(nextQuoteNo, { recoverDenied: true });
   }, order.value !== null || config.value !== null);
+}
+
+function selectConfiguredIntent(loaded: BankConfig, displayedQuote: BankQuote | null = null): string | null {
+  const unresolved = loaded.unresolvedIntent;
+  if (unresolved?.state === "MULTIPLE") {
+    quote.value = null;
+    uncertain.value = true;
+    return null;
+  }
+  const intent = unresolved?.intents[0];
+  if (displayedQuote && (!intent || (intent.state === "NOT_SUBMITTED" && intent.quoteNo === displayedQuote.quoteNo))) return null;
+  if (intent) {
+    uncertain.value = true;
+    pendingQuoteNo.value = intent.quoteNo;
+    return intent.quoteNo;
+  }
+  if (unresolved === null) {
+    quote.value = null;
+    uncertain.value = false;
+  }
+  return null;
 }
 
 function canReadVisibleBankPage(): boolean {
@@ -548,50 +621,31 @@ function canPollOrder(): boolean {
 }
 
 function canRecoverQuote(): boolean {
-  return canReadVisibleBankPage() && uncertain.value && !order.value && !!pendingQuoteNo.value && !multipleIntents.value.length;
+  return canReadVisibleBankPage() && uncertain.value && !order.value && !!pendingQuoteNo.value;
 }
 const readingOrder = ref(false);
 let orderRead: Promise<void> | null = null;
 let orderReadGeneration = 0;
 function pollOrder(): Promise<void> {
   if (orderRead) return orderRead;
-  const snapshot = order.value, quoteNo = pendingQuoteNo.value;
+  const snapshot = order.value;
   const session = sessionVault.read();
-  if ((!canPollOrder() && !canRecoverQuote()) || busy.value
+  if (!snapshot || !canPollOrder() || busy.value
       || !session?.accessToken || app.accountKey !== `user:${session.user.userId}`) return Promise.resolve();
   const readRevision = revision;
   const generation = orderReadGeneration;
   const owner = app.accountKey, epoch = app.accountBindingEpoch;
   const { environment, baseUrl } = apiRuntimeConfig;
-  const current = () => generation === orderReadGeneration && (canPollOrder() || canRecoverQuote())
-    && order.value === snapshot && pendingQuoteNo.value === quoteNo
+  const current = () => generation === orderReadGeneration && canPollOrder() && order.value === snapshot
     && revision === readRevision && app.accountKey === owner && app.accountBindingEpoch === epoch
     && apiRuntimeConfig.environment === environment && apiRuntimeConfig.baseUrl === baseUrl;
   readingOrder.value = true;
   const read = Promise.resolve().then(async () => {
     if (!current()) return;
-    if (snapshot) {
-      const loaded = await api.get(snapshot.withdrawalNo);
-      if (!current()) return;
-      order.value = loaded;
-      if (terminal.value) toast.success(statusLabel.value);
-    } else if (quoteNo) {
-      const recovered = await api.recover(quoteNo);
-      if (!current()) return;
-      const refreshCapacity = recovered.state === "NOT_SUBMITTED" && capacityRefusalQuoteNo === quoteNo;
-      if (recovered.state !== "COMMITTED" && (!config.value || refreshCapacity)) {
-        const loaded = await api.config();
-        if (!current()) return;
-        config.value = loaded; configPresentation.value = { owner, epoch, value: loaded };
-      }
-      capacityRefusalQuoteNo = null;
-      const switched = applyRecovery(recovered, quoteNo); error.value = "";
-      if (!switched && !(recovered.state === "NOT_SUBMITTED" && configBlockReason.value)) {
-        const title = recovered.state === "COMMITTED" ? c.value[bankOrderOutcome(recovered)]
-          : recovered.state === "NOT_SUBMITTED" ? c.value.confirmTitle : c.value.intentClosed;
-        toast.info(title, recovered.state === "NOT_SUBMITTED" ? c.value.confirmHint : undefined);
-      }
-    }
+    const loaded = await api.get(snapshot.withdrawalNo);
+    if (!current()) return;
+    order.value = loaded;
+    if (terminal.value) toast.success(statusLabel.value);
   }).finally(() => {
     if (orderRead === read) { orderRead = null; readingOrder.value = false; }
   });
@@ -600,22 +654,139 @@ function pollOrder(): Promise<void> {
 }
 
 useAutoRecovery({
-  failed: () => (canPollOrder() || canRecoverQuote()) && !busy.value && !readingOrder.value,
+  failed: () => canPollOrder() && !busy.value && !readingOrder.value,
   retry: pollOrder,
   repeatMs: 15_000,
 });
+
+let originalQuoteRead: Promise<boolean> | null = null;
+let originalQuoteReadGeneration = 0;
+function invalidateOriginalQuoteRead() {
+  originalQuoteReadGeneration++;
+  originalQuoteRead = null;
+  openingOriginalQuote.value = false;
+}
+
+function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = false, notify = false } = {}): Promise<boolean> {
+  if (!canReadVisibleBankPage() || (pendingQuoteNo.value && pendingQuoteNo.value !== quoteNo)) return Promise.resolve(false);
+  if (originalQuoteRead) return originalQuoteRead;
+  pendingQuoteNo.value = quoteNo;
+  uncertain.value = true;
+  if ((quoteReadDenial.value && !recoverDenied) || Date.now() < api.quoteRetryNotBefore(quoteNo)) {
+    if (!quoteReadDenial.value) quoteReadFailed.value = true;
+    return Promise.resolve(false);
+  }
+
+  const generation = originalQuoteReadGeneration, readRevision = revision;
+  const owner = app.accountKey, epoch = app.accountBindingEpoch;
+  const { environment, baseUrl } = apiRuntimeConfig;
+  const current = () => generation === originalQuoteReadGeneration && revision === readRevision
+    && canRecoverQuote() && pendingQuoteNo.value === quoteNo
+    && app.accountKey === owner && app.accountBindingEpoch === epoch
+    && apiRuntimeConfig.environment === environment && apiRuntimeConfig.baseUrl === baseUrl;
+  openingOriginalQuote.value = opening;
+  const read = Promise.resolve().then(async () => {
+    if (!current()) return false;
+    let recovered: BankRecovery;
+    try {
+      recovered = await api.recover(quoteNo);
+    } catch (cause) {
+      if (!current()) return true;
+      if (cause instanceof ApiError && !cause.sessionEndedReason && isReadAuthorizationDenial(cause)) {
+        quote.value = null;
+        rulesMode.value = null;
+        quoteReadDenial.value = cause;
+      } else if (!quoteReadDenial.value) {
+        quoteReadFailed.value = true;
+        if (!isTransientReadFailure(cause)) operationError.value = c.value.error;
+      }
+      return true;
+    }
+    if (!current()) return true;
+    quoteReadDenial.value = null;
+    quoteReadFailed.value = false;
+    operationError.value = "";
+    const closed = recovered.state === "ABANDONED" || recovered.state === "EXPIRED";
+    const refreshCapacity = recovered.state === "NOT_SUBMITTED" && capacityRefusalQuoteNo === quoteNo;
+    let loaded: BankConfig | undefined;
+    if (recovered.state !== "COMMITTED" && (!config.value || closed || refreshCapacity)) {
+      try {
+        loaded = await api.config();
+        if (!current()) return true;
+        config.value = loaded;
+        configPresentation.value = { owner, epoch, value: loaded };
+      } catch (cause) {
+        if (current()) {
+          if (config.value) configRefreshFailed.value = true;
+          operationError.value = c.value.error;
+        }
+        return true;
+      }
+    }
+    capacityRefusalQuoteNo = null;
+    const switched = applyRecovery(recovered, quoteNo);
+    if (closed && loaded && !switched) selectConfiguredIntent(loaded);
+    if (notify && !switched && !(recovered.state === "NOT_SUBMITTED" && configBlockReason.value)) {
+      const title = recovered.state === "COMMITTED" ? c.value[bankOrderOutcome(recovered)]
+        : recovered.state === "NOT_SUBMITTED" ? c.value.confirmTitle : c.value.intentClosed;
+      toast.info(title, recovered.state === "NOT_SUBMITTED" ? c.value.confirmHint : undefined);
+    }
+    return true;
+  }).finally(() => {
+    if (originalQuoteRead === read) {
+      originalQuoteRead = null;
+      openingOriginalQuote.value = false;
+    }
+  });
+  originalQuoteRead = read;
+  return read;
+}
+
+const retryOriginalQuote = (recoverDenied = false) => pendingQuoteNo.value
+  ? readOriginalQuote(pendingQuoteNo.value, { notify: true, recoverDenied }) : Promise.resolve(false);
+useAutoRecovery({
+  active: () => canReadVisibleBankPage() && !busy.value,
+  failed: () => canRecoverQuote() && !quoteReadDenial.value,
+  retry: () => retryOriginalQuote(),
+  retryNotBefore: () => pendingQuoteNo.value ? api.quoteRetryNotBefore(pendingQuoteNo.value) : 0,
+  repeatMs: 15_000,
+  eventRead: true,
+  quiet: () => !quoteReadFailed.value,
+});
+watch([canReadVisibleBankPage, quoteReadDenial], ([active, denied], _previous, onCleanup) => {
+  if (!active || !denied) return;
+  onCleanup(registerPageRecovery({
+    failed: () => !!quoteReadDenial.value,
+    pending: () => originalQuoteRead !== null,
+    retry: () => retryOriginalQuote(true),
+    quiet: () => false,
+  }));
+});
 // Re-read missing limits and failed refreshes through the same recovery owner (03 §3.5.2).
 const limitsMissing = computed(() => !!config.value?.enabled && !!config.value.beneficiary && (!config.value.policy || !config.value.capacity));
-const canRereadConfig = () => !order.value && !uncertain.value && (configRefreshFailed.value || limitsMissing.value);
+const canRereadConfig = () => !configReadDenial.value && !order.value && !uncertain.value && (configRefreshFailed.value || limitsMissing.value);
 const canRereadOrderLink = () => requestedOrder !== null && !order.value && !!error.value && !orderRouteInvalid.value;
+function bankPageRetryNotBefore(): number {
+  const orderNo = requestedOrder ?? order.value?.withdrawalNo;
+  return orderNo ? api.orderRetryNotBefore(orderNo) : api.configRetryNotBefore();
+}
 useAutoRecovery({
   failed: () => canReadVisibleBankPage() && !busy.value && (canRereadConfig() || canRereadOrderLink()),
   retry: () => loadConfig(true),
+  retryNotBefore: bankPageRetryNotBefore,
   repeatMs: 30_000,
 });
 
-watch([visible, foregroundReadAllowed, remoteSessionReady, () => auth.isAuthenticated], ([isVisible, allowed, sessionReady, authenticated], [wasVisible]) => {
+watch([visible, foregroundReadAllowed, remoteSessionReady, () => auth.isAuthenticated], ([isVisible, allowed, sessionReady, authenticated], [wasVisible, wasAllowed]) => {
   if (!isVisible || !allowed || !sessionReady || !authenticated) return;
+  if (quoteReadDenial.value && (!wasVisible || !wasAllowed) && !busy.value) {
+    void retryOriginalQuote(true);
+    return;
+  }
+  if (configReadDenial.value && (!wasVisible || !wasAllowed) && !busy.value) {
+    void load();
+    return;
+  }
   // Orders and unknown results have one read owner; load() would reset consent.
   if (order.value || uncertain.value || canRereadConfig() || canRereadOrderLink()) return;
   if (!wasVisible || (!config.value && !quote.value)) void load();
@@ -626,7 +797,7 @@ function applyRecovery(recovered: BankRecovery, quoteNo: string) {
   if (recovered.state !== "NOT_SUBMITTED" && uni.getStorageSync(pendingKey()) === quoteNo) uni.removeStorageSync(pendingKey());
   if (recovered.state === "COMMITTED") { order.value = recovered; quote.value = null; }
   else if (recovered.state === "NOT_SUBMITTED") quote.value = recovered.quote;
-  else { quote.value = null; if (config.value) config.value.unresolvedIntent = undefined; }
+  else quote.value = null;
   uncertain.value = false; pendingQuoteNo.value = null;
   const pending = readPendingQuoteNo();
   if (pending && pending !== quoteNo) {
@@ -644,13 +815,8 @@ function applyRecovery(recovered: BankRecovery, quoteNo: string) {
   return false;
 }
 async function openIntent(intent: BankIntent) {
-  await run(async current => {
-    uncertain.value = true; pendingQuoteNo.value = intent.quoteNo;
-    if (config.value) config.value.unresolvedIntent = { state: intent.state, intents: [intent],
-      quoteNo: intent.quoteNo, withdrawalNo: intent.withdrawalNo };
-    const recovered = await api.recover(intent.quoteNo); if (!current()) return;
-    applyRecovery(recovered, intent.quoteNo);
-  });
+  if (busy.value) return;
+  await readOriginalQuote(intent.quoteNo, { opening: true, recoverDenied: true });
 }
 function manageBank() { if (!navigationLocked.value && !quote.value && !uncertain.value && !multipleIntents.value.length) navTo("/pages/me/wallet-cards-new?returnTo=%2Fpages%2Fme%2Fwallet-withdraw-bank"); }
 async function getQuote() {
@@ -658,7 +824,7 @@ async function getQuote() {
   if (!canContinue.value || amountProblem.value || uncertain.value || quote.value) return;
   await run(async current => {
     refreshPendingAttempt();
-    if (!newWithdrawalAllowed.value) return;
+    if (!canContinue.value || amountProblem.value || uncertain.value || quote.value) return;
     const value = await api.quote(amount.value.trim().replace(",", "."));
     if (current()) { quote.value = value; accepted.value = false; }
   });
@@ -666,20 +832,19 @@ async function getQuote() {
 async function submit() {
   refreshPendingAttempt();
   if (!canSubmit.value || uncertain.value) return;
+  const stored = readPendingQuoteNo();
+  if (stored && stored !== quote.value?.quoteNo) {
+    await readOriginalQuote(stored, { opening: true, recoverDenied: true });
+    return;
+  }
   await run(async current => {
     refreshPendingAttempt();
     if (!canSubmit.value) return;
     const no = quote.value!.quoteNo;
     const pending = readPendingQuoteNo();
     if (pending && pending !== no) {
-      config.value = null; configPresentation.value = null; amount.value = ""; formStep.value = "account";
-      quote.value = null; accepted.value = false; uncertain.value = true; pendingQuoteNo.value = pending;
-      const recovered = await api.recover(pending); if (!current()) return;
-      if (recovered.state !== "COMMITTED") {
-        const loaded = await api.config(); if (!current()) return;
-        config.value = loaded; configPresentation.value = { owner: app.accountKey, epoch: app.accountBindingEpoch, value: loaded };
-      }
-      applyRecovery(recovered, pending);
+      configReadInFlight.value = true;
+      await readOriginalQuote(pending, { opening: true, recoverDenied: true });
       return;
     }
     uni.setStorageSync(pendingKey(), no); // Recovery reference only; never persist bank details, OTPs or balances.
@@ -696,15 +861,27 @@ async function submit() {
         accepted.value = false; uncertain.value = false; pendingQuoteNo.value = null;
         return;
       }
-      if (!isApiRefusal(cause, 409, "WITHDRAWAL_BALANCE_LIMIT_EXCEEDED",
-        "WITHDRAWAL_RELEASE_BUCKET_INSUFFICIENT", "WITHDRAWAL_DAILY_LIMIT_EXCEEDED")) throw cause;
-      capacityRefusalQuoteNo = no;
+      if (isApiRefusal(cause, 409, "WITHDRAWAL_BALANCE_LIMIT_EXCEEDED",
+        "WITHDRAWAL_RELEASE_BUCKET_INSUFFICIENT", "WITHDRAWAL_DAILY_LIMIT_EXCEEDED")) {
+        capacityRefusalQuoteNo = no;
+        return;
+      }
+      // A definitive refusal still goes to run's error handler. An unknown result waits for the original quote.
+      const refused = isApiRefusal(cause, 409,
+        "BANK_QUOTE_ABANDONED", "BANK_QUOTE_EXPIRED", "BANK_WITHDRAWAL_UNRESOLVED_INTENT",
+        "BANK_ROUTING_IDENTITY_UNVERIFIED", "BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE",
+        "BANK_BENEFICIARY_REQUIRED", "BANK_BENEFICIARY_CHANGED", "BANK_ORDER_LINK_CONFLICT",
+        "WITHDRAWAL_KILL_SWITCH_DISABLED", "WITHDRAWAL_POLICY_VERSION_CONFLICT",
+        "WITHDRAWAL_WALLET_UNAVAILABLE", "WITHDRAWAL_WALLET_CONFLICT")
+        || isApiRefusal(cause, 503, "BANK_WITHDRAWAL_PROFILE_FORBIDDEN");
+      if (refused || !isAmbiguousOutcome(cause)) throw cause;
     }
   });
 }
 async function abandon() {
   if (!quote.value || busy.value || uncertain.value) return;
   await run(async current => {
+    if (!quote.value || uncertain.value) return;
     const no = quote.value!.quoteNo;
     uncertain.value = true; pendingQuoteNo.value = no;
     const recovered = await api.abandon(no); if (!current()) return;
@@ -714,6 +891,7 @@ async function abandon() {
       const owner = app.accountKey, epoch = app.accountBindingEpoch;
       const loaded = await api.config(); if (current()) {
         config.value = loaded; configPresentation.value = { owner, epoch, value: loaded };
+        selectConfiguredIntent(loaded);
       }
     }
   });
@@ -740,9 +918,11 @@ function startNew() {
   order.value = null; quote.value = null; requestedOrder = null; amount.value = ""; formStep.value = "account"; accepted.value = false; void load();
 }
 function clearScope() {
+  invalidateOriginalQuoteRead();
+  quoteReadDenial.value = null; quoteReadFailed.value = false;
   pendingQuoteNo.value = null; refusedQuoteNo.value = null; capacityRefusalQuoteNo = null; orderReadGeneration++;
   orderRouteInvalid.value = false;
-  revision++; configPresentation.value = null; config.value = null; quote.value = null; order.value = null; busy.value = false; silentRead.value = false; readingConfig.value = false; configReadInFlight.value = false; error.value = ""; uncertain.value = false;
+  revision++; configReadDenial.value = null; configPresentation.value = null; config.value = null; quote.value = null; order.value = null; operationBusy.value = false; silentRead.value = false; readingConfig.value = false; configReadInFlight.value = false; operationError.value = ""; uncertain.value = false;
   amount.value = ""; formStep.value = "account"; accepted.value = false; lastCapacityResetRead = "";
 }
 function invalidate() {
@@ -766,13 +946,12 @@ onShow(() => {
   refreshPendingAttempt();
   visible.value = true; now.value = Date.now(); stopTimer(); timer = setInterval(() => { now.value = Date.now(); }, 1000);
 });
-onHide(() => { visible.value = false; orderReadGeneration++; stopTimer(); });
-onUnload(() => { alive = false; visible.value = false; stopTimer(); revision++; });
+onHide(() => { visible.value = false; orderReadGeneration++; invalidateOriginalQuoteRead(); stopTimer(); });
+onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRead(); stopTimer(); revision++; });
 </script>
 
 <style scoped>
 .bank-withdraw { padding: 0 16px 40px; color: var(--v5-ink); font-family: var(--font-v5); }
-.screen-title { display: block; font-size: 26px; line-height: 1.3; font-weight: 600; letter-spacing: -.5px; overflow-wrap: break-word; }
 .muted { display: block; color: var(--v5-ink-3); font-size: 12px; line-height: 1.6; overflow-wrap: break-word; }
 .loading { margin-bottom: 12px; }
 .account-card, .amount-card { border-radius: 16px; background: var(--v5-surface-2); padding: 18px; margin: 20px 0; }
@@ -787,7 +966,20 @@ onUnload(() => { alive = false; visible.value = false; stopTimer(); revision++; 
 .notice.danger::before { background: var(--v5-danger); }
 @media (forced-colors: active) { .notice::before { forced-color-adjust: none; background: CanvasText; } }
 .danger { color: var(--v5-danger); }
-.warn { color: var(--v5-warning); }
+/* Denied read while the original quote is held (R4′): warning icon, the result in main ink 500, then what it means for the
+   original and when it is checked again in secondary ink; one group, 4px between lines (01 §1.1.1, 01.3, design-rules). */
+.held { display: flex; align-items: flex-start; gap: 8px; margin: 20px 0 0; padding: 0 4px; }
+.held:focus { outline: none; }
+.held__icon { flex: none; margin-top: 2px; color: var(--v5-warning-ink); }
+.held__copy { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.held__title { color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.held__desc { color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+/* 联系客服 under the result's text column (4 inset + 16 icon + 8 gap), 8px below it as a related element (01.3); the shared
+   text link (03 §3.9: 13/18, 500, secondary ink, chevron) keeps its 44px target. */
+.bank-withdraw .held__link { display: flex; width: max-content; margin: 8px 0 20px 28px; }
+/* The expired countdown is a status: warning ink, not the accent (01 §1.1.1 rules 4 and 7: 4.5:1 in light). Compound,
+   so it outranks the countdown's own ink further down. */
+.cdw__s.warn { color: var(--v5-warning-ink); }
 /* In-page buttons are the shared NxButton (03 §3.1); the page sets only layout. Full-width: the USDT entry and the intent
    rows (neutral glass L). Text buttons sit centred on their label
    line with the shared 44px hit layer: 重新加载 in brand; 重新填写金额 and 返回收款账户 give up or step back, so they take
@@ -798,8 +990,8 @@ onUnload(() => { alive = false; visible.value = false; stopTimer(); revision++; 
 .bank-withdraw .page-text-action { display: flex; width: max-content; margin: 21px auto 13px; }
 /* Margins collapse, so a second text button right below takes 34: the two 44px hit layers keep 8 between them. */
 .bank-withdraw .page-text-action + .page-text-action { margin-top: 34px; }
-[aria-disabled="true"]:not(.nx-button) { opacity: .4; cursor: default; }
-.consent:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
+/* NxCheckbox locks at its own 50% (03 §3.3). */
+[aria-disabled="true"]:not(.nx-button, .nx-checkbox) { opacity: .4; cursor: default; }
 .amount-input { display: flex; align-items: center; gap: 8px; border: 1px solid var(--v5-border-strong); border-radius: 12px; padding: 8px 12px; }
 .amount-input input { flex: 1; min-width: 0; font-size: 26px; height: 44px; color: var(--v5-ink); }
 .limits { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--v5-ink-3); margin-top: 12px; line-height: 1.5; }
@@ -824,9 +1016,7 @@ onUnload(() => { alive = false; visible.value = false; stopTimer(); revision++; 
 .result-head { margin: var(--v5-space-2) 0 var(--v5-space-1); }
 .intent-code { max-width: 100%; color: inherit; }
 /* Confirmation row: 10.1 辅助说明 role in secondary ink; 44px target (01.3). */
-.consent { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; margin: 16px 4px 0; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); cursor: pointer; }
-.checkbox { width: 20px; height: 20px; flex-shrink: 0; border: 1px solid var(--v5-border-strong); border-radius: 4px; display: flex; align-items: center; justify-content: center; }
-.checkbox.checked { background: var(--v5-brand); color: var(--v5-on-brand); border-color: var(--v5-brand); }
+.consent { margin: 16px 4px 0; }
 /* P-45 bank withdrawal: physical bank card, compact account row, amount on glass, quote ticket, fixed actions. */
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* Field names in the 10.1 辅助数值 role. */
@@ -892,10 +1082,13 @@ onUnload(() => { alive = false; visible.value = false; stopTimer(); revision++; 
 .cdw > svg { transform: rotate(-90deg); }
 .cdw__trk { fill: none; stroke: color-mix(in srgb, var(--v5-ink) 12%, transparent); stroke-width: 3; }
 .cdw__val { fill: none; stroke: var(--v5-brand); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 63; transition: stroke-dashoffset 1s linear; }
-.cdw__s { color: var(--v5-ink); font: 500 13px/18px var(--font-metric); }
+/* A live figure: the 行内数值 role in mono (01.2, 10.1). */
+.cdw__s { color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); }
 .ticket__rows { padding: 0 16px 12px; }
 .qrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
-.qrow__v { color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); font-variant-numeric: tabular-nums; }
+/* Fee, net and rate are plain list figures (01.2): the interface face's tabular digits in the list-subtitle role, main ink,
+   as the result rows below show the same fee and net. */
+.qrow__v { color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
 .tear { position: relative; height: 0; margin: 0 18px; border-top: 1.5px dashed var(--v5-border-strong); }
 .tear::before, .tear::after { content: ""; position: absolute; top: -11px; width: 20px; height: 20px; border-radius: 50%; background: var(--v5-bg); }
 .tear::before { left: -28px; } .tear::after { right: -28px; }
@@ -909,14 +1102,15 @@ onUnload(() => { alive = false; visible.value = false; stopTimer(); revision++; 
 .ticket__net .hint { margin-top: 6px; }
 .acct__change { position: relative; flex: none; display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: var(--v5-radius-full); color: var(--v5-ink); font: 500 13px/18px var(--font-v5); cursor: pointer; }
 .acct__change::after { content: ""; position: absolute; inset: -6px -2px; }
-.consent .checkbox { width: 22px; height: 22px; border-radius: 7px; font-size: 13px; }
 /* Confirm: this withdrawal's rows above the rules, the recessed detail list of the USDT submit confirm. */
 /* An info block inside the dialog (01.3): surface-2, 12px corners, no shadow. */
 .cfm-rows { padding: 4px 14px; border-radius: 12px; background: var(--v5-surface-2); }
 .cfm-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 40px; padding: 8px 0; box-sizing: border-box; }
 .cfm-row + .cfm-row { border-top: 1px solid var(--v5-border); }
 .cfm-k { min-width: 0; overflow-wrap: break-word; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
-.cfm-v { flex: none; white-space: nowrap; color: var(--v5-ink); font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); font-variant-numeric: tabular-nums; }
+/* Plain amounts in the list-subtitle role and interface face (01.2), as .qrow__v; the masked account stays a code in mono. */
+.cfm-v { flex: none; white-space: nowrap; color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
+.cfm-v--code { font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); }
 .cfm-row--amount .cfm-v { color: var(--v5-ink); font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); }
 /* 01.2 amount anatomy, as on the ticket: under 30px the unit takes the 辅助数值 role, the currency symbol max(12px, .55em) 500; both secondary ink. */
 .cfm-u { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }

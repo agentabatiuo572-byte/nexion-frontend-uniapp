@@ -38,15 +38,17 @@
             </view>
             <svg class="topup-chan__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
-          <view class="topup-chan__c" role="link" tabindex="0" @click="openUsdt" @keydown.enter.prevent="openUsdt">
+          <view class="topup-chan__c" role="link" :tabindex="usdtDeniedText ? -1 : 0" :aria-disabled="usdtDeniedText ? 'true' : undefined" :aria-describedby="usdtDeniedText ? 'topup-usdt-denied' : undefined" @click="openUsdt" @keydown.enter.prevent="openUsdt">
             <view class="topup-chan__ic"><UsdtCoin /></view>
             <view class="topup-chan__body">
               <text class="topup-chan__t">{{ t.topupChrome.segUsdt }}</text>
               <text class="topup-chan__d">{{ t.topupFlow.usdtDesc }}</text>
               <!-- Every network closed (policy read, none open): one neutral 「暂未开放」; the card still opens the network page, which offers the way on. -->
-              <view class="topup-chan__tags"><NxTag v-for="network in usdtTags" :key="network" :label="network" /><NxTag v-if="!usdtTags.length" tone="unavailable" :label="t.topupFlow.usdtUnavailable" /></view>
+              <!-- A refused policy read (R4) is not "暂未开放": the result in the tag's place; the card no longer opens anything. -->
+              <text v-if="usdtDeniedText" id="topup-usdt-denied" class="topup-chan__why" role="status">{{ usdtDeniedText }}</text>
+              <view v-else class="topup-chan__tags"><NxTag v-for="network in usdtTags" :key="network" :label="network" /><NxTag v-if="!usdtTags.length" tone="unavailable" :label="t.topupFlow.usdtUnavailable" /></view>
             </view>
-            <svg class="topup-chan__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+            <svg v-if="!usdtDeniedText" class="topup-chan__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
         </view>
         <TopupRecentDeposits />
@@ -58,19 +60,18 @@
     <template #pageFixed>
       <!-- One primary per state; a disabled one carries its reason above it (03 §3.1, 04.0). -->
       <view v-if="orderBar" class="topup-sticky nx-glass-bar" :class="{ 'topup-sticky--note': orderBar.note }">
-        <text v-if="orderBar.note" class="nx-tray-note">{{ orderBar.note }}</text>
-        <NxButton class="topup-sticky__btn" variant="primary" :label="orderBar.label" :disabled="!orderBar.enabled" @click="orderBar.run()" />
+        <text v-if="orderBar.note" id="topup-order-note" class="nx-tray-note" role="status">{{ orderBar.note }}</text>
+        <NxButton class="topup-sticky__btn" variant="primary" :label="orderBar.label" :disabled="!orderBar.enabled" :aria-describedby="orderBar.note ? 'topup-order-note' : undefined" @click="orderBar.run()" />
       </view>
       <view v-else-if="orderFunded || trialFunded || purchaseFunded" class="topup-sticky nx-glass-bar"><NxButton class="topup-sticky__btn" variant="primary" :label="payCopy.backToPay" :busy="returningToTrial" @click="backToOrder" /></view>
       <view v-else-if="bankAction" class="topup-sticky nx-glass-bar" :class="{ 'topup-sticky--note': bankAction.note }">
         <text v-if="bankAction.note" id="topup-bank-note" class="nx-tray-note" role="status">{{ bankAction.note }}</text>
         <NxButton v-if="bankSecondary" :class="['topup-sticky__btn', bankSecondary.className]" variant="secondary" :label="bankSecondary.label" @click="bankSecondary.run()" />
         <!-- A grey action's screen-reader description is its reason above it, then the pane's result when it names one (03 §3.1). -->
-        <NxButton :class="['topup-sticky__btn', bankAction.className]" variant="primary" :label="bankAction.label" :disabled="!bankAction.enabled"
+        <NxButton :class="['topup-sticky__btn', bankAction.className]" variant="primary" :label="bankAction.label" :disabled="!bankAction.enabled" :busy="bankAction.busy"
           :aria-describedby="bankAction.enabled ? undefined : [bankAction.note ? 'topup-bank-note' : '', bankAction.describedBy ?? ''].filter(Boolean).join(' ') || undefined"
           @click="bankAction.run()">
           <view class="topup-sticky__label">
-            <view v-if="bankAction.busy" class="topup-sticky__spin" />
             <text>{{ bankAction.label }}</text>
             <svg v-if="bankAction.external" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9" /></svg>
           </view>
@@ -81,6 +82,7 @@
 </template>
 
 <script setup lang="ts">
+import { useOrders } from "@/store/orders";
 import { ref, computed, watch, nextTick } from "vue";
 import { onBackPress, onHide, onLoad, onReady, onShow, onUnload } from "@dcloudio/uni-app";
 import { takeNavigationParameters, navTo, navBack } from "@/lib/route";
@@ -100,18 +102,19 @@ import { useTopupReturn } from "@/composables/use-topup-return";
 import DepositBankPane from "@/components/me/deposit-bank-pane.vue";
 import OrderUsdtTopup from "@/components/me/order-usdt-topup.vue";
 import { useT } from "@/i18n/use-t";
-import { cregisDepositApi, remoteApiEnabled } from "@/api/runtime";
+import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { remoteApiEnabled } from "@/api/runtime";
 import { useDeposits } from "@/store/deposits";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
 import { takePendingTopupChannel, takeTopupEntry, topupContextQuery, withTopupContext } from "@/lib/topup-context";
-import { readAddressConsent } from "@/lib/usdt-address-access";
+import { readAddressConsent, readDepositPolicy, useDepositPolicyRecovery } from "@/lib/usdt-address-access";
 import { clearVietQrHostedReturn, readVietQrHostedReturn, recordVietQrHostedReturn } from "@/lib/vietqr-hosted-return";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { findResumablePaymentIntent } from "@/lib/hosted-payment";
 import { orderTopupNetwork, type OrderTopupIntent, type OrderTopupNetwork } from "@/api/purchase-payment-api";
-import { replaceWithOrder, usePurchasePayment } from "@/store/purchase-payment";
+import { replaceWithOrder, usePurchasePayment, type OrderTopupPaymentAccess } from "@/store/purchase-payment";
 import { useDialogBackHeld } from "@/composables/use-dialog-a11y";
-import { USDT_DEPOSIT_NETWORKS, usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
+import { USDT_DEPOSIT_NETWORKS } from "@/lib/usdt-deposit-display";
 
 // ── Home or bank mode (the bank channel stays on this page so its bottom-bar actions keep working) ──
 const bankMode = ref(false);
@@ -151,15 +154,18 @@ onUnload(() => { topupVisible.value = false; });
 const orderPane = ref<InstanceType<typeof OrderUsdtTopup> | null>(null);
 const orderBar = computed(() => orderNet.value ? orderPane.value?.barAction ?? null : null);
 let navigatingOrder = false;
+const orders = useOrders();
 function orderHref() { return `/pages/store/order-detail?id=${encodeURIComponent(orderNet.value!.orderNo)}`; }
 async function payOrder() {
   if (!orderNet.value || navigatingOrder) return;
+  if (orders.remoteListDenied) { returnToOrder(); return; }
   navigatingOrder = true;
   try { await navTo(`${orderHref()}&pay=1&topupNetwork=${orderNet.value.network}`); }
   finally { navigatingOrder = false; }
 }
-function openIntent(intent: OrderTopupIntent) {
-  if (orderNet.value) usePurchasePayment().openOrderTopupIntent(orderNet.value.orderNo, orderNet.value.name, intent);
+function openIntent(intent: OrderTopupIntent, access: OrderTopupPaymentAccess) {
+  if (orderNet.value && orders.remoteListDenied) { returnToOrder(); return; }
+  if (orderNet.value) usePurchasePayment().openOrderTopupIntent(orderNet.value.orderNo, orderNet.value.name, intent, access, orderNet.value.network);
 }
 function openOrder() { if (orderNet.value) void navTo(orderHref()); }
 function returnToOrder() { if (orderNet.value) void replaceWithOrder(orderHref()); }
@@ -170,7 +176,7 @@ const topupReturn = useTopupReturn();
 const { sessionReady, trialTopupId, orderFunded, trialFunded, purchaseFunded, returningToTrial, backToOrder } = topupReturn;
 // #ifdef APP-PLUS
 onUnload(() => {
-  if (!topupReturn.forwarding()) clearTrialTopup(app.accountKey, trialTopupId.value);
+  if (!topupReturn.forwarding() && !topupReturn.trialFundingDenied.value) clearTrialTopup(app.accountKey, trialTopupId.value);
 });
 // #endif
 function openBank() {
@@ -184,7 +190,7 @@ function leaveBank() {
   bankFromHome.value = false;
 }
 // The USDT pages carry the purchase / order / trial context, so their way back to this page or the bank channel keeps it.
-function openUsdt() { void navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value)); }
+function openUsdt() { if (depositPolicy.value.access.status === "denied") return; void navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value)); }
 const homeContext = ref("");
 let usdtOnReady = false;
 onReady(() => { if (usdtOnReady && !orderNet.value && !originalIntentNo.value) openUsdt(); });
@@ -201,10 +207,12 @@ async function forwardEntry() {
   if (!live()) return;
   const networkPage = () => navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value, `network=${network}`));
   if (!readAddressConsent(account)[network]) { void networkPage(); return; }
-  let open: boolean;
-  try { open = (await cregisDepositApi.policy()).some(row => row.enabled && usdtDepositNetwork(row.network) === network); }
-  catch { if (live()) void networkPage(); return; }
-  if (open && live()) void navTo(withTopupContext("/pages/me/usdt-address", homeContext.value, `network=${network}`));
+  const read = await readDepositPolicy();
+  if (!read) {
+    if (live() && depositPolicy.value.access.status !== "denied") void networkPage();
+    return;
+  }
+  if (live() && depositPolicy.value.rows.some(row => row.enabled && row.network === network)) void navTo(withTopupContext("/pages/me/usdt-address", homeContext.value, `network=${network}`));
 }
 onReady(() => { void forwardEntry(); });
 // A USDT sub-page's 改用银行卡支付 comes back here and opens the bank channel.
@@ -286,21 +294,20 @@ function resumeBankOrder() {
 watch([bankOrdersRead, bankOrderInProgress], resumeBankOrder);
 onReady(resumeBankOrder);
 
-// The USDT card's network tags (read-only policy): the open networks; until read, or when the read fails, the fixed list.
-const usdtTags = ref<UsdtDepositNetwork[]>(USDT_DEPOSIT_NETWORKS);
-async function loadUsdtTags(): Promise<void> {
-  if (!sessionReady.value || orderNet.value || !remoteApiEnabled) return;
-  const account = app.accountKey;
-  try {
-    const rows = await cregisDepositApi.policy();
-    if (account !== app.accountKey) return;
-    usdtTags.value = USDT_DEPOSIT_NETWORKS.filter(network => rows.some(row => row.enabled && usdtDepositNetwork(row.network) === network));
-  } catch {
-    // The fixed list stays; the network page has its own read and recovery.
-  }
-}
-watch([sessionReady, () => app.accountKey], ([ready]) => { usdtTags.value = USDT_DEPOSIT_NETWORKS; if (ready) void loadUsdtTags(); });
-onShow(() => { void loadUsdtTags(); });
+const policyActive = () => sessionReady.value && topupVisible.value && !orderNet.value && !bankMode.value && remoteApiEnabled;
+const depositPolicy = useDepositPolicyRecovery(policyActive);
+const usdtDeniedText = computed(() => {
+  const access = depositPolicy.value.access;
+  if (access.status !== "denied") return "";
+  return geoPolicyErrorKind(access.cause) === "unavailable" ? t.value.topupChrome.regionUnavailable
+    : geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
+});
+const usdtTags = computed(() => {
+  const { access, rows } = depositPolicy.value;
+  if (access.status === "pending") return remoteApiEnabled ? [] : USDT_DEPOSIT_NETWORKS;
+  return USDT_DEPOSIT_NETWORKS.filter(network => rows.some(row => row.enabled && row.network === network));
+});
+watch(policyActive, (active, previous) => { if (active) void readDepositPolicy(previous !== undefined); }, { immediate: true });
 // The bank pane owns the create flow; the page only renders its action in the fixed bottom bar.
 const bankPane = ref<InstanceType<typeof DepositBankPane> | null>(null);
 const bankAction = computed(() => bankMode.value ? bankPane.value?.primaryAction ?? null : null);
@@ -322,7 +329,6 @@ watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
 .topup-sticky--note { flex-direction: column; align-items: stretch; }
 .topup-order-clear { height: calc(var(--nx-tray-clearance) + 40px); }
 .topup-sticky__label { display: inline-flex; align-items: center; gap: 8px; }
-.topup-sticky__spin { width: 16px; height: 16px; flex: none; box-sizing: border-box; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: spin 1s linear infinite; }
 /* 充值首页 (boards 01, 02): 区块标题 then two equal solid channel cards (01 §1.1.2 纯色; 04.0 two items: two equal columns). */
 .topup-home { padding: 0 16px; }
 .topup-sec { display: block; margin: 4px 0 12px; color: var(--v5-ink); font: var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); }
@@ -336,6 +342,7 @@ watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
 /* Long languages wrap inside the card instead of running out of it; the tags stay pinned to the bottom. */
 .topup-chan__t { padding-right: 8px; color: var(--v5-ink); font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); overflow-wrap: break-word; }
 .topup-chan__d { margin-top: 4px; color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.topup-chan__why { display: block; margin-top: auto; padding-top: 12px; color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .topup-chan__tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 12px; }
 .topup-chan__chev, .topup-chan__c > .nx-native-svg { position: absolute; top: 16px; right: 14px; color: var(--v5-ink-4); }
 /* One channel left (bank hidden): a full-width horizontal strip (04.0 只有 1 项用整宽横条), › centred on the right. */
@@ -344,5 +351,4 @@ watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
 .topup-chan--one .topup-chan__body { margin-top: 0; }
 .topup-chan--one .topup-chan__tags { margin-top: 0; padding-top: 8px; }
 .topup-chan--one .topup-chan__chev, .topup-chan--one .topup-chan__c > .nx-native-svg { position: static; flex: none; }
-@media (prefers-reduced-motion: reduce) { .topup-sticky__spin { animation-duration: 2s; } }
 </style>

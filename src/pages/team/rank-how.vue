@@ -3,8 +3,8 @@
     <view class="rank-how-page">
       <SubPageHeader back="/pages/team/rank" :title="guide.pageTitle" plain design />
       <view class="rank-how-content">
-        <view v-if="state.loading && !state.policy" class="how-state" role="status" aria-live="polite" aria-busy="true"><text>{{ statusText }}</text></view>
-        <EmptyState v-else-if="state.error || incomplete" kind="recoverable-error" page :title="statusText" :cta-label="t.ui.reload" @cta="reload" />
+        <view v-if="state.loading && !state.policy && !state.error" class="how-state" role="status" aria-live="polite" aria-busy="true"><text>{{ statusText }}</text></view>
+        <EmptyState v-else-if="state.error || incomplete" kind="recoverable-error" page :title="statusText" :cta-label="t.ui.reload" :cta-busy="state.loading" @cta="reload" />
         <template v-else>
           <TeamRuleHero kind="growth" :title="guide.headline" :sub="guide.intro" :sections="directory" :nav-label="ruleCopy.contents" data-rank-how="published" />
 
@@ -86,8 +86,8 @@ function makeResource() {
   resourceOwner = owner;
   return createRankHowResource({ published: policyApi.published, ladder: vRankApi.ladder, apply: value => {
     if (!isCurrentAccountScope(owner) || language !== locale.code || !environmentCurrent()) return;
-    if (value.loading && state.value.policy) {
-      state.value = { ...state.value, loading: true, error: false };
+    if (value.loading && (state.value.policy || state.value.error)) {
+      state.value = { ...state.value, loading: true };
       return;
     }
     // 正文读失败时保留已读到的正文和等级表，继续按失败恢复。
@@ -103,7 +103,7 @@ function makeResource() {
 let resource = makeResource();
 const content = computed(() => buildRankHowContent(state.value.policy, state.value.ranks, state.value.capabilities, locale.code, t.value.rank.cond));
 const incomplete = computed(() => content.value.sections.length === 0);
-const statusText = computed(() => state.value.loading ? content.value.copy.loading : content.value.copy.unavailable);
+const statusText = computed(() => state.value.loading && !state.value.error ? content.value.copy.loading : content.value.copy.unavailable);
 function reload() {
   if (!isCurrentAccountScope(resourceOwner)) {
     resource.dispose();

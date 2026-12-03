@@ -12,8 +12,16 @@ export type PaymentCommandReceipt = {
   productNo?: string;
   paymentMethod?: string;
 };
+function paymentCommandPath(kind: PaymentCommandKind, commandKey: string): string {
+  return `/api/app/payment-commands/${kind}/${encodeURIComponent(commandKey)}`;
+}
+
+export function paymentCommandRetryNotBefore(client: ApiClient, kind: PaymentCommandKind, commandKey: string): number {
+  return client.readCooldownUntil?.(paymentCommandPath(kind, commandKey)) ?? 0;
+}
+
 export async function readPaymentCommand(client: ApiClient, kind: PaymentCommandKind, commandKey: string): Promise<PaymentCommandReceipt> {
-  const value = await client.request<unknown>({path:`/api/app/payment-commands/${kind}/${encodeURIComponent(commandKey)}`});
+  const value = await client.request<unknown>({ path: paymentCommandPath(kind, commandKey) });
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ApiError({kind:'protocol',message:'PAYMENT_COMMAND_RESPONSE_INVALID'});
   const row = value as Record<string, unknown>;
   if (row.kind !== kind || row.commandKey !== commandKey || !['SUCCEEDED','REJECTED','PROCESSING','NOT_SEEN','INDETERMINATE'].includes(row.status as string)

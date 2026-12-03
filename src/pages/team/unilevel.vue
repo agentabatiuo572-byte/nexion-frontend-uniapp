@@ -4,7 +4,9 @@
     <view class="pb-6" style="color: var(--v5-ink)">
       <SubPageHeader back="/pages/team/team" :title="t.directReferral.title" :action-label="t.unilevel.howItWorksEntry" :action="openRules" plain />
       <view class="px-4" style="display: flex; flex-direction: column; gap: 16px">
-        <EmptyState v-if="remoteState === 'error'" kind="recoverable-error" page :title="updateRequired ? t.directReferral.updateRequired : t.network.projectionErrorTitle" :desc="updateRequired ? t.directReferral.updateHint : t.network.projectionErrorDesc" :cta-label="updateRequired ? t.network.retry : t.ui.reload" @cta="retryRemote" />
+        <EmptyState v-if="remoteState === 'error' && !remoteSnapshot" kind="recoverable-error" page title-id="unilevel-result" :title="historyDenial ? (geoPolicyUserMessage(historyDenial, t.geoPolicyShort) || t.rewards.readDeniedShort) : updateRequired ? t.directReferral.updateRequired : t.network.projectionErrorTitle" :cta-label="updateRequired && !historyDenial ? t.directReferral.refreshPage : t.ui.reload" :cta-busy="historyReloading" :cta-disabled="historyCooling && !historyReloading" :cta-note="historyCooling && !historyReloading && !updateRequired && !historyDenial ? t.ui.refreshFailed : undefined" @cta="updateRequired && !historyDenial ? reloadPage() : reloadHistory()">
+          <NxButton v-if="historyDenial" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </EmptyState>
         <template v-else>
         <!-- 首次加载（03 §3.4）：合计卡和记录卡按真实尺寸的静止占位，不闪烁。 -->
         <view v-if="remoteState !== 'ready' && !remoteSnapshot" class="nx-unilevel-loading" role="status" aria-busy="true" :aria-label="t.network.projectionLoadingTitle">
@@ -18,6 +20,8 @@
               <view><text class="block font-display tabular-nums nx-direct-amount" :style="{ fontSize: amount(remoteTotalNEX).length > 18 ? '20px' : '26px', fontWeight: 500, color: 'var(--v5-ink)' }">{{ visibility.mask(((remoteTotalNEX ?? 0) > 0 ? '+' : '') + formatAmount(remoteTotalNEX)) }}</text><text>UVT</text></view>
             </view>
           </RewardHero>
+          <!-- A refresh failed after the totals were confirmed: they stay with one warning line, no button (03 §3.4, R2/R3). -->
+          <view v-if="remoteState === 'error'" class="nx-unilevel-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedTotals }}</text></view>
         </template>
         <view class="nx-unilevel-filters">
           <GlassSegments :label="t.directReferral.period" v-model="period" :options="periodOptions" layout="equal" surface="glass" selection="flat" />
@@ -27,7 +31,7 @@
         <view v-if="remoteState !== 'ready' && !remoteSnapshot" class="nx-unilevel-loading__card" aria-hidden="true">
           <view v-for="n in 3" :key="n" class="nx-unilevel-loading__row"><view class="nx-unilevel-loading__icon" /><view class="nx-unilevel-loading__lines"><view class="nx-unilevel-loading__bar nx-unilevel-loading__bar--name" /><view class="nx-unilevel-loading__bar nx-unilevel-loading__bar--meta" /></view><view class="nx-unilevel-loading__bar nx-unilevel-loading__bar--value" /></view>
         </view>
-        <view v-if="(remoteState === 'ready' || remoteState === 'loading') && remoteSnapshot" class="nx-unilevel-ledger">
+        <view v-if="remoteSnapshot" class="nx-unilevel-ledger">
           <view v-for="day in eventDays" :key="day.key" class="nx-unilevel-day">
             <text class="nx-unilevel-day-label">{{ day.label }}</text>
             <view class="nx-unilevel-day-card">
@@ -53,7 +57,7 @@
           <view v-if="remoteSnapshot.totalRows === 0" role="button" tabindex="0" class="nx-unilevel-focus reward-cta" @click="go('/pages/team/team')" @keydown.enter.prevent="go('/pages/team/team')" @keydown.space.prevent="go('/pages/team/team')"><text>{{ t.directReferral.invite }}</text></view>
           <view v-if="remoteSnapshot.events.length < remoteSnapshot.totalRows" class="nx-unilevel-load-more nx-unilevel-focus reward-cta reward-cta--wide" role="button" :tabindex="remoteState !== 'ready' || remoteLoadMoreStatus === 'loading' ? -1 : 0" :aria-disabled="remoteState !== 'ready' || remoteLoadMoreStatus === 'loading'"  @click="loadMoreRemote" @keydown.enter.prevent="loadMoreRemote" @keydown.space.prevent="loadMoreRemote"><text>{{ t.unilevel.loadMore }}</text></view>
         </view>
-        <view v-if="policyState === 'error'" class="nx-unilevel-details"><text>{{ auditCopy.settlementDetails }}</text><text>—</text></view>
+        <view v-if="policyState === 'error' && !policy" class="nx-unilevel-details"><text>{{ auditCopy.settlementDetails }}</text><text>—</text></view>
         <view v-else-if="policyState !== 'ready' && !policy" class="nx-unilevel-loading__bar nx-unilevel-loading__bar--policy" role="status" aria-busy="true" :aria-label="t.network.projectionLoadingTitle" />
         <view v-else-if="policy" style="display: flex; flex-direction: column; gap: 8px">
           <text v-if="!policy.configured" style="font-size: 12px; color: var(--v5-ink-3)">{{ t.directReferral.unconfigured }}</text>
@@ -64,7 +68,7 @@
         <view v-if="showSettlementDetails" class="nx-unilevel-details">
           <text v-if="filter === 'device_earning' && !devicePaused" class="block">{{ deviceL2On ? rankCopy.f2DevPays : guideCopy.deviceBody }}</text>
           <text v-else-if="filter !== 'device_earning' && rankBasedPurchase" class="block">{{ rankCopy.f2Pays }}</text>
-          <template v-if="(policyState === 'ready' || policyState === 'loading') && policy">
+          <template v-if="policy">
             <text class="block">{{ ruleDescription }}</text>
           </template>
           <text class="block">{{ rankCopy.f2Net }}</text>
@@ -84,17 +88,21 @@ import { useCommission } from "@/store/commission";
 import { teamRuleGuideCopy } from "@/components/team/team-rule-guide-copy";
 import { deviceLevel2On, deviceLevel2RatePct } from "@/lib/device-earning-level2";
 import { creditsAtOnce, purchaseCoolingDays } from "@/lib/reward-cooling";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import NxButton from "@/components/ui/nx-button.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { teamLogicCopy } from "@/i18n/team-logic-copy";
 import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { onShow } from "@dcloudio/uni-app";
+import { onShow, onHide } from "@dcloudio/uni-app";
 import { toast } from "@/store/ui";
 import AppChassis from "@/components/app-chassis.vue";
 import RewardHero from "@/components/team/reward-compact-hero.vue";
 import RewardPageSurface from "@/components/team/reward-page-surface.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import GlassSegments from "@/components/glass-segments.vue";
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
@@ -137,35 +145,75 @@ const remoteState = ref<"loading" | "ready" | "error">("loading");
 const policyState = ref<"loading" | "ready" | "error">("loading");
 const remoteLoadMoreStatus = ref<"idle" | "loading" | "error">("idle");
 const updateRequired = ref(false);
+// Lite: a page older than the server's schema reloads itself once per session and build (sessionStorage, keyed by this
+// page and this chunk's hashed URL). The same result after that reload shows 页面有更新 with 刷新页面 instead.
+const schemaReloadKey = `uvel-schema-reload:pages/team/unilevel:${import.meta.url}`;
+function reloadPage() { window.location.reload(); }
+function reloadOnceForSchema(): boolean {
+  try {
+    if (sessionStorage.getItem(schemaReloadKey)) return false;
+    sessionStorage.setItem(schemaReloadKey, "1");
+  } catch { return false; } // No storage means no loop guard: the reload stays with the button.
+  reloadPage();
+  return true;
+}
 let remoteRequest = 0, mounted = true, querySnapshotAt: string | null = null;
+let historyRetryAt = 0, policyRetryAt = 0;
+let pageVisible = true;
 const remoteSessionReady = computed(() => accountSessionReady({
   remote: remoteApiEnabled, authenticated: auth.isAuthenticated, accountId: auth.accountId,
   appAccountKey: app.accountKey, sessionUserId: sessionVault.read()?.user.userId ?? null,
 }));
 function readPage(page = 1, pageSize = 20) {
   return filter.value === "device_earning"
-    ? directApi.snapshot(period.value, page, pageSize, querySnapshotAt, "device_earning")
-    : purchaseApi.unilevel(period.value, page, pageSize, querySnapshotAt, filter.value);
+    ? directApi.snapshot(period.value, page, pageSize, page === 1 ? null : querySnapshotAt, "device_earning")
+    : purchaseApi.unilevel(period.value, page, pageSize, page === 1 ? null : querySnapshotAt, filter.value);
 }
-async function loadRemote() {
-  if (!remoteSessionReady.value || !mounted || !environmentCurrent()) return;
+const historyDenial = ref<unknown>();
+const policyDenial = ref<unknown>();
+async function loadRemote(failedOnly = false, allowDenied = false) {
+  if (!pageVisible || !remoteSessionReady.value || !mounted || !environmentCurrent()) return;
+  const readHistory = Date.now() >= historyRetryAt && (!historyDenial.value || allowDenied) && (!failedOnly || remoteState.value === "error" && !updateRequired.value);
+  const readPolicy = Date.now() >= policyRetryAt && (!policyDenial.value || allowDenied) && (!failedOnly || policyState.value === "error");
+  if (!readHistory && !readPolicy) return;
   const request = ++remoteRequest, accountKey = app.accountKey, selectedPeriod = period.value, selectedFilter = filter.value;
   const accountScope = captureAccountScope(), runScope = captureRuntimeRevision();
-  remoteState.value = "loading"; policyState.value = "loading"; remoteLoadMoreStatus.value = "idle"; updateRequired.value = false;
+  if (readHistory && remoteState.value !== "error") remoteState.value = "loading";
+  if (readPolicy && policyState.value !== "error") policyState.value = "loading";
+  if (readHistory) { remoteLoadMoreStatus.value = "idle"; updateRequired.value = false; }
   const readLocale = locale.code;
-  const current = () => mounted && request === remoteRequest && accountKey === app.accountKey && selectedPeriod === period.value && selectedFilter === filter.value
+  const current = () => mounted && pageVisible && request === remoteRequest && accountKey === app.accountKey && selectedPeriod === period.value && selectedFilter === filter.value
     && isCurrentAccountScope(accountScope) && isCurrentRuntimeRevision(runScope) && readLocale === locale.code && environmentCurrent();
   await Promise.all([
-    readPage().then(snapshot => { if (current()) { querySnapshotAt = snapshot.snapshotAt; remoteSnapshot.value = snapshot; remoteState.value = "ready"; } })
-      .catch((error: unknown) => { if (current()) { remoteSnapshot.value = null; updateRequired.value = error instanceof Error && ["TEAM_SCHEMA_UPDATE_REQUIRED", "TEAM_SCHEMA_VERSION_UNSUPPORTED", "DIRECT_REFERRAL_SCHEMA_VERSION_UNSUPPORTED"].includes(error.message); remoteState.value = "error"; } }),
-    directApi.policy().then(snapshot => { if (current()) { policy.value = snapshot; policyState.value = "ready"; } })
-      .catch(() => { if (current()) { policy.value = null; policyState.value = "error"; } }),
+    readHistory ? readPage().then(snapshot => {
+      if (!current()) return;
+      historyRetryAt = 0; historyDenial.value = undefined; querySnapshotAt = snapshot.snapshotAt; remoteSnapshot.value = snapshot; remoteState.value = "ready";
+    }).catch((error: unknown) => {
+      if (!current()) return;
+      historyRetryAt = readRateLimitDeadline(error);
+      if (isReadAuthorizationDenial(error)) historyDenial.value = error;
+      if (!isTransientReadFailure(error)) { remoteSnapshot.value = null; querySnapshotAt = null; }
+      updateRequired.value = error instanceof Error && ["TEAM_SCHEMA_UPDATE_REQUIRED", "TEAM_SCHEMA_VERSION_UNSUPPORTED", "DIRECT_REFERRAL_SCHEMA_VERSION_UNSUPPORTED"].includes(error.message);
+      if (updateRequired.value && reloadOnceForSchema()) return;
+      remoteState.value = "error";
+    }) : undefined,
+    readPolicy ? directApi.policy().then(snapshot => {
+      if (!current()) return;
+      policyRetryAt = 0; policyDenial.value = undefined; policy.value = snapshot; policyState.value = "ready";
+    }).catch(cause => {
+      if (!current()) return;
+      policyRetryAt = readRateLimitDeadline(cause);
+      if (isReadAuthorizationDenial(cause)) policyDenial.value = cause;
+      if (!isTransientReadFailure(cause)) policy.value = null;
+      policyState.value = "error";
+    }) : undefined,
   ]);
 }
 async function loadMoreRemote() {
   const snapshot = remoteSnapshot.value;
   if (!mounted || !remoteSessionReady.value || remoteState.value !== "ready" || !snapshot
     || remoteLoadMoreStatus.value === "loading" || snapshot.events.length >= snapshot.totalRows) return;
+  if (Date.now() < historyRetryAt) { toast.error(t.value.network.projectionErrorDesc); return; }
   const request = remoteRequest, accountKey = app.accountKey, accountScope = captureAccountScope(), runScope = captureRuntimeRevision(), readLocale = locale.code;
   const current = () => mounted && request === remoteRequest && remoteSnapshot.value === snapshot && accountKey === app.accountKey
     && isCurrentAccountScope(accountScope) && isCurrentRuntimeRevision(runScope);
@@ -178,16 +226,25 @@ async function loadMoreRemote() {
     const events = [...snapshot.events, ...(next.events as (TeamUnilevelEvent | DirectReferralEvent)[]).filter(event => !seen.has(event.id))];
     remoteSnapshot.value = { ...next, events } as TeamUnilevelSnapshot | DirectReferralSnapshot;
     remoteLoadMoreStatus.value = "idle";
-  } catch { if (current()) { remoteLoadMoreStatus.value = "error"; toast.error(t.value.network.projectionErrorDesc); } }
+  } catch (cause) { if (current()) { historyRetryAt = readRateLimitDeadline(cause); remoteLoadMoreStatus.value = "error"; toast.error(t.value.network.projectionErrorDesc); } }
 }
-function retryRemote() {
+// The page result's 重新加载: busy while it reads, grey with the reason inside the history read's cooldown (03 §3.4, R5).
+const historyReloading = ref(false);
+const historyClock = useNow();
+const historyCooling = computed(() => { void historyClock.value; return Date.now() < historyRetryAt; });
+function reloadHistory() {
+  historyReloading.value = true;
+  void retryRemote(false, true).finally(() => { historyReloading.value = false; });
+}
+function retryRemote(failedOnly = false, allowDenied = false) {
   if (!remoteSessionReady.value || !mounted) return Promise.resolve();
-  return readCoalescer.run({ accountKey: app.accountKey, accountBindingEpoch: app.accountBindingEpoch, runtime: captureRuntimeRevision() }, loadRemote);
+  return readCoalescer.run({ accountKey: app.accountKey, accountBindingEpoch: app.accountBindingEpoch, runtime: captureRuntimeRevision() }, () => loadRemote(failedOnly, allowDenied));
 }
 function invalidate(resetSnapshot = true) {
   showSettlementDetails.value = false;
   remoteRequest++; remoteSnapshot.value = null; policy.value = null; remoteState.value = "loading"; policyState.value = "loading"; remoteLoadMoreStatus.value = "idle";
   if (resetSnapshot) querySnapshotAt = null;
+  historyRetryAt = 0; policyRetryAt = 0; historyDenial.value = undefined; policyDenial.value = undefined;
   readCoalescer = createScopedReadCoalescer();
 }
 watch(() => [app.accountKey, app.accountBindingEpoch] as const, () => { invalidate(); retryRemote(); }, { flush: "sync" });
@@ -196,11 +253,13 @@ watch(period, () => { invalidate(); retryRemote(); }, { flush: 'sync' });
 watch(filter, () => { invalidate(false); retryRemote(); }, { flush: 'sync' });
 watch(() => [locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, () => { invalidate(); retryRemote(); }, { flush: 'sync' });
 const unsubscribeRuntimeRevision = subscribeRuntimeRevision(() => { remoteRequest++; readCoalescer = createScopedReadCoalescer(); querySnapshotAt = null; retryRemote(); });
-onMounted(retryRemote); onShow(() => {
+onMounted(() => retryRemote()); onShow(() => {
+  pageVisible = true;
   querySnapshotAt = null;
   retryRemote();
-  if (remoteSessionReady.value) void vrank.ensureCanonicalVRank();
+  if (remoteSessionReady.value) void (vrank.readDenial ? vrank.recoverDeniedRead() : vrank.ensureCanonicalVRank());
 });
+onHide(() => { pageVisible = false; remoteRequest++; readCoalescer = createScopedReadCoalescer(); });
 onUnmounted(() => { mounted = false; invalidate(); unsubscribeRuntimeRevision(); });
 const totals = computed(() => {
   const snapshot = remoteSnapshot.value;
@@ -311,14 +370,34 @@ function statusLabel(event: DirectReferralEvent | TeamUnilevelEvent, status = ev
 }
 function go(url: string) { navTo(url); }
 function openRules() { go('/pages/team/unilevel-how'); }
-useAutoRecovery({ failed: () => remoteApiEnabled && !updateRequired.value && remoteState.value !== "loading" && policyState.value !== "loading" && (remoteState.value === "error" || policyState.value === "error"), retry: retryRemote });
 useAutoRecovery({
-  failed: () => remoteApiEnabled && !updateRequired.value && !!needsSharedRates.value && commission.configStatus === "error",
+  failed: () => remoteApiEnabled && ((remoteState.value === "error" && !updateRequired.value && !historyDenial.value) || (policyState.value === "error" && !policyDenial.value)),
+  denied: () => remoteApiEnabled && !!(historyDenial.value || policyDenial.value),
+  retry: () => retryRemote(true),
+  retryOnPullOrReconnect: () => retryRemote(true, true),
+  retryNotBefore: () => Math.min(
+    remoteState.value === "error" && !updateRequired.value && !historyDenial.value ? historyRetryAt : Infinity,
+    policyState.value === "error" && !policyDenial.value ? policyRetryAt : Infinity,
+  ),
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !updateRequired.value && !!needsSharedRates.value && commission.configStatus === "error" && !commission.configDenial,
+  denied: () => remoteApiEnabled && !updateRequired.value && !!needsSharedRates.value && !!commission.configDenial,
   retry: () => commission.ensureCanonicalConfig(),
+  retryOnPullOrReconnect: () => commission.recoverDeniedConfig(),
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !!vrank.remoteError && !vrank.readDenial,
+  denied: () => remoteApiEnabled && !!vrank.readDenial,
+  retry: () => vrank.refreshCanonicalVRank(),
+  retryOnPullOrReconnect: vrank.recoverDeniedRead,
+  retryNotBefore: vrank.retryNotBefore,
 });
 </script>
 
 <style scoped>
+.nx-unilevel-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: -4px; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.nx-unilevel-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .nx-direct-amount { overflow-wrap: break-word; }
 /* Hero (P-41): flat surface with a faint brand tint; USDT total in the amount font, UVT in metric. */
 :deep(.nx-unilevel-hero) { --nx-tint: var(--v5-brand); padding: var(--v5-space-5); border: 0; border-radius: 28px; }

@@ -6,13 +6,19 @@
 
       <view class="px-4" style="display: flex; flex-direction: column; gap: 12px">
         <EmptyState
-          v-if="remoteApiEnabled && !ledger && commission.eventsStatus === 'error'"
+          v-if="remoteApiEnabled && !ledger && (commission.eventsStatus === 'error' || ledgerReloading)"
           kind="recoverable-error"
           page
-          :title="t.network.projectionErrorTitle"
+          title-id="commissions-result"
+          :title="commission.eventsDenial ? (geoPolicyUserMessage(commission.eventsDenial, t.geoPolicyShort) || t.rewards.readDeniedShort) : t.network.projectionErrorTitle"
           :cta-label="t.ui.reload"
-          @cta="commission.refreshCanonicalEvents()"
-        />
+          :cta-busy="ledgerReloading"
+          :cta-disabled="ledgerCooling && !ledgerReloading"
+          :cta-note="ledgerCooling && !ledgerReloading && !commission.eventsDenial ? t.ui.refreshFailed : undefined"
+          @cta="reloadLedger"
+        >
+          <NxButton v-if="commission.eventsDenial" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
+        </EmptyState>
         <!-- No ledger yet (first read or a re-read): a still placeholder in the loaded layout, not the empty art (03 §3.4).
              The empty state below is only for a read that succeeded with no rows. -->
         <view v-else-if="remoteApiEnabled && !ledger" class="commission-loading" role="status" aria-busy="true" :aria-label="t.network.projectionLoadingTitle">
@@ -60,7 +66,8 @@
           <view class="reward-income-lifetime"><text>{{ designCopy.totalEarned }}</text><view class="reward-income-lifetime__amounts"><text>{{ assetTotal(lifetimeTotals.usdt, 'usdt') }}</text><text>{{ assetTotal(lifetimeTotals.nex, 'uvt') }}</text></view></view>
           <template #footer><view class="commission-overview__rules nx-commissions-focusable" role="link" tabindex="0" :aria-label="t.commissions.howItWorksEntry" @click="go('/pages/team/commissions-how')" @keydown.enter.prevent="go('/pages/team/commissions-how')"><text>{{ t.commissions.howItWorksEntry }}</text><NxIcon name="chevron-right" /></view></template>
         </RewardHero>
-
+        <!-- A refresh failed after the ledger was confirmed: amounts and groups stay, with the warning line the records pages use (03 §3.4). -->
+        <view v-if="ledgerRetained" class="commission-retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedTotals }}</text></view>
 
         <view class="commission-filter-bar">
           <text>{{ filterCopy.title }}</text>
@@ -82,13 +89,11 @@
               class="flex items-center reward-income-event"
               :style="eventRowStyle(i === day.events.length - 1)"
             >
-              <view class="grid place-items-center shrink-0 reward-income-icon" :style="{ background: `color-mix(in srgb, ${KIND[e.kind].color} 16%, transparent)` }">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" :stroke="KIND[e.kind].color" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path v-for="(p, pi) in KIND[e.kind].paths" :key="pi" :d="p" /></svg>
-              </view>
+              <NxIconTile :tone="KIND[e.kind].tone" size="s"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="(p, pi) in KIND[e.kind].paths" :key="pi" :d="p" /></svg></NxIconTile>
               <view class="flex-1 min-w-0">
-                <view class="flex items-center" style="gap: 6px">
-                  <text class="truncate" :style="{ fontSize: '14px', fontWeight: 500, color: 'var(--v5-ink)' }">{{ eventTitle(e) }}</text>
-                  <text v-if="e.layer" class="font-mono-tabular" :style="e.layer === 1 ? directBadgeStyle : extendedBadgeStyle">{{ e.layer === 1 ? t.commissions.directBadge : t.commissions.extendedBadge }}</text>
+                <view class="commission-event-title">
+                  <text class="commission-event-title__name">{{ eventTitle(e) }}</text>
+                  <NxTag v-if="e.layer" :tone="e.layer === 1 ? 'brand' : 'neutral'">{{ e.layer === 1 ? t.commissions.directBadge : t.commissions.extendedBadge }}</NxTag>
                 </view>
                 <template v-if="e.kind === 'vrank_salary'">
                   <text v-if="e.salaryMonth && e.salaryRank" class="block" :style="eventMetaStyle">{{ salarySubtitle(e.salaryMonth, e.salaryRank) }}</text>
@@ -97,8 +102,8 @@
                 <view v-for="code in eventCodes(e)" :key="code.label" class="commission-code"><text class="commission-code__label">{{ code.label }}</text><NxCodeValue class="commission-code__value" :value="code.value" :label="code.label" /></view>
               </view>
               <view class="text-right" style="max-width: 48%; overflow-wrap: break-word">
-                <text v-if="e.amountUSDT > 0" class="block font-mono-tabular tabular-nums" :style="commissionAmountStyle(e, 'usdt')">{{ commissionAmountLabel(e) }}</text>
-                <text v-if="e.amountNEX > 0" class="block font-mono-tabular tabular-nums" :style="commissionAmountStyle(e, 'uvt')">{{ commissionNexLabel(e) }}</text>
+                <text v-if="e.amountUSDT > 0" class="block nx-num-amount" :style="commissionAmountStyle(e, 'usdt')">{{ commissionAmountLabel(e) }}</text>
+                <text v-if="e.amountNEX > 0" class="block nx-num-amount" :style="commissionAmountStyle(e, 'uvt')">{{ commissionNexLabel(e) }}<text :class="{ 'commission-uvt-unit': !(e.amountUSDT > 0) }">{{ '\u00A0' }}UVT</text></text>
                 <text v-if="e.status === 'cooling'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-warning-ink)', marginTop: '2px' }">{{ t.myRank.cooling }}</text>
                 <text v-else-if="e.status === 'unlocked'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-success-ink)', marginTop: '2px' }">{{ t.myRank.credited }}</text>
                 <text v-else-if="e.status === 'withdrawn'" class="block" :style="{ fontSize: '12px', color: 'var(--v5-ink-3)', marginTop: '2px' }">{{ t.commissions.withdrawnTag }}</text>
@@ -141,10 +146,14 @@
 
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
-import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
+import NxTag from "@/components/ui/nx-tag.vue";
 import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
 import { teamRedesignCopy } from "@/i18n/team-redesign";
 import { navTo } from "@/lib/route";
+import NxButton from "@/components/ui/nx-button.vue";
+import { geoPolicyUserMessage } from "@/api/geo-policy-error";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { ref, computed, watch, onMounted, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import { toast } from "@/store/ui";
@@ -152,6 +161,7 @@ import AppChassis from "@/components/app-chassis.vue";
 import RewardHero from "@/components/team/reward-compact-hero.vue";
 import RewardPageSurface from "@/components/team/reward-page-surface.vue";
 import EmptyState from "@/components/empty-state.vue";
+import { useNow } from "@/composables/use-now";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxSheet from "@/components/ui/nx-sheet.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
@@ -182,8 +192,9 @@ const displayEnvironmentCurrent = () => !environmentInvalidated && displayEnviro
 const ledgerPresentation = ref<NonNullable<typeof commission.eventsEvidence> | null>(null);
 let rejectedledgerSource: NonNullable<typeof commission.eventsEvidence> | null = null;
 watch(() => [commission.eventsStatus, commission.eventsEvidence] as const, ([status, value]) => {
-  if (status === 'error') { ledgerPresentation.value = null; rejectedledgerSource = value; }
-  else if (status === 'ready' && auth.isAuthenticated && displayEnvironmentCurrent() && value && value !== rejectedledgerSource) ledgerPresentation.value = value;
+  if (!value) ledgerPresentation.value = null;
+  else if ((status === 'ready' || commission.eventsTransientFailure) && auth.isAuthenticated
+    && displayEnvironmentCurrent() && value !== rejectedledgerSource) ledgerPresentation.value = value;
 }, { immediate: true, flush: 'sync' });
 let pageVisible = false;
 const ledgerOwner = () => [app.accountKey, app.accountBindingEpoch, auth.isAuthenticated, locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const;
@@ -193,7 +204,25 @@ watch(ledgerOwner, () => {
 watch(ledgerOwner, () => {
   if (pageVisible && auth.isAuthenticated && displayEnvironmentCurrent()) void commission.ensureCanonicalEvents();
 });
-const ledger = computed(() => commission.eventsStatus === 'error' ? null : ledgerPresentation.value);
+const ledger = computed(() => ledgerPresentation.value);
+// The store keeps the confirmed ledger through a temporary failure until a fresh read succeeds.
+// The page result's 重新加载 keeps the result with a busy state while it reads, and is grey with the reason inside the
+// ledger read's cooldown (03 §3.4, R5).
+const ledgerReloading = ref(false);
+const ledgerClock = useNow();
+const ledgerCooling = computed(() => { void ledgerClock.value; return Date.now() < commission.eventsRetryNotBefore(); });
+function reloadLedger() {
+  ledgerReloading.value = true;
+  void Promise.resolve(commission.recoverDeniedEvents()).finally(() => { ledgerReloading.value = false; });
+}
+useAutoRecovery({
+  failed: () => remoteApiEnabled && commission.eventsStatus === "error" && !commission.eventsDenial,
+  denied: () => remoteApiEnabled && !!commission.eventsDenial,
+  retry: () => commission.refreshCanonicalEvents(),
+  retryOnPullOrReconnect: () => commission.recoverDeniedEvents(),
+  retryNotBefore: commission.eventsRetryNotBefore,
+});
+const ledgerRetained = computed(() => remoteApiEnabled && ledger.value !== null && commission.eventsReadFailed && commission.eventsTransientFailure);
 
 type Filter = "all" | CommissionKind;
 const filter = ref<Filter>("all");
@@ -207,24 +236,27 @@ function kindFilterLabel(kind: CommissionKind) {
 
 const KIND_ORDER: CommissionKind[] = ["direct_purchase", "direct_device_earning", "unilevel", "binary", "peer", "cultivation", "leadership", "genesis", "promotion", "vrank_salary", "other"];
 
+// Record icons are the shared NxIconTile (01 §1.3), one tone per business, the same as on the team reward pages:
+// purchases sky and device earnings device (unilevel.vue), team balance device (team.vue, binary.vue); pools and rank rewards
+// amber (01 §1.1.2), the friend rank-up reward coral: no bright-green tile (01 §1.3) and no UVT purple off UVT marks.
 interface KindSpec {
-  color: string;
+  tone: "device" | "amber" | "coral" | "sky" | "muted";
   paths: string[];
 }
-const GENERIC_REWARD_ICON: KindSpec = { color: "var(--v5-ink-2)", paths: ["M4 4h16v16H4z", "M8 12h8"] };
+const GENERIC_REWARD_ICON: KindSpec = { tone: "muted", paths: ["M4 4h16v16H4z", "M8 12h8"] };
 const KIND: Record<CommissionKind, KindSpec> = {
-  direct_purchase: { color: "var(--v5-brand)", paths: ["M3 3h2l3 12h11l2-8H6", "M9 20h.01M18 20h.01"] },
-  direct_device_earning: { color: "var(--v5-nex)", paths: ["M4 3h16v14H4z", "M8 21h8M12 17v4"] },
-  unilevel: { color: "var(--ui-device-ink)", paths: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"] },
-  binary: { color: "var(--v5-warning)", paths: ["M13 2 4.5 13.5H11l-1 8.5L19.5 10H13z"] },
-  peer: { color: "var(--v5-brand-2)", paths: ["m11 17 2 2a1 1 0 1 0 3-3", "m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4", "M21 3v9h-9"] },
-  cultivation: { color: "var(--v5-brand)", paths: ["M7 20h10", "M10 20c5.5-2.5.8-6.4 3-10", "M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z", "M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"] },
-  leadership: { color: "var(--v5-nex)", paths: ["m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zM5 20h14"] },
-  promotion: { color: "var(--v5-brand-2)", paths: ["M12 3v18M5 10l7-7 7 7"] },
+  direct_purchase: { tone: "sky", paths: ["M3 3h2l3 12h11l2-8H6", "M9 20h.01M18 20h.01"] },
+  direct_device_earning: { tone: "device", paths: ["M4 3h16v14H4z", "M8 21h8M12 17v4"] },
+  unilevel: { tone: "sky", paths: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"] },
+  binary: { tone: "device", paths: ["M13 2 4.5 13.5H11l-1 8.5L19.5 10H13z"] },
+  peer: { tone: "coral", paths: ["m11 17 2 2a1 1 0 1 0 3-3", "m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4", "M21 3v9h-9"] },
+  cultivation: { tone: "coral", paths: ["M7 20h10", "M10 20c5.5-2.5.8-6.4 3-10", "M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z", "M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"] },
+  leadership: { tone: "amber", paths: ["m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zM5 20h14"] },
+  promotion: { tone: "amber", paths: ["M12 3v18M5 10l7-7 7 7"] },
   // Monthly reward (DESIGN 第 9 节 glyph-salary): amber, the reward hue (01 §1.1.2).
-  vrank_salary: { color: "var(--v5-warning)", paths: ["M6.5 5h11a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-11a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z", "M3.5 10h17M8 3v4M16 3v4", "M12 13a2 2 0 1 0 0 4 2 2 0 1 0 0-4z"] },
+  vrank_salary: { tone: "amber", paths: ["M6.5 5h11a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-11a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z", "M3.5 10h17M8 3v4M16 3v4", "M12 13a2 2 0 1 0 0 4 2 2 0 1 0 0-4z"] },
   other: GENERIC_REWARD_ICON,
-  genesis: { color: "var(--v5-warning)", paths: ["M6 3h12l4 6-10 13L2 9z", "M11 3 8 9l4 13 4-13-3-6", "M2 9h20"] },
+  genesis: { tone: "amber", paths: ["M6 3h12l4 6-10 13L2 9z", "M11 3 8 9l4 13 4-13-3-6", "M2 9h20"] },
 };
 
 onMounted(() => {
@@ -351,7 +383,8 @@ function commissionAmountLabel(e: CommissionEvent): string {
 }
 
 function commissionNexLabel(e: CommissionEvent): string {
-  const amount = `${visibility.mask(formatGroupedAmount(e.amountNEX, "full"))}\u00A0UVT`;
+  // The unit is rendered after the label, so a UVT main figure can colour it (01 §1.1.1 rule 4).
+  const amount = visibility.mask(formatGroupedAmount(e.amountNEX, "full"));
   if (e.status === "reversed") return `−${amount}`;
   if (e.status === "frozen" || e.status === "rejected" || e.status === "recovery_pending") return amount;
   return `+${amount}`;
@@ -365,10 +398,15 @@ function commissionAmountStyle(e: CommissionEvent, asset: "usdt" | "uvt"): CSSPr
       : e.status === "reversed"
         ? "var(--v5-ink-4)"
         : "var(--v5-ink)";
+  // A row whose only amount is UVT shows it as the row's main figure, the same as a USDT amount (01 §1.2, 10.1).
+  const main = asset === "usdt" || !(e.amountUSDT > 0);
   // Credited and pending money reads in the brand colour; settled-out or held rows stay neutral.
+  // A UVT figure stays in its status colour: plain UVT numbers keep the main ink (01 §1.1.1 rule 4).
   const live = asset === "usdt" && color === "var(--v5-ink)" && ["unlocked", "cooling", "waiting_calculation"].includes(e.status);
   const uvt = e.status === "frozen" ? "var(--v5-brand-2-ink)" : "var(--v5-ink-3)";
-  return { fontSize: asset === "usdt" ? "15px" : "12px", fontWeight: asset === "usdt" ? 500 : 400, color: live ? "var(--v5-brand)" : asset === "uvt" ? uvt : color };
+  // Montserrat amounts (01 §1.2): USDT in the in-card main-figure role, the UVT line in the auxiliary-figure role (10.1).
+  const role = main ? "card-figure" : "meta";
+  return { fontSize: `var(--ui-type-${role})`, lineHeight: `var(--ui-type-${role}-lh)`, fontWeight: `var(--ui-type-${role}-weight)` as CSSProperties["fontWeight"], color: live ? "var(--v5-brand)" : main ? color : uvt };
 }
 
 function go(url: string) {
@@ -396,37 +434,31 @@ function eventRowStyle(isLast: boolean): CSSProperties {
     borderBottom: isLast ? "none" : "1px solid var(--v5-border)",
   };
 }
-const directBadgeStyle: CSSProperties = {
-  fontSize: "12px",
-  fontWeight: 500,
-  color: "var(--v5-brand)",
-  background: "color-mix(in srgb, var(--v5-brand) 15%, transparent)",
-  padding: "0 4px",
-  borderRadius: "4px",
-};
-const extendedBadgeStyle: CSSProperties = {
-  fontSize: "12px",
-  fontWeight: 500,
-  color: "var(--v5-ink-2)",
-  background: "color-mix(in srgb, var(--v5-ink) 8%, transparent)",
-  padding: "0 4px",
-  borderRadius: "4px",
-};
-const eventMetaStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink-3)", marginTop: "2px" };
+const eventMetaStyle: CSSProperties = { fontSize: "var(--ui-type-list-subtitle)", lineHeight: "var(--ui-type-list-subtitle-lh)", color: "var(--v5-ink-3)", marginTop: "2px" };
 
 
+const filterBuckets = computed(() => remoteApiEnabled ? ledger.value?.aggregate.byKind : byKind.value);
 const filterOptions = computed(() => [
   { value: "all" as Filter, label: filterCopy.value.all, fullLabel: t.value.commissions.all, count: remoteApiEnabled ? ledger.value?.totalRows : commission.events.length },
-  // The old friend rank-up kind (cultivation) keeps its name on history rows but is offered as a filter only while it has rows.
-  ...KIND_ORDER.filter(value => value !== 'vrank_salary' || (remoteApiEnabled ? ledger.value?.aggregate.byKind.vrank_salary !== undefined : (byKind.value.vrank_salary?.count ?? 0) > 0))
-    // 平级奖、激励池（规则默认关闭）和成员成长没有记录时不列（rank-rules）；有记录的照常可筛。
-    .filter(value => !(['peer', 'leadership', 'cultivation'] as CommissionKind[]).includes(value) || (byKind.value[value]?.count ?? 0) > 0)
-    .map(value => ({ value, label: kindFilterLabel(value), fullLabel: t.value.commissions.kind[value], count: byKind.value[value]?.count })),
+  ...KIND_ORDER.filter(value => {
+    const count = filterBuckets.value?.[value]?.count;
+    if (count !== undefined) return count > 0;
+    // Keep the existing availability rules until a scoped ledger supplies counts.
+    return !["vrank_salary", "peer", "leadership", "cultivation"].includes(value);
+  }).map(value => ({ value, label: kindFilterLabel(value), fullLabel: t.value.commissions.kind[value], count: filterBuckets.value?.[value]?.count })),
 ]);
-useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === "error", retry: () => commission.refreshCanonicalEvents() });
+const filterOptionsConfirmed = computed(() => !remoteApiEnabled || (
+  ledger.value !== null && commission.eventsStatus === "ready" && commission.eventsLoadMoreStatus === "idle" && !hasMoreEvents.value
+));
+watch([filter, filterOptions, filterOptionsConfirmed], ([selected, options, confirmed]) => {
+  if (confirmed && selected !== "all" && !options.some(option => option.value === selected)) selectFilter("all");
+});
 </script>
 
 <style scoped>
+/* Retained-ledger line: note role, auxiliary ink, 8px under the hero (03 §3.4, 10.1). */
+.commission-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: calc(-1 * var(--v5-space-1)); padding: 0 var(--v5-space-1); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
+.commission-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .commission-overview.reward-hero--panel { --nx-tint: var(--v5-brand); position: relative; box-sizing: border-box; border: 0; padding: 20px; border-radius: 28px; }
 .commission-overview :deep(.reward-hero__art) { display: none; }
 .commission-overview__rules { position: absolute; right: 12px; top: 10px; display: flex; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box; min-width: 44px; min-height: 44px; padding: 0 10px; color: var(--v5-ink-2); font: 600 12px/16px var(--font-v5); isolation: isolate; }
@@ -490,7 +522,12 @@ useAutoRecovery({ failed: () => remoteApiEnabled && commission.eventsStatus === 
 .commission-day { display: flex; flex-direction: column; gap: var(--v5-space-2); }
 .commission-day__label { padding: 0 4px; font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); }
 .commission-day__card { padding: 0 var(--ui-space-inset); border-radius: 24px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
-.reward-income-icon { width: 36px; height: 36px; border-radius: 12px; color: var(--v5-ink-2); background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
+/* Record title: list-title role; the name wraps in full (03 §3.6.1) and the 好友／团队 NxTag follows it, onto the next line when it has no room. */
+/* UVT unit on a UVT main figure: UVT ink (01 §1.1.1 rule 4). */
+/* Units of figures under 30px use the auxiliary-figure role 12/16 (01 §1.2 amount composition). */
+.commission-uvt-unit { color: var(--v5-nex-ink); font-size: var(--ui-type-meta); line-height: var(--ui-type-meta-lh); font-weight: 500; }
+.commission-event-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.commission-event-title__name { min-width: 0; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap: break-word; }
 .reward-income-event { align-items: center; }
 /* Field name muted, amount in the main ink (01 §1.1.1 pairing 1). */
 .commission-filter-summary { display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;color:var(--v5-ink-3);font:400 12px/16px var(--font-v5); }

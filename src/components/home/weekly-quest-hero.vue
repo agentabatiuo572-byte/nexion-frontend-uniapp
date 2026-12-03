@@ -23,9 +23,8 @@
 
         <view class="mt-3 flex items-center weekly-actions">
           <view class="flex items-baseline weekly-reward" style="gap: var(--v5-space-1)">
-            <!-- Page H1 24 / 600 warning amber + tabular -->
-            <text class="tabular-nums" :style="rewardStyle">+{{ rewardDisplay }}</text>
-            <text :style="nexUnitStyle">UVT</text>
+            <!-- Amount and UVT in one inline run joined by a no-break space (03 §3.6.1), so they never split; the multiplier tag may wrap. -->
+            <text><text class="tabular-nums" :style="rewardStyle">+{{ rewardDisplay }}</text><text :style="nexUnitStyle">{{ '\u00A0' }}UVT</text></text>
             <NxTag v-if="mult > 1" class="weekly-promo" tone="brand" :label="promoChipText" />
           </view>
         </view>
@@ -35,7 +34,7 @@
              line in the same note slot; a definite failure is a toast from onClaim (03 §3.5.1, §3.5.2). -->
         <view class="nx-card-footer weekly-footer">
           <text v-if="!completed && questTargetClosed" class="nx-card-footer__note">{{ w.targetClosed }}</text>
-          <text v-else-if="claimOutcomeUnknown" class="nx-card-footer__note" role="status">{{ w.claimOutcomeUnknown }}</text>
+          <text v-else-if="claimOutcomeUnknown" class="nx-card-footer__note" role="status" :style="{ flexBasis: footerNoteBasis(w.claimOutcomeUnknown) }">{{ w.claimOutcomeUnknown }}</text>
           <view
             v-if="!completed"
             class="nx-card-action weekly-action"
@@ -58,7 +57,8 @@
             class="nx-card-action weekly-action"
             :class="{ 'weekly-action--busy': claimBusy }"
             role="button"
-            tabindex="0"
+            :tabindex="wq.claimReadPending ? -1 : 0"
+            :aria-disabled="wq.claimReadPending"
             :aria-busy="claimBusy"
             :aria-label="claimText"
             @click="onClaim"
@@ -76,6 +76,7 @@
 
 <script setup lang="ts">
 import { isLiteQuest } from "@/lib/lite-scope";
+import { footerNoteBasis } from "@/lib/footer-note-basis";
 import { formatAmount } from "@/lib/amount-display";
 import { computed, inject, onMounted, watch, type CSSProperties } from "vue";
 import type { CanonicalQuest } from "@/api/quest-api";
@@ -162,8 +163,9 @@ const ctaDisabled = computed(() => questTargetClosed.value || periodExpired.valu
 const claimBusy = computed(() => !!quest.value && wq.claiming === quest.value.questCode);
 const promoChipText = computed(() => fmt(w.value.promoChip, { mult: mult.value.toFixed(1) }));
 const claimText = computed(() => fmt(w.value.claim, { n: rewardDisplay.value }));
-const claimOutcomeUnknown = computed(() => !!quest.value && wq.claimErrorQuestCode === quest.value.questCode
-  && wq.error === "WEEKLY_QUEST_CLAIM_OUTCOME_UNKNOWN");
+// The claim whose outcome the page is still reading back (BUG-831): its status line stays until the server answers, and
+// every claim waits at 50% meanwhile (03 §3.5.2 提交结果未知, 03 §3.1 临时互斥).
+const claimOutcomeUnknown = computed(() => !!quest.value && wq.claimReadPending && wq.claimErrorQuestCode === quest.value.questCode);
 const periodText = computed(() => {
   const remainingMs = Date.parse(quest.value?.eligibleUntil ?? "") - nowTick.value * 1000;
   if (!Number.isFinite(remainingMs)) return '';

@@ -1,5 +1,8 @@
 import { invalidateBeforePassiveTabRead } from "@/lib/passive-tab-read";
 import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
+import { isHttpReadRateLimit, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 /**
  * Ported from Nexion-prototype/lib/store/orders.ts
  * (zustand persist → Pinia + uni storage).
@@ -16,15 +19,15 @@ import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
  */
 
 import { defineStore } from "pinia";
-import { computed, onScopeDispose, ref } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { useApp } from "./app";
 import type { DeviceKind } from "./types";
 import { normalizeAccountKey } from "./account-cloud";
 import { createAccountRowCommit } from "./account-scoped-storage";
 import { beginOrderAction,clearOrderAction,readOrderAction } from '@/lib/order-command-fence';
-import { asApiError,isApiRefusal,isSettledRejection } from '@/api/errors';
+import { ApiError, asApiError,isApiRefusal,isSettledRejection } from '@/api/errors';
 import { orderApi, remoteApiEnabled } from "@/api/runtime";
-import type { CanonicalOrder, CanonicalOrderStatus, OrderCloseReasonCode, OrderDeviceDelivery, OrderRefundReasonCode } from "@/api/order-api";
+import type { CanonicalOrder, CanonicalOrderStatus, OrderCloseReasonCode, OrderDeviceDelivery, OrderRefundReasonCode, RuntimeRevisionReason } from "@/api/order-api";
 import type { OrderLineItem } from "@/lib/order-line-items";
 import {
   captureRuntimeRevision,
@@ -72,6 +75,8 @@ export interface Order {
   /** Server-reported amount actually paid incl. channel and network fees. */
   paidTotal?: string;
   promotionQuoteId?: string;
+  hasPromotionActivity?: boolean;
+  orderType?: string;
   paymentMethod: string;    // "usdt-trc20" etc
   status: OrderStatus;
   deviceDelivery?: OrderDeviceDelivery;
@@ -159,9 +164,15 @@ type DeviceSpawnApp = {
 
 export interface RemoteOrderFirstPage {
   visible: Order[];
+  orders: Order[];
+  canonicalOrders: CanonicalOrder[];
+  nextCursor: string | null;
   filteredEmpty: boolean;
   isCurrent: () => boolean;
 }
+
+type ReadOptions = { recoverDenied?: boolean; fresh?: boolean };
+type LookupOptions = ReadOptions & { firstPage?: RemoteOrderFirstPage };
 
 export const useOrders = defineStore("orders", () => {
   // 账号维度。boot 期落 "default";账号确定后由 lib/account-scope 的
@@ -180,17 +191,38 @@ export const useOrders = defineStore("orders", () => {
   const visibleOrders = computed(() => orders.value.filter(order => isVisibleUsdtNetwork(order.paymentMethod)));
   const nextCursor = ref<string | null>(null);
   const loadingMore = ref(false);
-  const failedOrderReadbacks = ref(new Set<string>());
+  const failedOrderReadbacks = ref(new Map<string, string | null>());
+  const lookupRateLimits = new Map<string, string>();
+  const cardReadbacks = new Map<string, Promise<void>>();
+  const orderLookups = new Map<string, Promise<OrderLookup>>();
+  const remoteListDenial = computed(orderApi.listDenial);
+  const remoteListDenied = computed(() => Boolean(remoteListDenial.value));
+  const remoteListAsOf = ref<number | null>(null);
+  const remoteListLoading = ref(false);
+  const remoteListError = shallowRef<unknown>();
+  const remoteListFailed = computed(() => !remoteListDenied.value && isTransientReadFailure(remoteListError.value));
+  const listRetryNotBefore = () => orderApi.listRetryNotBefore();
+  const moreRetryNotBefore = () => nextCursor.value ? orderApi.listRetryNotBefore(nextCursor.value) : 0;
+  const lookupRetryNotBefore = (id: string) => {
+    const cursor = lookupRateLimits.get(id);
+    return Math.max(listRetryNotBefore(), cursor ? orderApi.listRetryNotBefore(cursor) : 0);
+  };
+  const cardRetryNotBefore = (cursor: string | null) =>
+    Math.max(orderApi.listRetryNotBefore(null, 100), orderApi.listRetryNotBefore(cursor, 100));
+  const readbacksRetryNotBefore = () => failedOrderReadbacks.value.size
+    ? Math.min(...[...failedOrderReadbacks.value.values()].map(cardRetryNotBefore)) : 0;
+  let firstPageRead: Promise<RemoteOrderFirstPage | null> | null = null;
 
-  function clearOrdersForCommerceRunChange() {
+  function invalidateOrdersForRuntimeChange(_scope: unknown, reason: RuntimeRevisionReason) {
     if (!remoteApiEnabled) return;
     refreshGeneration += 1;
-    orders.value = [];
-    nextCursor.value = null;
+    firstPageRead = null;
+    orderLookups.clear();
+    remoteListLoading.value = false;
     loadingMore.value = false;
-    failedOrderReadbacks.value.clear();
+    if (reason === "authority") clearRemoteList();
   }
-  const unsubscribeCommerceRun = subscribeRuntimeRevision(clearOrdersForCommerceRunChange);
+  const unsubscribeCommerceRun = subscribeRuntimeRevision(invalidateOrdersForRuntimeChange);
   onScopeDispose(unsubscribeCommerceRun);
 
   /**
@@ -222,10 +254,8 @@ export const useOrders = defineStore("orders", () => {
     boundAccountKey.value = boundKey;
     boundAccountRevision.value += 1;
     refreshGeneration += 1;
-    orders.value = remoteApiEnabled ? [] : (rows.bind(boundKey)?.orders ?? []);
-    nextCursor.value = null;
-    loadingMore.value = false;
-    failedOrderReadbacks.value.clear();
+    clearRemoteList();
+    if (!remoteApiEnabled) orders.value = rows.bind(boundKey)?.orders ?? [];
   }
   bindAccount(boundKey); // boot 期先挂 "default";账号确定后由 rebindAccountScopedStores 重绑
 
@@ -260,6 +290,8 @@ export const useOrders = defineStore("orders", () => {
       total: row.amountUsdt,
       ...(row.paidTotalUsdt !== undefined && { paidTotal: row.paidTotalUsdt }),
       ...(row.promotionQuoteId && { promotionQuoteId: row.promotionQuoteId }),
+      hasPromotionActivity: row.hasPromotionActivity,
+      orderType: row.orderType,
       paymentMethod: row.paymentMethod ?? "wallet",
       status,
       ...(row.deviceDelivery && { deviceDelivery: row.deviceDelivery }),
@@ -279,42 +311,85 @@ export const useOrders = defineStore("orders", () => {
     };
   }
 
-  async function refreshRemote(): Promise<RemoteOrderFirstPage | null> {
+  function clearRemoteList() {
+    orders.value = [];
+    nextCursor.value = null;
+    remoteListAsOf.value = null;
+    remoteListError.value = undefined;
+    remoteListLoading.value = false;
+    loadingMore.value = false;
+    firstPageRead = null;
+    failedOrderReadbacks.value.clear();
+    lookupRateLimits.clear();
+    cardReadbacks.clear();
+    orderLookups.clear();
+  }
+  watch(remoteListDenial, denied => {
+    if (!denied) return;
     invalidateBeforePassiveTabRead("orders");
-    if (!remoteApiEnabled) return null;
+    // Keep the running permission request joinable until it settles.
+    const pending = firstPageRead;
+    clearRemoteList();
+    firstPageRead = pending;
+  }, { flush: "sync" });
+
+  function refreshRemote({ recoverDenied = false, fresh = false }: ReadOptions = {}): Promise<RemoteOrderFirstPage | null> {
+    if (!remoteApiEnabled || !protectedReadReady(boundKey) || !foregroundReadAllowed()
+      || (remoteListDenied.value && !recoverDenied)) return Promise.resolve(null);
+    if (firstPageRead && (!fresh || remoteListDenied.value)) return firstPageRead;
+    if (Date.now() < listRetryNotBefore()) {
+      if (!remoteListDenied.value && !remoteListFailed.value) {
+        remoteListError.value = new ApiError({ kind: "http", status: 429, message: "ORDER_LIST_COOLDOWN" });
+      }
+      return Promise.resolve(null);
+    }
+    invalidateBeforePassiveTabRead("orders");
     const requestBoundKey = boundKey;
     const requestEpoch = boundEpoch;
     const requestGeneration = ++refreshGeneration;
     loadingMore.value = false;
     const requestRunScope = captureRuntimeRevision();
-    const isCurrent = () => boundKey === requestBoundKey && boundEpoch === requestEpoch
+    const current = () => boundKey === requestBoundKey && boundEpoch === requestEpoch
       && requestGeneration === refreshGeneration
       && isCurrentRuntimeRevision(requestRunScope);
-    try {
-      const canonical = await orderApi.list(null, 20);
-      if (!isCurrent()) return null;
+    remoteListLoading.value = true;
+    const read = orderApi.list(null, 20, recoverDenied).then(canonical => {
+      if (!current() || remoteListDenied.value) return null;
+      const readCurrent = orderApi.captureListRead();
       const firstPage = canonical.orders.map(fromCanonical);
       const visible = firstPage.filter(order => isVisibleUsdtNetwork(order.paymentMethod));
       orders.value = firstPage;
       nextCursor.value = canonical.nextCursor ?? null;
-      failedOrderReadbacks.value.clear();
-      return { visible, filteredEmpty: firstPage.length > 0 && visible.length === 0, isCurrent };
-    } catch (error) {
-      if (!isCurrent()) return null;
+      remoteListAsOf.value = Date.now();
+      remoteListError.value = undefined;
+      return { visible, orders: firstPage, canonicalOrders: canonical.orders, nextCursor: nextCursor.value, filteredEmpty: firstPage.length > 0 && visible.length === 0,
+        isCurrent: () => current() && readCurrent() };
+    }).catch(error => {
+      if (!current() || error?.message === "ORDER_LIST_READ_SUPERSEDED") return null;
+      if (!remoteListDenied.value) remoteListError.value = error;
       throw error;
-    }
+    }).finally(() => {
+      if (firstPageRead !== read) return;
+      firstPageRead = null;
+      remoteListLoading.value = false;
+    });
+    firstPageRead = read;
+    return read;
   }
 
   async function loadMoreRemote() {
-    if (!remoteApiEnabled || loadingMore.value || !nextCursor.value) return;
+    if (!remoteApiEnabled || !protectedReadReady(boundKey) || !foregroundReadAllowed()
+      || remoteListDenied.value || remoteListLoading.value || loadingMore.value || !nextCursor.value
+      || Date.now() < moreRetryNotBefore()) return;
     const cursor = nextCursor.value;
     const requestBoundKey = boundKey;
     const requestEpoch = boundEpoch;
-    const requestGeneration = ++refreshGeneration;
+    const requestGeneration = refreshGeneration;
+    const sourceCurrent = orderApi.captureListRead();
     const requestRunScope = captureRuntimeRevision();
     const isCurrent = () => boundKey === requestBoundKey && boundEpoch === requestEpoch
       && requestGeneration === refreshGeneration
-      && isCurrentRuntimeRevision(requestRunScope);
+      && isCurrentRuntimeRevision(requestRunScope) && sourceCurrent();
     loadingMore.value = true;
     try {
       const canonical = await orderApi.list(cursor, 20);
@@ -336,18 +411,32 @@ export const useOrders = defineStore("orders", () => {
   }
 
   /** Reconcile a card already on screen without resetting the list's pagination. */
-  async function reconcileRemoteOrder(id: string, stillVisible: () => boolean): Promise<void> {
-    if (!remoteApiEnabled || !stillVisible()) return;
+  function reconcileRemoteOrder(id: string, stillCurrent: () => boolean, fresh = true): Promise<void> {
+    if (!remoteApiEnabled || !protectedReadReady(boundKey) || !stillCurrent() || remoteListDenied.value) return Promise.resolve();
+    const queued = failedOrderReadbacks.value.get(id) ?? null;
+    if (!foregroundReadAllowed() || Date.now() < cardRetryNotBefore(queued)) {
+      if (getById(id)) failedOrderReadbacks.value.set(id, queued);
+      return Promise.resolve();
+    }
+    const pending = cardReadbacks.get(id);
+    if (!fresh && pending) return pending;
+    const read: Promise<void> = readBackOrder(id, () => stillCurrent() && cardReadbacks.get(id) === read)
+      .finally(() => { if (cardReadbacks.get(id) === read) cardReadbacks.delete(id); });
+    cardReadbacks.set(id, read);
+    return read;
+  }
+
+  async function readBackOrder(id: string, stillCurrent: () => boolean): Promise<void> {
     if (!getById(id)) { failedOrderReadbacks.value.delete(id); return; }
     const requestEpoch = boundEpoch;
-    const requestRun = captureRuntimeRevision();
-    const currentAccount = () => boundEpoch === requestEpoch && isCurrentRuntimeRevision(requestRun);
+    const sourceCurrent = orderApi.captureListRead();
+    const current = () => boundEpoch === requestEpoch && sourceCurrent() && stillCurrent();
     const visited = new Set<string>();
     let cursor: string | null = null;
     try {
       do {
         const page: Awaited<ReturnType<typeof orderApi.list>> = await orderApi.list(cursor, 100);
-        if (!currentAccount() || !stillVisible()) return;
+        if (!current()) return;
         const order = page.orders.find(row => row.orderNo === id);
         if (order) {
           orders.value = orders.value.map(previous => previous.id === id ? fromCanonical(order) : previous);
@@ -356,46 +445,89 @@ export const useOrders = defineStore("orders", () => {
         cursor = page.nextCursor ?? null;
         if (!cursor || visited.has(cursor)) break;
         visited.add(cursor);
+        if (!foregroundReadAllowed() || Date.now() < cardRetryNotBefore(cursor)) {
+          failedOrderReadbacks.value.set(id, cursor);
+          return;
+        }
       } while (cursor);
       failedOrderReadbacks.value.delete(id);
     } catch (cause) {
-      if (!currentAccount()) return;
-      failedOrderReadbacks.value.add(id);
+      if (!current()) return;
+      if (isTransientReadFailure(cause)) failedOrderReadbacks.value.set(id, cursor);
       throw cause;
     }
   }
 
-  async function retryOrderReadbacks(stillVisible: () => boolean): Promise<void> {
-    await Promise.all([...failedOrderReadbacks.value].map(id => reconcileRemoteOrder(id, stillVisible)));
+  async function retryOrderReadbacks(stillVisible: () => boolean): Promise<boolean> {
+    if (!protectedReadReady(boundKey) || !stillVisible() || remoteListDenied.value) return false;
+    const ready = [...failedOrderReadbacks.value].filter(([, cursor]) => Date.now() >= cardRetryNotBefore(cursor));
+    if (!ready.length) return false;
+    await Promise.allSettled(ready.map(([id]) => reconcileRemoteOrder(id, stillVisible, false)));
+    return true;
   }
 
   /** A null lookup was invalidated or incomplete. Only a current, exhausted lookup confirms absence. */
-  async function lookupRemoteOrder(id: string) {
-    if (!remoteApiEnabled) return { order: getById(id), isCurrent: () => true };
-    let isCurrent = (await refreshRemote())?.isCurrent;
-    const visited = new Set<string>();
-    while (isCurrent?.()) {
-      const order = getById(id);
-      const cursor = nextCursor.value;
-      if (order || !cursor) return { order, isCurrent };
-      if (visited.has(cursor)) break;
-      visited.add(cursor);
-      isCurrent = await loadMoreRemote();
-    }
-    return null;
+  type OrderLookup = { order: Order | undefined; canonicalOrder?: CanonicalOrder; isCurrent: () => boolean } | null;
+  function lookupRemoteOrder(id: string, options: LookupOptions = {}): Promise<OrderLookup> {
+    const inFlight = orderLookups.get(id);
+    if (inFlight && !options.fresh && !options.firstPage) return inFlight;
+    const read = readOrder(id, options).finally(() => {
+      if (orderLookups.get(id) === read) orderLookups.delete(id);
+    });
+    orderLookups.set(id, read);
+    return read;
   }
 
-  async function ensureRemoteOrder(id: string): Promise<Order | undefined> {
-    return (await lookupRemoteOrder(id))?.order;
+  async function readOrder(id: string, options: LookupOptions): Promise<OrderLookup> {
+    if (!remoteApiEnabled) return { order: getById(id), isCurrent: () => true };
+    if (!options.firstPage && Date.now() < (remoteListDenied.value ? listRetryNotBefore() : lookupRetryNotBefore(id))) return null;
+    const first = options.firstPage ?? await refreshRemote(options);
+    if (!first?.isCurrent()) return null;
+    const { isCurrent } = first;
+    let order = first.orders.find(row => row.id === id);
+    let canonicalOrder = first.canonicalOrders.find(row => row.orderNo === id);
+    let cursor = first.nextCursor;
+    const visited = new Set<string>();
+    while (!order && cursor) {
+      if (!isCurrent() || !foregroundReadAllowed() || visited.has(cursor)) return null;
+      if (Date.now() < orderApi.listRetryNotBefore(cursor)) {
+        lookupRateLimits.set(id, cursor);
+        return null;
+      }
+      visited.add(cursor);
+      const pageCursor = cursor;
+      try {
+        const page = await orderApi.list(pageCursor);
+        if (!isCurrent()) return null;
+        canonicalOrder = page.orders.find(row => row.orderNo === id);
+        if (canonicalOrder) order = fromCanonical(canonicalOrder);
+        cursor = page.nextCursor ?? null;
+      } catch (cause) {
+        if (isCurrent() && isHttpReadRateLimit(cause)) lookupRateLimits.set(id, pageCursor);
+        throw cause;
+      }
+    }
+    lookupRateLimits.delete(id);
+    // Preserve the shared manual cursor. Only the sought order enters the cache.
+    if (order && !first.orders.some(row => row.id === id)) {
+      orders.value = [...orders.value.filter(row => row.id !== id), order];
+    }
+    return { order, canonicalOrder, isCurrent };
+  }
+
+  async function ensureRemoteOrder(id: string, options?: LookupOptions): Promise<Order | undefined> {
+    return (await lookupRemoteOrder(id, options))?.order;
   }
 
   async function cancelOrderRemoteResult(id: string): Promise<'cancelled' | 'payment-in-progress' | 'unconfirmed'> {
     if (!remoteApiEnabled) return cancelOrder(id) ? 'cancelled' : 'unconfirmed';
+    if (remoteListDenied.value) return 'unconfirmed';
+    const sourceCurrent = orderApi.captureListRead();
     const requestBoundKey = boundKey;
     const requestEpoch = boundEpoch;
     const requestRunScope = captureRuntimeRevision();
     const sameAccount = () => boundKey === requestBoundKey && boundEpoch === requestEpoch;
-    const isCurrent = () => sameAccount() && isCurrentRuntimeRevision(requestRunScope);
+    const isCurrent = () => sameAccount() && isCurrentRuntimeRevision(requestRunScope) && sourceCurrent();
     const result = () => orders.value.some(item => item.id === id && item.status === 'cancelled') ? 'cancelled' : 'unconfirmed';
     const prior=readOrderAction(requestBoundKey,id);
     if (prior?.kind==='pay') return 'unconfirmed';
@@ -403,8 +535,9 @@ export const useOrders = defineStore("orders", () => {
       const action=beginOrderAction(requestBoundKey,'cancel',id,null);
       await orderApi.cancel(id, action.key);
       if (!isCurrent()) return 'unconfirmed';
-      await ensureRemoteOrder(id);
+      const read = await lookupRemoteOrder(id, { fresh: true });
       if (!isCurrent()) return 'unconfirmed';
+      if (!read?.isCurrent()) return 'unconfirmed';
       if (orders.value.some(item=>item.id===id&&item.status!=='placed')) clearOrderAction(requestBoundKey,id,action.key);
       return result();
     } catch (error) {
@@ -416,7 +549,9 @@ export const useOrders = defineStore("orders", () => {
       if (!isCurrent()) return 'unconfirmed';
       // The command may have committed before the response was lost. Read-back is
       // the only safe result for the UI; never project a local cancellation.
-      try { await ensureRemoteOrder(id); } catch { return 'unconfirmed'; }
+      try {
+        if (!(await lookupRemoteOrder(id, { fresh: true }))?.isCurrent()) return 'unconfirmed';
+      } catch { return 'unconfirmed'; }
       if (!isCurrent()) return 'unconfirmed';
       const latest=orders.value.find(item=>item.id===id),failure=asApiError(error);
       if (latest && (latest.status!=='placed' || (isSettledRejection(error)
@@ -616,15 +751,18 @@ export const useOrders = defineStore("orders", () => {
   }
 
   async function hideExpiredOrder(id: string): Promise<boolean> {
-    if (!remoteApiEnabled || getById(id)?.status !== "expired") return false;
+    if (!remoteApiEnabled || remoteListDenied.value || getById(id)?.status !== "expired") return false;
     const requestEpoch = boundEpoch;
-    const currentAccount = () => boundEpoch === requestEpoch;
+    const sourceCurrent = orderApi.captureListRead();
+    const currentAccount = () => boundEpoch === requestEpoch && sourceCurrent();
     try {
       await orderApi.hide(id, `order-hide:${id}`);
       if (!currentAccount()) return false;
       // A pre-command list response can still contain the expired row. Keep the
       // current cursor: the server accepts an owned order even after it is hidden.
       refreshGeneration += 1;
+      firstPageRead = null;
+      remoteListLoading.value = false;
       loadingMore.value = false;
       orders.value = orders.value.filter(order => order.id !== id || order.status !== "expired");
       failedOrderReadbacks.value.delete(id);
@@ -655,6 +793,8 @@ export const useOrders = defineStore("orders", () => {
     currentAccountKey,
     currentAccountBindingRevision,
     refreshRemote,
+    listRetryNotBefore, moreRetryNotBefore, lookupRetryNotBefore, readbacksRetryNotBefore,
+    remoteListDenied, remoteListDenial, remoteListAsOf, remoteListLoading, remoteListError, remoteListFailed,
     loadMoreRemote,
     ensureRemoteOrder, lookupRemoteOrder, reconcileRemoteOrder, failedOrderReadbacks, retryOrderReadbacks,
   };
