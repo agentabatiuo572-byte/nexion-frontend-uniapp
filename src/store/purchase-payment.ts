@@ -1319,6 +1319,7 @@ async function select(method: PurchaseMethod, step?: PurchaseStep, refresh = fal
       if (method === 'HDPAY_BANK' && trialBankRefused(quote)) {
         hideChannel(method);
         returnToMethods();
+        toast.warn(purchasePaymentCopy(useLocaleStore().code).bankUnavailableThisTime);
       } else finishTrialRefusal(quote);
       return;
     }
@@ -1377,6 +1378,7 @@ async function select(method: PurchaseMethod, step?: PurchaseStep, refresh = fal
     if (channelUnavailable(cause, method)) {
       hideChannel(method);
       reconcileChannel();
+      if (method === 'HDPAY_BANK') toast.warn(purchasePaymentCopy(useLocaleStore().code).bankUnavailableThisTime);
       return;
     }
     // Eligibility reads can also fail transiently with a specific 403.
