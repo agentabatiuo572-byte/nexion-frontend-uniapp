@@ -111,10 +111,10 @@ const usdtNote = computed(() => pending.value ? t.value.bankWithdrawal.resumeUsd
   // Unread is not closed (C01): the card stays openable and the network page reads again, so no read-failure note (03 §3.5.2).
   : t.value.bankWithdrawal.usdtMethodHint);
 const bankNote = computed(() => checking.value ? t.value.bankWithdrawal.loading
-  : configDenied.value ? t.value.rewards.readDenied : !recoveryKnown.value ? t.value.walletV3.withdrawReadRetrying
+  : configDenied.value ? t.value.rewards.readDenied : !recoveryKnown.value ? t.value.walletV3.methodReadRetrying
   : bankIntent.value ? t.value.bankWithdrawal.resumeBank
   : bankWithdrawalReadIncomplete(bankConfig.value) || policyFailed.value || policy.value?.j1State === "UNKNOWN"
-    ? t.value.walletV3.withdrawReadRetrying
+    ? t.value.walletV3.methodReadRetrying
   : bankConfig.value?.enabled === false ? t.value.bankWithdrawal.unavailable : t.value.bankWithdrawal.bankMethodHint);
 const canOpenBank = computed(() => showBank.value && !checking.value
   && (!pending.value || bankIntent.value || !recoveryKnown.value));
