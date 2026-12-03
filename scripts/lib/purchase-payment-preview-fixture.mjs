@@ -517,6 +517,7 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
       if (subject.kind==='TRIAL_CONVERT'&&currentTrialBalance()) return balanceConflict();
       if (!historicalSeed && orderTopupEnabled() && orderUsdt(subject.kind, source.quote.paymentMethod)) return refused(409, 'ORDER_USDT_USE_TOPUP');
       if (!historicalSeed && purchaseUsdt(subject.kind, source.quote.paymentMethod, true)) return purchaseTopupRefusal();
+      if (!configured(source.quote.paymentMethod)) return refused(503, 'PURCHASE_PAYMENT_FEES_NOT_CONFIGURED');
       const gate = networkGate(source.quote.paymentMethod);
       if (gate) return gate;
       if (deadline <= Date.now()) return refused(409, 'ORDER_PAYMENT_EXPIRED');

@@ -273,7 +273,7 @@ watch([sessionReady, () => app.accountKey, topupVisible], ([ready, account, show
   usdtOnReady = false;
   topupEntry = null;
 }, { flush: "post" });
-const { bankHidden, bankOrdersRead } = useBankChannelHidden("pages/me/wallet-topup", {
+const { bankHidden, bankOrdersRead, bankCreateRecovery } = useBankChannelHidden("pages/me/wallet-topup", {
   active: () => !orderNet.value,
   bankMode: () => bankMode.value,
   originalIntentNo: () => originalIntentNo.value,
@@ -297,8 +297,10 @@ const depositPolicy = useDepositPolicyRecovery(policyActive);
 const usdtClosed = computed(() => usdtDepositClosed(depositPolicy.value));
 // CHAN-UI: Use topupChannels.allClosed for the approved all-closed result, preserving recent deposits and payment return.
 // CHAN-UI: Use topupChannels.read for the approved loading and recovery states inside the existing USDT entry.
+// CHAN-UI: An unresolved bank create keeps the current bank entry. Use bankCreateRecovery for the approved original-request entry.
 const topupChannels = computed(() => ({
   allClosed: bankHidden.value && usdtClosed.value,
+  bankCreateRecovery: bankCreateRecovery.value,
   read: depositPolicy.value.access.status === "pending" ? "loading"
     : depositPolicy.value.access.status !== "ready" || usdtDepositReadIncomplete(depositPolicy.value) ? "failed" : "ready",
 }));

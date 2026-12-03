@@ -219,7 +219,7 @@ function closeGate() {
   gateUnknown.value = false;
   gateFactsFailed.value = false;
 }
-async function recheckGateFacts(): Promise<"same" | "changed" | "failed"> {
+async function recheckGateFacts(confirmedFacts: string): Promise<"same" | "changed" | "failed"> {
   const run = gateRun;
   const account = app.accountKey;
   const ready = await readDepositPolicy();
@@ -229,8 +229,8 @@ async function recheckGateFacts(): Promise<"same" | "changed" | "failed"> {
     return "failed";
   }
   gateFactsFailed.value = false;
-  const next = policyFacts(gatePolicy.value);
-  if (next === gateFacts) return "same";
+  const next = policyFacts(currentGatePolicy.value);
+  if (next === confirmedFacts) return "same";
   // A network the policy no longer opens closes the confirm (watch below); other changes ask for a new tick.
   gateFacts = next;
   gateChecked.value = false;
@@ -293,19 +293,19 @@ watch([entryNetwork, () => depositPolicy.value.access.status, policyActive], ([n
 // The first address request for this account and network, sent only from here and only for the network shown.
 async function submitGate() {
   const network = gatePolicy.value?.network;
-  if (!network || !gateFacts || addressRequestBlocked(network) || !gateChecked.value || gateBusy.value || gateFactsFailed.value
+  const confirmedFacts = gateFacts;
+  if (!network || !confirmedFacts || addressRequestBlocked(network) || !gateChecked.value || gateBusy.value || gateFactsFailed.value
       || Date.now() < depositAddressRetryNotBefore(network)) return;
   const run = ++gateRun;
   const account = app.accountKey;
   gateBusy.value = true;
   gateUnknown.value = false;
-  const facts = await recheckGateFacts();
+  const facts = await recheckGateFacts(confirmedFacts);
   if (run !== gateRun) return;
-  if (facts !== "same" || !gateFacts) {
+  if (facts !== "same" || !gateChecked.value) {
     gateBusy.value = false;
     return;
   }
-  const confirmedFacts = gateFacts;
   const reply = await requestDepositAddress(account, network);
   if (run !== gateRun) return;
   gateBusy.value = false;

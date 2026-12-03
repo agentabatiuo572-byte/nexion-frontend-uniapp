@@ -255,7 +255,7 @@ import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
 import { subscribeRuntimeRevision } from "@/api/order-api";
 import { ApiError, asApiError, isApiRefusal } from "@/api/errors";
 import { apiRuntimeConfig, payoutAddressServerEnabled, withdrawalApi } from "@/api/runtime";
-import { canStartUsdtWithdrawal, usdtWithdrawalClosed, usdtWithdrawalReadIncomplete, type WithdrawalPolicy } from "@/api/withdrawal-api";
+import { canStartUsdtWithdrawal, usdtWithdrawalClosed, usdtWithdrawalReadIncomplete, withdrawalNetworkState, type WithdrawalPolicy } from "@/api/withdrawal-api";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import CaptchaSlider from "@/components/captcha-slider.vue";
@@ -302,6 +302,10 @@ const NETWORKS = computed(() => ALL_NETWORKS.filter((nw) => {
     && (!payoutAddressServerEnabled || chain !== "BANK-VND" && canStartUsdtWithdrawal(networkPolicy.value, chain));
 }));
 const network = ref<ChainDepositChannel>("usdt-bep20");
+const selectedNetworkClosed = computed(() => {
+  const chain = CHAIN_TO_WITHDRAW_NETWORK[network.value];
+  return chain !== "BANK-VND" && withdrawalNetworkState(networkPolicy.value, chain) === "UNAVAILABLE";
+});
 const withdrawReturnUrl = computed(() => `/pages/me/wallet-withdraw?network=${CHAIN_TO_WITHDRAW_NETWORK[network.value]}`);
 const networkDisplayable = computed(() => NETWORKS.value.some((nw) => nw.id === network.value));
 const networkAvailable = computed(() => (!payoutAddressServerEnabled || networkPolicyStatus.value === "ready")
@@ -751,8 +755,9 @@ const readApiOrigin = ref({ ...apiRuntimeConfig });
 const remoteRefreshPending = computed(() => remoteReadStatus.value === "loading" || networkPolicyStatus.value === "loading");
 const remoteReadFailed = computed(() => remoteReadStatus.value === "error" || networkPolicyStatus.value === "error");
 watch(() => [networkPolicyStatus.value, remoteReadStatus.value] as const, ([policyStatus, addressStatus]) => {
-  if ((payoutAddressServerEnabled && (policyStatus !== "ready" || addressStatus !== "ready"))
-      || networkAvailable.value) return;
+  if (payoutAddressServerEnabled
+    ? policyStatus !== "ready" || addressStatus !== "ready" || !selectedNetworkClosed.value
+    : networkAvailable.value) return;
   const withAddress = NETWORKS.value.find((nw) => payout.currentFor(nw.id));
   const fallback = withAddress ?? NETWORKS.value[0];
   if (fallback) switchNetwork(fallback.id);
@@ -796,7 +801,8 @@ useAutoRecovery({
   retry: () => payout.refreshRemote(), retryNotBefore: payout.retryNotBefore, repeatMs: 30_000,
 });
 useAutoRecovery({
-  failed: () => payoutAddressServerEnabled && networkPolicyStatus.value === "error",
+  failed: () => payoutAddressServerEnabled && (networkPolicyStatus.value === "error"
+    || networkPolicyStatus.value === "ready" && usdtWithdrawalReadIncomplete(networkPolicy.value)),
   retry: refreshNetworkPolicy, retryNotBefore: networkPolicyRetryNotBefore, repeatMs: 30_000,
 });
 let withdrawalListEntryPending = true;
@@ -978,8 +984,8 @@ function finish() {
 }
 // The centred read result holds while its re-read runs (the button shows it is working) and leaves once the page has content.
 const readFailureShown = ref(false);
-watch([remoteReadFailed, step], ([failed, currentStep]) => {
-  if (currentStep !== "unknown") readFailureShown.value = false;
+watch([remoteReadFailed, step, () => addressReadReady.value && NETWORKS.value.length > 0], ([failed, currentStep, hasNetwork]) => {
+  if (currentStep !== "unknown" || hasNetwork) readFailureShown.value = false;
   else if (failed) readFailureShown.value = true;
 });
 // Registered after every value `step` reads, so its first evaluation sees them initialised.

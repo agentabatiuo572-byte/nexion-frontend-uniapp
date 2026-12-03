@@ -19,7 +19,7 @@
 //
 // Scenes: off (everything from upstream), new-user (this device's address records cleared), obtained-bep20 (this device
 // has fetched BEP20 for the preview account), preparing, paused-other, paused-none, verify, unknown (connection dropped),
-// unknown-503, unknown-timeout (no answer), progress, credit-paused, policy-error, all-closed.
+// unknown-503, unknown-timeout (no answer), progress, credit-paused, policy-error, all-closed, legacy-unknown.
 // paused-none and credit-paused open first so the confirm can be reached; their closing event happens with the first
 // address request, and every policy and address read that arrives after it follows the closed state (review F05).
 // credit-paused's first address reply turns credit off with the address kept. The device has already agreed BEP20 for the
@@ -49,7 +49,8 @@ let feeOverride = null, policyFails = false, walletFails = 0, holdDeposits = 0, 
 const log = [], walletReads = [], depositReads = [];
 
 const ADDRESS = { BEP20: "0x8f3a5c1e9b2d47a6c0e4f1b7d3a95c2e6f08b4d1", ERC20: "0x2b7e4c9a1f6d38e5b0a7c2f49d1e6b3a8c5f0e72" };
-const policyRow = (network, open) => { const enabled = open && !closedNetworks.includes(network); return { network, enabled, disabledReason: enabled ? null : "CREGIS_DEPOSIT_PAUSED",
+const policyRow = (network, open) => { const enabled = open && !closedNetworks.includes(network); return { network, enabled,
+  ...(scene !== "legacy-unknown" && { state: enabled ? "AVAILABLE" : "UNAVAILABLE" }), disabledReason: enabled ? null : "CREGIS_DEPOSIT_PAUSED",
   confirmations: 15, feeUsdt: Number(feeOverride ?? "0"), feeUsdtExact: feeOverride ?? "0", minDepositUsdt: 5, minDepositUsdtExact: "5" }; };
 const ready = (network, creditEnabled = true) => ({ enabled: true, creditEnabled, network, address: ADDRESS[network],
   confirmations: 15, feeUsdt: 0, feeUsdtExact: "0", minDepositUsdt: 5, minDepositUsdtExact: "5" });
@@ -84,7 +85,7 @@ async function fixture(path, network) {
   if (path === "/api/deposits/policy") {
     if (policyFails) return { status: 503, body: { code: 503, message: "CREGIS_POLICY_UNAVAILABLE", data: null } };
     if (scene === "policy-error") return { status: 503, body: { code: 503, message: "CREGIS_POLICY_UNAVAILABLE", data: null } };
-    if (scene === "all-closed" || isClosed()) return { data: { networks: [policyRow("BEP20", false), policyRow("ERC20", false)] } };
+    if (scene === "all-closed" || scene === "legacy-unknown" || isClosed()) return { data: { networks: [policyRow("BEP20", false), policyRow("ERC20", false)] } };
     if (scene === "paused-none") return { data: { networks: [policyRow("BEP20", false), policyRow("ERC20", true)] } };
     if (scene === "paused-other" && erc20RefusedAt !== null) {
       return { data: { networks: [policyRow("BEP20", true), { ...policyRow("ERC20", false), disabledReason: "ADDRESS_ASSET_UNAVAILABLE" }] } };
@@ -93,6 +94,7 @@ async function fixture(path, network) {
   }
   if (path === "/api/deposits/address") {
     firstAddressAt ??= Date.now();
+    if (scene === "all-closed" || scene === "legacy-unknown") return { data: closed(network, "CREGIS_DEPOSIT_PAUSED") };
     if (closedNetworks.includes(network)) return { data: closed(network, "CREGIS_DEPOSIT_PAUSED") };
     if (scene === "credit-paused" && isClosed()) return { data: closed(network, "CREGIS_DEPOSIT_PAUSED") };
     if (scene === "credit-paused") { creditPausedAt = Date.now(); return { data: ready(network, false) }; }

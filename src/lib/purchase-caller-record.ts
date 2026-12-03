@@ -14,13 +14,19 @@ export function hasExternalTrialPaymentRecord(accountKey: string, commandKey: st
   return row?.records?.[commandKey]?.kind === 'TRIAL_CONVERT';
 }
 
-export function legacyTrialExternalMatches(accountKey: string, commandKey: string, claimNo: string, productNo: string): boolean {
+export function legacyTrialExternalClaimNo(accountKey: string, commandKey: string, productNo: string): string | undefined {
   const row = readAccountRow<{ commands: Record<string, string> }>(TRIAL_CONVERT_COMMANDS_TABLE, accountKey, true);
-  return Object.entries(row?.commands ?? {}).some(([intent, key]) => {
-    if (key !== commandKey) return false;
-    const [claim, sku] = JSON.parse(intent);
-    return claim === claimNo && sku === productNo;
-  });
+  for (const [intent, key] of Object.entries(row?.commands ?? {})) {
+    if (key !== commandKey) continue;
+    try {
+      const fields: unknown = JSON.parse(intent);
+      if (Array.isArray(fields) && typeof fields[0] === 'string' && fields[0] && fields[1] === productNo) return fields[0];
+    } catch { /* An unreadable caller record does not prove ownership. */ }
+  }
+}
+
+export function legacyTrialExternalMatches(accountKey: string, commandKey: string, claimNo: string, productNo: string): boolean {
+  return legacyTrialExternalClaimNo(accountKey, commandKey, productNo) === claimNo;
 }
 
 /** Each purchase keeps its own recovery record under the payment's key. When the server no longer holds that payment the

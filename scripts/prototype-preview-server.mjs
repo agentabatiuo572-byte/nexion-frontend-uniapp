@@ -267,6 +267,10 @@ const server=http.createServer(async(req,res)=>{
           .filter(([key,options])=>!['promotionRewardState','homeDisplayState','jobsBaseState','supportReadbackState','orderTopupState','trialOriginalPurchaseState'].includes(key)
             &&options.some(([value])=>value===update[key]))
           .map(([key])=>[key,update[key]]));
+        // API-only samples lacking a confirmed negative state in the legacy response.
+        if(update.paymentState==='usdt-legacy-unknown')optionChanges.paymentState=update.paymentState;
+        if(update.withdrawNetworksState==='legacy-unknown')optionChanges.withdrawNetworksState=update.withdrawNetworksState;
+        if(update.bankAvailabilityState==='legacy-unknown')optionChanges.bankAvailabilityState=update.bankAvailabilityState;
         // A waiting slot replacement is a full-fleet scene.
         if(optionChanges.slotReplacementState==='pending')optionChanges.fleetState='full';
         else if(optionChanges.fleetState&&optionChanges.fleetState!=='full')optionChanges.slotReplacementState='none';
