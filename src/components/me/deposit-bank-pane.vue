@@ -292,9 +292,9 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import { runRecoverableFundsOperation } from "@/lib/recoverable-funds-operation";
 import { buildVietQrTransferSteps, vietQrCreateUnavailableCopy } from "@/lib/vietqr-remote-safety";
-import { findResumablePaymentIntent, openHostedPaymentPage, validateHostedPaymentUrl } from "@/lib/hosted-payment";
+import { findResumablePaymentIntent, isAllPayHostedPaymentUrl, openHostedPaymentPage, validateHostedPaymentUrl } from "@/lib/hosted-payment";
 
-const props = defineProps<{ visible: boolean; originalIntentNo?: string }>();
+const props = defineProps<{ visible: boolean; originalIntentNo?: string; openCashier?: (url: string) => boolean }>();
 const emit = defineEmits<{ hostedOpen: [intentNo: string]; clearHostedReturn: [] }>();
 const t = useT();
 const fx = useFx();
@@ -769,6 +769,10 @@ function copyAccount() {
   // 复制纯数字账号(去空格,银行 App 粘贴即用)
   if (paymentAllowed.value && intent.value?.bankAccount) copyText(intent.value.bankAccount.accountNumber.replace(/\s/g, ""), t.value.bankPane.accountCopied);
 }
+function hostedPaymentOpener(url: string | undefined) {
+  return props.openCashier && url && isAllPayHostedPaymentUrl(url) ? props.openCashier : openHostedPaymentPage;
+}
+
 function openHostedOrder(it: DepositIntent) {
   if (!canDispatch() || openingHosted.value || !hostedCanOpen.value || intent.value?.intentId !== it.intentId) return;
   if (!it.paymentUrl || intent.value.paymentUrl !== it.paymentUrl) {
@@ -777,7 +781,7 @@ function openHostedOrder(it: DepositIntent) {
   }
   openingHosted.value = true;
   emit("hostedOpen", it.intentId);
-  if (!openHostedPaymentPage(it.paymentUrl)) {
+  if (!hostedPaymentOpener(it.paymentUrl)(it.paymentUrl)) {
     openingHosted.value = false;
     emit("clearHostedReturn");
     toast.error(t.value.bankPane.hostedOpenFailed);
@@ -906,7 +910,8 @@ const primaryAction = computed<PaneAction | null>(() => {
   if (paneView.value === "order" && it) {
     if (it.paymentMode !== "hosted") return { className: "nx-bank-paid-cta", label: copy.paidCta, enabled: paymentAllowed.value, busy: false, external: false, note: readError.value, run: () => { if (paymentAllowed.value) paidPressed.value = true; } };
     if (isHostedPaymentPayable(it)) return { className: "nx-bank-hosted-continue-cta", label: copy.hostedContinueCta,
-      enabled: hostedCanOpen.value, busy: false, external: true, note: readError.value || replayRefusalNote.value, run: () => openHostedOrder(it) };
+      enabled: hostedCanOpen.value, busy: false, external: hostedPaymentOpener(it.paymentUrl) === openHostedPaymentPage,
+      note: readError.value || replayRefusalNote.value, run: () => openHostedOrder(it) };
   }
   if (paneView.value === "credited" && it) return { className: "nx-bank-done-cta", label: copy.doneCta, enabled: true, busy: false, external: false, run: () => { void finishCreditedFlow(); } };
   if (paneView.value === "expired" && it) return regenAction(it.usdtAmount);

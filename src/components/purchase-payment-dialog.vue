@@ -314,6 +314,9 @@ import { checkoutFlowCopy } from '@/lib/checkout-flow-copy';
 import { isTrialPaymentReviewPending, purchasePaymentTiming } from '@/lib/purchase-payment-timing';
 import { formatGroupedAmount } from '@/lib/amount-display';
 import { validateHostedPaymentUrl } from '@/lib/hosted-payment';
+// #ifdef APP-PLUS
+import { closeNativeCashierView, createNativeCashierView } from '@/lib/native-cashier';
+// #endif
 import { h5DevicePreviewStatusBarHeight } from '@/lib/device-preview';
 import { useTrialPurchaseCopy } from '@/i18n/trial-purchase';
 import { useTrialDetailCopy } from '@/i18n/trial-detail';
@@ -857,31 +860,21 @@ function closeNativeCashier() {
   const view = cashierView;
   cashierView = null;
   cashierLoaded.value = false;
-  if (!view) return;
-  view.removeFromParent();
-  view.close();
+  if (view) closeNativeCashierView(view);
 }
 
 watch(visibleCashierUrl, url => {
   closeNativeCashier();
   if (!url) return;
-  // In App-vue, plus.webview.currentWebview() refers to the hidden logic-layer WebView.
-  const pages = getCurrentPages();
-  const page = pages[pages.length - 1] as { $getAppWebview?: () => PlusWebviewWebviewObject } | undefined;
-  const parent = page?.$getAppWebview?.();
-  if (!parent) return;
-  const view = plus.webview.create('', `uvel-purchase-cashier-${Date.now()}`, {
-    // Match the existing cashier frame: status bar + 56px header row + 26px secure row.
-    top: `${statusBar + 82}px`, bottom: `${CASHIER_FOOT}px`, plusrequire: 'none',
-    // Android leaves accelerated canvas out of view.draw(); the hosted QR is a canvas, so render this view in software.
-    hardwareAccelerated: false,
-  });
+  // Match the cashier frame: status bar, 56px header row and 26px secure row.
+  const cashier = createNativeCashierView(`uvel-purchase-cashier-${Date.now()}`, statusBar + 82, CASHIER_FOOT);
+  if (!cashier) return;
+  const { view } = cashier;
   cashierView = view;
   // The hosted URL was validated at entry. The cashier may then navigate to any HTTPS page.
   view.overrideUrlLoading({ mode: 'allow', match: cashierHttpsPattern }, (event: { url: string }) => {
     if (cashierView === view && !cashierHttps.test(event.url)) plus.runtime.openURL(event.url);
   });
-  view.setJsFile('_www/static/app/cashier-navigation.js');
   function setLoaded(loaded: boolean) {
     if (cashierView === view) cashierLoaded.value = loaded;
   }
@@ -889,8 +882,7 @@ watch(visibleCashierUrl, url => {
   view.addEventListener('error', () => setLoaded(false));
   view.addEventListener('close', () => setLoaded(false));
   view.addEventListener('loaded', () => setLoaded(cashierHttps.test(view.getURL())));
-  parent.append(view);
-  view.loadURL(url);
+  cashier.load(url);
 });
 onBeforeUnmount(closeNativeCashier);
 // #endif

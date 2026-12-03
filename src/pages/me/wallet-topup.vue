@@ -23,7 +23,7 @@
       <!-- Topping up for a purchase: the shared banner, also on the USDT network and address pages (TopupOrderBanner). -->
       <TopupOrderBanner :state="topupReturn" />
 
-      <DepositBankPane v-if="bankMode" ref="bankPane" :visible="topupVisible" :original-intent-no="originalIntentNo"
+      <DepositBankPane v-if="bankMode" ref="bankPane" :visible="topupVisible" :original-intent-no="originalIntentNo" v-bind="bankCashierProps"
         @hosted-open="rememberHostedIntent" @clear-hosted-return="clearHostedIntent" />
       <view v-else class="topup-home">
         <text class="topup-sec">{{ t.wallet.chooseMethod }}</text>
@@ -77,6 +77,17 @@
           </view>
         </NxButton>
       </view>
+      <!-- #ifdef APP-PLUS -->
+      <view v-if="bankCashierOpen" class="topup-cashier" :style="{ paddingTop: cashierStatusBar + 'px' }">
+        <view class="topup-cashier__header">
+          <view class="topup-cashier__close nx-frosted-button" role="button" tabindex="0" :aria-label="payCopy.closeCashier"
+            @click="closeBankCashier" @keydown.enter.prevent="closeBankCashier">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+          </view>
+          <text>{{ payCopy.cashierTitle }}</text>
+        </view>
+      </view>
+      <!-- #endif -->
     </template>
   </AppChassis>
 </template>
@@ -115,6 +126,10 @@ import { orderTopupNetwork, type OrderTopupIntent, type OrderTopupNetwork } from
 import { replaceWithOrder, usePurchasePayment, type OrderTopupPaymentAccess } from "@/store/purchase-payment";
 import { useDialogBackHeld } from "@/composables/use-dialog-a11y";
 import { USDT_DEPOSIT_NETWORKS } from "@/lib/usdt-deposit-display";
+// #ifdef APP-PLUS
+import { toast } from "@/store/ui";
+import { closeNativeCashierView, createNativeCashierView } from "@/lib/native-cashier";
+// #endif
 
 // ── Home or bank mode (the bank channel stays on this page so its bottom-bar actions keep working) ──
 const bankMode = ref(false);
@@ -234,6 +249,12 @@ onShow(() => {
 const backHeld = useDialogBackHeld();
 onBackPress((event) => {
   if (event.from !== "backbutton" || backHeld(event)) return false;
+  // #ifdef APP-PLUS
+  if (bankCashierOpen.value) {
+    closeBankCashier();
+    return true;
+  }
+  // #endif
   if (bankFromHome.value) {
     leaveBank();
     return true;
@@ -251,12 +272,62 @@ onBackPress((event) => {
 const t = useT();
 const locale = useLocaleStore();
 const dep = useDeposits();
+const bankCashierProps = {
+  // #ifdef APP-PLUS
+  openCashier: openBankCashier,
+  // #endif
+};
+
+// #ifdef APP-PLUS
+const cashierStatusBar = uni.getSystemInfoSync().statusBarHeight ?? 0;
+const bankCashierOpen = ref(false);
+let bankCashierView: PlusWebviewWebviewObject | null = null;
+
+function openBankCashier(url: string): boolean {
+  const cashier = createNativeCashierView(`uvel-allpay-cashier-${Date.now()}`, cashierStatusBar + 56, 0);
+  if (!cashier) return false;
+  const { view } = cashier;
+  bankCashierView = view;
+  const showLoadFailure = () => {
+    if (bankCashierView !== view) return;
+    closeBankCashier();
+    toast.error(t.value.bankPane.hostedOpenFailed);
+  };
+  try {
+    // Allpay's signed checkout link redirects to its Vietnamese cashier.
+    view.overrideUrlLoading({ mode: "allow", match: "^https://(s[.]xpay[.]pw|vnm-openapi[.]toppay[.]asia)(:443)?([/?#].*)?$" }, showLoadFailure);
+    view.addEventListener("error", showLoadFailure);
+    bankCashierOpen.value = true;
+    cashier.load(url);
+    return true;
+  } catch {
+    closeBankCashier();
+    return false;
+  }
+}
+
+function closeBankCashier() {
+  const view = bankCashierView;
+  bankCashierView = null;
+  bankCashierOpen.value = false;
+  if (view) closeNativeCashierView(view);
+}
+
+onHide(closeBankCashier);
+onUnload(closeBankCashier);
+watch([sessionReady, () => app.accountBindingEpoch, foregroundReadAllowed], closeBankCashier);
+watch(() => dep.paymentDenial, (denial) => { if (denial) closeBankCashier(); });
+// #endif
+
 function rememberHostedIntent(intentNo: string) {
   recordVietQrHostedReturn(app.accountKey, intentNo, bankFromHome.value);
   dep.requireRemoteVietQrIntentCheck(intentNo);
   originalIntentNo.value = intentNo;
 }
 function clearHostedIntent() {
+  // #ifdef APP-PLUS
+  closeBankCashier();
+  // #endif
   originalIntentNo.value = undefined;
   clearVietQrHostedReturn();
 }
@@ -335,6 +406,9 @@ watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
 .topup-sticky--note { flex-direction: column; align-items: stretch; }
 .topup-order-clear { height: calc(var(--nx-tray-clearance) + 40px); }
 .topup-sticky__label { display: inline-flex; align-items: center; gap: 8px; }
+.topup-cashier { position: fixed; inset: 0; z-index: 955; box-sizing: border-box; background: var(--v5-bg); }
+.topup-cashier__header { position: relative; height: 56px; display: grid; place-items: center; background: var(--v5-surface); color: var(--v5-ink); font: 600 var(--ui-type-nav-title)/var(--ui-type-nav-title-lh) var(--font-v5); }
+.topup-cashier__close { position: absolute; left: 16px; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--v5-ink-2); }
 /* 充值首页 (boards 01, 02): 区块标题 then two equal solid channel cards (01 §1.1.2 纯色; 04.0 two items: two equal columns). */
 .topup-home { padding: 0 16px; }
 .topup-sec { display: block; margin: 4px 0 12px; color: var(--v5-ink); font: var(--ui-type-section-weight) var(--ui-type-section)/var(--ui-type-section-lh) var(--font-v5); }

@@ -2,10 +2,12 @@ export interface HostedPaymentAdapter {
   open(url: string): void;
 }
 
+const ALLPAY_CHECKOUT_HOST = "s.xpay.pw";
+
 const DEFAULT_PAYMENT_HOSTS = new Set([
   "api.hdpayadmin.com",
   "c.gmobvfxllc.com",
-  "s.xpay.pw",
+  ALLPAY_CHECKOUT_HOST,
 ]);
 
 export function validateHostedPaymentUrl(raw: string): string | null {
@@ -20,6 +22,11 @@ export function validateHostedPaymentUrl(raw: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function isAllPayHostedPaymentUrl(raw: string): boolean {
+  const url = validateHostedPaymentUrl(raw);
+  return url !== null && new URL(url).hostname === ALLPAY_CHECKOUT_HOST;
 }
 
 export function findResumablePaymentIntent<T extends { status: string; providerStatus?: string }>(intents: T[]): T | undefined {
