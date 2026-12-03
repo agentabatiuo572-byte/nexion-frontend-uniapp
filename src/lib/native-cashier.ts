@@ -1,4 +1,4 @@
-export function createNativeCashierView(id: string, top: number, bottom: number) {
+export function createNativeCashierView(id: string, statusBar: number) {
   // The current WebView in App-vue's logic layer is hidden. Attach to the visible page instead.
   const pages = getCurrentPages();
   const page = pages[pages.length - 1] as { $getAppWebview?: () => PlusWebviewWebviewObject } | undefined;
@@ -6,7 +6,8 @@ export function createNativeCashierView(id: string, top: number, bottom: number)
   if (!parent) return null;
 
   const view = plus.webview.create("", id, {
-    top: `${top}px`, bottom: `${bottom}px`, plusrequire: "none",
+    // 56px header, 26px secure row and the 146px space reserved for the bottom tray.
+    top: `${statusBar + 82}px`, bottom: "146px", plusrequire: "none",
     // The QR is drawn on a canvas, which Android's accelerated WebView can omit when saving.
     hardwareAccelerated: false,
   });

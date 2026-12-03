@@ -644,10 +644,9 @@ onBeforeUnmount(() => {
   if (createTimer) clearTimeout(createTimer);
   if (hostedOpenTimer) clearTimeout(hostedOpenTimer);
 });
+const cashierTimeLeft = computed(() => intent.value ? Math.max(0, intent.value.expireAt - nowTick.value) : null);
 const countdownText = computed(() => {
-  const it = intent.value;
-  if (!it) return "00:00";
-  const left = Math.max(0, Math.floor((it.expireAt - nowTick.value) / 1000));
+  const left = Math.floor((cashierTimeLeft.value ?? 0) / 1000);
   return `${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
 });
 // Ring share of the lock window still left; the copy keeps the time as its own bold run.
@@ -664,6 +663,7 @@ function isHostedPaymentPayable(item: DepositIntent): boolean {
 }
 const hostedCanOpen = computed(() => !createPending.value && !replayRefusalNote.value && paymentAllowed.value
   && !!intent.value && isHostedPaymentPayable(intent.value));
+const hostedCanResume = computed(() => hostedCanOpen.value && !openingHosted.value && (cashierTimeLeft.value ?? 0) > 0);
 const hostedTrayReason = computed(() => !hostedCanOpen.value && !!intent.value && isHostedPaymentPayable(intent.value)
   && !!(readError.value || replayRefusalNote.value));
 
@@ -788,6 +788,10 @@ function openHostedOrder(it: DepositIntent) {
     return;
   }
   hostedOpenTimer = setTimeout(() => { openingHosted.value = false; }, 1000);
+}
+
+function resumeHostedOrder() {
+  if (hostedCanResume.value && intent.value) openHostedOrder(intent.value);
 }
 function goSupport() {
   // cat=deposit:从充值场景进工单,预选「充值」分类(同 usdt 段入口)
@@ -950,7 +954,8 @@ watch(() => [props.originalIntentNo, visible() && (!!readDenialMessage.value || 
     returnFocusFor = "";
     landPaneFocus(null);
   }, { immediate: true, flush: "post" });
-defineExpose({ paneView, primaryAction, secondaryAction, selectedIntentNo, pullReceipts, retainedPayment });
+defineExpose({ paneView, primaryAction, secondaryAction, selectedIntentNo, pullReceipts, retainedPayment,
+  cashierTimeLeft, hostedCanResume, resumeHostedOrder });
 </script>
 
 <style scoped>

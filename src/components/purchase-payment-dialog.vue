@@ -227,45 +227,10 @@
   </view>
 
   <!-- Bank payment page opened inside the App under a UVEL bar. -->
-  <view v-if="active && s.open && s.cashier && cashierUrl" class="pp-cashier">
-    <DeviceStatusBar />
-    <view class="pp-cashier__bar" :style="{ paddingTop: statusBar + 'px' }">
-      <view class="pp-cashier__row">
-        <view class="pp-circ nx-frosted-button" role="button" tabindex="0" :aria-label="copy.closeCashier" @click="leaveCashier" @keydown.enter.prevent="leaveCashier">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
-        </view>
-        <view class="pp-cashier__mid">
-          <text class="pp-cashier__t">{{ copy.cashierTitle }}</text>
-          <view v-if="payLeft !== null" class="pp-cashier__cd" :class="{ 'is-urgent': urgent }">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
-            <text>{{ fill(copy.cashierCloses, { t: clock(payLeft) }) }}</text>
-          </view>
-        </view>
-        <view class="pp-nav__gap" aria-hidden="true" />
-      </view>
-      <view class="pp-cashier__lock">
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-        <text>{{ copy.secure }}</text>
-      </view>
-    </view>
-    <view class="pp-cashier__frame">
-      <!-- #ifdef H5 -->
-      <iframe :src="cashierUrl" :title="copy.bankPage" referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox" />
-      <!-- #endif -->
-    </view>
-    <!-- The shared bottom tray (04 §4.0): note above, the save action as a plain text button, the primary on its right.
-         The bank page ends above the tray's reserved space, so its QR code is never covered (CASHIER_FOOT).
-         The bank page does not close itself; returning keeps the automatic checks running.
-         Saving exists only in the native App, once the bank page has loaded. -->
-    <view class="pp-cashier__foot" aria-hidden="true" />
-    <view class="pp-cashier__tray nx-glass-bar">
-      <text class="pp-cashier__note nx-tray-note">{{ copy.autoReturn }}</text>
-      <view class="pp-cashier__row2">
-        <NxButton v-if="canSaveCashierImage" variant="secondary" :label="copy.cashierSaveQr" :busy="savingQr" @click="saveQr" />
-        <NxButton class="pp-cashier__done" :label="copy.paidReturn" variant="primary" @click="payment.confirmCashierPayment" />
-      </view>
-    </view>
-  </view>
+  <BankCashier v-if="active && s.open && s.cashier && cashierUrl" :copy="copy" :status-bar="statusBar" :cashier-url="cashierUrl"
+    :time-left="payLeft"
+    :can-save-cashier-image="canSaveCashierImage" :saving-qr="savingQr"
+    @close="leaveCashier" @save="saveQr" @paid="payment.confirmCashierPayment" />
 
   <NxNoticeDialog v-if="active && s.open && notice && !acknowledgementOnly" :open="true" :title="notice.title" :body="reminderOpen ? undefined : notice.body" :primary="notice.primary" :secondary="notice.secondary"
     :icon="notice.icon" :tone="notice.tone" :busy="s.busy || s.confirming || reminderReading" :secondary-while-busy="(reminderReading || s.confirming) && !s.busy"
@@ -301,6 +266,8 @@ import NxResultHead from '@/components/ui/nx-result-head.vue';
 import NxTag from '@/components/ui/nx-tag.vue';
 import NxCodeValue from '@/components/ui/nx-code-value.vue';
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
+import BankCashier from '@/components/bank-cashier.vue';
+import { useCashierPhoto } from '@/composables/use-cashier-photo';
 import DeviceStatusBar from '@/components/device/device-status-bar.vue';
 import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
 import { depositPolicy } from '@/lib/usdt-address-access';
@@ -330,9 +297,6 @@ const payment = usePurchasePayment(), s = payment.state, app = useApp(), locale 
 // Orders and the order detail show their payments in place, so they hide the floating bar.
 const props = withDefaults(defineProps<{ showResume?: boolean }>(), { showResume: true });
 const URGENT_MS = 5 * 60000;
-// Space the bank page leaves for the tray (04 §4.0 multi-row tray: its height + 38): tray 108 (8 + note 4 + 32 for two
-// lines + gap 8 + button 48 + 8) + 22 off the screen bottom + 16 above it. Fixed whether or not the save button shows, so the native view never resizes.
-const CASHIER_FOOT = 146;
 const active = ref(true);
 const copy = computed(() => purchasePaymentCopy(locale.code));
 const t = useT();
@@ -775,87 +739,20 @@ useDialogA11y(computed(() => active.value && s.open && s.cashier && !!cashierUrl
 const visibleCashierUrl = computed(() => active.value && s.open && s.cashier ? cashierUrl.value : '');
 const cashierLoaded = ref(false);
 const canSaveCashierImage = computed(() => !!visibleCashierUrl.value && cashierLoaded.value);
-type CashierImageResult = 'saved' | 'permission-denied' | 'failed' | 'unavailable';
-
-async function saveCashierImage(): Promise<CashierImageResult> {
+const { saveCashierImage, savingQr, saveQr } = useCashierPhoto(() => {
   // #ifdef APP-PLUS
-  const view = cashierView;
-  const Bitmap = plus.nativeObj.Bitmap;
-  if (!view || !Bitmap || !canSaveCashierImage.value || savingCashierImage) return 'unavailable';
-  savingCashierImage = true;
-  let bitmap: PlusNativeObjBitmap | undefined;
-  const id = `uvel-cashier-${Date.now()}`;
-  const path = `_doc/${id}.png`;
-  try {
-    if (!await requestCashierWritePermission()) return 'permission-denied';
-    if (cashierView !== view || !canSaveCashierImage.value) return 'unavailable';
-    const capture = bitmap = new Bitmap(id);
-    await new Promise<void>((resolve, reject) => view.draw(capture, resolve, reject, { check: true }));
-    await new Promise<void>((resolve, reject) => capture.save(path, { format: 'png' }, () => resolve(), reject));
-    try {
-      await new Promise<void>((resolve, reject) => plus.gallery.save(path, () => resolve(), reject));
-    } catch {
-      // HTML5+ accepts the permission name as a string, though its declaration types the enum object.
-      const galleryPermission = 'GALLERY' as unknown as PlusNavigatorPermissionNames;
-      return plus.navigator.checkPermission(galleryPermission) === 'denied' ? 'permission-denied' : 'failed';
-    }
-    return 'saved';
-  } catch {
-    return 'failed';
-  } finally {
-    savingCashierImage = false;
-    if (bitmap) {
-      bitmap.clear();
-      plus.io.resolveLocalFileSystemURL(path, entry => entry.remove(), () => {});
-    }
-  }
+  return visibleCashierUrl.value ? cashierView : null;
   // #endif
   // #ifndef APP-PLUS
-  return 'unavailable';
+  return null;
   // #endif
-}
-
+}, canSaveCashierImage, () => copy.value);
 defineExpose({ canSaveCashierImage, saveCashierImage });
-
-const savingQr = ref(false);
-async function saveQr() {
-  savingQr.value = true;
-  try {
-    const result = await saveCashierImage();
-    if (result === 'unavailable') return;
-    const feedback = {
-      saved: ['success', copy.value.cashierImageSaved],
-      'permission-denied': ['warn', copy.value.cashierAlbumPermissionDenied],
-      failed: ['error', copy.value.cashierImageSaveFailed],
-    } as const;
-    const [kind, title] = feedback[result];
-    // #ifdef APP-PLUS
-    // Exception to 03 §3.5.1: the native cashier is above the page's DOM toast.
-    if (cashierView && visibleCashierUrl.value) {
-      plus.nativeUI.toast(title, { verticalAlign: 'center', duration: kind === 'success' ? 'short' : 'long' });
-      return;
-    }
-    // #endif
-    toast[kind](title);
-  } finally {
-    savingQr.value = false;
-  }
-}
 
 // #ifdef APP-PLUS
 const cashierHttpsPattern = '^[Hh][Tt][Tt][Pp][Ss]://.*$';
 const cashierHttps = new RegExp(cashierHttpsPattern);
 let cashierView: PlusWebviewWebviewObject | null = null;
-let savingCashierImage = false;
-
-async function requestCashierWritePermission(): Promise<boolean> {
-  if (plus.os.name !== 'Android' || plus.android.getAttribute('android.os.Build$VERSION', 'SDK_INT') >= 29) return true;
-  const permission = 'android.permission.WRITE_EXTERNAL_STORAGE';
-  return new Promise((resolve, reject) => {
-    plus.android.requestPermissions([permission], result => resolve(result.granted.includes(permission)), reject);
-  });
-}
-
 function closeNativeCashier() {
   const view = cashierView;
   cashierView = null;
@@ -866,8 +763,7 @@ function closeNativeCashier() {
 watch(visibleCashierUrl, url => {
   closeNativeCashier();
   if (!url) return;
-  // Match the cashier frame: status bar, 56px header row and 26px secure row.
-  const cashier = createNativeCashierView(`uvel-purchase-cashier-${Date.now()}`, statusBar + 82, CASHIER_FOOT);
+  const cashier = createNativeCashierView(`uvel-purchase-cashier-${Date.now()}`, statusBar);
   if (!cashier) return;
   const { view } = cashier;
   cashierView = view;
@@ -1046,24 +942,6 @@ onUnmounted(() => { uni.offAppHide(appHide); uni.offAppShow(appShow); if (active
 .pp-step__l { font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink); }
 .pp-receipt { margin-top: 36px; padding: var(--v5-space-4); border-radius: var(--ui-radius-surface); background: var(--v5-surface); }
 .pp-receipt .pp-receipt__amt { font-size: 20px; line-height: 28px; font-variant-numeric: normal; }
-
-.pp-cashier { position: fixed; inset: 0; z-index: 955; display: flex; flex-direction: column; background: var(--v5-bg); color: var(--v5-ink); }
-.pp-cashier__bar { flex: none; background: var(--v5-surface); box-shadow: 0 1px 0 var(--v5-border); }
-.pp-cashier__row { position: relative; z-index: 120; height: 56px; padding: 0 var(--v5-space-4); display: flex; align-items: center; gap: var(--v5-space-3); }
-.pp-cashier__mid { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
-.pp-cashier__t { font: 600 var(--ui-type-nav-title)/var(--ui-type-nav-title-lh) var(--font-v5); }
-.pp-cashier__cd { display: inline-flex; align-items: center; gap: var(--v5-space-1); color: var(--v5-warning-ink); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
-.pp-cashier__cd.is-urgent { color: var(--v5-danger); }
-.pp-cashier__lock { position: relative; z-index: 120; height: 26px; display: flex; align-items: center; justify-content: center; gap: var(--v5-space-1); color: var(--v5-ink-3); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
-.pp-cashier__frame { flex: 1; min-height: 0; background: #fff; }
-.pp-cashier__frame iframe { display: block; width: 100%; height: 100%; border: 0; }
-/* Reserved space under the bank page (CASHIER_FOOT); the native bank webview ends where it starts. */
-.pp-cashier__foot { flex: none; height: 146px; }
-.pp-cashier__tray { position: fixed; z-index: 1; display: flex; flex-direction: column; }
-/* The note keeps two lines in every language so the tray height never changes. */
-.pp-cashier__note { box-sizing: content-box; height: 32px; display: flex; align-items: center; justify-content: center; overflow-wrap: break-word; }
-.pp-cashier__row2 { display: flex; gap: 8px; }
-.pp-cashier__done { flex: 1; }
 
 /* Amber status bar (user 2026-11-24, board A): the unread amber, solid in both themes, with one light shadow. placeBar puts
    it 12px above the tab pill or the page's action tray; until it measures, the default sits about there. */
