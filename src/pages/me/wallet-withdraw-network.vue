@@ -74,11 +74,12 @@ const cards = computed(() => {
   return NETWORK_ORDER.filter(id => canSelectNewUsdtNetwork(id) && canStartUsdtWithdrawal(current, id)).map(id => {
     const label = id.slice(5), address = payout.currentFor(fromWithdrawNetwork(id))?.address ?? "";
     const fee = current.networkConfirmFeeUsd[label.toLowerCase() as keyof WithdrawalPolicy["networkConfirmFeeUsd"]];
-    const to = !addressesKnown ? null : address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
+    // A long code keeps its prefix and last 6 (03 §3.6.1); screen readers get the whole address.
+    const to = !addressesKnown ? null : address.length > 13 ? `${address.slice(0, 6)}…${address.slice(-6)}` : address;
     return { id, label, fee, to, accessibleName: [
       fmt(t.value.bankWithdrawal.usdtNetwork, { network: label }),
       fmt(t.value.bankWithdrawal.networkFee, { fee: formatFinanceAmount(fee) }),
-      ...(to === null ? [] : [to || t.value.bankWithdrawal.noAddress]),
+      ...(to === null ? [] : [address || t.value.bankWithdrawal.noAddress]),
     ].join(", ") };
   });
 });

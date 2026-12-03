@@ -17,11 +17,13 @@
 
       <template v-if="order">
         <NxResultHead class="result-head" :tone="resultTone" :icon="outcome === 'held' ? 'shield' : undefined" :title="statusLabel" :description="c.resultNotes[outcome]" title-testid="bank-order-status" :live="!terminal" />
-        <view class="amount-card"><text class="muted">{{ c.receiveLabel }}</text><text class="money">{{ formatAmount(order.bank.amountVnd, 'VND') }}<text class="money__unit">{{ '\u00A0₫' }}</text></text></view>
-        <view class="account-card"><text class="muted">{{ useTranslations.bankBinding.accountRoutedLabel }}</text><text class="account-number">{{ dots(order.bank.maskedAccount) }}</text></view>
+        <!-- The bank amount is the receipt's main figure, centred in its card; the account joins the detail rows (01 §1.3 卡内对齐).
+             Every USDT row names its unit in the label once, as the quote ticket does (03 §3.6.1). -->
+        <view class="amount-card amount-card--result"><text class="muted">{{ c.receiveLabel }}</text><text class="money">{{ formatAmount(order.bank.amountVnd, 'VND') }}<text class="money__unit">{{ '\u00A0₫' }}</text></text></view>
         <view class="details">
+          <view class="row"><text>{{ useTranslations.bankBinding.accountRoutedLabel }}</text><text class="row__account">{{ dots(order.bank.maskedAccount) }}</text></view>
           <view class="row row--code"><text>{{ c.orderNumber }}</text><NxCodeValue :value="order.withdrawalNo" :label="c.orderNumber" fill /></view>
-          <view class="row"><text>{{ c.totalDebit }}</text><text>{{ usdt2(order.bank.amountUsdt) }}<text class="row__unit">{{ '\u00A0USDT' }}</text></text></view>
+          <view class="row"><text>{{ c.totalDebitUsdt }}</text><text>{{ usdt2(order.bank.amountUsdt) }}</text></view>
           <view class="row"><text>{{ c.fee }}</text><text>{{ usdt2(order.bank.feeUsdt) }}</text></view>
           <view class="row"><text>{{ c.net }}</text><text>{{ usdt2(order.bank.netUsdt) }}</text></view>
           <view v-if="outcome === 'refunded'" class="row"><text>{{ c.refundAmount }}</text><text>{{ usdt2(order.settlementEvidence!.amountUsdt!) }}</text></view>
@@ -55,6 +57,9 @@
 
       <template v-else-if="quote || (displayConfig && !pendingAttempt)">
         <text class="vh" role="heading" aria-level="1">{{ title }}</text>
+        <!-- D01: the first submit was refused because the bank channel is closed. The quote stays readable; the reason sits above
+             it in the warning colour with an icon (approved 09 warning block), once, not again in the tray. -->
+        <view v-if="channelRefused" class="warn" role="status" data-testid="bank-channel-refused"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><text>{{ c.bankClosedNote }}</text></view>
         <!-- P-45 account step: the bound account as a physical bank card, then the binding rule. -->
         <template v-if="!quote && formStep === 'account'">
           <view class="bcard" :aria-label="`${c.recipientTitle} ${recipient?.maskedAccount ?? '—'}`">
@@ -97,7 +102,7 @@
           <view class="ticket" :aria-label="c.quoteTitle">
             <view class="ticket__top">
               <text class="ticket__title">{{ c.quoteTitle }}</text>
-              <view class="cdw" role="timer" :aria-label="`${c.expiresIn} ${quoteExpired ? c.quoteExpired : format(c.seconds, { s: secondsLeft })}`">
+              <view v-if="!channelRefused" class="cdw" role="timer" :aria-label="`${c.expiresIn} ${quoteExpired ? c.quoteExpired : format(c.seconds, { s: secondsLeft })}`">
                 <text class="k">{{ c.expiresIn }}</text>
                 <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle class="cdw__trk" cx="11" cy="11" r="10" /><circle class="cdw__val" cx="11" cy="11" r="10" :style="{ strokeDashoffset: `${(63 * (1 - quoteRatio)).toFixed(1)}` }" /></svg>
                 <text data-testid="bank-countdown" class="cdw__s" :class="{ warn: quoteExpired }">{{ quoteExpired ? c.quoteExpired : format(c.seconds, { s: secondsLeft }) }}</text>
@@ -115,11 +120,13 @@
               <text class="hint">{{ c.feeIncluded }}</text>
             </view>
           </view>
-          <text class="hint pad" data-testid="bank-daily">{{ format(c.dailyLabel, { remaining: displayConfig?.capacity?.dailyRemainingCount ?? "—", total: displayConfig?.capacity?.dailyLimitCount ?? "—" }) }}</text>
+          <!-- A refused quote can no longer be submitted: its countdown, daily count, tick and notice go with the submit (03 §3.4);
+               only 放弃报价 stays, the shared reverse action that runs the existing abandon. -->
+          <text v-if="!channelRefused" class="hint pad" data-testid="bank-daily">{{ format(c.dailyLabel, { remaining: displayConfig?.capacity?.dailyRemainingCount ?? "—", total: displayConfig?.capacity?.dailyLimitCount ?? "—" }) }}</text>
           <!-- The shared confirmation tick (03 §3.3 勾选框); toggleConsent keeps the busy and expired guards, submit checks again. -->
-          <NxCheckbox v-if="!quoteExpired" class="consent" data-testid="bank-consent" :model-value="accepted" :label="c.consent" :locked="busy || !!currentQuoteAdmissionRefusal" @update:model-value="toggleConsent" />
-          <text class="hint pad">{{ c.confirmNotice }}</text>
-          <NxButton class="page-text-action nx-reverse-action" variant="text" size="small" :label="c.backToAmount" data-testid="bank-abandon" :disabled="busy" @click="abandon" />
+          <NxCheckbox v-if="!quoteExpired && !channelRefused" class="consent" data-testid="bank-consent" :model-value="accepted" :label="c.consent" :locked="busy || !!currentQuoteAdmissionRefusal" @update:model-value="toggleConsent" />
+          <text v-if="!channelRefused" class="hint pad">{{ c.confirmNotice }}</text>
+          <NxButton class="page-text-action nx-reverse-action" variant="text" size="small" :label="channelRefused ? c.abandonQuote : c.backToAmount" data-testid="bank-abandon" :disabled="busy" @click="abandon" />
         </template>
 
         <template v-else-if="displayConfig && formStep === 'account'">
@@ -155,7 +162,7 @@
         </template>
         <NxButton v-if="error" class="page-text-action" variant="text" size="small" :label="c.reload" data-testid="bank-refresh" :disabled="busy" @click="load" />
         <!-- The account step bar holds two buttons that stack in long languages; leave room for both. -->
-        <view class="bar-space" :class="{ 'bar-space--result': !quote && formStep === 'account' && !!displayConfig?.beneficiary, 'bar-space--result-note': !quote && formStep === 'account' && !!continueReason, 'bar-space--note': quote ? !!submitNote : formStep === 'amount' && !!quoteReason }" />
+        <view class="bar-space" :class="{ 'bar-space--result': !quote && formStep === 'account' && !!displayConfig?.beneficiary, 'bar-space--result-note': !quote && formStep === 'account' && !!continueReason, 'bar-space--note': quote ? !!submitNote && !channelRefused : formStep === 'amount' && !!quoteReason }" />
       </template>
       <!-- First config or ?order= receipt read with nothing to show (03 §3.4, §3.5.2): when it fails, the page's one centred
            result and its one 重新加载; while it runs, the still placeholder below. An ?order= number that is not a withdrawal
@@ -180,9 +187,8 @@
       <view v-else-if="stillPlaceholder() === 'receipt'" class="first-read" role="status" aria-busy="true" data-testid="bank-receipt-read">
         <text class="vh">{{ c.loading }}</text>
         <view class="result-head first-read__head" aria-hidden="true"><view class="first-read__dot first-read__dot--head" /><view class="first-read__bar first-read__bar--title" /><view class="first-read__bar first-read__bar--desc" /><view class="first-read__bar first-read__bar--desc2" /></view>
-        <view class="amount-card" aria-hidden="true"><view class="first-read__bar first-read__bar--muted" /><view class="first-read__bar first-read__bar--money" /></view>
-        <view class="account-card" aria-hidden="true"><view class="first-read__bar first-read__bar--muted" /><view class="first-read__bar first-read__bar--account" /></view>
-        <view class="details" aria-hidden="true"><view v-for="n in 4" :key="n" class="row first-read__row"><view class="first-read__bar first-read__bar--k" /><view class="first-read__bar first-read__bar--v" /></view></view>
+        <view class="amount-card amount-card--result" aria-hidden="true"><view class="first-read__bar first-read__bar--muted" /><view class="first-read__bar first-read__bar--money" /></view>
+        <view class="details" aria-hidden="true"><view v-for="n in 5" :key="n" class="row first-read__row"><view class="first-read__bar first-read__bar--k" /><view class="first-read__bar first-read__bar--v" /></view></view>
         <view class="bar-space bar-space--result" />
       </view>
     </view>
@@ -197,7 +203,9 @@
         <NxButton :variant="terminal ? 'primary' : 'secondary'" :label="c.backToWallet" :disabled="busy" :style="{ opacity: silentRead ? 1 : undefined }" @click="backToWallet" />
       </view>
       <view v-if="remoteSessionReady && !order && !uncertain && (quote || (!pendingAttempt && displayConfig && !displayIntents.length && displayConfig.unresolvedIntent !== undefined))" class="bar nx-glass-bar">
-        <template v-if="quote">
+        <!-- D01: one way out, back to the methods page with the quote kept for recovery there; a way back has no arrow (03 §3.1). -->
+        <NxButton v-if="quote && channelRefused" variant="primary" :label="c.backToMethods" data-testid="bank-back-to-methods" :disabled="navigationLocked" @click="toMethods" />
+        <template v-else-if="quote">
           <text v-if="submitNote" class="nx-tray-note" role="status" data-testid="bank-submit-reason">{{ submitNote }}</text>
           <NxButton v-if="!quoteExpired" variant="primary" :label="c.confirm" data-testid="bank-submit" :disabled="busy || !canSubmit" @click="confirmSubmit" />
         </template>
@@ -370,6 +378,8 @@ function clearQuoteAdmissionRefusal(quoteNo: string) {
   quoteJ1State.value = "UNKNOWN";
 }
 const currentQuoteAdmissionRefusal = computed(() => quote.value && quoteAdmissionRefusal(quote.value.quoteNo));
+// Display only: the first submit came back BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE (board D01); other admission refusals keep their tray.
+const channelRefused = computed(() => currentQuoteAdmissionRefusal.value === "channel");
 const money = (value: number) => formatAmount(value);
 // Quote, confirm and result amounts (principal, fee, net, refund): two decimals cut off, never rounded. Display only.
 const usdt2 = (value: number) => formatTruncatedAmount(value);
@@ -1057,7 +1067,14 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 .muted { display: block; color: var(--v5-ink-3); font-size: 12px; line-height: 1.6; overflow-wrap: break-word; }
 .loading { margin-bottom: 12px; }
 .account-card, .amount-card { border-radius: 16px; background: var(--v5-surface-2); padding: 18px; margin: 20px 0; }
-.account-number { display: block; font-family: var(--font-metric); font-size: 20px; letter-spacing: 1px; font-variant-numeric: tabular-nums; margin: 6px 0; overflow-wrap: break-word; }
+.amount-card--result { text-align: center; }
+.amount-card--result > .first-read__bar { margin-inline: auto; }
+.row > .row__account { font-family: var(--font-metric); letter-spacing: .5px; }
+/* D01 warning block (approved 09): warning ink on its 14% tint (light: 6% on the surface), 16px icon, 13/18. */
+.warn { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--v5-warning) 14%, transparent); color: var(--v5-warning-ink); font: 400 var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); }
+[data-theme="light"] .warn { background: color-mix(in srgb, var(--v5-warning) 6%, var(--v5-surface)); }
+.warn > svg, .warn > .nx-native-svg { flex: none; margin-top: 1px; }
+.warn > text { flex: 1 1 0; min-width: 0; overflow-wrap: break-word; }
 .chip { display: inline-block; border-radius: 999px; background: var(--v5-surface-2); color: var(--v5-brand); padding: 4px 10px; font-size: 12px; }
 /* Page notices (pending, unknown result, routing, limits, daily count): a 16px status icon before the text instead of a
    side stripe (design-rules: warnings in the warning colour with an icon); errors in the error colour, plain facts neutral. */
@@ -1237,7 +1254,6 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 .first-read__bar--desc2 { width: 40%; margin: 4px 0 4px; }  /* the result description usually runs to two lines */
 .first-read__bar--muted { width: 28%; margin: 4px 0; }
 .first-read__bar--money { width: 52%; height: 32px; margin: 17px 0 6px; border-radius: 8px; }
-.first-read__bar--account { width: 44%; height: 20px; margin: 11px 0; }
 .first-read__row { align-items: center; height: 38.5px; box-sizing: border-box; }
 .first-read__bar--k { width: 22%; }
 .first-read__bar--v { width: 30%; }

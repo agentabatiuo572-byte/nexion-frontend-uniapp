@@ -444,6 +444,12 @@ export const fil: Messages = {
     otpRequired: "Tapusin muna ang pag-verify sa SMS.",
   },
   bankWithdrawal: {
+    noMethodTitle: "Walang available na paraan ng withdrawal",
+    bankClosedNote: "Hindi available ngayon ang bank withdrawal",
+    backToMethods: "Bumalik sa paraan ng withdrawal",
+    abandonQuote: "I-cancel ang quote",
+    pendingBankTitle: "Pending na bank withdrawal",
+    pendingUsdtTitle: "Pending na withdrawal ng USDT",
     recipientTitle: "Account na tatanggap",
     recipientSubtitle: "Bank account · VND",
     continueWithdrawal: "Ituloy ang withdrawal",
@@ -455,6 +461,7 @@ export const fil: Messages = {
     amountTitle: "Halaga ng withdrawal",
     amountHint: "Ilagay ang kabuuang USDT na ibabawas, kasama ang exchange fee.",
     totalDebit: "Kabuuang bawas",
+    totalDebitUsdt: "Kabuuang bawas (USDT)",
     all: "Lahat",
     rangeLabel: "Bawat transaksyon: {min}–{max}\u00A0USDT",
     rangeUnknown: "Bawat transaksyon:\u00A0—",
@@ -463,7 +470,7 @@ export const fil: Messages = {
     dailyExhausted: "Ubos na ang puwedeng withdrawal ngayon. Puwede ulit sa: {time}",
     capacityUnavailable: "Hindi ma-load ang limit ng withdrawal. Awtomatikong sinusubukan ulit.",
     bankRoutingUnverified: "Hindi available ngayon ang bank withdrawal. Masusubaybayan mo pa rin ang mga naisumiteng withdrawal.",
-    feeIncluded: "Kasama na ang exchange fee sa kabuuang bawas.",
+    feeIncluded: "Kasama na ang exchange fee sa halaga ng withdrawal.",
     rules: {
       title: "Mga patakaran sa withdrawal",
       amountTitle: "Halaga ng withdrawal",
@@ -505,7 +512,6 @@ export const fil: Messages = {
       refunded: "Makikita ang detalye sa Talaan.",
     },
     chooseMethod: "Paraan ng withdrawal",
-    chooseMethodHint: "Piliin kung saan tatanggapin ang withdrawal.",
     usdtMethodHint: "USDT sa address ng wallet",
     bankMethod: "Account sa bangko",
     bankMethodHint: "VND sa bangko mo sa Vietnam",
@@ -3436,6 +3442,7 @@ export const fil: Messages = {
     deleteAccountUnknownReason: "Hindi nakumpleto ang pagtanggal ng account. Makipag-ugnayan sa suporta para sa detalye at muling pagsusuri.",
   },
   help: {
+    contactSupportAction: "Kontakin ang support",
     loadMore: "Mag-load pa ng FAQ",
     loadingMore: "Naglo-load…",
     faqLanguageFallback: "Ipinapakita ang FAQ na ito sa inilathalang default na wika dahil hindi pa available ang salin na ito.",
@@ -5886,6 +5893,8 @@ export const fil: Messages = {
   },
   // USDT 充值新流程（选网络 → 确认框 → 充值地址页，04 §4.4）。
   topupFlow: {
+    noMethodTitle: "Walang available na paraan ng top-up",
+    pendingBankTopup: "Pending na top-up via card",
     usdtTitle: "Deposit na USDT",
     addrTitle: "Deposit address",
     netTitle: "Piliin ang network",

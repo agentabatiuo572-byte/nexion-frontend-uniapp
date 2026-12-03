@@ -444,6 +444,12 @@ export const uz: Messages = {
     otpRequired: "Avval SMS orqali tasdiqlashni yakunlang.",
   },
   bankWithdrawal: {
+    noMethodTitle: "Yechishning mavjud usuli yoʻq",
+    bankClosedNote: "Bankka pul yechish hozircha mavjud emas",
+    backToMethods: "Yechish usullariga qaytish",
+    abandonQuote: "Narxni bekor qilish",
+    pendingBankTitle: "Kutilayotgan bankka yechish soʻrovi",
+    pendingUsdtTitle: "Kutilayotgan USDT yechish soʻrovi",
     recipientTitle: "Qabul qiluvchi hisob",
     recipientSubtitle: "Bank hisobi · VND",
     continueWithdrawal: "Yechishni davom ettirish",
@@ -455,6 +461,7 @@ export const uz: Messages = {
     amountTitle: "Yechish summasi",
     amountHint: "Ayirboshlash haqi bilan birga yechiladigan umumiy USDT summasini kiriting.",
     totalDebit: "Jami yechiladi",
+    totalDebitUsdt: "Jami yechiladi (USDT)",
     all: "Hammasi",
     rangeLabel: "Bir martada: {min}–{max}\u00A0USDT",
     rangeUnknown: "Bir martada:\u00A0—",
@@ -463,7 +470,7 @@ export const uz: Messages = {
     dailyExhausted: "Kunlik pul yechish limiti tugadi. Keyingi imkoniyat: {time}",
     capacityUnavailable: "Pul yechish limitlarini yuklab boʻlmadi. Avtomatik qayta urinilmoqda.",
     bankRoutingUnverified: "Bankka pul yechish hozir mavjud emas. Yuborilgan soʻrovlarni koʻrishingiz mumkin.",
-    feeIncluded: "Ayirboshlash haqi umumiy yechiladigan summaga kiritilgan.",
+    feeIncluded: "Ayirboshlash haqi yechish summasiga kiritilgan.",
     rules: {
       title: "Pul yechish qoidalari",
       amountTitle: "Yechish summasi",
@@ -505,7 +512,6 @@ export const uz: Messages = {
       refunded: "Tafsilotlarni Tarix boʻlimida koʻrishingiz mumkin.",
     },
     chooseMethod: "Yechish usulini tanlang",
-    chooseMethodHint: "Pulni qayerga olishni tanlang.",
     usdtMethodHint: "USDT hamyoningiz manziliga",
     bankMethod: "Bank hisobi",
     bankMethodHint: "Vyetnam bank hisobingizga VNDda olish",
@@ -3436,6 +3442,7 @@ export const uz: Messages = {
     deleteAccountUnknownReason: "Hisob o‘chirilmagan. Tafsilotlar va qayta ko‘rib chiqish uchun yordam xizmatiga murojaat qiling.",
   },
   help: {
+    contactSupportAction: "Yordamga murojaat qilish",
     loadMore: "Yana savollar yuklash",
     loadingMore: "Yuklanmoqda…",
     faqLanguageFallback: "Bu tarjima hali mavjud emasligi sababli savollar standart tilda koʻrsatilmoqda.",
@@ -5886,6 +5893,8 @@ export const uz: Messages = {
   },
   // USDT 充值新流程（选网络 → 确认框 → 充值地址页，04 §4.4）。
   topupFlow: {
+    noMethodTitle: "Toʻldirishning mavjud usuli yoʻq",
+    pendingBankTopup: "Kutilayotgan karta orqali toʻldirish",
     usdtTitle: "USDT toʻldirish",
     addrTitle: "Toʻldirish manzili",
     netTitle: "Tarmoqni tanlang",

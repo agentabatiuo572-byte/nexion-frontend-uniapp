@@ -444,6 +444,12 @@ export const kk: Messages = {
     otpRequired: "Алдымен SMS арқылы растаудан өтіңіз.",
   },
   bankWithdrawal: {
+    noMethodTitle: "Шығарудың қолжетімді әдісі жоқ",
+    bankClosedNote: "Банк шотына шығару қазір қолжетімсіз",
+    backToMethods: "Шығару әдістеріне оралу",
+    abandonQuote: "Баға ұсынысынан бас тарту",
+    pendingBankTitle: "Өңделіп жатқан банк шотына шығару",
+    pendingUsdtTitle: "Өңделіп жатқан USDT шығаруы",
     recipientTitle: "Ақша түсетін шот",
     recipientSubtitle: "Банк шоты · VND",
     continueWithdrawal: "Шығаруды жалғастыру",
@@ -455,6 +461,7 @@ export const kk: Messages = {
     amountTitle: "Шығару сомасы",
     amountHint: "Айырбастау комиссиясын қоса шегерілетін жалпы USDT сомасын енгізіңіз.",
     totalDebit: "Жалпы шегерім",
+    totalDebitUsdt: "Жалпы шегерім (USDT)",
     all: "Барлығы",
     rangeLabel: "Бір операцияға: {min}–{max}\u00A0USDT",
     rangeUnknown: "Бір операцияға:\u00A0—",
@@ -463,7 +470,7 @@ export const kk: Messages = {
     dailyExhausted: "Күндік шығару саны бітті. Қайта қолжетімді уақыт: {time}",
     capacityUnavailable: "Шығару лимиттері жүктелмеді. Автоматты түрде қайталанып жатыр.",
     bankRoutingUnverified: "Банк шотына шығару қазір қолжетімсіз. Жіберілген сұрауларды қарай аласыз.",
-    feeIncluded: "Айырбастау комиссиясы жалпы шегерімге кірген.",
+    feeIncluded: "Айырбастау комиссиясы шығару сомасына кірген.",
     rules: {
       title: "Шығару ережелері",
       amountTitle: "Шығару сомасы",
@@ -505,7 +512,6 @@ export const kk: Messages = {
       refunded: "Толығырақ «Операциялар» бөлімінде.",
     },
     chooseMethod: "Шығару әдісін таңдаңыз",
-    chooseMethodHint: "Ақшаны қайда алатыныңызды таңдаңыз.",
     usdtMethodHint: "USDT әмиян мекенжайыңызға",
     bankMethod: "Банк шоты",
     bankMethodHint: "VND Вьетнамдағы банк шотыңызға",
@@ -3436,6 +3442,7 @@ export const kk: Messages = {
     deleteAccountUnknownReason: "Аккаунт жойылмады. Толық ақпарат және қайта қарау үшін қолдау қызметіне хабарласыңыз.",
   },
   help: {
+    contactSupportAction: "Қолдауға жазу",
     loadMore: "Тағы FAQ жүктеу",
     loadingMore: "Жүктелуде…",
     faqLanguageFallback: "Бұл аударма әлі жоқ болғандықтан, FAQ жарияланған әдепкі тілде көрсетілген.",
@@ -5886,6 +5893,8 @@ export const kk: Messages = {
   },
   // USDT 充值新流程（选网络 → 确认框 → 充值地址页，04 §4.4）。
   topupFlow: {
+    noMethodTitle: "Толтырудың қолжетімді әдісі жоқ",
+    pendingBankTopup: "Өңделіп жатқан банк картасымен толтыру",
     usdtTitle: "USDT толтыру",
     addrTitle: "Толтыру мекенжайы",
     netTitle: "Желіні таңдаңыз",
