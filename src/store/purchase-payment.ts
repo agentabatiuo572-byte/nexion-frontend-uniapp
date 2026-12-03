@@ -1378,7 +1378,7 @@ async function select(method: PurchaseMethod, step?: PurchaseStep, refresh = fal
     if (channelUnavailable(cause, method)) {
       hideChannel(method);
       reconcileChannel();
-      if (method === 'HDPAY_BANK') toast.warn(purchasePaymentCopy(useLocaleStore().code).bankUnavailableThisTime);
+      if (method === 'HDPAY_BANK' && expected.kind === 'TRIAL_CONVERT') toast.warn(purchasePaymentCopy(useLocaleStore().code).bankUnavailableThisTime);
       return;
     }
     // Eligibility reads can also fail transiently with a specific 403.
