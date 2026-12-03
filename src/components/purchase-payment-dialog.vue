@@ -55,20 +55,17 @@
                 <NxButton :label="copy.topup" variant="text" size="small" icon="arrow-right" :disabled="!walletAllowed" @click="payment.topup(shortfall)" />
               </view>
             </view>
-            <!-- Unconfigured channels are hidden, never shown as unavailable. -->
-            <view v-if="payment.available('HDPAY_BANK')" class="pp-opt" role="radio" :tabindex="methodTabStop === 'HDPAY_BANK' ? 0 : -1" aria-checked="false" :aria-disabled="!payment.canOperate('quote', 'HDPAY_BANK')" @click="payment.choose('HDPAY_BANK')" @keydown.enter.prevent="payment.choose('HDPAY_BANK')" @keydown.space.prevent="payment.choose('HDPAY_BANK')">
+            <view v-if="payment.methodOffered('HDPAY_BANK')" class="pp-opt" role="radio" :tabindex="methodTabStop === 'HDPAY_BANK' ? 0 : -1" aria-checked="false" :aria-disabled="!bankChoosable" @click="payment.choose('HDPAY_BANK')" @keydown.enter.prevent="payment.choose('HDPAY_BANK')" @keydown.space.prevent="payment.choose('HDPAY_BANK')">
               <view class="pp-opt__row">
                 <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2" /><path d="M2 10h20" /></svg></view>
-                <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.bank }}</text><text class="pp-opt__h">{{ copy.bankHint }}</text></view>
+                <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.bank }}</text><text class="pp-opt__h">{{ bankPolicyText || copy.bankHint }}</text></view>
                 <view class="pp-radio" aria-hidden="true" />
               </view>
             </view>
-            <!-- The deposit policy read was refused (F05, R4): USDT stays listed but cannot be chosen, the refusal in its
-                 description's place (03 §3.5 单选行); arrows and Tab skip it like any unchoosable row. -->
-            <view v-if="!usdtAvailable && usdtRefusedOffered" class="pp-opt" role="radio" tabindex="-1" aria-checked="false" aria-disabled="true" aria-describedby="pp-usdt-denied">
+            <view v-if="!usdtAvailable && payment.usdtOffered()" class="pp-opt" role="radio" tabindex="-1" aria-checked="false" aria-disabled="true" aria-describedby="pp-usdt-denied">
               <view class="pp-opt__row">
                 <view class="pp-opt__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M8 8h8" /><path d="M12 8v9" /><path d="M7.5 12c0 1 2 1.6 4.5 1.6s4.5-.6 4.5-1.6" /></svg></view>
-                <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.usdt }}</text><text id="pp-usdt-denied" class="pp-opt__h">{{ networkPolicyDeniedText }}</text></view>
+                <view class="pp-opt__tx"><text class="pp-opt__t">{{ copy.usdt }}</text><text id="pp-usdt-denied" class="pp-opt__h">{{ networkPolicyText }}</text></view>
                 <view class="pp-radio" aria-hidden="true" />
               </view>
             </view>
@@ -106,13 +103,12 @@
           <text class="pp-total__k">{{ orderTopupNet ? copy.payable : copy.total }}</text>
           <!-- Bank card amounts use $; USDT only on the wallet and USDT paths. -->
           <!-- The order top-up network step shows the exact amount due, as the top-up and confirm pages do (review F08). -->
-          <CheckoutAmount class="pp-total__v" :value="orderTopupNet ? payment.topupAmount() : s.step === 'methods' ? s.amount : s.quote?.totalUsdt ?? null" :currency="s.step === 'bank' ? 'USD' : 'USDT'" :precision="orderTopupNet ? 'full' : s.step === 'methods' ? walletQuotePrecision : 2" />
+          <CheckoutAmount class="pp-total__v" :value="orderTopupNet ? payment.topupAmount() : s.step === 'methods' ? walletDue : s.quote?.totalUsdt ?? null" :currency="s.step === 'bank' ? 'USD' : 'USDT'" :precision="orderTopupNet ? 'full' : s.step === 'methods' ? walletQuotePrecision : 2" />
         </view>
         <!-- An ordinary order's USDT goes to the balance first: no quote, fees or confirmation here (plan C.4). -->
         <!-- 确认支付 grey on the methods step: its own reason above it (03 §3.1). -->
         <text v-if="confirmWhy" id="pp-confirm-why" class="pp-note" role="status">{{ confirmWhy }}</text>
-        <!-- The network step with the deposit policy refused (F05): the refusal where the network note was. -->
-        <text v-if="s.step === 'network' && networkPolicyDenied" id="pp-net-denied" class="pp-note" role="status">{{ networkPolicyDeniedText }}</text>
+        <text v-if="s.step === 'network' && (!usdtAvailable || networkPolicyDenied)" id="pp-net-denied" class="pp-note" role="status">{{ networkPolicyText }}</text>
         <text v-else-if="orderTopupNet" class="pp-note">{{ topupBlocked ? copy.walletUnread : s.kind === 'ORDER_PAY' ? copy.topupNetNote : copy.topupNetNotePurchase }}</text>
         <template v-else-if="s.step !== 'methods'">
           <text v-if="s.step === 'bank' || !networkPolicyDenied" class="pp-note">{{ s.step === 'bank' ? copy.bankNote : s.method === 'CREGIS_USDT_TRC20' ? copy.gasTrc20 : s.method === 'CREGIS_USDT_ERC20' ? copy.gasErc20 : copy.gasBep20 }}</text>
@@ -419,7 +415,7 @@ watch(() => barShown.value && s.revision, shown => { if (shown !== false) setTim
 useVisibleInterval(placeBar, 2000, () => barShown.value);
 const statusBar = (() => { try { return uni.getSystemInfoSync().statusBarHeight || h5DevicePreviewStatusBarHeight(); } catch { return h5DevicePreviewStatusBarHeight(); } })();
 
-useDepositPolicyRecovery(() => active.value && s.open && !s.walletOnly && !s.pending);
+useDepositPolicyRecovery(() => active.value && s.open && !s.concluded && !s.walletOnly && !s.pending);
 const balanceKnown = computed(() => Number.isFinite(app.user.usdtBalance) && app.remoteFleetHasSnapshot);
 const walletAllowed = computed(() => payment.canOperate('method', 'WALLET'));
 const topupBlocked = computed(() => !payment.canOperate('topup'));
@@ -440,6 +436,15 @@ const networkPolicyDeniedText = computed(() => {
   const policy = depositPolicy().access;
   return policy.status === 'denied' ? geoPolicyUserMessage(policy.cause, t.value.geoPolicy) || t.value.rewards.readDenied : '';
 });
+// CHAN-UI: The existing row and note carry the policy reading state until its approved presentation is available.
+const networkPolicyText = computed(() => networkPolicyDeniedText.value
+  || (depositPolicy().access.status === 'pending' ? t.value.bankWithdrawal.loading : t.value.topupFlow.autoRetry));
+const bankPolicyText = computed(() => {
+  const access = payment.operationAccess('quote', 'HDPAY_BANK');
+  if (access.status === 'denied') return geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
+  if (access.status === 'pending') return t.value.bankWithdrawal.loading;
+  return access.status === 'transient' || access.status === 'limited' ? t.value.topupFlow.autoRetry : '';
+});
 // Why 确认支付 (wallet only on this step) is grey, display only: the wallet cannot be used, the balance is short, or this
 // moment's submit permit is not there (03 §3.1). Busy states are not a reason.
 const confirmWhy = computed(() => {
@@ -452,16 +457,16 @@ const confirmWhy = computed(() => {
   if (access.status === 'denied') return geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.rewards.readDenied;
   return access.status === 'transient' || access.status === 'limited' ? c.retrying : '';
 });
-const usdtRefusedOffered = computed(() => networkPolicyDenied.value && payment.usdtOffered());
-const walletEnough = computed(() => Number(s.amount) === 0 || balanceKnown.value && app.user.usdtBalance >= Number(s.amount));
-const shortfall = computed(() => balanceKnown.value && Number(s.amount) > 0 ? Math.max(0, Number(s.amount) - app.user.usdtBalance) : 0);
+const walletDue = computed(() => s.kind === 'TRIAL_CONVERT' ? payment.topupAmount() : s.amount);
+const walletEnough = computed(() => Number(walletDue.value) === 0 || balanceKnown.value && app.user.usdtBalance >= Number(walletDue.value));
+const shortfall = computed(() => balanceKnown.value && Number(walletDue.value) > 0 ? Math.max(0, Number(walletDue.value) - app.user.usdtBalance) : 0);
 const networks = computed(() => {
   const bep20 = { id: 'CREGIS_USDT_BSC' as const, title: copy.value.bep20, chain: copy.value.bep20Chain };
   const erc20 = { id: 'CREGIS_USDT_ERC20' as const, title: copy.value.erc20, chain: copy.value.erc20Chain };
   const trc20 = { id: 'CREGIS_USDT_TRC20' as const, title: copy.value.trc20, chain: copy.value.trc20Chain };
-  return (topupRouted.value ? [bep20, erc20] : [erc20, bep20, trc20]).filter(tab => payment.available(tab.id));
+  return (topupRouted.value ? [bep20, erc20] : [erc20, bep20, trc20]).filter(tab => payment.methodOffered(tab.id));
 });
-const usdtAvailable = computed(() => networks.value.length > 0);
+const usdtAvailable = computed(() => networks.value.some(tab => payment.canOperate('quote', tab.id)));
 // USDT goes to the balance first (B84 ordinary orders, B157 trial, trade-in and keep purchases when the server routes them).
 const topupRouted = computed(() => payment.usdtTopupStep());
 const orderTopupNet = computed(() => s.step === 'network' && topupRouted.value);

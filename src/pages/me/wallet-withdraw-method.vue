@@ -29,7 +29,6 @@
       </view>
       <!-- Use a view: uni-app wraps text in a span that escapes the existing clip pattern. -->
       <view class="method-sr-only" role="status" aria-live="polite" aria-atomic="true">{{ bankNote }}</view>
-      <view v-if="!checking && !recoveryKnown && !pageResult" class="reload" role="button" tabindex="0" @click="load" @keydown.enter.prevent="load" @keydown.space.prevent="load"><text>{{ t.bankWithdrawal.reload }}</text></view>
     </view>
   </AppChassis>
 </template>
@@ -80,7 +79,7 @@ const usdtNote = computed(() => pending.value ? t.value.bankWithdrawal.resumeUsd
   : policyFailed.value || usdtWithdrawalReadIncomplete(policy.value) ? t.value.walletV3.withdrawReadRetrying
   : t.value.bankWithdrawal.usdtMethodHint);
 const bankNote = computed(() => checking.value ? t.value.bankWithdrawal.loading
-  : configDenied.value ? t.value.rewards.readDenied : !recoveryKnown.value ? t.value.bankWithdrawal.recoveryUnavailable
+  : configDenied.value ? t.value.rewards.readDenied : !recoveryKnown.value ? t.value.walletV3.withdrawReadRetrying
   : bankIntent.value ? t.value.bankWithdrawal.resumeBank
   : bankWithdrawalReadIncomplete(bankConfig.value) || policyFailed.value || policy.value?.j1State === "UNKNOWN"
     ? t.value.walletV3.withdrawReadRetrying
@@ -135,6 +134,8 @@ useAutoRecovery({
 // Display only. A temporary failure clears readFailed when its retry starts, so the result is held until a read confirms the
 // config (or the account changes) instead of flashing the cards on every retry; the clock re-checks the cooldown each second.
 const failedResult = ref(false);
+// CHAN-UI: Partial reads keep the existing method cards and their automatic recovery.
+// Use the approved per-method reading state here when its presentation is ready.
 const pageResult = computed(() => failedResult.value && !pending.value && !policy.value);
 watch([readFailed, recoveryKnown], ([failed, known]) => { if (known) failedResult.value = false; else if (failed) failedResult.value = true; });
 const now = ref(Date.now());

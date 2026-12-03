@@ -147,6 +147,7 @@ export function bankDemo(url, state, request) {
     return { beneficiary: snapshot(demo.beneficiary) };
   });
   if (path === '/api/withdrawals/bank/quotes' && method === 'POST') {
+    if (state.bankAvailabilityState === 'channel-closed') fail('BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE');
     if (demoBankWithdrawalIntent(state, now)) fail('BANK_WITHDRAWAL_UNRESOLVED_INTENT');
     const current = config(), amountUsdt = Number(input().amountUsdt);
     if (!canQuote(current, amountUsdt)) fail('BANK_QUOTE_NOT_AVAILABLE', 400);
@@ -173,6 +174,7 @@ export function bankDemo(url, state, request) {
       if (Date.parse(row.quote.expiresAt) <= now) fail('BANK_QUOTE_EXPIRED');
       const intent = demoBankWithdrawalIntent(state, now);
       if (intent?.state !== 'NOT_SUBMITTED' || intent.quoteNo !== quoteNo) fail('BANK_WITHDRAWAL_UNRESOLVED_INTENT');
+      if (state.bankAvailabilityState === 'channel-closed') fail('BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE');
       // AppWithdrawalService.reserveBank: one daily count with USDT withdrawals, and the funds leave the wallet here.
       const facts = demoWithdrawalFacts(state, now);
       if (facts.dailyRemainingCount === 0) fail('WITHDRAWAL_DAILY_LIMIT_EXCEEDED');

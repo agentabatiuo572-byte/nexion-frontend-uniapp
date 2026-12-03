@@ -31,7 +31,7 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
   // D1 switch closure leaves fee configuration intact (PurchasePaymentPolicyService.current).
   const configured = method => !(paymentMode() === 'bank-off' && method === 'HDPAY_BANK');
   const networkOpen = method => !(paymentMode() === 'erc20-off' && method === 'CREGIS_USDT_ERC20'
-    || paymentMode() === 'usdt-off' && method !== 'HDPAY_BANK');
+    || ['usdt-off', 'usdt-legacy-unknown'].includes(paymentMode()) && method !== 'HDPAY_BANK');
   const refused = (status, message) => ({status, message, data: null});
   const orderTopupEnabled = () => state.orderTopupState !== 'disabled';
   const orderUsdt = (kind, method) => kind === 'ORDER_PAY' && ['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20'].includes(method);
@@ -511,6 +511,7 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
       if (subject.kind==='TRIAL_CONVERT'&&currentTrialBalance()) return balanceConflict();
       if (!historicalSeed && orderTopupEnabled() && orderUsdt(subject.kind, source.quote.paymentMethod)) return refused(409, 'ORDER_USDT_USE_TOPUP');
       if (!historicalSeed && purchaseUsdt(subject.kind, source.quote.paymentMethod, true)) return purchaseTopupRefusal();
+      if (!configured(source.quote.paymentMethod)) return refused(503, 'PURCHASE_PAYMENT_FEES_NOT_CONFIGURED');
       if (!networkOpen(source.quote.paymentMethod)) return refused(409, 'CREGIS_DIRECT_PAYMENT_PAUSED');
       if (deadline <= Date.now()) return refused(409, 'ORDER_PAYMENT_EXPIRED');
       if (Date.parse(source.quote.expiresAt) <= Date.now()) return refused(409, 'PURCHASE_PAYMENT_QUOTE_EXPIRED');

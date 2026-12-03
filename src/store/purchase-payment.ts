@@ -12,14 +12,14 @@ import { clearOrderAction, readOrderAction } from '@/lib/order-command-fence';
 import { navTo, navReplace, navBack } from '@/lib/route';
 import { formatAmount } from '@/lib/amount-display';
 import { validatePurchasePaymentReceipt } from '@/lib/purchase-payment-receipt';
-import { legacyTrialExternalMatches, PURCHASE_PAYMENT_RECORDS_TABLE, releasePurchaseCallerRecord } from '@/lib/purchase-caller-record';
+import { legacyTrialExternalClaimNo, legacyTrialExternalMatches, PURCHASE_PAYMENT_RECORDS_TABLE, releasePurchaseCallerRecord } from '@/lib/purchase-caller-record';
 import { isTrialPaymentReviewPending, isUnpaidPaymentTerminal, purchasePaymentTiming } from '@/lib/purchase-payment-timing';
 import { originalTrialCheckoutHref } from '@/lib/trial-topup-return';
 import { useTrialCheckout } from './trial-checkout';
 import { useTrialPurchaseOptions } from './trial-purchase-options';
 import { useFreeTrial } from './free-trial';
 import { orderTopupHref } from '@/lib/order-usdt-topup';
-import { depositPolicy, readDepositPolicy, usdtDepositClosed } from '@/lib/usdt-address-access';
+import { depositNetworkState, depositPolicy, readDepositPolicy, usdtDepositClosed } from '@/lib/usdt-address-access';
 import { holdTopupEntry } from '@/lib/topup-context';
 import { foregroundReadAllowed } from '@/lib/foreground-read';
 import { orderTrialConversionRequired, tradeinPaymentRejection, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
@@ -125,7 +125,7 @@ const state = reactive({ open: false, coldResume: false, accountKey: '', summary
   step: 'methods' as PurchaseStep, kind: 'ORDER_PAY' as PurchaseKind, orderNo: '', productNo: '', image: '', deadlineAt: null as number | null,
   policy: null as Partial<Record<ExternalPaymentMethod, boolean>> | null, orderPayUsdtRoute: null as string | null,
   purchaseUsdtRoutes: {} as Partial<Record<PurchaseTopupKind, string>>,
-  orderTopupNetworks: [] as ExternalPaymentMethod[], notice: '' as PurchaseNotice, cashier: false,
+  bankPolicyNeedsRefresh: false, notice: '' as PurchaseNotice, cashier: false,
   retryNotice: '' as '' | EligibilityRetry,
   pausedPaymentMethod: null as ExternalPaymentMethod | null,
   quoteAccess: { status: 'pending' } as PaymentAccess,
@@ -946,9 +946,13 @@ const refusedMethods = new Set<ExternalPaymentMethod>();
 
 function channelAccess(method: ExternalPaymentMethod): PaymentAccess {
   const feeFailure = readFailures.get(CHANNEL_POLICY)?.access;
-  if (feeFailure || !feePolicy) return feeFailure ?? { status: 'pending' };
+  if (feeFailure) return feeFailure;
+  if (state.policy === null || method === 'HDPAY_BANK' && state.bankPolicyNeedsRefresh) return { status: 'pending' };
+  if (!methodOffered(method)) return { status: 'changed' };
   if (method === 'HDPAY_BANK') return paymentAccessReady;
-  return depositPolicy().access;
+  const access = depositPolicy().access;
+  if (access.status !== 'ready') return access;
+  return available(method) ? paymentAccessReady : { status: 'transient' };
 }
 function loadPolicy(force = false, recoverDenied = false): Promise<void> {
   if (state.walletOnly || paused || !foregroundReadAllowed() || !protectedReadReady(state.accountKey)) return Promise.resolve();
@@ -969,9 +973,11 @@ async function readPolicy(force: boolean, recoverDenied: boolean) {
   const readNetworks = () => readDepositPolicy(recoverDenied).then(() => { if (current()) projectPolicy(); });
   const readingNetworks = force || depositPolicy().access.status === 'pending' || recoverDenied;
   const firstPolicy = !feePolicy;
-  if (shouldRead(CHANNEL_POLICY, !!feePolicy)) reads.push(api.policy().then(value => {
+  const refreshingBank = state.bankPolicyNeedsRefresh;
+  if (shouldRead(CHANNEL_POLICY, !firstPolicy && !refreshingBank)) reads.push(api.policy().then(value => {
     if (!current()) return;
     readFailures.delete(CHANNEL_POLICY); feePolicy = value; projectPolicy();
+    if (refreshingBank) state.bankPolicyNeedsRefresh = false;
     if (firstPolicy && !readingNetworks && state.kind === 'TRIAL_CONVERT' && purchaseTopupRouted() && trialHasTopupReturn())
       return readNetworks();
   }).catch(cause => {
@@ -994,20 +1000,11 @@ async function readPolicy(force: boolean, recoverDenied: boolean) {
 }
 function projectPolicy() {
   if (!feePolicy) return;
-  const networkPolicy = depositPolicy().rows;
   const policy = { ...feePolicy.channels };
-  policy.CREGIS_USDT_TRC20 = policy.CREGIS_USDT_TRC20 === true
-    && networkPolicy?.some(row => row.network === 'TRC20' && row.enabled) === true;
-  if (networkPolicy) for (const row of networkPolicy) {
-    const method = row.network === 'TRC20' ? 'CREGIS_USDT_TRC20' : row.network === 'ERC20' ? 'CREGIS_USDT_ERC20' : 'CREGIS_USDT_BSC';
-    policy[method] = policy[method] === true && row.enabled;
-  }
   for (const method of refusedMethods) policy[method] = false;
   state.policy = policy;
   state.orderPayUsdtRoute = feePolicy.orderPayUsdtRoute;
   state.purchaseUsdtRoutes = feePolicy.purchaseUsdtRoutes;
-  state.orderTopupNetworks = networkPolicy?.flatMap(row => !row.enabled || row.network === 'TRC20' ? []
-      : [row.network === 'BEP20' ? 'CREGIS_USDT_BSC' : 'CREGIS_USDT_ERC20']) ?? [];
   if ((purchaseTopupRouted() || depositPolicy().access.status === 'denied')
       && !state.pending && !state.originalRecovery && !state.concluded && state.step === 'network'
       && (state.quote || state.loading || state.retrying)) {
@@ -1016,8 +1013,7 @@ function projectPolicy() {
     Object.assign(state, { quote: null, quoteAccess: { status: 'pending' }, loading: false, confirming: false, retrying: false, canResubmit: false,
       notice: state.notice === 'reminder' || state.notice === 'timeShort' ? '' : state.notice });
   }
-  // A read still in progress cannot make a configured channel unavailable.
-  if (networkPolicy || state.step === 'bank') reconcileChannel();
+  reconcileChannel();
 }
 const orderTopupMethods = ['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20'] as const;
 const orderTopupMethod = (method: PurchaseMethod) => orderTopupMethods.some(network => network === method);
@@ -1031,29 +1027,32 @@ const usdtTopupStep = (kind = state.kind) => kind === 'ORDER_PAY' || purchaseTop
 function trialHasTopupReturn() {
   return !!context?.topupHref && (context.trialOriginalProduct ?? !context.paymentMethods);
 }
-function methodOffered(method: PurchaseMethod, topupNetworks: readonly ExternalPaymentMethod[]) {
-  if (state.walletOnly) return method === 'WALLET';
-  if (!canSelectNewUsdtNetwork(method)) return false;
-  if (state.kind === 'ORDER_PAY' && method !== 'HDPAY_BANK' && method !== 'WALLET') {
-    return !!state.orderNo && state.orderPayUsdtRoute === 'WALLET_TOPUP' && topupNetworks.includes(method);
-  }
-  // Routed purchases follow the top-up network policy, as ordinary orders do: BEP20 and ERC20 while open, never TRC20.
-  // The trial option's method list is a checkout snapshot. Its original device uses the current deposit networks here.
-  if (purchaseTopupRouted() && method !== 'HDPAY_BANK' && method !== 'WALLET') {
-    return (state.kind !== 'TRIAL_CONVERT' || trialHasTopupReturn()) && topupNetworks.includes(method);
+function paymentNetworkState(method: ExternalPaymentMethod) {
+  const network = method === 'CREGIS_USDT_BSC' ? 'BEP20' : method === 'CREGIS_USDT_ERC20' ? 'ERC20' : null;
+  return depositNetworkState(depositPolicy(), network);
+}
+/** Keep unresolved channels visible while policy recovery runs. Only available methods can start a new operation. */
+function methodOffered(method: PurchaseMethod) {
+  if (method === 'WALLET') return !context?.paymentMethods || state.walletOnly || context.paymentMethods.includes(method);
+  if (state.walletOnly || !canSelectNewUsdtNetwork(method)) return false;
+  const policy = state.policy;
+  if (method !== 'HDPAY_BANK') {
+    if (paymentNetworkState(method) === 'UNAVAILABLE' || refusedMethods.has(method)) return false;
+    if (state.kind === 'ORDER_PAY') return !!state.orderNo && (policy === null || state.orderPayUsdtRoute === 'WALLET_TOPUP');
+    if (purchaseTopupRouted()) return state.kind !== 'TRIAL_CONVERT' || trialHasTopupReturn();
+    if (policy === null && state.kind === 'TRIAL_CONVERT' && trialHasTopupReturn()) return true;
   }
   if (context?.paymentMethods && !context.paymentMethods.includes(method)) return false;
-  return method === 'WALLET' || state.policy?.[method] === true;
+  return policy === null || policy[method] === true;
 }
 function available(method: PurchaseMethod) {
-  if (method !== 'WALLET' && method !== 'HDPAY_BANK' && depositPolicy().access.status === 'denied') return false;
-  return methodOffered(method, state.orderTopupNetworks);
+  if (!methodOffered(method)) return false;
+  if (method === 'WALLET') return true;
+  if (state.policy === null) return false;
+  return method === 'HDPAY_BANK' ? !state.bankPolicyNeedsRefresh : paymentNetworkState(method) === 'AVAILABLE';
 }
-/** A denial clears the deposit networks. The refused row only needs the context's possible routes. */
 function usdtOffered() {
-  if (!state.open) return false;
-  const topupNetworks = depositPolicy().access.status === 'denied' ? orderTopupMethods : state.orderTopupNetworks;
-  return orderTopupMethods.some(method => methodOffered(method, topupNetworks));
+  return state.open && orderTopupMethods.some(methodOffered);
 }
 function goOrderTopup(method = state.method) {
   if (paused || !foregroundReadAllowed() || state.kind !== 'ORDER_PAY' || frozenOrderPayment(state.kind, state.accountKey)
@@ -1163,10 +1162,15 @@ function usdtTopupRefusal(cause: ApiError, kind: PurchaseKind, method: PurchaseM
   return kind === 'ORDER_PAY' ? isApiRefusal(cause, 409, 'ORDER_USDT_USE_TOPUP')
     : isPurchaseTopupKind(kind) && isApiRefusal(cause, 409, 'PURCHASE_USDT_USE_TOPUP');
 }
-const BANK_CHANNEL_REFUSALS = ['PURCHASE_PAYMENT_FEES_NOT_CONFIGURED', 'HDPAY_CONFIGURATION_INCOMPLETE'] as const;
+const BANK_CONFIGURATION_REFUSALS = ['HDPAY_CONFIGURATION_INCOMPLETE', 'ALLPAY_CONFIGURATION_INCOMPLETE'] as const;
+
+function bankConfigurationUnavailable(error: unknown) {
+  return BANK_CONFIGURATION_REFUSALS.some(code => isApiRefusal(error, 503, code));
+}
 
 function trialBankRefused(refusal: TrialExternalRefusal) {
-  return refusal.action === 'unavailable' && BANK_CHANNEL_REFUSALS.some(code => code === refusal.reasonCode);
+  return refusal.action === 'unavailable' && (refusal.reasonCode === 'PURCHASE_PAYMENT_FEES_NOT_CONFIGURED'
+    || BANK_CONFIGURATION_REFUSALS.some(code => code === refusal.reasonCode));
 }
 
 function trialBankRefusedFor(pending: PendingExternal, refusal: TrialExternalRefusal) {
@@ -1189,9 +1193,12 @@ function returnToMethods() {
 
 function finishBankCreateRefusal(pending: PendingExternal, accountKey: string) {
   const owner = context, productNo = state.productNo;
+  const trialClaimNo = !owner && pending.kind === 'TRIAL_CONVERT' && productNo
+    ? paymentRecordClaimNo(pending) ?? legacyTrialExternalClaimNo(accountKey, pending.commandKey, productNo)
+    : undefined;
   releaseUncreatedPayment(pending, accountKey);
   if (!owner) {
-    if (pending.kind === 'TRIAL_CONVERT' && productNo && paymentRecordClaimNo(pending)) {
+    if (trialClaimNo) {
       closeAndNavigate(`/pages/store/checkout?${new URLSearchParams({ source: 'trial', product: productNo })}`);
     } else conclude('changed');
     return;
@@ -1210,7 +1217,7 @@ function usdtNetworkPaused(error: unknown, method: PurchaseMethod) {
 
 function channelUnavailable(error: unknown, method: PurchaseMethod) {
   return isApiRefusal(error, 503, 'PURCHASE_PAYMENT_FEES_NOT_CONFIGURED')
-    || method === 'HDPAY_BANK' && isApiRefusal(error, 503, 'HDPAY_CONFIGURATION_INCOMPLETE')
+    || method === 'HDPAY_BANK' && bankConfigurationUnavailable(error)
     || usdtNetworkPaused(error, method);
 }
 function hideChannel(method: ExternalPaymentMethod) {
@@ -1220,19 +1227,19 @@ function hideChannel(method: ExternalPaymentMethod) {
 }
 /** Before an intent exists, leave an unavailable channel and try another payment method. */
 function reconcileChannel() {
-  if (state.concluded || state.pending || state.originalRecovery || state.step === 'methods' || available(state.method)) return;
-  state.notice = ''; reviewedQuote = confirmedQuote = null;
-  if (state.kind === 'ORDER_PAY' && state.step === 'network') {
+  if (state.concluded || state.pending || state.originalRecovery || state.step === 'methods' || methodOffered(state.method)) return;
+  if (usdtTopupStep() && state.step === 'network') {
     if (usdtDepositClosed(depositPolicy())) returnToMethods();
     return;
   }
+  state.notice = ''; reviewedQuote = confirmedQuote = null;
   if (state.method === 'HDPAY_BANK') { returnToMethods(); return; }
   const networks = !canSelectNewUsdtNetwork(state.method)
     ? (['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20'] as const)
     : (['CREGIS_USDT_ERC20', 'CREGIS_USDT_BSC'] as const);
-  const other = networks.find(method => method !== state.method && available(method));
-  if (other && available(other)) void select(other);
-  else choose('WALLET');
+  const other = networks.find(method => method !== state.method && canOperate('quote', method));
+  if (other) void select(other);
+  else if (!usdtOffered()) returnToMethods();
 }
 function scheduleQuote(method: ExternalPaymentMethod, version: number, accountKey: string, delay: number) {
   clearTimeout(quoteTimer); quoteTimer = undefined;
@@ -1381,8 +1388,8 @@ function choose(option: 'WALLET' | 'HDPAY_BANK' | 'USDT') {
   if (option === 'WALLET') { void select('WALLET', 'methods'); return; }
   if (option === 'HDPAY_BANK') { void select('HDPAY_BANK', 'bank'); return; }
   const methods = usdtTopupStep() ? ['CREGIS_USDT_BSC', 'CREGIS_USDT_ERC20'] as const : ['CREGIS_USDT_ERC20', 'CREGIS_USDT_BSC'] as const;
-  const network = methods.find(available);
-  if (network || state.kind !== 'ORDER_PAY') void select(network ?? 'CREGIS_USDT_ERC20', 'network');
+  const network = methods.find(method => canOperate('quote', method));
+  if (network) void select(network, 'network');
 }
 function samePaymentTerms(left: PurchaseQuote, right: PurchaseQuote) {
   const amountAllowed = left.kind === 'TRIAL_CONVERT' ? Number(right.totalUsdt) <= Number(left.totalUsdt)
@@ -1669,7 +1676,7 @@ async function submitOriginal(manualRetry = false) {
       }
       const method = pending.paymentMethod ?? state.method;
       if (method === 'HDPAY_BANK' && channelUnavailable(cause, method)
-          || !pending.paymentMethod && !pending.network && (isApiRefusal(cause, 503, 'HDPAY_CONFIGURATION_INCOMPLETE')
+          || !pending.paymentMethod && !pending.network && (bankConfigurationUnavailable(cause)
             || pending.kind === 'TRIAL_CONVERT' && isApiRefusal(cause, 503, 'PURCHASE_PAYMENT_FEES_NOT_CONFIGURED'))) {
         rememberBankCreateRefusal(pending);
         lookup = true;
@@ -1806,15 +1813,16 @@ async function restart(step: 'bank' | 'methods') {
     return;
   }
   if (!orderKey && context.commandKey) { finish(null); return; }
+  if (step === 'bank') state.bankPolicyNeedsRefresh = true;
   Object.assign(state, { pending: null, intent: null, quote: null, notice: '', cashier: false });
   returnToMethods();
   if (step !== 'bank') return;
-  const version = requestVersion, accountKey = state.accountKey;
+  const version = requestVersion, accountKey = state.accountKey, currentPolicy = policyVersion;
   const inFlight = policyRead;
   if (inFlight) await inFlight;
-  if (!owns(version, accountKey)) return;
+  if (!state.open || policyVersion !== currentPolicy || account() !== accountKey) return;
   await loadPolicy(true, true);
-  if (owns(version, accountKey) && available('HDPAY_BANK')) void select('HDPAY_BANK', 'bank');
+  if (owns(version, accountKey) && canOperate('quote', 'HDPAY_BANK')) void select('HDPAY_BANK', 'bank');
 }
 function choosePaymentMethodAgain() {
   if (state.notice !== 'originalUnavailable' || !canOperate('open') || !context || state.accountKey !== account()) return;
@@ -1834,7 +1842,7 @@ function open(value: Pick<PurchasePaymentContext, 'summary' | 'kind' | 'payload'
   const productNo = value.kind === 'TRIAL_CONVERT' ? value.payload.productNo : value.payload.targetProductNo;
   Object.assign(state, { coldResume: context === null, accountKey, summary: value.summary, amount: value.amount ?? '', method: pending?.paymentMethod ?? 'WALLET', step: 'methods', kind: value.kind,
     orderNo: value.orderNo ?? '', productNo: typeof productNo === 'string' ? productNo.trim() : '', image: value.image ?? '', deadlineAt: value.deadlineAt ?? null,
-    policy: null, walletOnly: value.walletOnly === true, orderPayUsdtRoute: null, purchaseUsdtRoutes: {}, orderTopupNetworks: [], notice: '', retryNotice: '', cashier: false,
+    policy: null, walletOnly: value.walletOnly === true, orderPayUsdtRoute: null, purchaseUsdtRoutes: {}, bankPolicyNeedsRefresh: false, notice: '', retryNotice: '', cashier: false,
     pausedPaymentMethod: null, quote: null, quoteAccess: { status: 'pending' }, intent: null, pending, originalRecovery: null, orderTopupIntent: null,
     loading: false, retrying: false, reading: false, confirming: false, busy: false, canResubmit: false, concluded: false, open: true });
 }
@@ -2112,7 +2120,7 @@ export function usePurchasePayment() {
       if (!state.open || state.originalRecovery || state.pending || state.busy) return;
       requestVersion++; clearTimeout(quoteTimer); quoteTimer = undefined;
       Object.assign(state, { step: 'methods', method: 'WALLET', quote: null, loading: false, confirming: false, retrying: false });
-    }, available, usdtOffered, operationAccess, sourceAccess, canOperate,
+    }, available, methodOffered, usdtOffered, operationAccess, sourceAccess, canOperate,
     resumeAllowed, goOrderTopup, goTopup, openOrderTopupIntent, usdtTopupStep: () => usdtTopupStep(), topupAmount,
     notify: (notice: PurchaseNotice) => { state.notice = notice; },
     openCashier: () => { if (state.open && canOperate('intent')

@@ -45,7 +45,7 @@ function resolveDemoBankTopupCreate(state, item, result, now) {
 }
 
 export const demoUsdtWithdrawalNetworks = ["USDT-BEP20", "USDT-ERC20"];
-export const demoWithdrawalNetworks = state => ({ "bep20-erc20": demoUsdtWithdrawalNetworks, bep20: ["USDT-BEP20"], erc20: ["USDT-ERC20"], closed: [] }[state.withdrawNetworksState] ?? demoUsdtWithdrawalNetworks);
+export const demoWithdrawalNetworks = state => ({ "bep20-erc20": demoUsdtWithdrawalNetworks, bep20: ["USDT-BEP20"], erc20: ["USDT-ERC20"], closed: [], "legacy-unknown": [] }[state.withdrawNetworksState] ?? demoUsdtWithdrawalNetworks);
 export const demoPayoutAddressDelayHours = 24;
 export const demoPayoutAddressCooldownDays = 7;
 // The list, eligibility and address writes must read the same per-network address book.
@@ -74,6 +74,15 @@ export function demoWithdrawalPolicy(state, facts) {
     complianceReviewThresholdUsdt: state.withdrawReviewState === 'hold' ? 1 : 1000, withdrawalEnabled: true, enabledNetworks: demoWithdrawalNetworks(state),
     currentPhase: 'P1', currentMonth: 1, gateSource: 'J1', source: 'D5+H1',
   };
+  if (state.withdrawNetworksState !== "legacy-unknown") {
+    policy.j1State = "ENABLED";
+    policy.j1Reason = null;
+    policy.networkStatus = ["USDT-TRC20", ...demoUsdtWithdrawalNetworks].map(network => {
+      const enabled = policy.enabledNetworks.includes(network);
+      return { network, configured: enabled, enabled, state: enabled ? "AVAILABLE" : "UNAVAILABLE",
+        disabledReason: enabled ? null : "NETWORK_SWITCH_OFF" };
+    });
+  }
   const policyVersion = createHash('sha256').update(JSON.stringify(policy)).digest('hex');
   return { ...policy, policyVersion };
 }
@@ -407,8 +416,10 @@ const repurchaseProof = { ...proof, source: "nx_repurchase_product + nx_config_i
     // The fee knob changes only what the policy and address report; ledger demos keep demoChainDepositFee.
     const feeExact = { zero: '0', tiny: '0.005', half: '0.5', default: '0.123456' }[state.depositFeeState] ?? demoChainDepositFee;
     const networks = ['BEP20', 'ERC20'].map(network => {
-      const enabled = paymentMode !== 'usdt-off' && !(paymentMode === 'erc20-off' && network === 'ERC20');
-      return { network, enabled, disabledReason: enabled ? null : 'NETWORK_SWITCH_OFF', confirmations: 15,
+      const legacy = paymentMode === 'usdt-legacy-unknown';
+      const enabled = !legacy && paymentMode !== 'usdt-off' && !(paymentMode === 'erc20-off' && network === 'ERC20');
+      return { network, enabled, ...(!legacy && { state: enabled ? 'AVAILABLE' : 'UNAVAILABLE' }),
+        disabledReason: enabled ? null : 'NETWORK_SWITCH_OFF', confirmations: 15,
         feeUsdt: Number(feeExact), feeUsdtExact: feeExact,
         minDepositUsdt: Number(demoChainDepositMinimum), minDepositUsdtExact: demoChainDepositMinimum };
     });

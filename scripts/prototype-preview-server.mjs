@@ -310,6 +310,10 @@ const server=http.createServer(async(req,res)=>{
         if(['normal','device-limit'].includes(update.registrationState))state.registrationState=update.registrationState;
         if(['none','overview','deletion','phone-policy','next-page'].includes(update.securityReadFailure))state.securityReadFailure=update.securityReadFailure;
         for(const [key,options] of Object.entries(demoOptions)) if(!['promotionRewardState','homeDisplayState','jobsBaseState','supportReadbackState','orderTopupState','trialOriginalPurchaseState'].includes(key)&&options.some(([value])=>value===update[key]))state[key]=update[key];
+        // API-only samples lacking a confirmed negative state in the legacy response.
+        if(update.paymentState==='usdt-legacy-unknown')state.paymentState=update.paymentState;
+        if(update.withdrawNetworksState==='legacy-unknown')state.withdrawNetworksState=update.withdrawNetworksState;
+        if(update.bankAvailabilityState==='legacy-unknown')state.bankAvailabilityState=update.bankAvailabilityState;
         const taskSelection=demoOptions.taskState.some(([value])=>value===update.taskState);
         if(taskSelection)selectDemoDayOneAccount(state,Date.now());
         if (demoOptions.withdrawQuoteState.some(([value]) => value === update.withdrawQuoteState)) state.withdrawQuoteChangeConsumed = false;

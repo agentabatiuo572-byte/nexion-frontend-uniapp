@@ -5,7 +5,7 @@
     <view class="withdraw-networks">
       <!-- A re-read failed after the networks were confirmed: the cards stay usable with the retained line above them (03 §3.4,
            §3.5.2): warning icon and one line, no reload while the automatic recovery runs. -->
-      <view v-if="readFailed && policy && cards.length" class="retained" role="status">
+      <view v-if="retainedPolicy && cards.length" class="retained" role="status">
         <svg class="retained-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
         <text>{{ t.rewards.retainedData }}</text>
       </view>
@@ -65,6 +65,7 @@ const t = useT(), app = useApp(), payout = usePayoutAddress();
 const policy = ref<WithdrawalPolicy | null>(null);
 const loading = ref(false), readFailed = ref(false);
 const policyDenied = ref(false);
+const retainedPolicy = ref(false);
 const cards = computed(() => {
   const current = policy.value;
   if (!current) return [];
@@ -94,6 +95,7 @@ const cooling = computed(() => { void now.value; void loading.value; return Date
 async function load() {
   if (!visible || !foregroundReadAllowed() || loading.value || (remoteApiEnabled && !protectedReadReady(app.accountKey))) return;
   if (Date.now() < policyRetryNotBefore()) {
+    retainedPolicy.value = policy.value !== null;
     readFailed.value = true;
     return;
   }
@@ -105,6 +107,7 @@ async function load() {
   try {
     const next = await withdrawalApi.policy(); if (!current()) return;
     policy.value = next;
+    retainedPolicy.value = false;
     policyDenied.value = false;
     readFailed.value = usdtWithdrawalReadIncomplete(next);
     if (usdtWithdrawalClosed(next)) toMethods();
@@ -112,6 +115,7 @@ async function load() {
     if (current()) {
       if (isReadAuthorizationDenial(cause)) policyDenied.value = true;
       if (!isTransientReadFailure(cause)) policy.value = null;
+      retainedPolicy.value = policy.value !== null;
       readFailed.value = true;
     }
   }
@@ -122,7 +126,7 @@ useAutoRecovery({ failed: () => remoteApiEnabled && payout.readStatusFor(app.acc
 function reset() {
   revision++;
   policy.value = null;
-  readFailed.value = policyDenied.value = loading.value = false;
+  readFailed.value = policyDenied.value = retainedPolicy.value = loading.value = false;
   if (visible) void load();
 }
 watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, () => {

@@ -1089,6 +1089,11 @@ const submitting = ref(false);
 // 连点 CTA 会叠出第二个弹窗,两次确认 = 双重建单(mask 盖住 CTA 是第二道,这是第一道)。
 const confirmingSubmit = ref(false);
 const withdrawalCommandBusy = computed(() => submitting.value || confirmingSubmit.value || abandoningAttempt.value);
+watch(() => withdrawalPageVisible.value && foregroundReadAllowed() && remoteSessionReady.value
+  && withdrawalPolicyCurrent.value && allUsdtClosed.value && !withdrawalCommandBusy.value
+  && !pendingAttempt.value && !withdrawalRecovery.value, closed => {
+  if (closed) chooseNetworkAgain();
+});
 watch([
   withdrawalPageVisible, foregroundReadAllowed, remoteSessionReady,
   () => app.accountKey, () => app.accountBindingEpoch, () => pendingAttempt.value?.key,

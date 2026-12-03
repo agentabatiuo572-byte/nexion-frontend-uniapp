@@ -117,7 +117,7 @@
           </view>
           <text class="hint pad" data-testid="bank-daily">{{ format(c.dailyLabel, { remaining: displayConfig?.capacity?.dailyRemainingCount ?? "—", total: displayConfig?.capacity?.dailyLimitCount ?? "—" }) }}</text>
           <!-- The shared confirmation tick (03 §3.3 勾选框); toggleConsent keeps the busy and expired guards, submit checks again. -->
-          <NxCheckbox v-if="!quoteExpired" class="consent" data-testid="bank-consent" :model-value="accepted" :label="c.consent" :locked="busy" @update:model-value="toggleConsent" />
+          <NxCheckbox v-if="!quoteExpired" class="consent" data-testid="bank-consent" :model-value="accepted" :label="c.consent" :locked="busy || !!currentQuoteAdmissionRefusal" @update:model-value="toggleConsent" />
           <text class="hint pad">{{ c.confirmNotice }}</text>
           <NxButton class="page-text-action nx-reverse-action" variant="text" size="small" :label="c.backToAmount" data-testid="bank-abandon" :disabled="busy" @click="abandon" />
         </template>
@@ -305,7 +305,9 @@ const configDeniedMessage = computed(() => {
 watch(config, () => { configRefreshFailed.value = false; }, { flush: "sync" });
 const quote = ref<BankQuote | null>(null);
 const refusedQuoteNo = ref<string | null>(null);
-const channelRefusedQuoteNo = ref<string | null>(null);
+type QuoteAdmissionRefusal = "channel" | "j1" | "policy";
+const admissionRefusal = ref<{ quoteNo: string; reason: QuoteAdmissionRefusal } | null>(null);
+const quoteJ1State = ref<"ENABLED" | "DISABLED" | "UNKNOWN">("UNKNOWN");
 const order = ref<BankOrder | null>(null);
 const operationBusy = ref(false);
 const openingOriginalQuote = ref(false);
@@ -355,11 +357,20 @@ function readPendingQuoteNo(): string | null {
   const pending: unknown = uni.getStorageSync(pendingKey());
   return typeof pending === "string" && /^BQ-[a-f0-9]{32}$/.test(pending) ? pending : null;
 }
-const channelRefusedKey = () => `${pendingKey()}:channel-refused`;
-function quoteChannelRefused(quoteNo: string): boolean {
-  return channelRefusedQuoteNo.value === quoteNo || uni.getStorageSync(channelRefusedKey()) === quoteNo;
+const admissionRefusalKey = () => `${pendingKey()}:channel-refused`;
+function quoteAdmissionRefusal(quoteNo: string): QuoteAdmissionRefusal | undefined {
+  if (admissionRefusal.value?.quoteNo === quoteNo) return admissionRefusal.value.reason;
+  const stored = uni.getStorageSync(admissionRefusalKey());
+  if (stored === quoteNo) return "channel"; // Existing device records stored the B205 quote number alone.
+  if (stored?.quoteNo === quoteNo && ["channel", "j1", "policy"].includes(stored.reason)) return stored.reason;
 }
-const currentQuoteChannelRefused = computed(() => !!quote.value && quoteChannelRefused(quote.value.quoteNo));
+function clearQuoteAdmissionRefusal(quoteNo: string) {
+  if (!quoteAdmissionRefusal(quoteNo)) return;
+  uni.removeStorageSync(admissionRefusalKey());
+  admissionRefusal.value = null;
+  quoteJ1State.value = "UNKNOWN";
+}
+const currentQuoteAdmissionRefusal = computed(() => quote.value && quoteAdmissionRefusal(quote.value.quoteNo));
 const money = (value: number) => formatAmount(value);
 // Quote, confirm and result amounts (principal, fee, net, refund): two decimals cut off, never rounded. Display only.
 const usdt2 = (value: number) => formatTruncatedAmount(value);
@@ -370,7 +381,7 @@ const quoteExpired = computed(() => !!quote.value && (parseServerTimestamp(quote
 const quoteLimitsChanged = computed(() => {
   const current = quote.value;
   if (!current) return false;
-  if (refusedQuoteNo.value === current.quoteNo) return true;
+  if (refusedQuoteNo.value === current.quoteNo || currentQuoteAdmissionRefusal.value === "policy") return true;
   const policy = config.value?.policy;
   return !!policy && (current.amountUsdt < policy.minAmountUsd || current.amountUsdt > policy.maxAmountUsd
     || (current.d7Version !== undefined && policy.version > current.d7Version));
@@ -399,10 +410,18 @@ const configBlockReason = computed(() => {
   if (shown.beneficiary && shown.capacity && quote.value && shown.capacity.maxWithdrawableUsdt < quote.value.amountUsdt) return c.value.amountErrors.balance;
   return "";
 });
+const quoteAdmissionBlock = computed(() => {
+  if (currentQuoteAdmissionRefusal.value === "j1") return quoteJ1State.value === "DISABLED"
+    ? useTranslations.value.walletV3.submitReasonWithdrawalClosed : c.value.capacityUnavailable;
+  if (currentQuoteAdmissionRefusal.value === "channel")
+    return configRefreshFailed.value || !config.value ? c.value.capacityUnavailable : c.value.unavailable;
+  return "";
+});
 const submitReason = computed(() => {
   if (!quote.value || quoteExpired.value) return "";
   // Channel, account, limits and daily count come first (PRD); a stale quote is said only when none applies. Both still block.
-  return configBlockReason.value || (currentQuoteChannelRefused.value ? (configRefreshFailed.value || !config.value ? c.value.capacityUnavailable : c.value.unavailable) : "")
+  return (currentQuoteAdmissionRefusal.value === "j1" ? quoteAdmissionBlock.value : "")
+    || configBlockReason.value || quoteAdmissionBlock.value
     || (multipleIntents.value.length ? c.value.multipleIntents : "")
     || (quoteLimitsChanged.value ? c.value.quoteLimitsChanged : "");
 });
@@ -410,8 +429,8 @@ const submitReason = computed(() => {
 // unverified routing and a pending USDT withdrawal; a stale quote; the unticked confirmation. The guards stay as they are.
 const submitNote = computed(() => {
   if (!quote.value || quoteExpired.value) return "";
-  return configBlockReason.value
-    || (currentQuoteChannelRefused.value ? (configRefreshFailed.value || !config.value ? c.value.capacityUnavailable : c.value.unavailable) : "")
+  return (currentQuoteAdmissionRefusal.value === "j1" ? quoteAdmissionBlock.value : "")
+    || configBlockReason.value || quoteAdmissionBlock.value
     || (multipleIntents.value.length ? c.value.multipleIntents : "")
     || (!hasVerifiedBankIdentity(quote.value) ? c.value.bankRoutingUnverified : "")
     || (pendingAttempt.value ? c.value.resumeUsdt : "")
@@ -423,8 +442,11 @@ const pendingInTray = computed(() => !!quote.value && !quoteExpired.value);
 // The card tag: a short word, green only when a withdrawal can start; a closed channel reads 暂不可用 like the tray (04.4, 03 §3.8).
 const cardTag = computed(() => {
   const shown = displayConfig.value, c0 = c.value;
-  if (readingConfig.value) return { tone: "warning", label: c0.loading } as const;
-  if (!shown?.enabled) return { tone: "warning", label: c0.tagUnavailable } as const;
+  if (configReadInFlight.value || configRefreshFailed.value || !shown || bankWithdrawalReadIncomplete(shown)
+    || shown.enabled && shown.beneficiary && (!shown.policy || !shown.capacity)) {
+    return { tone: "warning", label: c0.loading } as const;
+  }
+  if (!shown.enabled) return { tone: "warning", label: c0.tagUnavailable } as const;
   if (!shown.beneficiary) return { tone: "warning", label: c0.unbound } as const;
   if (!bankBeneficiaryReady(shown.beneficiary)) return { tone: "warning", label: bankAccountNotice(shown.beneficiary) === "unverified" ? c0.tagUnverified : c0.tagUnavailable } as const;
   if (configBlockReason.value) return { tone: "warning", label: c0.tagUnavailable } as const;
@@ -491,7 +513,9 @@ function rulesPrimary() {
 }
 function continueWithdrawal() { if (!busy.value && canContinue.value) formStep.value = "amount"; }
 function useMax() { if (!busy.value && canContinue.value && maxAmount.value > 0) amount.value = maxAmount.value.toFixed(6).replace(/\.?0+$/, ""); }
-function toggleConsent() { if (!busy.value && !quoteExpired.value) accepted.value = !accepted.value; }
+function toggleConsent() {
+  if (!busy.value && !quoteExpired.value && !currentQuoteAdmissionRefusal.value) accepted.value = !accepted.value;
+}
 function toMethods() {
   const methods = "/pages/me/wallet-withdraw-method";
   if (previousRouteIs("pages/me/wallet-withdraw-method")) navBack(methods);
@@ -499,7 +523,7 @@ function toMethods() {
 }
 function goBack() {
   if (navigationLocked.value) return;
-  if (currentQuoteChannelRefused.value) { toMethods(); return; }
+  if (currentQuoteAdmissionRefusal.value) { toMethods(); return; }
   // The quote reference is saved, so leaving is safe; the result is read again on return.
   if (uncertain.value || (quote.value && configReadInFlight.value)) {
     invalidateOriginalQuoteRead();
@@ -717,9 +741,10 @@ function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = f
     operationError.value = "";
     const closed = recovered.state === "ABANDONED" || recovered.state === "EXPIRED";
     const refreshCapacity = recovered.state === "NOT_SUBMITTED" && capacityRefusalQuoteNo === quoteNo;
-    const refreshChannel = recovered.state === "NOT_SUBMITTED" && quoteChannelRefused(quoteNo);
+    const refusal = quoteAdmissionRefusal(quoteNo);
+    const refreshAdmission = recovered.state === "NOT_SUBMITTED" && refusal;
     let loaded: BankConfig | undefined;
-    if (recovered.state !== "COMMITTED" && (!config.value || closed || refreshCapacity || refreshChannel)) {
+    if (recovered.state !== "COMMITTED" && (!config.value || closed || refreshCapacity || refreshAdmission)) {
       try {
         loaded = await api.config();
         if (!current()) return true;
@@ -727,16 +752,25 @@ function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = f
         configPresentation.value = { owner, epoch, value: loaded };
       } catch (cause) {
         if (current()) {
-          if (config.value) configRefreshFailed.value = true;
+          configRefreshFailed.value = true;
           operationError.value = c.value.error;
         }
-        if (!refreshChannel) return true;
+        if (!refreshAdmission && !(closed && refusal)) return true;
       }
     }
+    if (refreshAdmission === "j1") {
+      const policy = await withdrawalApi.policy().catch(() => null);
+      if (!current()) return true;
+      quoteJ1State.value = policy?.j1State ?? "UNKNOWN";
+      if (quoteJ1State.value === "ENABLED" && loaded?.enabled && loaded.capacity?.withdrawalEnabled === true)
+        clearQuoteAdmissionRefusal(quoteNo);
+    }
+    if (!current()) return true;
+    if (closed && refusal) formStep.value = "amount";
     capacityRefusalQuoteNo = null;
     const switched = applyRecovery(recovered, quoteNo);
     if (closed && loaded && !switched) selectConfiguredIntent(loaded);
-    if (notify && !switched && !(recovered.state === "NOT_SUBMITTED" && (configBlockReason.value || refreshChannel))) {
+    if (notify && !switched && !(recovered.state === "NOT_SUBMITTED" && (configBlockReason.value || quoteAdmissionRefusal(quoteNo)))) {
       const title = recovered.state === "COMMITTED" ? c.value[bankOrderOutcome(recovered)]
         : recovered.state === "NOT_SUBMITTED" ? c.value.confirmTitle : c.value.intentClosed;
       toast.info(title, recovered.state === "NOT_SUBMITTED" ? c.value.confirmHint : undefined);
@@ -807,8 +841,7 @@ function applyRecovery(recovered: BankRecovery, quoteNo: string) {
   accepted.value = false;
   if (recovered.state !== "NOT_SUBMITTED") {
     if (uni.getStorageSync(pendingKey()) === quoteNo) uni.removeStorageSync(pendingKey());
-    if (uni.getStorageSync(channelRefusedKey()) === quoteNo) uni.removeStorageSync(channelRefusedKey());
-    if (channelRefusedQuoteNo.value === quoteNo) channelRefusedQuoteNo.value = null;
+    clearQuoteAdmissionRefusal(quoteNo);
   }
   if (recovered.state === "COMMITTED") { order.value = recovered; quote.value = null; }
   else if (recovered.state === "NOT_SUBMITTED") quote.value = recovered.quote;
@@ -886,10 +919,13 @@ async function submit() {
         capacityRefusalQuoteNo = no;
         return;
       }
-      if (isApiRefusal(cause, 409, BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE)) {
-        channelRefusedQuoteNo.value = no;
+      const denial = isApiRefusal(cause, 409, BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE) ? "channel"
+        : isApiRefusal(cause, 409, "WITHDRAWAL_KILL_SWITCH_DISABLED") ? "j1"
+        : isApiRefusal(cause, 409, "WITHDRAWAL_POLICY_VERSION_CONFLICT") ? "policy" : undefined;
+      if (denial) {
+        admissionRefusal.value = { quoteNo: no, reason: denial };
         accepted.value = false;
-        uni.setStorageSync(channelRefusedKey(), no);
+        uni.setStorageSync(admissionRefusalKey(), admissionRefusal.value);
         return;
       }
       // A definitive refusal still goes to run's error handler. An unknown result waits for the original quote.
@@ -897,13 +933,12 @@ async function submit() {
         "BANK_QUOTE_ABANDONED", "BANK_QUOTE_EXPIRED", "BANK_WITHDRAWAL_UNRESOLVED_INTENT",
         "BANK_ROUTING_IDENTITY_UNVERIFIED",
         "BANK_BENEFICIARY_REQUIRED", "BANK_BENEFICIARY_CHANGED", "BANK_ORDER_LINK_CONFLICT",
-        "WITHDRAWAL_KILL_SWITCH_DISABLED", "WITHDRAWAL_POLICY_VERSION_CONFLICT",
         "WITHDRAWAL_WALLET_UNAVAILABLE", "WITHDRAWAL_WALLET_CONFLICT")
         || isApiRefusal(cause, 503, "BANK_WITHDRAWAL_PROFILE_FORBIDDEN");
       if (refused || !isAmbiguousOutcome(cause)) throw cause;
     }
   });
-  if (pendingQuoteNo.value && quoteChannelRefused(pendingQuoteNo.value)) void readOriginalQuote(pendingQuoteNo.value);
+  if (pendingQuoteNo.value && quoteAdmissionRefusal(pendingQuoteNo.value)) void readOriginalQuote(pendingQuoteNo.value);
 }
 async function abandon() {
   if (!quote.value || busy.value || uncertain.value) return;
@@ -961,7 +996,8 @@ async function startNew() {
 function clearScope() {
   invalidateOriginalQuoteRead();
   quoteReadDenial.value = null; quoteReadFailed.value = false;
-  pendingQuoteNo.value = null; refusedQuoteNo.value = channelRefusedQuoteNo.value = null; capacityRefusalQuoteNo = null; orderReadGeneration++;
+  pendingQuoteNo.value = refusedQuoteNo.value = capacityRefusalQuoteNo = null; orderReadGeneration++;
+  admissionRefusal.value = null; quoteJ1State.value = "UNKNOWN";
   orderRouteInvalid.value = false;
   revision++; configReadDenial.value = null; configPresentation.value = null; config.value = null; quote.value = null; order.value = null; operationBusy.value = false; silentRead.value = false; readingConfig.value = false; configReadInFlight.value = false; operationError.value = ""; uncertain.value = false;
   amount.value = ""; formStep.value = "account"; accepted.value = false; lastCapacityResetRead = "";
