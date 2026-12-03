@@ -13,14 +13,14 @@
     </EmptyState>
     <view v-else class="withdraw-methods">
       <text class="intro">{{ t.bankWithdrawal.chooseMethodHint }}</text>
-      <view class="method" role="button" tabindex="0" data-testid="withdraw-method-usdt" :aria-disabled="!canOpenUsdt" @click="openUsdt" @keydown.enter.prevent="openUsdt" @keydown.space.prevent="openUsdt">
+      <view v-if="showUsdt" class="method" role="button" tabindex="0" data-testid="withdraw-method-usdt" :aria-disabled="!canOpenUsdt" @click="openUsdt" @keydown.enter.prevent="openUsdt" @keydown.space.prevent="openUsdt">
         <view class="method-top">
           <view class="method-icon method-icon--usdt" aria-hidden="true"><view class="method-coin"><UsdtCoin /></view></view>
-          <view class="method-copy"><text class="method-title">USDT</text><text class="method-note">{{ pending ? t.bankWithdrawal.resumeUsdt : t.bankWithdrawal.usdtMethodHint }}</text></view>
+          <view class="method-copy"><text class="method-title">USDT</text><text class="method-note">{{ usdtNote }}</text></view>
           <svg class="method-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
         </view>
       </view>
-      <view class="method" role="button" tabindex="0" data-testid="withdraw-method-bank" :aria-disabled="!canOpenBank" @click="openBank" @keydown.enter.prevent="openBank" @keydown.space.prevent="openBank">
+      <view v-if="showBank" class="method" role="button" tabindex="0" data-testid="withdraw-method-bank" :aria-disabled="!canOpenBank" @click="openBank" @keydown.enter.prevent="openBank" @keydown.space.prevent="openBank">
         <view class="method-top">
           <view class="method-icon method-icon--object" aria-hidden="true"><NxObjectIcon kind="bank-card" /></view>
           <view class="method-copy"><text class="method-title">{{ t.bankWithdrawal.bankMethod }}</text><text class="method-note">{{ bankNote }}</text></view>
@@ -50,53 +50,92 @@ import { useT } from "@/i18n/use-t";
 import { useApp } from "@/store/app";
 import { readWithdrawAttempt } from "@/lib/withdraw-attempt";
 import { navTo, rememberReturnFocus, restoreReturnFocus } from "@/lib/route";
-import { apiClient, apiRuntimeConfig } from "@/api/runtime";
-import { createBankWithdrawalApi } from "@/api/bank-withdrawal-api";
+import { apiClient, apiRuntimeConfig, withdrawalApi } from "@/api/runtime";
+import { createBankWithdrawalApi, type BankConfig } from "@/api/bank-withdrawal-api";
+import { bankWithdrawalClosed, bankWithdrawalReadIncomplete } from "@/lib/bank-withdrawal-state";
+import { usdtWithdrawalClosed, usdtWithdrawalReadIncomplete, type WithdrawalPolicy } from "@/api/withdrawal-api";
 
 const t = useT(), app = useApp();
 const pending = ref(readWithdrawAttempt(app.accountKey));
-const checking = ref(false), recoveryKnown = ref(false), bankIntent = ref(false);
-const bankEnabled = ref(false);
-const readFailed = ref(false);
-const configDenied = ref(false);
+const checking = ref(false);
+const bankConfig = ref<BankConfig | null>(null), policy = ref<WithdrawalPolicy | null>(null);
+const recoveryKnown = computed(() => bankConfig.value?.unresolvedIntent !== undefined);
+const bankIntent = computed(() => !!bankConfig.value?.unresolvedIntent);
+const readFailed = ref(false), policyFailed = ref(false);
+const configDenied = ref(false), policyDenied = ref(false);
 const bankApi = createBankWithdrawalApi(apiClient);
 let revision = 0, visible = false;
-const canOpenUsdt = computed(() => !!pending.value || (!checking.value && recoveryKnown.value && !bankIntent.value));
-const bankUnavailable = computed(() => recoveryKnown.value && !bankIntent.value && !bankEnabled.value);
+const bankClosed = computed(() => policy.value?.j1State === "DISABLED" || bankWithdrawalClosed(bankConfig.value));
+const usdtClosed = computed(() => usdtWithdrawalClosed(policy.value));
+const showUsdt = computed(() => !!pending.value || !usdtClosed.value);
+const showBank = computed(() => bankIntent.value || !recoveryKnown.value || !bankClosed.value);
+// CHAN-UI: Use allClosed for the approved no-methods result and keep the existing original-intent entries.
+const allClosed = computed(() => bankClosed.value && usdtClosed.value);
+defineExpose({ allClosed });
+const canOpenUsdt = computed(() => showUsdt.value
+  && (!!pending.value || (!checking.value && recoveryKnown.value && !bankIntent.value)));
+const usdtNote = computed(() => pending.value ? t.value.bankWithdrawal.resumeUsdt
+  : checking.value ? t.value.bankWithdrawal.loading
+  : policyDenied.value ? t.value.rewards.readDenied
+  : policyFailed.value || usdtWithdrawalReadIncomplete(policy.value) ? t.value.walletV3.withdrawReadRetrying
+  : t.value.bankWithdrawal.usdtMethodHint);
 const bankNote = computed(() => checking.value ? t.value.bankWithdrawal.loading
   : configDenied.value ? t.value.rewards.readDenied : !recoveryKnown.value ? t.value.bankWithdrawal.recoveryUnavailable
   : bankIntent.value ? t.value.bankWithdrawal.resumeBank
-  : bankUnavailable.value ? t.value.bankWithdrawal.unavailable : t.value.bankWithdrawal.bankMethodHint);
-const canOpenBank = computed(() => (!pending.value || bankIntent.value || !recoveryKnown.value) && !checking.value && !bankUnavailable.value);
+  : bankWithdrawalReadIncomplete(bankConfig.value) || policyFailed.value || policy.value?.j1State === "UNKNOWN"
+    ? t.value.walletV3.withdrawReadRetrying
+  : bankConfig.value?.enabled === false ? t.value.bankWithdrawal.unavailable : t.value.bankWithdrawal.bankMethodHint);
+const canOpenBank = computed(() => showBank.value && !checking.value
+  && (!pending.value || bankIntent.value || !recoveryKnown.value));
 async function load() {
   if (!visible || !foregroundReadAllowed() || checking.value) return;
-  if (Date.now() < bankApi.configRetryNotBefore()) {
-    readFailed.value = true;
-    return;
-  }
   const currentRevision = ++revision, account = app.accountKey, epoch = app.accountBindingEpoch;
   const { environment, baseUrl } = apiRuntimeConfig;
   const current = () => visible && currentRevision === revision && account === app.accountKey && epoch === app.accountBindingEpoch
     && environment === apiRuntimeConfig.environment && baseUrl === apiRuntimeConfig.baseUrl;
-  if (!configDenied.value) readFailed.value = false;
-  pending.value = readWithdrawAttempt(account); checking.value = true; recoveryKnown.value = false; bankIntent.value = false; bankEnabled.value = false;
-  try {
-    const config = await bankApi.config(); if (!current()) return;
-    readFailed.value = configDenied.value = false;
-    recoveryKnown.value = config.unresolvedIntent !== undefined; bankIntent.value = !!config.unresolvedIntent; bankEnabled.value = config.enabled;
-  } catch (cause) {
-    if (current()) {
-      if (isReadAuthorizationDenial(cause)) configDenied.value = true;
+  pending.value = readWithdrawAttempt(account);
+  checking.value = true;
+  const readBank = async () => {
+    if (Date.now() < bankApi.configRetryNotBefore()) { readFailed.value = true; return; }
+    try {
+      const next = await bankApi.config();
+      if (!current()) return;
+      bankConfig.value = next;
+      readFailed.value = configDenied.value = false;
+    } catch (cause) {
+      if (!current()) return;
+      configDenied.value = isReadAuthorizationDenial(cause);
+      bankConfig.value = null;
       readFailed.value = true;
     }
-  }
+  };
+  const readPolicy = async () => {
+    if (Date.now() < (withdrawalApi.policyRetryNotBefore?.() ?? 0)) { policyFailed.value = true; return; }
+    try {
+      const next = await withdrawalApi.policy();
+      if (!current()) return;
+      policy.value = next;
+      policyFailed.value = policyDenied.value = false;
+    } catch (cause) {
+      if (!current()) return;
+      policyDenied.value = isReadAuthorizationDenial(cause);
+      policy.value = null;
+      policyFailed.value = true;
+    }
+  };
+  try { await Promise.all([readBank(), readPolicy()]); }
   finally { if (current()) checking.value = false; }
 }
-useAutoRecovery({ failed: () => readFailed.value && !configDenied.value && !checking.value, retry: load, retryNotBefore: bankApi.configRetryNotBefore, repeatMs: 30_000 });
+const retryAt = () => Math.max(bankApi.configRetryNotBefore(), withdrawalApi.policyRetryNotBefore?.() ?? 0);
+useAutoRecovery({
+  failed: () => !checking.value && (!configDenied.value && (readFailed.value || bankWithdrawalReadIncomplete(bankConfig.value))
+    || !policyDenied.value && (policyFailed.value || usdtWithdrawalReadIncomplete(policy.value))),
+  retry: load, retryNotBefore: retryAt, repeatMs: 30_000,
+});
 // Display only. A temporary failure clears readFailed when its retry starts, so the result is held until a read confirms the
 // config (or the account changes) instead of flashing the cards on every retry; the clock re-checks the cooldown each second.
 const failedResult = ref(false);
-const pageResult = computed(() => failedResult.value && !pending.value);
+const pageResult = computed(() => failedResult.value && !pending.value && !policy.value);
 watch([readFailed, recoveryKnown], ([failed, known]) => { if (known) failedResult.value = false; else if (failed) failedResult.value = true; });
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval> | undefined;
@@ -104,13 +143,20 @@ watch(failedResult, (shown) => {
   clearInterval(clock);
   clock = shown ? setInterval(() => { now.value = Date.now(); }, 1000) : undefined;
 });
-const cooling = computed(() => { void now.value; void checking.value; return Date.now() < bankApi.configRetryNotBefore(); });
-function reset() { failedResult.value = false; revision++; configDenied.value = readFailed.value = checking.value = false; recoveryKnown.value = false; bankIntent.value = false; pending.value = readWithdrawAttempt(app.accountKey); if (visible) void load(); }
+const cooling = computed(() => { void now.value; void checking.value; return Date.now() < retryAt(); });
+function reset() {
+  failedResult.value = false;
+  revision++;
+  configDenied.value = readFailed.value = policyDenied.value = policyFailed.value = checking.value = false;
+  bankConfig.value = policy.value = null;
+  pending.value = readWithdrawAttempt(app.accountKey);
+  if (visible) void load();
+}
 watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, reset);
 // Back from the network list (all networks closed, or back): focus returns to USDT, else to a method still open (DS-A13).
 onShow(() => { restoreReturnFocus(".withdraw-methods .method:not([aria-disabled='true'])"); visible = true; void load(); });
 onHide(() => { visible = false; revision++; checking.value = false; });
-watch(foregroundReadAllowed, (allowed, previous) => { if (visible && allowed && !previous && readFailed.value) void load(); });
+watch(foregroundReadAllowed, (allowed, previous) => { if (visible && allowed && !previous && (readFailed.value || policyFailed.value)) void load(); });
 onUnload(() => { visible = false; revision++; clearInterval(clock); });
 // An unresolved USDT attempt resumes on the withdraw page itself (it restores the frozen network); otherwise choose a network first.
 function openUsdt() {

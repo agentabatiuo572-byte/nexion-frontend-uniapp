@@ -5,7 +5,7 @@
     <view class="withdraw-networks">
       <!-- A re-read failed after the networks were confirmed: the cards stay usable with the retained line above them (03 §3.4,
            §3.5.2): warning icon and one line, no reload while the automatic recovery runs. -->
-      <view v-if="readFailed && policy" class="retained" role="status">
+      <view v-if="readFailed && policy && cards.length" class="retained" role="status">
         <svg class="retained-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg>
         <text>{{ t.rewards.retainedData }}</text>
       </view>
@@ -24,13 +24,11 @@
       <!-- Nothing confirmed and the read failed: the page has nothing to show, so one page-centre result with the only 重新加载
            (03 §3.4 整页没有可显示内容, §3.5.2), as the bank pages. A temporary failure greys the button until the shared
            cooldown ends and says why; a refusal says so with no cooldown note. -->
-      <EmptyState v-else-if="readFailed && !policy" kind="recoverable-error" page role="status" title-id="withdraw-networks-result"
+      <EmptyState v-else-if="readFailed && !cards.length" kind="recoverable-error" page role="status" title-id="withdraw-networks-result"
         :title="policyDenied ? t.rewards.readDeniedShort : t.empty.errorTitle" :cta-label="t.ui.reload" :cta-disabled="cooling"
         :cta-note="cooling && !policyDenied ? t.ui.refreshFailed : undefined" :cta-busy="loading" @cta="load">
         <NxButton v-if="policyDenied" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
       </EmptyState>
-      <!-- 全部网络关闭:共享整页结果居中(03 §3.4、§3.5.2),一个出口回到提现方式选择,银行卡提现可能仍可用 -->
-      <EmptyState v-else-if="policy && cards.length === 0" kind="locked-or-no-permission" page role="status" :title="t.bankWithdrawal.usdtClosedTitle" :cta-label="t.bankWithdrawal.otherMethodCta" @cta="toMethods" />
     </view>
   </AppChassis>
 </template>
@@ -55,9 +53,10 @@ import { canSelectNewUsdtNetwork } from "@/lib/usdt-network-options";
 import { useApp } from "@/store/app";
 import { usePayoutAddress } from "@/store/payout-address";
 import { fromWithdrawNetwork } from "@/store/payout-address-core";
-import { navBack, navTo } from "@/lib/route";
+import { navBack, navReplace, navTo } from "@/lib/route";
 import { apiRuntimeConfig, remoteApiEnabled, withdrawalApi } from "@/api/runtime";
-import type { SupportedWithdrawalNetwork, WithdrawalPolicy } from "@/api/withdrawal-api";
+import { previousRouteIs } from "@/lib/topup-context";
+import { canStartUsdtWithdrawal, usdtWithdrawalClosed, usdtWithdrawalReadIncomplete, type SupportedWithdrawalNetwork, type WithdrawalPolicy } from "@/api/withdrawal-api";
 
 // Same order as the withdraw page; the server policy decides which of them are open.
 const NETWORK_ORDER: SupportedWithdrawalNetwork[] = ["USDT-TRC20", "USDT-BEP20", "USDT-ERC20"];
@@ -68,10 +67,10 @@ const loading = ref(false), readFailed = ref(false);
 const policyDenied = ref(false);
 const cards = computed(() => {
   const current = policy.value;
-  if (!current?.withdrawalEnabled) return [];
+  if (!current) return [];
   // The address is decoration: until the address book is read, the card shows no destination rather than "not set".
   const addressesKnown = payout.readStatusFor(app.accountKey) === "ready";
-  return NETWORK_ORDER.filter(id => canSelectNewUsdtNetwork(id) && current.enabledNetworks.includes(id)).map(id => {
+  return NETWORK_ORDER.filter(id => canSelectNewUsdtNetwork(id) && canStartUsdtWithdrawal(current, id)).map(id => {
     const label = id.slice(5), address = payout.currentFor(fromWithdrawNetwork(id))?.address ?? "";
     const fee = current.networkConfirmFeeUsd[label.toLowerCase() as keyof WithdrawalPolicy["networkConfirmFeeUsd"]];
     const to = !addressesKnown ? null : address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
@@ -106,7 +105,9 @@ async function load() {
   try {
     const next = await withdrawalApi.policy(); if (!current()) return;
     policy.value = next;
-    readFailed.value = policyDenied.value = false;
+    policyDenied.value = false;
+    readFailed.value = usdtWithdrawalReadIncomplete(next);
+    if (usdtWithdrawalClosed(next)) toMethods();
   } catch (cause) {
     if (current()) {
       if (isReadAuthorizationDenial(cause)) policyDenied.value = true;
@@ -153,7 +154,11 @@ watch(foregroundReadAllowed, (allowed, previous) => {
 function hide() { visible = false; revision++; loading.value = false; releaseDeniedRecheck(); }
 onHide(hide);
 onUnload(() => { hide(); clearInterval(clock); });
-function toMethods() { navBack("/pages/me/wallet-withdraw-method"); }
+function toMethods() {
+  const methods = "/pages/me/wallet-withdraw-method";
+  if (previousRouteIs("pages/me/wallet-withdraw-method")) navBack(methods);
+  else void navReplace(methods);
+}
 function open(id: SupportedWithdrawalNetwork) {
   if (!loading.value && !policyDenied.value && cards.value.some(card => card.id === id)) {
     navTo(`/pages/me/wallet-withdraw?network=${id}`);

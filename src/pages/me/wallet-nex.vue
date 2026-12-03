@@ -84,7 +84,7 @@
         <view :style="cardStyle">
           <text class="block" :style="[cardLabelStyle, { marginBottom: '12px' }]">{{ t.nexWallet.useNex.label }}</text>
           <view class="grid grid-cols-2" style="gap: 8px">
-            <view v-for="tile in useTiles" :key="tile.label" class="nx-glass-card" :style="useTileStyle" role="link" tabindex="0" :aria-label="`${tile.label} · ${tile.sub}`" @click="navTo(tile.href)">
+            <view v-for="tile in useTiles" :key="tile.label" class="nx-glass-card" :style="useTileStyle" role="link" tabindex="0" :aria-label="`${tile.label} · ${tile.sub}`" @click="openUseTile(tile.href)">
               <view class="flex items-center justify-between">
                 <NxIconTile :tone="tile.tone" size="s"><view style="display: grid" v-html="tile.icon" /></NxIconTile>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-4)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6" /></svg>
@@ -160,7 +160,8 @@ import { useMarket } from "@/store/market";
 import { useCommission } from "@/store/commission";
 import { useLocaleStore } from "@/store/locale";
 import { useBills } from "@/store/bills";
-import { remoteApiEnabled, apiRuntimeConfig } from "@/api/runtime";
+import { remoteApiEnabled, apiRuntimeConfig, withdrawalApi } from "@/api/runtime";
+import { usdtWithdrawalClosed } from "@/api/withdrawal-api";
 import { remoteAuthorityStatus } from "@/lib/remote-authority-display";
 
 const t = useT();
@@ -313,9 +314,18 @@ const breakdownRows = computed(() => [
   { label: t.value.nexWallet.breakdown.pending, value: pendingNex.value === null ? "—" : fmtNum(pendingNex.value, 2), hint: "", tone: "amber" as const, icon: ICON.hourglass },
 ]);
 
+const withdrawalNetworkPath = "/pages/me/wallet-withdraw-network";
+async function openUseTile(href: string) {
+  if (href !== withdrawalNetworkPath || !remoteApiEnabled) { void navTo(href); return; }
+  const currentPage = getCurrentPages().slice(-1)[0], owner = app.accountBindingEpoch;
+  const policy = await withdrawalApi.policy().catch(() => null);
+  if (currentPage !== getCurrentPages().slice(-1)[0] || owner !== app.accountBindingEpoch) return;
+  void navTo(usdtWithdrawalClosed(policy) ? "/pages/me/wallet-withdraw-method" : href);
+}
+
 const useTiles = computed(() => [
   { href: "/pages/me/wallet-exchange", icon: ICON.refresh, tone: "teal" as const, label: t.value.nexWallet.useNex.exchange, sub: t.value.nexWallet.useNex.exchangeSub },
-  { href: "/pages/me/wallet-withdraw-network", icon: ICON.percent, tone: "coral" as const, label: t.value.nexWallet.useNex.feeOffset, sub: t.value.nexWallet.useNex.feeOffsetSub },
+  { href: withdrawalNetworkPath, icon: ICON.percent, tone: "coral" as const, label: t.value.nexWallet.useNex.feeOffset, sub: t.value.nexWallet.useNex.feeOffsetSub },
 ]);
 
 

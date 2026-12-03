@@ -38,15 +38,14 @@
             </view>
             <svg class="topup-chan__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
-          <view class="topup-chan__c" role="link" :tabindex="usdtDeniedText ? -1 : 0" :aria-disabled="usdtDeniedText ? 'true' : undefined" :aria-describedby="usdtDeniedText ? 'topup-usdt-denied' : undefined" @click="openUsdt" @keydown.enter.prevent="openUsdt">
+          <view v-if="!usdtClosed" class="topup-chan__c" role="link" :tabindex="usdtDeniedText ? -1 : 0" :aria-disabled="usdtDeniedText ? 'true' : undefined" :aria-describedby="usdtDeniedText ? 'topup-usdt-denied' : undefined" @click="openUsdt" @keydown.enter.prevent="openUsdt">
             <view class="topup-chan__ic"><UsdtCoin /></view>
             <view class="topup-chan__body">
               <text class="topup-chan__t">{{ t.topupChrome.segUsdt }}</text>
               <text class="topup-chan__d">{{ t.topupFlow.usdtDesc }}</text>
-              <!-- Every network closed (policy read, none open): one neutral 「暂未开放」; the card still opens the network page, which offers the way on. -->
               <!-- A refused policy read (R4) is not "暂未开放": the result in the tag's place; the card no longer opens anything. -->
               <text v-if="usdtDeniedText" id="topup-usdt-denied" class="topup-chan__why" role="status">{{ usdtDeniedText }}</text>
-              <view v-else class="topup-chan__tags"><NxTag v-for="network in usdtTags" :key="network" :label="network" /><NxTag v-if="!usdtTags.length" tone="unavailable" :label="t.topupFlow.usdtUnavailable" /></view>
+              <view v-else class="topup-chan__tags"><NxTag v-for="network in usdtTags" :key="network" :label="network" /></view>
             </view>
             <svg v-if="!usdtDeniedText" class="topup-chan__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
@@ -115,7 +114,7 @@ import { remoteApiEnabled } from "@/api/runtime";
 import { useDeposits } from "@/store/deposits";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
 import { takePendingTopupChannel, takeTopupEntry, topupContextQuery, withTopupContext } from "@/lib/topup-context";
-import { readAddressConsent, readDepositPolicy, useDepositPolicyRecovery } from "@/lib/usdt-address-access";
+import { depositNetworkState, readAddressConsent, readDepositPolicy, useDepositPolicyRecovery, usdtDepositClosed, usdtDepositReadIncomplete } from "@/lib/usdt-address-access";
 import { clearVietQrHostedReturn, readVietQrHostedReturn, recordVietQrHostedReturn } from "@/lib/vietqr-hosted-return";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { findResumablePaymentIntent } from "@/lib/hosted-payment";
@@ -209,7 +208,7 @@ function leaveBank() {
   bankFromHome.value = false;
 }
 // The USDT pages carry the purchase / order / trial context, so their way back to this page or the bank channel keeps it.
-function openUsdt() { if (depositPolicy.value.access.status === "denied") return; void navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value)); }
+function openUsdt() { if (usdtClosed.value || depositPolicy.value.access.status === "denied") return; void navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value)); }
 const homeContext = ref("");
 let usdtOnReady = false;
 onReady(() => { if (usdtOnReady && !orderNet.value && !originalIntentNo.value) openUsdt(); });
@@ -226,12 +225,11 @@ async function forwardEntry() {
   if (!live()) return;
   const networkPage = () => navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value, `network=${network}`));
   if (!readAddressConsent(account)[network]) { void networkPage(); return; }
-  const read = await readDepositPolicy();
-  if (!read) {
-    if (live() && depositPolicy.value.access.status !== "denied") void networkPage();
-    return;
-  }
-  if (live() && depositPolicy.value.rows.some(row => row.enabled && row.network === network)) void navTo(withTopupContext("/pages/me/usdt-address", homeContext.value, `network=${network}`));
+  await readDepositPolicy();
+  if (!live() || depositPolicy.value.access.status === "denied") return;
+  const state = depositNetworkState(depositPolicy.value, network);
+  if (state === "UNKNOWN") void networkPage();
+  if (state === "AVAILABLE") void navTo(withTopupContext("/pages/me/usdt-address", homeContext.value, `network=${network}`));
 }
 onReady(() => { void forwardEntry(); });
 // A USDT sub-page's 改用银行卡支付 comes back here and opens the bank channel.
@@ -415,6 +413,15 @@ onReady(resumeBankOrder);
 
 const policyActive = () => sessionReady.value && topupVisible.value && !orderNet.value && !bankMode.value && remoteApiEnabled;
 const depositPolicy = useDepositPolicyRecovery(policyActive);
+const usdtClosed = computed(() => usdtDepositClosed(depositPolicy.value));
+// CHAN-UI: Use topupChannels.allClosed for the approved all-closed result, preserving recent deposits and payment return.
+// CHAN-UI: Use topupChannels.read for the approved loading and recovery states inside the existing USDT entry.
+const topupChannels = computed(() => ({
+  allClosed: bankHidden.value && usdtClosed.value,
+  read: depositPolicy.value.access.status === "pending" ? "loading"
+    : depositPolicy.value.access.status !== "ready" || usdtDepositReadIncomplete(depositPolicy.value) ? "failed" : "ready",
+}));
+defineExpose({ topupChannels });
 const usdtDeniedText = computed(() => {
   const access = depositPolicy.value.access;
   if (access.status !== "denied") return "";

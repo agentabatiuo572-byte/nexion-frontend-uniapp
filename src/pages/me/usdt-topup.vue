@@ -105,15 +105,15 @@ import { useTopupReturn } from "@/composables/use-topup-return";
 import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
 import { useLocaleStore } from "@/store/locale";
 import { apiRuntimeConfig, fundsServerEnabled, sessionVault } from "@/api/runtime";
-import type { CregisNetworkPolicy } from "@/api/cregis-deposit-api";
+import { isOpenCregisNetworkPolicy, type OpenCregisNetworkPolicy } from "@/api/cregis-deposit-api";
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { chainName, netFeeText, usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
-import { navTo } from "@/lib/route";
+import { navBack, navReplace, navTo } from "@/lib/route";
 import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
-import { depositAddressRetryNotBefore, depositFactsKey, handOffAddressReply, readDepositPolicy, useDepositPolicyRecovery, readAddressConsent, requestDepositAddress, type AddressConsentRow } from "@/lib/usdt-address-access";
+import { depositAddressRetryNotBefore, depositFactsKey, handOffAddressReply, readDepositPolicy, useDepositPolicyRecovery, readAddressConsent, requestDepositAddress, depositNetworkState, usdtDepositClosed, type AddressConsentRow } from "@/lib/usdt-address-access";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { registerPageRecovery } from "@/lib/active-page-refresh";
-import { openTopupBank, topupContextQuery, withTopupContext } from "@/lib/topup-context";
+import { openTopupBank, previousRouteIs, topupContextQuery, withTopupContext } from "@/lib/topup-context";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
@@ -148,13 +148,13 @@ const sessionReady = computed(() => {
 });
 
 // ── Network policy (GET /api/deposits/policy, never the address) ──
-type Policy = CregisNetworkPolicy & { network: UsdtDepositNetwork };
+type Policy = OpenCregisNetworkPolicy & { network: UsdtDepositNetwork };
 const pageVisible = ref(true);
 const policyActive = () => sessionReady.value && pageVisible.value;
 const addressScope = () => JSON.stringify([app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl]);
 const depositPolicy = useDepositPolicyRecovery(policyActive);
 const policyState = computed(() => depositPolicy.value.access.status === "pending" ? "loading"
-  : depositPolicy.value.access.status === "ready" || depositPolicy.value.rows.length ? "ready" : "failed");
+  : openPolicies.value.length || closed.value ? "ready" : "failed");
 // A refused read names its region rule when it has one; otherwise the plain result, since 联系客服 sits right under it.
 const policyDenied = computed(() => depositPolicy.value.access.status === "denied");
 const policyDeniedText = computed(() => {
@@ -164,11 +164,11 @@ const policyDeniedText = computed(() => {
     : geoPolicyUserMessage(access.cause, t.value.geoPolicy) || t.value.topupFlow.netLoadFailed;
 });
 const openPolicies = computed(() => depositPolicy.value.rows
-  .filter((row): row is Policy => row.enabled && usdtDepositNetwork(row.network) !== null));
+  .filter((row): row is Policy => isOpenCregisNetworkPolicy(row) && usdtDepositNetwork(row.network) !== null));
 watch(policyActive, active => { if (active) void readDepositPolicy(); }, { immediate: true });
 onShow(() => { pageVisible.value = true; void reloadPolicyAndAddresses(); });
 onHide(() => { pageVisible.value = false; });
-const closed = computed(() => policyState.value === "ready" && openPolicies.value.length === 0);
+const closed = computed(() => usdtDepositClosed(depositPolicy.value));
 
 // This device's record for the account (04 §4.4 本机记录): 「已获取地址」 once the server answered an address; any agreed
 // network (address or 准备中) opens its address page without the confirm.
@@ -184,7 +184,8 @@ const bankAvailable = computed(() => !bankHidden.value);
 
 // ── Confirm before the first address fetch ──
 const gateNetwork = ref<UsdtDepositNetwork | null>(null);
-const gatePolicy = computed(() => openPolicies.value.find((policy) => policy.network === gateNetwork.value) ?? null);
+const currentGatePolicy = computed(() => openPolicies.value.find(policy => policy.network === gateNetwork.value) ?? null);
+const gatePolicy = ref<Policy | null>(null);
 const gateOpen = ref(false);
 const gateChecked = ref(false);
 // Busy while the address request runs (the checkbox and 取消 lock, mask and back stay shut); unknown after a timeout or a
@@ -223,7 +224,7 @@ async function recheckGateFacts(): Promise<"same" | "changed" | "failed"> {
   const account = app.accountKey;
   const ready = await readDepositPolicy();
   if (run !== gateRun || account !== app.accountKey || !policyActive()) return "failed";
-  if (!ready) {
+  if (!ready || !currentGatePolicy.value) {
     gateFactsFailed.value = true;
     return "failed";
   }
@@ -235,11 +236,17 @@ async function recheckGateFacts(): Promise<"same" | "changed" | "failed"> {
   gateChecked.value = false;
   return "changed";
 }
-watch(depositPolicy, ({ access }) => {
-  if (access.status === "ready" && gateOpen.value && gateFactsFailed.value) {
+watch(depositPolicy, policy => {
+  if (!gateOpen.value) return;
+  if (policy.access.status === "denied" || depositNetworkState(policy, gateNetwork.value) === "UNAVAILABLE") {
+    if (!gateBusy.value && !gateUnknown.value) closeGate();
+    return;
+  }
+  gateFactsFailed.value = policy.access.status !== "ready" || !currentGatePolicy.value;
+  if (!gateFactsFailed.value) {
+    gatePolicy.value = currentGatePolicy.value;
     const next = policyFacts(gatePolicy.value);
     if (next !== gateFacts) { gateFacts = next; gateChecked.value = false; }
-    gateFactsFailed.value = false;
   }
 });
 // Another account's choice never stays open, and a network the policy no longer lists takes its confirm with it: the
@@ -249,7 +256,13 @@ watch(addressScope, () => {
   addressRecovery.clear();
   closeGate();
 }, { flush: "sync" });
-watch(gatePolicy, (policy) => { if (!policy && gateOpen.value) closeGate(); });
+watch([depositPolicy, policyActive, gateBusy, gateUnknown], ([policy, active, busy, unknown]) => {
+  if (!active || busy || unknown || !usdtDepositClosed(policy)) return;
+  closeGate();
+  const home = withTopupContext("/pages/me/wallet-topup", context.value);
+  if (previousRouteIs("pages/me/wallet-topup")) navBack(home);
+  else void navReplace(home);
+});
 function addressHref(network: UsdtDepositNetwork) {
   return withTopupContext("/pages/me/usdt-address", context.value, `network=${network}`);
 }
@@ -261,6 +274,7 @@ function pick(network: UsdtDepositNetwork) {
     return;
   }
   gateNetwork.value = network;
+  gatePolicy.value = currentGatePolicy.value;
   gateChecked.value = false;
   gateUnknown.value = false;
   gateFactsFailed.value = false;

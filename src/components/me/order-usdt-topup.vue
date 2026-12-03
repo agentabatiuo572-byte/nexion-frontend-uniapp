@@ -180,7 +180,8 @@ import { registerActivePageRefresh, registerPageRecovery } from "@/lib/active-pa
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { hasUsdt, orderTopupPayable, usdtUnits } from "@/lib/order-usdt-topup";
 import { usdtDepositNetwork } from "@/lib/usdt-deposit-display";
-import { announceCreditedDeposits, depositAddressRetryNotBefore, depositFactsKey, depositRecordsRetryNotBefore, readAddressConsent, readDepositPolicy, requestDepositAddress, useDepositPolicyRecovery, type AddressConsent, type AddressReply } from "@/lib/usdt-address-access";
+import { isOpenCregisNetworkPolicy } from "@/api/cregis-deposit-api";
+import { depositNetworkState, announceCreditedDeposits, depositAddressRetryNotBefore, depositFactsKey, depositRecordsRetryNotBefore, readAddressConsent, readDepositPolicy, requestDepositAddress, useDepositPolicyRecovery, type AddressConsent, type AddressReply } from "@/lib/usdt-address-access";
 import type { OrderTopupIntent, OrderTopupNetwork, OrderUsdtTopupRead } from "@/api/purchase-payment-api";
 
 const props = defineProps<{ orderNo: string; network: OrderTopupNetwork; name: string; visible: boolean }>();
@@ -269,7 +270,7 @@ let deadlineReadAt: number | null = null;
 
 // What the address card shows: paused while the last policy read closes this network, whatever the address read said.
 const addrShown = computed<AddressView>(() => networkClosed.value && depositPolicy.value.access.status !== "denied" ? { state: "paused", address: "" }
-  : depositPolicy.value.access.status !== "ready" || factsAccess.value.status !== "ready" || addressDenial.value
+  : depositPolicy.value.access.status !== "ready" || !policy.value || factsAccess.value.status !== "ready" || addressDenial.value
     ? { state: "error", address: "" } : address.value);
 function resetAddress() {
   address.value = { state: "preparing", address: "" };
@@ -648,10 +649,10 @@ const suggestDiffers = computed(() => {
 
 // ── Network policy for this order's network: the confirm's facts, the ticket's 确认数 and 充值说明 (read-only, never an address) ──
 const depositPolicy = useDepositPolicyRecovery(active);
-const policy = computed(() => depositPolicy.value.rows.find(row => row.enabled && row.network === props.network) ?? null);
+const policy = computed(() => depositPolicy.value.rows.filter(isOpenCregisNetworkPolicy).find(row => row.network === props.network) ?? null);
 const openNetworks = computed(() => depositPolicy.value.rows.filter(row => row.enabled && usdtDepositNetwork(row.network)).map(row => row.network));
 const networkClosed = computed(() => depositPolicy.value.access.status === "denied"
-  || depositPolicy.value.access.status === "ready" && !policy.value);
+  || depositNetworkState(depositPolicy.value, props.network) === "UNAVAILABLE");
 const loadPolicy = () => readingAllowed() ? readDepositPolicy() : Promise.resolve(false);
 watch(readingAllowed, allowed => { if (allowed) void readDepositPolicy(true); }, { immediate: true });
 watch(() => depositPolicy.value.access.status, (status, previous) => {
@@ -669,7 +670,7 @@ const gateFactsKey = computed(() => depositPolicy.value.access.status !== "ready
 const gateFactsReady = computed(() => gateFactsKey.value !== null);
 // ── Getting the address (04 §4.4 为订单充值同样先弹这个确认框) ──
 function openGate() {
-  if (view.value !== "waiting" || networkClosed.value || factsAccess.value.status !== "ready" || depositPolicy.value.access.status !== "ready") return;
+  if (view.value !== "waiting" || networkClosed.value || !policy.value || factsAccess.value.status !== "ready" || depositPolicy.value.access.status !== "ready") return;
   gateChecked.value = false;
   gateUnknown.value = false;
   gateFacts = gateFactsKey.value;
@@ -753,8 +754,9 @@ const barAction = computed(() => {
       // order, not to another network (04 §4.4).
       if (networkClosed.value || addrShown.value.state === "paused" && addressObtained.value) return { label: c.returnOrder, enabled: true, note: "", run: () => emit("return-order") };
       // A failed or cooling facts read greys 获取充值地址 with the page's own reason above it (03 §3.1); a read still on its way does not.
-      if (!addressObtained.value) return { label: t.value.topupFlow.getAddr, enabled: factsAccess.value.status === "ready" && depositPolicy.value.access.status === "ready",
-        note: factsAccess.value.status === "transient" || factsAccess.value.status === "limited" ? c.orderError : "", run: openGate };
+      if (!addressObtained.value) return { label: t.value.topupFlow.getAddr, enabled: factsAccess.value.status === "ready" && depositPolicy.value.access.status === "ready" && !!policy.value,
+        note: factsAccess.value.status === "transient" || factsAccess.value.status === "limited"
+          || depositPolicy.value.access.status === "ready" && !policy.value ? c.orderError : "", run: openGate };
       if (addrShown.value.state === "verify") return { label: c.support, enabled: true, note: "", run: () => emit("support") };
       return { label: c.goPay, enabled: false, note: c.payWhenEnough, run: () => {} };
     case "covered": return { label: c.goPay, enabled: factsAccess.value.status === "ready", note: factsAccess.value.status === "ready" ? c.payReady : c.orderError, run: pay };

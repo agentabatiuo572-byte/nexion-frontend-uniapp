@@ -1,3 +1,4 @@
+import { readUsdtNetworkState, type UsdtNetworkState } from "@/lib/usdt-network-options";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 import type { ApiClient } from "./api-client";
 import { parseHistorySnapshotId, historySnapshotQuery } from "./history-snapshot";
@@ -80,6 +81,9 @@ export interface WithdrawalPolicy {
   complianceHoldEnabled: boolean;
   withdrawalEnabled: boolean;
   enabledNetworks: SupportedWithdrawalNetwork[];
+  networkStatus: Partial<Record<SupportedWithdrawalNetwork, { state: UsdtNetworkState; disabledReason: string | null }>>;
+  j1State: "ENABLED" | "DISABLED" | "UNKNOWN";
+  j1Reason: string | null;
   currentPhase: string;
   currentMonth: number;
   gateSource: "J1";
@@ -463,6 +467,27 @@ function parseEligibility(value: unknown): WithdrawalEligibilitySnapshot {
   };
 }
 
+const selectableNetworks = ["USDT-BEP20", "USDT-ERC20"] as const;
+
+export function withdrawalNetworkState(policy: WithdrawalPolicy | null, network: SupportedWithdrawalNetwork): UsdtNetworkState {
+  return policy?.networkStatus[network]?.state ?? "UNKNOWN";
+}
+
+export function usdtWithdrawalClosed(policy: WithdrawalPolicy | null): boolean {
+  return policy?.j1State === "DISABLED" || policy?.j1State === "ENABLED"
+    && selectableNetworks.every(network => withdrawalNetworkState(policy, network) === "UNAVAILABLE");
+}
+
+export function canStartUsdtWithdrawal(policy: WithdrawalPolicy | null, network: SupportedWithdrawalNetwork): boolean {
+  return policy?.j1State === "ENABLED" && policy.withdrawalEnabled
+    && withdrawalNetworkState(policy, network) === "AVAILABLE";
+}
+
+export function usdtWithdrawalReadIncomplete(policy: WithdrawalPolicy | null): boolean {
+  return !!policy && (policy.j1State === "UNKNOWN" || policy.j1State === "ENABLED"
+    && selectableNetworks.some(network => withdrawalNetworkState(policy, network) === "UNKNOWN"));
+}
+
 function parsePolicy(value: unknown): WithdrawalPolicy {
   const row = record(value);
   const minAmount = number(row?.minAmount, Number.EPSILON);
@@ -504,6 +529,17 @@ function parsePolicy(value: unknown): WithdrawalPolicy {
       || row.source !== "D5+H1") {
     throw new ApiError({ kind: "protocol", message: "WITHDRAWAL_POLICY_INVALID" });
   }
+  const rawStatuses = row.networkStatus;
+  const networkStatus: WithdrawalPolicy["networkStatus"] = {};
+  for (const network of ["USDT-TRC20", ...selectableNetworks] as const) {
+    const entries = Array.isArray(rawStatuses) ? rawStatuses.map(record).filter(item => item?.network === network) : [];
+    const entry = entries.length === 1 ? entries[0] : null;
+    const enabled = entry ? entry.enabled : rawStatuses === undefined && enabledNetworks.includes(network);
+    const state = entry || rawStatuses === undefined ? readUsdtNetworkState(entry?.state, enabled) : "UNKNOWN";
+    networkStatus[network] = { state, disabledReason: text(entry?.disabledReason) };
+  }
+  const j1State = row.j1State === "DISABLED" && !row.withdrawalEnabled ? "DISABLED"
+    : (row.j1State === "ENABLED" || row.j1State === undefined) && row.withdrawalEnabled ? "ENABLED" : "UNKNOWN";
   return {
     minAmount,
     dailyLimitCount,
@@ -518,7 +554,7 @@ function parsePolicy(value: unknown): WithdrawalPolicy {
     cooldownDays,
     complianceHoldEnabled: row.complianceHoldEnabled,
     withdrawalEnabled: row.withdrawalEnabled,
-    enabledNetworks,
+    enabledNetworks, networkStatus, j1State, j1Reason: text(row.j1Reason),
     currentPhase,
     currentMonth,
     gateSource: "J1",

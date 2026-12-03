@@ -146,7 +146,7 @@
       <!-- 明细井:网络确认费 → UVT 抵扣开关 → 实际到账(画板顺序)。 -->
       <!-- The fee row holds a skeleton on the first read, keeps the last known network fee on refresh failure,
            and shows 「—」 if the fee is unknown (03 §3.4). The current policy still gates submission. -->
-      <view v-if="!(shownNetworkClosed && !pendingAttempt && NETWORKS.length === 0)" class="wd-fee mx-4">
+      <view v-if="!(allUsdtClosed && !pendingAttempt)" class="wd-fee mx-4">
       <view v-if="shownNetworkClosed && !pendingAttempt" class="wd-fee__msg">
         <NxButton v-if="NETWORKS.length > 0" variant="text" size="small" :label="t.bankWithdrawal.rechooseNetwork" @click="chooseNetworkAgain" />
       </view>
@@ -273,7 +273,8 @@ import { dateLocale, fmt } from "@/i18n/format";
 import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { forgetWithdrawAttempt, newWithdrawKey, readWithdrawAttempt, rememberWithdrawAttempt, type WithdrawAttempt } from "@/lib/withdraw-attempt";
 import { createAbortController } from "@/lib/abort-controller-compat";
-import { navBack, navTo, rememberReturnFocus, restoreReturnFocus, takeNavigationQuery } from "@/lib/route";
+import { navReplace, navBack, navTo, rememberReturnFocus, restoreReturnFocus, takeNavigationQuery } from "@/lib/route";
+import { previousRouteIs } from "@/lib/topup-context";
 import { normalizeReviewWindowDays, normalizeSlaHours } from "@/store/withdrawal-arrival-core";
 import { computeWithdrawalMaximum, formatWithdrawalRatioPercent, resolveWithdrawalUseMax } from "@/lib/withdrawal-use-max";
 import { withdrawalLimitFacts } from "@/lib/withdrawal-limit-facts";
@@ -307,7 +308,7 @@ type CryptoNetwork = Exclude<Withdrawal["network"], "BANK-VND">;
 // Submission failures share the exact refusal and original-attempt policy below.
 import { ApiError } from "@/api/errors";
 import { triageWithdrawFailure } from "@/lib/withdraw-failure-triage";
-import { WithdrawalQuoteChangedError, type WithdrawalAttemptReadResult, type WithdrawalPolicy, type WithdrawalQuote } from "@/api/withdrawal-api";
+import { WithdrawalQuoteChangedError, canStartUsdtWithdrawal, usdtWithdrawalClosed, withdrawalNetworkState, type WithdrawalAttemptReadResult, type WithdrawalPolicy, type WithdrawalQuote } from "@/api/withdrawal-api";
 
 const ALL_NETWORKS: { id: CryptoNetwork; label: string }[] = [
   { id: "USDT-TRC20", label: "TRC20" },
@@ -492,7 +493,7 @@ async function abandonPendingAttempt() {
   }
 }
 const NETWORKS = computed(() => ALL_NETWORKS.filter((item) => canSelectNewUsdtNetwork(item.id)
-  && (!fundsServerEnabled || withdrawalPolicy.value?.enabledNetworks.includes(item.id))));
+  && (!fundsServerEnabled || canStartUsdtWithdrawal(withdrawalPolicy.value, item.id))));
 
 function isCurrentWithdrawalFactsScope(
   accountKey: string,
@@ -637,12 +638,6 @@ useAutoRecovery({
   failed: () => remoteApiEnabled && app.remoteWithdrawalListStatus === "error",
   retry: () => app.refreshRemoteWithdrawalList(app.accountKey),
   retryNotBefore: app.withdrawalListRetryNotBefore,
-  repeatMs: 30_000,
-});
-useAutoRecovery({
-  failed: () => remoteApiEnabled && !!withdrawalPolicyError.value && !withdrawalPolicyDenied.value && !withdrawalPolicyLoading.value,
-  retry: loadWithdrawalPolicy,
-  retryNotBefore: withdrawalPolicyRetryNotBefore,
   repeatMs: 30_000,
 });
 useAutoRecovery({
@@ -827,13 +822,26 @@ const selectedNetwork = ref<CryptoNetwork>("USDT-BEP20");
 const network = computed(() => pendingAttempt.value?.network ?? selectedNetwork.value);
 let networkChosen = false, defaultNetworkSettled = false, replacingHiddenNetwork = false;
 // A closed network blocks new submissions; an unresolved command still has its exact replay path.
-const networkClosed = computed(() => withdrawalPolicyCurrent.value && !NETWORKS.value.some((item) => item.id === network.value));
+const allUsdtClosed = computed(() => usdtWithdrawalClosed(withdrawalPolicy.value));
+const networkState = computed(() => withdrawalNetworkState(withdrawalPolicy.value, network.value));
+const networkClosed = computed(() => withdrawalPolicyCurrent.value && shownNetworkClosed.value);
+const networkReady = computed(() => !fundsServerEnabled || canStartUsdtWithdrawal(withdrawalPolicy.value, network.value));
 // Display only: keyed on the policy on screen, which stays while a refresh runs, so the closed-network link does not flicker
 // (03 §3.4); a failed read clears it. networkClosed stays the guard.
-const shownNetworkClosed = computed(() => withdrawalPolicy.value !== null && !NETWORKS.value.some((item) => item.id === network.value));
+const shownNetworkClosed = computed(() => allUsdtClosed.value || networkState.value === "UNAVAILABLE");
+useAutoRecovery({
+  failed: () => remoteApiEnabled && (!!withdrawalPolicyError.value || !!withdrawalPolicy.value
+    && (withdrawalPolicy.value.j1State === "UNKNOWN" || networkState.value === "UNKNOWN"))
+    && !withdrawalPolicyDenied.value && !withdrawalPolicyLoading.value,
+  retry: loadWithdrawalPolicy,
+  retryNotBefore: withdrawalPolicyRetryNotBefore,
+  repeatMs: 30_000,
+});
 function chooseNetworkAgain() {
   if (pendingAttempt.value) return;
-  navBack("/pages/me/wallet-withdraw-network");
+  const path = allUsdtClosed.value ? "/pages/me/wallet-withdraw-method" : "/pages/me/wallet-withdraw-network";
+  if (previousRouteIs(path.slice(1))) navBack(path);
+  else void navReplace(path);
 }
 // The only place that picks a network the user did not choose. Once the policy and this account's address book
 // are both known it settles once: first open network with an address, else the first open one. Otherwise it only
@@ -846,7 +854,7 @@ function settleDefaultNetwork() {
     const withAddress = replacingHiddenNetwork ? undefined : open.find((n) => payout.currentFor(fromWithdrawNetwork(n.id)));
     selectedNetwork.value = (withAddress ?? open[0]).id;
     defaultNetworkSettled = true;
-  } else if (!open.some((item) => item.id === network.value)) {
+  } else if (shownNetworkClosed.value) {
     selectedNetwork.value = open[0].id;
   }
 }
@@ -964,7 +972,7 @@ const feeConfigUsable = computed(() => {
   const policy = withdrawalPolicy.value;
   // Replays keep their original policy version as the server's pricing authority.
   return policy !== null
-    && (!!pendingAttempt.value || policy.enabledNetworks.includes(network.value))
+    && (!!pendingAttempt.value || canStartUsdtWithdrawal(policy, network.value))
     && policy.nexFeeOffsetRate > 0;
 });
 // 骨架条:形状对齐真实明细行(标签窄、数值宽),非通用转圈。
@@ -992,7 +1000,7 @@ const activeQuote = computed(() => {
 const networkConfirmationFeeText = computed(() => {
   if (!activeQuote.value && (remoteEligibilityFailed.value || remoteEligibilityDenial.value)) return "—";
   const policy = withdrawalPolicy.value ?? withdrawalPolicySnapshot.value;
-  const configuredFee = !pendingAttempt.value && policy?.enabledNetworks.includes(network.value)
+  const configuredFee = !pendingAttempt.value && policy && canStartUsdtWithdrawal(policy, network.value)
     ? policy.networkConfirmFeeUsd[NETWORK_FEE_KEY[network.value]]
     : undefined;
   const fee = activeQuote.value?.networkFee ?? configuredFee;
@@ -1220,7 +1228,7 @@ const reviewNoticeText = computed(() => complianceHoldDays.value > 0
   : t.value.walletV3.withdrawReviewNotice);
 // ── 提现说明:只在拿到 policy 且当前网络开放时出现;金额全部读 policy(单笔最高是展示常量)。──
 const rulesOpen = ref(false);
-const rulesReady = computed(() => withdrawalPolicyCurrent.value && !!withdrawalPolicy.value && !networkClosed.value);
+const rulesReady = computed(() => withdrawalPolicyCurrent.value && !!withdrawalPolicy.value && networkReady.value);
 function withdrawRulesItems(net: CryptoNetwork, networkFee: number): RuleItem[] {
   const r = t.value.walletV3.withdrawRules;
   const usdt = (value: number) => `${formatGroupedAmount(value, "full")}\u00A0USDT`;
@@ -1266,12 +1274,14 @@ function disabledReasonFor(amount: number, decision: WithdrawalEligibility, forQ
   }
   if (!withdrawalActionsFresh.value) return withdrawalActionStatusText.value;
   if (withdrawalPolicyError.value) return withdrawalPolicyError.value;
-  if (NETWORKS.value.length === 0) return t.value.wallet.withdrawalChannelsClosed;
+  if (withdrawalPolicy.value?.j1State === "UNKNOWN") return t.value.walletV3.withdrawReadRetrying;
+  if (allUsdtClosed.value) return t.value.wallet.withdrawalChannelsClosed;
   if (networkClosed.value) return t.value.bankWithdrawal.networkUnavailable;
+  if (!networkReady.value) return t.value.walletV3.withdrawReadRetrying;
   // 费率可读与通道开放是两个独立事实。总开关关闭时仍展示服务端报价，
   // 但提交必须明确说明通道关闭，不能伪装成费率拉取失败。
   if (!feeConfigUsable.value) return t.value.walletV3.submitReasonFeeConfigUnavailable;
-  if (withdrawalPolicy.value?.withdrawalEnabled !== true) return t.value.walletV3.submitReasonWithdrawalClosed;
+  if (withdrawalPolicy.value?.j1State === "DISABLED") return t.value.walletV3.submitReasonWithdrawalClosed;
   if (!forQuoteDisplay) {
     if (payoutReadStatus.value === "error") return payoutReadCopy.value.addressUnavailable;
     if (payoutReadStatus.value !== "ready") return payoutReadCopy.value.addressLoading;
@@ -1374,7 +1384,7 @@ async function handleResetAddresses() {
 }
 
 const eligibilityPageActive = () => withdrawalPageVisible.value && foregroundReadAllowed() && remoteSessionReady.value;
-const eligibilityReadReady = () => eligibilityPageActive() && !pendingAttempt.value && !networkClosed.value
+const eligibilityReadReady = () => eligibilityPageActive() && !pendingAttempt.value && networkReady.value
     && shouldRequestWithdrawalEligibility({
       remote: remoteApiEnabled, factsFresh: withdrawalActionsFresh.value, policyVersion: withdrawalPolicy.value?.policyVersion,
       amount: amountNum.value, addressLength: boundAddress.value.length,
