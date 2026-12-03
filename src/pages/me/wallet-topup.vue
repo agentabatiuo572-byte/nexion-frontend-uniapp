@@ -32,11 +32,11 @@
         <template v-if="noChannel">
           <view class="topup-none" role="status">
             <view class="topup-none__ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="m5.7 5.7 12.6 12.6" /></svg></view>
-            <text class="topup-none__t">{{ t.topupFlow.noMethodTitle }}</text>
+            <text class="topup-none__t" tabindex="-1">{{ t.topupFlow.noMethodTitle }}</text>
             <NxButton v-if="supportInCard" class="topup-none__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupportAction" @click="openSupport" />
           </view>
           <view v-if="bankRecoveryOnly" class="topup-orig">
-            <NxListRow :title="t.topupFlow.pendingBankTopup" :subtitle="bankCreateAmount" @click="openBank">
+            <NxListRow :title="t.topupFlow.pendingBankTopup" :subtitle="bankCreateAmount" :aria-label="bankCreateAmount ? `${t.topupFlow.pendingBankTopup}, ${bankCreateAmount}` : t.topupFlow.pendingBankTopup" @click="openBank">
               <template #leading><NxObjectIcon kind="bank-card" /></template>
             </NxListRow>
           </view>
@@ -113,7 +113,7 @@
 import { useOrders } from "@/store/orders";
 import { ref, computed, watch, nextTick } from "vue";
 import { onBackPress, onHide, onLoad, onReady, onShow, onUnload } from "@dcloudio/uni-app";
-import { takeNavigationParameters, navTo, navBack } from "@/lib/route";
+import { takeNavigationParameters, navTo, navBack, rememberReturnFocus, restoreReturnFocus } from "@/lib/route";
 import { clearTrialTopup } from "@/lib/trial-topup-return";
 import NxButton from "@/components/ui/nx-button.vue";
 import { useApp } from "@/store/app";
@@ -186,7 +186,9 @@ onLoad((query) => {
 const app = useApp();
 const orderNet = ref<{ orderNo: string; network: OrderTopupNetwork; name: string } | null>(null);
 const topupVisible = ref(false);
-onShow(() => { topupVisible.value = true; });
+// Back from the USDT pages (B03: they leave on their own once every network is closed): focus returns to the USDT card,
+// else to the first channel card still open, else to the empty state's title (03 §3.5, DS-A13), as the withdraw methods do.
+onShow(() => { topupVisible.value = true; restoreReturnFocus(".topup-home :is(.topup-chan__c:not([aria-disabled='true']), .topup-none__t)"); });
 onHide(() => { topupVisible.value = false; });
 onUnload(() => { topupVisible.value = false; });
 const orderPane = ref<InstanceType<typeof OrderUsdtTopup> | null>(null);
@@ -233,7 +235,7 @@ function leaveBank() {
   bankFromHome.value = false;
 }
 // The USDT pages carry the purchase / order / trial context, so their way back to this page or the bank channel keeps it.
-function openUsdt() { if (usdtClosed.value || depositPolicy.value.access.status === "denied") return; void navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value)); }
+function openUsdt() { if (usdtClosed.value || depositPolicy.value.access.status === "denied") return; rememberReturnFocus(); void navTo(withTopupContext("/pages/me/usdt-topup", homeContext.value)); }
 const homeContext = ref("");
 let usdtOnReady = false;
 onReady(() => { if (usdtOnReady && !orderNet.value && !originalIntentNo.value) openUsdt(); });
@@ -513,6 +515,8 @@ watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
 .topup-none { display: flex; flex-direction: column; align-items: center; padding: 28px 20px 24px; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); text-align: center; }
 .topup-none__ic { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--v5-ink-2); background: color-mix(in srgb, var(--v5-ink-3) 16%, transparent); }
 .topup-none__t { margin-top: 12px; color: var(--v5-ink); font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); overflow-wrap: break-word; }
+/* Focus lands on the title only by script (tabindex -1, B03); it is not a control, so no focus ring. */
+.topup-none__t:focus { outline: none; }
 .topup-none__link { margin-top: 16px; }
 /* Original-request row (A03c): a list row into the bank pane, not a channel card (03 §3.5 列表行). */
 .topup-orig { margin-top: var(--ui-space-card-gap, 12px); overflow: hidden; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }

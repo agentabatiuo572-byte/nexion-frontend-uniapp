@@ -500,6 +500,18 @@ const walletQuotePrecision = computed(() => s.kind === 'TRADE_IN' ? 6 : 2);
 // A concluded payment has nothing left to offer behind its notice.
 const sheetOpen = computed(() => active.value && s.open && !s.pending && !s.concluded);
 const pageOpen = computed(() => active.value && s.open && !!s.pending && !s.concluded);
+// Back on the methods from the bank or network step (E01: a refused bank quote took the bank row away, R6): the methods
+// remount, and focus left on the sheet itself goes to the radio holding the group's tab stop, the selected wallet row
+// (03 §3.5). Focus the user placed elsewhere stays.
+watch(() => sheetOpen.value && !s.notice && s.step, (step, was) => {
+  if (step !== 'methods' || !was || was === 'methods' || typeof document === 'undefined') return;
+  void nextTick(() => {
+    const sheet = document.getElementById('pp-sheet');
+    const held = document.activeElement;
+    if (!sheet || (held && held !== document.body && held !== sheet && held.isConnected)) return;
+    sheet.querySelector<HTMLElement>('.pp-opts [role="radio"][tabindex="0"]')?.focus();
+  });
+});
 const sheetTitle = computed(() => s.step === 'network' ? copy.value.networkTitle : s.step === 'bank' ? copy.value.bankTitle : copy.value.title);
 const fees = computed(() => s.intent ?? s.quote);
 const isBank = computed(() => (s.intent?.paymentMethod ?? s.pending?.paymentMethod) === 'HDPAY_BANK');
