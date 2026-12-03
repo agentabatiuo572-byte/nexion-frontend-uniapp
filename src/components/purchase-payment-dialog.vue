@@ -82,8 +82,9 @@
         <template v-else-if="s.step === 'network'">
           <text class="pp-label">{{ copy.networkLabel }}</text>
           <view class="pp-tabs" role="radiogroup" :aria-label="copy.networkLabel" @keydown.right.prevent="moveFocus(1, true)" @keydown.down.prevent="moveFocus(1, true)" @keydown.left.prevent="moveFocus(-1, true)" @keydown.up.prevent="moveFocus(-1, true)">
-            <view v-for="tab in networks" :key="tab.id" class="pp-tab" :class="{ on: s.method === tab.id }" role="radio" :tabindex="!s.originalRecovery && s.method === tab.id ? 0 : -1"
-              :aria-disabled="!!s.originalRecovery || !payment.canOperate('quote', tab.id)" :aria-checked="s.method === tab.id" @click="pickNetwork(tab.id)" @keydown.enter.prevent="pickNetwork(tab.id)">
+            <view v-for="tab in networks" :key="tab.id" class="pp-tab" :class="{ on: selectedNetwork === tab.id }" role="radio" :tabindex="networkTabStop === tab.id ? 0 : -1"
+              :aria-disabled="!selectableNetworks.includes(tab.id)" :aria-checked="selectedNetwork === tab.id"
+              :aria-describedby="!selectableNetworks.includes(tab.id) && networkStepWhy ? 'pp-net-denied' : undefined" @click="pickNetwork(tab.id)" @keydown.enter.prevent="pickNetwork(tab.id)">
               <view class="pp-opt__tx"><text class="pp-tab__a">{{ tab.title }}</text><text class="pp-tab__b">{{ tab.chain }}</text></view><view class="pp-radio" aria-hidden="true" />
             </view>
           </view>
@@ -103,19 +104,19 @@
           <text class="pp-total__k">{{ orderTopupNet ? copy.payable : copy.total }}</text>
           <!-- Bank card amounts use $; USDT only on the wallet and USDT paths. -->
           <!-- The order top-up network step shows the exact amount due, as the top-up and confirm pages do (review F08). -->
-          <CheckoutAmount class="pp-total__v" :value="orderTopupNet ? payment.topupAmount() : s.step === 'methods' ? walletDue : s.quote?.totalUsdt ?? null" :currency="s.step === 'bank' ? 'USD' : 'USDT'" :precision="orderTopupNet ? 'full' : s.step === 'methods' && s.kind === 'TRADE_IN' ? 6 : 2" />
+          <CheckoutAmount class="pp-total__v" :value="orderTopupNet ? payment.topupAmount() : s.step === 'methods' ? s.amount : s.quote?.totalUsdt ?? null" :currency="s.step === 'bank' ? 'USD' : 'USDT'" :precision="orderTopupNet ? 'full' : s.step === 'methods' && s.kind === 'TRADE_IN' ? 6 : 2" />
         </view>
         <!-- An ordinary order's USDT goes to the balance first: no quote, fees or confirmation here (plan C.4). -->
         <!-- 确认支付 grey on the methods step: its own reason above it (03 §3.1). -->
         <text v-if="confirmWhy" id="pp-confirm-why" class="pp-note" role="status">{{ confirmWhy }}</text>
-        <text v-if="s.step === 'network' && (!usdtAvailable || networkPolicyDenied)" id="pp-net-denied" class="pp-note" role="status">{{ networkPolicyText }}</text>
+        <text v-if="s.step === 'network' && networkStepWhy" id="pp-net-denied" class="pp-note" role="status">{{ networkStepWhy }}</text>
         <text v-else-if="orderTopupNet" class="pp-note">{{ topupBlocked ? copy.walletUnread : s.kind === 'ORDER_PAY' ? copy.topupNetNote : copy.topupNetNotePurchase }}</text>
         <template v-else-if="s.step !== 'methods'">
           <text v-if="s.step === 'bank' || !networkPolicyDenied" class="pp-note">{{ s.step === 'bank' ? copy.bankNote : s.method === 'CREGIS_USDT_TRC20' ? copy.gasTrc20 : s.method === 'CREGIS_USDT_ERC20' ? copy.gasErc20 : copy.gasBep20 }}</text>
           <view v-if="s.originalRecovery || s.quote || s.loading || s.retrying" class="pp-auto" role="status"><view class="pp-auto__dot" :class="{ 'is-retry': s.retrying && !s.originalRecovery }" aria-hidden="true" /><text>{{ quoteStatus }}</text></view>
         </template>
-        <NxButton v-if="orderTopupNet" class="pp-cta" :label="copy.topup" variant="primary" :busy="s.loading" :disabled="!payment.available(s.method) || topupBlocked || !!s.originalRecovery" :aria-describedby="networkPolicyDenied ? 'pp-net-denied' : undefined" @click="payment.goTopup()" />
-        <NxButton v-else class="pp-cta" :label="s.step === 'methods' ? copy.confirm : copy.go" variant="primary" :busy="s.busy || s.confirming" :disabled="confirmationBlocked || (s.step === 'methods' ? !walletEnough : !s.quote)" :aria-describedby="confirmWhy ? 'pp-confirm-why' : s.step === 'network' && networkPolicyDenied ? 'pp-net-denied' : undefined" @click="s.step === 'methods' ? payment.confirm() : payment.proceed()" />
+        <NxButton v-if="orderTopupNet" class="pp-cta" :label="copy.topup" variant="primary" :busy="s.loading" :disabled="!payment.available(s.method) || topupBlocked || !!s.originalRecovery" :aria-describedby="networkStepWhy ? 'pp-net-denied' : undefined" @click="payment.goTopup()" />
+        <NxButton v-else class="pp-cta" :label="s.step === 'methods' ? copy.confirm : copy.go" variant="primary" :busy="s.busy || s.confirming" :disabled="confirmationBlocked || (s.step === 'methods' ? !walletEnough : !s.quote)" :aria-describedby="confirmWhy ? 'pp-confirm-why' : s.step === 'network' && networkStepWhy ? 'pp-net-denied' : undefined" @click="s.step === 'methods' ? payment.confirm() : payment.proceed()" />
       </view>
     </view>
   </view>
@@ -296,7 +297,7 @@ import NxCodeValue from '@/components/ui/nx-code-value.vue';
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
 import DeviceStatusBar from '@/components/device/device-status-bar.vue';
 import { usePurchasePayment, purchaseConclusion, refreshPendingPayments, unfinishedPurchasePayments, PAYMENT_BAR_HEIGHT_KEY, TRIAL_PAYMENT_CARD_KEY, type PurchaseNotice } from '@/store/purchase-payment';
-import { depositPolicy } from '@/lib/usdt-address-access';
+import { depositPolicy, depositNetworkState } from '@/lib/usdt-address-access';
 import { appDeviceOffline, foregroundReadAllowed } from '@/lib/foreground-read';
 import { useApp } from '@/store/app';
 import { useLocaleStore } from '@/store/locale';
@@ -496,9 +497,34 @@ const networks = computed(() => {
   const trc20 = { id: 'CREGIS_USDT_TRC20' as const, title: copy.value.trc20, chain: copy.value.trc20Chain };
   return (topupRouted.value ? [bep20, erc20] : [erc20, bep20, trc20]).filter(tab => payment.methodOffered(tab.id));
 });
-const usdtAvailable = computed(() => networks.value.some(tab => payment.canOperate('quote', tab.id)));
+const selectableNetworks = computed(() => s.originalRecovery ? []
+  : networks.value.filter(tab => payment.canOperate('quote', tab.id)).map(tab => tab.id));
+const usdtAvailable = computed(() => selectableNetworks.value.length > 0);
+const selectedNetwork = computed(() => s.method !== 'WALLET' && s.method !== 'HDPAY_BANK'
+  && selectableNetworks.value.includes(s.method) ? s.method : null);
+const networkTabStop = computed(() => selectedNetwork.value ?? selectableNetworks.value[0] ?? null);
+// CHAN-UI: The disabled row uses the existing network note as its description. A separate visible row reason needs a design.
+const networkStepWhy = computed(() => {
+  if (networkPolicyDenied.value) return networkPolicyText.value;
+  if (s.originalRecovery || selectedNetwork.value) return '';
+  const network = s.method === 'CREGIS_USDT_BSC' ? 'BEP20' : s.method === 'CREGIS_USDT_ERC20' ? 'ERC20' : null;
+  return usdtAvailable.value && depositNetworkState(depositPolicy(), network) === 'UNAVAILABLE'
+    ? t.value.topupChrome.railsClosedTitle : networkPolicyText.value;
+});
 // USDT goes to the balance first (B84 ordinary orders, B157 trial, trade-in and keep purchases when the server routes them).
 const topupRouted = computed(() => payment.usdtTopupStep());
+watch(networkTabStop, () => {
+  if (!active.value || s.step !== 'network' || typeof document === 'undefined') return;
+  const held = document.activeElement?.closest('.pp-tabs .pp-tab');
+  const group = held?.parentElement;
+  if (!held || !group) return;
+  void nextTick(() => {
+    if ((document.activeElement === held || document.activeElement === document.body)
+        && (!held.isConnected || held.getAttribute('aria-disabled') === 'true')) {
+      group.querySelector<HTMLElement>('.pp-tab[tabindex="0"]')?.focus();
+    }
+  });
+});
 const orderTopupNet = computed(() => s.step === 'network' && topupRouted.value);
 // A concluded payment has nothing left to offer behind its notice.
 const sheetOpen = computed(() => active.value && s.open && !s.pending && !s.concluded);

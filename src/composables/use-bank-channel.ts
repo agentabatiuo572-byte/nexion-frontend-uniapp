@@ -90,5 +90,6 @@ export function useBankChannelHidden(route: string, options: {
     ? fx.configReady && !fx.vietQrEnabled && bankOrdersRead.value
       && !bankCreateRecovery.value && !findResumablePaymentIntent(dep.intents)
     : !dep.bankRailAvailable);
-  return { bankHidden, bankOrdersRead, bankCreateRecovery };
+  const bankNewAvailable = computed(() => remoteApiEnabled ? fx.configReady && fx.vietQrEnabled : dep.bankRailAvailable);
+  return { bankHidden, bankNewAvailable, bankOrdersRead, bankCreateRecovery };
 }

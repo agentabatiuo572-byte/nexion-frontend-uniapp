@@ -252,7 +252,7 @@ import NxResultHead from "@/components/ui/nx-result-head.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import { useTrayHeight } from "@/composables/use-tray-height";
-import { discoverOrderPayment, orderPaymentDiscoveryRetryNotBefore, orderPaymentReadDenial, pendingOrderPayment, recoverOrderPaymentRead, refusedPurchasePayment, usePurchasePayment, onPurchaseRecordReleased, type PurchaseContextCheck } from "@/store/purchase-payment";
+import { discoverOrderPayment, orderPaymentDiscoveryRetryNotBefore, orderPaymentReadDenial, pendingOrderPayment, recoverOrderPaymentRead, refusedPurchasePayment, usePurchasePayment, onPurchaseRecordReleased, takeOrderMethodReturn, type PurchaseContextCheck } from "@/store/purchase-payment";
 import CheckoutAmount from "@/components/checkout/CheckoutAmount.vue";
 import DetailRow from "@/components/store/order-detail-row.vue";
 import CheckoutPaymentSheet from "@/components/checkout/CheckoutPaymentSheet.vue";
@@ -551,6 +551,10 @@ onShow(() => {
   detailVisible.value = true;
   detailEpoch += 1;
   trialOrderReadStarted.value = false;
+  if (takeOrderMethodReturn()) {
+    autoPayRequested.value = true;
+    topupNetwork.value = null;
+  }
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(pullDetail);
   restoreOrderAction();

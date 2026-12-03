@@ -15,7 +15,7 @@
       <!-- An ordinary order paid with USDT (plan C.2): the network is fixed by the payment sheet, so no channel choice or bank pane. -->
       <template v-if="orderNet">
         <OrderUsdtTopup ref="orderPane" :order-no="orderNet.orderNo" :network="orderNet.network" :name="orderNet.name" :visible="topupVisible"
-          @pay="payOrder" @open-intent="openIntent" @view-order="openOrder" @support="openSupport" @disabled="returnToOrder" @return-order="returnToOrder" />
+          @pay="payOrder" @open-intent="openIntent" @view-order="openOrder" @support="openSupport" @disabled="returnToOrder" @return-order="returnToOrder" @choose-method="returnToPaymentMethods" />
         <view class="topup-order-clear" />
       </template>
       <template v-else>
@@ -29,7 +29,7 @@
         <text class="topup-sec">{{ t.wallet.chooseMethod }}</text>
         <!-- Whole-card entries (04 §4.4: a tap goes straight to the next step, nothing is preselected). -->
         <view class="topup-chan" :class="{ 'topup-chan--one': bankHidden }">
-          <view v-if="!bankHidden" class="topup-chan__c" role="link" tabindex="0" @click="openBank" @keydown.enter.prevent="openBank">
+          <view v-if="!bankHidden" class="topup-chan__c" role="link" tabindex="0" @click="selectBank" @keydown.enter.prevent="selectBank">
             <view class="topup-chan__ic"><NxObjectIcon kind="bank-card" /></view>
             <view class="topup-chan__body">
               <text class="topup-chan__t">{{ t.bankPane.segBank }}</text>
@@ -168,6 +168,7 @@ function openIntent(intent: OrderTopupIntent, access: OrderTopupPaymentAccess) {
 }
 function openOrder() { if (orderNet.value) void navTo(orderHref()); }
 function returnToOrder() { if (orderNet.value) void replaceWithOrder(orderHref()); }
+function returnToPaymentMethods() { if (orderNet.value) void replaceWithOrder(orderHref(), true); }
 function openSupport() { void navTo('/pages/support/messages'); }
 const payCopy = computed(() => purchasePaymentCopy(locale.code));
 // The purchase / order / trial banner and 「返回继续支付」, shared with the USDT sub-pages that carry this page's context.
@@ -182,6 +183,10 @@ function openBank() {
   bankMode.value = true;
   bankFromHome.value = true;
   uni.pageScrollTo({ scrollTop: 0, duration: 0 });
+}
+function selectBank() {
+  topupReturn.cancelTrialPayment();
+  openBank();
 }
 function leaveBank() {
   clearHostedIntent();
@@ -219,7 +224,9 @@ onShow(() => {
   if (pending?.channel === 'bank' && !orderNet.value && !bankHidden.value) openBank();
   // A trial 「返回继续支付」 from a USDT sub-page, for this page's own trial return: this page reads the new quote and wallet
   // and forwards to the checkout itself, so its unload keeps the record (review N01).
-  if (pending?.channel === 'pay' && pending.trialTopup === trialTopupId.value) void nextTick(backToOrder);
+  if (pending?.channel === 'pay' && pending.trialTopup === trialTopupId.value) {
+    void nextTick(() => topupReturn.continueTrialPayment(pending.trialTopup));
+  }
   // A trade-in or keep-old-device 「返回继续支付」 from a USDT sub-page: this page goes back one more, to the purchase.
   if (pending?.channel === 'leave') void nextTick(() => navBack("/pages/me/me"));
 });

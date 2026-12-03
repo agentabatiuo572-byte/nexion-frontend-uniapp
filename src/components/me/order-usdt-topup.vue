@@ -91,7 +91,7 @@
 
       <!-- Not fetched on this device yet (11a): the card says what comes after the fetch; the bar offers 「获取充值地址」, which
            opens the same confirm as the network page (04 §4.4: 为订单充值同样先弹这个确认框). -->
-      <view v-if="!covered && !addressObtained" class="out-card out-addr">
+      <view v-if="!covered && !showAddressState" class="out-card out-addr">
         <view class="out-addr__top"><text class="out-addr__t">{{ copy.addrTitle }}</text><NxTag :label="network" /></view>
         <view class="out-state out-state--inline">
           <view class="out-state__ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h.01M18 14h2" /></svg></view>
@@ -120,7 +120,7 @@
         </view>
 
         <!-- What the user can lose, exact and short (copy-rules): the same warning as the address page. -->
-        <view v-if="addrShown.state === 'ready' || !addressObtained" class="out-warn">
+        <view v-if="addrShown.state === 'ready' || !showAddressState" class="out-warn">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
           <view class="out-warn__tx"><text>{{ fmt(t.topupFlow.addressWarn, { network }) }}</text></view>
         </view>
@@ -181,12 +181,12 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { hasUsdt, orderTopupPayable, usdtUnits } from "@/lib/order-usdt-topup";
 import { usdtDepositNetwork } from "@/lib/usdt-deposit-display";
 import { isOpenCregisNetworkPolicy } from "@/api/cregis-deposit-api";
-import { depositNetworkState, announceCreditedDeposits, depositAddressRetryNotBefore, depositFactsKey, depositRecordsRetryNotBefore, readAddressConsent, readDepositPolicy, requestDepositAddress, useDepositPolicyRecovery, type AddressConsent, type AddressReply } from "@/lib/usdt-address-access";
+import { depositNetworkState, announceCreditedDeposits, depositAddressRetryNotBefore, depositFactsKey, depositRecordsRetryNotBefore, readAddressConsent, readDepositPolicy, requestDepositAddress, usdtDepositClosed, useDepositPolicyRecovery, type AddressConsent, type AddressReply } from "@/lib/usdt-address-access";
 import type { OrderTopupIntent, OrderTopupNetwork, OrderUsdtTopupRead } from "@/api/purchase-payment-api";
 
 const props = defineProps<{ orderNo: string; network: OrderTopupNetwork; name: string; visible: boolean }>();
 const emit = defineEmits<{
-  (event: "pay" | "support" | "view-order" | "disabled" | "return-order"): void;
+  (event: "pay" | "support" | "view-order" | "disabled" | "return-order" | "choose-method"): void;
   (event: "open-intent", intent: OrderTopupIntent, access: OrderTopupPaymentAccess): void;
 }>();
 const locale = useLocaleStore();
@@ -235,9 +235,11 @@ function readConsent() { consent.value = sessionReady.value ? readAddressConsent
 const agreed = computed(() => !!consent.value);
 // The confirm answered paused or needs-review: nothing is recorded, but the answer stays on screen until the page reads again.
 const gateAnswered = ref(false);
+const addressRequested = ref(false);
 // The not-yet-fetched card (11a) gives way once the device has agreed or the confirm has answered, and to the paused
 // state while the policy closes this network (N02).
-const addressObtained = computed(() => agreed.value || gateAnswered.value || networkClosed.value);
+const addressObtained = computed(() => agreed.value || gateAnswered.value);
+const showAddressState = computed(() => addressObtained.value || networkClosed.value);
 const gateOpen = ref(false);
 const gateChecked = ref(false);
 // Busy while the address request runs (the confirm stays locked); unknown after a timeout or a lost reply (07b:
@@ -449,6 +451,7 @@ function invalidate() {
 // Account binding and visibility can change in the same tick on entry. Settle the scope before starting its first read.
 watch([readScope, readingAllowed], ([scope, allowed], [previousScope]) => {
   if (scope !== previousScope) {
+    addressRequested.value = false;
     invalidate();
     read.value = null;
     orderMissing.value = orderFailed.value = historyFailed.value = false;
@@ -706,6 +709,7 @@ async function submitGate() {
     gateBusy.value = false;
     return;
   }
+  addressRequested.value = true;
   const reply = await requestDepositAddress(app.accountKey, props.network);
   if (run !== gateRun) return;
   gateBusy.value = false;
@@ -725,7 +729,13 @@ async function submitGate() {
 // aside, and a reply still on its way is not shown.
 watch(view, (next) => { if (next !== "waiting") closeGate(); });
 // The network closes while the confirm is open (N02): the confirm closes and the page shows the order's paused state.
-watch(networkClosed, (closed) => { if (closed) closeGate(); });
+watch(networkClosed, (closed) => {
+  if (closed && !gateBusy.value && !gateUnknown.value) closeGate();
+});
+watch(() => readingAllowed() && view.value === "waiting" && usdtDepositClosed(depositPolicy.value)
+  && !agreed.value && !addressRequested.value && !gateBusy.value, closed => {
+  if (closed) emit("choose-method");
+});
 // Facts that change or become known while the confirm waits for a tick replace the shown ones and ask for a new tick
 // (review R02); a submit in progress handles its own re-read.
 watch(gateFactsKey, (key) => {

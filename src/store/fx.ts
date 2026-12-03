@@ -212,7 +212,7 @@ export const useFx = defineStore("fx", () => {
     feeUsdt,
     quoteRate,
     fxAvailable,
-    load, retryNotBefore,
+    load, retryNotBefore, configRetryNotBefore: configRetryAt,
     _devSetFxFailure,
   };
 });

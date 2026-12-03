@@ -442,7 +442,7 @@ const pendingInTray = computed(() => !!quote.value && !quoteExpired.value);
 const cardTag = computed(() => {
   const shown = displayConfig.value, c0 = c.value;
   if (configReadInFlight.value || configRefreshFailed.value || !shown || bankWithdrawalReadIncomplete(shown)
-    || shown.enabled && shown.beneficiary && (!shown.policy || !shown.capacity)) {
+    || shown.enabled && shown.beneficiary && (!shown.policy || !shown.capacity || shown.capacity.withdrawalEnabled === false)) {
     return { tone: "warning", label: c0.loading } as const;
   }
   if (!shown.enabled) return { tone: "warning", label: c0.tagUnavailable } as const;
@@ -579,7 +579,7 @@ async function run(action: (current: () => boolean) => Promise<void>, quietRead 
   }
 }
 function load() {
-  if (pendingQuoteNo.value) return readOriginalQuote(pendingQuoteNo.value, { recoverDenied: true, notify: true });
+  if (pendingQuoteNo.value || j1RecoveryQuoteNo()) return retryOriginalQuote(true);
   return loadConfig(false);
 }
 async function loadConfig(recoverConfig: boolean) {
@@ -708,11 +708,14 @@ function invalidateOriginalQuoteRead() {
   openingOriginalQuote.value = false;
 }
 
-function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = false, notify = false } = {}): Promise<boolean> {
+function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = false, notify = false, background = false } = {}): Promise<boolean> {
   if (!canReadVisibleBankPage() || (pendingQuoteNo.value && pendingQuoteNo.value !== quoteNo)) return Promise.resolve(false);
   if (originalQuoteRead) return originalQuoteRead;
-  pendingQuoteNo.value = quoteNo;
-  uncertain.value = true;
+  if (background && (j1RecoveryQuoteNo() !== quoteNo || busy.value)) return Promise.resolve(false);
+  if (!background) {
+    pendingQuoteNo.value = quoteNo;
+    uncertain.value = true;
+  }
   if ((quoteReadDenial.value && !recoverDenied) || Date.now() < api.quoteRetryNotBefore(quoteNo)) {
     if (!quoteReadDenial.value) quoteReadFailed.value = true;
     return Promise.resolve(false);
@@ -722,7 +725,8 @@ function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = f
   const owner = app.accountKey, epoch = app.accountBindingEpoch;
   const { environment, baseUrl } = apiRuntimeConfig;
   const current = () => generation === originalQuoteReadGeneration && revision === readRevision
-    && canRecoverQuote() && pendingQuoteNo.value === quoteNo
+    && (background ? canReadVisibleBankPage() && !quoteExpired.value && quote.value?.quoteNo === quoteNo
+      : canRecoverQuote() && pendingQuoteNo.value === quoteNo)
     && app.accountKey === owner && app.accountBindingEpoch === epoch
     && apiRuntimeConfig.environment === environment && apiRuntimeConfig.baseUrl === baseUrl;
   openingOriginalQuote.value = opening;
@@ -732,7 +736,7 @@ function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = f
     try {
       recovered = await api.recover(quoteNo);
     } catch (cause) {
-      if (!current()) return true;
+      if (!current() || background) return true;
       if (cause instanceof ApiError && !cause.sessionEndedReason && isReadAuthorizationDenial(cause)) {
         quote.value = null;
         rulesMode.value = null;
@@ -766,12 +770,12 @@ function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = f
         if (!refreshAdmission && !(closed && refusal)) return true;
       }
     }
-    if (refreshAdmission === "j1") {
+    if (recovered.state === "NOT_SUBMITTED" && refreshAdmission === "j1") {
       const policy = await withdrawalApi.policy().catch(() => null);
       if (!current()) return true;
       quoteJ1State.value = policy?.j1State ?? "UNKNOWN";
-      if (quoteJ1State.value === "ENABLED" && loaded?.enabled && loaded.capacity?.withdrawalEnabled === true)
-        clearQuoteAdmissionRefusal(quoteNo);
+      if (quoteJ1State.value === "ENABLED" && loaded?.enabled && loaded.capacity?.withdrawalEnabled === true
+          && (parseServerTimestamp(recovered.quote.expiresAt) ?? 0) > Date.now()) clearQuoteAdmissionRefusal(quoteNo);
     }
     if (!current()) return true;
     if (closed && refusal) formStep.value = "amount";
@@ -794,13 +798,26 @@ function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = f
   return read;
 }
 
-const retryOriginalQuote = (recoverDenied = false) => pendingQuoteNo.value
-  ? readOriginalQuote(pendingQuoteNo.value, { notify: true, recoverDenied }) : Promise.resolve(false);
+function j1RecoveryQuoteNo() {
+  return !uncertain.value && !order.value && !quoteExpired.value && currentQuoteAdmissionRefusal.value === "j1"
+    ? quote.value?.quoteNo : undefined;
+}
+function retryOriginalQuote(recoverDenied = false) {
+  const original = pendingQuoteNo.value;
+  if (original) return readOriginalQuote(original, { notify: true, recoverDenied });
+  const displayed = j1RecoveryQuoteNo();
+  return displayed ? readOriginalQuote(displayed, { background: true, recoverDenied }) : Promise.resolve(false);
+}
 useAutoRecovery({
   active: () => canReadVisibleBankPage() && !busy.value,
-  failed: () => canRecoverQuote() && !quoteReadDenial.value,
+  failed: () => (canRecoverQuote() || !!j1RecoveryQuoteNo()) && !quoteReadDenial.value,
   retry: () => retryOriginalQuote(),
-  retryNotBefore: () => pendingQuoteNo.value ? api.quoteRetryNotBefore(pendingQuoteNo.value) : 0,
+  retryNotBefore: () => {
+    const displayed = j1RecoveryQuoteNo();
+    const original = pendingQuoteNo.value ?? displayed;
+    return original ? Math.max(api.quoteRetryNotBefore(original),
+      displayed ? Math.max(api.configRetryNotBefore(), withdrawalApi.policyRetryNotBefore?.() ?? 0) : 0) : 0;
+  },
   repeatMs: 15_000,
   eventRead: true,
   quiet: () => !quoteReadFailed.value,
@@ -816,7 +833,7 @@ watch([canReadVisibleBankPage, quoteReadDenial], ([active, denied], _previous, o
 });
 // Re-read missing limits and failed refreshes through the same recovery owner (03 §3.5.2).
 const limitsMissing = computed(() => !!config.value?.enabled && !!config.value.beneficiary && (!config.value.policy || !config.value.capacity));
-const canRereadConfig = () => !configReadDenial.value && !order.value && !uncertain.value && (configRefreshFailed.value || bankWithdrawalReadIncomplete(config.value)
+const canRereadConfig = () => !j1RecoveryQuoteNo() && !configReadDenial.value && !order.value && !uncertain.value && (configRefreshFailed.value || bankWithdrawalReadIncomplete(config.value)
   || config.value?.capacity?.withdrawalEnabled === false || limitsMissing.value);
 const canRereadOrderLink = () => requestedOrder !== null && !order.value && !!error.value && !orderRouteInvalid.value;
 function bankPageRetryNotBefore(): number {
@@ -841,7 +858,7 @@ watch([visible, foregroundReadAllowed, remoteSessionReady, () => auth.isAuthenti
     return;
   }
   // Orders and unknown results have one read owner; load() would reset consent.
-  if (order.value || uncertain.value || canRereadConfig() || canRereadOrderLink()) return;
+  if (order.value || uncertain.value || j1RecoveryQuoteNo() || canRereadConfig() || canRereadOrderLink()) return;
   if (!wasVisible || (!config.value && !quote.value)) void load();
 });
 
