@@ -155,7 +155,11 @@ function reset() {
 }
 watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, reset);
 // Back from the network list (all networks closed, or back): focus returns to USDT, else to a method still open (DS-A13).
-onShow(() => { restoreReturnFocus(".withdraw-methods .method:not([aria-disabled='true'])"); visible = true; void load(); });
+onShow(async () => {
+  visible = true;
+  await load();
+  if (visible) restoreReturnFocus(".withdraw-methods .method:not([aria-disabled='true'])");
+});
 onHide(() => { visible = false; revision++; checking.value = false; });
 watch(foregroundReadAllowed, (allowed, previous) => { if (visible && allowed && !previous && (readFailed.value || policyFailed.value)) void load(); });
 onUnload(() => { visible = false; revision++; clearInterval(clock); });

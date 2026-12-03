@@ -1474,7 +1474,8 @@ export const useDeposits = defineStore("deposits", () => {
 
   async function replayRemoteBankCreate(rawExpectedAccountKey: string, allowed: () => boolean): Promise<DepositIntent | "pending" | null> {
     const pending = pendingRemoteBankCreate.value;
-    if (!canUseRemoteVietQrPayment(pending?.responseIntentNo) || !allowed() || !foregroundReadAllowed()
+    const fx = useFx();
+    if (!fx.configReady || !fx.vietQrEnabled || !canUseRemoteVietQrPayment(pending?.responseIntentNo) || !allowed() || !foregroundReadAllowed()
       || !pending || pending.replayRefusal || activeCreate) return null;
     if (normalizeAccountKey(rawExpectedAccountKey) !== serverAccountKey) throw new Error("VIETQR_ACCOUNT_CHANGED");
     return submitRemoteBankCreate(pending, allowed, true);
@@ -1500,6 +1501,11 @@ export const useDeposits = defineStore("deposits", () => {
         });
       } catch (cause) {
         if (!stillCurrent()) return "pending";
+        if (replay && isApiRefusal(cause, 503, "VIETQR_CHANNEL_UNAVAILABLE")) {
+          retainBankCreate(request);
+          await useFx().load(true);
+          return "pending";
+        }
         const notPayable = isApiRefusal(cause, 409, "HDPAY_ORDER_NOT_PAYABLE");
         const writeDenied = isReadAuthorizationDenial(cause) || isApiRefusal(cause, 403, "USER_NOT_ACTIVE");
         if (authority !== paymentAuthority || paymentDenial.value || (replay && (notPayable || writeDenied))) {

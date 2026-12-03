@@ -368,7 +368,7 @@ function operationAccess(phase: AccessPhase, method = state.method): PaymentAcce
   if (method === 'WALLET') return walletPaymentAccess(state.amount);
   const policy = channelAccess(method);
   if (policy.status !== 'ready') return policy;
-  if (phase === 'topup' && purchaseTopupRouted()) return walletPaymentAccess(state.amount);
+  if (phase === 'topup' && purchaseTopupRouted()) return walletPaymentAccess(topupAmount());
   if (method === state.method && phase === 'submit' && !state.pending && state.quoteAccess.status !== 'ready')
     return state.quoteAccess;
   return paymentAccessReady;
@@ -879,10 +879,25 @@ export function refusedPurchasePayment(accountKey: string, commandKey: string): 
 // the page leave guard. Cold resumes use ordinary navigation directly.
 /** A purchase page whose payment ends on its order is finished: the order page takes its place, so back skips it.
  *  When that order's page is right below (a purchase continued from it), going back to it avoids a second copy. */
-export function replaceWithOrder(href: string): Promise<boolean> {
+const orderMethodReturns = new WeakMap<object, { accountKey: string; epoch: number }>();
+export function takeOrderMethodReturn(): boolean {
+  const pages = getCurrentPages();
+  const page = pages[pages.length - 1];
+  if (!page) return false;
+  const scope = orderMethodReturns.get(page);
+  orderMethodReturns.delete(page);
+  const app = useApp();
+  return !!scope && scope.accountKey === app.accountKey && scope.epoch === app.accountBindingEpoch;
+}
+export function replaceWithOrder(href: string, reopenPayment = false): Promise<boolean> {
   const pages = getCurrentPages(), below = pages[pages.length - 2] as { route?: string } | undefined, id = /[?&]id=([^&]+)/.exec(href)?.[1];
-  if (below?.route === 'pages/store/order-detail' && id && pageQuery(below)?.id === decodeURIComponent(id)) { navBack(href); return Promise.resolve(true); }
-  return navReplace(href);
+  const target = reopenPayment ? `${href}&pay=1` : href;
+  if (below?.route === 'pages/store/order-detail' && id && pageQuery(below)?.id === decodeURIComponent(id)) {
+    if (reopenPayment) orderMethodReturns.set(below, useApp().captureRemoteAccountRequest());
+    navBack(target);
+    return Promise.resolve(true);
+  }
+  return navReplace(target);
 }
 // A purchase page whose payment ends on its order is finished: replace sends the order page in its place, so back skips it.
 function closeAndNavigate(href: string, replace = false) {
@@ -1089,7 +1104,6 @@ async function refreshTrialDue(expected: PurchasePaymentContext, method: Purchas
   trialDueCheckPending = false;
   if (check === 'changed') { state.notice = 'changed'; return false; }
   if (!acceptQuoteContext(check, expected)) return false;
-  state.amount = topupAmount();
   return canOperate('topup', method);
 }
 /** The shortfall against the current wallet balance, as the wallet row's 去充值 shows it; null while the balance is unread. */
@@ -1151,6 +1165,7 @@ async function redirectUsdtTopup(method: PurchaseMethod, version: number, accoun
     topupPolicyRefreshPending = true;
     return;
   }
+  if (usdtTopupStep() && state.step === 'network' && !usdtDepositClosed(depositPolicy()) && !available(method)) return;
   if (!await goTopup(method) && owns(version, accountKey) && !paused && foregroundReadAllowed()) {
     if (context && canOperate('method', 'WALLET')) choose('WALLET');
     else if (!context) finish(null);
@@ -1227,11 +1242,12 @@ function hideChannel(method: ExternalPaymentMethod) {
 }
 /** Before an intent exists, leave an unavailable channel and try another payment method. */
 function reconcileChannel() {
-  if (state.concluded || state.pending || state.originalRecovery || state.step === 'methods' || methodOffered(state.method)) return;
+  if (state.concluded || state.pending || state.originalRecovery || state.step === 'methods') return;
   if (usdtTopupStep() && state.step === 'network') {
     if (usdtDepositClosed(depositPolicy())) returnToMethods();
     return;
   }
+  if (methodOffered(state.method)) return;
   state.notice = ''; reviewedQuote = confirmedQuote = null;
   if (state.method === 'HDPAY_BANK') { returnToMethods(); return; }
   const networks = !canSelectNewUsdtNetwork(state.method)

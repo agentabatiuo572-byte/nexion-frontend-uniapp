@@ -30,9 +30,9 @@ function stackRoutes(): string[] {
 }
 
 /** True when the page right under this one is the given route (a back then returns to it). */
-export function previousRouteIs(route: string): boolean {
+export function previousRouteIs(route: string, delta = 1): boolean {
   const routes = stackRoutes();
-  return routes[routes.length - 2] === route;
+  return routes[routes.length - 1 - delta] === route;
 }
 
 type PendingChannel = { channel: "bank" } | { channel: "pay"; trialTopup: string } | { channel: "leave" };

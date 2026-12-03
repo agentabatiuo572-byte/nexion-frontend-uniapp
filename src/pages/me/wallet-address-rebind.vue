@@ -23,10 +23,10 @@
           <view
             v-for="nw in NETWORKS"
             :key="nw.id"
-            :class="['nx-rebind-network-radio', `nx-rebind-net-${nw.label.toLowerCase()}`, 'rb-net', { 'rb-net--on': network === nw.id }]"
-            role="radio" :tabindex="network === nw.id ? 0 : -1"
-            :aria-checked="network === nw.id"
-            :aria-disabled="networkLocked ? 'true' : 'false'"
+            :class="['nx-rebind-network-radio', `nx-rebind-net-${nw.label.toLowerCase()}`, 'rb-net', { 'rb-net--on': selectedNetwork === nw.id }]"
+            role="radio" :tabindex="networkTabStop === nw.id ? 0 : -1"
+            :aria-checked="selectedNetwork === nw.id"
+            :aria-disabled="!selectableNetworks.includes(nw)"
             @click="switchNetwork(nw.id)"
             @keydown.enter.prevent="switchNetwork(nw.id)" @keydown.space.prevent="switchNetwork(nw.id)" @keydown.left.prevent="moveNetwork(-1)" @keydown.right.prevent="moveNetwork(1)" @keydown.up.prevent="moveNetwork(-1)" @keydown.down.prevent="moveNetwork(1)"
           >
@@ -334,6 +334,20 @@ type AddressSave = { input: Parameters<typeof payout.saveRemoteAddress>[0]; isCh
 const pendingAddressSave = shallowRef<(AddressSave & { phase: "saving" | "checking" | "unconfirmed" }) | null>(null);
 const cooldownRefused = ref(false);
 const networkLocked = computed(() => !!pendingAddressSave.value);
+const selectedNetwork = computed(() => !networkLocked.value && networkAvailable.value ? network.value : null);
+const selectableNetworks = computed(() => networkLocked.value || payoutAddressServerEnabled && networkPolicyStatus.value !== "ready" ? [] : NETWORKS.value);
+const networkTabStop = computed(() => selectedNetwork.value ?? selectableNetworks.value[0]?.id ?? null);
+watch(networkTabStop, () => {
+  if (typeof document === "undefined") return;
+  const held = document.activeElement?.closest(".nx-rebind-network-radio");
+  if (!held) return;
+  void nextTick(() => {
+    if ((document.activeElement === held || document.activeElement === document.body)
+        && (!held.isConnected || held.getAttribute("aria-disabled") === "true")) {
+      document.querySelector<HTMLElement>('.nx-rebind-network-radio[tabindex="0"]')?.focus();
+    }
+  });
+});
 const saveUnconfirmed = computed(() => pendingAddressSave.value?.phase === "unconfirmed");
 const saveOutcomeText = computed(() => pendingAddressSave.value?.phase === "checking" ? copy.value.addressSaveChecking
   : saveUnconfirmed.value ? copy.value.addressSaveUnconfirmed : "");
@@ -349,7 +363,7 @@ const step = computed<"unknown" | "view" | "form" | "otp" | "success">(() => {
   if (explicitStep.value === "success") return "success";
   if (pendingAddressSave.value) return "otp";
   if (!addressReadReady.value || !networkAvailable.value) {
-    return networkDisplayable.value && hasDisplayableAddress.value ? "view" : "unknown";
+    return hasDisplayableAddress.value ? "view" : "unknown";
   }
   if (explicitStep.value === "otp") return "otp";
   if (explicitStep.value === "form") return "form";
@@ -357,7 +371,7 @@ const step = computed<"unknown" | "view" | "form" | "otp" | "success">(() => {
 });
 // base 态推导 mode:空槽 = add;显式进入更换 = change。
 function switchNetwork(id: ChainDepositChannel) {
-  if (pendingAddressSave.value || network.value === id || !NETWORKS.value.some((nw) => nw.id === id)) return;
+  if (pendingAddressSave.value || network.value === id || !selectableNetworks.value.some((nw) => nw.id === id)) return;
   invalidatePageCommand();
   network.value = id;
   explicitStep.value = "base";
@@ -368,8 +382,10 @@ function switchNetwork(id: ChainDepositChannel) {
   historyOpen.value = false;
 }
 function moveNetwork(delta: number) {
-  const index = NETWORKS.value.findIndex((item) => item.id === network.value);
-  const next = NETWORKS.value[(index + delta + NETWORKS.value.length) % NETWORKS.value.length];
+  const options = selectableNetworks.value;
+  const focused = typeof document === "undefined" ? null : document.activeElement;
+  const index = options.findIndex((item) => focused?.classList.contains(`nx-rebind-net-${item.label.toLowerCase()}`));
+  const next = index < 0 ? options[0] : options[(index + delta + options.length) % options.length];
   if (!next) return;
   switchNetwork(next.id);
   void nextTick(() => {
@@ -405,7 +421,7 @@ const changeBlock = computed(() => {
 });
 // A change starts from current reads only: the address and, with the server, the network policy (03 §3.4).
 const changeBlockedByRead = computed(() => cooldownRefused.value || hasDisplayableAddress.value && (remoteReadStatus.value !== "ready"
-  || (payoutAddressServerEnabled && networkPolicyStatus.value !== "ready")));
+  || (payoutAddressServerEnabled && !networkAvailable.value)));
 const changeAvailable = computed(() => step.value === "view" && !changeBlock.value && networkAvailable.value && !changeBlockedByRead.value);
 const changeReadBlocked = computed(() => step.value === "view" && !changeBlock.value && changeBlockedByRead.value);
 // The note tray's height follows its wrap (04 §4.0: content clears the tray's height + 38).
@@ -414,7 +430,8 @@ const noteTray = ref<unknown>(null);
 const changeReadBlockedText = computed(() => cooldownRefused.value ? t.value.addrRebind.cooldownActive
   : remoteReadStatus.value === "loading" ? copy.value.addressLoading
   : remoteReadStatus.value !== "ready" ? copy.value.addressUnavailable
-  : networkPolicyStatus.value === "loading" ? t.value.addrRebind.refreshingStatus : t.value.walletV3.withdrawReadRetrying);
+  : networkPolicyStatus.value === "loading" ? t.value.addrRebind.refreshingStatus
+  : selectedNetworkClosed.value ? t.value.wallet.withdrawalChannelsClosed : t.value.walletV3.withdrawReadRetrying);
 const noteTrayHeight = useTrayHeight(noteTray, ".rb-bar--note", () => [changeReadBlocked.value, changeReadBlockedText.value, t.value.addrRebind.changeCta]);
 function startChange() {
   // 双门:入口判一次,store.changeAddress 落库前再判一次(与提交同款纪律)。

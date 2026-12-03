@@ -841,6 +841,8 @@ function chooseNetworkAgain() {
   if (pendingAttempt.value) return;
   const path = allUsdtClosed.value ? "/pages/me/wallet-withdraw-method" : "/pages/me/wallet-withdraw-network";
   if (previousRouteIs(path.slice(1))) navBack(path);
+  else if (allUsdtClosed.value && previousRouteIs("pages/me/wallet-withdraw-network")
+      && previousRouteIs(path.slice(1), 2)) navBack(path, 2);
   else void navReplace(path);
 }
 // The only place that picks a network the user did not choose. Once the policy and this account's address book

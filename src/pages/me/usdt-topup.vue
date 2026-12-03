@@ -179,8 +179,7 @@ onShow(readConsent);
 function obtained(network: UsdtDepositNetwork): boolean {
   return consent.value[network] === "obtained";
 }
-const { bankHidden } = useBankChannelHidden("pages/me/usdt-topup");
-const bankAvailable = computed(() => !bankHidden.value);
+const { bankNewAvailable: bankAvailable } = useBankChannelHidden("pages/me/usdt-topup");
 
 // ── Confirm before the first address fetch ──
 const gateNetwork = ref<UsdtDepositNetwork | null>(null);
@@ -299,13 +298,14 @@ async function submitGate() {
   const run = ++gateRun;
   const account = app.accountKey;
   gateBusy.value = true;
-  gateUnknown.value = false;
   const facts = await recheckGateFacts(confirmedFacts);
   if (run !== gateRun) return;
   if (facts !== "same" || !gateChecked.value) {
-    gateBusy.value = false;
+    if (!gateUnknown.value && depositNetworkState(depositPolicy.value, network) === "UNAVAILABLE") closeGate();
+    else gateBusy.value = false;
     return;
   }
+  gateUnknown.value = false;
   const reply = await requestDepositAddress(account, network);
   if (run !== gateRun) return;
   gateBusy.value = false;

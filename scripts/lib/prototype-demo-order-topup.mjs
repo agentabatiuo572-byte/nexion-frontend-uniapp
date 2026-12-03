@@ -216,6 +216,7 @@ export function demoOrderTopupResponse(url, state, locale, now, headers, checkou
   if (path === '/api/deposits/policy') {
     if (scenario === 'policy-error') return refuse(503, 'CREGIS_DEPOSIT_POLICY_UNAVAILABLE');
     if (scenario === 'erc20-only') return ok({ networks: networks.map(net => ({ network: net, enabled: net === 'ERC20',
+      state: net === 'ERC20' ? 'AVAILABLE' : 'UNAVAILABLE',
       disabledReason: net === 'ERC20' ? null : 'NETWORK_SWITCH_OFF', confirmations: 15,
       feeUsdt: Number(FEE), feeUsdtExact: FEE, minDepositUsdt: Number(MIN), minDepositUsdtExact: MIN })) });
   }

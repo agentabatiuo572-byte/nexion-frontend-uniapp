@@ -449,12 +449,12 @@ const stateDesc = computed(() => {
 
 // Paused: another open network → back to the network page; none → the bank channel (with the home's context), or support
 // when that is off too.
-const { bankHidden } = useBankChannelHidden("pages/me/usdt-address");
+const { bankNewAvailable } = useBankChannelHidden("pages/me/usdt-address");
 const barAction = computed<{ label: string; run: () => void } | null>(() => {
   if (denialMessage.value) return { label: t.value.help.contactSupport, run: goSupport };
   if (addrState.value === "paused") {
     if (otherNetworkOpen.value) return { label: t.value.topupFlow.otherNet, run: chooseOtherNetwork };
-    return !bankHidden.value ? { label: t.value.topupChrome.useBankInstead, run: () => openTopupBank(context.value) }
+    return bankNewAvailable.value ? { label: t.value.topupChrome.useBankInstead, run: () => openTopupBank(context.value) }
       : { label: t.value.help.contactSupport, run: goSupport };
   }
   if (addrState.value === "verify" || (addrState.value === "ready" && creditPaused.value)) return { label: t.value.help.contactSupport, run: goSupport };

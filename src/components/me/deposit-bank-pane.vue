@@ -346,8 +346,13 @@ const replayRefusalNote = computed(() => dep.remoteBankCreateRefusal
   ? geoPolicyUserMessage(dep.remoteBankCreateRefusal, t.value.geoPolicyShort)
     ?? (dep.remoteBankCreateRefusal === "HDPAY_ORDER_NOT_PAYABLE" ? t.value.bankPane.hostedPendingNote : t.value.rewards.readDeniedShort)
   : "");
+const bankRailAvailable = computed(() => remoteApiEnabled ? fx.vietQrEnabled : dep.bankRailAvailable);
+const replayBankOpen = computed(() => !remoteApiEnabled || fx.configReady && bankRailAvailable.value);
+const replayBankNote = computed(() => replayBankOpen.value ? "" : fx.configReady
+  ? t.value.topupChrome.railsClosedTitle : t.value.bankPane.fxReadRetrying);
 const createPending = computed(() => paymentSessionReady.value && !readDenialMessage.value && dep.remoteBankCreatePending
   && (!viewIntentId.value || viewIntentId.value === dep.remoteBankCreateIntentNo));
+const replayConfigNeedsRead = computed(() => createPending.value && !replayBankOpen.value && !fx.readDenial);
 const listedIntent = computed(() => paymentSessionReady.value && !readDenialMessage.value
   ? dep.intents.find(item => item.intentId === selectedIntentNo.value) ?? null : null);
 const intent = computed(() => {
@@ -434,11 +439,11 @@ watch(detailRetryAt, (next, previous) => {
 });
 useAutoRecovery({
   active: visible,
-  failed: () => fx.canRecover && !fx.loading,
+  failed: () => (fx.canRecover || replayConfigNeedsRead.value) && !fx.loading,
   retry: () => fx.load(),
-  retryNotBefore: fx.retryNotBefore,
+  retryNotBefore: () => Math.min(fx.retryNotBefore(), replayConfigNeedsRead.value ? fx.configRetryNotBefore() : Infinity),
   repeatMs: 30_000,
-  repeatWhile: () => !hasVisiblePullRefresh(),
+  repeatWhile: () => createPending.value || !hasVisiblePullRefresh(),
 });
 watch(() => canDispatch() && !dep.paymentDenial && dep.paymentListConfirmedAt !== null, (active, _previous, onCleanup) => {
   if (!active) return;
@@ -461,7 +466,6 @@ const minDeposit = computed(() => remoteApiEnabled ? fx.minDepositUsdt : MIN_DEP
 const maxDeposit = computed(() => remoteApiEnabled ? fx.maxDepositUsdt : BANK_MAX_DEPOSIT_USDT);
 const dailyCapacityKnown = computed(() => !remoteApiEnabled || fx.dailyCapacityKnown);
 const todayRemainingDeposit = computed(() => remoteApiEnabled ? fx.todayRemainingDepositUsdt : BANK_MAX_DEPOSIT_USDT);
-const bankRailAvailable = computed(() => remoteApiEnabled ? fx.vietQrEnabled : dep.bankRailAvailable);
 const fxUsable = computed(() => paymentSessionReady.value && fx.fxAvailable && fx.configReady && bankRailAvailable.value);
 const dailyCapacityExhausted = computed(() =>
   fxUsable.value && dailyCapacityKnown.value && todayRemainingDeposit.value < minDeposit.value,
@@ -532,7 +536,7 @@ async function completeCreateOrder(usdt: number, expectedAccountKey: string, rep
   const stillCurrent = () => pageActive.value && app.accountKey === expectedAppAccountKey
     && app.accountBindingEpoch === expectedBindingEpoch && dep.currentAccountKey() === expectedAccountKey;
   const authorized = () => stillCurrent() && paymentAllowed.value
-    && (replay || canCreateForAmount(usdt) && (regenerateIntentNo
+    && (replay ? replayBankOpen.value : canCreateForAmount(usdt) && (regenerateIntentNo
       ? paneView.value === "expired" && intent.value?.intentId === regenerateIntentNo
       : paneView.value === "form"));
   if (!authorized()) {
@@ -620,7 +624,7 @@ function finishCreditedFlow() {
 }
 async function replayPendingCreate() {
   const usdt = dep.remoteBankCreateAmount;
-  if (replayingCreate.value || !paymentAllowed.value || dep.remoteBankCreateRefusal || !createPending.value || usdt === undefined) return;
+  if (replayingCreate.value || !replayBankOpen.value || !paymentAllowed.value || dep.remoteBankCreateRefusal || !createPending.value || usdt === undefined) return;
   replayingCreate.value = true;
   try {
     await completeCreateOrder(usdt, dep.currentAccountKey(), true);
@@ -901,8 +905,8 @@ const primaryAction = computed<PaneAction | null>(() => {
     return { className: "nx-bank-denied-cta", label, enabled: false, busy: false,
       external: false, note: copy.deniedNote, describedBy: "nx-bank-denied", run: () => {} };
   }
-  if (createPending.value) return { className: "nx-bank-replay-create-cta", label: copy.createPendingReplayCta, enabled: !replayingCreate.value && paymentAllowed.value && !replayRefusalNote.value,
-    busy: replayingCreate.value, external: false, note: replayRefusalNote.value || readError.value || copy.createPendingReplayNote, run: () => { void replayPendingCreate(); } };
+  if (createPending.value) return { className: "nx-bank-replay-create-cta", label: copy.createPendingReplayCta, enabled: !replayingCreate.value && replayBankOpen.value && paymentAllowed.value && !replayRefusalNote.value,
+    busy: replayingCreate.value, external: false, note: replayRefusalNote.value || replayBankNote.value || readError.value || copy.createPendingReplayNote, run: () => { void replayPendingCreate(); } };
   const regenAction = (usdt: number): PaneAction => ({ className: "nx-bank-regen-cta", label: creating.value ? copy.creating : copy.regenCta,
     enabled: !creating.value && canCreateForAmount(usdt), busy: creating.value, external: false,
     note: creating.value ? "" : readError.value || (!fxUsable.value ? copy.createFxUnavailable : amountLimitReason(usdt)), run: regen });

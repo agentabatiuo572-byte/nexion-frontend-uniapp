@@ -15,7 +15,7 @@
       <!-- An ordinary order paid with USDT (plan C.2): the network is fixed by the payment sheet, so no channel choice or bank pane. -->
       <template v-if="orderNet">
         <OrderUsdtTopup ref="orderPane" :order-no="orderNet.orderNo" :network="orderNet.network" :name="orderNet.name" :visible="topupVisible"
-          @pay="payOrder" @open-intent="openIntent" @view-order="openOrder" @support="openSupport" @disabled="returnToOrder" @return-order="returnToOrder" />
+          @pay="payOrder" @open-intent="openIntent" @view-order="openOrder" @support="openSupport" @disabled="returnToOrder" @return-order="returnToOrder" @choose-method="returnToPaymentMethods" />
         <view class="topup-order-clear" />
       </template>
       <template v-else>
@@ -183,6 +183,7 @@ function openIntent(intent: OrderTopupIntent, access: OrderTopupPaymentAccess) {
 }
 function openOrder() { if (orderNet.value) void navTo(orderHref()); }
 function returnToOrder() { if (orderNet.value) void replaceWithOrder(orderHref()); }
+function returnToPaymentMethods() { if (orderNet.value) void replaceWithOrder(orderHref(), true); }
 function openSupport() { void navTo('/pages/support/messages'); }
 const payCopy = computed(() => purchasePaymentCopy(locale.code));
 // The purchase / order / trial banner and 「返回继续支付」, shared with the USDT sub-pages that carry this page's context.

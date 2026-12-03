@@ -167,15 +167,15 @@ export function restoreReturnFocus(fallbackSelector: string): void {
   setTimeout(attempt, 0);
 }
 
-export function navBack(fallbackHref?: string): void {
+export function navBack(fallbackHref?: string, delta = 1): void {
   if (hasCheckoutLeaveGuard()) {
-    void requestCheckoutLeave().then(allowed => { if (allowed) performNavBack(fallbackHref); });
+    void requestCheckoutLeave().then(allowed => { if (allowed) performNavBack(fallbackHref, delta); });
     return;
   }
-  performNavBack(fallbackHref);
+  performNavBack(fallbackHref, delta);
 }
 
-function performNavBack(fallbackHref?: string): void {
+function performNavBack(fallbackHref: string | undefined, delta: number): void {
   // Back navigation is still navigation: a Home offer may have been opened
   // just before the current page was pushed. Close only the in-memory sheets
   // before popping/replacing so their backdrop cannot consume the next tap on
@@ -183,9 +183,10 @@ function performNavBack(fallbackHref?: string): void {
   closeTransientNavigationSheets();
   let len = 1;
   try { len = getCurrentPages().length; } catch { /* unavailable → treat as cold-open */ }
-  if (len > 1) {
+  if (len > delta) {
     // Real history: pop (restores the previous page + its scroll position).
     uni.navigateBack({
+      delta,
       fail: () => {
         if (fallbackHref) void navReplace(fallbackHref);
         else reportNavigationFailure();
