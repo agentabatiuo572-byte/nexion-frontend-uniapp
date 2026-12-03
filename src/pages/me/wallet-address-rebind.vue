@@ -44,7 +44,7 @@
            auto-recovery keeps reading; a running read is a still placeholder where the address card lands, its loading line
            kept for screen readers. A refused save stays readable under either. -->
       <view v-if="step === 'unknown'" class="mx-4 nx-rebind-read-status" role="status" aria-live="polite" :aria-busy="remoteRefreshPending">
-        <text v-if="networkPolicyStatus === 'ready' && !NETWORKS.length" class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ t.wallet.withdrawalChannelsClosed }}</text>
+        <text v-if="networkPolicyStatus === 'ready' && usdtWithdrawalClosed(networkPolicy)" class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ t.wallet.withdrawalChannelsClosed }}</text>
         <EmptyState v-else-if="readFailureShown" kind="recoverable-error" page :title="payout.remoteReadDenied ? t.rewards.readDenied : cooldownRefused ? t.addrRebind.cooldownActive : t.pageLoad.unknown" :cta-label="t.ui.reload" :cta-busy="remoteRefreshPending" @cta="retryRemoteSnapshot" />
         <text v-else-if="cooldownRefused" class="block" :style="stateBodyStyle" style="padding-top: 16px">{{ t.addrRebind.cooldownActive }}</text>
         <view v-else class="rb-skel">
@@ -255,7 +255,7 @@ import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
 import { subscribeRuntimeRevision } from "@/api/order-api";
 import { ApiError, asApiError, isApiRefusal } from "@/api/errors";
 import { apiRuntimeConfig, payoutAddressServerEnabled, withdrawalApi } from "@/api/runtime";
-import type { WithdrawalPolicy } from "@/api/withdrawal-api";
+import { canStartUsdtWithdrawal, usdtWithdrawalClosed, usdtWithdrawalReadIncomplete, type WithdrawalPolicy } from "@/api/withdrawal-api";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import CaptchaSlider from "@/components/captcha-slider.vue";
@@ -296,9 +296,11 @@ const ALL_NETWORKS: { id: ChainDepositChannel; label: string }[] = [
 const networkPolicy = ref<WithdrawalPolicy | null>(null);
 const networkPolicyRetryNotBefore = () => withdrawalApi.policyRetryNotBefore?.() ?? 0;
 const networkPolicyStatus = ref<"idle" | "loading" | "ready" | "error">("idle");
-const NETWORKS = computed(() => ALL_NETWORKS.filter((nw) => canSelectNewUsdtNetwork(nw.id)
-  && (!payoutAddressServerEnabled || (networkPolicy.value?.withdrawalEnabled === true
-    && networkPolicy.value.enabledNetworks.some((enabled) => enabled.toLowerCase() === nw.id)))));
+const NETWORKS = computed(() => ALL_NETWORKS.filter((nw) => {
+  const chain = CHAIN_TO_WITHDRAW_NETWORK[nw.id];
+  return canSelectNewUsdtNetwork(nw.id)
+    && (!payoutAddressServerEnabled || chain !== "BANK-VND" && canStartUsdtWithdrawal(networkPolicy.value, chain));
+}));
 const network = ref<ChainDepositChannel>("usdt-bep20");
 const withdrawReturnUrl = computed(() => `/pages/me/wallet-withdraw?network=${CHAIN_TO_WITHDRAW_NETWORK[network.value]}`);
 const networkDisplayable = computed(() => NETWORKS.value.some((nw) => nw.id === network.value));
@@ -835,7 +837,7 @@ async function refreshNetworkPolicy() {
     const policy = await withdrawalApi.policy();
     if (!isCurrent()) return;
     networkPolicy.value = policy;
-    networkPolicyStatus.value = "ready";
+    networkPolicyStatus.value = !NETWORKS.value.length && usdtWithdrawalReadIncomplete(policy) ? "error" : "ready";
   } catch {
     if (!isCurrent()) return;
     networkPolicyStatus.value = "error";

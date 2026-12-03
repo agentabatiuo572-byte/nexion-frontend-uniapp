@@ -1,20 +1,27 @@
 import type { ApiClient } from "./api-client";
 import { ApiError } from "./errors";
+import { readUsdtNetworkState, type UsdtNetworkState } from "@/lib/usdt-network-options";
 import { isTronAddressValid } from "@/lib/tron-address";
 
 export type CregisNetwork = "BEP20" | "ERC20" | "TRC20";
 const NETWORKS: CregisNetwork[] = ["BEP20", "ERC20", "TRC20"];
 const validAddress = (network: CregisNetwork | undefined, address: string) => network === "TRC20"
   ? isTronAddressValid(address) : /^0x[0-9a-f]{40}$/i.test(address);
-export interface CregisNetworkPolicy {
-  network: CregisNetwork;
-  enabled: boolean;
-  disabledReason: string | null;
+type DepositPolicyFacts = {
   confirmations: number;
   feeUsdt: number;
   feeUsdtExact: string;
   minDepositUsdt: number;
   minDepositUsdtExact: string;
+};
+type DepositNetworkStatus = { network: CregisNetwork; disabledReason: string | null };
+export type OpenCregisNetworkPolicy = DepositNetworkStatus & DepositPolicyFacts & { enabled: true; state: "AVAILABLE" };
+export type CregisNetworkPolicy = OpenCregisNetworkPolicy | DepositNetworkStatus
+  & { [Key in keyof DepositPolicyFacts]: DepositPolicyFacts[Key] | null }
+  & { enabled: false; state: Exclude<UsdtNetworkState, "AVAILABLE"> };
+
+export function isOpenCregisNetworkPolicy(row: CregisNetworkPolicy): row is OpenCregisNetworkPolicy {
+  return row.enabled;
 }
 export interface CregisAddress {
   enabled: boolean;
@@ -51,6 +58,11 @@ export function exactDepositAmount(value: number, exact?: string): string | null
   return Number.isFinite(value) && value >= 0 && value < 2 ** 32 && Number(value.toFixed(6)) === value ? String(value) : null;
 }
 
+function nilPolicyFacts(row: { [key: string]: unknown }): boolean {
+  return ["confirmations", "feeUsdt", "feeUsdtExact", "minDepositUsdt", "minDepositUsdtExact"]
+    .every(field => row[field] === null);
+}
+
 export function createCregisDepositApi(client: ApiClient) {
   const policyPath = "/api/deposits/policy";
   const listPath = "/api/deposits";
@@ -68,16 +80,20 @@ export function createCregisDepositApi(client: ApiClient) {
             || !NETWORKS.includes(row.network)
             || typeof row.enabled !== "boolean"
             || (row.disabledReason !== null && typeof row.disabledReason !== "string")
-            || !Number.isSafeInteger(row.confirmations) || row.confirmations < 15
+            || (!nilPolicyFacts(row) || readUsdtNetworkState(row.state, row.enabled) === "AVAILABLE")
+              && (!Number.isSafeInteger(row.confirmations) || row.confirmations < 15
             || typeof row.feeUsdt !== "number" || !Number.isFinite(row.feeUsdt) || row.feeUsdt < 0
             || typeof row.feeUsdtExact !== "string" || exactDepositAmount(row.feeUsdt, row.feeUsdtExact) === null
             || Number(row.feeUsdtExact) !== row.feeUsdt
             || typeof row.minDepositUsdt !== "number" || !Number.isFinite(row.minDepositUsdt) || row.minDepositUsdt <= 0
             || typeof row.minDepositUsdtExact !== "string" || exactDepositAmount(row.minDepositUsdt, row.minDepositUsdtExact) === null
-            || Number(row.minDepositUsdtExact) !== row.minDepositUsdt)) {
+            || Number(row.minDepositUsdtExact) !== row.minDepositUsdt))) {
         throw new ApiError({ kind: "protocol", message: "CREGIS_DEPOSIT_POLICY_INVALID" });
       }
-      return networks as CregisNetworkPolicy[];
+      return networks.map(row => {
+        const state = readUsdtNetworkState(row.state, row.enabled);
+        return { ...row, state, enabled: state === "AVAILABLE" } as CregisNetworkPolicy;
+      });
     },
     async address(network: CregisNetwork = "BEP20"): Promise<CregisAddress> {
       if (!NETWORKS.includes(network)) throw new ApiError({ kind: "protocol", message: "CREGIS_NETWORK_INVALID" });

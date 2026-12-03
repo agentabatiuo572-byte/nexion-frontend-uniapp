@@ -30,7 +30,7 @@
         <view class="bar-space bar-space--result" />
       </template>
 
-      <template v-else-if="uncertain || displayIntents.length || (displayConfig && displayConfig.unresolvedIntent === undefined)">
+      <template v-else-if="uncertain || displayIntents.length || (!quote && displayConfig && displayConfig.unresolvedIntent === undefined)">
         <!-- No in-page title: the header already shows it (06 §6.1), and focus that loses its trigger lands on that title (03 §3.5). -->
         <!-- R4′: the original quote's read is denied while it is unconfirmed. One result: the denial (geo copy, else the generic
              one), the original still pending and not to be repeated, and when the one permitted check comes (foreground,
@@ -53,7 +53,7 @@
         <NxButton v-if="!uncertain" class="page-text-action" variant="text" size="small" :label="c.reload" data-testid="bank-refresh" :disabled="busy" @click="load" />
       </template>
 
-      <template v-else-if="displayConfig && remoteSessionReady && (!pendingAttempt || quote)">
+      <template v-else-if="quote || (displayConfig && !pendingAttempt)">
         <text class="vh" role="heading" aria-level="1">{{ title }}</text>
         <!-- P-45 account step: the bound account as a physical bank card, then the binding rule. -->
         <template v-if="!quote && formStep === 'account'">
@@ -89,8 +89,8 @@
               <!-- Balance and single limit on two lines, as on the amount step, so the range never breaks at its dash. Limits that
                    came back missing keep their lines with 「—」 while the system re-reads them (03 §3.4, §3.5.2). -->
               <view class="limits">
-                <text data-testid="bank-balance">{{ format(c.availableLabel, { amount: displayConfig.capacity ? usdt2(displayConfig.capacity.maxWithdrawableUsdt) : "—" }) }}</text>
-                <text data-testid="bank-single-limit">{{ displayConfig.policy ? format(c.rangeLabel, { min: usdt2(displayConfig.policy.minAmountUsd), max: usdt2(displayConfig.policy.maxAmountUsd) }) : c.rangeUnknown }}</text>
+                <text data-testid="bank-balance">{{ format(c.availableLabel, { amount: displayConfig?.capacity ? usdt2(displayConfig.capacity.maxWithdrawableUsdt) : "—" }) }}</text>
+                <text data-testid="bank-single-limit">{{ displayConfig?.policy ? format(c.rangeLabel, { min: usdt2(displayConfig.policy.minAmountUsd), max: usdt2(displayConfig.policy.maxAmountUsd) }) : c.rangeUnknown }}</text>
               </view>
             </view>
           </view>
@@ -115,18 +115,18 @@
               <text class="hint">{{ c.feeIncluded }}</text>
             </view>
           </view>
-          <text class="hint pad" data-testid="bank-daily">{{ format(c.dailyLabel, { remaining: displayConfig.capacity?.dailyRemainingCount ?? "—", total: displayConfig.capacity?.dailyLimitCount ?? "—" }) }}</text>
+          <text class="hint pad" data-testid="bank-daily">{{ format(c.dailyLabel, { remaining: displayConfig?.capacity?.dailyRemainingCount ?? "—", total: displayConfig?.capacity?.dailyLimitCount ?? "—" }) }}</text>
           <!-- The shared confirmation tick (03 §3.3 勾选框); toggleConsent keeps the busy and expired guards, submit checks again. -->
           <NxCheckbox v-if="!quoteExpired" class="consent" data-testid="bank-consent" :model-value="accepted" :label="c.consent" :locked="busy" @update:model-value="toggleConsent" />
           <text class="hint pad">{{ c.confirmNotice }}</text>
           <NxButton class="page-text-action nx-reverse-action" variant="text" size="small" :label="c.backToAmount" data-testid="bank-abandon" :disabled="busy" @click="abandon" />
         </template>
 
-        <template v-else-if="formStep === 'account'">
+        <template v-else-if="displayConfig && formStep === 'account'">
           <view class="note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-9h.01" /></svg><text>{{ displayConfig.beneficiary ? c.bindingNotice : c.unboundNotice }}</text></view>
         </template>
 
-        <template v-else>
+        <template v-else-if="displayConfig">
           <view class="stage">
             <view class="aura" aria-hidden="true"><view /><view /></view>
             <view class="slab nx-tint">
@@ -155,7 +155,7 @@
         </template>
         <NxButton v-if="error" class="page-text-action" variant="text" size="small" :label="c.reload" data-testid="bank-refresh" :disabled="busy" @click="load" />
         <!-- The account step bar holds two buttons that stack in long languages; leave room for both. -->
-        <view class="bar-space" :class="{ 'bar-space--result': !quote && formStep === 'account' && !!displayConfig.beneficiary, 'bar-space--result-note': !quote && formStep === 'account' && !!continueReason, 'bar-space--note': quote ? !!submitNote : formStep === 'amount' && !!quoteReason }" />
+        <view class="bar-space" :class="{ 'bar-space--result': !quote && formStep === 'account' && !!displayConfig?.beneficiary, 'bar-space--result-note': !quote && formStep === 'account' && !!continueReason, 'bar-space--note': quote ? !!submitNote : formStep === 'amount' && !!quoteReason }" />
       </template>
       <!-- First config or ?order= receipt read with nothing to show (03 §3.4, §3.5.2): when it fails, the page's one centred
            result and its one 重新加载; while it runs, the still placeholder below. An ?order= number that is not a withdrawal
@@ -196,12 +196,12 @@
         <NxButton v-if="terminal" variant="secondary" :label="c.newWithdrawal" data-testid="bank-new" :disabled="busy || !newWithdrawalAllowed" :style="{ opacity: silentRead ? 1 : undefined }" @click="startNew" />
         <NxButton :variant="terminal ? 'primary' : 'secondary'" :label="c.backToWallet" :disabled="busy" :style="{ opacity: silentRead ? 1 : undefined }" @click="backToWallet" />
       </view>
-      <view v-if="displayConfig && remoteSessionReady && (!pendingAttempt || quote) && !order && !(uncertain || displayIntents.length || displayConfig.unresolvedIntent === undefined)" class="bar nx-glass-bar">
+      <view v-if="remoteSessionReady && !order && !uncertain && (quote || (!pendingAttempt && displayConfig && !displayIntents.length && displayConfig.unresolvedIntent !== undefined))" class="bar nx-glass-bar">
         <template v-if="quote">
           <text v-if="submitNote" class="nx-tray-note" role="status" data-testid="bank-submit-reason">{{ submitNote }}</text>
           <NxButton v-if="!quoteExpired" variant="primary" :label="c.confirm" data-testid="bank-submit" :disabled="busy || !canSubmit" @click="confirmSubmit" />
         </template>
-        <template v-else-if="formStep === 'account'">
+        <template v-else-if="displayConfig && formStep === 'account'">
           <!-- Grey 「继续提现」: its reason above both buttons (03 §3.1 bottom bar), as on the amount step. -->
           <text v-if="continueReason" class="nx-tray-note" role="status" data-testid="bank-continue-reason">{{ continueReason }}</text>
           <!-- Unbound: 添加收款账户 is the page's one action, so it is the primary (04 §4.0 floating button). -->
@@ -256,7 +256,7 @@ import { useT } from "@/i18n/use-t";
 import { dateLocale } from "@/i18n/format";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
-import { apiClient, apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime";
+import { apiClient, apiRuntimeConfig, remoteApiEnabled, sessionVault, withdrawalApi } from "@/api/runtime";
 import { ApiError, isAmbiguousOutcome, isApiRefusal } from "@/api/errors";
 import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
@@ -266,8 +266,9 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { createBankWithdrawalApi, hasVerifiedBankIdentity, type BankConfig, type BankQuote, type BankOrder, type BankIntent, type BankRecovery } from "@/api/bank-withdrawal-api";
 import { parseServerTimestamp } from "@/api/server-time";
 import { formatBankDateTime } from "@/lib/bank-date";
-import { bankAccountNotice, bankBeneficiaryReady, bankCanQuote, bankOrderOutcome, bankAmountError, bankMaximumAmount } from "@/lib/bank-withdrawal-state";
-import { navBack, navTo, takeNavigationQuery } from "@/lib/route";
+import { BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE, bankWithdrawalClosed, bankWithdrawalReadIncomplete, bankAccountNotice, bankBeneficiaryReady, bankCanQuote, bankOrderOutcome, bankAmountError, bankMaximumAmount } from "@/lib/bank-withdrawal-state";
+import { navBack, navReplace, navTo, takeNavigationQuery } from "@/lib/route";
+import { previousRouteIs } from "@/lib/topup-context";
 // #ifdef H5
 import { useRouter } from "vue-router";
 // #endif
@@ -303,6 +304,7 @@ const configDeniedMessage = computed(() => {
 watch(config, () => { configRefreshFailed.value = false; }, { flush: "sync" });
 const quote = ref<BankQuote | null>(null);
 const refusedQuoteNo = ref<string | null>(null);
+const channelRefusedQuoteNo = ref<string | null>(null);
 const order = ref<BankOrder | null>(null);
 const operationBusy = ref(false);
 const openingOriginalQuote = ref(false);
@@ -352,6 +354,11 @@ function readPendingQuoteNo(): string | null {
   const pending: unknown = uni.getStorageSync(pendingKey());
   return typeof pending === "string" && /^BQ-[a-f0-9]{32}$/.test(pending) ? pending : null;
 }
+const channelRefusedKey = () => `${pendingKey()}:channel-refused`;
+function quoteChannelRefused(quoteNo: string): boolean {
+  return channelRefusedQuoteNo.value === quoteNo || uni.getStorageSync(channelRefusedKey()) === quoteNo;
+}
+const currentQuoteChannelRefused = computed(() => !!quote.value && quoteChannelRefused(quote.value.quoteNo));
 const money = (value: number) => formatAmount(value);
 // Quote, confirm and result amounts (principal, fee, net, refund): two decimals cut off, never rounded. Display only.
 const usdt2 = (value: number) => formatTruncatedAmount(value);
@@ -368,6 +375,7 @@ const quoteLimitsChanged = computed(() => {
     || (current.d7Version !== undefined && policy.version > current.d7Version));
 });
 const canSubmit = computed(() => newWithdrawalAllowed.value && !submitReason.value && accepted.value && !!quote.value && !quoteExpired.value && !uncertain.value && config.value?.enabled === true
+  && config.value.capacity?.withdrawalEnabled === true
   && config.value.unresolvedIntent !== undefined && config.value.unresolvedIntent?.state !== "MULTIPLE"
   && bankBeneficiaryReady(config.value.beneficiary) && hasVerifiedBankIdentity(quote.value));
 const multipleIntents = computed(() => config.value?.unresolvedIntent?.state === "MULTIPLE" ? config.value.unresolvedIntent.intents : []);
@@ -376,10 +384,11 @@ const displayIntents = computed(() => !quote.value && !pendingQuoteNo.value && d
 const configBlockReason = computed(() => {
   const shown = displayConfig.value;
   if (!shown) return "";
+  if (bankWithdrawalReadIncomplete(shown)) return c.value.capacityUnavailable;
   if (!shown.enabled) return c.value.unavailable;
   if (shown.beneficiary && !bankBeneficiaryReady(shown.beneficiary)) return c.value.accountStatus[bankAccountNotice(shown.beneficiary)];
   if (shown.beneficiary && (!shown.policy || !shown.capacity)) return c.value.capacityUnavailable;
-  if (shown.capacity?.withdrawalEnabled === false) return c.value.unavailable;
+  if (shown.capacity?.withdrawalEnabled === false) return c.value.capacityUnavailable;
   if (shown.capacity?.dailyRemainingCount === 0) return format(c.value.dailyExhausted, { time: resetTime(shown.capacity.dailyCountResetAt) });
   if (configRefreshFailed.value && shown.beneficiary) return c.value.capacityUnavailable;
   // Balance reasons need a bound account: unbound, the only action is 添加收款账户.
@@ -392,7 +401,8 @@ const configBlockReason = computed(() => {
 const submitReason = computed(() => {
   if (!quote.value || quoteExpired.value) return "";
   // Channel, account, limits and daily count come first (PRD); a stale quote is said only when none applies. Both still block.
-  return configBlockReason.value || (multipleIntents.value.length ? c.value.multipleIntents : "")
+  return configBlockReason.value || (currentQuoteChannelRefused.value ? (configRefreshFailed.value || !config.value ? c.value.capacityUnavailable : c.value.unavailable) : "")
+    || (multipleIntents.value.length ? c.value.multipleIntents : "")
     || (quoteLimitsChanged.value ? c.value.quoteLimitsChanged : "");
 });
 // Display only, the one tray line above 确认提现 (03 §3.1 bottom bar). Order: channel, account, limits and count; the quote's
@@ -400,6 +410,7 @@ const submitReason = computed(() => {
 const submitNote = computed(() => {
   if (!quote.value || quoteExpired.value) return "";
   return configBlockReason.value
+    || (currentQuoteChannelRefused.value ? (configRefreshFailed.value || !config.value ? c.value.capacityUnavailable : c.value.unavailable) : "")
     || (multipleIntents.value.length ? c.value.multipleIntents : "")
     || (!hasVerifiedBankIdentity(quote.value) ? c.value.bankRoutingUnverified : "")
     || (pendingAttempt.value ? c.value.resumeUsdt : "")
@@ -489,8 +500,14 @@ const rulesQuoteDetails = computed(() => {
 function continueWithdrawal() { if (!busy.value && canContinue.value) formStep.value = "amount"; }
 function useMax() { if (!busy.value && canContinue.value && maxAmount.value > 0) amount.value = maxAmount.value.toFixed(6).replace(/\.?0+$/, ""); }
 function toggleConsent() { if (!busy.value && !quoteExpired.value) accepted.value = !accepted.value; }
+function toMethods() {
+  const methods = "/pages/me/wallet-withdraw-method";
+  if (previousRouteIs("pages/me/wallet-withdraw-method")) navBack(methods);
+  else void navReplace(methods);
+}
 function goBack() {
   if (navigationLocked.value) return;
+  if (currentQuoteChannelRefused.value) { toMethods(); return; }
   // The quote reference is saved, so leaving is safe; the result is read again on return.
   if (uncertain.value || (quote.value && configReadInFlight.value)) {
     invalidateOriginalQuoteRead();
@@ -708,8 +725,9 @@ function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = f
     operationError.value = "";
     const closed = recovered.state === "ABANDONED" || recovered.state === "EXPIRED";
     const refreshCapacity = recovered.state === "NOT_SUBMITTED" && capacityRefusalQuoteNo === quoteNo;
+    const refreshChannel = recovered.state === "NOT_SUBMITTED" && quoteChannelRefused(quoteNo);
     let loaded: BankConfig | undefined;
-    if (recovered.state !== "COMMITTED" && (!config.value || closed || refreshCapacity)) {
+    if (recovered.state !== "COMMITTED" && (!config.value || closed || refreshCapacity || refreshChannel)) {
       try {
         loaded = await api.config();
         if (!current()) return true;
@@ -720,13 +738,13 @@ function readOriginalQuote(quoteNo: string, { opening = false, recoverDenied = f
           if (config.value) configRefreshFailed.value = true;
           operationError.value = c.value.error;
         }
-        return true;
+        if (!refreshChannel) return true;
       }
     }
     capacityRefusalQuoteNo = null;
     const switched = applyRecovery(recovered, quoteNo);
     if (closed && loaded && !switched) selectConfiguredIntent(loaded);
-    if (notify && !switched && !(recovered.state === "NOT_SUBMITTED" && configBlockReason.value)) {
+    if (notify && !switched && !(recovered.state === "NOT_SUBMITTED" && (configBlockReason.value || refreshChannel))) {
       const title = recovered.state === "COMMITTED" ? c.value[bankOrderOutcome(recovered)]
         : recovered.state === "NOT_SUBMITTED" ? c.value.confirmTitle : c.value.intentClosed;
       toast.info(title, recovered.state === "NOT_SUBMITTED" ? c.value.confirmHint : undefined);
@@ -764,7 +782,8 @@ watch([canReadVisibleBankPage, quoteReadDenial], ([active, denied], _previous, o
 });
 // Re-read missing limits and failed refreshes through the same recovery owner (03 §3.5.2).
 const limitsMissing = computed(() => !!config.value?.enabled && !!config.value.beneficiary && (!config.value.policy || !config.value.capacity));
-const canRereadConfig = () => !configReadDenial.value && !order.value && !uncertain.value && (configRefreshFailed.value || limitsMissing.value);
+const canRereadConfig = () => !configReadDenial.value && !order.value && !uncertain.value && (configRefreshFailed.value || bankWithdrawalReadIncomplete(config.value)
+  || config.value?.capacity?.withdrawalEnabled === false || limitsMissing.value);
 const canRereadOrderLink = () => requestedOrder !== null && !order.value && !!error.value && !orderRouteInvalid.value;
 function bankPageRetryNotBefore(): number {
   const orderNo = requestedOrder ?? order.value?.withdrawalNo;
@@ -794,7 +813,11 @@ watch([visible, foregroundReadAllowed, remoteSessionReady, () => auth.isAuthenti
 
 function applyRecovery(recovered: BankRecovery, quoteNo: string) {
   accepted.value = false;
-  if (recovered.state !== "NOT_SUBMITTED" && uni.getStorageSync(pendingKey()) === quoteNo) uni.removeStorageSync(pendingKey());
+  if (recovered.state !== "NOT_SUBMITTED") {
+    if (uni.getStorageSync(pendingKey()) === quoteNo) uni.removeStorageSync(pendingKey());
+    if (uni.getStorageSync(channelRefusedKey()) === quoteNo) uni.removeStorageSync(channelRefusedKey());
+    if (channelRefusedQuoteNo.value === quoteNo) channelRefusedQuoteNo.value = null;
+  }
   if (recovered.state === "COMMITTED") { order.value = recovered; quote.value = null; }
   else if (recovered.state === "NOT_SUBMITTED") quote.value = recovered.quote;
   else quote.value = null;
@@ -825,8 +848,13 @@ async function getQuote() {
   await run(async current => {
     refreshPendingAttempt();
     if (!canContinue.value || amountProblem.value || uncertain.value || quote.value) return;
-    const value = await api.quote(amount.value.trim().replace(",", "."));
-    if (current()) { quote.value = value; accepted.value = false; }
+    try {
+      const value = await api.quote(amount.value.trim().replace(",", "."));
+      if (current()) { quote.value = value; accepted.value = false; }
+    } catch (cause) {
+      if (current() && isApiRefusal(cause, 409, BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE)) configRefreshFailed.value = true;
+      throw cause;
+    }
   });
 }
 async function submit() {
@@ -866,10 +894,16 @@ async function submit() {
         capacityRefusalQuoteNo = no;
         return;
       }
+      if (isApiRefusal(cause, 409, BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE)) {
+        channelRefusedQuoteNo.value = no;
+        accepted.value = false;
+        uni.setStorageSync(channelRefusedKey(), no);
+        return;
+      }
       // A definitive refusal still goes to run's error handler. An unknown result waits for the original quote.
       const refused = isApiRefusal(cause, 409,
         "BANK_QUOTE_ABANDONED", "BANK_QUOTE_EXPIRED", "BANK_WITHDRAWAL_UNRESOLVED_INTENT",
-        "BANK_ROUTING_IDENTITY_UNVERIFIED", "BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE",
+        "BANK_ROUTING_IDENTITY_UNVERIFIED",
         "BANK_BENEFICIARY_REQUIRED", "BANK_BENEFICIARY_CHANGED", "BANK_ORDER_LINK_CONFLICT",
         "WITHDRAWAL_KILL_SWITCH_DISABLED", "WITHDRAWAL_POLICY_VERSION_CONFLICT",
         "WITHDRAWAL_WALLET_UNAVAILABLE", "WITHDRAWAL_WALLET_CONFLICT")
@@ -877,6 +911,7 @@ async function submit() {
       if (refused || !isAmbiguousOutcome(cause)) throw cause;
     }
   });
+  if (pendingQuoteNo.value && quoteChannelRefused(pendingQuoteNo.value)) void readOriginalQuote(pendingQuoteNo.value);
 }
 async function abandon() {
   if (!quote.value || busy.value || uncertain.value) return;
@@ -911,16 +946,30 @@ function replaceOrderInH5(orderNo: string | null) {
   routeHistory.replace(search ? `${path}?${search}` : path);
   // #endif
 }
-function startNew() {
+async function startNew() {
   refreshPendingAttempt();
   if (!newWithdrawalAllowed.value || !terminal.value || busy.value) return;
-  replaceOrderInH5(null);
-  order.value = null; quote.value = null; requestedOrder = null; amount.value = ""; formStep.value = "account"; accepted.value = false; void load();
+  await run(async current => {
+    configReadInFlight.value = true;
+    const loaded = await api.config();
+    if (!current()) return;
+    const j1Closed = loaded.enabled && loaded.capacity?.withdrawalEnabled !== true
+      && (await withdrawalApi.policy()).j1State === "DISABLED";
+    if (!current()) return;
+    if (bankWithdrawalClosed(loaded) || j1Closed) { toMethods(); return; }
+    replaceOrderInH5(null);
+    order.value = null; quote.value = null; requestedOrder = null; amount.value = "";
+    formStep.value = "account"; accepted.value = false;
+    config.value = loaded;
+    configPresentation.value = { owner: app.accountKey, epoch: app.accountBindingEpoch, value: loaded };
+    const nextQuoteNo = selectConfiguredIntent(loaded);
+    if (nextQuoteNo) await readOriginalQuote(nextQuoteNo, { recoverDenied: true });
+  });
 }
 function clearScope() {
   invalidateOriginalQuoteRead();
   quoteReadDenial.value = null; quoteReadFailed.value = false;
-  pendingQuoteNo.value = null; refusedQuoteNo.value = null; capacityRefusalQuoteNo = null; orderReadGeneration++;
+  pendingQuoteNo.value = null; refusedQuoteNo.value = channelRefusedQuoteNo.value = null; capacityRefusalQuoteNo = null; orderReadGeneration++;
   orderRouteInvalid.value = false;
   revision++; configReadDenial.value = null; configPresentation.value = null; config.value = null; quote.value = null; order.value = null; operationBusy.value = false; silentRead.value = false; readingConfig.value = false; configReadInFlight.value = false; operationError.value = ""; uncertain.value = false;
   amount.value = ""; formStep.value = "account"; accepted.value = false; lastCapacityResetRead = "";

@@ -5,6 +5,17 @@ export function bankBeneficiaryReady(beneficiary: BankBeneficiary | null | undef
   return !!beneficiary && beneficiary.canWithdraw === true && hasVerifiedBankIdentity(beneficiary);
 }
 
+export const BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE = "BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE";
+
+export function bankWithdrawalClosed(config: BankConfig | null): boolean {
+  return config?.enabled === false && config.reason === BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE;
+}
+
+export function bankWithdrawalReadIncomplete(config: BankConfig | null): boolean {
+  return config?.enabled === false && !bankWithdrawalClosed(config)
+    && config.reason !== "BANK_ROUTING_IDENTITY_UNVERIFIED";
+}
+
 export function bankCanQuote(config: BankConfig | null): boolean {
   return config?.enabled === true && config.unresolvedIntent === null && bankBeneficiaryReady(config.beneficiary);
 }

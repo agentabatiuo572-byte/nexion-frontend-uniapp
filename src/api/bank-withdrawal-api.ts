@@ -15,7 +15,7 @@ export interface BankUnresolvedIntent {
   quoteNo: string | null; withdrawalNo: string | null;
 }
 export interface BankConfig {
-  enabled: boolean; banks: { code: string; name: string }[]; beneficiary: BankBeneficiary | null;
+  enabled: boolean; reason?: string; banks: { code: string; name: string }[]; beneficiary: BankBeneficiary | null;
   bankCodeRequired?: boolean; bindingOtpRequired?: boolean; payType?: string;
   bankRoutingVerified?: boolean;
   // The provider routes by receiving account number, so the user cannot choose a bank.
@@ -181,7 +181,7 @@ export function createBankWithdrawalApi(client: ApiClient) {
       const r = record(await client.request({ path: configPath, authenticated: true }));
       if (typeof r.enabled !== "boolean" || !Array.isArray(r.banks)) throw invalid();
       if (r.bankSelection !== undefined && r.bankSelection !== "ACCOUNT_ROUTED") throw invalid();
-      return { enabled: r.enabled, banks: r.banks.map(v => { const b = record(v); return { code: text(b.code), name: text(b.name) }; }),
+      return { enabled: r.enabled, reason: typeof r.reason === "string" ? r.reason : undefined, banks: r.banks.map(v => { const b = record(v); return { code: text(b.code), name: text(b.name) }; }),
         bankCodeRequired: r.bankCodeRequired !== false, bindingOtpRequired: r.bindingOtpRequired !== false,
         payType: typeof r.payType === "string" ? r.payType : undefined,
         bankRoutingVerified: r.bankRoutingVerified === true,

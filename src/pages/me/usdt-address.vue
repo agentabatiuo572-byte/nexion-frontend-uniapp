@@ -116,7 +116,8 @@ import { apiRuntimeConfig, apiRuntimeClientOrigin, cregisDepositApi, fundsServer
 import { binarySessionReady } from "@/lib/binary-session-ready";
 import { chainDepositRecords, type DepositListRecord } from "@/lib/deposit-records";
 import { usdtDepositNetwork, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
-import { announceCreditedDeposits, depositAddressRetryNotBefore, depositRecordsRetryNotBefore, readAddressConsent, readDepositPolicy, requestDepositAddress, takeAddressReply, useDepositPolicyRecovery, type AddressReply } from "@/lib/usdt-address-access";
+import { isOpenCregisNetworkPolicy } from "@/api/cregis-deposit-api";
+import { depositNetworkState, announceCreditedDeposits, depositAddressRetryNotBefore, depositRecordsRetryNotBefore, readAddressConsent, readDepositPolicy, requestDepositAddress, takeAddressReply, useDepositPolicyRecovery, type AddressReply } from "@/lib/usdt-address-access";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
 import { registerPageRecovery } from "@/lib/active-page-refresh";
@@ -161,10 +162,10 @@ const pageVisible = ref(true);
 const live = () => pageVisible.value && foregroundReadAllowed()
   && apiRuntimeConfig.environment === apiRuntimeClientOrigin.environment && apiRuntimeConfig.baseUrl === apiRuntimeClientOrigin.baseUrl;
 const depositPolicy = useDepositPolicyRecovery(() => sessionReady.value && pageVisible.value);
-const policy = computed(() => depositPolicy.value.rows.find(row => row.enabled && row.network === network.value) ?? null);
+const policy = computed(() => depositPolicy.value.rows.filter(isOpenCregisNetworkPolicy).find(row => row.network === network.value) ?? null);
 const openNetworks = computed(() => depositPolicy.value.rows.filter(row => row.enabled && usdtDepositNetwork(row.network)).map(row => row.network));
 const otherNetworkOpen = computed(() => openNetworks.value.some(name => name !== network.value));
-const networkClosed = computed(() => depositPolicy.value.access.status === "ready" && !policy.value);
+const networkClosed = computed(() => depositNetworkState(depositPolicy.value, network.value) === "UNAVAILABLE");
 
 // ── Address (GET /api/deposits/address, only for an agreed network) ──
 type AddrState = "loading" | "failed" | "preparing" | "paused" | "verify" | "ready";
@@ -181,7 +182,7 @@ const addrState = computed<AddrState>(() => {
   if (denialMessage.value) return "failed";
   if (networkClosed.value) return "paused";
   const access = depositPolicy.value.access.status;
-  if (access === "transient" || access === "limited") return "failed";
+  if (access === "transient" || access === "limited" || access === "ready" && !policy.value) return "failed";
   if (access !== "ready") return "loading";
   return addressState.value === "failed" && address.value ? "ready" : addressState.value;
 });
@@ -241,9 +242,9 @@ async function loadAddress(recoverDenied = false): Promise<boolean> {
       nextAddrAt = Date.now() + 30_000 + Math.random() * 15_000;
       return false;
     }
-    if (depositPolicy.value.access.status !== "ready") return false;
+    if (depositPolicy.value.access.status !== "ready" || !policy.value) return false;
     const reply = await requestDepositAddress(account, net);
-    if (stale() || depositPolicy.value.access.status !== "ready" || networkClosed.value) return true;
+    if (stale() || depositNetworkState(depositPolicy.value, net) !== "AVAILABLE") return true;
     if (reply.kind !== "unknown" && reply.kind !== "denied") addressDenial.value = undefined;
     applyReply(reply);
     if (reply.kind === "paused") void readDepositPolicy();
@@ -260,7 +261,8 @@ watch(depositPolicy, (current, previous) => {
     nextAddrAt = 0;
   }
   if (denied) rulesOpen.value = false;
-  if (current.access.status === "ready" && previous.access.status !== "ready" && !addressDenial.value) nextAddrAt = 0;
+  if (depositNetworkState(current, network.value) === "AVAILABLE"
+      && depositNetworkState(previous, network.value) !== "AVAILABLE" && !addressDenial.value) nextAddrAt = 0;
 });
 
 // ── 到账进度: this network's on-chain deposits, newest first, at most three ──

@@ -13,7 +13,7 @@ import { useApp } from "@/store/app";
 import { fmt } from "@/i18n/format";
 import type { Messages } from "@/i18n/messages/en";
 import { toast } from "@/store/ui";
-import type { UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
+import { USDT_DEPOSIT_NETWORKS, type UsdtDepositNetwork } from "@/lib/usdt-deposit-display";
 
 const POLICY_PATH = "/api/deposits/policy";
 const pendingPolicy = { access: { status: "pending" } as PaymentAccess, rows: [] as CregisNetworkPolicy[] };
@@ -30,6 +30,19 @@ export function depositPolicy() {
   const scope = depositScope();
   return policyState.value?.scope === scope ? policyState.value : pendingPolicy;
 }
+export function depositNetworkState(policy: ReturnType<typeof depositPolicy>, network: UsdtDepositNetwork | null) {
+  return policy.access.status === "ready" ? policy.rows.find(row => row.network === network)?.state ?? "UNKNOWN" : "UNKNOWN";
+}
+
+export function usdtDepositClosed(policy: ReturnType<typeof depositPolicy>): boolean {
+  return USDT_DEPOSIT_NETWORKS.every(network => depositNetworkState(policy, network) === "UNAVAILABLE");
+}
+
+export function usdtDepositReadIncomplete(policy: ReturnType<typeof depositPolicy>): boolean {
+  return policy.access.status === "ready"
+    && USDT_DEPOSIT_NETWORKS.some(network => depositNetworkState(policy, network) === "UNKNOWN");
+}
+
 export const depositPolicyRetryNotBefore = () => apiClient.readCooldownUntil?.(POLICY_PATH) ?? 0;
 
 export function readDepositPolicy(recoverDenied = false): Promise<boolean> {
@@ -64,7 +77,8 @@ export function useDepositPolicyRecovery(active: () => boolean) {
   const denied = () => depositPolicy().access.status === "denied";
   const read = (recoverDenied = false) => active() ? readDepositPolicy(recoverDenied) : Promise.resolve(false);
   useAutoRecovery({
-    active, failed: () => ["transient", "limited"].includes(depositPolicy().access.status),
+    active, failed: () => ["transient", "limited"].includes(depositPolicy().access.status)
+      || usdtDepositReadIncomplete(depositPolicy()),
     retry: async () => {
       if (Date.now() < depositPolicyRetryNotBefore()) return false;
       await read();
@@ -119,7 +133,7 @@ export type AddressReply =
  */
 export async function requestDepositAddress(accountKey: string, network: UsdtDepositNetwork): Promise<AddressReply> {
   const scope = depositScope();
-  if (!scope || !protectedReadReady(accountKey) || depositPolicy().access.status !== "ready"
+  if (!scope || !protectedReadReady(accountKey) || depositNetworkState(depositPolicy(), network) !== "AVAILABLE"
     || Date.now() < depositAddressRetryNotBefore(network)) return { kind: "unknown" };
   let snapshot: CregisAddress;
   try {
@@ -136,7 +150,8 @@ export async function requestDepositAddress(accountKey: string, network: UsdtDep
     }
     return { kind: "unknown" };
   }
-  if (depositScope() !== scope || !protectedReadReady(accountKey) || depositPolicy().access.status !== "ready") return { kind: "unknown" };
+  if (depositScope() !== scope || !protectedReadReady(accountKey)
+      || depositNetworkState(depositPolicy(), network) !== "AVAILABLE") return { kind: "unknown" };
   if (snapshot.enabled && snapshot.address) {
     recordConsent(accountKey, network, "obtained");
     return { kind: "ready", address: snapshot.address, snapshot };

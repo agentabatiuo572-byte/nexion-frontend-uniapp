@@ -169,12 +169,12 @@ import NxTag from "@/components/ui/nx-tag.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import { useT } from "@/i18n/use-t";
 import { useApp } from "@/store/app";
-import { apiClient, apiRuntimeClientOrigin, apiRuntimeConfig } from "@/api/runtime";
+import { apiClient, apiRuntimeClientOrigin, apiRuntimeConfig, withdrawalApi } from "@/api/runtime";
 import { createBankWithdrawalApi } from "@/api/bank-withdrawal-api";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { formatBankDateTime } from "@/lib/bank-date";
 import { createBankBindingForm, directBankBindingAvailable, validBankRecipient } from "@/lib/bank-binding-form";
-import { bankAccountNotice } from "@/lib/bank-withdrawal-state";
+import { bankAccountNotice, bankWithdrawalClosed } from "@/lib/bank-withdrawal-state";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { navBack, navReplace, navTo } from "@/lib/route";
 import { requireAccountPhone } from "@/lib/require-account-phone";
@@ -428,10 +428,21 @@ watch([configPageActive, identity], ([active], _previous, onCleanup) => {
 }, { immediate: true });
 onBeforeUnmount(reset);
 function done() { void navReplace(props.returnTo === "/pages/me/wallet-cards" ? "/pages/me/me" : props.returnTo); }
-function goWithdraw() { navTo("/pages/me/wallet-withdraw-bank"); }
+async function goWithdraw() {
+  const owner = identity();
+  const config = state.config;
+  let closed = bankWithdrawalClosed(config);
+  if (!closed && config?.capacity?.withdrawalEnabled === false) {
+    const policy = await withdrawalApi.policy().catch(() => null);
+    closed = policy?.j1State === "DISABLED";
+  }
+  if (owner === identity() && configPageActive.value) {
+    void navTo(closed ? "/pages/me/wallet-withdraw-method" : "/pages/me/wallet-withdraw-bank");
+  }
+}
 function viewWithdrawalProgress() {
   if (withdrawalBlock.value === "inFlight") void navTo("/pages/me/wallet-withdraw-tracking");
-  else if (withdrawalBlock.value === "bankIntent") goWithdraw();
+  else if (withdrawalBlock.value === "bankIntent") void navTo("/pages/me/wallet-withdraw-bank");
 }
 </script>
 
