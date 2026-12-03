@@ -583,7 +583,8 @@ const stockLow = computed(
 );
 // Store heat figures (sold, stock left this week): exact under 100, the platform band from 100 (storeHeatFigure).
 const soldText = computed(() => storeHeatFigure(product.value?.sold ?? 0, locale.code));
-const stockText = computed(() => storeHeatFigure(product.value?.stock ?? 0, locale.code));
+// Stock uses the international K/M band in every language, Chinese included (12345 → 12K+, never 1.2W+).
+const stockText = computed(() => storeHeatFigure(product.value?.stock ?? 0, "en"));
 // Per-unit team compute points: a quiet product fact, not personal data, so the hide-stats eye does not mask it.
 const computePointsLine = computed(() => {
   const points = product.value?.computePoints;
