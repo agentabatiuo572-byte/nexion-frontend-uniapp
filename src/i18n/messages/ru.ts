@@ -445,7 +445,7 @@ export const ru: Messages = {
   },
   bankWithdrawal: {
     noMethodTitle: "Нет доступных способов вывода",
-    bankClosedNote: "Вывод на банковский счёт сейчас недоступен",
+    bankClosedNote: "Вывод в банк сейчас недоступен",
     backToMethods: "К способам вывода",
     abandonQuote: "Отменить расчёт",
     pendingBankTitle: "Незавершённый вывод на банковский счёт",

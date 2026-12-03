@@ -5568,7 +5568,7 @@ openSeaErrorPool: {
   },
   // USDT 充值新流程（选网络 → 确认框 → 充值地址页，04 §4.4）。
   topupFlow: {
-    noMethodTitle: "Hiện không có phương thức nạp tiền khả dụng",
+    noMethodTitle: "Hiện không có cách nạp tiền khả dụng",
     pendingBankTopup: "Lệnh nạp qua thẻ ngân hàng đang chờ",
     usdtTitle: "Nạp USDT",
     addrTitle: "Địa chỉ nạp",

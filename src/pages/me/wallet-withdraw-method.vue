@@ -27,7 +27,7 @@
           <NxListRow v-if="bankIntent" data-testid="withdraw-method-bank" :title="t.bankWithdrawal.pendingBankTitle" @click="openBank">
             <template #leading><NxObjectIcon kind="bank-card" /></template>
           </NxListRow>
-          <NxListRow v-if="pending" data-testid="withdraw-method-usdt" :title="t.bankWithdrawal.pendingUsdtTitle" :subtitle="pendingAmount" @click="openUsdt">
+          <NxListRow v-if="pending" data-testid="withdraw-method-usdt" :title="t.bankWithdrawal.pendingUsdtTitle" :subtitle="pendingAmount" :aria-label="`${t.bankWithdrawal.pendingUsdtTitle}, ${pendingAmount}`" @click="openUsdt">
             <template #leading><view class="orig__coin"><UsdtCoin /></view></template>
           </NxListRow>
         </view>
@@ -229,7 +229,12 @@ function openBank() {
 .none__t { margin-top: 12px; color: var(--v5-ink); font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); overflow-wrap: break-word; }
 .orig { margin-top: var(--ui-space-card-gap, 12px); overflow: hidden; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
 .orig > .nx-list-row + .nx-list-row { border-top: 1px solid var(--v5-border); }
+/* Both originals are content rows (the user's open withdrawals), so the bank row without an amount keeps the 500 title too
+   (03 §3.5 列表行标题, board C04). */
+.orig :deep(.nx-list-row__title) { font-weight: var(--ui-type-list-title-weight); }
 .orig__coin { width: 36px; height: 36px; }
+/* The leading slot is 32 on small screens (10.3): the coin fills it instead of spilling over. */
+@media (max-width: 374px) { .orig__coin { width: 32px; height: 32px; } }
 .methods-bar { position: absolute; z-index: 36; display: flex; }
 .methods-bar__btn { display: flex; flex: 1 1 0; }
 .method[aria-disabled="true"]:active { transform: none; }
