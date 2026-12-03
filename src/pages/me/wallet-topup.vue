@@ -26,9 +26,25 @@
       <DepositBankPane v-if="bankMode" ref="bankPane" :visible="topupVisible" :original-intent-no="originalIntentNo" v-bind="bankCashierProps"
         @hosted-open="rememberHostedIntent" @clear-hosted-return="clearHostedIntent" />
       <view v-else class="topup-home">
+        <!-- Every channel confirmed closed (boards A03, A03b, A03c): the choice becomes one in-card empty state (03 §3.4 空数据),
+             recent deposits stay. A bank create whose result is unknown keeps its own row into the bank pane's original-key
+             check (A03c). Support is the bottom action, or an in-card link while 返回继续支付 holds the bottom (A03b). -->
+        <template v-if="noChannel">
+          <view class="topup-none" role="status">
+            <view class="topup-none__ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="m5.7 5.7 12.6 12.6" /></svg></view>
+            <text class="topup-none__t">{{ t.topupFlow.noMethodTitle }}</text>
+            <NxButton v-if="supportInCard" class="topup-none__link" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupportAction" @click="openSupport" />
+          </view>
+          <view v-if="bankRecoveryOnly" class="topup-orig">
+            <NxListRow :title="t.topupFlow.pendingBankTopup" :subtitle="bankCreateAmount" @click="openBank">
+              <template #leading><NxObjectIcon kind="bank-card" /></template>
+            </NxListRow>
+          </view>
+        </template>
+        <template v-else>
         <text class="topup-sec">{{ t.wallet.chooseMethod }}</text>
         <!-- Whole-card entries (04 §4.4: a tap goes straight to the next step, nothing is preselected). -->
-        <view class="topup-chan" :class="{ 'topup-chan--one': bankHidden }">
+        <view class="topup-chan" :class="{ 'topup-chan--one': bankHidden || usdtClosed }">
           <view v-if="!bankHidden" class="topup-chan__c" role="link" tabindex="0" @click="selectBank" @keydown.enter.prevent="selectBank">
             <view class="topup-chan__ic"><NxObjectIcon kind="bank-card" /></view>
             <view class="topup-chan__body">
@@ -45,14 +61,17 @@
               <text class="topup-chan__d">{{ t.topupFlow.usdtDesc }}</text>
               <!-- A refused policy read (R4) is not "暂未开放": the result in the tag's place; the card no longer opens anything. -->
               <text v-if="usdtDeniedText" id="topup-usdt-denied" class="topup-chan__why" role="status">{{ usdtDeniedText }}</text>
+              <!-- Policy read in flight (A04): two still tag-sized placeholders; a failed read shows no tag and recovers on its own (A05). -->
+              <view v-else-if="topupChannels.read === 'loading' && remoteApiEnabled" class="topup-chan__tags" aria-hidden="true"><view class="topup-chan__tag-sk" /><view class="topup-chan__tag-sk" /></view>
               <view v-else class="topup-chan__tags"><NxTag v-for="network in usdtTags" :key="network" :label="network" /></view>
             </view>
             <svg v-if="!usdtDeniedText" class="topup-chan__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
           </view>
         </view>
+        </template>
         <TopupRecentDeposits />
       </view>
-      <view :style="{ height: orderFunded || trialFunded || purchaseFunded || bankAction ? (bankAction?.note ? '144px' : '120px') : '40px' }" />
+      <view :style="{ height: orderFunded || trialFunded || purchaseFunded || bankAction || supportBar ? (bankAction?.note ? '144px' : '120px') : '40px' }" />
       </template>
     </view>
     <!-- The page's main action sits in the thumb zone (DS-30): back to the order once it is covered, otherwise the bank pane's create action. -->
@@ -76,6 +95,8 @@
           </view>
         </NxButton>
       </view>
+      <!-- No channel left (A03, A03c): support is the way forward (04 §4.4), a single floating primary (04.0). -->
+      <view v-else-if="supportBar" class="topup-sticky nx-glass-bar"><NxButton class="topup-sticky__btn" variant="primary" :label="t.help.contactSupportAction" @click="openSupport" /></view>
       <!-- #ifdef APP-PLUS -->
       <BankCashier v-if="bankCashierOpen" :copy="payCopy" :status-bar="cashierStatusBar" :time-left="bankPane?.cashierTimeLeft ?? null"
         :can-save-cashier-image="bankCashierLoaded" :saving-qr="savingQr"
@@ -102,6 +123,7 @@ import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import NxObjectIcon from "@/components/ui/nx-object-icon.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
+import NxListRow from "@/components/ui/nx-list-row.vue";
 import UsdtCoin from "@/components/ui/usdt-coin.vue";
 import TopupRecentDeposits from "@/components/me/topup-recent-deposits.vue";
 import TopupOrderBanner from "@/components/me/topup-order-banner.vue";
@@ -112,6 +134,8 @@ import { useT } from "@/i18n/use-t";
 import { geoPolicyErrorKind, geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { remoteApiEnabled } from "@/api/runtime";
 import { useDeposits } from "@/store/deposits";
+import { useFx } from "@/store/fx";
+import { formatTruncatedAmount } from "@/lib/amount-display";
 import { useBankChannelHidden } from "@/composables/use-bank-channel";
 import { takePendingTopupChannel, takeTopupEntry, topupContextQuery, withTopupContext } from "@/lib/topup-context";
 import { depositNetworkState, readAddressConsent, readDepositPolicy, useDepositPolicyRecovery, usdtDepositClosed, usdtDepositReadIncomplete } from "@/lib/usdt-address-access";
@@ -425,6 +449,17 @@ const topupChannels = computed(() => ({
     : depositPolicy.value.access.status !== "ready" || usdtDepositReadIncomplete(depositPolicy.value) ? "failed" : "ready",
 }));
 defineExpose({ topupChannels });
+// Display only: a bank create with an unknown result keeps the bank channel out of allClosed; when the bank channel itself is
+// confirmed closed for new top-ups (same facts as bankHidden) and USDT is closed, the home shows the empty state with that
+// create's own row instead of a bank card that would offer a new top-up (A03c).
+const fx = useFx();
+const bankRecoveryOnly = computed(() => usdtClosed.value && bankCreateRecovery.value && bankOrdersRead.value && !bankOrderInProgress.value
+  && (remoteApiEnabled ? fx.configReady && !fx.vietQrEnabled : !dep.bankRailAvailable));
+const noChannel = computed(() => topupChannels.value.allClosed || bankRecoveryOnly.value);
+const bankCreateAmount = computed(() => dep.remoteBankCreateAmount === undefined ? undefined : `${formatTruncatedAmount(dep.remoteBankCreateAmount)}\u00A0USDT`);
+// 返回继续支付 keeps the bottom once the purchase is covered; support then moves into the empty card as a text link (A03b).
+const supportInCard = computed(() => noChannel.value && (orderFunded.value || trialFunded.value || purchaseFunded.value));
+const supportBar = computed(() => noChannel.value && !bankMode.value && !supportInCard.value);
 const usdtDeniedText = computed(() => {
   const access = depositPolicy.value.access;
   if (access.status !== "denied") return "";
@@ -472,6 +507,15 @@ watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
 .topup-chan__d { margin-top: 4px; color: var(--v5-ink-3); font: 400 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .topup-chan__why { display: block; margin-top: auto; padding-top: 12px; color: var(--v5-ink); font: 500 var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .topup-chan__tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 12px; }
+/* Still placeholder with NxTag's size while the policy is read (03 §3.4 初始加载：保持原结构尺寸). */
+.topup-chan__tag-sk { width: 56px; height: 24px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
+/* In-card empty state (board A03, approved 04d card state): neutral 44px mark, card title, optional text link (03 §3.9). */
+.topup-none { display: flex; flex-direction: column; align-items: center; padding: 28px 20px 24px; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); text-align: center; }
+.topup-none__ic { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--v5-ink-2); background: color-mix(in srgb, var(--v5-ink-3) 16%, transparent); }
+.topup-none__t { margin-top: 12px; color: var(--v5-ink); font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); overflow-wrap: break-word; }
+.topup-none__link { margin-top: 16px; }
+/* Original-request row (A03c): a list row into the bank pane, not a channel card (03 §3.5 列表行). */
+.topup-orig { margin-top: var(--ui-space-card-gap, 12px); overflow: hidden; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
 .topup-chan__chev, .topup-chan__c > .nx-native-svg { position: absolute; top: 16px; right: 14px; color: var(--v5-ink-4); }
 /* One channel left (bank hidden): a full-width horizontal strip (04.0 只有 1 项用整宽横条), › centred on the right. */
 .topup-chan--one { grid-template-columns: minmax(0, 1fr); }

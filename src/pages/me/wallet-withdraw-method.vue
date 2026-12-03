@@ -11,8 +11,28 @@
       :cta-note="cooling && !configDenied ? t.ui.refreshFailed : undefined" :cta-busy="checking" @cta="load">
       <NxButton v-if="configDenied" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" />
     </EmptyState>
+    <!-- Both methods confirmed closed and nothing of the user's own is open (C03): one page-centre empty result (03 §3.4,
+         10.1 缺省页标题), support at the bottom. -->
+    <EmptyState v-else-if="noMethods" kind="empty-list" page role="status" :title="t.bankWithdrawal.noMethodTitle" />
     <view v-else class="withdraw-methods">
-      <text class="intro">{{ t.bankWithdrawal.chooseMethodHint }}</text>
+      <!-- Both closed with an open original (C04): the empty state, then one row per original into its own page; these are
+           the user's open withdrawals, not new methods (03 §3.5 列表行). The bank row stands for the bank page's one recovery
+           entry (quote, in flight or several), so it carries no amount. -->
+      <template v-if="originalsOnly">
+        <view class="none" role="status">
+          <view class="none__ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="m5.7 5.7 12.6 12.6" /></svg></view>
+          <text class="none__t">{{ t.bankWithdrawal.noMethodTitle }}</text>
+        </view>
+        <view class="orig">
+          <NxListRow v-if="bankIntent" data-testid="withdraw-method-bank" :title="t.bankWithdrawal.pendingBankTitle" @click="openBank">
+            <template #leading><NxObjectIcon kind="bank-card" /></template>
+          </NxListRow>
+          <NxListRow v-if="pending" data-testid="withdraw-method-usdt" :title="t.bankWithdrawal.pendingUsdtTitle" :subtitle="pendingAmount" @click="openUsdt">
+            <template #leading><view class="orig__coin"><UsdtCoin /></view></template>
+          </NxListRow>
+        </view>
+      </template>
+      <template v-else>
       <view v-if="showUsdt" class="method" role="button" tabindex="0" data-testid="withdraw-method-usdt" :aria-disabled="!canOpenUsdt" @click="openUsdt" @keydown.enter.prevent="openUsdt" @keydown.space.prevent="openUsdt">
         <view class="method-top">
           <view class="method-icon method-icon--usdt" aria-hidden="true"><view class="method-coin"><UsdtCoin /></view></view>
@@ -27,9 +47,14 @@
           <svg v-if="canOpenBank" class="method-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
         </view>
       </view>
+      </template>
       <!-- Use a view: uni-app wraps text in a span that escapes the existing clip pattern. -->
       <view class="method-sr-only" role="status" aria-live="polite" aria-atomic="true">{{ bankNote }}</view>
     </view>
+    <!-- No method left (C03, C04): support is the way forward for a new withdrawal, a single floating primary (04.0, 04.4). -->
+    <template #pageFixed>
+      <view v-if="noMethods || originalsOnly" class="methods-bar nx-glass-bar"><NxButton class="methods-bar__btn" variant="primary" :label="t.help.contactSupportAction" @click="navTo('/pages/me/support')" /></view>
+    </template>
   </AppChassis>
 </template>
 
@@ -45,6 +70,8 @@ import SubPageHeader from "@/components/sub-page-header.vue";
 import NxObjectIcon from "@/components/ui/nx-object-icon.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import EmptyState from "@/components/empty-state.vue";
+import NxListRow from "@/components/ui/nx-list-row.vue";
+import { formatTruncatedAmount } from "@/lib/amount-display";
 import { useT } from "@/i18n/use-t";
 import { useApp } from "@/store/app";
 import { readWithdrawAttempt } from "@/lib/withdraw-attempt";
@@ -71,12 +98,17 @@ const showBank = computed(() => bankIntent.value || !recoveryKnown.value || !ban
 // CHAN-UI: Use allClosed for the approved no-methods result and keep the existing original-intent entries.
 const allClosed = computed(() => bankClosed.value && usdtClosed.value);
 defineExpose({ allClosed });
+// Display only: J1 can close both while the bank config is unread, so the empty results wait for the config to say whether a
+// bank original is open; until then the cards keep their reading state.
+const noMethods = computed(() => allClosed.value && recoveryKnown.value && !bankIntent.value && !pending.value);
+const originalsOnly = computed(() => allClosed.value && recoveryKnown.value && (bankIntent.value || !!pending.value));
+const pendingAmount = computed(() => pending.value ? `${formatTruncatedAmount(pending.value.amount)}\u00A0USDT` : undefined);
 const canOpenUsdt = computed(() => showUsdt.value
   && (!!pending.value || (!checking.value && recoveryKnown.value && !bankIntent.value)));
 const usdtNote = computed(() => pending.value ? t.value.bankWithdrawal.resumeUsdt
   : checking.value ? t.value.bankWithdrawal.loading
   : policyDenied.value ? t.value.rewards.readDenied
-  : policyFailed.value || usdtWithdrawalReadIncomplete(policy.value) ? t.value.walletV3.withdrawReadRetrying
+  // Unread is not closed (C01): the card stays openable and the network page reads again, so no read-failure note (03 §3.5.2).
   : t.value.bankWithdrawal.usdtMethodHint);
 const bankNote = computed(() => checking.value ? t.value.bankWithdrawal.loading
   : configDenied.value ? t.value.rewards.readDenied : !recoveryKnown.value ? t.value.walletV3.withdrawReadRetrying
@@ -158,7 +190,7 @@ watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environme
 onShow(async () => {
   visible = true;
   await load();
-  if (visible) restoreReturnFocus(".withdraw-methods .method:not([aria-disabled='true'])");
+  if (visible) restoreReturnFocus(".withdraw-methods :is(.method, .nx-list-row):not([aria-disabled='true'])");
 });
 onHide(() => { visible = false; revision++; checking.value = false; });
 watch(foregroundReadAllowed, (allowed, previous) => { if (visible && allowed && !previous && (readFailed.value || policyFailed.value)) void load(); });
@@ -178,7 +210,6 @@ function openBank() {
 <style scoped>
 .withdraw-methods { padding: 0 16px 32px; color: var(--v5-ink); }
 .method-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-.intro { display: block; margin: -1px 4px 12px; color: var(--v5-ink-3); font: 400 13px/20px var(--font-v5); }
 .method { position: relative; display: block; margin-bottom: 12px; padding: 16px; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); cursor: pointer; }
 .method-top { display: flex; align-items: center; gap: 14px; }
 .method-icon { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: var(--v5-radius-m); }
@@ -192,6 +223,15 @@ function openBank() {
 .method-chev { flex: none; color: var(--v5-ink-4); }
 .reload { display: inline-flex; align-items: center; min-height: 44px; margin-left: 4px; color: var(--v5-brand); font: 500 13px/18px var(--font-v5); cursor: pointer; }
 .method[aria-disabled="true"] { opacity: .5; cursor: default; }
+/* In-card empty state (C04, approved 04d card state) and the originals' list card under it. */
+.none { display: flex; flex-direction: column; align-items: center; padding: 28px 20px 24px; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); text-align: center; }
+.none__ic { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--v5-ink-2); background: color-mix(in srgb, var(--v5-ink-3) 16%, transparent); }
+.none__t { margin-top: 12px; color: var(--v5-ink); font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); overflow-wrap: break-word; }
+.orig { margin-top: var(--ui-space-card-gap, 12px); overflow: hidden; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
+.orig > .nx-list-row + .nx-list-row { border-top: 1px solid var(--v5-border); }
+.orig__coin { width: 36px; height: 36px; }
+.methods-bar { position: absolute; z-index: 36; display: flex; }
+.methods-bar__btn { display: flex; flex: 1 1 0; }
 .method[aria-disabled="true"]:active { transform: none; }
 .method:focus-visible, .reload:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
 </style>

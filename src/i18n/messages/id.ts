@@ -444,6 +444,12 @@ export const id: Messages = {
     otpRequired: "Selesaikan verifikasi SMS terlebih dahulu.",
   },
   bankWithdrawal: {
+    noMethodTitle: "Belum ada metode penarikan yang tersedia",
+    bankClosedNote: "Penarikan bank sedang tidak tersedia",
+    backToMethods: "Kembali ke metode penarikan",
+    abandonQuote: "Batalkan penawaran",
+    pendingBankTitle: "Penarikan bank yang tertunda",
+    pendingUsdtTitle: "Penarikan USDT yang tertunda",
     recipientTitle: "Rekening penerima",
     recipientSubtitle: "Rekening bank · VND",
     continueWithdrawal: "Lanjutkan penarikan",
@@ -455,6 +461,7 @@ export const id: Messages = {
     amountTitle: "Jumlah penarikan",
     amountHint: "Masukkan total USDT yang dipotong, termasuk biaya penukaran.",
     totalDebit: "Total dipotong",
+    totalDebitUsdt: "Total dipotong (USDT)",
     all: "Semua",
     rangeLabel: "Per transaksi: {min}–{max}\u00A0USDT",
     rangeUnknown: "Per transaksi:\u00A0—",
@@ -463,7 +470,7 @@ export const id: Messages = {
     dailyExhausted: "Jatah penarikan harian habis. Tersedia lagi pada: {time}",
     capacityUnavailable: "Batas penarikan gagal dimuat. Mencoba lagi otomatis.",
     bankRoutingUnverified: "Penarikan bank sedang tidak tersedia. Penarikan yang sudah dikirim tetap bisa dicek.",
-    feeIncluded: "Biaya penukaran sudah termasuk dalam total dipotong.",
+    feeIncluded: "Biaya penukaran sudah termasuk dalam jumlah penarikan.",
     feeNote: "Biaya penukaran dipungut mitra pembayaran bank dan sudah termasuk dalam jumlah penarikan: {rate}%, minimum {min}, maksimum {max}\u00A0USDT.",
     rules: {
       title: "Ketentuan penarikan",
@@ -505,7 +512,6 @@ export const id: Messages = {
       refunded: "Detailnya dapat dilihat di Riwayat.",
     },
     chooseMethod: "Pilih metode penarikan",
-    chooseMethodHint: "Pilih tujuan penarikan Anda.",
     usdtMethodHint: "Kirim USDT ke dompet Anda",
     bankMethod: "Rekening bank",
     bankMethodHint: "Terima VND di rekening bank Vietnam Anda",
@@ -3429,6 +3435,7 @@ export const id: Messages = {
     deleteAccountUnknownReason: "Penghapusan akun belum selesai. Silakan hubungi dukungan untuk informasi dan peninjauan ulang.",
   },
   help: {
+    contactSupportAction: "Hubungi CS",
     loadMore: "Muat FAQ lainnya",
     loadingMore: "Memuat…",
     faqLanguageFallback: "FAQ ini ditampilkan dalam bahasa default yang diterbitkan karena terjemahannya belum tersedia.",
@@ -5879,6 +5886,8 @@ export const id: Messages = {
   },
   // USDT 充值新流程（选网络 → 确认框 → 充值地址页，04 §4.4）。
   topupFlow: {
+    noMethodTitle: "Belum ada metode top up yang tersedia",
+    pendingBankTopup: "Top up kartu bank yang tertunda",
     usdtTitle: "Top up USDT",
     addrTitle: "Alamat top up",
     netTitle: "Pilih jaringan",

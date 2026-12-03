@@ -9,7 +9,9 @@
 <template>
   <view class="dep-row" :class="{ 'dep-row--foot': isDust }" :role="clickable ? 'button' : undefined" :tabindex="clickable ? 0 : undefined" v-on="rowOn">
     <NxIconTile :tone="record.status === 'credited' ? 'teal' : 'muted'" size="m">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7" /></svg>
+      <!-- Still confirming: the grey tile keeps a clock, not the done arrow, so it does not read as failed (design-rules). -->
+      <NxIcon v-if="isInFlight" name="clock" :size="20" />
+      <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7" /></svg>
     </NxIconTile>
     <view class="dep-row__main">
       <text class="dep-row__title">{{ title }}</text>
@@ -29,6 +31,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
+import NxIcon from "@/components/ui/nx-icon.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import { useT } from "@/i18n/use-t";

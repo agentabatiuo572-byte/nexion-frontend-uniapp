@@ -444,6 +444,12 @@ export const ru: Messages = {
     otpRequired: "Сначала пройдите проверку по SMS.",
   },
   bankWithdrawal: {
+    noMethodTitle: "Нет доступных способов вывода",
+    bankClosedNote: "Вывод на банковский счёт сейчас недоступен",
+    backToMethods: "К способам вывода",
+    abandonQuote: "Отменить расчёт",
+    pendingBankTitle: "Незавершённый вывод на банковский счёт",
+    pendingUsdtTitle: "Незавершённый вывод USDT",
     recipientTitle: "Счёт получателя",
     recipientSubtitle: "Банковский счёт · VND",
     continueWithdrawal: "Продолжить вывод",
@@ -455,6 +461,7 @@ export const ru: Messages = {
     amountTitle: "Сумма вывода",
     amountHint: "Введите общую сумму USDT к списанию, включая комиссию за обмен.",
     totalDebit: "Всего к списанию",
+    totalDebitUsdt: "Всего к списанию (USDT)",
     all: "Всё",
     rangeLabel: "За раз: {min}–{max}\u00A0USDT",
     rangeUnknown: "За раз:\u00A0—",
@@ -463,7 +470,7 @@ export const ru: Messages = {
     dailyExhausted: "Дневной лимит выводов исчерпан. Снова доступно: {time}",
     capacityUnavailable: "Не удалось загрузить лимиты вывода. Повторяем автоматически.",
     bankRoutingUnverified: "Вывод на банковский счёт сейчас недоступен. Отправленные заявки можно проверить.",
-    feeIncluded: "Комиссия за обмен уже входит в общую сумму списания.",
+    feeIncluded: "Комиссия за обмен уже входит в сумму вывода.",
     feeNote: "Комиссию за обмен берёт банк‑партнёр по выплатам, она уже входит в сумму вывода: {rate}%, минимум {min}, максимум {max}\u00A0USDT.",
     rules: {
       title: "Правила вывода",
@@ -505,7 +512,6 @@ export const ru: Messages = {
       refunded: "Подробности — в разделе «Операции».",
     },
     chooseMethod: "Выберите способ вывода",
-    chooseMethodHint: "Выберите, куда вывести средства.",
     usdtMethodHint: "USDT на адрес кошелька",
     bankMethod: "Банковский счёт",
     bankMethodHint: "VND на банковский счёт во Вьетнаме",
@@ -3429,6 +3435,7 @@ export const ru: Messages = {
     deleteAccountUnknownReason: "Аккаунт не удалён. Обратитесь в поддержку за подробностями и для повторного рассмотрения.",
   },
   help: {
+    contactSupportAction: "Написать в поддержку",
     loadMore: "Ещё вопросы",
     loadingMore: "Загрузка…",
     faqLanguageFallback: "Этот ответ показан на языке по умолчанию, потому что перевод пока недоступен.",
@@ -5879,6 +5886,8 @@ export const ru: Messages = {
   },
   // USDT 充值新流程（选网络 → 确认框 → 充值地址页，04 §4.4）。
   topupFlow: {
+    noMethodTitle: "Нет доступных способов пополнения",
+    pendingBankTopup: "Незавершённое пополнение картой",
     usdtTitle: "Пополнение USDT",
     addrTitle: "Адрес пополнения",
     netTitle: "Выберите сеть",

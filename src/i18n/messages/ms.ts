@@ -444,6 +444,12 @@ export const ms: Messages = {
     otpRequired: "Selesaikan pengesahan SMS dahulu.",
   },
   bankWithdrawal: {
+    noMethodTitle: "Tiada kaedah pengeluaran tersedia",
+    bankClosedNote: "Pengeluaran bank tidak tersedia buat masa ini",
+    backToMethods: "Kembali ke kaedah pengeluaran",
+    abandonQuote: "Batal sebut harga",
+    pendingBankTitle: "Pengeluaran bank yang tertunda",
+    pendingUsdtTitle: "Pengeluaran USDT yang tertunda",
     recipientTitle: "Akaun penerima",
     recipientSubtitle: "Akaun bank · VND",
     continueWithdrawal: "Teruskan pengeluaran",
@@ -455,6 +461,7 @@ export const ms: Messages = {
     amountTitle: "Jumlah pengeluaran",
     amountHint: "Masukkan jumlah USDT untuk ditolak, termasuk caj pertukaran.",
     totalDebit: "Jumlah ditolak",
+    totalDebitUsdt: "Jumlah ditolak (USDT)",
     all: "Semua",
     rangeLabel: "Setiap transaksi: {min}–{max}\u00A0USDT",
     rangeUnknown: "Setiap transaksi:\u00A0—",
@@ -463,7 +470,7 @@ export const ms: Messages = {
     dailyExhausted: "Had pengeluaran harian dicapai. Tersedia semula pada: {time}",
     capacityUnavailable: "Had pengeluaran tidak dapat dimuatkan. Mencuba semula secara automatik.",
     bankRoutingUnverified: "Pengeluaran bank tidak tersedia buat masa ini. Anda masih boleh menyemak pengeluaran yang telah dihantar.",
-    feeIncluded: "Caj pertukaran sudah termasuk dalam jumlah ditolak.",
+    feeIncluded: "Caj pertukaran sudah termasuk dalam jumlah pengeluaran.",
     feeNote: "Caj pertukaran dikenakan oleh rakan pembayaran bank dan sudah termasuk dalam jumlah pengeluaran: {rate}%, minimum {min}, maksimum {max}\u00A0USDT.",
     rules: {
       title: "Peraturan pengeluaran",
@@ -505,7 +512,6 @@ export const ms: Messages = {
       refunded: "Butirannya boleh dilihat dalam Transaksi.",
     },
     chooseMethod: "Pilih kaedah pengeluaran",
-    chooseMethodHint: "Pilih tempat untuk menerima pengeluaran anda.",
     usdtMethodHint: "Hantar USDT ke alamat dompet",
     bankMethod: "Akaun bank",
     bankMethodHint: "Terima VND dalam akaun bank Vietnam anda",
@@ -3429,6 +3435,7 @@ export const ms: Messages = {
     deleteAccountUnknownReason: "Pemadaman akaun belum selesai. Sila hubungi sokongan untuk maklumat lanjut dan semakan semula.",
   },
   help: {
+    contactSupportAction: "Hubungi bantuan",
     loadMore: "Muat lagi soalan lazim",
     loadingMore: "Memuatkan…",
     faqLanguageFallback: "Soalan lazim ini dipaparkan dalam bahasa lalai kerana terjemahan ini belum tersedia.",
@@ -5879,6 +5886,8 @@ export const ms: Messages = {
   },
   // USDT 充值新流程（选网络 → 确认框 → 充值地址页，04 §4.4）。
   topupFlow: {
+    noMethodTitle: "Tiada kaedah tambah nilai tersedia",
+    pendingBankTopup: "Tambah nilai kad bank yang tertunda",
     usdtTitle: "Deposit USDT",
     addrTitle: "Alamat deposit",
     netTitle: "Pilih rangkaian",
