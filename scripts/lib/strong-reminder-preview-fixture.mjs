@@ -15,11 +15,6 @@ export const strongReminderScenes = [
 
 export const reminderAuthor = { id: 1, name: '林悦' };
 const reboundAdvisor = { id: 2, name: '周宁' };
-export function strongReminderAdvisor(state) {
-  if (state.strongReminderState === 'rebound') return reboundAdvisor;
-  if (state.strongReminderState === 'opened-clear' || state.strongReminderState === 'opened-next') return reminderAuthor;
-  return null;
-}
 
 const avatar = { assetId: '5b0f3c2e-8d4a-4c71-9e26-0a7d3f19b4c8', version: 1 };
 const samples = {
@@ -31,6 +26,12 @@ const samples = {
   'opened-clear': { content: '您的设备资料已整理好，可以在会话中查看。' },
   'opened-next': { content: '我在核对您的设备资料，稍后会补发结果。' },
 };
+
+export function strongReminderAdvisor(state) {
+  const scene = state.strongReminderState;
+  if (scene === 'rebound') return reboundAdvisor;
+  return Object.hasOwn(samples, scene) ? reminderAuthor : null;
+}
 
 function latestReminder(state) {
   let latest = null;

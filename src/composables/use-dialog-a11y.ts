@@ -254,13 +254,14 @@ let currentPosition: unknown;
 const positionOf = (state: unknown): unknown => (state as { position?: unknown } | null)?.position;
 // How many layer entries the current entry sits above its page entry (0 on the page entry), to know how far a jump went.
 let currentDepth = 0;
-// Pops this guard caused itself, each with the layer entry it expected to start from ("any" for a correcting step).
-const ignoredPops: (number | "any")[] = [];
+// Pops this guard caused itself. A release can step over several closed layers before reaching the page.
+const ignoredPops: ({ from: number; release?: number } | "any")[] = [];
 // Depth of the entry the user left before this guard began stepping forward over gone layer entries (see the forward
 // step in the popstate listener); null when no such run is under way.
 let forwardFrom: number | null = null;
-// Router state (current, position) of page entries replaced away from under a layer entry.
-const stalePageEntries: { current: unknown; position: unknown }[] = [];
+// Uni can reuse the same route and router position after reLaunch. Keep the page id with the stale entry.
+type RouterPageEntry = { current?: unknown; position?: unknown; __id__?: unknown };
+const stalePageEntries: RouterPageEntry[] = [];
 let appBackAt = 0;
 let browserBackGuarded = false;
 const pageBackHandlers = new Set<() => (() => void) | undefined>();
@@ -298,7 +299,7 @@ function releaseLayerEntry(layer: Layer): void {
       settleLayerClose(entry.id, false);
       return;
     }
-    ignoredPops.push(entry.id);
+    ignoredPops.push({ from: entry.id, release: entry.id });
     history.back();
   }, 0);
 }
@@ -322,13 +323,13 @@ export function installBrowserBackGuard(): void {
     currentDepth = depthOf(state);
   };
   history.replaceState = (state, title, url) => {
-    const before = history.state as { __nxLayer?: unknown; current?: unknown; position?: unknown } | null;
+    const before = history.state as RouterPageEntry | null;
     let next = state;
     // The router replaced the page while a layer entry was current (a tab switch or reset started from inside a layer).
     // The new page's entry is not a layer entry; the page entry and layer entries left below it belong to a page that is
     // gone, and are stepped over on the way back.
     if (markerOf(before) !== null && state && typeof state === "object" && (state as { current?: unknown }).current !== before?.current) {
-      stalePageEntries.push({ current: before?.current, position: before?.position });
+      stalePageEntries.push({ current: before?.current, position: before?.position, __id__: before?.__id__ });
       const { __nxLayer: _layer, __nxDepth: _depth, __nxNext: _next, ...rest } = state as Record<string, unknown>;
       next = rest;
     }
@@ -345,6 +346,7 @@ export function installBrowserBackGuard(): void {
     currentPosition = landedPosition;
     currentDepth = landedDepth;
     entrySeq = Math.max(entrySeq, landed ?? 0);
+    const gone = (marker: number) => !layerEntries.some((entry) => entry.id === marker);
     if (restoredPageBack) {
       const answer = restoredPageBack;
       restoredPageBack = undefined;
@@ -352,13 +354,26 @@ export function installBrowserBackGuard(): void {
       answer();
       return;
     }
-    if (ignoredPops.length) {
-      const expected = ignoredPops.shift();
+    const expected = ignoredPops.shift();
+    if (expected) {
       ev.stopImmediatePropagation();
       // A navigation pushed its entry between the step back and the browser carrying it out, so the step went back over
       // that navigation instead of over the layer entry: go forward to it again, unseen by the router.
-      if (expected !== "any" && from !== expected) { ignoredPops.push("any"); history.forward(); }
-      if (typeof expected === "number") settleLayerClose(expected, from === expected && landed === null && landedPosition === fromPosition);
+      if (expected === "any") return;
+      if (from !== expected.from) {
+        ignoredPops.push("any");
+        history.forward();
+      }
+      if (expected.release !== undefined) {
+        const samePage = from === expected.from && landedPosition === fromPosition && landedDepth < fromDepth;
+        // A lower layer released while another was on top has no live dialog left to close.
+        if (samePage && landed !== null && gone(landed)) {
+          ignoredPops.push({ from: landed, release: expected.release });
+          history.back();
+        } else {
+          settleLayerClose(expected.release, samePage && landed === null);
+        }
+      }
       return;
     }
     // A direct address-bar hash change creates an entry without router state.
@@ -367,13 +382,13 @@ export function installBrowserBackGuard(): void {
       forwardFrom = null;
       return;
     }
-    const landedState = ev.state as { current?: unknown; position?: unknown } | null;
-    if (landedState && stalePageEntries.some((entry) => entry.current === landedState.current && entry.position === landedState.position)) {
+    const landedState = ev.state as RouterPageEntry | null;
+    if (landedState && stalePageEntries.some((entry) => entry.current === landedState.current
+      && entry.position === landedState.position && entry.__id__ === landedState.__id__)) {
       ev.stopImmediatePropagation();
       history.back();
       return;
     }
-    const gone = (marker: number | null) => marker !== null && !layerEntries.some((entry) => entry.id === marker);
     const crossPage = typeof landedPosition === "number" && typeof fromPosition === "number" && landedPosition !== fromPosition;
     // A forward step on the same page onto a layer entry whose layer is gone (it was closed by back or by code, and the
     // browser kept the entry as a forward entry): there is nothing to reopen. Unseen by the router, keep going forward to
@@ -381,15 +396,15 @@ export function installBrowserBackGuard(): void {
     // route stays and the next back does one thing. On the same page a forward step lands on a layer entry above the one
     // left (a page entry sits below its layer entries). A step to another page's entry (the history menu,
     // history.go(2)) is the router's, whatever entry it lands on.
-    if (gone(landed) && !crossPage && (from === null || landed! > from)) {
+    if (landed !== null && gone(landed) && !crossPage && (from === null || landed > from)) {
       ev.stopImmediatePropagation();
       // A jump (history.go(2)) can cross several gone entries at once: measure by depth, not by the number of pops.
-      if (forwardFrom === null || !gone(from)) forwardFrom = fromDepth;
+      if (forwardFrom === null || from === null || !gone(from)) forwardFrom = fromDepth;
       // Without the Navigation API (older iOS WebKit) the entry's own state says whether anything follows it.
       const navigation = (window as { navigation?: { canGoForward: boolean } }).navigation;
       if (navigation ? navigation.canGoForward : hasNextOf(ev.state)) { history.forward(); return; }
       // Nothing real after them: back over every gone entry crossed, to the entry the user left.
-      ignoredPops.push(landed!);
+      ignoredPops.push({ from: landed });
       history.go(forwardFrom - landedDepth);
       forwardFrom = null;
       return;

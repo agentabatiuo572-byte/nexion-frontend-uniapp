@@ -34,6 +34,7 @@ const barOnlyRoutes = new Set([
   "pages/store/checkout",
   "pages/me/wallet-topup", "pages/me/usdt-topup", "pages/me/usdt-address",
   "pages/me/wallet-withdraw", "pages/me/wallet-withdraw-bank", "pages/me/wallet-withdraw-method", "pages/me/wallet-withdraw-network",
+  "pages/me/wallet-withdraw-tracking",
   "pages/me/payment-password", "pages/me/wallet-cards", "pages/me/wallet-cards-new", "pages/me/wallet-address-rebind",
 ]);
 
@@ -91,19 +92,22 @@ export const useStrongReminder = defineStore("strongReminder", () => {
     const current = () => epoch === accountEpoch && hasAccount() && !gateActive.value
       && origin === visibleModalHost.value && origin.route.value === route;
     const attempt: OpenAttempt = { key: String(++nextOpenKey), messageId, pushed: null };
+    const fromDialog = surface.value === "dialog";
     const beginOpen = () => {
       opening.value = true;
-      // Failed or cancelled attempts keep the same reminder available as a bar.
-      collapsed.value.add(messageId);
+      if (fromDialog) collapsed.value.add(messageId);
     };
-    const dialogExit = surface.value === "dialog" ? closeDialogBeforePagePush(beginOpen) : null;
+    const dialogExit = fromDialog ? closeDialogBeforePagePush(beginOpen) : null;
     if (!dialogExit) beginOpen();
     try {
       const [destination, pageHistoryReady] = await Promise.all([advisorChatRoute(useConversations(), true), dialogExit]);
       if (!destination || pageHistoryReady === false || !current() || otherVisibleModalOccupied.value) return;
       chatArrival = attempt;
       attempt.pushed = Promise.resolve().then(() => navPushFromReminder(`${destination}&strongReminderOpen=${attempt.key}`, current));
-      if (!await attempt.pushed && chatArrival === attempt) chatArrival = null;
+      if (await attempt.pushed) {
+        // A temporary bar keeps its previous collapse state until the page push succeeds.
+        if (!fromDialog && epoch === accountEpoch) collapsed.value.add(messageId);
+      } else if (chatArrival === attempt) chatArrival = null;
     } finally {
       if (epoch === accountEpoch) opening.value = false;
     }

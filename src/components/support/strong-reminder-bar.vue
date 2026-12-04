@@ -148,7 +148,7 @@ const ariaLabel = computed(() => {
 });
 
 function openConversation() {
-  if (!leaving.value) store.openConversation();
+  if (!leaving.value && !swapping.value) store.openConversation();
 }
 function onKey(event: KeyboardEvent) {
   if (!event.repeat) openConversation();
