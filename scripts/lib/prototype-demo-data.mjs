@@ -2172,7 +2172,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   if(pathname==='/api/app/wallet/bills'||pathname==='/api/app/wallet/bills/summary') {
     const accountId=previewAccountId(state,request.headers?.()??{});
     if(!accountId)throw Object.assign(new Error('AUTH_REQUIRED'),{status:401});
-    const bills=accountId===demoPurchasingAccountId(state)?walletBills(state.walletGiftHoldState):[];
+    const bills=accountId===demoPurchasingAccountId(state)?walletBills(state.walletGiftHoldState).filter(row=>row.holdState!=='RELEASED'):[];
     return pathname.endsWith('/summary')?demoWalletBillSummary(bills,now):demoWalletBillList(bills,url.searchParams);
   }
   if(pathname==='/api/vouchers') {

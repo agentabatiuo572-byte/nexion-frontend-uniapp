@@ -202,7 +202,7 @@ export const useBills = defineStore("bills", () => {
     if (!pager) {
       const stableFilters = { ...filters };
       pager = createWalletLedgerPager(
-        (page, cursor) => walletBillsApi.list(page, 20, { ...stableFilters, cursor }),
+        (page, cursor, pageSize) => walletBillsApi.list(page, pageSize, { ...stableFilters, cursor }),
         productionBill,
         () => environmentCurrent() && protectedReadReady(boundKey),
       );
@@ -244,7 +244,9 @@ export const useBills = defineStore("bills", () => {
     return isVisibleUsdtNetwork(row.network) && isVisibleUsdtNetwork(row.paymentMethod);
   }
 
-  function productionBill(row: WalletBillRow): Bill {
+  function productionBill(row: WalletBillRow): Bill | null {
+    const registrationGiftHold = row.bizType === "REGISTRATION_GIFT_HOLD";
+    if (registrationGiftHold && row.holdState === "RELEASED") return null;
     const amount = row.direction === "IN" ? row.amount : -row.amount;
     const legacy = legacyPresentation(row.bizType, row.bizNo);
     const referralReward = row.bizType.trim().toUpperCase() === "REFERRAL_REWARD";
@@ -253,7 +255,8 @@ export const useBills = defineStore("bills", () => {
     const projectedMemoKey = presentationCode(row.presentationCode);
     // Older projections identify every withdrawal leg as generic `withdraw`.
     // A known legacy component is more specific; new component codes still win.
-    const memoKey = orderRefund ? "orderRefund"
+    const memoKey = registrationGiftHold && row.holdState === "FROZEN" ? "newcomerReward"
+      : orderRefund ? "orderRefund"
       : referralReward && [undefined, "refer", "bonus"].includes(projectedMemoKey)
       ? legacy?.memoKey
       : projectedMemoKey === "bonus" && row.bizType === "LEARNING_REWARD"
@@ -270,7 +273,7 @@ export const useBills = defineStore("bills", () => {
         : `${row.direction === "OUT" && /[1-9]/.test(row.amountExact) ? "-" : ""}${row.amountExact}`,
       symbol: row.asset,
       status: row.status === "SUCCESS" ? "posted" : row.status === "PENDING" ? "pending" : "failed",
-      ...(row.bizType === "REGISTRATION_GIFT_HOLD" && row.holdState != null
+      ...(registrationGiftHold && row.holdState != null
         ? { registrationGiftHoldState: row.holdState } : {}),
       ts: row.createdAt,
       // `remark` and `bizNo` are ledger internals. A new server supplies controlled
@@ -439,7 +442,9 @@ export const useBills = defineStore("bills", () => {
     if (!summaryDenied.value) summaryStatus.value = "loading";
     const request = walletBillsApi.summary().then(snapshot => {
       if (expectedAccount !== requestGeneration || expected !== summaryGeneration) throw new Error("WALLET_SUMMARY_REQUEST_SUPERSEDED");
-      summary.value = { ...snapshot, recentNexBills: snapshot.recentNexBills.filter(visibleServerBill).map(productionBill) };
+      const recentNexBills = snapshot.recentNexBills.filter(visibleServerBill).map(productionBill)
+        .filter((bill): bill is Bill => bill !== null);
+      summary.value = { ...snapshot, recentNexBills };
       summaryForDisplay.value = summary.value;
       summaryShowingRetained.value = false;
       summaryDenied.value = false;

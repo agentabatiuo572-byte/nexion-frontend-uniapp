@@ -350,7 +350,6 @@ function statusLabel(s: BillStatus, debit = false): string {
 // part already moved to the wallet (the release has its own credit row), so it no longer reads as pending.
 function statusTag(b: Bill): { tone: "success" | "warning" | "danger"; label: string } {
   if (b.registrationGiftHoldState === "FROZEN") return { tone: "warning", label: t.value.bills.statusGiftHeld };
-  if (b.registrationGiftHoldState === "RELEASED") return { tone: "success", label: t.value.bills.statusDone };
   return { tone: b.status === "posted" ? "success" : b.status === "pending" ? "warning" : "danger", label: statusLabel(b.status, isDebit(b)) };
 }
 /**
@@ -376,8 +375,8 @@ function fmtTime(ts: number): string {
 function fmtClock(ts: number): string {
   return walletBillClockLabel(ts);
 }
-// 等级月薪归在邀请奖励类里，按展示码单独叫名；名字已经是标题，下面一行不再重复。
-const namedByMemo = (b: Bill) => b.memoKey === "vrankSalary";
+// Named rewards use the memo for the title and skip the duplicate line below it.
+const namedByMemo = (b: Bill) => b.memoKey === "vrankSalary" || b.registrationGiftHoldState === "FROZEN";
 function billTitle(b: Bill): string {
   return namedByMemo(b) ? billMemo(b) : typeLabel(b.type);
 }
@@ -392,11 +391,17 @@ function billClickable(b: Bill): boolean {
 }
 const detail = ref<Bill | null>(null);
 let detailSource: WalletLedgerPager | null = null;
-watch(() => detail.value && detailSource?.readDenied, denied => {
-  if (denied) detail.value = null;
+watch(() => {
+  const bill = detail.value;
+  if (!bill || !detailSource) return false;
+  return detailSource.readDenied || (bill.registrationGiftHoldState === "FROZEN"
+    && !detailSource.rows.some(row => row.id === bill.id));
+}, hidden => {
+  if (hidden) detail.value = null;
 });
 useDialogA11y(computed(() => detail.value !== null), ".bills-sheet", () => { detail.value = null; });
 function openBill(b: Bill) {
+  if (b.registrationGiftHoldState === "RELEASED") return;
   if (billClickable(b)) goBill(b);
   else {
     detailSource = fundsServerEnabled ? activePager.value : null;
