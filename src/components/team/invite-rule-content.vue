@@ -113,5 +113,5 @@ onMounted(() => {
 .invite-rules__number { width: 32px; height: 32px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 999px; background: var(--v5-brand); color: var(--v5-on-brand); font: 500 14px/1 var(--font-metric); }
 .invite-rules__step-copy { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .invite-rules__step-title { display: block; color: var(--v5-ink); font: var(--ui-type-subheading-weight) 15px/32px var(--font-v5); }
-.invite-rules__step-body { display: block; margin-top: -4px; color: var(--v5-ink-3); font: 400 13px/20px var(--font-v5); }
+.invite-rules__step-body { display: block; margin-top: -4px; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 </style>
