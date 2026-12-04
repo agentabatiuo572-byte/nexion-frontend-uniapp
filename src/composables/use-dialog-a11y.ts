@@ -211,6 +211,24 @@ export function hasOpenDialog(): boolean {
   return !!topLayer();
 }
 
+/** End the modal's browser history step before starting a page push from its action. */
+export async function closeDialogBeforePagePush(close: () => void): Promise<boolean> {
+  // #ifdef H5
+  const marker = markerOf(history.state);
+  if (marker !== null) {
+    const entry = layerEntries.find(item => item.id === marker);
+    if (!entry || layerCloseWaiters.has(marker)) return false;
+    const settled = new Promise<boolean>(resolve => { layerCloseWaiters.set(marker, resolve); });
+    close();
+    await nextTick();
+    if (layerEntries.includes(entry)) settleLayerClose(marker, false);
+    return settled;
+  }
+  // #endif
+  close();
+  return true;
+}
+
 // #ifdef H5
 // Browser back on H5 answers the top layer first (02.7, 03 §3.5), as Esc does, through the same close callback and so the
 // same guards. Each open layer pushes its own history entry: a copy of the page's router state with a marker, at the
@@ -223,6 +241,12 @@ export function hasOpenDialog(): boolean {
 // straight from another document (deep link, reload). The native App keeps registerNativeDialog for its back button.
 type LayerEntry = { id: number; layer: Layer };
 const layerEntries: LayerEntry[] = [];
+const layerCloseWaiters = new Map<number, (settled: boolean) => void>();
+function settleLayerClose(id: number, settled: boolean) {
+  const resolve = layerCloseWaiters.get(id);
+  layerCloseWaiters.delete(id);
+  resolve?.(settled);
+}
 let entrySeq = 0;
 let currentMarker: number | null = null;
 // The router position of the entry the browser sits on, to tell a forward step from a back step.
@@ -270,7 +294,10 @@ function releaseLayerEntry(layer: Layer): void {
   if (index < 0) return;
   const [entry] = layerEntries.splice(index, 1);
   setTimeout(() => {
-    if (markerOf(history.state) !== entry.id) return;
+    if (markerOf(history.state) !== entry.id) {
+      settleLayerClose(entry.id, false);
+      return;
+    }
     ignoredPops.push(entry.id);
     history.back();
   }, 0);
@@ -331,6 +358,7 @@ export function installBrowserBackGuard(): void {
       // A navigation pushed its entry between the step back and the browser carrying it out, so the step went back over
       // that navigation instead of over the layer entry: go forward to it again, unseen by the router.
       if (expected !== "any" && from !== expected) { ignoredPops.push("any"); history.forward(); }
+      if (typeof expected === "number") settleLayerClose(expected, from === expected && landed === null && landedPosition === fromPosition);
       return;
     }
     // A direct address-bar hash change creates an entry without router state.

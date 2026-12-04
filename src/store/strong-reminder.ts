@@ -13,6 +13,7 @@ import { advisorChatRoute } from "@/lib/advisor-chat-route";
 import { navPushFromReminder } from "@/lib/route";
 import { gateActive } from "@/services/native-update";
 import { useConversations } from "@/store/conversations";
+import { closeDialogBeforePagePush } from "@/composables/use-dialog-a11y";
 
 export interface StrongReminderView {
   messageId: number;
@@ -90,12 +91,16 @@ export const useStrongReminder = defineStore("strongReminder", () => {
     const current = () => epoch === accountEpoch && hasAccount() && !gateActive.value
       && origin === visibleModalHost.value && origin.route.value === route;
     const attempt: OpenAttempt = { key: String(++nextOpenKey), messageId, pushed: null };
-    opening.value = true;
-    // Failed or cancelled attempts keep the same reminder available as a bar.
-    collapsed.value.add(messageId);
+    const beginOpen = () => {
+      opening.value = true;
+      // Failed or cancelled attempts keep the same reminder available as a bar.
+      collapsed.value.add(messageId);
+    };
+    const dialogExit = surface.value === "dialog" ? closeDialogBeforePagePush(beginOpen) : null;
+    if (!dialogExit) beginOpen();
     try {
-      const destination = await advisorChatRoute(useConversations(), true);
-      if (!destination || !current() || otherVisibleModalOccupied.value) return;
+      const [destination, pageHistoryReady] = await Promise.all([advisorChatRoute(useConversations(), true), dialogExit]);
+      if (!destination || pageHistoryReady === false || !current() || otherVisibleModalOccupied.value) return;
       chatArrival = attempt;
       attempt.pushed = Promise.resolve().then(() => navPushFromReminder(`${destination}&strongReminderOpen=${attempt.key}`, current));
       if (!await attempt.pushed && chatArrival === attempt) chatArrival = null;
@@ -113,8 +118,22 @@ export const useStrongReminder = defineStore("strongReminder", () => {
     let target = attempt ? attempt.pushed?.then(pushed => pushed ? attempt.messageId : undefined)
       : Promise.resolve(messageId);
     if (!attempt && !messageId && !hasInitialRead && hasAccount()) {
-      start();
-      target = (reading ?? refresh()).then(() => pending.value?.messageId);
+      // Only server message identities already visible to this account at entry
+      // can establish that a pending value read later was already there.
+      const messagesAtEntry = new Map<string, Set<string>>();
+      for (const conversation of useConversations().humanThreads) {
+        const ids = new Set(conversation.messages.filter(message => message.strongReminder).map(message => message.id));
+        if (conversation.lastPublicMessageId) ids.add(String(conversation.lastPublicMessageId));
+        if (ids.size) messagesAtEntry.set(conversation.id, ids);
+      }
+      if (messagesAtEntry.size) {
+        start();
+        target = (reading ?? refresh()).then(() => {
+          const value = pending.value;
+          if (value && messagesAtEntry.get(value.conversationNo)?.has(String(value.messageId))) return value.messageId;
+          return undefined;
+        });
+      }
     }
     return async (isWritableEntry: () => boolean) => {
       const messageId = await target;

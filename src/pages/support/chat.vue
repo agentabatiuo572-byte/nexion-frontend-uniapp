@@ -683,11 +683,6 @@ let reminderOpenKey: string | undefined;
 let reminderEntry: ReturnType<typeof strongReminder.captureChatEntry> | undefined;
 let reminderEntryCaptured = false;
 const confirmedAdvisor = shallowRef<{ id: number; binding: number; scope: number } | null>(null);
-function captureReminderEntry() {
-  if (reminderEntryCaptured || !supportSessionReady.value) return;
-  reminderEntryCaptured = true;
-  reminderEntry = strongReminder.captureChatEntry(reminderOpenKey);
-}
 function activateHumanPage(): Promise<void> {
   const owner = JSON.stringify([app.accountBindingEpoch, convStore.scopeInvalidated, humanShowRevision.value, cid.value, startType.value]);
   if (humanActivation?.owner === owner) return humanActivation.promise;
@@ -699,7 +694,6 @@ function activateHumanPage(): Promise<void> {
 }
 async function readHumanPage() {
   if (!pageVisible || !supportSessionReady.value) return;
-  captureReminderEntry();
   stopHumanThreadPolling();
   const epoch = humanRealtime.show(), binding = app.accountBindingEpoch, scope = convStore.scopeInvalidated;
   confirmedAdvisor.value = null;
@@ -785,7 +779,10 @@ onLoad((q) => {
 onShow(() => {
   measureTopOverlay();
   pageVisible = true;
-  captureReminderEntry();
+  if (!reminderEntryCaptured) {
+    reminderEntryCaptured = true;
+    if (supportSessionReady.value) reminderEntry = strongReminder.captureChatEntry(reminderOpenKey);
+  }
   humanShowRevision.value += 1;
 });
 watch(foregroundReadAllowed, allowed => {
