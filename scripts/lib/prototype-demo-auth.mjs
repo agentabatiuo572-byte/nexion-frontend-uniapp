@@ -11,7 +11,17 @@ import { clearPreviewAccessToken, demoReferralBuyer, issuePreviewAccessToken, pr
 export const authDemoDefaults = {authState:'signed-in',oauthState:'signup',registrationState:'normal',phoneBindingState:'normal',savedAttemptState:'none'};
 export const authDemoOptions = {
   authState:[['signed-in','已登录'],['signed-out','未登录（验证登录/注册）']],
-  oauthState:[['signup','第三方新账号'],['existing','第三方已有账号（按绑定关系；Google/Telegram 需验证码 123456）'],['lost-unissued','complete 丢失且过期：未签发'],['lost-issued','complete 回包丢失且过期：已签发，恢复暂时不可用'],['invite-refused','授权后邀请码被拒'],['device-limit','第三方注册设备上限'],['ip-limit','第三方注册 IP 上限'],['start-failed','发起授权失败']],
+  oauthState:[
+    ['signup','第三方新账号'],
+    ['existing','第三方已有账号（按绑定关系；Google/Telegram 需验证码 123456）'],
+    ['lost-unissued','complete 丢失且过期：未签发'],
+    ['lost-issued','complete 回包丢失且过期：已签发，恢复暂时不可用'],
+    ['invite-required-retry','新身份 · 原授权重试确认缺码'],
+    ['invite-refused','授权后邀请码被拒'],
+    ['device-limit','第三方注册设备上限'],
+    ['ip-limit','第三方注册 IP 上限'],
+    ['start-failed','发起授权失败'],
+  ],
   savedAttemptState:[['none','无旧尝试'],['legacy-empty','旧空安装 ID：恢复已签发会话'],['storage-cleared','旧浏览器 ID：恢复已签发会话'],['registration','手机号注册恢复']],
   phoneBindingState:[['normal','正常绑定（验证码 123456）'],['captcha','绑定发码需滑块'],['used','手机号已被使用']],
   registrationState:[['normal','正常注册（每次发码需滑块）'],['captcha','发码需滑块'],['captcha-invalid','发码 ticket 无效后重新验证'],['device-limit','注册设备上限'],['ip-limit','注册 IP 上限']],
@@ -57,11 +67,12 @@ export function createAuthDemo(state) {
   const identities=()=>state.oauthDemoProviderIdentities??=structuredClone(seededIdentities);
   const linksFor=accountId=>identities().filter(row=>String(row.user.userId)===accountId).map(row=>row.provider);
   const activeUser=()=>state.authUser??(state.promotionBuyer==='sponsored-new'?demoReferralBuyer.user:existing);
-  function registrationAttribution(raw) {
+  function registrationAttribution(raw, refuseSuppliedCode = false) {
     const code = (raw ?? '').trim().replaceAll('-', '').toUpperCase();
     if (!code && ['on', 'stale'].includes(state.inviteCodeRequiredState)) {
       return { rejection: 'USER_REGISTRATION_SPONSOR_REQUIRED' };
     }
+    if (code && refuseSuppliedCode) return { rejection: 'USER_REGISTRATION_SPONSOR_INVALID' };
     const sponsor = demoRegistrationSponsor(code);
     if (code && !sponsor) return { rejection: 'USER_REGISTRATION_SPONSOR_NOT_FOUND' };
     // A CS code binds an advisor and does not produce an inviter in the receipt.
@@ -120,6 +131,7 @@ export function createAuthDemo(state) {
           ||attempt.executionSupported!==body.executionSupported||String(attempt.executionSupported)!==headers['x-nexgrid-execution-supported']
           ||attempt.authMethod!==body.authMethod||attempt.authReference!==body.authReference)return fail(409,'LOGIN_ATTEMPT_CONTEXT_MISMATCH');
         if(attempt.waitForReplay&&!attempt.replayed)return fail(503,'PREVIEW_RECOVERY_UNAVAILABLE');
+        if(attempt.rejection)return fail(401,'LOGIN_ATTEMPT_RECOVERY_INVALID');
         return issueLogin(attempt.response.user,attempt.response.registrationReceipt,attempt.deviceName);
       }
       if(path==='/api/app/security/two-factor/challenge') {
@@ -236,12 +248,19 @@ export function createAuthDemo(state) {
           if(retained.recoveryProof!==recoveryProof)return fail(401,'LOGIN_ATTEMPT_RECOVERY_INVALID');
           if(retained.installationId!==installationId||retained.authMethod!=='OAUTH'||retained.authReference!==authReference)
             return fail(409,'LOGIN_ATTEMPT_CONTEXT_MISMATCH');
+          if(retained.rejection)return fail(422,retained.rejection);
           return issueLogin(retained.response.user,retained.response.registrationReceipt,retained.deviceName);
         }
-        if(state.oauthState==='invite-refused')return fail(422,'USER_REGISTRATION_SPONSOR_INVALID');
         if(state.oauthState==='device-limit')return fail(409,'USER_REGISTRATION_DEVICE_LIMIT');
         if(state.oauthState==='ip-limit')return fail(409,'USER_REGISTRATION_K1_IP_LIMIT');
-        const { rejection, receipt } = registrationAttribution(flow.sponsorCode);
+        const { rejection, receipt } = registrationAttribution(flow.sponsorCode, state.oauthState === 'invite-refused');
+        if (rejection === 'USER_REGISTRATION_SPONSOR_REQUIRED' && state.oauthState === 'invite-required-retry') {
+          // Hide the refusal from the first completion. No session can be recovered, and
+          // replaying this authorization with its original attempt proof reveals the refusal.
+          flow.signupAttemptId = attemptId;
+          attempts.set(attemptId, { recoveryProof, installationId, executionSupported: false, authMethod: 'OAUTH', authReference, rejection });
+          return fail(503, 'PREVIEW_COMPLETION_RESPONSE_UNAVAILABLE');
+        }
         if (rejection) return fail(422, rejection);
         const user={...existing,userId:900003,countryCode:'',phone:'',nickname:'Preview identity',onboardingComplete:false};
         const response=issueLogin(user,receipt,body.deviceName);

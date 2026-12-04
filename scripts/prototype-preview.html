@@ -74,6 +74,11 @@ async function update(changes,reload=true) {
   if(changes.bankLimitsState==='normal')reload=false;
   if(changes.bankTopupReadbackState)reload=false;
   if(['trial-h2-switched','trial-h2-yield-updated'].includes(changes.catalogState)&&document.getElementById('preserveCurrentPage').checked)reload=false;
+  if(changes.oauthState==='invite-required-retry'){
+    changes={...changes,authState:'signed-out',inviteCodeRequiredState:'stale'};
+  }else if(changes.oauthState==='invite-refused'){
+    changes={...changes,authState:'signed-out'};
+  }
   status.textContent='正在切换…';
   const result=await postDemoState(changes);
   const resetRequired=result.message==='PREVIEW_ORDER_TOPUP_RESET_REQUIRED';
@@ -88,7 +93,10 @@ async function update(changes,reload=true) {
   render(result);
   const topup=changes.orderTopupState&&result.state.orderTopupPreview;
   let href;
-  if(topup){
+  if(changes.oauthState==='invite-required-retry'||changes.oauthState==='invite-refused'){
+    const ref=changes.oauthState==='invite-refused'?'?ref=NX8K2M4Q':'';
+    href=appBase+'?nx_device=off&previewAuth='+changes.oauthState+'#/pages/login/login'+ref;
+  }else if(topup){
     const query=new URLSearchParams({orderNo:topup.orderNo,network:topup.network,name:topup.name??''});
     // uni-app reuses the current page when only its hash query changes.
     href=appBase+'?nx_device=off&previewOrder='+encodeURIComponent(topup.orderNo)+'#/pages/me/wallet-topup?'+query;
