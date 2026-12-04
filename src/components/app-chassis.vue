@@ -11,7 +11,7 @@
   `active` prop is an optional fallback for the very first frame.
 -->
 <template>
-  <view v-bind="$attrs" :id="chassisHostId" class="nx-chassis" :class="{ 'nx-chassis--dialog-lifted': liftedLocks > 0 }" :lang="contentLang" :data-tab-key="tabHost ? tabLocationKey : undefined" :data-tab-revision="tabHost ? tabRevision : undefined" :data-page-visit="pageVisit" :data-page-visible="pageVisible && hostVisible ? 'true' : 'false'" style="background: var(--v5-bg)" :chrome-config="chromeConfiguration" :change:chrome-config="chromeView.update">
+  <view v-bind="$attrs" :id="chassisHostId" class="nx-chassis" :class="{ 'nx-chassis--dialog-lifted': liftedLocks > 0, 'nx-chassis--reminder-in': reminderShift === 'in', 'nx-chassis--reminder-out': reminderShift === 'out' }" :lang="contentLang" :data-tab-key="tabHost ? tabLocationKey : undefined" :data-tab-revision="tabHost ? tabRevision : undefined" :data-page-visit="pageVisit" :data-page-visible="pageVisible && hostVisible ? 'true' : 'false'" style="background: var(--v5-bg)" :chrome-config="chromeConfiguration" :change:chrome-config="chromeView.update">
     <!-- Status bar safe area (real on device, ~0 on desktop H5) -->
     <DeviceStatusBar />
 
@@ -88,7 +88,7 @@
            centered in the pull gap. -->
       <view
         class="nx-refresher"
-        :style="{ top: (contentTop + pendingBarInset) + 'px' }" style="transform: translate(-50%, -18px); opacity: 0; transition: transform .28s cubic-bezier(.16,1,.3,1), opacity .2s"
+        :style="{ top: pullInset + 'px' }" style="transform: translate(-50%, -18px); opacity: 0; transition: transform .28s cubic-bezier(.16,1,.3,1), opacity .2s"
       >
         <view class="nx-refresher-icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M21 12a9 9 0 1 1-6.2-8.5" stroke="var(--v5-brand)" stroke-width="2.4" stroke-linecap="round" /><path d="M21 3v6h-6" stroke="var(--v5-brand)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -108,7 +108,7 @@
              clipped everything above the header so there was nothing behind the
              chrome to frost → it read as solid black. (P-041) `backwards` fill on
              the entrance so no transform lingers. -->
-        <view class="nx-page-enter" :class="{ 'nx-page-enter--tab': isTabRoute }" :style="{ paddingTop: (contentTop + pendingBarInset) + 'px', paddingBottom: contentBottom }">
+        <view class="nx-page-enter" :class="{ 'nx-page-enter--tab': isTabRoute }" :style="{ paddingTop: (contentTop + topInset) + 'px', paddingBottom: contentBottom }">
           <ChassisDialogScope :acquire="acquireLiftedScrollLock">
           <slot name="pageTop" />
           <!-- #ifdef APP-PLUS -->
@@ -126,7 +126,7 @@
       </view>
     </view>
 
-    <slot name="pageFixed" :top="contentTop + pendingBarInset" />
+    <slot name="pageFixed" :top="contentTop + topInset" />
     <ReceiptModal v-if="active === 'earn'" :receipt="taskCenterReceipt" @close="taskCenterReceipt = null" />
 
     <!-- Bottom chrome: floating pill TabBar (tab routes) + home indicator (always) -->
@@ -160,6 +160,9 @@
       <!-- 待支付浮动条:结算扫码步开出的那笔发票还没付,全站置顶提醒 + 一键回到同一笔。
            自隐藏:无在途会话 / 已过期 / 结算页正在展示它。位置见 pendingBarTop / pendingBarInset。 -->
       <PendingCheckoutBar :top="pendingBarTop" />
+      <!-- 客服强提醒(03 §3.5 / 04 §4.5):弹窗只在可见页挂,悬浮条与让位同一谓词。 -->
+      <StrongReminderBar :show="reminderBarVisible" :top="reminderBarTop" :active="pageVisible && hostVisible" />
+      <StrongReminderDialog :active="pageVisible && hostVisible" />
     </template>
 
     <!-- Global overlay host (toast / confirm / netError) -->
@@ -188,6 +191,9 @@ import TrialClaimSheet from "@/components/trial-claim-sheet.vue";
 import SlotActionSheet from "@/components/slot-action-sheet.vue";
 import StickyCtaBar from "@/components/sticky-cta-bar.vue";
 import PendingCheckoutBar from "@/components/pending-checkout-bar.vue";
+import StrongReminderBar from "@/components/support/strong-reminder-bar.vue";
+import StrongReminderDialog from "@/components/support/strong-reminder-dialog.vue";
+import { useStrongReminder } from "@/store/strong-reminder";
 import TradeinSheets from "@/components/tradein-sheets.vue";
 import LuckySpinSheet from "@/components/lucky-spin-sheet.vue";
 import VoucherClaimSheet from "@/components/voucher-claim-sheet.vue";
@@ -211,7 +217,7 @@ import { useTrialConfig } from "@/store/trial-config";
 import { useVoucher } from "@/store/voucher";
 import { useVoucherClaimSheet } from "@/store/voucher-claim-sheet";
 import { usePendingCheckout } from "@/store/pending-checkout";
-import { PENDING_BAR_INSET_KEY } from "@/store/pending-checkout-core";
+import { PENDING_BAR_INSET_KEY, REMINDER_BAR_INSET_KEY, SUB_PAGE_HEADER_HEIGHT_KEY } from "@/store/pending-checkout-core";
 import { usePopupArbiter, type PopupId } from "@/store/popup-arbiter";
 import { navBack as navBackTo, navTo } from "@/lib/route";
 import { isCurrentNativeTab } from "@/lib/native-tab-navigation";
@@ -545,6 +551,34 @@ const pendingBarVisible = computed(() => !!pendingCheckout.barSession && showBus
 const pendingBarTop = computed(() => contentTop.value + 8);
 const pendingBarInset = computed(() => (pendingBarVisible.value ? PENDING_BAR_INSET : 0));
 provide(PENDING_BAR_INSET_KEY, pendingBarInset);
+// ── 客服强提醒悬浮条的落位(04 §4.5)──
+// 条在本页导航行下沿 +8:Tab 页 / useSetPageHeader 子页是 chassis 头(contentTop),用 SubPageHeader 的子页是内容里那一行
+// (它把实测行高写进 subPageHeaderHeight)。有条时内容让出 72(8+56+8),无条 0,只在这里算一次:
+//   · 没有页内操作栏:72 进内容上缘、页面顶部固定区和下拉指示(topInset / pullInset);
+//   · 有 SubPageHeader:那一行仍钉在状态栏下(sticky top 只吃待支付条),72 由它自己行下的占位让出,
+//     下拉指示照样加 72(renderjs 再加该行实测高),落在条与内容之间。
+const strongReminder = useStrongReminder();
+const REMINDER_BAR_INSET = 72;
+const reminderBarVisible = computed(() => showBusinessOverlays.value && strongReminder.surface === "bar" && strongReminder.reminder !== null);
+const reminderBarInset = computed(() => (reminderBarVisible.value ? REMINDER_BAR_INSET : 0));
+provide(REMINDER_BAR_INSET_KEY, reminderBarInset);
+const subPageHeaderHeight = ref(0);
+provide(SUB_PAGE_HEADER_HEIGHT_KEY, subPageHeaderHeight);
+const topInset = computed(() => pendingBarInset.value + (subPageHeaderHeight.value > 0 ? 0 : reminderBarInset.value));
+const pullInset = computed(() => contentTop.value + pendingBarInset.value + reminderBarInset.value);
+const reminderBarTop = computed(() => contentTop.value + pendingBarInset.value + subPageHeaderHeight.value + 8);
+// 弹窗收起成条 / 条撤下时,可见页的内容用位移补间让出或收回 72(只动 transform,结束后不留 transform,P-041);
+// 不可见页直接让位。SubPageHeader 那一行用反向补间留在原位(sub-page-header.vue)。
+const reminderShift = ref<"in" | "out" | null>(null);
+let reminderShiftTimer: ReturnType<typeof setTimeout> | undefined;
+watch(() => [reminderBarVisible.value, strongReminder.surface] as const, ([shown], [wasShown, previousSurface]) => {
+  if (shown === wasShown || !pageVisible.value || !props.hostVisible) return;
+  if (shown && previousSurface !== "dialog") return;
+  clearTimeout(reminderShiftTimer);
+  reminderShift.value = shown ? "in" : "out";
+  reminderShiftTimer = setTimeout(() => { reminderShift.value = null; }, shown ? 360 : 240);
+});
+onUnmounted(() => clearTimeout(reminderShiftTimer));
 
 // lucide-style outline paths (Home / Zap / ShoppingBag / Users / User)
 const tabs = computed(() => [
@@ -662,7 +696,7 @@ let nativeScrollBridge = false;
 scrollDiagnostics = import.meta.env.VITE_UVEL_SCROLL_DEBUG === "true";
 nativeScrollBridge = true;
 // #endif
-const chromeConfiguration = computed(() => ({ hostId: chassisHostId, tabKey: props.tabHost ? props.tabLocationKey : undefined, tabRevision: props.tabHost ? tabRevision.value : undefined, visible: pageVisible.value && props.hostVisible, pageVisit: pageVisit.value, memoryKey: !props.tabHost && isTabRoute.value ? route.value || props.active : undefined, visit: `${scrollVisit.value}:${tabRevision.value}`, isRefreshing: refresh.isRefreshing, scrollLocks: scrollLocks.value, pullInset: contentTop.value + pendingBarInset.value, debug: scrollDiagnostics, scrollKey: nativeScrollBridge && props.scrollLoadKey !== undefined ? `${scrollVisit.value}:${props.scrollLoadKey}` : undefined }));
+const chromeConfiguration = computed(() => ({ hostId: chassisHostId, tabKey: props.tabHost ? props.tabLocationKey : undefined, tabRevision: props.tabHost ? tabRevision.value : undefined, visible: pageVisible.value && props.hostVisible, pageVisit: pageVisit.value, memoryKey: !props.tabHost && isTabRoute.value ? route.value || props.active : undefined, visit: `${scrollVisit.value}:${tabRevision.value}`, isRefreshing: refresh.isRefreshing, scrollLocks: scrollLocks.value, pullInset: pullInset.value, debug: scrollDiagnostics, scrollKey: nativeScrollBridge && props.scrollLoadKey !== undefined ? `${scrollVisit.value}:${props.scrollLoadKey}` : undefined }));
 // renderjs owns the real WebView scroller; only this visible list may consume its receipt.
 function receiveNativeScrollLoadMore(key: string) {
   if (nativeScrollBridge && pageVisible.value && props.hostVisible && key === chromeConfiguration.value.scrollKey) emit("scroll-load-more");
@@ -971,6 +1005,11 @@ export default chassisView;
   z-index: 30;
   /* transparent wrapper — the pill's own backdrop blurs content behind it */
 }
+.nx-chassis--reminder-in .nx-page-enter { animation: nx-reminder-push 240ms cubic-bezier(.32, .72, 0, 1) 120ms backwards; }
+.nx-chassis--reminder-out .nx-page-enter { animation: nx-reminder-pull 240ms cubic-bezier(.32, .72, 0, 1) backwards; }
+@keyframes nx-reminder-push { from { transform: translateY(-72px); } to { transform: translateY(0); } }
+@keyframes nx-reminder-pull { from { transform: translateY(72px); } to { transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .nx-chassis--reminder-in .nx-page-enter, .nx-chassis--reminder-out .nx-page-enter { animation: none; } }
 .nx-update-notice { display: flex; align-items: center; gap: 10px; margin: 8px 16px 12px; padding: 12px 14px; border-radius: 16px; background: var(--v5-surface-2); color: var(--v5-ink); box-shadow: var(--nx-glass-edge); }
 .nx-update-notice > view { flex: 1; font-weight: 600; }
 .nx-update-version { font-size: 12px; color: var(--v5-ink-3); }

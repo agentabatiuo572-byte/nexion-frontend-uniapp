@@ -21,6 +21,13 @@ export const PENDING_CHECKOUT_WINDOW_MIN = 30;
 export const PENDING_BAR_INSET_KEY: InjectionKey<Ref<number>> = Symbol("nx-pending-bar-inset");
 
 /**
+ * 客服强提醒顶部悬浮条在场时内容让出的高度(72,无条 0;04 §4.5),与上面同一条 chassis 通路:SubPageHeader 用它在自己那一行
+ * 下面留出条的位置,并把实测行高写进 SUB_PAGE_HEADER_HEIGHT_KEY,chassis 据此把条放在该行下沿 +8。
+ */
+export const REMINDER_BAR_INSET_KEY: InjectionKey<Ref<number>> = Symbol("nx-reminder-bar-inset");
+export const SUB_PAGE_HEADER_HEIGHT_KEY: InjectionKey<Ref<number>> = Symbol("nx-sub-page-header-height");
+
+/**
  * 确认页那份报价分项(展示 / 后端镜像)。发票行来自本地存储、可被改写 —— 结算**不**原样复位它:
  * 券 / 试用逐项取 min(此刻现算值, 记录值),`total` 只作应付天花板 + 「实扣 = 票面」相等闸
  * (见 checkout.vue adoptSession / confirmed 步)。
