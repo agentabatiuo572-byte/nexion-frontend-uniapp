@@ -1039,7 +1039,8 @@ export default chassisView;
   /* #ifdef APP-PLUS */
   .nx-chassis--reminder-in .nx-page-enter--tab, .nx-chassis--reminder-out .nx-page-enter--tab { animation: none; }
   /* #endif */
-  .nx-chassis--reminder-in :deep(.spv), .nx-chassis--reminder-out :deep(.spv), .nx-chassis--reminder-in :deep(.nx-reminder-yield), .nx-chassis--reminder-out :deep(.nx-reminder-yield) { animation: none; }
+  .nx-chassis--reminder-in .nx-page-enter :deep(.spv), .nx-chassis--reminder-in :deep(.nx-reminder-yield .spv), .nx-chassis--reminder-out .nx-page-enter :deep(.spv), .nx-chassis--reminder-out :deep(.nx-reminder-yield .spv) { animation: none; }
+  .nx-chassis--reminder-in :deep(.nx-reminder-yield), .nx-chassis--reminder-out :deep(.nx-reminder-yield) { animation: none; }
 }
 .nx-update-notice { display: flex; align-items: center; gap: 10px; margin: 8px 16px 12px; padding: 12px 14px; border-radius: 16px; background: var(--v5-surface-2); color: var(--v5-ink); box-shadow: var(--nx-glass-edge); }
 .nx-update-notice > view { flex: 1; font-weight: 600; }
