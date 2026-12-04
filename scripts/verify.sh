@@ -390,7 +390,8 @@ sentinel_absent "no hardcoded #0E48E6/#F4F1E9 hex"  '#0E48E6|#F4F1E9|#FF5A1F|#13
 # value; a fixed amount stacked on env() or on a token is red. The shared tokens keep
 # their declared contract. Named exceptions (chat input, content scroll reserves)
 # are listed in SAFE_AREA_EXEMPT. Height calculations are a different concern.
-if ! sa_bad=$("$NODE_BIN" <<'NODE' 2>&1
+safe_area_scan() {
+"$NODE_BIN" <<'NODE'
 const fs=require("fs"),path=require("path"),ts=require("typescript");
 const {parse}=require("@vue/compiler-sfc"),postcss=require("postcss");
 const tokens=fs.readFileSync("src/styles/tokens.css","utf8");
@@ -666,7 +667,8 @@ for(const declaration of source.split(";")){
 if(!files.length)throw new Error("no safe-area source files scanned");
 if(bad.length)console.log([...new Set(bad)].join("\n"));
 NODE
-); then
+}
+if ! sa_bad=$(safe_area_scan 2>&1); then
   bad "safe-area scanner failed"
   printf "%s\n" "$sa_bad" | sed 's/^/        /'
 elif [ -n "$sa_bad" ]; then
@@ -713,6 +715,13 @@ if (!/BOTTOM_SAFE_PADDING\s*=\s*"var\(--nx-overlay-safe-bottom\)"/.test(shell)) 
 if (!/paddingBottom:\s*props\.reserveBottom\s*\?\s*BOTTOM_SAFE_PADDING\s*:\s*"0px"/.test(shell)) throw new Error("standalone shell no longer applies its bottom safe-area baseline");
 const chassis = fs.readFileSync("src/components/app-chassis.vue", "utf8");
 if (!/<DeviceHomeIndicator\s*\/>/.test(chassis)) throw new Error("AppChassis no longer shares DeviceHomeIndicator");
+const homeIndicator = fs.readFileSync("src/components/device/device-home-indicator.vue", "utf8");
+if (!/height:\s*var\(--nx-tray-bottom,\s*22px\)/.test(homeIndicator)) {
+  throw new Error("DeviceHomeIndicator no longer reserves the --nx-tray-bottom spacer");
+}
+if (/::(?:before|after)|--v5-home-indicator/.test(homeIndicator)) {
+  throw new Error("DeviceHomeIndicator must reserve space only and never paint a fake home-indicator bar");
+}
 const onboarding = mountedShellSource("src/pages/onboarding/estimator.vue");
 const tokens = fs.readFileSync("src/styles/tokens.css", "utf8");
 if (!/<StandalonePageShell\b[^>]*:top-inset="4"[^>]*:reserve-bottom="false"/.test(onboarding)
@@ -1954,9 +1963,8 @@ no_tap_binding
 # Raw navigateBack guard (PITFALLS P-054): uni H5 navigateBack on a single-entry
 # stack (cold-open/deep-link) returns SUCCESS as a no-op — fail never fires →
 # dead back button. Use navBack(), or prove the complete PRD course-chain return.
-no_raw_navigateback() {
-  local hits
-  if hits=$("$NODE_BIN" <<'NODE' 2>&1
+raw_navigateback_scan() {
+"$NODE_BIN" <<'NODE'
 const fs = require("fs"), path = require("path"), ts = require("typescript");
 const { parse } = require("@vue/compiler-sfc");
 const printer = ts.createPrinter({ removeComments: true });
@@ -2051,7 +2059,10 @@ let scanned = 0;
 if (!scanned) throw new Error("no source files scanned");
 if (hits.length) { console.log(hits.slice(0, 5).join("\n")); process.exit(1); }
 NODE
-  ); then ok "no unguarded raw uni.navigateBack (navBack or proven course-chain return, P-054)";
+}
+no_raw_navigateback() {
+  local hits
+  if hits=$(raw_navigateback_scan 2>&1); then ok "no unguarded raw uni.navigateBack (navBack or proven course-chain return, P-054)";
   else bad "raw uni.navigateBack — cold-open no-op or unproven stack return (P-054)"; echo "$hits" | sed 's/^/        /'; fi
 }
 no_raw_navigateback

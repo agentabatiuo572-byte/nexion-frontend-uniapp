@@ -1,34 +1,13 @@
 <template>
-  <view class="nx-home-indicator" :class="{ 'nx-home-indicator--system': isNativeAndroid }" aria-hidden="true" />
+  <view class="nx-home-indicator" aria-hidden="true" />
 </template>
 
-<script setup lang="ts">
-let isNativeAndroid = false;
-// #ifdef APP-PLUS
-// Keep the spacer and tab position; Android draws its own gesture handle or buttons over the page.
-isNativeAndroid = uni.getSystemInfoSync().platform === "android";
-// #endif
-</script>
-
 <style scoped>
-/* The nav pill sits on this spacer, as high as the bottom trays (--nx-tray-bottom). */
+/* Reserve the bottom gesture / safe-area spacer (--nx-tray-bottom) without drawing a
+   home-indicator pill: the OS renders its own indicator on App, and H5 leaves it blank. */
 .nx-home-indicator {
   height: var(--nx-tray-bottom, 22px);
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 8px;
   box-sizing: border-box;
   pointer-events: none;
-}
-.nx-home-indicator::after {
-  content: "";
-  width: 134px;
-  height: 5px;
-  border-radius: 3px;
-  background: var(--v5-home-indicator);
-}
-.nx-home-indicator--system::after {
-  display: none;
 }
 </style>
