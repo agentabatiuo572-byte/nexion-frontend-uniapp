@@ -229,6 +229,8 @@ onUnload(cleanupReferralLoad);
 onUnmounted(cleanupReferralLoad);
 const hasCode = computed(() => remoteApiEnabled ? !!remotePreview.value : !!code.value);
 const authed = computed(() => auth.isAuthenticated);
+// logic: icr-app
+const inviteRequired = computed(() => false);
 
 const codeUpper = computed(() => code.value.toUpperCase());
 const sponsor = computed(() => {
@@ -278,8 +280,9 @@ const previewNote = computed(() => {
   if (remotePreviewState.value === "loading") return { busy: true, text: recoveryCopy.value.referralLoading };
   if (remotePreviewState.value !== "unavailable") return null;
   // Signed in, the page offers only "Enter UVEL", so the note reports the state without the sign-up hint.
+  // With an invite code required, "you can still create an account" no longer holds without a code, so the short note shows too.
   if (requestedCode.value) return { busy: false, text: authed.value ? recoveryCopy.value.referralUnavailableShort : recoveryCopy.value.referralUnavailable };
-  return { busy: false, text: authed.value ? recoveryCopy.value.referralInvalidShort : recoveryCopy.value.referralInvalid };
+  return { busy: false, text: authed.value || inviteRequired.value ? recoveryCopy.value.referralInvalidShort : recoveryCopy.value.referralInvalid };
 });
 const facts = computed(() => {
   const f = t.value.ref.facts;
