@@ -77,10 +77,9 @@ export function readRegistrationWelcomeGift(
     } catch (error) {
       if (!isCurrent() || !initial) return;
       if (error instanceof ApiError && error.retryable) {
-        const delay = READ_RECOVERY_DELAYS_MS[retries++];
-        if (delay !== undefined) {
-          timer = setTimeout(() => { void read(true); }, Math.max(delay, error.retryAfterMs ?? 0));
-        }
+        // The success page has no pull-to-refresh: after the backoff keep reading every 30 seconds (03 §3.5.2).
+        const delay = READ_RECOVERY_DELAYS_MS[retries++] ?? 30_000;
+        timer = setTimeout(() => { void read(true); }, Math.max(delay, error.retryAfterMs ?? 0));
       } else {
         onRead(null);
       }
