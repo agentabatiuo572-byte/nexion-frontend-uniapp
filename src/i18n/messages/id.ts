@@ -942,7 +942,7 @@ export const id: Messages = {
     doneSubTeam: "Selamat datang di UVEL · Diundang oleh {name}",
     doneSubSolo: "Selamat datang di UVEL",
     doneGiftPosted: "Sudah masuk",
-    doneGiftHeld: "Sudah masuk, bisa dipakai setelah pesanan pertama",
+    doneGiftHeld: "Bisa dipakai setelah pesanan pertama",
     doneGiftExpected: "Perkiraan masuk dalam {n}\u00A0jam",
     doneGiftPending: "Masuk setelah dikonfirmasi",
     doneGiftPendingNote: "Cek riwayat dompet untuk hadiah yang sudah masuk.",

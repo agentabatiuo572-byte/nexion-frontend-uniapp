@@ -942,7 +942,7 @@ export const ru: Messages = {
     doneSubTeam: "Добро пожаловать в UVEL · Приглашение от {name}",
     doneSubSolo: "Добро пожаловать в UVEL",
     doneGiftPosted: "Зачислено",
-    doneGiftHeld: "Зачислено, доступно после первого заказа",
+    doneGiftHeld: "Доступно после первого заказа",
     doneGiftExpected: "Ожидается в течение {n}\u00A0ч",
     doneGiftPending: "Зачислим после подтверждения",
     doneGiftPendingNote: "Статус зачисления смотрите в истории кошелька.",

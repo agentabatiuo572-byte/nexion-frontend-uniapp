@@ -942,7 +942,7 @@ export const kk: Messages = {
     doneSubTeam: "UVEL-ге қош келдіңіз · Шақырушы: {name}",
     doneSubSolo: "UVEL-ге қош келдіңіз",
     doneGiftPosted: "Есепке түсті",
-    doneGiftHeld: "Есепке түсті, алғашқы тапсырыстан кейін қолжетімді",
+    doneGiftHeld: "Алғашқы тапсырыстан кейін қолжетімді",
     doneGiftExpected: "Шамамен {n}\u00A0сағат ішінде түседі",
     doneGiftPending: "Расталғаннан кейін түседі",
     doneGiftPendingNote: "Түскен сыйлықты әмиян тарихынан қараңыз.",
