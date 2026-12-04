@@ -19,6 +19,7 @@ import { teamGuidesDemo } from './prototype-demo-team-guides.mjs';
 import { auxiliaryDemo, demoCurrentTaskSample, recordDemoTaskCancellation } from './prototype-demo-auxiliary.mjs';
 import { ambassadorDemo } from './prototype-demo-ambassador.mjs';
 import { supportDemo } from './prototype-demo-support.mjs';
+import { strongReminderScenes } from './strong-reminder-preview-fixture.mjs';
 import { stakingDemo } from './prototype-demo-staking.mjs';
 import { demoEarningBillRefs, demoEarningCredits, demoNotificationPage, demoNotifications, demoReceiptTodayByDevice, demoWithEarningReceiptTasks } from './prototype-demo-notifications.mjs';
 import { accountDemo, accountDeletionWallet } from './prototype-demo-account.mjs';
@@ -122,6 +123,7 @@ const demoMilestoneClaimed=(state,id)=>id===1&&demoHasOpeningMilestone(state)||s
 // Reconciliation can leave an unissued reward in manual review after a refund hold has been released.
 export const demoDefaults = {contentState:'normal',interfaceLanguagesState:'all',accountDeletionState:'follow',checkoutState:'ordinary',trialQuoteState:'default',powerUpState:'default',paymentState:'delivered',topupState:'form',bankTopupReadbackState:'confirming',orderTopupState:'off',withdrawNetworksState:'bep20-erc20',depositFeeState:'zero',withdrawReviewState:'default',withdrawQuoteState:'normal',payoutAddressReadState:'normal',withdrawRecoveryState:'off',trialState:'follow',trialNameState:'default',trialReadState:'normal',realtimeState:'online',messageSendState:'normal',messageState:'normal',notificationPageState:'normal',notificationClearState:'normal',supportReadbackState:'missing',machineImageState:'normal',catalogState:'available',quotaState:'unconfigured',taskState:'account',eventState:'mixed',wheelState:'closed',raffleState:'normal',pairingState:'pending',benefitState:'available',voucherScopeState:'all',weekEndState:'normal',dataState:'normal',trustSectionsState:'all',stakingState:'delisted',bankState:'pending',bankLimitsState:'normal',bankAvailabilityState:'normal',billRefsState:'normal',riskState:'accepted',streakState:'normal',ambassadorState:'none',ambassadorIoState:'normal',ambassadorRank:'follow',promotionEligibility:'eligible',promotionBuyer:'returning',repurchaseState:'follow',promotionTiming:'live',promotionRewardType:'reward',promotionRewardState:'CANCELLED',sessionState:'signed-in',savedAttemptState:'none',jobsBaseState:'published',homeDisplayState:'growth',globeShareState:'nodes',highestRank:false,checkedIn:false,offers:true,messages:true,promotions:true,completed:[],read:false,deviceTaskSampleState:'default',slotReplacementState:'none',...rankPresetDefaults};
 Object.assign(demoDefaults,{
+  strongReminderState:'none',
   oauthProviderScenario:'normal',
   inviteCodeRequiredState:'legacy',
   welcomeGiftState:'not-found',
@@ -135,6 +137,7 @@ Object.assign(demoDefaults,{
   purchaseTopupState:'off',
 });
 export const demoOptions = {
+  strongReminderState: strongReminderScenes,
   savedAttemptState: savedAttemptOptions,
   oauthProviderScenario: oauthProviderOptions,
   inviteCodeRequiredState: [['legacy','字段未交付'], ['off','邀请码选填'], ['on','邀请码必填'], ['stale','配置选填 · 建号要求邀请码']],

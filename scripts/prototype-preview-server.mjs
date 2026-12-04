@@ -27,6 +27,7 @@ import { demoTradeinRecovery, tradeinRecoveryStates } from './lib/prototype-demo
 import { applyDemoOrderTopupEvent, applyDemoOrderTopupScene, demoOrderTopupResponse } from './lib/prototype-demo-order-topup.mjs';
 import { demoRankSalaryCommand, isRankSalaryCommand } from './lib/prototype-demo-rank-salary.mjs';
 import { createTrialLifecyclePreview } from './lib/trial-lifecycle-preview-fixture.mjs';
+import { strongReminderOpenedPath } from './lib/strong-reminder-preview-fixture.mjs';
 const root=path.resolve(process.env.DEMO_BUILD_ROOT||path.join(import.meta.dirname,'../dist/build/h5'));
 const port=Number(process.env.DEMO_PORT||5190);
 const state=structuredClone(demoDefaults),routes=[],init=[];
@@ -605,7 +606,8 @@ const server=http.createServer(async(req,res)=>{
       // AppStakingService.open refuses an unacknowledged risk disclosure before recording the command.
       if(req.method==='POST'&&url.pathname==='/api/stakes'&&state.stakingOpenState==='disclosure')return sendJson(res,{code:409,message:'RISK_DISCLOSURE_ACK_REQUIRED',data:null});
       const conversationDelete=req.method==='DELETE'&&/^\/api\/app\/support\/conversations\/DEMO-SUPPORT-\d+$/.test(url.pathname);
-      if(req.method!=='GET'&&!securityRevoke&&!realtimeTicket&&!trialWrite&&!dayOneRoiObservation&&!conversationDelete&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);
+      const strongReminderOpen=req.method==='POST'&&strongReminderOpenedPath.test(url.pathname);
+      if(req.method!=='GET'&&!securityRevoke&&!realtimeTicket&&!trialWrite&&!dayOneRoiObservation&&!conversationDelete&&!strongReminderOpen&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);
       if(req.method==='GET'&&url.pathname==='/api/trial/state'&&state.trialReadState==='error')
         return sendJson(res,{code:503,message:'TRIAL_STATE_UNAVAILABLE',data:null},503);
       if(req.method==='GET'&&url.pathname==='/api/notifications'&&url.searchParams.has('cursor')&&state.notificationPageState==='error')
@@ -642,6 +644,14 @@ const server=http.createServer(async(req,res)=>{
       }
       let body='';for await(const chunk of req)body+=chunk;
       if(staleWrite())return refuseStale();
+      if(strongReminderOpen){
+        const accountId=previewAccountId(state,req.headers);
+        if(!accountId)return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
+        const account=supportStateFor(state,accountId),seen=account.strongReminderSeenThrough;
+        const data=fixtureFor(url,{method:()=>req.method,accountId,postDataJSON:()=>({})});
+        if(account.strongReminderSeenThrough!==seen)realtime.strongReminderChanged(accountId);
+        return sendJson(res,{code:0,message:'OK',data});
+      }
       if(req.method==='POST'&&meEntryDots.handlesClaim(url.pathname)){
         const data=meEntryDots.claim(url.pathname,previewAccountId(state,req.headers),JSON.parse(body||'{}'),req.headers['idempotency-key']);
         return sendJson(res,{code:0,message:'OK',data});

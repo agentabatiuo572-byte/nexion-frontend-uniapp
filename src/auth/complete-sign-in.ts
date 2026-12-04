@@ -11,6 +11,7 @@ import { isPhoneAuthAccountId, resolveAuthAccountById } from "@/store/auth-accou
 import { ensureEarningsReleaseStatus } from "@/store/earning-release";
 import { refreshRemoteFleetAfterCatalog } from "@/lib/e3-fleet-bootstrap";
 import { useProfile } from "@/store/profile";
+import { useStrongReminder } from "@/store/strong-reminder";
 import { apiRuntimeConfig, authApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { hydrateCurrentProfileLocale } from "@/lib/locale-profile-sync-runtime";
 import { afterLegalTermsAcknowledged } from "@/lib/legal-terms-gate-runtime";
@@ -183,6 +184,9 @@ export function completeSignIn(options: CompleteSignInOptions): CompleteSignInRe
     if (confirmedSession?.accessToken && auth.isAuthenticated && auth.accountId === options.identity
       && app.accountKey === options.identity && options.identity === `user:${confirmedSession.user.userId}`) {
       acceptTabSnapshotBinding(options.snapshotReason === "resume");
+      if (!completionStillApplied && options.snapshotReason !== "resume") {
+        useStrongReminder().bindAccount(options.identity, "new-login");
+      }
     }
     // Logout disarms the phone poll. A same-process login can reLaunch without
     // another App.onShow, so rearm only after this server session is accepted.

@@ -18,6 +18,7 @@ import { opaqueSupportIntentSlot } from "@/lib/support-intent-slot";
 import { restoreSupportPending, persistSupportPending, clearSupportPending, retireSupportPending } from "@/lib/support-pending-storage";
 import { maintainRemoteSession } from "@/auth/remote-session-maintenance";
 import { useConfig } from "@/store/config";
+import { useStrongReminder } from "@/store/strong-reminder";
 import { passiveTabReadScope } from "@/lib/passive-tab-read";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
@@ -549,6 +550,7 @@ export const useConversations = defineStore("conversations", () => {
       ticket: signal => apiClient.request({ method: "POST", path: "/api/app/support/realtime-ticket", signal }), socket: createUniRealtimeSocket,
       reconcile: async signal => {
         const active = () => current() && !signal.aborted;
+        if (active()) void useStrongReminder().refresh();
         // A queued reconciliation also yields if the preceding inbox read enters recovery.
         const canRefreshInbox = () => active() && !inboxRetryable.value;
         if (canRefreshInbox()) await refresh(canRefreshInbox, true);

@@ -10,6 +10,17 @@ interface Page<T> { items: T[]; total: number }
 interface CursorPage<T> extends Page<T> { nextCursor: number | null }
 export interface SupportFaqPage extends Page<SupportFaq> { pageNum: number; pageSize: number }
 export interface ConversationDismissal { conversationNo: string; throughMessageId: number }
+export interface PendingStrongReminder {
+  messageId: number;
+  conversationNo: string;
+  content: string;
+  createdAt: string;
+  senderId: number;
+  senderName: string | null;
+  authorConfidence: "VERIFIED";
+  senderAvatar: NonNullable<ConvMessage["senderAvatar"]> | null;
+}
+export const STRONG_REMINDER_PATH = "/api/app/support/strong-reminder";
 export interface SupportAttachmentPolicy { available: boolean; allowedMimeTypes: string[]; maxBytes: number | null; maxPixels: number | null; ttlSeconds: number | null; unavailableReason?: string | null }
 export interface SupportAttachment { id: string; mime: string; bytes: number; width: number; height: number; state: "READY" | "ATTACHED" | "REJECTED" | "EXPIRED"; expiresAt?: string | null }
 export function isSupportAttachmentNotReady(cause: unknown): boolean {
@@ -31,6 +42,8 @@ export interface SupportApi {
   deleteConversation(id: string, peerKey: string, members: Conversation[], key: string): Promise<ConversationUserClear>;
   authorityRevision(): Promise<string>;
   advisor(): Promise<CurrentAdvisor>;
+  strongReminder(signal?: AbortSignal): Promise<PendingStrongReminder | null>;
+  reportStrongReminderOpened(messageId: number, signal?: AbortSignal): Promise<PendingStrongReminder | null>;
   conversations(): Promise<Page<Conversation>>;
   /** null means the backend has not installed this optional inbox capability yet. */
   conversationDismissals(): Promise<ConversationDismissal[] | null>;
@@ -59,6 +72,33 @@ function parseDismissal(value: unknown): ConversationDismissal {
 function row(value: unknown): Record<string, unknown> | null { return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null; }
 function text(value: unknown, empty = false): string | null { if (typeof value !== "string") return null; const v = value.trim(); return v || empty ? v : null; }
 function integer(value: unknown, min = 0): number | null { const v = typeof value === "number" ? value : Number(value); return Number.isSafeInteger(v) && v >= min ? v : null; }
+function parseSenderAvatar(value: unknown, error: string): NonNullable<ConvMessage["senderAvatar"]> {
+  const avatar = row(value);
+  const assetId = text(avatar?.assetId);
+  const version = typeof avatar?.version === "number" ? integer(avatar.version) : null;
+  if (!assetId || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(assetId) || version === null) invalid(error);
+  return { assetId, version };
+}
+
+function parseStrongReminder(value: unknown): PendingStrongReminder | null {
+  const pending = row(value)?.pending;
+  if (pending === null) return null;
+  const v = row(pending);
+  const messageId = typeof v?.messageId === "number" ? integer(v.messageId, 1) : null;
+  const senderId = typeof v?.senderId === "number" ? integer(v.senderId, 1) : null;
+  const conversationNo = text(v?.conversationNo);
+  const error = "SUPPORT_STRONG_REMINDER_RESPONSE_INVALID";
+  if (!v || messageId === null || senderId === null || !conversationNo
+    || typeof v.content !== "string" || !text(v.content)
+    || typeof v.createdAt !== "string" || parseServerTimestamp(v.createdAt) === null
+    || (v.senderName !== null && (typeof v.senderName !== "string" || !text(v.senderName)))
+    || v.authorConfidence !== "VERIFIED") invalid(error);
+  return {
+    messageId, senderId, conversationNo, content: v.content, createdAt: v.createdAt,
+    senderName: v.senderName, authorConfidence: v.authorConfidence,
+    senderAvatar: v.senderAvatar === null ? null : parseSenderAvatar(v.senderAvatar, error),
+  };
+}
 function time(value: unknown): number | null { const v = typeof value === "number" ? value : parseServerTimestamp(value); return v !== null && Number.isFinite(v) && v > 0 ? v : null; }
 function enumValue<T extends string>(value: unknown, allowed: readonly T[]): T | null { const v = text(value)?.toLowerCase() as T; return allowed.includes(v) ? v : null; }
 function requiredKey(key: string): string { const v = key.trim(); return v.length >= 8 && v.length <= 128 ? v : invalid("SUPPORT_IDEMPOTENCY_KEY_INVALID"); }
@@ -97,6 +137,10 @@ function parseConversationMessage(value: unknown): ConvMessage {
   const attachmentId = kind === "IMAGE" ? text(v?.attachmentId) : null;
   if (!v || id === null || ts === null || body === null || !sender || !["TEXT", "IMAGE", "SKU", "LINK", "AGENT_SWITCH"].includes(kind ?? "") || (kind === "AGENT_SWITCH" && sender !== "system") || (kind === "TEXT" && !body) || (kind === "IMAGE" && !attachmentId) || (receipt !== null && receipt !== "sent" && receipt !== "read") || (sender === "system" && receipt !== null)) invalid("SUPPORT_CONVERSATION_RESPONSE_INVALID");
   const message: ConvMessage = { id: String(id), sender, text: body, ts, kind: kind as ConvMessage["kind"], attachmentId: attachmentId ?? undefined, authorName: text(v.senderName) ?? undefined, status: sender === "system" ? undefined : status };
+  if (v.strongReminder !== undefined) {
+    if (typeof v.strongReminder !== "boolean") invalid("SUPPORT_CONVERSATION_RESPONSE_INVALID");
+    message.strongReminder = v.strongReminder;
+  }
   if (sender === 'user' && typeof v.clientMessageId === 'string' && v.clientMessageId.length > 0 && v.clientMessageId.length <= 256)
     message.clientMessageId = v.clientMessageId;
   if (kind === "SKU" || kind === "LINK") {
@@ -118,10 +162,8 @@ function parseConversationMessage(value: unknown): ConvMessage {
   message.authorConfidence = confidence as ConvMessage["authorConfidence"];
   message.senderId = senderId ?? undefined;
   if (v.senderAvatar != null) {
-    const avatar = row(v.senderAvatar), assetId = text(avatar?.assetId);
-    const version = typeof avatar?.version === "number" ? integer(avatar.version) : null;
-    if (sender !== "agent" || confidence !== "VERIFIED" || !senderId || !assetId || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(assetId) || version === null) invalid("SUPPORT_CONVERSATION_RESPONSE_INVALID");
-    message.senderAvatar = { assetId, version };
+    if (sender !== "agent" || confidence !== "VERIFIED" || !senderId) invalid("SUPPORT_CONVERSATION_RESPONSE_INVALID");
+    message.senderAvatar = parseSenderAvatar(v.senderAvatar, "SUPPORT_CONVERSATION_RESPONSE_INVALID");
   }
   return message;
 }
@@ -259,6 +301,22 @@ export function createSupportApi(client: ApiClient): SupportApi {
     ...createConversationManagement(client),
     authorityRevision: async () => "canonical-v1",
     advisor: async () => parseCurrentAdvisor(await client.request({ method: "GET", path: `${supportRoot}/advisor` })),
+    strongReminder: async signal => {
+      let value: unknown;
+      try {
+        value = await client.request({ method: "GET", path: STRONG_REMINDER_PATH, signal });
+      } catch (cause) {
+        if (cause instanceof ApiError && (cause.status === 404 || cause.code === 404)) return null;
+        throw cause;
+      }
+      return parseStrongReminder(value);
+    },
+    reportStrongReminderOpened: async (messageId, signal) => {
+      if (!Number.isSafeInteger(messageId) || messageId < 1) invalid("SUPPORT_STRONG_REMINDER_ID_INVALID");
+      return parseStrongReminder(await client.request({
+        method: "POST", path: `${STRONG_REMINDER_PATH}/${messageId}/opened`, signal,
+      }));
+    },
     conversations: allConversations,
     conversationDismissals: async () => {
       let value: unknown;

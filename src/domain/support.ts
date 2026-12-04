@@ -11,6 +11,7 @@ export interface ConvMessage {
   text: string;
   ts: number;
   kind?: "TEXT" | "IMAGE" | "SKU" | "LINK" | "AGENT_SWITCH";
+  strongReminder?: boolean;
   attachmentId?: string;
   skuId?: string;
   skuName?: string;
