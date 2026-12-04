@@ -359,12 +359,21 @@ Lite 手机号注册完成（含保存的手机号注册尝试恢复），或第
 | 元素 | 内容 |
 |---|---|
 | 标题与副行 | 成功模式显示注册结果；下载模式显示 App 下载说明 |
-| 礼包确认卡 | 只读账号绑定的注册回执，区分已入账 / 待处理；`UNAVAILABLE`、缺失回执或金额时隐藏，不从 URL 或公开奖励配置制造到账事实。待处理说明只引导查看钱包记录，不宣称在 App 在线可加速解锁。第三方无码首次响应与所有注册尝试恢复响应的回执缺失依赖 B9 item 5，见 §4.1 |
+| 礼包确认卡 | 登录后优先读取本人新人礼状态和金额，查询失败时按账号绑定的注册回执兜底。无可发礼包时隐藏整卡，不从 URL 或公开配置制造到账事实。 |
 | App 说明 | 查看礼包与收益进度、设备状态提醒、管理账户与设备；不推广手机算力 |
 | 下载链接 | 分别读取 `share.appDownload.iosUrl`、`androidUrl`、`officialUrl`；有效 HTTPS 地址可在当前页打开，缺失或无效时显示不可用占位并允许重读配置 |
 | 继续出口 | 「继续网页版」及返回动作进入首页，不返回注册或手机 onboarding |
 
 后端依据：`auth/application/AppUserAuthService.java` 只投影 `onboardingComplete`；`user/mapper/UserOpsMapper.java#isOnboardingComplete` 查询校准状态。后端 `4d9a0f08` 删除 `shared/security/UserBusinessWriteGateFilter.java` 并在 `SecurityConfig.java` 移除其安装；`onboarding/application/PhoneInstallationService.java#requireDefer` 的 `initialOnly` 约束只约束主动调用 deferral 的 H5 请求，并非账户业务前置条件。Lite 因此不在注册成功页登记暂缓激活，不改写已有手机状态。
+
+**新人礼到账状态（B225，2026-12-04）**。成功页在账号绑定成功后读取 `GET /api/app/referral-rewards/welcome-gift`。手机号、第三方首次注册及原尝试恢复沿各自现有路径继续，查询不阻塞登录或跳转。
+
+- `CREDITED` 为实际到账，`HELD` 为已结算且冻结待首笔下单。首购解冻后的 `CREDITED` 仍为已到账，即使注册时冻结快照为开。两态均取本人接口的实际结算金额。
+- `WAITING` 取接口预估金额。若 `expectedAt` 仍在将来，以当前时刻到该时间的差向上取整为小时，最少 1 小时。没有预计时刻或已经到时按「确认后到账」。预计时刻是最早可发时刻，实际以结算结果为准。
+- `NONE` 隐藏礼包卡和附注。接口读不到时退回同一账号的注册回执，仅 `POSTED` 算已到账，其余按「确认后到账」。回执不能提供金额时，沿用成功页的无卡分支。
+- 首读 `WAITING` 且预计时刻为空或已过时，在成功页仍可见期间延迟回读一次。确认到账或冻结后更新状态。离开页面时取消后续查询。
+
+回读只读本人状态。下载专用页不查礼包。
 
 ### 4.2 登录流程
 
@@ -1951,6 +1960,8 @@ ProgramRow 右侧 value 按内容自动分类,影响视觉强度:
    - 邀请人注册奖励读取注册奖励政策；直属购买与设备收益分成读取 §8.3 的独立政策，不展示固定购买费率或未来收入估算。
    - They get(被邀人):welcome gift 同源 `rewards.welcomeGift`(默认 `$5 + 20 NEX`,§4.3.2),不另设常量
    - **发放规则**:邀请人奖励不直入余额——被邀人注册成功计一笔,入账按邀请人**当时风险评估分桶**(与新人礼同口径,§4.3.5 三桶);被邀新号与邀请人命中同一多账户风险簇(自推链)时,该笔奖励进锁定桶或停发(SPEC-7 §4 反自推链口径,阈值后台可配)
+   - **邀请规则第 3 步的发放方式（B225）**。公开配置 `GET /api/config/referral-rewards` 与平台快照的 `referralRewards` 使用同一投影。仅 `enabled` 和 `autoSettle` 同为开启时按 `inviterReward.delayHours` 选择发放说明，0 小时为确认即发，正数为预计 N 小时内发放。开关为关或所需字段缺失时沿用原说明，发放以奖励记录为准。
+   - 注册页副标题与邀请落地页读取同一投影的 `welcomeGift.freezeUntilFirstOrder`。明确为开时说明首笔下单后可用；关或缺失时沿用原说明。公开投影还提供 `welcomeGift.delayHours`，本人的预计时刻仍以 §4.1.1 的本人接口为准。
 
 3. **Social proof**:`247 inviters earned today · 30-day cooldown per friend`(mock 实时社会证明,无需对接后端)
 

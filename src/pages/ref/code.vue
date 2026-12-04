@@ -136,7 +136,7 @@ import { useConfig } from "@/store/config";
 import { usePublishedNetworkStats } from "@/composables/use-published-network-stats";
 import { useAuth } from "@/store/auth";
 import { normalizeRefCode, useSponsorship } from "@/store/sponsorship";
-import { newcomerSubtitleKind, visibleReferralGift } from "@/lib/referral-reward-gate";
+import { newcomerSubtitleKind, visibleReferralGift, welcomeGiftAvailabilityCopy } from "@/lib/referral-reward-gate";
 import { referralCtaMode, resolveReferralAttributionCode, type ReferralPreviewState } from "@/lib/referral-preview-state";
 
 const PARTNER_LOGOS = ["NVIDIA", "Intel", "AMD", "OpenRouter", "OPPO", "TechCrunch"];
@@ -158,7 +158,11 @@ const localGift = computed(() => visibleReferralGift(cfg.config.rewards));
 const giftUsdt = computed(() => localGift.value.usdtAmount);
 const giftNex = computed(() => localGift.value.nexAmount);
 // Same gate as the register page: an open gift with both amounts at 0 promises nothing, so the page treats it as no gift.
-const giftShown = computed(() => newcomerSubtitleKind(rewardEnabled.value, giftUsdt.value, giftNex.value) === "amount");
+const giftPresentation = computed(() => ({
+  shown: newcomerSubtitleKind(rewardEnabled.value, giftUsdt.value, giftNex.value) === "amount",
+  availability: welcomeGiftAvailabilityCopy(cfg.config.rewards),
+}));
+const giftShown = computed(() => giftPresentation.value.shown);
 const referralCta = computed(() => remotePreviewState.value === "loading" ? "ordinary" : referralCtaMode(remoteApiEnabled, remotePreviewState.value));
 const referralAttribution = computed(() => resolveReferralAttributionCode(
   remoteApiEnabled,

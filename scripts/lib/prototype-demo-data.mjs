@@ -125,6 +125,8 @@ const demoMilestoneClaimed=(state,id)=>id===1&&demoHasOpeningMilestone(state)||s
 export const demoDefaults = {contentState:'normal',depositFeeState:'zero',withdrawReviewState:'default',withdrawQuoteState:'normal',payoutAddressReadState:'normal',interfaceLanguagesState:'all',accountDeletionState:'follow',trialQuoteState:'default',computeState:'app',checkoutState:'ordinary',powerUpState:'default',withdrawLimitState:'open',topupChannels:'all',scopeState:'normal',promoState:'normal',promoEdgeState:'normal',downloadState:'unavailable',stakingOpenState:'readonly',...authDemoDefaults,paymentState:'delivered',topupState:'form',bankTopupReadbackState:'confirming',orderTopupState:'off',withdrawNetworksState:'bep20-erc20',withdrawRecoveryState:'off',trialState:'follow',trialNameState:'default',trialReadState:'normal',realtimeState:'online',messageSendState:'normal',messageState:'normal',notificationPageState:'normal',notificationClearState:'normal',supportReadbackState:'missing',machineImageState:'normal',catalogState:'available',quotaState:'unconfigured',taskState:'account',weekEndState:'normal',dayOneTargetState:'open',eventState:'mixed',wheelState:'closed',raffleState:'normal',pairingState:'pending',benefitState:'available',voucherScopeState:'all',dataState:'normal',trustSectionsState:'all',stakingState:'delisted',bankState:'pending',bankLimitsState:'normal',bankAvailabilityState:'normal',billRefsState:'normal',riskState:'accepted',streakState:'normal',ambassadorState:'none',ambassadorIoState:'normal',ambassadorRank:'follow',promotionEligibility:'eligible',promotionBuyer:'returning',repurchaseState:'follow',promotionTiming:'live',promotionRewardType:'reward',promotionRewardState:'CANCELLED',sessionState:'signed-in',jobsBaseState:'published',homeDisplayState:'growth',globeShareState:'nodes',deviceTaskSampleState:'default',slotReplacementState:'none',highestRank:false,checkedIn:false,offers:true,messages:true,promotions:true,completed:[],read:false,...rankPresetDefaults};
 Object.assign(demoDefaults,{
   inviteCodeRequiredState:'legacy',
+  welcomeGiftState:'not-found',
+  referralRewardConfigState:'legacy',
   trialPurchaseListState:'only-trial',trialPurchaseOptionTarget:'rack-p1',trialPurchaseOptionState:'normal',
   trialPurchaseReadState:'normal',trialPurchasePriceState:'normal',trialOriginalPurchaseState:'none',trialPurchaseWindow:'follow',
   trialDefaultDiscountState:'initial',trialDeviceDiscountState:'initial',
@@ -1016,6 +1018,18 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       windowSales:Math.floor(sold / 3), liveActivity:demoLiveActivity({id:product.id,sold},now) };
   }
   const base=(pathnameOverride=pathname)=>reviewFixture(new URL(pathnameOverride,url.origin),locale,state,request);
+  const referralConfig=()=>{
+    const config=base('/api/config/referral-rewards');
+    const scenario=state.referralRewardConfigState??'legacy';
+    const welcomeGift={...config.welcomeGift,usdtAmount:5,nexAmount:20};
+    if(scenario==='legacy')return {...config,welcomeGift};
+    const enabled=scenario!=='disabled';
+    const delayHours=scenario==='delayed'?2:0;
+    return {...config,enabled,autoSettle:scenario!=='manual',
+      welcomeGift:{...welcomeGift,usdtAmount:enabled?5:0,nexAmount:enabled?20:0,delayHours,
+        freezeUntilFirstOrder:scenario!=='unfrozen'},
+      inviterReward:{...config.inviterReward,nexAmount:enabled?config.inviterReward.nexAmount:0,delayHours}};
+  };
   if(pathname==='/api/app/network/device-rank' && state.deviceRankState==='configured') {
     return reviewFixture(url,locale,state,request,previewHomeDisplaySample(state,now).online);
   }
@@ -1202,13 +1216,12 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     if(state.inviteCodeRequiredState==='legacy')return platform;
     platform.inviteCodeRequired=state.inviteCodeRequiredState==='on';
     if(url.searchParams.get('snapshot')!=='true')return platform;
-    const version=`preview-invite-${state.inviteCodeRequiredState}-${state.interfaceLanguagesState}`;
+    const version=`preview-invite-${state.inviteCodeRequiredState}-${state.interfaceLanguagesState}-${state.referralRewardConfigState??'legacy'}`;
     if(url.searchParams.get('knownVersion')===version)return {version,unchanged:true,platform:null,referralRewards:null};
-    return {version,unchanged:false,platform,referralRewards:{...base('/api/config/referral-rewards'),
-      welcomeGift:{lockMode:'risk_bucket',usdtAmount:5,nexAmount:20}}};
+    return {version,unchanged:false,platform,referralRewards:referralConfig()};
   }
   // Every new account gets the newcomer gift, so the register subtitle shows it even without a code.
-  if(pathname==='/api/config/referral-rewards')return {...base(),welcomeGift:{lockMode:'risk_bucket',usdtAmount:5,nexAmount:20}};
+  if(pathname==='/api/config/referral-rewards')return referralConfig();
   // Invite preview: one friend code (with a V rank) and one support-advisor code (no V rank); any other code is not found.
   const referralPreview=pathname.match(/^\/api\/public\/referrals\/([^/]+)\/preview$/);
   if(referralPreview){
@@ -1283,7 +1296,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   const referralFacts=(limit=10)=>{
     const rewards=demoReferralLedger(walletBills(),limit);
     const invitedCount=demoH4TeamMembers(state,now).filter(member=>member.layer===1).length;
-    return {referralCode:'UVELDEMO',rewardEnabled:true,inviterRewardNex:10,
+    const config=referralConfig();
+    return {referralCode:'UVELDEMO',rewardEnabled:config.enabled,inviterRewardNex:config.inviterReward.nexAmount,
       invitedCount,pendingCount:state.accountDeletionState==='clear'?0:Math.max(0,invitedCount-rewards.settledCount),...rewards};
   };
   const auxiliary=auxiliaryDemo(url,locale,state,request,read,walletBills,fleetDevices,referralFacts,networkMembers);if(auxiliary!==undefined)return auxiliary;
@@ -2096,6 +2110,19 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     postDemoWalletEntries(state,{bizNo:'EARNING-MS:900001:'+id,bizType:'EARNING_MILESTONE',asset:'UVT',
       direction:'IN',amount:rewardNex,at:now,category:'achievement'});
     return remember('earningMilestone',id,{...authority,fired:[{milestoneId:id,thresholdUsd,rewardNex,lifetimeEarningsUsd}],count:1},null);
+  }
+  if(pathname==='/api/app/referral-rewards/welcome-gift'){
+    if(!previewAccountId(state,request?.headers?.()??{}))
+      throw Object.assign(new Error('USER_SUBJECT_REQUIRED'),{status:403});
+    const scenario=state.welcomeGiftState??'not-found';
+    if(scenario==='not-found')throw Object.assign(new Error('NOT_FOUND'),{status:404});
+    const freezeUntilFirstOrder=scenario==='held'||state.referralRewardConfigState!=='unfrozen';
+    const amounts={usdtAmount:5,nexAmount:20};
+    if(scenario==='none')return {status:'NONE',usdtAmount:null,nexAmount:null,freezeUntilFirstOrder,expectedAt:null,settledAt:null};
+    if(scenario==='held'||scenario==='credited')return {status:scenario==='held'?'HELD':'CREDITED',...amounts,
+      freezeUntilFirstOrder,expectedAt:null,settledAt:iso};
+    return {status:'WAITING',...amounts,freezeUntilFirstOrder,settledAt:null,
+      expectedAt:scenario==='waiting-future'?new Date(now+2*3600000).toISOString():null};
   }
   if(pathname==='/api/app/referral-rewards'){
     if(state.accountDeletionState==='read-error')throw Object.assign(new Error('DEMO_BALANCE_READ_UNAVAILABLE'),{status:503});

@@ -35,6 +35,7 @@ import { teamRedesignCopy } from '@/i18n/team-redesign';
 import { fmt } from '@/i18n/format';
 import { formatAmount } from '@/lib/amount-display';
 import { formatDisplayDate } from '@/lib/display-date';
+import { inviterRewardDelivery, type InviterRewardDelivery } from '@/lib/referral-reward-gate';
 import TeamArt from './team-art.vue';
 
 // `art` shows the invite illustration in the overview card (the rules sheet, not the share sheet's inline rules).
@@ -56,7 +57,7 @@ const liveState = computed(() => {
 });
 // Only this component's validated rule read supplies its presentation.
 const app = useApp();
-const rulePresentation = ref<{ amount: number; effectiveAt: string; state: 'ready' | 'disabled' } | null>(null);
+const rulePresentation = ref<{ amount: number; effectiveAt: string; state: 'ready' | 'disabled'; delivery: InviterRewardDelivery } | null>(null);
 let environmentInvalidated = false;
 watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => { environmentInvalidated = true; rulePresentation.value = null; }, { flush: 'sync' });
 watch(() => [app.accountKey, app.accountBindingEpoch, locale.code], () => { rulePresentation.value = null; }, { flush: 'sync' });
@@ -70,10 +71,11 @@ const canRetainRule = computed(() => {
       || (enabled && (policy.inviterReward.nexAmount !== saved.amount || policy.effectiveAt !== saved.effectiveAt)))) return false;
   return !snapshot || (snapshot.rewardEnabled === enabled && (!enabled || snapshot.inviterRewardNex === saved.amount));
 });
-watch([liveState, canRetainRule, () => rewards.snapshot, () => cfg.config.rewards.effectiveAt, () => cfg.config.rewards.inviterReward.nexAmount], ([value]) => {
+watch([liveState, canRetainRule, () => rewards.snapshot, () => cfg.config.rewards], ([value]) => {
   if (environmentInvalidated) return;
   if (value === 'ready' || value === 'disabled') rulePresentation.value = {
     amount: rewards.snapshot!.inviterRewardNex, effectiveAt: cfg.config.rewards.effectiveAt ?? '', state: value,
+    delivery: inviterRewardDelivery(cfg.config.rewards),
   };
   else if (!canRetainRule.value) rulePresentation.value = null;
 }, { immediate: true });

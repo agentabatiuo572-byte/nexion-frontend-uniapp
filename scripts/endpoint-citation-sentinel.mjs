@@ -299,6 +299,7 @@ const LEDGER = {
   "DELETE /api/app/support/conversations/:param": "PRD: PRD/UVEL_客服会话连续性与用户侧清空_20261027.md「APP 与正式后端能力契约」;BACKEND: AppConversationManagementController#clear，按账号与客服推进 USER_VIEW 清空边界",
   "/api/app/support/faqs/page": "TBD-NAME: 同上(FAQ, 服务端有界分页)",
   "/api/app/referral-rewards": "TBD-NAME: /api/app/* 族,推荐奖励发放面;另有 /api/config/referral-rewards 读配置",
+  "GET /api/app/referral-rewards/welcome-gift": "PRD §4.1.1;BACKEND: AppGrowthEngagementController#welcomeGift，本人新人礼状态",
   "/api/app/profile/language": "BACKEND: AppUserProfileController 已实现;账户语言跨设备同步",
 
   // ── PRD 里找得到的(6 条,逐条核过原文不是正则假命中)──────────────

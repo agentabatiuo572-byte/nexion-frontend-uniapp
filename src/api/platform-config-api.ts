@@ -530,6 +530,17 @@ export interface ReferralRewardConfigSnapshot {
   sources: string[];
 }
 
+function optionalRewardBoolean(value: unknown): boolean | undefined {
+  if (value === undefined || typeof value === "boolean") return value;
+  return invalid("H8_REFERRAL_REWARD_CONFIG_RESPONSE_INVALID");
+}
+
+function optionalRewardDelay(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 72) return value;
+  return invalid("H8_REFERRAL_REWARD_CONFIG_RESPONSE_INVALID");
+}
+
 export function parseReferralRewardConfig(value: unknown): ReferralRewardConfigSnapshot {
   try {
     const root = record(value);
@@ -563,14 +574,18 @@ export function parseReferralRewardConfig(value: unknown): ReferralRewardConfigS
     return {
       rewards: {
         enabled: root.enabled,
+        autoSettle: optionalRewardBoolean(root.autoSettle),
         effectiveAt: isoInstant(root.effectiveAt),
         welcomeGift: {
           lockMode,
           usdtAmount: welcomeUsdt,
           nexAmount: welcomeNex,
+          delayHours: optionalRewardDelay(welcomeGift.delayHours),
+          freezeUntilFirstOrder: optionalRewardBoolean(welcomeGift.freezeUntilFirstOrder),
         },
         inviterReward: {
           nexAmount: inviterNex,
+          delayHours: optionalRewardDelay(inviterReward.delayHours),
         },
       },
       rhythmMonth,

@@ -330,6 +330,10 @@ const server=http.createServer(async(req,res)=>{
           state.outOfStockProductNo=update.outOfStockProductNo;
         }
         if(['single','paginated'].includes(update.securitySessionState))state.securitySessionState=update.securitySessionState;
+        if(['credited','held','waiting-future','waiting','none','not-found'].includes(update.welcomeGiftState))
+          state.welcomeGiftState=update.welcomeGiftState;
+        if(['legacy','immediate','delayed','unfrozen','manual','disabled'].includes(update.referralRewardConfigState))
+          state.referralRewardConfigState=update.referralRewardConfigState;
         Object.assign(state,optionChanges);
         if('withdrawQuoteState' in optionChanges)state.withdrawQuoteChangeConsumed=false;
         if('payoutAddressReadState' in optionChanges){

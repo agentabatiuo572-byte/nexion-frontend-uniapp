@@ -113,6 +113,7 @@ export type WelcomeGiftLockMode = "risk_bucket" | "direct";
 export interface RewardsConfig {
   // H8 总闸门；关闭时分享功能保留，但所有公开金额必须为 0，服务端拒绝结算。
   enabled: boolean;
+  autoSettle?: boolean;
   // 服务端奖励政策的起算时间。null 仅用于本地 mock/远端配置未就绪的 fail-closed 状态。
   effectiveAt: string | null;
   welcomeGift: {
@@ -120,10 +121,13 @@ export interface RewardsConfig {
     // 注册礼包金额(运营可调;admin K.rewards.welcomeGift.* 同键,CGM-F-020)。
     usdtAmount: number;
     nexAmount: number;
+    delayHours?: number;
+    freezeUntilFirstOrder?: boolean;
   };
   // 邀请人奖励:邀请人每邀请一名新用户自身获得的 NEX(运营可调;admin K.rewards.inviterReward.* 同键)。
   inviterReward: {
     nexAmount: number;
+    delayHours?: number;
   };
 }
 
