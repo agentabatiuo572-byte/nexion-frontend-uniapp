@@ -175,7 +175,8 @@
 <script setup lang="ts">
 import ThirdPartyAuth from "@/components/third-party-auth.vue";
 import { displayNickname } from "@/lib/brand-copy";
-import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
+import { formatAmount } from "@/lib/amount-display";
+import { formatWalletBillDecimal } from "@/lib/wallet-bill-display";
 import { privacyPolicyHref } from "@/lib/privacy-return";
 import ServerCaptchaSlider from "@/components/server-captcha-slider.vue";
 import { navReset, navTo, takeNavigationQuery } from "@/lib/route";
@@ -216,7 +217,7 @@ import { useBills } from "@/store/bills";
 import { normalizeRefCode, useSponsorship } from "@/store/sponsorship";
 import { rebindAccountScopedStores } from "@/lib/account-scope";
 import { useConfig } from "@/store/config";
-import { fmt } from "@/i18n/format";
+import { dateLocale, fmt } from "@/i18n/format";
 import { evaluateRegistration, commitRegistration, type RegistrationAssessment } from "@/store/risk-cluster";
 import { pickSponsor, type SponsorMeta } from "@/mock/sponsors";
 import { toast } from "@/store/ui";
@@ -250,8 +251,8 @@ const newcomerSubtitle = computed(() => newcomerSubtitlePresentation.value.kind)
 const giftUsdt = computed(() => localGift.value.usdtAmount);
 const giftNex = computed(() => localGift.value.nexAmount);
 const giftLabel = computed(() => [
-  giftUsdt.value > 0 ? `${formatGroupedAmount(giftUsdt.value, "full")}\u00A0USDT` : "",
-  giftNex.value > 0 ? `${formatGroupedAmount(giftNex.value, "full")}\u00A0UVT` : "",
+  giftUsdt.value > 0 ? `${formatWalletBillDecimal(undefined, giftUsdt.value, "USDT", dateLocale(), true)}\u00A0USDT` : "",
+  giftNex.value > 0 ? `${formatWalletBillDecimal(undefined, giftNex.value, "UVT", dateLocale(), true)}\u00A0UVT` : "",
 ].filter(Boolean).join(" + "));
 
 type Step = 1 | 2 | 3;

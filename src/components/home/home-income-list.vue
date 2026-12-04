@@ -7,14 +7,19 @@
       </view>
       <view class="nx-feed-copy">
         <view class="nx-feed-title-row">
-          <text class="nx-feed-title">{{ typeLabel(bill.type) }}</text>
-          <NxTag v-if="bill.status === 'pending'" tone="warning" :label="t.bills.statusPending" />
+          <text class="nx-feed-title">{{ giftHeld(bill) ? billMemo(bill) : typeLabel(bill.type) }}</text>
+          <NxTag v-if="bill.status === 'pending' && !giftHeld(bill)" tone="warning" :label="t.bills.statusPending" />
         </view>
-        <text class="nx-feed-sub">{{ resolveWalletBillMemo(bill, t.bills.memo as Record<string, string>) }} · {{ walletBillShortTime(bill.ts, dateLocale(), mockServerNow(), t.bills.dayYesterday) }}</text>
+        <!-- A held welcome gift is named by its memo, so the line below keeps only the time (as on the bills page). -->
+        <text class="nx-feed-sub">{{ giftHeld(bill) ? "" : `${billMemo(bill)} · ` }}{{ walletBillShortTime(bill.ts, dateLocale(), mockServerNow(), t.bills.dayYesterday) }}</text>
       </view>
-      <view class="nx-feed-amount font-mono-tabular">
-        <text>{{ visibility.mask(`+${formatWalletBillDecimal(bill.amountExact, bill.amount, bill.symbol, dateLocale())}`) }}</text>
-        <text class="nx-feed-unit">{{ platformDisplayText(bill.symbol) }}</text>
+      <view class="nx-feed-figure">
+        <view class="nx-feed-amount font-mono-tabular">
+          <text>{{ visibility.mask(`+${formatWalletBillDecimal(bill.amountExact, bill.amount, bill.symbol, dateLocale())}`) }}</text>
+          <text class="nx-feed-unit">{{ platformDisplayText(bill.symbol) }}</text>
+        </view>
+        <!-- 03 §3.8: a list row's status sits under its amount as 12/16 status text, the same line the bills page shows. -->
+        <text v-if="giftHeld(bill)" class="home-income__hold">{{ t.bills.statusGiftHeld }}</text>
       </view>
     </view>
   </view>
@@ -60,6 +65,8 @@ const rows = computed(() => (fundsServerEnabled ? pager.rows.filter(bill => !bil
 // A refused read says so (03 §3.4); other non-ready states keep the existing wording.
 const stateText = computed(() => fundsServerEnabled && pager.readDenied ? t.value.rewards.readDenied
   : fundsServerEnabled && !pager.hasSnapshot ? t.value.home.networkStatUpdating : t.value.home.incomeEmpty);
+const giftHeld = (bill: Bill) => bill.registrationGiftHoldState === "FROZEN";
+const billMemo = (bill: Bill) => resolveWalletBillMemo(bill, t.value.bills.memo as Record<string, string>);
 function typeLabel(type: BillType): string {
   return t.value.bills[`type${type.charAt(0).toUpperCase()}${type.slice(1)}` as keyof typeof t.value.bills] as string;
 }
@@ -78,3 +85,7 @@ watch([pageVisible, () => props.active, () => app.accountBindingEpoch], () => {
   void refresh().catch(() => { /* the pager owns read failure and recovery */ });
 });
 </script>
+
+<style scoped>
+.home-income__hold { max-width:128px;font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);color:var(--v5-warning-ink);text-align:right;overflow-wrap:break-word;text-wrap:balance; }
+</style>

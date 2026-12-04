@@ -117,7 +117,7 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import ToastHost from "@/components/toast-host.vue";
 import { displayNickname } from "@/lib/brand-copy";
-import { formatGroupedAmount } from "@/lib/amount-display";
+import { formatWalletBillDecimal } from "@/lib/wallet-bill-display";
 import { privacyPolicyHref } from "@/lib/privacy-return";
 import { navReset, navTo, takeNavigationQuery } from "@/lib/route";
 import { computed, onUnmounted, ref } from "vue";
@@ -126,7 +126,7 @@ import StandalonePageShell from "@/components/device/standalone-page-shell.vue";
 import BrandLockup from "@/components/brand-lockup.vue";
 import { useT } from "@/i18n/use-t";
 import { useEntryRecoveryCopy } from "@/i18n/entry-recovery";
-import { fmt } from "@/i18n/format";
+import { dateLocale, fmt } from "@/i18n/format";
 import NxTickNumber from "@/components/ui/nx-tick-number.vue";
 import { pickSponsor } from "@/mock/sponsors";
 import { apiClient, remoteApiEnabled } from "@/api/runtime";
@@ -260,8 +260,10 @@ const codeOwnRow = computed(() => codeUpper.value.length > 10);
 const giftParts = computed(() => {
   const parts: { key: string; value: string; unit: string; label: string }[] = [];
   if (!giftShown.value) return parts;
-  const usdt = formatGroupedAmount(giftUsdt.value, "full"), nex = formatGroupedAmount(giftNex.value, "full");
-  if (giftUsdt.value > 0) parts.push({ key: "usdt", value: usdt, unit: "USDT", label: "$" + usdt });
+  // The bills' writing: full precision, the shared separators, and USDT named rather than shown as dollars (06 §6.2).
+  const usdt = formatWalletBillDecimal(undefined, giftUsdt.value, "USDT", dateLocale(), true);
+  const nex = formatWalletBillDecimal(undefined, giftNex.value, "UVT", dateLocale(), true);
+  if (giftUsdt.value > 0) parts.push({ key: "usdt", value: usdt, unit: "USDT", label: usdt + "\u00A0USDT" });
   if (giftNex.value > 0) parts.push({ key: "uvt", value: nex, unit: "UVT", label: nex + "\u00A0UVT" });
   return parts;
 });
