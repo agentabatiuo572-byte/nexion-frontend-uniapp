@@ -814,6 +814,7 @@ useAutoRecovery({
 .team-pool-note__support { flex: none; }
 .team-bento { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-space-inline); }
 .team-bento__card { --accent: var(--v5-brand); position: relative; display: flex; flex-direction: column; gap: var(--ui-space-inline); min-width: 0; min-height: 168px; box-sizing: border-box; padding: var(--ui-space-inset); overflow: hidden; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
+:global([data-theme="light"] .team-bento__card) { box-shadow: inset 0 0 0 1px var(--v5-border), var(--v5-glass-shadow); }
 .team-bento__card--wide { grid-column: span 2; min-height: 132px; }
 .team-bento__card--gold { --accent: var(--v5-warning); }
 .team-bento__card--brand { --accent: var(--v5-brand); }
