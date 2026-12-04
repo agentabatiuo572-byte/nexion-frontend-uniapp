@@ -389,8 +389,9 @@ function fleet(value: unknown, mode: ApiEnvironment): CanonicalE3Fleet {
   const trialSlotCount = source.trialSlotCount === undefined ? undefined : integer(source.trialSlotCount);
   const realizedTodayUsdt = number(source.realizedTodayUsdt);
   const realizedTodayNex = number(source.realizedTodayNex);
-  if (devices.length === 0 && (realizedTodayUsdt !== 0 || realizedTodayNex !== 0
-    || (slotsUsed !== undefined && slotsUsed !== (reservedSlotCount ?? 0) + (trialSlotCount ?? 0)))) return invalid();
+  // Recycled devices leave the list, but what they realized today stays in the totals (BUG-942).
+  if (devices.length === 0 && slotsUsed !== undefined
+    && slotsUsed !== (reservedSlotCount ?? 0) + (trialSlotCount ?? 0)) return invalid();
   return {
     dailyUsdt: number(source.dailyUsdt),
     dailyNex: number(source.dailyNex),
