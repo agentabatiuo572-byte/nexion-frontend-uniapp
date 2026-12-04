@@ -343,6 +343,7 @@ const server=http.createServer(async(req,res)=>{
         if(['legacy','immediate','delayed','unfrozen','manual','disabled'].includes(update.referralRewardConfigState))
           state.referralRewardConfigState=update.referralRewardConfigState;
         Object.assign(state,optionChanges);
+        if(update.failNextWelcomeGiftRead===true)state.failNextWelcomeGiftRead=true;
         if('withdrawQuoteState' in optionChanges)state.withdrawQuoteChangeConsumed=false;
         if('payoutAddressReadState' in optionChanges){
           state.payoutAddressInitialRead=optionChanges.payoutAddressReadState==='refresh-error';

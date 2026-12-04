@@ -17,8 +17,8 @@
       <view class="nx-toast__title">
         <text v-for="(phrase, index) in splitPhrases(ui.activeToast.title)" :key="index" class="nx-toast__phrase">{{ phrase }}</text>
       </view>
-      <view v-if="description" class="nx-toast__desc">
-        <text v-for="(phrase, index) in splitPhrases(description)" :key="index" class="nx-toast__phrase">{{ phrase }}</text>
+      <view v-if="ui.activeToast.description" class="nx-toast__desc">
+        <text v-for="(phrase, index) in splitPhrases(ui.activeToast.description)" :key="index" class="nx-toast__phrase">{{ phrase }}</text>
       </view>
     </view>
   </view>
@@ -26,34 +26,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { ref } from "vue";
 import { onShow, onHide } from "@/composables/use-tab-page-lifecycle";
 import { useUI } from "@/store/ui";
-import { useT } from "@/i18n/use-t";
-import { fmt } from "@/i18n/format";
-// #ifndef H5
-import { nativeRegistrationGiftNotice } from "@/auth/registration-welcome-gift";
-// #endif
 
 const ui = useUI();
-const t = useT();
-// Row 6 of the H8 copy table: the native sign-up toast carries the welcome gift's state as its second line (03 §3.5.1
-// toast 说明 13/18). No gift, no line.
-const description = computed(() => {
-  const active = ui.activeToast;
-  if (!active) return "";
-  // #ifndef H5
-  const notice = nativeRegistrationGiftNotice.value;
-  if (notice?.toastId === active.id && notice.gift.amounts) {
-    const gift = notice.gift, copy = t.value.register;
-    if (gift.kind === "credited") return copy.registrationGiftCredited;
-    if (gift.kind === "held") return copy.registrationGiftHeld;
-    if (gift.kind === "expected") return fmt(copy.registrationGiftExpected, { n: gift.hours });
-    return copy.registrationGiftConfirm;
-  }
-  // #endif
-  return active.description ?? "";
-});
 const shown = ref(true);
 onShow(() => { shown.value = true; });
 onHide(() => { shown.value = false; });

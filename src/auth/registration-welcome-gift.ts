@@ -1,13 +1,11 @@
-import { readonly, shallowRef, watch } from "vue";
 import type { RegistrationReceipt } from "@/api/contracts";
 import { ApiError } from "@/api/errors";
 import type { WelcomeGiftStatus } from "@/api/referral-reward-api";
 import { referralRewardApi, sessionVault } from "@/api/runtime";
 import { parseServerTimestamp } from "@/api/server-time";
-import { appReadForeground, documentReadVisible } from "@/lib/foreground-read";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 import { READ_RECOVERY_DELAYS_MS } from "@/lib/remote-read-failure";
-import { toast, useUI } from "@/store/ui";
 
 type GiftAmounts = { usdtAmount: number; nexAmount: number };
 
@@ -57,7 +55,6 @@ export function scheduleWelcomeGiftExpiry(
 export function readRegistrationWelcomeGift(
   accountId: string,
   onRead: (gift: RegistrationWelcomeGift | null) => void,
-  waitingReadDelayMs = 3_000,
 ): () => void {
   const account = remoteAccountScope.snapshot();
   const controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -66,7 +63,7 @@ export function readRegistrationWelcomeGift(
   let retries = 0;
   const isCurrent = () => {
     const session = sessionVault.read();
-    return !stopped && appReadForeground.value && documentReadVisible.value && remoteAccountScope.isCurrent(account)
+    return !stopped && foregroundReadAllowed() && remoteAccountScope.isCurrent(account)
       && !!session && accountId === `user:${session.user.userId}`;
   };
   async function read(initial: boolean) {
@@ -77,10 +74,9 @@ export function readRegistrationWelcomeGift(
     } catch (error) {
       if (!isCurrent() || !initial) return;
       if (error instanceof ApiError && error.retryable) {
-        const delay = READ_RECOVERY_DELAYS_MS[retries++];
-        if (delay !== undefined) {
-          timer = setTimeout(() => { void read(true); }, Math.max(delay, error.retryAfterMs ?? 0));
-        }
+        // The success page has no pull-to-refresh. Keep reading after the normal backoff.
+        const delay = READ_RECOVERY_DELAYS_MS[retries++] ?? 30_000;
+        timer = setTimeout(() => { void read(true); }, Math.max(delay, error.retryAfterMs ?? 0));
       } else {
         onRead(null);
       }
@@ -94,7 +90,7 @@ export function readRegistrationWelcomeGift(
     const presentation = presentWelcomeGift(gift);
     onRead(presentation);
     if (initial && gift.status === "WAITING" && presentation.kind === "confirm") {
-      timer = setTimeout(() => { void read(false); }, waitingReadDelayMs);
+      timer = setTimeout(() => { void read(false); }, READ_RECOVERY_DELAYS_MS[0]);
     }
   }
   void read(true);
@@ -103,41 +99,4 @@ export function readRegistrationWelcomeGift(
     clearTimeout(timer);
     controller?.abort();
   };
-}
-
-const nativeNotice = shallowRef<{ toastId: string; gift: RegistrationWelcomeGift } | null>(null);
-export const nativeRegistrationGiftNotice = readonly(nativeNotice);
-let stopNativeNotice: (() => void) | undefined;
-
-export function clearNativeRegistrationGiftNotice(): void {
-  stopNativeNotice?.();
-  stopNativeNotice = undefined;
-  nativeNotice.value = null;
-}
-
-export function showNativeRegistrationSuccess(
-  title: string,
-  accountId: string,
-  receipt: RegistrationReceipt | null,
-): void {
-  clearNativeRegistrationGiftNotice();
-  const ui = useUI();
-  const initialGift = welcomeGiftFromReceipt(receipt);
-  const duration = (gift: RegistrationWelcomeGift) => gift.amounts === null ? 2_000 : 3_000;
-  const toastId = toast.success(title, undefined, duration(initialGift));
-  nativeNotice.value = { toastId, gift: initialGift };
-  let stopExpiry: (() => void) | undefined;
-  const stopRead = readRegistrationWelcomeGift(accountId, gift => {
-    if (!gift) return;
-    nativeNotice.value = { toastId, gift };
-    ui.setToastDuration(toastId, duration(gift));
-    stopExpiry?.();
-    stopExpiry = scheduleWelcomeGiftExpiry(gift, expired => {
-      nativeNotice.value = { toastId, gift: expired };
-    });
-  }, 1_500);
-  const stopWatch = watch([() => ui.activeToast?.id, appReadForeground], ([activeId, foreground]) => {
-    if (activeId !== toastId || !foreground) clearNativeRegistrationGiftNotice();
-  }, { flush: "sync" });
-  stopNativeNotice = () => { stopWatch(); stopRead(); stopExpiry?.(); };
 }

@@ -227,9 +227,6 @@ import { restoreActivatedRegistrationSession } from "@/auth/complete-registratio
 import { stageRemoteRegistrationReceipt, clearRemoteRegistrationReceipt } from "@/auth/remote-registration-receipt";
 import { dialCodeForLocale, phoneFormatHint, sanitizePhoneInput, validateNationalPhone } from "@/auth/phone-number";
 import { newcomerSubtitleKind, visibleReferralGift, welcomeGiftAvailabilityCopy } from "@/lib/referral-reward-gate";
-// #ifndef H5
-import { showNativeRegistrationSuccess } from "@/auth/registration-welcome-gift";
-// #endif
 import { ApiError } from "@/api/errors";
 
 const t = useT();
@@ -998,14 +995,8 @@ async function finish() {
       return;
     }
     pendingRegistrationRecovery = null;
-    const accountId = `user:${registration.user.userId}`;
-    stageRemoteRegistrationReceipt(registration.registrationReceipt ?? null, accountId);
-    // #ifdef H5
+    stageRemoteRegistrationReceipt(registration.registrationReceipt ?? null, `user:${registration.user.userId}`);
     toast.success(t.value.register.registrationSignedIn);
-    // #endif
-    // #ifndef H5
-    showNativeRegistrationSuccess(t.value.register.registrationSignedIn, accountId, registration.registrationReceipt ?? null);
-    // #endif
     launchRegistrationSuccess();
     return;
   }

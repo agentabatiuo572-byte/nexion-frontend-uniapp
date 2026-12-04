@@ -2119,6 +2119,10 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   if(pathname==='/api/app/referral-rewards/welcome-gift'){
     if(!previewAccountId(state,request?.headers?.()??{}))
       throw Object.assign(new Error('USER_SUBJECT_REQUIRED'),{status:403});
+    if(state.failNextWelcomeGiftRead){
+      delete state.failNextWelcomeGiftRead;
+      throw Object.assign(new Error('WELCOME_GIFT_READ_UNAVAILABLE'),{status:503});
+    }
     const scenario=state.welcomeGiftState??'not-found';
     if(scenario==='not-found')throw Object.assign(new Error('NOT_FOUND'),{status:404});
     const config=referralConfig();
