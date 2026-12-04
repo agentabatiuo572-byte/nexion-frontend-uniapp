@@ -114,8 +114,8 @@ import NxIcon from "@/components/ui/nx-icon.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatAmount } from "@/lib/amount-display";
 import { navReset } from "@/lib/route";
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
-import { onBackPress, onLoad } from "@dcloudio/uni-app";
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
+import { onBackPress, onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
 import StandalonePageShell from "@/components/device/standalone-page-shell.vue";
 import GlobalUi from "@/components/global-ui.vue";
 import { useDialogBackHeld } from "@/composables/use-dialog-a11y";
@@ -127,6 +127,8 @@ import { useAuth } from "@/store/auth";
 import { resolveAuthAccountById } from "@/store/auth-account";
 import { remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { consumeRemoteRegistrationReceipt } from "@/auth/remote-registration-receipt";
+import { readRegistrationWelcomeGift, welcomeGiftFromReceipt, type RegistrationWelcomeGift } from "@/auth/registration-welcome-gift";
+import { appReadForeground } from "@/lib/foreground-read";
 import { canRenderRegistrationSuccess } from "@/lib/registration-success-session";
 import type { RegistrationReceipt } from "@/api/contracts";
 
@@ -138,13 +140,17 @@ const auth = useAuth();
 // #ifdef H5
 const downloadOnly = ref(false);
 // #endif
-const remoteReceipt = ref<RegistrationReceipt | null>(null);
+const registrationReceipt = shallowRef<{ accountId: string; receipt: RegistrationReceipt } | null>(null);
+const remoteReceipt = computed(() => registrationReceipt.value?.accountId === auth.accountId
+  ? registrationReceipt.value.receipt : null);
 onLoad((options) => {
   // #ifdef H5
   downloadOnly.value = options?.download === "1";
   if (downloadOnly.value) return;
   // #endif
-  remoteReceipt.value = consumeRemoteRegistrationReceipt(auth.accountId);
+  const accountId = auth.accountId;
+  const receipt = consumeRemoteRegistrationReceipt(accountId);
+  if (receipt) registrationReceipt.value = { accountId, receipt };
 });
 const sessionGateTick = ref(0);
 const successVisible = computed(() => {
@@ -162,9 +168,27 @@ const successVisible = computed(() => {
   });
 });
 
-// ⚠️ MOCK-ONLY: 成功页只读 active 账号目录中冻结的注册回执，绝不信任 URL。
-// 无回执时 giftState 为 none、礼包卡不渲染；live config 仅保留给旧页降级的
-// 非可见 fallback。PROD 注册 endpoint/回执契约 TBD，由服务端回执提供业务事实。
+const shown = ref(false);
+onShow(() => { shown.value = true; });
+onHide(() => { shown.value = false; });
+onUnload(() => { shown.value = false; });
+const remoteGift = shallowRef<{ accountId: string; gift: RegistrationWelcomeGift } | null>(null);
+const welcomeGiftPresentation = computed(() => remoteGift.value?.accountId === auth.accountId
+  ? remoteGift.value.gift : welcomeGiftFromReceipt(remoteReceipt.value));
+const readAccount = computed(() => {
+  // #ifdef H5
+  if (downloadOnly.value) return null;
+  // #endif
+  return remoteApiEnabled && successVisible.value && shown.value && appReadForeground.value ? auth.accountId : null;
+});
+let giftReadStarted = false;
+watch(readAccount, (accountId, _previous, onCleanup) => {
+  if (!accountId || giftReadStarted) return;
+  giftReadStarted = true;
+  onCleanup(readRegistrationWelcomeGift(accountId, gift => { remoteGift.value = { accountId, gift }; }));
+});
+
+// Mock registration still reads the active account's recorded gift.
 const registration = computed(() => {
   if (remoteApiEnabled) return null;
   const resolved = resolveAuthAccountById(auth.accountId);
@@ -175,23 +199,20 @@ const giftState = computed<GiftState>(() => {
   if (downloadOnly.value) return "none";
   // #endif
   if (remoteApiEnabled) {
-    const status = remoteReceipt.value?.giftStatus;
-    if (!remoteReceipt.value || status === "UNAVAILABLE"
-        || typeof remoteReceipt.value.giftUsdt !== "number"
-        || typeof remoteReceipt.value.giftNex !== "number") return "none";
-    return status === "POSTED" ? "posted" : "pending";
+    const gift = welcomeGiftPresentation.value;
+    if (!gift.amounts) return "none";
+    return gift.kind === "credited" || gift.kind === "held" ? "posted" : "pending";
   }
   const receipt = registration.value;
   if (!receipt?.sponsorCode) return "none";
   return receipt.giftRoute === "withdrawable" ? "posted" : "pending";
 });
 
-// active 注册回执的金额是本次业务事实；无回执时仅为旧页降级保留 live config。
 const giftUsdt = computed(() => remoteApiEnabled
-  ? remoteReceipt.value?.giftUsdt ?? 0
+  ? welcomeGiftPresentation.value.amounts?.usdtAmount ?? 0
   : registration.value?.giftUsdt ?? cfg.config.rewards.welcomeGift.usdtAmount);
 const giftNex = computed(() => remoteApiEnabled
-  ? remoteReceipt.value?.giftNex ?? 0
+  ? welcomeGiftPresentation.value.amounts?.nexAmount ?? 0
   : registration.value?.giftNex ?? cfg.config.rewards.welcomeGift.nexAmount);
 const sponsor = computed(() => {
   if (remoteApiEnabled) return remoteReceipt.value?.sponsorDisplayName

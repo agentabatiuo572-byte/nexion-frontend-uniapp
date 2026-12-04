@@ -225,7 +225,10 @@ import { completeSignIn } from "@/auth/complete-sign-in";
 import { restoreActivatedRegistrationSession } from "@/auth/complete-registration";
 import { stageRemoteRegistrationReceipt, clearRemoteRegistrationReceipt } from "@/auth/remote-registration-receipt";
 import { dialCodeForLocale, phoneFormatHint, sanitizePhoneInput, validateNationalPhone } from "@/auth/phone-number";
-import { newcomerSubtitleKind, visibleReferralGift } from "@/lib/referral-reward-gate";
+import { newcomerSubtitleKind, visibleReferralGift, welcomeGiftAvailabilityCopy } from "@/lib/referral-reward-gate";
+// #ifndef H5
+import { showNativeRegistrationSuccess } from "@/auth/registration-welcome-gift";
+// #endif
 import { ApiError } from "@/api/errors";
 
 const t = useT();
@@ -239,7 +242,11 @@ const publicSponsorPreviewApi = createPublicSponsorPreviewApi(apiClient);
 const localGift = computed(() => visibleReferralGift(cfg.config.rewards));
 // H8 闸门关闭或未配置金额时，注册页不承诺新人奖励。
 const rewardGateEnabled = computed(() => cfg.config.rewards.enabled);
-const newcomerSubtitle = computed(() => newcomerSubtitleKind(rewardGateEnabled.value, giftUsdt.value, giftNex.value));
+const newcomerSubtitlePresentation = computed(() => ({
+  kind: newcomerSubtitleKind(rewardGateEnabled.value, giftUsdt.value, giftNex.value),
+  availability: welcomeGiftAvailabilityCopy(cfg.config.rewards),
+}));
+const newcomerSubtitle = computed(() => newcomerSubtitlePresentation.value.kind);
 const giftUsdt = computed(() => localGift.value.usdtAmount);
 const giftNex = computed(() => localGift.value.nexAmount);
 const giftLabel = computed(() => [
@@ -984,8 +991,14 @@ async function finish() {
       return;
     }
     pendingRegistrationRecovery = null;
-    stageRemoteRegistrationReceipt(registration.registrationReceipt ?? null, `user:${registration.user.userId}`);
+    const accountId = `user:${registration.user.userId}`;
+    stageRemoteRegistrationReceipt(registration.registrationReceipt ?? null, accountId);
+    // #ifdef H5
     toast.success(t.value.register.registrationSignedIn);
+    // #endif
+    // #ifndef H5
+    showNativeRegistrationSuccess(t.value.register.registrationSignedIn, accountId, registration.registrationReceipt ?? null);
+    // #endif
     launchRegistrationSuccess();
     return;
   }

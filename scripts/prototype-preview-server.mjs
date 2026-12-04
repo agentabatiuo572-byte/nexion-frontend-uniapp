@@ -308,6 +308,10 @@ const server=http.createServer(async(req,res)=>{
         if(update.reset&&update.quotaSalesSample==='sold-out')state.quotaSalesSample=update.quotaSalesSample;
         if(['single','paginated'].includes(update.securitySessionState))state.securitySessionState=update.securitySessionState;
         if(['normal','device-limit'].includes(update.registrationState))state.registrationState=update.registrationState;
+        if(['credited','held','waiting-future','waiting','none','not-found'].includes(update.welcomeGiftState))
+          state.welcomeGiftState=update.welcomeGiftState;
+        if(['legacy','immediate','delayed','unfrozen','manual','disabled'].includes(update.referralRewardConfigState))
+          state.referralRewardConfigState=update.referralRewardConfigState;
         if(['none','overview','deletion','phone-policy','next-page'].includes(update.securityReadFailure))state.securityReadFailure=update.securityReadFailure;
         for(const [key,options] of Object.entries(demoOptions)) if(!['promotionRewardState','homeDisplayState','jobsBaseState','supportReadbackState','orderTopupState','trialOriginalPurchaseState'].includes(key)&&options.some(([value])=>value===update[key]))state[key]=update[key];
         // API-only samples lacking a confirmed negative state in the legacy response.

@@ -40,3 +40,20 @@ export function newcomerSubtitleKind(rewardsEnabled: boolean, usdtAmount: number
   if (!rewardsEnabled) return "gated";
   return usdtAmount > 0 || nexAmount > 0 ? "amount" : "gated";
 }
+
+export type WelcomeGiftAvailabilityCopy = "first-order" | "existing";
+
+export function welcomeGiftAvailabilityCopy(rewards: PlatformConfig["rewards"]): WelcomeGiftAvailabilityCopy {
+  return rewards.welcomeGift.freezeUntilFirstOrder === true ? "first-order" : "existing";
+}
+
+export type InviterRewardDelivery =
+  | { kind: "immediate" }
+  | { kind: "delayed"; hours: number }
+  | { kind: "existing" };
+
+export function inviterRewardDelivery(rewards: PlatformConfig["rewards"]): InviterRewardDelivery {
+  const hours = rewards.inviterReward.delayHours;
+  if (!rewards.enabled || rewards.autoSettle !== true || hours === undefined) return { kind: "existing" };
+  return hours === 0 ? { kind: "immediate" } : { kind: "delayed", hours };
+}

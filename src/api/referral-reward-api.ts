@@ -1,6 +1,13 @@
 import type { ApiClient } from "./api-client";
 import { ApiError } from "./errors";
 import type { ApiEnvironment } from "./runtime-config";
+import { parseServerTimestamp } from "./server-time";
+
+export type WelcomeGiftStatus = { freezeUntilFirstOrder: boolean } & (
+  | { status: "CREDITED" | "HELD"; usdtAmount: number; nexAmount: number; expectedAt: null; settledAt: string }
+  | { status: "WAITING"; usdtAmount: number; nexAmount: number; expectedAt: string | null; settledAt: null }
+  | { status: "NONE"; usdtAmount: null; nexAmount: null; expectedAt: null; settledAt: null }
+);
 
 export interface ReferralRewardLedgerItem {
   settlementNo: string;
@@ -48,6 +55,36 @@ function num(value: unknown, max = Number.MAX_SAFE_INTEGER): number | null {
 function count(value: unknown, max = Number.MAX_SAFE_INTEGER): number | null {
   const parsed = num(value, max);
   return parsed !== null && Number.isInteger(parsed) ? parsed : null;
+}
+
+function isOffsetTimestamp(value: unknown): value is string {
+  return typeof value === "string"
+    && value === value.trim()
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+    && parseServerTimestamp(value) !== null;
+}
+
+function isGiftAmount(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function parseWelcomeGiftStatus(value: unknown): WelcomeGiftStatus | null {
+  const row = record(value);
+  if (!row || typeof row.freezeUntilFirstOrder !== "boolean") return null;
+  const { status, usdtAmount, nexAmount, freezeUntilFirstOrder, expectedAt, settledAt } = row;
+  if (status === "NONE") {
+    return usdtAmount === null && nexAmount === null && expectedAt === null && settledAt === null
+      ? { status, usdtAmount, nexAmount, freezeUntilFirstOrder, expectedAt, settledAt }
+      : null;
+  }
+  if (!isGiftAmount(usdtAmount) || !isGiftAmount(nexAmount) || (usdtAmount === 0 && nexAmount === 0)) return null;
+  if (status === "WAITING" && settledAt === null && (expectedAt === null || isOffsetTimestamp(expectedAt))) {
+    return { status, usdtAmount, nexAmount, freezeUntilFirstOrder, expectedAt, settledAt };
+  }
+  if ((status === "CREDITED" || status === "HELD") && expectedAt === null && isOffsetTimestamp(settledAt)) {
+    return { status, usdtAmount, nexAmount, freezeUntilFirstOrder, expectedAt, settledAt };
+  }
+  return null;
 }
 
 function matchesRuntimeProvenance(row: Record<string, unknown>, mode: ApiEnvironment): boolean {
@@ -110,5 +147,17 @@ export function createReferralRewardApi(client: ApiClient, mode: ApiEnvironment 
       method: "GET",
       path: snapshotPath(limit),
     }), mode),
+    welcomeGift: async (signal?: AbortSignal): Promise<WelcomeGiftStatus | null> => {
+      try {
+        return parseWelcomeGiftStatus(await client.request({
+          method: "GET",
+          path: "/api/app/referral-rewards/welcome-gift",
+          retryAfterAuth: false,
+          signal,
+        }));
+      } catch {
+        return null;
+      }
+    },
   };
 }

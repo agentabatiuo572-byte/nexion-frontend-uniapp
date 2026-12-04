@@ -61,6 +61,9 @@ import { registrationSponsorRejection, type RegistrationSponsorRejection } from 
 import { createOAuthProviderApi, type OAuthFlow, type ThirdPartyProvider } from "@/api/oauth-provider-api";
 import { completeSignIn } from "@/auth/complete-sign-in";
 import { stageRemoteRegistrationReceipt } from "@/auth/remote-registration-receipt";
+// #ifndef H5
+import { showNativeRegistrationSuccess } from "@/auth/registration-welcome-gift";
+// #endif
 import { navReset, navTo } from "@/lib/route";
 import { toast } from "@/store/ui";
 import { useLocaleStore } from "@/store/locale";
@@ -355,12 +358,14 @@ async function complete(captchaTicket?: string) {
       });
       if (!completed.ok) throw new Error("SIGN_IN_FAILED");
       if (result.registrationReceipt) {
-        stageRemoteRegistrationReceipt(result.registrationReceipt, `user:${result.user.userId}`);
-        toast.success(t.value.register.registrationSignedIn);
+        const accountId = `user:${result.user.userId}`;
+        stageRemoteRegistrationReceipt(result.registrationReceipt, accountId);
         // #ifdef H5
+        toast.success(t.value.register.registrationSignedIn);
         navReset({ url: "/pages/register/success", fail: () => navReset({ url: "/pages/onboarding/estimator", fail: () => {} }) });
         // #endif
         // #ifndef H5
+        showNativeRegistrationSuccess(t.value.register.registrationSignedIn, accountId, result.registrationReceipt);
         navReset({ url: "/pages/onboarding/estimator", fail: () => {} });
         // #endif
       }
