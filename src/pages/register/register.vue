@@ -658,8 +658,6 @@ async function requestCode(captchaTicket?: string) {
     step.value = 2;
     return;
   }
-  // B19 requires a server slider ticket for every H5 registration send.
-  if (remoteApiEnabled && !captchaTicket) { showCaptcha.value = true; return; }
   const phoneAtRequest = fullPhone.value;
   const flowVersion = ++otpFlowVersion;
   verifying.value = true;
