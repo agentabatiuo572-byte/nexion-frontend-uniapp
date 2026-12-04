@@ -292,7 +292,7 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import { runRecoverableFundsOperation } from "@/lib/recoverable-funds-operation";
 import { buildVietQrTransferSteps, vietQrCreateUnavailableCopy } from "@/lib/vietqr-remote-safety";
-import { findResumablePaymentIntent, isAllPayHostedPaymentUrl, openHostedPaymentPage, validateHostedPaymentUrl } from "@/lib/hosted-payment";
+import { findResumablePaymentIntent, openHostedPaymentPage, validateHostedPaymentUrl } from "@/lib/hosted-payment";
 
 const props = defineProps<{ visible: boolean; originalIntentNo?: string; openCashier?: (url: string) => boolean }>();
 const emit = defineEmits<{ hostedOpen: [intentNo: string]; clearHostedReturn: [] }>();
@@ -774,7 +774,7 @@ function copyAccount() {
   if (paymentAllowed.value && intent.value?.bankAccount) copyText(intent.value.bankAccount.accountNumber.replace(/\s/g, ""), t.value.bankPane.accountCopied);
 }
 function hostedPaymentOpener(url: string | undefined) {
-  return props.openCashier && url && isAllPayHostedPaymentUrl(url) ? props.openCashier : openHostedPaymentPage;
+  return props.openCashier && url && validateHostedPaymentUrl(url) ? props.openCashier : openHostedPaymentPage;
 }
 
 function openHostedOrder(it: DepositIntent) {

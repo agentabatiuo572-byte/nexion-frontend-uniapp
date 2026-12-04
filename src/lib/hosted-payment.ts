@@ -4,29 +4,17 @@ export interface HostedPaymentAdapter {
 
 const ALLPAY_CHECKOUT_HOST = "s.xpay.pw";
 
-const DEFAULT_PAYMENT_HOSTS = new Set([
-  "api.hdpayadmin.com",
-  "c.gmobvfxllc.com",
-  ALLPAY_CHECKOUT_HOST,
-]);
-
 export function validateHostedPaymentUrl(raw: string): string | null {
   try {
     const value = new URL(raw);
     const host = value.hostname.toLowerCase();
     if (value.protocol !== "https:" || value.username || value.password || value.hash) return null;
-    if (!host || !DEFAULT_PAYMENT_HOSTS.has(host) || host.includes(":")) return null;
-    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return null;
+    if (host !== ALLPAY_CHECKOUT_HOST) return null;
     if (value.port && value.port !== "443") return null;
     return value.toString();
   } catch {
     return null;
   }
-}
-
-export function isAllPayHostedPaymentUrl(raw: string): boolean {
-  const url = validateHostedPaymentUrl(raw);
-  return url !== null && new URL(url).hostname === ALLPAY_CHECKOUT_HOST;
 }
 
 export function findResumablePaymentIntent<T extends { status: string; providerStatus?: string }>(intents: T[]): T | undefined {
