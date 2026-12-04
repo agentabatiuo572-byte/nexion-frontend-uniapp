@@ -124,7 +124,7 @@
           <view class="bills-sheet__fact"><text>{{ t.bills.detailType }}</text><text class="bills-sheet__value">{{ billTitle(detail) }}</text></view>
           <view class="bills-sheet__fact"><text>{{ t.bills.detailTime }}</text><text class="bills-sheet__value tabular-nums">{{ fmtTime(detail.ts) }}</text></view>
           <view class="bills-sheet__fact"><text>{{ t.bills.detailSource }}</text><text class="bills-sheet__value">{{ billMemo(detail) }}</text></view>
-          <view class="bills-sheet__fact"><text>{{ t.bills.detailStatus }}</text><NxTag :tone="statusTag(detail).tone" :label="statusTag(detail).label" /></view>
+          <view class="bills-sheet__fact"><text>{{ t.bills.detailStatus }}</text><NxTag :tone="statusTag(detail).tone" :label="statusTag(detail).label" :wrap="detail.registrationGiftHoldState === 'FROZEN'" /></view>
           <view v-if="detail.ref" class="bills-sheet__fact bills-sheet__fact--code"><text>{{ t.bills.detailRef }}</text><NxCodeValue :value="detail.ref" :label="t.bills.detailRef" fill /></view>
           <view v-if="detail.balanceAfter !== undefined && detail.symbol === 'USDT'" class="bills-sheet__fact"><text>{{ t.bills.runningBalance }}</text><text class="bills-sheet__value tabular-nums" :class="{ 'bills-balance--debt': detail.balanceAfter < 0 }">{{ formatWalletBillBalance(detail.balanceAfterExact, detail.balanceAfter, detail.symbol, dateLocale()) }}</text></view>
         </view>
