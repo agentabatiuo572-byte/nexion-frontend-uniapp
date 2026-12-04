@@ -73,7 +73,7 @@
               <view class="bills-row__copy">
                 <view class="bills-row__title-row">
                   <text class="bills-row__title">{{ billTitle(b) }}</text>
-                  <NxTag v-if="b.status !== 'posted'" :tone="b.status === 'pending' ? 'warning' : 'danger'" :label="statusLabel(b.status)" />
+                  <NxTag v-if="b.status !== 'posted' && b.registrationGiftHoldState !== 'RELEASED'" :wrap="b.registrationGiftHoldState === 'FROZEN'" :tone="statusTag(b).tone" :label="statusTag(b).label" />
                 </view>
                 <!-- Memo and time flow together and wrap; a reference gets its own line, ellipsized in the middle. -->
                 <view :class="b.memoKey === 'learningReward' || b.type === 'clawback' ? '' : 'bills-row__sub--line'" class="bills-row__sub">
@@ -122,7 +122,7 @@
           <view class="bills-sheet__fact"><text>{{ t.bills.detailType }}</text><text class="bills-sheet__value">{{ billTitle(detail) }}</text></view>
           <view class="bills-sheet__fact"><text>{{ t.bills.detailTime }}</text><text class="bills-sheet__value tabular-nums">{{ fmtTime(detail.ts) }}</text></view>
           <view class="bills-sheet__fact"><text>{{ t.bills.detailSource }}</text><text class="bills-sheet__value">{{ billMemo(detail) }}</text></view>
-          <view class="bills-sheet__fact"><text>{{ t.bills.detailStatus }}</text><NxTag :tone="detail.status === 'posted' ? 'success' : detail.status === 'pending' ? 'warning' : 'danger'" :label="statusLabel(detail.status, isDebit(detail))" /></view>
+          <view class="bills-sheet__fact"><text>{{ t.bills.detailStatus }}</text><NxTag :wrap="detail.registrationGiftHoldState === 'FROZEN'" :tone="statusTag(detail).tone" :label="statusTag(detail).label" /></view>
           <view v-if="detail.ref" class="bills-sheet__fact bills-sheet__fact--code"><text>{{ t.bills.detailRef }}</text><NxCodeValue :value="detail.ref" :label="t.bills.detailRef" fill /></view>
           <view v-if="detail.balanceAfter !== undefined && detail.symbol === 'USDT'" class="bills-sheet__fact"><text>{{ t.bills.runningBalance }}</text><text class="bills-sheet__value tabular-nums" :class="{ 'bills-balance--debt': detail.balanceAfter < 0 }">{{ formatWalletBillBalance(detail.balanceAfterExact, detail.balanceAfter, detail.symbol, dateLocale()) }}</text></view>
         </view>
@@ -343,6 +343,13 @@ function statusLabel(s: BillStatus, debit = false): string {
   if (s === "posted") return debit ? t.value.bills.statusDone : t.value.bills.statusPosted;
   if (s === "pending") return t.value.bills.statusPending;
   return t.value.bills.statusFailed;
+}
+// Row 14 of the H8 copy table. A held welcome gift is usable after the first order. Once released, this hold row is the
+// part already moved to the wallet (the release has its own credit row), so it no longer reads as pending.
+function statusTag(b: Bill): { tone: "success" | "warning" | "danger"; label: string } {
+  if (b.registrationGiftHoldState === "FROZEN") return { tone: "warning", label: t.value.bills.statusGiftHeld };
+  if (b.registrationGiftHoldState === "RELEASED") return { tone: "success", label: t.value.bills.statusDone };
+  return { tone: b.status === "posted" ? "success" : b.status === "pending" ? "warning" : "danger", label: statusLabel(b.status, isDebit(b)) };
 }
 /**
  * 账单文案:有 memoKey 就**渲染时翻译**,没有才回落到写入时那句(存量 / 未迁移调用方)。
