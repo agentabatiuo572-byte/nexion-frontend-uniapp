@@ -8,9 +8,9 @@ export function createPrototypeRealtime({state,messages,fixtureFor}) {
   let route;
   const send=(socket,frame)=>{if(socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify(frame));};
   const presence=peer=>{if(peer.ready&&peer.watched)send(peer.socket,{type:'presence',conversationNo:peer.watched,online:state.realtimeState!=='offline',typing:false,expiresIn:5000});};
-  const changed=()=>{
+  const changed=accountId=>{
     const event={type:'event',eventId:'demo-'+randomUUID()};
-    for(const peer of peers)if(peer.ready)send(peer.socket,event);
+    for(const peer of peers)if(peer.ready&&(!accountId||peer.accountId===accountId))send(peer.socket,event);
   };
   return {
     routeWebSocket:async(matcher,handler)=>{route={matcher,handler};},
@@ -64,7 +64,7 @@ export function createPrototypeRealtime({state,messages,fixtureFor}) {
     },
     stateChanged(update, accountId) {
       if(update.reset)messages.reset();
-      if(update.messageState||update.reset) {
+      if(update.messageState||update.strongReminderState||update.reset) {
         // Scenario application was lazy; materialize before the event so reconcile reads it.
         if(accountId)fixtureFor(new URL('http://127.0.0.1/api/app/support/conversations/cursor'),{method:()=> 'GET',accountId});
         changed();
@@ -74,5 +74,6 @@ export function createPrototypeRealtime({state,messages,fixtureFor}) {
         else presence(peer);
       }
     },
+    strongReminderChanged:changed,
   };
 }

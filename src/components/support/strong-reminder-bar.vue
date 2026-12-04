@@ -117,6 +117,14 @@ watch(() => [props.show, store.surface] as const, ([show, surface], [wasShown, p
 watch(() => store.reminder, (reminder) => {
   if (props.show && reminder && store.surface === "bar") present(reminder);
 });
+watch(() => store.presentationEpoch, () => {
+  clearTimeout(timer);
+  clearTimeout(focusTimer);
+  stopSwap();
+  view.value = null;
+  entering.value = false;
+  leaving.value = false;
+}, { flush: "sync" });
 onScopeDispose(() => { clearTimeout(timer); clearTimeout(focusTimer); clearTimeout(swapTimer); clearTimeout(collapseTimer); });
 
 // A photo that fails to load falls back to the brand cartoon at the same size; another reminder or photo tries again.

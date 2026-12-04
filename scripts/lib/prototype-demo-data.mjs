@@ -1,3 +1,4 @@
+import { strongReminderScenes } from './strong-reminder-preview-fixture.mjs';
 import { createHash } from 'node:crypto';
 import { demoAccountId, demoPurchasingAccountId, demoReferralBuyer, previewAccountId, previewSelectedAccountId } from './prototype-demo-identity.mjs';
 import { trialReceiptOptions } from './trial-lifecycle-preview-fixture.mjs';
@@ -124,6 +125,7 @@ const demoMilestoneClaimed=(state,id)=>id===1&&demoHasOpeningMilestone(state)||s
 // Reconciliation can leave an unissued reward in manual review after a refund hold has been released.
 export const demoDefaults = {contentState:'normal',depositFeeState:'zero',withdrawReviewState:'default',withdrawQuoteState:'normal',payoutAddressReadState:'normal',interfaceLanguagesState:'all',accountDeletionState:'follow',trialQuoteState:'default',computeState:'app',checkoutState:'ordinary',powerUpState:'default',withdrawLimitState:'open',topupChannels:'all',scopeState:'normal',promoState:'normal',promoEdgeState:'normal',downloadState:'unavailable',stakingOpenState:'readonly',...authDemoDefaults,paymentState:'delivered',topupState:'form',bankTopupReadbackState:'confirming',orderTopupState:'off',withdrawNetworksState:'bep20-erc20',withdrawRecoveryState:'off',trialState:'follow',trialNameState:'default',trialReadState:'normal',realtimeState:'online',messageSendState:'normal',messageState:'normal',notificationPageState:'normal',notificationClearState:'normal',supportReadbackState:'missing',machineImageState:'normal',catalogState:'available',quotaState:'unconfigured',taskState:'account',weekEndState:'normal',dayOneTargetState:'open',eventState:'mixed',wheelState:'closed',raffleState:'normal',pairingState:'pending',benefitState:'available',voucherScopeState:'all',dataState:'normal',trustSectionsState:'all',stakingState:'delisted',bankState:'pending',bankLimitsState:'normal',bankAvailabilityState:'normal',billRefsState:'normal',riskState:'accepted',streakState:'normal',ambassadorState:'none',ambassadorIoState:'normal',ambassadorRank:'follow',promotionEligibility:'eligible',promotionBuyer:'returning',repurchaseState:'follow',promotionTiming:'live',promotionRewardType:'reward',promotionRewardState:'CANCELLED',sessionState:'signed-in',jobsBaseState:'published',homeDisplayState:'growth',globeShareState:'nodes',deviceTaskSampleState:'default',slotReplacementState:'none',highestRank:false,checkedIn:false,offers:true,messages:true,promotions:true,completed:[],read:false,...rankPresetDefaults};
 Object.assign(demoDefaults,{
+  strongReminderState:'none',
   inviteCodeRequiredState:'legacy',
   welcomeGiftState:'not-found',
   referralRewardConfigState:'legacy',
@@ -135,6 +137,7 @@ Object.assign(demoDefaults,{
   purchaseTopupState:'off',
 });
 export const demoOptions = {
+  strongReminderState: strongReminderScenes,
   inviteCodeRequiredState: [['legacy','字段未交付'], ['off','邀请码选填'], ['on','邀请码必填'], ['stale','配置选填 · 建号要求邀请码']],
   accountDeletionState:[['follow','跟随原场景'],['usdt','注销·USDT 余额'],['nex','注销·UVT 余额'],['locked','注销·锁定金额'],['withdrawal','注销·提现处理中'],['clear','注销·零余额无历史'],['history','注销·有历史（CONFIRMED 提现／CREDITED 充值，完成注销目前被 BUG-409 拦下）'],['blocked-funds','注销受阻·资金或订单未结清'],['blocked-unavailable','注销受阻·当时无法核实财务状态'],['blocked-unknown','注销受阻·未知原因'],['blocked-operator','注销受阻·运营拒绝'],['read-error','注销·余额读取失败'],['withdrawal-error','注销·提现读取失败']],
   scopeState:[['normal','常规网页业务'],['mixed','隐藏手机占槽 / 手机商品任务 / 质押增益 / 置换来源含手机'],['review','范围复核：Mobile 硬件 / SHARE / iPhone15 / 手机号任务']],

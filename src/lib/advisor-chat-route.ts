@@ -1,4 +1,5 @@
-import { remoteApiEnabled } from "@/api/runtime";
+import { groupConversationThreads } from "@/api/conversation-threads";
+import { remoteApiEnabled, supportApi } from "@/api/runtime";
 import { getT } from "@/i18n/use-t";
 import { navTo } from "@/lib/route";
 import { copyText } from "@/lib/share";
@@ -17,6 +18,20 @@ export async function advisorChatRoute(convStore: ReturnType<typeof useConversat
   const ongoing = advisorId ? convStore.humanThreads.find(row => row.ownerAgentId === String(advisorId))
     : convStore.humanThreads.find(row => !row.ownerAgentId);
   return ongoing ? "/pages/support/chat?cid=" + encodeURIComponent(ongoing.id) : "/pages/support/chat?start=advisor";
+}
+
+/** A reminder may only navigate from fresh assignment and conversation records. */
+export async function currentAdvisorReminderRoute(current: () => boolean): Promise<string | null> {
+  try {
+    const advisor = await supportApi.advisor();
+    if (!current() || advisor.assignmentState !== "ASSIGNED" || !advisor.currentAdvisorId) return null;
+    const { items } = await supportApi.conversations();
+    if (!current()) return null;
+    const ongoing = groupConversationThreads(items).find(row => row.ownerAgentId === String(advisor.currentAdvisorId));
+    return ongoing ? "/pages/support/chat?cid=" + encodeURIComponent(ongoing.id) : "/pages/support/chat?start=advisor";
+  } catch {
+    return null;
+  }
 }
 
 export async function openOrderAdvisorChat(

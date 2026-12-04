@@ -139,6 +139,7 @@ import { navTo, navBack, navReplace } from "@/lib/route";
 import { conversationSendLimiter } from "@/lib/send-limiter";
 import { MESSAGE_MAX_LENGTH, normalizeMessageText } from '@/lib/message-length-policy';
 import { h5DevicePreviewStatusBarHeight } from "@/lib/device-preview";
+import { useStrongReminder } from "@/store/strong-reminder";
 import { useConversations, type CategoryRefreshOutcome, type HumanComposer } from "@/store/conversations";
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
@@ -160,6 +161,7 @@ import { createHumanConversationCreationRecovery, createHumanThreadRealtimeLifec
 
 const t = useT();
 const convStore = useConversations();
+const strongReminder = useStrongReminder();
 const app = useApp();
 const auth = useAuth();
 const supportSessionReady = computed(() => {
@@ -677,6 +679,10 @@ watch([() => app.accountBindingEpoch, supportSessionReady, humanShowRevision], (
 }, { flush: "post" });
 
 let humanActivation: { owner: string; promise: Promise<void> } | null = null;
+let reminderOpenKey: string | undefined;
+let reminderEntry: ReturnType<typeof strongReminder.captureChatEntry> | undefined;
+let reminderEntryCaptured = false;
+const confirmedAdvisor = shallowRef<{ id: number; binding: number; scope: number } | null>(null);
 function activateHumanPage(): Promise<void> {
   const owner = JSON.stringify([app.accountBindingEpoch, convStore.scopeInvalidated, humanShowRevision.value, cid.value, startType.value]);
   if (humanActivation?.owner === owner) return humanActivation.promise;
@@ -690,7 +696,14 @@ async function readHumanPage() {
   if (!pageVisible || !supportSessionReady.value) return;
   stopHumanThreadPolling();
   const epoch = humanRealtime.show(), binding = app.accountBindingEpoch, scope = convStore.scopeInvalidated;
-  void convStore.refreshAdvisor(); void loadAttachmentPolicy(true);
+  confirmedAdvisor.value = null;
+  void convStore.refreshAdvisor().then(advisor => {
+    if (advisor?.assignmentState === "ASSIGNED" && advisor.currentAdvisorId
+      && pageVisible && binding === app.accountBindingEpoch && scope === convStore.scopeInvalidated) {
+      confirmedAdvisor.value = { id: advisor.currentAdvisorId, binding, scope };
+    }
+  });
+  void loadAttachmentPolicy(true);
   restoreCompletedHumanCreate();
   restoreRecoveredComposer(convStore.composer(humanComposerKey.value), humanComposerKey.value);
   const id = cid.value, type = startType.value;
@@ -747,6 +760,7 @@ const statusBarHeight = computed(() => {
 const revealTick = ref(0);
 
 onLoad((q) => {
+  reminderOpenKey = typeof q?.strongReminderOpen === "string" ? q.strongReminderOpen : undefined;
   const routeCid = typeof q?.cid === "string" ? q.cid.trim() : "";
   if (routeCid) {
     cid.value = routeCid;
@@ -765,6 +779,10 @@ onLoad((q) => {
 onShow(() => {
   measureTopOverlay();
   pageVisible = true;
+  if (!reminderEntryCaptured) {
+    reminderEntryCaptured = true;
+    if (supportSessionReady.value) reminderEntry = strongReminder.captureChatEntry(reminderOpenKey);
+  }
   humanShowRevision.value += 1;
 });
 watch(foregroundReadAllowed, allowed => {
@@ -772,6 +790,7 @@ watch(foregroundReadAllowed, allowed => {
 });
 onHide(() => {
   pageVisible = false;
+  confirmedAdvisor.value = null;
   topOverlayMeasureEpoch++;
   if (!supportImagePicker?.allowHidden || !supportImagePicker.current()) {
     attachmentPolicyGeneration++;
@@ -865,6 +884,19 @@ watch(humanReadDenial, denied => {
 });
 const isReplyAllowed = computed(() => !awaitingHumanDetail.value && !humanReadBlocksReply.value && !isTransferredSession.value
   && (!conv.value || replyAllowedStatuses.has(conv.value.status)));
+const writableReminderEntry = computed(() => {
+  const advisor = confirmedAdvisor.value;
+  if (!advisor || advisor.binding !== app.accountBindingEpoch || advisor.scope !== convStore.scopeInvalidated
+    || convStore.advisorError || convStore.advisor?.assignmentState !== "ASSIGNED"
+    || convStore.advisor.currentAdvisorId !== advisor.id || !isReplyAllowed.value) return false;
+  if (cid.value) return conv.value?.ownerAgentId === String(advisor.id) && conv.value.writeState?.canReply === true
+    && conv.value.writeState.writableConversationNo === cid.value;
+  return startType.value === "advisor" && categoryGate?.category === "advisor" && convStore.categoryEnabled("advisor");
+});
+watch(writableReminderEntry, writable => {
+  if (!writable || !pageVisible || !reminderEntry) return;
+  void reminderEntry(() => pageVisible && supportSessionReady.value && writableReminderEntry.value);
+}, { flush: "post" });
 const isClosedSession = computed(() => !!conv.value && !awaitingHumanDetail.value
   && (isTransferredSession.value || !replyAllowedStatuses.has(conv.value.status)));
 const pendingIndexRevision = ref(0);

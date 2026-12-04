@@ -1,6 +1,8 @@
 // Local-only conversation samples; no message leaves the preview server.
 import { createHash } from 'node:crypto';
 import { demoAccountId, previewAccountId } from './prototype-demo-identity.mjs';
+import { recordStrongReminderRead, reminderAuthor, seedStrongReminderScene, strongReminderAdvisor,
+  strongReminderOpenedPath, strongReminderPath, strongReminderResponse } from './strong-reminder-preview-fixture.mjs';
 
 const supportAccountId=state=>String(state.supportAccountId??demoAccountId);
 
@@ -15,9 +17,25 @@ export function supportStateFor(state,accountId) {
 const peerKey=detail=>detail.conversation.ownerAgentId?'agent:'+detail.conversation.ownerAgentId:'conversation:'+detail.conversation.conversationNo;
 const clearMarker=(state,detail)=>state.supportUserClearMarkers?.find(row=>row.accountId===supportAccountId(state)&&row.peerKey===peerKey(detail));
 
+function reminderWriteState(state,detail,advisor=strongReminderAdvisor(state)) {
+  const ownerId=detail.conversation.ownerAgentId;
+  if(!advisor||!ownerId||state.messageState==='welcome-unassigned')return detail.writeState;
+  const currentId=String(advisor.id);
+  const canReply=ownerId===currentId&&detail.writeState?.canReply!==false;
+  const current=state.supportConversations.find(row=>row.conversation.ownerAgentId===currentId&&row.writeState?.canReply!==false);
+  return {canReply,writableConversationNo:canReply?detail.conversation.conversationNo:current?.conversation.conversationNo??null};
+}
+
 /** Project the app view only. The stored transcript remains the staff archive. */
 export function supportUserView(state,detail) {
   const result=structuredClone(detail),marker=clearMarker(state,detail);
+  const advisor=strongReminderAdvisor(state),ownerId=detail.conversation.ownerAgentId;
+  const writeState=reminderWriteState(state,detail,advisor);
+  if(writeState)result.writeState=writeState;
+  if(advisor&&ownerId&&state.messageState!=='welcome-unassigned'){
+    if(ownerId===String(advisor.id))result.conversation.ownerAgentName=advisor.name;
+    else if(ownerId===String(reminderAuthor.id))result.conversation.ownerAgentName=reminderAuthor.name;
+  }
   if(!marker)return result;
   result.messages=result.messages.filter(message=>message.id>marker.throughMessageId);
   const last=result.messages.at(-1);
@@ -226,11 +244,14 @@ export function supportDemo(url,locale,state,request) {
     return preview.supportConversationSequence;
   };
   const method=request.method(),input=method==='GET'?{}:request.postDataJSON(),now=new Date().toISOString();
+  const advisor=strongReminderAdvisor(state);
+  const currentAdvisorId=advisor?.id??state.supportAdvisorId??1;
   const text=(zh,en,vi)=>locale==='zh'?zh:locale==='vi'?vi:en;
   // B16 registration welcome: one copy per language, the same for every new account.
   const welcome=text('你好，欢迎加入 UVEL！设备、收益或充值提现有任何问题，直接在这里给我们留言，我们会尽快回复你。','Hi, welcome to UVEL! If you have any questions about your devices, earnings, deposits or withdrawals, just message us here and we\'ll get back to you soon.','Xin chào, chào mừng bạn đến với UVEL! Nếu bạn có câu hỏi về thiết bị, thu nhập, nạp hoặc rút tiền, hãy nhắn cho chúng tôi tại đây, chúng tôi sẽ phản hồi sớm nhất.');
   if(p===root+'/advisor'&&state.messageState==='welcome-unassigned')return {assignmentId:null,currentAdvisorId:null,currentAdvisorName:null,assignmentState:'UNBOUND',availability:'UNBOUND'};
-  if(p===root+'/advisor')return {assignmentId:1,currentAdvisorId:state.supportAdvisorId??1,currentAdvisorName:'Demo advisor',assignmentState:'ASSIGNED',availability:'BUSY'};
+  if(p===root+'/advisor')return {assignmentId:1,currentAdvisorId,
+    currentAdvisorName:advisor?.name??'Demo advisor',assignmentState:'ASSIGNED',availability:'BUSY'};
   if(p===root+'/conversation-management')return {clearUserHistory:true,
     clearedPeers:(state.supportUserClearMarkers||[]).filter(row=>row.accountId===supportAccountId(state)).map(({accountId,...marker})=>structuredClone(marker))};
   if(p===root+'/attachments/policy')return {available:false,allowedMimeTypes:[],maxBytes:null,maxPixels:null,ttlSeconds:null,unavailableReason:text('演示暂不上传附件','Attachments are unavailable in this demo','Bản mẫu chưa hỗ trợ tệp đính kèm')};
@@ -390,6 +411,22 @@ export function supportDemo(url,locale,state,request) {
     state.supportScenario=scenario;
   }
   state.supportDismissals??=[];
+  seedStrongReminderScene(state,nextMessageId,()=>{
+    const authorId=String(reminderAuthor.id);
+    const existing=state.supportConversations.find(detail=>detail.conversation.ownerAgentId===authorId&&detail.conversation.status==='OPEN');
+    if(existing)return existing;
+    const id=nextConversationId();
+    const detail={conversation:{id,conversationNo:'DEMO-SUPPORT-'+id,conversationType:'advisor',status:'OPEN',
+      version:1,ownerAgentId:authorId,ownerAgentName:reminderAuthor.name,unreadCount:0},messages:[],historyTruncated:false,nextCursor:null};
+    state.supportConversations.push(detail);
+    return detail;
+  });
+  const opened=method==='POST'&&strongReminderOpenedPath.exec(p);
+  if((method==='GET'&&p===strongReminderPath)||opened){
+    if(preview.strongReminderState==='old-backend'&&state!==preview)
+      throw Object.assign(new Error('HTTP_404'),{status:404});
+    return strongReminderResponse(state,opened?Number(opened[1]):undefined,nextMessageId,supportUserView);
+  }
   if(p===root+'/conversation-dismissals')return state.supportDismissals;
   if(p===root+'/tickets/cursor')return {records:[],pageSize:100,total:0};
   if(p===root+'/conversations/cursor') {
@@ -401,7 +438,7 @@ export function supportDemo(url,locale,state,request) {
     const fingerprint=commandFingerprint('create',undefined,input);
     const existing=replayCommand(state,input.clientMessageId,fingerprint,senderAccountId);if(existing)return supportUserView(state,existing);
     // Without an advisor (unassigned welcome) the message continues the waiting, ownerless conversation.
-    const ownerAgentId=scenario==='welcome-unassigned'?null:String(state.supportAdvisorId??1),messageId=nextMessageId();
+    const ownerAgentId=scenario==='welcome-unassigned'?null:String(currentAdvisorId),messageId=nextMessageId();
     let detail=state.supportConversations.filter(row=>row.conversation.ownerAgentId===ownerAgentId)
       .sort((a,b)=>b.conversation.id-a.conversation.id)[0];
     const message={id:messageId,clientMessageId:input.clientMessageId,senderType:'user',content:input.openingText,createdAt:now,receiptStatus:'sent'};
@@ -410,7 +447,8 @@ export function supportDemo(url,locale,state,request) {
       Object.assign(detail.conversation,{status:'OPEN',version:detail.conversation.version+1,lastMessage:input.openingText,lastMessageAt:now,lastPublicMessageId:messageId});
     } else {
       const id=nextConversationId();
-      detail={clientMessageId:input.clientMessageId,conversation:{id,conversationNo:'DEMO-SUPPORT-'+id,conversationType:input.conversationType.toLowerCase(),status:'OPEN',version:1,ownerAgentId,ownerAgentName:ownerAgentId?'Demo support':'待分配',unreadCount:0,lastMessage:input.openingText,lastMessageAt:now,lastPublicMessageId:messageId},messages:[message],historyTruncated:false,nextCursor:null};
+      const ownerAgentName=ownerAgentId?advisor?.name??'Demo support':'待分配';
+      detail={clientMessageId:input.clientMessageId,conversation:{id,conversationNo:'DEMO-SUPPORT-'+id,conversationType:input.conversationType.toLowerCase(),status:'OPEN',version:1,ownerAgentId,ownerAgentName,unreadCount:0,lastMessage:input.openingText,lastMessageAt:now,lastPublicMessageId:messageId},messages:[message],historyTruncated:false,nextCursor:null};
       state.supportConversations.unshift(detail);
     }
     state.supportMessageCommands.push({key:input.clientMessageId,fingerprint,accountId:senderAccountId,conversationNo:detail.conversation.conversationNo});
@@ -451,12 +489,15 @@ export function supportDemo(url,locale,state,request) {
     }
     const detail=state.supportConversations.find(item=>item.conversation.conversationNo===match[1]);
     if(!detail)throw Object.assign(new Error('演示会话不存在'),{status:404});
-    if(match[2]==='read')detail.conversation.unreadCount=0;
+    if(match[2]==='read'){
+      detail.conversation.unreadCount=0;
+      recordStrongReminderRead(state,supportUserView(state,detail).messages,input.lastSeenMessageId);
+    }
     if(match[2]==='dismiss') {const marker={conversationNo:match[1],throughMessageId:input.throughMessageId};state.supportDismissals=state.supportDismissals.filter(item=>item.conversationNo!==match[1]).concat(marker);return marker;}
     if(match[2]==='replies') {
       const fingerprint=commandFingerprint('reply',match[1],input);
       if(!replayCommand(state,input.clientMessageId,fingerprint,senderAccountId)) {
-        if(detail.writeState?.canReply===false)
+        if(reminderWriteState(state,detail,advisor)?.canReply===false)
           throw Object.assign(new Error('CONVERSATION_PEER_CHANGED'),{status:409});
         const id=nextMessageId();detail.messages.push({id,clientMessageId:input.clientMessageId,senderType:'user',content:input.body,createdAt:now,receiptStatus:'sent'});
         Object.assign(detail.conversation,{version:detail.conversation.version+1,lastMessage:input.body,lastMessageAt:now,lastPublicMessageId:id});

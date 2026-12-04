@@ -1,3 +1,4 @@
+import { useStrongReminder } from "@/store/strong-reminder";
 import { computed, onScopeDispose, ref, shallowRef } from "vue";
 import { defineStore } from "pinia";
 import { supportApi } from "@/api/runtime";
@@ -549,6 +550,7 @@ export const useConversations = defineStore("conversations", () => {
       ticket: signal => apiClient.request({ method: "POST", path: "/api/app/support/realtime-ticket", signal }), socket: createUniRealtimeSocket,
       reconcile: async signal => {
         const active = () => current() && !signal.aborted;
+        if (active()) void useStrongReminder().refresh();
         // A queued reconciliation also yields if the preceding inbox read enters recovery.
         const canRefreshInbox = () => active() && !inboxRetryable.value;
         if (canRefreshInbox()) await refresh(canRefreshInbox, true);
@@ -560,6 +562,7 @@ export const useConversations = defineStore("conversations", () => {
       configInvalidated: () => { if (current()) useConfig().invalidate(); },
       scopeInvalidated: customerId => {
         if (!current() || accountKeyValue !== `user:${customerId}`) return;
+        void useStrongReminder().refresh();
         const watched = watchedId;
         // Assignment changes invalidate live presence, not the outcome of a sent command.
         // Keep the account's pending keys and payloads for authoritative readback.
@@ -587,27 +590,35 @@ export const useConversations = defineStore("conversations", () => {
     return protectedReadReady(accountKeyValue);
   }
 
-  async function refreshAdvisor(): Promise<void> {
-    if (!remoteApiEnabled || !readReady() || advisorLoading.value || Date.now() < advisorRetryNotBefore()) return;
+  let advisorRead: { generation: number; scopeRevision: number; promise: Promise<CurrentAdvisor | null> } | null = null;
+  function refreshAdvisor(): Promise<CurrentAdvisor | null> {
+    if (!remoteApiEnabled || !readReady() || Date.now() < advisorRetryNotBefore()) return Promise.resolve(null);
+    const scopeRevision = scopeInvalidated.value;
+    if (advisorRead?.generation === advisorRequestGeneration && advisorRead.scopeRevision === scopeRevision) return advisorRead.promise;
     const scope = { accountKey: accountKeyValue, epoch: accountEpoch };
     const requestGeneration = ++advisorRequestGeneration;
+    const current = () => accountScopeIsCurrent(scope) && requestGeneration === advisorRequestGeneration
+      && scopeRevision === scopeInvalidated.value;
     advisorLoading.value = true;
-    try {
-      const result = await supportApi.advisor();
-      if (accountScopeIsCurrent(scope) && requestGeneration === advisorRequestGeneration) {
-        advisor.value = result;
-        advisorError.value = false;
-        advisorRetryable.value = false;
-      }
-    } catch (cause) {
-      if (accountScopeIsCurrent(scope) && requestGeneration === advisorRequestGeneration) {
+    const promise = Promise.resolve().then(() => supportApi.advisor()).then(result => {
+      if (!current()) return null;
+      advisor.value = result;
+      advisorError.value = false;
+      advisorRetryable.value = false;
+      return result;
+    }).catch(cause => {
+      if (current()) {
         advisorRetryable.value = isTransientReadFailure(cause);
         if (!advisorRetryable.value) advisor.value = null;
         advisorError.value = true;
       }
-    } finally {
-      if (accountScopeIsCurrent(scope) && requestGeneration === advisorRequestGeneration) advisorLoading.value = false;
-    }
+      return null;
+    }).finally(() => {
+      if (advisorRead?.promise === promise) advisorRead = null;
+      if (requestGeneration === advisorRequestGeneration) advisorLoading.value = false;
+    });
+    advisorRead = { generation: requestGeneration, scopeRevision, promise };
+    return promise;
   }
 
   const categoryAvailability = ref<ConversationCategoryAvailability>(remoteApiEnabled

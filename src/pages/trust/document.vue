@@ -43,6 +43,7 @@
 </template>
 
 <script setup lang="ts">
+import { usePlatformImagePreview } from "@/composables/use-platform-image-preview";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { computed, ref } from "vue";
 import { onLoad, onShow } from "@dcloudio/uni-app";
@@ -91,9 +92,10 @@ const meta = computed(() => {
   return ["PDF", value.version, value.language, fmt(copy.value.docPages, { n: value.pageCount }), size].filter(Boolean).join(" · ");
 });
 
+const previewImage = usePlatformImagePreview();
 function zoom(index: number) {
   const value = document.value;
-  if (value) uni.previewImage({ urls: value.pageUrls, current: value.pageUrls[index] });
+  if (value) previewImage({ urls: value.pageUrls, current: value.pageUrls[index] });
 }
 
 function openUrl(url: string) {

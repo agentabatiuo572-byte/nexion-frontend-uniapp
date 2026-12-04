@@ -19,6 +19,7 @@ export interface ConvMessage {
   authorName?: string;
   senderId?: number;
   authorConfidence?: "VERIFIED" | "UNKNOWN";
+  strongReminder?: boolean;
   senderAvatar?: { assetId: string; version: number };
 }
 export interface Conversation {

@@ -1,5 +1,7 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { visibleModalHost, visibleModalOccupied } from "@/composables/use-visible-modal";
+import { useStrongReminder } from "@/store/strong-reminder";
 
 /**
  * 自动弹层占屏仲裁 —— 全站「同一时刻只允许一个会吃交互的浮层占屏」的唯一裁决点。
@@ -100,6 +102,13 @@ export const usePopupArbiter = defineStore("popupArbiter", () => {
    */
   const visitClaimed = ref(false);
 
+  const automaticScreenBusy = computed(() => visibleModalOccupied.value || useStrongReminder().surface === "dialog");
+  const automaticEntryBlocked = computed(() => current.value !== null || visitClaimed.value || automaticScreenBusy.value);
+
+  function claimStrongReminderVisit() {
+    if (visibleModalHost.value?.route.value === "pages/index/index") visitClaimed.value = true;
+  }
+
   /** 进首页 = 新的一轮名额。 */
   function beginHomeVisit() {
     visitClaimed.value = false;
@@ -128,5 +137,5 @@ export const usePopupArbiter = defineStore("popupArbiter", () => {
     return current.value !== null && current.value !== self;
   }
 
-  return { current, visitClaimed, beginHomeVisit, acquire, release, busyForOthers };
+  return { current, visitClaimed, automaticScreenBusy, automaticEntryBlocked, claimStrongReminderVisit, beginHomeVisit, acquire, release, busyForOthers };
 });

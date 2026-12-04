@@ -1,3 +1,4 @@
+import { useStrongReminder } from "@/store/strong-reminder";
 import { beginTabSnapshotBinding, acceptTabSnapshotBinding } from "@/lib/tab-first-screen-snapshot";
 import { useLocaleStore } from "@/store/locale";
 import { navReset } from "@/lib/route";
@@ -183,6 +184,9 @@ export function completeSignIn(options: CompleteSignInOptions): CompleteSignInRe
     if (confirmedSession?.accessToken && auth.isAuthenticated && auth.accountId === options.identity
       && app.accountKey === options.identity && options.identity === `user:${confirmedSession.user.userId}`) {
       acceptTabSnapshotBinding(options.snapshotReason === "resume");
+      if (!completionStillApplied && options.snapshotReason !== "resume") {
+        useStrongReminder().bindAccount(options.identity, "new-login");
+      }
     }
     // Logout disarms the phone poll. A same-process login can reLaunch without
     // another App.onShow, so rearm only after this server session is accepted.

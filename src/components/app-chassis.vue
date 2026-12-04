@@ -181,6 +181,7 @@ import { useNotifications } from "@/store/notifications";
 import { useMessageDrawer } from "@/store/message-drawer";
 import { formatUnreadBadge } from "@/lib/unread-badge";
 import { useRefresh } from "@/store/refresh";
+import { useVisibleModalHost } from "@/composables/use-visible-modal";
 import { DIALOG_SCROLL_LOCK } from "@/composables/use-dialog-a11y";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
@@ -273,7 +274,7 @@ let autoPushMounted = false;
 const voucherPopupScheduler = createVoucherPopupScheduler<VoucherPopupRequestScope>({
   isHome: () => false, // Marketing is user-initiated from the single home benefit slot.
   isObservationModalOpen: isAcceptanceObservationModalOpen,
-  isBlockingSheetOpen: () => popupArbiter.current !== null || popupArbiter.visitClaimed,
+  isBlockingSheetOpen: () => popupArbiter.automaticEntryBlocked,
   sessionShownCount: () => voucherClaimSheet.sessionShownCount,
   cadence: () => voucher.autoPopupCadence,
   captureScope: captureVoucherPopupScope,
@@ -388,6 +389,8 @@ function readRoute(): string {
   return "";
 }
 const route = ref(readRoute());
+const pageVisible = ref(true);
+useVisibleModalHost(() => pageVisible.value && props.hostVisible, route);
 onMounted(() => {
   autoPushMounted = true;
   bindVoucherClaimSheetScope();
@@ -634,7 +637,6 @@ import LiquidGlass from "@/components/liquid-glass.vue";
 import GlassSegments from "@/components/glass-segments.vue";
 
 const chassisHostId = `nx-chassis-host-${getCurrentInstance()!.uid}`;
-const pageVisible = ref(true);
 const voucherReadHost = computed(() => pageVisible.value && props.hostVisible && [
   "pages/index/index", "pages/store/store", "pages/me/me", "pages/me/rewards", "pages/me/rewards-list",
 ].includes(route.value.split("?")[0]));

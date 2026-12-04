@@ -34,7 +34,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, onScopeDispose, ref, watch } from "vue";
+import { computed, watchEffect, getCurrentInstance, onScopeDispose, ref, watch } from "vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import SupportAvatar from "@/components/support/support-avatar.vue";
 import { formatConversationTime } from "@/components/support/conversation-time";
@@ -45,11 +45,13 @@ import { strongReminderCopy } from "@/i18n/strong-reminder";
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
 import { useStrongReminder, type StrongReminderView } from "@/store/strong-reminder";
+import { usePopupArbiter } from "@/store/popup-arbiter";
 import { useTheme } from "@/store/theme";
 
 // active: this chassis is the visible page (a retained page or tab must not stack a second mask or back handler).
 const props = defineProps<{ active: boolean }>();
 const store = useStrongReminder();
+const arbiter = usePopupArbiter();
 const theme = useTheme();
 const t = useT();
 const localeStore = useLocaleStore();
@@ -74,6 +76,14 @@ watch(open, (isOpen) => {
   }
 }, { immediate: true });
 watch(() => store.reminder, (reminder) => { if (open.value && reminder) view.value = reminder; });
+watch(() => store.presentationEpoch, () => {
+  clearTimeout(leaveTimer);
+  view.value = null;
+  leaving.value = false;
+}, { flush: "sync" });
+watchEffect(() => {
+  if (open.value && view.value) arbiter.claimStrongReminderVisit();
+}, { flush: "post" });
 onScopeDispose(() => clearTimeout(leaveTimer));
 
 // A photo that fails to load falls back to the brand cartoon at the same size; another reminder or photo tries again.
@@ -97,7 +107,7 @@ function maskTap() {
 // Esc, Android back and H5 back take the same exit; focus opens on the name (03 §3.5), Tab stays in the layer.
 // The name and role line carry fixed ids so the static a11y gate can resolve aria-labelledby; only the visible page renders
 // the dialog, and the first focus is looked up inside this instance.
-useDialogA11y(open, `#${id}`, () => store.collapse(), true, 6, () => document.querySelector(`#${id} .srd__name`));
+useDialogA11y(open, `#${id}`, () => store.collapse(), true, 6, () => document.querySelector(`#${id} .srd__name`), "strong-reminder");
 </script>
 
 <style scoped>

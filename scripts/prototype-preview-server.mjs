@@ -1,3 +1,4 @@
+import { strongReminderOpenedPath } from './lib/strong-reminder-preview-fixture.mjs';
 // Loopback-only presentation server. No request is proxied to a real backend.
 import http from 'node:http';
 import path from 'node:path';
@@ -622,7 +623,8 @@ const server=http.createServer(async(req,res)=>{
       const computeWrite=req.method==='POST'&&url.pathname==='/api/tasks/simulated/stop';
       const trialWrite=req.method==='POST'&&/^\/api\/trial\/(start|cancel|convert)$/.test(url.pathname);
       const conversationDelete=req.method==='DELETE'&&/^\/api\/app\/support\/conversations\/DEMO-SUPPORT-\d+$/.test(url.pathname);
-      if(req.method!=='GET'&&!securityRevoke&&!realtimeTicket&&!trialWrite&&!computeWrite&&!conversationDelete&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);
+      const strongReminderOpen=req.method==='POST'&&strongReminderOpenedPath.test(url.pathname);
+      if(req.method!=='GET'&&!securityRevoke&&!realtimeTicket&&!trialWrite&&!computeWrite&&!conversationDelete&&!strongReminderOpen&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);
       if(req.method==='GET'&&url.pathname==='/api/trial/state'&&state.trialReadState==='error')
         return sendJson(res,{code:503,message:'TRIAL_STATE_UNAVAILABLE',data:null},503);
       if(req.method==='GET'&&url.pathname==='/api/notifications'&&url.searchParams.has('cursor')&&state.notificationPageState==='error')
@@ -659,6 +661,14 @@ const server=http.createServer(async(req,res)=>{
       }
       let body='';for await(const chunk of req)body+=chunk;
       if(staleWrite())return refuseStale();
+      if(strongReminderOpen){
+        const accountId=previewAccountId(state,req.headers);
+        if(!accountId)return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
+        const account=supportStateFor(state,accountId),seen=account.strongReminderSeenThrough;
+        const data=fixtureFor(url,{method:()=>req.method,accountId,postDataJSON:()=>({})});
+        if(account.strongReminderSeenThrough!==seen)realtime.strongReminderChanged(accountId);
+        return sendJson(res,{code:0,message:'OK',data});
+      }
       if(req.method==='POST'&&meEntryDots.handlesClaim(url.pathname)){
         const data=meEntryDots.claim(url.pathname,previewAccountId(state,req.headers),JSON.parse(body||'{}'),req.headers['idempotency-key']);
         return sendJson(res,{code:0,message:'OK',data});

@@ -16,7 +16,8 @@ import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
 import { useVoucherClaimSheet } from "@/store/voucher-claim-sheet";
 import { toast } from "@/store/ui";
 import { getT } from "@/i18n/use-t";
-import { requestCheckoutLeave, hasCheckoutLeaveGuard, clearCheckoutLeaveForReset } from "@/lib/promotion-leave-guard";
+import { waitForDialogPageEntry } from "@/composables/use-dialog-a11y";
+import { requestCheckoutPush, requestCheckoutLeave, hasCheckoutLeaveGuard, clearCheckoutLeaveForReset } from "@/lib/promotion-leave-guard";
 import { useConfig } from "@/store/config";
 import { isLiteNativeRoute } from "@/lib/lite-scope";
 
@@ -319,7 +320,13 @@ export function navTo(href: string): Promise<boolean> {
   return performNavTo(href);
 }
 
-function performNavTo(href: string): Promise<boolean> {
+/** Keep the reminder's origin in the stack, after any checkout or dialog guard. */
+export async function navPushFromReminder(href: string, current: () => boolean): Promise<boolean> {
+  if (!await requestCheckoutPush() || !current() || !await waitForDialogPageEntry() || !current()) return false;
+  return performNavTo(href, true);
+}
+
+function performNavTo(href: string, pushOnly = false): Promise<boolean> {
   // A transient Home offer must never remain above the destination page and
   // steal its first tap. Persistent cooldown state is intentionally untouched;
   // this only arbitrates the in-memory overlay before navigation.
@@ -329,18 +336,19 @@ function performNavTo(href: string): Promise<boolean> {
     return Promise.resolve(false);
   }
   const { url, tab } = toUniRoute(href);
-  if (isLiteNativeRoute(url) || (isStakingVisibilityRoute(url) && !useConfig().isEnabled("stakingVisible"))) return Promise.resolve(false);
+  if ((pushOnly && tab) || isLiteNativeRoute(url) || (isStakingVisibilityRoute(url) && !useConfig().isEnabled("stakingVisible"))) return Promise.resolve(false);
   const question = url.indexOf("?");
   pendingNavigationQuery = question < 0 ? null : { path: url.slice(0, question), query: url.slice(question) };
   const queryForThisNavigation = pendingNavigationQuery;
-  const result = tab
+  const push: NavigationAttempt = (success, fail) => uni.navigateTo({ url, success, fail });
+  const result = pushOnly ? runNavigationChain([push]) : tab
     ? runNavigationChain([
       (success, fail) => uni.reLaunch({ url, success, fail }),
       (success, fail) => uni.redirectTo({ url, success, fail }),
-      (success, fail) => uni.navigateTo({ url, success, fail }),
+      push,
     ])
     : runNavigationChain([
-    (success, fail) => uni.navigateTo({ url, success, fail }),
+    push,
     (success, fail) => uni.redirectTo({ url, success, fail }),
     (success, fail) => uni.reLaunch({ url, success, fail }),
   ]);

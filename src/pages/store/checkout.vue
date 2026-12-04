@@ -401,6 +401,7 @@ import NxResultHead from "@/components/ui/nx-result-head.vue";
 import EmptyState from "@/components/empty-state.vue";
 import NxSheet from "@/components/ui/nx-sheet.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
+import { registerCheckoutPushGuard } from "@/lib/promotion-leave-guard";
 import { purchasePaymentCopy } from "@/lib/purchase-payment-copy";
 import { useTrayHeight } from "@/composables/use-tray-height";
 import CheckoutAmount from '@/components/checkout/CheckoutAmount.vue';
@@ -3671,6 +3672,24 @@ function canConfirmCheckoutLeave(): boolean {
   return !confirming && !paymentFlowBusy.value && !checkoutLeaving.value && originalCheckoutAwaitingPayment();
 }
 
+let releaseCheckoutPushGuard: (() => void) | undefined;
+async function allowReminderNavigation() {
+  if (!pageAlive || !pageVisible || !isTopCheckoutPage() || purchasePayment.state.open
+    || paymentSheetOpen.value || confirming || paymentFlowBusy.value || checkoutLeaving.value
+    || promotionCheckout.value?.backDisabled) return false;
+  if (!canConfirmCheckoutLeave()) return true;
+
+  const copy = purchasePaymentCopy(locale.code);
+  dialogsOpen += 1;
+  try {
+    const leave = await confirm({ title: copy.keepOrderTitle, message: copy.keepOrderBody,
+      confirmLabel: copy.leave, owner: dialogOwner });
+    return leave && pageAlive && pageVisible && isTopCheckoutPage();
+  } finally {
+    dialogsOpen -= 1;
+  }
+}
+
 async function showCancelPaymentRefusal(orderNo: string, summary: string) {
   const target = { orderNo, summary };
   if (orders.remoteListDenied) return;
@@ -5428,6 +5447,8 @@ onMounted(() => {
 // #endif
 
 onShow(() => {
+  releaseCheckoutPushGuard?.();
+  releaseCheckoutPushGuard = registerCheckoutPushGuard(allowReminderNavigation);
   registerCheckoutTrialPresenter();
   checkoutBackApproved = false;
   // #ifdef H5
@@ -5440,6 +5461,8 @@ onShow(() => {
 });
 
 onHide(() => {
+  releaseCheckoutPushGuard?.();
+  releaseCheckoutPushGuard = undefined;
   // #ifdef H5
   checkoutShownFromHistory = false;
   // #endif
@@ -5867,6 +5890,8 @@ function goTrack() {
 // 任何全局层都是在动别人的东西。
 function cleanup() {
   if (!pageAlive) return;
+  releaseCheckoutPushGuard?.();
+  releaseCheckoutPushGuard = undefined;
   // #ifdef H5
   window.removeEventListener("popstate", restoreCheckoutFromHistory);
   window.removeEventListener("keydown", checkoutEscape);

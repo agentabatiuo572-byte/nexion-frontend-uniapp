@@ -1,4 +1,5 @@
 import { watch, nextTick, onBeforeUnmount, inject, ref, type Ref, type InjectionKey } from "vue";
+import { useModalRegistration, type ModalKind } from "./use-visible-modal";
 import { TAB_LIFECYCLE, onShow as onTabShow, onHide as onTabHide } from "./use-tab-page-lifecycle";
 // #ifdef APP-PLUS
 import { getCurrentInstance } from "vue";
@@ -125,9 +126,10 @@ export function useHeaderSystemBack(action: () => (() => void) | null): void {
 export const DIALOG_SCROLL_LOCK: InjectionKey<() => () => void> = Symbol("nx-dialog-scroll-lock");
 
 /** Holds the chassis scroll lock while `open` is true. Dialogs that manage focus themselves call this alone. */
-export function useDialogScrollLock(open: Ref<boolean>): void {
+export function useDialogScrollLock(open: Ref<boolean>, kind: ModalKind = "modal"): void {
   const acquireScrollLock = inject(DIALOG_SCROLL_LOCK, null);
-  if (!acquireScrollLock) return;
+  const registerModal = useModalRegistration();
+  if (!acquireScrollLock && !registerModal) return;
   // The native tab host shares one chassis across tabs: a dialog left open in a hidden tab
   // must not lock the tab on screen.
   const inTab = !!inject(TAB_LIFECYCLE, null);
@@ -136,12 +138,21 @@ export function useDialogScrollLock(open: Ref<boolean>): void {
     onTabShow(() => { shown.value = true; });
     onTabHide(() => { shown.value = false; });
   }
-  let release: (() => void) | null = null;
-  watch([open, shown], ([isOpen, isShown]) => {
+  let release: (() => void) | undefined;
+  let releaseModal: (() => void) | undefined;
+  function releaseLocks() {
     release?.();
-    release = isOpen && isShown ? acquireScrollLock() : null;
+    releaseModal?.();
+    release = releaseModal = undefined;
+  }
+  watch([open, shown], ([isOpen, isShown]) => {
+    releaseLocks();
+    if (isOpen && isShown) {
+      release = acquireScrollLock?.();
+      releaseModal = registerModal?.(kind);
+    }
   }, { immediate: true, flush: "sync" });
-  onBeforeUnmount(() => { release?.(); release = null; });
+  onBeforeUnmount(releaseLocks);
 }
 
 const shown = (el: Element) => el.isConnected && el.getClientRects().length > 0;
@@ -206,6 +217,34 @@ export function hasOpenDialog(): boolean {
   return !!topLayer();
 }
 
+/** A page push from an action waits for the dialog's scheduled history pop. */
+export async function closeDialogBeforePagePush(close: () => void): Promise<boolean> {
+  close();
+  return waitForDialogPageEntry();
+}
+
+export async function waitForDialogPageEntry(): Promise<boolean> {
+  // #ifdef H5
+  await nextTick();
+  const marker = markerOf(history.state);
+  if (marker === null) return true;
+  const closing = closingLayerEntries.get(marker);
+  if (closing && !await closing.promise) return false;
+
+  const remaining = markerOf(history.state);
+  if (remaining === null) return true;
+  if (layerEntries.some(entry => entry.id === remaining)) return false;
+
+  // A payment sheet can close underneath the PIN dialog. When the PIN closes,
+  // its pop lands on that retired sheet entry. Rewind to the same page before pushing.
+  const settled = trackLayerClose(remaining);
+  ignoredPops.push(remaining);
+  history.go(-depthOf(history.state));
+  return await settled && markerOf(history.state) === null;
+  // #endif
+  return true;
+}
+
 // #ifdef H5
 // Browser back on H5 answers the top layer first (02.7, 03 §3.5), as Esc does, through the same close callback and so the
 // same guards. Each open layer pushes its own history entry: a copy of the page's router state with a marker, at the
@@ -218,6 +257,19 @@ export function hasOpenDialog(): boolean {
 // straight from another document (deep link, reload). The native App keeps registerNativeDialog for its back button.
 type LayerEntry = { id: number; layer: Layer };
 const layerEntries: LayerEntry[] = [];
+const closingLayerEntries = new Map<number, { promise: Promise<boolean>; finish: (ok: boolean) => void }>();
+function trackLayerClose(id: number): Promise<boolean> {
+  let settle!: (ok: boolean) => void;
+  const promise = new Promise<boolean>(resolve => { settle = resolve; });
+  closingLayerEntries.set(id, {
+    promise,
+    finish(ok) {
+      closingLayerEntries.delete(id);
+      settle(ok);
+    },
+  });
+  return promise;
+}
 let entrySeq = 0;
 let currentMarker: number | null = null;
 // The router position of the entry the browser sits on, to tell a forward step from a back step.
@@ -264,8 +316,12 @@ function releaseLayerEntry(layer: Layer): void {
   const index = layerEntries.findIndex((entry) => entry.layer === layer);
   if (index < 0) return;
   const [entry] = layerEntries.splice(index, 1);
+  void trackLayerClose(entry.id);
   setTimeout(() => {
-    if (markerOf(history.state) !== entry.id) return;
+    if (markerOf(history.state) !== entry.id) {
+      closingLayerEntries.get(entry.id)?.finish(false);
+      return;
+    }
     ignoredPops.push(entry.id);
     history.back();
   }, 0);
@@ -326,6 +382,9 @@ export function installBrowserBackGuard(): void {
       // A navigation pushed its entry between the step back and the browser carrying it out, so the step went back over
       // that navigation instead of over the layer entry: go forward to it again, unseen by the router.
       if (expected !== "any" && from !== expected) { ignoredPops.push("any"); history.forward(); }
+      if (typeof expected === "number") {
+        closingLayerEntries.get(expected)?.finish(from === expected && landedPosition === fromPosition);
+      }
       return;
     }
     // A direct address-bar hash change creates an entry without router state.
@@ -672,11 +731,12 @@ export function useDialogA11y(
   // What takes focus first when the layer opens, before its first control: a decision whose primary is destructive
   // opens on its title (tabindex -1, no Tab stop), so the first focus is not a control Enter would run (03 §3.5).
   initialFocus?: () => Element | null | undefined,
+  kind: ModalKind = "modal",
 ): void {
   // #ifdef APP-PLUS
   registerNativeDialog(open, close, nativeBack, nativePriority);
   // #endif
-  useDialogScrollLock(open);
+  useDialogScrollLock(open, kind);
   trackFocus();
   let previousFocus: HTMLElement | SVGElement | null = null;
   // How to find the trigger again when the page re-rendered it while the dialog was open (a fresh checkout creates the
