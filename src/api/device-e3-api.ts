@@ -374,6 +374,8 @@ function fleet(value: unknown, mode: ApiEnvironment): CanonicalE3Fleet {
   const serverNow = integer(source.serverNow);
   const devices = source.devices.map(device);
   if (new Set(devices.map((entry) => entry.id)).size !== devices.length) return invalid();
+  // Recycled and retired devices are gone for the user; their realized earnings stay in the totals (BUG-942).
+  const visibleDevices = devices.filter((entry) => entry.status !== "RECYCLED" && entry.status !== "RETIRED");
   if (devices.some((entry) => {
     const canonicalRemainingDays = entry.capacitySubsidyEndsAt !== null
       && entry.capacitySubsidyEndsAt > serverNow
@@ -389,8 +391,7 @@ function fleet(value: unknown, mode: ApiEnvironment): CanonicalE3Fleet {
   const trialSlotCount = source.trialSlotCount === undefined ? undefined : integer(source.trialSlotCount);
   const realizedTodayUsdt = number(source.realizedTodayUsdt);
   const realizedTodayNex = number(source.realizedTodayNex);
-  // Recycled devices leave the list, but what they realized today stays in the totals (BUG-942).
-  if (devices.length === 0 && slotsUsed !== undefined
+  if (visibleDevices.length === 0 && slotsUsed !== undefined
     && slotsUsed !== (reservedSlotCount ?? 0) + (trialSlotCount ?? 0)) return invalid();
   return {
     dailyUsdt: number(source.dailyUsdt),
@@ -406,7 +407,7 @@ function fleet(value: unknown, mode: ApiEnvironment): CanonicalE3Fleet {
     slotsUsed,
     reservedSlotCount,
     trialSlotCount,
-    devices,
+    devices: visibleDevices,
     capacitySchedule: stringMap(source.capacitySchedule),
     source: string(source.source),
     sourceEnvironment: sourceEnvironment as "PRODUCTION" | "SANDBOX",
