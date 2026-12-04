@@ -45,6 +45,11 @@ export function formatWalletBillDecimal(exact: string | undefined, fallback: num
   return formatWalletBillValue(amount, symbol, locale, full);
 }
 
+/** Precision used by the wallet bill list and detail amounts. */
+export function formatWalletBillAmount(exact: string | undefined, fallback: number, symbol: "USDT" | "UVT", locale: string, chainTopup = false): string {
+  return formatWalletBillDecimal(exact, fallback, symbol, locale, symbol === "USDT" || chainTopup);
+}
+
 export function formatWalletBillBalance(exact: string | undefined, fallback: number, symbol: "USDT" | "UVT", locale: string): string {
   return formatWalletBillValue(exact ?? fallback, symbol, locale, symbol === "USDT");
 }
