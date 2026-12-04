@@ -93,11 +93,12 @@ import NxIcon from '@/components/ui/nx-icon.vue';
 import { useLocaleStore } from '@/store/locale';
 import { teamLogicCopy } from '@/i18n/team-logic-copy';
 import { teamRedesignCopy } from '@/i18n/team-redesign';
-import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
+import { formatAmount } from "@/lib/amount-display";
+import { formatWalletBillDecimal } from "@/lib/wallet-bill-display";
 import { computed, getCurrentInstance, nextTick, onUnmounted, ref, watch } from "vue";
 import qrcode from "qrcode-generator";
 import { useT } from "@/i18n/use-t";
-import { fmt } from "@/i18n/format";
+import { dateLocale, fmt } from "@/i18n/format";
 import { displayNickname } from "@/lib/brand-copy";
 import { remoteApiEnabled } from "@/api/runtime";
 import { isActiveSlotDevice } from "@/lib/device-slot-policy";
@@ -134,9 +135,10 @@ const generatedLink = ref("");
 const rewardEnabled = computed(() => cfg.config.rewards.enabled);
 const giftUsdt = computed(() => rewardEnabled.value ? cfg.config.rewards.welcomeGift.usdtAmount : 0);
 const giftNex = computed(() => rewardEnabled.value ? cfg.config.rewards.welcomeGift.nexAmount : 0);
+// The bills' writing: full precision with the shared separators (Vietnamese swaps them).
 const giftAmounts = computed(() => ({
-  usd: formatGroupedAmount(giftUsdt.value, "full"),
-  nex: formatGroupedAmount(giftNex.value, "full"),
+  usd: formatWalletBillDecimal(undefined, giftUsdt.value, "USDT", dateLocale(), true),
+  nex: formatWalletBillDecimal(undefined, giftNex.value, "UVT", dateLocale(), true),
 }));
 const welcomeGiftAvailable = computed(() => rewardEnabled.value && (giftUsdt.value > 0 || giftNex.value > 0));
 const posterRewardLine = computed(() => welcomeGiftAvailable.value
@@ -287,7 +289,8 @@ function wrapText(ctx: UniApp.CanvasContext, value: string, x: number, y: number
         lines.push(line.trim()); line = token.trimStart();
       } else line += token;
     };
-    for (const token of value.split(/(\s+|[\u3400-\u9fff])/u).filter(Boolean)) {
+    // A no-break space (amount and unit, a separator and the word before it) never starts a new line (03 §3.6.1).
+    for (const token of value.split(/([^\S\u00A0]+|[\u3400-\u9fff])/u).filter(Boolean)) {
       if (textWidth(ctx, token, fontSize) > width) Array.from(token).forEach(append);
       else append(token);
     }

@@ -25,9 +25,12 @@
           <!-- 礼包确认(giftRoute 两态;无礼包注册则整块省略) -->
           <view v-if="giftState !== 'none'" class="rs-gift">
             <text class="rs-gift__cap">{{ t.share.posterGiftCap }}</text>
+            <!-- Each credited coin once, in the bills' writing (06 §6.2: USDT is not shown as dollars); a coin at 0 is left out. -->
             <view class="rs-gift__amt">
-              <text class="rs-gift__usd"><text class="rs-gift__cur">$</text>{{ giftUsdParts.int }}<text v-if="giftUsdParts.dec" class="rs-gift__dec">.{{ giftUsdParts.dec }}</text></text>
-              <text class="rs-gift__nex">+ {{ formatAmount(giftNex) }} UVT</text>
+              <text v-for="part in giftParts" :key="part.unit" :class="part.lead ? ['rs-gift__lead', { 'rs-gift__lead--uvt': part.unit === 'UVT' }] : 'rs-gift__nex'">
+                <template v-if="part.lead">{{ part.int }}<text v-if="part.dec" class="rs-gift__dec">{{ part.dec }}</text><text class="rs-gift__unit">{{ "\u00A0" + part.unit }}</text></template>
+                <template v-else>+ {{ part.int + part.dec }}{{ "\u00A0" + part.unit }}</template>
+              </text>
             </view>
             <!-- Status tag (03 §3.8): credited, expected within X hours, or credited once confirmed. A gift held until the first
                  order keeps the one-line credited tag and says so on the line below. -->
@@ -123,6 +126,7 @@ import NxIcon from "@/components/ui/nx-icon.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatGroupedAmount } from "@/lib/amount-display";
+import { formatWalletBillDecimal } from "@/lib/wallet-bill-display";
 import { navReset } from "@/lib/route";
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { onBackPress, onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
@@ -130,7 +134,7 @@ import StandalonePageShell from "@/components/device/standalone-page-shell.vue";
 import GlobalUi from "@/components/global-ui.vue";
 import { useDialogBackHeld } from "@/composables/use-dialog-a11y";
 import { useT } from "@/i18n/use-t";
-import { fmt } from "@/i18n/format";
+import { dateLocale, fmt } from "@/i18n/format";
 import { useConfig } from "@/store/config";
 import { pickSponsor } from "@/mock/sponsors";
 import { useAuth } from "@/store/auth";
@@ -241,11 +245,14 @@ const giftUsdt = computed(() => remoteApiEnabled
 const giftNex = computed(() => remoteApiEnabled
   ? welcomeGiftPresentation.value.amounts?.nexAmount ?? 0
   : registration.value?.giftNex ?? cfg.config.rewards.welcomeGift.nexAmount);
-const formatAmount = (amount: number) => formatGroupedAmount(amount, "full");
-const giftUsdParts = computed(() => {
-  const [int, dec = ""] = formatAmount(giftUsdt.value).split(".");
-  return { int, dec };
-});
+// Full precision with the bills' separators (Vietnamese swaps them); the decimal part keeps its own colour.
+const giftParts = computed(() => ([[giftUsdt.value, "USDT"], [giftNex.value, "UVT"]] as const)
+  .filter(([amount]) => amount > 0)
+  .map(([amount, unit], index) => {
+    const shown = formatWalletBillDecimal(undefined, amount, unit, dateLocale(), true);
+    const whole = formatGroupedAmount(amount, "full").split(".")[0].length;
+    return { unit, lead: index === 0, int: shown.slice(0, whole), dec: shown.slice(whole) };
+  }));
 const sponsor = computed(() => {
   if (remoteApiEnabled) return remoteReceipt.value?.sponsorDisplayName
     ? { name: remoteReceipt.value.sponsorDisplayName }
@@ -329,11 +336,12 @@ onBackPress((event) => {
 .rs-sub { display: block; margin-top: 6px; font-size: 12px; color: var(--v5-ink-2); line-height: 1.5; text-wrap: pretty; }
 .rs-gift { margin-top: 18px; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); padding: var(--ui-space-inset); }
 .rs-gift__cap { display: block; font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5); letter-spacing: 0.04em; color: var(--v5-ink-3); }
-.rs-gift__amt { display: flex; align-items: baseline; justify-content: center; gap: 6px; margin-top: 8px; }
-.rs-gift__usd { font-family: var(--font-amount); font-size: 34px; font-weight: 500; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--v5-ink); }
-.rs-gift__cur { font-size: max(12px, 0.55em); font-weight: 500; color: var(--v5-ink-3); }
+.rs-gift__amt { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 0 6px; margin-top: 8px; }
+.rs-gift__lead { font-family: var(--font-amount); font-size: 34px; font-weight: 500; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--v5-ink); white-space: nowrap; }
+.rs-gift__lead--uvt { color: var(--v5-nex-ink); }
+.rs-gift__unit { font-family: var(--font-v5); font-size: max(12px, 0.4em); font-weight: 500; letter-spacing: 0; color: var(--v5-ink-3); }
 .rs-gift__dec { color: var(--v5-ink-3); }
-.rs-gift__nex { font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-v5); font-variant-numeric: tabular-nums; color: var(--v5-nex-ink); }
+.rs-gift__nex { font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-v5); font-variant-numeric: tabular-nums; color: var(--v5-nex-ink); white-space: nowrap; }
 .rs-gift__status { margin-top: 12px; }
 .rs-gift__note { display: block; margin-top: 8px; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); overflow-wrap: break-word; }
 .rs-why { margin-top: 12px; border-radius: 16px; background: var(--v5-surface); overflow: hidden; text-align: left; }
@@ -364,7 +372,7 @@ onBackPress((event) => {
   .rs-sub { margin-top: 3px; }
   .rs-gift { margin-top: 10px; padding: 10px 12px; }
   .rs-gift__amt { margin-top: 6px; }
-  .rs-gift__usd { font-size: 26px; }
+  .rs-gift__lead { font-size: 26px; }
   .rs-gift__status { margin-top: 6px; }
   .rs-gift__note { margin-top: 5px; }
   .rs-why { margin-top: 6px; }
