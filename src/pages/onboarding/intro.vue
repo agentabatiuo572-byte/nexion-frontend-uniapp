@@ -1,5 +1,5 @@
 <template>
-  <StandalonePageShell class="intro-root">
+  <StandalonePageShell class="intro-root" :class="{ 'intro-root--paused': !pageActive }">
     <!-- Backdrop: radial brand glow (center above page top) -->
     <view class="intro-glow" />
     <!-- Top-blend vignette under header edge -->
@@ -12,7 +12,7 @@
       v-for="(p, i) in positions"
       :key="i"
       class="intro-node"
-      :style="{ top: p.top, left: p.left, transform: `scale(${p.scale})`, animationDelay: p.delay + 's' }"
+      :style="{ top: p.top, left: p.left, transform: `scale(${p.scale})`, animationDelay: `-${p.delay}s` }"
     />
 
     <!-- Centerpiece -->
@@ -56,26 +56,26 @@
             <!-- 4 fixed satellites -->
             <g v-for="(s, i) in satellites" :key="`sat-${i}`">
               <circle :cx="s.x" :cy="s.y" r="6" fill="var(--v5-brand)" opacity="0.12" filter="url(#orb-soft)" />
-              <circle :cx="s.x" :cy="s.y" r="2.4" fill="var(--v5-brand)" opacity="0.75" />
+              <circle
+                class="orb-sat"
+                :cx="s.x"
+                :cy="s.y"
+                r="2.4"
+                fill="var(--v5-brand)"
+                :style="{ animationDuration: `${2.2 + i * 0.4}s` }"
+              />
             </g>
 
-            <!-- Orbiting node + comet halo: rests at the top of the orbit; on entry it travels the orbit once and
-                 stops back there (07: decoration plays once). The motion path is relative to that resting point. -->
-            <g transform="translate(120 12)">
-              <circle r="7" fill="var(--v5-brand)" opacity="0.25">
-                <animateMotion v-if="motionAllowed" begin="0.2s" dur="2.4s" fill="freeze" calcMode="spline" keyPoints="0;1" keyTimes="0;1" keySplines="0.22 1 0.36 1" :path="orbitPath" />
-              </circle>
-              <circle r="3.4" fill="var(--v5-brand)">
-                <animateMotion v-if="motionAllowed" begin="0.2s" dur="2.4s" fill="freeze" calcMode="spline" keyPoints="0;1" keyTimes="0;1" keySplines="0.22 1 0.36 1" :path="orbitPath" />
-              </circle>
+            <!-- Active orbiting node + comet halo: rotates continuously around the orb center (120, 120). -->
+            <g class="orb-comet">
+              <circle cx="120" cy="12" r="7" fill="var(--v5-brand)" opacity="0.25" />
+              <circle cx="120" cy="12" r="3.4" fill="var(--v5-brand)" />
             </g>
 
-            <!-- Pulse ring: rests at r=36; on entry two rings burst out from it once (scale + opacity only) and fade. -->
-            <circle cx="120" cy="120" r="36" fill="none" stroke="var(--v5-brand)" stroke-width="1.4" />
-            <template v-if="motionAllowed">
-              <circle class="intro-burst" cx="120" cy="120" r="36" fill="none" stroke="var(--v5-brand)" stroke-width="1.4" vector-effect="non-scaling-stroke" />
-              <circle class="intro-burst intro-burst--late" cx="120" cy="120" r="36" fill="none" stroke="var(--v5-brand)" stroke-width="1.4" vector-effect="non-scaling-stroke" />
-            </template>
+            <!-- Expanding pulse rings (2× staggered, transform + opacity only); static ring shown under reduced-motion. -->
+            <circle class="intro-ring-base" cx="120" cy="120" r="36" fill="none" stroke="var(--v5-brand)" stroke-width="1.4" />
+            <circle class="intro-burst" cx="120" cy="120" r="36" fill="none" stroke="var(--v5-brand)" stroke-width="1.4" vector-effect="non-scaling-stroke" />
+            <circle class="intro-burst intro-burst--late" cx="120" cy="120" r="36" fill="none" stroke="var(--v5-brand)" stroke-width="1.4" vector-effect="non-scaling-stroke" />
 
             <!-- Middle thin ring —— 此前写死一个深灰色号,浅色档就是那圈扎眼的黑环。
                  取 border(不是 border-strong):原值在黑底上几乎看不见,是「结构线」不是「装饰线」,
@@ -160,7 +160,7 @@ import ToastHost from "@/components/toast-host.vue";
 import HomeDisplayStats from "@/components/home/home-display-stats.vue";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import { navReset, navTo } from "@/lib/route";
-import { ref, computed } from "vue";
+import { ref, computed, onMounted, onUnmounted } from "vue";
 import StandalonePageShell from "@/components/device/standalone-page-shell.vue";
 import BrandLockup from "@/components/brand-lockup.vue";
 import { useT } from "@/i18n/use-t";
@@ -168,10 +168,8 @@ import type { LocaleCode } from "@/i18n";
 import { useConfig } from "@/store/config";
 import { useLocaleStore } from "@/store/locale";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
-import { useIntroMotion } from "@/composables/use-intro-motion";
 
 const t = useT();
-const motionAllowed = useIntroMotion();
 const locale = useLocaleStore();
 const platformConfig = useConfig();
 const langOpen = ref(false);
@@ -183,9 +181,22 @@ function pick(code: LocaleCode) {
   langOpen.value = false;
 }
 useDialogA11y(computed(() => langOpen.value), ".intro-lang-root", closeLang);
-const statsActive = ref(true);
-onShow(() => { statsActive.value = true; });
-onHide(() => { statsActive.value = false; });
+const pageShown = ref(true);
+const docHidden = ref(typeof document !== "undefined" && document.hidden);
+const pageActive = computed(() => pageShown.value && !docHidden.value);
+const statsActive = pageActive;
+const syncDocVisibility = () => {
+  if (typeof document !== "undefined") docHidden.value = document.hidden;
+};
+onShow(() => { pageShown.value = true; syncDocVisibility(); });
+onHide(() => { pageShown.value = false; });
+onMounted(() => {
+  syncDocVisibility();
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", syncDocVisibility);
+});
+onUnmounted(() => {
+  if (typeof document !== "undefined") document.removeEventListener("visibilitychange", syncDocVisibility);
+});
 
 // Deterministic PRNG (SSR-safe in the prototype; here just keeps positions stable).
 function mulberry32(seed: number) {
@@ -202,7 +213,7 @@ const positions = Array.from({ length: 18 }).map((_, i) => {
   return {
     top: `${(5 + rng() * 70).toFixed(2)}%`,
     left: `${(rng() * 95).toFixed(2)}%`,
-    delay: +(0.3 + rng()).toFixed(2),
+    delay: +(rng() * 2.6).toFixed(2),
     scale: +(0.6 + rng() * 1.2).toFixed(2),
   };
 });
@@ -214,8 +225,6 @@ const satellites = [
   { x: 120, y: 228 },
   { x: 12, y: 120 },
 ];
-// One full orbit, starting and ending at the node's resting point (the top of the orbit).
-const orbitPath = "M 0 0 A 108 108 0 1 1 -0.001 0 Z";
 
 function goRegister() {
   navReset({ url: "/pages/register/register", fail: () => {} });
@@ -275,24 +284,40 @@ function goPrivacy() {
   background-image:
     radial-gradient(circle at center, color-mix(in srgb, var(--v5-brand) 14%, transparent) 1px, transparent 1.5px);
 }
-/* Floating nodes light up once on entry and then hold still (07: decoration plays once); the halo follows the theme colour. */
+/* Floating nodes pulse continuously with staggered phase; halo follows the theme colour. */
 .intro-node {
   position: absolute;
   width: 4px;
   height: 4px;
   border-radius: 9999px;
+  opacity: 0.75;
   background: var(--v5-brand);
   box-shadow: 0 0 6px color-mix(in srgb, var(--v5-brand) 55%, transparent), 0 0 12px color-mix(in srgb, var(--v5-brand) 25%, transparent);
-  animation: intro-node-in 0.8s ease-out both;
+  animation: intro-node-pulse 2.6s ease-in-out infinite;
 }
-.intro-burst {
+.orb-svg :deep(.orb-sat) {
+  opacity: 0.75;
+  animation: intro-sat-blink 2.2s ease-in-out infinite;
+}
+.orb-svg :deep(.orb-comet) {
+  transform-box: view-box;
+  transform-origin: 120px 120px;
+  animation: intro-orbit 9s linear infinite;
+}
+.orb-svg :deep(.intro-ring-base) {
   opacity: 0;
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: intro-burst 2.6s cubic-bezier(0.16, 1, 0.3, 1) 0.4s both;
 }
-.intro-burst--late {
-  animation-delay: 1.2s;
+.orb-svg :deep(.intro-burst) {
+  opacity: 0;
+  transform-box: view-box;
+  transform-origin: 120px 120px;
+  animation: intro-burst 2.6s linear infinite;
+}
+.orb-svg :deep(.intro-burst--late) {
+  animation-delay: 1.3s;
+}
+.intro-root--paused :deep(*) {
+  animation-play-state: paused !important;
 }
 
 /* 中心 App 图标:双主题成对切换(html[data-theme] 由主题层维护,与 app-chassis header logo 同机制) */
@@ -639,8 +664,17 @@ function goPrivacy() {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-@keyframes intro-node-in {
-  from { opacity: 0; }
+@keyframes intro-node-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.90); }
+  50% { opacity: 0.95; transform: scale(1.25); }
+}
+@keyframes intro-sat-blink {
+  0%, 100% { opacity: 0.75; }
+  50% { opacity: 0.3; }
+}
+@keyframes intro-orbit {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 @keyframes intro-burst {
   from { opacity: 0.55; transform: scale(1); }
@@ -649,5 +683,7 @@ function goPrivacy() {
 }
 @media (prefers-reduced-motion: reduce) {
   .intro-root :deep(*) { animation: none !important; transition: none !important; }
+  .orb-svg :deep(.intro-burst) { display: none; }
+  .orb-svg :deep(.intro-ring-base) { opacity: 0.55; }
 }
 </style>
