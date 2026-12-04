@@ -93,7 +93,7 @@ import NxIcon from '@/components/ui/nx-icon.vue';
 import { useLocaleStore } from '@/store/locale';
 import { teamLogicCopy } from '@/i18n/team-logic-copy';
 import { teamRedesignCopy } from '@/i18n/team-redesign';
-import { formatAmount } from "@/lib/amount-display";
+import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
 import { computed, getCurrentInstance, nextTick, onUnmounted, ref, watch } from "vue";
 import qrcode from "qrcode-generator";
 import { useT } from "@/i18n/use-t";
@@ -134,9 +134,13 @@ const generatedLink = ref("");
 const rewardEnabled = computed(() => cfg.config.rewards.enabled);
 const giftUsdt = computed(() => rewardEnabled.value ? cfg.config.rewards.welcomeGift.usdtAmount : 0);
 const giftNex = computed(() => rewardEnabled.value ? cfg.config.rewards.welcomeGift.nexAmount : 0);
+const giftAmounts = computed(() => ({
+  usd: formatGroupedAmount(giftUsdt.value, "full"),
+  nex: formatGroupedAmount(giftNex.value, "full"),
+}));
 const welcomeGiftAvailable = computed(() => rewardEnabled.value && (giftUsdt.value > 0 || giftNex.value > 0));
 const posterRewardLine = computed(() => welcomeGiftAvailable.value
-  ? fmt(t.value.share.posterRewardLine, { usd: formatAmount(giftUsdt.value), nex: formatAmount(giftNex.value) })
+  ? fmt(t.value.share.posterRewardLine, giftAmounts.value)
   : t.value.team.sharingStillAvailable);
 const rewardEffectiveAtText = computed(() => {
   if (!welcomeGiftAvailable.value || !cfg.config.rewards.effectiveAt) return "";
@@ -426,10 +430,9 @@ function paint(link: string, myToken: number) {
   else fitText(ctx, "UVEL", 20, 37, 120, 15, INK_ON_DARK);
   ctx.setTextAlign("right"); fitText(ctx, ts(), W - 20, 34, 150, 9, FAINT_ON_DARK); ctx.setTextAlign("left");
 
-  const usd = formatAmount(giftUsdt.value), nex = formatAmount(giftNex.value);
   if (tpl.value === "gift") {
     fitText(ctx, t.value.share.posterGiftCap, 20, 76, W - 40, 11, MUTED_ON_DARK);
-    fitText(ctx, fmt(t.value.share.posterGiftAmount, { usd, nex }), 20, 112, W - 40, 28, INK_ON_DARK);
+    fitText(ctx, fmt(t.value.share.posterGiftAmount, giftAmounts.value), 20, 112, W - 40, 28, INK_ON_DARK);
     paintInviteArt(ctx, 85, 124, 174);
     wrapText(ctx, posterRewardLine.value, 20, 311, W - 40, 11, 15, MUTED_ON_DARK);
   } else if (tpl.value === "yield") {

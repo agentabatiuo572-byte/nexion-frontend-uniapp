@@ -79,13 +79,17 @@ const canRetainRule = computed(() => {
       || (enabled && (policy.inviterReward.nexAmount !== saved.amount || policy.effectiveAt !== saved.effectiveAt)))) return false;
   return !snapshot || (snapshot.rewardEnabled === enabled && (!enabled || snapshot.inviterRewardNex === saved.amount));
 });
-watch([liveState, canRetainRule, () => rewards.snapshot, () => cfg.config.rewards], ([value]) => {
+watch([liveState, canRetainRule, () => rewards.snapshot, () => cfg.config.rewards, () => cfg.configStatus], ([value]) => {
   if (environmentInvalidated) return;
+  const policy = cfg.config.rewards;
   if (value === 'ready' || value === 'disabled') rulePresentation.value = {
-    amount: rewards.snapshot!.inviterRewardNex, effectiveAt: cfg.config.rewards.effectiveAt ?? '', state: value,
-    delivery: inviterRewardDelivery(cfg.config.rewards),
+    amount: rewards.snapshot!.inviterRewardNex, effectiveAt: policy.effectiveAt ?? '', state: value,
+    delivery: inviterRewardDelivery(policy),
   };
   else if (!canRetainRule.value) rulePresentation.value = null;
+  else if (cfg.configStatus === 'ready' && rulePresentation.value) {
+    rulePresentation.value = { ...rulePresentation.value, delivery: inviterRewardDelivery(policy) };
+  }
 }, { immediate: true });
 const readFailedWithoutData = computed(() => (environmentInvalidated || liveState.value === 'unavailable') && !canRetainRule.value);
 const state = computed(() => environmentInvalidated ? 'unavailable'

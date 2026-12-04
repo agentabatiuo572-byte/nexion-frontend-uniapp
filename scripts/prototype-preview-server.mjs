@@ -274,6 +274,14 @@ const server=http.createServer(async(req,res)=>{
         // A waiting slot replacement is a full-fleet scene.
         if(optionChanges.slotReplacementState==='pending')optionChanges.fleetState='full';
         else if(optionChanges.fleetState&&optionChanges.fleetState!=='full')optionChanges.slotReplacementState='none';
+        if([null,'missing','FROZEN','RELEASED'].includes(update.walletGiftHoldState))
+          optionChanges.walletGiftHoldState=update.walletGiftHoldState;
+        const startsFrozenGift=optionChanges.walletGiftHoldState==='FROZEN'
+          &&(update.reset||state.walletGiftHoldState!=='FROZEN');
+        if(startsFrozenGift){
+          optionChanges.promotionBuyer='sponsored-new';
+          optionChanges.walletGiftReleaseBlocked=update.walletGiftReleaseBlocked===true;
+        }
         const projected={...(update.reset?demoDefaults:state),...optionChanges};
         const taskSelection='taskState' in optionChanges;
         const dayOneSelection=taskSelection||('dayOneTargetState' in optionChanges
@@ -282,12 +290,12 @@ const server=http.createServer(async(req,res)=>{
         selectDemoPaymentState(projected,update.reset?demoDefaults.paymentState:wasPaymentMode,!update.reset&&wasMissing);
         const paymentMode=demoPaymentScenario(projected);
         const promotionBuyerChanged=projected.promotionBuyer!==wasPromotionBuyer;
-        const resetAuth=update.reset||update.authState||update.savedAttemptState||promotionBuyerChanged;
+        const resetAuth=update.reset||update.authState||update.savedAttemptState||promotionBuyerChanged||startsFrozenGift;
         normalizeDemoLongContent(projected);
         // A scenario change reseeds account facts; check B84 against the same prospective scenario before any mutation.
         const quotePolicyChange=['precision','precision-repriced'].includes(wasTrialQuote)&&['precision','precision-repriced'].includes(projected.trialQuoteState);
         const tradeinRecoverySelection=tradeinRecoveryStates.includes(update.tradeinRecoveryState)?update.tradeinRecoveryState:null;
-        const scenarioChange=dayOneSelection||Boolean(tradeinRecoverySelection)||promotionBuyerChanged||projected.contentState!==wasContent||['fleetState','slotReplacementState','checkoutState','trialState','benefitState','trialQuoteState','accountDeletionState','repurchaseState','scopeState','computeState'].some(key=>key in update&&(key!=='trialQuoteState'||!quotePolicyChange))||(projected.dataState==='empty')!==wasEmpty||accountPayment(paymentMode)!==accountPayment(wasPaymentMode);
+        const scenarioChange=dayOneSelection||Boolean(tradeinRecoverySelection)||promotionBuyerChanged||startsFrozenGift||projected.contentState!==wasContent||['fleetState','slotReplacementState','checkoutState','trialState','benefitState','trialQuoteState','accountDeletionState','repurchaseState','scopeState','computeState'].some(key=>key in update&&(key!=='trialQuoteState'||!quotePolicyChange))||(projected.dataState==='empty')!==wasEmpty||accountPayment(paymentMode)!==accountPayment(wasPaymentMode);
         const scenarioFields=['fleetSeed','deviceActivations','deviceActivationReceipts','sampleOrdersAt','withdrawalSamplesAt','withdrawLimitCreatedAt','createdOrders','orderStatuses','retiredDeviceIds','cancelledReplacementTasks','slotReplacements','slotReplacementTasks','stoppedDevices','computeAnchor','computeTaskSnapshots','computeCycleStarts','computeResumeAt','deviceIds','deviceSequence','promotionGift','promotionGiftVersion','promotionRewardAt','commands','quotes','walletBalance','walletNexBalance','walletUsdtCheckpoint','walletLegacySeed','walletNexCheckpoint','walletMovements','withdrawalOrders','withdrawRecoveryDemo','walletOpeningMilestoneAt','walletOpeningStreak','streakSaverBalance','walletPurchaseDebits','milestoneClaimReceipts','trialRow','trialCommands','trialStartFailed','trialOrderNo','lastTrialConversion','lastTrialPaymentQuote','intentOrders','bankTopupDemo','ambassadorDemo','chainDepositEvents','chainDepositAddresses','orderTopupSamples','orderTopupPreview',
           'rankSalaryClaims','rankSalaryCommands','rankSalaryTransitions','rankSalaryExpirations','dayOneObservedRoi'];
         if(scenarioChange)for(const key of scenarioFields)delete projected[key];
@@ -334,8 +342,6 @@ const server=http.createServer(async(req,res)=>{
           state.welcomeGiftState=update.welcomeGiftState;
         if(['legacy','immediate','delayed','unfrozen','manual','disabled'].includes(update.referralRewardConfigState))
           state.referralRewardConfigState=update.referralRewardConfigState;
-        if([null,'missing','FROZEN','RELEASED'].includes(update.walletGiftHoldState))
-          state.walletGiftHoldState=update.walletGiftHoldState;
         Object.assign(state,optionChanges);
         if('withdrawQuoteState' in optionChanges)state.withdrawQuoteChangeConsumed=false;
         if('payoutAddressReadState' in optionChanges){

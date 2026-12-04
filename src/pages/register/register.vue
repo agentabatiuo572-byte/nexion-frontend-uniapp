@@ -175,7 +175,7 @@
 <script setup lang="ts">
 import ThirdPartyAuth from "@/components/third-party-auth.vue";
 import { displayNickname } from "@/lib/brand-copy";
-import { formatAmount } from "@/lib/amount-display";
+import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
 import { privacyPolicyHref } from "@/lib/privacy-return";
 import ServerCaptchaSlider from "@/components/server-captcha-slider.vue";
 import { navReset, navTo, takeNavigationQuery } from "@/lib/route";
@@ -250,8 +250,8 @@ const newcomerSubtitle = computed(() => newcomerSubtitlePresentation.value.kind)
 const giftUsdt = computed(() => localGift.value.usdtAmount);
 const giftNex = computed(() => localGift.value.nexAmount);
 const giftLabel = computed(() => [
-  giftUsdt.value > 0 ? `${formatAmount(giftUsdt.value)}\u00A0USDT` : "",
-  giftNex.value > 0 ? `${formatAmount(giftNex.value)}\u00A0UVT` : "",
+  giftUsdt.value > 0 ? `${formatGroupedAmount(giftUsdt.value, "full")}\u00A0USDT` : "",
+  giftNex.value > 0 ? `${formatGroupedAmount(giftNex.value, "full")}\u00A0UVT` : "",
 ].filter(Boolean).join(" + "));
 
 type Step = 1 | 2 | 3;

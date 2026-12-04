@@ -122,7 +122,7 @@
 import NxIcon from "@/components/ui/nx-icon.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { formatAmount } from "@/lib/amount-display";
+import { formatGroupedAmount } from "@/lib/amount-display";
 import { navReset } from "@/lib/route";
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { onBackPress, onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
@@ -137,7 +137,7 @@ import { useAuth } from "@/store/auth";
 import { resolveAuthAccountById } from "@/store/auth-account";
 import { remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { consumeRemoteRegistrationReceipt } from "@/auth/remote-registration-receipt";
-import { readRegistrationWelcomeGift, welcomeGiftFromReceipt, type RegistrationWelcomeGift } from "@/auth/registration-welcome-gift";
+import { readRegistrationWelcomeGift, scheduleWelcomeGiftExpiry, welcomeGiftFromReceipt, type RegistrationWelcomeGift } from "@/auth/registration-welcome-gift";
 import { appReadForeground } from "@/lib/foreground-read";
 import { canRenderRegistrationSuccess } from "@/lib/registration-success-session";
 import type { RegistrationReceipt } from "@/api/contracts";
@@ -200,6 +200,11 @@ watch(readAccount, (accountId, _previous, onCleanup) => {
   giftReadStarted = true;
   onCleanup(readRegistrationWelcomeGift(accountId, gift => { remoteGift.value = { accountId, gift }; }));
 });
+watch([readAccount, remoteGift], ([accountId, saved], _previous, onCleanup) => {
+  if (!accountId || saved?.accountId !== accountId) return;
+  const stopExpiry = scheduleWelcomeGiftExpiry(saved.gift, gift => { remoteGift.value = { accountId, gift }; });
+  if (stopExpiry) onCleanup(stopExpiry);
+});
 
 // Mock registration still reads the active account's recorded gift.
 const registration = computed(() => {
@@ -236,6 +241,7 @@ const giftUsdt = computed(() => remoteApiEnabled
 const giftNex = computed(() => remoteApiEnabled
   ? welcomeGiftPresentation.value.amounts?.nexAmount ?? 0
   : registration.value?.giftNex ?? cfg.config.rewards.welcomeGift.nexAmount);
+const formatAmount = (amount: number) => formatGroupedAmount(amount, "full");
 const giftUsdParts = computed(() => {
   const [int, dec = ""] = formatAmount(giftUsdt.value).split(".");
   return { int, dec };

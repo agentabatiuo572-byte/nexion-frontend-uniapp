@@ -7,6 +7,7 @@ import {demoDepositNetworkDisabledReason} from './prototype-demo-deposit-network
 import {demoPurchasingAccountId,previewAccountId} from './prototype-demo-identity.mjs';
 import {demoPaymentIntentMissing,demoPaymentScenario,purchaseRoutesPublished} from './prototype-demo-payment-mode.mjs';
 import {trialPurchaseDevice,trialPurchaseOptionsEnabled,wireTrialQuote} from './prototype-demo-trial.mjs';
+import {releaseDemoWalletGift} from './prototype-demo-wallet.mjs';
 
 export const previewPurchaseCashier = new URL('/__demo/purchase-cashier/', 'https://api.hdpayadmin.com');
 
@@ -204,6 +205,7 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
       const delivery = demoOrderDelivery(state, order, now, slots);
       Object.assign(order, delivery, {paymentStatus: 'PAID', orderStatus: 'COMPLETED', paymentMethod: intent.paymentMethod,
         paidTotalUsdt: intent.totalUsdt, paymentNo: intent.intentNo, paidAt: intent.paidAt, inventoryUsedAt: now, hardwareQuotaUsedAt});
+      releaseDemoWalletGift(state, order, now);
     } else Object.assign(order, demoTimedOutOrder);
     return order;
   }

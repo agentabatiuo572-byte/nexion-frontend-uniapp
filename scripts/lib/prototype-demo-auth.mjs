@@ -32,7 +32,7 @@ const demoSponsors = new Map([
   ['CS7K4MPQ', { kind: 'ADVISOR', displayName: 'L•••', vRank: null }],
 ]);
 export const demoRegistrationSponsor = code => demoSponsors.get(code);
-const registrationReceipt = {
+const availableGiftReceipt = {
   sponsorCode: null, sponsorDisplayName: null, sourceEnvironment: 'PRODUCTION',
   giftStatus: 'PENDING_REVIEW', giftUsdt: 5, giftNex: 20,
 };
@@ -67,6 +67,11 @@ export function createAuthDemo(state) {
   const identities=()=>state.oauthDemoProviderIdentities??=structuredClone(seededIdentities);
   const linksFor=accountId=>identities().filter(row=>String(row.user.userId)===accountId).map(row=>row.provider);
   const activeUser=()=>state.authUser??(state.promotionBuyer==='sponsored-new'?demoReferralBuyer.user:existing);
+  function registrationReceipt() {
+    return state.referralRewardConfigState === 'disabled'
+      ? { ...availableGiftReceipt, giftStatus: 'UNAVAILABLE', giftUsdt: null, giftNex: null }
+      : availableGiftReceipt;
+  }
   function registrationAttribution(raw, refuseSuppliedCode = false) {
     const code = (raw ?? '').trim().replaceAll('-', '').toUpperCase();
     if (!code && ['on', 'stale'].includes(state.inviteCodeRequiredState)) {
@@ -76,9 +81,10 @@ export function createAuthDemo(state) {
     const sponsor = demoRegistrationSponsor(code);
     if (code && !sponsor) return { rejection: 'USER_REGISTRATION_SPONSOR_NOT_FOUND' };
     // A CS code binds an advisor and does not produce an inviter in the receipt.
+    const receipt = registrationReceipt();
     return { receipt: sponsor?.kind === 'USER'
-      ? { ...registrationReceipt, sponsorCode: code, sponsorDisplayName: sponsor.displayName }
-      : registrationReceipt };
+      ? { ...receipt, sponsorCode: code, sponsorDisplayName: sponsor.displayName }
+      : receipt };
   }
   function session(user,registrationReceipt) {
     state.authState='signed-in';state.authUser=user;
@@ -101,7 +107,7 @@ export function createAuthDemo(state) {
       const user=registration?{...existing,userId:583920417,phone:'13800000001',onboardingComplete:false}:existing;
       if(registration)Object.assign(attempt,{authMethod:'REGISTRATION',authReference:user.countryCode+':'+user.phone,
         context:{countryCode:user.countryCode,phone:user.phone,language:'en',sponsorCode:null,challengeNo:'REG-'+randomBytes(16).toString('hex')}});
-      attempts.set(attempt.loginAttemptId,{...attempt,response:{user,...(registration?{registrationReceipt}:{})}});
+      attempts.set(attempt.loginAttemptId,{...attempt,response:{user,...(registration?{registrationReceipt:registrationReceipt()}:{})}});
       return attempt;
     },
     reset(){savedAttemptSeeded=false;attempts.clear();flows.clear();challenges.clear();tickets.clear();otps.clear();signIn.reset();delete state.authUser;clearPreviewAccessToken(state);delete state.captchaInvalidReturned;},
