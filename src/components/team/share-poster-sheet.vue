@@ -135,14 +135,14 @@ const generatedLink = ref("");
 const rewardEnabled = computed(() => cfg.config.rewards.enabled);
 const giftUsdt = computed(() => rewardEnabled.value ? cfg.config.rewards.welcomeGift.usdtAmount : 0);
 const giftNex = computed(() => rewardEnabled.value ? cfg.config.rewards.welcomeGift.nexAmount : 0);
-// The bills' writing: full precision with the shared separators (Vietnamese swaps them).
-const giftAmounts = computed(() => ({
-  usd: formatWalletBillDecimal(undefined, giftUsdt.value, "USDT", dateLocale(), true),
-  nex: formatWalletBillDecimal(undefined, giftNex.value, "UVT", dateLocale(), true),
-}));
+// The bills' writing: full precision with the shared separators (Vietnamese swaps them); a coin at 0 is left out.
+const giftLabel = computed(() => [
+  giftUsdt.value > 0 ? `${formatWalletBillDecimal(undefined, giftUsdt.value, "USDT", dateLocale(), true)}\u00A0USDT` : "",
+  giftNex.value > 0 ? `${formatWalletBillDecimal(undefined, giftNex.value, "UVT", dateLocale(), true)}\u00A0UVT` : "",
+].filter(Boolean).join(" + "));
 const welcomeGiftAvailable = computed(() => rewardEnabled.value && (giftUsdt.value > 0 || giftNex.value > 0));
 const posterRewardLine = computed(() => welcomeGiftAvailable.value
-  ? fmt(t.value.share.posterRewardLine, giftAmounts.value)
+  ? fmt(t.value.share.posterRewardLine, { gift: giftLabel.value })
   : t.value.team.sharingStillAvailable);
 const rewardEffectiveAtText = computed(() => {
   if (!welcomeGiftAvailable.value || !cfg.config.rewards.effectiveAt) return "";
@@ -435,7 +435,7 @@ function paint(link: string, myToken: number) {
 
   if (tpl.value === "gift") {
     fitText(ctx, t.value.share.posterGiftCap, 20, 76, W - 40, 11, MUTED_ON_DARK);
-    fitText(ctx, fmt(t.value.share.posterGiftAmount, giftAmounts.value), 20, 112, W - 40, 28, INK_ON_DARK);
+    fitText(ctx, fmt(t.value.share.posterGiftAmount, { gift: giftLabel.value }), 20, 112, W - 40, 28, INK_ON_DARK);
     paintInviteArt(ctx, 85, 124, 174);
     wrapText(ctx, posterRewardLine.value, 20, 311, W - 40, 11, 15, MUTED_ON_DARK);
   } else if (tpl.value === "yield") {

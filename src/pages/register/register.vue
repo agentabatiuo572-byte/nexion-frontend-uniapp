@@ -20,7 +20,7 @@
         <view class="rg-sponsor__av"><text class="rg-sponsor__av-t nx-avatar-letter">{{ displayNickname(sponsorPreview.displayName)[0] }}</text></view>
         <view class="rg-sponsor__body">
           <text class="rg-sponsor__name"><text class="rg-sponsor__name-b">{{ displayNickname(sponsorPreview.displayName) }}</text> {{ sponsorPreview.kind === "ADVISOR" ? t.ref.advisorLabel : t.ref.invitedYou }}</text>
-          <text v-if="giftUsdt > 0" class="rg-sponsor__gift">+${{ formatAmount(giftUsdt) }} + {{ formatAmount(giftNex) }} UVT</text>
+          <text v-if="giftLabel" class="rg-sponsor__gift">+{{ giftLabel }}</text>
         </view>
         <NxTag v-if="sponsorPreview.vRank && sponsorPreview.kind !== 'ADVISOR'" tone="brand">{{ sponsorPreview.vRank }}</NxTag>
       </view>
@@ -1220,7 +1220,7 @@ onUnmounted(() => cleanup());
 .rg-dot--active { width: 32px; background: var(--v5-brand); }
 .rg-dot--done { width: 16px; background: color-mix(in srgb, var(--v5-brand) 40%, transparent); }
 .rg-title { display: block; font-family: var(--font-v5); margin-top: 12px; font-size: 34px; font-weight: 600; line-height: 1.15; letter-spacing: -0.025em; color: var(--v5-ink); }
-.rg-subtitle { display: block; margin-top: 8px; font-size: var(--ui-type-description); line-height: var(--ui-type-description-lh); color: var(--v5-ink-3); }
+.rg-subtitle { display: block; margin-top: 8px; font-size: var(--ui-type-description); line-height: var(--ui-type-description-lh); color: var(--v5-ink-3); text-wrap: pretty; }
 .rg-subtitle__hl { color: var(--v5-brand); font-weight: var(--ui-type-list-title-weight); }
 .rg-subtitle__ph { font-family: var(--font-v5); color: var(--v5-ink); font-variant-numeric: tabular-nums; }
 .rg-body { margin-top: 28px; }
