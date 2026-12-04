@@ -138,6 +138,7 @@ export const useConfig = defineStore("config", () => {
   };
   const config = ref<PlatformConfig>(remoteApiEnabled ? unavailableServerConfig : mockConfig);
   const inviteCodeRequiredConfigured = ref(false);
+  const platformSnapshotRevision = ref(0);
   const publicStatsAuthority = ref<PlatformPublicStatsAuthority | null>(null);
   const transientFailure = ref(false);
   const configStatus = ref<"idle" | "loading" | "ready" | "failed">(remoteApiEnabled ? "idle" : "ready");
@@ -333,6 +334,7 @@ export const useConfig = defineStore("config", () => {
               // A storage failure must not invalidate the successful in-memory platform read.
             }
           }
+          platformSnapshotRevision.value += 1;
         }
         if (!current()) return;
         snapshotVersion = version;
@@ -413,7 +415,7 @@ export const useConfig = defineStore("config", () => {
     };
   }
 
-  return { config, inviteCodeRequiredConfigured, publicStatsAuthority, configStatus, transientFailure, interfaceLanguages, offeredLocales, syncFailed, loading,
+  return { config, inviteCodeRequiredConfigured, platformSnapshotRevision, publicStatsAuthority, configStatus, transientFailure, interfaceLanguages, offeredLocales, syncFailed, loading,
     load, refresh: () => load(true), recover: () => load(false, true), recoveryNotBefore: () => retryAfterAt,
     revalidate, ensureLoaded, startRefresh, invalidate,
     feeConfigValid, isEnabled, _devSetFlag, _devSetComputeShareContent, _devSetConfigSyncFailed };

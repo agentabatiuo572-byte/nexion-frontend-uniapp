@@ -333,11 +333,12 @@ onLoad(async (options) => {
     sponsorPreview.value = { displayName: mock.name, vRank: `V${mock.vRank}`, kind: "USER" };
   }
 });
-watch(() => cfg.configStatus, (status) => {
-  if (status === "ready" && cfg.inviteCodeRequiredConfigured && !cfg.config.inviteCodeRequired) {
+// Only a newly applied snapshot can supersede the server's signup refusal.
+watch(() => cfg.platformSnapshotRevision, () => {
+  if (cfg.inviteCodeRequiredConfigured && !cfg.config.inviteCodeRequired) {
     requiredOnArrival.value = false;
   }
-});
+}, { flush: "sync" });
 watch(inviteRequired, (required) => {
   if (!required) inviteRequiredError.value = false;
 });
