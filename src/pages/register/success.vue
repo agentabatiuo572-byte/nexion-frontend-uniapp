@@ -33,8 +33,10 @@
               <text class="rs-gift__usd"><text class="rs-gift__cur">$</text>{{ giftUsdParts.int }}<text v-if="giftUsdParts.dec" class="rs-gift__dec">.{{ giftUsdParts.dec }}</text></text>
               <text class="rs-gift__nex">+ {{ formatAmount(giftNex) }} UVT</text>
             </view>
-            <!-- Status tag (03 §3.8): credited, credited but held until the first order, expected within X hours, or credited once confirmed. -->
-            <NxTag class="rs-gift__status" wrap :tone="giftStatus.tone" :label="giftStatus.label" />
+            <!-- Status tag (03 §3.8): credited, expected within X hours, or credited once confirmed. A gift held until the first
+                 order keeps the one-line credited tag and says so on the line below. -->
+            <NxTag class="rs-gift__status" :tone="giftStatus.tone" :label="giftStatus.label" />
+            <text v-if="giftStatus.held" class="rs-gift__note">{{ t.register.doneGiftHeld }}</text>
             <text v-if="giftState === 'pending'" class="rs-gift__note">{{ t.register.doneGiftPendingNote }}</text>
           </view>
 
@@ -204,10 +206,10 @@ const giftState = computed<GiftState>(() => {
 });
 
 // Rows 1–4 of the H8 copy table. The mock registration only knows credited or pending.
-const giftStatus = computed<{ tone: "success" | "warning"; label: string }>(() => {
+const giftStatus = computed<{ tone: "success" | "warning"; label: string; held?: boolean }>(() => {
   const gift = remoteApiEnabled ? welcomeGiftPresentation.value : null;
   if (gift ? gift.kind === "credited" : giftState.value === "posted") return { tone: "success", label: t.value.register.doneGiftPosted };
-  if (gift?.kind === "held") return { tone: "success", label: t.value.register.doneGiftHeld };
+  if (gift?.kind === "held") return { tone: "success", label: t.value.register.doneGiftPosted, held: true };
   if (gift?.kind === "expected") return { tone: "warning", label: fmt(t.value.register.doneGiftExpected, { n: gift.hours }) };
   return { tone: "warning", label: t.value.register.doneGiftPending };
 });

@@ -576,7 +576,7 @@ export const zh: Messages = {
     doneSubTeam: "欢迎加入 UVEL · 邀请人：{name}",
     doneSubSolo: "欢迎加入 UVEL",
     doneGiftPosted: "已到账",
-    doneGiftHeld: "已到账，首笔下单后可用",
+    doneGiftHeld: "首笔下单后可用",
     doneGiftExpected: "预计 {n}\u00A0小时内到账",
     doneGiftPending: "确认后到账",
     doneGiftPendingNote: "到账状态请查看钱包记录。",

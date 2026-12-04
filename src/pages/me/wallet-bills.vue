@@ -73,7 +73,7 @@
               <view class="bills-row__copy">
                 <view class="bills-row__title-row">
                   <text class="bills-row__title">{{ billTitle(b) }}</text>
-                  <NxTag v-if="b.status !== 'posted' && b.registrationGiftHoldState !== 'RELEASED'" :wrap="b.registrationGiftHoldState === 'FROZEN'" :tone="statusTag(b).tone" :label="statusTag(b).label" />
+                  <NxTag v-if="b.status !== 'posted' && !b.registrationGiftHoldState" :tone="statusTag(b).tone" :label="statusTag(b).label" />
                 </view>
                 <!-- Memo and time flow together and wrap; a reference gets its own line, ellipsized in the middle. -->
                 <view :class="b.memoKey === 'learningReward' || b.type === 'clawback' ? '' : 'bills-row__sub--line'" class="bills-row__sub">
@@ -92,6 +92,8 @@
                   <text>{{ isDebit(b) ? "−" : "+" }}{{ fmtAmount(b) }}</text>
                   <text v-if="!listUnit" class="bills-row__unit">{{ platformDisplayText(b.symbol) }}</text>
                 </view>
+                <!-- 03 §3.8: a list row's status sits under its amount as 12/16 status text; a held welcome gift reads as usable after the first order. -->
+                <text v-if="b.registrationGiftHoldState === 'FROZEN'" class="bills-row__hold">{{ t.bills.statusGiftHeld }}</text>
                 <text v-if="b.balanceAfter !== undefined && b.symbol === 'USDT'" class="bills-row__balance tabular-nums" :class="{ 'bills-balance--debt': b.balanceAfter < 0 }">{{ runningBalanceLabel(b) }}</text>
               </view>
             </view>
@@ -122,7 +124,7 @@
           <view class="bills-sheet__fact"><text>{{ t.bills.detailType }}</text><text class="bills-sheet__value">{{ billTitle(detail) }}</text></view>
           <view class="bills-sheet__fact"><text>{{ t.bills.detailTime }}</text><text class="bills-sheet__value tabular-nums">{{ fmtTime(detail.ts) }}</text></view>
           <view class="bills-sheet__fact"><text>{{ t.bills.detailSource }}</text><text class="bills-sheet__value">{{ billMemo(detail) }}</text></view>
-          <view class="bills-sheet__fact"><text>{{ t.bills.detailStatus }}</text><NxTag :wrap="detail.registrationGiftHoldState === 'FROZEN'" :tone="statusTag(detail).tone" :label="statusTag(detail).label" /></view>
+          <view class="bills-sheet__fact"><text>{{ t.bills.detailStatus }}</text><text v-if="detail.registrationGiftHoldState === 'FROZEN'" class="bills-sheet__value bills-sheet__value--hold">{{ t.bills.statusGiftHeld }}</text><NxTag v-else :tone="statusTag(detail).tone" :label="statusTag(detail).label" /></view>
           <view v-if="detail.ref" class="bills-sheet__fact bills-sheet__fact--code"><text>{{ t.bills.detailRef }}</text><NxCodeValue :value="detail.ref" :label="t.bills.detailRef" fill /></view>
           <view v-if="detail.balanceAfter !== undefined && detail.symbol === 'USDT'" class="bills-sheet__fact"><text>{{ t.bills.runningBalance }}</text><text class="bills-sheet__value tabular-nums" :class="{ 'bills-balance--debt': detail.balanceAfter < 0 }">{{ formatWalletBillBalance(detail.balanceAfterExact, detail.balanceAfter, detail.symbol, dateLocale()) }}</text></view>
         </view>
@@ -511,6 +513,8 @@ function iconChipStyle(type: BillType): CSSProperties {
 .bills-row__amount { display:flex;align-items:baseline;gap:var(--v5-space-1);font:500 15px/22px var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--v5-ink); }
 .bills-row__amount--in { color:var(--v5-success-ink); }
 .bills-row__unit { font:500 12px/16px var(--font-v5);color:var(--v5-ink-3); }
+.bills-row__hold { max-width:128px;font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);color:var(--v5-warning-ink);text-align:right;overflow-wrap:break-word; }
+.bills-sheet__value--hold { color:var(--v5-warning-ink); }
 .bills-row__balance { font:var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3);text-align:right; }
 /* A balance below zero is a wallet debt: same place and alignment, amber ink. */
 .bills-row__balance.bills-balance--debt, .bills-sheet__value.bills-balance--debt { color:var(--v5-warning-ink); }

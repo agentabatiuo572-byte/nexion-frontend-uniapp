@@ -592,7 +592,7 @@ export const en = {
     doneSubTeam: "Welcome to UVEL · Invited by {name}",
     doneSubSolo: "Welcome to UVEL",
     doneGiftPosted: "Credited",
-    doneGiftHeld: "Credited, usable after your first order",
+    doneGiftHeld: "Usable after your first order",
     doneGiftExpected: "Expected within {n}h",
     doneGiftPending: "Credited once confirmed",
     doneGiftPendingNote: "Check your wallet history for credited rewards.",

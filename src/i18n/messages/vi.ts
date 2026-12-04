@@ -587,7 +587,7 @@ export const vi: Messages = {
     doneSubTeam: "Chào mừng bạn đến với UVEL · Người mời: {name}",
     doneSubSolo: "Chào mừng đến UVEL",
     doneGiftPosted: "Đã vào tài khoản",
-    doneGiftHeld: "Đã vào tài khoản, dùng được sau đơn hàng đầu tiên",
+    doneGiftHeld: "Dùng được sau đơn hàng đầu tiên",
     doneGiftExpected: "Dự kiến vào tài khoản trong {n}\u00A0giờ",
     doneGiftPending: "Vào tài khoản sau khi xác nhận",
     doneGiftPendingNote: "Kiểm tra quà đã nhận trong lịch sử ví.",
