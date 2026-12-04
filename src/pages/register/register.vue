@@ -54,7 +54,7 @@
             <input class="rg-phone__in" type="number" inputmode="numeric" maxlength="15" :cursor-spacing="keyboardSpacing.phone" :placeholder="t.register.phonePlaceholder" :aria-label="t.register.phonePlaceholder" :value="phone" :aria-invalid="!!phone && !phoneOk" aria-describedby="register-phone-format" confirm-type="done" @input="onPhone" @confirm="onCta" />
           </view>
           <text id="register-phone-format" data-testid="auth-phone-hint" class="rg-phone-hint" :class="{ 'rg-phone-hint--err': phone && !phoneOk }" role="status" aria-live="polite">{{ phoneFormatMessage }}</text>
-          <view class="rg-invite">
+          <view class="rg-invite" :class="{ 'rg-invite--err': inviteInvalid || inviteRequiredError }">
             <!-- [FEAT-SHARE4] 链接来源码锁定置灰:不可修改不可删除(主人 2026-07-08 拍板);
                  无码自然进入才渲染可手输框。 -->
             <view v-if="lockedRef">
@@ -64,10 +64,10 @@
               </view>
               <text class="rg-locked__tag">{{ t.register.inviteLockedTag }}</text>
             </view>
-            <input v-else id="rg-invite" class="rg-field" type="text" :cursor-spacing="keyboardSpacing.invite" :placeholder="inviteRequired ? t.register.invitePlaceholderRequired : t.register.invitePlaceholder" :aria-label="inviteRequired ? t.register.invitePlaceholderRequired : t.register.invitePlaceholder" :aria-required="inviteRequired || undefined" :value="invite" :disabled="verifying" :aria-invalid="inviteInvalid || inviteRequiredError" :aria-describedby="inviteInvalid || inviteRequiredError ? 'register-invite-error' : inviteRequired ? 'register-invite-hint' : undefined" confirm-type="done" @input="onInvite" @confirm="onCta" />
+            <input v-else id="rg-invite" class="rg-field" type="text" :cursor-spacing="keyboardSpacing.invite" :placeholder="inviteRequired ? t.register.invitePlaceholderRequired : t.register.invitePlaceholder" :aria-label="inviteRequired ? t.register.invitePlaceholderRequired : t.register.invitePlaceholder" :aria-required="inviteRequired || undefined" :value="invite" :disabled="verifying" :aria-invalid="inviteInvalid || inviteRequiredError" :aria-describedby="inviteInvalid || inviteRequiredError ? 'register-invite-error' : inviteRequired ? 'register-invite-hint' : undefined" :focus="inviteFocused" confirm-type="done" @blur="inviteFocused = false" @input="onInvite" @confirm="onCta" />
             <!-- One line under the field: an error takes the hint's place, never both. The hint shows only while the code is required and not locked from a link. -->
             <text v-if="inviteInvalid || inviteRequiredError" id="register-invite-error" class="rg-invite__err" role="alert">{{ inviteInvalid ? t.register.inviteInvalid : t.register.inviteRequired }}</text>
-            <text v-else-if="inviteRequired && !lockedRef" id="register-invite-hint" class="rg-phone-hint">{{ t.register.inviteRequiredHint }}</text>
+            <text v-else-if="inviteRequired && !lockedRef" id="register-invite-hint" class="rg-invite__hint">{{ t.register.inviteRequiredHint }}</text>
           </view>
           <!-- 包 zm T3:仅开发构建,Java dev 后端网络级失联时亮工程横幅(生产构建整段剔除)
                i18n-en-ok: 工程话,指名端口与启动方式,受众是开发者不是用户 -->
@@ -271,6 +271,7 @@ const requiredOnArrival = ref(false);
 const requiredByServer = ref(false);
 const inviteRequired = computed(() => cfg.config.inviteCodeRequired || requiredOnArrival.value || requiredByServer.value);
 const inviteRequiredError = ref(false);
+const inviteFocused = ref(false);
 const checkingInvite = ref(false);
 const password = ref("");
 const confirmPwd = ref("");
@@ -573,6 +574,8 @@ function onCta() {
   if (!ctaEnabled.value) {
     if (ctaWaitsForInvite.value) {
       showMissingInvite();
+      inviteFocused.value = false;
+      void nextTick(() => { inviteFocused.value = true; });
       return;
     }
     // The existing reason line counts down until a fresh send is possible.
@@ -1224,13 +1227,17 @@ onUnmounted(() => cleanup());
 /* [FEAT-SHARE4] 链接来源码锁定态:同 rg-field 形制但压暗(落在页面底上,只留边界) + 锁标,无输入交互。 */
 .rg-locked { display: flex; align-items: center; gap: 8px; background: var(--v5-bg); border: 1px solid var(--v5-border); border-radius: 16px; height: 56px; padding: 0 16px; }
 .rg-locked__code { flex: 1; font-size: var(--ui-type-input); color: var(--v5-ink-3); font-family: var(--font-jet-mono), ui-monospace, monospace; letter-spacing: 0.04em; }
-.rg-locked__tag { display: block; margin-top: 8px; padding: 0 4px; font-size: var(--ui-type-note); color: var(--v5-ink-3); }
-.rg-invite__err { display: block; margin-top: 8px; padding: 0 4px; font-size: var(--ui-type-note); color: var(--v5-danger); }
+.rg-locked__tag { display: block; margin-top: 8px; font-size: var(--ui-type-note); line-height: var(--ui-type-note-lh); color: var(--v5-ink-3); }
+.rg-invite__err, .rg-invite__hint { display: block; margin-top: 8px; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-danger); }
+.rg-invite__hint { color: var(--v5-ink-3); }
 .rg-step3 { display: flex; flex-direction: column; gap: 12px; }
 /* 《03》§3 零 border:填充容器不描边(2026-08-15 zero-border 门抓获存量);错误态改 soft tint 表达。 */
 .rg-field { background: var(--v5-surface); border-radius: 16px; height: 56px; padding: 0 16px; font-size: var(--ui-type-input); line-height: var(--ui-type-input-lh); color: var(--v5-ink); }
 .rg-field-wrap { display: flex; align-items: center; background: var(--v5-surface); border-radius: 16px; height: 56px; padding: 0 16px; }
 .rg-field-wrap--err { background: color-mix(in srgb, var(--v5-danger) 12%, var(--v5-surface)); }
+/* The invite field turns red the way the phone field does (.rg-phone--err): the same 1px edge, drawn inset so the borderless
+   field does not shift. The error class sits on the wrapper view, as the phone field's does. */
+.rg-invite--err .rg-field { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--v5-danger) 55%, transparent); }
 .rg-field--flex { flex: 1; background: transparent; border: none; height: 100%; padding: 0; }
 .rg-eye { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex-shrink: 0; }
 .rg-eye:active { opacity: 0.7; }
