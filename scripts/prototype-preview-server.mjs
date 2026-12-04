@@ -277,7 +277,8 @@ const server=http.createServer(async(req,res)=>{
         const accountPayment=value=>['low-balance','reward-clawback-debt','urgent','late'].includes(value)?value:'';
         const update=JSON.parse(body||'{}'),wasEmpty=state.dataState==='empty',wasContent=state.contentState,
           wasPaymentMode=demoPaymentScenario(state),wasMissing=demoPaymentIntentMissing(state),
-          wasTrialQuote=state.trialQuoteState,wasStreak=state.streakState,wasPromotionBuyer=state.promotionBuyer;
+          wasTrialQuote=state.trialQuoteState,wasStreak=state.streakState,wasPromotionBuyer=state.promotionBuyer,
+          wasGiftHold=state.walletGiftHoldState;
         if(update.reset){
           const {accountCreatedAt,supportConversationSequence}=state;
           for(const key of Object.keys(state))delete state[key];
@@ -316,6 +317,11 @@ const server=http.createServer(async(req,res)=>{
           state.walletGiftHoldState=update.walletGiftHoldState;
         if(['none','overview','deletion','phone-policy','next-page'].includes(update.securityReadFailure))state.securityReadFailure=update.securityReadFailure;
         for(const [key,options] of Object.entries(demoOptions)) if(!['promotionRewardState','homeDisplayState','jobsBaseState','supportReadbackState','orderTopupState','trialOriginalPurchaseState'].includes(key)&&options.some(([value])=>value===update[key]))state[key]=update[key];
+        const startsFrozenGift=state.walletGiftHoldState==='FROZEN'&&(update.reset||wasGiftHold!=='FROZEN');
+        if(startsFrozenGift){
+          state.promotionBuyer='sponsored-new';
+          state.walletGiftReleaseBlocked=update.walletGiftReleaseBlocked===true;
+        }
         // API-only samples lacking a confirmed negative state in the legacy response.
         if(update.paymentState==='usdt-legacy-unknown')state.paymentState=update.paymentState;
         if(update.withdrawNetworksState==='legacy-unknown')state.withdrawNetworksState=update.withdrawNetworksState;
@@ -333,7 +339,7 @@ const server=http.createServer(async(req,res)=>{
         // API-only: end the job a waiting slot replacement is waiting for; the next device read completes it.
         if(update.finishSlotReplacementTask===true)for(const pair of Object.values(state.slotReplacements??{}))pair.taskEndsAt=Math.min(pair.taskEndsAt,Date.now());
         const promotionBuyerChanged=state.promotionBuyer!==wasPromotionBuyer;
-        if(update.reset||update.savedAttemptState||promotionBuyerChanged)authDemo.reset();
+        if(update.reset||update.savedAttemptState||promotionBuyerChanged||startsFrozenGift)authDemo.reset();
         if(update.savedAttemptState&&state.savedAttemptState!=='none')state.sessionState='signed-out';
         selectDemoPaymentState(state,update.reset?demoDefaults.paymentState:wasPaymentMode,!update.reset&&wasMissing);
         const paymentMode=demoPaymentScenario(state);
@@ -345,7 +351,7 @@ const server=http.createServer(async(req,res)=>{
         // Precision <-> precision-repriced only changes live promo policy: keep the confirmed claim and page epoch.
         const quotePolicyChange=['precision','precision-repriced'].includes(wasTrialQuote)&&['precision','precision-repriced'].includes(state.trialQuoteState);
         const tradeinRecoverySelection=tradeinRecoveryStates.includes(update.tradeinRecoveryState)?update.tradeinRecoveryState:null;
-        const scenarioChange=taskSelection||Boolean(tradeinRecoverySelection)||promotionBuyerChanged||state.contentState!==wasContent||['fleetState','slotReplacementState','checkoutState','trialState','benefitState','trialQuoteState','accountDeletionState','repurchaseState'].some(key=>key in update&&(key!=='trialQuoteState'||!quotePolicyChange))||(state.dataState==='empty')!==wasEmpty||accountPayment(paymentMode)!==accountPayment(wasPaymentMode);
+        const scenarioChange=taskSelection||Boolean(tradeinRecoverySelection)||promotionBuyerChanged||startsFrozenGift||state.contentState!==wasContent||['fleetState','slotReplacementState','checkoutState','trialState','benefitState','trialQuoteState','accountDeletionState','repurchaseState'].some(key=>key in update&&(key!=='trialQuoteState'||!quotePolicyChange))||(state.dataState==='empty')!==wasEmpty||accountPayment(paymentMode)!==accountPayment(wasPaymentMode);
         if(scenarioChange)for(const key of ['fleetSeed','deviceActivations','deviceActivationReceipts','sampleOrdersAt','withdrawalSamplesAt','createdOrders','orderStatuses','retiredDeviceIds','cancelledReplacementTasks','slotReplacements','slotReplacementTasks','deviceIds','deviceSequence','promotionGift','promotionGiftVersion','promotionRewardAt','commands','quotes','walletBalance','walletNexBalance','walletUsdtCheckpoint','walletLegacySeed','walletNexCheckpoint','walletMovements','withdrawalOrders','withdrawRecoveryDemo','walletOpeningMilestoneAt','walletOpeningStreak','streakSaverBalance','walletPurchaseDebits','milestoneClaimReceipts','trialRow','trialCommands','trialStartFailed','trialOrderNo','lastTrialConversion','lastTrialPaymentQuote','intentOrders','bankTopupDemo','ambassadorDemo','chainDepositEvents','chainDepositAddresses','orderTopupSamples','orderTopupPreview'])delete state[key];
         if(scenarioChange){
           delete state.trialLifecycleAdvanceDays;

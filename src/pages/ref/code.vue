@@ -117,7 +117,7 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import ToastHost from "@/components/toast-host.vue";
 import { displayNickname } from "@/lib/brand-copy";
-import { formatAmount } from "@/lib/amount-display";
+import { formatGroupedAmount } from "@/lib/amount-display";
 import { privacyPolicyHref } from "@/lib/privacy-return";
 import { navReset, navTo, takeNavigationQuery } from "@/lib/route";
 import { computed, onUnmounted, ref } from "vue";
@@ -260,7 +260,7 @@ const codeOwnRow = computed(() => codeUpper.value.length > 10);
 const giftParts = computed(() => {
   const parts: { key: string; value: string; unit: string; label: string }[] = [];
   if (!giftShown.value) return parts;
-  const usdt = formatAmount(giftUsdt.value, "full"), nex = formatAmount(giftNex.value, "full");
+  const usdt = formatGroupedAmount(giftUsdt.value, "full"), nex = formatGroupedAmount(giftNex.value, "full");
   if (giftUsdt.value > 0) parts.push({ key: "usdt", value: usdt, unit: "USDT", label: "$" + usdt });
   if (giftNex.value > 0) parts.push({ key: "uvt", value: nex, unit: "UVT", label: nex + "\u00A0UVT" });
   return parts;

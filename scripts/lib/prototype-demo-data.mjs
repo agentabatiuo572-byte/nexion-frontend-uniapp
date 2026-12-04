@@ -28,7 +28,7 @@ import { contentOptions, demoHasLongBillRefs } from './prototype-demo-long-conte
 import { riskDemo } from './prototype-demo-risk.mjs';
 import { trialDemo, trialPurchaseOptionSku } from './prototype-demo-trial.mjs';
 import { demoBinaryLegMembers, demoH4Account, demoH4CheckInBonus, demoH4EventResponse, demoH4Gift, demoH4GiftQuantity, demoH4PromotionWindow, demoH4Savers, demoH4TeamMembers, demoTeamBusinessDate, demoTeamNetworkMembers, wheelVoucherId } from './prototype-demo-events.mjs';
-import { demoCommissionGroups, demoStreakMilestones, demoReferralLedger, demoHasOpeningMilestone, demoSettledTasks, demoStreakFacts, demoTaskPeriods, demoWalletBills, demoWalletBillList, demoWalletBillSummary, demoWalletNex, demoWalletUsdt, initializeDemoWalletCheckpoint, postDemoActivityRewards, postDemoWalletEntries, demoCreditedDeposit } from './prototype-demo-wallet.mjs';
+import { demoCommissionGroups, demoStreakMilestones, demoReferralLedger, demoHasOpeningMilestone, demoSettledTasks, demoStreakFacts, demoTaskPeriods, demoWalletBills, demoWalletBillList, demoWalletBillSummary, demoWalletNex, demoWalletUsdt, initializeDemoWalletCheckpoint, postDemoActivityRewards, postDemoWalletEntries, demoCreditedDeposit, releaseDemoWalletGift } from './prototype-demo-wallet.mjs';
 
 const authority = {sourceEnvironment:'PRODUCTION',runId:'',serverCanonical:true};
 const day = 86400000;
@@ -1168,7 +1168,9 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   const referralPreview=pathname.match(/^\/api\/public\/referrals\/([^/]+)\/preview$/);
   if(referralPreview){
     const code=decodeURIComponent(referralPreview[1]);
-    const gift={status:'PENDING_REVIEW',usdtAmount:5,nexAmount:20};
+    const config=referralConfig();
+    const {usdtAmount,nexAmount}=config.welcomeGift;
+    const gift={status:config.enabled?'PENDING_REVIEW':'DISABLED',usdtAmount,nexAmount};
     const sponsor=demoRegistrationSponsor(code);
     if(sponsor)return {code,kind:sponsor.kind,sourceEnvironment:'PRODUCTION',
       sponsor:{displayName:sponsor.displayName,vRank:sponsor.vRank},gift};
@@ -1679,7 +1681,9 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       paymentStatus:'PAID',orderStatus:'COMPLETED',...demoPaidOrderDelivery(order),
       amountUsdt:order.promotionQuoteId?quoteMoney(amount):amount,paidTotalUsdt,paymentMethod,
       walletBalanceAfterUsdt:amount===0?null:balanceAfter,idempotent:replay};
-    return remember('payOrder',orderNo,response,order);
+    const receipt=remember('payOrder',orderNo,response,order);
+    if(!replay)releaseDemoWalletGift(state,order,now);
+    return receipt;
   }
   if(pathname==='/api/promotions'||/^\/api\/promotions\/demo-promo-\d+$/.test(pathname)) {
     const sample=base('/api/promotions').items[0];
@@ -2015,9 +2019,10 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       throw Object.assign(new Error('USER_SUBJECT_REQUIRED'),{status:403});
     const scenario=state.welcomeGiftState??'not-found';
     if(scenario==='not-found')throw Object.assign(new Error('NOT_FOUND'),{status:404});
-    const freezeUntilFirstOrder=scenario==='held'||state.referralRewardConfigState!=='unfrozen';
+    const config=referralConfig();
+    const freezeUntilFirstOrder=scenario==='held'||(scenario!=='credited'&&config.welcomeGift.freezeUntilFirstOrder!==false);
     const amounts={usdtAmount:5,nexAmount:20};
-    if(scenario==='none')return {status:'NONE',usdtAmount:null,nexAmount:null,freezeUntilFirstOrder,expectedAt:null,settledAt:null};
+    if(scenario==='none'||!config.enabled)return {status:'NONE',usdtAmount:null,nexAmount:null,freezeUntilFirstOrder,expectedAt:null,settledAt:null};
     if(scenario==='held'||scenario==='credited')return {status:scenario==='held'?'HELD':'CREDITED',...amounts,
       freezeUntilFirstOrder,expectedAt:null,settledAt:iso};
     return {status:'WAITING',...amounts,freezeUntilFirstOrder,settledAt:null,

@@ -13,10 +13,15 @@ export const oauthProviderOptions = [
   ['apple-new-identity-retry', 'Apple 新身份 · 原授权重试确认缺码'],
 ];
 const recoverPath = /^\/auth\/users\/login\/attempts\/([^/]+)\/recover$/;
-const registrationReceipt = {
+const availableGiftReceipt = {
   sponsorCode: null, sponsorDisplayName: null, sourceEnvironment: 'PRODUCTION',
   giftStatus: 'PENDING_REVIEW', giftUsdt: 5, giftNex: 20,
 };
+function registrationReceipt(state) {
+  return state.referralRewardConfigState === 'disabled'
+    ? { ...availableGiftReceipt, giftStatus: 'UNAVAILABLE', giftUsdt: null, giftNex: null }
+    : availableGiftReceipt;
+}
 const demoSponsors = new Map([
   ['NX8K2M4Q', { kind: 'USER', displayName: 'M•••', vRank: 'V3' }],
   ['CS7K4MPQ', { kind: 'ADVISOR', displayName: 'L•••', vRank: null }],
@@ -61,18 +66,19 @@ export function createAuthDemo(state) {
 
   function registrationAttribution(raw) {
     const code = (raw ?? '').trim().replaceAll('-', '').toUpperCase();
+    const receipt = registrationReceipt(state);
     if (!code) {
       if (state.inviteCodeRequiredState === 'on' || state.inviteCodeRequiredState === 'stale') {
         return { rejection: 'USER_REGISTRATION_SPONSOR_REQUIRED' };
       }
-      return { receipt: registrationReceipt };
+      return { receipt };
     }
     const sponsor = demoRegistrationSponsor(code);
     if (!sponsor) return { rejection: 'USER_REGISTRATION_SPONSOR_NOT_FOUND' };
     // A CS code is valid and binds a support advisor. The registration receipt has no inviter for that flow.
     return { receipt: sponsor.kind === 'USER'
-      ? { ...registrationReceipt, sponsorCode: code, sponsorDisplayName: sponsor.displayName }
-      : registrationReceipt };
+      ? { ...receipt, sponsorCode: code, sponsorDisplayName: sponsor.displayName }
+      : receipt };
   }
 
   function registrationCaptcha(path, body) {
@@ -247,7 +253,7 @@ export function createAuthDemo(state) {
       };
       const response = oauth ? session(existing) : {
         ...session({ ...existing, userId: 583920417, phone, onboardingComplete: false }),
-        registrationReceipt,
+        registrationReceipt: registrationReceipt(state),
       };
       saved = { attempt, response, recoverUnavailable: state.savedAttemptState === 'registration-retry' };
       return attempt;
