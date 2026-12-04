@@ -1,13 +1,13 @@
 <template>
-  <AppChassis active="me">
-    <template #pageFixed="{ top }">
+  <AppChassis ref="chassis" active="me" fixed-nav-row>
+    <template #pageFixed="{ top, navRowGap }">
     <view class="message-center message-page" :style="{ top: top + 'px' }">
-      <view class="message-nav">
+      <view class="message-nav" :style="navRowGap ? { marginBottom: navRowGap + 'px' } : undefined">
         <view class="message-button message-icon-button nx-design-glass" role="button" tabindex="0" :aria-label="t.profile.back" @click="navBack('/pages/me/me')"><LiquidGlass :radius="22" tone="navigation" rendering="frosted" /><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg></view>
         <view class="message-button message-icon-button nx-design-glass" role="button" tabindex="0" :aria-label="t.notifs.preferences" @click="navTo('/pages/me/preferences')"><LiquidGlass :radius="22" tone="navigation" rendering="frosted" /><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></view>
       </view>
       <view class="message-compact" :class="{ 'message-compact--visible': !headerState.title }" :aria-hidden="headerState.title"><text>{{ t.notifs.drawerTitle }} · {{ section === 'service' ? t.notifs.serviceTab : t.notifs.notificationsTab }}</text></view>
-      <view class="message-collapse" :class="{ 'message-collapse--hidden': !headerState.title }" :style="collapseStyle('title')" :aria-hidden="!headerState.title" :inert="!headerState.title ? true : undefined" @focusin="headerFocused = true" @focusout="headerFocused = false">
+      <view class="message-collapse nx-reminder-yield" :class="{ 'message-collapse--hidden': !headerState.title }" :style="collapseStyle('title')" :aria-hidden="!headerState.title" :inert="!headerState.title ? true : undefined" @focusin="headerFocused = true" @focusout="headerFocused = false">
         <view class="message-heading">
           <view class="message-heading-row">
             <text class="message-title" :class="{ 'message-title--hidden': !headerState.title }" :aria-hidden="!headerState.title" role="heading" aria-level="1">{{ t.notifs.drawerTitle }}</text>
@@ -16,15 +16,15 @@
           </view>
         </view>
       </view>
-      <view class="message-collapse message-primary-wrap" :class="{ 'message-collapse--hidden': !headerState.primary }" :style="collapseStyle('primary')" :aria-hidden="!headerState.primary" :inert="!headerState.primary ? true : undefined" @focusin="headerFocused = true" @focusout="headerFocused = false">
+      <view class="message-collapse message-primary-wrap nx-reminder-yield" :class="{ 'message-collapse--hidden': !headerState.primary }" :style="collapseStyle('primary')" :aria-hidden="!headerState.primary" :inert="!headerState.primary ? true : undefined" @focusin="headerFocused = true" @focusout="headerFocused = false">
         <view class="message-primary-inner"><GlassSegments v-model="section" :options="accessibleSectionOptions" :label="t.notifs.drawerTitle" surface="glass" selection="flat" class="message-primary">
           <template #option="{ option }"><text class="message-option-label">{{ option.label }}</text><view v-if="option.hasUnread" class="message-status-dot" aria-hidden="true" /></template>
         </GlassSegments></view>
       </view>
-      <GlassSegments v-if="section !== 'service'" :label="t.notifs.filterGroupLabel" semantics="radio" v-model="filter" :options="filterOptions" layout="scroll" class="message-filters">
+      <GlassSegments v-if="section !== 'service'" :label="t.notifs.filterGroupLabel" semantics="radio" v-model="filter" :options="filterOptions" layout="scroll" class="message-filters nx-reminder-yield">
         <template #option="{ option }"><text class="message-option-label">{{ option.label }}</text><view v-if="option.hasUnread && option.value !== 'all'" class="message-category-dot" aria-hidden="true" /></template>
       </GlassSegments>
-      <scroll-view :key="section" scroll-y class="message-scroll" :scroll-top="listScrollTop" :class="{ 'message-scroll--notifications': section === 'notifications' }" :show-scrollbar="false" @scroll="onMessageScroll" @wheel="onScrollInput" @touchmove="onScrollInput" @keydown.up="onScrollInput" @keydown.down="onScrollInput" @keydown.home="onScrollInput" @keydown.end="onScrollInput" @keydown.page-up="onScrollInput" @keydown.page-down="onScrollInput">
+      <scroll-view :key="section" scroll-y class="message-scroll nx-reminder-yield" :scroll-top="listScrollTop" :class="{ 'message-scroll--notifications': section === 'notifications' }" :show-scrollbar="false" @scroll="onMessageScroll" @wheel="onScrollInput" @touchmove="onScrollInput" @keydown.up="onScrollInput" @keydown.down="onScrollInput" @keydown.home="onScrollInput" @keydown.end="onScrollInput" @keydown.page-up="onScrollInput" @keydown.page-down="onScrollInput">
       <ServiceMessageList v-if="section === 'service'" :retry="refreshHealthyService" />
       <view v-else class="notification-feed" :class="{ 'notification-feed--failed': notifs.readFailedWithoutData, 'notification-feed--clear-bar': showClearRead }" :aria-busy="notifs.loading">
         <!-- A read this category already confirmed stays on screen while it is read again (03 §3.4); only a category never read
@@ -647,6 +647,7 @@ useHeaderSystemBack(() => () => navBack('/pages/me/me'));
 const headerState = ref(createMessageHeaderState());
 const headerFocused = ref(false);
 const headerInstance = getCurrentInstance();
+const chassis = ref<{ reportPageNavRow: (bottom: number) => void } | null>(null);
 const headerHeights = ref<{ title: number; primary: number } | null>(null);
 // The scroll view plus both collapse wrappers: constant while the header opens or closes, so the list's visible height
 // for any header layout is this minus the parts still open.
@@ -667,8 +668,12 @@ async function measureHeader() {
     .select('.message-primary-inner').boundingClientRect()
     .select('.message-scroll').boundingClientRect()
     .selectAll('.message-collapse').boundingClientRect()
+    .select('.message-page').boundingClientRect()
+    .select('.message-nav').boundingClientRect()
     .exec((boxes: Array<{ height?: number } | Array<{ height?: number } | null> | null>) => {
-      const [heading, inner, scroll, wrappers] = boxes as [{ height?: number } | null, { height?: number } | null, { height?: number } | null, Array<{ height?: number } | null> | null];
+      const [heading, inner, scroll, wrappers, page, nav] = boxes as [{ height?: number } | null, { height?: number } | null, { height?: number } | null, Array<{ height?: number } | null> | null, { top?: number } | null, { bottom?: number } | null];
+      // This page's navigation row lives in #pageFixed: the chassis places the strong-reminder bar 8 below it (04 §4.5).
+      if (!disposed && typeof page?.top === 'number' && typeof nav?.bottom === 'number') chassis.value?.reportPageNavRow(nav.bottom - page.top);
       const title = heading?.height, primary = inner?.height;
       if (!disposed && typeof title === 'number' && title > 0 && typeof primary === 'number' && primary > 0) headerHeights.value = { title, primary };
       if (!disposed && typeof scroll?.height === 'number' && Array.isArray(wrappers)) {

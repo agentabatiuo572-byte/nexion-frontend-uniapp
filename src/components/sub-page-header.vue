@@ -10,7 +10,7 @@
   bright under the controls.
 -->
 <template>
-  <view class="spv" :class="{ 'spv--plain': plain, 'spv--design': design, 'spv--solid': solid }" :style="{ top: (statusBarHeight + pendingBarInset) + 'px', minHeight: rowH + 'px', ...(pullHold?.pull.value ? { transform: `translateY(${-pullHold.pull.value.y}px)`, transition: pullHold.pull.value.transition } : {}) }">
+  <view class="spv" :class="{ 'spv--plain': plain, 'spv--design': design, 'spv--solid': solid }" :style="{ top: (statusBarHeight + pendingBarInset) + 'px', minHeight: rowH + 'px', ...(reminderGap !== null ? { marginBottom: reminderGap + 'px' } : {}), ...(pullHold?.pull.value ? { transform: `translateY(${-pullHold.pull.value.y}px)`, transition: pullHold.pull.value.transition } : {}) }">
     <view v-if="noBack" class="spv-side" aria-hidden="true" />
     <view
       v-else
@@ -62,7 +62,7 @@
 
 <script setup lang="ts">
 import { computed, getCurrentInstance, inject, nextTick, ref, watch, onMounted, onUnmounted } from "vue";
-import { PENDING_BAR_INSET_KEY } from "@/store/pending-checkout-core";
+import { PENDING_BAR_INSET_KEY, REMINDER_BAR_INSET_KEY, SUB_PAGE_HEADER_HEIGHT_KEY } from "@/store/pending-checkout-core";
 import { PULL_HEADER_HOLD_KEY } from "@/store/refresh";
 import { useMessageDrawer } from "@/store/message-drawer";
 import { useT } from "@/i18n/use-t";
@@ -76,6 +76,13 @@ const props = defineProps<{ back: string; title?: string; subtitle?: string; bac
 // 待支付浮动条在场时 chassis 让内容整体下让一带,并把同一个值 provide 下来:sticky 行钉在带的下沿,
 // 不与浮动条重叠(chassis 外渲染 / 无条时为 0)。
 const pendingBarInset = inject(PENDING_BAR_INSET_KEY, ref(0));
+const reminderBarInset = inject(REMINDER_BAR_INSET_KEY, ref(0));
+// The chassis places the strong-reminder bar 8 below this row, so it needs the row's real height.
+const subPageHeaderHeight = inject(SUB_PAGE_HEADER_HEIGHT_KEY, null);
+// The bar's 72 (04 §4.5) extends this row's own bottom margin, which pages set themselves; the row stays the only root, so
+// page classes and scoped rules keep reaching it.
+const baseMarginBottom = ref<number | null>(null);
+const reminderGap = computed(() => (reminderBarInset.value > 0 && baseMarginBottom.value !== null ? baseMarginBottom.value + reminderBarInset.value : null));
 
 const drawer = useMessageDrawer();
 const t = useT();
@@ -86,6 +93,8 @@ const rowH = computed(() => 56);
 // measured: pages change the margin, and a long title can wrap the row to two lines.
 const pullHold = inject(PULL_HEADER_HOLD_KEY, null);
 const instance = getCurrentInstance();
+// One-line height until measured, so a page opened under the bar places it on the first frame.
+if (subPageHeaderHeight) subPageHeaderHeight.value = rowH.value;
 function measureRow() {
   if (!pullHold || !instance) return;
   uni.createSelectorQuery().in(instance.proxy).select(".spv").fields({ size: true, computedStyle: ["marginBottom"] }, (box) => {
@@ -94,6 +103,17 @@ function measureRow() {
   }).exec();
 }
 onUnmounted(() => { if (pullHold) pullHold.headerHeight.value = 0; });
+function measureHeight() {
+  if (!subPageHeaderHeight || !instance) return;
+  const measuringBase = reminderGap.value === null;
+  uni.createSelectorQuery().in(instance.proxy).select(".spv").fields({ size: true, computedStyle: ["marginBottom"] }, (box) => {
+    const row = box as { height?: number; marginBottom?: string } | null;
+    if (row?.height) subPageHeaderHeight.value = row.height;
+    if (measuringBase) baseMarginBottom.value = parseFloat(row?.marginBottom ?? "") || 0;
+  }).exec();
+}
+onMounted(() => { void nextTick(measureHeight); });
+onUnmounted(() => { if (subPageHeaderHeight) subPageHeaderHeight.value = 0; });
 
 // Current uni route — last entry in getCurrentPages() (same readRoute() pattern
 // as app-chassis.vue). Used to derive a route-based title when none is passed.
@@ -129,7 +149,8 @@ onUnmounted(() => {
   }
 });
 const displayTitle = computed(() => props.title ?? resolveHeaderTitleText(currentRoute.value, t.value.headerTitles));
-watch(() => [displayTitle.value, props.subtitle, pullHold?.measureRequest.value], () => { void nextTick(measureRow); }, { immediate: true });
+watch(() => [displayTitle.value, props.subtitle, pullHold?.measureRequest.value, reminderGap.value], () => { void nextTick(measureRow); }, { immediate: true });
+watch(() => [displayTitle.value, props.subtitle], () => { void nextTick(measureHeight); });
 const statusBarHeight = computed(() => {
   try { return uni.getSystemInfoSync().statusBarHeight || h5DevicePreviewStatusBarHeight(); } catch { return h5DevicePreviewStatusBarHeight(); }
 });
