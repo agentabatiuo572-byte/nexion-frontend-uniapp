@@ -1139,7 +1139,8 @@ function goRegister() {
 }
 function onSponsorRejected(reason: RegistrationSponsorRejection) {
   const required = reason === "required";
-  toast.error(required ? t.value.login.oauthInviteRequired : t.value.register.inviteInvalid);
+  if (required) toast.info(t.value.login.oauthInviteRequired);
+  else toast.error(t.value.register.inviteInvalid);
   openRegistration(required ? refOnLogin.value : null, required);
 }
 function openRegistration(sponsor: string | null, inviteRequired = false) {
