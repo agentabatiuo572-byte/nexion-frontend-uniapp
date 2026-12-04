@@ -37,6 +37,7 @@ export const useConfig = defineStore("config", () => {
   // rendering deterministic, but every server-owned value starts closed.
   const unavailableServerConfig: PlatformConfig = {
     ...mockConfig,
+    inviteCodeRequired: false,
     featureFlags: {
       computeShareEnabled: false,
       homeNewcomerTasksEnabled: false,
@@ -136,6 +137,7 @@ export const useConfig = defineStore("config", () => {
     },
   };
   const config = ref<PlatformConfig>(remoteApiEnabled ? unavailableServerConfig : mockConfig);
+  const inviteCodeRequiredConfigured = ref(false);
   const publicStatsAuthority = ref<PlatformPublicStatsAuthority | null>(null);
   const transientFailure = ref(false);
   const configStatus = ref<"idle" | "loading" | "ready" | "failed">(remoteApiEnabled ? "idle" : "ready");
@@ -226,6 +228,8 @@ export const useConfig = defineStore("config", () => {
     invalidatePassiveTabRead("config");
     loading.value = false;
     clearRemotePlatformAuthority();
+    config.value.inviteCodeRequired = false;
+    inviteCodeRequiredConfigured.value = false;
     interfaceLanguages.value = null;
     configStatus.value = "failed";
     transientFailure.value = false;
@@ -300,6 +304,7 @@ export const useConfig = defineStore("config", () => {
             // this bounded context; no fetched field is allowed to fall back to a
             // mock value by precedence.
             ...config.value,
+            inviteCodeRequired: remote.inviteCodeRequired,
             // Platform's public endpoint owns only this subset. Keep unrelated
             // client feature declarations structurally present, but never use a
             // mock value for a server-supplied flag.
@@ -318,6 +323,7 @@ export const useConfig = defineStore("config", () => {
             share: remote.share,
           };
           if (!current()) return;
+          inviteCodeRequiredConfigured.value = remote.inviteCodeRequiredConfigured;
           publicStatsAuthority.value = remote.publicStatsAuthority;
           if (remote.interfaceLanguages) {
             interfaceLanguages.value = remote.interfaceLanguages;
@@ -407,7 +413,7 @@ export const useConfig = defineStore("config", () => {
     };
   }
 
-  return { config, publicStatsAuthority, configStatus, transientFailure, interfaceLanguages, offeredLocales, syncFailed, loading,
+  return { config, inviteCodeRequiredConfigured, publicStatsAuthority, configStatus, transientFailure, interfaceLanguages, offeredLocales, syncFailed, loading,
     load, refresh: () => load(true), recover: () => load(false, true), recoveryNotBefore: () => retryAfterAt,
     revalidate, ensureLoaded, startRefresh, invalidate,
     feeConfigValid, isEnabled, _devSetFlag, _devSetComputeShareContent, _devSetConfigSyncFailed };

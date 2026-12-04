@@ -14,7 +14,17 @@ export const authDemoOptions = {
   oauthState:[['signup','第三方新账号'],['existing','第三方已有账号（按绑定关系；Google/Telegram 需验证码 123456）'],['lost-unissued','complete 丢失且过期：未签发'],['lost-issued','complete 回包丢失且过期：已签发，恢复暂时不可用'],['invite-refused','授权后邀请码被拒'],['device-limit','第三方注册设备上限'],['ip-limit','第三方注册 IP 上限'],['start-failed','发起授权失败']],
   savedAttemptState:[['none','无旧尝试'],['legacy-empty','旧空安装 ID：恢复已签发会话'],['storage-cleared','旧浏览器 ID：恢复已签发会话'],['registration','手机号注册恢复']],
   phoneBindingState:[['normal','正常绑定（验证码 123456）'],['captcha','绑定发码需滑块'],['used','手机号已被使用']],
-  registrationState:[['normal','正常注册'],['captcha','发码需滑块'],['captcha-invalid','发码 ticket 无效后重新验证'],['device-limit','注册设备上限'],['ip-limit','注册 IP 上限']],
+  registrationState:[['normal','正常注册（每次发码需滑块）'],['captcha','发码需滑块'],['captcha-invalid','发码 ticket 无效后重新验证'],['device-limit','注册设备上限'],['ip-limit','注册 IP 上限']],
+};
+
+const demoSponsors = new Map([
+  ['NX8K2M4Q', { kind: 'USER', displayName: 'M•••', vRank: 'V3' }],
+  ['CS7K4MPQ', { kind: 'ADVISOR', displayName: 'L•••', vRank: null }],
+]);
+export const demoRegistrationSponsor = code => demoSponsors.get(code);
+const registrationReceipt = {
+  sponsorCode: null, sponsorDisplayName: null, sourceEnvironment: 'PRODUCTION',
+  giftStatus: 'PENDING_REVIEW', giftUsdt: 5, giftNex: 20,
 };
 
 // Small generated PNGs keep the slider fixture visible without image downloads.
@@ -47,7 +57,18 @@ export function createAuthDemo(state) {
   const identities=()=>state.oauthDemoProviderIdentities??=structuredClone(seededIdentities);
   const linksFor=accountId=>identities().filter(row=>String(row.user.userId)===accountId).map(row=>row.provider);
   const activeUser=()=>state.authUser??(state.promotionBuyer==='sponsored-new'?demoReferralBuyer.user:existing);
-  const receipt=code=>({sponsorCode:code?.startsWith('NX')?code:null,sponsorDisplayName:code?.startsWith('NX')?'M•••':null,sourceEnvironment:'PRODUCTION',giftStatus:'PENDING_REVIEW',giftUsdt:5,giftNex:20});
+  function registrationAttribution(raw) {
+    const code = (raw ?? '').trim().replaceAll('-', '').toUpperCase();
+    if (!code && ['on', 'stale'].includes(state.inviteCodeRequiredState)) {
+      return { rejection: 'USER_REGISTRATION_SPONSOR_REQUIRED' };
+    }
+    const sponsor = demoRegistrationSponsor(code);
+    if (code && !sponsor) return { rejection: 'USER_REGISTRATION_SPONSOR_NOT_FOUND' };
+    // A CS code binds an advisor and does not produce an inviter in the receipt.
+    return { receipt: sponsor?.kind === 'USER'
+      ? { ...registrationReceipt, sponsorCode: code, sponsorDisplayName: sponsor.displayName }
+      : registrationReceipt };
+  }
   function session(user,registrationReceipt) {
     state.authState='signed-in';state.authUser=user;
     return ok({accessToken:issuePreviewAccessToken(state,user.userId),refreshToken:null,tokenType:'Bearer',user,...(registrationReceipt?{registrationReceipt}:{})});
@@ -69,7 +90,7 @@ export function createAuthDemo(state) {
       const user=registration?{...existing,userId:583920417,phone:'13800000001',onboardingComplete:false}:existing;
       if(registration)Object.assign(attempt,{authMethod:'REGISTRATION',authReference:user.countryCode+':'+user.phone,
         context:{countryCode:user.countryCode,phone:user.phone,language:'en',sponsorCode:null,challengeNo:'REG-'+randomBytes(16).toString('hex')}});
-      attempts.set(attempt.loginAttemptId,{...attempt,response:{user,...(registration?{registrationReceipt:receipt(null)}:{})}});
+      attempts.set(attempt.loginAttemptId,{...attempt,response:{user,...(registration?{registrationReceipt}:{})}});
       return attempt;
     },
     reset(){savedAttemptSeeded=false;attempts.clear();flows.clear();challenges.clear();tickets.clear();otps.clear();signIn.reset();delete state.authUser;clearPreviewAccessToken(state);delete state.captchaInvalidReturned;},
@@ -177,10 +198,6 @@ export function createAuthDemo(state) {
         }
         if(!verified)return fail(422,'OAUTH_RECEIPT_INVALID');
         if(!/^[A-Za-z0-9._:-]{1,128}$/.test(headers['x-nexgrid-installation-id']??'')||headers['x-nexgrid-execution-supported']!=='false'||headers['x-nexion-refresh-mode']!=='cookie')return fail(422,'LOGIN_INSTALLATION_INVALID');
-        if(flow.sponsorCode?.startsWith('CS'))return fail(422,'USER_REGISTRATION_SPONSOR_NOT_FOUND');
-        if(state.oauthState==='invite-refused')return fail(422,'USER_REGISTRATION_SPONSOR_INVALID');
-        if(state.oauthState==='device-limit')return fail(409,'USER_REGISTRATION_DEVICE_LIMIT');
-        if(state.oauthState==='ip-limit')return fail(409,'USER_REGISTRATION_K1_IP_LIMIT');
         // A bound identity signs in to its account. The seeded bindings, and an account with two-step verification
         // on, confirm with a code first. A replay of the signup flow still uses its original attempt and receipt.
         const identity=identities().find(row=>row.provider===flow.provider&&row.subject===flow.subject);
@@ -221,8 +238,13 @@ export function createAuthDemo(state) {
             return fail(409,'LOGIN_ATTEMPT_CONTEXT_MISMATCH');
           return issueLogin(retained.response.user,retained.response.registrationReceipt,retained.deviceName);
         }
+        if(state.oauthState==='invite-refused')return fail(422,'USER_REGISTRATION_SPONSOR_INVALID');
+        if(state.oauthState==='device-limit')return fail(409,'USER_REGISTRATION_DEVICE_LIMIT');
+        if(state.oauthState==='ip-limit')return fail(409,'USER_REGISTRATION_K1_IP_LIMIT');
+        const { rejection, receipt } = registrationAttribution(flow.sponsorCode);
+        if (rejection) return fail(422, rejection);
         const user={...existing,userId:900003,countryCode:'',phone:'',nickname:'Preview identity',onboardingComplete:false};
-        const response=issueLogin(user,receipt(flow.sponsorCode),body.deviceName);
+        const response=issueLogin(user,receipt,body.deviceName);
         identities().push({provider:flow.provider,subject:flow.subject,user});
         flow.signupAttemptId=attemptId;
         attempts.set(attemptId,{recoveryProof,installationId,executionSupported:false,authMethod:'OAUTH',authReference,deviceName:body.deviceName,response:response.body.data});
@@ -239,7 +261,7 @@ export function createAuthDemo(state) {
       }
       const otpSend=path.match(/^\/auth\/users\/(register|password-reset)\/otp\/send$/);
       if(otpSend) {
-        if(otpSend[1]==='register'&&['captcha','captcha-invalid'].includes(state.registrationState)) {
+        if(otpSend[1]==='register') {
           if(!body.captchaTicket)return fail(428,'USER_CAPTCHA_REQUIRED');
           if(!tickets.delete(body.captchaTicket))return fail(422,'USER_CAPTCHA_TICKET_INVALID');
           if(state.registrationState==='captcha-invalid'&&!state.captchaInvalidReturned){state.captchaInvalidReturned=true;return fail(422,'USER_CAPTCHA_TICKET_INVALID');}
@@ -279,11 +301,13 @@ export function createAuthDemo(state) {
         if(!otp||!body.challengeNo.startsWith('REG-')||otp.countryCode!==body.countryCode||otp.phone!==body.phone||body.code!=='123456')return fail(422,'USER_REGISTRATION_OTP_INVALID');
         if(findDemoSignInUser(body.countryCode,body.phone))return fail(409,'USER_REGISTRATION_ACCOUNT_EXISTS');
         if(path==='/auth/users/register') {
+          const { rejection, receipt } = registrationAttribution(body.sponsorCode);
+          if (rejection) return fail(422, rejection);
           otps.delete(body.challengeNo);
           if(otp.installationId!==(headers['x-nexgrid-installation-id']??''))return fail(428,'USER_CAPTCHA_REQUIRED');
           if(state.registrationState==='device-limit')return fail(409,'USER_REGISTRATION_DEVICE_LIMIT');
           if(state.registrationState==='ip-limit')return fail(409,'USER_REGISTRATION_K1_IP_LIMIT');
-          return issueLogin({...existing,userId:583920417,countryCode:body.countryCode,phone:body.phone,onboardingComplete:false},receipt(body.sponsorCode),body.deviceName);
+          return issueLogin({...existing,userId:583920417,countryCode:body.countryCode,phone:body.phone,onboardingComplete:false},receipt,body.deviceName);
         }
         return ok({status:'REGISTRATION_OTP_VERIFIED'});
       }

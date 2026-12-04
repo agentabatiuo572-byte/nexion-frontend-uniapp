@@ -57,6 +57,7 @@ import AuthProviderGrid from "@/components/auth-provider-grid.vue";
 import ServerCaptchaSlider from "@/components/server-captcha-slider.vue";
 import { useT } from "@/i18n/use-t";
 import { apiClient, authApi, sessionVault } from "@/api/runtime";
+import { registrationSponsorRejection, type RegistrationSponsorRejection } from "@/api/auth-api";
 import { createOAuthProviderApi, type OAuthFlow, type ThirdPartyProvider } from "@/api/oauth-provider-api";
 import { completeSignIn } from "@/auth/complete-sign-in";
 import { stageRemoteRegistrationReceipt } from "@/auth/remote-registration-receipt";
@@ -74,8 +75,8 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { validOAuthBrowserReceipt, type OAuthBrowserReceipt } from "@/auth/oauth-browser-return";
 
 // beforeStart lets the host page veto a start (e.g. an invalid typed invite code) before the provider opens.
-// sponsorRejected hands the refused invite code, as sent, back to the host page that owns the invite field.
-const props = withDefaults(defineProps<{ intent?: "LOGIN" | "LINK"; sheet?: boolean; disabled?: boolean; returnTo?: string | null; sponsorCode?: string | null; beforeStart?: (() => Promise<boolean>) | null; sponsorRejected?: ((sent: string | null) => void) | null; unavailableReason?: string; reasonShownBy?: string }>(), {
+// sponsorRejected reports the registration refusal and the invite code used for the attempt.
+const props = withDefaults(defineProps<{ intent?: "LOGIN" | "LINK"; sheet?: boolean; disabled?: boolean; returnTo?: string | null; sponsorCode?: string | null; beforeStart?: (() => boolean | Promise<boolean>) | null; sponsorRejected?: ((reason: RegistrationSponsorRejection, sent: string | null) => void) | null; unavailableReason?: string; reasonShownBy?: string }>(), {
   intent: "LOGIN", disabled: false, returnTo: null, sponsorCode: null, beforeStart: null, sponsorRejected: null,
 });
 const t = useT();
@@ -247,10 +248,10 @@ function errorMessage(cause: unknown): string {
 // A refused invite code ends this flow: retrying would send the same code. The host
 // page reopens its invite field with the prompt; without a host handler it shows here.
 function sponsorRefused(cause: unknown): boolean {
-  if (!(cause instanceof ApiError)
-      || !["USER_REGISTRATION_SPONSOR_NOT_FOUND", "USER_REGISTRATION_SPONSOR_INVALID"].includes(cause.message)) return false;
+  const reason = registrationSponsorRejection(cause);
+  if (!reason) return false;
   cancel();
-  if (props.sponsorRejected) props.sponsorRejected(sentSponsorCode);
+  if (props.sponsorRejected) props.sponsorRejected(reason, sentSponsorCode);
   else toast.error(t.value.register.inviteInvalid);
   return true;
 }
@@ -263,14 +264,15 @@ async function start(name: string) {
   const current = ++generation;
   revision = sessionVault.revision();
   selected.value = provider; message.value = ""; submitting.value = true; emit("busy", true);
-  // Reserve a popup synchronously during the click; never use an embedded provider WebView.
-  // #ifdef H5
-  popup = window.open("about:blank", "_blank");
-  if (!popup) { toast.error(t.value.thirdParty.popupBlocked); submitting.value = false; emit("busy", false); return; }
-  // #endif
   try {
-    // The popup above is only a blank reservation; a veto closes it before any provider page loads.
-    if (props.beforeStart && !(await props.beforeStart())) { cancel(); return; }
+    const accepted = props.beforeStart?.() ?? true;
+    if (accepted === false) { cancel(); return; }
+    // Reserve the popup during the click, before awaiting remote invite validation.
+    // #ifdef H5
+    popup = window.open("about:blank", "_blank");
+    if (!popup) { cancel(); toast.error(t.value.thirdParty.popupBlocked); return; }
+    // #endif
+    if (!(await accepted)) { cancel(); return; }
     if (providersDisabled.value) { cancel(); return; }
     sentSponsorCode = props.sponsorCode;
     const next = await api.start(provider, props.intent, sentSponsorCode);

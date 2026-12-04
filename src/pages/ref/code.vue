@@ -172,6 +172,7 @@ const isCurrentReferralLoad = (version: number) => referralMounted && version ==
 // Show sponsor/rewards only after preview. Forward the requested code while loading;
 // registration still validates it before establishing the relationship.
 onLoad(async (options) => {
+  if (remoteApiEnabled) void cfg.refresh();
   const forwarded = new URLSearchParams(takeNavigationQuery("/pages/ref/code"));
   const incomingCode = options?.code ?? forwarded.get("code") ?? undefined;
   privacyHref.value = privacyPolicyHref("/pages/ref/code", incomingCode);
@@ -229,8 +230,7 @@ onUnload(cleanupReferralLoad);
 onUnmounted(cleanupReferralLoad);
 const hasCode = computed(() => remoteApiEnabled ? !!remotePreview.value : !!code.value);
 const authed = computed(() => auth.isAuthenticated);
-// logic: icr-app
-const inviteRequired = computed(() => false);
+const inviteRequired = computed(() => cfg.config.inviteCodeRequired);
 
 const codeUpper = computed(() => code.value.toUpperCase());
 const sponsor = computed(() => {
