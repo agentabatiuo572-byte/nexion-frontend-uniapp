@@ -288,6 +288,7 @@ async function retryOriginalLogin(captchaTicket?: string) {
   if ((retryNeedsPassword.value && !retryPassword.value) || (retryNeedsCode.value && !/^\d{6}$/.test(retryCode.value))) return;
   const flowVersion = otpFlowVersion;
   const originalContext = retryContext.value;
+  const originalAuthMethod = originalContext.authMethod;
   error.value = null;
   try {
     // A normal Retry first consumes any session already issued by this attempt.
@@ -308,8 +309,8 @@ async function retryOriginalLogin(captchaTicket?: string) {
       replayAvailable.value = true; retryCode.value = "";
     } else finishSignIn({ accountId: authenticatedAccountId(result.user), onboardingComplete: result.user.onboardingComplete,
       serverProfile: result.user, serverSessionRevision: result.vaultRevision,
-      recoveredRegistration: originalContext?.authMethod === "REGISTRATION" || !!result.registrationReceipt,
-      registrationReceipt: result.registrationReceipt, originalAuthMethod: originalContext?.authMethod });
+      recoveredRegistration: originalAuthMethod === "REGISTRATION" || !!result.registrationReceipt,
+      registrationReceipt: result.registrationReceipt, originalAuthMethod });
   } catch (cause) { if (mounted && flowVersion === otpFlowVersion) {
     syncLoginRecovery();
     const sponsorRejection = registrationSponsorRejection(cause);
