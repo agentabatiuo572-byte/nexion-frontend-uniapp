@@ -9,7 +9,7 @@
   <view v-if="view" class="srd-mask" :class="{ 'srd-mask--leaving': leaving }" @click="maskTap">
     <view :id="id" class="nx-glass-sheet srd" :class="{ 'srd--leaving': leaving }" role="dialog" aria-modal="true" :aria-labelledby="`${id}-name ${id}-meta`" @click="sheetTap = true">
       <view class="srd__hd">
-        <image v-if="view.avatarSrc" class="srd__photo" :src="view.avatarSrc" mode="aspectFill" aria-hidden="true" />
+        <image v-if="photo" class="srd__photo" :src="photo" mode="aspectFill" aria-hidden="true" @error="photoFailed" />
         <SupportAvatar v-else :size="48" :appearance="theme.resolved" aria-hidden="true" />
         <view class="srd__id">
           <text :id="`${id}-name`" class="srd__name" tabindex="-1">{{ view.senderName ?? role }}</text>
@@ -75,6 +75,12 @@ watch(open, (isOpen) => {
 }, { immediate: true });
 watch(() => store.reminder, (reminder) => { if (open.value && reminder) view.value = reminder; });
 onScopeDispose(() => clearTimeout(leaveTimer));
+
+// A photo that fails to load falls back to the brand cartoon at the same size; another reminder or photo tries again.
+const photoFailedFor = ref("");
+const photoKey = (reminder: StrongReminderView) => `${reminder.messageId}\n${reminder.avatarSrc}`;
+const photo = computed(() => (view.value?.avatarSrc && photoKey(view.value) !== photoFailedFor.value ? view.value.avatarSrc : null));
+function photoFailed() { if (view.value) photoFailedFor.value = photoKey(view.value); }
 
 // The conversation page's grouped time label (今天 14:32 / 昨天 21:05 / 星期三 09:15 / full date).
 const timeLabel = computed(() => {

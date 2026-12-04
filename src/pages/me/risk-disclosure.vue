@@ -10,7 +10,7 @@
   <AppChassis active="me">
     <template #pageFixed="{ top }">
     <scroll-view :key="nativeScrollSurface.key" class="risk-scroll-surface" :class="{ 'risk-scroll-surface--scrolled': scrollTop > 12 }" scroll-y :show-scrollbar="false" :scroll-top="scrollTop" :onScroll="nativeScrollSurface.events.scroll" :onScrolltolower="nativeScrollSurface.events.scrolltolower">
-    <view :style="{ paddingTop: top + 'px', paddingBottom: riskBarVisible ? (riskTrayNote ? 'calc(112px + var(--nx-tray-bottom) + 16px)' : 'calc(48px + var(--nx-tray-bottom) + 16px)') : '40px' }">
+    <view class="nx-reminder-yield" :style="{ paddingTop: top + 'px', paddingBottom: riskBarVisible ? (riskTrayNote ? 'calc(112px + var(--nx-tray-bottom) + 16px)' : 'calc(48px + var(--nx-tray-bottom) + 16px)') : '40px' }">
       <SubPageHeader :back="returnTo" />
 
       <!-- Hero -->

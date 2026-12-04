@@ -9,11 +9,11 @@
 <template>
   <view v-if="view" class="srb-outer" :class="{ 'srb-outer--entering': entering, 'srb-outer--leaving': leaving }" :style="{ top: top + 'px' }">
     <view :id="id" class="srb" role="button" tabindex="0" :aria-label="ariaLabel" @click="openConversation" @keydown.enter.prevent="onKey" @keydown.space.prevent="onKey">
-      <view class="srb__avatar" aria-hidden="true">
-        <image v-if="view.avatarSrc" class="srb__photo" :src="view.avatarSrc" mode="aspectFill" />
+      <view :key="`a${swapRun}`" class="srb__avatar" :class="{ 'srb--swap': swapping }" aria-hidden="true">
+        <image v-if="photo" class="srb__photo" :src="photo" mode="aspectFill" @error="photoFailed" />
         <SupportAvatar v-else :size="32" :appearance="theme.resolved" />
       </view>
-      <view :key="view.messageId" class="srb__line" :class="{ 'srb__line--swap': swapped }" aria-hidden="true">
+      <view :key="`l${swapRun}`" class="srb__line" :class="{ 'srb--swap': swapping }" aria-hidden="true">
         <text class="srb__name" :class="{ 'srb__name--fallback': !view.senderName }">{{ name }}</text>
         <text class="srb__colon">{{ copy.colon }}</text>
         <text class="srb__text">{{ firstLine }}</text>
@@ -48,38 +48,82 @@ const id = `nx-strong-reminder-bar-${getCurrentInstance()?.uid}`;
 const view = ref<StrongReminderView | null>(props.show ? store.reminder : null);
 const entering = ref(false);
 const leaving = ref(false);
-const swapped = ref(false);
 let timer: ReturnType<typeof setTimeout> | undefined;
 let focusTimer: ReturnType<typeof setTimeout> | undefined;
+// Focus follows a collapse to the bar (03 §3.5), after the dialog's own focus return.
+function focusBar() {
+  clearTimeout(focusTimer);
+  focusTimer = setTimeout(() => { if (typeof document !== "undefined") document.getElementById(id)?.focus(); }, 120);
+}
+
+// Another reminder replaces the avatar and line in place on the visible page: 200ms, out then in, nothing moves (04 §4.5).
+// A change that lands mid-swap is shown when the swap ends.
+const swapping = ref(false);
+const swapRun = ref(0);
+let swapTimer: ReturnType<typeof setTimeout> | undefined;
+let incoming: StrongReminderView | null = null;
+function present(next: StrongReminderView) {
+  if (swapping.value) { incoming = next; return; }
+  if (!view.value || view.value.messageId === next.messageId || !props.active) { view.value = next; return; }
+  incoming = next;
+  swapRun.value += 1;
+  swapping.value = true;
+  swapTimer = setTimeout(() => {
+    if (incoming) view.value = incoming;
+    incoming = null;
+    swapTimer = setTimeout(() => {
+      swapping.value = false;
+      const late = incoming;
+      incoming = null;
+      if (late) present(late);
+    }, 100);
+  }, 100);
+}
+let collapseTimer: ReturnType<typeof setTimeout> | undefined;
+function stopSwap() { clearTimeout(swapTimer); clearTimeout(collapseTimer); swapping.value = false; incoming = null; }
+
 // Drops in only when the dialog collapses into it on the visible page (120ms after, 240ms); a page that opens with the
-// bar already there shows it still. Leaves with a 240ms rise while the page is visible, at once otherwise.
+// bar already there shows it still. A newer reminder's dialog opens over the bar, which keeps its message under the mask
+// and swaps to the new one once the dialog collapses. Leaves with a 240ms rise while the page is visible, at once otherwise.
 watch(() => [props.show, store.surface] as const, ([show, surface], [wasShown, previousSurface]) => {
   clearTimeout(timer);
   if (show && store.reminder) {
     leaving.value = false;
-    view.value = store.reminder;
-    if (!wasShown && previousSurface === "dialog" && props.active) {
-      entering.value = true;
-      timer = setTimeout(() => { entering.value = false; }, 360);
-      clearTimeout(focusTimer);
-      // Focus follows the collapse to the bar (03 §3.5), after the dialog's own focus return.
-      focusTimer = setTimeout(() => { if (typeof document !== "undefined") document.getElementById(id)?.focus(); }, 120);
+    if (!wasShown) {
+      stopSwap();
+      view.value = store.reminder;
+      if (previousSurface === "dialog" && props.active) {
+        entering.value = true;
+        timer = setTimeout(() => { entering.value = false; }, 360);
+        focusBar();
+      }
+    } else if (surface === "bar" && previousSurface === "dialog") {
+      // The swap starts with the drop-in's 120ms, once the dialog is on its way into the bar.
+      clearTimeout(collapseTimer);
+      collapseTimer = setTimeout(() => { if (props.show && store.reminder && store.surface === "bar") present(store.reminder); }, props.active ? 120 : 0);
+      if (props.active) focusBar();
     }
   } else if (view.value && props.active) {
+    stopSwap();
     entering.value = false;
     leaving.value = true;
     timer = setTimeout(() => { view.value = null; leaving.value = false; }, 240);
   } else {
+    stopSwap();
     view.value = null;
   }
 });
-// A newer reminder while the bar is on screen: the line cross-fades, nothing moves.
-watch(() => store.reminder, (reminder, previous) => {
-  if (!props.show || !reminder) return;
-  view.value = reminder;
-  swapped.value = !!previous && previous.messageId !== reminder.messageId && props.active;
+// A newer reminder while the bar shows on its own (no dialog over it).
+watch(() => store.reminder, (reminder) => {
+  if (props.show && reminder && store.surface === "bar") present(reminder);
 });
-onScopeDispose(() => { clearTimeout(timer); clearTimeout(focusTimer); });
+onScopeDispose(() => { clearTimeout(timer); clearTimeout(focusTimer); clearTimeout(swapTimer); clearTimeout(collapseTimer); });
+
+// A photo that fails to load falls back to the brand cartoon at the same size; another reminder or photo tries again.
+const photoFailedFor = ref("");
+const photoKey = (reminder: StrongReminderView) => `${reminder.messageId}\n${reminder.avatarSrc}`;
+const photo = computed(() => (view.value?.avatarSrc && photoKey(view.value) !== photoFailedFor.value ? view.value.avatarSrc : null));
+function photoFailed() { if (view.value) photoFailedFor.value = photoKey(view.value); }
 
 const name = computed(() => view.value?.senderName ?? t.value.conversations.typeAdvisor);
 const firstLine = computed(() => (view.value?.content ?? "").split(/\r?\n/).find(line => line.trim())?.trim() ?? "");
@@ -121,10 +165,10 @@ function onKey(event: KeyboardEvent) {
 
 .srb-outer--entering { animation: srb-drop-in 240ms cubic-bezier(.32, .72, 0, 1) 120ms backwards; }
 .srb-outer--leaving { pointer-events: none; animation: srb-rise-out 240ms cubic-bezier(.32, .72, 0, 1) forwards; }
-.srb__line--swap { animation: srb-swap 200ms ease; }
+.srb--swap { animation: srb-swap 200ms ease; }
 @keyframes srb-drop-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 @keyframes srb-rise-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-8px); } }
-@keyframes srb-swap { from { opacity: 0; } to { opacity: 1; } }
+@keyframes srb-swap { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .srb-outer--entering { animation: srb-fade-in 200ms ease 120ms backwards; }
   .srb-outer--leaving { animation: srb-fade-out 200ms ease forwards; }

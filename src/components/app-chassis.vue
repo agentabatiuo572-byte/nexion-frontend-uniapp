@@ -126,7 +126,7 @@
       </view>
     </view>
 
-    <slot name="pageFixed" :top="contentTop + topInset" />
+    <slot name="pageFixed" :top="contentTop + topInset" :nav-row-gap="ownNavRow ? reminderBarInset : 0" />
     <ReceiptModal v-if="active === 'earn'" :receipt="taskCenterReceipt" @close="taskCenterReceipt = null" />
 
     <!-- Bottom chrome: floating pill TabBar (tab routes) + home indicator (always) -->
@@ -161,7 +161,7 @@
            自隐藏:无在途会话 / 已过期 / 结算页正在展示它。位置见 pendingBarTop / pendingBarInset。 -->
       <PendingCheckoutBar :top="pendingBarTop" />
       <!-- 客服强提醒(03 §3.5 / 04 §4.5):弹窗只在可见页挂,悬浮条与让位同一谓词。 -->
-      <StrongReminderBar :show="reminderBarVisible" :top="reminderBarTop" :active="pageVisible && hostVisible" />
+      <StrongReminderBar :show="reminderBarVisible && reminderBarPlaced" :top="reminderBarTop" :active="pageVisible && hostVisible" />
       <StrongReminderDialog :active="pageVisible && hostVisible" />
     </template>
 
@@ -259,6 +259,8 @@ const props = withDefaults(defineProps<{
   navCapsule?: boolean;
   scrollLoadKey?: string;
   checkoutCapacityTarget?: string | null;
+  // The page draws its own navigation row at the top of #pageFixed and reports where it ends (reportPageNavRow).
+  fixedNavRow?: boolean;
 }>(), { hostVisible: true });
 
 const emit = defineEmits<{
@@ -559,12 +561,24 @@ provide(PENDING_BAR_INSET_KEY, pendingBarInset);
 //     下拉指示由 renderjs 加该行实测高(含这段边距),落在条与内容之间。
 const strongReminder = useStrongReminder();
 const REMINDER_BAR_INSET = 72;
-const reminderBarVisible = computed(() => showBusinessOverlays.value && strongReminder.surface === "bar" && strongReminder.reminder !== null);
+// Once up, the bar stays until surface is "none": a newer reminder's dialog opens over it, the bar keeps its last message
+// under the mask and the content keeps its 72 (the bar swaps its words after the dialog collapses).
+const reminderBarHeld = ref(strongReminder.surface === "bar");
+watch(() => strongReminder.surface, (surface) => { if (surface !== "dialog") reminderBarHeld.value = surface === "bar"; });
+const reminderBarVisible = computed(() => showBusinessOverlays.value && strongReminder.reminder !== null
+  && (strongReminder.surface === "bar" || (strongReminder.surface === "dialog" && reminderBarHeld.value)));
 const reminderBarInset = computed(() => (reminderBarVisible.value ? REMINDER_BAR_INSET : 0));
 provide(REMINDER_BAR_INSET_KEY, reminderBarInset);
 const subPageHeaderHeight = ref(0);
 provide(SUB_PAGE_HEADER_HEIGHT_KEY, subPageHeaderHeight);
-const topInset = computed(() => pendingBarInset.value + (subPageHeaderHeight.value > 0 ? 0 : reminderBarInset.value));
+// A page whose own navigation row sits in #pageFixed (fixedNavRow: pages/me/notifications) cannot inject, so it reports
+// where that row ends, measured from the slot's top, through the chassis ref. The row counts like SubPageHeader's from the
+// first frame: the slot's top leaves out the 72, the page puts the slot's navRowGap under its row and marks the parts below
+// it .nx-reminder-yield, which tween with the content; the bar itself waits for the measurement, then sits 8 below the row.
+function reportPageNavRow(bottom: number) { if (bottom > 0) subPageHeaderHeight.value = bottom; }
+const ownNavRow = computed(() => props.fixedNavRow || subPageHeaderHeight.value > 0);
+const reminderBarPlaced = computed(() => !props.fixedNavRow || subPageHeaderHeight.value > 0);
+const topInset = computed(() => pendingBarInset.value + (ownNavRow.value ? 0 : reminderBarInset.value));
 const pullInset = computed(() => contentTop.value + topInset.value);
 const reminderBarTop = computed(() => contentTop.value + pendingBarInset.value + subPageHeaderHeight.value + 8);
 // 弹窗收起成条 / 条撤下时,可见页的内容用位移补间让出或收回 72(只动 transform,结束后不留 transform,P-041);
@@ -707,7 +721,7 @@ function receiveChassisScrolling(value: boolean) {
 function receiveChassisRefresh(visit: string) {
   if (canPullRefresh.value && visit === chromeConfiguration.value.visit && !refresh.isRefreshing) void refresh.refresh();
 }
-defineExpose({ receiveNativeScrollLoadMore, receiveChassisScrolling, receiveChassisRefresh });
+defineExpose({ receiveNativeScrollLoadMore, receiveChassisScrolling, receiveChassisRefresh, reportPageNavRow });
 declare const chromeView: { update(value: import("@/lib/liquid-glass-view").ChassisConfiguration): void };
 const navigationOptions = computed(() => tabs.value.map(tab => ({ ...tab, value: tab.key })));
 const navigationFrom = consumeGlassNavigation(activeTab.value);
@@ -1013,8 +1027,11 @@ export default chassisView;
 .nx-chassis--reminder-in .nx-page-enter--tab { animation: nx-reminder-push 240ms cubic-bezier(.32, .72, 0, 1) 120ms backwards; }
 .nx-chassis--reminder-out .nx-page-enter--tab { animation: nx-reminder-pull 240ms cubic-bezier(.32, .72, 0, 1) backwards; }
 /* #endif */
-.nx-chassis--reminder-in :deep(.spv) { animation: nx-reminder-pull 240ms cubic-bezier(.32, .72, 0, 1) 120ms backwards; }
-.nx-chassis--reminder-out :deep(.spv) { animation: nx-reminder-push 240ms cubic-bezier(.32, .72, 0, 1) backwards; }
+.nx-chassis--reminder-in .nx-page-enter :deep(.spv), .nx-chassis--reminder-in :deep(.nx-reminder-yield .spv) { animation: nx-reminder-pull 240ms cubic-bezier(.32, .72, 0, 1) 120ms backwards; }
+.nx-chassis--reminder-out .nx-page-enter :deep(.spv), .nx-chassis--reminder-out :deep(.nx-reminder-yield .spv) { animation: nx-reminder-push 240ms cubic-bezier(.32, .72, 0, 1) backwards; }
+/* What moves with the content in a #pageFixed page (see reportPageNavRow; risk-disclosure's scroller). */
+.nx-chassis--reminder-in :deep(.nx-reminder-yield) { animation: nx-reminder-push 240ms cubic-bezier(.32, .72, 0, 1) 120ms backwards; }
+.nx-chassis--reminder-out :deep(.nx-reminder-yield) { animation: nx-reminder-pull 240ms cubic-bezier(.32, .72, 0, 1) backwards; }
 @keyframes nx-reminder-push { from { transform: translateY(-72px); } to { transform: translateY(0); } }
 @keyframes nx-reminder-pull { from { transform: translateY(72px); } to { transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) {
@@ -1022,7 +1039,7 @@ export default chassisView;
   /* #ifdef APP-PLUS */
   .nx-chassis--reminder-in .nx-page-enter--tab, .nx-chassis--reminder-out .nx-page-enter--tab { animation: none; }
   /* #endif */
-  .nx-chassis--reminder-in :deep(.spv), .nx-chassis--reminder-out :deep(.spv) { animation: none; }
+  .nx-chassis--reminder-in :deep(.spv), .nx-chassis--reminder-out :deep(.spv), .nx-chassis--reminder-in :deep(.nx-reminder-yield), .nx-chassis--reminder-out :deep(.nx-reminder-yield) { animation: none; }
 }
 .nx-update-notice { display: flex; align-items: center; gap: 10px; margin: 8px 16px 12px; padding: 12px 14px; border-radius: 16px; background: var(--v5-surface-2); color: var(--v5-ink); box-shadow: var(--nx-glass-edge); }
 .nx-update-notice > view { flex: 1; font-weight: 600; }
