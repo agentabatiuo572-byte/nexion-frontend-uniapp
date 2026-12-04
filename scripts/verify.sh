@@ -709,6 +709,13 @@ if (!/BOTTOM_SAFE_PADDING\s*=\s*"var\(--nx-overlay-safe-bottom\)"/.test(shell)) 
 if (!/paddingBottom:\s*props\.reserveBottom\s*\?\s*BOTTOM_SAFE_PADDING\s*:\s*"0px"/.test(shell)) throw new Error("standalone shell no longer applies its bottom safe-area baseline");
 const chassis = fs.readFileSync("src/components/app-chassis.vue", "utf8");
 if (!/<DeviceHomeIndicator\s*\/>/.test(chassis)) throw new Error("AppChassis no longer shares DeviceHomeIndicator");
+const homeIndicator = fs.readFileSync("src/components/device/device-home-indicator.vue", "utf8");
+if (!/height:\s*var\(--nx-tray-bottom,\s*22px\)/.test(homeIndicator)) {
+  throw new Error("DeviceHomeIndicator no longer reserves the --nx-tray-bottom spacer");
+}
+if (/::(?:before|after)|--v5-home-indicator/.test(homeIndicator)) {
+  throw new Error("DeviceHomeIndicator must reserve space only and never paint a fake home-indicator bar");
+}
 const success = fs.readFileSync("src/pages/register/success.vue", "utf8");
 if (!/\.rs-footer\s*\{[^}]*padding-bottom:\s*var\(--nx-overlay-safe-bottom\)\s*;/.test(success)) {
   throw new Error("register-success CTA bottom must be var(--nx-overlay-safe-bottom), with no fixed px stacked on env()");
