@@ -186,13 +186,14 @@ const giftReadFinishedFor = ref<string | null>(null);
 const giftReadAccount = computed(() =>
   appReadOnline.value || giftReadFinishedFor.value === readAccount.value ? readAccount.value : null,
 );
+// Session restore sets the auth identity and then rebinds account-scoped stores in the same tick.
 watch(giftReadAccount, (accountId, _previous, onCleanup) => {
   if (!accountId || giftReadFinishedFor.value === accountId) return;
   onCleanup(readRegistrationWelcomeGift(accountId, gift => {
     giftReadFinishedFor.value = accountId;
     if (gift) remoteGift.value = { accountId, gift };
   }));
-}, { flush: "sync" });
+});
 watch([readAccount, remoteGift], ([accountId, saved], _previous, onCleanup) => {
   if (!accountId || saved?.accountId !== accountId) return;
   const stopExpiry = scheduleWelcomeGiftExpiry(saved.gift, gift => { remoteGift.value = { accountId, gift }; });
