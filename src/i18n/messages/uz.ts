@@ -919,7 +919,7 @@ export const uz: Messages = {
     sponsorEnvironmentMismatch: "Bu taklif kodi ishlamaydi. Kodni tekshirib, qayta urining.",
     inviteInvalid: "Taklif kodi notoʻgʻri. Tekshirib, qayta kiriting.",
     invitePlaceholderRequired: "Taklif kodi",
-    inviteRequiredHint: "Taklif kodi yoʻqmi? Sizni taklif qilgan foydalanuvchidan soʻrang",
+    inviteRequiredHint: "Taklif kodi yoʻqmi? Sizni taklif qilgan kishidan soʻrang",
     inviteRequired: "Taklif kodini kiriting",
     setPasswordTitle: "Parol oʻrnating",
     setPasswordHint: "Parol: 8–64 belgi, jumladan harf va raqamlar.",
