@@ -220,7 +220,9 @@ export const useStrongReminder = defineStore("strongReminder", () => {
     }
   }
 
-  function invalidateAccountData() {
+  // A read refused for the same account lets the dialog or bar take its normal 240ms exit; sign-out and account
+  // switches clear at once so no frame shows the previous account.
+  function invalidateAccountData(sameAccountExit = false) {
     accountEpoch += 1;
     requests.abort();
     requests = createAbortController();
@@ -231,7 +233,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
     readQueued = false;
     resetRecovery();
     applyPending(null);
-    presentationEpoch.value += 1;
+    if (!sameAccountExit) presentationEpoch.value += 1;
     for (const source of avatars.values()) revokeAvatar(source);
     avatars.clear();
     loadingAvatars.clear();
@@ -266,7 +268,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
             applyPending(value);
           } catch (cause) {
             if (epoch !== accountEpoch) continue;
-            if (isReadAuthorizationDenial(cause)) invalidateAccountData();
+            if (isReadAuthorizationDenial(cause)) invalidateAccountData(true);
             else if (version === readVersion && canRead()) readFailed = true;
           }
         }
@@ -294,7 +296,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
       applyPending(value);
     } catch (cause) {
       if (epoch !== accountEpoch) return;
-      if (isReadAuthorizationDenial(cause)) invalidateAccountData();
+      if (isReadAuthorizationDenial(cause)) invalidateAccountData(true);
       else readQueued = true;
     } finally {
       if (epoch === accountEpoch) {
