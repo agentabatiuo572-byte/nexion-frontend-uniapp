@@ -64,8 +64,10 @@
               </view>
               <text class="rg-locked__tag">{{ t.register.inviteLockedTag }}</text>
             </view>
-            <input v-else id="rg-invite" class="rg-field" type="text" :cursor-spacing="keyboardSpacing.invite" :placeholder="t.register.invitePlaceholder" :aria-label="t.register.invitePlaceholder" :value="invite" :disabled="verifying" :aria-invalid="inviteInvalid" :aria-describedby="inviteInvalid ? 'register-invite-error' : undefined" confirm-type="done" @input="onInvite" @confirm="onCta" />
-            <text v-if="inviteInvalid" id="register-invite-error" class="rg-invite__err" role="alert">{{ t.register.inviteInvalid }}</text>
+            <input v-else id="rg-invite" class="rg-field" type="text" :cursor-spacing="keyboardSpacing.invite" :placeholder="inviteRequired ? t.register.invitePlaceholderRequired : t.register.invitePlaceholder" :aria-label="inviteRequired ? t.register.invitePlaceholderRequired : t.register.invitePlaceholder" :aria-required="inviteRequired || undefined" :value="invite" :disabled="verifying" :aria-invalid="inviteInvalid || inviteRequiredError" :aria-describedby="inviteInvalid || inviteRequiredError ? 'register-invite-error' : inviteRequired ? 'register-invite-hint' : undefined" confirm-type="done" @input="onInvite" @confirm="onCta" />
+            <!-- One line under the field: an error takes the hint's place, never both. The hint shows only while the code is required and not locked from a link. -->
+            <text v-if="inviteInvalid || inviteRequiredError" id="register-invite-error" class="rg-invite__err" role="alert">{{ inviteInvalid ? t.register.inviteInvalid : t.register.inviteRequired }}</text>
+            <text v-else-if="inviteRequired && !lockedRef" id="register-invite-hint" class="rg-invite__hint">{{ t.register.inviteRequiredHint }}</text>
           </view>
           <!-- 包 zm T3:仅开发构建,Java dev 后端网络级失联时亮工程横幅(生产构建整段剔除)
                i18n-en-ok: 工程话,指名端口与启动方式,受众是开发者不是用户 -->
@@ -265,6 +267,10 @@ const codeFocus = ref(true);
 const invite = ref("");
 // The server refused the typed or linked code; shown under the invite field until the user edits it.
 const inviteInvalid = ref(false);
+// logic: icr-app
+const inviteRequired = computed(() => false);
+// logic: icr-app
+const inviteRequiredError = ref(false);
 const checkingInvite = ref(false);
 const password = ref("");
 const confirmPwd = ref("");
@@ -362,8 +368,11 @@ watch(formBusy, syncRegistrationResult, { immediate: true, flush: "sync" });
 const otpActionsBlocked = computed(() => registrationInFlight.value || registrationResultPending.value);
 const resendInText = computed(() => (t.value.register.resendIn || "{s}s").replace("{s}", String(resendLeft.value)));
 const waitingToResend = computed(() => step.value === 1 && !otpRequestId.value && resendLeft.value > 0);
+// Required, valid phone, no code typed or locked: the CTA stays greyed like the phone-not-ready state and its
+// reason line asks for the code.
+const ctaWaitsForInvite = computed(() => step.value === 1 && phoneOk.value && inviteRequired.value && !lockedRef.value && !invite.value.trim());
 const ctaEnabled = computed(() => !registrationNeedsLogin.value && !registrationResultPending.value && !waitingToResend.value && !otpChallengeMissing.value
-  && (step.value === 1 ? phoneOk.value : step.value === 2 ? codeOk.value : pwdMatch.value));
+  && (step.value === 1 ? phoneOk.value && !ctaWaitsForInvite.value : step.value === 2 ? codeOk.value : pwdMatch.value));
 const ctaLabel = computed(() =>
   step.value === 2 && verifiedToken.value
     ? verifying.value ? t.value.register.signingIn : t.value.register.retrySignIn
@@ -388,6 +397,7 @@ const ctaDisabledReason = computed(() => {
   if (blockingStatusReason.value) return blockingStatusReason.value;
   if (waitingToResend.value) return resendInText.value;
   if (otpChallengeMissing.value) return resendLeft.value > 0 ? resendInText.value : t.value.authOtp.errorOtpExpired;
+  if (ctaWaitsForInvite.value) return t.value.register.ctaDisabledInvite;
   if (step.value === 1) return t.value.register.ctaDisabledPhone;
   if (step.value === 2) return t.value.register.ctaDisabledCode;
   return t.value.register.ctaDisabledPassword;
@@ -397,7 +407,10 @@ const ctaDescriptionId = computed(() => {
   if (oauthBusy.value) return "rg-cta-reason";
   if (ctaEnabled.value || busy.value) return undefined;
   if (blockingStatusReason.value) return "rg-status-reason";
-  return inlineError.value ? "rg-error" : "rg-cta-reason";
+  if (inlineError.value) return "rg-error";
+  // The same reason is read once: while the field's own error says the code is missing, the reason line gives way to it.
+  return inviteRequiredError.value && ctaDisabledReason.value === t.value.register.ctaDisabledInvite
+    ? "register-invite-error" : "rg-cta-reason";
 });
 const showCtaReason = computed(() => ctaDescriptionId.value === "rg-cta-reason");
 function showOauthUnavailable(provider: string) {
@@ -476,7 +489,7 @@ const { spacing: keyboardSpacing, inset: keyboardInset } = useKeyboardPrimaryRea
     confirmPassword: { selector: "#rg-confirm-password", seed: 108 },
   },
   layout: () => [step.value, inlineError.value, blockingStatusReason.value, ctaDisabledReason.value,
-    reviewNotice.value && reviewNoticeBody.value, inviteInvalid.value, devBackendDown.value,
+    reviewNotice.value && reviewNoticeBody.value, inviteInvalid.value, inviteRequired.value, inviteRequiredError.value, devBackendDown.value,
     lockedRef.value, !!sponsorPreview.value, phoneFormatMessage.value, developmentOtpEnabled.value],
 });
 
@@ -1163,8 +1176,9 @@ onUnmounted(() => cleanup());
 /* [FEAT-SHARE4] 链接来源码锁定态:同 rg-field 形制但压暗(落在页面底上,只留边界) + 锁标,无输入交互。 */
 .rg-locked { display: flex; align-items: center; gap: 8px; background: var(--v5-bg); border: 1px solid var(--v5-border); border-radius: 16px; height: 56px; padding: 0 16px; }
 .rg-locked__code { flex: 1; font-size: var(--ui-type-input); color: var(--v5-ink-3); font-family: var(--font-jet-mono), ui-monospace, monospace; letter-spacing: 0.04em; }
-.rg-locked__tag { display: block; margin-top: 8px; padding: 0 4px; font-size: var(--ui-type-note); color: var(--v5-ink-3); }
-.rg-invite__err { display: block; margin-top: 8px; padding: 0 4px; font-size: var(--ui-type-note); color: var(--v5-danger); }
+.rg-locked__tag { display: block; margin-top: 8px; font-size: var(--ui-type-note); color: var(--v5-ink-3); }
+.rg-invite__err, .rg-invite__hint { display: block; margin-top: 8px; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-danger); }
+.rg-invite__hint { color: var(--v5-ink-3); }
 .rg-step3 { display: flex; flex-direction: column; gap: 12px; }
 /* 《03》§3 零 border:填充容器不描边(2026-08-15 zero-border 门抓获存量);错误态改 soft tint 表达。 */
 .rg-field { background: var(--v5-surface); border-radius: 16px; height: 56px; padding: 0 16px; font-size: var(--ui-type-input); line-height: var(--ui-type-input-lh); color: var(--v5-ink); }
