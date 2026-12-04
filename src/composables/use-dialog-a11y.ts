@@ -412,8 +412,11 @@ export function installBrowserBackGuard(): void {
     forwardFrom = null;
     // The pop did not start on a live layer entry: an ordinary page step for the router. That includes a forward step off
     // a gone layer entry to a later page (the step above, or the browser's own forward).
+    const appBack = Date.now() - appBackAt < 1_000;
     if (from === null) {
-      if (crossPage && (landedPosition as number) < (fromPosition as number) && Date.now() - appBackAt >= 1_000) {
+      // Consume this app back before the router can show a new layer on the destination page.
+      appBackAt = 0;
+      if (crossPage && (landedPosition as number) < (fromPosition as number) && !appBack) {
         for (const handler of pageBackHandlers) {
           const answer = handler();
           if (!answer) continue;
@@ -432,7 +435,7 @@ export function installBrowserBackGuard(): void {
     popped.forEach((entry) => layerEntries.splice(layerEntries.indexOf(entry), 1));
     const top = popped[popped.length - 1];
     // uni.navigateBack, or a step off an entry whose layer is gone: keep going back to the real page step.
-    if (!top || Date.now() - appBackAt < 1_000) { history.back(); return; }
+    if (!top || appBack) { history.back(); return; }
     top.layer.close?.();
     // The layer's guard kept it open (or it has no close at all): its entry goes back so history matches the screen.
     setTimeout(() => { if (openLayers.includes(top.layer)) pushLayerEntry(top.layer); }, 0);
