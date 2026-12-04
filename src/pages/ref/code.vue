@@ -53,6 +53,7 @@
                   </view>
                 </template>
               </view>
+              <text v-if="giftPresentation.availability === 'first-order'" class="rf-gift-when">{{ t.ref.welcomeGiftFirstOrder }}</text>
             </view>
           </view>
         </view>
@@ -412,6 +413,7 @@ function goTerms() {
 .rf-amts--s .rf-amt__v { font-size: 54px; line-height: 54px; }
 .rf-amt--uvt .rf-amt__v { color: var(--v5-nex-ink); }
 .rf-amt__u { margin-top: 2px; color: var(--v5-ink-2); font-weight: 500; letter-spacing: 0.06em; }
+.rf-gift-when { display: block; margin-top: 8px; text-align: center; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); overflow-wrap: break-word; }
 .rf-plus { box-sizing: content-box; padding: 0 6px; color: var(--v5-ink-2); }
 
 .rf-sec { margin-top: 40px; }

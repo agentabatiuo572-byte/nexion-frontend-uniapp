@@ -30,17 +30,11 @@
           <view v-if="giftState !== 'none'" class="rs-gift">
             <text class="rs-gift__cap">{{ t.share.posterGiftCap }}</text>
             <view class="rs-gift__amt">
-              <text class="rs-gift__usd">${{ formatAmount(giftUsdt) }}</text>
-              <text class="rs-gift__nex">+ {{ formatAmount(giftNex) }} UVT</text>
+              <text class="rs-gift__usd"><text class="rs-gift__cur">$</text>{{ giftUsdParts.int }}<text v-if="giftUsdParts.dec" class="rs-gift__dec">.{{ giftUsdParts.dec }}</text></text>
+              <text class="rs-gift__nex">+ {{ formatAmount(giftNex) }} UVT</text>
             </view>
-            <view v-if="giftState === 'posted'" class="rs-chip rs-chip--ok">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--v5-success)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6 9 17l-5-5" /></svg>
-              <text class="rs-chip__t rs-chip__t--ok">{{ t.register.doneGiftPosted }}</text>
-            </view>
-            <view v-else class="rs-chip rs-chip--pd">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--v5-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
-              <text class="rs-chip__t rs-chip__t--pd">{{ t.register.doneGiftPending }}</text>
-            </view>
+            <!-- Status tag (03 §3.8): credited, credited but held until the first order, expected within X hours, or credited once confirmed. -->
+            <NxTag class="rs-gift__status" wrap :tone="giftStatus.tone" :label="giftStatus.label" />
             <text v-if="giftState === 'pending'" class="rs-gift__note">{{ t.register.doneGiftPendingNote }}</text>
           </view>
 
@@ -111,6 +105,7 @@
 
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
+import NxTag from "@/components/ui/nx-tag.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatAmount } from "@/lib/amount-display";
 import { navReset } from "@/lib/route";
@@ -208,12 +203,25 @@ const giftState = computed<GiftState>(() => {
   return receipt.giftRoute === "withdrawable" ? "posted" : "pending";
 });
 
+// Rows 1–4 of the H8 copy table. The mock registration only knows credited or pending.
+const giftStatus = computed<{ tone: "success" | "warning"; label: string }>(() => {
+  const gift = remoteApiEnabled ? welcomeGiftPresentation.value : null;
+  if (gift ? gift.kind === "credited" : giftState.value === "posted") return { tone: "success", label: t.value.register.doneGiftPosted };
+  if (gift?.kind === "held") return { tone: "success", label: t.value.register.doneGiftHeld };
+  if (gift?.kind === "expected") return { tone: "warning", label: fmt(t.value.register.doneGiftExpected, { n: gift.hours }) };
+  return { tone: "warning", label: t.value.register.doneGiftPending };
+});
+
 const giftUsdt = computed(() => remoteApiEnabled
   ? welcomeGiftPresentation.value.amounts?.usdtAmount ?? 0
   : registration.value?.giftUsdt ?? cfg.config.rewards.welcomeGift.usdtAmount);
 const giftNex = computed(() => remoteApiEnabled
   ? welcomeGiftPresentation.value.amounts?.nexAmount ?? 0
   : registration.value?.giftNex ?? cfg.config.rewards.welcomeGift.nexAmount);
+const giftUsdParts = computed(() => {
+  const [int, dec = ""] = formatAmount(giftUsdt.value).split(".");
+  return { int, dec };
+});
 const sponsor = computed(() => {
   if (remoteApiEnabled) return remoteReceipt.value?.sponsorDisplayName
     ? { name: remoteReceipt.value.sponsorDisplayName }
@@ -301,17 +309,15 @@ onBackPress((event) => {
 .rs-title { display: block; margin-top: 16px; font-family: var(--font-v5); font-size: 20px; font-weight: 600; letter-spacing: -0.02em; color: var(--v5-ink); }
 .rs-title:focus { outline: none; }
 .rs-sub { display: block; margin-top: 6px; font-size: 12px; color: var(--v5-ink-2); line-height: 1.5; text-wrap: pretty; }
-.rs-gift { margin-top: 18px; border-radius: 16px; background: var(--v5-surface); border: 1px solid var(--v5-surface-2); padding: 16px 14px; }
-.rs-gift__cap { display: block; font-family: var(--font-jet-mono), ui-monospace, monospace; font-size: 12px; letter-spacing: 0.16em; color: var(--v5-brand); }
+.rs-gift { margin-top: 18px; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); padding: var(--ui-space-inset); }
+.rs-gift__cap { display: block; font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5); letter-spacing: 0.04em; color: var(--v5-ink-3); }
 .rs-gift__amt { display: flex; align-items: baseline; justify-content: center; gap: 6px; margin-top: 8px; }
-.rs-gift__usd { font-family: var(--font-amount); font-size: 34px; font-weight: 600; line-height: 1; color: var(--v5-ink); }
-.rs-gift__nex { font-family: var(--font-v5); font-size: 15px; font-weight: 600; color: var(--v5-nex); }
-.rs-chip { display: inline-flex; align-items: center; gap: 5px; margin-top: 10px; border-radius: 9999px; padding: 4px 10px; }
-.rs-chip--ok { background: color-mix(in srgb, var(--v5-success) 12%, transparent); }
-.rs-chip--pd { background: color-mix(in srgb, var(--v5-warning) 12%, transparent); }
-.rs-chip__t { font-size: 12px; }
-.rs-chip__t--ok, .rs-chip__t--pd { color: var(--v5-ink); }
-.rs-gift__note { display: block; margin-top: 8px; font-size: 12px; color: var(--v5-ink-2); line-height: 1.6; text-wrap: pretty; }
+.rs-gift__usd { font-family: var(--font-amount); font-size: 34px; font-weight: 500; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--v5-ink); }
+.rs-gift__cur { font-size: max(12px, 0.55em); font-weight: 500; color: var(--v5-ink-3); }
+.rs-gift__dec { color: var(--v5-ink-3); }
+.rs-gift__nex { font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-v5); font-variant-numeric: tabular-nums; color: var(--v5-nex-ink); }
+.rs-gift__status { margin-top: 12px; }
+.rs-gift__note { display: block; margin-top: 8px; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-3); overflow-wrap: break-word; }
 .rs-why { margin-top: 12px; border-radius: 16px; background: var(--v5-surface); overflow: hidden; text-align: left; }
 .rs-why__r { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid color-mix(in srgb, var(--v5-surface-2) 70%, transparent); }
 .rs-why__r:last-child { border-bottom: none; }
@@ -338,7 +344,7 @@ onBackPress((event) => {
   .rs-gift { margin-top: 10px; padding: 10px 12px; }
   .rs-gift__amt { margin-top: 6px; }
   .rs-gift__usd { font-size: 26px; }
-  .rs-chip { margin-top: 6px; }
+  .rs-gift__status { margin-top: 6px; }
   .rs-gift__note { margin-top: 5px; }
   .rs-why { margin-top: 6px; }
   .rs-why__r { padding: 4px 12px; }

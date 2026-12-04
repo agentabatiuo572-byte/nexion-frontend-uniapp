@@ -12,7 +12,7 @@
       <TeamArt v-if="art" class="invite-rules__art" kind="invite" :size="96" />
     </view>
     <view class="invite-rules__steps" role="list">
-      <view v-for="(step, index) in copy.inviteRuleSteps" :key="step.title" class="invite-rules__step" role="listitem">
+      <view v-for="(step, index) in ruleSteps" :key="step.title" class="invite-rules__step" role="listitem">
         <text class="invite-rules__number" aria-hidden="true">{{ index + 1 }}</text>
         <view class="invite-rules__step-copy">
           <text class="invite-rules__step-title">{{ step.title }}</text>
@@ -43,6 +43,14 @@ defineProps<{ art?: boolean }>();
 
 const cfg = useConfig(), rewards = useReferralReward(), locale = useLocaleStore(), t = useT();
 const copy = computed(() => teamRedesignCopy(locale.code));
+// Rows 11–13 of the H8 copy table: step 3 follows the read rule's delivery; anything else keeps the existing wording.
+const ruleSteps = computed(() => {
+  const steps: { title: string; body: string }[] = [...copy.value.inviteRuleSteps];
+  const delivery = rulePresentation.value?.delivery;
+  if (delivery?.kind === 'immediate') steps[2] = { ...steps[2], body: copy.value.inviteRuleDeliveryImmediate };
+  else if (delivery?.kind === 'delayed') steps[2] = { ...steps[2], body: fmt(copy.value.inviteRuleDeliveryDelayed, { n: delivery.hours }) };
+  return steps;
+});
 const loading = computed(() => cfg.loading || cfg.configStatus === 'idle' || cfg.configStatus === 'loading' || rewards.loading);
 const effectiveTime = computed(() => Date.parse(cfg.config.rewards.effectiveAt ?? ''));
 const effectiveDate = computed(() => formatDisplayDate(rulePresentation.value?.effectiveAt, locale.code));
