@@ -9,7 +9,7 @@ const registerLayerKey: InjectionKey<(kind: LayerKind) => () => void> = Symbol("
 const hosts = shallowReactive(new Set<ModalHost>());
 const platformLayers = shallowReactive(new Set<{ page?: Page }>());
 
-export const visibleModalHost = computed(() => Array.from(hosts).at(-1));
+export const visibleModalHost = computed(() => Array.from(hosts)[hosts.size - 1]);
 const platformOccupied = computed(() => {
   const page = visibleModalHost.value?.page.value;
   return Array.from(platformLayers).some(layer => !layer.page || layer.page === page);
@@ -33,7 +33,7 @@ export function useVisibleModalHost(active: () => boolean, chassisRoute: Ref<str
   });
   watch(active, (shown, _previous, onCleanup) => {
     if (!shown) return;
-    shownPage.value = getCurrentPages().at(-1);
+    shownPage.value = getCurrentPages().slice(-1)[0];
     hosts.add(host);
     onCleanup(() => { hosts.delete(host); });
   }, { immediate: true, flush: "sync" });
@@ -45,7 +45,7 @@ export function useModalRegistration() {
 
 /** Platform overlays are outside the Vue/chassis tree. The caller owns their actual close callback. */
 export function holdPlatformModal(scope: "page" | "app" = "page"): () => void {
-  const page = scope === "page" ? getCurrentPages().at(-1) : undefined;
+  const page = scope === "page" ? getCurrentPages().slice(-1)[0] : undefined;
   if (scope === "page" && !page) return () => {};
   const layer = { page };
   platformLayers.add(layer);

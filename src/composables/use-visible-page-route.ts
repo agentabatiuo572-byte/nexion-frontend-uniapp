@@ -22,7 +22,7 @@ export function useVisiblePageRoute() {
   }
   function show() {
     if (unloaded) return;
-    page.value = getCurrentPages().at(-1);
+    page.value = getCurrentPages().slice(-1)[0];
     visible.value = true;
     update();
   }
