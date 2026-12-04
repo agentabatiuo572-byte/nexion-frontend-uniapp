@@ -19,6 +19,7 @@ import { getT } from "@/i18n/use-t";
 import { requestCheckoutLeave, requestCheckoutPush, hasCheckoutLeaveGuard, clearCheckoutLeaveForReset } from "@/lib/promotion-leave-guard";
 import { useConfig } from "@/store/config";
 import { nativeTabUrl, switchNativeTab } from "@/lib/native-tab-navigation";
+import { waitForDialogPageEntry } from "@/composables/use-dialog-a11y";
 
 const TAB_ROOT: Record<string, string> = {
   "/": "/pages/index/index",
@@ -303,7 +304,7 @@ export function navTo(href: string): Promise<boolean> {
 
 /** Support reminders must keep the origin in the stack, including guarded checkout pages. */
 export async function navPushFromReminder(href: string, current: () => boolean): Promise<boolean> {
-  if (!await requestCheckoutPush() || !current()) return false;
+  if (!await requestCheckoutPush() || !current() || !await waitForDialogPageEntry() || !current()) return false;
   return performNavTo(href, true);
 }
 

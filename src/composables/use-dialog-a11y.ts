@@ -215,17 +215,22 @@ export function hasOpenDialog(): boolean {
 export async function closeDialogBeforePagePush(close: () => void): Promise<boolean> {
   // #ifdef H5
   const marker = markerOf(history.state);
-  if (marker !== null) {
-    const entry = layerEntries.find(item => item.id === marker);
-    if (!entry || layerCloseWaiters.has(marker)) return false;
-    const settled = new Promise<boolean>(resolve => { layerCloseWaiters.set(marker, resolve); });
-    close();
-    await nextTick();
-    if (layerEntries.includes(entry)) settleLayerClose(marker, false);
-    return settled;
-  }
+  if (marker !== null && !layerEntries.some(entry => entry.id === marker)) return false;
   // #endif
   close();
+  return waitForDialogPageEntry();
+}
+
+/** Let a closing layer finish its own history steps before pushing a page. */
+export async function waitForDialogPageEntry(): Promise<boolean> {
+  // #ifdef H5
+  await nextTick();
+  const marker = markerOf(history.state);
+  if (marker !== null) {
+    const closing = closingLayerEntries.get(marker);
+    return !!closing && await closing.settled && markerOf(history.state) === null;
+  }
+  // #endif
   return true;
 }
 
@@ -241,11 +246,11 @@ export async function closeDialogBeforePagePush(close: () => void): Promise<bool
 // straight from another document (deep link, reload). The native App keeps registerNativeDialog for its back button.
 type LayerEntry = { id: number; layer: Layer };
 const layerEntries: LayerEntry[] = [];
-const layerCloseWaiters = new Map<number, (settled: boolean) => void>();
+const closingLayerEntries = new Map<number, { settled: Promise<boolean>; resolve: (settled: boolean) => void }>();
 function settleLayerClose(id: number, settled: boolean) {
-  const resolve = layerCloseWaiters.get(id);
-  layerCloseWaiters.delete(id);
-  resolve?.(settled);
+  const closing = closingLayerEntries.get(id);
+  closingLayerEntries.delete(id);
+  closing?.resolve(settled);
 }
 let entrySeq = 0;
 let currentMarker: number | null = null;
@@ -294,6 +299,9 @@ function releaseLayerEntry(layer: Layer): void {
   const index = layerEntries.findIndex((entry) => entry.layer === layer);
   if (index < 0) return;
   const [entry] = layerEntries.splice(index, 1);
+  let resolve!: (settled: boolean) => void;
+  const settled = new Promise<boolean>(finish => { resolve = finish; });
+  closingLayerEntries.set(entry.id, { settled, resolve });
   setTimeout(() => {
     if (markerOf(history.state) !== entry.id) {
       settleLayerClose(entry.id, false);
