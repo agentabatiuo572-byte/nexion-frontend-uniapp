@@ -120,7 +120,7 @@ useDialogA11y(open, `#${id}`, () => store.collapse(), true, 6, () => document.qu
 /* Header: avatar left, two lines beside it, the block centred on the avatar and left-aligned with the message. */
 .srd__hd { display: flex; align-items: center; gap: var(--v5-space-3); }
 .srd__photo { flex: none; display: block; width: 48px; height: 48px; border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .12), 0 4px 10px rgba(0, 0, 0, .35); }
-:global([data-theme="light"]) .srd__photo { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--v5-ink) 8%, transparent), 0 4px 10px rgba(0, 0, 0, .12); }
+:global([data-theme="light"] .srd__photo) { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--v5-ink) 8%, transparent), 0 4px 10px rgba(0, 0, 0, .12); }
 .srd__id { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
 .srd__name { display: block; max-width: 100%; font: var(--ui-type-hero-title-weight) var(--ui-type-hero-title)/var(--ui-type-hero-title-lh) var(--font-v5); letter-spacing: -.01em; color: var(--v5-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .srd__name:lang(zh) { letter-spacing: 0; }

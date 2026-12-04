@@ -128,14 +128,15 @@ function photoFailed() { if (view.value) photoFailedFor.value = photoKey(view.va
 const name = computed(() => view.value?.senderName ?? t.value.conversations.typeAdvisor);
 const firstLine = computed(() => (view.value?.content ?? "").split(/\r?\n/).find(line => line.trim())?.trim() ?? "");
 // 「{name}发来的提醒：{first line}。点按打开会话」: zh puts a space after a name ending in a Latin letter or digit; a first
-// line already ending in sentence punctuation gets no second full stop.
+// line already ending in sentence punctuation gets no second full stop, and a trailing colon gives way to the full stop.
 const ariaLabel = computed(() => {
   const c = copy.value;
   const zh = c.colon === "：";
   const sender = view.value?.senderName;
-  const end = /[.!?。！？…]$/.test(firstLine.value) ? "" : zh ? "。" : ".";
+  const text = firstLine.value.replace(/\s*[:：]$/, "");
+  const end = /[.!?。！？…]$/.test(text) ? "" : zh ? "。" : ".";
   const nameText = sender && zh && /[A-Za-z0-9]$/.test(sender) ? `${sender} ` : sender ?? "";
-  return fmt(sender ? c.a11yBar : c.a11yBarNoName, { name: nameText, text: firstLine.value, end });
+  return fmt(sender ? c.a11yBar : c.a11yBarNoName, { name: nameText, text, end });
 });
 
 function openConversation() {
@@ -152,7 +153,9 @@ function onKey(event: KeyboardEvent) {
 .srb:active { opacity: .8; }
 .srb:focus-visible { outline: 2px solid var(--ui-unread-badge-ink); outline-offset: 2px; }
 .srb__avatar { flex: none; width: 32px; height: 32px; margin-right: 10px; border-radius: 50%; }
-.srb__photo { display: block; width: 32px; height: 32px; border-radius: 50%; }
+/* Same ring as the dialog photo and SupportAvatar (03 §3.5), by theme. */
+.srb__photo { display: block; width: 32px; height: 32px; border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .12), 0 4px 10px rgba(0, 0, 0, .35); }
+:global([data-theme="light"] .srb__photo) { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--v5-ink) 8%, transparent), 0 4px 10px rgba(0, 0, 0, .12); }
 /* One line: the name takes at most 45% and truncates first; the 「专属客服」 fallback is never cut. */
 .srb__line { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; margin-right: var(--v5-space-2); font: var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
 .srb__name { flex: 0 1 auto; max-width: 45%; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -160,7 +163,7 @@ function onKey(event: KeyboardEvent) {
 .srb__colon { flex: none; font-weight: 400; white-space: pre; }
 .srb__text { flex: 1 1 0; min-width: 0; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The pending-payment bar's 「查看进度」 link: text-link role in the bar ink mixed 68% into the fill, chevron after. */
-.srb__link { flex: none; display: flex; align-items: center; gap: 2px; color: color-mix(in srgb, var(--ui-unread-badge-ink) 68%, var(--ui-unread-badge)); font: var(--ui-type-text-link-weight) var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); }
+.srb__link { flex: none; display: flex; align-items: center; gap: 6px; color: color-mix(in srgb, var(--ui-unread-badge-ink) 68%, var(--ui-unread-badge)); font: var(--ui-type-text-link-weight) var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); }
 .srb__link-t { white-space: nowrap; }
 
 .srb-outer--entering { animation: srb-drop-in 240ms cubic-bezier(.32, .72, 0, 1) 120ms backwards; }
