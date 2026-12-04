@@ -10,18 +10,28 @@ export const oauthProviderOptions = [
   ['normal', '默认授权'],
   ['apple-start-failure', 'Apple 登录开始失败'],
   ['apple-new-identity', 'Apple 新身份开户'],
+  ['apple-new-identity-retry', 'Apple 新身份 · 原授权重试确认缺码'],
 ];
 const recoverPath = /^\/auth\/users\/login\/attempts\/([^/]+)\/recover$/;
 const registrationReceipt = {
   sponsorCode: null, sponsorDisplayName: null, sourceEnvironment: 'PRODUCTION',
   giftStatus: 'PENDING_REVIEW', giftUsdt: 5, giftNex: 20,
 };
+const demoSponsors = new Map([
+  ['NX8K2M4Q', { kind: 'USER', displayName: 'M•••', vRank: 'V3' }],
+  ['CS7K4MPQ', { kind: 'ADVISOR', displayName: 'L•••', vRank: null }],
+]);
+export const demoRegistrationSponsor = code => demoSponsors.get(code);
 const success = data => ({ status: 200, body: { code: 0, message: 'OK', data } });
 const failure = (status, message, data = null) => ({ status, body: { code: status, message, data } });
 const session = user => ({ refreshToken: null, tokenType: 'Bearer', user });
 
 const resetRoot = '/auth/users/password-reset/otp';
 const providerRoot = '/auth/users/oauth/provider';
+const captchaRoot = '/api/auth/captcha';
+// Low-resolution puzzle art, scaled by the existing slider in the loopback preview.
+const captchaBackground = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAMCAIAAACMdijuAAAALklEQVR4nGNompkJR+W9MXBELXGGUQsIWkCqZgllUTgiRv2oBYQtGPqpaMhbAAApxBofCJRPuwAAAABJRU5ErkJggg==';
+const captchaPiece = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEUlEQVR4nGNYdy0ejhiI4wAAFjEeMZxmqZUAAAAASUVORK5CYII=';
 const resetPaths = [resetRoot + '/send', resetRoot + '/verify', resetRoot + '/complete'];
 export const demoAuthorizePrefix = 'https://127.0.0.1/auth/users/oauth/provider/authorize/';
 const demoProviderIdentities = [
@@ -34,6 +44,8 @@ const newAppleUser = { userId: 583920418, countryCode: '', phone: '', nickname: 
 
 export function createAuthDemo(state) {
   let saved = null;
+  let captchaChallenge = null;
+  let captchaTicket = null;
   const otps = new Map();
 
   const resetChallenges = new Map();
@@ -46,6 +58,40 @@ export function createAuthDemo(state) {
     .filter(({ user }) => String(user.userId) === accountId)
     .map(({ provider }) => provider);
   const activeUser = () => state.authUser ?? (state.promotionBuyer === 'sponsored-new' ? demoReferralBuyer.user : existing);
+
+  function registrationAttribution(raw) {
+    const code = (raw ?? '').trim().replaceAll('-', '').toUpperCase();
+    if (!code) {
+      if (state.inviteCodeRequiredState === 'on' || state.inviteCodeRequiredState === 'stale') {
+        return { rejection: 'USER_REGISTRATION_SPONSOR_REQUIRED' };
+      }
+      return { receipt: registrationReceipt };
+    }
+    const sponsor = demoRegistrationSponsor(code);
+    if (!sponsor) return { rejection: 'USER_REGISTRATION_SPONSOR_NOT_FOUND' };
+    // A CS code is valid and binds a support advisor. The registration receipt has no inviter for that flow.
+    return { receipt: sponsor.kind === 'USER'
+      ? { ...registrationReceipt, sponsorCode: code, sponsorDisplayName: sponsor.displayName }
+      : registrationReceipt };
+  }
+
+  function registrationCaptcha(path, body) {
+    if (state.registrationOtpState !== 'captcha' || body.scene !== 'REGISTER') {
+      return failure(404, 'CAPTCHA_CHALLENGE_NOT_FOUND');
+    }
+    if (path === captchaRoot + '/challenge') {
+      captchaChallenge = randomBytes(16).toString('hex');
+      return success({ challengeId: captchaChallenge, backgroundImage: captchaBackground, pieceImage: captchaPiece,
+        width: 320, height: 120, pieceWidth: 40, pieceHeight: 40, pieceY: 40, expiresInSec: 120 });
+    }
+    if (!captchaChallenge || body.challengeId !== captchaChallenge
+        || !Number.isFinite(body.offsetX) || Math.abs(body.offsetX - 160) > 6) {
+      return failure(422, 'USER_CAPTCHA_TICKET_INVALID');
+    }
+    captchaChallenge = null;
+    captchaTicket = randomBytes(16).toString('hex');
+    return success({ ticket: captchaTicket, expiresInSec: 120 });
+  }
 
   function passwordReset(path, body) {
     const user = findDemoSignInUser(body.countryCode, body.phone);
@@ -87,7 +133,7 @@ export function createAuthDemo(state) {
     }
 
     const latestBinding = identities().findLast(identity => identity.provider === provider && identity.subject !== newAppleSubject);
-    const newApple = provider === 'APPLE' && state.oauthProviderScenario === 'apple-new-identity';
+    const newApple = provider === 'APPLE' && ['apple-new-identity', 'apple-new-identity-retry'].includes(state.oauthProviderScenario);
     const subject = accountId ?? (newApple ? newAppleSubject : latestBinding?.subject ?? newAppleSubject);
     const displayName = accountId ? activeUser().nickname : identityFor(provider, subject)?.user.nickname ?? newAppleUser.nickname;
 
@@ -97,7 +143,7 @@ export function createAuthDemo(state) {
     const flowId = 'OIDC-' + randomBytes(16).toString('hex');
     const flowKey = randomBytes(32).toString('base64url');
     const authorizeKey = randomBytes(32).toString('base64url');
-    providerFlows.set(flowId, { flowId, flowKey, authorizeKey, intent, provider, accountId, subject, displayName,
+    providerFlows.set(flowId, { flowId, flowKey, authorizeKey, intent, provider, accountId, subject, displayName, sponsorCode: body.sponsorCode,
       expiresAt: now + expiresInSec * 1000 });
     return success({ flowId, flowKey, expiresInSec, authorizationUrl: demoAuthorizePrefix + authorizeKey });
   }
@@ -127,9 +173,16 @@ export function createAuthDemo(state) {
     const identity = identityFor(flow.provider, flow.subject);
     if (!identity) {
       if (state.registrationState === 'device-limit') return failure(409, 'USER_REGISTRATION_DEVICE_LIMIT');
+      const { rejection, receipt } = registrationAttribution(flow.sponsorCode);
+      if (rejection === 'USER_REGISTRATION_SPONSOR_REQUIRED' && state.oauthProviderScenario === 'apple-new-identity-retry'
+          && !flow.refusalHidden) {
+        flow.refusalHidden = true;
+        return failure(503, 'PREVIEW_COMPLETION_RESPONSE_UNAVAILABLE');
+      }
+      if (rejection) return failure(422, rejection);
       identities().push({ provider: flow.provider, subject: flow.subject, user: { ...newAppleUser } });
       flow.consumed = true;
-      return issueLogin({ ...session({ ...newAppleUser }), registrationReceipt }, body.deviceName);
+      return issueLogin({ ...session({ ...newAppleUser }), registrationReceipt: receipt }, body.deviceName);
     }
 
     const { user } = identity;
@@ -169,6 +222,8 @@ export function createAuthDemo(state) {
   return {
     reset() {
       saved = null;
+      captchaChallenge = null;
+      captchaTicket = null;
       otps.clear();
       resetChallenges.clear();
       providerFlows.clear();
@@ -209,12 +264,14 @@ export function createAuthDemo(state) {
     },
     handles(path) {
       return signIn.handles(path) || recoverPath.test(path) || resetPaths.includes(path)
+        || [captchaRoot + '/challenge', captchaRoot + '/verify'].includes(path)
         || ['/start', '/status', '/link', '/complete'].some(suffix => path === providerRoot + suffix) || [
         '/auth/users/refresh', '/auth/users/logout',
         '/auth/users/register/otp/send', '/auth/users/register/otp/verify', '/auth/users/register'].includes(path);
     },
     handle(path, headers, body) {
       if (signIn.handles(path)) return signIn.handle(path, body);
+      if (path.startsWith(captchaRoot + '/')) return registrationCaptcha(path, body);
       if (resetPaths.includes(path)) return passwordReset(path, body);
       if (path.startsWith(providerRoot + '/')) return handleProvider(path, body, headers);
       if (path === '/auth/users/logout') {
@@ -232,6 +289,10 @@ export function createAuthDemo(state) {
           : issue(session(activeUser()));
       }
       if (path === '/auth/users/register/otp/send') {
+        if (state.registrationOtpState === 'captcha') {
+          if (!captchaTicket || body.captchaTicket !== captchaTicket) return failure(428, 'USER_CAPTCHA_REQUIRED');
+          captchaTicket = null;
+        }
         const challengeNo = 'REG-' + randomBytes(16).toString('hex');
         otps.set(challengeNo, { countryCode: body.countryCode, phone: body.phone,
           installationId: headers['x-nexgrid-installation-id'] ?? '' });
@@ -247,14 +308,16 @@ export function createAuthDemo(state) {
           return failure(409, 'USER_REGISTRATION_ACCOUNT_EXISTS');
         }
         if (path.endsWith('/otp/verify')) return success({ status: 'REGISTRATION_OTP_VERIFIED' });
-        otps.delete(body.challengeNo);
         if (!challenge.installationId || challenge.installationId !== (headers['x-nexgrid-installation-id'] ?? '')) {
           return failure(428, 'USER_CAPTCHA_REQUIRED');
         }
         if (state.registrationState === 'device-limit') return failure(409, 'USER_REGISTRATION_DEVICE_LIMIT');
+        const { rejection, receipt } = registrationAttribution(body.sponsorCode);
+        if (rejection) return failure(422, rejection);
+        otps.delete(body.challengeNo);
         return issueLogin({
           ...session({ ...existing, userId: 583920417, countryCode: body.countryCode, phone: body.phone, onboardingComplete: false }),
-          registrationReceipt,
+          registrationReceipt: receipt,
         }, body.deviceName);
       }
       const recovery = recoverPath.exec(path);

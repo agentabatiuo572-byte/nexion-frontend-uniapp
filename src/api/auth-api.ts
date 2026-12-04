@@ -164,6 +164,17 @@ function isSettledRegistrationConflict(error: unknown): boolean {
     && SETTLED_REGISTRATION_CONFLICTS.has(error.message);
 }
 
+export type RegistrationSponsorRejection = "required" | "invalid";
+
+export function registrationSponsorRejection(error: unknown): RegistrationSponsorRejection | null {
+  if (!(error instanceof ApiError)
+      || !((error.kind === "http" && error.status === 422) || (error.kind === "business" && error.code === 422))) return null;
+  if (error.message === "USER_REGISTRATION_SPONSOR_REQUIRED") return "required";
+  if (error.message === "USER_REGISTRATION_SPONSOR_NOT_FOUND"
+      || error.message === "USER_REGISTRATION_SPONSOR_INVALID") return "invalid";
+  return null;
+}
+
 /** A lost or ambiguous registration response must recover the original attempt. */
 export function isRegistrationOutcomeUnknown(error: unknown): boolean {
   const apiError = asApiError(error);
@@ -402,7 +413,13 @@ export function createAuthApi(
           throw new ApiError({ kind: "auth", message: "OAUTH_LOGIN_EXPIRED" });
         }
       }
-      if (!replay) {
+      const sponsorRejection = registrationSponsorRejection(cause);
+      if ((method === "OAUTH" && body?.flowId && sponsorRejection)
+          || (method === "REGISTRATION" && sponsorRejection === "required")) {
+        // This attempt was explicitly refused before an account or session was issued,
+        // including when the refusal is first observed on an original-request retry.
+        attempts.complete(attempt);
+      } else if (!replay) {
         // A CAPTCHA rejects issuance, but the provider identity/context still belongs
         // to this attempt. Preserve its frozen installation for the challenge retry.
         if (cause instanceof ApiError

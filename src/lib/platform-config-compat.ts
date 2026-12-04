@@ -66,6 +66,7 @@ export function completePlatformConfigSeed(seed: PlatformConfigSeed): PlatformCo
     RUNTIME_CAPTCHA_ALWAYS_SCENES_DEFAULT;
 
   return {
+    inviteCodeRequired: seed.inviteCodeRequired,
     featureFlags: { ...seed.featureFlags },
     publicStats: {
       ...publicStats,

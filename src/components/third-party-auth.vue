@@ -57,6 +57,7 @@ import AuthProviderGrid from "@/components/auth-provider-grid.vue";
 import ServerCaptchaSlider from "@/components/server-captcha-slider.vue";
 import { useT } from "@/i18n/use-t";
 import { apiClient, authApi, sessionVault } from "@/api/runtime";
+import { registrationSponsorRejection, type RegistrationSponsorRejection } from "@/api/auth-api";
 import { createOAuthProviderApi, type OAuthFlow, type ThirdPartyProvider } from "@/api/oauth-provider-api";
 import { completeSignIn } from "@/auth/complete-sign-in";
 import { stageRemoteRegistrationReceipt } from "@/auth/remote-registration-receipt";
@@ -74,8 +75,8 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { listenForNativeOAuthReturn, validOAuthBrowserReceipt, type OAuthBrowserReceipt } from "@/auth/oauth-browser-return";
 
 // beforeStart lets the host page veto a start (e.g. an invalid typed invite code) before the provider opens.
-// sponsorRejected hands the refused invite code, as sent, back to the host page that owns the invite field.
-const props = withDefaults(defineProps<{ intent?: "LOGIN" | "LINK"; sheet?: boolean; disabled?: boolean; returnTo?: string | null; sponsorCode?: string | null; beforeStart?: (() => Promise<boolean>) | null; sponsorRejected?: ((sent: string | null) => void) | null; unavailableReason?: string; reasonShownBy?: string }>(), {
+// sponsorRejected reports the registration refusal and the invite code used for the attempt.
+const props = withDefaults(defineProps<{ intent?: "LOGIN" | "LINK"; sheet?: boolean; disabled?: boolean; returnTo?: string | null; sponsorCode?: string | null; beforeStart?: (() => Promise<boolean>) | null; sponsorRejected?: ((reason: RegistrationSponsorRejection, sent: string | null) => void) | null; unavailableReason?: string; reasonShownBy?: string }>(), {
   intent: "LOGIN", disabled: false, returnTo: null, sponsorCode: null, beforeStart: null, sponsorRejected: null,
 });
 const t = useT();
@@ -247,10 +248,10 @@ function errorMessage(cause: unknown): string {
 // A refused invite code ends this flow: retrying would send the same code. The host
 // page reopens its invite field with the prompt; without a host handler it shows here.
 function sponsorRefused(cause: unknown): boolean {
-  if (!(cause instanceof ApiError)
-      || !["USER_REGISTRATION_SPONSOR_NOT_FOUND", "USER_REGISTRATION_SPONSOR_INVALID"].includes(cause.message)) return false;
+  const reason = registrationSponsorRejection(cause);
+  if (!reason) return false;
   cancel();
-  if (props.sponsorRejected) props.sponsorRejected(sentSponsorCode);
+  if (props.sponsorRejected) props.sponsorRejected(reason, sentSponsorCode);
   else toast.error(t.value.register.inviteInvalid);
   return true;
 }

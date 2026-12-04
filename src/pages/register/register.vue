@@ -64,7 +64,7 @@
               </view>
               <text class="rg-locked__tag">{{ t.register.inviteLockedTag }}</text>
             </view>
-            <input v-else id="rg-invite" class="rg-field" type="text" :cursor-spacing="keyboardSpacing.invite" :placeholder="inviteRequired ? t.register.invitePlaceholderRequired : t.register.invitePlaceholder" :aria-label="inviteRequired ? t.register.invitePlaceholderRequired : t.register.invitePlaceholder" :aria-required="inviteRequired || undefined" :value="invite" :disabled="verifying" :aria-invalid="inviteInvalid || inviteRequiredError" :aria-describedby="inviteInvalid || inviteRequiredError ? 'register-invite-error' : inviteRequired ? 'register-invite-hint' : undefined" confirm-type="done" @input="onInvite" @confirm="onCta" />
+            <input v-else id="rg-invite" class="rg-field" type="text" :cursor-spacing="keyboardSpacing.invite" :placeholder="inviteRequired ? t.register.invitePlaceholderRequired : t.register.invitePlaceholder" :aria-label="inviteRequired ? t.register.invitePlaceholderRequired : t.register.invitePlaceholder" :aria-required="inviteRequired || undefined" :value="invite" :disabled="verifying" :aria-invalid="inviteInvalid || inviteRequiredError" :aria-describedby="inviteInvalid || inviteRequiredError ? 'register-invite-error' : inviteRequired ? 'register-invite-hint' : undefined" :focus="inviteFocused" confirm-type="done" @blur="inviteFocused = false" @input="onInvite" @confirm="onCta" />
             <!-- One line under the field: an error takes the hint's place, never both. The hint shows only while the code is required and not locked from a link. -->
             <text v-if="inviteInvalid || inviteRequiredError" id="register-invite-error" class="rg-invite__err" role="alert">{{ inviteInvalid ? t.register.inviteInvalid : t.register.inviteRequired }}</text>
             <text v-else-if="inviteRequired && !lockedRef" id="register-invite-hint" class="rg-invite__hint">{{ t.register.inviteRequiredHint }}</text>
@@ -148,7 +148,7 @@
       <text id="rg-cta-reason" class="rg-cta-reason" :class="{ 'rg-cta-reason--off': !showCtaReason }" :aria-hidden="showCtaReason ? undefined : 'true'">{{ ctaDisabledReason }}</text>
 
       <!-- OAuth (step 1) -->
-      <ThirdPartyAuth v-if="remoteApiEnabled && step === 1" :disabled="busy || authApi.pendingLogin()" :sponsor-code="lockedRef || invite" :before-start="manualInviteAccepted" :sponsor-rejected="rejectSponsorCode" @busy="oauthBusy = $event" />
+      <ThirdPartyAuth v-if="remoteApiEnabled && step === 1" :disabled="oauthBlocked" :sponsor-code="lockedRef || invite" :before-start="manualInviteAccepted" :sponsor-rejected="onSponsorRejected" @busy="oauthBusy = $event" />
       <view v-if="step === 1 && !remoteApiEnabled" class="rg-oauth">
         <view class="rg-divider"><view class="rg-divider__line" /><text class="rg-divider__t">{{ t.register.orContinueWith }}</text><view class="rg-divider__line" /></view>
         <AuthProviderGrid :busy="busy" :development="apiRuntimeConfig.environment === 'dev'" @select="startOauth" />
@@ -199,7 +199,7 @@ import { useLocaleStore } from "@/store/locale";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { apiClient, apiRuntimeConfig, authApi, remoteApiEnabled } from "@/api/runtime";
 import { apiEnvironmentBadgeLabel } from "@/api/runtime-config";
-import type { OAuthProvider, RegistrationRequest } from "@/api/auth-api";
+import { registrationSponsorRejection, type OAuthProvider, type RegistrationRequest, type RegistrationSponsorRejection } from "@/api/auth-api";
 import { createPublicSponsorPreviewApi } from "@/api/public-sponsor-preview-api";
 import { registerMockAuthCredential } from "@/api/mock-auth-api";
 import { registerAndLogin, requiresOriginalRegistrationRecovery } from "@/auth/registration-auto-login";
@@ -267,10 +267,11 @@ const codeFocus = ref(true);
 const invite = ref("");
 // The server refused the typed or linked code; shown under the invite field until the user edits it.
 const inviteInvalid = ref(false);
-// logic: icr-app
-const inviteRequired = computed(() => false);
-// logic: icr-app
+const requiredOnArrival = ref(false);
+const requiredByServer = ref(false);
+const inviteRequired = computed(() => cfg.config.inviteCodeRequired || requiredOnArrival.value || requiredByServer.value);
 const inviteRequiredError = ref(false);
+const inviteFocused = ref(false);
 const checkingInvite = ref(false);
 const password = ref("");
 const confirmPwd = ref("");
@@ -301,6 +302,8 @@ const sponsorPreview = ref<SponsorPreview | null>(null);
 
 onLoad(async (options) => {
   const forwarded = new URLSearchParams(takeNavigationQuery("/pages/register/register"));
+  requiredOnArrival.value = (options?.inviteRequired ?? forwarded.get("inviteRequired")) === "1";
+  if (remoteApiEnabled) void cfg.refresh();
   const raw = options?.ref ?? forwarded.get("ref") ?? undefined;
   privacyHref.value = privacyPolicyHref("/pages/register/register", raw);
   if (remoteApiEnabled) {
@@ -331,6 +334,14 @@ onLoad(async (options) => {
     sponsorPreview.value = { displayName: mock.name, vRank: `V${mock.vRank}`, kind: "USER" };
   }
 });
+watch(() => cfg.configStatus, (status) => {
+  if (status === "ready" && cfg.inviteCodeRequiredConfigured && !cfg.config.inviteCodeRequired) {
+    requiredOnArrival.value = false;
+  }
+});
+watch(inviteRequired, (required) => {
+  if (!required) inviteRequiredError.value = false;
+});
 
 const phoneClean = computed(() => phone.value.replace(/\s+/g, ""));
 // 包 zm T5:主市场国别位数即时校验(不合法禁发送并就地提示);未列国别退回通用 6-15。
@@ -356,10 +367,13 @@ const pwdMatch = computed(() => password.value === confirmPwd.value && pwdOk.val
 const oauthBusy = ref(false);
 const formBusy = computed(() => verifying.value || completing.value || oauthBusy.value || checkingInvite.value);
 const busy = computed(() => formBusy.value || registrationInFlight.value);
+// beforeStart runs the invite check inside this same OAuth operation.
 // The CTA spins only for this page's own work; an open third-party panel still blocks it through busy.
 const ctaBusy = computed(() => busy.value && !oauthBusy.value);
 // The durable attempt is pending even while its original POST is in flight.
 const registrationResultPending = ref(false);
+const oauthBlocked = computed(() => verifying.value || completing.value || registrationInFlight.value
+  || (checkingInvite.value && !oauthBusy.value) || registrationResultPending.value);
 function syncRegistrationResult() {
   registrationResultPending.value = !busy.value && authApi.pendingLogin();
 }
@@ -370,7 +384,8 @@ const resendInText = computed(() => (t.value.register.resendIn || "{s}s").replac
 const waitingToResend = computed(() => step.value === 1 && !otpRequestId.value && resendLeft.value > 0);
 // Required, valid phone, no code typed or locked: the CTA stays greyed like the phone-not-ready state and its
 // reason line asks for the code.
-const ctaWaitsForInvite = computed(() => step.value === 1 && phoneOk.value && inviteRequired.value && !lockedRef.value && !invite.value.trim());
+const inviteMissing = computed(() => inviteRequired.value && !lockedRef.value && !invite.value.trim());
+const ctaWaitsForInvite = computed(() => step.value === 1 && phoneOk.value && inviteMissing.value);
 const ctaEnabled = computed(() => !registrationNeedsLogin.value && !registrationResultPending.value && !waitingToResend.value && !otpChallengeMissing.value
   && (step.value === 1 ? phoneOk.value && !ctaWaitsForInvite.value : step.value === 2 ? codeOk.value : pwdMatch.value));
 const ctaLabel = computed(() =>
@@ -523,7 +538,7 @@ function onPhone(e: Event) {
   error.value = null;
   registrationRisk.value = null;
 }
-function onInvite(e: Event) { invite.value = inputVal(e); inviteInvalid.value = false; error.value = null; registrationRisk.value = null; }
+function onInvite(e: Event) { invite.value = inputVal(e); inviteInvalid.value = false; inviteRequiredError.value = false; error.value = null; registrationRisk.value = null; }
 function onCode(value: string) {
   code.value = Array.from({ length: 6 }, (_, i) => value[i] ?? "");
   if (otpChallengeMissing.value || otpActionsBlocked.value) return;
@@ -556,6 +571,12 @@ function onCta() {
     return;
   }
   if (!ctaEnabled.value) {
+    if (ctaWaitsForInvite.value) {
+      showMissingInvite();
+      inviteFocused.value = false;
+      void nextTick(() => { inviteFocused.value = true; });
+      return;
+    }
     // The existing reason line counts down until a fresh send is possible.
     error.value = waitingToResend.value ? null : ctaDisabledReason.value;
     return;
@@ -573,11 +594,19 @@ async function goSendCode() {
   if (flowVersion !== otpFlowVersion || step.value !== 1 || !phoneOk.value) return;
   void requestCode();
 }
+function showMissingInvite() {
+  error.value = null;
+  inviteInvalid.value = false;
+  inviteRequiredError.value = true;
+  step.value = 1;
+}
+
 // A typed code is checked before an OTP is sent or a third-party sign-up starts,
 // because the server consumes the OTP before it rejects the code. A link code
 // was already previewed when it was locked. Only an explicit not-found/invalid
 // answer blocks; a failed check is no verdict, and registration still validates the code.
 async function manualInviteAccepted(): Promise<boolean> {
+  if (inviteMissing.value) { showMissingInvite(); return false; }
   const typed = invite.value;
   if (!remoteApiEnabled || lockedRef.value || !typed.trim()) return true;
   const sponsorCode = normalizeRegistrationSponsorCode(typed, true);
@@ -608,9 +637,16 @@ function rejectSponsorCode(sent: string | null) {
   }
   inviteInvalid.value = true;
 }
+function onSponsorRejected(reason: RegistrationSponsorRejection, sent: string | null) {
+  if (reason === "required") {
+    requiredByServer.value = true;
+    showMissingInvite();
+  } else rejectSponsorCode(sent);
+}
 // FEAT-AUTH01: 发码统一走闸门(冷却/24h 限频/滑块);倒计时以 server 返回值为准。
 async function requestCode(captchaTicket?: string) {
   if (verifying.value || otpActionsBlocked.value) return;
+  if (inviteMissing.value) { showMissingInvite(); return; }
   devBackendDown.value = false;
   if (step.value === 1 && refreshResend() > 0) {
     if (!otpRequestId.value) return;
@@ -708,26 +744,34 @@ function registrationErrorText(cause: unknown): string {
 }
 
 function recoverRejectedRegistration(cause: unknown, sentSponsorCode: string | null): boolean {
-  if (!(cause instanceof ApiError) || cause.kind !== "http") return false;
+  const required = registrationSponsorRejection(cause) === "required";
+  if (!(cause instanceof ApiError) || (cause.kind !== "http" && !required)) return false;
   const invalidOtp = cause.status === 422 && cause.message === "USER_REGISTRATION_OTP_INVALID";
   const signupLimited = cause.status === 409
     && ["USER_REGISTRATION_K1_IP_LIMIT", "USER_REGISTRATION_DEVICE_LIMIT"].includes(cause.message);
   const sponsorRejected = cause.message === "USER_REGISTRATION_SPONSOR_NOT_FOUND" || cause.message === "USER_REGISTRATION_SPONSOR_INVALID";
-  if (!invalidOtp && !signupLimited && !sponsorRejected) return false;
-  // These refusals leave no new account; the challenge cannot be reused.
-  // A user-requested resend must still pass the normal CAPTCHA and rate limits.
-  invalidateOtpFlow();
-  clearOtpChallenge();
-  code.value = ["", "", "", "", "", ""];
-  focusCode();
-  refreshResend();
+  if (!invalidOtp && !signupLimited && !sponsorRejected && !required) return false;
+  resetRejectedRegistrationOtp();
   step.value = invalidOtp ? 2 : 1;
+  if (required) {
+    onSponsorRejected("required", sentSponsorCode);
+    return true;
+  }
   if (sponsorRejected) {
     rejectSponsorCode(sentSponsorCode);
     return true;
   }
   error.value = invalidOtp ? null : t.value.register.errorSignupLimited;
   return true;
+}
+
+function resetRejectedRegistrationOtp() {
+  // The flow asks for a fresh challenge after a registration refusal.
+  invalidateOtpFlow();
+  clearOtpChallenge();
+  code.value = ["", "", "", "", "", ""];
+  focusCode();
+  refreshResend();
 }
 
 async function verifyCode() {
@@ -1113,7 +1157,20 @@ function goLogin() {
   const query = sponsorCode ? `?ref=${encodeURIComponent(sponsorCode)}` : "";
   navReset({ url: `/pages/login/login${query}`, fail: () => {} });
 }
-function recoverOriginalLogin() { if (!completing.value) navTo("/pages/login/login"); }
+function recoverOriginalLogin() {
+  if (completing.value) return;
+  // Return a confirmed refusal to this form so its inputs stay in memory.
+  uni.navigateTo({
+    url: "/pages/login/login?registrationRecovery=1",
+    events: {
+      registrationInviteRequired: () => {
+        if (step.value === 3) resetRejectedRegistrationOtp();
+        onSponsorRejected("required", null);
+      },
+    },
+    fail: () => { void navTo("/pages/login/login"); },
+  });
+}
 function goTerms() { navTo("/pages/onboarding/terms"); }
 const privacyHref = ref(privacyPolicyHref("/pages/register/register"));
 function goPrivacy() { navTo(privacyHref.value); }

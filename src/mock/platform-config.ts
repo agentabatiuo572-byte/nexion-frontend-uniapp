@@ -6,6 +6,7 @@ import { GPU_TIERS } from "@/lib/gpu-tiers";
 // domain's existing source (E/K/H3). The client treats the response as read-only;
 // this repo currently has no admin-to-client transport.
 export const DEFAULT_PLATFORM_CONFIG: PlatformConfigSeed = {
+  inviteCodeRequired: false,
   featureFlags: {
     // DR-1: 电脑算力默认 OFF。
     computeShareEnabled: false,

@@ -22,7 +22,7 @@ import { supportDemo } from './prototype-demo-support.mjs';
 import { stakingDemo } from './prototype-demo-staking.mjs';
 import { demoEarningBillRefs, demoEarningCredits, demoNotificationPage, demoNotifications, demoReceiptTodayByDevice, demoWithEarningReceiptTasks } from './prototype-demo-notifications.mjs';
 import { accountDemo, accountDeletionWallet } from './prototype-demo-account.mjs';
-import { oauthProviderOptions, savedAttemptOptions } from './prototype-demo-auth.mjs';
+import { demoRegistrationSponsor, oauthProviderOptions, savedAttemptOptions } from './prototype-demo-auth.mjs';
 import { bankDemo } from './prototype-demo-bank.mjs';
 import { contentOptions, demoHasLongBillRefs } from './prototype-demo-long-content.mjs';
 import { riskDemo } from './prototype-demo-risk.mjs';
@@ -123,6 +123,8 @@ const demoMilestoneClaimed=(state,id)=>id===1&&demoHasOpeningMilestone(state)||s
 export const demoDefaults = {contentState:'normal',interfaceLanguagesState:'all',accountDeletionState:'follow',checkoutState:'ordinary',trialQuoteState:'default',powerUpState:'default',paymentState:'delivered',topupState:'form',bankTopupReadbackState:'confirming',orderTopupState:'off',withdrawNetworksState:'bep20-erc20',depositFeeState:'zero',withdrawReviewState:'default',withdrawQuoteState:'normal',payoutAddressReadState:'normal',withdrawRecoveryState:'off',trialState:'follow',trialNameState:'default',trialReadState:'normal',realtimeState:'online',messageSendState:'normal',messageState:'normal',notificationPageState:'normal',notificationClearState:'normal',supportReadbackState:'missing',machineImageState:'normal',catalogState:'available',quotaState:'unconfigured',taskState:'account',eventState:'mixed',wheelState:'closed',raffleState:'normal',pairingState:'pending',benefitState:'available',voucherScopeState:'all',weekEndState:'normal',dataState:'normal',trustSectionsState:'all',stakingState:'delisted',bankState:'pending',bankLimitsState:'normal',bankAvailabilityState:'normal',billRefsState:'normal',riskState:'accepted',streakState:'normal',ambassadorState:'none',ambassadorIoState:'normal',ambassadorRank:'follow',promotionEligibility:'eligible',promotionBuyer:'returning',repurchaseState:'follow',promotionTiming:'live',promotionRewardType:'reward',promotionRewardState:'CANCELLED',sessionState:'signed-in',savedAttemptState:'none',jobsBaseState:'published',homeDisplayState:'growth',globeShareState:'nodes',highestRank:false,checkedIn:false,offers:true,messages:true,promotions:true,completed:[],read:false,deviceTaskSampleState:'default',slotReplacementState:'none',...rankPresetDefaults};
 Object.assign(demoDefaults,{
   oauthProviderScenario:'normal',
+  inviteCodeRequiredState:'legacy',
+  registrationOtpState:'normal',
   trialPurchaseListState:'only-trial',trialPurchaseOptionTarget:'rack-p1',trialPurchaseOptionState:'normal',
   trialPurchaseReadState:'normal',trialPurchasePriceState:'normal',trialOriginalPurchaseState:'none',trialPurchaseWindow:'follow',
   trialDefaultDiscountState:'initial',trialDeviceDiscountState:'initial',
@@ -132,6 +134,8 @@ Object.assign(demoDefaults,{
 export const demoOptions = {
   savedAttemptState: savedAttemptOptions,
   oauthProviderScenario: oauthProviderOptions,
+  inviteCodeRequiredState: [['legacy','字段未交付'], ['off','邀请码选填'], ['on','邀请码必填'], ['stale','配置选填 · 建号要求邀请码']],
+  registrationOtpState: [['normal','正常发码'], ['captcha','首次发码需滑块']],
   accountDeletionState:[['follow','跟随原场景'],['usdt','注销·USDT 余额'],['nex','注销·UVT 余额'],['locked','注销·锁定金额'],['withdrawal','注销·提现处理中'],['clear','注销·零余额无历史'],['history','注销·有历史（CONFIRMED 提现／CREDITED 充值，完成注销目前被 BUG-409 拦下）'],['blocked-funds','注销受阻·资金或订单未结清'],['blocked-unavailable','注销受阻·当时无法核实财务状态'],['blocked-unknown','注销受阻·未知原因'],['blocked-operator','注销受阻·运营拒绝'],['read-error','注销·余额读取失败'],['withdrawal-error','注销·提现读取失败']],
   checkoutState:[['ordinary','普通结算'],['replace','容量已满·需选择替换']],
   // B157: trial conversion, trade-in and keep-old-device purchases send USDT through a wallet top-up (policy purchaseUsdtRoutes).
@@ -1135,7 +1139,14 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     // Verified aggregates feed the trust centre's platform figures; the empty fixture has none.
     const aggregate=(value,kind)=>({value,definition:'Preview figure',kind});
     config.publicStats.verified=empty?null:{activeAccounts:aggregate(8642,'COUNT'),registeredAccounts:aggregate(12480,'COUNT'),installedDevices:aggregate(3315,'COUNT'),onlineDevices:aggregate(2968,'COUNT'),completedPayoutUsdt:aggregate(1284650.5,'SUM'),capturedAt:new Date(demoStartedAt).toISOString()};
-    return withDemoShareChannels(config,state);
+    const platform=withDemoShareChannels(config,state);
+    if(state.inviteCodeRequiredState==='legacy')return platform;
+    platform.inviteCodeRequired=state.inviteCodeRequiredState==='on';
+    if(url.searchParams.get('snapshot')!=='true')return platform;
+    const version=`preview-invite-${state.inviteCodeRequiredState}-${state.interfaceLanguagesState}`;
+    if(url.searchParams.get('knownVersion')===version)return {version,unchanged:true,platform:null,referralRewards:null};
+    return {version,unchanged:false,platform,referralRewards:{...base('/api/config/referral-rewards'),
+      welcomeGift:{lockMode:'risk_bucket',usdtAmount:5,nexAmount:20}}};
   }
   // Every new account gets the newcomer gift, so the register subtitle shows it even without a code.
   if(pathname==='/api/config/referral-rewards')return {...base(),welcomeGift:{lockMode:'risk_bucket',usdtAmount:5,nexAmount:20}};
@@ -1144,8 +1155,9 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   if(referralPreview){
     const code=decodeURIComponent(referralPreview[1]);
     const gift={status:'PENDING_REVIEW',usdtAmount:5,nexAmount:20};
-    if(code==='NX8K2M4Q')return {code,kind:'USER',sourceEnvironment:'PRODUCTION',sponsor:{displayName:'M•••',vRank:'V3'},gift};
-    if(code==='CS7K4MPQ')return {code,kind:'ADVISOR',sourceEnvironment:'PRODUCTION',sponsor:{displayName:'L•••',vRank:null},gift};
+    const sponsor=demoRegistrationSponsor(code);
+    if(sponsor)return {code,kind:sponsor.kind,sourceEnvironment:'PRODUCTION',
+      sponsor:{displayName:sponsor.displayName,vRank:sponsor.vRank},gift};
     const error=new Error('REFERRAL_PREVIEW_NOT_FOUND');error.status=404;throw error;
   }
   const learning=learningDemo(url,state,request);if(learning!==undefined)return learning;

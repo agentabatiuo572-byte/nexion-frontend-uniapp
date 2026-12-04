@@ -18,6 +18,8 @@ import { parseGlobeDisplay } from "@/lib/globe-simulation";
 import { uiLocale, type UiLocale } from "@/i18n";
 
 export interface PlatformComputeConfigSnapshot {
+  inviteCodeRequired: boolean;
+  inviteCodeRequiredConfigured: boolean;
   featureFlags: {
     computeShareEnabled: boolean;
     homeNewcomerTasksEnabled: boolean;
@@ -486,6 +488,8 @@ export function parsePlatformComputeConfig(value: unknown, mode: ApiEnvironment 
   const sources = Array.isArray(compute.sources) ? compute.sources.map(nonEmptyString) : invalid();
 
   return {
+    inviteCodeRequired: root.inviteCodeRequired === true,
+    inviteCodeRequiredConfigured: typeof root.inviteCodeRequired === "boolean",
     featureFlags: { ...experience.featureFlags, computeShareEnabled: false },
     publicStats: publicStatsProjection.config,
     networkPulse: publicStatsProjection.networkPulse,

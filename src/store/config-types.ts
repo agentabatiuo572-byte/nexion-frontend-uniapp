@@ -280,6 +280,7 @@ export interface PlatformVerifiedStats {
 }
 
 export interface PlatformConfig {
+  inviteCodeRequired: boolean;
   featureFlags: FeatureFlags;
   publicStats: PublicStatsConfig;
   /** H9 home display snapshot; separate from measured aggregates and ranking. */

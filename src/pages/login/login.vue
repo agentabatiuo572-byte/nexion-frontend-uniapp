@@ -126,7 +126,7 @@
         <text class="lg-switch__t">{{ mode === 'password' ? t.login.useCodeInstead : t.login.usePasswordInstead }}</text>
       </view>
 
-      <ThirdPartyAuth v-if="!loginRecoveryPending && remoteApiEnabled && step === 1 && mode !== 'reset'" :disabled="loading || loginRecoveryPending" :return-to="returnParam" :sponsor-code="refOnLogin" @busy="onOauthBusy" />
+      <ThirdPartyAuth v-if="!loginRecoveryPending && remoteApiEnabled && step === 1 && mode !== 'reset'" :disabled="localLoading || loginRecoveryPending" :return-to="returnParam" :sponsor-code="refOnLogin" :sponsor-rejected="onSponsorRejected" @busy="onOauthBusy" />
       <!-- OAuth (step 1, not reset) -->
       <view v-if="!loginRecoveryPending && step === 1 && mode !== 'reset' && !remoteApiEnabled" class="lg-oauth">
         <view class="lg-divider"><view class="lg-divider__line" /><text class="lg-divider__t">{{ t.login.orContinueWith }}</text><view class="lg-divider__line" /></view>
@@ -157,7 +157,8 @@ import ServerCaptchaSlider from "@/components/server-captcha-slider.vue";
 // #endif
 import { sessionEndReason } from "@/auth/session-end";
 import { navReset, takeNavigationQuery } from "@/lib/route";
-import { ref, computed, nextTick, watch, onUnmounted } from "vue";
+import { ref, computed, getCurrentInstance, nextTick, watch, onUnmounted } from "vue";
+import { registrationSponsorRejection, type RegistrationSponsorRejection } from "@/api/auth-api";
 import { onLoad, onUnload } from "@dcloudio/uni-app";
 import StandalonePageShell from "@/components/device/standalone-page-shell.vue";
 import BrandLockup from "@/components/brand-lockup.vue";
@@ -242,6 +243,8 @@ const loginRecoveryPending = ref(false);
 const loginResultUnknown = ref(false);
 const replayAvailable = ref(false);
 const retryContext = ref<ReturnType<typeof authApi.pendingLoginContext>>(null);
+const pageInstance = getCurrentInstance()?.proxy as { getOpenerEventChannel?: () => UniApp.EventChannel } | null;
+let registrationRecoveryChannel: UniApp.EventChannel | undefined;
 const retryPassword = ref("");
 const retryCode = ref("");
 const retryNeedsPassword = computed(() => ["PASSWORD", "TWO_FACTOR", "REGISTRATION"].includes(retryContext.value?.authMethod ?? ""));
@@ -310,6 +313,15 @@ async function retryOriginalLogin(captchaTicket?: string) {
       registrationReceipt: result.registrationReceipt, originalAuthMethod });
   } catch (cause) { if (mounted && flowVersion === otpFlowVersion) {
     syncLoginRecovery();
+    const sponsorRejection = registrationSponsorRejection(cause);
+    if (!authApi.pendingLogin() && sponsorRejection
+        && (originalAuthMethod === "OAUTH" || (originalAuthMethod === "REGISTRATION" && sponsorRejection === "required"))) {
+      if (registrationRecoveryChannel && sponsorRejection === "required") {
+        registrationRecoveryChannel.emit("registrationInviteRequired");
+        uni.navigateBack({ fail: () => onSponsorRejected(sponsorRejection) });
+      } else onSponsorRejected(sponsorRejection);
+      return;
+    }
     if (cause instanceof ApiError && cause.message === "USER_CAPTCHA_REQUIRED") { captchaPurpose.value = "replay"; showCaptcha.value = true; }
     else error.value = loginReceiptError(cause);
   } }
@@ -363,6 +375,9 @@ onLoad((options) => {
   syncLoginRecovery();
   const o = (options || {}) as Record<string, string>;
   const forwarded = new URLSearchParams(takeNavigationQuery("/pages/login/login"));
+  if (o.registrationRecovery === "1" && getCurrentPages().length > 1) {
+    registrationRecoveryChannel = pageInstance?.getOpenerEventChannel?.();
+  }
   if (forwarded.get("return") || o.return) returnParam.value = forwarded.get("return") || o.return;
   serverSessionReloadNotice.value = o.notice === "server-session-reload";
   // #ifdef H5
@@ -1120,9 +1135,20 @@ function close() {
 // Alone on the stack (sign-in redirects here), the system back does what the top bar's back or close does (02 §2.7.3).
 useHeaderSystemBack(() => !loginRecoveryPending.value && (step.value > 1 || mode.value === "reset") ? back : close);
 function goRegister() {
+  openRegistration(refOnLogin.value);
+}
+function onSponsorRejected(reason: RegistrationSponsorRejection) {
+  const required = reason === "required";
+  toast.error(required ? t.value.login.oauthInviteRequired : t.value.register.inviteInvalid);
+  openRegistration(required ? refOnLogin.value : null, required);
+}
+function openRegistration(sponsor: string | null, inviteRequired = false) {
   invalidateOtpFlow();
-  const query = refOnLogin.value ? `?ref=${encodeURIComponent(refOnLogin.value)}` : "";
-  navReset({ url: `/pages/register/register${query}`, fail: () => {} });
+  const query = new URLSearchParams();
+  if (sponsor) query.set("ref", sponsor);
+  if (inviteRequired) query.set("inviteRequired", "1");
+  const search = query.toString();
+  navReset({ url: `/pages/register/register${search ? `?${search}` : ""}`, fail: () => {} });
 }
 
 function cleanup() {
