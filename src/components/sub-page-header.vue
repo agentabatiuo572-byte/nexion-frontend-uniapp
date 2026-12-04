@@ -10,7 +10,7 @@
   bright under the controls.
 -->
 <template>
-  <view v-bind="$attrs" class="spv" :class="{ 'spv--plain': plain, 'spv--design': design, 'spv--solid': solid }" :style="{ top: (statusBarHeight + pendingBarInset) + 'px', minHeight: rowH + 'px', ...(pullHold?.pull.value ? { transform: `translateY(${-pullHold.pull.value.y}px)`, transition: pullHold.pull.value.transition } : {}) }">
+  <view class="spv" :class="{ 'spv--plain': plain, 'spv--design': design, 'spv--solid': solid }" :style="{ top: (statusBarHeight + pendingBarInset) + 'px', minHeight: rowH + 'px', ...(reminderGap !== null ? { marginBottom: reminderGap + 'px' } : {}), ...(pullHold?.pull.value ? { transform: `translateY(${-pullHold.pull.value.y}px)`, transition: pullHold.pull.value.transition } : {}) }">
     <view v-if="noBack" class="spv-side" aria-hidden="true" />
     <view
       v-else
@@ -58,8 +58,6 @@
       </view>
     </view>
   </view>
-  <!-- 客服强提醒悬浮条在这一行下沿 +8(chassis 放置),行下让出同一个 72,内容随之下移(04 §4.5)。 -->
-  <view v-if="reminderBarInset > 0" class="spv-reminder-gap" :style="{ height: reminderBarInset + 'px' }" aria-hidden="true" />
 </template>
 
 <script setup lang="ts">
@@ -78,11 +76,13 @@ const props = defineProps<{ back: string; title?: string; subtitle?: string; bac
 // 待支付浮动条在场时 chassis 让内容整体下让一带,并把同一个值 provide 下来:sticky 行钉在带的下沿,
 // 不与浮动条重叠(chassis 外渲染 / 无条时为 0)。
 const pendingBarInset = inject(PENDING_BAR_INSET_KEY, ref(0));
-// Two roots (the row and the reminder gap): page classes and attributes stay on the row.
-defineOptions({ inheritAttrs: false });
 const reminderBarInset = inject(REMINDER_BAR_INSET_KEY, ref(0));
 // The chassis places the strong-reminder bar 8 below this row, so it needs the row's real height.
 const subPageHeaderHeight = inject(SUB_PAGE_HEADER_HEIGHT_KEY, null);
+// The bar's 72 (04 §4.5) extends this row's own bottom margin, which pages set themselves; the row stays the only root, so
+// page classes and scoped rules keep reaching it.
+const baseMarginBottom = ref<number | null>(null);
+const reminderGap = computed(() => (reminderBarInset.value > 0 && baseMarginBottom.value !== null ? baseMarginBottom.value + reminderBarInset.value : null));
 
 const drawer = useMessageDrawer();
 const t = useT();
@@ -93,6 +93,8 @@ const rowH = computed(() => 56);
 // measured: pages change the margin, and a long title can wrap the row to two lines.
 const pullHold = inject(PULL_HEADER_HOLD_KEY, null);
 const instance = getCurrentInstance();
+// One-line height until measured, so a page opened under the bar places it on the first frame.
+if (subPageHeaderHeight) subPageHeaderHeight.value = rowH.value;
 function measureRow() {
   if (!pullHold || !instance) return;
   uni.createSelectorQuery().in(instance.proxy).select(".spv").fields({ size: true, computedStyle: ["marginBottom"] }, (box) => {
@@ -103,9 +105,11 @@ function measureRow() {
 onUnmounted(() => { if (pullHold) pullHold.headerHeight.value = 0; });
 function measureHeight() {
   if (!subPageHeaderHeight || !instance) return;
-  uni.createSelectorQuery().in(instance.proxy).select(".spv").boundingClientRect((box) => {
-    const row = box as { height?: number } | null;
+  const measuringBase = reminderGap.value === null;
+  uni.createSelectorQuery().in(instance.proxy).select(".spv").fields({ size: true, computedStyle: ["marginBottom"] }, (box) => {
+    const row = box as { height?: number; marginBottom?: string } | null;
     if (row?.height) subPageHeaderHeight.value = row.height;
+    if (measuringBase) baseMarginBottom.value = parseFloat(row?.marginBottom ?? "") || 0;
   }).exec();
 }
 onMounted(() => { void nextTick(measureHeight); });
@@ -145,7 +149,7 @@ onUnmounted(() => {
   }
 });
 const displayTitle = computed(() => props.title ?? resolveHeaderTitleText(currentRoute.value, t.value.headerTitles));
-watch(() => [displayTitle.value, props.subtitle, pullHold?.measureRequest.value], () => { void nextTick(measureRow); }, { immediate: true });
+watch(() => [displayTitle.value, props.subtitle, pullHold?.measureRequest.value, reminderGap.value], () => { void nextTick(measureRow); }, { immediate: true });
 watch(() => [displayTitle.value, props.subtitle], () => { void nextTick(measureHeight); });
 const statusBarHeight = computed(() => {
   try { return uni.getSystemInfoSync().statusBarHeight || h5DevicePreviewStatusBarHeight(); } catch { return h5DevicePreviewStatusBarHeight(); }
@@ -281,11 +285,5 @@ import LiquidGlass from "@/components/liquid-glass.vue";
 .spv--design .spv-glass { width:44px;height:44px;border-radius:50%; }
 .spv--design .spv-glass svg, .spv--design .spv-glass .nx-native-svg { width:20px;height:20px; }
 .spv-title:lang(zh) { letter-spacing: 0; }
-/* While the content tweens into or out of the reminder gap (app-chassis), this row holds still. */
-:global(.nx-chassis--reminder-in) .spv { animation: spv-reminder-hold-in 240ms cubic-bezier(.32, .72, 0, 1) 120ms backwards; }
-:global(.nx-chassis--reminder-out) .spv { animation: spv-reminder-hold-out 240ms cubic-bezier(.32, .72, 0, 1) backwards; }
-@keyframes spv-reminder-hold-in { from { transform: translateY(72px); } to { transform: translateY(0); } }
-@keyframes spv-reminder-hold-out { from { transform: translateY(-72px); } to { transform: translateY(0); } }
-@media (prefers-reduced-motion: reduce) { :global(.nx-chassis--reminder-in) .spv, :global(.nx-chassis--reminder-out) .spv { animation: none; } }
 .spv--design .spv-action { min-width:72px;padding:0 4px;font-size:14px; }
 </style>

@@ -555,8 +555,8 @@ provide(PENDING_BAR_INSET_KEY, pendingBarInset);
 // 条在本页导航行下沿 +8:Tab 页 / useSetPageHeader 子页是 chassis 头(contentTop),用 SubPageHeader 的子页是内容里那一行
 // (它把实测行高写进 subPageHeaderHeight)。有条时内容让出 72(8+56+8),无条 0,只在这里算一次:
 //   · 没有页内操作栏:72 进内容上缘、页面顶部固定区和下拉指示(topInset / pullInset);
-//   · 有 SubPageHeader:那一行仍钉在状态栏下(sticky top 只吃待支付条),72 由它自己行下的占位让出,
-//     下拉指示照样加 72(renderjs 再加该行实测高),落在条与内容之间。
+//   · 有 SubPageHeader:那一行仍钉在状态栏下(sticky top 只吃待支付条),72 加在它自己的下边距上;
+//     下拉指示由 renderjs 加该行实测高(含这段边距),落在条与内容之间。
 const strongReminder = useStrongReminder();
 const REMINDER_BAR_INSET = 72;
 const reminderBarVisible = computed(() => showBusinessOverlays.value && strongReminder.surface === "bar" && strongReminder.reminder !== null);
@@ -565,10 +565,10 @@ provide(REMINDER_BAR_INSET_KEY, reminderBarInset);
 const subPageHeaderHeight = ref(0);
 provide(SUB_PAGE_HEADER_HEIGHT_KEY, subPageHeaderHeight);
 const topInset = computed(() => pendingBarInset.value + (subPageHeaderHeight.value > 0 ? 0 : reminderBarInset.value));
-const pullInset = computed(() => contentTop.value + pendingBarInset.value + reminderBarInset.value);
+const pullInset = computed(() => contentTop.value + topInset.value);
 const reminderBarTop = computed(() => contentTop.value + pendingBarInset.value + subPageHeaderHeight.value + 8);
 // 弹窗收起成条 / 条撤下时,可见页的内容用位移补间让出或收回 72(只动 transform,结束后不留 transform,P-041);
-// 不可见页直接让位。SubPageHeader 那一行用反向补间留在原位(sub-page-header.vue)。
+// 不可见页直接让位。SubPageHeader 那一行用反向补间留在原位(见样式里的 :deep(.spv))。
 const reminderShift = ref<"in" | "out" | null>(null);
 let reminderShiftTimer: ReturnType<typeof setTimeout> | undefined;
 watch(() => [reminderBarVisible.value, strongReminder.surface] as const, ([shown], [wasShown, previousSurface]) => {
@@ -1005,11 +1005,25 @@ export default chassisView;
   z-index: 30;
   /* transparent wrapper — the pill's own backdrop blurs content behind it */
 }
-.nx-chassis--reminder-in .nx-page-enter { animation: nx-reminder-push 240ms cubic-bezier(.32, .72, 0, 1) 120ms backwards; }
-.nx-chassis--reminder-out .nx-page-enter { animation: nx-reminder-pull 240ms cubic-bezier(.32, .72, 0, 1) backwards; }
+/* The reminder tween joins the entrance in one list: nx-page-in keeps its finished state while the list changes, so it
+   never replays when the class comes and goes. The SubPageHeader row counter-moves so it stays put. */
+.nx-chassis--reminder-in .nx-page-enter { animation: nx-page-in 0.36s cubic-bezier(0.16, 1, 0.3, 1) backwards, nx-reminder-push 240ms cubic-bezier(.32, .72, 0, 1) 120ms backwards; }
+.nx-chassis--reminder-out .nx-page-enter { animation: nx-page-in 0.36s cubic-bezier(0.16, 1, 0.3, 1) backwards, nx-reminder-pull 240ms cubic-bezier(.32, .72, 0, 1) backwards; }
+/* #ifdef APP-PLUS */
+.nx-chassis--reminder-in .nx-page-enter--tab { animation: nx-reminder-push 240ms cubic-bezier(.32, .72, 0, 1) 120ms backwards; }
+.nx-chassis--reminder-out .nx-page-enter--tab { animation: nx-reminder-pull 240ms cubic-bezier(.32, .72, 0, 1) backwards; }
+/* #endif */
+.nx-chassis--reminder-in :deep(.spv) { animation: nx-reminder-pull 240ms cubic-bezier(.32, .72, 0, 1) 120ms backwards; }
+.nx-chassis--reminder-out :deep(.spv) { animation: nx-reminder-push 240ms cubic-bezier(.32, .72, 0, 1) backwards; }
 @keyframes nx-reminder-push { from { transform: translateY(-72px); } to { transform: translateY(0); } }
 @keyframes nx-reminder-pull { from { transform: translateY(72px); } to { transform: translateY(0); } }
-@media (prefers-reduced-motion: reduce) { .nx-chassis--reminder-in .nx-page-enter, .nx-chassis--reminder-out .nx-page-enter { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .nx-chassis--reminder-in .nx-page-enter, .nx-chassis--reminder-out .nx-page-enter { animation: nx-page-in 0.36s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  /* #ifdef APP-PLUS */
+  .nx-chassis--reminder-in .nx-page-enter--tab, .nx-chassis--reminder-out .nx-page-enter--tab { animation: none; }
+  /* #endif */
+  .nx-chassis--reminder-in :deep(.spv), .nx-chassis--reminder-out :deep(.spv) { animation: none; }
+}
 .nx-update-notice { display: flex; align-items: center; gap: 10px; margin: 8px 16px 12px; padding: 12px 14px; border-radius: 16px; background: var(--v5-surface-2); color: var(--v5-ink); box-shadow: var(--nx-glass-edge); }
 .nx-update-notice > view { flex: 1; font-weight: 600; }
 .nx-update-version { font-size: 12px; color: var(--v5-ink-3); }
