@@ -117,7 +117,7 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import ToastHost from "@/components/toast-host.vue";
 import { displayNickname } from "@/lib/brand-copy";
-import { formatWalletBillDecimal } from "@/lib/wallet-bill-display";
+import { formatWalletBillAmount } from "@/lib/wallet-bill-display";
 import { privacyPolicyHref } from "@/lib/privacy-return";
 import { navReset, navTo, takeNavigationQuery } from "@/lib/route";
 import { computed, onUnmounted, ref } from "vue";
@@ -256,13 +256,11 @@ const friendShown = computed(() => whoShown.value && remotePreview.value?.kind =
 const ticketGift = computed(() => giftShown.value && !authed.value);
 // Codes longer than the approved 8-character sample do not fit beside the name at 360, so they move to their own row.
 const codeOwnRow = computed(() => codeUpper.value.length > 10);
-// Gift figures use full precision: whole numbers have no decimal point, others keep their real places (5, 1.5).
 const giftParts = computed(() => {
   const parts: { key: string; value: string; unit: string; label: string }[] = [];
   if (!giftShown.value) return parts;
-  // The bills' writing: full precision, the shared separators, and USDT named rather than shown as dollars (06 §6.2).
-  const usdt = formatWalletBillDecimal(undefined, giftUsdt.value, "USDT", dateLocale(), true);
-  const nex = formatWalletBillDecimal(undefined, giftNex.value, "UVT", dateLocale(), true);
+  const usdt = formatWalletBillAmount(undefined, giftUsdt.value, "USDT", dateLocale());
+  const nex = formatWalletBillAmount(undefined, giftNex.value, "UVT", dateLocale());
   if (giftUsdt.value > 0) parts.push({ key: "usdt", value: usdt, unit: "USDT", label: usdt + "\u00A0USDT" });
   if (giftNex.value > 0) parts.push({ key: "uvt", value: nex, unit: "UVT", label: nex + "\u00A0UVT" });
   return parts;

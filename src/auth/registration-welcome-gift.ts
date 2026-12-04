@@ -1,10 +1,12 @@
 import { readonly, shallowRef, watch } from "vue";
 import type { RegistrationReceipt } from "@/api/contracts";
+import { ApiError } from "@/api/errors";
 import type { WelcomeGiftStatus } from "@/api/referral-reward-api";
 import { referralRewardApi, sessionVault } from "@/api/runtime";
 import { parseServerTimestamp } from "@/api/server-time";
-import { appReadForeground } from "@/lib/foreground-read";
+import { appReadForeground, documentReadVisible } from "@/lib/foreground-read";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
+import { READ_RECOVERY_DELAYS_MS } from "@/lib/remote-read-failure";
 import { toast, useUI } from "@/store/ui";
 
 type GiftAmounts = { usdtAmount: number; nexAmount: number };
@@ -54,26 +56,45 @@ export function scheduleWelcomeGiftExpiry(
 
 export function readRegistrationWelcomeGift(
   accountId: string,
-  onChange: (gift: RegistrationWelcomeGift) => void,
-  retryDelayMs = 3_000,
+  onRead: (gift: RegistrationWelcomeGift | null) => void,
+  waitingReadDelayMs = 3_000,
 ): () => void {
   const account = remoteAccountScope.snapshot();
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let retries = 0;
   const isCurrent = () => {
     const session = sessionVault.read();
-    return !stopped && appReadForeground.value && remoteAccountScope.isCurrent(account)
+    return !stopped && appReadForeground.value && documentReadVisible.value && remoteAccountScope.isCurrent(account)
       && !!session && accountId === `user:${session.user.userId}`;
   };
   async function read(initial: boolean) {
     if (!isCurrent()) return;
-    const gift = await referralRewardApi.welcomeGift(controller?.signal);
-    if (!isCurrent() || !gift) return;
+    let gift: WelcomeGiftStatus | null;
+    try {
+      gift = await referralRewardApi.welcomeGift(controller?.signal);
+    } catch (error) {
+      if (!isCurrent() || !initial) return;
+      if (error instanceof ApiError && error.retryable) {
+        const delay = READ_RECOVERY_DELAYS_MS[retries++];
+        if (delay !== undefined) {
+          timer = setTimeout(() => { void read(true); }, Math.max(delay, error.retryAfterMs ?? 0));
+        }
+      } else {
+        onRead(null);
+      }
+      return;
+    }
+    if (!isCurrent()) return;
+    if (!gift) {
+      if (initial) onRead(null);
+      return;
+    }
     const presentation = presentWelcomeGift(gift);
-    onChange(presentation);
+    onRead(presentation);
     if (initial && gift.status === "WAITING" && presentation.kind === "confirm") {
-      timer = setTimeout(() => { void read(false); }, retryDelayMs);
+      timer = setTimeout(() => { void read(false); }, waitingReadDelayMs);
     }
   }
   void read(true);
@@ -107,6 +128,7 @@ export function showNativeRegistrationSuccess(
   nativeNotice.value = { toastId, gift: initialGift };
   let stopExpiry: (() => void) | undefined;
   const stopRead = readRegistrationWelcomeGift(accountId, gift => {
+    if (!gift) return;
     nativeNotice.value = { toastId, gift };
     ui.setToastDuration(toastId, duration(gift));
     stopExpiry?.();

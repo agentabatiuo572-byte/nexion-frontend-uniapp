@@ -155,7 +155,7 @@ import NxTag from "@/components/ui/nx-tag.vue";
 import { useT } from "@/i18n/use-t";
 import { dateLocale, fmt } from "@/i18n/format";
 import { walletBillClockLabel, walletBillDayKey, walletBillDayLabel, walletBillTimeLabel } from "@/lib/wallet-bill-date";
-import { WALLET_BILL_TYPE_COLOR, formatWalletBillBalance, formatWalletBillDecimal, resolveWalletBillMemo, walletBillTypeTint } from "@/lib/wallet-bill-display";
+import { WALLET_BILL_TYPE_COLOR, formatWalletBillAmount, formatWalletBillBalance, resolveWalletBillMemo, walletBillTypeTint } from "@/lib/wallet-bill-display";
 import { useCourseRewardTitles } from "@/composables/use-course-reward-titles";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
 import { useBills, type Bill, type BillType, type BillStatus } from "@/store/bills";
@@ -372,7 +372,7 @@ function runningBalanceLabel(b: Bill): string {
   return `${t.value.bills.runningBalance} ${formatWalletBillBalance(b.balanceAfterExact, b.balanceAfter!, b.symbol, dateLocale())}`;
 }
 function fmtAmount(b: Bill): string {
-  return formatWalletBillDecimal(b.amountExact, b.amount, b.symbol, dateLocale(), b.symbol === "USDT" || b.chainTopup);
+  return formatWalletBillAmount(b.amountExact, b.amount, b.symbol, dateLocale(), b.chainTopup);
 }
 function fmtTime(ts: number): string {
   return walletBillTimeLabel(ts, dateLocale());

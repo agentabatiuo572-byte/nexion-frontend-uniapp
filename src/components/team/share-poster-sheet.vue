@@ -94,7 +94,7 @@ import { useLocaleStore } from '@/store/locale';
 import { teamLogicCopy } from '@/i18n/team-logic-copy';
 import { teamRedesignCopy } from '@/i18n/team-redesign';
 import { formatAmount } from "@/lib/amount-display";
-import { formatWalletBillDecimal } from "@/lib/wallet-bill-display";
+import { formatWalletBillAmount } from "@/lib/wallet-bill-display";
 import { computed, getCurrentInstance, nextTick, onUnmounted, ref, watch } from "vue";
 import qrcode from "qrcode-generator";
 import { useT } from "@/i18n/use-t";
@@ -135,10 +135,9 @@ const generatedLink = ref("");
 const rewardEnabled = computed(() => cfg.config.rewards.enabled);
 const giftUsdt = computed(() => rewardEnabled.value ? cfg.config.rewards.welcomeGift.usdtAmount : 0);
 const giftNex = computed(() => rewardEnabled.value ? cfg.config.rewards.welcomeGift.nexAmount : 0);
-// The bills' writing: full precision with the shared separators (Vietnamese swaps them); a coin at 0 is left out.
 const giftLabel = computed(() => [
-  giftUsdt.value > 0 ? `${formatWalletBillDecimal(undefined, giftUsdt.value, "USDT", dateLocale(), true)}\u00A0USDT` : "",
-  giftNex.value > 0 ? `${formatWalletBillDecimal(undefined, giftNex.value, "UVT", dateLocale(), true)}\u00A0UVT` : "",
+  giftUsdt.value > 0 ? `${formatWalletBillAmount(undefined, giftUsdt.value, "USDT", dateLocale())}\u00A0USDT` : "",
+  giftNex.value > 0 ? `${formatWalletBillAmount(undefined, giftNex.value, "UVT", dateLocale())}\u00A0UVT` : "",
 ].filter(Boolean).join(" + "));
 const welcomeGiftAvailable = computed(() => rewardEnabled.value && (giftUsdt.value > 0 || giftNex.value > 0));
 const posterRewardLine = computed(() => welcomeGiftAvailable.value

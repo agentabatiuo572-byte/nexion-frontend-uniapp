@@ -112,8 +112,7 @@
 import NxIcon from "@/components/ui/nx-icon.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { formatGroupedAmount } from "@/lib/amount-display";
-import { formatWalletBillDecimal } from "@/lib/wallet-bill-display";
+import { formatWalletBillAmount } from "@/lib/wallet-bill-display";
 import { navReset } from "@/lib/route";
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { onBackPress, onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
@@ -129,7 +128,7 @@ import { resolveAuthAccountById } from "@/store/auth-account";
 import { remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { consumeRemoteRegistrationReceipt } from "@/auth/remote-registration-receipt";
 import { readRegistrationWelcomeGift, scheduleWelcomeGiftExpiry, welcomeGiftFromReceipt, type RegistrationWelcomeGift } from "@/auth/registration-welcome-gift";
-import { appReadForeground } from "@/lib/foreground-read";
+import { appReadForeground, appReadOnline, documentReadVisible } from "@/lib/foreground-read";
 import { canRenderRegistrationSuccess } from "@/lib/registration-success-session";
 import type { RegistrationReceipt } from "@/api/contracts";
 
@@ -180,14 +179,20 @@ const readAccount = computed(() => {
   // #ifdef H5
   if (downloadOnly.value) return null;
   // #endif
-  return remoteApiEnabled && successVisible.value && shown.value && appReadForeground.value ? auth.accountId : null;
+  return remoteApiEnabled && successVisible.value && shown.value && appReadForeground.value && documentReadVisible.value
+    ? auth.accountId : null;
 });
-let giftReadStarted = false;
-watch(readAccount, (accountId, _previous, onCleanup) => {
-  if (!accountId || giftReadStarted) return;
-  giftReadStarted = true;
-  onCleanup(readRegistrationWelcomeGift(accountId, gift => { remoteGift.value = { accountId, gift }; }));
-});
+const giftReadFinishedFor = ref<string | null>(null);
+const giftReadAccount = computed(() =>
+  appReadOnline.value || giftReadFinishedFor.value === readAccount.value ? readAccount.value : null,
+);
+watch(giftReadAccount, (accountId, _previous, onCleanup) => {
+  if (!accountId || giftReadFinishedFor.value === accountId) return;
+  onCleanup(readRegistrationWelcomeGift(accountId, gift => {
+    giftReadFinishedFor.value = accountId;
+    if (gift) remoteGift.value = { accountId, gift };
+  }));
+}, { flush: "sync" });
 watch([readAccount, remoteGift], ([accountId, saved], _previous, onCleanup) => {
   if (!accountId || saved?.accountId !== accountId) return;
   const stopExpiry = scheduleWelcomeGiftExpiry(saved.gift, gift => { remoteGift.value = { accountId, gift }; });
@@ -229,12 +234,14 @@ const giftUsdt = computed(() => remoteApiEnabled
 const giftNex = computed(() => remoteApiEnabled
   ? welcomeGiftPresentation.value.amounts?.nexAmount ?? 0
   : registration.value?.giftNex ?? cfg.config.rewards.welcomeGift.nexAmount);
-// Full precision with the bills' separators (Vietnamese swaps them); the decimal part keeps its own colour.
+// Split the ledger-formatted value for the existing decimal styling.
 const giftParts = computed(() => ([[giftUsdt.value, "USDT"], [giftNex.value, "UVT"]] as const)
   .filter(([amount]) => amount > 0)
   .map(([amount, unit], index) => {
-    const shown = formatWalletBillDecimal(undefined, amount, unit, dateLocale(), true);
-    const whole = formatGroupedAmount(amount, "full").split(".")[0].length;
+    const locale = dateLocale();
+    const shown = formatWalletBillAmount(undefined, amount, unit, locale);
+    const decimalAt = shown.indexOf(locale.startsWith("vi") ? "," : ".");
+    const whole = decimalAt < 0 ? shown.length : decimalAt;
     return { unit, lead: index === 0, int: shown.slice(0, whole), dec: shown.slice(whole) };
   }));
 const sponsor = computed(() => {

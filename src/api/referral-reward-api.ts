@@ -147,17 +147,11 @@ export function createReferralRewardApi(client: ApiClient, mode: ApiEnvironment 
       method: "GET",
       path: snapshotPath(limit),
     }), mode),
-    welcomeGift: async (signal?: AbortSignal): Promise<WelcomeGiftStatus | null> => {
-      try {
-        return parseWelcomeGiftStatus(await client.request({
-          method: "GET",
-          path: "/api/app/referral-rewards/welcome-gift",
-          retryAfterAuth: false,
-          signal,
-        }));
-      } catch {
-        return null;
-      }
-    },
+    welcomeGift: async (signal?: AbortSignal): Promise<WelcomeGiftStatus | null> => parseWelcomeGiftStatus(await client.request({
+      method: "GET",
+      path: "/api/app/referral-rewards/welcome-gift",
+      retryAfterAuth: false,
+      signal,
+    })),
   };
 }
