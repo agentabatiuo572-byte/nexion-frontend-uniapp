@@ -312,6 +312,8 @@ const server=http.createServer(async(req,res)=>{
           state.welcomeGiftState=update.welcomeGiftState;
         if(['legacy','immediate','delayed','unfrozen','manual','disabled'].includes(update.referralRewardConfigState))
           state.referralRewardConfigState=update.referralRewardConfigState;
+        if([null,'missing','FROZEN','RELEASED'].includes(update.walletGiftHoldState))
+          state.walletGiftHoldState=update.walletGiftHoldState;
         if(['none','overview','deletion','phone-policy','next-page'].includes(update.securityReadFailure))state.securityReadFailure=update.securityReadFailure;
         for(const [key,options] of Object.entries(demoOptions)) if(!['promotionRewardState','homeDisplayState','jobsBaseState','supportReadbackState','orderTopupState','trialOriginalPurchaseState'].includes(key)&&options.some(([value])=>value===update[key]))state[key]=update[key];
         // API-only samples lacking a confirmed negative state in the legacy response.

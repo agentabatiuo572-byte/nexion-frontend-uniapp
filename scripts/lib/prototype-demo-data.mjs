@@ -126,6 +126,7 @@ Object.assign(demoDefaults,{
   inviteCodeRequiredState:'legacy',
   welcomeGiftState:'not-found',
   referralRewardConfigState:'legacy',
+  walletGiftHoldState:null,
   registrationOtpState:'normal',
   trialPurchaseListState:'only-trial',trialPurchaseOptionTarget:'rack-p1',trialPurchaseOptionState:'normal',
   trialPurchaseReadState:'normal',trialPurchasePriceState:'normal',trialOriginalPurchaseState:'none',trialPurchaseWindow:'follow',
@@ -1222,7 +1223,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   const ambassador=ambassadorDemo(url,state,request,locale);if(ambassador!==undefined)return ambassador;
   const read=path=>demoFixture(new URL(path,url.origin),locale,state,{method:()=>'GET',headers:()=>request.headers?.()??{},postDataJSON:()=>({})});
   const networkMembers=()=>usesRankPreset(state)?rankPresetTeamMembers(state,now):demoTeamNetworkMembers(state,now);
-  const walletBills=()=>{
+  const walletBills=(giftHoldState=null)=>{
     const order=demoHasLongBillRefs(state)&&!empty&&state.accountDeletionState!=='clear'
       ?demoAccountOrders(url,locale,state,now).find(row=>row.orderNo===longBillOrderNo&&row.canonicalStatus==='refunded'):null;
     const longRefs=order?[
@@ -1232,7 +1233,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     const learningBill=demoLongLearningBill(url,state);
     if(learningBill)longRefs.push(learningBill);
     if(state.fleetState==='earning-credit'&&!state.fleetSeed)demoFleetFacts(url,locale,state);
-    return demoWalletBills(state,now,state.previewFactsAt,settledTasks(),[...longRefs,...demoEarningBillRefs(state)]);
+    return demoWalletBills(state,now,state.previewFactsAt,settledTasks(),[...longRefs,...demoEarningBillRefs(state)],giftHoldState);
   };
   const referralFacts=(limit=10)=>{
     const rewards=demoReferralLedger(walletBills(),limit);
@@ -2059,7 +2060,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     return data;
   }
   if(pathname==='/api/app/wallet/bills'||pathname==='/api/app/wallet/bills/summary') {
-    const bills=walletBills();
+    const bills=walletBills(state.walletGiftHoldState);
     return pathname.endsWith('/summary')?demoWalletBillSummary(bills,now):demoWalletBillList(bills,url.searchParams);
   }
   if(pathname==='/api/vouchers') {
