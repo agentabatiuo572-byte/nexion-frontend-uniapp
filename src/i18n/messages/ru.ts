@@ -827,7 +827,7 @@ export const ru: Messages = {
     orContinueWith: "Или войти через",
     oauthUnavailableTitle: "Вход через {provider} пока недоступен",
     oauthUnavailableBody: "Пока войдите по номеру телефона.",
-    oauthInviteRequired: "Аккаунта ещё нет. Зарегистрируйтесь с кодом приглашения",
+    oauthInviteRequired: "Аккаунта ещё нет. Нужен код приглашения",
     noAccount: "Нет аккаунта?",
     signUp: "Регистрация",
     errorInvalidPhone: "Введите корректный номер телефона (от 6 цифр).",

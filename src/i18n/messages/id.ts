@@ -918,7 +918,7 @@ export const id: Messages = {
     sponsorEnvironmentMismatch: "Kode undangan ini tidak dapat digunakan. Periksa kodenya, lalu coba lagi.",
     inviteInvalid: "Kode undangan tidak valid. Periksa, lalu coba lagi.",
     invitePlaceholderRequired: "Masukkan kode undangan",
-    inviteRequiredHint: "Belum punya kode undangan? Minta ke pengundang Anda",
+    inviteRequiredHint: "Belum punya kode? Minta kepada pengundang Anda",
     inviteRequired: "Masukkan kode undangan",
     setPasswordTitle: "Buat kata sandi",
     setPasswordHint: "Gunakan 8–64 karakter berisi huruf dan angka.",
