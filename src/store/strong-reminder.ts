@@ -33,6 +33,7 @@ const barOnlyRoutes = new Set([
   "pages/store/checkout",
   "pages/me/wallet-topup", "pages/me/usdt-topup", "pages/me/usdt-address",
   "pages/me/wallet-withdraw", "pages/me/wallet-withdraw-bank", "pages/me/wallet-withdraw-method", "pages/me/wallet-withdraw-network",
+  "pages/me/wallet-withdraw-tracking",
   "pages/me/payment-password", "pages/me/wallet-cards", "pages/me/wallet-cards-new", "pages/me/wallet-address-rebind",
 ]);
 
@@ -99,19 +100,22 @@ export const useStrongReminder = defineStore("strongReminder", () => {
     const current = () => epoch === accountEpoch && hasAccount()
       && origin === visibleModalHost.value && origin.route.value === route;
     const attempt: OpenAttempt = { key: String(++nextOpenKey), messageId, pushed: null };
+    const fromDialog = surface.value === "dialog";
     const beginOpen = () => {
       opening.value = true;
-      // Failed or cancelled attempts keep the same reminder available as a bar.
-      rememberCollapse(messageId);
+      if (fromDialog) rememberCollapse(messageId);
     };
-    const dialogExit = surface.value === "dialog" ? closeDialogBeforePagePush(beginOpen) : null;
+    const dialogExit = fromDialog ? closeDialogBeforePagePush(beginOpen) : null;
     if (!dialogExit) beginOpen();
     try {
       const [destination, pageHistoryReady] = await Promise.all([currentAdvisorReminderRoute(current), dialogExit]);
       if (!destination || pageHistoryReady === false || !current() || otherVisibleModalOccupied.value) return;
       chatArrival = attempt;
       attempt.pushed = Promise.resolve().then(() => navPushFromReminder(`${destination}&strongReminderOpen=${attempt.key}`, current));
-      if (!await attempt.pushed && chatArrival === attempt) chatArrival = null;
+      if (await attempt.pushed) {
+        // A temporary bar never records a collapse for a cancelled or failed attempt.
+        if (!fromDialog && epoch === accountEpoch) rememberCollapse(messageId);
+      } else if (chatArrival === attempt) chatArrival = null;
     } finally {
       if (epoch === accountEpoch) opening.value = false;
     }
