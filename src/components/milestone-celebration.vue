@@ -93,7 +93,7 @@ function pumpCelebrationQueue() {
   if (!visible.value || !route.value) return;
   const sheetOpen = voucherClaimSheet.open || trialClaimSheet.open;
   const homeSlotUsed = route.value === "pages/index/index" && arbiter.visitClaimed;
-  const busy = arbiter.busyForOthers("milestone") || sheetOpen || homeSlotUsed;
+  const busy = arbiter.busyForOthers("milestone") || sheetOpen || homeSlotUsed || arbiter.automaticScreenBusy;
   m.advance(route.value, busy);
   if (m.active) arbiter.acquire("milestone");
   else arbiter.release("milestone"); // persist-verdict-ok: UI overlay token release
@@ -107,7 +107,8 @@ function pumpCelebrationQueue() {
 }
 watch(
   [route, visible, () => m.active, () => m.pendingCelebrations, () => m.nextCelebrationAt,
-    () => arbiter.current, () => arbiter.visitClaimed, () => voucherClaimSheet.open, () => trialClaimSheet.open],
+    () => arbiter.current, () => arbiter.visitClaimed, () => arbiter.automaticScreenBusy,
+    () => voucherClaimSheet.open, () => trialClaimSheet.open],
   pumpCelebrationQueue,
   { immediate: true },
 );

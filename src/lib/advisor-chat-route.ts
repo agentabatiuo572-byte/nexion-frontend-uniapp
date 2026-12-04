@@ -11,9 +11,15 @@ import { toast } from "@/store/ui";
  * current advisor, the newest waiting (ownerless) thread, e.g. the registration welcome.
  * Otherwise a new conversation.
  */
-export async function advisorChatRoute(convStore: ReturnType<typeof useConversations>): Promise<string> {
-  if (remoteApiEnabled) await Promise.allSettled([convStore.refresh(), convStore.refreshAdvisor()]);
-  const advisorId = convStore.advisor?.currentAdvisorId;
+export function advisorChatRoute(convStore: ReturnType<typeof useConversations>): Promise<string>;
+export function advisorChatRoute(convStore: ReturnType<typeof useConversations>, requireCurrentAdvisor: true): Promise<string | null>;
+export async function advisorChatRoute(convStore: ReturnType<typeof useConversations>, requireCurrentAdvisor = false): Promise<string | null> {
+  const [inbox, assignment] = remoteApiEnabled
+    ? await Promise.allSettled([convStore.refresh(), convStore.refreshAdvisor()]) : [];
+  const confirmed = assignment?.status === "fulfilled" ? assignment.value : null;
+  if (requireCurrentAdvisor && (confirmed?.assignmentState !== "ASSIGNED" || inbox?.status !== "fulfilled"
+    || !convStore.inboxRead || convStore.error)) return null;
+  const advisorId = requireCurrentAdvisor ? confirmed?.currentAdvisorId : convStore.advisor?.currentAdvisorId;
   const ongoing = advisorId ? convStore.humanThreads.find(row => row.ownerAgentId === String(advisorId))
     : convStore.humanThreads.find(row => !row.ownerAgentId);
   return ongoing ? "/pages/support/chat?cid=" + encodeURIComponent(ongoing.id) : "/pages/support/chat?start=advisor";

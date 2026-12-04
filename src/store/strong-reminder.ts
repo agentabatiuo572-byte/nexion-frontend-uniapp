@@ -7,6 +7,12 @@ import { hasVisiblePullRefresh, registerPageRecovery } from "@/lib/active-page-r
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { isReadAuthorizationDenial, READ_RECOVERY_DELAYS_MS } from "@/lib/remote-read-failure";
 import type { ConvMessage } from "@/domain/support";
+import { otherVisibleModalOccupied, visibleModalHost } from "@/composables/use-visible-modal";
+import { isPublicAuthRoute, isPublicReadingRoute } from "@/lib/auth-route-visibility";
+import { advisorChatRoute } from "@/lib/advisor-chat-route";
+import { navPushFromReminder } from "@/lib/route";
+import { gateActive } from "@/services/native-update";
+import { useConversations } from "@/store/conversations";
 
 export interface StrongReminderView {
   messageId: number;
@@ -22,6 +28,20 @@ export interface StrongReminderView {
 
 export type StrongReminderSurface = "none" | "dialog" | "bar";
 
+type OpenAttempt = { key: string; messageId: number; pushed: Promise<boolean> | null };
+const barOnlyRoutes = new Set([
+  "pages/store/checkout",
+  "pages/me/wallet-topup", "pages/me/usdt-topup", "pages/me/usdt-address",
+  "pages/me/wallet-withdraw", "pages/me/wallet-withdraw-bank", "pages/me/wallet-withdraw-method", "pages/me/wallet-withdraw-network",
+  "pages/me/payment-password", "pages/me/wallet-cards", "pages/me/wallet-cards-new", "pages/me/wallet-address-rebind",
+]);
+
+function canShowOnRoute(route: string) {
+  return !!route && !route.startsWith("pages/onboarding/") && !route.startsWith("pages/register/")
+    && route !== "pages/support/chat" && route !== "pages/me/app-update"
+    && (!isPublicAuthRoute(route) || isPublicReadingRoute(route));
+}
+
 function revokeAvatar(source: string) {
   if (source.startsWith("blob:") && typeof URL !== "undefined") URL.revokeObjectURL(source);
 }
@@ -36,25 +56,70 @@ function avatarKey(author: Pick<ConvMessage, "senderId" | "authorConfidence"> & 
 }
 
 export const useStrongReminder = defineStore("strongReminder", () => {
-  const pending = shallowRef<PendingStrongReminder | null>(null);
-  const avatarSrc = ref<string | null>(null);
+  const data = shallowRef<{ pending: PendingStrongReminder | null; avatarSrc: string | null }>({ pending: null, avatarSrc: null });
+  const pending = computed(() => data.value.pending);
   const collapsed = ref(new Set<number>());
+  const reportingId = ref<number | null>(null);
+  const presentationEpoch = ref(0);
+  const opening = ref(false);
+  let chatArrival: OpenAttempt | null = null;
+  let nextOpenKey = 0;
   const reminder = computed<StrongReminderView | null>(() => {
-    if (!pending.value) return null;
-    const { messageId, conversationNo, content, createdAt, senderName } = pending.value;
-    return { messageId, conversationNo, content, createdAt, senderName, avatarSrc: avatarSrc.value };
+    const { pending: value, avatarSrc } = data.value;
+    if (!value) return null;
+    const { messageId, conversationNo, content, createdAt, senderName } = value;
+    return { messageId, conversationNo, content, createdAt, senderName, avatarSrc };
   });
   const surface = computed<StrongReminderSurface>(() => {
-    if (!pending.value) return "none";
-    return collapsed.value.has(pending.value.messageId) ? "bar" : "dialog";
+    const messageId = pending.value?.messageId;
+    const route = visibleModalHost.value?.route.value ?? "";
+    if (!messageId || messageId === reportingId.value || gateActive.value || !canShowOnRoute(route)) return "none";
+    return opening.value || collapsed.value.has(messageId) || barOnlyRoutes.has(route) || otherVisibleModalOccupied.value ? "bar" : "dialog";
   });
 
   function collapse(): void {
-    if (pending.value) collapsed.value.add(pending.value.messageId);
+    if (surface.value === "dialog" && pending.value) collapsed.value.add(pending.value.messageId);
   }
 
-  // impl-appsr2 calls reportOpened only after reaching the current advisor's writable chat.
-  function openConversation(): void {
+  async function openConversation(): Promise<void> {
+    const messageId = pending.value?.messageId;
+    const origin = visibleModalHost.value;
+    if (!messageId || !origin || surface.value === "none" || opening.value || otherVisibleModalOccupied.value || !hasAccount()) return;
+    const route = origin.route.value;
+    const epoch = accountEpoch;
+    const current = () => epoch === accountEpoch && hasAccount() && !gateActive.value
+      && origin === visibleModalHost.value && origin.route.value === route;
+    const attempt: OpenAttempt = { key: String(++nextOpenKey), messageId, pushed: null };
+    opening.value = true;
+    // Failed or cancelled attempts keep the same reminder available as a bar.
+    collapsed.value.add(messageId);
+    try {
+      const destination = await advisorChatRoute(useConversations(), true);
+      if (!destination || !current() || otherVisibleModalOccupied.value) return;
+      chatArrival = attempt;
+      attempt.pushed = Promise.resolve().then(() => navPushFromReminder(`${destination}&strongReminderOpen=${attempt.key}`, current));
+      if (!await attempt.pushed && chatArrival === attempt) chatArrival = null;
+    } finally {
+      if (epoch === accountEpoch) opening.value = false;
+    }
+  }
+
+  /** Freeze the one reminder belonging to this entry, before conversation reads can mark messages read. */
+  function captureChatEntry(openKey?: string) {
+    const epoch = accountEpoch;
+    const attempt = openKey && chatArrival?.key === openKey ? chatArrival : null;
+    if (attempt) chatArrival = null;
+    const messageId = pending.value?.messageId;
+    let target = attempt ? attempt.pushed?.then(pushed => pushed ? attempt.messageId : undefined)
+      : Promise.resolve(messageId);
+    if (!attempt && !messageId && !hasInitialRead && hasAccount()) {
+      start();
+      target = (reading ?? refresh()).then(() => pending.value?.messageId);
+    }
+    return async (isWritableEntry: () => boolean) => {
+      const messageId = await target;
+      if (messageId && epoch === accountEpoch && isWritableEntry()) await reportOpened(messageId);
+    };
   }
 
   let accountKey = "default";
@@ -64,7 +129,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
   let readVersion = 0;
   let reading: Promise<void> | null = null;
   let readQueued = false;
-  let reporting = false;
+  let hasInitialRead = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retryAttempt = 0;
   let readFailed = false;
@@ -116,7 +181,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
       const author = conversation.messages.find(message => message.id === String(value.messageId));
       if (!author || avatarKey(author) !== key) return;
       avatars.set(key, source);
-      if (pending.value && avatarKey(pending.value) === key) avatarSrc.value = source;
+      if (pending.value && avatarKey(pending.value) === key) data.value = { ...data.value, avatarSrc: source };
       source = undefined;
     } catch {
       // The existing UI shows the brand avatar whenever the photo is unavailable.
@@ -129,8 +194,8 @@ export const useStrongReminder = defineStore("strongReminder", () => {
   function applyPending(value: PendingStrongReminder | null) {
     const key = value && avatarKey(value);
     const cached = key ? avatars.get(key) : undefined;
-    avatarSrc.value = cached ?? null;
-    pending.value = value;
+    // A new body, its avatar and the surface derived from its id update together.
+    data.value = { pending: value, avatarSrc: cached ?? null };
     if (value && key && !cached && !loadingAvatars.has(key)) {
       void loadAvatar(value, key, accountEpoch, requests.signal);
     }
@@ -140,10 +205,14 @@ export const useStrongReminder = defineStore("strongReminder", () => {
     accountEpoch += 1;
     requests.abort();
     requests = createAbortController();
-    reporting = false;
+    reportingId.value = null;
+    opening.value = false;
+    chatArrival = null;
+    hasInitialRead = false;
     readQueued = false;
     resetRecovery();
     applyPending(null);
+    presentationEpoch.value += 1;
     for (const source of avatars.values()) revokeAvatar(source);
     avatars.clear();
     loadingAvatars.clear();
@@ -160,9 +229,9 @@ export const useStrongReminder = defineStore("strongReminder", () => {
   function refresh(): Promise<void> {
     if (!canRead()) return Promise.resolve();
     readQueued = true;
-    if (!reading && !reporting) {
+    if (!reading && reportingId.value === null) {
       reading = Promise.resolve().then(async () => {
-        while (readQueued && canRead() && !reporting) {
+        while (readQueued && canRead() && reportingId.value === null) {
           readQueued = false;
           if (retryNotBefore() > Date.now()) {
             readFailed = true;
@@ -174,6 +243,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
             const value = await supportApi.strongReminder(requests.signal);
             if (epoch !== accountEpoch || version !== readVersion || !canRead() || readQueued) continue;
             resetRecovery();
+            hasInitialRead = true;
             applyPending(value);
           } catch (cause) {
             if (epoch !== accountEpoch) continue;
@@ -183,7 +253,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
         }
       }).finally(() => {
         reading = null;
-        if (readQueued && canRead() && !reporting) void refresh();
+        if (readQueued && canRead() && reportingId.value === null) void refresh();
         else scheduleRecovery();
       });
     }
@@ -191,9 +261,9 @@ export const useStrongReminder = defineStore("strongReminder", () => {
   }
 
   async function reportOpened(messageId: number) {
-    if (!hasAccount() || reporting) return;
+    if (!hasAccount() || reportingId.value !== null) return;
     const epoch = accountEpoch;
-    reporting = true;
+    reportingId.value = messageId;
     // A pre-write GET cannot supersede the authoritative write response.
     readVersion += 1;
     collapsed.value.add(messageId);
@@ -201,6 +271,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
       const value = await supportApi.reportStrongReminderOpened(messageId, requests.signal);
       if (epoch !== accountEpoch) return;
       resetRecovery();
+      hasInitialRead = true;
       applyPending(value);
     } catch (cause) {
       if (epoch !== accountEpoch) return;
@@ -208,7 +279,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
       else readQueued = true;
     } finally {
       if (epoch === accountEpoch) {
-        reporting = false;
+        reportingId.value = null;
         if (readQueued) await refresh();
       }
     }
@@ -258,5 +329,6 @@ export const useStrongReminder = defineStore("strongReminder", () => {
     invalidateAccountData();
   });
 
-  return { reminder, surface, collapse, openConversation, bindAccount, start, stop, refresh, reportOpened };
+  return { reminder, surface, presentationEpoch, collapse, openConversation, captureChatEntry,
+    bindAccount, start, stop, refresh, reportOpened };
 });

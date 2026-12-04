@@ -16,7 +16,7 @@ import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
 import { useVoucherClaimSheet } from "@/store/voucher-claim-sheet";
 import { toast } from "@/store/ui";
 import { getT } from "@/i18n/use-t";
-import { requestCheckoutLeave, hasCheckoutLeaveGuard, clearCheckoutLeaveForReset } from "@/lib/promotion-leave-guard";
+import { requestCheckoutLeave, requestCheckoutPush, hasCheckoutLeaveGuard, clearCheckoutLeaveForReset } from "@/lib/promotion-leave-guard";
 import { useConfig } from "@/store/config";
 import { nativeTabUrl, switchNativeTab } from "@/lib/native-tab-navigation";
 
@@ -301,7 +301,13 @@ export function navTo(href: string): Promise<boolean> {
   return performNavTo(href);
 }
 
-function performNavTo(href: string): Promise<boolean> {
+/** Support reminders must keep the origin in the stack, including guarded checkout pages. */
+export async function navPushFromReminder(href: string, current: () => boolean): Promise<boolean> {
+  if (!await requestCheckoutPush() || !current()) return false;
+  return performNavTo(href, true);
+}
+
+function performNavTo(href: string, pushOnly = false): Promise<boolean> {
   // A transient Home offer must never remain above the destination page and
   // steal its first tap. Persistent cooldown state is intentionally untouched;
   // this only arbitrates the in-memory overlay before navigation.
@@ -311,6 +317,7 @@ function performNavTo(href: string): Promise<boolean> {
     return Promise.resolve(false);
   }
   let { url, tab } = toUniRoute(href);
+  if (pushOnly && tab) return Promise.resolve(false);
   if (isStakingVisibilityRoute(url) && !useConfig().isEnabled("stakingVisible")) return Promise.resolve(false);
   const question = url.indexOf("?");
   pendingNavigationQuery = question < 0 ? null : { path: url.slice(0, question), query: url.slice(question) };
@@ -326,14 +333,15 @@ function performNavTo(href: string): Promise<boolean> {
     reportNavigationFailure(); return Promise.resolve(false);
   }
   // #endif
-  const result = tab
+  const push: NavigationAttempt = (success, fail) => uni.navigateTo({ url, success, fail });
+  const result = pushOnly ? runNavigationChain([push]) : tab
     ? runNavigationChain([
       (success, fail) => uni.reLaunch({ url, success, fail }),
       (success, fail) => uni.redirectTo({ url, success, fail }),
-      (success, fail) => uni.navigateTo({ url, success, fail }),
+      push,
     ])
     : runNavigationChain([
-    (success, fail) => uni.navigateTo({ url, success, fail }),
+    push,
     (success, fail) => uni.redirectTo({ url, success, fail }),
     (success, fail) => uni.reLaunch({ url, success, fail }),
   ]);

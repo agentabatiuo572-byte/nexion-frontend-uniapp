@@ -10,6 +10,7 @@
 <script setup lang="ts">
 import { ref, watch, onUnmounted } from "vue";
 import { onUnload } from "@/composables/use-tab-page-lifecycle";
+import { holdPlatformModal } from "@/composables/use-visible-modal";
 import { useT } from "@/i18n/use-t";
 import { useAuth } from "@/store/auth";
 import { useConfig } from "@/store/config";
@@ -47,11 +48,12 @@ async function scan() {
       error.value = t.value.inviteScan.unavailable;
       return;
     }
+    const release = holdPlatformModal();
     const result = await new Promise<string>((resolve, reject) => {
       // #ifdef APP-PLUS
       uni.scanCode({ scanType: ["qrCode"], success: value => resolve(value.result), fail: reject });
       // #endif
-    });
+    }).finally(release);
     if (!current()) return;
     // Returning from the native camera may refresh public config in App.onShow.
     await config.ensureLoaded();

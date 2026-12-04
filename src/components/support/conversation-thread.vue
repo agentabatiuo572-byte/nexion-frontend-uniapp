@@ -185,6 +185,7 @@ import NxButton from "@/components/ui/nx-button.vue";
 import MessageStatusIcon from './message-status-icon.vue';
 import type { ThreadMsg, QuickChip, MessageDeliveryState } from "./thread-types";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
+import { usePlatformImagePreview } from "@/composables/use-platform-image-preview";
 import { onHide, onShow } from '@/composables/use-tab-page-lifecycle';
 import { useApp } from '@/store/app';
 import { usePreferences } from '@/store/preferences';
@@ -356,9 +357,12 @@ onHide(resetSendVisuals);
 onScopeDispose(resetSendVisuals);
 watch(() => [props.composerKey, props.revealTick, app.accountKey, app.accountBindingEpoch], resetSendVisuals, { flush: 'sync' });
 const previewImage = ref("");
+// #ifdef APP-PLUS
+const previewNativeImage = usePlatformImagePreview();
+// #endif
 function openPreview(src: string) {
   // #ifdef APP-PLUS
-  const launch = (reading: PreviewReading) => uni.previewImage({ current: src, urls: [src], fail: () => {
+  const launch = (reading: PreviewReading) => previewNativeImage({ current: src, urls: [src], fail: () => {
     if (nativePreviewReading !== reading || reading.owner !== previewReadingOwner() || historyDisposed) return;
     nativePreviewReading = null;
     clearPreviewRowHeights();

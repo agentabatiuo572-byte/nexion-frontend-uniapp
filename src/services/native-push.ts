@@ -1,5 +1,6 @@
 import { sha256 } from "js-sha256";
 import { ref } from "vue";
+import { holdPlatformModal } from "@/composables/use-visible-modal";
 import type { ApiClient } from "@/api/api-client";
 import type { SessionSnapshot, SessionVault } from "@/api/session-vault";
 import { getDeviceId } from "@/lib/device-id";
@@ -70,18 +71,25 @@ export function showJPushPrivacyPrompt() {
   const locale = useLocaleStore().code;
   const copy = locale === "zh" || locale === "vi" ? jpushPrivacyCopy[locale] : jpushPrivacyCopy.en;
   jpushPromptOpen = true;
-  uni.showActionSheet({
-    title: copy.disclosure,
-    itemList: [copy.policy, copy.accept, copy.decline],
-    success({ tapIndex }) {
-      if (tapIndex === 0) void navTo("/pages/onboarding/privacy?source=jpush");
-      else chooseJPushPrivacy(tapIndex === 1);
-    },
-    fail(error) {
-      if (error.errMsg?.endsWith("cancel")) chooseJPushPrivacy(false);
-    },
-    complete() { jpushPromptOpen = false; },
-  });
+  const release = holdPlatformModal("app");
+  const closed = () => { jpushPromptOpen = false; release(); };
+  try {
+    uni.showActionSheet({
+      title: copy.disclosure,
+      itemList: [copy.policy, copy.accept, copy.decline],
+      success({ tapIndex }) {
+        if (tapIndex === 0) void navTo("/pages/onboarding/privacy?source=jpush");
+        else chooseJPushPrivacy(tapIndex === 1);
+      },
+      fail(error) {
+        if (error.errMsg?.endsWith("cancel")) chooseJPushPrivacy(false);
+      },
+      complete: closed,
+    });
+  } catch (cause) {
+    closed();
+    throw cause;
+  }
 }
 
 // Native imports and invocations are excluded from H5; importing the module is inert.

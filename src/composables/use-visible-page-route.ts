@@ -1,4 +1,4 @@
-import { onMounted, onUnmounted, ref } from "vue";
+import { onMounted, onUnmounted, ref, shallowRef } from "vue";
 import { onHide, onShow, onUnload } from "./use-tab-page-lifecycle";
 import { logicalNativePage, onNativeTabChange } from "@/lib/native-tab-navigation";
 
@@ -6,6 +6,7 @@ import { logicalNativePage, onNativeTabChange } from "@/lib/native-tab-navigatio
 export function useVisiblePageRoute() {
   const route = ref("");
   const visible = ref(false);
+  const page = shallowRef<ReturnType<typeof getCurrentPages>[number]>();
   let unloaded = false;
   function update() {
     if (unloaded || !visible.value) return;
@@ -19,7 +20,12 @@ export function useVisiblePageRoute() {
     // #endif
     route.value = current;
   }
-  function show() { if (unloaded) return; visible.value = true; update(); }
+  function show() {
+    if (unloaded) return;
+    page.value = getCurrentPages().at(-1);
+    visible.value = true;
+    update();
+  }
   const unsubscribe = onNativeTabChange(update);
   function dispose() {
     if (unloaded) return;
@@ -43,5 +49,5 @@ export function useVisiblePageRoute() {
     // #endif
   });
   onUnmounted(dispose);
-  return { route, visible };
+  return { route, visible, page };
 }

@@ -57,12 +57,14 @@ import { useLocaleStore } from "@/store/locale";
 import { toast } from "@/store/ui";
 import { openExternalUrl } from "@/lib/open-external";
 import { useTrustDocuments } from "@/composables/use-trust-documents";
+import { usePlatformImagePreview } from "@/composables/use-platform-image-preview";
 import type { TrustDocumentSlot } from "@/api/trust-document-api";
 
 const t = useT();
 const locale = useLocaleStore();
 const copy = computed(() => trustCenterCopy(locale.code));
 const { documents, status, refresh } = useTrustDocuments();
+const previewDocumentImage = usePlatformImagePreview();
 const slot = ref<TrustDocumentSlot>("whitepaper");
 const document = computed(() => documents.value?.documents[slot.value] ?? null);
 const title = computed(() => copy.value.docTitles[slot.value]);
@@ -93,7 +95,7 @@ const meta = computed(() => {
 
 function zoom(index: number) {
   const value = document.value;
-  if (value) uni.previewImage({ urls: value.pageUrls, current: value.pageUrls[index] });
+  if (value) previewDocumentImage({ urls: value.pageUrls, current: value.pageUrls[index] });
 }
 
 function openUrl(url: string) {

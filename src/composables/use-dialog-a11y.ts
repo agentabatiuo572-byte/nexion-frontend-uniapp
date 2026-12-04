@@ -1,5 +1,6 @@
 import { watch, nextTick, onBeforeUnmount, inject, ref, type Ref, type InjectionKey } from "vue";
 import { TAB_LIFECYCLE, onShow as onTabShow, onHide as onTabHide } from "./use-tab-page-lifecycle";
+import { useModalRegistration } from "./use-visible-modal";
 // #ifdef APP-PLUS
 import { getCurrentInstance } from "vue";
 import { onBackPress, onShow as onPageShow, onHide as onPageHide } from "@dcloudio/uni-app";
@@ -125,9 +126,10 @@ export function useHeaderSystemBack(action: () => (() => void) | null): void {
 export const DIALOG_SCROLL_LOCK: InjectionKey<() => () => void> = Symbol("nx-dialog-scroll-lock");
 
 /** Holds the chassis scroll lock while `open` is true. Dialogs that manage focus themselves call this alone. */
-export function useDialogScrollLock(open: Ref<boolean>): void {
+export function useDialogScrollLock(open: Ref<boolean>, layer: "modal" | "strong-reminder" = "modal"): void {
   const acquireScrollLock = inject(DIALOG_SCROLL_LOCK, null);
-  if (!acquireScrollLock) return;
+  const register = useModalRegistration();
+  if (!acquireScrollLock && !register) return;
   // The native tab host shares one chassis across tabs: a dialog left open in a hidden tab
   // must not lock the tab on screen.
   const inTab = !!inject(TAB_LIFECYCLE, null);
@@ -139,9 +141,12 @@ export function useDialogScrollLock(open: Ref<boolean>): void {
   let release: (() => void) | null = null;
   watch([open, shown], ([isOpen, isShown]) => {
     release?.();
-    release = isOpen && isShown ? acquireScrollLock() : null;
+    release = isOpen && isShown ? acquireScrollLock?.() ?? null : null;
   }, { immediate: true, flush: "sync" });
   onBeforeUnmount(() => { release?.(); release = null; });
+  watch([open, shown], ([isOpen, isShown], _previous, onCleanup) => {
+    if (isOpen && isShown && register) onCleanup(register(layer));
+  }, { immediate: true, flush: "sync" });
 }
 
 const shown = (el: Element) => el.isConnected && el.getClientRects().length > 0;
@@ -672,11 +677,12 @@ export function useDialogA11y(
   // What takes focus first when the layer opens, before its first control: a decision whose primary is destructive
   // opens on its title (tabindex -1, no Tab stop), so the first focus is not a control Enter would run (03 §3.5).
   initialFocus?: () => Element | null | undefined,
+  layerKind: "modal" | "strong-reminder" = "modal",
 ): void {
   // #ifdef APP-PLUS
   registerNativeDialog(open, close, nativeBack, nativePriority);
   // #endif
-  useDialogScrollLock(open);
+  useDialogScrollLock(open, layerKind);
   trackFocus();
   let previousFocus: HTMLElement | SVGElement | null = null;
   // How to find the trigger again when the page re-rendered it while the dialog was open (a fresh checkout creates the
