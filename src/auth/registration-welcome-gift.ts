@@ -86,10 +86,14 @@ export function showNativeRegistrationSuccess(
 ): void {
   clearNativeRegistrationGiftNotice();
   const ui = useUI();
-  const toastId = toast.success(title);
-  nativeNotice.value = { toastId, gift: welcomeGiftFromReceipt(receipt) };
-  // The existing title-only toast lasts two seconds. Give its single readback time to update it.
-  const stopRead = readRegistrationWelcomeGift(accountId, gift => { nativeNotice.value = { toastId, gift }; }, 1_500);
+  const initialGift = welcomeGiftFromReceipt(receipt);
+  const duration = (gift: RegistrationWelcomeGift) => gift.amounts === null ? 2_000 : 3_000;
+  const toastId = toast.success(title, undefined, duration(initialGift));
+  nativeNotice.value = { toastId, gift: initialGift };
+  const stopRead = readRegistrationWelcomeGift(accountId, gift => {
+    nativeNotice.value = { toastId, gift };
+    ui.setToastDuration(toastId, duration(gift));
+  }, 1_500);
   const stopWatch = watch([() => ui.activeToast?.id, appReadForeground], ([activeId, foreground]) => {
     if (activeId !== toastId || !foreground) clearNativeRegistrationGiftNotice();
   }, { flush: "sync" });

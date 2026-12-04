@@ -73,6 +73,7 @@ export interface NetErrorState {
 let toastSeq = 0;
 let confirmSeq = 0;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
+let toastStartedAt = 0;
 
 export const useUI = defineStore("ui", () => {
   const activeToast = ref<Toast | null>(null);
@@ -86,14 +87,28 @@ export const useUI = defineStore("ui", () => {
 
   function pushToast(t: Omit<Toast, "id" | "durationMs"> & { durationMs?: number }) {
     // One toast at a time (design system 3.5.1): a new one replaces the old one and its timer.
-    clearTimeout(toastTimer);
     const id = `tst-${++toastSeq}`;
     const durationMs = t.durationMs ?? ((t.kind === "warn" || t.kind === "error" ? 3000 : 2000) + (t.description ? 1000 : 0));
+    toastStartedAt = Date.now();
     activeToast.value = { ...t, id, durationMs };
-    if (durationMs > 0) {
-      toastTimer = setTimeout(() => dismissToast(id), durationMs);
-    }
+    scheduleToastDismissal(id, durationMs);
     return id;
+  }
+
+  function scheduleToastDismissal(id: string, durationMs: number) {
+    clearTimeout(toastTimer);
+    if (durationMs > 0) {
+      const remaining = toastStartedAt + durationMs - Date.now();
+      if (remaining > 0) toastTimer = setTimeout(() => dismissToast(id), remaining);
+      else dismissToast(id);
+    }
+  }
+
+  function setToastDuration(id: string, durationMs: number) {
+    const current = activeToast.value;
+    if (!current || current.id !== id || current.durationMs === durationMs) return;
+    current.durationMs = durationMs;
+    scheduleToastDismissal(id, durationMs);
   }
 
   function dismissToast(id: string) {
@@ -142,6 +157,7 @@ export const useUI = defineStore("ui", () => {
     confirmQueue,
     netError,
     pushToast,
+    setToastDuration,
     dismissToast,
     confirm,
     resolveConfirm,
