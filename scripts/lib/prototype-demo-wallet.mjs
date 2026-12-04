@@ -434,7 +434,7 @@ export function demoPayoutDateOrders(state, now) {
   });
 }
 
-export function demoWalletBills(state,now,seedAt,tasks,longRefs) {
+export function demoWalletBills(state,now,seedAt,tasks,longRefs,giftHoldState=null) {
   initializeDemoWalletCheckpoint(state);
   const events=demoCommissionGroups(state,seedAt);
   const commissions=events.filter(event=>['unlocked','withdrawn'].includes(event.status));
@@ -500,6 +500,20 @@ export function demoWalletBills(state,now,seedAt,tasks,longRefs) {
     ({id:bizNo,bizNo,bizType,asset,direction,amount,category,at,status:'SUCCESS',remark:''})));
   seeds.push(...longRefs.map(([bizNo,asset,direction,amount,bizType,category,at])=>
     ({id:bizNo,bizNo,bizType,asset,direction,amount,category,at,status:'SUCCESS',remark:''})));
+  if(giftHoldState!==null&&demoHasEarningsHistory(state)) {
+    const settlementNo='REF-000000000000000000000230';
+    for(const [asset,amount] of [['USDT',5],['UVT',20]]) {
+      const holdNo=settlementNo+':HOLD';
+      seeds.push({id:`${asset}:${holdNo}`,bizNo:holdNo,bizType:'REGISTRATION_GIFT_HOLD',asset,direction:'IN',
+        amount,category:'other',at:seedAt,status:'PENDING',remark:'',
+        ...(giftHoldState==='missing'?{}:{holdState:giftHoldState})});
+      if(giftHoldState==='RELEASED') {
+        const creditNo=settlementNo+':NEWCOMER';
+        seeds.push({id:`${asset}:${creditNo}`,bizNo:creditNo,bizType:'REFERRAL_REWARD',asset,direction:'IN',
+          amount,category:'bonus',at:seedAt+1,status:'SUCCESS',remark:'',presentationCode:'newcomerReward'});
+      }
+    }
+  }
   const credits=demoH4Credits(state,now).filter(row=>!posted.has(row.id)).map(({id,type,amount,at,includedInBalance,asset='UVT'})=>({
     id,bizNo:id,bizType:type,asset,direction:'IN',amount,at,includedInBalance,status:'SUCCESS',remark:'',category:'bonus',
   }));
@@ -574,8 +588,8 @@ export function demoWalletBillSummary(bills,now) {
     rewardsNex:sum(rewards.filter(row=>row.asset==='UVT')),
     latestRewardAt:rewards[0]?.createdAt??null,
     settledRewardsNex:sum(rewards.filter(row=>row.asset==='UVT'&&settledBill(row))),
-    pendingNex:sum(nex.filter(row=>row.status==='PENDING')),
-    todayNexEarn:sum(nex.filter(row=>businessDate.format(new Date(row.createdAt))===today),signed),
+    pendingNex:sum(nex.filter(row=>row.status==='PENDING'&&row.holdState!=='RELEASED')),
+    todayNexEarn:sum(nex.filter(row=>row.bizType!=='REGISTRATION_GIFT_HOLD'&&businessDate.format(new Date(row.createdAt))===today),signed),
     monthBillCount:bills.filter(row=>businessDate.format(new Date(row.createdAt)).slice(0,7)===month).length,
     withdrawalOffsetNexSpent:0,recentNexBills:nex.slice(0,10)};
 }

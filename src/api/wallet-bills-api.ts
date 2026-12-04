@@ -5,6 +5,7 @@ import { orderTopupNetwork, type OrderTopupNetwork } from "./purchase-payment-ap
 export type WalletBillAsset = "USDT" | "UVT";
 export type WalletBillDirection = "IN" | "OUT";
 export type WalletBillStatus = "SUCCESS" | "PENDING" | "FAILED";
+export type WalletBillHoldState = "FROZEN" | "RELEASED";
 export type WalletBillCategory = "earn" | "refer" | "bonus" | "topup" | "withdraw" | "purchase" | "refund" | "swap" | "verification" | "stake" | "unstake" | "achievement" | "clawback" | "other";
 export type WalletBillDeposit = { network: OrderTopupNetwork; txHash: string; grossAmountUsdt: string; feeUsdt: string; creditedUsdt: string };
 
@@ -20,6 +21,7 @@ export interface WalletBillRow {
   amountExact?: string;
   balanceAfterExact?: string;
   status: WalletBillStatus;
+  holdState?: WalletBillHoldState | null;
   remark: string;
   createdAt: number;
   /** Controlled App projection. Absent only while reading an older server. */
@@ -115,11 +117,13 @@ function bill(value: unknown): WalletBillRow {
   const signedBalance = asset === "USDT";
   const balanceAfter = money(row?.balanceAfter, signedBalance);
   const status = text(row?.status)?.toUpperCase();
+  const holdState = row?.holdState;
   const createdAtRaw = text(row?.createdAt);
   const createdAt = createdAtRaw ? Date.parse(createdAtRaw) : Number.NaN;
   if (!row || !id || !bizNo || !bizType || (asset !== "USDT" && asset !== "UVT")
       || (direction !== "IN" && direction !== "OUT") || amount === null || balanceAfter === null
       || (status !== "SUCCESS" && status !== "PENDING" && status !== "FAILED")
+      || (holdState !== undefined && holdState !== null && holdState !== "FROZEN" && holdState !== "RELEASED")
       || !Number.isFinite(createdAt)) return invalid();
   // Refund identifiers must reach the strict consumer guard without whitespace normalization.
   const orderRefund = bizType.toUpperCase() === "ORDER_REFUND";
@@ -137,6 +141,7 @@ function bill(value: unknown): WalletBillRow {
     amountExact: exactMoney(row.amountExact, row.amount, amount),
     balanceAfterExact: exactMoney(row.balanceAfterExact, row.balanceAfter, balanceAfter, signedBalance),
     status,
+    ...(holdState !== undefined ? { holdState } : {}),
     remark: typeof row.remark === "string" ? row.remark : "",
     createdAt,
     category: category(row.category),

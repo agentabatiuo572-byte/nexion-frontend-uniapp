@@ -334,6 +334,8 @@ const server=http.createServer(async(req,res)=>{
           state.welcomeGiftState=update.welcomeGiftState;
         if(['legacy','immediate','delayed','unfrozen','manual','disabled'].includes(update.referralRewardConfigState))
           state.referralRewardConfigState=update.referralRewardConfigState;
+        if([null,'missing','FROZEN','RELEASED'].includes(update.walletGiftHoldState))
+          state.walletGiftHoldState=update.walletGiftHoldState;
         Object.assign(state,optionChanges);
         if('withdrawQuoteState' in optionChanges)state.withdrawQuoteChangeConsumed=false;
         if('payoutAddressReadState' in optionChanges){

@@ -8,7 +8,7 @@ import { mockServerNow } from "./server-time";
 import { normalizeAccountKey } from "./account-cloud";
 import { readAccountRow, writeAccountRow } from "./account-scoped-storage";
 import { apiRuntimeClientOrigin, apiRuntimeConfig, fundsServerEnabled, walletBillsApi } from "@/api/runtime";
-import type { WalletBillRow, WalletBillFilters, WalletBillsSummary, WalletBillDeposit } from "@/api/wallet-bills-api";
+import type { WalletBillRow, WalletBillFilters, WalletBillsSummary, WalletBillDeposit, WalletBillHoldState } from "@/api/wallet-bills-api";
 import { createWalletLedgerPager, type LedgerLoadStatus, type WalletLedgerPager } from "./wallet-ledger-pager";
 
 // Ported from Nexion-prototype/lib/store/bills.ts (zustand → Pinia).
@@ -26,6 +26,7 @@ export interface Bill {
   amountExact?: string; // signed exact server decimal, retained for display
   symbol: "USDT" | "UVT";
   status: BillStatus;
+  registrationGiftHoldState?: WalletBillHoldState;
   ts: number; // epoch ms
   /**
    * 已翻译好的文案。⚠️ 语言在写入那一刻被冻住 —— 切语言后旧账单仍是旧语言。
@@ -269,6 +270,8 @@ export const useBills = defineStore("bills", () => {
         : `${row.direction === "OUT" && /[1-9]/.test(row.amountExact) ? "-" : ""}${row.amountExact}`,
       symbol: row.asset,
       status: row.status === "SUCCESS" ? "posted" : row.status === "PENDING" ? "pending" : "failed",
+      ...(row.bizType === "REGISTRATION_GIFT_HOLD" && row.holdState != null
+        ? { registrationGiftHoldState: row.holdState } : {}),
       ts: row.createdAt,
       // `remark` and `bizNo` are ledger internals. A new server supplies controlled
       // projection fields; the exact legacy allowlist keeps older servers readable.
