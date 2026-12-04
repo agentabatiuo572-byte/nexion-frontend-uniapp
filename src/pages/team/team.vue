@@ -780,7 +780,7 @@ useAutoRecovery({
 /* G1 (DESIGN G1, 01 §1.3, 03 §3.6): solid card, card-title role, badge 44 + level in the metric role, centred gap line,
    label column as wide as the longest label so every .nx-progress starts on one line. */
 .team-rank { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: var(--v5-space-2); min-width: 0; min-height: 176px; box-sizing: border-box; padding: var(--ui-space-inset); border-radius: 24px; background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
-:global([data-theme="light"]) .team-rank { box-shadow: inset 0 0 0 1px var(--v5-border), var(--v5-glass-shadow); }
+:global([data-theme="light"] .team-rank) { box-shadow: inset 0 0 0 1px var(--v5-border), var(--v5-glass-shadow); }
 .team-rank__header { display: flex; align-items: center; justify-content: space-between; min-height: 24px; gap: 4px; }
 .team-rank__title { min-width: 0; font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); color: var(--v5-ink); }
 .team-rank__chev { display: grid; flex: none; font-size: 18px; color: var(--v5-ink-4); }

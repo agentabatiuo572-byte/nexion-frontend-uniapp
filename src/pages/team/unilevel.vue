@@ -420,7 +420,7 @@ useAutoRecovery({
 .nx-unilevel-day { display: flex; flex-direction: column; gap: var(--v5-space-2); }
 .nx-unilevel-day-label { padding: 0 var(--v5-space-1); font: 500 var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); }
 .nx-unilevel-day-card { padding: 4px var(--ui-space-inset); border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: inset 0 0 0 1px var(--v5-border); }
-:global([data-theme="light"]) .nx-unilevel-day-card { box-shadow: inset 0 0 0 1px var(--v5-border), var(--v5-glass-shadow); }
+:global([data-theme="light"] .nx-unilevel-day-card) { box-shadow: inset 0 0 0 1px var(--v5-border), var(--v5-glass-shadow); }
 .nx-direct-event { padding: 12px 0; }
 .nx-direct-event + .nx-direct-event { border-top: 1px solid var(--v5-border); }
 /* Record row (DESIGN F2, 03 §3.6.1, 03.8): content-row title 500, subtitle ink-3, amount right with its unit,
