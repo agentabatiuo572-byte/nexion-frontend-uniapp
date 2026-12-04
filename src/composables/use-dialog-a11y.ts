@@ -210,7 +210,7 @@ function scheduleRestore(order: number, run: () => void, drop: () => void): void
 // and Tab, is the only part of the page a screen reader can reach (everything beside its ancestor path is inert), and
 // takes focus when it opens; closing it hands focus back inside the layer below (03 §3.5). A layer whose root is not on
 // screen (a dialog left open in a hidden tab) never counts as the top.
-type Layer = { order: number; root: () => HTMLElement | null | undefined; close?: () => void };
+type Layer = { order: number; root: () => HTMLElement | null | undefined; close?: () => void; initialFocus?: () => Element | null | undefined };
 const openLayers: Layer[] = [];
 
 export function hasOpenDialog(): boolean {
@@ -743,7 +743,7 @@ export function useDialogA11y(
   // order and redraws its pay button): its test id, else its role and accessible name.
   let previousTrace: Trace | null = null;
   let openedAt = 0;
-  const layer: Layer = { order: 0, root: () => rootEl(), close };
+  const layer: Layer = { order: 0, root: () => rootEl(), close, initialFocus };
   // Closed only because a newer layer took over (a notice over the payment page): the trigger is kept for its return.
   let paused = false;
   // Only a layer that really opened hands focus back (the immediate watch runs the closed branch on mount).
@@ -804,7 +804,8 @@ export function useDialogA11y(
     // A layer opened after this one is on screen: this one was only paused. Keep its trigger and leave focus up there.
     if (top && top.layer.order > openedAt) {
       paused = true;
-      if (top.el && !document.hidden) focusInside(top.el);
+      // The newer layer opened while this one held focus: it lands on its own first focus, as when it opens alone.
+      if (top.el && !document.hidden) focusInside(top.el, top.layer.initialFocus);
       return;
     }
     // Otherwise focus goes back inside the layer still open below, if any, else to the page.
