@@ -6,7 +6,7 @@ type ModalHost = { route: Ref<string>; page: Ref<Page | undefined>; layers: Map<
 const registerLayerKey: InjectionKey<(kind: ModalKind) => () => void> = Symbol("visible-modal-layer");
 const hosts = shallowReactive(new Set<ModalHost>());
 const platformLayers = shallowReactive(new Set<Page>());
-export const visibleModalHost = computed(() => Array.from(hosts).at(-1));
+export const visibleModalHost = computed(() => Array.from(hosts)[hosts.size - 1]);
 const platformOccupied = computed(() => {
   const page = visibleModalHost.value?.page.value;
   return !!page && platformLayers.has(page);
@@ -28,7 +28,7 @@ export function useVisibleModalHost(active: () => boolean, chassisRoute: Ref<str
   });
   watch(active, (shown, _previous, onCleanup) => {
     if (!shown) return;
-    page.value = getCurrentPages().at(-1);
+    page.value = getCurrentPages().slice(-1)[0];
     hosts.add(host);
     onCleanup(() => { hosts.delete(host); });
   }, { immediate: true, flush: "sync" });
@@ -40,7 +40,7 @@ export function useModalRegistration() {
 
 /** Uni's image viewer renders outside the chassis. */
 export function holdPlatformModal() {
-  const page = getCurrentPages().at(-1);
+  const page = getCurrentPages().slice(-1)[0];
   if (!page) return () => {};
   platformLayers.add(page);
   return () => { platformLayers.delete(page); };
