@@ -41,6 +41,8 @@ export const ORDER_CLOSE_REASON_CODES = [
   "PAYMENT_NOT_RECEIVED",
   "PAYMENT_AMOUNT_MISMATCH",
   "PAYMENT_DISPUTED",
+  // B240: a purchase payment refunded to the App balance closes its unpaid order with this reason.
+  "PAYMENT_REFUNDED",
   "DELIVERY_UNAVAILABLE",
   "ORDER_EXCEPTION",
   "OTHER",

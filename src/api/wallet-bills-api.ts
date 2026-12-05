@@ -31,6 +31,7 @@ export interface WalletBillRow {
   paymentMethod?: string;
   /** A server-approved identifier that is safe to show or route from an App bill. */
   publicReference?: string;
+  payoutAttemptNo?: number;
   deposit?: WalletBillDeposit | null;
 }
 
@@ -126,8 +127,9 @@ function bill(value: unknown): WalletBillRow {
       || (holdState !== undefined && holdState !== null && holdState !== "FROZEN" && holdState !== "RELEASED")
       || !Number.isFinite(createdAt)) return invalid();
   // Refund identifiers must reach the strict consumer guard without whitespace normalization.
-  const orderRefund = bizType.toUpperCase() === "ORDER_REFUND";
+  const orderRefund = ["ORDER_REFUND", "PURCHASE_PAYMENT_REFUND"].includes(bizType.toUpperCase());
   const network = optionalText(row.network);
+  const payoutAttemptNo = row.payoutAttemptNo;
   const hasDeposit = Object.prototype.hasOwnProperty.call(row, "deposit");
   if (hasDeposit && (bizType !== "CHAIN_TOPUP" || asset !== "USDT" || direction !== "IN")) return invalid();
   return {
@@ -150,6 +152,8 @@ function bill(value: unknown): WalletBillRow {
     ...(hasDeposit ? { deposit: depositDetail(row.deposit, network) } : {}),
     paymentMethod: optionalText(row.paymentMethod),
     publicReference: orderRefund && typeof row.publicReference === "string" ? row.publicReference : optionalText(row.publicReference),
+    ...(typeof payoutAttemptNo === "number" && Number.isSafeInteger(payoutAttemptNo) && payoutAttemptNo > 0
+      ? { payoutAttemptNo } : {}),
   };
 }
 

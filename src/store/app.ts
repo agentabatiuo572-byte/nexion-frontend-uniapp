@@ -1387,7 +1387,14 @@ export const useApp = defineStore("app", () => {
       if (!withdrawalScopeIsCurrent(request)
         || expectedAccountKey !== accountKey.value
         || refreshSequence !== remoteWithdrawalListRefreshSequence) return false;
-      const canonical = rows.map((row) => toCanonicalWithdrawal(row, row.targetAddress ?? "", row.createdAt));
+      const previousById = new Map(withdrawals.value.map((row) => [row.id, row]));
+      const canonical = rows.map((row) => {
+        const order = toCanonicalWithdrawal(row, row.targetAddress ?? "", row.createdAt);
+        if (order.payoutRefundHistoryPending) {
+          order.payoutRefundHistory = previousById.get(order.id)?.payoutRefundHistory;
+        }
+        return order;
+      });
       withdrawals.value = canonical;
       lastCloudSnapshot = { ...lastCloudSnapshot, withdrawals: canonical };
       withdrawalListRetryAt = 0;
@@ -1887,6 +1894,7 @@ export const useApp = defineStore("app", () => {
     const done: string[] = [];
     for (const wd of withdrawals.value) {
       if (!FAILED.includes(wd.status)) continue;
+      if (wd.payoutRefundHistory !== undefined || wd.payoutRefundHistoryPending) continue;
       if (!(wd.amount > 0)) continue;
       if (refundWithdrawalDebit(wd)) done.push(wd.id);
       // NEX 抵扣费退还:独立幂等键;usdt 参数位传 0、NEX 走第 4 参(方向搞反 = 把 NEX
@@ -2626,10 +2634,18 @@ export const useApp = defineStore("app", () => {
       const reasonChanged = remote.terminalReason !== null && remote.terminalReason !== w.terminalReason;
       const retriableChanged = remote.retriable !== null && remote.retriable !== w.retriable;
       const nexRefundedChanged = remote.nexRefunded !== null && remote.nexRefunded !== w.nexRefunded;
-      const nexRefundedAtChanged = remote.nexRefundedAt !== null && remote.nexRefundedAt !== w.nexRefundedAt;
+      const refundHistory = serverOrder.payoutRefundHistory;
+      const nexRefundedAtChanged = refundHistory !== undefined
+        ? serverOrder.nexRefundedAt !== w.nexRefundedAt
+        : remote.nexRefundedAt !== null && remote.nexRefundedAt !== w.nexRefundedAt;
+      const refundHistoryChanged = refundHistory !== undefined
+        && JSON.stringify(refundHistory) !== JSON.stringify(w.payoutRefundHistory);
+      const refundHistoryPendingChanged = serverOrder.payoutRefundHistoryPending !== (w.payoutRefundHistoryPending ?? false);
+      const payoutAttemptChanged = serverOrder.payoutAttemptNo !== w.payoutAttemptNo;
       const payoutBlockChanged = remote.payoutAddressChangeBlocked !== w.payoutAddressChangeBlocked;
       if (remote.status === w.status && !reasonChanged && !retriableChanged
-          && !nexRefundedChanged && !nexRefundedAtChanged && !payoutBlockChanged && !orderSnapshotChanged) return;
+          && !nexRefundedChanged && !nexRefundedAtChanged && !refundHistoryChanged && !refundHistoryPendingChanged && !payoutAttemptChanged
+          && !payoutBlockChanged && !orderSnapshotChanged) return;
       patches.set(w.id, {
         ...w,
         riskRoute: serverOrder.riskRoute,
@@ -2642,6 +2658,7 @@ export const useApp = defineStore("app", () => {
           riskReasons: [...new Set([...(w.riskReasons ?? []), ...(serverOrder.riskReasons ?? [])])],
         } : {}),
         status: remote.status,
+        payoutAttemptNo: serverOrder.payoutAttemptNo,
         payoutAddressChangeBlocked: remote.payoutAddressChangeBlocked,
         // 🔴 盖上「这份结论是什么时候从服务端问来的」。没有它,三路合并在平局时只能留磁盘旧行,
         // 上面那套判据就全是空转(独立审计实测:同状态改原因 100% 丢失)。
@@ -2655,9 +2672,13 @@ export const useApp = defineStore("app", () => {
         // 🔴 退款事实**成对**落单,与上面同一条规则:没给就保留旧值,不覆盖成空。
         // 这一行是冲正分录的唯一进料口 —— 解析层认出来了但不落到单据上,等于没接
         // (包 z8 焊的 ⑪ 判据防的就是这种半截:回查面在、字段不在,冲正永远不触发)。
-        ...(remote.nexRefunded !== null
+        ...(refundHistory !== undefined
+          ? { nexRefunded: serverOrder.nexRefunded, nexRefundedAt: serverOrder.nexRefundedAt }
+          : remote.nexRefunded !== null
           ? { nexRefunded: remote.nexRefunded, nexRefundedAt: remote.nexRefundedAt ?? w.nexRefundedAt }
           : {}),
+        ...(refundHistoryChanged ? { payoutRefundHistory: refundHistory } : {}),
+        payoutRefundHistoryPending: serverOrder.payoutRefundHistoryPending,
       });
     });
     if (!patches.size) return [];

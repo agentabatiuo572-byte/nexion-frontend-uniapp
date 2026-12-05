@@ -62,15 +62,40 @@
                 </view>
               </view>
             </template>
+            <!-- B235 rule 7: an order paid out again lists every refund by payout; one refund keeps today's ticket. -->
+            <template v-if="refundRounds.length">
+              <view v-if="isFailedEnd" class="tr-tear" aria-hidden="true" />
+              <view class="tr-rf" :class="{ 'tr-rf--after-tl': !isFailedEnd }">
+                <text class="tr-k">{{ t.wallet.trackRefundRounds }}</text>
+                <!-- 03 §3.6.1: USDT alone puts its unit once over the amounts; floated so the label's line box stays as it was. -->
+                <view v-if="refundUnit" class="tr-rf__unit"><text class="tr-rf__u">{{ refundUnit }}</text></view>
+                <view class="tr-rf__list" role="list" :aria-label="t.wallet.trackRefundRounds">
+                  <view v-for="round in refundRounds" :key="round.key" class="tr-rf__row" role="listitem" :aria-label="round.aria">
+                    <view class="tr-rf__what">
+                      <text class="tr-rf__t">{{ round.label }}</text>
+                      <text class="tr-rf__d">{{ round.time }}</text>
+                    </view>
+                    <view class="tr-rf__amt">
+                      <text v-for="line in round.amounts" :key="line.unit" class="tr-rf__v">{{ line.whole }}<text class="tr-dec">{{ line.fraction }}</text><text v-if="!refundUnit" class="tr-rf__u">{{ '\u00A0' + line.unit }}</text></text>
+                    </view>
+                  </view>
+                </view>
+              </view>
+            </template>
           </view>
 
           <!-- Estimated completion / SPEC-7 风控持有态(manual/delay=审核中,freeze=冻结)
                normal = floor note (hairline opens it); frozen = danger accent callout. -->
           <view class="flex items-start" :style="isFrozenHold || isFailedEnd ? etaFrozenCardStyle : etaCardStyle">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" :stroke="isFrozenHold || isFailedEnd ? 'var(--v5-danger)' : 'var(--v5-brand)'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+            <!-- The glyph says the state (01 §1.1): a failed payout is the failure mark of NxResultHead, a frozen hold its held shield (wallet-withdraw-bank); a shield with a tick only while it is on its way. -->
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" :stroke="isFrozenHold || isFailedEnd ? 'var(--v5-danger)' : 'var(--v5-brand)'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none">
+              <template v-if="isFailedEnd"><circle cx="12" cy="12" r="9" /><path d="m15 9-6 6" /><path d="m9 9 6 6" /></template>
+              <template v-else-if="isFrozenHold"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="M12 8v4" /><path d="M12 16h.01" /></template>
+              <template v-else><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></template>
+            </svg>
             <view style="flex: 1">
               <text class="block" :style="etaTitleStyle">{{ etaTitle }}</text>
-              <text class="block" :style="etaSubStyle">{{ etaSub }}</text>
+              <text v-if="etaSub" class="block" :style="etaSubStyle">{{ etaSub }}</text>
               <view v-if="reasonLines.length" style="margin-top: 6px">
                 <text v-for="line in reasonLines" :key="line" class="block" :style="reasonLineStyle">· {{ line }}</text>
               </view>
@@ -122,6 +147,7 @@ import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { displayTimestamp, formatDisplayDateTime } from "@/lib/display-date";
 import { formatTruncatedAmount } from "@/lib/amount-display";
 import { formatWalletCalendarDay } from "@/lib/wallet-bill-date";
+import { refundRoundsShown } from "@/lib/withdrawal-bill-drafts";
 import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onLoad, onShow, onHide } from "@dcloudio/uni-app";
 import { apiRuntimeConfig, remoteApiEnabled, sessionVault, withdrawalApi } from "@/api/runtime";
@@ -191,6 +217,11 @@ function trackingReadScope(): WithdrawalTrackingReadScope | null {
 function applyTrackedWithdrawal(detail: WithdrawalDetailSnapshot): void {
   const submission = detail.withdrawal;
   const canonical = toCanonicalWithdrawal(submission, submission.targetAddress ?? "", submission.createdAt);
+  const storeRow = app.withdrawals.find((row) => row.id === submission.withdrawalNo);
+  if (canonical.payoutRefundHistoryPending) {
+    const previous = trackedWithdrawal.value?.id === canonical.id ? trackedWithdrawal.value : null;
+    canonical.payoutRefundHistory = previous?.payoutRefundHistory ?? storeRow?.payoutRefundHistory;
+  }
   trackedWithdrawal.value = {
     ...canonical,
     status: detail.status,
@@ -201,7 +232,7 @@ function applyTrackedWithdrawal(detail: WithdrawalDetailSnapshot): void {
       ? { nexRefunded: detail.nexRefunded, nexRefundedAt: detail.nexRefundedAt ?? canonical.nexRefundedAt }
       : {}),
   };
-  storeRowAtTrackedRead.value = app.withdrawals.find((row) => row.id === submission.withdrawalNo) ?? null;
+  storeRowAtTrackedRead.value = storeRow ?? null;
 }
 
 const trackedWithdrawalRead = createWithdrawalTrackingRead<WithdrawalDetailSnapshot>({
@@ -258,16 +289,20 @@ async function refreshTrackedWithdrawal(quiet = false, refreshPrimary = false): 
 function retryTrackedWithdrawal(): Promise<void> {
   return refreshTrackedWithdrawal(false, true);
 }
-const trackingRetryNotBefore = () => deepLinkId.value
-  ? withdrawalApi.detailRetryNotBefore?.(deepLinkId.value) ?? 0 : app.withdrawalListRetryNotBefore();
+const refundHistoryPending = computed(() => wd.value?.payoutRefundHistoryPending === true);
+const trackingRetryNotBefore = () => trackedId.value && (deepLinkId.value || refundHistoryPending.value)
+  ? withdrawalApi.detailRetryNotBefore?.(trackedId.value) ?? 0 : app.withdrawalListRetryNotBefore();
 useAutoRecovery({
-  failed: () => trackingReadError.value && trackingReadStatus.value !== "loading" && app.remoteWithdrawalListStatus !== "loading",
-  retry: retryTrackedWithdrawal, retryNotBefore: trackingRetryNotBefore, repeatMs: 30_000,
+  failed: () => (trackingReadError.value || refundHistoryPending.value)
+    && trackingReadStatus.value !== "loading" && app.remoteWithdrawalListStatus !== "loading",
+  retry: () => refundHistoryPending.value ? refreshTrackedWithdrawal(true) : retryTrackedWithdrawal(),
+  retryNotBefore: trackingRetryNotBefore, repeatMs: 30_000,
 });
 
 function canPollTrackedWithdrawal(): boolean {
+  const status = wd.value?.status;
   return remoteApiEnabled && trackingPageVisible.value && auth.isAuthenticated && foregroundReadAllowed()
-    && occupiesWithdrawalSlot(wd.value?.status) && wd.value?.network !== "BANK-VND"
+    && !refundHistoryPending.value && (occupiesWithdrawalSlot(status) || status === "tx-failed") && wd.value?.network !== "BANK-VND"
     && trackingReadStatus.value !== "not-found";
 }
 
@@ -471,8 +506,20 @@ const heldReasonLines = computed(() => {
  * 在此之前失败单只有一句「审核未通过」,为什么被拒**页面上一个字都没有**,
  * 用户与客服都只能猜。码不直出(工程枚举值禁上页面),翻译走 lib/risk-reason-text 单源。
  */
-const failedReasonLine = computed(() =>
-  (isFailedEnd.value ? terminalReasonLine(t.value, wd.value?.terminalReason) : null));
+const failedReasonLine = computed(() => {
+  if (!isFailedEnd.value) return null;
+  const line = terminalReasonLine(t.value, wd.value?.terminalReason);
+  // Once the money is back, the generic "not completed, contact support" line contradicts the body; specific reasons stay.
+  return refundReturned.value && line === t.value.wallet.withdrawTerminalReasons.other ? null : line;
+});
+// B243: older UVT credits and earlier payouts do not establish that the current principal was returned.
+const refundReturned = computed(() => {
+  const order = wd.value;
+  if (!order || !isFailedEnd.value || order.payoutRefundHistoryPending) return false;
+  if (order.status === "refunded") return true;
+  return order.payoutAttemptNo !== undefined
+    && order.payoutRefundHistory?.some((refund) => refund.payoutAttemptNo === order.payoutAttemptNo) === true;
+});
 /**
  * 两类原因合流到同一个渲染槽:一张 manual 路由的单被拒时,既有「当初为什么被拦下来」
  * (riskReasons)也有「最后为什么没成」(terminalReason),两句都该给。
@@ -484,13 +531,40 @@ const reasonLines = computed(() => [...new Set([
   // 「这笔不能再发起,请联系客服」和原因行同处一块 —— 那块下面就挂着客服入口
   // (needsSupport 对失败终态恒真),叫用户联系客服的那句话与入口在同一屏,不是死胡同文案。
   ...(retryBlockedLine.value ? [retryBlockedLine.value] : []),
-])]);
+// The body above already says it once (PAYOUT_FAILED reads the same generic sentence as the body).
+])].filter((line) => line !== etaSub.value));
 // FEAT-WD02:fee 是结构化快照,展示只读 actualFeeUsd(旧单读盘时已归一,禁重算)。
 // Ticket header: amount anatomy and a status tag that names where the withdrawal stands.
 const amountParts = computed<[string, string]>(() => {
   const text = wd.value ? formatTruncatedAmount(wd.value.amount) : "", at = text.lastIndexOf(".");
   return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at)];
 });
+// B235 rule 7: one line per verified refund, labelled by its own payout number (history can start after payout 1).
+// Both amounts read like the amount above: two decimals, cut off (06 §6.2); equal rounds differ by their payout number.
+const refundRounds = computed(() => {
+  const order = wd.value;
+  if (!order || !refundRoundsShown(order)) return [];
+  const history = order.payoutRefundHistory ?? [];
+  const split = (text: string) => { const at = text.lastIndexOf("."); return at < 0 ? { whole: text, fraction: "" } : { whole: text.slice(0, at), fraction: text.slice(at) }; };
+  return history.map((round) => {
+    const label = fmt(t.value.wallet.payoutRound, { n: round.payoutAttemptNo });
+    const time = absTime(round.refundedAt);
+    const usdt = formatTruncatedAmount(round.usdtRefunded);
+    return {
+      key: round.payoutAttemptNo,
+      label,
+      time,
+      // A row without its visible unit still reads it out.
+      aria: refundUnit.value ? `${label} ${time} ${usdt} ${refundUnit.value}` : undefined,
+      amounts: [
+        { unit: "USDT", ...split(usdt) },
+        ...(round.nexRefunded > 0 ? [{ unit: "UVT", ...split(formatTruncatedAmount(round.nexRefunded)) }] : []),
+      ],
+    };
+  });
+});
+// 03 §3.6.1: refunds in USDT alone write the unit once over the amounts; USDT with UVT keeps it on every line.
+const refundUnit = computed(() => wd.value?.payoutRefundHistory?.some((round) => round.nexRefunded > 0) ? "" : "USDT");
 const statusTag = computed(() => isTerminalDone.value ? steps.value[steps.value.length - 1]!.label
   : isFailedEnd.value ? failedTitle.value : isFrozenHold.value ? etaTitle.value : steps.value[currentIdx.value]?.label ?? "");
 const statusTone = computed(() => isTerminalDone.value ? "ok" : isFailedEnd.value ? "bad" : isFrozenHold.value ? "warn" : "brand");
@@ -516,7 +590,9 @@ const etaTitle = computed(() =>
 );
 const etaSub = computed(() => {
   // 失败终态不给「预计到账」——钱没走成,给的是原因 + 客服出口(见 needsSupport)。
-  if (isFailedEnd.value) return t.value.wallet.trackFailedBody;
+  // Money back: say where it is; a REFUNDED order's title already says so, so it adds no body.
+  if (isFailedEnd.value) return !refundReturned.value ? t.value.wallet.trackFailedBody
+    : wd.value?.status === "refunded" ? "" : t.value.wallet.trackFailedRefundedBody;
   if (isFrozenHold.value) return t.value.wallet.routeHeldFrozenBody;
   if (reviewWindowHeld.value) {
     const current = wd.value!;
@@ -610,17 +686,20 @@ const etaCardStyle: CSSProperties = { gap: "12px", padding: "8px 2px 0", borderT
 // accent-callout exception, reserved for a genuine alert state).
 const etaFrozenCardStyle: CSSProperties = {
   gap: "12px",
-  padding: "16px",
+  // The support link closes every boxed state; its 44px tap row already holds 13px under the text, so the box keeps 3px more (01 §1.3).
+  padding: "16px 16px 3px",
   borderRadius: "16px",
   background: "color-mix(in srgb, var(--v5-danger) 8%, transparent)",
   border: "1px solid color-mix(in srgb, var(--v5-danger) 30%, transparent)",
 };
-const etaTitleStyle: CSSProperties = { fontSize: "var(--ui-type-list-subtitle)", fontWeight: 500, color: "var(--v5-ink)" };
-const etaSubStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink-3)", marginTop: "2px" };
-const reasonLineStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink-3)", lineHeight: 1.5 };
+// 10.1 roles: list title over the card description (4px apart, 01 §1.3), so the title stays a step above the body at every width.
+const etaTitleStyle: CSSProperties = { fontSize: "var(--ui-type-list-title)", lineHeight: "var(--ui-type-list-title-lh)", fontWeight: "var(--ui-type-list-title-weight)" as CSSProperties["fontWeight"], color: "var(--v5-ink)" };
+const etaSubStyle: CSSProperties = { fontSize: "var(--ui-type-description)", lineHeight: "var(--ui-type-description-lh)", fontWeight: "var(--ui-type-description-weight)" as CSSProperties["fontWeight"], color: "var(--v5-ink-3)", marginTop: "4px" };
+const reasonLineStyle: CSSProperties = { fontSize: "var(--ui-type-description)", lineHeight: "var(--ui-type-description-lh)", fontWeight: "var(--ui-type-description-weight)" as CSSProperties["fontWeight"], color: "var(--v5-ink-3)" };
 // 客服出口 —— 独占一行的行动链接,撑到 44px 热区(《07》tap≥44,不吃 inline 豁免)。
-const supportLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", minHeight: "44px", marginTop: "2px" };
-const supportLinkTextStyle: CSSProperties = { fontSize: "12px", fontWeight: 500, color: "var(--v5-brand)" };
+// Its own block, as wide as the link: the 44px row centres the 18px text, so -5px leaves 8px between the body and the link.
+const supportLinkStyle: CSSProperties = { display: "flex", width: "fit-content", alignItems: "center", minHeight: "44px", marginTop: "-5px" };
+const supportLinkTextStyle: CSSProperties = { fontSize: "var(--ui-type-text-link)", lineHeight: "var(--ui-type-text-link-lh)", fontWeight: "var(--ui-type-text-link-weight)" as CSSProperties["fontWeight"], color: "var(--v5-brand)" };
 // 「再提一笔」= 主行动,但在追踪页不抢主 CTA 的位置(用描边而非实心品牌色);
 // 置灰态压低对比并去掉 active 反馈,视觉上就说明「现在按不了」。
 // "再提一笔" is secondary here (返回钱包 is the page's single primary in the bar): quiet ink text on a 44px row.
@@ -680,6 +759,18 @@ const againReasonStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink
 .tr-st__t { display: block; color: var(--v5-ink); font: 500 15px/22px var(--font-v5); }
 .tr-st--cur .tr-st__t { color: var(--v5-brand); }
 .tr-st__d { display: block; color: var(--v5-ink-3); font: 400 13px/20px var(--font-v5); }
+/* Refunds by payout: label left, amounts right-aligned in tabular figures (01 §1.3 卡内对齐); list title and subtitle roles (10.1). */
+.tr-rf { padding: 18px 20px 20px; }
+.tr-rf--after-tl { margin: 0 20px; padding: 16px 0 20px; border-top: 1px solid var(--v5-border); }
+.tr-rf__list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.tr-rf__row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.tr-rf__what { flex: 1 1 auto; min-width: 0; }
+.tr-rf__t { display: block; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
+.tr-rf__d { display: block; margin-top: 4px; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
+.tr-rf__amt { display: flex; flex: none; flex-direction: column; align-items: flex-end; }
+.tr-rf__v { display: block; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tr-rf__u { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.tr-rf__unit { float: right; }
 .tr-bar-space { height: 110px; }
 .tr-bar { position: absolute; z-index: 36; }
 .tr-bar__btn { display: flex; align-items: center; justify-content: center; height: 48px; border-radius: var(--v5-radius-full); background: var(--v5-brand); color: var(--v5-on-brand); font: 500 15px/20px var(--font-v5); cursor: pointer; }

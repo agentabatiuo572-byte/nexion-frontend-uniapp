@@ -40,6 +40,8 @@ export interface Bill {
   memoKey?: string;
   memoParams?: Record<string, string | number>;
   ref?: string;
+  /** Payout round of a withdrawal leg, independent of its public reference. */
+  payoutAttemptNo?: number;
   /** Exact server receipt lookup only; never used as the public display reference. */
   ledgerBizNo?: string;
   /** 链上转账条目的网络短码。🔴 必须大写(tx 页 `options.net in NET_LINES` 白名单,小写静默丢弃)。
@@ -73,6 +75,12 @@ export type BillDraft = Omit<Bill, "id" | "ts" | "balanceAfter" | "balanceAfterE
    */
   atMs?: number;
 };
+
+export function billReceiptKey(bill: Pick<Bill, "ref" | "type" | "symbol" | "amount" | "payoutAttemptNo">): string {
+  const direction = bill.amount < 0 ? "-" : "+";
+  const attempt = bill.type === "withdraw" && bill.amount > 0 ? `|R${bill.payoutAttemptNo ?? 1}` : "";
+  return `${bill.ref}|${bill.type}|${bill.symbol}|${direction}${attempt}`;
+}
 
 /**
  * 单条分录的事件时刻 → 落盘 `ts`。**纵深防御,不是主门**(主门在生产者,如
@@ -281,6 +289,8 @@ export const useBills = defineStore("bills", () => {
       memo: "",
       memoKey,
       ref: orderRefund ? validOrderNo(publicReference) : publicReference,
+      // B243: the server sends the round explicitly, including for hashed refund keys.
+      ...(type === "withdraw" && row.payoutAttemptNo !== undefined ? { payoutAttemptNo: row.payoutAttemptNo } : {}),
       ledgerBizNo: row.bizNo,
       chainTopup: row.bizType === "CHAIN_TOPUP" && row.asset === "USDT" && row.direction === "IN",
       ...(Object.prototype.hasOwnProperty.call(row, "deposit") ? { deposit: row.deposit } : {}),
@@ -304,6 +314,7 @@ export const useBills = defineStore("bills", () => {
     ORDER_PURCHASE: { type: "purchase", memoKey: "purchase", publicReference: "direct" },
     GENESIS_PURCHASE: { type: "purchase", memoKey: "purchase", publicReference: "direct" },
     ORDER_REFUND: { type: "refund", memoKey: "orderRefund", publicReference: "orderRefund" },
+    PURCHASE_PAYMENT_REFUND: { type: "refund", memoKey: "orderRefund" },
     WITHDRAWAL: { type: "withdraw", memoKey: "withdraw", publicReference: "direct" },
     WITHDRAW_PAYOUT: { type: "withdraw", memoKey: "withdraw", publicReference: "direct" },
     // Each current withdrawal writer emits one immutable component row.  The
@@ -506,7 +517,7 @@ export const useBills = defineStore("bills", () => {
    * 领奖按 ref 判重、入金按 txHash 判重),独缺账单这一环 = 一半幂等一半不幂等;
    * 而且 App.vue 的自愈补写要反复调它。**别把它当成「已修的 P0」记账。**
    *
-   * 判重键 = `ref + type + symbol`(与 `addOnce` 同一把键),**逐腿判**不是整组判:
+   * 按 `billReceiptKey` 逐腿判重:
    * 全在 → 一条不写,返回既有行;全不在 → N 条一次落盘(原子,不存在半边账);
    * 🔴 部分在 → 只补缺的那几条。上一版整组判,于是「主行被跨标签页覆盖掉、NEX 腿还在」时
    * 同 ref 命中即整组跳过,自愈路径(App.vue ⓪)一辈子补不回那条主行 —— 而那一格正是它要救的
@@ -544,15 +555,13 @@ export const useBills = defineStore("bills", () => {
     // 抵扣费的 `−N`(烧)与失败退还的 `+N`(冲正),两者 ref/type/symbol 全同。
     // 不含方向时它们撞成一条:主行被跨标签页覆盖后走自愈,`+N` 会把 `−N` 的位置占住,
     // 于是账上永远只剩「退还 +3 NEX」这条孤行 —— 正好是本包要修的那个形态换了个方向复发。
-    const key = (b: { ref?: string; type: BillType; symbol: Bill["symbol"]; amount: number }) =>
-      `${b.ref}|${b.type}|${b.symbol}|${b.amount < 0 ? "-" : "+"}`;
     const missing = (existing: Bill[]) => {
-      const have = new Set(existing.map(key));
-      return drafts.filter((d) => !have.has(key(d)));
+      const have = new Set(existing.map(billReceiptKey));
+      return drafts.filter((d) => !have.has(billReceiptKey(d)));
     };
     if (target === boundKey) {
       const todo = missing(bills.value);
-      if (!todo.length) return bills.value.filter((b) => drafts.some((d) => key(d) === key(b)));
+      if (!todo.length) return bills.value.filter((b) => drafts.some((d) => billReceiptKey(d) === billReceiptKey(b)));
       return addMany(todo, atMs);
     }
     // 🔴 基线走 `hydrate(target)`,不是「读盘,读不到就当空」(z4 R1 独立审计 + 本门 ⑧(e) 实测)。
@@ -563,7 +572,7 @@ export const useBills = defineStore("bills", () => {
     // 实测 39 条 → 2 条。`hydrate` 同时剥掉存量 balanceAfter,与读盘那条路同口径。
     const existing = hydrate(target);
     const todo = missing(existing);
-    if (!todo.length) return existing.filter((b) => drafts.some((d) => key(d) === key(b)));
+    if (!todo.length) return existing.filter((b) => drafts.some((d) => billReceiptKey(d) === billReceiptKey(b)));
     // 同一笔交易的分录共用一个 ts 并**一次落盘** —— 与 addMany 同一条纪律(半边账不存在)。
     // 自带 `atMs` 的那条走自己的时刻(与 addMany 同一条规则,两条路径不许漂移)。
     const ts = atMs ?? mockServerNow();
