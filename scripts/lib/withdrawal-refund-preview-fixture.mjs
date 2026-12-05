@@ -6,8 +6,8 @@ const scenarios = [
   { index: 3, daysAgo: 3, nexRefunded: 3, rounds: 1, refundedRounds: [1], status: 'FAILED', legacy: true },
   { index: 4, daysAgo: 0, nexRefunded: 3, rounds: 2, refundedRounds: [1], status: 'PROCESSING' },
   { index: 5, daysAgo: 4, nexRefunded: 3, rounds: 2, refundedRounds: [1], status: 'CONFIRMED' },
-  // Both rounds are posted; the withdrawal read cannot see the older receipt in this sample.
-  { index: 6, daysAgo: 5, nexRefunded: 3, rounds: 2, refundedRounds: [1, 2], firstRefundLeadMs: 1000, historyStartsAt: 2, status: 'FAILED' },
+  // Both rounds refunded; the first refund lands one second before the retry debit.
+  { index: 6, daysAgo: 5, nexRefunded: 3, rounds: 2, refundedRounds: [1, 2], firstRefundLeadMs: 1000, status: 'FAILED' },
   // USDT only: no UVT offset, so the 1 USDT network fee is paid and both refunds carry USDT alone.
   { index: 7, daysAgo: 6, nexRefunded: 0, rounds: 2, refundedRounds: [1, 2], status: 'FAILED' },
 ];
@@ -17,7 +17,7 @@ export function withdrawalRefundSamples(anchor) {
   const withdrawals = [];
   const billEntries = [];
   for (const scenario of scenarios) {
-    const { index, daysAgo, nexRefunded, rounds, refundedRounds, firstRefundLeadMs = 0, historyStartsAt = 1, status, legacy } = scenario;
+    const { index, daysAgo, nexRefunded, rounds, refundedRounds, firstRefundLeadMs = 0, status, legacy } = scenario;
     const withdrawalNo = `WD-DEMO-2350${index}`;
     // Original applications fall on separate Vietnam business days; each retry follows its own refund.
     const at = refundSecond - daysAgo * day;
@@ -29,7 +29,6 @@ export function withdrawalRefundSamples(anchor) {
     const actualFee = offset ? 0 : 1;
     const refundAt = payoutAttemptNo => payoutAttemptNo === 1 ? at - firstRefundLeadMs : at;
     const payoutRefundHistory = refundedRounds
-      .filter(payoutAttemptNo => payoutAttemptNo >= historyStartsAt)
       .map(payoutAttemptNo => ({
         payoutAttemptNo, usdtRefunded: amount, nexRefunded, refundedAt: new Date(refundAt(payoutAttemptNo)).toISOString(),
       }));
