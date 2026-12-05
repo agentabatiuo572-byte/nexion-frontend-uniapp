@@ -393,6 +393,10 @@ function pickRefundEvidence(a: Withdrawal, b: Withdrawal): Withdrawal {
  * 或反之),整行择一会把它连同证据一起丢掉;而冲正分录的唯一判据就是这个字段。
  */
 function applyRefundEvidence(base: Withdrawal, a: Withdrawal, b: Withdrawal): Withdrawal {
+  const history = b.payoutRefundHistory ?? a.payoutRefundHistory;
+  if (history !== undefined && history !== base.payoutRefundHistory) {
+    base = { ...base, payoutRefundHistory: history };
+  }
   const evidence = pickRefundEvidence(a, b);
   const refunded = numericRefunded(evidence);
   if (refunded <= 0) return base;

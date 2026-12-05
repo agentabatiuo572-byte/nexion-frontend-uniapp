@@ -32,7 +32,7 @@ import { useTrialDetailCopy } from "@/i18n/trial-detail";
 import { useTrialPurchaseCopy } from "@/i18n/trial-purchase";
 import { trialExternalRequote } from "@/api/purchase-payment-api";
 import { trialDeviceNeedsReselection, trialPurchaseReasonMessage } from "@/lib/trial-purchase-reason";
-import { useBills } from "@/store/bills";
+import { billReceiptKey, useBills } from "@/store/bills";
 import { postMoneyBill, postMoneyBillsOnce, postReceiptForAccount, type ReceiptDraft } from "@/lib/money-receipt";
 import { withdrawalBillDrafts } from "@/lib/withdrawal-bill-drafts";
 import { tickOrders, useOrders } from "@/store/orders";
@@ -208,13 +208,11 @@ function reconcileBills() {
   //    🔴 逐单 try/catch:存量脏单(旧 schema 的 `fee` 缺失)会让 drafts 构造抛异常,
   //    而本函数跑在 5s 轮询里、外层无 catch —— 一条脏数据能把 ①②②b③ 全部打停
   //    (到账结算 / 失败结算 / 赠金入账集体停摆)。爆炸半径限制在这一单。
+  const existing = new Set(bills.bills.map(billReceiptKey));
   for (const wd of app.withdrawals) {
     try {
       const drafts = withdrawalBillDrafts(wd);
-      const has = (d: ReceiptDraft) => bills.bills.some(
-        (b) => b.ref === wd.id && b.symbol === d.symbol && (b.amount < 0) === (d.amount < 0),
-      );
-      if (drafts.every(has)) continue;
+      if (drafts.every((draft) => existing.has(billReceiptKey(draft)))) continue;
       postReceiptForAccount(app.accountKey, drafts, wd.submittedAt);
     } catch { /* 这一单的数据不完整 —— 跳过它,别拖垮整个对账循环 */ }
   }
@@ -236,7 +234,7 @@ function reconcileBills() {
   // ① 已到账 → 账单入账
   for (const wd of app.withdrawals) {
     if (wd.status !== "confirmed") continue;
-    const row = bills.bills.find((b) => b.ref === wd.id && b.symbol === "USDT");
+    const row = bills.bills.find((b) => b.ref === wd.id && b.symbol === "USDT" && b.amount < 0);
     if (row && row.status !== "posted") bills.settleByRef(wd.id, "posted");
   }
   // ② 失败终态 → **先退款再置账单失败**,两件事必须成对。
@@ -245,17 +243,9 @@ function reconcileBills() {
   //    退款幂等,但账单可能上一轮没落盘成功 → 这里补一次(与①同样的自愈思路)
   for (const wd of app.withdrawals) {
     if (!["review-rejected", "address-invalid", "tx-failed", "refunded"].includes(wd.status)) continue;
-    const row = bills.bills.find((b) => b.ref === wd.id && b.symbol === "USDT");
+    const row = bills.bills.find((b) => b.ref === wd.id && b.symbol === "USDT" && b.amount < 0);
     if (row && row.status !== "failed") bills.settleByRef(wd.id, "failed");
   }
-  // ②b NEX 抵扣费退还的冲正分录**已迁进 ⓪ 的纯函数**(lib/withdrawal-bill-drafts,2026-08-11)。
-  //    这里原本单独写一段,判据锚在本地幂等键 `refund-nex:<id>` 上 —— 而写那个键的函数
-  //    在 remote 模式下第一行就 `if (remoteApiEnabled) return false`、mock 模式下压根建不出
-  //    提现单,两头落空:这条冲正在**任何真实配置下都不可达**,用户烧掉的 NEX 有去无回。
-  //    根治不是放宽判据(z4 R2 试过按失败终态写,R3 独立审计判为「凭空宣布一笔没有证据的退款」
-  //    并回滚),而是**换证据源**:改锚服务端字段 `wd.nexRefunded`(契约见 FEAT-WD01 §4.6)。
-  //    既然判据变成了「从单据本身推出该有什么」,它就与其余分录同构,理应住在同一个纯函数里 ——
-  //    于是自愈、按方向判重、跨账号补记这三件事全部继承 ⓪,不必在这里各写一遍。
   // ③ 赠金:锁定 / 待审桶都空了 = 没有还锁着的赠金,那笔「处理中」的赠金账单该入账了。
   //    释放走 applyReleaseOutcome,它只动桶和余额、**不写账单**,
   //    于是账单里那行 +$5 会永远停在「处理中」。这里从数据推出它已经落地。

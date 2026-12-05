@@ -22,7 +22,7 @@
  *
  * 不碰 store、不依赖 i18n 运行时:memo 是英文兜底,渲染时以 memoKey 为准。
  * ⚠️ 但它**不是引用透明的**:退还分录拿不到服务端时刻时会读一次共用时钟(见 `nexRefundAtMs`),
- * 同一张单在不同时刻构造可能得到不同的 `atMs`。判重按「单号+币种+方向」,落盘后不再重取。
+ * 旧字段没有有效时刻时，重建可能得到不同的 `atMs`。分录身份由账单存储层决定。
  * PRODUCTION:整个文件消失 —— 分录由服务端在建单同一事务里写,client 只消费 GET /api/bills。
  */
 import type { ReceiptDraft } from "@/lib/money-receipt";
@@ -100,15 +100,22 @@ export function isUsableRefundInstant(at: unknown, submittedAt: number, nowMs: n
     && at <= nowMs;
 }
 
-function nexRefundAtMs(wd: Withdrawal): number {
+function nexRefundAtMs(wd: Withdrawal, fallback?: number): number {
   const now = mockServerNow();
-  return isUsableRefundInstant(wd.nexRefundedAt, wd.submittedAt, now) ? wd.nexRefundedAt as number : now;
+  return isUsableRefundInstant(wd.nexRefundedAt, wd.submittedAt, now) ? wd.nexRefundedAt as number : fallback ?? now;
 }
 
 /** 单据终态 → 账单行状态。非终态一律在途,由 App.vue 的对账推进。 */
 const FAILED_STATUSES: readonly Withdrawal["status"][] = [
   "review-rejected", "address-invalid", "tx-failed", "refunded",
 ];
+
+export function refundRoundsShown(wd: Pick<Withdrawal, "status" | "payoutRefundHistory">): boolean {
+  const history = wd.payoutRefundHistory;
+  if (!history?.length) return false;
+  return history.length > 1 || history[0].payoutAttemptNo > 1 || !FAILED_STATUSES.includes(wd.status);
+}
+
 export function billStatusForWithdrawal(status: Withdrawal["status"]): "posted" | "pending" | "failed" {
   if (status === "confirmed") return "posted";
   if (FAILED_STATUSES.includes(status)) return "failed";
@@ -122,8 +129,7 @@ export function billStatusForWithdrawal(status: Withdrawal["status"]): "posted" 
  *   已经是终态了,写 pending 再等下一拍结算是多余的一步,也会让账单短暂说谎)。
  * - NEX 抵扣费行:只在服务端真烧了 NEX 时才有;恒 `posted` —— 烧是既成事实,
  *   提现失败时补一条 +N 的反向分录冲正(下一条),**不改写**这一条。
- * - NEX 退还行(冲正):只在服务端说「已经退了」时才有。判据是线上字段 `wd.nexRefunded`,
- *   而它的**日期**跟 `wd.nexRefundedAt` 走(这一族里唯一不发生在提交时刻的一行,见 `nexRefundAtMs`)。
+ * - 退款分录使用逐轮凭证。首轮单笔停在失败终态、或旧后端沿用原有 UVT 分录。
  *
  * 🔴 每个数字都取自单据(服务端回执),不接受调用方另传 —— 本仓禁令:显示的钱必须指到单源。
  */
@@ -173,24 +179,30 @@ export function withdrawalBillDrafts(wd: Withdrawal): ReceiptDraft[] {
       ref: wd.id,
     });
   }
-  // 🔴 NEX 退还 → 冲正分录(原 App.vue ②b,2026-08-11 迁来本处)。
-  //
-  // 为什么冲正靠**反向分录**而不是改写上面那条 −N:烧确实发生过,改写 = 账本说没烧。
-  // 复式账本的规矩是同单号补一条 +N,两行相抵 = 钱包净变化。
-  //
-  // 🔴 判据是**服务端说退了**(`wd.nexRefunded`),不是「单据是失败终态所以大概退了」。
-  // z4 R2 按终态写过一版,R3 独立审计判定为「账本单方面宣布一笔没有任何证据的退款」并回滚:
-  // 少一条冲正是漏记(可自愈),凭空写一条是造假(不可逆)。原判据锚在一个**本地**幂等键上,
-  // 而写那个键的函数在 remote 模式下恒 no-op、mock 模式下压根建不出提现单 —— 两头落空,
-  // 这条冲正在任何真实配置下都不可达。现在锚到服务端事实,这是本次修复的全部要点。
-  //
-  // 🔴 金额取 `nexRefunded` 而不是 `nexBurned`:两者可以不等(将来若改成部分退还),
-  // 拿 burned 当退还额 = 显示的钱指到了另一个源(本仓禁令)。
-  //
-  // 🔴 `refunded > nexBurned` 一律不认:退得比烧的多 = 账本凭空造 NEX。此时**不夹到 nexBurned**
-  // 而是整条不写 —— 夹了会拿一个已知是错的数去写一条看着合理的分录,比缺一条坏。
-  // 这也是 `fee` 整个缺失(存量脏单)时的行为:不知道烧了多少,就无从验证退了多少。
-  const refunded = wd.nexRefunded;
+  const history = wd.payoutRefundHistory;
+  if (history?.length === 0 || (!history && wd.payoutRefundHistoryPending)) return drafts;
+  if (history && refundRoundsShown(wd)) {
+    for (const refund of history) {
+      const common = {
+        type: "withdraw",
+        status: "posted",
+        ref: wd.id,
+        payoutAttemptNo: refund.payoutAttemptNo,
+        atMs: refund.refundedAt,
+        memo: "",
+      } as const;
+      drafts.push({ ...common, symbol: "USDT", amount: refund.usdtRefunded,
+        amountExact: refund.usdtRefunded.toFixed(6), memoKey: "withdrawPayoutRefund" });
+      if (refund.nexRefunded > 0) {
+        drafts.push({ ...common, symbol: "UVT", amount: refund.nexRefunded,
+          amountExact: refund.nexRefunded.toFixed(6), memoKey: "withdrawPayoutNexRefund" });
+      }
+    }
+    return drafts;
+  }
+
+  const first = history?.[0];
+  const refunded = first?.nexRefunded ?? wd.nexRefunded;
   if (typeof refunded === "number" && refunded > 0 && refunded <= fee.nexBurned) {
     drafts.push({
       type: "withdraw",
@@ -202,8 +214,9 @@ export function withdrawalBillDrafts(wd: Withdrawal): ReceiptDraft[] {
       memoKey: "withdrawNexRefund",
       memoParams: { nex: fmtNex(refunded) },
       ref: wd.id,
-      // 🔴 这一条**不跟整批的时刻**:它发生在退款那一刻,不是提交那一刻(见 nexRefundAtMs)。
-      atMs: nexRefundAtMs(wd),
+      ...(first ? { payoutAttemptNo: first.payoutAttemptNo } : {}),
+      atMs: first && (wd.payoutRefundHistoryPending || wd.nexRefunded !== refunded)
+        ? first.refundedAt : nexRefundAtMs(wd, first?.refundedAt),
     });
   }
   return drafts;

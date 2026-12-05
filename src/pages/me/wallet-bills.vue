@@ -50,7 +50,7 @@
       <EmptyState v-else-if="filtered.length === 0" kind="empty-list" :title="t.empty.billsTitle" :desc="emptyDesc" />
 
       <!-- Day-grouped list -->
-      <view v-else class="bills-list">
+      <view v-else class="bills-list" :class="{ 'bills-list--entries': listHasEntries }">
         <view v-for="(g, gi) in grouped" :key="g.key" class="bills-day">
           <!-- One unit for the whole list: written once over the amount column, not on every row. -->
           <view class="bills-day__head"><text class="bills-day__label">{{ g.label }}</text><text v-if="listUnit && gi === 0" class="bills-day__unit">{{ listUnit }}</text></view>
@@ -64,8 +64,8 @@
               tabindex="0"
               :aria-label="billAria(b)"
               @click.stop="openBill(b)"
-              @keydown.enter.prevent="openBill(b)"
-              @keydown.space.prevent="openBill(b)"
+              @keydown.enter.self.prevent="openBill(b)"
+              @keydown.space.self.prevent="openBill(b)"
             >
               <NxIconTile class="bills-row__icon" :tone="BILL_TILE[b.type]" size="s">
                 <BillTypeIcon :type="b.type" color="currentColor" />
@@ -77,12 +77,12 @@
                 </view>
                 <!-- Memo and time flow together and wrap; a reference gets its own line, ellipsized in the middle. -->
                 <view :class="b.memoKey === 'learningReward' || b.type === 'clawback' ? '' : 'bills-row__sub--line'" class="bills-row__sub">
-                  <text v-if="!namedByMemo(b)" class="bills-row__memo">{{ billMemo(b) }}</text>
-                  <text class="bills-row__dot">{{ namedByMemo(b) ? '' : ' · ' }}{{ fmtClock(b.ts) }}</text>
+                  <text v-if="!namedByMemo(b)" class="bills-row__memo">{{ billSource(b) }}</text>
+                  <text class="bills-row__dot">{{ namedByMemo(b) ? '' : '\u00A0·\u00A0' }}{{ fmtClock(b.ts) }}</text>
                 </view>
                 <NxCodeValue v-if="b.ref && b.memoKey !== 'learningReward' && b.type !== 'refund'" class="bills-row__code" :value="b.ref" :label="t.bills.detailRef" :copyable="false" />
                 <view v-if="b.type === 'refund' && b.ref" class="flex items-center" @click.stop>
-                  <NxCodeValue class="bills-row__code" :value="b.ref" :label="t.orders.refundBillNo" />
+                  <NxCodeValue class="bills-row__code" :value="b.ref" :label="t.orders.orderIdLabel" />
                 </view>
                 <text v-if="b.memoKey === 'learningReward' && b.ref" class="block active:opacity-70" style="color: var(--v5-ink-3); font-size: 12px; margin-top: 4px" role="button" tabindex="0" :aria-label="sourceRefOpen === b.id ? t.rewards.hideSourceId : t.rewards.showSourceId" @click.stop="toggleSourceRef(b.id)"  @keydown.enter.stop.prevent="toggleSourceRef(b.id)" @keydown.space.stop.prevent="toggleSourceRef(b.id)">{{ sourceRefOpen === b.id ? t.rewards.hideSourceId : t.rewards.showSourceId }}</text>
                 <NxCodeValue v-if="sourceRefOpen === b.id && b.memoKey === 'learningReward' && b.ref" full :value="b.ref" :label="t.bills.detailRef" :copyable="false" style="color: var(--v5-ink-3); font-size: 12px" />
@@ -96,6 +96,8 @@
                 <text v-if="b.registrationGiftHoldState === 'FROZEN'" class="bills-row__hold">{{ t.bills.statusGiftHeld }}</text>
                 <text v-if="b.balanceAfter !== undefined && b.symbol === 'USDT'" class="bills-row__balance tabular-nums" :class="{ 'bills-balance--debt': b.balanceAfter < 0 }">{{ runningBalanceLabel(b) }}</text>
               </view>
+              <!-- 03 §3.1, §3.5: a row that opens another page ends in the list-row chevron (disabled ink); a row that only opens the detail sheet has none. -->
+              <view v-if="billClickable(b)" class="bills-row__chevron" aria-hidden="true"><NxIcon name="chevron-right" :size="16" /></view>
             </view>
           </view>
         </view>
@@ -123,7 +125,7 @@
         <view class="bills-sheet__facts">
           <view class="bills-sheet__fact"><text>{{ t.bills.detailType }}</text><text class="bills-sheet__value">{{ billTitle(detail) }}</text></view>
           <view class="bills-sheet__fact"><text>{{ t.bills.detailTime }}</text><text class="bills-sheet__value tabular-nums">{{ fmtTime(detail.ts) }}</text></view>
-          <view class="bills-sheet__fact"><text>{{ t.bills.detailSource }}</text><text class="bills-sheet__value">{{ billMemo(detail) }}</text></view>
+          <view class="bills-sheet__fact"><text>{{ t.bills.detailSource }}</text><text class="bills-sheet__value">{{ billSource(detail) }}</text></view>
           <view class="bills-sheet__fact"><text>{{ t.bills.detailStatus }}</text><NxTag :tone="statusTag(detail).tone" :label="statusTag(detail).label" :wrap="detail.registrationGiftHoldState === 'FROZEN'" /></view>
           <view v-if="detail.ref" class="bills-sheet__fact bills-sheet__fact--code"><text>{{ t.bills.detailRef }}</text><NxCodeValue :value="detail.ref" :label="t.bills.detailRef" fill /></view>
           <view v-if="detail.balanceAfter !== undefined && detail.symbol === 'USDT'" class="bills-sheet__fact"><text>{{ t.bills.runningBalance }}</text><text class="bills-sheet__value tabular-nums" :class="{ 'bills-balance--debt': detail.balanceAfter < 0 }">{{ formatWalletBillBalance(detail.balanceAfterExact, detail.balanceAfter, detail.symbol, dateLocale()) }}</text></view>
@@ -150,6 +152,7 @@ import EmptyState from "@/components/empty-state.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import BillTypeIcon from "@/components/me/bill-type-icon.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
+import NxIcon from "@/components/ui/nx-icon.vue";
 import GlassSegments from "@/components/glass-segments.vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
@@ -314,6 +317,8 @@ function typeColor(type: BillType): string {
 // mock 期 balanceAfter 恒为 undefined → 这一列不渲染;接上真后端自动出现,零改动。
 // Rows repeat their unit only when the list mixes assets (a receipt lookup across the ledger).
 const listUnit = computed(() => { const units = new Set(filtered.value.map((b) => b.symbol)); return units.size === 1 ? platformDisplayText([...units][0]) : ""; });
+// When any row opens a page, every row keeps the chevron column so the amounts share one right edge (01 §1.3).
+const listHasEntries = computed(() => filtered.value.some(billClickable));
 const filtered = computed<Bill[]>(() => {
   if (ledgerBizNo.value) return activePager.value.rows.filter(b => !b.hiddenNetwork && b.ledgerBizNo === ledgerBizNo.value);
   if (fundsServerEnabled) return activePager.value.rows.filter(b => !b.hiddenNetwork);
@@ -359,6 +364,12 @@ function statusTag(b: Bill): { tone: "success" | "warning" | "danger"; label: st
 function billMemo(b: Bill): string {
   return resolveWalletBillMemo(b, t.value.bills.memo as Record<string, string>, courseTitles.value);
 }
+/** B235 rule 7 / B243: a leg from a later payout names it, in the tracking page's words; payout 1 and older rows stay as they are. */
+function billSource(b: Bill): string {
+  const memo = billMemo(b);
+  return b.payoutAttemptNo !== undefined && b.payoutAttemptNo > 1
+    ? `${memo}\u00A0· ${fmt(t.value.wallet.payoutRound, { n: b.payoutAttemptNo })}` : memo;
+}
 function toggleSourceRef(id: string) { sourceRefOpen.value = sourceRefOpen.value === id ? "" : id; }
 function isDebit(b: Bill): boolean {
   return b.amountExact === undefined ? b.amount < 0 : b.amountExact.startsWith("-");
@@ -384,10 +395,12 @@ function billAria(b: Bill): string {
   // 用 billMemo(渲染时翻译)而不是写入时冻结语言的 raw memo —— 切语言后读屏不再旧语直出
   // A held welcome gift reads its condition too: the row shows it under the amount (03 §3.8).
   const held = b.registrationGiftHoldState === "FROZEN" ? t.value.bills.statusGiftHeld : "";
-  return [billTitle(b), namedByMemo(b) ? "" : billMemo(b), held, b.ref].filter(Boolean).join(" ");
+  // The row's name replaces its visible content, so it reads the signed amount and unit, also where the list writes the unit once (03 §3.6.1).
+  const amount = `${isDebit(b) ? "−" : "+"}${fmtAmount(b)}\u00A0${platformDisplayText(b.symbol)}`;
+  return [billTitle(b), namedByMemo(b) ? "" : billSource(b), held, amount, b.ref].filter(Boolean).join(" ");
 }
 function billClickable(b: Bill): boolean {
-  if (b.type === "withdraw") return !!b.ref;
+  if (b.type === "withdraw" || b.type === "refund") return !!b.ref;
   if (b.chainTopup) return true;
   return false;
 }
@@ -414,6 +427,10 @@ function goBill(b: Bill) {
   if (b.type === "withdraw") {
     // ref = 提现单号(USDT 主行与 NEX 燃烧行同 ref);追踪页按单号显示,查无此单走空态
     if (b.ref) navTo(`/pages/me/wallet-withdraw-tracking?id=${b.ref}`);
+    return;
+  }
+  if (b.type === "refund") {
+    if (b.ref) void navTo(`/pages/store/order-detail?id=${encodeURIComponent(b.ref)}`);
     return;
   }
   if (b.chainTopup) void navTo(`/pages/tx/hash?src=deposit&billId=${encodeURIComponent(b.id)}`);
@@ -489,11 +506,14 @@ function iconChipStyle(type: BillType): CSSProperties {
 .bills-list { margin: 0 16px 12px; }
 .bills-day { margin-bottom: var(--ui-space-inset); }
 .bills-day__head { display:flex;align-items:baseline;justify-content:space-between;gap:var(--v5-space-3); }
-.bills-day__unit { padding:0 4px 8px;font:500 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3); }
+/* The unit's right edge is the amounts' right edge: the row's 16px inset and the group's 1px border, plus the chevron column where the list has one. */
+.bills-day__unit { padding:0 calc(16px + 1px) 8px 4px;font:500 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3); }
 .bills-day__label { display:block;padding:0 4px 8px;font:var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3); }
 .bills-day__group { overflow:hidden;border:1px solid var(--v5-border);border-radius:var(--ui-radius-surface);background:var(--v5-surface); }
-/* The name column keeps at least 104px (a long one-word type label); the running-balance line wraps instead. */
-.bills-row { display:grid;grid-template-columns:32px minmax(104px,1fr) auto;align-items:center;column-gap:var(--ui-space-inline);min-height:64px;box-sizing:border-box;padding:var(--ui-space-inline) 16px;cursor:pointer; }
+/* The name column keeps at least 104px (a long one-word type label). The figure column grows only while the name keeps
+   150px, so the running balance wraps under its label before it takes width from the name (10.3); an amount wider than
+   that still sets the column, and the name gives way down to 104px. */
+.bills-row { display:grid;grid-template-columns:32px minmax(104px,1fr) fit-content(calc(100% - 32px - 2 * var(--ui-space-inline) - 150px));align-items:center;column-gap:var(--ui-space-inline);min-height:64px;box-sizing:border-box;padding:var(--ui-space-inline) 16px;cursor:pointer; }
 .bills-row + .bills-row { border-top:1px solid var(--v5-border); }
 .bills-row:active { background:var(--v5-surface-2); }
 .bills-row:focus-visible { outline:2px solid var(--v5-brand);outline-offset:-2px; }
@@ -504,13 +524,19 @@ function iconChipStyle(type: BillType): CSSProperties {
 .bills-row__title { display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:var(--ui-type-message-title-weight) var(--ui-type-message-title)/var(--ui-type-message-title-lh) var(--font-v5);overflow-wrap:break-word; }
 /* A clawback title is longer than most: it may take two lines, and the figure column gives way before the copy does. */
 .bills-row--clawback { grid-template-columns:32px minmax(0,1fr) fit-content(45%); }
+/* Rows that open a page end in the shared list-row chevron (nx-list-row: 16px, --v5-ink-4); the column is kept on every row of such a list. */
+.bills-list--entries .bills-row { grid-template-columns:32px minmax(104px,1fr) fit-content(calc(100% - 32px - 16px - 3 * var(--ui-space-inline) - 150px)) 16px; }
+.bills-list--entries .bills-day__unit { padding-right:calc(16px + 1px + 16px + var(--ui-space-inline)); }
+.bills-list--entries .bills-row--clawback { grid-template-columns:32px minmax(0,1fr) fit-content(45%) 16px; }
+.bills-row__chevron { display:grid;color:var(--v5-ink-4); }
 .bills-row--clawback .bills-row__title { white-space:normal; }
 .bills-row--clawback .bills-row__balance { text-align:right; }
 .bills-row__sub { font:var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3); }
 /* uni-text sets white-space: pre-line on itself, so a nowrap parent alone does not keep the line whole. */
-/* Memo and time flow as one text and wrap by word, so the time is never cut off. */
+/* Memo and time flow as one text and wrap by word, so the time is never cut off. The separator is tied to the time with
+   no-break spaces and the time keeps one line, so "· 15:15" stays with the word before it and never opens or ends a line. */
 .bills-row__sub--line { display:block;overflow-wrap:break-word; }
-.bills-row__sub--line > .bills-row__dot { white-space:pre-wrap; }
+.bills-row__dot { white-space:nowrap; }
 .bills-row__figure { display:flex;flex-direction:column;align-items:flex-end;gap:2px;margin-left:var(--v5-space-1); }
 .bills-row__amount { display:flex;align-items:baseline;gap:var(--v5-space-1);font:500 15px/22px var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--v5-ink); }
 .bills-row__amount--in { color:var(--v5-success-ink); }
