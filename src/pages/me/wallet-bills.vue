@@ -398,7 +398,7 @@ function billAria(b: Bill): string {
   return [billTitle(b), namedByMemo(b) ? "" : billSource(b), held, b.ref].filter(Boolean).join(" ");
 }
 function billClickable(b: Bill): boolean {
-  if (b.type === "withdraw") return !!b.ref;
+  if (b.type === "withdraw" || b.type === "refund") return !!b.ref;
   if (b.chainTopup) return true;
   return false;
 }
@@ -415,10 +415,6 @@ watch(() => {
 useDialogA11y(computed(() => detail.value !== null), ".bills-sheet", () => { detail.value = null; });
 function openBill(b: Bill) {
   if (b.registrationGiftHoldState === "RELEASED") return;
-  if (b.type === "refund") {
-    if (b.ref) void navTo(`/pages/store/order-detail?id=${encodeURIComponent(b.ref)}`);
-    return;
-  }
   if (billClickable(b)) goBill(b);
   else {
     detailSource = fundsServerEnabled ? activePager.value : null;
@@ -429,6 +425,10 @@ function goBill(b: Bill) {
   if (b.type === "withdraw") {
     // ref = 提现单号(USDT 主行与 NEX 燃烧行同 ref);追踪页按单号显示,查无此单走空态
     if (b.ref) navTo(`/pages/me/wallet-withdraw-tracking?id=${b.ref}`);
+    return;
+  }
+  if (b.type === "refund") {
+    if (b.ref) void navTo(`/pages/store/order-detail?id=${encodeURIComponent(b.ref)}`);
     return;
   }
   if (b.chainTopup) void navTo(`/pages/tx/hash?src=deposit&billId=${encodeURIComponent(b.id)}`);
