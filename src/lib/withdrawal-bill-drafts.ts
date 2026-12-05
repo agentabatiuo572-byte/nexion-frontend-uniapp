@@ -109,6 +109,13 @@ function nexRefundAtMs(wd: Withdrawal, fallback?: number): number {
 const FAILED_STATUSES: readonly Withdrawal["status"][] = [
   "review-rejected", "address-invalid", "tx-failed", "refunded",
 ];
+
+export function refundRoundsShown(wd: Pick<Withdrawal, "status" | "payoutRefundHistory">): boolean {
+  const history = wd.payoutRefundHistory;
+  if (!history?.length) return false;
+  return history.length > 1 || history[0].payoutAttemptNo > 1 || !FAILED_STATUSES.includes(wd.status);
+}
+
 export function billStatusForWithdrawal(status: Withdrawal["status"]): "posted" | "pending" | "failed" {
   if (status === "confirmed") return "posted";
   if (FAILED_STATUSES.includes(status)) return "failed";
@@ -122,7 +129,7 @@ export function billStatusForWithdrawal(status: Withdrawal["status"]): "posted" 
  *   已经是终态了,写 pending 再等下一拍结算是多余的一步,也会让账单短暂说谎)。
  * - NEX 抵扣费行:只在服务端真烧了 NEX 时才有;恒 `posted` —— 烧是既成事实,
  *   提现失败时补一条 +N 的反向分录冲正(下一条),**不改写**这一条。
- * - 退款分录使用逐轮凭证。首轮单笔和旧后端沿用原有 UVT 分录。
+ * - 退款分录使用逐轮凭证。首轮单笔停在失败终态、或旧后端沿用原有 UVT 分录。
  *
  * 🔴 每个数字都取自单据(服务端回执),不接受调用方另传 —— 本仓禁令:显示的钱必须指到单源。
  */
@@ -174,8 +181,7 @@ export function withdrawalBillDrafts(wd: Withdrawal): ReceiptDraft[] {
   }
   const history = wd.payoutRefundHistory;
   if (history?.length === 0) return drafts;
-  const first = history?.[0];
-  if (history && (history.length > 1 || first?.payoutAttemptNo !== 1)) {
+  if (history && refundRoundsShown(wd)) {
     for (const refund of history) {
       const common = {
         type: "withdraw",
@@ -195,6 +201,7 @@ export function withdrawalBillDrafts(wd: Withdrawal): ReceiptDraft[] {
     return drafts;
   }
 
+  const first = history?.[0];
   const refunded = first?.nexRefunded ?? wd.nexRefunded;
   if (typeof refunded === "number" && refunded > 0 && refunded <= fee.nexBurned) {
     drafts.push({

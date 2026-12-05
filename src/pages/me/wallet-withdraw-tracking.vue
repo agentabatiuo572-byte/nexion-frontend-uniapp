@@ -140,6 +140,7 @@ import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { displayTimestamp, formatDisplayDateTime } from "@/lib/display-date";
 import { formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display";
 import { formatWalletCalendarDay } from "@/lib/wallet-bill-date";
+import { refundRoundsShown } from "@/lib/withdrawal-bill-drafts";
 import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onLoad, onShow, onHide } from "@dcloudio/uni-app";
 import { apiRuntimeConfig, remoteApiEnabled, sessionVault, withdrawalApi } from "@/api/runtime";
@@ -511,8 +512,9 @@ const amountParts = computed<[string, string]>(() => {
 // B235 rule 7: one line per verified refund, labelled by its own payout number (history can start after payout 1).
 // UVT keeps its real precision up to six places; USDT reads like the amount above.
 const refundRounds = computed(() => {
-  const history = wd.value?.payoutRefundHistory ?? [];
-  if (history.length < 2) return [];
+  const order = wd.value;
+  if (!order || !refundRoundsShown(order)) return [];
+  const history = order.payoutRefundHistory ?? [];
   const split = (text: string) => { const at = text.lastIndexOf("."); return at < 0 ? { whole: text, fraction: "" } : { whole: text.slice(0, at), fraction: text.slice(at) }; };
   return history.map((round) => ({
     key: round.payoutAttemptNo,

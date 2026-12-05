@@ -500,6 +500,7 @@ export function demoWalletBills(state,now,seedAt,tasks,longRefs,giftHoldState=nu
     ({id:bizNo,bizNo,bizType,asset,direction,amount,category,at,status:'SUCCESS',remark:''})));
   seeds.push(...longRefs.map(([bizNo,asset,direction,amount,bizType,category,at])=>
     ({id:bizNo,bizNo,bizType,asset,direction,amount,category,at,status:'SUCCESS',remark:''})));
+  seeds.push(...extraEntries);
   if(giftHoldState!==null&&!posted.has(giftCreditNo)&&(giftHoldState==='FROZEN'||demoHasEarningsHistory(state))) {
     for(const [asset,amount] of giftAmounts) {
       const holdNo=giftSettlementNo+':HOLD';
@@ -536,7 +537,7 @@ export function demoWalletBills(state,now,seedAt,tasks,longRefs,giftHoldState=nu
   // were already included. UVT still uses the saved balance and import markers.
   const balances={USDT:state.walletUsdtCheckpoint,UVT:state.walletNexCheckpoint??savedNexBalance(state)};
   for(const row of [...seeds.filter(settledBill),...credits.filter(row=>row.includedInBalance)])balances[row.asset]-=signed(row);
-  const rows=[...seeds,...credits,...debits,...deliveries,...movements,...extraEntries].sort((left,right)=>left.at-right.at);
+  const rows=[...seeds,...credits,...debits,...deliveries,...movements].sort((left,right)=>left.at-right.at);
   const batchTotals=new Map(),batchBalances=new Map();
   for(const row of rows)if(row.batchNo&&settledBill(row)){
     const key=`${row.batchNo}:${row.asset}`;
