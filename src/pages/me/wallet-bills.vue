@@ -64,8 +64,8 @@
               tabindex="0"
               :aria-label="billAria(b)"
               @click.stop="openBill(b)"
-              @keydown.enter.prevent="openBill(b)"
-              @keydown.space.prevent="openBill(b)"
+              @keydown.enter.self.prevent="openBill(b)"
+              @keydown.space.self.prevent="openBill(b)"
             >
               <NxIconTile class="bills-row__icon" :tone="BILL_TILE[b.type]" size="s">
                 <BillTypeIcon :type="b.type" color="currentColor" />
