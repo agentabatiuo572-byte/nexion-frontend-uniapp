@@ -555,10 +555,11 @@ export const demoOrderTimedOut=(order,state,now)=>order.canonicalStatus==='place
   &&demoOrderPaymentDeadline(order)+deadlineTaskDelay<=now&&!state.intentOrders?.[order.orderNo]&&!order.retiredBankPaymentSession;
 const repurchaseSampleDays={inside:12,boundary:30,outside:12};
 const longBillOrderNo='ORD-7F3A9C2E5B8D41F6A0C3E9B27D5F1A84';
+const purchaseRefundOrderNo='ORD-00000000000000000000000000024001';
 function demoOrders(products,state,now,device41) {
   if (state.accountDeletionState === 'clear') return [];
   const at=state.sampleOrdersAt??now;
-  return Object.entries(orderStates).map(([original],i)=>{
+  const orders=Object.entries(orderStates).map(([original],i)=>{
     const longRef=demoHasLongBillRefs(state)&&original==='refunded';
     const orderNo=longRef?longBillOrderNo:'DEMO-ORDER-'+String(i+1).padStart(3,'0');
     const canonicalStatus=state.orderStatuses?.[orderNo]||original;
@@ -584,6 +585,25 @@ function demoOrders(products,state,now,device41) {
     return {orderNo,productId:products.indexOf(product)+1,productNo:product.id,productName:product.name,quantity:1,computePoints,subtotalUsdt:unitPrice,unitPriceUsdt:unitPrice,discountUsdt:0,amountUsdt:unitPrice,paidTotalUsdt:settled?unitPrice.toFixed(2):null,paymentMethod:settled||paymentStatus==='CHARGEBACK'?'UVEL_WALLET':'PENDING',paymentStatus,orderStatus,activationStatus,canonicalStatus,orderType:'SINGLE',placedAt,expiresAt:['placed','expired'].includes(canonicalStatus)?placedAt+paymentWindow:null,paidAt:['paid','provisioning','activated','provisioning_failed','refunded','chargeback'].includes(canonicalStatus)?placedAt+samplePaidAfter:null,activatedAt:canonicalStatus==='activated'?(device?.activatedAt??at-3600000):null,refundedAt:canonicalStatus==='refunded'?at-3600000:null,refundAmountUsdt:canonicalStatus==='refunded'?product.price:null,refundChannel:canonicalStatus==='refunded'?'WALLET':null,refundBillNo:canonicalStatus==='refunded'?(longRef?'E4-REFUND-'+orderNo:'DEMO-REFUND-1'):null,refundReasonCode:canonicalStatus==='refunded'?'DELIVERY_UNAVAILABLE':null,closeReasonCode:{cancelled:'USER_CANCELLED',expired:'PAYMENT_TIMEOUT',payment_failed:'PAYMENT_NOT_RECEIVED',provisioning_failed:'DELIVERY_UNAVAILABLE',chargeback:'PAYMENT_DISPUTED'}[canonicalStatus]??null,dataCenter:'Singapore',tradeinNo:null,sourceDeviceId:null,targetDeviceId:null,targetDeviceInstanceNo:device?.instanceNo??null,itemCount:1,
       lineItems:[{sku:product.id,name:product.name,quantity:1,unitPriceUsdt:unitPrice,lineAmountUsdt:unitPrice}]};
   }).filter(order=>!accountDeletionWallet(state)||(['COMPLETED','CANCELLED','CLOSED','FAILED','REFUNDED'].includes(order.orderStatus)&&['PAID','FAILED','CANCELLED','REFUNDED','EXPIRED'].includes(order.paymentStatus)));
+  if(state.purchasePaymentRefundSamples&&state.accountDeletionState==='follow'){
+    const cancelled=orders.find(order=>order.canonicalStatus==='cancelled');
+    if(cancelled)orders.push({...cancelled,orderNo:purchaseRefundOrderNo,closeReasonCode:'PAYMENT_REFUNDED'});
+  }
+  return orders;
+}
+
+function demoPurchaseRefundBills(order,at) {
+  // The AllPay quote adds 1.25% plus 0.50 USDT. No wallet debit or device is created.
+  const total=principal=>{
+    const cents=Math.round(principal*100);
+    return (cents+Math.round(cents*0.0125)+50)/100;
+  };
+  return [
+    {id:'WL-24001',bizNo:'PPI-00000000000000000000000000024001',amount:total(order.amountUsdt),publicReference:order.orderNo,at},
+    // A confirmed trial conversion refunded before delivery has no commerce order.
+    {id:'WL-24002',bizNo:'PPI-00000000000000000000000000024002',amount:total(20),publicReference:null,at:at-60000},
+  ].map(row=>({...row,billNo:row.id,bizType:'PURCHASE_PAYMENT_REFUND',asset:'USDT',direction:'IN',category:'refund',
+    presentationCode:'orderRefund',status:'SUCCESS',remark:'AllPay purchase payment refunded to wallet'}));
 }
 
 function genesisPublic(now) {
@@ -1230,8 +1250,11 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   const read=path=>demoFixture(new URL(path,url.origin),locale,state,{method:()=>'GET',headers:()=>request.headers?.()??{},postDataJSON:()=>({})});
   const networkMembers=()=>usesRankPreset(state)?rankPresetTeamMembers(state,now):demoTeamNetworkMembers(state,now);
   const walletBills=(giftHoldState=null)=>{
-    const order=demoHasLongBillRefs(state)&&!empty&&state.accountDeletionState!=='clear'
-      ?demoAccountOrders(url,locale,state,now).find(row=>row.orderNo===longBillOrderNo&&row.canonicalStatus==='refunded'):null;
+    const hasLongRefs=demoHasLongBillRefs(state);
+    const orders=(hasLongRefs||state.purchasePaymentRefundSamples)&&!empty&&state.accountDeletionState!=='clear'
+      ?demoAccountOrders(url,locale,state,now):[];
+    const order=hasLongRefs&&orders.find(row=>row.orderNo===longBillOrderNo&&row.canonicalStatus==='refunded');
+    const purchaseRefundOrder=orders.find(row=>row.orderNo===purchaseRefundOrderNo);
     const longRefs=order?[
       [order.orderNo,'USDT','OUT',order.amountUsdt,'ORDER_PURCHASE','purchase',order.paidAt],
       [order.refundBillNo,'USDT','IN',order.refundAmountUsdt,'ORDER_REFUND','refund',order.refundedAt],
@@ -1240,7 +1263,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     if(learningBill)longRefs.push(learningBill);
     if(state.fleetState==='earning-credit'&&!state.fleetSeed)demoFleetFacts(url,locale,state);
     return demoWalletBills(state,now,state.previewFactsAt,settledTasks(),[...longRefs,...demoEarningBillRefs(state)],giftHoldState,
-      demoWithdrawalRefundSamples(state).billEntries);
+      [...demoWithdrawalRefundSamples(state).billEntries,
+        ...(purchaseRefundOrder?demoPurchaseRefundBills(purchaseRefundOrder,state.previewFactsAt):[])]);
   };
   const referralFacts=(limit=10)=>{
     const rewards=demoReferralLedger(walletBills(),limit);

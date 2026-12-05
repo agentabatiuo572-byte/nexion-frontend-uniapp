@@ -415,6 +415,10 @@ watch(() => {
 useDialogA11y(computed(() => detail.value !== null), ".bills-sheet", () => { detail.value = null; });
 function openBill(b: Bill) {
   if (b.registrationGiftHoldState === "RELEASED") return;
+  if (b.type === "refund") {
+    if (b.ref) void navTo(`/pages/store/order-detail?id=${encodeURIComponent(b.ref)}`);
+    return;
+  }
   if (billClickable(b)) goBill(b);
   else {
     detailSource = fundsServerEnabled ? activePager.value : null;

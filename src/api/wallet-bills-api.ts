@@ -127,7 +127,7 @@ function bill(value: unknown): WalletBillRow {
       || (holdState !== undefined && holdState !== null && holdState !== "FROZEN" && holdState !== "RELEASED")
       || !Number.isFinite(createdAt)) return invalid();
   // Refund identifiers must reach the strict consumer guard without whitespace normalization.
-  const orderRefund = bizType.toUpperCase() === "ORDER_REFUND";
+  const orderRefund = ["ORDER_REFUND", "PURCHASE_PAYMENT_REFUND"].includes(bizType.toUpperCase());
   const network = optionalText(row.network);
   const payoutAttemptNo = row.payoutAttemptNo;
   const hasDeposit = Object.prototype.hasOwnProperty.call(row, "deposit");

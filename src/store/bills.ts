@@ -314,6 +314,7 @@ export const useBills = defineStore("bills", () => {
     ORDER_PURCHASE: { type: "purchase", memoKey: "purchase", publicReference: "direct" },
     GENESIS_PURCHASE: { type: "purchase", memoKey: "purchase", publicReference: "direct" },
     ORDER_REFUND: { type: "refund", memoKey: "orderRefund", publicReference: "orderRefund" },
+    PURCHASE_PAYMENT_REFUND: { type: "refund", memoKey: "orderRefund" },
     WITHDRAWAL: { type: "withdraw", memoKey: "withdraw", publicReference: "direct" },
     WITHDRAW_PAYOUT: { type: "withdraw", memoKey: "withdraw", publicReference: "direct" },
     // Each current withdrawal writer emits one immutable component row.  The
