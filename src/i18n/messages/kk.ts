@@ -3904,6 +3904,7 @@ export const kk: Messages = {
       PAYMENT_NOT_RECEIVED: "Төлем түспеді",
       PAYMENT_AMOUNT_MISMATCH: "Төлем сомасы сәйкес келмеді",
       PAYMENT_DISPUTED: "Төлемге дау ашылды",
+      PAYMENT_REFUNDED: "Төлем балансқа толық қайтарылды",
       DELIVERY_UNAVAILABLE: "Құрылғыны жеткізу мүмкін емес",
       ORDER_EXCEPTION: "Тапсырыс ақауы",
       OTHER: "Басқа себеп",

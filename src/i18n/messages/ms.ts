@@ -3808,7 +3808,7 @@ export const ms: Messages = {
     empty: "Tiada catatan sepadan dengan penapis.",
     monthLabel: "{month} · {n} catatan",
     monthLabelOne: "{month} · {n} catatan",
-    runningBalance: "Baki semasa",
+    runningBalance: "Baki",
   },
   a11y: {
     notifications: "Pemberitahuan",
@@ -3904,6 +3904,7 @@ export const ms: Messages = {
       PAYMENT_NOT_RECEIVED: "Bayaran tidak diterima",
       PAYMENT_AMOUNT_MISMATCH: "Jumlah bayaran tidak sepadan",
       PAYMENT_DISPUTED: "Bayaran dipertikaikan",
+      PAYMENT_REFUNDED: "Bayaran dikembalikan sepenuhnya ke baki",
       DELIVERY_UNAVAILABLE: "Peranti tidak dapat diserahkan",
       ORDER_EXCEPTION: "Masalah pesanan",
       OTHER: "Sebab lain",

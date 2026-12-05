@@ -3808,7 +3808,7 @@ export const id: Messages = {
     empty: "Tidak ada entri untuk filter ini.",
     monthLabel: "{month} · {n} entri",
     monthLabelOne: "{month} · {n} entri",
-    runningBalance: "Saldo berjalan",
+    runningBalance: "Saldo",
   },
   a11y: {
     notifications: "Notifikasi",
@@ -3904,6 +3904,7 @@ export const id: Messages = {
       PAYMENT_NOT_RECEIVED: "Pembayaran tidak diterima",
       PAYMENT_AMOUNT_MISMATCH: "Jumlah pembayaran tidak sesuai",
       PAYMENT_DISPUTED: "Pembayaran disengketakan",
+      PAYMENT_REFUNDED: "Pembayaran dikembalikan penuh ke saldo",
       DELIVERY_UNAVAILABLE: "Perangkat tidak dapat dikirim",
       ORDER_EXCEPTION: "Masalah pesanan",
       OTHER: "Alasan lain",

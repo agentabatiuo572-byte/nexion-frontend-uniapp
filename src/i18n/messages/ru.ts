@@ -3904,6 +3904,7 @@ export const ru: Messages = {
       PAYMENT_NOT_RECEIVED: "Оплата не поступила",
       PAYMENT_AMOUNT_MISMATCH: "Сумма оплаты не совпала",
       PAYMENT_DISPUTED: "Платёж оспорен",
+      PAYMENT_REFUNDED: "Платёж полностью возвращён на баланс",
       DELIVERY_UNAVAILABLE: "Устройство нельзя поставить",
       ORDER_EXCEPTION: "Проблема с заказом",
       OTHER: "Другая причина",

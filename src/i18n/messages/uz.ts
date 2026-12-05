@@ -3904,6 +3904,7 @@ export const uz: Messages = {
       PAYMENT_NOT_RECEIVED: "Toʻlov kelib tushmadi",
       PAYMENT_AMOUNT_MISMATCH: "Toʻlov summasi mos kelmadi",
       PAYMENT_DISPUTED: "Toʻlov ustidan nizo ochildi",
+      PAYMENT_REFUNDED: "Toʻlov balansingizga toʻliq qaytarildi",
       DELIVERY_UNAVAILABLE: "Qurilmani yetkazib boʻlmaydi",
       ORDER_EXCEPTION: "Buyurtmada muammo",
       OTHER: "Boshqa sabab",

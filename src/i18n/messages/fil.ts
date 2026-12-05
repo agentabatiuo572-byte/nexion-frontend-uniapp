@@ -3904,6 +3904,7 @@ export const fil: Messages = {
       PAYMENT_NOT_RECEIVED: "Hindi natanggap ang bayad",
       PAYMENT_AMOUNT_MISMATCH: "Hindi tugma ang halaga ng bayad",
       PAYMENT_DISPUTED: "Na-dispute ang bayad",
+      PAYMENT_REFUNDED: "Ibinalik nang buo sa balanse mo ang bayad",
       DELIVERY_UNAVAILABLE: "Hindi maihahatid ang device",
       ORDER_EXCEPTION: "May problema sa order",
       OTHER: "Ibang dahilan",
