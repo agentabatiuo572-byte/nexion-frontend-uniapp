@@ -1,21 +1,23 @@
 const day = 86_400_000;
+const hour = 3_600_000;
 const scenarios = [
-  { index: 1, nexRefunded: 9.123456, rounds: 2, refundedRounds: [1, 2], status: 'FAILED' },
-  { index: 2, nexRefunded: 3, rounds: 1, refundedRounds: [1], status: 'FAILED' },
-  { index: 3, nexRefunded: 3, rounds: 1, refundedRounds: [1], status: 'FAILED', legacy: true },
-  { index: 4, nexRefunded: 3, rounds: 2, refundedRounds: [1], status: 'PROCESSING' },
-  { index: 5, nexRefunded: 3, rounds: 2, refundedRounds: [1], status: 'CONFIRMED' },
-  { index: 6, nexRefunded: 3, rounds: 2, refundedRounds: [2], status: 'FAILED' },
+  { index: 1, daysAgo: 2, nexRefunded: 9.123456, rounds: 2, refundedRounds: [1, 2], status: 'FAILED' },
+  { index: 2, daysAgo: 1, nexRefunded: 3, rounds: 1, refundedRounds: [1], status: 'FAILED' },
+  { index: 3, daysAgo: 3, nexRefunded: 3, rounds: 1, refundedRounds: [1], status: 'FAILED', legacy: true },
+  { index: 4, daysAgo: 0, nexRefunded: 3, rounds: 2, refundedRounds: [1], status: 'PROCESSING' },
+  { index: 5, daysAgo: 4, nexRefunded: 3, rounds: 2, refundedRounds: [1], status: 'CONFIRMED' },
+  { index: 6, daysAgo: 5, nexRefunded: 3, rounds: 2, refundedRounds: [2], status: 'FAILED' },
 ];
 
 export function withdrawalRefundSamples(anchor) {
   const refundSecond = Math.floor(anchor / 1000) * 1000 - 60_000;
   const withdrawals = [];
   const billEntries = [];
-  for (const { index, nexRefunded, rounds, refundedRounds, status, legacy } of scenarios) {
+  for (const { index, daysAgo, nexRefunded, rounds, refundedRounds, status, legacy } of scenarios) {
     const withdrawalNo = `WD-DEMO-2350${index}`;
-    const createdAt = refundSecond - day - index * 60_000;
-    const at = refundSecond - (index - 1) * 60_000;
+    // Original applications fall on separate Vietnam business days; each retry follows its own refund.
+    const at = refundSecond - daysAgo * day;
+    const createdAt = at - 2 * hour;
     const refundedAt = new Date(at).toISOString();
     const amount = 20;
     const payoutRefundHistory = refundedRounds.map(payoutAttemptNo => ({
@@ -41,12 +43,13 @@ export function withdrawalRefundSamples(anchor) {
     withdrawals.push({ withdrawalNo, amount, createdAt: new Date(createdAt).toISOString(), status,
       chain: 'USDT-BEP20', targetAddress: `0x${'1'.repeat(40)}`, idSource: 'server', riskRoute: 'manual',
       networkConfirmUsd: 1, networkFee: 1, penaltyFee: 0, grossFee: 1, feeWaived: 1, actualFee: 0,
-      netReceive: amount, nexBurned: nexRefunded, nexRefunded, nexRefundedAt: refundedAt,
+      netReceive: amount, nexBurned: nexRefunded, nexRefunded,
+      nexRefundedAt: legacy ? refundedAt : new Date(at + 8 * hour).toISOString().slice(0, -1),
       useNexFeeOffset: true, policyVersion: index === 1 ? 'refund-snapshot-2' : 'refund-snapshot-1',
       ...(status === 'FAILED' ? { terminalReason: 'PAYOUT_FAILED' } : {}),
       ...(status === 'PROCESSING' ? { payoutDueAt: new Date(at + day).toISOString() } : {}),
       ...(status === 'CONFIRMED' ? { confirmedAt: new Date(at + 60_000).toISOString() } : {}),
-      ...(legacy ? {} : { payoutRefundHistory }) });
+      ...(legacy ? {} : { payoutAttemptNo: rounds, payoutRefundHistory }) });
   }
   return { withdrawals, billEntries };
 }

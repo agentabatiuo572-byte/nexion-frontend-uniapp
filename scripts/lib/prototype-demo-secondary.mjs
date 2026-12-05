@@ -161,14 +161,15 @@ export function demoBankWithdrawalIntent(state, now) {
 export function demoWithdrawals(state, now = Date.now(), user = demoWithdrawalUser(state)) {
   const sampleAt = state.withdrawalSamplesAt ??= now;
   const history = demoDeletionHistory(state);
+  const refundSamples = demoWithdrawalRefundSamples(state).withdrawals;
   // A rejected reserve that was returned is REFUNDED. Keep the original fee and net quote.
-  const chainOrders = history?.withdrawals ?? (state.dataState === 'empty' ? [] :
+  const chainOrders = history?.withdrawals ?? (state.dataState === 'empty' || refundSamples.length ? [] :
     ['CONFIRMED', 'REFUNDED'].map((status, i) => {
       const sample = 'WD-DEMO-' + (i + 1);
       return { withdrawalNo: demoHasLongContent(state) ? demoLongWithdrawalNo(sample) : sample,
         amount: 100, netReceive: 99, fee: 1, status, at: sampleAt - (i + 2) * day, holdUntil: sampleAt - day };
     }));
-  const payoutDateOrders = history ? [] : demoPayoutDateOrders(state, sampleAt);
+  const payoutDateOrders = history || refundSamples.length ? [] : demoPayoutDateOrders(state, sampleAt);
   const chainRows = [...payoutDateOrders, ...chainOrders].map(({ at, holdUntil = at, riskRoute, ...order }) => ({
     ...order, targetAddress: `0x${'1'.repeat(40)}`, chain: 'USDT-BEP20',
     holdUntil: new Date(holdUntil).toISOString(), createdAt: new Date(at).toISOString(),
@@ -187,7 +188,7 @@ export function demoWithdrawals(state, now = Date.now(), user = demoWithdrawalUs
     riskRoute: demoLongBankStrongReview(row) ? 'strong-review' : 'fast-pass', idSource: 'server',
   }));
   return [...Object.values(state.withdrawalOrders?.[user] ?? {}),
-    ...demoWithdrawalRefundSamples(state).withdrawals, ...bankRows, ...chainRows];
+    ...refundSamples, ...bankRows, ...chainRows];
 }
 
 export function demoWithdrawalUser(state, headers) {

@@ -284,8 +284,9 @@ useAutoRecovery({
 });
 
 function canPollTrackedWithdrawal(): boolean {
+  const status = wd.value?.status;
   return remoteApiEnabled && trackingPageVisible.value && auth.isAuthenticated && foregroundReadAllowed()
-    && occupiesWithdrawalSlot(wd.value?.status) && wd.value?.network !== "BANK-VND"
+    && (occupiesWithdrawalSlot(status) || status === "tx-failed") && wd.value?.network !== "BANK-VND"
     && trackingReadStatus.value !== "not-found";
 }
 
@@ -495,9 +496,14 @@ const failedReasonLine = computed(() => {
   // Once the money is back, the generic "not completed, contact support" line contradicts the body; specific reasons stay.
   return refundReturned.value && line === t.value.wallet.withdrawTerminalReasons.other ? null : line;
 });
-// Money proven back: a verified refund by payout, or the older UVT refund field (missing or 0 means not refunded).
-const refundReturned = computed(() => isFailedEnd.value
-  && ((wd.value?.payoutRefundHistory?.length ?? 0) > 0 || (wd.value?.nexRefunded ?? 0) > 0));
+// B243: older UVT credits and earlier payouts do not establish that the current principal was returned.
+const refundReturned = computed(() => {
+  const order = wd.value;
+  if (!order || !isFailedEnd.value) return false;
+  if (order.status === "refunded") return true;
+  return order.payoutAttemptNo !== undefined
+    && order.payoutRefundHistory?.some((refund) => refund.payoutAttemptNo === order.payoutAttemptNo) === true;
+});
 /**
  * 两类原因合流到同一个渲染槽:一张 manual 路由的单被拒时,既有「当初为什么被拦下来」
  * (riskReasons)也有「最后为什么没成」(terminalReason),两句都该给。

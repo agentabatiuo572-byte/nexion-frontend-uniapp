@@ -161,7 +161,8 @@ export const productPhaseApi = createProductPhaseApi(apiClient);
 export const purchaseEligibilityApi = createPurchaseEligibilityApi(apiClient, expectedApiEnvironment);
 export const h3ObservationApi = createH3ObservationApi(apiClient);
 export const dayOnePageObservationApi = createDayOnePageObservationApi(apiClient);
-export const withdrawalApi = createWithdrawalApi(apiClient);
+export const payoutAddressApi = createPayoutAddressApi(apiClient, expectedApiEnvironment);
+export const withdrawalApi = createWithdrawalApi(apiClient, async () => (await payoutAddressApi.list()).serverNowEpochMs);
 export const earnConfigApi = createEarnConfigApi(apiClient);
 export const deviceE3Api = createDeviceE3Api(apiClient, expectedApiEnvironment);
 export const orderApi = createOrderApi(apiClient, expectedApiEnvironment, () => {
@@ -179,7 +180,6 @@ export const marketApi = createMarketApi(apiClient, expectedApiEnvironment);
 export const genesisApi = createGenesisApi(apiClient, expectedApiEnvironment);
 export const riskDisclosureApi = createRiskDisclosureApi(apiClient);
 export const legalTermsApi = createLegalTermsApi(apiClient);
-export const payoutAddressApi = createPayoutAddressApi(apiClient, expectedApiEnvironment);
 export const paymentMethodApi = createPaymentMethodApi(apiClient);
 export const trialApi = createTrialApi(apiClient);
 export const questApi = createQuestApi(apiClient, expectedApiEnvironment);

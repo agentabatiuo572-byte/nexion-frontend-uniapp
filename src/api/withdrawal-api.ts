@@ -53,6 +53,7 @@ export interface WithdrawalSubmission {
    * 「没有」必须长得不像「有」,否则它会在合并层被当成「带时刻的那份」而顶掉真正准确的一份。
    */
   nexRefundedAt?: number;
+  payoutAttemptNo?: number;
   payoutRefundHistory?: WithdrawalPayoutRefund[];
   feeWaived: number;
   actualFee: number;
@@ -299,10 +300,10 @@ function isRefundAmount(value: unknown): value is number {
 }
 
 function parsePayoutRefundHistory(
-  value: unknown, amount: number, nexBurned: number, createdAt?: number,
+  value: unknown, amount: number, nexBurned: number, createdAt: number | undefined, refundTimeUpperBound: number | undefined,
 ): WithdrawalPayoutRefund[] | undefined {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value)) return [];
+  if (!Array.isArray(value) || refundTimeUpperBound === undefined) return [];
   const history: WithdrawalPayoutRefund[] = [];
   let previousAttempt = 0;
   for (const entry of value) {
@@ -311,7 +312,8 @@ function parsePayoutRefundHistory(
     if (typeof payoutAttemptNo !== "number" || !Number.isSafeInteger(payoutAttemptNo) || payoutAttemptNo <= previousAttempt
         || !isRefundAmount(usdtRefunded) || usdtRefunded <= 0 || usdtRefunded !== amount
         || !isRefundAmount(nexRefunded) || nexRefunded !== nexBurned
-        || refundedAt === null || refundedAt <= 0 || (createdAt !== undefined && refundedAt < createdAt)) {
+        || refundedAt === null || refundedAt <= 0 || refundedAt >= refundTimeUpperBound
+        || (createdAt !== undefined && refundedAt < createdAt)) {
       return [];
     }
     history.push({ payoutAttemptNo, usdtRefunded, nexRefunded, refundedAt });
@@ -320,7 +322,7 @@ function parsePayoutRefundHistory(
   return history;
 }
 
-function parseSubmission(value: unknown): WithdrawalSubmission {
+function parseSubmission(value: unknown, refundTimeUpperBound?: number): WithdrawalSubmission {
   const row = record(value);
   const chain = row?.chain;
   const withdrawalNo = text(row?.withdrawalNo);
@@ -341,27 +343,19 @@ function parseSubmission(value: unknown): WithdrawalSubmission {
   const penaltyFee = number(row?.penaltyFee);
   const grossFee = number(row?.grossFee);
   const nexBurned = number(row?.nexBurned);
-  // 🔴 FEAT-WD01 §4.6 已退还 NEX ——「宽松解析」是刻意的,理由与 §4.5 第二批字段同一条:
-  // 严格必填 = 后端还没上这个字段就整单被拒,**而钱已经扣了**(异常6,本规格最贵的失败模式)。
-  // 坏值一律读作 0 = 没退,这是安全侧:漏记一条冲正可自愈(下次取到就补),凭空写一条是造假。
-  //
-  // 🔴 **不能复用共用的 `number()`**(2026-08-11 独立审计实测):它内部是 `Number(value)`,于是
-  // `true → 1`、`"3" → 3`、`[3] → 3`、`2.5 → 2.5` 全部通过。后端若发规格 §4.6③ 明确否掉的
-  // boolean 形状,客户端会读成 **1**,在烧 3 退 3 的单上落一条「退回 1 NEX」——
-  // 账本上那个数指不到任何源,而钱包实收 3。宽松解析赖以成立的「坏值 = 安全侧」前提当场被破。
-  // 上一版注释写的正是「非数字一律读作 0」,与实际行为相反(本仓第四次栽在
-  // 「注释声称了没验证过的行为」上,这次栽在我自己手上)。
-  //
-  // 故这里**只认真正的 JSON number**,并按 §4.6② 的值域收口:非有限数 / 负数 / 非整数一律 0。
-  // 整数在解析层判(而不是留给消费方):它是**契约值域**,越界即协议不合,与「≤ nexBurned」
-  // 那条**跨字段**不变量不同 —— 后者依赖 fee 且存量单走不同来路,仍收在消费点一处。
+  // B235 compatibility values share the list and detail parser. FEAT-WD01
+  // list responses without history keep their old integer and timestamp rules.
   const rawNexRefunded = row?.nexRefunded;
+  const hasRefundHistory = row?.payoutRefundHistory !== undefined;
   const nexRefunded = typeof rawNexRefunded === "number"
-      && Number.isFinite(rawNexRefunded) && Number.isInteger(rawNexRefunded) && rawNexRefunded >= 0
+      && (hasRefundHistory ? isRefundAmount(rawNexRefunded) : Number.isInteger(rawNexRefunded) && rawNexRefunded >= 0)
     ? rawNexRefunded
     : 0;
-  // §4.6 退款发生时刻(线上 ISO-8601 字符串 → epoch ms)。值域收口与降级路径见 parseRefundInstant。
-  const nexRefundedAt = parseRefundInstant(text(row?.nexRefundedAt));
+  const nexRefundedAt = hasRefundHistory
+    ? parseServerTimestamp(row?.nexRefundedAt) ?? undefined
+    : parseRefundInstant(text(row?.nexRefundedAt));
+  // B243: the current attempt is separate from the verified refund history.
+  const payoutAttemptNo = row?.payoutAttemptNo;
   const feeWaived = number(row?.feeWaived);
   const actualFee = number(row?.actualFee);
   const netReceive = number(row?.netReceive);
@@ -421,7 +415,9 @@ function parseSubmission(value: unknown): WithdrawalSubmission {
     nexBurned: nexBurned!,
     nexRefunded,
     nexRefundedAt,
-    payoutRefundHistory: parsePayoutRefundHistory(row.payoutRefundHistory, amount, nexBurned, createdAt),
+    ...(typeof payoutAttemptNo === "number" && Number.isSafeInteger(payoutAttemptNo) && payoutAttemptNo > 0
+      ? { payoutAttemptNo } : {}),
+    payoutRefundHistory: parsePayoutRefundHistory(row.payoutRefundHistory, amount, nexBurned, createdAt, refundTimeUpperBound),
     feeWaived: feeWaived!,
     actualFee: actualFee!,
     netReceive: netReceive!,
@@ -437,7 +433,7 @@ function parseSubmission(value: unknown): WithdrawalSubmission {
   };
 }
 
-function parseSubmissionPage(value: unknown): {
+function parseSubmissionPage(value: unknown, refundTimeUpperBound?: number): {
   withdrawals: WithdrawalSubmission[];
   total: number;
   pageNum: number;
@@ -456,7 +452,7 @@ function parseSubmissionPage(value: unknown): {
       || withdrawals.length > pageSize || withdrawals.length > total) {
     throw new ApiError({ kind: "protocol", message: "WITHDRAWAL_LIST_RESPONSE_INVALID" });
   }
-  return { withdrawals: withdrawals!.map(parseSubmission), total: total!, pageNum: pageNum!, pageSize: pageSize!,
+  return { withdrawals: withdrawals.map((withdrawal) => parseSubmission(withdrawal, refundTimeUpperBound)), total, pageNum, pageSize,
     snapshotId: parseHistorySnapshotId(page!.snapshotId) };
 }
 
@@ -771,6 +767,7 @@ export function toCanonicalWithdrawal(
     // 才落得进正确那个月。少带它,冲正行就只能盖提交时刻 —— 7 月提交、8 月退还会显示成 7 月的事
     // (见 lib/withdrawal-bill-drafts 的 `nexRefundAtMs`)。二者是同一件事实的两个面,别拆开传。
     nexRefundedAt: submission.nexRefundedAt,
+    payoutAttemptNo: submission.payoutAttemptNo,
     payoutRefundHistory: submission.payoutRefundHistory,
   };
 }
@@ -791,7 +788,7 @@ export function toCanonicalWithdrawal(
  * 上一版让 `retriable` 类型不对就抛,等于「为了不显示错一句话,把用户的单子锁死」——
  * 而这正是本包 §Why 要消灭的那个缺陷,不能自己再造一个。
  */
-function parseStatusSnapshot(value: unknown, expectedWithdrawalNo: string): WithdrawalStatusSnapshot {
+function parseStatusSnapshot(value: unknown, expectedWithdrawalNo: string, submission: WithdrawalSubmission): WithdrawalStatusSnapshot {
   const row = record(value);
   const withdrawalNo = text(row?.withdrawalNo);
   const status = text(row?.status);
@@ -831,33 +828,33 @@ function parseStatusSnapshot(value: unknown, expectedWithdrawalNo: string): With
     const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Date.parse(v) : NaN;
     return Number.isFinite(n) && n > 0 ? n : null;
   };
-  const nexRefunded = typeof row.nexRefunded === "number" && Number.isFinite(row.nexRefunded) && row.nexRefunded > 0
-    ? row.nexRefunded
-    : null;
-  const nexRefundedAt = positive(row.nexRefundedAt);
+  const legacyNexRefunded = typeof row.nexRefunded === "number" && Number.isFinite(row.nexRefunded) && row.nexRefunded > 0
+    ? row.nexRefunded : null;
+  const hasRefundHistory = submission.payoutRefundHistory !== undefined;
   return {
-    withdrawalNo, status: canonicalStatus(status, typeof row.chain === "string" ? row.chain : undefined), confirmedAt, terminalReason, retriable,
+    withdrawalNo, status: canonicalStatus(status, submission.chain), confirmedAt, terminalReason, retriable,
     payoutAddressChangeBlocked: blocksPayoutAddressChange(status),
-    nexRefunded, nexRefundedAt,
+    nexRefunded: hasRefundHistory ? submission.nexRefunded : legacyNexRefunded,
+    nexRefundedAt: hasRefundHistory ? submission.nexRefundedAt ?? null : positive(row.nexRefundedAt),
   };
 }
 
-function parseWithdrawalDetail(value: unknown, expectedWithdrawalNo: string): WithdrawalDetailSnapshot {
+function parseWithdrawalDetail(value: unknown, expectedWithdrawalNo: string, refundTimeUpperBound?: number): WithdrawalDetailSnapshot {
   const envelope = record(value);
   const rawWithdrawal = envelope?.withdrawal;
   if (!envelope || envelope.source !== "nx_withdrawal_order"
       || envelope.sourceEnvironment !== "PRODUCTION" || !record(rawWithdrawal)) {
     throw new ApiError({ kind: "protocol", message: "WITHDRAWAL_RESPONSE_INVALID" });
   }
-  const withdrawal = parseSubmission(rawWithdrawal);
-  const snapshot = parseStatusSnapshot(rawWithdrawal, expectedWithdrawalNo);
+  const withdrawal = parseSubmission(rawWithdrawal, refundTimeUpperBound);
+  const snapshot = parseStatusSnapshot(rawWithdrawal, expectedWithdrawalNo, withdrawal);
   if (withdrawal.withdrawalNo !== expectedWithdrawalNo || withdrawal.withdrawalNo !== snapshot.withdrawalNo) {
     throw new ApiError({ kind: "protocol", message: "WITHDRAWAL_RESPONSE_INVALID" });
   }
   return { ...snapshot, withdrawal };
 }
 
-export function createWithdrawalApi(client: ApiClient): WithdrawalApi {
+export function createWithdrawalApi(client: ApiClient, readServerNow?: () => Promise<number | null>): WithdrawalApi {
   const policyPath = "/api/withdrawals/policy";
   const detailPath = (withdrawalNo: string) => `/api/withdrawals/${encodeURIComponent(withdrawalNo)}`;
 
@@ -889,14 +886,36 @@ export function createWithdrawalApi(client: ApiClient): WithdrawalApi {
     };
   }
   const policy = shareRead(async path => parsePolicy(await client.request({ method: "GET", path })));
-  const get = shareRead(async withdrawalNo => parseWithdrawalDetail(await client.request({
-    method: "GET", path: detailPath(withdrawalNo),
-  }), withdrawalNo));
+  const readFallbackClock = shareRead(async () => await readServerNow?.().catch(() => null) ?? null);
+  async function readWithdrawalResponse(path: string, detail: boolean) {
+    const { value, serverDateMs } = await client.request<{ value: unknown; serverDateMs?: number }>({
+      method: "GET", path,
+      parseResponseData: (value, _status, _envelope, serverDateMs) => ({ value, serverDateMs }),
+    });
+    // HTTP Date has second resolution. Use the next second as the exclusive bound.
+    if (serverDateMs !== undefined) return { value, refundTimeUpperBound: serverDateMs + 1000 };
+    const envelope = record(value);
+    const rows = detail ? [envelope?.withdrawal] : envelope?.withdrawals;
+    if (Array.isArray(rows) && rows.some((row) => {
+      const history = record(row)?.payoutRefundHistory;
+      return Array.isArray(history) && history.length > 0;
+    })) {
+      const serverNow = await readFallbackClock("payout-addresses");
+      if (serverNow !== null) return { value, refundTimeUpperBound: serverNow + 1 };
+    }
+    return { value };
+  }
+  async function readPage(path: string): Promise<ReturnType<typeof parseSubmissionPage>> {
+    const { value, refundTimeUpperBound } = await readWithdrawalResponse(path, false);
+    return parseSubmissionPage(value, refundTimeUpperBound);
+  }
+  const get = shareRead(async withdrawalNo => {
+    const { value, refundTimeUpperBound } = await readWithdrawalResponse(detailPath(withdrawalNo), true);
+    return parseWithdrawalDetail(value, withdrawalNo, refundTimeUpperBound);
+  });
   return {
     list: async () => {
-      const first = parseSubmissionPage(await client.request({
-        method: "GET", path: "/api/withdrawals?pageNum=1&pageSize=50",
-      }));
+      const first = await readPage("/api/withdrawals?pageNum=1&pageSize=50");
       if (first.pageNum !== 1 || first.pageSize !== 50) {
         throw new ApiError({ kind: "protocol", message: "WITHDRAWAL_PAGINATION_INVALID" });
       }
@@ -905,9 +924,9 @@ export function createWithdrawalApi(client: ApiClient): WithdrawalApi {
       let pageNum = first.pageNum;
       while (rows.length < first.total) {
         pageNum += 1;
-        const next = parseSubmissionPage(await client.request({
-          method: "GET", path: `/api/withdrawals?pageNum=${pageNum}&pageSize=${first.pageSize}${historySnapshotQuery(first.snapshotId)}`,
-        }));
+        const next: ReturnType<typeof parseSubmissionPage> = await readPage(
+          `/api/withdrawals?pageNum=${pageNum}&pageSize=${first.pageSize}${historySnapshotQuery(first.snapshotId)}`,
+        );
         if (next.snapshotId !== first.snapshotId || next.pageNum !== pageNum || next.pageSize !== first.pageSize || next.total !== first.total
             || next.withdrawals.length === 0) {
           throw new ApiError({ kind: "protocol", message: "WITHDRAWAL_PAGINATION_INVALID" });

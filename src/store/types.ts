@@ -393,6 +393,8 @@ export interface Withdrawal {
    *  (合并规则见 account-cloud `pickRefundEvidence`)。缺失 = 不知道什么时候退的,
    *  由消费点回落到「客户端得知的此刻」,**绝不回落到 `submittedAt`**(那正是本字段要修的形态)。 */
   nexRefundedAt?: number;
+  /** Current payout attempt from the server. Older responses omit the field. */
+  payoutAttemptNo?: number;
   /** Verified refunds ordered by payout attempt. Absent on legacy responses. */
   payoutRefundHistory?: WithdrawalPayoutRefund[];
 }

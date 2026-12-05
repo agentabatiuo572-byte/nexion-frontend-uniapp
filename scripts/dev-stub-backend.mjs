@@ -24,7 +24,9 @@ import { withdrawalRefundSamples } from "./lib/withdrawal-refund-preview-fixture
 const portArg = process.argv.indexOf("--port");
 const PORT = portArg > 0 ? Number(process.argv[portArg + 1]) : 8110;
 const networks = ["USDT-BEP20", "USDT-ERC20"];
-const refundSamples = process.argv.includes("--refund-rounds") ? withdrawalRefundSamples(Date.now()).withdrawals : [];
+const refundRoundsMode = process.argv.includes("--refund-rounds");
+const refundSamples = refundRoundsMode ? withdrawalRefundSamples(Date.now()).withdrawals : [];
+const withdrawalSource = { source: "nx_withdrawal_order", sourceEnvironment: "PRODUCTION" };
 
 /** 可注入的失败模式。用 POST /__stub/mode {"submit":"..."} 切换。 */
 const state = {
@@ -71,7 +73,7 @@ function policy() {
 /** 平台日(UTC+7),与客户端 platformDayIndex 同一口径 —— 服务端日限按它算。 */
 const platformDay = (ts) => Math.floor((ts + 7 * 3600 * 1000) / 86400000);
 
-function buildOrder(amount, chain, key) {
+function buildOrder(amount, chain, key, targetAddress) {
   const now = Date.now();
   const seq = state.orders.length + 1;
   const networkFee = chain === "USDT-ERC20" ? 5 : 1;
@@ -79,6 +81,7 @@ function buildOrder(amount, chain, key) {
     withdrawalNo: `WD-STUB-${String(seq).padStart(4, "0")}`,
     amount,
     chain,
+    ...(refundRoundsMode ? { createdAt: new Date(now).toISOString(), targetAddress } : {}),
     status: "SUBMITTED",
     holdUntil: new Date(now + 24 * 3600 * 1000).toISOString(),
     // 四条费用等式必须成立,否则 parseSubmission 抛 protocol(客户端比文档严)
@@ -97,6 +100,10 @@ function buildOrder(amount, chain, key) {
     __createdAt: now,
     __idempotencyKey: key,
   };
+}
+
+function publicOrder({ __createdAt, __idempotencyKey, ...withdrawal }) {
+  return withdrawal;
 }
 
 const server = createServer(async (req, res) => {
@@ -158,16 +165,22 @@ const server = createServer(async (req, res) => {
   }
 
   const withdrawalDetail = /^\/api\/withdrawals\/([^/]+)$/.exec(path);
-  if (path === "/api/withdrawals" && req.method === "GET" && refundSamples.length) {
-    return send(res, 200, envelope({ source: "nx_withdrawal_order", sourceEnvironment: "PRODUCTION",
-      withdrawals: refundSamples, page: { pageNum: 1, pageSize: 50, total: refundSamples.length, hasMore: false } }));
+  if (path === "/api/withdrawals" && req.method === "GET" && refundRoundsMode) {
+    const withdrawals = [...state.orders.map(publicOrder), ...refundSamples];
+    const pageNum = Number(url.searchParams.get("pageNum") ?? 1);
+    const pageSize = Number(url.searchParams.get("pageSize") ?? 50);
+    const offset = (pageNum - 1) * pageSize;
+    return send(res, 200, envelope({ ...withdrawalSource,
+      withdrawals: withdrawals.slice(offset, offset + pageSize),
+      page: { pageNum, pageSize, total: withdrawals.length, hasMore: offset + pageSize < withdrawals.length } }));
   }
   if (withdrawalDetail && req.method === "GET") {
     const withdrawalNo = decodeURIComponent(withdrawalDetail[1]);
     const sample = refundSamples.find((item) => item.withdrawalNo === withdrawalNo);
-    if (sample) return send(res, 200, envelope({ source: "nx_withdrawal_order", sourceEnvironment: "PRODUCTION", withdrawal: sample }));
+    if (sample) return send(res, 200, envelope({ ...withdrawalSource, withdrawal: sample }));
     const order = state.orders.find((item) => item.withdrawalNo === withdrawalNo);
     if (!order) return send(res, 404, envelope(null, 40400, "WITHDRAWAL_NOT_FOUND"));
+    if (refundRoundsMode) return send(res, 200, envelope({ ...withdrawalSource, withdrawal: publicOrder(order) }));
     return send(res, 200, envelope({
       withdrawalNo: order.withdrawalNo,
       status: order.status,
@@ -200,6 +213,7 @@ const server = createServer(async (req, res) => {
 
     const payload = JSON.parse(body || "{}");
     const chain = payload.chain ?? networks[0];
+    const address = payload.address ?? "0x" + "1".repeat(40);
     if (!networks.includes(chain)) return send(res, 422, envelope(null, 422, "WITHDRAWAL_CHAIN_INVALID"));
 
     // 🔴🔴 真正危险的那一档:**单已经建好了,响应才丢**。
@@ -208,7 +222,7 @@ const server = createServer(async (req, res) => {
     // (同 memory 里「优化必须在真实运行时里量」那族坑)。这几档必须**先建单再失败**。
     const failAfterCreate = ["createdThen504", "createdThenDrop", "createdThenSlow"].includes(state.submit);
     if (failAfterCreate) {
-      const order = buildOrder(Number(payload.amount) || 0, chain, key);
+      const order = buildOrder(Number(payload.amount) || 0, chain, key, address);
       state.orders.push(order);
       if (key) state.byKey.set(key, order);
       if (state.submit === "createdThenDrop") { req.socket.destroy(); return; }
@@ -233,7 +247,7 @@ const server = createServer(async (req, res) => {
       return send(res, 429, envelope(null, 42901, "WITHDRAWAL_DAILY_LIMIT_EXCEEDED"));
     }
 
-    const order = buildOrder(Number(payload.amount) || 0, chain, key);
+    const order = buildOrder(Number(payload.amount) || 0, chain, key, address);
     state.orders.push(order);
     if (key) state.byKey.set(key, order);
     return send(res, 200, envelope(order));
