@@ -40,7 +40,7 @@ export interface Bill {
   memoKey?: string;
   memoParams?: Record<string, string | number>;
   ref?: string;
-  /** Local identity of a withdrawal refund, independent of its public reference. */
+  /** Payout round of a withdrawal leg, independent of its public reference. */
   payoutAttemptNo?: number;
   /** Exact server receipt lookup only; never used as the public display reference. */
   ledgerBizNo?: string;
@@ -289,6 +289,8 @@ export const useBills = defineStore("bills", () => {
       memo: "",
       memoKey,
       ref: orderRefund ? validOrderNo(publicReference) : publicReference,
+      // B243: the server sends the round explicitly, including for hashed refund keys.
+      ...(type === "withdraw" && row.payoutAttemptNo !== undefined ? { payoutAttemptNo: row.payoutAttemptNo } : {}),
       ledgerBizNo: row.bizNo,
       chainTopup: row.bizType === "CHAIN_TOPUP" && row.asset === "USDT" && row.direction === "IN",
       ...(Object.prototype.hasOwnProperty.call(row, "deposit") ? { deposit: row.deposit } : {}),
