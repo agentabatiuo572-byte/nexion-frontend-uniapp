@@ -50,7 +50,7 @@
       <EmptyState v-else-if="filtered.length === 0" kind="empty-list" :title="t.empty.billsTitle" :desc="emptyDesc" />
 
       <!-- Day-grouped list -->
-      <view v-else class="bills-list">
+      <view v-else class="bills-list" :class="{ 'bills-list--entries': listHasEntries }">
         <view v-for="(g, gi) in grouped" :key="g.key" class="bills-day">
           <!-- One unit for the whole list: written once over the amount column, not on every row. -->
           <view class="bills-day__head"><text class="bills-day__label">{{ g.label }}</text><text v-if="listUnit && gi === 0" class="bills-day__unit">{{ listUnit }}</text></view>
@@ -96,6 +96,8 @@
                 <text v-if="b.registrationGiftHoldState === 'FROZEN'" class="bills-row__hold">{{ t.bills.statusGiftHeld }}</text>
                 <text v-if="b.balanceAfter !== undefined && b.symbol === 'USDT'" class="bills-row__balance tabular-nums" :class="{ 'bills-balance--debt': b.balanceAfter < 0 }">{{ runningBalanceLabel(b) }}</text>
               </view>
+              <!-- 03 §3.1, §3.5: a row that opens another page ends in the list-row chevron (disabled ink); a row that only opens the detail sheet has none. -->
+              <view v-if="billClickable(b)" class="bills-row__chevron" aria-hidden="true"><NxIcon name="chevron-right" :size="16" /></view>
             </view>
           </view>
         </view>
@@ -149,6 +151,7 @@ import EmptyState from "@/components/empty-state.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import BillTypeIcon from "@/components/me/bill-type-icon.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
+import NxIcon from "@/components/ui/nx-icon.vue";
 import GlassSegments from "@/components/glass-segments.vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
@@ -319,6 +322,8 @@ function typeColor(type: BillType): string {
 // mock 期 balanceAfter 恒为 undefined → 这一列不渲染;接上真后端自动出现,零改动。
 // Rows repeat their unit only when the list mixes assets (a receipt lookup across the ledger).
 const listUnit = computed(() => { const units = new Set(filtered.value.map((b) => b.symbol)); return units.size === 1 ? platformDisplayText([...units][0]) : ""; });
+// When any row opens a page, every row keeps the chevron column so the amounts share one right edge (01 §1.3).
+const listHasEntries = computed(() => filtered.value.some(billClickable));
 const filtered = computed<Bill[]>(() => {
   if (ledgerBizNo.value) return activePager.value.rows.filter(b => !b.hiddenNetwork && b.ledgerBizNo === ledgerBizNo.value);
   if (fundsServerEnabled) return activePager.value.rows.filter(b => !b.hiddenNetwork);
@@ -395,8 +400,8 @@ function billAria(b: Bill): string {
   // 用 billMemo(渲染时翻译)而不是写入时冻结语言的 raw memo —— 切语言后读屏不再旧语直出
   // A held welcome gift reads its condition too: the row shows it under the amount (03 §3.8).
   const held = b.registrationGiftHoldState === "FROZEN" ? t.value.bills.statusGiftHeld : "";
-  // 03 §3.6.1: a single-unit list writes the unit once in the header; each row still reads its signed amount and unit.
-  const amount = listUnit.value ? `${isDebit(b) ? "−" : "+"}${fmtAmount(b)}\u00A0${platformDisplayText(b.symbol)}` : "";
+  // The row's name replaces its visible content, so it reads the signed amount and unit, also where the list writes the unit once (03 §3.6.1).
+  const amount = `${isDebit(b) ? "−" : "+"}${fmtAmount(b)}\u00A0${platformDisplayText(b.symbol)}`;
   return [billTitle(b), namedByMemo(b) ? "" : billSource(b), held, amount, b.ref].filter(Boolean).join(" ");
 }
 function billClickable(b: Bill): boolean {
@@ -521,6 +526,10 @@ function iconChipStyle(type: BillType): CSSProperties {
 .bills-row__title { display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:var(--ui-type-message-title-weight) var(--ui-type-message-title)/var(--ui-type-message-title-lh) var(--font-v5);overflow-wrap:break-word; }
 /* A clawback title is longer than most: it may take two lines, and the figure column gives way before the copy does. */
 .bills-row--clawback { grid-template-columns:32px minmax(0,1fr) fit-content(45%); }
+/* Rows that open a page end in the shared list-row chevron (nx-list-row: 16px, --v5-ink-4); the column is kept on every row of such a list. */
+.bills-list--entries .bills-row { grid-template-columns:32px minmax(104px,1fr) auto 16px; }
+.bills-list--entries .bills-row--clawback { grid-template-columns:32px minmax(0,1fr) fit-content(45%) 16px; }
+.bills-row__chevron { display:grid;color:var(--v5-ink-4); }
 .bills-row--clawback .bills-row__title { white-space:normal; }
 .bills-row--clawback .bills-row__balance { text-align:right; }
 .bills-row__sub { font:var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3); }
