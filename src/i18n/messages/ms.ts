@@ -2873,6 +2873,7 @@ export const ms: Messages = {
     withdrawSubmittedOtherAccountTitle: "Pengeluaran dihantar",
     withdrawSubmittedOtherAccountBody: "Akaun bertukar semasa penghantaran. Log masuk ke akaun asal untuk menyemak status pengeluaran.",
     trackFailedBody: "Pengeluaran tidak selesai. Sila hubungi khidmat pelanggan.",
+    trackFailedRefundedBody: "Pengeluaran tidak selesai. Jumlah telah dikembalikan ke baki.",
     trackRefundRounds: "Butiran pemulangan",
     payoutRound: "Pembayaran ke-{n}",
     trackEtaPending: "Dijangka dalam {n} jam",

@@ -364,11 +364,11 @@ function statusTag(b: Bill): { tone: "success" | "warning" | "danger"; label: st
 function billMemo(b: Bill): string {
   return resolveWalletBillMemo(b, t.value.bills.memo as Record<string, string>, courseTitles.value);
 }
-/** B235 rule 7: a refund from an order paid out again names its payout, in the tracking page's words. */
+/** B235 rule 7 / B243: a leg from a later payout names it, in the tracking page's words; payout 1 and older rows stay as they are. */
 function billSource(b: Bill): string {
   const memo = billMemo(b);
-  return b.payoutAttemptNo !== undefined && (b.memoKey === "withdrawPayoutRefund" || b.memoKey === "withdrawPayoutNexRefund")
-    ? `${memo} · ${fmt(t.value.wallet.payoutRound, { n: b.payoutAttemptNo })}` : memo;
+  return b.payoutAttemptNo !== undefined && b.payoutAttemptNo > 1
+    ? `${memo}\u00A0· ${fmt(t.value.wallet.payoutRound, { n: b.payoutAttemptNo })}` : memo;
 }
 function toggleSourceRef(id: string) { sourceRefOpen.value = sourceRefOpen.value === id ? "" : id; }
 function isDebit(b: Bill): boolean {

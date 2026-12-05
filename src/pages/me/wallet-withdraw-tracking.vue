@@ -88,7 +88,7 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" :stroke="isFrozenHold || isFailedEnd ? 'var(--v5-danger)' : 'var(--v5-brand)'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
             <view style="flex: 1">
               <text class="block" :style="etaTitleStyle">{{ etaTitle }}</text>
-              <text class="block" :style="etaSubStyle">{{ etaSub }}</text>
+              <text v-if="etaSub" class="block" :style="etaSubStyle">{{ etaSub }}</text>
               <view v-if="reasonLines.length" style="margin-top: 6px">
                 <text v-for="line in reasonLines" :key="line" class="block" :style="reasonLineStyle">· {{ line }}</text>
               </view>
@@ -138,7 +138,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { businessWallClock } from "@/lib/business-calendar";
 import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { displayTimestamp, formatDisplayDateTime } from "@/lib/display-date";
-import { formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display";
+import { formatTruncatedAmount } from "@/lib/amount-display";
 import { formatWalletCalendarDay } from "@/lib/wallet-bill-date";
 import { refundRoundsShown } from "@/lib/withdrawal-bill-drafts";
 import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
@@ -489,8 +489,15 @@ const heldReasonLines = computed(() => {
  * 在此之前失败单只有一句「审核未通过」,为什么被拒**页面上一个字都没有**,
  * 用户与客服都只能猜。码不直出(工程枚举值禁上页面),翻译走 lib/risk-reason-text 单源。
  */
-const failedReasonLine = computed(() =>
-  (isFailedEnd.value ? terminalReasonLine(t.value, wd.value?.terminalReason) : null));
+const failedReasonLine = computed(() => {
+  if (!isFailedEnd.value) return null;
+  const line = terminalReasonLine(t.value, wd.value?.terminalReason);
+  // Once the money is back, the generic "not completed, contact support" line contradicts the body; specific reasons stay.
+  return refundReturned.value && line === t.value.wallet.withdrawTerminalReasons.other ? null : line;
+});
+// Money proven back: a verified refund by payout, or the older UVT refund field (missing or 0 means not refunded).
+const refundReturned = computed(() => isFailedEnd.value
+  && ((wd.value?.payoutRefundHistory?.length ?? 0) > 0 || (wd.value?.nexRefunded ?? 0) > 0));
 /**
  * 两类原因合流到同一个渲染槽:一张 manual 路由的单被拒时,既有「当初为什么被拦下来」
  * (riskReasons)也有「最后为什么没成」(terminalReason),两句都该给。
@@ -502,7 +509,8 @@ const reasonLines = computed(() => [...new Set([
   // 「这笔不能再发起,请联系客服」和原因行同处一块 —— 那块下面就挂着客服入口
   // (needsSupport 对失败终态恒真),叫用户联系客服的那句话与入口在同一屏,不是死胡同文案。
   ...(retryBlockedLine.value ? [retryBlockedLine.value] : []),
-])]);
+// The body above already says it once (PAYOUT_FAILED reads the same generic sentence as the body).
+])].filter((line) => line !== etaSub.value));
 // FEAT-WD02:fee 是结构化快照,展示只读 actualFeeUsd(旧单读盘时已归一,禁重算)。
 // Ticket header: amount anatomy and a status tag that names where the withdrawal stands.
 const amountParts = computed<[string, string]>(() => {
@@ -510,7 +518,7 @@ const amountParts = computed<[string, string]>(() => {
   return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at)];
 });
 // B235 rule 7: one line per verified refund, labelled by its own payout number (history can start after payout 1).
-// UVT keeps its real precision up to six places; USDT reads like the amount above.
+// Both amounts read like the amount above: two decimals, cut off (06 §6.2); equal rounds differ by their payout number.
 const refundRounds = computed(() => {
   const order = wd.value;
   if (!order || !refundRoundsShown(order)) return [];
@@ -522,7 +530,7 @@ const refundRounds = computed(() => {
     time: absTime(round.refundedAt),
     amounts: [
       { unit: "USDT", ...split(formatTruncatedAmount(round.usdtRefunded)) },
-      ...(round.nexRefunded > 0 ? [{ unit: "UVT", ...split(formatGroupedAmount(round.nexRefunded, 6)) }] : []),
+      ...(round.nexRefunded > 0 ? [{ unit: "UVT", ...split(formatTruncatedAmount(round.nexRefunded)) }] : []),
     ],
   }));
 });
@@ -551,7 +559,9 @@ const etaTitle = computed(() =>
 );
 const etaSub = computed(() => {
   // 失败终态不给「预计到账」——钱没走成,给的是原因 + 客服出口(见 needsSupport)。
-  if (isFailedEnd.value) return t.value.wallet.trackFailedBody;
+  // Money back: say where it is; a REFUNDED order's title already says so, so it adds no body.
+  if (isFailedEnd.value) return !refundReturned.value ? t.value.wallet.trackFailedBody
+    : wd.value?.status === "refunded" ? "" : t.value.wallet.trackFailedRefundedBody;
   if (isFrozenHold.value) return t.value.wallet.routeHeldFrozenBody;
   if (reviewWindowHeld.value) {
     const current = wd.value!;

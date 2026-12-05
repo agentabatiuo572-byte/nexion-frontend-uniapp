@@ -2873,6 +2873,7 @@ export const ru: Messages = {
     withdrawSubmittedOtherAccountTitle: "Вывод отправлен",
     withdrawSubmittedOtherAccountBody: "Во время отправки сменился аккаунт. Войдите в исходный аккаунт, чтобы проверить статус вывода.",
     trackFailedBody: "Вывод не завершён. Обратитесь в поддержку.",
+    trackFailedRefundedBody: "Вывод не завершён. Сумма возвращена на баланс.",
     trackRefundRounds: "Возвраты",
     payoutRound: "Выплата {n}",
     trackEtaPending: "Ожидается в течение {n} ч",

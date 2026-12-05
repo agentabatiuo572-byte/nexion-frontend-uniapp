@@ -2418,6 +2418,7 @@ rankBenefits: "Xem quyền lợi cấp bậc",
     withdrawSubmittedOtherAccountBody: "Tài khoản đã thay đổi trong lúc gửi. Vui lòng đăng nhập tài khoản ban đầu để kiểm tra trạng thái rút tiền.",
 
     trackFailedBody: "Lệnh rút chưa hoàn tất. Vui lòng liên hệ hỗ trợ.",
+    trackFailedRefundedBody: "Lệnh rút chưa hoàn tất. Số tiền đã được hoàn về số dư.",
     trackRefundRounds: "Chi tiết hoàn lại",
     payoutRound: "Chi trả lần {n}",
     trackEtaPending: "Dự kiến trong {n} giờ",

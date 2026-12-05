@@ -2873,6 +2873,7 @@ export const uz: Messages = {
     withdrawSubmittedOtherAccountTitle: "Soʻrov yuborildi",
     withdrawSubmittedOtherAccountBody: "Yuborish vaqtida akkaunt almashtirildi. Pul yechish holatini koʻrish uchun avvalgi akkauntga kiring.",
     trackFailedBody: "Pul yechish yakunlanmadi. Yordam xizmatiga murojaat qiling.",
+    trackFailedRefundedBody: "Pul yechish yakunlanmadi. Summa balansga qaytarildi.",
     trackRefundRounds: "Qaytarishlar",
     payoutRound: "{n}-toʻlov",
     trackEtaPending: "Taxminan {n} soat ichida",
