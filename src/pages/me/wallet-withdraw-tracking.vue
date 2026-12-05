@@ -62,6 +62,24 @@
                 </view>
               </view>
             </template>
+            <!-- B235 rule 7: an order paid out again lists every refund by payout; one refund keeps today's ticket. -->
+            <template v-if="refundRounds.length">
+              <view v-if="isFailedEnd" class="tr-tear" aria-hidden="true" />
+              <view class="tr-rf" :class="{ 'tr-rf--after-tl': !isFailedEnd }">
+                <text class="tr-k">{{ t.wallet.trackRefundRounds }}</text>
+                <view class="tr-rf__list" role="list" :aria-label="t.wallet.trackRefundRounds">
+                  <view v-for="round in refundRounds" :key="round.key" class="tr-rf__row" role="listitem">
+                    <view class="tr-rf__what">
+                      <text class="tr-rf__t">{{ round.label }}</text>
+                      <text class="tr-rf__d">{{ round.time }}</text>
+                    </view>
+                    <view class="tr-rf__amt">
+                      <text v-for="line in round.amounts" :key="line.unit" class="tr-rf__v">{{ line.whole }}<text class="tr-dec">{{ line.fraction }}</text><text class="tr-rf__u">{{ '\u00A0' + line.unit }}</text></text>
+                    </view>
+                  </view>
+                </view>
+              </view>
+            </template>
           </view>
 
           <!-- Estimated completion / SPEC-7 风控持有态(manual/delay=审核中,freeze=冻结)
@@ -120,7 +138,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { businessWallClock } from "@/lib/business-calendar";
 import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { displayTimestamp, formatDisplayDateTime } from "@/lib/display-date";
-import { formatTruncatedAmount } from "@/lib/amount-display";
+import { formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display";
 import { formatWalletCalendarDay } from "@/lib/wallet-bill-date";
 import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onLoad, onShow, onHide } from "@dcloudio/uni-app";
@@ -490,6 +508,22 @@ const amountParts = computed<[string, string]>(() => {
   const text = wd.value ? formatTruncatedAmount(wd.value.amount) : "", at = text.lastIndexOf(".");
   return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at)];
 });
+// B235 rule 7: one line per verified refund, labelled by its own payout number (history can start after payout 1).
+// UVT keeps its real precision up to six places; USDT reads like the amount above.
+const refundRounds = computed(() => {
+  const history = wd.value?.payoutRefundHistory ?? [];
+  if (history.length < 2) return [];
+  const split = (text: string) => { const at = text.lastIndexOf("."); return at < 0 ? { whole: text, fraction: "" } : { whole: text.slice(0, at), fraction: text.slice(at) }; };
+  return history.map((round) => ({
+    key: round.payoutAttemptNo,
+    label: fmt(t.value.wallet.payoutRound, { n: round.payoutAttemptNo }),
+    time: absTime(round.refundedAt),
+    amounts: [
+      { unit: "USDT", ...split(formatTruncatedAmount(round.usdtRefunded)) },
+      ...(round.nexRefunded > 0 ? [{ unit: "UVT", ...split(formatGroupedAmount(round.nexRefunded, 6)) }] : []),
+    ],
+  }));
+});
 const statusTag = computed(() => isTerminalDone.value ? steps.value[steps.value.length - 1]!.label
   : isFailedEnd.value ? failedTitle.value : isFrozenHold.value ? etaTitle.value : steps.value[currentIdx.value]?.label ?? "");
 const statusTone = computed(() => isTerminalDone.value ? "ok" : isFailedEnd.value ? "bad" : isFrozenHold.value ? "warn" : "brand");
@@ -679,6 +713,17 @@ const againReasonStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink
 .tr-st__t { display: block; color: var(--v5-ink); font: 500 15px/22px var(--font-v5); }
 .tr-st--cur .tr-st__t { color: var(--v5-brand); }
 .tr-st__d { display: block; color: var(--v5-ink-3); font: 400 13px/20px var(--font-v5); }
+/* Refunds by payout: label left, amounts right-aligned in tabular figures (01 §1.3 卡内对齐); list title and subtitle roles (10.1). */
+.tr-rf { padding: 18px 20px 20px; }
+.tr-rf--after-tl { margin: 0 20px; padding: 16px 0 20px; border-top: 1px solid var(--v5-border); }
+.tr-rf__list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.tr-rf__row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.tr-rf__what { flex: 1 1 auto; min-width: 0; }
+.tr-rf__t { display: block; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
+.tr-rf__d { display: block; margin-top: 4px; color: var(--v5-ink-3); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
+.tr-rf__amt { display: flex; flex: none; flex-direction: column; align-items: flex-end; }
+.tr-rf__v { display: block; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tr-rf__u { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .tr-bar-space { height: 110px; }
 .tr-bar { position: absolute; z-index: 36; }
 .tr-bar__btn { display: flex; align-items: center; justify-content: center; height: 48px; border-radius: var(--v5-radius-full); background: var(--v5-brand); color: var(--v5-on-brand); font: 500 15px/20px var(--font-v5); cursor: pointer; }

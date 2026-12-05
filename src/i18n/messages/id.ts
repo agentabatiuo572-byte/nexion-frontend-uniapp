@@ -2873,6 +2873,8 @@ export const id: Messages = {
     withdrawSubmittedOtherAccountTitle: "Penarikan terkirim",
     withdrawSubmittedOtherAccountBody: "Akun berganti saat pengiriman. Masuk ke akun awal untuk mengecek status penarikan.",
     trackFailedBody: "Penarikan belum selesai. Hubungi layanan pelanggan.",
+    trackRefundRounds: "Rincian pengembalian",
+    payoutRound: "Pembayaran ke-{n}",
     trackEtaPending: "Perkiraan selesai dalam {n} jam",
     trackExpectedArrivalDate: "Dana diperkirakan masuk pada {date}",
     trackEtaTitlePending: "Diproses",

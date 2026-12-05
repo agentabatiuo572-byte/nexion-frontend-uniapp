@@ -2432,6 +2432,8 @@ rankBenefits: "查看等级权益",
     withdrawSubmittedOtherAccountBody: "提交期间账号已切换。请登录原账号查看提现进度。",
 
     trackFailedBody: "提现未完成，请联系客服。",
+    trackRefundRounds: "退回明细",
+    payoutRound: "第 {n} 次打款",
     trackEtaPending: "预计 {n} 小时内完成",
     trackExpectedArrivalDate: "预计 {date}到账",
 

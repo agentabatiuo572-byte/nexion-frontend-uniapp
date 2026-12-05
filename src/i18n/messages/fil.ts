@@ -2873,6 +2873,8 @@ export const fil: Messages = {
     withdrawSubmittedOtherAccountTitle: "Naisumite ang withdrawal",
     withdrawSubmittedOtherAccountBody: "Nagpalit ng account habang isinusumite. Mag-log in sa orihinal na account para makita ang status ng withdrawal.",
     trackFailedBody: "Hindi natapos ang withdrawal. Makipag-ugnayan sa support.",
+    trackRefundRounds: "Mga ibinalik",
+    payoutRound: "Ika-{n} na payout",
     trackEtaPending: "Inaasahan sa loob ng {n} oras",
     trackExpectedArrivalDate: "Inaasahang matatanggap ang pondo sa {date}",
     trackEtaTitlePending: "Pinoproseso",

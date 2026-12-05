@@ -77,7 +77,7 @@
                 </view>
                 <!-- Memo and time flow together and wrap; a reference gets its own line, ellipsized in the middle. -->
                 <view :class="b.memoKey === 'learningReward' || b.type === 'clawback' ? '' : 'bills-row__sub--line'" class="bills-row__sub">
-                  <text v-if="!namedByMemo(b)" class="bills-row__memo">{{ billMemo(b) }}</text>
+                  <text v-if="!namedByMemo(b)" class="bills-row__memo">{{ billSource(b) }}</text>
                   <text class="bills-row__dot">{{ namedByMemo(b) ? '' : ' · ' }}{{ fmtClock(b.ts) }}</text>
                 </view>
                 <NxCodeValue v-if="b.ref && b.memoKey !== 'learningReward' && b.type !== 'refund'" class="bills-row__code" :value="b.ref" :label="t.bills.detailRef" :copyable="false" />
@@ -123,7 +123,7 @@
         <view class="bills-sheet__facts">
           <view class="bills-sheet__fact"><text>{{ t.bills.detailType }}</text><text class="bills-sheet__value">{{ billTitle(detail) }}</text></view>
           <view class="bills-sheet__fact"><text>{{ t.bills.detailTime }}</text><text class="bills-sheet__value tabular-nums">{{ fmtTime(detail.ts) }}</text></view>
-          <view class="bills-sheet__fact"><text>{{ t.bills.detailSource }}</text><text class="bills-sheet__value">{{ billMemo(detail) }}</text></view>
+          <view class="bills-sheet__fact"><text>{{ t.bills.detailSource }}</text><text class="bills-sheet__value">{{ billSource(detail) }}</text></view>
           <view class="bills-sheet__fact"><text>{{ t.bills.detailStatus }}</text><NxTag :tone="statusTag(detail).tone" :label="statusTag(detail).label" :wrap="detail.registrationGiftHoldState === 'FROZEN'" /></view>
           <view v-if="detail.ref" class="bills-sheet__fact bills-sheet__fact--code"><text>{{ t.bills.detailRef }}</text><NxCodeValue :value="detail.ref" :label="t.bills.detailRef" fill /></view>
           <view v-if="detail.balanceAfter !== undefined && detail.symbol === 'USDT'" class="bills-sheet__fact"><text>{{ t.bills.runningBalance }}</text><text class="bills-sheet__value tabular-nums" :class="{ 'bills-balance--debt': detail.balanceAfter < 0 }">{{ formatWalletBillBalance(detail.balanceAfterExact, detail.balanceAfter, detail.symbol, dateLocale()) }}</text></view>
@@ -364,6 +364,12 @@ function statusTag(b: Bill): { tone: "success" | "warning" | "danger"; label: st
 function billMemo(b: Bill): string {
   return resolveWalletBillMemo(b, t.value.bills.memo as Record<string, string>, courseTitles.value);
 }
+/** B235 rule 7: a refund from an order paid out again names its payout, in the tracking page's words. */
+function billSource(b: Bill): string {
+  const memo = billMemo(b);
+  return b.payoutAttemptNo !== undefined && (b.memoKey === "withdrawPayoutRefund" || b.memoKey === "withdrawPayoutNexRefund")
+    ? `${memo} · ${fmt(t.value.wallet.payoutRound, { n: b.payoutAttemptNo })}` : memo;
+}
 function toggleSourceRef(id: string) { sourceRefOpen.value = sourceRefOpen.value === id ? "" : id; }
 function isDebit(b: Bill): boolean {
   return b.amountExact === undefined ? b.amount < 0 : b.amountExact.startsWith("-");
@@ -389,7 +395,7 @@ function billAria(b: Bill): string {
   // 用 billMemo(渲染时翻译)而不是写入时冻结语言的 raw memo —— 切语言后读屏不再旧语直出
   // A held welcome gift reads its condition too: the row shows it under the amount (03 §3.8).
   const held = b.registrationGiftHoldState === "FROZEN" ? t.value.bills.statusGiftHeld : "";
-  return [billTitle(b), namedByMemo(b) ? "" : billMemo(b), held, b.ref].filter(Boolean).join(" ");
+  return [billTitle(b), namedByMemo(b) ? "" : billSource(b), held, b.ref].filter(Boolean).join(" ");
 }
 function billClickable(b: Bill): boolean {
   if (b.type === "withdraw") return !!b.ref;

@@ -2873,6 +2873,8 @@ export const kk: Messages = {
     withdrawSubmittedOtherAccountTitle: "Шығару жіберілді",
     withdrawSubmittedOtherAccountBody: "Жіберу кезінде аккаунт ауысты. Шығару күйін көру үшін бастапқы аккаунтқа кіріңіз.",
     trackFailedBody: "Шығару аяқталмады. Қолдау қызметіне жазыңыз.",
+    trackRefundRounds: "Қайтарулар",
+    payoutRound: "Төлем {n}",
     trackEtaPending: "{n} сағат ішінде күтіледі",
     trackExpectedArrivalDate: "Қаражат {date} күні түседі деп күтіледі",
     trackEtaTitlePending: "Өңделуде",

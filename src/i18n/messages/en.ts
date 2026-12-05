@@ -2456,6 +2456,8 @@ rankBenefits: "View rank benefits",
     withdrawSubmittedOtherAccountBody: "The account changed during submission. Sign in to the original account to check withdrawal status.",
 
     trackFailedBody: "Withdrawal not completed. Please contact support.",
+    trackRefundRounds: "Refunds",
+    payoutRound: "Payout {n}",
     trackEtaPending: "Expected within {n} hours",
     trackExpectedArrivalDate: "Expected to arrive on {date}",
 
