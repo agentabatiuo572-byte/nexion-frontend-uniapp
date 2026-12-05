@@ -67,14 +67,16 @@
               <view v-if="isFailedEnd" class="tr-tear" aria-hidden="true" />
               <view class="tr-rf" :class="{ 'tr-rf--after-tl': !isFailedEnd }">
                 <text class="tr-k">{{ t.wallet.trackRefundRounds }}</text>
+                <!-- 03 §3.6.1: USDT alone puts its unit once over the amounts; floated so the label's line box stays as it was. -->
+                <view v-if="refundUnit" class="tr-rf__unit"><text class="tr-rf__u">{{ refundUnit }}</text></view>
                 <view class="tr-rf__list" role="list" :aria-label="t.wallet.trackRefundRounds">
-                  <view v-for="round in refundRounds" :key="round.key" class="tr-rf__row" role="listitem">
+                  <view v-for="round in refundRounds" :key="round.key" class="tr-rf__row" role="listitem" :aria-label="round.aria">
                     <view class="tr-rf__what">
                       <text class="tr-rf__t">{{ round.label }}</text>
                       <text class="tr-rf__d">{{ round.time }}</text>
                     </view>
                     <view class="tr-rf__amt">
-                      <text v-for="line in round.amounts" :key="line.unit" class="tr-rf__v">{{ line.whole }}<text class="tr-dec">{{ line.fraction }}</text><text class="tr-rf__u">{{ '\u00A0' + line.unit }}</text></text>
+                      <text v-for="line in round.amounts" :key="line.unit" class="tr-rf__v">{{ line.whole }}<text class="tr-dec">{{ line.fraction }}</text><text v-if="!refundUnit" class="tr-rf__u">{{ '\u00A0' + line.unit }}</text></text>
                     </view>
                   </view>
                 </view>
@@ -530,16 +532,25 @@ const refundRounds = computed(() => {
   if (!order || !refundRoundsShown(order)) return [];
   const history = order.payoutRefundHistory ?? [];
   const split = (text: string) => { const at = text.lastIndexOf("."); return at < 0 ? { whole: text, fraction: "" } : { whole: text.slice(0, at), fraction: text.slice(at) }; };
-  return history.map((round) => ({
-    key: round.payoutAttemptNo,
-    label: fmt(t.value.wallet.payoutRound, { n: round.payoutAttemptNo }),
-    time: absTime(round.refundedAt),
-    amounts: [
-      { unit: "USDT", ...split(formatTruncatedAmount(round.usdtRefunded)) },
-      ...(round.nexRefunded > 0 ? [{ unit: "UVT", ...split(formatTruncatedAmount(round.nexRefunded)) }] : []),
-    ],
-  }));
+  return history.map((round) => {
+    const label = fmt(t.value.wallet.payoutRound, { n: round.payoutAttemptNo });
+    const time = absTime(round.refundedAt);
+    const usdt = formatTruncatedAmount(round.usdtRefunded);
+    return {
+      key: round.payoutAttemptNo,
+      label,
+      time,
+      // A row without its visible unit still reads it out.
+      aria: refundUnit.value ? `${label} ${time} ${usdt} ${refundUnit.value}` : undefined,
+      amounts: [
+        { unit: "USDT", ...split(usdt) },
+        ...(round.nexRefunded > 0 ? [{ unit: "UVT", ...split(formatTruncatedAmount(round.nexRefunded)) }] : []),
+      ],
+    };
+  });
 });
+// 03 §3.6.1: refunds in USDT alone write the unit once over the amounts; USDT with UVT keeps it on every line.
+const refundUnit = computed(() => wd.value?.payoutRefundHistory?.some((round) => round.nexRefunded > 0) ? "" : "USDT");
 const statusTag = computed(() => isTerminalDone.value ? steps.value[steps.value.length - 1]!.label
   : isFailedEnd.value ? failedTitle.value : isFrozenHold.value ? etaTitle.value : steps.value[currentIdx.value]?.label ?? "");
 const statusTone = computed(() => isTerminalDone.value ? "ok" : isFailedEnd.value ? "bad" : isFrozenHold.value ? "warn" : "brand");
@@ -738,10 +749,11 @@ const againReasonStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink
 .tr-rf__row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .tr-rf__what { flex: 1 1 auto; min-width: 0; }
 .tr-rf__t { display: block; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
-.tr-rf__d { display: block; margin-top: 4px; color: var(--v5-ink-3); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
+.tr-rf__d { display: block; margin-top: 4px; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
 .tr-rf__amt { display: flex; flex: none; flex-direction: column; align-items: flex-end; }
 .tr-rf__v { display: block; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tr-rf__u { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.tr-rf__unit { float: right; }
 .tr-bar-space { height: 110px; }
 .tr-bar { position: absolute; z-index: 36; }
 .tr-bar__btn { display: flex; align-items: center; justify-content: center; height: 48px; border-radius: var(--v5-radius-full); background: var(--v5-brand); color: var(--v5-on-brand); font: 500 15px/20px var(--font-v5); cursor: pointer; }
