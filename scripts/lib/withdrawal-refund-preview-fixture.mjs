@@ -7,6 +7,8 @@ const scenarios = [
   { index: 4, daysAgo: 0, nexRefunded: 3, rounds: 2, refundedRounds: [1], status: 'PROCESSING' },
   { index: 5, daysAgo: 4, nexRefunded: 3, rounds: 2, refundedRounds: [1], status: 'CONFIRMED' },
   { index: 6, daysAgo: 5, nexRefunded: 3, rounds: 2, refundedRounds: [2], status: 'FAILED' },
+  // USDT only: no UVT offset, so the 1 USDT network fee is paid and both refunds carry USDT alone.
+  { index: 7, daysAgo: 6, nexRefunded: 0, rounds: 2, refundedRounds: [1, 2], status: 'FAILED' },
 ];
 
 export function withdrawalRefundSamples(anchor) {
@@ -20,6 +22,9 @@ export function withdrawalRefundSamples(anchor) {
     const createdAt = at - 2 * hour;
     const refundedAt = new Date(at).toISOString();
     const amount = 20;
+    // The UVT offset waives the network fee; without it the fee is debited as its own USDT leg.
+    const offset = nexRefunded > 0;
+    const actualFee = offset ? 0 : 1;
     const payoutRefundHistory = refundedRounds.map(payoutAttemptNo => ({
       payoutAttemptNo, usdtRefunded: amount, nexRefunded, refundedAt,
     }));
@@ -34,18 +39,19 @@ export function withdrawalRefundSamples(anchor) {
     for (let payoutAttemptNo = refundedRounds[0]; payoutAttemptNo <= rounds; payoutAttemptNo++) {
       const refundRecorded = refundedRounds.includes(payoutAttemptNo);
       const debitedAt = payoutAttemptNo === 1 ? createdAt : refundRecorded ? at : at + 1000;
-      entry(payoutAttemptNo, 'USDT', 'OUT', amount, 'USDT:PRINCIPAL', 'WITHDRAW_NET_PRINCIPAL', 'withdrawPrincipal', debitedAt);
-      entry(payoutAttemptNo, 'UVT', 'OUT', nexRefunded, 'NEX:OFFSET', 'WITHDRAW_FEE_OFFSET', 'withdrawFeeOffset', debitedAt);
+      entry(payoutAttemptNo, 'USDT', 'OUT', amount - actualFee, 'USDT:PRINCIPAL', 'WITHDRAW_NET_PRINCIPAL', 'withdrawPrincipal', debitedAt);
+      if (actualFee) entry(payoutAttemptNo, 'USDT', 'OUT', actualFee, 'USDT:NETWORK_FEE', 'WITHDRAW_NETWORK_FEE', 'withdrawNetworkFee', debitedAt);
+      if (offset) entry(payoutAttemptNo, 'UVT', 'OUT', nexRefunded, 'NEX:OFFSET', 'WITHDRAW_FEE_OFFSET', 'withdrawFeeOffset', debitedAt);
       if (!refundRecorded) continue;
       entry(payoutAttemptNo, 'USDT', 'IN', amount, 'PAYOUT:USDT:REFUND', 'WITHDRAW_PAYOUT_REFUND', 'withdrawPayoutRefund', at);
-      entry(payoutAttemptNo, 'UVT', 'IN', nexRefunded, 'PAYOUT:NEX:REFUND', 'WITHDRAW_PAYOUT_NEX_REFUND', 'withdrawPayoutNexRefund', at);
+      if (offset) entry(payoutAttemptNo, 'UVT', 'IN', nexRefunded, 'PAYOUT:NEX:REFUND', 'WITHDRAW_PAYOUT_NEX_REFUND', 'withdrawPayoutNexRefund', at);
     }
     withdrawals.push({ withdrawalNo, amount, createdAt: new Date(createdAt).toISOString(), status,
       chain: 'USDT-BEP20', targetAddress: `0x${'1'.repeat(40)}`, idSource: 'server', riskRoute: 'manual',
-      networkConfirmUsd: 1, networkFee: 1, penaltyFee: 0, grossFee: 1, feeWaived: 1, actualFee: 0,
-      netReceive: amount, nexBurned: nexRefunded, nexRefunded,
-      nexRefundedAt: legacy ? refundedAt : new Date(at + 8 * hour).toISOString().slice(0, -1),
-      useNexFeeOffset: true, policyVersion: index === 1 ? 'refund-snapshot-2' : 'refund-snapshot-1',
+      networkConfirmUsd: 1, networkFee: 1, penaltyFee: 0, grossFee: 1, feeWaived: 1 - actualFee, actualFee,
+      netReceive: amount - actualFee, nexBurned: nexRefunded, nexRefunded,
+      nexRefundedAt: !offset ? null : legacy ? refundedAt : new Date(at + 8 * hour).toISOString().slice(0, -1),
+      useNexFeeOffset: offset, policyVersion: index === 1 ? 'refund-snapshot-2' : 'refund-snapshot-1',
       ...(status === 'FAILED' ? { terminalReason: 'PAYOUT_FAILED' } : {}),
       ...(status === 'PROCESSING' ? { payoutDueAt: new Date(at + day).toISOString() } : {}),
       ...(status === 'CONFIRMED' ? { confirmedAt: new Date(at + 60_000).toISOString() } : {}),
