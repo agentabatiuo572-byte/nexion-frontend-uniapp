@@ -78,7 +78,7 @@
                 <!-- Memo and time flow together and wrap; a reference gets its own line, ellipsized in the middle. -->
                 <view :class="b.memoKey === 'learningReward' || b.type === 'clawback' ? '' : 'bills-row__sub--line'" class="bills-row__sub">
                   <text v-if="!namedByMemo(b)" class="bills-row__memo">{{ billSource(b) }}</text>
-                  <text class="bills-row__dot">{{ namedByMemo(b) ? '' : ' · ' }}{{ fmtClock(b.ts) }}</text>
+                  <text class="bills-row__dot">{{ namedByMemo(b) ? '' : '\u00A0·\u00A0' }}{{ fmtClock(b.ts) }}</text>
                 </view>
                 <NxCodeValue v-if="b.ref && b.memoKey !== 'learningReward' && b.type !== 'refund'" class="bills-row__code" :value="b.ref" :label="t.bills.detailRef" :copyable="false" />
                 <view v-if="b.type === 'refund' && b.ref" class="flex items-center" @click.stop>
@@ -511,11 +511,14 @@ function iconChipStyle(type: BillType): CSSProperties {
 .bills-list { margin: 0 16px 12px; }
 .bills-day { margin-bottom: var(--ui-space-inset); }
 .bills-day__head { display:flex;align-items:baseline;justify-content:space-between;gap:var(--v5-space-3); }
-.bills-day__unit { padding:0 4px 8px;font:500 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3); }
+/* The unit's right edge is the amounts' right edge: the row's 16px inset and the group's 1px border, plus the chevron column where the list has one. */
+.bills-day__unit { padding:0 calc(16px + 1px) 8px 4px;font:500 var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3); }
 .bills-day__label { display:block;padding:0 4px 8px;font:var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3); }
 .bills-day__group { overflow:hidden;border:1px solid var(--v5-border);border-radius:var(--ui-radius-surface);background:var(--v5-surface); }
-/* The name column keeps at least 104px (a long one-word type label); the running-balance line wraps instead. */
-.bills-row { display:grid;grid-template-columns:32px minmax(104px,1fr) auto;align-items:center;column-gap:var(--ui-space-inline);min-height:64px;box-sizing:border-box;padding:var(--ui-space-inline) 16px;cursor:pointer; }
+/* The name column keeps at least 104px (a long one-word type label). The figure column grows only while the name keeps
+   150px, so the running balance wraps under its label before it takes width from the name (10.3); an amount wider than
+   that still sets the column, and the name gives way down to 104px. */
+.bills-row { display:grid;grid-template-columns:32px minmax(104px,1fr) fit-content(calc(100% - 32px - 2 * var(--ui-space-inline) - 150px));align-items:center;column-gap:var(--ui-space-inline);min-height:64px;box-sizing:border-box;padding:var(--ui-space-inline) 16px;cursor:pointer; }
 .bills-row + .bills-row { border-top:1px solid var(--v5-border); }
 .bills-row:active { background:var(--v5-surface-2); }
 .bills-row:focus-visible { outline:2px solid var(--v5-brand);outline-offset:-2px; }
@@ -527,16 +530,18 @@ function iconChipStyle(type: BillType): CSSProperties {
 /* A clawback title is longer than most: it may take two lines, and the figure column gives way before the copy does. */
 .bills-row--clawback { grid-template-columns:32px minmax(0,1fr) fit-content(45%); }
 /* Rows that open a page end in the shared list-row chevron (nx-list-row: 16px, --v5-ink-4); the column is kept on every row of such a list. */
-.bills-list--entries .bills-row { grid-template-columns:32px minmax(104px,1fr) auto 16px; }
+.bills-list--entries .bills-row { grid-template-columns:32px minmax(104px,1fr) fit-content(calc(100% - 32px - 16px - 3 * var(--ui-space-inline) - 150px)) 16px; }
+.bills-list--entries .bills-day__unit { padding-right:calc(16px + 1px + 16px + var(--ui-space-inline)); }
 .bills-list--entries .bills-row--clawback { grid-template-columns:32px minmax(0,1fr) fit-content(45%) 16px; }
 .bills-row__chevron { display:grid;color:var(--v5-ink-4); }
 .bills-row--clawback .bills-row__title { white-space:normal; }
 .bills-row--clawback .bills-row__balance { text-align:right; }
 .bills-row__sub { font:var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);color:var(--v5-ink-3); }
 /* uni-text sets white-space: pre-line on itself, so a nowrap parent alone does not keep the line whole. */
-/* Memo and time flow as one text and wrap by word, so the time is never cut off. */
+/* Memo and time flow as one text and wrap by word, so the time is never cut off. The separator is tied to the time with
+   no-break spaces and the time keeps one line, so "· 15:15" stays with the word before it and never opens or ends a line. */
 .bills-row__sub--line { display:block;overflow-wrap:break-word; }
-.bills-row__sub--line > .bills-row__dot { white-space:pre-wrap; }
+.bills-row__dot { white-space:nowrap; }
 .bills-row__figure { display:flex;flex-direction:column;align-items:flex-end;gap:2px;margin-left:var(--v5-space-1); }
 .bills-row__amount { display:flex;align-items:baseline;gap:var(--v5-space-1);font:500 15px/22px var(--font-v5);font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--v5-ink); }
 .bills-row__amount--in { color:var(--v5-success-ink); }

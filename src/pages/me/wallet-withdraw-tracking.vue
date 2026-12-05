@@ -87,7 +87,12 @@
           <!-- Estimated completion / SPEC-7 风控持有态(manual/delay=审核中,freeze=冻结)
                normal = floor note (hairline opens it); frozen = danger accent callout. -->
           <view class="flex items-start" :style="isFrozenHold || isFailedEnd ? etaFrozenCardStyle : etaCardStyle">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" :stroke="isFrozenHold || isFailedEnd ? 'var(--v5-danger)' : 'var(--v5-brand)'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+            <!-- The glyph says the state (01 §1.1): a failed payout is the failure mark of NxResultHead, a frozen hold its held shield (wallet-withdraw-bank); a shield with a tick only while it is on its way. -->
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" :stroke="isFrozenHold || isFailedEnd ? 'var(--v5-danger)' : 'var(--v5-brand)'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none">
+              <template v-if="isFailedEnd"><circle cx="12" cy="12" r="9" /><path d="m15 9-6 6" /><path d="m9 9 6 6" /></template>
+              <template v-else-if="isFrozenHold"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="M12 8v4" /><path d="M12 16h.01" /></template>
+              <template v-else><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></template>
+            </svg>
             <view style="flex: 1">
               <text class="block" :style="etaTitleStyle">{{ etaTitle }}</text>
               <text v-if="etaSub" class="block" :style="etaSubStyle">{{ etaSub }}</text>
@@ -680,17 +685,20 @@ const etaCardStyle: CSSProperties = { gap: "12px", padding: "8px 2px 0", borderT
 // accent-callout exception, reserved for a genuine alert state).
 const etaFrozenCardStyle: CSSProperties = {
   gap: "12px",
-  padding: "16px",
+  // The support link closes every boxed state; its 44px tap row already holds 13px under the text, so the box keeps 3px more (01 §1.3).
+  padding: "16px 16px 3px",
   borderRadius: "16px",
   background: "color-mix(in srgb, var(--v5-danger) 8%, transparent)",
   border: "1px solid color-mix(in srgb, var(--v5-danger) 30%, transparent)",
 };
-const etaTitleStyle: CSSProperties = { fontSize: "var(--ui-type-list-subtitle)", fontWeight: 500, color: "var(--v5-ink)" };
-const etaSubStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink-3)", marginTop: "2px" };
-const reasonLineStyle: CSSProperties = { fontSize: "12px", color: "var(--v5-ink-3)", lineHeight: 1.5 };
+// 10.1 roles: list title over the card description (4px apart, 01 §1.3), so the title stays a step above the body at every width.
+const etaTitleStyle: CSSProperties = { fontSize: "var(--ui-type-list-title)", lineHeight: "var(--ui-type-list-title-lh)", fontWeight: "var(--ui-type-list-title-weight)" as CSSProperties["fontWeight"], color: "var(--v5-ink)" };
+const etaSubStyle: CSSProperties = { fontSize: "var(--ui-type-description)", lineHeight: "var(--ui-type-description-lh)", fontWeight: "var(--ui-type-description-weight)" as CSSProperties["fontWeight"], color: "var(--v5-ink-3)", marginTop: "4px" };
+const reasonLineStyle: CSSProperties = { fontSize: "var(--ui-type-description)", lineHeight: "var(--ui-type-description-lh)", fontWeight: "var(--ui-type-description-weight)" as CSSProperties["fontWeight"], color: "var(--v5-ink-3)" };
 // 客服出口 —— 独占一行的行动链接,撑到 44px 热区(《07》tap≥44,不吃 inline 豁免)。
-const supportLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", minHeight: "44px", marginTop: "2px" };
-const supportLinkTextStyle: CSSProperties = { fontSize: "12px", fontWeight: 500, color: "var(--v5-brand)" };
+// Its own block, as wide as the link: the 44px row centres the 18px text, so -5px leaves 8px between the body and the link.
+const supportLinkStyle: CSSProperties = { display: "flex", width: "fit-content", alignItems: "center", minHeight: "44px", marginTop: "-5px" };
+const supportLinkTextStyle: CSSProperties = { fontSize: "var(--ui-type-text-link)", lineHeight: "var(--ui-type-text-link-lh)", fontWeight: "var(--ui-type-text-link-weight)" as CSSProperties["fontWeight"], color: "var(--v5-brand)" };
 // 「再提一笔」= 主行动,但在追踪页不抢主 CTA 的位置(用描边而非实心品牌色);
 // 置灰态压低对比并去掉 active 反馈,视觉上就说明「现在按不了」。
 // "再提一笔" is secondary here (返回钱包 is the page's single primary in the bar): quiet ink text on a 44px row.
