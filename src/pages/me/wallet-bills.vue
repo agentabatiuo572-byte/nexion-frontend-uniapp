@@ -82,7 +82,7 @@
                 </view>
                 <NxCodeValue v-if="b.ref && b.memoKey !== 'learningReward' && b.type !== 'refund'" class="bills-row__code" :value="b.ref" :label="t.bills.detailRef" :copyable="false" />
                 <view v-if="b.type === 'refund' && b.ref" class="flex items-center" @click.stop>
-                  <NxCodeValue class="bills-row__code" :value="b.ref" :label="t.orders.refundBillNo" />
+                  <NxCodeValue class="bills-row__code" :value="b.ref" :label="t.orders.orderIdLabel" />
                 </view>
                 <text v-if="b.memoKey === 'learningReward' && b.ref" class="block active:opacity-70" style="color: var(--v5-ink-3); font-size: 12px; margin-top: 4px" role="button" tabindex="0" :aria-label="sourceRefOpen === b.id ? t.rewards.hideSourceId : t.rewards.showSourceId" @click.stop="toggleSourceRef(b.id)"  @keydown.enter.stop.prevent="toggleSourceRef(b.id)" @keydown.space.stop.prevent="toggleSourceRef(b.id)">{{ sourceRefOpen === b.id ? t.rewards.hideSourceId : t.rewards.showSourceId }}</text>
                 <NxCodeValue v-if="sourceRefOpen === b.id && b.memoKey === 'learningReward' && b.ref" full :value="b.ref" :label="t.bills.detailRef" :copyable="false" style="color: var(--v5-ink-3); font-size: 12px" />
@@ -395,7 +395,9 @@ function billAria(b: Bill): string {
   // 用 billMemo(渲染时翻译)而不是写入时冻结语言的 raw memo —— 切语言后读屏不再旧语直出
   // A held welcome gift reads its condition too: the row shows it under the amount (03 §3.8).
   const held = b.registrationGiftHoldState === "FROZEN" ? t.value.bills.statusGiftHeld : "";
-  return [billTitle(b), namedByMemo(b) ? "" : billSource(b), held, b.ref].filter(Boolean).join(" ");
+  // 03 §3.6.1: a single-unit list writes the unit once in the header; each row still reads its signed amount and unit.
+  const amount = listUnit.value ? `${isDebit(b) ? "−" : "+"}${fmtAmount(b)}\u00A0${platformDisplayText(b.symbol)}` : "";
+  return [billTitle(b), namedByMemo(b) ? "" : billSource(b), held, amount, b.ref].filter(Boolean).join(" ");
 }
 function billClickable(b: Bill): boolean {
   if (b.type === "withdraw" || b.type === "refund") return !!b.ref;
