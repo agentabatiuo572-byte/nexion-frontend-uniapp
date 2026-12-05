@@ -82,8 +82,10 @@ async function readCurrent() {
     const identity = "&appId=" + encodeURIComponent(plus.runtime.appid || "") +
       (device.hostPackage ? "&hostPackage=" + encodeURIComponent(device.hostPackage) : "");
     const managedApk = device.platform === "android" && device.hostPackage === "ai.uvel.app.test";
+    const signingInstaller = device.platform === "ios" && device.hostPackage === "ai.uvel.app"
+      && apiRuntimeConfig.baseUrl === "https://api.uvel.ai";
     const result = await apiClient.request<Current>({ authenticated: false, timeoutMs: 10000,
-      path: `/api/app/updates/current?platform=${device.platform}&build=${device.build}${resourceQuery}${identity}${managedApk ? "&managedApk=true" : ""}` });
+      path: `/api/app/updates/current?platform=${device.platform}&build=${device.build}${resourceQuery}${identity}${managedApk ? "&managedApk=true" : ""}${signingInstaller ? "&signingInstaller=true" : ""}` });
     if (!validCurrent(result, device)) throw Error("invalid update response");
     current.value = result;
     if (result.decision === "required") uni.setStorageSync(key, result);
@@ -167,7 +169,15 @@ export async function openInstaller(onFailure: () => void) {
     const testInstaller = apiRuntimeConfig.baseUrl === "https://api-test.uvel.ai"
       && installed.value.hostPackage === "ai.uvel.app.test" && /^[0-9a-f]{64}$/.test(p.sha256)
       && /^https:\/\/[a-z0-9-]+\.wvedkov\.cn:8443\/api\/c\/[a-zA-Z0-9]+$/.test(p.downloadUrl);
-    if (!appStore && !testInstaller) throw Error("untrusted store");
+    if (!appStore && !testInstaller) {
+      if (apiRuntimeConfig.baseUrl !== "https://api.uvel.ai" || installed.value.hostPackage !== "ai.uvel.app"
+          || !/^https:\/\//.test(p.downloadUrl) || !/^[0-9a-f]{64}$/.test(p.sha256)) throw Error("untrusted store");
+      const config = await apiClient.request<{ share?: { appDownload?: { source?: string; iosUrl?: string } } }>({
+        path: "/api/config/platform", authenticated: false, timeoutMs: 10000,
+      });
+      const download = config.share?.appDownload;
+      if (download?.source !== "official" || download.iosUrl !== p.downloadUrl) throw Error("untrusted store");
+    }
   }
   // The OS handles installation and signature validation. Opening the URL gives no installation receipt.
   plus.runtime.openURL(p.downloadUrl, onFailure);
