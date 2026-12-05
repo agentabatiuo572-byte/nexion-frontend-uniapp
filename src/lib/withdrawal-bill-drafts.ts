@@ -180,7 +180,7 @@ export function withdrawalBillDrafts(wd: Withdrawal): ReceiptDraft[] {
     });
   }
   const history = wd.payoutRefundHistory;
-  if (history?.length === 0) return drafts;
+  if (history?.length === 0 || (!history && wd.payoutRefundHistoryPending)) return drafts;
   if (history && refundRoundsShown(wd)) {
     for (const refund of history) {
       const common = {
@@ -215,7 +215,8 @@ export function withdrawalBillDrafts(wd: Withdrawal): ReceiptDraft[] {
       memoParams: { nex: fmtNex(refunded) },
       ref: wd.id,
       ...(first ? { payoutAttemptNo: first.payoutAttemptNo } : {}),
-      atMs: first && wd.nexRefunded !== refunded ? first.refundedAt : nexRefundAtMs(wd, first?.refundedAt),
+      atMs: first && (wd.payoutRefundHistoryPending || wd.nexRefunded !== refunded)
+        ? first.refundedAt : nexRefundAtMs(wd, first?.refundedAt),
     });
   }
   return drafts;

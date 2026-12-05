@@ -395,8 +395,10 @@ export interface Withdrawal {
   nexRefundedAt?: number;
   /** Current payout attempt from the server. Older responses omit the field. */
   payoutAttemptNo?: number;
-  /** Verified refunds ordered by payout attempt. Absent on legacy responses. */
+  /** Verified refunds ordered by payout attempt. May retain the previous read while verification is pending. */
   payoutRefundHistory?: WithdrawalPayoutRefund[];
+  /** The latest read has refund rows but no trusted clock to verify them. */
+  payoutRefundHistoryPending?: boolean;
 }
 
 // ── 入金(PAY-越南支付架构规格 v1.0 [FEAT-PAY01]③④ / [FEAT-PAY02]③)──────

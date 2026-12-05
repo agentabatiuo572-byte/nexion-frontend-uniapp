@@ -212,6 +212,11 @@ function trackingReadScope(): WithdrawalTrackingReadScope | null {
 function applyTrackedWithdrawal(detail: WithdrawalDetailSnapshot): void {
   const submission = detail.withdrawal;
   const canonical = toCanonicalWithdrawal(submission, submission.targetAddress ?? "", submission.createdAt);
+  const storeRow = app.withdrawals.find((row) => row.id === submission.withdrawalNo);
+  if (canonical.payoutRefundHistoryPending) {
+    const previous = trackedWithdrawal.value?.id === canonical.id ? trackedWithdrawal.value : null;
+    canonical.payoutRefundHistory = previous?.payoutRefundHistory ?? storeRow?.payoutRefundHistory;
+  }
   trackedWithdrawal.value = {
     ...canonical,
     status: detail.status,
@@ -222,7 +227,7 @@ function applyTrackedWithdrawal(detail: WithdrawalDetailSnapshot): void {
       ? { nexRefunded: detail.nexRefunded, nexRefundedAt: detail.nexRefundedAt ?? canonical.nexRefundedAt }
       : {}),
   };
-  storeRowAtTrackedRead.value = app.withdrawals.find((row) => row.id === submission.withdrawalNo) ?? null;
+  storeRowAtTrackedRead.value = storeRow ?? null;
 }
 
 const trackedWithdrawalRead = createWithdrawalTrackingRead<WithdrawalDetailSnapshot>({
@@ -278,17 +283,20 @@ async function refreshTrackedWithdrawal(quiet = false, refreshPrimary = false): 
 function retryTrackedWithdrawal(): Promise<void> {
   return refreshTrackedWithdrawal(false, true);
 }
-const trackingRetryNotBefore = () => deepLinkId.value
-  ? withdrawalApi.detailRetryNotBefore?.(deepLinkId.value) ?? 0 : app.withdrawalListRetryNotBefore();
+const refundHistoryPending = computed(() => wd.value?.payoutRefundHistoryPending === true);
+const trackingRetryNotBefore = () => trackedId.value && (deepLinkId.value || refundHistoryPending.value)
+  ? withdrawalApi.detailRetryNotBefore?.(trackedId.value) ?? 0 : app.withdrawalListRetryNotBefore();
 useAutoRecovery({
-  failed: () => trackingReadError.value && trackingReadStatus.value !== "loading" && app.remoteWithdrawalListStatus !== "loading",
-  retry: retryTrackedWithdrawal, retryNotBefore: trackingRetryNotBefore, repeatMs: 30_000,
+  failed: () => (trackingReadError.value || refundHistoryPending.value)
+    && trackingReadStatus.value !== "loading" && app.remoteWithdrawalListStatus !== "loading",
+  retry: () => refundHistoryPending.value ? refreshTrackedWithdrawal(true) : retryTrackedWithdrawal(),
+  retryNotBefore: trackingRetryNotBefore, repeatMs: 30_000,
 });
 
 function canPollTrackedWithdrawal(): boolean {
   const status = wd.value?.status;
   return remoteApiEnabled && trackingPageVisible.value && auth.isAuthenticated && foregroundReadAllowed()
-    && (occupiesWithdrawalSlot(status) || status === "tx-failed") && wd.value?.network !== "BANK-VND"
+    && !refundHistoryPending.value && (occupiesWithdrawalSlot(status) || status === "tx-failed") && wd.value?.network !== "BANK-VND"
     && trackingReadStatus.value !== "not-found";
 }
 
@@ -501,7 +509,7 @@ const failedReasonLine = computed(() => {
 // B243: older UVT credits and earlier payouts do not establish that the current principal was returned.
 const refundReturned = computed(() => {
   const order = wd.value;
-  if (!order || !isFailedEnd.value) return false;
+  if (!order || !isFailedEnd.value || order.payoutRefundHistoryPending) return false;
   if (order.status === "refunded") return true;
   return order.payoutAttemptNo !== undefined
     && order.payoutRefundHistory?.some((refund) => refund.payoutAttemptNo === order.payoutAttemptNo) === true;

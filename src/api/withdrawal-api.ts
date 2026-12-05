@@ -54,7 +54,8 @@ export interface WithdrawalSubmission {
    */
   nexRefundedAt?: number;
   payoutAttemptNo?: number;
-  payoutRefundHistory?: WithdrawalPayoutRefund[];
+  /** null means nonempty history is waiting for a trusted clock. */
+  payoutRefundHistory?: WithdrawalPayoutRefund[] | null;
   feeWaived: number;
   actualFee: number;
   netReceive: number;
@@ -301,9 +302,9 @@ function isRefundAmount(value: unknown): value is number {
 
 function parsePayoutRefundHistory(
   value: unknown, amount: number, nexBurned: number, createdAt: number | undefined, refundTimeUpperBound: number | undefined,
-): WithdrawalPayoutRefund[] | undefined {
+): WithdrawalPayoutRefund[] | null | undefined {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value) || refundTimeUpperBound === undefined) return [];
+  if (!Array.isArray(value)) return [];
   const history: WithdrawalPayoutRefund[] = [];
   let previousAttempt = 0;
   for (const entry of value) {
@@ -312,14 +313,15 @@ function parsePayoutRefundHistory(
     if (typeof payoutAttemptNo !== "number" || !Number.isSafeInteger(payoutAttemptNo) || payoutAttemptNo <= previousAttempt
         || !isRefundAmount(usdtRefunded) || usdtRefunded <= 0 || usdtRefunded !== amount
         || !isRefundAmount(nexRefunded) || nexRefunded !== nexBurned
-        || refundedAt === null || refundedAt <= 0 || refundedAt >= refundTimeUpperBound
+        || refundedAt === null || refundedAt <= 0
+        || (refundTimeUpperBound !== undefined && refundedAt >= refundTimeUpperBound)
         || (createdAt !== undefined && refundedAt < createdAt)) {
       return [];
     }
     history.push({ payoutAttemptNo, usdtRefunded, nexRefunded, refundedAt });
     previousAttempt = payoutAttemptNo;
   }
-  return history;
+  return history.length > 0 && refundTimeUpperBound === undefined ? null : history;
 }
 
 function parseSubmission(value: unknown, refundTimeUpperBound?: number): WithdrawalSubmission {
@@ -354,7 +356,7 @@ function parseSubmission(value: unknown, refundTimeUpperBound?: number): Withdra
   const nexRefundedAt = hasRefundHistory
     ? parseServerTimestamp(row?.nexRefundedAt) ?? undefined
     : parseRefundInstant(text(row?.nexRefundedAt));
-  // B243: the current attempt is separate from the verified refund history.
+  // B243: App list and detail deliver the current attempt separately from refund history (f6ce3dc93).
   const payoutAttemptNo = row?.payoutAttemptNo;
   const feeWaived = number(row?.feeWaived);
   const actualFee = number(row?.actualFee);
@@ -768,7 +770,8 @@ export function toCanonicalWithdrawal(
     // (见 lib/withdrawal-bill-drafts 的 `nexRefundAtMs`)。二者是同一件事实的两个面,别拆开传。
     nexRefundedAt: submission.nexRefundedAt,
     payoutAttemptNo: submission.payoutAttemptNo,
-    payoutRefundHistory: submission.payoutRefundHistory,
+    payoutRefundHistory: submission.payoutRefundHistory ?? undefined,
+    payoutRefundHistoryPending: submission.payoutRefundHistory === null,
   };
 }
 

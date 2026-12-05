@@ -1540,7 +1540,14 @@ export const useApp = defineStore("app", () => {
       if (!withdrawalScopeIsCurrent(request)
         || expectedAccountKey !== accountKey.value
         || refreshSequence !== remoteWithdrawalListRefreshSequence) return false;
-      const canonical = rows.map((row) => toCanonicalWithdrawal(row, row.targetAddress ?? "", row.createdAt));
+      const previousById = new Map(withdrawals.value.map((row) => [row.id, row]));
+      const canonical = rows.map((row) => {
+        const order = toCanonicalWithdrawal(row, row.targetAddress ?? "", row.createdAt);
+        if (order.payoutRefundHistoryPending) {
+          order.payoutRefundHistory = previousById.get(order.id)?.payoutRefundHistory;
+        }
+        return order;
+      });
       withdrawals.value = canonical;
       lastCloudSnapshot = { ...lastCloudSnapshot, withdrawals: canonical };
       withdrawalListRetryAt = 0;
@@ -2036,7 +2043,7 @@ export const useApp = defineStore("app", () => {
     const done: string[] = [];
     for (const wd of withdrawals.value) {
       if (!FAILED.includes(wd.status)) continue;
-      if (wd.payoutRefundHistory !== undefined) continue;
+      if (wd.payoutRefundHistory !== undefined || wd.payoutRefundHistoryPending) continue;
       if (!(wd.amount > 0)) continue;
       if (refundWithdrawalDebit(wd)) done.push(wd.id);
       // NEX 抵扣费退还:独立幂等键;usdt 参数位传 0、NEX 走第 4 参(方向搞反 = 把 NEX
@@ -2782,10 +2789,11 @@ export const useApp = defineStore("app", () => {
         : remote.nexRefundedAt !== null && remote.nexRefundedAt !== w.nexRefundedAt;
       const refundHistoryChanged = refundHistory !== undefined
         && JSON.stringify(refundHistory) !== JSON.stringify(w.payoutRefundHistory);
+      const refundHistoryPendingChanged = serverOrder.payoutRefundHistoryPending !== (w.payoutRefundHistoryPending ?? false);
       const payoutAttemptChanged = serverOrder.payoutAttemptNo !== w.payoutAttemptNo;
       const payoutBlockChanged = remote.payoutAddressChangeBlocked !== w.payoutAddressChangeBlocked;
       if (remote.status === w.status && !reasonChanged && !retriableChanged
-          && !nexRefundedChanged && !nexRefundedAtChanged && !refundHistoryChanged && !payoutAttemptChanged
+          && !nexRefundedChanged && !nexRefundedAtChanged && !refundHistoryChanged && !refundHistoryPendingChanged && !payoutAttemptChanged
           && !payoutBlockChanged && !orderSnapshotChanged) return;
       patches.set(w.id, {
         ...w,
@@ -2819,6 +2827,7 @@ export const useApp = defineStore("app", () => {
           ? { nexRefunded: remote.nexRefunded, nexRefundedAt: remote.nexRefundedAt ?? w.nexRefundedAt }
           : {}),
         ...(refundHistoryChanged ? { payoutRefundHistory: refundHistory } : {}),
+        payoutRefundHistoryPending: serverOrder.payoutRefundHistoryPending,
       });
     });
     if (!patches.size) return [];
