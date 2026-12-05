@@ -2036,6 +2036,7 @@ export const useApp = defineStore("app", () => {
     const done: string[] = [];
     for (const wd of withdrawals.value) {
       if (!FAILED.includes(wd.status)) continue;
+      if (wd.payoutRefundHistory !== undefined) continue;
       if (!(wd.amount > 0)) continue;
       if (refundWithdrawalDebit(wd)) done.push(wd.id);
       // NEX 抵扣费退还:独立幂等键;usdt 参数位传 0、NEX 走第 4 参(方向搞反 = 把 NEX
@@ -2776,9 +2777,13 @@ export const useApp = defineStore("app", () => {
       const retriableChanged = remote.retriable !== null && remote.retriable !== w.retriable;
       const nexRefundedChanged = remote.nexRefunded !== null && remote.nexRefunded !== w.nexRefunded;
       const nexRefundedAtChanged = remote.nexRefundedAt !== null && remote.nexRefundedAt !== w.nexRefundedAt;
+      const refundHistory = serverOrder.payoutRefundHistory;
+      const refundHistoryChanged = refundHistory !== undefined
+        && JSON.stringify(refundHistory) !== JSON.stringify(w.payoutRefundHistory);
       const payoutBlockChanged = remote.payoutAddressChangeBlocked !== w.payoutAddressChangeBlocked;
       if (remote.status === w.status && !reasonChanged && !retriableChanged
-          && !nexRefundedChanged && !nexRefundedAtChanged && !payoutBlockChanged && !orderSnapshotChanged) return;
+          && !nexRefundedChanged && !nexRefundedAtChanged && !refundHistoryChanged
+          && !payoutBlockChanged && !orderSnapshotChanged) return;
       patches.set(w.id, {
         ...w,
         riskRoute: serverOrder.riskRoute,
@@ -2807,6 +2812,7 @@ export const useApp = defineStore("app", () => {
         ...(remote.nexRefunded !== null
           ? { nexRefunded: remote.nexRefunded, nexRefundedAt: remote.nexRefundedAt ?? w.nexRefundedAt }
           : {}),
+        ...(refundHistoryChanged ? { payoutRefundHistory: refundHistory } : {}),
       });
     });
     if (!patches.size) return [];

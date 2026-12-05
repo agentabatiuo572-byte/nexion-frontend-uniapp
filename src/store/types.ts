@@ -322,6 +322,14 @@ export interface WithdrawalFeeSnapshot {
   feeWaivedUsd?: number;
 }
 
+export interface WithdrawalPayoutRefund {
+  payoutAttemptNo: number;
+  usdtRefunded: number;
+  nexRefunded: number;
+  /** Server refund time as epoch milliseconds. */
+  refundedAt: number;
+}
+
 export interface Withdrawal {
   id: string;
   amount: number;
@@ -385,6 +393,8 @@ export interface Withdrawal {
    *  (合并规则见 account-cloud `pickRefundEvidence`)。缺失 = 不知道什么时候退的,
    *  由消费点回落到「客户端得知的此刻」,**绝不回落到 `submittedAt`**(那正是本字段要修的形态)。 */
   nexRefundedAt?: number;
+  /** Verified refunds ordered by payout attempt. Absent on legacy responses. */
+  payoutRefundHistory?: WithdrawalPayoutRefund[];
 }
 
 // ── 入金(PAY-越南支付架构规格 v1.0 [FEAT-PAY01]③④ / [FEAT-PAY02]③)──────

@@ -2,6 +2,7 @@
 import { accountDeletionWallet, demoDeletionHistory } from './prototype-demo-account.mjs';
 import { createHash } from 'node:crypto';
 import { previewAccountId } from './prototype-demo-identity.mjs';
+import { demoWithdrawalRefundSamples } from './withdrawal-refund-preview-fixture.mjs';
 import { demoHasLongContent, demoLongBankStrongReview, demoLongWithdrawalNo } from './prototype-demo-long-content.mjs';
 import { demoTeamBusinessDate } from './prototype-demo-events.mjs';
 import { demoEarningReceipts, demoEarningReceipt, demoReceiptWire, demoVisibleEarningReceipts } from './prototype-demo-notifications.mjs';
@@ -185,7 +186,8 @@ export function demoWithdrawals(state, now = Date.now(), user = demoWithdrawalUs
     policyVersion: 'money-policy', useNexFeeOffset: false,
     riskRoute: demoLongBankStrongReview(row) ? 'strong-review' : 'fast-pass', idSource: 'server',
   }));
-  return [...Object.values(state.withdrawalOrders?.[user] ?? {}), ...bankRows, ...chainRows];
+  return [...Object.values(state.withdrawalOrders?.[user] ?? {}),
+    ...demoWithdrawalRefundSamples(state).withdrawals, ...bankRows, ...chainRows];
 }
 
 export function demoWithdrawalUser(state, headers) {

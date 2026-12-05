@@ -434,7 +434,7 @@ export function demoPayoutDateOrders(state, now) {
   });
 }
 
-export function demoWalletBills(state,now,seedAt,tasks,longRefs,giftHoldState=null) {
+export function demoWalletBills(state,now,seedAt,tasks,longRefs,giftHoldState=null,extraEntries=[]) {
   initializeDemoWalletCheckpoint(state);
   const events=demoCommissionGroups(state,seedAt);
   const commissions=events.filter(event=>['unlocked','withdrawn'].includes(event.status));
@@ -536,7 +536,7 @@ export function demoWalletBills(state,now,seedAt,tasks,longRefs,giftHoldState=nu
   // were already included. UVT still uses the saved balance and import markers.
   const balances={USDT:state.walletUsdtCheckpoint,UVT:state.walletNexCheckpoint??savedNexBalance(state)};
   for(const row of [...seeds.filter(settledBill),...credits.filter(row=>row.includedInBalance)])balances[row.asset]-=signed(row);
-  const rows=[...seeds,...credits,...debits,...deliveries,...movements].sort((left,right)=>left.at-right.at);
+  const rows=[...seeds,...credits,...debits,...deliveries,...movements,...extraEntries].sort((left,right)=>left.at-right.at);
   const batchTotals=new Map(),batchBalances=new Map();
   for(const row of rows)if(row.batchNo&&settledBill(row)){
     const key=`${row.batchNo}:${row.asset}`;

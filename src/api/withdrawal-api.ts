@@ -4,7 +4,7 @@ import type { ApiClient } from "./api-client";
 import { parseHistorySnapshotId, historySnapshotQuery } from "./history-snapshot";
 import { parseServerTimestamp } from "./server-time";
 import { ApiError } from "./errors";
-import type { Withdrawal, WithdrawalStatus, WithdrawalTerminalReason } from "../store/types";
+import type { Withdrawal, WithdrawalPayoutRefund, WithdrawalStatus, WithdrawalTerminalReason } from "../store/types";
 import type { WithdrawalRiskRoute } from "../store/config-types";
 
 export type SupportedWithdrawalNetwork = "USDT-TRC20" | "USDT-BEP20" | "USDT-ERC20";
@@ -53,6 +53,7 @@ export interface WithdrawalSubmission {
    * 「没有」必须长得不像「有」,否则它会在合并层被当成「带时刻的那份」而顶掉真正准确的一份。
    */
   nexRefundedAt?: number;
+  payoutRefundHistory?: WithdrawalPayoutRefund[];
   feeWaived: number;
   actualFee: number;
   netReceive: number;
@@ -292,6 +293,33 @@ function parseRefundInstant(raw: string | null): number | undefined {
   return Number.isFinite(ms) && ms > 0 ? ms : undefined;
 }
 
+function isRefundAmount(value: unknown): value is number {
+  // Past this boundary two distinct six-decimal JSON amounts can decode to the same number.
+  return typeof value === "number" && value >= 0 && value < 2 ** 33 && Number(value.toFixed(6)) === value;
+}
+
+function parsePayoutRefundHistory(
+  value: unknown, amount: number, nexBurned: number, createdAt?: number,
+): WithdrawalPayoutRefund[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return [];
+  const history: WithdrawalPayoutRefund[] = [];
+  let previousAttempt = 0;
+  for (const entry of value) {
+    const { payoutAttemptNo, usdtRefunded, nexRefunded, refundedAt: rawRefundedAt } = record(entry) ?? {};
+    const refundedAt = parseServerTimestamp(rawRefundedAt);
+    if (typeof payoutAttemptNo !== "number" || !Number.isSafeInteger(payoutAttemptNo) || payoutAttemptNo <= previousAttempt
+        || !isRefundAmount(usdtRefunded) || usdtRefunded <= 0 || usdtRefunded !== amount
+        || !isRefundAmount(nexRefunded) || nexRefunded !== nexBurned
+        || refundedAt === null || refundedAt <= 0 || (createdAt !== undefined && refundedAt < createdAt)) {
+      return [];
+    }
+    history.push({ payoutAttemptNo, usdtRefunded, nexRefunded, refundedAt });
+    previousAttempt = payoutAttemptNo;
+  }
+  return history;
+}
+
 function parseSubmission(value: unknown): WithdrawalSubmission {
   const row = record(value);
   const chain = row?.chain;
@@ -393,6 +421,7 @@ function parseSubmission(value: unknown): WithdrawalSubmission {
     nexBurned: nexBurned!,
     nexRefunded,
     nexRefundedAt,
+    payoutRefundHistory: parsePayoutRefundHistory(row.payoutRefundHistory, amount, nexBurned, createdAt),
     feeWaived: feeWaived!,
     actualFee: actualFee!,
     netReceive: netReceive!,
@@ -742,6 +771,7 @@ export function toCanonicalWithdrawal(
     // 才落得进正确那个月。少带它,冲正行就只能盖提交时刻 —— 7 月提交、8 月退还会显示成 7 月的事
     // (见 lib/withdrawal-bill-drafts 的 `nexRefundAtMs`)。二者是同一件事实的两个面,别拆开传。
     nexRefundedAt: submission.nexRefundedAt,
+    payoutRefundHistory: submission.payoutRefundHistory,
   };
 }
 

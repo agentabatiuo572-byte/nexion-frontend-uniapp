@@ -9,6 +9,7 @@ import { quoteBundleAmountUsdt } from '../../src/api/bundle-quote.ts';
 import { fixture as reviewFixture, previewCapacity, previewDefaultTrialName, previewDefaultTrialSku, previewDeviceProduct, previewDoTheMath, previewInterfaceLanguages, previewActiveJobsBase, previewHomeDisplay, previewHomeDisplaySample } from './design-review-fixture.mjs';
 import { claimDemoDayOne, demoDayOneSnapshot } from './prototype-demo-day-one.mjs';
 import { secondaryDemo } from './prototype-demo-secondary.mjs';
+import { demoWithdrawalRefundSamples } from './withdrawal-refund-preview-fixture.mjs';
 import { withDemoShareChannels } from './prototype-demo-share.mjs';
 import { demoLongLearningBill, learningDemo } from './prototype-demo-learning.mjs';
 import { financeDemo } from './prototype-demo-finance.mjs';
@@ -1238,7 +1239,8 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     const learningBill=demoLongLearningBill(url,state);
     if(learningBill)longRefs.push(learningBill);
     if(state.fleetState==='earning-credit'&&!state.fleetSeed)demoFleetFacts(url,locale,state);
-    return demoWalletBills(state,now,state.previewFactsAt,settledTasks(),[...longRefs,...demoEarningBillRefs(state)],giftHoldState);
+    return demoWalletBills(state,now,state.previewFactsAt,settledTasks(),[...longRefs,...demoEarningBillRefs(state)],giftHoldState,
+      demoWithdrawalRefundSamples(state).billEntries);
   };
   const referralFacts=(limit=10)=>{
     const rewards=demoReferralLedger(walletBills(),limit);

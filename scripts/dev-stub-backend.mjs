@@ -19,10 +19,12 @@
  * 状态与路由闭集)—— 解析器改了这里就要跟着改,否则页面会拿到 protocol 错。
  */
 import { createServer } from "node:http";
+import { withdrawalRefundSamples } from "./lib/withdrawal-refund-preview-fixture.mjs";
 
 const portArg = process.argv.indexOf("--port");
 const PORT = portArg > 0 ? Number(process.argv[portArg + 1]) : 8110;
 const networks = ["USDT-BEP20", "USDT-ERC20"];
+const refundSamples = process.argv.includes("--refund-rounds") ? withdrawalRefundSamples(Date.now()).withdrawals : [];
 
 /** 可注入的失败模式。用 POST /__stub/mode {"submit":"..."} 切换。 */
 const state = {
@@ -156,8 +158,15 @@ const server = createServer(async (req, res) => {
   }
 
   const withdrawalDetail = /^\/api\/withdrawals\/([^/]+)$/.exec(path);
+  if (path === "/api/withdrawals" && req.method === "GET" && refundSamples.length) {
+    return send(res, 200, envelope({ source: "nx_withdrawal_order", sourceEnvironment: "PRODUCTION",
+      withdrawals: refundSamples, page: { pageNum: 1, pageSize: 50, total: refundSamples.length, hasMore: false } }));
+  }
   if (withdrawalDetail && req.method === "GET") {
-    const order = state.orders.find((item) => item.withdrawalNo === decodeURIComponent(withdrawalDetail[1]));
+    const withdrawalNo = decodeURIComponent(withdrawalDetail[1]);
+    const sample = refundSamples.find((item) => item.withdrawalNo === withdrawalNo);
+    if (sample) return send(res, 200, envelope({ source: "nx_withdrawal_order", sourceEnvironment: "PRODUCTION", withdrawal: sample }));
+    const order = state.orders.find((item) => item.withdrawalNo === withdrawalNo);
     if (!order) return send(res, 404, envelope(null, 40400, "WITHDRAWAL_NOT_FOUND"));
     return send(res, 200, envelope({
       withdrawalNo: order.withdrawalNo,
