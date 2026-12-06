@@ -3473,7 +3473,7 @@ export const id: Messages = {
     emailTitle: "Email",
     emailSupport: "Layanan pelanggan",
     emailBilling: "Tagihan dan pembayaran",
-    emailOfficial: "Kontak resmi",
+    emailOfficial: "Kerja sama dan lainnya",
     pinnedTitle: "Disematkan oleh CS",
     pinnedItem1: "Pesan Anda dan balasan CS tersimpan bersama dalam satu percakapan.",
     pinnedItem2: "Sebelum menarik dana, periksa data penerima sesuai saluran yang tampil di halaman: bank dan rekening untuk penarikan bank, atau alamat dompet dan jaringan untuk penarikan on-chain. Selesaikan pemeriksaan keamanan yang ditampilkan di halaman.",
