@@ -2614,6 +2614,8 @@ rankBenefits: "Xem quyền lợi cấp bậc",
   me: {
     supportHubRow: "Hỗ trợ khách hàng",
     supportHubMeta: "Chat trực tuyến",
+    emailRow: "Email",
+    emailRowMeta: "Hỗ trợ\u00A0· Hóa đơn\u00A0· Hợp tác",
     referralCode: "Mã giới thiệu:",
     walletBalance: "Số dư ví",
     open: "Mở",

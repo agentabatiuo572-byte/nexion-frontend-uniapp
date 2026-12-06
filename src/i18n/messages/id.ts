@@ -3059,6 +3059,8 @@ export const id: Messages = {
   me: {
     supportHubRow: "Layanan CS",
     supportHubMeta: "Chat langsung",
+    emailRow: "Email",
+    emailRowMeta: "CS\u00A0· Tagihan\u00A0· Bisnis",
     referralCode: "Kode undangan:",
     walletBalance: "Saldo dompet",
     open: "Buka",

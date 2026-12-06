@@ -3059,6 +3059,8 @@ export const kk: Messages = {
   me: {
     supportHubRow: "Қолдау",
     supportHubMeta: "Онлайн чат",
+    emailRow: "Пошта",
+    emailRowMeta: "Қолдау\u00A0· Шоттар\u00A0· Бизнес",
     referralCode: "Шақыру коды:",
     walletBalance: "Әмиян балансы",
     open: "Ашу",

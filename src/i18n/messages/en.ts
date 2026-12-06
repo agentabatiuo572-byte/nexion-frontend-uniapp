@@ -2662,6 +2662,8 @@ rankBenefits: "View rank benefits",
   me: {
     supportHubRow: "Support",
     supportHubMeta: "Live chat",
+    emailRow: "Email us",
+    emailRowMeta: "Support\u00A0· Billing\u00A0· Business",
     referralCode: "Referral code:",
     walletBalance: "Wallet Balance",
     open: "Open",
