@@ -24,7 +24,7 @@ export class WithdrawalQuoteChangedError extends ApiError {
   }
 }
 
-export interface WithdrawalSubmission {
+interface WithdrawalReadSnapshot {
   withdrawalNo: string;
   targetAddress?: string;
   createdAt?: number;
@@ -59,14 +59,19 @@ export interface WithdrawalSubmission {
   feeWaived: number;
   actualFee: number;
   netReceive: number;
-  policyVersion: string;
-  useNexFeeOffset: boolean;
+  policyVersion?: string;
+  useNexFeeOffset?: boolean;
   riskRoute: string;
   /** Original order's server snapshot; absent on legacy and bank withdrawals. */
   complianceReviewRequired?: boolean;
   complianceHoldApplies?: boolean;
   complianceHoldDays?: number;
   idSource: "server";
+}
+
+export interface WithdrawalSubmission extends WithdrawalReadSnapshot {
+  policyVersion: string;
+  useNexFeeOffset: boolean;
 }
 
 export interface WithdrawalPolicy {
@@ -126,11 +131,11 @@ export interface WithdrawalStatusSnapshot {
 
 /** Exact user-owned read returned by GET /api/withdrawals/{withdrawalNo}. */
 export interface WithdrawalDetailSnapshot extends WithdrawalStatusSnapshot {
-  withdrawal: WithdrawalSubmission;
+  withdrawal: WithdrawalReadSnapshot;
 }
 
 export interface WithdrawalApi {
-  list(): Promise<WithdrawalSubmission[]>;
+  list(): Promise<WithdrawalReadSnapshot[]>;
   policy(): Promise<WithdrawalPolicy>;
   policyRetryNotBefore?(): number;
   detailRetryNotBefore?(withdrawalNo: string): number;
@@ -324,7 +329,7 @@ function parsePayoutRefundHistory(
   return history.length > 0 && refundTimeUpperBound === undefined ? null : history;
 }
 
-function parseSubmission(value: unknown, refundTimeUpperBound?: number): WithdrawalSubmission {
+function parseWithdrawalReadSnapshot(value: unknown, refundTimeUpperBound?: number): WithdrawalReadSnapshot {
   const row = record(value);
   const chain = row?.chain;
   const withdrawalNo = text(row?.withdrawalNo);
@@ -362,6 +367,7 @@ function parseSubmission(value: unknown, refundTimeUpperBound?: number): Withdra
   const actualFee = number(row?.actualFee);
   const netReceive = number(row?.netReceive);
   const policyVersion = text(row?.policyVersion);
+  const useNexFeeOffset = row?.useNexFeeOffset;
   const hasComplianceSnapshot = row?.complianceReviewRequired !== undefined
     || row?.complianceHoldApplies !== undefined || row?.complianceHoldDays !== undefined;
   const complianceHoldDays = typeof row?.complianceHoldDays === "number"
@@ -386,7 +392,8 @@ function parseSubmission(value: unknown, refundTimeUpperBound?: number): Withdra
       || !["USDT-TRC20", "USDT-BEP20", "USDT-ERC20", "BANK-VND"].includes(String(chain))
       || amount === null || networkConfirmUsd === null || networkFee === null || penaltyFee === null || grossFee === null
       || nexBurned === null || feeWaived === null || actualFee === null || netReceive === null
-      || !policyVersion || typeof row.useNexFeeOffset !== "boolean"
+      || (row.policyVersion != null && !policyVersion)
+      || (useNexFeeOffset != null && typeof useNexFeeOffset !== "boolean")
       || row.idSource !== "server"
       || (hasComplianceSnapshot && (typeof row.complianceReviewRequired !== "boolean"
         || typeof row.complianceHoldApplies !== "boolean"
@@ -405,7 +412,7 @@ function parseSubmission(value: unknown, refundTimeUpperBound?: number): Withdra
     ...(targetAddress ? { targetAddress } : {}),
     ...(createdAt !== undefined && Number.isFinite(createdAt) ? { createdAt } : {}),
     amount: amount!,
-    chain: chain as WithdrawalSubmission["chain"],
+    chain: chain as WithdrawalReadSnapshot["chain"],
     status: status!,
     ...(holdUntil ? { holdUntil } : {}),
     ...(payoutDueAt ? { payoutDueAt } : {}),
@@ -423,8 +430,8 @@ function parseSubmission(value: unknown, refundTimeUpperBound?: number): Withdra
     feeWaived: feeWaived!,
     actualFee: actualFee!,
     netReceive: netReceive!,
-    policyVersion: policyVersion!,
-    useNexFeeOffset: row!.useNexFeeOffset as boolean,
+    ...(policyVersion ? { policyVersion } : {}),
+    ...(typeof useNexFeeOffset === "boolean" ? { useNexFeeOffset } : {}),
     riskRoute: canonicalRiskRoute,
     ...(hasComplianceSnapshot ? {
       complianceReviewRequired: row!.complianceReviewRequired as boolean,
@@ -435,8 +442,17 @@ function parseSubmission(value: unknown, refundTimeUpperBound?: number): Withdra
   };
 }
 
+function parseSubmission(value: unknown): WithdrawalSubmission {
+  const withdrawal = parseWithdrawalReadSnapshot(value);
+  const { policyVersion, useNexFeeOffset } = withdrawal;
+  if (!policyVersion || useNexFeeOffset === undefined) {
+    throw new ApiError({ kind: "protocol", message: "WITHDRAWAL_RESPONSE_INVALID" });
+  }
+  return { ...withdrawal, policyVersion, useNexFeeOffset };
+}
+
 function parseSubmissionPage(value: unknown, refundTimeUpperBound?: number): {
-  withdrawals: WithdrawalSubmission[];
+  withdrawals: WithdrawalReadSnapshot[];
   total: number;
   pageNum: number;
   pageSize: number;
@@ -454,7 +470,7 @@ function parseSubmissionPage(value: unknown, refundTimeUpperBound?: number): {
       || withdrawals.length > pageSize || withdrawals.length > total) {
     throw new ApiError({ kind: "protocol", message: "WITHDRAWAL_LIST_RESPONSE_INVALID" });
   }
-  return { withdrawals: withdrawals.map((withdrawal) => parseSubmission(withdrawal, refundTimeUpperBound)), total, pageNum, pageSize,
+  return { withdrawals: withdrawals.map((withdrawal) => parseWithdrawalReadSnapshot(withdrawal, refundTimeUpperBound)), total, pageNum, pageSize,
     snapshotId: parseHistorySnapshotId(page!.snapshotId) };
 }
 
@@ -706,7 +722,7 @@ function canonicalTerminalReason(value: string): WithdrawalTerminalReason {
 }
 
 export function toCanonicalWithdrawal(
-  submission: WithdrawalSubmission,
+  submission: WithdrawalReadSnapshot,
   address: string,
   submittedAt = submission.createdAt ?? Date.now(),
 ): Withdrawal {
@@ -791,7 +807,7 @@ export function toCanonicalWithdrawal(
  * 上一版让 `retriable` 类型不对就抛,等于「为了不显示错一句话,把用户的单子锁死」——
  * 而这正是本包 §Why 要消灭的那个缺陷,不能自己再造一个。
  */
-function parseStatusSnapshot(value: unknown, expectedWithdrawalNo: string, submission: WithdrawalSubmission): WithdrawalStatusSnapshot {
+function parseStatusSnapshot(value: unknown, expectedWithdrawalNo: string, submission: WithdrawalReadSnapshot): WithdrawalStatusSnapshot {
   const row = record(value);
   const withdrawalNo = text(row?.withdrawalNo);
   const status = text(row?.status);
@@ -849,7 +865,7 @@ function parseWithdrawalDetail(value: unknown, expectedWithdrawalNo: string, ref
       || envelope.sourceEnvironment !== "PRODUCTION" || !record(rawWithdrawal)) {
     throw new ApiError({ kind: "protocol", message: "WITHDRAWAL_RESPONSE_INVALID" });
   }
-  const withdrawal = parseSubmission(rawWithdrawal, refundTimeUpperBound);
+  const withdrawal = parseWithdrawalReadSnapshot(rawWithdrawal, refundTimeUpperBound);
   const snapshot = parseStatusSnapshot(rawWithdrawal, expectedWithdrawalNo, withdrawal);
   if (withdrawal.withdrawalNo !== expectedWithdrawalNo || withdrawal.withdrawalNo !== snapshot.withdrawalNo) {
     throw new ApiError({ kind: "protocol", message: "WITHDRAWAL_RESPONSE_INVALID" });
