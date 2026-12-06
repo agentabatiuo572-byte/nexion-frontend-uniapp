@@ -3476,7 +3476,7 @@ export const ms: Messages = {
     emailTitle: "E-mel",
     emailSupport: "Khidmat pelanggan",
     emailBilling: "Bil dan pembayaran",
-    emailOfficial: "Hubungan rasmi",
+    emailOfficial: "Kerjasama dan lain-lain",
     pinnedTitle: "Disematkan oleh ejen",
     pinnedItem1: "Mesej anda dan balasan khidmat pelanggan kekal bersama dalam satu perbualan.",
     pinnedItem2: "Sebelum membuat pengeluaran, semak butiran penerima bagi saluran yang dipaparkan: bank dan akaun untuk bayaran bank, atau alamat dompet dan rangkaian untuk bayaran rantaian. Lengkapkan semakan keselamatan yang dipaparkan di halaman.",
