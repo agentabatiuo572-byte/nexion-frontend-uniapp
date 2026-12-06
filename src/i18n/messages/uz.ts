@@ -3475,7 +3475,7 @@ export const uz: Messages = {
     back: "Orqaga",
     emailTitle: "E-pochta",
     emailSupport: "Yordam xizmati",
-    emailBilling: "Toʻldirish, yechib olish va qaytarish",
+    emailBilling: "Toʻlovlar va hisob-kitob",
     emailOfficial: "Rasmiy aloqa",
     pinnedTitle: "Yordam xizmatidan",
     pinnedItem1: "Xabarlaringiz va yordam xizmati javoblari bitta suhbatda saqlanadi.",

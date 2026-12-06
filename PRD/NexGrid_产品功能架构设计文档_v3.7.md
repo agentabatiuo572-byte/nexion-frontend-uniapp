@@ -4068,7 +4068,7 @@ FAQ accordion,分类:Account / Earnings / Hardware / Payment / Security。
 
 - Live status chip(`Online now · avg response 4m`)
 - 渠道行:**在线会话**(链 §11.8.4 统一会话中心)
-- 「邮件联系」三行,点按打开系统邮件,地址完整显示不截断:日常客服 `support@cs.uvel.ai` / 充提/退款 `billing@pay.uvel.ai` / 官方联系 `service@uvel.ai`。条款与隐私政策里的联系邮箱为 `service@uvel.ai`
+- 「邮件联系」三行,点按打开系统邮件,地址完整显示不截断:日常客服 `support@cs.uvel.ai` / 账单相关 `billing@pay.uvel.ai` / 官方联系 `service@uvel.ai`。条款与隐私政策里的联系邮箱为 `service@uvel.ai`
 - Pinned 公告 4 条
 
 #### 11.8.3 工单系统 `/me/support/tickets`

@@ -3475,7 +3475,7 @@ export const id: Messages = {
     back: "Kembali",
     emailTitle: "Email",
     emailSupport: "Layanan pelanggan",
-    emailBilling: "Top up, tarik, dan pengembalian dana",
+    emailBilling: "Tagihan dan pembayaran",
     emailOfficial: "Kontak resmi",
     pinnedTitle: "Disematkan oleh CS",
     pinnedItem1: "Pesan Anda dan balasan CS tersimpan bersama dalam satu percakapan.",

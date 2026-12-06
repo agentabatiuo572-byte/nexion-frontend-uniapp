@@ -3475,7 +3475,7 @@ export const ms: Messages = {
     back: "Kembali",
     emailTitle: "E-mel",
     emailSupport: "Khidmat pelanggan",
-    emailBilling: "Tambah nilai, pengeluaran dan bayaran balik",
+    emailBilling: "Bil dan pembayaran",
     emailOfficial: "Hubungan rasmi",
     pinnedTitle: "Disematkan oleh ejen",
     pinnedItem1: "Mesej anda dan balasan khidmat pelanggan kekal bersama dalam satu perbualan.",

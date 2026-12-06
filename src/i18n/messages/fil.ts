@@ -3475,7 +3475,7 @@ export const fil: Messages = {
     back: "Bumalik",
     emailTitle: "Email",
     emailSupport: "Customer support",
-    emailBilling: "Top-up, withdraw at refund",
+    emailBilling: "Billing",
     emailOfficial: "Opisyal na contact",
     pinnedTitle: "Naka-pin ng support",
     pinnedItem1: "Magkasama sa iisang usapan ang mga mensahe mo at reply ng support.",

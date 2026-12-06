@@ -3475,7 +3475,7 @@ export const kk: Messages = {
     back: "Артқа",
     emailTitle: "Пошта",
     emailSupport: "Қолдау қызметі",
-    emailBilling: "Толтыру, шығару және қайтарым",
+    emailBilling: "Төлемдер мен шоттар",
     emailOfficial: "Ресми байланыс",
     pinnedTitle: "Қолдау бекіткен",
     pinnedItem1: "Хабарларыңыз бен қолдау жауаптары бір чатта сақталады.",
