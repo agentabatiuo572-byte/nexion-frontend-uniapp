@@ -3019,7 +3019,7 @@ autoDetect: "tự động nhận diện sắp ra mắt",
     back: "Quay lại",
     emailTitle: "Email",
     emailSupport: "Chăm sóc khách hàng",
-    emailBilling: "Nạp, rút và hoàn tiền",
+    emailBilling: "Thanh toán và hóa đơn",
     emailOfficial: "Liên hệ chính thức",
     pinnedTitle: "Ghim từ đội hỗ trợ",
     pinnedItem1:

@@ -3472,7 +3472,7 @@ export const ru: Messages = {
     back: "Назад",
     emailTitle: "Почта",
     emailSupport: "Поддержка",
-    emailBilling: "Пополнение, вывод и возвраты",
+    emailBilling: "Платежи и счета",
     emailOfficial: "Официальный контакт",
     pinnedTitle: "Закреплено поддержкой",
     pinnedItem1: "Ваши сообщения и ответы поддержки хранятся в одном чате.",
