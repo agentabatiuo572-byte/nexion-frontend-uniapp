@@ -384,7 +384,7 @@ export const en = {
       "Fraud, using multiple accounts to claim rewards, and attacking or disrupting the platform are prohibited. Violations may lead to restricted features, cancelled rewards or account suspension.",
     s7Title: "Updates & contact",
     s7Body:
-      "We will notify you in the app of any material change to these terms. For questions, contact in-app support or staff@uvel.ai.",
+      "We will notify you in the app of any material change to these terms. For questions, contact in-app support or service@uvel.ai.",
     riskLink: "See also: Platform Risk Disclosure",
     footer:
       "UVEL · See the Trust Center for terms and risk disclosures",
@@ -3082,12 +3082,10 @@ autoDetect: "auto-detect coming soon",
   support: {
     title: "Live support",
     back: "Back",
-    chTelegram: "Telegram",
-    chTelegramHint: "@nexgrid_official · Official community",
-    chDiscord: "Discord",
-    chDiscordHint: "discord.gg/nexgrid · #ask-an-engineer",
-    chEmail: "Email",
-    chEmailHint: "support@nexgrid.ai · Email support",
+    emailTitle: "Email",
+    emailSupport: "UVEL Support",
+    emailBilling: "UVEL Billing",
+    emailOfficial: "UVEL Official",
     pinnedTitle: "Pinned by support",
     pinnedItem1:
       "Your messages and support replies remain together in one conversation.",

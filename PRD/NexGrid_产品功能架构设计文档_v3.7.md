@@ -878,7 +878,7 @@ CTA "激活手机算力 →" 在服务端确认绑定成功后路由到 `/`(Home
 | 04 | 收益与奖励(收益为预估,以实际到账为准,平台不承诺收益) |
 | 05 | 钱包与提现(核对收款信息、金额和手续费 · 链上转账确认后不可撤回) |
 | 06 | 禁止行为(欺诈、多账户刷奖励、攻击或干扰平台) |
-| 07 | 条款更新与联系(重大变更 App 内通知 · 客服或 staff@uvel.ai) |
+| 07 | 条款更新与联系(重大变更 App 内通知 · 客服或 service@uvel.ai) |
 
 摘要:「本条款适用于 UVEL AI LTD 运营的 UVEL 服务。注册或使用即表示你同意以下内容。」(英、越同步)。
 
@@ -4067,7 +4067,8 @@ FAQ accordion,分类:Account / Earnings / Hardware / Payment / Security。
 #### 11.8.2 客服渠道枢纽 `/me/support`
 
 - Live status chip(`Online now · avg response 4m`)
-- 5 个渠道行:**在线会话**(链 §11.8.4 统一会话中心)/ Telegram / Discord / Submit a ticket(链 §11.8.3 `/me/support/tickets`)/ Email
+- 渠道行:**在线会话**(链 §11.8.4 统一会话中心)
+- 「邮件联系」三行,点按打开系统邮件,地址完整显示不截断:日常客服 `support@cs.uvel.ai` / 充提/退款 `billing@pay.uvel.ai` / 官方联系 `service@uvel.ai`。条款与隐私政策里的联系邮箱为 `service@uvel.ai`
 - Pinned 公告 4 条
 
 #### 11.8.3 工单系统 `/me/support/tickets`
