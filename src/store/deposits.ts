@@ -1286,11 +1286,14 @@ export const useDeposits = defineStore("deposits", () => {
     if (latest === snapshot) reconcileBankCommand(snapshot, readback, true);
   }
 
-  function refreshRemoteVietQrIntent(intentNo: string, visible: () => boolean, waitForSource = false): Promise<ReadResult> {
+  function refreshRemoteVietQrIntent(intentNo: string, visible: () => boolean, waitForSource = false, afterCurrent = false): Promise<ReadResult> {
     if (!canReadBank(visible)) return Promise.resolve("skipped");
     if (paymentDenial.value) return Promise.resolve("denied");
     if (paymentListConfirmedAt.value === null) return Promise.resolve("skipped");
-    if (paymentDetailRead?.intentNo === intentNo) return paymentDetailRead.result;
+    if (paymentDetailRead?.intentNo === intentNo) {
+      return afterCurrent ? paymentDetailRead.result.then(() => refreshRemoteVietQrIntent(intentNo, visible, true))
+        : paymentDetailRead.result;
+    }
     const otherRead = paymentListRead ?? paymentDetailRead?.result;
     if (otherRead) return waitForSource ? otherRead.then(() => refreshRemoteVietQrIntent(intentNo, visible, true))
       : Promise.resolve("skipped");

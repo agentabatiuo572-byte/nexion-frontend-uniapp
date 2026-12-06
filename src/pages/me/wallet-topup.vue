@@ -99,6 +99,21 @@
       <view v-else-if="supportBar" class="topup-sticky nx-glass-bar"><NxButton class="topup-sticky__btn" variant="primary" :label="t.help.contactSupportAction" @click="openSupport" /></view>
     </template>
   </AppChassis>
+  <view v-if="bankCashierVisible && bankCashier" id="topup-bank-cashier" class="topup-cashier"
+    role="dialog" aria-modal="true" :aria-label="payCopy.cashierTitle">
+    <view class="topup-cashier__bar">
+      <view class="topup-cashier__close nx-frosted-button" role="button" tabindex="0" :aria-label="payCopy.closeCashier"
+        @click="closeBankCashier" @keydown.enter.prevent="closeBankCashier" @keydown.space.prevent="closeBankCashier">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+      </view>
+      <text>{{ payCopy.cashierTitle }}</text>
+    </view>
+    <iframe class="topup-cashier__frame" :src="bankCashier.url" :title="payCopy.bankPage" referrerpolicy="no-referrer"
+      sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox" />
+    <view class="topup-cashier__tray nx-glass-bar">
+      <NxButton variant="primary" :label="payCopy.paidReturn" @click="closeBankCashier" />
+    </view>
+  </view>
 </template>
 
 <script setup lang="ts">
@@ -136,7 +151,7 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { findResumablePaymentIntent } from "@/lib/hosted-payment";
 import { orderTopupNetwork, type OrderTopupIntent, type OrderTopupNetwork } from "@/api/purchase-payment-api";
 import { replaceWithOrder, usePurchasePayment, type OrderTopupPaymentAccess } from "@/store/purchase-payment";
-import { useDialogBackHeld } from "@/composables/use-dialog-a11y";
+import { useDialogA11y, useDialogBackHeld } from "@/composables/use-dialog-a11y";
 import { USDT_DEPOSIT_NETWORKS } from "@/lib/usdt-deposit-display";
 
 // ── Home or bank mode (the bank channel stays on this page so its bottom-bar actions keep working) ──
@@ -144,6 +159,7 @@ const bankMode = ref(false);
 // Entered from the home's bank card: the header back (and the system back) returns to the home instead of leaving.
 const bankFromHome = ref(false);
 const originalIntentNo = ref<string>();
+const bankCashier = ref<{ intentNo: string; url: string; accountBinding: number } | null>(null);
 let historyCheckedFor = "";
 onLoad((query) => {
   const pending = takeNavigationParameters('/pages/me/wallet-topup', ['orderNo', 'trialTopup']);
@@ -276,12 +292,29 @@ onBackPress((event) => {
 const t = useT();
 const locale = useLocaleStore();
 const dep = useDeposits();
-function rememberHostedIntent(intentNo: string) {
+const bankCashierVisible = computed(() => topupVisible.value && sessionReady.value && !dep.paymentDenial
+  && bankCashier.value?.accountBinding === app.accountBindingEpoch);
+useDialogA11y(bankCashierVisible, "#topup-bank-cashier", closeBankCashier, false, 4);
+watch([sessionReady, () => app.accountBindingEpoch, () => dep.paymentDenial], ([ready, accountBinding, denied]) => {
+  if (bankCashier.value && (!ready || denied || bankCashier.value.accountBinding !== accountBinding)) bankCashier.value = null;
+}, { flush: "sync" });
+function rememberHostedIntent(intentNo: string, cashierUrl?: string) {
   recordVietQrHostedReturn(app.accountKey, intentNo, bankFromHome.value);
   dep.requireRemoteVietQrIntentCheck(intentNo);
   originalIntentNo.value = intentNo;
+  if (cashierUrl) bankCashier.value = { intentNo, url: cashierUrl, accountBinding: app.accountBindingEpoch };
+}
+function closeBankCashier() {
+  const current = bankCashier.value;
+  if (!current) return;
+  bankCashier.value = null;
+  dep.requireRemoteVietQrIntentCheck(current.intentNo);
+  void dep.refreshRemoteVietQrIntent(current.intentNo,
+    () => topupVisible.value && bankMode.value && originalIntentNo.value === current.intentNo
+      && app.accountBindingEpoch === current.accountBinding, true, true);
 }
 function clearHostedIntent() {
+  bankCashier.value = null;
   originalIntentNo.value = undefined;
   clearVietQrHostedReturn();
 }
@@ -377,6 +410,11 @@ watch([bankHidden, bankOrderOpen], ([hidden, open]) => {
 
 </script>
 <style scoped>
+.topup-cashier { position: fixed; inset: 0; z-index: 955; display: flex; flex-direction: column; background: var(--v5-bg); color: var(--v5-ink); }
+.topup-cashier__bar { position: relative; flex: none; display: grid; place-items: center; height: 56px; padding-top: env(safe-area-inset-top); box-sizing: content-box; background: var(--v5-surface); font: 600 var(--ui-type-nav-title)/var(--ui-type-nav-title-lh) var(--font-v5); }
+.topup-cashier__close { position: absolute; left: 16px; bottom: 8px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; cursor: pointer; }
+.topup-cashier__frame { display: block; flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
+.topup-cashier__tray { flex: none; display: grid; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); }
 .topup-sticky { position: absolute; z-index: 36; display: flex; }
 .topup-sticky__btn { display: flex; flex: 1 1 0; }
 .topup-sticky--note { flex-direction: column; align-items: stretch; }

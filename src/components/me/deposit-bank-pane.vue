@@ -279,10 +279,10 @@ import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import { runRecoverableFundsOperation } from "@/lib/recoverable-funds-operation";
 import { buildVietQrTransferSteps, vietQrCreateUnavailableCopy } from "@/lib/vietqr-remote-safety";
-import { findResumablePaymentIntent, openHostedPaymentPage, validateHostedPaymentUrl } from "@/lib/hosted-payment";
+import { allPayHostedPaymentUrl, findResumablePaymentIntent, openHostedPaymentPage, validateHostedPaymentUrl } from "@/lib/hosted-payment";
 
 const props = defineProps<{ visible: boolean; originalIntentNo?: string }>();
-const emit = defineEmits<{ hostedOpen: [intentNo: string]; clearHostedReturn: [] }>();
+const emit = defineEmits<{ hostedOpen: [intentNo: string, cashierUrl?: string]; clearHostedReturn: [] }>();
 const t = useT();
 const fx = useFx();
 const dep = useDeposits();
@@ -765,8 +765,10 @@ function openHostedOrder(it: DepositIntent) {
     toast.error(t.value.bankPane.hostedOpenFailed);
     return;
   }
+  const cashierUrl = allPayHostedPaymentUrl(it.paymentUrl);
+  emit("hostedOpen", it.intentId, cashierUrl ?? undefined);
+  if (cashierUrl) return;
   openingHosted.value = true;
-  emit("hostedOpen", it.intentId);
   if (!openHostedPaymentPage(it.paymentUrl)) {
     openingHosted.value = false;
     emit("clearHostedReturn");
@@ -896,7 +898,7 @@ const primaryAction = computed<PaneAction | null>(() => {
   if (paneView.value === "order" && it) {
     if (it.paymentMode !== "hosted") return { className: "nx-bank-paid-cta", label: copy.paidCta, enabled: paymentAllowed.value, busy: false, external: false, note: readError.value, run: () => { if (paymentAllowed.value) paidPressed.value = true; } };
     if (isHostedPaymentPayable(it)) return { className: "nx-bank-hosted-continue-cta", label: copy.hostedContinueCta,
-      enabled: hostedCanOpen.value, busy: false, external: true, note: readError.value || replayRefusalNote.value, run: () => openHostedOrder(it) };
+      enabled: hostedCanOpen.value, busy: false, external: !allPayHostedPaymentUrl(it.paymentUrl), note: readError.value || replayRefusalNote.value, run: () => openHostedOrder(it) };
   }
   if (paneView.value === "credited" && it) return { className: "nx-bank-done-cta", label: copy.doneCta, enabled: true, busy: false, external: false, run: () => { void finishCreditedFlow(); } };
   if (paneView.value === "expired" && it) return regenAction(it.usdtAmount);

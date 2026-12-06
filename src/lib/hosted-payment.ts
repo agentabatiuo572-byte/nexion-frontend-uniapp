@@ -2,10 +2,12 @@ export interface HostedPaymentAdapter {
   open(url: string): void;
 }
 
+const ALLPAY_CHECKOUT_HOST = "s.xpay.pw";
+
 const DEFAULT_PAYMENT_HOSTS = new Set([
   "api.hdpayadmin.com",
   "c.gmobvfxllc.com",
-  "s.xpay.pw",
+  ALLPAY_CHECKOUT_HOST,
 ]);
 
 /** Navigations the in-App bank payment page may load itself; anything else (bank app links) leaves the App. */
@@ -23,6 +25,11 @@ export function validateHostedPaymentUrl(raw: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function allPayHostedPaymentUrl(raw?: string): string | null {
+  const url = raw ? validateHostedPaymentUrl(raw) : null;
+  return url && new URL(url).hostname === ALLPAY_CHECKOUT_HOST ? url : null;
 }
 
 export function findResumablePaymentIntent<T extends { status: string; providerStatus?: string }>(intents: T[]): T | undefined {
