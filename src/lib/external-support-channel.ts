@@ -1,13 +1,27 @@
-export const SUPPORT_EMAILS = {
-  support: "support@cs.uvel.ai",
-  billing: "billing@pay.uvel.ai",
-  official: "service@uvel.ai",
-} as const;
+export type ExternalSupportChannel = "telegram" | "discord" | "email";
 
-export type SupportEmailKind = keyof typeof SUPPORT_EMAILS;
+const TARGETS: Record<ExternalSupportChannel, string> = {
+  telegram: "https://t.me/nexgrid_official",
+  discord: "https://discord.gg/nexgrid",
+  email: "mailto:support@nexgrid.ai",
+};
 
-export function openSupportEmail(kind: SupportEmailKind): boolean {
-  const target = `mailto:${SUPPORT_EMAILS[kind]}`;
+export function supportChannelTarget(channel: string): string | null {
+  return Object.prototype.hasOwnProperty.call(TARGETS, channel)
+    ? TARGETS[channel as ExternalSupportChannel]
+    : null;
+}
+
+export function openExternalSupportChannel(
+  channel: string,
+  deps?: { open?: (target: string) => unknown },
+): boolean {
+  const target = supportChannelTarget(channel);
+  if (!target) return false;
+  if (deps?.open) {
+    deps.open(target);
+    return true;
+  }
   const runtime = globalThis as typeof globalThis & {
     plus?: { runtime?: { openURL?: (target: string) => void } };
     window?: Window;
@@ -17,7 +31,8 @@ export function openSupportEmail(kind: SupportEmailKind): boolean {
     return true;
   }
   if (runtime.window) {
-    runtime.window.location.href = target;
+    if (target.startsWith("mailto:")) runtime.window.location.href = target;
+    else runtime.window.open(target, "_blank", "noopener,noreferrer");
     return true;
   }
   return false;

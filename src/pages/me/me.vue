@@ -269,7 +269,6 @@ const iconPaths = {
   rewind: ["M3 12a9 9 0 1 0 9-9 9.8 9.8 0 0 0-6.7 2.7L3 8", "M3 3v5h5"],
   help: ["M9.1 9a3 3 0 1 1 5.8 1c0 2-3 3-3 3", "M12 17h.01", "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20"],
   chat: ["M21 15a4 4 0 0 1-4 4H7l-4 4V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"],
-  mail: ["M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"],
   code: ["m16 18 6-6-6-6", "m8 6-6 6 6 6"],
   messages: ["M4 4h16v11H7l-3 3z", "M8 8h8", "M8 11h5"],
   card: ["M2 7h20v10H2z", "M2 11h20", "M6 15h4"],
@@ -392,8 +391,6 @@ const quickSections = computed<QuickSection[]>(() => [
       { key: "messages", label: t.value.notifs.drawerTitle, href: "/me/notifications", icon: "messages", badge: formatUnreadBadge(messageUnread.value) || undefined, tone: "purple" },
       // This opens the advisor chat directly (handleQuickItem); availability is not inferred from a local badge.
       { key: "support", label: t.value.me.supportHubRow, href: "/me/support", icon: "chat", meta: t.value.me.supportHubMeta, tone: "sky" },
-      // The support hub lists the official mailboxes right under live chat.
-      { key: "email", label: t.value.me.emailRow, href: "/me/support", icon: "mail", meta: t.value.me.emailRowMeta, tone: "orange" },
       { key: "faq", label: t.value.me.helpFaq, href: "/me/help", icon: "help", tone: "muted" },
       { key: "trust", label: t.value.me.trustCenter, href: "/trust", icon: "trust", meta: t.value.me.auditsPartners, tone: "teal" },
       { key: "learning", label: t.value.me.learningRow, href: "/learn/courses", icon: "book", tone: "brand" },
