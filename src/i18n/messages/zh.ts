@@ -2632,6 +2632,8 @@ rankBenefits: "查看等级权益",
   me: {
     supportHubRow: "客服支持",
     supportHubMeta: "在线咨询",
+    emailRow: "邮件联系",
+    emailRowMeta: "客服\u00A0· 账单\u00A0· 商务",
     referralCode: "推荐码:",
     walletBalance: "钱包余额",
     open: "打开",

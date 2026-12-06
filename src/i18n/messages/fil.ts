@@ -3055,6 +3055,8 @@ export const fil: Messages = {
   me: {
     supportHubRow: "Support",
     supportHubMeta: "Live na chat",
+    emailRow: "Email",
+    emailRowMeta: "Support\u00A0· Billing\u00A0· Negosyo",
     referralCode: "Code ng imbita:",
     walletBalance: "Balanse ng wallet",
     open: "Buksan",

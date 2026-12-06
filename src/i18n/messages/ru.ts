@@ -3055,6 +3055,8 @@ export const ru: Messages = {
   me: {
     supportHubRow: "Поддержка",
     supportHubMeta: "Онлайн-чат",
+    emailRow: "Почта",
+    emailRowMeta: "Поддержка\u00A0· Счета\u00A0· Бизнес",
     referralCode: "Код приглашения:",
     walletBalance: "Баланс кошелька",
     open: "Открыть",

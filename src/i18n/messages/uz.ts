@@ -3055,6 +3055,8 @@ export const uz: Messages = {
   me: {
     supportHubRow: "Yordam",
     supportHubMeta: "Onlayn chat",
+    emailRow: "E-pochta",
+    emailRowMeta: "Yordam\u00A0· Hisob\u00A0· Hamkorlik",
     referralCode: "Taklif kodi:",
     walletBalance: "Hamyon balansi",
     open: "Ochish",
