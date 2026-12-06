@@ -385,7 +385,7 @@ export const vi: Messages = {
       "Nghiêm cấm gian lận, dùng nhiều tài khoản để nhận thưởng, tấn công hoặc gây gián đoạn nền tảng. Vi phạm có thể dẫn đến việc hạn chế tính năng, hủy phần thưởng hoặc tạm khóa tài khoản.",
     s7Title: "Cập nhật và liên hệ",
     s7Body:
-      "Chúng tôi sẽ thông báo trong ứng dụng khi điều khoản có thay đổi quan trọng. Nếu có thắc mắc, hãy liên hệ bộ phận hỗ trợ trong ứng dụng hoặc staff@uvel.ai.",
+      "Chúng tôi sẽ thông báo trong ứng dụng khi điều khoản có thay đổi quan trọng. Nếu có thắc mắc, hãy liên hệ bộ phận hỗ trợ trong ứng dụng hoặc service@uvel.ai.",
     riskLink: "Xem thêm: Công bố rủi ro nền tảng",
     footer:
       "UVEL · Xem điều khoản và công bố rủi ro tại Trung tâm Tin cậy",
@@ -3017,12 +3017,10 @@ autoDetect: "tự động nhận diện sắp ra mắt",
   support: {
     title: "Hỗ trợ trực tuyến",
     back: "Quay lại",
-    chTelegram: "Telegram",
-    chTelegramHint: "@nexgrid_official · Cộng đồng chính thức",
-    chDiscord: "Discord",
-    chDiscordHint: "discord.gg/nexgrid · #ask-an-engineer",
-    chEmail: "Email",
-    chEmailHint: "support@nexgrid.ai · Hỗ trợ qua email",
+    emailTitle: "Email",
+    emailSupport: "Chăm sóc khách hàng",
+    emailBilling: "Nạp, rút và hoàn tiền",
+    emailOfficial: "Liên hệ chính thức",
     pinnedTitle: "Ghim từ đội hỗ trợ",
     pinnedItem1:
       "Tin nhắn của bạn và phản hồi hỗ trợ được lưu trong cùng một hội thoại.",
