@@ -43,7 +43,7 @@
         <view role="button" tabindex="0" style="min-height: 44px; color: var(--v5-brand); display: flex; align-items: center" @click="navTo('/pages/me/phone-binding')"><text class="nx-after-arrow">{{ t.security.phoneBindingTitle }}</text></view>
       </view>
       <!-- ───── Password + Two-factor (merged, de-carded group) ───── -->
-      <view class="nx-glass-card mx-4 security-credentials" :style="cardStyle">
+      <view class="nx-glass-card mx-4 security-credentials" :class="{ 'security-credentials--joined': canShowPhoneChange }" :style="cardStyle">
         <view class="flex items-center active:opacity-90" :style="rowStyle" role="button" tabindex="0" :aria-expanded="editingPwd ? 'true' : 'false'" @click="editingPwd = !editingPwd">
           <NxIconTile tone="danger" size="m">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
@@ -2006,7 +2006,8 @@ const dangerLabelStyle: CSSProperties = rowLabelStyle;
 .security-providers :deep([data-provider="Telegram"] svg) { width:22px; height:22px; flex-shrink:0; transform:translateY(-1px); }
 .security-providers :deep([data-provider="Telegram"] path) { fill:var(--ui-telegram-brand); }
 .security-providers :deep(.auth-provider--linked)::before { content:""; position:absolute; z-index:1; top:11.5px; right:11.5px; width:11px; height:11px; background:var(--v5-on-brand); mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 5 4.5 9-9.5'/%3E%3C/svg%3E") center/contain no-repeat; }
-.security-credentials { border-radius:22px 22px 0 0!important; }
+/* Square bottom corners only while the phone card is joined underneath; hidden phone change keeps the card fully rounded. */
+.security-credentials--joined { border-radius:22px 22px 0 0!important; }
 .security-danger { margin-top:var(--v5-space-8)!important; }
 /* While a request is pending the entry row is not tappable, so its label is muted and it has no chevron. */
 .security-danger-label--pending { color:var(--v5-ink-3)!important; }
