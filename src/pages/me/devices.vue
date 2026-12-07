@@ -536,7 +536,7 @@ const slotMeterLabel = computed(() =>
 type Bay = { key: string; kind: "device" | "trial" | "reserved" | "hidden" | "empty" | "loading"; device?: Device; image?: string;
   name: string; online: boolean; label: string; target: string };
 const deviceOnline = (d: Device) => deviceOnlineState(d, Date.now(), !remoteApiEnabled || app.remoteFleetStatus === "ready" || app.remoteFleetStatus === "loading") === "online";
-const replacementCandidates = computed(() => app.deviceControlAllowed
+const replacementCandidates = computed(() => !app.deviceControlRestricted
   ? activeDevices.value.filter((device) =>
     device.kind !== "unknown" && deviceOnline(device) && !device.pendingDeactivate && !device.replacement)
   : []);
@@ -676,7 +676,7 @@ const { tradeinStrip: readTradeinStrip, handleTradein, tradeinQuote } = useTrade
 const ladderConfig = ref<Pick<CanonicalTradeinConfig, "creditRatesPct" | "outputRatioCutsPct"> | null>(null);
 const ladderConfigFailed = ref(false);
 let ladderConfigGeneration = 0;
-const openedTradeinInfo = () => remoteApiEnabled && inventoryPageVisible.value && app.deviceControlAllowed ? quoteInfoDeviceId.value : null;
+const openedTradeinInfo = () => remoteApiEnabled && inventoryPageVisible.value && !app.deviceControlRestricted ? quoteInfoDeviceId.value : null;
 
 async function loadLadderConfig(retry = false) {
   if (!openedTradeinInfo()) return;
@@ -811,7 +811,7 @@ function reconcileReplacement() {
 }
 
 async function runSlotReplacement(decision: ReplacementDecision) {
-  if (!app.deviceControlAllowed || replacementBusy.value) return;
+  if (app.deviceControlRestricted || replacementBusy.value) return;
   const { oldDevice, cancel } = decision;
   const unresolved = replacementReadback.value;
   const operation = cancel ? "cancel-replacement" : "replace";

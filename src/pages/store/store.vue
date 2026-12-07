@@ -15,7 +15,7 @@
         <template v-if="!voucherContext.voucherId">
           <StoreHero :multiplier="upgrade?.multiplier ?? null" />
           <ClusterLadder :authority="yieldAuthority" :owned="ownedHardware" :owned-series="ownedCatalogSeries" />
-          <TradeinWindowBanner v-if="app.deviceControlAllowed" />
+          <TradeinWindowBanner v-if="!app.deviceControlRestricted" />
         </template>
       </template>
 

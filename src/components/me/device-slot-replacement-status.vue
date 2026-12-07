@@ -60,7 +60,7 @@ const pending = computed(() => {
 });
 
 function goToReplacement(id: number) {
-  if (!app.deviceControlAllowed) return;
+  if (app.deviceControlRestricted) return;
   navTo(`/pages/me/devices?cancelReplacementId=${encodeURIComponent(id)}`);
 }
 </script>

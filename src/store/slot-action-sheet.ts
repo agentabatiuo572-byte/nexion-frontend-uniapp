@@ -48,7 +48,7 @@ export const useSlotActionSheet = defineStore("slotActionSheet", () => {
         return;
       }
     }
-    const hasInactive = app.deviceControlAllowed && app.visibleDevices.some(
+    const hasInactive = !app.deviceControlRestricted && app.visibleDevices.some(
       (d) => d.kind !== "phone" && canControlDevice(d) && (isActivatableInventoryDevice(d) || requiresActivationConfirmation(d)),
     );
     if (hasInactive) {

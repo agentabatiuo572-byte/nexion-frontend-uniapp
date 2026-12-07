@@ -469,10 +469,7 @@ export const useApp = defineStore("app", () => {
   const remoteFleetHasSnapshot = ref(!remoteApiEnabled);
   const remoteDeviceRestrictedFeatures = ref<DeviceRestrictedFeature[]>([]);
   const deviceControlRestricted = computed(() =>
-    remoteApiEnabled && remoteDeviceRestrictedFeatures.value.includes("DEVICE_CONTROL"),
-  );
-  const deviceControlAllowed = computed(() =>
-    !remoteApiEnabled || (remoteFleetHasSnapshot.value && !remoteDeviceRestrictedFeatures.value.includes("DEVICE_CONTROL")),
+    remoteApiEnabled && remoteFleetHasSnapshot.value && remoteDeviceRestrictedFeatures.value.includes("DEVICE_CONTROL"),
   );
   /**
    * The fleet's own "today" total, which the backend defines as zero-safe
@@ -2746,7 +2743,7 @@ export const useApp = defineStore("app", () => {
     accountKey, accountBindingEpoch, entrySurface, accountCloudUpdatedAt,
     user, devices, visibleDevices, slotDevices, activeSlotCount, slotCap, remoteSlotUsage, remoteSlotsUsed, myTotalHashrateAt, earnings, global,
     homeTruth, homeTruthStatus, homeTruthError, homeTruthRateLimited, homeTruthTransientFailure,
-    remoteFleetStatus, remoteFleetError, remoteFleetHasSnapshot, remoteDeviceRestrictedFeatures, deviceControlRestricted, deviceControlAllowed, homeTruthRetryNotBefore, fleetRetryNotBefore, remoteWalletAccess, readRemoteFleetClock, withdrawalListRetryNotBefore, assignmentRetryNotBefore, remoteAssignmentDenied, remoteRealizedToday, activeJobsDisplay, remoteWithdrawalListStatus, remoteWithdrawalListHasSnapshot, remoteWalletReceiptHasSnapshot, remoteAssignmentStatus, remoteAssignmentError, remoteAssignmentHasSnapshot, remotePendingEarned, remoteComputeProtocolVersion, remotePhoneBindingInvalid,
+    remoteFleetStatus, remoteFleetError, remoteFleetHasSnapshot, remoteDeviceRestrictedFeatures, deviceControlRestricted, homeTruthRetryNotBefore, fleetRetryNotBefore, remoteWalletAccess, readRemoteFleetClock, withdrawalListRetryNotBefore, assignmentRetryNotBefore, remoteAssignmentDenied, remoteRealizedToday, activeJobsDisplay, remoteWithdrawalListStatus, remoteWithdrawalListHasSnapshot, remoteWalletReceiptHasSnapshot, remoteAssignmentStatus, remoteAssignmentError, remoteAssignmentHasSnapshot, remotePendingEarned, remoteComputeProtocolVersion, remotePhoneBindingInvalid,
     withdrawals, latestWithdrawal, inFlightWithdrawals, primaryWithdrawal, miningPaused,
     bindAccount, projectServerIdentity, persistAccountSnapshot, ensureHomeTruth, refreshHomeTruth, ensureRemoteFleet, refreshRemoteFleet, invalidateRemoteFleet, captureRemoteAccountRequest, adoptCommerceWallet, adoptDevelopmentCommerceWallet, adoptDevelopmentGenesisWallet, syncRemoteTaskAssignments, setRemoteTaskForeground, setTaskReadPageVisible, setDeviceInventoryVisible, refreshVisibleTaskAssignments, invalidateRemoteTaskAssignments, pauseLocalPhoneRuntimeBeforeSignOut,
     tick, settle, setPhoneRuntime, interruptAllTasks, resumeMining,

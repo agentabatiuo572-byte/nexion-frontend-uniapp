@@ -7,6 +7,6 @@ export function canControlDevice(device: Pick<Device, "kind">): boolean {
   // #ifdef H5
   if (device.kind === "phone") return false;
   // #endif
-  if (!useApp().deviceControlAllowed) return false;
+  if (useApp().deviceControlRestricted) return false;
   return true;
 }

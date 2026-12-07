@@ -103,7 +103,7 @@ import { productTaskLevelsText } from '@/lib/product-copy';
 import { checkoutQuoteBlockCopy,localized,displayDeadline,rewardSummary } from '@/lib/promotion-display';
 import { navTo } from '@/lib/route';
 import { fmt } from '@/i18n/format';
-import { confirmInventoryPlacement,type InventoryPlacement } from '@/lib/inventory-placement-confirm';
+import { confirmInventoryPlacement,inventoryPlacementNotice,type InventoryPlacement } from '@/lib/inventory-placement-confirm';
 import { createPromotionReadFence,isEntryQuoteFresh,restoreEntrySelection,promotionBundleHref,promotionCheckoutHref,promotionDetailHref,promotionDisclosures,promotionStoreHref,validEntryItems,type EntryItem,type EntrySelectionDraft } from '@/lib/promotion-entry';
 
 import PromotionTerms from './promotion-terms.vue';
@@ -244,8 +244,7 @@ function resumesOriginalCheckout(){
 const inventoryNote = computed(() => {
   const placement = inventoryPlacement.value;
   if (!placement) return '';
-  return placement.full ? t.value.tradein.fullSlotsInventoryNotice
-    : fmt(t.value.tradein.partialSlotsInventoryNotice, { count: placement.count });
+  return inventoryPlacementNotice(t.value, placement, app.deviceControlRestricted);
 });
 // The dashed 「添加」 tile scrolls to 「继续添加」 and moves focus there (same in-page jump as the rule guides' directory).
 function jumpToSuggestions(){
