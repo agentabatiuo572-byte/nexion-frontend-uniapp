@@ -16,7 +16,7 @@
       <text class="block relative mt-2" style="font-size: 20px; font-weight: 600; color: var(--v5-ink); line-height: 1.2">{{ title }}</text>
       <text class="block relative mt-1.5" style="font-size: 12px; color: var(--v5-ink-3); line-height: 1.4">{{ body }}</text>
 
-      <view v-if="!unavailable" class="relative mt-3 flex items-center justify-end">
+      <view class="relative mt-3 flex items-center justify-end">
         <view class="inline-flex items-center gap-1.5" :style="ctaStyle">
           <text>{{ w.cta }}</text>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg>
@@ -41,7 +41,6 @@ import { isProductAvailable } from "@/store/product-availability";
 import { navTo } from "@/lib/route";
 import { deviceE3Api, remoteApiEnabled } from "@/api/runtime";
 import { isRobotOperationForbidden } from "@/api/errors";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
 import { productCatalogState } from "@/store/product-catalog";
 
 const t = useT();
@@ -53,7 +52,6 @@ const monthsSinceJoin = computed(() => getMonthsSince(app.user.joinedAt));
 type BannerQuote = { name: string; credit: number; target: string; net: number };
 const remoteBest = ref<BannerQuote | null>(null);
 
-const unavailable = ref(false);
 async function refreshRemoteBest(): Promise<void> {
   if (!remoteApiEnabled || app.deviceControlRestricted || app.deviceControlPreflightDenied || productCatalogState.status !== "ready") return;
   const accountKey = app.accountKey;
@@ -77,7 +75,6 @@ async function refreshRemoteBest(): Promise<void> {
       });
     }
     if (accountKey === app.accountKey && accountEpoch === app.accountBindingEpoch) {
-      unavailable.value = false;
       remoteBest.value = candidates.reduce<BannerQuote | null>(
         (best, candidate) => !best || candidate.credit > best.credit ? candidate : best,
         null,
@@ -87,15 +84,11 @@ async function refreshRemoteBest(): Promise<void> {
     if (isRobotOperationForbidden(error)) {
       app.markDeviceControlPreflightDenied(accountKey, accountEpoch);
     }
-    if (accountKey === app.accountKey && accountEpoch === app.accountBindingEpoch) {
-      remoteBest.value = null;
-      unavailable.value = !isTransientReadFailure(error);
-    }
+    if (accountKey === app.accountKey && accountEpoch === app.accountBindingEpoch) remoteBest.value = null;
   }
 }
 
 watch([() => app.accountKey, () => app.accountBindingEpoch, () => app.deviceControlRestricted, () => app.deviceControlPreflightDenied, () => productCatalogState.revision], () => {
-  unavailable.value = app.deviceControlPreflightDenied;
   if (app.deviceControlRestricted || app.deviceControlPreflightDenied) {
     remoteBest.value = null;
     return;
@@ -139,12 +132,12 @@ const mockBest = computed<BannerQuote | null>(() => {
 const best = computed(() => remoteApiEnabled ? remoteBest.value : mockBest.value);
 
 const title = computed(() =>
-  unavailable.value ? t.value.rewards.readDenied : best.value
+  best.value
     ? fmt(w.value.title, { name: best.value.name, credit: formatAmount(best.value.credit) })
     : w.value.emptyTitle,
 );
 const body = computed(() =>
-  unavailable.value ? "" : best.value
+  best.value
     ? fmt(w.value.body, { target: best.value.target, net: formatAmount(best.value.net) })
     : w.value.emptyBody,
 );
@@ -173,7 +166,7 @@ const ctaStyle: CSSProperties = {
 };
 
 function go() {
-  if (!unavailable.value) navTo("/me/devices");
+  navTo("/me/devices");
 }
 
 
