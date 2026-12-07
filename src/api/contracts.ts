@@ -102,11 +102,20 @@ export interface SecuritySession {
   current: boolean;
 }
 
+export const SECURITY_RESTRICTED_FEATURES = [
+  "PHONE_CHANGE",
+  "THIRD_PARTY_LINK",
+  "ACCOUNT_DELETION",
+] as const;
+
+export type SecurityRestrictedFeature = (typeof SECURITY_RESTRICTED_FEATURES)[number];
+
 export interface SecurityState {
   nextCursor?: string | null;
   twoFactorEnabled: boolean;
   passwordChangedAt: string | null;
   sessions: SecuritySession[];
+  restrictedFeatures: SecurityRestrictedFeature[];
 }
 
 export interface SecurityMutation {
