@@ -154,7 +154,7 @@
               <view v-if="trialOffsetView.offsetUSD > 0" class="checkout-option"><NxIconTile tone="amber" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></NxIconTile><view class="checkout-option-copy"><text class="checkout-row-title">{{ t.store.coRowTrialOffset }}</text></view><text class="checkout-discount">{{ reviewMoney(trialOffsetView.offsetUSD, true) }}</text></view>
               <view v-if="trialOffsetView.earlyDiscountUSD > 0" class="checkout-option" data-testid="checkout-trial-early-discount"><NxIconTile tone="amber" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3z" /></svg></NxIconTile><view class="checkout-option-copy"><text class="checkout-row-title">{{ trialCopy.earlyDiscountLabel }}</text></view><text class="checkout-discount">{{ reviewMoney(trialOffsetView.earlyDiscountUSD, true) }}</text></view>
               <!-- Trade-in remains a separate, reversible action, never a payment switch. -->
-              <view v-if="!trialConversionMode && !hasVoucher && (hasTradein || removedTradein || tradeinAvailable)" class="checkout-option checkout-tradein">
+              <view v-if="!trialConversionMode && !hasVoucher && !app.deviceControlRestricted && (hasTradein || removedTradein || tradeinAvailable)" class="checkout-option checkout-tradein">
                 <NxIconTile tone="coral" size="m"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 4-4 4 4 4M3 8h13m1 12 4-4-4-4M21 16H8" /></svg></NxIconTile>
                 <view class="checkout-option-copy"><text class="checkout-row-title">{{ t.tradein.checkoutRowLabel }}</text><text v-if="hasTradein" class="checkout-row-description">{{ tradeinChipText }}</text></view>
                 <NxButton v-if="hasTradein && !remoteTradeinRecoveryRequired" class="nx-reverse-action" variant="text" size="small" :label="t.tradein.checkoutRemove" @click="removeTradein" />
@@ -218,7 +218,7 @@
                 <NxButton variant="link" size="small" :label="t.store.coBrowseOtherDevices" @click="goStore"><text class="nx-after-chevron">{{ t.store.coBrowseOtherDevices }}</text></NxButton>
               </view>
             </view>
-            <view v-if="checkoutFullSlots && !checkoutCapacityBlocked" class="checkout-note checkout-note--warning" role="status" data-testid="checkout-inventory-notice"><text>{{ t.tradein.fullSlotsInventoryNotice }}</text></view>
+            <view v-if="checkoutFullSlots && !checkoutCapacityBlocked" class="checkout-note checkout-note--warning" role="status" data-testid="checkout-inventory-notice"><text>{{ app.deviceControlRestricted ? t.tradein.fullSlotsInventoryNoticeNoReplace : t.tradein.fullSlotsInventoryNotice }}</text></view>
             <view v-else-if="!remoteApiEnabled && capped" class="checkout-note checkout-note--warning"><text>{{ slotsFullText }}</text></view>
             <CheckoutLegal @navigate="openCheckoutLegal" />
           </view>
@@ -473,7 +473,7 @@ import type { DeviceKind } from "@/store/types";
 import { confirm, toast, useUI } from "@/store/ui";
 import { confirmInventoryPlacement } from "@/lib/inventory-placement-confirm";
 import { apiRuntimeConfig, deviceE3Api, orderApi, purchaseEligibilityApi, remoteApiEnabled } from "@/api/runtime";
-import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal } from "@/api/errors";
+import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal, isRobotOperationForbidden } from "@/api/errors";
 import { executeSelectedPurchase } from "@/lib/selected-purchase-payment";
 import { executePaymentWithPassword } from "@/lib/authorized-payment";
 import { discoverOrderPayment, hasTradeinPurchaseIntent, orderPaymentReadDenial, pendingOrderPayment, markTradeinPurchaseExpired, onPurchaseRecordReleased, prepareTradeinPaymentRecovery, originalPurchaseReadDenied, recoverOrderPaymentRead, recoverOriginalPurchaseRead, recoverTrialPurchaseCommandRead, readTrialPurchasePayment, refreshPendingPayments, refusedPurchasePayment, resumeTrialPurchasePayment, showTerminalTrialPurchasePayment, trialExternalCreatePending, trialPurchaseCommandDenial, type PurchasePaymentReadDenial, unfinishedOrderPayment, usePurchasePayment } from "@/store/purchase-payment";
@@ -2049,7 +2049,7 @@ function removeTradein() {
 }
 // 移除后的找回入口(PR-D 债 #2:intercept 一次性,移除后本页原无恢复路径)。
 async function reAddTradein() {
-  if (hasVoucher.value || reAddingTradein.value) return;
+  if (app.deviceControlRestricted || app.deviceControlPreflightDenied || hasVoucher.value || reAddingTradein.value) return;
   if (remoteApiEnabled && remoteTradeinRecoveryRequired.value) {
     toast.warn(t.value.tradein.errPleaseRetry);
     return;
@@ -2233,11 +2233,24 @@ async function fireTradeinIntercept(mode: 'entry' | 'review' | 'interactive' | '
     return;
   }
   if (remoteApiEnabled) {
+    if (app.deviceControlRestricted || app.deviceControlPreflightDenied) {
+      quotedAssignableSlots.value = null;
+      checkoutCapacityReadFailed.value = false;
+      checkoutCapacityRefusal.value = null;
+      checkoutCapacityTradeinRejection.value = undefined;
+      tradeinAvailable.value = false;
+      return false;
+    }
     if (remoteCapacityGate.pending) return checkoutCapacityRead ?? undefined;
     const requestScope = captureCheckoutRoute();
     if (mode === "interactive") {
       if (!confirmedOrdinaryProduct.value || hasVoucher.value || hasOriginalCheckout.value || activeSession.value) return;
-      const eligibility = await deviceE3Api.eligibility(p.id).catch(() => null);
+      const eligibility = await deviceE3Api.eligibility(p.id).catch((error) => {
+        if (isRobotOperationForbidden(error)) {
+          app.markDeviceControlPreflightDenied(requestScope.accountKey, requestScope.accountEpoch);
+        }
+        return null;
+      });
       if (!isCurrentCheckoutRoute(requestScope) || !eligibility || eligibility.targetProductNo !== p.id) return;
       if (missingTradeinSource(eligibility)) {
         if (!await app.refreshRemoteFleet() || !isCurrentCheckoutRoute(requestScope)) return;
@@ -2252,8 +2265,14 @@ async function fireTradeinIntercept(mode: 'entry' | 'review' | 'interactive' | '
     checkoutCapacityRefusal.value = null;
     checkoutCapacityRead = remoteCapacityGate.resolve(
       async () => {
+        const eligibilityPromise = deviceE3Api.eligibility(p.id).catch((error) => {
+          if (isRobotOperationForbidden(error)) {
+            app.markDeviceControlPreflightDenied(requestScope.accountKey, requestScope.accountEpoch);
+          }
+          throw error;
+        });
         const { capacity, eligibility } = await resolveTradeinCheckoutPreflight(
-          deviceE3Api.eligibility(p.id), deviceE3Api.capacityQuote(p.id),
+          eligibilityPromise, deviceE3Api.capacityQuote(p.id),
         );
         return { ...capacity, eligibility };
       },
@@ -2278,9 +2297,19 @@ async function fireTradeinIntercept(mode: 'entry' | 'review' | 'interactive' | '
       tradein.showChoice(kind, p.price, sourceIds);
       return true;
     }).catch((error): undefined => {
+      const failure = asApiError(error);
+      if (isRobotOperationForbidden(failure)) {
+        app.markDeviceControlPreflightDenied(requestScope.accountKey, requestScope.accountEpoch);
+      }
       if (!isCurrentCheckoutRoute(requestScope)) return;
       quotedAssignableSlots.value = null;
-      const failure = asApiError(error);
+      if (isRobotOperationForbidden(failure) || app.deviceControlPreflightDenied) {
+        checkoutCapacityReadFailed.value = false;
+        checkoutCapacityRefusal.value = null;
+        checkoutCapacityTradeinRejection.value = undefined;
+        tradeinAvailable.value = false;
+        return;
+      }
       if (checkoutQuoteBlock(failure) === 'outOfStock') {
         checkoutStockRefused.value = true;
       } else if (isApiRefusal(failure, 409, "TRADEIN_TARGET_NOT_ACTIVE", "TRADEIN_TARGET_NOT_RELEASED")) {
@@ -5043,11 +5072,21 @@ useAutoRecovery({
   repeatMs: 15_000,
 });
 useAutoRecovery({
-  failed: () => checkoutCapacityRequired.value && checkoutCapacityReadFailed.value && !checkoutOutOfStock.value && !pendingCreateUnresolved.value
+  failed: () => checkoutCapacityRequired.value && checkoutCapacityReadFailed.value && !app.deviceControlRestricted && !app.deviceControlPreflightDenied && !checkoutOutOfStock.value && !pendingCreateUnresolved.value
     && !createdCheckoutOrder.value && !promotionRoute.value && !activeSession.value && isTopCheckoutPage(),
   retry: retryCheckoutCapacity,
   repeatMs: 30_000,
 });
+watch(() => app.deviceControlRestricted || app.deviceControlPreflightDenied, (blocked) => {
+  if (!blocked) return;
+  quotedAssignableSlots.value = null;
+  checkoutCapacityReadFailed.value = false;
+  checkoutCapacityRefusal.value = null;
+  checkoutCapacityTradeinRejection.value = undefined;
+  tradeinAvailable.value = false;
+  tradein.clearApplied(tradeinOwner);
+  tradein.hide();
+}, { flush: "sync" });
 useAutoRecovery({
   failed: () => remoteApiEnabled && pageAlive && pageVisible && auth.isAuthenticated
     && !promotionRoute.value && remoteTradeinRecoveryError.value && !remoteTradeinRecoveryBusy.value && !tradeinReadDenial.value

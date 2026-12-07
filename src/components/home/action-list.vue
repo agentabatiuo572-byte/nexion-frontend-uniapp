@@ -57,7 +57,7 @@ const phoneStopped = computed(() => {
 });
 const rows = computed<HomeActionRow[]>(() => {
   const list: HomeActionRow[] = [];
-  if (remoteApiEnabled && hasNativePhoneRuntime() && app.accountKey !== 'default') {
+  if (remoteApiEnabled && hasNativePhoneRuntime() && app.accountKey !== 'default' && !app.deviceControlRestricted) {
     if (app.remotePhoneBindingInvalid || !session.isCurrentDeviceCalibrated(app.accountKey)) list.push({ key:'phone', title:copy.value.bind, subtitle:detailCopy.value.bindHint, action:copy.value.bindAction, href:'/pages/onboarding/connect?mode=recalibrate' });
     else if (phoneStopped.value) list.push({ key:'phone', title:detailCopy.value.reactivate, subtitle:detailCopy.value.reactivateHint, action:detailCopy.value.reactivateAction, href:'/pages/onboarding/connect?mode=recalibrate' });
   }

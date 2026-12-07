@@ -219,7 +219,7 @@ import { ApiError,asApiError,isApiRefusal } from '@/api/errors';
 import { getProduct as readProduct } from '@/mock/products';import { refreshProductCatalog,settleProductCatalogRefresh,productCatalogState,productCatalogPresentation } from '@/store/product-catalog';
 import { navTo,navBack,navReplace,navReset } from '@/lib/route';import { confirm,toast,useUI } from '@/store/ui';
 import { fmt } from '@/i18n/format';
-import { confirmInventoryPlacement,type InventoryPlacement } from '@/lib/inventory-placement-confirm';
+import { confirmInventoryPlacement,inventoryPlacementNotice,type InventoryPlacement } from '@/lib/inventory-placement-confirm';
 import { plainPromotionOrderProduct,PromotionCheckoutSession,selectPromotionCheckoutRecord,type PromotionCheckoutRecord,PROMOTION_CHECKOUT_TABLE } from '@/lib/promotion-checkout-session';
 import { acquireAccountCommandKey,releaseAccountCommandKey,readAccountRow,writeAccountRow } from '@/store/account-scoped-storage';
 import { registerCheckoutLeaveGuard } from '@/lib/promotion-leave-guard';
@@ -919,8 +919,7 @@ const inventoryPlacement = computed((): (InventoryPlacement & { purchased: boole
 const inventoryNotice = computed(() => {
   const placement = inventoryPlacement.value;
   if (!placement) return "";
-  return placement.full ? t.value.tradein.fullSlotsInventoryNotice
-    : fmt(t.value.tradein.partialSlotsInventoryNotice, { count: placement.count });
+  return inventoryPlacementNotice(t.value, placement, app.deviceControlRestricted);
 });
 async function createOrder(){
   if(!current()||!visible.value||leaving.value||recoverKeepBeforeNewPurchase(true)||!canCreate.value)return;

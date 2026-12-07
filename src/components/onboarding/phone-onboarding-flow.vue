@@ -191,6 +191,7 @@ async function collectCalibrationSignals() {
 }
 
 const t = useT();
+const app = useApp();
 const auth = useAuth();
 const props = defineProps<{ entry: "estimator" | "connect"; options: Record<string, string>; visible: boolean }>();
 const CALIBRATION_PAGE = "/pages/onboarding/estimator";
@@ -403,6 +404,10 @@ function restorePhoneWrite(options: ReturnType<typeof calibrationOptions>) {
 
 async function openFlow() {
   if (!nativePhoneAvailable) return;
+  if (app.deviceControlRestricted) {
+    navReset({ url: "/pages/index/index", fail: () => {} });
+    return;
+  }
   const options = calibrationOptions();
   try {
     if (phoneReadDenial.value) { await recheckPhoneReads(); return; }
@@ -453,7 +458,7 @@ async function startCalibration({ force = false, resend = false }: {
   force?: boolean;
   resend?: boolean;
 } = {}) {
-  if (isEstimate.value || !nativePhoneAvailable || !pageVisible.value || phoneReadDenial.value || !phoneReadAvailable("calibration")
+  if (app.deviceControlRestricted || isEstimate.value || !nativePhoneAvailable || !pageVisible.value || phoneReadDenial.value || !phoneReadAvailable("calibration")
       || calibrationBusy.value || activationBusy.value
       || activationOutcome.value !== "idle" || deferOutcome.value === "unknown" || deferSyncPending.value) return;
   if (loginCheckNeeded.value) { void openFlow(); return; }
@@ -1007,7 +1012,6 @@ function acceptActivation(activated: OnboardingCalibration, scope: RequestScope,
   if (!useSession().markCalibrated(auth.email || auth.accountId || "default") || !completeOnboardingLocally()) {
     throw new Error("PHONE_ACTIVATION_LOCAL_COMMIT_FAILED");
   }
-  const app = useApp();
   app.acceptPhoneActivation();
   void app.refreshRemoteFleet();
   if (isRecal.value) app.resumeMining();
@@ -1071,7 +1075,7 @@ useAutoRecovery({
 });
 
 async function recoverEligibility(recoverDenied = false) {
-  if (!phoneReadAvailable("eligibility", recoverDenied)) return;
+  if (app.deviceControlRestricted || !phoneReadAvailable("eligibility", recoverDenied)) return;
   try {
     await readPhoneSource("eligibility", onboardingCalibrationApi.activationEligibility);
     if (activationOutcome.value === "preflight-unconfirmed") activationOutcome.value = "idle";
@@ -1079,7 +1083,7 @@ async function recoverEligibility(recoverDenied = false) {
   } catch { /* Read recovery preserves the existing outcome. */ }
 }
 async function recoverBinding(recoverDenied = false) {
-  if (!phoneReadAvailable("binding", recoverDenied)) return;
+  if (app.deviceControlRestricted || !phoneReadAvailable("binding", recoverDenied)) return;
   try {
     await readPhoneSource("binding", onboardingCalibrationApi.bindingStatus);
     if (canonical.value && !phoneReadDenial.value) phase.value = "result";
@@ -1117,7 +1121,7 @@ function replacementTrigger(event?: Event) {
 
 async function activate(event?: Event) {
   const before = canonical.value;
-  if (!pageVisible.value || activationCompleted || !nativePhoneAvailable || !mounted || activationBusy.value
+  if (app.deviceControlRestricted || !pageVisible.value || activationCompleted || !nativePhoneAvailable || !mounted || activationBusy.value
       || phoneReadDenial.value || phoneReads.value.eligibility?.retryable || resultReadRecovering.value
       || (!isEstimate.value && !standalone.value && !currentPhoneActive.value)
       || deferOutcome.value === "unknown" || deferSyncPending.value
@@ -1376,7 +1380,7 @@ function leave() {
 
 let recheckingPhone = false;
 async function recheckPhoneReads() {
-  if (!nativePhoneAvailable || !pageVisible.value || recheckingPhone || !phoneReadDenial.value) return;
+  if (app.deviceControlRestricted || !nativePhoneAvailable || !pageVisible.value || recheckingPhone || !phoneReadDenial.value) return;
   recheckingPhone = true;
   try {
     if (activationIntent && (phoneReads.value.receipt?.denied || phoneReads.value.calibration?.denied)) {
@@ -1400,6 +1404,11 @@ watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
   currentPhoneActive.value = false;
   useUI().clearConfirmsBy(confirmOwner);
 }, { flush: "sync" });
+watch(() => app.deviceControlRestricted, (restricted) => {
+  if (restricted && nativePhoneAvailable && pageVisible.value) {
+    navReset({ url: "/pages/index/index", fail: () => {} });
+  }
+});
 onMounted(() => { void openFlow(); });
 const dialogHoldsBack = useDialogBackHeld();
 defineExpose({

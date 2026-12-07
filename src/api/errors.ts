@@ -88,6 +88,11 @@ export function isApiRefusal(error: unknown, status: number, ...messages: string
       || error.kind === "http" && error.status === status);
 }
 
+/** Explicit server refusal for restricted robot accounts; never a recoverable read failure. */
+export function isRobotOperationForbidden(error: unknown): boolean {
+  return isApiRefusal(error, 403, "ROBOT_OPERATION_FORBIDDEN");
+}
+
 /**
  * 4xx 里**不能**当作「服务端已定局拒绝」的几个:语义都是「我可能已经收到了」。
  * 408 请求超时(服务端中途放弃,写入可能已落) · 409 幂等键冲突(记录已存在) ·
