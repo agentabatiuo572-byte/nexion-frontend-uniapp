@@ -193,6 +193,7 @@ import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import { compareSalaryAmounts, displayedSalaryMonth, lastClaimDay, salaryAmountExpiresAt, salaryDates, salaryDay, salaryView } from "@/lib/rank-salary-view";
 import { toast } from "@/store/ui";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { useRankFxMotion } from "@/composables/use-rank-fx-guard";
 import { rankRequirementStatus, teamRankProgress } from "@/lib/team-rank-progress";
 import { navTo } from "@/lib/route";
@@ -545,9 +546,10 @@ const speedUpRows = computed(() => {
   return rows;
 });
 
-onMounted(() => {
-  // Local rank data is not used in remote mode; the ladder and member progress arrive together.
-  if (remoteApiEnabled) void vState.ensureCanonicalVRank();
+useBoundAccountRead({
+  enabled: () => remoteApiEnabled,
+  perVisit: true,
+  read: () => (vState.readDenial ? vState.recoverDeniedRead() : vState.ensureCanonicalVRank()),
 });
 const rankReadTitle = computed(() => vState.readDenial
   ? geoPolicyUserMessage(vState.readDenial, t.value.geoPolicy) || t.value.rewards.readDenied
@@ -556,7 +558,6 @@ const rankReadFailed = () => remoteApiEnabled && salaryPhase.value === "idle" &&
 let releaseRankRefresh = () => {};
 onShow(() => {
   if (!remoteApiEnabled) return;
-  void (vState.readDenial ? vState.recoverDeniedRead() : vState.ensureCanonicalVRank());
   releaseRankRefresh();
   releaseRankRefresh = registerActivePageRefresh(() => {
     // The shared pull handler retries sections that were already failing.

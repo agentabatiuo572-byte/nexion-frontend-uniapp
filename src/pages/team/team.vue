@@ -159,6 +159,7 @@ import { useReferralReward } from "@/store/referral-reward";
 import { useApp } from "@/store/app";
 import { useDataVisibility } from '@/store/data-visibility';
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
 import { uiLocale } from "@/i18n";
 import { isApiRefusal } from "@/api/errors";
@@ -450,6 +451,7 @@ function openReferralNetwork() {
 // unlockMatured at mount + every 60s.
 let unlockTimer: ReturnType<typeof setInterval> | null = null;
 let remotePoolVisible = false;
+const teamVisible = ref(false);
 let releaseActiveRefresh = () => {};
 async function refreshVisibleTeam() {
   if (!remotePoolVisible || !remoteApiEnabled) return;
@@ -469,18 +471,13 @@ onMounted(() => {
 });
 onShow(() => {
   remotePoolVisible = true;
+  teamVisible.value = true;
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(refreshVisibleTeam, "pages/team/team");
   if (!remoteApiEnabled) return;
   payoutClock.start();
-  void vrank.ensureCanonicalVRank();
-  void commission.ensureCanonicalBinary();
-  void commission.ensureCanonicalEvents();
-  void network.ensureCanonicalNetwork();
-  void refreshRemotePool(true);
-  void refreshQuotaEntry();
 });
-onHide(() => { releaseActiveRefresh(); remotePoolVisible = false; remotePoolRequest += 1; quotaRead += 1; quotaInFlight = null; payoutClock.stop(); });
+onHide(() => { releaseActiveRefresh(); remotePoolVisible = false; teamVisible.value = false; remotePoolRequest += 1; quotaRead += 1; quotaInFlight = null; payoutClock.stop(); });
 function refreshQuotaEntry(recoverDenied = false): Promise<void> {
   if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value || !protectedReadReady(app.accountKey)
     || Date.now() < quotaRetryAt || quotaEntryDenied.value && !recoverDenied) return Promise.resolve();
@@ -562,9 +559,19 @@ async function refreshRemotePool(passive = false, allowDenied = false) {
   return promise;
 }
 const poolReadRevision = ref(0);
-watch(() => [app.accountKey, app.accountBindingEpoch, poolReadRevision.value], () => {
-  void refreshRemotePool(true);
-  void refreshQuotaEntry();
+useBoundAccountRead({
+  visible: teamVisible,
+  enabled: () => remoteApiEnabled,
+  scopeKey: () => String(poolReadRevision.value),
+  perVisit: true,
+  read: () => Promise.allSettled([
+    vrank.ensureCanonicalVRank(),
+    commission.ensureCanonicalBinary(),
+    commission.ensureCanonicalEvents(),
+    network.ensureCanonicalNetwork(),
+    refreshRemotePool(true),
+    refreshQuotaEntry(),
+  ]),
 });
 const unsubscribeRemotePoolRun = subscribeRuntimeRevision(scope => {
   invalidatePassiveTabRead("leadership-pool");

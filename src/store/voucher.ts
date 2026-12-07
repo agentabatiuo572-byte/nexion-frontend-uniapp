@@ -433,7 +433,6 @@ export const useVoucher = defineStore("voucher", () => {
       pendingClaims.value.clear();
       remoteGeneration += 1;
       clearRemoteFacts();
-      void refreshRemote();
       return;
     }
     claimed.value = rows.bind(rawAccountKey)?.claimed ?? [];
@@ -445,6 +444,9 @@ export const useVoucher = defineStore("voucher", () => {
       remoteDenial.value = undefined;
       claimingVoucherId.value = null;
       pendingClaims.value.clear();
+      remoteGeneration += 1;
+      clearRemoteFacts(false);
+      return;
     }
     if (!remoteApiEnabled || remoteAccountEpoch.snapshot().accountKey === "default") return;
     // A runtime revision invalidates both in-flight reads and existing voucher

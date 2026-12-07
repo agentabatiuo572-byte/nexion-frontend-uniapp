@@ -1,8 +1,8 @@
-import { computed, reactive, shallowRef, watch, type Ref } from "vue";
+import { computed, onScopeDispose, reactive, ref, shallowRef, watch, type Ref } from "vue";
 import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { onShow } from "@/composables/use-tab-page-lifecycle";
 import { isApiRefusal } from "@/api/errors";
-import { purchaseEligibilityApi, remoteApiEnabled } from "@/api/runtime";
+import { purchaseEligibilityApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import type { PurchaseEligibilitySnapshot } from "@/api/purchase-eligibility-api";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { remoteAccountScope, type RemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
@@ -87,7 +87,13 @@ export function createPurchaseEligibilityStore(
     entry.eligible = false;
     const request = api.get(normalized)
       .then((snapshot) => {
-        if (!scope.isCurrent(requestScope) || inFlight.get(key) !== request) return false;
+        if (!scope.isCurrent(requestScope) || inFlight.get(key) !== request) {
+          if (inFlight.get(key) === request) {
+            inFlight.delete(key);
+            if (entry.status === "loading") entry.status = "idle";
+          }
+          return false;
+        }
         entry.denial = undefined;
         entry.retryAt = 0;
         entry.status = "ready";
@@ -97,7 +103,13 @@ export function createPurchaseEligibilityStore(
         return snapshot.eligible;
       })
       .catch((error: unknown) => {
-        if (!scope.isCurrent(requestScope) || inFlight.get(key) !== request) return false;
+        if (!scope.isCurrent(requestScope) || inFlight.get(key) !== request) {
+          if (inFlight.get(key) === request) {
+            inFlight.delete(key);
+            if (entry.status === "loading") entry.status = "idle";
+          }
+          return false;
+        }
         entry.retryAt = api.readCooldownUntil?.(normalized) || readRateLimitDeadline(error);
         if (isReadAuthorizationDenial(error)) {
           entry.denial = error;
@@ -173,12 +185,15 @@ export function bindPurchaseEligibility(
     };
   });
   const readActive = computed(() => typeof active === "function" ? active() : active.value);
+  const sessionRevision = ref(sessionVault.revision());
+  const unsubscribeSession = sessionVault.subscribe?.(() => { sessionRevision.value = sessionVault.revision(); });
+  onScopeDispose(() => unsubscribeSession?.());
 
   // `watch` is intentionally kept out of the store so a shared cache does not
   // acquire component lifecycle ownership. An account rebind clears the Map;
   // mounted pages must reload its new idle entry even if the SKU is unchanged.
   // Errors wait for an explicit retry, so persistent failures cannot poll.
-  watch([product, () => eligibility.value.status, readActive, store.bindingEpoch], ([value, status, visible]) => {
+  watch([product, () => eligibility.value.status, readActive, store.bindingEpoch, sessionRevision], ([value, status, visible]) => {
     if (enabled && visible && value && status === "idle") void store.ensure(value);
   }, { immediate: true });
   watch(productCatalogPresentation, snapshot => {

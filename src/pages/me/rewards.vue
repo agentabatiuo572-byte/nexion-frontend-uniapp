@@ -69,6 +69,7 @@ import { useApp } from "@/store/app";
 import { navTo } from "@/lib/route";
 import { apiRuntimeConfig, fundsServerEnabled, remoteApiEnabled } from "@/api/runtime";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { useVoucherTargetAvailability } from "@/composables/use-voucher-target-availability";
 import { isSingleSkuVoucher, type VoucherDef } from "@/mock/vouchers";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
@@ -81,11 +82,11 @@ const voucher = useVoucher();
 const bills = useBills();
 const rewardsSeen = useRewardsSeen();
 const app = useApp();
-let rewardViewActive = false;
+const rewardViewActive = ref(false);
 let rewardViewRequest = 0;
 let releaseActiveRefresh = () => {};
 function invalidateRewardView() {
-  rewardViewActive = false;
+  rewardViewActive.value = false;
   rewardViewRequest++;
   releaseActiveRefresh();
 }
@@ -103,7 +104,7 @@ async function refreshBillsSummary() {
   const accountScope = remoteAccountScope.snapshot();
   const request = ++rewardViewRequest;
   if (fundsServerEnabled) await bills.refreshSummary();
-  if (rewardViewActive && request === rewardViewRequest && remoteAccountScope.isCurrent(accountScope)
+  if (rewardViewActive.value && request === rewardViewRequest && remoteAccountScope.isCurrent(accountScope)
       && accountKey === app.accountKey && (!fundsServerEnabled || bills.summaryStatus === "ready")) {
     if (!fundsServerEnabled || bills.summary?.asOf !== rewardsSeen.seenAt) rewardsSeen.markSeen();
   }
@@ -118,17 +119,15 @@ function refreshRewardSummary(retryFailed = true) {
     : bills.summaryStatus !== "loading" || retryFailed ? refreshBillsSummary() : undefined;
   return Promise.allSettled([voucherRead, billsRead]);
 }
+useBoundAccountRead({
+  visible: rewardViewActive,
+  perVisit: true,
+  read: () => refreshRewardSummary(),
+});
 onShow(() => {
-  rewardViewActive = true;
+  rewardViewActive.value = true;
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(() => refreshRewardSummary(false), "pages/me/rewards");
-  void refreshRewardSummary();
-});
-watch(() => app.accountBindingEpoch, () => {
-  if (fundsServerEnabled && rewardViewActive) {
-    // Join the summary started by bills.bindAccount for this visible visit.
-    void refreshBillsSummary().catch(() => { /* summary recovery owns the error */ });
-  }
 });
 
 const voucherReady = computed(() => !remoteApiEnabled || voucher.remoteStatus === "ready");

@@ -176,12 +176,12 @@ export const useNetwork = defineStore("network", () => {
     hasRemoteSnapshot.value = false;
   }
 
-  const unsubscribeCommerceRun = subscribeRuntimeRevision(() => {
-    if (!remoteApiEnabled) return;
+  const unsubscribeCommerceRun = subscribeRuntimeRevision((_scope, reason) => {
+    if (!remoteApiEnabled || reason === "authority") return;
     // The commerce runtime moved (catalogue/order revision). Re-read the
     // projection, but keep the last confirmed snapshot mounted: clearing it
     // blanked the whole influence-network page mid-refresh (BUG 63).
-
+    if (boundKey === "default" || !protectedReadReady(boundKey)) return;
     void refreshCanonicalNetwork();
   });
   onScopeDispose(unsubscribeCommerceRun);
@@ -295,7 +295,6 @@ export const useNetwork = defineStore("network", () => {
     totalMonthComputePoints.value = remoteApiEnabled ? null : sumComputePoints(next.map(m => m.monthComputePoints));
     totalLifetimeComputePoints.value = remoteApiEnabled ? null : sumComputePoints(next.map(m => m.lifetimeComputePoints));
     remoteStatus.value = remoteApiEnabled ? "idle" : "ready";
-    if (remoteApiEnabled) void refreshCanonicalNetwork();
   }
 
   function byLayer(): ByLayer {

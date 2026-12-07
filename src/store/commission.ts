@@ -232,7 +232,7 @@ export const useCommission = defineStore("commission", () => {
     binaryTransientFailure.value = false;
   }
 
-  const unsubscribeCommerceRun = subscribeRuntimeRevision((runtimeScope) => {
+  const unsubscribeCommerceRun = subscribeRuntimeRevision((runtimeScope, reason) => {
     if (!remoteApiEnabled) return;
     // A catalogue environment/RunID change invalidates every remote snapshot;
     // stale requests are also fenced by isCurrentRuntimeRevision().
@@ -254,11 +254,9 @@ export const useCommission = defineStore("commission", () => {
     eventsTotalRows.value = 0;
     if (binaryStatus.value !== "error") binaryStatus.value = Date.now() < binaryRetryAt ? "error" : "idle";
 
-    // A completed catalogue revision must also establish a new canonical
-    // snapshot for the account already bound to this store.  Otherwise the
-    // revision fence correctly drops the old in-flight responses, but the
-    // page remains indefinitely in its reset/idle state.
-    if (boundKey === "default") return;
+    // An authority reset runs during account rebind before stores rebind; only
+    // a mid-session catalog change re-reads an already-bound account here.
+    if (reason === "authority" || boundKey === "default" || !protectedReadReady(boundKey)) return;
     const scope = requestScope();
     void Promise.allSettled([
       refreshCanonicalConfig(scope),
@@ -323,8 +321,6 @@ export const useCommission = defineStore("commission", () => {
       eventsPage.value = 0;
       eventsTotalRows.value = 0;
       binaryStatus.value = "idle";
-      const scope = requestScope();
-      void Promise.allSettled([refreshCanonicalConfig(scope), refreshCanonicalBinary(scope), refreshCanonicalEvents(scope)]);
       return;
     }
     events.value = hydrate(boundKey);

@@ -32,7 +32,7 @@
             kind="direct"
             :show-contribution="!remoteApiEnabled"
           >
-            <template #root><view class="tree-self-root" role="link" tabindex="0" :aria-label="t.network.pageTitle" @click="navTo('/pages/team/network')" @keydown.enter.prevent="navTo('/pages/team/network')"><TeamRankEmblem v-if="!visibility.hidden" :rank="vrank.myRank" :size="40" /><view class="tree-self-root__copy"><text class="tree-self-root__name">{{ t.network.diagramYou }}</text><text class="tree-self-root__meta">{{ t.tree.directTitle }} {{ visibility.mask(directSubtitle) }}</text></view><svg class="tree-self-root__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></view></template>
+            <template #root><view class="tree-self-root" role="link" tabindex="0" :aria-label="t.network.pageTitle" @click="navTo('/pages/team/network')" @keydown.enter.prevent="navTo('/pages/team/network')"><TeamRankEmblem v-if="!visibility.hidden" :rank="remoteApiEnabled && !vrank.remoteReady ? null : vrank.myRank" :size="40" /><view class="tree-self-root__copy"><text class="tree-self-root__name">{{ t.network.diagramYou }}</text><text class="tree-self-root__meta">{{ t.tree.directTitle }} {{ visibility.mask(directSubtitle) }}</text></view><svg class="tree-self-root__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></view></template>
           </TeamRosterSection>
 
           <!-- Extended section -->
@@ -60,6 +60,7 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { useDataVisibility } from "@/store/data-visibility";
 import { navTo } from "@/lib/route";
 import { formatAmount } from "@/lib/amount-display";
@@ -89,8 +90,11 @@ watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl] as const, (
 const locale = useLocaleStore();
 const network = useNetwork();
 const vrank = useVRank();
-onMounted(() => { if (remoteApiEnabled) void network.ensureCanonicalNetwork(); });
-onShow(() => { if (remoteApiEnabled) void network.ensureCanonicalNetwork(); });
+useBoundAccountRead({
+  enabled: () => remoteApiEnabled,
+  perVisit: true,
+  read: () => Promise.allSettled([network.ensureCanonicalNetwork(), vrank.ensureCanonicalVRank()]),
+});
 
 const networkReadable = computed(() => !remoteApiEnabled || (auth.isAuthenticated && !environmentInvalidated.value && (network.remoteStatus === 'ready'
   || (network.remoteStatus === 'loading' && network.hasRemoteSnapshot))));
@@ -133,6 +137,13 @@ const errorStateStyle: CSSProperties = { padding: "12px 0", borderBottom: "1px s
 const readStateStyle: CSSProperties = { minHeight: "88px", display: "grid", placeItems: "center", color: "var(--v5-ink-3)", fontSize: "13px" };
 const metricLabelStyle: CSSProperties = { fontSize: "var(--ui-type-list-subtitle)", color: "var(--v5-ink-3)", lineHeight: "var(--ui-type-list-subtitle-lh)" };
 useAutoRecovery({ failed: () => remoteApiEnabled && network.remoteStatus === "error", retry: () => network.refreshCanonicalNetwork(), retryNotBefore: network.retryNotBefore });
+useAutoRecovery({
+  failed: () => remoteApiEnabled && !!vrank.remoteError && !vrank.readDenial,
+  denied: () => remoteApiEnabled && !!vrank.readDenial,
+  retry: () => vrank.refreshCanonicalVRank(),
+  retryOnPullOrReconnect: vrank.recoverDeniedRead,
+  retryNotBefore: vrank.retryNotBefore,
+});
 </script>
 
 <style scoped>

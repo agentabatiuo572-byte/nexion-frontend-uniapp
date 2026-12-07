@@ -205,12 +205,17 @@ import { useLocaleStore } from "@/store/locale";
 import { current, noticeKey, updateRoute, words } from "@/services/native-update";
 // #endif
 import { useNotifications } from "@/store/notifications";
+import { useConversations } from "@/store/conversations";
 import { useMessageDrawer } from "@/store/message-drawer";
 import { formatUnreadBadge } from "@/lib/unread-badge";
 import { useRefresh } from "@/store/refresh";
 import { DIALOG_SCROLL_LOCK } from "@/composables/use-dialog-a11y";
 import { useVisibleModalHost } from "@/composables/use-visible-modal";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
+import { remoteApiEnabled } from "@/api/runtime";
+import { runPassiveTabRead } from "@/lib/passive-tab-read";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
 import { usePageHeader } from "@/store/page-header";
 import { useFreeTrial } from "@/store/free-trial";
@@ -280,6 +285,7 @@ const t = useT();
 // The App build has no document in the logic layer; the shell root carries the language for :lang() rules.
 const contentLang = computed(() => useLocaleStore().code);
 const notifications = useNotifications();
+const conversations = useConversations();
 const messageDrawer = useMessageDrawer();
 const refresh = useRefresh();
 const trialClaimSheet = useTrialClaimSheet();
@@ -672,6 +678,45 @@ import LiquidGlass from "@/components/liquid-glass.vue";
 import GlassSegments from "@/components/glass-segments.vue";
 
 const chassisHostId = `nx-chassis-host-${getCurrentInstance()!.uid}`;
+const shellVisible = computed(() => pageVisible.value && props.hostVisible && showBusinessOverlays.value);
+const shellActive = () => shellVisible.value && foregroundReadAllowed();
+useBoundAccountRead({
+  visible: shellVisible,
+  sharedKey: "shell-unread-summary",
+  read: () => Promise.allSettled([
+    runPassiveTabRead(
+      "notifications",
+      () => notifications.refreshRemote(undefined, shellActive),
+      undefined,
+      () => notifications.hasRemoteSnapshot && !notifications.loading && !notifications.readError,
+    ),
+    conversations.readReady()
+      ? runPassiveTabRead(
+          "conversations",
+          () => conversations.refresh(shellActive),
+          { owner: conversations.scopeInvalidated },
+          () => conversations.inboxRead && !conversations.loading && !conversations.error,
+        )
+      : undefined,
+  ]),
+});
+const currentRoutePath = computed(() => route.value.split("?")[0]);
+const shellNotificationsRecoveryHost = computed(() => shellVisible.value && currentRoutePath.value !== "pages/me/notifications");
+const shellConversationsRecoveryHost = computed(() => shellVisible.value
+  && currentRoutePath.value !== "pages/me/notifications"
+  && currentRoutePath.value !== "pages/support/messages");
+useAutoRecovery({
+  active: () => shellNotificationsRecoveryHost.value && remoteApiEnabled && protectedReadReady(),
+  failed: () => notifications.readRetryable && !notifications.loading,
+  retry: () => notifications.refreshRemote(undefined, () => shellNotificationsRecoveryHost.value && foregroundReadAllowed()),
+  retryNotBefore: () => notifications.retryNotBefore(),
+});
+useAutoRecovery({
+  active: () => shellConversationsRecoveryHost.value && remoteApiEnabled && protectedReadReady(),
+  failed: () => conversations.inboxRetryable && !conversations.loading,
+  retry: () => conversations.refresh(() => shellConversationsRecoveryHost.value && foregroundReadAllowed()),
+  retryNotBefore: conversations.inboxRetryNotBefore,
+});
 const voucherReadHost = computed(() => pageVisible.value && props.hostVisible && [
   "pages/index/index", "pages/store/store", "pages/me/me", "pages/me/rewards", "pages/me/rewards-list",
 ].includes(route.value.split("?")[0]));
