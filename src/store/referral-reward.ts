@@ -118,7 +118,6 @@ export const useReferralReward = defineStore("referralReward", () => {
     snapshot.value = null;
     loading.value = false;
     error.value = null;
-    void refresh();
   }
   const recoverRead = () => refresh(10, true);
   return { snapshot, referralCode, loading, error, codeReadDenied, rateLimited, transientFailure, retryNotBefore, refresh, recoverRead, ensure, invalidateReadOwner, bindAccount };

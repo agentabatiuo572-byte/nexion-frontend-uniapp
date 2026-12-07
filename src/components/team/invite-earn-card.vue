@@ -60,6 +60,7 @@ import { toast } from '@/store/ui';
 import { buildShareLink, copyText, notifyUnavailableShareLink } from '@/lib/share';
 import { apiRuntimeConfig, remoteApiEnabled } from '@/api/runtime';
 import { protectedReadReady } from "@/lib/protected-read-ready";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { productCatalogState, productCatalogDisplayProof, isProductCatalogDisplayCurrent } from '@/store/product-catalog';
 import { subscribeRuntimeRevision } from '@/api/order-api';
 const t=useT(), app=useApp(), rewards=useReferralReward(), locale=useLocaleStore();
@@ -160,12 +161,19 @@ defineExpose({ openPoster, inviteSheetOpen, shareReady });
 
 
 let visible = false;
+const cardVisible = ref(false);
 function ensureReward() {
   if (protectedReadReady(app.accountKey)) void rewards.ensure();
 }
+useBoundAccountRead({
+  visible: cardVisible,
+  scopeKey: () => locale.code,
+  perVisit: true,
+  read: () => rewards.ensure(),
+});
 // The share link needs the public share config; nothing else on the page loads it.
-onShow(()=>{visible = true; ensureReward(); void useConfig().ensureLoaded();});
-onHide(()=>{visible = false;});
+onShow(()=>{visible = true; cardVisible.value = true; void useConfig().ensureLoaded();});
+onHide(()=>{visible = false; cardVisible.value = false;});
 const stopRuntimeRefresh=subscribeRuntimeRevision(scope=>{
   if(!isProductCatalogDisplayCurrent(scope)){rewardPresentation.value=null;rewardRead.value=null;}
   if(remoteApiEnabled && visible)ensureReward();

@@ -61,10 +61,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, inject, nextTick, ref, watch, onMounted, onUnmounted } from "vue";
+import { computed, getCurrentInstance, inject, nextTick, ref, watch, onBeforeUnmount, onMounted, onUnmounted } from "vue";
+import { TAB_LIFECYCLE, onHide, onShow, onUnload } from "@/composables/use-tab-page-lifecycle";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { PENDING_BAR_INSET_KEY, REMINDER_BAR_INSET_KEY, SUB_PAGE_HEADER_HEIGHT_KEY } from "@/store/pending-checkout-core";
 import { PULL_HEADER_HOLD_KEY } from "@/store/refresh";
 import { useMessageDrawer } from "@/store/message-drawer";
+import { useNotifications } from "@/store/notifications";
+import { useConversations } from "@/store/conversations";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
+import { runPassiveTabRead } from "@/lib/passive-tab-read";
 import { useT } from "@/i18n/use-t";
 import { resolveHeaderTitleText, routeFromH5Hash } from "@/lib/header-title";
 import { navBack } from "@/lib/route";
@@ -85,8 +91,40 @@ const baseMarginBottom = ref<number | null>(null);
 const reminderGap = computed(() => (reminderBarInset.value > 0 && baseMarginBottom.value !== null ? baseMarginBottom.value + reminderBarInset.value : null));
 
 const drawer = useMessageDrawer();
+const notifications = useNotifications();
+const conversations = useConversations();
 const t = useT();
 const unread = computed(() => drawer.actionableUnread);
+const showsBell = computed(() => !props.plain && !props.design && !(props.actionLabel && props.action));
+const headerVisible = ref(false);
+const hasTabLifecycle = !!inject(TAB_LIFECYCLE, null);
+onShow(() => { headerVisible.value = true; });
+if (!hasTabLifecycle) onMounted(() => { headerVisible.value = true; });
+onHide(() => { headerVisible.value = false; });
+onUnload(() => { headerVisible.value = false; });
+onBeforeUnmount(() => { headerVisible.value = false; });
+const bellReadVisible = computed(() => headerVisible.value && showsBell.value);
+const bellActive = () => bellReadVisible.value && foregroundReadAllowed();
+useBoundAccountRead({
+  visible: bellReadVisible,
+  sharedKey: "shell-unread-summary",
+  read: () => Promise.allSettled([
+    runPassiveTabRead(
+      "notifications",
+      () => notifications.refreshRemote(undefined, bellActive),
+      undefined,
+      () => notifications.hasRemoteSnapshot && !notifications.loading && !notifications.readError,
+    ),
+    conversations.readReady()
+      ? runPassiveTabRead(
+          "conversations",
+          () => conversations.refresh(bellActive),
+          { owner: conversations.scopeInvalidated },
+          () => conversations.inboxRead && !conversations.loading && !conversations.error,
+        )
+      : undefined,
+  ]),
+});
 const rowH = computed(() => 56);
 // Pull-to-refresh moves the content; the row cancels that move so it stays pinned under the
 // status bar, and the chassis opens the gap below the row and its bottom margin. Both are

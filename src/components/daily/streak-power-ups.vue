@@ -64,7 +64,8 @@
 <script setup lang="ts">
 import { isStakingVisibilityRoute, navTo } from "@/lib/route";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
-import { computed, ref, type CSSProperties } from "vue";
+import { computed, ref, watch, type CSSProperties } from "vue";
+import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { useNexFaucet } from "@/store/nex-faucet";
@@ -80,6 +81,7 @@ import { genesisBlockIsKnownUnavailable } from "@/store/genesis-config";
 
 interface PowerUp {
   id: StreakPowerUpId;
+  remoteId?: number;
   threshold: number;
   code: string;
   effectType: string;
@@ -102,6 +104,9 @@ const faucet = useNexFaucet();
 const config = useConfig();
 const powerUp = useDailyPowerUp();
 const claimBusy = ref(false);
+watch(() => faucet.remotePowerUps, (rows) => {
+  if (remoteApiEnabled && rows.length) powerUp.reconcileRemotePowerUps(rows);
+}, { immediate: true });
 // The page supplies scoped display availability; it never authorizes a claim.
 const factsVisible = computed(() => props.factsVisible ?? (!remoteApiEnabled || faucet.remoteReadState === 'ready'));
 
@@ -117,6 +122,7 @@ const localPowerUps = computed<PowerUp[]>(() => [
 const powerUps = computed<PowerUp[]>(() => (remoteApiEnabled
   ? (factsVisible.value ? faucet.remotePowerUps : []).map((item) => ({
       id: item.powerUpCode.toLowerCase() as StreakPowerUpId,
+      remoteId: item.powerUpId,
       threshold: item.unlockStreakDays,
       code: item.powerUpCode, effectType: item.effectType, href: item.targetPath,
       labelText: powerUpNameText(item.powerUpCode, item.effectType, item.name, w.value), descText: powerUpEffectText(item.effectType, item.effectValue, locale.code),
@@ -205,19 +211,37 @@ async function handleClaim(p: PowerUp) {
   if (!isBusinessReady(p) || claimBusy.value || isClaimed(p.id)) return;
   if (remoteApiEnabled) {
     claimBusy.value = true;
+    const accountScope = captureAccountScope();
     try {
-    if (await powerUp.claimRemote(p.id)) {
-      // This component renders the faucet snapshot, so refresh that read model too.
-      await faucet.refreshRemote();
-      if (!isClaimed(p.id)) return;
-      toast.success(fmt(w.value.toastTitle, { name: powerUps.value.find((current) => current.id === p.id)?.labelText ?? p.labelText }), p.descText || w.value.toastBody);
-      // Remote targetPath is the server canonical href. Navigate only after
-      // activation is confirmed; a failed claim remains retryable in the store.
-      const target = canonicalPowerUpTarget(p.href);
-      if (target) navTo(target);
-    } else {
-      toast.error(t.value.authOtp.errorServiceUnavailable);
-    }
+      const result = await powerUp.claimRemote(p.id, p.remoteId);
+      if (!isCurrentAccountScope(accountScope)) return;
+      if (result.outcome === "activated") {
+        // Apply the authoritative activation receipt immediately so a transient
+        // points/state failure never reverts the UI back to "Activate".
+        faucet.applyActivatedPowerUp(result.powerUpId, result.powerUpCode);
+        await faucet.refreshRemote();
+        if (!isCurrentAccountScope(accountScope)) return;
+        toast.success(fmt(w.value.toastTitle, { name: powerUps.value.find((current) => current.id === p.id)?.labelText ?? p.labelText }), p.descText || w.value.toastBody);
+        // Remote targetPath is the server canonical href. Navigate only after
+        // activation is confirmed; a failed claim remains retryable in the store.
+        const target = canonicalPowerUpTarget(p.href);
+        if (target) navTo(target);
+      } else if (result.outcome === "unknown") {
+        // Receipt itself is unknown: keep the original idempotency key and
+        // pending-verification state, then read back faucet to reconcile (or
+        // let the daily page's read auto-recovery reconcile if readback fails).
+        const refreshed = await faucet.refreshRemote();
+        if (!isCurrentAccountScope(accountScope)) return;
+        if (refreshed && isClaimed(p.id)) {
+          toast.success(fmt(w.value.toastTitle, { name: powerUps.value.find((current) => current.id === p.id)?.labelText ?? p.labelText }), p.descText || w.value.toastBody);
+          const target = canonicalPowerUpTarget(p.href);
+          if (target) navTo(target);
+        } else {
+          toast.error(t.value.authOtp.errorServiceUnavailable);
+        }
+      } else {
+        toast.error(t.value.authOtp.errorServiceUnavailable);
+      }
     } finally { claimBusy.value = false; }
     return;
   }

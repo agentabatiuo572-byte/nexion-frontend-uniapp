@@ -53,7 +53,7 @@
 
 <script setup lang="ts">
 import NxButton from "@/components/ui/nx-button.vue";
-import { computed, onUnmounted, watch, type CSSProperties } from "vue";
+import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -61,6 +61,7 @@ import ToggleRow from "@/components/me/preference-toggle-row.vue";
 import { useT } from "@/i18n/use-t";
 import { remoteApiEnabled } from "@/api/runtime";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
@@ -87,21 +88,26 @@ function refreshPreferencesOnEvent() {
   if (remoteApiEnabled && !prefs.readRetryable && foregroundReadAllowed()) return prefs.refreshRemote(true);
 }
 let pageVisit = 0;
-let pageVisible = false;
+const pageVisible = ref(false);
 let releaseActiveRefresh = () => {};
+useBoundAccountRead({
+  visible: pageVisible,
+  enabled: () => remoteApiEnabled,
+  perVisit: true,
+  read: () => refreshPreferencesOnEvent(),
+});
 onShow(() => {
-  pageVisible = true;
+  pageVisible.value = true;
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(async () => {
     if (await refreshPreferencesOnEvent() === false) throw new Error("NOTIFICATION_PREFERENCES_READ_UNAVAILABLE");
   }, "pages/me/preferences");
-  void refreshPreferencesOnEvent();
 });
 watch(foregroundReadAllowed, allowed => {
-  if (allowed && pageVisible) void refreshPreferencesOnEvent();
+  if (allowed && pageVisible.value) void refreshPreferencesOnEvent();
 });
 function leavePreferences() {
-  pageVisible = false;
+  pageVisible.value = false;
   pageVisit++;
   releaseActiveRefresh();
 }
@@ -109,11 +115,11 @@ onHide(leavePreferences);
 onUnmounted(leavePreferences);
 
 async function saveNotificationPreference(kind: NotifKind) {
-  if (!pageVisible || !prefs.canWrite) return;
+  if (!pageVisible.value || !prefs.canWrite) return;
   const visit = pageVisit;
   const account = remoteAccountScope.snapshot();
   const result = await prefs.toggleNotifKind(kind);
-  if (result === "failed" && pageVisible && visit === pageVisit && remoteAccountScope.isCurrent(account)) {
+  if (result === "failed" && pageVisible.value && visit === pageVisit && remoteAccountScope.isCurrent(account)) {
     toast.error(t.value.preferences.updateFailed);
   }
 }

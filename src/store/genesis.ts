@@ -792,7 +792,6 @@ export const useGenesis = defineStore("genesis", () => {
         marketCommands.value = {};
       }
       clearRemoteFacts();
-      void ensureSummary();
       return;
     }
     const g = hydrateGlobal();

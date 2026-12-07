@@ -13,6 +13,7 @@ import { useNetwork } from "@/store/network";
 import { useVRank } from "@/store/v-rank";
 import { useReferralReward } from "@/store/referral-reward";
 import { useProfile } from "@/store/profile";
+import { useNotifications } from "@/store/notifications";
 import { ensureEarningsReleaseStatus } from "@/store/earning-release";
 import { useMarket } from "@/store/market";
 import { appReadForeground, appReadOnline, documentReadVisible, foregroundReadAllowed } from "./foreground-read";
@@ -87,7 +88,19 @@ export function useTabFirstLoad(homeVisible: Ref<boolean>, settleHome: (current:
           ] : [
             () => useCommission().ensureCanonicalEvents(), () => useNetwork().ensureCanonicalNetwork(),
             () => useVRank().ensureCanonicalVRank(), () => useReferralReward().ensure(),
-            () => useProfile().ensureAvatar(), () => ensureEarningsReleaseStatus(),
+            () => useProfile().ensureAvatar(),
+            () => {
+              const notifications = useNotifications();
+              return notifications.hasRemoteSnapshot
+                ? Promise.resolve()
+                : runPassiveTabRead(
+                    "notifications",
+                    () => notifications.refreshRemote(),
+                    undefined,
+                    () => notifications.hasRemoteSnapshot && !notifications.loading && !notifications.readError,
+                  );
+            },
+            () => ensureEarningsReleaseStatus(),
             () => runPassiveTabRead("market", () => useMarket().syncRemote()),
           ];
           await Promise.allSettled(reads.map(read => current() ? read() : Promise.resolve()));

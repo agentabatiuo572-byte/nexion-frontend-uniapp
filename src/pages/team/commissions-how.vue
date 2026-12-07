@@ -116,10 +116,11 @@ import { useT } from "@/i18n/use-t";
 import { useApp } from '@/store/app';
 import { useAuth } from '@/store/auth';
 import { captureAccountScope, isCurrentAccountScope } from '@/lib/account-scope';
+import { useBoundAccountRead } from '@/composables/use-bound-account-read';
 import { isTransientReadFailure } from "@/lib/remote-read-failure";
 import { useLocaleStore } from "@/store/locale";
 import { networkReauditCopy } from "@/i18n/network-reaudit";
-import { apiClient, apiRuntimeConfig, expectedApiEnvironment, howContentApi, vRankApi } from "@/api/runtime";
+import { apiClient, apiRuntimeConfig, expectedApiEnvironment, howContentApi, remoteApiEnabled, vRankApi } from "@/api/runtime";
 import { createCommissionGuideApi } from "@/api/commission-guide-api";
 import { createDirectReferralApi } from "@/api/direct-referral-api";
 import { buildCommissionsHowContent, createCommissionsHowResource, type CommissionsHowState } from "@/lib/commissions-how-content";
@@ -211,6 +212,11 @@ const footer = computed(() => s("footer"));
 const channels = computed(() => channelIds.flatMap(id => s(id) ?? []));
 const faqs = computed(() => faqIds.flatMap(id => s(id) ?? []));
 const vrank = useVRank();
+useBoundAccountRead({
+  enabled: () => environmentCurrent() && auth.isAuthenticated,
+  perVisit: true,
+  read: () => vrank.ensureCanonicalVRank(),
+});
 const visibility = useDataVisibility();
 const policy = computed(() => state.value.snapshot?.directPolicy ?? null);
 const rankBasedPurchase = computed(() => policy.value?.sevenLayerReference?.purchaseBaseRateSource === "BENEFICIARY_RANK");
@@ -328,6 +334,14 @@ useAutoRecovery({ failed: () => {
   const { loading, error, snapshot } = state.value;
   return !loading && (error || rereadFailed.value || !!snapshot?.sectionsFailed);
 }, retry: reload });
+useAutoRecovery({
+  active: () => environmentCurrent() && auth.isAuthenticated,
+  failed: () => remoteApiEnabled && !!vrank.remoteError && !vrank.readDenial,
+  denied: () => remoteApiEnabled && !!vrank.readDenial,
+  retry: () => vrank.refreshCanonicalVRank(),
+  retryOnPullOrReconnect: vrank.recoverDeniedRead,
+  retryNotBefore: vrank.retryNotBefore,
+});
 </script>
 <style scoped>
 .commission-guide-state { margin: 16px 16px 0; padding: 18px 0; border-block: 1px solid var(--v5-border); color: var(--v5-ink-2); font: var(--ui-type-guide-body-weight) var(--ui-type-guide-body)/var(--ui-type-guide-body-lh) var(--font-v5); }

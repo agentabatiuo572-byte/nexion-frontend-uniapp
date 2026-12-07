@@ -307,29 +307,42 @@ const stickyPageVisible = ref(true);
 let detailPageVisible = false;
 let detailObservationEpoch = 0;
 let detailFactsEpoch = 0;
+let detailFactsInFlight: { epoch: number; account: ReturnType<typeof captureAccountScope>; promise: Promise<void> } | null = null;
 
 function invalidateDetailFacts(): void {
   detailFactsEpoch += 1;
+  detailFactsInFlight = null;
 }
 
-async function refreshDetailFacts(): Promise<void> {
+async function refreshDetailFacts(force = true): Promise<void> {
   if(publicOnly.value)return;
-  const readEpoch = ++detailFactsEpoch;
   const accountScope = captureAccountScope();
-  // A forced catalog result advances the commerce runtime on both success and
-  // failure. Trust must begin after that boundary or its valid public response
-  // is discarded by the Trust generation fence.
-  await refreshProductCatalog(true);
-  await nextTick();
-  if (readEpoch !== detailFactsEpoch || !isCurrentAccountScope(accountScope)) return;
-  await Promise.all([
-    remoteApiEnabled ? app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }) : Promise.resolve(true),
-    earnConfig.refresh(),
-    refreshServerProductPhase(true),
-    remoteApiEnabled ? refreshTrust(true) : Promise.resolve(true),
-  ]);
-  if (readEpoch !== detailFactsEpoch || !isCurrentAccountScope(accountScope)) return;
-  void observeCanonicalProductDetail();
+  if (!force && detailFactsInFlight
+      && detailFactsInFlight.epoch === detailFactsEpoch
+      && isCurrentAccountScope(detailFactsInFlight.account)) {
+    return detailFactsInFlight.promise;
+  }
+  const readEpoch = ++detailFactsEpoch;
+  const promise = (async () => {
+    // A forced catalog result advances the commerce runtime on both success and
+    // failure. Trust must begin after that boundary or its valid public response
+    // is discarded by the Trust generation fence.
+    await refreshProductCatalog(true);
+    await nextTick();
+    if (readEpoch !== detailFactsEpoch || !isCurrentAccountScope(accountScope)) return;
+    await Promise.all([
+      remoteApiEnabled ? app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }) : Promise.resolve(true),
+      earnConfig.refresh(),
+      refreshServerProductPhase(true),
+      remoteApiEnabled ? refreshTrust(true) : Promise.resolve(true),
+    ]);
+    if (readEpoch !== detailFactsEpoch || !isCurrentAccountScope(accountScope)) return;
+    void observeCanonicalProductDetail();
+  })().finally(() => {
+    if (detailFactsInFlight?.promise === promise) detailFactsInFlight = null;
+  });
+  detailFactsInFlight = { epoch: readEpoch, account: accountScope, promise };
+  return promise;
 }
 
 onLoad(async (options) => {
@@ -344,7 +357,7 @@ onLoad(async (options) => {
 
 onShow(() => {
   detailPageVisible = true;
-  void refreshDetailFacts();
+  void refreshDetailFacts(false);
 });
 
 watch([() => app.accountKey, () => app.accountBindingEpoch], () => {
