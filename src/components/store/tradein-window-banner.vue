@@ -16,7 +16,7 @@
       <text class="block relative mt-2" style="font-size: 20px; font-weight: 600; color: var(--v5-ink); line-height: 1.2">{{ title }}</text>
       <text class="block relative mt-1.5" style="font-size: 12px; color: var(--v5-ink-3); line-height: 1.4">{{ body }}</text>
 
-      <view class="relative mt-3 flex items-center justify-end">
+      <view v-if="outcome !== 'unavailable'" class="relative mt-3 flex items-center justify-end">
         <view class="inline-flex items-center gap-1.5" :style="ctaStyle">
           <text>{{ w.cta }}</text>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg>
@@ -41,6 +41,12 @@ import { isProductAvailable } from "@/store/product-availability";
 import { navTo } from "@/lib/route";
 import { deviceE3Api, remoteApiEnabled } from "@/api/runtime";
 import { isRobotOperationForbidden } from "@/api/errors";
+import { usePageVisible } from "@/composables/use-loops-in-view";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { protectedReadReady } from "@/lib/protected-read-ready";
+import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
+import { isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { productCatalogState } from "@/store/product-catalog";
 
 const t = useT();
@@ -52,21 +58,43 @@ const monthsSinceJoin = computed(() => getMonthsSince(app.user.joinedAt));
 type BannerQuote = { name: string; credit: number; target: string; net: number };
 const remoteBest = ref<BannerQuote | null>(null);
 
-async function refreshRemoteBest(): Promise<void> {
-  if (!remoteApiEnabled || app.deviceControlRestricted || app.deviceControlPreflightDenied || productCatalogState.status !== "ready") return;
+const visible = usePageVisible();
+const outcome = ref<"idle" | "ready" | "retryable" | "unavailable">("idle");
+const retryAt = ref(0);
+const targets = computed(() => {
+  void productCatalogState.revision;
+  return productCatalogState.status === "ready"
+    ? PRODUCTS.filter(item => item.productType === "DEVICE" && isProductAvailable(item, phase.value))
+    : [];
+});
+const scope = computed(() => remoteApiEnabled && visible.value && foregroundReadAllowed()
+  && protectedReadReady(app.accountKey) && !app.deviceControlRestricted && !app.deviceControlPreflightDenied
+  && targets.value.length ? JSON.stringify([app.accountKey, app.accountBindingEpoch, productCatalogState.revision, targets.value.map(p => p.id)]) : "");
+let generation = 0;
+let pending: Promise<void> | null = null;
+function refreshRemoteBest(): Promise<void> {
+  if (!scope.value || Date.now() < retryAt.value) return Promise.resolve();
+  if (pending) return pending;
+  const ticket = ++generation;
+  const current = () => ticket === generation && !!scope.value;
+  const read = scan(current).finally(() => { if (pending === read) pending = null; });
+  pending = read;
+  return read;
+}
+
+async function scan(current: () => boolean) {
   const accountKey = app.accountKey;
   const accountEpoch = app.accountBindingEpoch;
-  remoteBest.value = null;
   try {
     const candidates: BannerQuote[] = [];
-    for (const product of PRODUCTS.filter(item => item.productType === "DEVICE" && isProductAvailable(item, phase.value))) {
-      if (app.deviceControlRestricted || app.deviceControlPreflightDenied) return;
+    for (const product of targets.value) {
+      if (!current()) return;
       const eligibility = await deviceE3Api.eligibility(product.id);
-      if (accountKey !== app.accountKey || accountEpoch !== app.accountBindingEpoch) return;
+      if (!current()) return;
       const source = eligibility.sources.find((item) => item.eligible);
       if (!eligibility.eligible || !source) continue;
       const quote = await deviceE3Api.quote(source.sourceDeviceId, product.id);
-      if (accountKey !== app.accountKey || accountEpoch !== app.accountBindingEpoch) return;
+      if (!current()) return;
       candidates.push({
         name: source.sourceProductName ?? "—",
         credit: quote.discountUsdt,
@@ -74,27 +102,44 @@ async function refreshRemoteBest(): Promise<void> {
         net: quote.payableUsdt,
       });
     }
-    if (accountKey === app.accountKey && accountEpoch === app.accountBindingEpoch) {
+    if (current()) {
+      outcome.value = "ready";
       remoteBest.value = candidates.reduce<BannerQuote | null>(
         (best, candidate) => !best || candidate.credit > best.credit ? candidate : best,
         null,
       );
     }
   } catch (error) {
+    if (!current()) return;
     if (isRobotOperationForbidden(error)) {
       app.markDeviceControlPreflightDenied(accountKey, accountEpoch);
     }
-    if (accountKey === app.accountKey && accountEpoch === app.accountBindingEpoch) remoteBest.value = null;
+    outcome.value = isTransientReadFailure(error) ? "retryable" : "unavailable";
+    retryAt.value = readRateLimitDeadline(error);
+    if (outcome.value !== "retryable") remoteBest.value = null;
   }
 }
 
-watch([() => app.accountKey, () => app.accountBindingEpoch, () => app.deviceControlRestricted, () => app.deviceControlPreflightDenied, () => productCatalogState.revision], () => {
-  if (app.deviceControlRestricted || app.deviceControlPreflightDenied) {
-    remoteBest.value = null;
-    return;
-  }
-  void refreshRemoteBest();
+watch(() => [app.accountKey, app.accountBindingEpoch], () => {
+  remoteBest.value = null;
+  outcome.value = "idle";
+  retryAt.value = 0;
+}, { flush: "sync" });
+watch(scope, key => {
+  generation++;
+  pending = null;
+  if (key && outcome.value !== "retryable") void refreshRemoteBest();
 }, { immediate: true });
+useAutoRecovery({
+  active: () => !!scope.value,
+  failed: () => outcome.value === "retryable",
+  pullManagedByPage: true,
+  retry: refreshRemoteBest,
+  retryNotBefore: () => retryAt.value,
+  repeatMs: 30_000,
+  repeatWhile: () => !hasVisiblePullRefresh(),
+});
+defineExpose({ refresh: refreshRemoteBest });
 
 // 最优可置换设备:抵扣额最高者;目标取其最低升级价 SKU(最易达成的下一档)。
 const mockBest = computed<BannerQuote | null>(() => {
@@ -132,12 +177,12 @@ const mockBest = computed<BannerQuote | null>(() => {
 const best = computed(() => remoteApiEnabled ? remoteBest.value : mockBest.value);
 
 const title = computed(() =>
-  best.value
+  outcome.value === "unavailable" ? t.value.rewards.readDenied : best.value
     ? fmt(w.value.title, { name: best.value.name, credit: formatAmount(best.value.credit) })
     : w.value.emptyTitle,
 );
 const body = computed(() =>
-  best.value
+  outcome.value === "unavailable" ? "" : best.value
     ? fmt(w.value.body, { target: best.value.target, net: formatAmount(best.value.net) })
     : w.value.emptyBody,
 );
@@ -166,7 +211,7 @@ const ctaStyle: CSSProperties = {
 };
 
 function go() {
-  navTo("/me/devices");
+  if (outcome.value !== "unavailable") navTo("/me/devices");
 }
 
 

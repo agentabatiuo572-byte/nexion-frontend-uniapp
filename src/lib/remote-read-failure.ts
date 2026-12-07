@@ -7,6 +7,11 @@ export function isReadAuthorizationDenial(cause: unknown): boolean {
   return cause.status === 401 || cause.status === 403 || cause.code === 401 || cause.code === 403;
 }
 
+/** A definite negative response to a read, including a rejected business envelope. */
+export function isReadRefusal(cause: unknown): boolean {
+  return isReadAuthorizationDenial(cause) || (cause instanceof ApiError && cause.kind === "business");
+}
+
 export function isHttpReadRateLimit(cause: unknown): cause is ApiError {
   return cause instanceof ApiError && cause.kind === "http" && !isReadAuthorizationDenial(cause)
     && (cause.status === 429 || (cause.status === undefined && cause.code === 429));

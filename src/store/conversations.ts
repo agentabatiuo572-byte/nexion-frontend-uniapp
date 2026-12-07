@@ -10,7 +10,7 @@ import { conversationPeerKey, groupConversationThreads, type ConversationThread 
 import type { ConversationUserClear } from '@/api/conversation-management';
 import { remoteApiEnabled } from "@/api/runtime";
 import { ApiError, asApiError } from "@/api/errors";
-import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isReadRefusal, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
 import { awaitMessageOutcome, isConversationDeliveryAmbiguous, isConversationPeerChanged, isConversationUserClearRejected, MESSAGE_ACK_TIMEOUT_MS, MESSAGE_READBACK_TIMEOUT_MS, SupportReplyRejected } from '@/lib/conversation-delivery-policy';
 import { isSupportAttachmentNotReady, type ConversationDismissal, type CurrentAdvisor, type SupportCommandResult } from "@/api/support-api";
@@ -19,7 +19,7 @@ import { opaqueSupportIntentSlot } from "@/lib/support-intent-slot";
 import { restoreSupportPending, persistSupportPending, clearSupportPending, retireSupportPending } from "@/lib/support-pending-storage";
 import { maintainRemoteSession } from "@/auth/remote-session-maintenance";
 import { useConfig } from "@/store/config";
-import { passiveTabReadScope } from "@/lib/passive-tab-read";
+import { passiveTabReadScope, runPassiveTabRead } from "@/lib/passive-tab-read";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import {
@@ -531,6 +531,7 @@ export const useConversations = defineStore("conversations", () => {
     return { status: 'sent', key };
   }
   let realtime: ConversationRealtime | null = null;
+  const realtimeBackoff = { attempts: 0, nextConnectAt: 0 };
   let watchedId: string | null = null;
   let typingExpiry: ReturnType<typeof setTimeout> | undefined;
   async function readWatchedDetail(id: string | null, active: () => boolean): Promise<void> {
@@ -548,12 +549,21 @@ export const useConversations = defineStore("conversations", () => {
     instance = new ConversationRealtime({
       url: `${apiRuntimeConfig.baseUrl.replace(/^http/, "ws").replace(/\/$/, "")}/ws/conversations`,
       ticket: signal => apiClient.request({ method: "POST", path: "/api/app/support/realtime-ticket", signal }), socket: createUniRealtimeSocket,
-      reconcile: async signal => {
+      backoff: realtimeBackoff,
+      reconcile: async (signal, reason) => {
         const active = () => current() && !signal.aborted;
-        if (active()) void useStrongReminder().refresh();
+        const reminders = useStrongReminder();
+        if (active()) void (reason === "ready" ? reminders.reconcileReady() : reminders.refresh(reason === "event"));
         // A queued reconciliation also yields if the preceding inbox read enters recovery.
         const canRefreshInbox = () => active() && !inboxRetryable.value;
-        if (canRefreshInbox()) await refresh(canRefreshInbox, true);
+        if (canRefreshInbox()) {
+          const read = () => refresh(canRefreshInbox, reason === "event", true).catch(cause => {
+            if (!isReadRefusal(cause)) throw cause;
+          });
+          if (reason === "ready") await runPassiveTabRead("conversations", read, { owner: scopeInvalidated.value },
+            () => inboxRead.value && !loading.value && !error.value);
+          else await read();
+        }
         await readWatchedDetail(watchedId, active);
       },
       state: (ready, _terminal, unavailable) => { if (current()) { realtimeReady.value = ready; realtimeFallback.value = unavailable; } },
@@ -562,7 +572,7 @@ export const useConversations = defineStore("conversations", () => {
       configInvalidated: () => { if (current()) useConfig().invalidate(); },
       scopeInvalidated: customerId => {
         if (!current() || accountKeyValue !== `user:${customerId}`) return;
-        void useStrongReminder().refresh();
+        void useStrongReminder().refresh(true);
         const watched = watchedId;
         // Assignment changes invalidate live presence, not the outcome of a sent command.
         // Keep the account's pending keys and payloads for authoritative readback.
@@ -578,6 +588,7 @@ export const useConversations = defineStore("conversations", () => {
     });
     realtime=instance; setAppConversationRealtime(instance); instance.watch(watchedId); instance.start();
   }
+  function resetRealtimeBackoff() { realtimeBackoff.attempts = 0; realtimeBackoff.nextConnectAt = 0; }
   function stopRealtime() { const instance=realtime; realtime=null; setAppConversationRealtime(null); clearTimeout(typingExpiry); realtimeReady.value=false; realtimeFallback.value=false; typingIds.value={}; onlineIds.value={}; instance?.stop(); }
   const unsubscribeSession = sessionVault.subscribe?.((previous, next, continuation) => {
     if (!continuation) stopRealtime();
@@ -1364,7 +1375,7 @@ export const useConversations = defineStore("conversations", () => {
   }
 
   function reset() {
-    stopRealtime();watchedId=null;
+    stopRealtime();resetRealtimeBackoff();watchedId=null;
     advisorRequestGeneration += 1;
     unreadAvailable.value = !remoteApiEnabled;
     unreadConversationIds.value = null;
@@ -1412,5 +1423,5 @@ export const useConversations = defineStore("conversations", () => {
     }).catch(() => undefined);
   }
 
-  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,advisorRetryable,advisorRetryNotBefore,readReady,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, categoryHasSnapshot, categoryDenial, categoryRetryable, categoryRetryNotBefore, totalUnread, unreadAvailable, inboxRead, inboxDenial, inboxRetryable, inboxRetryNotBefore, unreadByType, managementUnavailable, managementDenial, detailDenials, detailFailed, detailRetryNotBefore, loading, mutating, error, refresh, recheckDeniedInboxDetails, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
+  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,advisorRetryable,advisorRetryNotBefore,readReady,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,resetRealtimeBackoff,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, categoryHasSnapshot, categoryDenial, categoryRetryable, categoryRetryNotBefore, totalUnread, unreadAvailable, inboxRead, inboxDenial, inboxRetryable, inboxRetryNotBefore, unreadByType, managementUnavailable, managementDenial, detailDenials, detailFailed, detailRetryNotBefore, loading, mutating, error, refresh, recheckDeniedInboxDetails, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
 });

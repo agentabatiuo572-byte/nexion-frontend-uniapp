@@ -372,13 +372,19 @@ function current(value: unknown, mode: ApiEnvironment): CanonicalVRankState {
 }
 
 export function createVRankApi(client: ApiClient, mode: ApiEnvironment = "prod"): VRankApi {
+  let ladderInFlight: Promise<CanonicalVRankLadder> | null = null;
   return {
-    async ladder() {
-      return ladder(await client.request<unknown>({
+    ladder() {
+      if (ladderInFlight) return ladderInFlight;
+      const request = client.request<unknown>({
         method: "GET",
         path: "/api/config/v-ranks",
         authenticated: false,
-      }), mode);
+      }).then((payload) => ladder(payload, mode)).finally(() => {
+        if (ladderInFlight === request) ladderInFlight = null;
+      });
+      ladderInFlight = request;
+      return request;
     },
     async current() {
       return current(await client.request<unknown>({

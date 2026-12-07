@@ -1,6 +1,6 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import { apiClient, apiRuntimeConfig, bundleDiscountApi, remoteApiEnabled } from "@/api/runtime";
-import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isReadRefusal, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
@@ -10,6 +10,17 @@ import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import { useApp } from "@/store/app";
 import { onHide, onShow } from "@/composables/use-tab-page-lifecycle";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+
+let reading: { key: string; promise: Promise<BundleDiscountSnapshot> } | null = null;
+function readPolicy(scope: ReturnType<typeof captureAccountScope>) {
+  const key = JSON.stringify([scope, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl]);
+  if (reading?.key === key) return reading.promise;
+  const promise = bundleDiscountApi.current().finally(() => {
+    if (reading?.promise === promise) reading = null;
+  });
+  reading = { key, promise };
+  return promise;
+}
 
 export function useBundleDiscountPolicy(enabled: () => boolean = () => true) {
   const app = useApp();
@@ -26,13 +37,13 @@ export function useBundleDiscountPolicy(enabled: () => boolean = () => true) {
   });
   let pending: Promise<BundleDiscountSnapshot | null> | null = null;
 
-  function refresh({ fresh = false, recoverDenied = false } = {}): Promise<BundleDiscountSnapshot | null> {
-    if (!active.value || !foregroundReadAllowed() || (denied.value && !recoverDenied)
+  function refresh(): Promise<BundleDiscountSnapshot | null> {
+    if (!active.value || !foregroundReadAllowed()
       || Date.now() < retryNotBefore()) return Promise.resolve(null);
-    if (pending && !fresh) return pending;
+    if (pending) return pending;
     const scope = captureAccountScope();
     const current = () => pending === read && active.value && isCurrentAccountScope(scope);
-    const read = bundleDiscountApi.current().then(snapshot => {
+    const read = readPolicy(scope).then(snapshot => {
       if (!current()) return null;
       policy.value = snapshot.serverCanonical === true ? snapshot : null;
       failed.value = !policy.value;
@@ -41,7 +52,7 @@ export function useBundleDiscountPolicy(enabled: () => boolean = () => true) {
       return policy.value;
     }).catch((cause: unknown) => {
       if (!current()) return null;
-      if (isReadAuthorizationDenial(cause)) denied.value = geoPolicyErrorKind(cause) ?? "unknown";
+      denied.value = isReadRefusal(cause) ? geoPolicyErrorKind(cause) ?? "unknown" : null;
       retryable.value = !denied.value && isTransientReadFailure(cause);
       if (!retryable.value) policy.value = null;
       failed.value = true;
@@ -63,9 +74,9 @@ export function useBundleDiscountPolicy(enabled: () => boolean = () => true) {
     pending = null;
     void refresh();
   });
-  watch(active, ready => { if (ready) void refresh({ recoverDenied: true }); });
+  watch(active, ready => { if (ready) void refresh(); });
   watch(foregroundReadAllowed, allowed => {
-    if (allowed && active.value && !retryable.value) void refresh({ recoverDenied: true });
+    if (allowed && active.value && !retryable.value) void refresh();
   });
   useAutoRecovery({
     active: () => active.value,

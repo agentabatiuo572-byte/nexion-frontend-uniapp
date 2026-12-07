@@ -32,7 +32,20 @@ export const TAB_HOST: InjectionKey<boolean> = Symbol("native-tab-host");
 
 function register(kind: Kind, hook: Hook, fallback: (hook: any) => void) {
   const lifecycle = inject(TAB_LIFECYCLE, null);
-  if (!lifecycle) { fallback(hook); return; }
+  if (!lifecycle) {
+    if (kind !== "hide") { fallback(hook); return; }
+    // An H5 reLaunch/back can unload a retained page without first emitting hide.
+    let hidden = false;
+    const hide = () => {
+      if (hidden) return;
+      hidden = true;
+      hook();
+    };
+    pageShow(() => { hidden = false; });
+    pageHide(hide);
+    pageUnload(hide);
+    return;
+  }
   const instance = getCurrentInstance()!;
   let listener = lifecycle.listeners.get(instance);
   if (!listener) {

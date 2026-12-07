@@ -588,8 +588,8 @@ async function refreshRemoteMe(explicit = false) {
   await settleRemoteMeLoaders([
     ...(protectedReadReady(app.accountKey) ? [
       ["profile-avatar", () => profile.profileRetryable ? undefined
-        : explicit || profile.profileDenied ? profile.refreshRemoteProfile(true) : profile.ensureAvatar()],
-      ["home", () => app.homeTruthStatus === "error" ? undefined : app.ensureHomeTruth()],
+        : explicit || profile.profileDenied ? profile.refreshRemoteProfile() : profile.ensureAvatar()],
+      ["home", () => app.homeTruthStatus === "error" && app.homeTruthTransientFailure ? undefined : app.ensureHomeTruth()],
       ["commission", () => commission.eventsStatus === "error" ? undefined : commission.ensureCanonicalEvents()],
       ["withdrawals", () => app.remoteWithdrawalListStatus === "error" ? undefined : runPassiveTabRead('withdrawals', () => app.refreshRemoteWithdrawalList())],
       ["fleet", async () => {
@@ -672,7 +672,7 @@ watch([remoteMeActive, foregroundReadAllowed], ([active, allowed], [, wasAllowed
   } else if (remoteApiEnabled && protectedReadReady(app.accountKey)) {
     void refreshPaymentPassword(true);
     if (!securityReadRetryable.value) void refreshRemoteSecurity(true);
-    if (profile.profileDenied) void profile.refreshRemoteProfile(true).catch(() => {});
+    if (profile.profileDenied) void profile.refreshRemoteProfile().catch(() => {});
     if (!orders.remoteListDenied && !orders.remoteListFailed) void refreshRemoteOrders(true).catch(() => {});
     if (quest.readDenial) void refreshMissionDots(true, true);
     else if (!missionReadFailed.value) void refreshMissionDots();

@@ -1,6 +1,6 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { runPassiveTabRead, invalidatePassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
-import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadRefusal, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { normalizeAccountKey } from "@/store/account-cloud";
 import { defineStore } from "pinia";
@@ -187,13 +187,13 @@ export const useNetwork = defineStore("network", () => {
   onScopeDispose(unsubscribeCommerceRun);
 
   function ensureCanonicalNetwork(): Promise<boolean> {
-    if (!protectedReadReady(boundKey) || readDenial.value || Date.now() < retryAt) return Promise.resolve(false);
+    if (!protectedReadReady(boundKey) || Date.now() < retryAt) return Promise.resolve(false);
     return runPassiveTabRead("network", () => inFlight && inFlight.epoch === accountEpoch && isCurrentRuntimeRevision(inFlight.runtime)
       ? inFlight.promise : refreshCanonicalNetwork(), [accountEpoch, captureRuntimeRevision()]);
   }
 
-  function refreshCanonicalNetwork(allowDenied = false): Promise<boolean> {
-    if (!protectedReadReady(boundKey) || environmentInvalidated || (readDenial.value && !allowDenied) || Date.now() < retryAt) return Promise.resolve(false);
+  function refreshCanonicalNetwork(): Promise<boolean> {
+    if (!protectedReadReady(boundKey) || environmentInvalidated || Date.now() < retryAt) return Promise.resolve(false);
     if (inFlight && inFlight.epoch === accountEpoch && isCurrentRuntimeRevision(inFlight.runtime)) return inFlight.promise;
     invalidateBeforePassiveTabRead("network");
     const epoch = accountEpoch;
@@ -206,7 +206,7 @@ export const useNetwork = defineStore("network", () => {
     return promise;
   }
   function recoverDeniedRead(): Promise<boolean> {
-    return refreshCanonicalNetwork(true);
+    return refreshCanonicalNetwork();
   }
 
   async function readCanonicalNetwork(): Promise<boolean> {
@@ -259,7 +259,7 @@ export const useNetwork = defineStore("network", () => {
         remoteTransientFailure.value = true;
       } else {
         clearRemoteNetwork();
-        if (isReadAuthorizationDenial(cause)) readDenial.value = cause;
+        readDenial.value = isReadRefusal(cause) ? cause : undefined;
         invalidateTabSnapshots(["network"], snapshotWrite);
       }
       remoteStatus.value = "error";

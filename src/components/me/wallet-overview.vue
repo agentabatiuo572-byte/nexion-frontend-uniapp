@@ -109,7 +109,7 @@ if (props.section !== "recovery") {
   useAutoRecovery({ failed: () => remoteApiEnabled && cfg.configStatus === "failed" && !cfg.loading, retry: () => cfg.load(true), retryNotBefore: cfg.recoveryNotBefore });
   useAutoRecovery({ failed: () => fundsAuthorityUnavailable.value, retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }), retryNotBefore: app.fleetRetryNotBefore });
   useAutoRecovery({ failed: () => releaseAuthorityUnavailable.value, retry: () => refreshEarningsReleaseStatus(), retryNotBefore: earningsReleaseRetryNotBefore });
-  useAutoRecovery({ failed: () => remoteApiEnabled && app.homeTruthStatus === "error", retry: () => app.refreshHomeTruth(), retryNotBefore: app.homeTruthRetryNotBefore });
+  useAutoRecovery({ failed: () => remoteApiEnabled && app.homeTruthStatus === "error" && app.homeTruthTransientFailure, retry: () => app.refreshHomeTruth(), retryNotBefore: app.homeTruthRetryNotBefore });
   useAutoRecovery({ failed: () => remoteApiEnabled && app.remoteWithdrawalListStatus === "error", retry: () => app.refreshRemoteWithdrawalList(), retryNotBefore: app.withdrawalListRetryNotBefore });
 }
 

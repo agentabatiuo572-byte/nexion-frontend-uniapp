@@ -1,14 +1,17 @@
-import { getCurrentScope, onScopeDispose, ref } from "vue";
+import { ref, watch } from "vue";
 import { apiRuntimeConfig, trustDocumentApi } from "@/api/runtime";
 import type { TrustDocuments } from "@/api/trust-document-api";
+import { usePageVisible } from "@/composables/use-loops-in-view";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { isReadRefusal } from "@/lib/remote-read-failure";
 import { subscribeRuntimeRevision } from "@/api/order-api";
 
 // Shared by the trust centre and the white paper page; one read per runtime generation.
 const documents = ref<TrustDocuments | null>(null);
-const status = ref<"idle" | "loading" | "ready" | "error">("idle");
+const status = ref<"idle" | "loading" | "ready" | "error" | "unavailable">("idle");
 let inflight: Promise<boolean> | null = null;
 let authorityGeneration = 0;
-let activeConsumers = 0;
+const invalidated = ref(false);
 let lastOrigin = { environment: apiRuntimeConfig.environment, baseUrl: apiRuntimeConfig.baseUrl };
 
 // A new runtime generation re-reads once something has asked for the documents;
@@ -25,14 +28,16 @@ subscribeRuntimeRevision((_scope, reason) => {
   if (originChanged) {
     documents.value = null;
     status.value = "idle";
-    if (activeConsumers > 0) void refreshTrustDocuments();
+    invalidated.value = true;
     return;
   }
-  if (status.value !== "idle") void refreshTrustDocuments();
+  invalidated.value = status.value !== "idle";
 });
 
 export function refreshTrustDocuments(): Promise<boolean> {
+  if (!foregroundReadAllowed()) return Promise.resolve(false);
   if (inflight) return inflight;
+  invalidated.value = false;
   if (status.value !== "error") status.value = "loading";
   const generation = authorityGeneration;
   const operation = trustDocumentApi.current().then((next) => {
@@ -40,9 +45,12 @@ export function refreshTrustDocuments(): Promise<boolean> {
     documents.value = next;
     status.value = "ready";
     return true;
-  }).catch(() => {
+  }).catch(cause => {
     if (generation !== authorityGeneration) return false;
-    status.value = "error";
+    if (isReadRefusal(cause)) {
+      documents.value = null;
+      status.value = "unavailable";
+    } else status.value = "error";
     return false;
   });
   inflight = operation;
@@ -53,11 +61,9 @@ export function refreshTrustDocuments(): Promise<boolean> {
 }
 
 export function useTrustDocuments() {
-  if (getCurrentScope()) {
-    activeConsumers += 1;
-    onScopeDispose(() => {
-      activeConsumers = Math.max(0, activeConsumers - 1);
-    });
-  }
+  const visible = usePageVisible();
+  watch([() => visible.value && foregroundReadAllowed(), invalidated], ([shown, stale]) => {
+    if (shown && (stale || status.value === "unavailable")) void refreshTrustDocuments();
+  });
   return { documents, status, refresh: refreshTrustDocuments };
 }
