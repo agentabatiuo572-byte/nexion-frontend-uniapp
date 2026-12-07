@@ -368,7 +368,7 @@ function securityDenialLabel(lane: SecurityRead): string {
 const securityPageDenial = computed(() => securityDenialLabel("overview") || securityDenialLabel("deletion") || securityDenialLabel("phone-policy"));
 const securityReadsInFlight = new Map<SecurityRead, Promise<boolean>>();
 let securityEnvironmentInvalidated = false;
-watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => { securityEnvironmentInvalidated = true; clearSecurityAccountState(); }, { flush: 'sync' });
+watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => { securityEnvironmentInvalidated = true; clearRestrictedFeatures(); clearSecurityAccountState(); }, { flush: 'sync' });
 // Account locale hydration only affects presentation. Keep the existing reset for a deliberate language change.
 watch([() => securityLocale.code, () => securityLocale.explicitRevision], ([code, revision], [oldCode, oldRevision]) => {
   if (code === oldCode || revision === oldRevision) return;
@@ -704,6 +704,11 @@ function applyRestrictedFeatures(accountKey: string, features: readonly Security
   }
 }
 
+function clearRestrictedFeatures() {
+  restrictedFeaturesByAccount.clear();
+  resolvedRestrictedFeatures.value = null;
+}
+
 function createSecurityRead(lane: SecurityRead, read: (isCurrent: () => boolean, accountKey: string) => Promise<boolean>) {
   return (recoverDenied = false) => {
     if (!canReadRemoteSecurity() || !foregroundReadAllowed() || !isLaneAllowed(lane)
@@ -749,14 +754,10 @@ function rejectSecurityRead(lane: SecurityRead, cause: unknown) {
   securityRetryable.value[lane] = !securityDenials.value[lane] && isTransientReadFailure(cause);
 }
 
-function clearSecurityAccountState(keepPresentation = false, keepRestrictedCache = keepPresentation) {
+function clearSecurityAccountState(keepPresentation = false) {
   if (!securityPageVisible.value && securityCommandToastId) {
     ui.dismissToast(securityCommandToastId);
     securityCommandToastId = undefined;
-  }
-  if (!keepRestrictedCache) {
-    restrictedFeaturesByAccount.clear();
-    resolvedRestrictedFeatures.value = null;
   }
   if (!keepPresentation) {
     securityDenials.value = {};
@@ -982,11 +983,12 @@ onUnmounted(() => {
   stopTwoFactorTimers();
   securityPageVisible.value = false;
   releaseActiveRefresh();
-  clearSecurityAccountState(false, true);
+  clearSecurityAccountState();
 });
 const securityAccountSources = [() => app.accountKey, () => app.accountBindingEpoch, () => auth.accountId, () => auth.isAuthenticated] as const;
 watch(securityAccountSources, () => {
   readPhoneBinding();
+  clearRestrictedFeatures();
   clearSecurityAccountState();
 }, { flush: "sync" });
 // Page entry and sign-in share one trigger, after the synchronous account rebind.
