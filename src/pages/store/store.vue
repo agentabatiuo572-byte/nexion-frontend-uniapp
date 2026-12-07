@@ -16,7 +16,7 @@
           <StoreHero :multiplier="yieldAuthority.multiplier" />
           <ClusterLadder :authority="yieldAuthority" :owned="ownedHardware" :owned-series="ownedCatalogSeries" />
           <VsPhoneHero :authority="yieldAuthority" />
-          <TradeinWindowBanner v-if="!app.deviceControlRestricted" />
+          <TradeinWindowBanner ref="tradeinBanner" v-if="!app.deviceControlRestricted" />
         </template>
       </template>
 
@@ -58,7 +58,7 @@
 
       <!-- Bundle entry card (board B): after the on-sale grid and before Genesis, shown whatever the catalogue state;
            signed out and voucher arrivals do not show it (unchanged). -->
-      <BundleEntryCard v-if="!publicOnly && !voucherContext.voucherId" :tiers="bundleTiers" :products="bundleHardware" :selected="bundleSelectedProducts" />
+      <BundleEntryCard v-if="!publicOnly && !voucherContext.voucherId" :unavailable="!!bundlePolicy.denied.value" :tiers="bundleTiers" :products="bundleHardware" :selected="bundleSelectedProducts" />
 
       <template v-if="catalogHasProducts">
         <NxListGroup v-if="genesisCfg.config.showcaseEnabled || lockedProducts.length" class="store-more">
@@ -160,6 +160,7 @@ const earnConfig = useEarnConfig();
 const focusProductId = ref("");
 const focusProductName = ref("");
 const storePageVisible = ref(false);
+const tradeinBanner = ref<InstanceType<typeof TradeinWindowBanner> | null>(null);
 let storeObservationEpoch = 0;
 let storeViewReportedScope = "";
 let storeViewAttempt: { scopeKey: string; userId: number; event: ReturnType<typeof createStoreViewEvent>; tries: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
@@ -172,10 +173,10 @@ async function refreshVisibleStore() {
   if (publicOnly.value) return;
   await Promise.allSettled([
     voucher.remoteStatus === "error" && !voucher.remoteDenial ? voucher.retryRemoteRead() : voucher.revalidateRemote(),
-    genesis.ensureSummary(), genesisCfg.ensure(),
+    tradeinBanner.value?.refresh(), genesis.ensureSummary(), genesisCfg.ensure(),
     refreshServerProductPhase(true),
     revalidateProductCatalog(), phoneTierReadFailed() ? undefined : earnConfig.ensure(), app.ensureRemoteFleet(),
-    bundlePolicy.failed.value ? undefined : bundlePolicy.refresh(), trialCreditRead.refresh(),
+    bundlePolicy.retryable.value ? undefined : bundlePolicy.refresh(), trialCreditRead.refresh(),
   ]);
 }
 useBoundAccountRead({

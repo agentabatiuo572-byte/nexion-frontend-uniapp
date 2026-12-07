@@ -209,7 +209,7 @@ onShow(() => {
   releaseBundleRefresh();
   releaseBundleRefresh = registerActivePageRefresh(async () => {
     if (policyRetryable.value) return;
-    if (!await refreshBundlePolicy({ recoverDenied: true })) throw new Error("BUNDLE_POLICY_READ_UNAVAILABLE");
+    if (!await refreshBundlePolicy()) throw new Error("BUNDLE_POLICY_READ_UNAVAILABLE");
   });
   void refreshProductCatalog(true);
   void ensureServerProductPhase();
@@ -353,7 +353,7 @@ async function retryCatalog() {
   if (catalogReloading.value) return;
   catalogReloading.value = true;
   try {
-    await Promise.all([refreshProductCatalog(true), refreshServerProductPhase(true), refreshBundlePolicy({ recoverDenied: true })]);
+    await Promise.all([refreshProductCatalog(true), refreshServerProductPhase(true), refreshBundlePolicy()]);
   } finally {
     catalogReloading.value = false;
   }
@@ -707,7 +707,7 @@ async function onCheckout() {
         return;
       }
       const priorPolicy = policy.value;
-      const latestPolicy = await refreshBundlePolicy({ fresh: true });
+      const latestPolicy = await refreshBundlePolicy();
       if (!scopeIsCurrent()) return;
       if (!latestPolicy) {
         if (!policyDenial.value) toast.warn(policyCooldownReason() || t.value.bundle.buyUnavailable);

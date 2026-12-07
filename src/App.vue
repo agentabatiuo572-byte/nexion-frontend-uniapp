@@ -598,7 +598,7 @@ if (remoteApiEnabled) {
   const commission = useCommission();
   useAutoRecovery({
     active: () => commissionRecoveryVisible.value && commissionRecoveryRoutes.has(readCurrentRoute()),
-    failed: () => commission.eventsStatus === "error",
+    failed: () => commission.eventsStatus === "error" && !commission.eventsDenial,
     retry: () => commission.refreshCanonicalEvents(),
     retryNotBefore: commission.eventsRetryNotBefore,
   });
@@ -1498,11 +1498,10 @@ onLaunch(() => {
   installBusinessLoopProbe();
   if (!remoteApiEnabled) void useConfig().load();
   void refreshBusinessCalendar();
-  void useGenesisConfig().refresh();
+  if (!remoteApiEnabled) void useGenesisConfig().ensure();
   if (remoteApiEnabled) {
     // Public server configuration is warmed at launch. Each store starts
     // empty/fail-closed, so a failed request cannot expose prototype values.
-    void ensureEarnConfig().catch(() => undefined);
     void useMarket().syncRemote();
     // The server catalog is a USER-only resource. Clear any local compatibility
     // rows at startup, then let the authenticated Store entry fetch it; an
@@ -1512,7 +1511,7 @@ onLaunch(() => {
     watch(() => useLocaleStore().code, () => {
       if (canRefreshRemoteAccount(auth)) void refreshProductCatalogLanguage();
     });
-    void beginServerSessionRestore();
+    void beginServerSessionRestore().then(() => useGenesisConfig().ensure());
     if (canRefreshRemoteAccount(auth)) {
       void useApp().refreshHomeTruth();
       void refreshAuthenticatedRemoteFleet();

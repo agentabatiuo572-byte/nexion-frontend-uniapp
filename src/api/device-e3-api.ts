@@ -3,6 +3,7 @@ import type { ApiClient } from "./api-client";
 import { ApiError } from "./errors";
 import type { ApiEnvironment } from "./runtime-config";
 import { matchesRuntimeProvenance } from "./runtime-provenance";
+import { remoteAccountScope } from "@/lib/remote-account-epoch";
 
 const E3_FLEET_SOURCE = "nx_user_device + nx_compute_receipt + nx_compute_e3_config";
 
@@ -753,6 +754,7 @@ async function sendDeviceReplacement(client: ApiClient, path: string, request: D
 }
 
 export function createDeviceE3Api(client: ApiClient, mode: ApiEnvironment = "prod"): DeviceE3Api {
+  const eligibilityInFlight = new Map<string, ReturnType<DeviceE3Api["eligibility"]>>();
   return {
     async fleet() {
       return fleet(await client.request<unknown>({ path: FLEET_PATH }), mode);
@@ -764,11 +766,20 @@ export function createDeviceE3Api(client: ApiClient, mode: ApiEnvironment = "pro
       return config(await client.request<unknown>({ path: "/api/app/trade-in/config" }));
     },
     async eligibility(targetProductNo) {
-      return eligibility(await client.request<unknown>({
+      const normalizedTarget = validTargetNo(targetProductNo);
+      const scope = remoteAccountScope.snapshot();
+      const flightKey = `${scope.accountKey}:${scope.epoch}:${normalizedTarget}`;
+      const pending = eligibilityInFlight.get(flightKey);
+      if (pending) return pending;
+      const request = client.request<unknown>({
         method: "POST",
         path: "/api/app/trade-in/eligibility",
-        body: { targetProductNo: validTargetNo(targetProductNo) },
-      }));
+        body: { targetProductNo: normalizedTarget },
+      }).then((payload) => eligibility(payload)).finally(() => {
+        if (eligibilityInFlight.get(flightKey) === request) eligibilityInFlight.delete(flightKey);
+      });
+      eligibilityInFlight.set(flightKey, request);
+      return request;
     },
     async quote(sourceDeviceId, targetProductNo) {
       return quote(await client.request<unknown>({

@@ -1230,7 +1230,6 @@ export const useApp = defineStore("app", () => {
   }
 
   function refreshHomeTruth(request: RemoteAccountRequest = remoteAccountEpoch.snapshot()): Promise<boolean> {
-    invalidateBeforePassiveTabRead("home-truth");
     if (!remoteApiEnabled) return Promise.resolve(true);
     if (!remoteAccountEpoch.isCurrent(request) || homeTruthEnvironmentInvalidated) return Promise.resolve(false);
     if (!hasHomeSession(request)) {
@@ -1244,6 +1243,7 @@ export const useApp = defineStore("app", () => {
       && !homeTruthEnvironmentInvalidated;
     const key = `${request.accountKey}:${request.epoch}:${ownerEpoch}`;
     if (homeTruthRefreshInFlight?.key === key) return homeTruthRefreshInFlight.request;
+    invalidateBeforePassiveTabRead("home-truth");
     const refresh = (async () => {
       homeTruthStatus.value = "loading";
       homeTruthError.value = null;

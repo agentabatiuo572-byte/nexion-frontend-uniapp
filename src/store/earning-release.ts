@@ -1,5 +1,5 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
-import { isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isReadRefusal, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { apiClient, earningsReleaseApi, sessionVault } from "@/api/runtime";
 import type { EarningsReleaseStatus } from "@/api/earnings-release-api";
 import type { RiskClusterSummary } from "@/store/risk-cluster";
@@ -19,7 +19,7 @@ export interface ReleaseOutcome {
 export const earningsReleaseSnapshot = shallowRef<EarningsReleaseStatus | null>(null);
 // The withdrawal page can keep displaying this through a transient read failure.
 export const earningsReleaseDisplaySnapshot = shallowRef<EarningsReleaseStatus | null>(null);
-export const earningsReleaseStatus = shallowRef<"idle" | "loading" | "ready" | "error">("idle");
+export const earningsReleaseStatus = shallowRef<"idle" | "loading" | "ready" | "error" | "unavailable">("idle");
 export const earningsReleaseHasSnapshot = shallowRef(false);
 let activeEarningsReleaseAccountKey = "default";
 let earningsReleaseRefreshSequence = 0;
@@ -50,6 +50,7 @@ export async function ensureEarningsReleaseStatus(
   const session = sessionVault.read();
   if (!session?.accessToken || accountKey !== `user:${session.user.userId}`
     || accountKey !== activeEarningsReleaseAccountKey) return;
+  if (earningsReleaseStatus.value === "unavailable") return refreshEarningsReleaseStatus(accountKey);
   return releaseReadWindow.run(releaseReadScope(), releaseResource, () => refreshEarningsReleaseStatus(accountKey),
     undefined, hasEarningsReleaseSnapshot, releaseReadIntervalMs, releaseReadIntervalMs);
 }
@@ -97,7 +98,7 @@ export function refreshEarningsReleaseStatus(
         }
         earningsReleaseSnapshot.value = null;
         earningsReleaseHasSnapshot.value = false;
-        earningsReleaseStatus.value = "error";
+        earningsReleaseStatus.value = isReadRefusal(error) ? "unavailable" : "error";
       }
       throw error;
     }

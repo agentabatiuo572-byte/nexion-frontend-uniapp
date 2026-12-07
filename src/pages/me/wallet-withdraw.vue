@@ -601,6 +601,7 @@ const withdrawalActionsFresh = computed(() => withdrawalFactsActionsFresh(
   dailyFactsState.value,
 ));
 const withdrawalActionStatusText = computed(() => {
+  if (earningsReleaseStatus.value === "unavailable") return t.value.rewards.readDenied;
   if (withdrawalPolicyError.value) return withdrawalPolicyError.value;
   return withdrawalFactsNeedsRetry.value ? t.value.walletV3.withdrawReadRetrying : t.value.help.loadingMore;
 });

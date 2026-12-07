@@ -1,5 +1,5 @@
 import { computed, getCurrentInstance, inject, onUnmounted, ref, watch, type ComponentInternalInstance, type ComponentPublicInstance, type InjectionKey, type Ref } from "vue";
-import { onHide as pageHide, onShow as pageShow } from "@dcloudio/uni-app";
+import { onHide as pageHide, onShow as pageShow, onUnload as pageUnload } from "@dcloudio/uni-app";
 import { onHide, onShow, TAB_LIFECYCLE } from "./use-tab-page-lifecycle";
 import { useScrollGrowProgress } from "./use-scroll-grow-progress";
 
@@ -15,7 +15,7 @@ const pageVisibility = new WeakMap<object, Ref<boolean>>();
 export function usePageVisible(): Ref<boolean> {
   if (inject(TAB_LIFECYCLE, null)) {
     // The tab host drops these hooks when the child unmounts.
-    const visible = ref(true);
+    const visible = ref(false);
     onShow(() => { visible.value = true; });
     onHide(() => { visible.value = false; });
     return visible;
@@ -29,6 +29,7 @@ export function usePageVisible(): Ref<boolean> {
     const shared = ref(true);
     pageShow(() => { shared.value = true; }, page);
     pageHide(() => { shared.value = false; }, page);
+    pageUnload(() => { shared.value = false; }, page);
     pageVisibility.set(page, shared);
     visible = shared;
   }

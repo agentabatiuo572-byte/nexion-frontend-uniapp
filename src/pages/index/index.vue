@@ -11,7 +11,7 @@
       <TrialStateDenied v-if="trialStateReadDenial" :cause="trialStateReadDenial" />
       <HomeActionList ref="homeActions" />
       <MyFleetSection />
-      <PromotionEntry v-if="homePromotions.length" mode="home" :activities="homePromotions" />
+      <PromotionEntry v-if="homePromotions.length || homePromotionStatus === 'unavailable'" :unavailable="homePromotionStatus === 'unavailable'" mode="home" :activities="homePromotions" />
       <view v-else-if="!homePromotionRead && (homePromotionStatus === 'idle' || homePromotionStatus === 'loading')" class="home-promotion-skeleton" role="status" aria-busy="true" :aria-label="t.coreReview.loadingOffers"><view /><view /></view>
       <LiveFeedCard />
       <OnGridSection ref="homeGrid" />
@@ -25,7 +25,7 @@
 import { onUnmounted, ref, watch } from 'vue';
 import { onShow, onHide, onLoad } from '@/composables/use-tab-page-lifecycle';
 import { useAutoRecovery } from '@/composables/use-auto-recovery';
-import { isTransientReadFailure } from '@/lib/remote-read-failure';
+import { isReadRefusal, isTransientReadFailure } from '@/lib/remote-read-failure';
 import { useTrialStatePermissionRecovery } from '@/composables/use-trial-presentation';
 import AppChassis from '@/components/tab-page-frame.vue';
 import GreetingHeader from '@/components/home/greeting-header.vue';
@@ -56,6 +56,8 @@ import { useNexFaucet } from '@/store/nex-faucet';
 import { useProfile } from '@/store/profile';
 import { useVoucher } from '@/store/voucher';
 import { revalidateProductCatalog, settleProductCatalogRefresh } from '@/store/product-catalog';
+import { useBoundAccountRead } from '@/composables/use-bound-account-read';
+import { foregroundReadAllowed } from '@/lib/foreground-read';
 import { useTabFirstLoad } from '@/lib/tab-first-load';
 const t = useT(), locale = useLocaleStore(), config = useConfig(), app = useApp();
 const trial = useFreeTrial(), trialSheet = useTrialClaimSheet();
@@ -71,12 +73,13 @@ useAutoRecovery({
 // Failed reads join the page's recovery during pull, foreground and reconnect.
 const readVisibleTrial = () => trial.lastReadFailed || trialSheet.open ? undefined : trial.refreshVisible();
 const homePromotions = ref<PublicPromotion[]>([]);
-const homePromotionStatus = ref<'idle'|'loading'|'ready'|'error'>('idle');
+const homePromotionStatus = ref<'idle'|'loading'|'ready'|'error'|'unavailable'>('idle');
 const homePromotionRead=ref(false);
 const promotionScope = () => `${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`;
 const promotionRetryNotBefore = () => homePromotionsRetryNotBefore(promotionScope(), !!sessionVault.read());
 const fence = createPromotionReadFence();
-const visible = ref(true);
+const visible = ref(false);
+useBoundAccountRead({ visible, perVisit: true, read: () => app.ensureHomeTruth() });
 const trialStateReadDenial = useTrialStatePermissionRecovery(() => visible.value);
 defineExpose({ trialStateReadDenial });
 useAutoRecovery({
@@ -91,7 +94,7 @@ const homeGrid = ref<{ refresh: () => Promise<unknown> } | null>(null);
 const homeTrust = ref<{ refresh: () => Promise<unknown> } | null>(null);
 useTabFirstLoad(visible, async current => {
   await Promise.allSettled([
-    app.ensureHomeTruth(), readVisibleTrial(),
+    readVisibleTrial(),
     faucet.ensureRemote(10_000), useProfile().ensureAvatar(),
     useVoucher().revalidateRemote(), config.revalidate(), homeActions.value?.refresh(),
     (async () => {
@@ -116,7 +119,7 @@ async function refreshVisibleHome() {
     && (orders.status === "rejected" || orders.value === false)) throw new Error("HOME_ORDER_PULL_UNAVAILABLE");
 }
 async function refresh(passive=false) {
-  if (!visible.value || Date.now() < promotionRetryNotBefore()) return;
+  if (!visible.value || !foregroundReadAllowed() || Date.now() < promotionRetryNotBefore()) return;
   if(pendingTicket!==null&&fence.current(pendingTicket))return;
   const ticket = fence.next(), scope = promotionScope();
   pendingTicket=ticket;
@@ -132,7 +135,7 @@ async function refresh(passive=false) {
   } catch (cause) {
     if (fence.current(ticket) && scope === `${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`) {
       if (!isTransientReadFailure(cause)) { homePromotions.value = []; homePromotionRead.value = false; }
-      homePromotionStatus.value = 'error';
+      homePromotionStatus.value = isReadRefusal(cause) ? 'unavailable' : 'error';
     }
   } finally {if(pendingTicket===ticket)pendingTicket=null;}
 }

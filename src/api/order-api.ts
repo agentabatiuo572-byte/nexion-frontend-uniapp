@@ -5,7 +5,7 @@ import type { ApiEnvironment } from "./runtime-config";
 import { parseOrderLineItems, type OrderLineItem } from "@/lib/order-line-items";
 import { shallowRef } from "vue";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
-import { isReadAuthorizationDenial } from "@/lib/remote-read-failure";
+import { isReadRefusal } from "@/lib/remote-read-failure";
 
 export const ORDER_STATUSES = [
   "placed",
@@ -179,7 +179,7 @@ export type OrderCreateCommand =
   | { status: "SUCCEEDED"; orderNo: string };
 
 export interface OrderApi {
-  list(beforeOrderNo?: string | null, pageSize?: number, recoverDenied?: boolean): Promise<CanonicalOrderList>;
+  list(beforeOrderNo?: string | null, pageSize?: number): Promise<CanonicalOrderList>;
   readList<T>(beforeOrderNo: string | null, pageSize: number, parse: (payload: unknown) => T): Promise<T>;
   listRetryNotBefore(beforeOrderNo?: string | null, pageSize?: number): number;
   listDenial(): unknown;
@@ -564,10 +564,10 @@ export function createOrderApi(client: ApiClient, mode: ApiEnvironment = "prod",
     const allowed = !listDenial();
     return () => allowed && remoteAccountScope.isCurrent(account) && revision === denialRevision && !listDenial();
   };
-  async function readList<T>(cursor: string | null, pageSize: number, parse: (payload: unknown) => T, recoverDenied = false): Promise<T> {
+  async function readList<T>(cursor: string | null, pageSize: number, parse: (payload: unknown) => T): Promise<T> {
     if (!mayRead()) throw new ApiError({ kind: "auth", message: "ORDER_LIST_READ_SUPERSEDED" });
     const rejected = listDenial();
-    if (rejected && (!recoverDenied || cursor !== null || pageSize !== 20)) throw rejected;
+    if (rejected && (cursor !== null || pageSize !== 20)) throw rejected;
     const account = remoteAccountScope.snapshot();
     const revision = denialRevision;
     const sessionGuard = client.captureSessionGuard?.();
@@ -587,10 +587,10 @@ export function createOrderApi(client: ApiClient, mode: ApiEnvironment = "prod",
       });
     } catch (cause) {
       checkCurrent();
-      if (isReadAuthorizationDenial(cause)) {
+      if (isReadRefusal(cause)) {
         denialRevision += 1;
         denial.value = { account, cause };
-      }
+      } else if (rejected) denial.value = undefined;
       throw cause;
     }
     checkCurrent();
@@ -601,7 +601,7 @@ export function createOrderApi(client: ApiClient, mode: ApiEnvironment = "prod",
 
   return {
     listDenial, captureListRead, listRetryNotBefore, readList,
-    async list(beforeOrderNo = null, pageSize = 20, recoverDenied = false): Promise<CanonicalOrderList> {
+    async list(beforeOrderNo = null, pageSize = 20): Promise<CanonicalOrderList> {
       return readList(beforeOrderNo, pageSize, value => {
         const payload = record(value);
         if (!Array.isArray(payload.orders)) return invalid();
@@ -621,7 +621,7 @@ export function createOrderApi(client: ApiClient, mode: ApiEnvironment = "prod",
           nextCursor: nullableString(payload.nextCursor),
           orders: payload.orders.map(canonicalOrder),
         };
-      }, recoverDenied);
+      });
     },
 
     async create(request): Promise<CreatedOrder> {

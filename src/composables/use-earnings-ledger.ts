@@ -31,7 +31,7 @@ export function useEarningsLedger() {
   const rows = computed(() => remoteApiEnabled ? remoteRows.value : DEMO_ROWS);
   const statusText = computed(() => {
     if (app.homeTruthStatus === "loading" || app.homeTruthStatus === "idle") return t.value.home.networkStatUpdating;
-    if (app.homeTruthStatus === "error") return t.value.uiChrome.unavailable;
+    if (app.homeTruthStatus === "error") return app.homeTruthTransientFailure ? t.value.uiChrome.unavailable : t.value.rewards.readDenied;
     return t.value.home.ledgerEmpty;
   });
   return { rows, statusText };

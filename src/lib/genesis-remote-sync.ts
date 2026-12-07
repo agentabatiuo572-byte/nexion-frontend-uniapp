@@ -2,6 +2,7 @@ import type {
   GenesisAccountState,
   GenesisPublicState,
 } from "@/api/genesis-api";
+import { isReadRefusal } from "@/lib/remote-read-failure";
 import { ApiError } from "@/api/errors";
 
 export interface GenesisRemoteReadApi {
@@ -23,7 +24,7 @@ export interface GenesisRemoteReadScope {
 }
 
 export type GenesisEligibilityReadError = "GENESIS_ELIGIBILITY_UNAVAILABLE" | "GENESIS_SERIES_UNAVAILABLE";
-export type GenesisPublicReadError = "GENESIS_PUBLIC_UNAVAILABLE" | "GENESIS_SERIES_UNAVAILABLE";
+export type GenesisPublicReadError = "GENESIS_PUBLIC_REFUSED" | "GENESIS_PUBLIC_UNAVAILABLE" | "GENESIS_SERIES_UNAVAILABLE";
 
 function seriesUnavailable(error: unknown): boolean {
   return error instanceof ApiError && error.kind === "http" && error.status === 503
@@ -36,6 +37,7 @@ export function eligibilityReadError(error: unknown): GenesisEligibilityReadErro
 }
 
 function publicReadError(error: unknown): GenesisPublicReadError {
+  if (isReadRefusal(error)) return "GENESIS_PUBLIC_REFUSED";
   return seriesUnavailable(error) ? "GENESIS_SERIES_UNAVAILABLE" : "GENESIS_PUBLIC_UNAVAILABLE";
 }
 

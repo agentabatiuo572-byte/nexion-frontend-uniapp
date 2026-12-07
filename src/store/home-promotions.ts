@@ -1,5 +1,5 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots, type PromotionEntrySnapshot } from "@/lib/tab-first-screen-snapshot";
-import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { localized, rewardSummary } from "@/lib/promotion-display";
 import { promotionMachineSlots } from "@/components/catalog-machine-image";
 import { activityPageKind, promotionLandingHref } from "@/lib/promotion-landing";
@@ -12,7 +12,7 @@ import type { PublicPromotionPage } from '@/api/promotion-contracts';
 
 // One first-page placement, shared by Home and the Store advert. No command uses it.
 let current: { key: string; page: PublicPromotionPage | null; at: number; retryAt: number;
-  denied: boolean; error: unknown; pending: Promise<PublicPromotionPage> | null } | null = null;
+  error: unknown; pending: Promise<PublicPromotionPage> | null } | null = null;
 function promotionReadKey(scope: string, authenticated: boolean): string {
   return JSON.stringify([apiRuntimeConfig.baseUrl, apiRuntimeConfig.environment, scope, authenticated, passiveTabReadScope(false)]);
 }
@@ -24,21 +24,20 @@ export function getHomePromotions(scope: string, authenticated: boolean): Public
   const key = promotionReadKey(scope, authenticated);
   return current?.key === key ? current.page : null;
 }
-export function readHomePromotions(scope: string, authenticated: boolean, force = false, allowDenied = false): Promise<PublicPromotionPage> {
+export function readHomePromotions(scope: string, authenticated: boolean, force = false): Promise<PublicPromotionPage> {
   const key = promotionReadKey(scope, authenticated);
-  if (current?.key === key && ((current.denied && !allowDenied) || Date.now() < current.retryAt)) return Promise.reject(current.error);
-  if (!force) return runPassiveTabRead("home-promotions", () => readHomePromotions(scope, authenticated, true, allowDenied), [scope, authenticated]);
+  if (current?.key === key && Date.now() < current.retryAt) return Promise.reject(current.error);
+  if (!force) return runPassiveTabRead("home-promotions", () => readHomePromotions(scope, authenticated, true), [scope, authenticated]);
   invalidateBeforePassiveTabRead("home-promotions");
-  if (current?.key !== key) current = { key, page: null, at: 0, retryAt: 0, denied: false, error: null, pending: null };
+  if (current?.key !== key) current = { key, page: null, at: 0, retryAt: 0, error: null, pending: null };
   const state = current;
   const snapshotWrite = captureTabSnapshotWrite();
   const language = useLocaleStore().code, copy = getT().promotion;
   if (state.pending) return state.pending;
-  if ((state.denied && !allowDenied) || Date.now() < state.retryAt) return Promise.reject(state.error);
   const request = promotionApi.list({ limit: 20, placement: 'home.purchase-promotion' }, authenticated)
     .then(page => {
       if (current !== state) return page;
-      state.page = page; state.at = Date.now(); state.retryAt = 0; state.denied = false; state.error = null;
+      state.page = page; state.at = Date.now(); state.retryAt = 0; state.error = null;
       saveTabSnapshot(snapshotWrite, "promotions", page.items.filter(item => item.state === "ACTIVE").map((item): PromotionEntrySnapshot => {
         const rewards = item.rewardRules.flatMap(rule => [rule.buyerReward, ...(rule.inviterReward ? [rule.inviterReward] : [])]);
         const reward = item.rewardRules[0]?.buyerReward;
@@ -53,7 +52,6 @@ export function readHomePromotions(scope: string, authenticated: boolean, force 
     .catch(cause => {
       if (current !== state) throw cause;
       state.error = cause;
-      state.denied = isReadAuthorizationDenial(cause);
       state.retryAt = readRateLimitDeadline(cause);
       if (!isTransientReadFailure(cause)) { state.page = null; invalidateTabSnapshots(["promotions"], snapshotWrite); }
       throw cause;

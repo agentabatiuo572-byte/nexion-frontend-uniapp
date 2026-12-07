@@ -206,7 +206,7 @@
               </view>
             </template>
             <template v-else>
-              <text class="block" :style="trustBodyStyle">{{ !hasTrustSnapshot && trustStatus === 'error' ? '—' : t.store.relatedMaterialsEmpty }}</text>
+              <text class="block" :style="trustBodyStyle">{{ trustStatus === 'unavailable' ? t.rewards.readDenied : !hasTrustSnapshot && trustStatus === 'error' ? '—' : t.store.relatedMaterialsEmpty }}</text>
 
             </template>
           </view>
@@ -333,10 +333,10 @@ function invalidateDetailFacts(): void {
   detailFactsInFlight = null;
 }
 
-async function refreshDetailFacts(force = true): Promise<void> {
-  if(publicOnly.value)return;
+async function refreshDetailFacts(): Promise<void> {
+  if(publicOnly.value || !detailPageVisible || !foregroundReadAllowed())return;
   const accountScope = captureAccountScope();
-  if (!force && detailFactsInFlight
+  if (detailFactsInFlight
       && detailFactsInFlight.epoch === detailFactsEpoch
       && isCurrentAccountScope(detailFactsInFlight.account)) {
     return detailFactsInFlight.promise;
@@ -348,14 +348,14 @@ async function refreshDetailFacts(force = true): Promise<void> {
     // is discarded by the Trust generation fence.
     await refreshProductCatalog(true);
     await nextTick();
-    if (readEpoch !== detailFactsEpoch || !isCurrentAccountScope(accountScope)) return;
+    if (readEpoch !== detailFactsEpoch || !detailPageVisible || !foregroundReadAllowed() || !isCurrentAccountScope(accountScope)) return;
     await Promise.all([
       remoteApiEnabled ? app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }) : Promise.resolve(true),
-      earnConfig.refresh(),
+      earnConfig.ensure(),
       refreshServerProductPhase(true),
       remoteApiEnabled ? refreshTrust(true) : Promise.resolve(true),
     ]);
-    if (readEpoch !== detailFactsEpoch || !isCurrentAccountScope(accountScope)) return;
+    if (readEpoch !== detailFactsEpoch || !detailPageVisible || !foregroundReadAllowed() || !isCurrentAccountScope(accountScope)) return;
     void observeCanonicalProductDetail();
   })().finally(() => {
     if (detailFactsInFlight?.promise === promise) detailFactsInFlight = null;
@@ -376,7 +376,7 @@ onLoad(async (options) => {
 
 onShow(() => {
   detailPageVisible = true;
-  void refreshDetailFacts(false);
+  void refreshDetailFacts();
 });
 
 watch([() => app.accountKey, () => app.accountBindingEpoch], () => {

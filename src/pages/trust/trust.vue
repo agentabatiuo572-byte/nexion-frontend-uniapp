@@ -37,7 +37,7 @@
             <text class="trust-block__title">{{ center.credentialsTitle }}</text>
             <text class="trust-block__hint">{{ center.credentialsHint }}</text>
           </view>
-          <text v-if="!documents && documentsStatus !== 'error'" class="trust-state" role="status" aria-live="polite">{{ center.documentsLoading }}</text>
+          <text v-if="!documents && documentsStatus !== 'error'" class="trust-state" role="status" aria-live="polite">{{ documentsStatus === 'unavailable' ? t.rewards.readDenied : center.documentsLoading }}</text>
           <view v-else-if="!documents" class="trust-state"><text>—</text></view>
           <template v-else>
           <view v-for="card in credentialCards" :key="card.slot" class="trust-credential">
@@ -125,7 +125,7 @@
               </view>
               <view v-if="openCategory === item.key" class="trust-category-body">
                 <text v-if="loading" role="status" aria-live="polite">{{ auditCopy.loading }}</text>
-                <view v-else-if="hasError"><text>—</text></view>
+                <view v-else-if="hasError"><text>{{ status === 'unavailable' ? t.rewards.readDenied : '—' }}</text></view>
                 <template v-else-if="item.key === 'audit'">
                   <view v-for="row in verifiedAuditRows" :key="row.Primary" class="trust-document" role="link" :tabindex="safeHref(row.Url) ? 0 : -1" :aria-disabled="!safeHref(row.Url)" @click="safeHref(row.Url) && openHref(row.Url)" @keydown.enter.prevent="safeHref(row.Url) && openHref(row.Url)">
                     <text class="block trust-material-title">{{ row.Primary }}</text>
@@ -219,7 +219,7 @@ const center = computed(() => trustCenterCopy(locale.code));
 const { sections, status, hasSnapshot, refresh } = usePublishedTrust();
 const { documents, status: documentsStatus, refresh: refreshDocuments } = useTrustDocuments();
 const loading = computed(() => remoteApiEnabled && !hasSnapshot.value && (status.value === "idle" || status.value === "loading"));
-const hasError = computed(() => !remoteApiEnabled || (!hasSnapshot.value && status.value === "error"));
+const hasError = computed(() => !remoteApiEnabled || (!hasSnapshot.value && (status.value === "error" || status.value === "unavailable")));
 
 function section(key: PublishedTrustSection["sectionKey"]) {
   return sections.value.find((item) => item.sectionKey === key);

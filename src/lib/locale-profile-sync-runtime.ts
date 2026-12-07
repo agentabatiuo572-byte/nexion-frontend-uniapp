@@ -1,6 +1,7 @@
 import { apiRuntimeClientOrigin, profileApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { useApp } from "@/store/app";
 import { useConfig } from "@/store/config";
+import { useProfile } from "@/store/profile";
 import { useLocaleStore } from "@/store/locale";
 import type { LocaleCode } from "@/i18n";
 import { ref } from "vue";
@@ -170,7 +171,8 @@ export function hydrateCurrentProfileLocale(initialOAuthLocale?: LocaleCode, acc
     return;
   }
   // A disabled anonymous preference is still stored locally, but never skips the account GET.
-  const hydration = profileApi.profile().then((profile) => {
+  const hydration = useProfile().ensureRemoteProfile().then((profile) => {
+    if (!profile) throw new Error("PROFILE_LANGUAGE_LOAD_FAILED");
     if (!canHydrateProfileLocale(scope, currentScope(), explicitRevision, locale.explicitRevision)) return;
     locale.applyAccountLocale(profile.language, scope.accountId);
     hydrationFailed = false;

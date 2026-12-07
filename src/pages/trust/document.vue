@@ -4,7 +4,7 @@
       <SubPageHeader back="/pages/trust/trust" plain solid />
 
       <view class="px-4 doc-page">
-        <text v-if="!document && status !== 'error'" class="doc-state" role="status" aria-live="polite">{{ copy.documentsLoading }}</text>
+        <text v-if="!document && status !== 'error'" class="doc-state" role="status" aria-live="polite">{{ status === 'unavailable' ? t.rewards.readDenied : copy.documentsLoading }}</text>
         <EmptyState v-else-if="!document" kind="recoverable-error" page :title="copy.documentsError" :cta-label="t.ui.reload" @cta="refresh" />
         <template v-else>
           <view class="doc-head">
