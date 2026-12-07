@@ -37,13 +37,13 @@ export function useBundleDiscountPolicy(enabled: () => boolean = () => true) {
   });
   let pending: Promise<BundleDiscountSnapshot | null> | null = null;
 
-  function refresh(): Promise<BundleDiscountSnapshot | null> {
+  function refresh({ fresh = false } = {}): Promise<BundleDiscountSnapshot | null> {
     if (!active.value || !foregroundReadAllowed()
       || Date.now() < retryNotBefore()) return Promise.resolve(null);
-    if (pending) return pending;
+    if (pending && !fresh) return pending;
     const scope = captureAccountScope();
     const current = () => pending === read && active.value && isCurrentAccountScope(scope);
-    const read = readPolicy(scope).then(snapshot => {
+    const read = (fresh ? bundleDiscountApi.current() : readPolicy(scope)).then(snapshot => {
       if (!current()) return null;
       policy.value = snapshot.serverCanonical === true ? snapshot : null;
       failed.value = !policy.value;

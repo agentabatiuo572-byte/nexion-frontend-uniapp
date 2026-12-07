@@ -9,7 +9,7 @@ import { conversationPeerKey, groupConversationThreads, type ConversationThread 
 import type { ConversationUserClear } from '@/api/conversation-management';
 import { remoteApiEnabled } from "@/api/runtime";
 import { ApiError, asApiError } from "@/api/errors";
-import { isReadAuthorizationDenial, isReadRefusal, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
 import { awaitMessageOutcome, isConversationDeliveryAmbiguous, isConversationPeerChanged, isConversationUserClearRejected, MESSAGE_ACK_TIMEOUT_MS, MESSAGE_READBACK_TIMEOUT_MS, SupportReplyRejected } from '@/lib/conversation-delivery-policy';
 import { isSupportAttachmentNotReady, type ConversationDismissal, type CurrentAdvisor, type SupportCommandResult } from "@/api/support-api";
@@ -19,7 +19,7 @@ import { restoreSupportPending, persistSupportPending, clearSupportPending, reti
 import { maintainRemoteSession } from "@/auth/remote-session-maintenance";
 import { useConfig } from "@/store/config";
 import { useStrongReminder } from "@/store/strong-reminder";
-import { passiveTabReadScope, runPassiveTabRead } from "@/lib/passive-tab-read";
+import { passiveTabReadScope } from "@/lib/passive-tab-read";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import {
@@ -552,18 +552,10 @@ export const useConversations = defineStore("conversations", () => {
       backoff: realtimeBackoff,
       reconcile: async (signal, reason) => {
         const active = () => current() && !signal.aborted;
-        const reminders = useStrongReminder();
-        if (active()) void (reason === "ready" ? reminders.reconcileReady() : reminders.refresh(reason === "event"));
+        if (active()) void useStrongReminder().refresh(reason !== "ready");
         // A queued reconciliation also yields if the preceding inbox read enters recovery.
         const canRefreshInbox = () => active() && !inboxRetryable.value;
-        if (canRefreshInbox()) {
-          const read = () => refresh(canRefreshInbox, reason === "event", true).catch(cause => {
-            if (!isReadRefusal(cause)) throw cause;
-          });
-          if (reason === "ready") await runPassiveTabRead("conversations", read, { owner: scopeInvalidated.value },
-            () => inboxRead.value && !loading.value && !error.value);
-          else await read();
-        }
+        if (canRefreshInbox()) await refresh(canRefreshInbox, reason !== "ready");
         await readWatchedDetail(watchedId, active);
       },
       state: (ready, _terminal, unavailable) => { if (current()) { realtimeReady.value = ready; realtimeFallback.value = unavailable; } },

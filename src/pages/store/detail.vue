@@ -334,7 +334,7 @@ function invalidateDetailFacts(): void {
 }
 
 async function refreshDetailFacts(): Promise<void> {
-  if(publicOnly.value || !detailPageVisible || !foregroundReadAllowed())return;
+  if(publicOnly.value || !detailPageVisible)return;
   const accountScope = captureAccountScope();
   if (detailFactsInFlight
       && detailFactsInFlight.epoch === detailFactsEpoch
@@ -348,14 +348,14 @@ async function refreshDetailFacts(): Promise<void> {
     // is discarded by the Trust generation fence.
     await refreshProductCatalog(true);
     await nextTick();
-    if (readEpoch !== detailFactsEpoch || !detailPageVisible || !foregroundReadAllowed() || !isCurrentAccountScope(accountScope)) return;
+    if (readEpoch !== detailFactsEpoch || !detailPageVisible || !isCurrentAccountScope(accountScope)) return;
     await Promise.all([
       remoteApiEnabled ? app.refreshRemoteFleet(app.captureRemoteAccountRequest(), { coalesce: true }) : Promise.resolve(true),
       earnConfig.ensure(),
       refreshServerProductPhase(true),
       remoteApiEnabled ? refreshTrust(true) : Promise.resolve(true),
     ]);
-    if (readEpoch !== detailFactsEpoch || !detailPageVisible || !foregroundReadAllowed() || !isCurrentAccountScope(accountScope)) return;
+    if (readEpoch !== detailFactsEpoch || !detailPageVisible || !isCurrentAccountScope(accountScope)) return;
     void observeCanonicalProductDetail();
   })().finally(() => {
     if (detailFactsInFlight?.promise === promise) detailFactsInFlight = null;

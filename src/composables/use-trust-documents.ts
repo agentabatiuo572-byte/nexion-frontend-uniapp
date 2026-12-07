@@ -2,7 +2,6 @@ import { ref, watch } from "vue";
 import { apiRuntimeConfig, trustDocumentApi } from "@/api/runtime";
 import type { TrustDocuments } from "@/api/trust-document-api";
 import { usePageVisible } from "@/composables/use-loops-in-view";
-import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { isReadRefusal } from "@/lib/remote-read-failure";
 import { subscribeRuntimeRevision } from "@/api/order-api";
 
@@ -35,7 +34,6 @@ subscribeRuntimeRevision((_scope, reason) => {
 });
 
 export function refreshTrustDocuments(): Promise<boolean> {
-  if (!foregroundReadAllowed()) return Promise.resolve(false);
   if (inflight) return inflight;
   invalidated.value = false;
   if (status.value !== "error") status.value = "loading";
@@ -62,8 +60,8 @@ export function refreshTrustDocuments(): Promise<boolean> {
 
 export function useTrustDocuments() {
   const visible = usePageVisible();
-  watch([() => visible.value && foregroundReadAllowed(), invalidated], ([shown, stale]) => {
+  watch([visible, invalidated], ([shown, stale]) => {
     if (shown && (stale || status.value === "unavailable")) void refreshTrustDocuments();
   });
-  return { documents, status, refresh: refreshTrustDocuments };
+  return { documents, status, refresh: () => visible.value ? refreshTrustDocuments() : Promise.resolve(false) };
 }

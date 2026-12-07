@@ -1,5 +1,6 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { isReadRefusal, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { createPassiveReadWindow } from "@/lib/passive-read-window";
 import { computed, ref, watch } from "vue";
 import { apiRuntimeConfig, earnConfigApi, remoteApiEnabled, sessionVault } from "@/api/runtime";
 import type { EarnPhoneTiers, EarnTaskRoute } from "@/api/earn-config-api";
@@ -13,13 +14,15 @@ const error = ref("");
 const route = ref<EarnTaskRoute | null>(null);
 const routeError = ref("");
 let loadVersion = 0;
-let tiersReadAt = 0;
+const tiersWindow = createPassiveReadWindow();
+// Public tiers span anonymous launch and cookie restoration on the same API origin.
+const tiersScope = () => apiRuntimeConfig.baseUrl;
 let environmentInvalidated = false;
 let inFlight: Promise<boolean> | null = null;
 
 function clearEarnConfig() {
   loadVersion += 1;
-  tiersReadAt = 0;
+  tiersWindow.invalidate("earn-config");
   inFlight = null;
   phoneTiers.value = null;
   route.value = null;
@@ -43,14 +46,16 @@ sessionVault.subscribe?.((previous, _next, continuation) => {
 if (remoteApiEnabled) applyCanonicalPhoneTierYields([]);
 
 export function ensureEarnConfig(): Promise<boolean> {
-  if (status.value === "ready" && Date.now() - tiersReadAt < 60_000) return Promise.resolve(true);
-  return refreshEarnConfig();
+  return tiersWindow.run(tiersScope(), "earn-config", refreshEarnConfig, undefined,
+    () => status.value === "ready", 60_000, 30_000);
 }
 
 export function refreshEarnConfig(): Promise<boolean> {
   if (inFlight) return inFlight;
+  tiersWindow.invalidate("earn-config", true);
   const promise = readEarnConfig();
   inFlight = promise;
+  tiersWindow.remember(tiersScope(), "earn-config", promise, undefined, undefined, () => status.value === "ready");
   const clear = () => { if (inFlight === promise) inFlight = null; };
   void promise.then(clear, clear);
   return promise;
@@ -68,7 +73,6 @@ async function readEarnConfig(): Promise<boolean> {
     if (version !== loadVersion) return false;
     phoneTiers.value = tiers;
     applyCanonicalPhoneTierYields(tiers.tiers);
-    tiersReadAt = Date.now();
     status.value = "ready";
     error.value = "";
     const phone = tiers.tiers.find(tier => tier.tier === 3);

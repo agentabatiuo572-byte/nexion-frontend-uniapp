@@ -131,7 +131,7 @@ useAutoRecovery({
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
 const earnPageVisible = ref(false);
-useBoundAccountRead({ visible: earnPageVisible, perVisit: true, read: () => app.ensureHomeTruth() });
+useBoundAccountRead({ visible: earnPageVisible, perVisit: true, read: () => app.homeTruthTransientFailure ? undefined : app.ensureHomeTruth() });
 const trialStateReadDenial = useTrialStatePermissionRecovery(() => earnPageVisible.value);
 defineExpose({ trialStateReadDenial });
 const taskCenter = ref<InstanceType<typeof TaskCenter> | null>(null);
@@ -264,7 +264,7 @@ const jobsCount = computed(() => {
 });
 
 // Latest settlement = the first row of the ledger below (same source); the tile opens the same "View all" page.
-const { rows: ledgerRows, statusText: ledgerStatusText } = useEarningsLedger();
+const { rows: ledgerRows, statusText: ledgerStatusText, overviewUnavailable } = useEarningsLedger();
 const latest = computed(() => {
   if (app.homeTruth) return ledgerRows.value[0] ?? null;
   const row = readTabSnapshot("home")?.latest;
@@ -273,7 +273,7 @@ const latest = computed(() => {
 const latestLabel = computed(() => latest.value
   ? `${t.value.earn.latestSettlement} ${visibility.mask(latest.value.amt)}, ${latest.value.model} · ${latest.value.who}, ${t.value.home.earningsLedgerViewAll}`
   : `${t.value.earn.latestSettlement}, ${t.value.home.earningsLedgerViewAll}`);
-function goLedger() { navTo("/pages/me/wallet-bills"); }
+function goLedger() { if (!overviewUnavailable.value) navTo("/pages/me/wallet-bills"); }
 
 const rangeOptions = computed(() => RANGES.map(value => ({ value, label: rangeLabel(value) })));
 </script>

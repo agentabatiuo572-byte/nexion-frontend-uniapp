@@ -31,11 +31,11 @@ import { useEarningsLedger } from "@/composables/use-earnings-ledger";
 const visibility = useDataVisibility();
 const t = useT();
 const app = useApp();
-const { rows, statusText } = useEarningsLedger();
+const { rows, statusText, overviewUnavailable } = useEarningsLedger();
 
 
 function goAll() {
-  navTo("/pages/me/wallet-bills");
+  if (!overviewUnavailable.value) navTo("/pages/me/wallet-bills");
 }
 </script>
 <style scoped>

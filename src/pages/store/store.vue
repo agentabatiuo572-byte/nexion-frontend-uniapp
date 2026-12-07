@@ -16,7 +16,7 @@
           <StoreHero :multiplier="yieldAuthority.multiplier" />
           <ClusterLadder :authority="yieldAuthority" :owned="ownedHardware" :owned-series="ownedCatalogSeries" />
           <VsPhoneHero :authority="yieldAuthority" />
-          <TradeinWindowBanner ref="tradeinBanner" v-if="!app.deviceControlRestricted" />
+          <TradeinWindowBanner v-if="!app.deviceControlRestricted" />
         </template>
       </template>
 
@@ -160,7 +160,6 @@ const earnConfig = useEarnConfig();
 const focusProductId = ref("");
 const focusProductName = ref("");
 const storePageVisible = ref(false);
-const tradeinBanner = ref<InstanceType<typeof TradeinWindowBanner> | null>(null);
 let storeObservationEpoch = 0;
 let storeViewReportedScope = "";
 let storeViewAttempt: { scopeKey: string; userId: number; event: ReturnType<typeof createStoreViewEvent>; tries: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
@@ -173,7 +172,7 @@ async function refreshVisibleStore() {
   if (publicOnly.value) return;
   await Promise.allSettled([
     voucher.remoteStatus === "error" && !voucher.remoteDenial ? voucher.retryRemoteRead() : voucher.revalidateRemote(),
-    tradeinBanner.value?.refresh(), genesis.ensureSummary(), genesisCfg.ensure(),
+    genesis.ensureSummary(), genesisCfg.ensure(),
     refreshServerProductPhase(true),
     revalidateProductCatalog(), phoneTierReadFailed() ? undefined : earnConfig.ensure(), app.ensureRemoteFleet(),
     bundlePolicy.retryable.value ? undefined : bundlePolicy.refresh(), trialCreditRead.refresh(),

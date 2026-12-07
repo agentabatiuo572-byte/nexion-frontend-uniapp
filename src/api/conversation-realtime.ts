@@ -29,13 +29,14 @@ export class ConversationRealtime {
   private eventIds=new Set<string>(); private dirty=false; private syncing=false; private authenticated=false;
   private watched:string|null=null; private lastTyping=0; private lastPong=0; private sequence=0;
   private reauthSupported=false; private reauthTimer?:Timer; private reauthQueued=false;
-  constructor(private readonly options:Options){}
+  private readonly ticketBackoff:RealtimeBackoffState;
+  constructor(private readonly options:Options){this.ticketBackoff=options.backoff??{attempts:0,nextConnectAt:0};}
   start(){
     if(!this.stopped)return;
     this.stopped=false;this.terminal=false;
-    this.attempts=this.options.backoff?.attempts??0;
+    this.attempts=0;
     this.lifecycle++;this.fallback=createAbortController();
-    const wait=Math.max(0,(this.options.backoff?.nextConnectAt??0)-Date.now());
+    const wait=Math.max(0,this.ticketBackoff.nextConnectAt-Date.now());
     if(wait>0){this.setReady(false,true);this.retryTimer=setTimeout(()=>this.connect(),wait);}
     else this.connect();
     this.poll(this.lifecycle);
@@ -46,7 +47,7 @@ export class ConversationRealtime {
     if(this.stopped)return;
     if(!this.ready||!this.reauthSupported){
       this.disconnect(false,false,true);
-      const wait=Math.max(0,(this.options.backoff?.nextConnectAt??0)-Date.now());
+      const wait=Math.max(0,this.ticketBackoff.nextConnectAt-Date.now());
       if(wait>0){this.retryTimer=setTimeout(()=>this.connect(),wait);}
       else void this.connect();
       return;
@@ -54,10 +55,14 @@ export class ConversationRealtime {
     if(this.reauthTimer!==undefined){this.reauthQueued=true;return;}
     const epoch=this.epoch;
     const signal=this.controller.signal;
-    this.reauthTimer=setTimeout(()=>{if(epoch===this.epoch)this.disconnect(true);},8000);
+    let awaitingTicket=true;
+    this.reauthTimer=setTimeout(()=>{if(epoch===this.epoch)this.disconnect(true,false,false,awaitingTicket?this.ticketRetryDelay():undefined);},8000);
     void this.options.ticket(signal).then(({ticket})=>{
-      if(epoch===this.epoch)this.send({type:'reauth',ticket});
-    }).catch(()=>{if(epoch===this.epoch)this.disconnect(true);});
+      if(epoch!==this.epoch)return;
+      awaitingTicket=false;
+      this.clearTicketBackoff();
+      this.send({type:'reauth',ticket});
+    }).catch(cause=>{if(epoch===this.epoch)this.disconnect(true,false,false,awaitingTicket?this.ticketRetryDelay(cause):undefined);});
   }
   watch(no:string|null){this.watched=no;if(this.authenticated)this.send({type:'watch',conversationNo:no});}
   typing(active:boolean){
@@ -84,7 +89,17 @@ export class ConversationRealtime {
     this.disconnect(true,terminal);
     this.options.authRejected?.();
   }
-  private disconnect(retry:boolean,terminal=false,preserveUnavailable=false,retryAfterMs=0){
+  private clearTicketBackoff(){
+    this.ticketBackoff.attempts=0;
+    this.ticketBackoff.nextConnectAt=0;
+  }
+  private ticketRetryDelay(cause?:{retryAfterMs?:number}){
+    const base=Math.min(120000,3000*2**Math.min(this.ticketBackoff.attempts++,6)*(0.85+Math.random()*0.3));
+    const delay=Math.max(base,cause?.retryAfterMs??0);
+    this.ticketBackoff.nextConnectAt=Date.now()+delay;
+    return delay;
+  }
+  private disconnect(retry:boolean,terminal=false,preserveUnavailable=false,ticketDelay?:number){
     this.epoch++;this.controller.abort();this.fallback.abort();this.fallback=createAbortController();this.connection?.close();this.connection=null;
     this.authenticated=false;this.syncing=false;this.dirty=false;this.terminal=terminal;
     for(const timer of [this.retryTimer,this.heartbeatTimer,this.deadline,this.eventTimer,this.stableTimer,this.reauthTimer])clearTimeout(timer);
@@ -93,9 +108,7 @@ export class ConversationRealtime {
     // Renewal is not a failure, but must retain an existing failure until catch-up succeeds.
     this.setReady(false,retry||(preserveUnavailable&&this.unavailable));this.options.presence?.(null);
     if(retry&&!this.stopped&&!terminal){
-      const base=Math.min(120000,3000*2**Math.min(this.attempts++,6)*(0.85+Math.random()*0.3));
-      const delay=Math.max(base,retryAfterMs);
-      if(this.options.backoff){this.options.backoff.attempts=this.attempts;this.options.backoff.nextConnectAt=Date.now()+delay;}
+      const delay=ticketDelay??Math.min(30000,1000*2**Math.min(this.attempts++,5)*(0.8+Math.random()*0.4));
       this.retryTimer=setTimeout(()=>this.connect(),delay);
     }
   }
@@ -103,9 +116,12 @@ export class ConversationRealtime {
     if(this.stopped||this.terminal)return;
     const epoch=++this.epoch;this.controller=createAbortController();const signal=this.controller.signal;
     const current=()=>!this.stopped&&epoch===this.epoch&&!signal.aborted;
-    this.deadline=setTimeout(()=>{if(current())this.disconnect(true)},15000);
+    let awaitingTicket=true;
+    this.deadline=setTimeout(()=>{if(current())this.disconnect(true,false,false,awaitingTicket?this.ticketRetryDelay():undefined)},15000);
     try{
       const ticket=await this.options.ticket(signal);if(!current())return;
+      awaitingTicket=false;
+      this.clearTicketBackoff();
       const socket=this.options.socket(this.options.url);this.connection=socket;
       socket.onopen=()=>{if(current())this.send({type:'auth',ticket:ticket.ticket})};
       socket.onclose=({code})=>{if(current()){if(code===4401)this.rejectCredentials();else this.disconnect(true);}};
@@ -144,7 +160,13 @@ export class ConversationRealtime {
           }
         }catch{this.disconnect(true);}
       };
-    }catch(e){if(current()){const err=e as {status?:number;code?:number;retryAfterMs?:number};const code=err.status??err.code;this.disconnect(true,code===401||code===403,false,typeof err.retryAfterMs==='number'&&err.retryAfterMs>0?err.retryAfterMs:0);}}
+    }catch(cause){
+      if(!current())return;
+      const err=cause as {status?:number;code?:number;retryAfterMs?:number};
+      const code=err.status??err.code;
+      const terminal=code===401||code===403;
+      this.disconnect(true,terminal,false,awaitingTicket&&!terminal?this.ticketRetryDelay(err):undefined);
+    }
   }
   private async sync(epoch:number, reason:ReconcileReason){
     if(this.syncing||!this.authenticated)return;
@@ -157,7 +179,7 @@ export class ConversationRealtime {
       }while(this.dirty&&epoch===this.epoch&&!signal.aborted);
       if(epoch===this.epoch&&!signal.aborted){
         const wasReady=this.ready;this.setReady(true);
-        if(!wasReady)this.stableTimer=setTimeout(()=>{if(epoch===this.epoch){this.attempts=0;if(this.options.backoff){this.options.backoff.attempts=0;this.options.backoff.nextConnectAt=0;}}},30000);
+        if(!wasReady)this.stableTimer=setTimeout(()=>{if(epoch===this.epoch)this.attempts=0;},30000);
       }
     }catch{if(epoch===this.epoch)this.disconnect(true);}
     finally{if(epoch===this.epoch)this.syncing=false;}
