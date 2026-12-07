@@ -515,7 +515,7 @@ const inventoryEmpty = computed(() => activeDevices.value.length === 0
   && inactiveDevices.value.length === 0
   && unconfirmedDevices.value.length === 0 && !trialListed.value);
 const phoneNeedsActivation = computed(() => {
-  if (!app.deviceControlAllowed) return false;
+  if (app.deviceControlRestricted) return false;
   const phones = app.visibleDevices.filter((device) => device.kind === "phone");
   if (phones.some(requiresActivationConfirmation)) return true;
   return !phones.some((device) => device.activatedAt !== null)
@@ -546,7 +546,7 @@ const slotMeterLabel = computed(() =>
 type Bay = { key: string; kind: "device" | "trial" | "reserved" | "empty" | "loading"; device?: Device; image?: string;
   name: string; online: boolean; label: string; target: string };
 const deviceOnline = (d: Device) => deviceOnlineState(d, Date.now(), !remoteApiEnabled || app.remoteFleetStatus === "ready" || app.remoteFleetStatus === "loading") === "online";
-const replacementCandidates = computed(() => app.deviceControlAllowed
+const replacementCandidates = computed(() => !app.deviceControlRestricted
   ? activeDevices.value.filter((device) =>
     device.kind !== "unknown" && deviceOnline(device) && !device.pendingDeactivate && !device.replacement)
   : []);
@@ -671,7 +671,7 @@ const { tradeinStrip: readTradeinStrip, handleTradein, tradeinQuote } = useTrade
 const ladderConfig = ref<Pick<CanonicalTradeinConfig, "creditRatesPct" | "outputRatioCutsPct"> | null>(null);
 const ladderConfigFailed = ref(false);
 let ladderConfigGeneration = 0;
-const openedTradeinInfo = () => remoteApiEnabled && inventoryPageVisible.value && app.deviceControlAllowed ? quoteInfoDeviceId.value : null;
+const openedTradeinInfo = () => remoteApiEnabled && inventoryPageVisible.value && !app.deviceControlRestricted ? quoteInfoDeviceId.value : null;
 
 async function loadLadderConfig(retry = false) {
   if (!openedTradeinInfo()) return;
@@ -888,7 +888,7 @@ async function handleActivate(d: Device) {
 }
 
 function goPhoneActivation() {
-  if (!nativePhoneAvailable) return;
+  if (!nativePhoneAvailable || app.deviceControlRestricted) return;
   navTo("/pages/onboarding/connect?mode=recalibrate");
 }
 

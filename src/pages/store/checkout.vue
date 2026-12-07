@@ -218,7 +218,7 @@
                 <NxButton variant="link" size="small" :label="t.store.coBrowseOtherDevices" @click="goStore"><text class="nx-after-chevron">{{ t.store.coBrowseOtherDevices }}</text></NxButton>
               </view>
             </view>
-            <view v-if="checkoutFullSlots && !checkoutCapacityBlocked" class="checkout-note checkout-note--warning" role="status" data-testid="checkout-inventory-notice"><text>{{ t.tradein.fullSlotsInventoryNotice }}</text></view>
+            <view v-if="checkoutFullSlots && !checkoutCapacityBlocked" class="checkout-note checkout-note--warning" role="status" data-testid="checkout-inventory-notice"><text>{{ app.deviceControlRestricted ? t.tradein.fullSlotsInventoryNoticeNoReplace : t.tradein.fullSlotsInventoryNotice }}</text></view>
             <view v-else-if="!remoteApiEnabled && capped" class="checkout-note checkout-note--warning"><text>{{ slotsFullText }}</text></view>
             <CheckoutLegal @navigate="openCheckoutLegal" />
           </view>
@@ -2233,16 +2233,6 @@ async function fireTradeinIntercept(mode: 'entry' | 'review' | 'interactive' | '
     return;
   }
   if (remoteApiEnabled) {
-    if (remoteCapacityGate.pending) return checkoutCapacityRead ?? undefined;
-    const requestScope = captureCheckoutRoute();
-    if (!app.remoteFleetHasSnapshot) {
-      await app.ensureRemoteFleet();
-      if (!isCurrentCheckoutRoute(requestScope)) return;
-      if (!app.remoteFleetHasSnapshot) {
-        if (mode !== "interactive") checkoutCapacityReadFailed.value = true;
-        return;
-      }
-    }
     if (app.deviceControlRestricted) {
       quotedAssignableSlots.value = null;
       checkoutCapacityReadFailed.value = false;
@@ -2251,6 +2241,8 @@ async function fireTradeinIntercept(mode: 'entry' | 'review' | 'interactive' | '
       tradeinAvailable.value = false;
       return false;
     }
+    if (remoteCapacityGate.pending) return checkoutCapacityRead ?? undefined;
+    const requestScope = captureCheckoutRoute();
     if (mode === "interactive") {
       if (!confirmedOrdinaryProduct.value || hasVoucher.value || hasOriginalCheckout.value || activeSession.value) return;
       const eligibility = await deviceE3Api.eligibility(p.id).catch(() => null);
@@ -5059,11 +5051,21 @@ useAutoRecovery({
   repeatMs: 15_000,
 });
 useAutoRecovery({
-  failed: () => checkoutCapacityRequired.value && checkoutCapacityReadFailed.value && !checkoutOutOfStock.value && !pendingCreateUnresolved.value
+  failed: () => checkoutCapacityRequired.value && checkoutCapacityReadFailed.value && !app.deviceControlRestricted && !checkoutOutOfStock.value && !pendingCreateUnresolved.value
     && !createdCheckoutOrder.value && !promotionRoute.value && !activeSession.value && isTopCheckoutPage(),
   retry: retryCheckoutCapacity,
   repeatMs: 30_000,
 });
+watch(() => app.deviceControlRestricted, (restricted) => {
+  if (!restricted) return;
+  quotedAssignableSlots.value = null;
+  checkoutCapacityReadFailed.value = false;
+  checkoutCapacityRefusal.value = null;
+  checkoutCapacityTradeinRejection.value = undefined;
+  tradeinAvailable.value = false;
+  tradein.clearApplied(tradeinOwner);
+  tradein.hide();
+}, { flush: "sync" });
 useAutoRecovery({
   failed: () => remoteApiEnabled && pageAlive && pageVisible && auth.isAuthenticated
     && !promotionRoute.value && remoteTradeinRecoveryError.value && !remoteTradeinRecoveryBusy.value && !tradeinReadDenial.value

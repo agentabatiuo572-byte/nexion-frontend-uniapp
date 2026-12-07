@@ -472,10 +472,7 @@ export const useApp = defineStore("app", () => {
   const remoteFleetHasSnapshot = ref(!remoteApiEnabled);
   const remoteDeviceRestrictedFeatures = ref<DeviceRestrictedFeature[]>([]);
   const deviceControlRestricted = computed(() =>
-    remoteApiEnabled && remoteDeviceRestrictedFeatures.value.includes("DEVICE_CONTROL"),
-  );
-  const deviceControlAllowed = computed(() =>
-    !remoteApiEnabled || (remoteFleetHasSnapshot.value && !remoteDeviceRestrictedFeatures.value.includes("DEVICE_CONTROL")),
+    remoteApiEnabled && remoteFleetHasSnapshot.value && remoteDeviceRestrictedFeatures.value.includes("DEVICE_CONTROL"),
   );
   /**
    * The fleet's own "today" total, which the backend defines as zero-safe
@@ -1086,7 +1083,7 @@ export const useApp = defineStore("app", () => {
     const request = remoteAccountEpoch.snapshot();
     const activeSession = sessionVault.read();
     if (!activeSession || request.accountKey !== `user:${activeSession.user.userId}`) return;
-    if (hasNativePhoneRuntime() && !nativeBindingDenied) void checkPhoneRecovery(request, activeSession.appSessionVersion);
+    if (hasNativePhoneRuntime() && !nativeBindingDenied && !deviceControlRestricted.value) void checkPhoneRecovery(request, activeSession.appSessionVersion);
     if (miningPaused.value || calledAt < remoteTaskSyncAfter) return;
     const foregroundEpoch = remoteTaskForegroundEpoch;
     const syncKey = `${request.accountKey}:${request.epoch}:${foregroundEpoch}`;
@@ -1094,7 +1091,7 @@ export const useApp = defineStore("app", () => {
     remoteTaskSyncInFlightKey = syncKey;
     remoteTaskSyncAfter = calledAt + REMOTE_TASK_SYNC_MS;
     try {
-      if (hasNativePhoneRuntime() && useSession().isCurrentDeviceCalibrated(request.accountKey)) {
+      if (hasNativePhoneRuntime() && !deviceControlRestricted.value && useSession().isCurrentDeviceCalibrated(request.accountKey)) {
         try {
           await enqueuePhoneRuntimeReport(async () => {
             if (!remoteTaskForeground || foregroundEpoch !== remoteTaskForegroundEpoch
@@ -2895,7 +2892,7 @@ export const useApp = defineStore("app", () => {
     accountKey, accountBindingEpoch, entrySurface, accountCloudUpdatedAt,
     user, devices, visibleDevices, slotDevices, activeSlotCount, slotCap, remoteSlotUsage, remoteSlotsUsed, myTotalHashrateAt, earnings, global,
     homeTruth, homeTruthStatus, homeTruthError, homeTruthRateLimited, homeTruthTransientFailure,
-    remoteFleetStatus, remoteFleetError, remoteFleetHasSnapshot, remoteDeviceRestrictedFeatures, deviceControlRestricted, deviceControlAllowed, remoteWalletAccess, homeTruthRetryNotBefore, fleetRetryNotBefore, withdrawalListRetryNotBefore, assignmentRetryNotBefore, remoteAssignmentDenied, readRemoteFleetClock, remoteRealizedToday, activeJobsDisplay, remoteWithdrawalListStatus, remoteWithdrawalListHasSnapshot, remoteWalletReceiptHasSnapshot, remoteAssignmentStatus, remoteAssignmentError, remoteAssignmentHasSnapshot, remotePendingEarned, remoteComputeProtocolVersion, remotePhoneBindingInvalid, nativeBoundPhoneId, nativePhoneConfigWaitDeviceId, nativePhoneTaskRecoveryDeviceId,
+    remoteFleetStatus, remoteFleetError, remoteFleetHasSnapshot, remoteDeviceRestrictedFeatures, deviceControlRestricted, remoteWalletAccess, homeTruthRetryNotBefore, fleetRetryNotBefore, withdrawalListRetryNotBefore, assignmentRetryNotBefore, remoteAssignmentDenied, readRemoteFleetClock, remoteRealizedToday, activeJobsDisplay, remoteWithdrawalListStatus, remoteWithdrawalListHasSnapshot, remoteWalletReceiptHasSnapshot, remoteAssignmentStatus, remoteAssignmentError, remoteAssignmentHasSnapshot, remotePendingEarned, remoteComputeProtocolVersion, remotePhoneBindingInvalid, nativeBoundPhoneId, nativePhoneConfigWaitDeviceId, nativePhoneTaskRecoveryDeviceId,
     withdrawals, latestWithdrawal, inFlightWithdrawals, primaryWithdrawal, miningPaused,
     bindAccount, projectServerIdentity, persistAccountSnapshot, ensureHomeTruth, refreshHomeTruth, ensureRemoteFleet, refreshRemoteFleet, invalidateRemoteFleet, captureRemoteAccountRequest, adoptCommerceWallet, adoptDevelopmentCommerceWallet, adoptDevelopmentGenesisWallet, syncRemoteTaskAssignments, setRemoteTaskForeground, setTaskReadPageVisible, refreshVisibleTaskAssignments, invalidateRemoteTaskAssignments, pauseLocalPhoneRuntimeBeforeSignOut,
     tick, settle, setPhoneRuntime, interruptAllTasks, resumeMining, acceptPhoneActivation,

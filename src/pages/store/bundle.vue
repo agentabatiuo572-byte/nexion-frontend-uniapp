@@ -149,7 +149,7 @@ import { bundleCatalogReady } from "@/store/bundle-catalog-guard";
 import { isProductAvailable, productHasStock, productOutOfStock } from "@/store/product-availability";
 import { ensureServerProductPhase, refreshServerProductPhase } from "@/store/server-product-phase";
 import { confirm, toast, useUI } from "@/store/ui";
-import { confirmInventoryPlacement, type InventoryPlacement } from "@/lib/inventory-placement-confirm";
+import { confirmInventoryPlacement, inventoryPlacementNotice, type InventoryPlacement } from "@/lib/inventory-placement-confirm";
 import { bundleOrderApi, orderApi, remoteApiEnabled } from "@/api/runtime";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { matchesBundleQuote, normalizeBundleExpectedAmountUsdt } from "@/api/bundle-order-api";
@@ -482,8 +482,7 @@ const bundleTrayNote = computed(() => {
   // After a failed refresh the total and 已省 come from the last confirmed discount tiers: the tray says so above the button,
   // as the trial detail's tray does (R2; 03 §3.4; 04 §4.6). Checkout reads the tiers again before it submits.
   if (!placement) return policyRetained.value && products.value.length > 0 ? t.value.exchange.staleSnapshot : "";
-  return placement.full ? t.value.tradein.fullSlotsInventoryNotice
-    : fmt(t.value.tradein.partialSlotsInventoryNotice, { count: placement.count });
+  return inventoryPlacementNotice(t.value, placement, app.deviceControlRestricted);
 });
 const BUNDLE_RECEIPT_RECOVERY_KEY = "nexgrid-bundle-receipt-recovery-v1";
 type BundleReceiptRecovery = { accountKey: string; draft: ReceiptDraft; orderIds: string[] };

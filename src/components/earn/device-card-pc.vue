@@ -427,7 +427,7 @@ const phoneFactsReady = computed(() => phoneLocalReady.value || (props.device.ca
 const displayGpu = computed(() => phoneFactsReady.value
   ? deviceGpuLabel(t.value, props.device) : "-");
 const displayLocation = computed(() => deviceLocation(t.value, props.device));
-function goPhoneBinding() { if (nativePhoneAvailable) navTo("/pages/onboarding/connect?mode=recalibrate"); }
+function goPhoneBinding() { if (nativePhoneAvailable && canControlDevice(props.device)) navTo("/pages/onboarding/connect?mode=recalibrate"); }
 
 // 1s re-render so progress + countdown tick.
 const now = ref(Date.now());
