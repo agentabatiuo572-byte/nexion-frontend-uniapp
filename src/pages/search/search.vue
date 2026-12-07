@@ -205,9 +205,13 @@ async function refreshPublishedFaqs(force = false): Promise<void> {
 }
 
 async function refreshTradeinSearchAvailability(isCurrent: () => boolean): Promise<void> {
+  if (!app.deviceControlAllowed) {
+    if (isCurrent()) tradeinSearchEnabled.value = false;
+    return;
+  }
   try {
     const tradeinConfig = await runPassiveTabRead("tradein-config", () => deviceE3Api.tradeinConfig());
-    if (isCurrent()) tradeinSearchEnabled.value = tradeinConfig.enabled;
+    if (isCurrent()) tradeinSearchEnabled.value = app.deviceControlAllowed && tradeinConfig.enabled;
   } catch {
     if (isCurrent()) tradeinSearchEnabled.value = false;
   }
@@ -227,10 +231,11 @@ async function refreshSearchSources(force = false, includeFaqs = true): Promise<
     // E3 fleet work under the revision it is about to invalidate.
     await refreshProductCatalog(force);
     if (!isCurrent()) return;
+    const fleetAndTradein = (force ? app.refreshRemoteFleet() : app.ensureRemoteFleet())
+      .then(() => { if (isCurrent()) return refreshTradeinSearchAvailability(isCurrent); });
     await Promise.allSettled([
       includeFaqs ? refreshPublishedFaqs(force) : undefined, network.refreshCanonicalNetwork(),
-      force ? app.refreshRemoteFleet() : app.ensureRemoteFleet(), staking.syncRemote(),
-      refreshTradeinSearchAvailability(isCurrent),
+      fleetAndTradein, staking.syncRemote(),
     ]);
   } finally { if (readEpoch === searchSourceReadEpoch) searchReading.value = false; }
 }

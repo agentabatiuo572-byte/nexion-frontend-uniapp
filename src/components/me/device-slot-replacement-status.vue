@@ -31,6 +31,7 @@ import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import { fmt } from "@/i18n/format";
 import { slotCopyParts, useDeviceSlotReplacementCopy } from "@/i18n/device-slot-replacement";
 import { isLiteShownDevice } from "@/lib/lite-scope";
+import { canControlDevice } from "@/lib/device-control-platform";
 import { navTo } from "@/lib/route";
 import { useApp } from "@/store/app";
 import type { Device } from "@/store/types";
@@ -54,11 +55,12 @@ const pending = computed(() => {
     return { pair, oldDevice, newDevice,
       line: old && next ? copy.value.cardLine : old ? copy.value.cardLineOldOther : copy.value.cardLineNewOther,
       sides: { ...(old && { old }), ...(next && { new: next }) },
-      canUndo: !!newDevice && app.devices.some((item) => item.id === String(pair.oldDeviceId)) };
+      canUndo: !!newDevice && canControlDevice(newDevice) && app.devices.some((item) => item.id === String(pair.oldDeviceId)) };
   });
 });
 
 function goToReplacement(id: number) {
+  if (!app.deviceControlAllowed) return;
   navTo(`/pages/me/devices?cancelReplacementId=${encodeURIComponent(id)}`);
 }
 </script>

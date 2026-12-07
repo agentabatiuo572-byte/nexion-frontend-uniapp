@@ -100,6 +100,7 @@ import { fmt } from "@/i18n/format";
 import type { Device } from "@/store/types";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
 import { isActivatableInventoryDevice, requiresActivationConfirmation } from "@/lib/device-slot-policy";
+import { canControlDevice } from "@/lib/device-control-platform";
 import { deviceE3Api, remoteApiEnabled } from "@/api/runtime";
 import { isSettledRejection } from "@/api/errors";
 import { acquireDeviceCommandKey, finishDeviceCommand } from "@/lib/device-command-key";
@@ -119,11 +120,11 @@ watch(
   },
 );
 
-const inactiveDevices = computed(() => app.visibleDevices.filter(isActivatableInventoryDevice).map((device) => {
+const inactiveDevices = computed(() => app.visibleDevices.filter((device) => canControlDevice(device) && isActivatableInventoryDevice(device)).map((device) => {
   const lifecycle = getLifecycleSummary(device);
   return { ...device, dailyRateNow: lifecycle.dailyRateNow, dailyNexNow: device.baseRateNEX * lifecycle.efficiency };
 }));
-const unconfirmedDevices = computed(() => app.visibleDevices.filter((d) => d.kind !== "phone" && requiresActivationConfirmation(d)));
+const unconfirmedDevices = computed(() => app.visibleDevices.filter((d) => d.kind !== "phone" && canControlDevice(d) && requiresActivationConfirmation(d)));
 const activeCount = computed(() => app.activeSlotCount);
 const trialPresentation = useTrialPresentation(() => sheet.open);
 const reservedSlots = computed(() => (trialReservesSlotNow() ? 1 : 0));
@@ -145,6 +146,7 @@ function hide() {
 const activationInFlight = ref(new Set<string>());
 
 async function onActivate(d: Device) {
+  if (!canControlDevice(d)) return;
   if (remoteApiEnabled && !capacityReady.value) {
     return;
   }

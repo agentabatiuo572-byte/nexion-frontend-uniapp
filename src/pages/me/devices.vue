@@ -353,6 +353,7 @@ function replacementConfirming(device: Device) {
 }
 // When the new device has no Lite row, the old row uses the version in the pending relationship.
 function oldRowUndo(device: Device) {
+  if (!canControlDevice(device)) return false;
   const successor = replacementSuccessor(device);
   return !!successor && !inactiveDevices.value.some(item => item.id === successor.id);
 }
@@ -521,7 +522,7 @@ const slotsFull = computed(() => slotsUsed.value === null || slotsUsed.value >= 
 const activationReady = computed(() => !remoteApiEnabled
   || (app.remoteFleetStatus === "ready" && trialPresentation.actionsReady.value));
 const showSlotsFullWarning = computed(() => slotsUsed.value !== null && slotsFull.value && activationReady.value
-  && inactiveDevices.value.some(device => !device.replacement && !canStartSlotReplacement(device)));
+  && inactiveDevices.value.some(device => canControlDevice(device) && !device.replacement && !canStartSlotReplacement(device)));
 const slotUnavailableText = computed(() => app.remoteFleetStatus === "error" || trial.authorityStatus === "error"
   ? trialCopy.value.slotsUnknown : trialCopy.value.slotsChecking);
 
@@ -535,8 +536,10 @@ const slotMeterLabel = computed(() =>
 type Bay = { key: string; kind: "device" | "trial" | "reserved" | "hidden" | "empty" | "loading"; device?: Device; image?: string;
   name: string; online: boolean; label: string; target: string };
 const deviceOnline = (d: Device) => deviceOnlineState(d, Date.now(), !remoteApiEnabled || app.remoteFleetStatus === "ready" || app.remoteFleetStatus === "loading") === "online";
-const replacementCandidates = computed(() => activeDevices.value.filter((device) =>
-  device.kind !== "unknown" && deviceOnline(device) && !device.pendingDeactivate && !device.replacement));
+const replacementCandidates = computed(() => app.deviceControlAllowed
+  ? activeDevices.value.filter((device) =>
+    device.kind !== "unknown" && deviceOnline(device) && !device.pendingDeactivate && !device.replacement)
+  : []);
 // The ⋯ way out only when some activated device can still be deactivated from its menu (same gate as its menu row).
 const canDeactivateActive = computed(() => activeDevices.value.some((device) => canControlDevice(device)
   && !(remoteApiEnabled && device.pendingDeactivate) && !device.replacement));
@@ -673,7 +676,7 @@ const { tradeinStrip: readTradeinStrip, handleTradein, tradeinQuote } = useTrade
 const ladderConfig = ref<Pick<CanonicalTradeinConfig, "creditRatesPct" | "outputRatioCutsPct"> | null>(null);
 const ladderConfigFailed = ref(false);
 let ladderConfigGeneration = 0;
-const openedTradeinInfo = () => remoteApiEnabled && inventoryPageVisible.value ? quoteInfoDeviceId.value : null;
+const openedTradeinInfo = () => remoteApiEnabled && inventoryPageVisible.value && app.deviceControlAllowed ? quoteInfoDeviceId.value : null;
 
 async function loadLadderConfig(retry = false) {
   if (!openedTradeinInfo()) return;
@@ -718,7 +721,7 @@ function tradeinStrip(device: Device) {
 }
 
 function openSlotReplacement(device: Device) {
-  if (replacementBusy.value || device.kind === "phone" || device.replacement) return;
+  if (!canControlDevice(device) || replacementBusy.value || device.kind === "phone" || device.replacement) return;
   const unresolved = replacementReadback.value;
   if (unresolved && (unresolved.operation !== "replace" || String(unresolved.payload.newDeviceId) !== device.id)) return;
   if (!replacementCandidates.value.length) {
@@ -745,6 +748,7 @@ function replacementSuccessor(oldDevice: Device) {
 }
 
 async function cancelSlotReplacement(device: Device) {
+  if (!canControlDevice(device)) return;
   const pair = device.replacement;
   if (!pair) return;
   if (pair.oldDeviceId === Number(device.id)) {
@@ -807,7 +811,7 @@ function reconcileReplacement() {
 }
 
 async function runSlotReplacement(decision: ReplacementDecision) {
-  if (replacementBusy.value) return;
+  if (!app.deviceControlAllowed || replacementBusy.value) return;
   const { oldDevice, cancel } = decision;
   const unresolved = replacementReadback.value;
   const operation = cancel ? "cancel-replacement" : "replace";
