@@ -108,6 +108,8 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
+import { remoteApiEnabled, sessionVault } from "@/api/runtime";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { computed, nextTick, ref, onMounted, onUnmounted, watch, type CSSProperties } from "vue";
 import { useNow } from "@/composables/use-now";
@@ -183,6 +185,7 @@ let observer: IntersectionObserver | null = null;
 let observerGeneration = 0;
 let disposed = false;
 let pageActive = true;
+const pageVisible = ref(true);
 let pageGeneration = 0;
 let nativeGeneration = 0;
 const nativeScrollSurface = ref(createNativeScrollSurface(null));
@@ -299,9 +302,18 @@ watch(documentIdentity, (nextIdentity, previousIdentity) => {
   if (pageActive) void armReading(nextIdentity, generation);
 }, { flush: "sync" });
 
-onMounted(() => void reload());
+useBoundAccountRead({
+  visible: pageVisible,
+  scopeKey: () => publicCountry.value ?? "",
+  perVisit: true,
+  read: () => reload(),
+});
+onMounted(() => {
+  if (!remoteApiEnabled || !sessionVault.read()) void reload();
+});
 onHide(() => {
   pageActive = false;
+  pageVisible.value = false;
   pageGeneration += 1;
   nativeGeneration += 1;
   stopReadingClock();
@@ -312,7 +324,8 @@ onHide(() => {
 onShow(async () => {
   if (disposed || pageActive) return;
   pageActive = true;
-  await reload();
+  pageVisible.value = true;
+  if (!remoteApiEnabled || !sessionVault.read()) await reload();
 });
 watch(foregroundReadAllowed, allowed => {
   if (allowed && pageActive && risk.readDenial) void reload();
@@ -326,6 +339,7 @@ useAutoRecovery({
 onUnmounted(() => {
   disposed = true;
   pageActive = false;
+  pageVisible.value = false;
   pageGeneration += 1;
   nativeGeneration += 1;
   stopReadingClock();

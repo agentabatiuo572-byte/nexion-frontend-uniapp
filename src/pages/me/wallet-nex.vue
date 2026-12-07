@@ -138,6 +138,7 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { dateLocale, fmt } from "@/i18n/format";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { formatFinanceAmount } from "@/lib/finance-amount-display";
@@ -197,8 +198,12 @@ useAutoRecovery({
   failed: () => remoteApiEnabled && bills.summaryStatus === "error" && !bills.summaryDenied,
   retry: () => bills.refreshSummary(), retryNotBefore: bills.summaryRetryNotBefore,
 });
-onShow(refreshNexSummary);
-watch(() => locale.code, refreshNexSummary);
+useBoundAccountRead({
+  enabled: () => remoteApiEnabled,
+  scopeKey: () => locale.code,
+  perVisit: true,
+  read: () => refreshNexSummary(),
+});
 
 const nexBalance = computed(() => app.user.nexBalance);
 const balanceKnown = computed(() => !remoteApiEnabled || app.remoteFleetHasSnapshot);

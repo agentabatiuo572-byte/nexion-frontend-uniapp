@@ -38,8 +38,8 @@ export const useRiskDisclosure = defineStore("riskDisclosure", () => {
   function beginRequest() {
     return { request: remoteAccountScope.snapshot(), generation: ++requestGeneration };
   }
-  function requestIsCurrent(request: ReturnType<typeof remoteAccountScope.snapshot>, generation: number) {
-    return requestGeneration === generation && remoteAccountScope.isCurrent(request);
+  function requestIsCurrent(request: ReturnType<typeof remoteAccountScope.snapshot>, generation: number, publicDocument = false) {
+    return requestGeneration === generation && (publicDocument ? !sessionVault.read() : remoteAccountScope.isCurrent(request));
   }
   function invalidateRequests() { requestGeneration += 1; }
   function rejectRead(cause: unknown) {
@@ -88,14 +88,14 @@ export const useRiskDisclosure = defineStore("riskDisclosure", () => {
       const snapshot = await (authenticated
         ? riskDisclosureApi.current()
         : riskDisclosureApi.publicCurrent(publicCountry!));
-      if (!requestIsCurrent(request, generation)) return false;
+      if (!requestIsCurrent(request, generation, !authenticated)) return false;
       confirmRead(snapshot);
       return true;
     } catch (cause) {
-      if (requestIsCurrent(request, generation)) rejectRead(cause);
+      if (requestIsCurrent(request, generation, !authenticated)) rejectRead(cause);
       return false;
     } finally {
-      if (requestIsCurrent(request, generation)) loading.value = false;
+      if (requestIsCurrent(request, generation, !authenticated)) loading.value = false;
     }
   }
   async function accept() {
@@ -152,7 +152,11 @@ export const useRiskDisclosure = defineStore("riskDisclosure", () => {
     documentQuery = "";
   }
   watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], clearRead, { flush: "sync" });
-  function bindAccount() { clearRead(); }
-  function reset() { bindAccount(); }
+  function bindAccount() {
+    // Keep an already-applicable public document across anonymous rebinds.
+    if (!sessionVault.read() && documentQuery !== "" && documentQuery !== "account") return;
+    clearRead();
+  }
+  function reset() { clearRead(); }
   return { current, accepted, acceptedAt, loading, error, readCurrent, readRetryable, readDenial, readRetryNotBefore, publicationUnavailable, jurisdictionUnmapped, refresh, accept, checkGate, reset, bindAccount };
 });

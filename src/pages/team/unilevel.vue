@@ -117,6 +117,7 @@ import { createTeamInsightsApi, type TeamUnilevelSnapshot, type TeamUnilevelEven
 import { binarySessionReady as accountSessionReady } from "@/lib/binary-session-ready";
 import { createScopedReadCoalescer } from "@/lib/binary-read-coalescer";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
 import { navTo } from "@/lib/route";
 import { formatHowNumber, formatRankPurchaseRate } from "@/lib/rank-how-content";
@@ -160,6 +161,13 @@ function reloadOnceForSchema(): boolean {
 let remoteRequest = 0, mounted = true, querySnapshotAt: string | null = null;
 let historyRetryAt = 0, policyRetryAt = 0;
 let pageVisible = true;
+const rankVisible = ref(true);
+useBoundAccountRead({
+  visible: rankVisible,
+  enabled: () => remoteApiEnabled,
+  perVisit: true,
+  read: () => (vrank.readDenial ? vrank.recoverDeniedRead() : vrank.ensureCanonicalVRank()),
+});
 const remoteSessionReady = computed(() => accountSessionReady({
   remote: remoteApiEnabled, authenticated: auth.isAuthenticated, accountId: auth.accountId,
   appAccountKey: app.accountKey, sessionUserId: sessionVault.read()?.user.userId ?? null,
@@ -255,12 +263,12 @@ watch(() => [locale.code, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl
 const unsubscribeRuntimeRevision = subscribeRuntimeRevision(() => { remoteRequest++; readCoalescer = createScopedReadCoalescer(); querySnapshotAt = null; retryRemote(); });
 onMounted(() => retryRemote()); onShow(() => {
   pageVisible = true;
+  rankVisible.value = true;
   querySnapshotAt = null;
   retryRemote();
-  if (remoteSessionReady.value) void (vrank.readDenial ? vrank.recoverDeniedRead() : vrank.ensureCanonicalVRank());
 });
-onHide(() => { pageVisible = false; remoteRequest++; readCoalescer = createScopedReadCoalescer(); });
-onUnmounted(() => { mounted = false; invalidate(); unsubscribeRuntimeRevision(); });
+onHide(() => { pageVisible = false; rankVisible.value = false; remoteRequest++; readCoalescer = createScopedReadCoalescer(); });
+onUnmounted(() => { mounted = false; rankVisible.value = false; invalidate(); unsubscribeRuntimeRevision(); });
 const totals = computed(() => {
   const snapshot = remoteSnapshot.value;
   if (!snapshot) return { amountUSDT: 0, amountNEX: 0, count: 0 };

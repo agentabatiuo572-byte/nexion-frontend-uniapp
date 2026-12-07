@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { pointsApi, remoteApiEnabled } from "@/api/runtime";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { createAccountRowCommit } from "./account-scoped-storage";
 import { normalizeAccountKey } from "./account-cloud";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
@@ -78,10 +79,17 @@ export const useDailyPowerUp = defineStore("dailyPowerUp", () => {
     }
   }
 
-  async function claimRemote(id: StreakPowerUpId): Promise<boolean> {
+  async function claimRemote(id: StreakPowerUpId, explicitPowerUpId?: number): Promise<boolean> {
+    if (!remoteApiEnabled || !protectedReadReady(boundKey)) return false;
     const request = remoteAccountEpoch.snapshot();
-    const powerUpId = remotePowerUpIds.value[id];
-    if (!powerUpId) return false;
+    let powerUpId = typeof explicitPowerUpId === "number" && Number.isSafeInteger(explicitPowerUpId) && explicitPowerUpId > 0
+      ? explicitPowerUpId
+      : remotePowerUpIds.value[id];
+    if (!powerUpId) {
+      if (!await refreshRemote(request) || !remoteAccountEpoch.isCurrent(request)) return false;
+      powerUpId = remotePowerUpIds.value[id];
+      if (!powerUpId) return false;
+    }
     try {
       await pointsApi.activatePowerUp(powerUpId, `h5-power-up:${powerUpId}`);
       if (!remoteAccountEpoch.isCurrent(request)) return false;

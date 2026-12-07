@@ -248,6 +248,7 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { useTrayHeight } from "@/composables/use-tray-height";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type CSSProperties } from "vue";
@@ -781,6 +782,7 @@ watch(() => [networkPolicyStatus.value, remoteReadStatus.value] as const, ([poli
 });
 let tickTimer: ReturnType<typeof setInterval> | undefined;
 let pageVisible = true;
+const addressVisible = ref(true);
 let commandGeneration = 0;
 let policyGeneration = 0;
 
@@ -878,13 +880,21 @@ const stopRuntimeRead = subscribeRuntimeRevision(() => {
       && readApiOrigin.value.baseUrl === apiRuntimeConfig.baseUrl) return;
   readApiOrigin.value = { ...apiRuntimeConfig };
 });
+useBoundAccountRead({
+  visible: addressVisible,
+  enabled: () => payoutAddressServerEnabled,
+  scopeKey: () => `${readApiOrigin.value.environment}:${readApiOrigin.value.baseUrl}`,
+  perVisit: true,
+  read: () => retryRemoteSnapshot(),
+});
 onShow(() => {
   pageVisible = true;
   withdrawalListEntryPending = true;
-  void retryRemoteSnapshot();
+  addressVisible.value = true;
 });
 onHide(() => {
   pageVisible = false;
+  addressVisible.value = false;
   if (otpError.value) backToBase();
   invalidatePageCommand();
   policyGeneration++;
@@ -899,10 +909,8 @@ watch(() => [app.accountKey, app.accountBindingEpoch, readApiOrigin.value] as co
   newAddress.value = "";
   addrError.value = "";
   resetOtp();
-  void retryRemoteSnapshot();
 }, { flush: "sync" });
 onMounted(() => {
-  void retryRemoteSnapshot();
   tickTimer = setInterval(() => {
     mockNow.value = mockServerNow();
     const now = readTrustedMonotonicNowMs();
@@ -916,6 +924,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
   pageVisible = false;
+  addressVisible.value = false;
   pendingAddressSave.value = null;
   invalidatePageCommand();
   clearNetworkPolicy();

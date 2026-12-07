@@ -88,7 +88,10 @@ export function createPurchaseEligibilityStore(
     const request = api.get(normalized)
       .then((snapshot) => {
         if (!scope.isCurrent(requestScope) || inFlight.get(key) !== request) {
-          if (inFlight.get(key) === request && entry.status === "loading") entry.status = "idle";
+          if (inFlight.get(key) === request) {
+            inFlight.delete(key);
+            if (entry.status === "loading") entry.status = "idle";
+          }
           return false;
         }
         entry.denial = undefined;
@@ -101,7 +104,10 @@ export function createPurchaseEligibilityStore(
       })
       .catch((error: unknown) => {
         if (!scope.isCurrent(requestScope) || inFlight.get(key) !== request) {
-          if (inFlight.get(key) === request && entry.status === "loading") entry.status = "idle";
+          if (inFlight.get(key) === request) {
+            inFlight.delete(key);
+            if (entry.status === "loading") entry.status = "idle";
+          }
           return false;
         }
         entry.retryAt = api.readCooldownUntil?.(normalized) || readRateLimitDeadline(error);

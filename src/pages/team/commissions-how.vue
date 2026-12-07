@@ -116,6 +116,7 @@ import { useT } from "@/i18n/use-t";
 import { useApp } from '@/store/app';
 import { useAuth } from '@/store/auth';
 import { captureAccountScope, isCurrentAccountScope } from '@/lib/account-scope';
+import { useBoundAccountRead } from '@/composables/use-bound-account-read';
 import { isTransientReadFailure } from "@/lib/remote-read-failure";
 import { useLocaleStore } from "@/store/locale";
 import { networkReauditCopy } from "@/i18n/network-reaudit";
@@ -211,6 +212,11 @@ const footer = computed(() => s("footer"));
 const channels = computed(() => channelIds.flatMap(id => s(id) ?? []));
 const faqs = computed(() => faqIds.flatMap(id => s(id) ?? []));
 const vrank = useVRank();
+useBoundAccountRead({
+  enabled: () => environmentCurrent() && auth.isAuthenticated,
+  perVisit: true,
+  read: () => vrank.ensureCanonicalVRank(),
+});
 const visibility = useDataVisibility();
 const policy = computed(() => state.value.snapshot?.directPolicy ?? null);
 const rankBasedPurchase = computed(() => policy.value?.sevenLayerReference?.purchaseBaseRateSource === "BENEFICIARY_RANK");

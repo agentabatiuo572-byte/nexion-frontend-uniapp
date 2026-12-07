@@ -80,6 +80,7 @@ import { genesisBlockIsKnownUnavailable } from "@/store/genesis-config";
 
 interface PowerUp {
   id: StreakPowerUpId;
+  remoteId?: number;
   threshold: number;
   code: string;
   effectType: string;
@@ -117,6 +118,7 @@ const localPowerUps = computed<PowerUp[]>(() => [
 const powerUps = computed<PowerUp[]>(() => (remoteApiEnabled
   ? (factsVisible.value ? faucet.remotePowerUps : []).map((item) => ({
       id: item.powerUpCode.toLowerCase() as StreakPowerUpId,
+      remoteId: item.powerUpId,
       threshold: item.unlockStreakDays,
       code: item.powerUpCode, effectType: item.effectType, href: item.targetPath,
       labelText: powerUpNameText(item.powerUpCode, item.effectType, item.name, w.value), descText: powerUpEffectText(item.effectType, item.effectValue, locale.code),
@@ -206,7 +208,7 @@ async function handleClaim(p: PowerUp) {
   if (remoteApiEnabled) {
     claimBusy.value = true;
     try {
-    if (await powerUp.claimRemote(p.id)) {
+    if (await powerUp.claimRemote(p.id, p.remoteId)) {
       // This component renders the faucet snapshot, so refresh that read model too.
       await faucet.refreshRemote();
       if (!isClaimed(p.id)) return;
