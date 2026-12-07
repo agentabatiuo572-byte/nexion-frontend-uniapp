@@ -1,5 +1,5 @@
 import type { ApiClient } from "./api-client";
-import type { SecurityMutation, SecurityState } from "./contracts";
+import { SECURITY_RESTRICTED_FEATURES, type SecurityMutation, type SecurityRestrictedFeature, type SecurityState } from "./contracts";
 import { ApiError } from "./errors";
 
 export interface AccountApi {
@@ -95,6 +95,19 @@ function validDate(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(Date.parse(value));
 }
 
+const knownSecurityRestrictedFeatures = new Set<string>(SECURITY_RESTRICTED_FEATURES);
+
+function parseRestrictedFeatures(value: unknown): SecurityRestrictedFeature[] {
+  if (!Array.isArray(value)) return [];
+  const features = new Set<SecurityRestrictedFeature>();
+  for (const item of value) {
+    if (typeof item === "string" && knownSecurityRestrictedFeatures.has(item)) {
+      features.add(item as SecurityRestrictedFeature);
+    }
+  }
+  return Array.from(features);
+}
+
 function parseSecurityState(value: unknown): SecurityState {
   const source = record(value);
   if (
@@ -132,6 +145,7 @@ function parseSecurityState(value: unknown): SecurityState {
     passwordChangedAt: source.passwordChangedAt,
     sessions,
     nextCursor: source.nextCursor as string | null | undefined,
+    restrictedFeatures: parseRestrictedFeatures(source.restrictedFeatures),
   };
 }
 
