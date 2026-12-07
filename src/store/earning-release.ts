@@ -50,7 +50,6 @@ export async function ensureEarningsReleaseStatus(
   const session = sessionVault.read();
   if (!session?.accessToken || accountKey !== `user:${session.user.userId}`
     || accountKey !== activeEarningsReleaseAccountKey) return;
-  if (earningsReleaseStatus.value === "unavailable") return refreshEarningsReleaseStatus(accountKey);
   return releaseReadWindow.run(releaseReadScope(), releaseResource, () => refreshEarningsReleaseStatus(accountKey),
     undefined, hasEarningsReleaseSnapshot, releaseReadIntervalMs, releaseReadIntervalMs);
 }

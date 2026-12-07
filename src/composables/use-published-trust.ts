@@ -2,7 +2,6 @@ import { computed, ref, watch } from "vue";
 import { trustSectionApi } from "@/api/runtime";
 import type { PublishedTrustSection, TrustLocale } from "@/api/trust-section-api";
 import { usePageVisible } from "@/composables/use-loops-in-view";
-import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { isReadRefusal } from "@/lib/remote-read-failure";
 import { subscribeRuntimeRevision } from "@/api/order-api";
 
@@ -29,7 +28,6 @@ subscribeRuntimeRevision((_scope, reason) => {
 });
 
 export function refreshPublishedTrust(force = false): Promise<boolean> {
-  if (!foregroundReadAllowed()) return Promise.resolve(false);
   if (!force && !invalidated.value && status.value === "ready") return Promise.resolve(true);
   if (inflight) return inflight;
   invalidated.value = false;
@@ -65,8 +63,8 @@ export function recordPublishedTrustViews(sectionKeys: string[], locale: TrustLo
 
 export function usePublishedTrust() {
   const visible = usePageVisible();
-  watch([() => visible.value && foregroundReadAllowed(), invalidated], ([shown, stale]) => {
+  watch([visible, invalidated], ([shown, stale]) => {
     if (shown && (stale || status.value === "unavailable")) void refreshPublishedTrust(true);
   });
-  return { sections, status, hasSnapshot, refreshing, refreshError, refresh: refreshPublishedTrust };
+  return { sections, status, hasSnapshot, refreshing, refreshError, refresh: (force = false) => visible.value ? refreshPublishedTrust(force) : Promise.resolve(false) };
 }

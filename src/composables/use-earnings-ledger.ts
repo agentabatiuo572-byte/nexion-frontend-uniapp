@@ -29,10 +29,11 @@ export function useEarningsLedger() {
       amt: formatUsd(entry.rewardUsdt, "detail", !entry.synthetic),
     })));
   const rows = computed(() => remoteApiEnabled ? remoteRows.value : DEMO_ROWS);
+  const overviewUnavailable = computed(() => remoteApiEnabled && app.homeTruthStatus === "error" && !app.homeTruthTransientFailure);
   const statusText = computed(() => {
     if (app.homeTruthStatus === "loading" || app.homeTruthStatus === "idle") return t.value.home.networkStatUpdating;
     if (app.homeTruthStatus === "error") return app.homeTruthTransientFailure ? t.value.uiChrome.unavailable : t.value.rewards.readDenied;
     return t.value.home.ledgerEmpty;
   });
-  return { rows, statusText };
+  return { rows, statusText, overviewUnavailable };
 }

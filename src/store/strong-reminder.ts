@@ -5,7 +5,6 @@ import { STRONG_REMINDER_PATH, type PendingStrongReminder } from "@/api/support-
 import { createAbortController } from "@/lib/abort-controller-compat";
 import { hasVisiblePullRefresh, registerPageRecovery } from "@/lib/active-page-refresh";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
-import { rememberPassiveTabRead, runPassiveTabRead } from "@/lib/passive-tab-read";
 import { isReadAuthorizationDenial, isTransientReadFailure, READ_RECOVERY_DELAYS_MS } from "@/lib/remote-read-failure";
 import type { ConvMessage } from "@/domain/support";
 import { otherVisibleModalOccupied, visibleModalHost } from "@/composables/use-visible-modal";
@@ -303,11 +302,11 @@ export const useStrongReminder = defineStore("strongReminder", () => {
             hasInitialRead = true;
             applyPending(value);
           } catch (cause) {
-            if (epoch !== accountEpoch || version !== readVersion) continue;
+            if (epoch !== accountEpoch) continue;
             if (isReadAuthorizationDenial(cause)) {
               readDenied = true;
               invalidateAccountData(true);
-            } else if (canRead()) readFailed = isTransientReadFailure(cause);
+            } else if (version === readVersion && canRead()) readFailed = isTransientReadFailure(cause);
           }
         }
       }).finally(() => {
@@ -359,12 +358,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
       },
       quiet: () => true,
     });
-    rememberPassiveTabRead("support-reminder", refresh(), readVersion, undefined, () => hasInitialRead && !readFailed && !readDenied);
-  }
-
-  function reconcileReady() {
-    if (!canRead()) return Promise.resolve();
-    return runPassiveTabRead("support-reminder", () => refresh(), readVersion, () => hasInitialRead && !readFailed && !readDenied);
+    void refresh();
   }
 
   function stop() {
@@ -397,5 +391,5 @@ export const useStrongReminder = defineStore("strongReminder", () => {
   });
 
   return { reminder, surface, presentationEpoch, collapse, openConversation, captureChatEntry,
-    bindAccount, start, stop, refresh, reconcileReady };
+    bindAccount, start, stop, refresh };
 });

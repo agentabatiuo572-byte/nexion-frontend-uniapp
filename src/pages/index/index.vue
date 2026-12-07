@@ -18,7 +18,7 @@
       <TrialStateDenied v-if="trialStateReadDenial" :cause="trialStateReadDenial" />
       <HomeActionList ref="homeActions" />
       <MyFleetSection />
-      <PromotionEntry v-if="homePromotions.length || homePromotionStatus === 'unavailable'" :unavailable="homePromotionStatus === 'unavailable'" mode="home" :activities="homePromotions" />
+      <PromotionEntry v-if="homePromotions.length" mode="home" :activities="homePromotions" />
       <view v-else-if="!homePromotionRead && (homePromotionStatus === 'idle' || homePromotionStatus === 'loading')" class="home-promotion-skeleton" role="status" aria-busy="true" :aria-label="t.coreReview.loadingOffers"><view /><view /></view>
       <LiveFeedCard />
       <OnGridSection ref="homeGrid" />
@@ -32,7 +32,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { onShow, onHide, onLoad } from '@/composables/use-tab-page-lifecycle';
 import { useAutoRecovery } from '@/composables/use-auto-recovery';
-import { isReadRefusal, isTransientReadFailure } from '@/lib/remote-read-failure';
+import { isTransientReadFailure } from '@/lib/remote-read-failure';
 import { useTrialStatePermissionRecovery } from '@/composables/use-trial-presentation';
 import AppChassis from '@/components/tab-page-frame.vue';
 import GreetingHeader from '@/components/home/greeting-header.vue';
@@ -65,7 +65,6 @@ import { useProfile } from '@/store/profile';
 import { useVoucher } from '@/store/voucher';
 import { revalidateProductCatalog, settleProductCatalogRefresh } from '@/store/product-catalog';
 import { useBoundAccountRead } from '@/composables/use-bound-account-read';
-import { foregroundReadAllowed } from '@/lib/foreground-read';
 import { useTabFirstLoad } from '@/lib/tab-first-load';
 import { navTo } from '@/lib/route';
 // #ifdef H5
@@ -99,13 +98,16 @@ const auth = useAuth();
 function goAppDownload() { navTo('/pages/register/success?download=1'); }
 // #endif
 const homePromotions = ref<PublicPromotion[]>([]);
-const homePromotionStatus = ref<'idle'|'loading'|'ready'|'error'|'unavailable'>('idle');
+const homePromotionStatus = ref<'idle'|'loading'|'ready'|'error'>('idle');
 const homePromotionRead=ref(false);
 const promotionScope = () => `${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`;
 const promotionRetryNotBefore = () => homePromotionsRetryNotBefore(promotionScope(), !!sessionVault.read());
 const fence = createPromotionReadFence();
 const visible = ref(false);
-useBoundAccountRead({ visible, perVisit: true, read: () => app.ensureHomeTruth() });
+useBoundAccountRead({ visible, perVisit: true, read: readOverview });
+function readOverview() {
+  if (!app.homeTruthTransientFailure) return app.ensureHomeTruth();
+}
 const trialStateReadDenial = useTrialStatePermissionRecovery(() => visible.value);
 defineExpose({ trialStateReadDenial });
 useAutoRecovery({
@@ -135,7 +137,7 @@ async function refreshVisibleHome() {
   const account = app.accountKey, epoch = app.accountBindingEpoch;
   const [orders] = await Promise.allSettled([
     homeActions.value?.refresh(true),
-    refresh(), app.ensureHomeTruth(), app.ensureRemoteFleet(),
+    refresh(), readOverview(), app.ensureRemoteFleet(),
     readVisibleTrial(),
     faucet.remoteReadRetryable || faucet.remoteReadDenial ? undefined : faucet.ensureRemote(),
     useProfile().ensureAvatar(),
@@ -145,7 +147,7 @@ async function refreshVisibleHome() {
     && (orders.status === "rejected" || orders.value === false)) throw new Error("HOME_ORDER_PULL_UNAVAILABLE");
 }
 async function refresh(passive=false) {
-  if (!visible.value || !foregroundReadAllowed() || Date.now() < promotionRetryNotBefore()) return;
+  if (!visible.value || Date.now() < promotionRetryNotBefore()) return;
   if(pendingTicket!==null&&fence.current(pendingTicket))return;
   const ticket = fence.next(), scope = promotionScope();
   pendingTicket=ticket;
@@ -161,7 +163,7 @@ async function refresh(passive=false) {
   } catch (cause) {
     if (fence.current(ticket) && scope === `${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`) {
       if (!isTransientReadFailure(cause)) { homePromotions.value = []; homePromotionRead.value = false; }
-      homePromotionStatus.value = isReadRefusal(cause) ? 'unavailable' : 'error';
+      homePromotionStatus.value = 'error';
     }
   } finally {if(pendingTicket===ticket)pendingTicket=null;}
 }

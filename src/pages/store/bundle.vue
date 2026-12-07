@@ -683,6 +683,7 @@ async function onCheckout() {
     const scopeIsCurrent = () => isCurrentAccountScope(submissionScope)
       && orders.currentAccountKey() === accountKey;
     const walletReceiptScope = app.captureRemoteAccountRequest();
+    const priorPolicy = policy.value;
     const quotedTotal = normalizeBundleExpectedAmountUsdt(total.value);
     if (quotedTotal === null) {
       toast.warn(t.value.store.coTotalQuoteChanged);
@@ -700,8 +701,7 @@ async function onCheckout() {
           ? t.value.store.purchaseEligibilityError : t.value.store.gateBlockedToast);
         return;
       }
-      const priorPolicy = policy.value;
-      const latestPolicy = await refreshBundlePolicy();
+      const latestPolicy = await refreshBundlePolicy({ fresh: true });
       if (!scopeIsCurrent()) return;
       if (!latestPolicy) {
         if (!policyDenial.value) toast.warn(policyCooldownReason() || t.value.bundle.buyUnavailable);

@@ -32,7 +32,7 @@
     </view>
     <!-- A refresh failed after a confirmed amount was shown: the amount stays with one status line, no button (03 §3.4).
          The line holds no figure, so the privacy mask leaves it as it is. -->
-    <view v-if="amountRetained" class="earn-hero__retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ t.rewards.retainedData }}</text></view>
+    <view v-if="amountRetained || overviewUnavailable" class="earn-hero__retained" role="status"><svg class="nx-retained__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v5" /><path d="M12 17h.01" /></svg><text>{{ overviewUnavailable ? t.rewards.readDenied : t.rewards.retainedData }}</text></view>
   </view>
 </template>
 
@@ -89,6 +89,7 @@ const todayCount = useViewCountUp(remoteToday, "fixed-4");
 
 // Stays through the automatic re-reads (status flips to loading each time) and clears on the first successful read.
 const amountRetained = computed(() => remoteApiEnabled && app.homeTruthTransientFailure && remoteToday.value !== null);
+const overviewUnavailable = computed(() => remoteApiEnabled && app.homeTruthStatus === "error" && !app.homeTruthTransientFailure);
 const amountParts = computed(() => formatGroupedAmount(remoteToday.value ?? display.value, "fixed-4").split("."));
 const intPart = computed(() => amountParts.value[0]);
 const cents = computed(() => amountParts.value[1]);

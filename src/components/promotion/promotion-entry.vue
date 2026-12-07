@@ -1,10 +1,10 @@
 <template>
-  <view v-if="unavailable || items.length || (!listRead && status !== 'ready') || status === 'error' || mode !== 'home'" ref="loopRef" class="promotion promotion-entry" :class="{'promotion-entry-home':mode==='home','nx-loops-paused':!loops.running.value}" :data-testid="'promotion-entry-'+mode">
+  <view v-if="items.length || (!listRead && status !== 'ready') || status === 'error' || mode !== 'home'" ref="loopRef" class="promotion promotion-entry" :class="{'promotion-entry-home':mode==='home','nx-loops-paused':!loops.running.value}" :data-testid="'promotion-entry-'+mode">
     <view v-if="mode==='events'" class="entry-navigation">
       <text class="promotion-title">{{ t.promotion.promotionList }}</text>
       <view class="promotion-link" role="button" tabindex="0" @click="navTo('/pages/me/rewards-list?cat=promotion')" @keydown.enter.prevent="navTo('/pages/me/rewards-list?cat=promotion')" @keydown.space.prevent="navTo('/pages/me/rewards-list?cat=promotion')"><text>{{ t.promotion.rewards }}</text><NxIcon name="chevron-right" /></view>
     </view>
-    <view v-if="unavailable || (!items.length&&!listRead)" class="entry-placeholder" role="status" :aria-busy="status==='loading'" :aria-label="status==='loading'?t.promotion.loading:undefined"><text v-if="mode==='home' || listDenial" class="promotion-title promotion-title--section">{{ unavailable || listDenial ? t.rewards.readDenied : t.promotion.promotionList }}</text><template v-if="!unavailable && !listDenial"><view /><view /></template></view>
+    <view v-if="!items.length&&!listRead" class="entry-placeholder" role="status" :aria-busy="status==='loading'" :aria-label="status==='loading'?t.promotion.loading:undefined"><text v-if="mode==='home'" class="promotion-title promotion-title--section">{{ t.promotion.promotionList }}</text><view /><view /></view>
 
     <view v-if="status==='ready'&&!items.length&&mode==='events'" class="entry-status">
       <text class="promotion-title">{{ t.promotion.empty }}</text><text class="promotion-copy">{{ t.promotion.emptyNote }}</text>
@@ -85,7 +85,7 @@
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
 import { readTabSnapshot, invalidateTabSnapshots, type PromotionEntrySnapshot } from "@/lib/tab-first-screen-snapshot";
-import { isReadAuthorizationDenial, isReadRefusal, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { toast } from "@/store/ui";
@@ -113,7 +113,7 @@ import { useLoopsInView } from '@/composables/use-loops-in-view';
 import { getHomePromotions,homePromotionsRetryNotBefore,readHomePromotions } from '@/store/home-promotions';
 import { landingCopy } from '@/i18n/promotion-landing';
 import { activityPageKind,landingKind,landingProductImage,landingProductName,litePromotion,promotionLandingHref,promotionRemaining,promotionTermsRules,promotionTermsText,rewardParts,rewardPartsText } from '@/lib/promotion-landing';
-const props=withDefaults(defineProps<{mode?:'home'|'events';activities?:PublicPromotion[];unavailable?:boolean;active?:boolean;tinted?:boolean}>(),{mode:'home',active:true,tinted:false});
+const props=withDefaults(defineProps<{mode?:'home'|'events';activities?:PublicPromotion[];active?:boolean;tinted?:boolean}>(),{mode:'home',active:true,tinted:false});
 // The fallback product art floats only while the entry is on screen and its page is shown.
 const loops=useLoopsInView('.promotion-entry');
 const loopRef=loops.elRef;
@@ -131,7 +131,7 @@ useAutoRecovery({
   failed: () => props.active && status.value === "error" && !listDenial.value,
   denied: () => props.active && !!listDenial.value,
   retry: () => load(true),
-  retryOnPullOrReconnect: () => load(true),
+  retryOnPullOrReconnect: () => load(true, false, true),
   retryNotBefore: listRetryNotBefore,
 });
 type EntryPromotion = PublicPromotion | PromotionEntrySnapshot;
@@ -224,8 +224,9 @@ async function openTerms(activity:EntryPromotion){
     toast.error(isReadAuthorizationDenial(cause) ? (geoPolicyUserMessage(cause, t.value.geoPolicyShort) || t.value.rewards.readDeniedShort) : t.value.promotion.error);
   }}
 }
-async function load(reset:boolean,preserveImages=false){
+async function load(reset:boolean,preserveImages=false,allowDenied=false){
   if(!visible)return;
+  if (props.activities === undefined && listDenial.value && !allowDenied) return;
   if (props.activities === undefined && Date.now() < listRetryNotBefore()) {
     if (!reset) toast.error(t.value.promotion.error);
     else status.value = 'error';
@@ -243,7 +244,7 @@ async function load(reset:boolean,preserveImages=false){
   if (reset && status.value !== 'error') status.value='loading';
   if(!remoteApiEnabled){clear();status.value=props.mode==='home'?'ready':'error';return;}
   try{
-    const read=props.mode==='home'&&reset?readHomePromotions(identity,!!sessionVault.read(),!preserveImages)
+    const read=props.mode==='home'&&reset?readHomePromotions(identity,!!sessionVault.read(),!preserveImages,allowDenied)
       :promotionApi.list({limit:20,cursor:reset?null:cursor.value,...(props.mode==='home'?{placement:'home.purchase-promotion' as const}:{})},!!sessionVault.read());
     const [page]=await Promise.all([read,catalogRead]);
     if(!fence.current(ticket)||identity!==`${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`)return;
@@ -254,7 +255,7 @@ async function load(reset:boolean,preserveImages=false){
     liveListRead.value=true;
   }catch(cause){if(fence.current(ticket)&&identity===`${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`){
     listRetryAt=readRateLimitDeadline(cause);
-    listDenial.value = isReadRefusal(cause) ? cause : undefined;
+    if(isReadAuthorizationDenial(cause)) listDenial.value = cause;
     if(!isTransientReadFailure(cause)){clear();if(props.mode==='home')invalidateTabSnapshots(['promotions']);}
     if(reset)status.value='error';else{status.value='ready';toast.error(isReadAuthorizationDenial(cause) ? (geoPolicyUserMessage(cause, t.value.geoPolicyShort) || t.value.rewards.readDeniedShort) : t.value.promotion.error);}
   }}finally{if(pendingTicket===ticket)pendingTicket=null;}
