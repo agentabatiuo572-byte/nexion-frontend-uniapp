@@ -153,7 +153,7 @@ type ResultExit = { key: string; label: string; primary: boolean; run: () => voi
 const exits = computed<ResultExit[]>(() => deniedPaid.value ? [{ key: 'support', label: paymentCopy.value.support, primary: true, run: () => emit('support') }]
   : props.state === 'failed'
   ? [{ key: 'order', label: paymentCopy.value.viewOrder, primary: false, run: () => emit('order') }, { key: 'support', label: paymentCopy.value.support, primary: true, run: () => emit('support') }]
-  : props.state === 'inventory' ? [{ key: 'later', label: copy.value.replaceLater, primary: false, run: finishPurchase }, { key: 'replace', label: copy.value.replaceOnlineDevice, primary: true, run: startReplacement }]
+  : props.state === 'inventory' && !app.deviceControlRestricted ? [{ key: 'later', label: copy.value.replaceLater, primary: false, run: finishPurchase }, { key: 'replace', label: copy.value.replaceOnlineDevice, primary: true, run: startReplacement }]
   : presentable.value ? [{ key: 'devices', label: copy.value.devices, primary: true, run: () => emit('devices') }]
   : [{ key: 'inventory', label: copy.value.deviceInventory, primary: false, run: () => emit('devices') }]);
 const done = computed(() => phase.value === 'complete');

@@ -3,6 +3,7 @@ import { defineStore } from "pinia";
 import { ref } from "vue";
 import { useApp } from "./app";
 import { isActivatableInventoryDevice, requiresActivationConfirmation } from "@/lib/device-slot-policy";
+import { canControlDevice } from "@/lib/device-control-platform";
 import { remoteApiEnabled } from "@/api/runtime";
 import { toast } from "./ui";
 import { useT } from "@/i18n/use-t";
@@ -47,8 +48,8 @@ export const useSlotActionSheet = defineStore("slotActionSheet", () => {
         return;
       }
     }
-    const hasInactive = app.visibleDevices.some(
-      (d) => d.kind !== "phone" && (isActivatableInventoryDevice(d) || requiresActivationConfirmation(d)),
+    const hasInactive = !app.deviceControlRestricted && app.visibleDevices.some(
+      (d) => d.kind !== "phone" && canControlDevice(d) && (isActivatableInventoryDevice(d) || requiresActivationConfirmation(d)),
     );
     if (hasInactive) {
       open.value = true;

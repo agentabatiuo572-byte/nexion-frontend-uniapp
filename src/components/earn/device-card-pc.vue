@@ -68,15 +68,15 @@
         <text class="earn-stage__name" role="heading" aria-level="3">{{ displayName }}</text>
         <view class="earn-stage__status"><view class="earn-stage__dot" :class="{ 'nx-online-dot': statusOnline }" /><text>{{ statusLabel || t.home.deviceOffline }}</text></view>
       </view>
-      <view v-if="phoneFactsReady || degradable" class="earn-stage__more nx-frosted-button" role="button" tabindex="0" aria-haspopup="dialog" :aria-label="`${t.home.fleetManage} · ${displayName}`" @click.stop="openMenu" @keydown.enter.stop.prevent="openMenu" @keydown.space.stop.prevent="openMenu">
+      <view v-if="hasQuickMenuActions && (phoneFactsReady || degradable)" class="earn-stage__more nx-frosted-button" role="button" tabindex="0" aria-haspopup="dialog" :aria-label="`${t.home.fleetManage} · ${displayName}`" @click.stop="openMenu" @keydown.enter.stop.prevent="openMenu" @keydown.space.stop.prevent="openMenu">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
       </view>
     </view>
     <view v-if="detailPage" class="device-management-heading">
       <view><text class="block device-section-title">{{ t.coreReview.management }}</text><text class="block" :class="{ 'device-status-online': statusOnline }" style="font-size:12px;margin-top:4px" :style="{ color: statusColor }">{{ statusLabel }}</text></view>
-      <NxButton v-if="phoneFactsReady || degradable" size="small" :label="t.home.fleetManage" @click="openMenu" />
+      <NxButton v-if="hasQuickMenuActions && (phoneFactsReady || degradable)" size="small" :label="t.home.fleetManage" @click="openMenu" />
     </view>
-    <view v-else-if="showManage && (phoneFactsReady || degradable)" class="flex justify-end" style="padding:8px 16px"><NxButton size="small" :label="t.home.fleetManage" @click="openMenu" /></view>
+    <view v-else-if="showManage && hasQuickMenuActions && (phoneFactsReady || degradable)" class="flex justify-end" style="padding:8px 16px"><NxButton size="small" :label="t.home.fleetManage" @click="openMenu" /></view>
     <!-- Collapsed row header (always visible; tap toggles detail) -->
     <view
       v-if="!detailPage && !stage"
@@ -134,7 +134,7 @@
       <view v-if="!phoneFactsReady" class="mx-5 mb-4 rounded-xl" style="padding: 12px; background: var(--v5-brand-soft)" role="status">
         <text class="block" style="font-size: 13px; font-weight: 600; color: var(--v5-ink)">{{ phoneActivationGuidance.title }}</text>
         <text class="block" style="margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--v5-ink-2)">{{ phoneActivationGuidance.body }}</text>
-        <view v-if="nativePhoneAvailable" class="inline-flex items-center active:opacity-70" style="min-height: 44px; margin-top: 4px; color: var(--v5-brand); font-size: 12px; font-weight: 600" role="button" tabindex="0" @click.stop="goPhoneBinding"  @keydown.enter.stop.prevent="goPhoneBinding" @keydown.space.stop.prevent="goPhoneBinding"><text class="nx-after-arrow">{{ t.myDevices.phoneActivationCta }}</text></view>
+        <view v-if="nativePhoneAvailable && canControlDevice(device)" class="inline-flex items-center active:opacity-70" style="min-height: 44px; margin-top: 4px; color: var(--v5-brand); font-size: 12px; font-weight: 600" role="button" tabindex="0" @click.stop="goPhoneBinding"  @keydown.enter.stop.prevent="goPhoneBinding" @keydown.space.stop.prevent="goPhoneBinding"><text class="nx-after-arrow">{{ t.myDevices.phoneActivationCta }}</text></view>
       </view>
       <PhoneComputeStatus v-if="remoteApiEnabled && device.kind === 'phone'" :device-id="device.id" />
       <template v-if="stage">
@@ -456,7 +456,7 @@ const phoneFactsReady = computed(() => phoneLocalReady.value || (props.device.ca
 const displayGpu = computed(() => phoneFactsReady.value
   ? deviceGpuLabel(t.value, props.device) : "-");
 const displayLocation = computed(() => deviceLocation(t.value, props.device));
-function goPhoneBinding() { if (nativePhoneAvailable) navTo("/pages/onboarding/connect?mode=recalibrate"); }
+function goPhoneBinding() { if (nativePhoneAvailable && canControlDevice(props.device)) navTo("/pages/onboarding/connect?mode=recalibrate"); }
 
 // 1s re-render so progress + countdown tick.
 const now = ref(Date.now());
@@ -753,7 +753,7 @@ const flooredCtaLabelStyle: CSSProperties = {
 // Long-press quick menu
 const menuOpen = ref(false);
 const deactivation = useDeviceDeactivation();
-const tradein = useTradeinStrip(() => menuOpen.value);
+const tradein = useTradeinStrip(() => menuOpen.value && canControlDevice(props.device));
 const tradeinRow = computed(() => tradein.tradeinStrip(props.device));
 const trialPurchaseCopy = useTrialPurchaseCopy();
 // Display only: the quote read's own status picks the words (limited / failing vs refused); a device with no trade-in
@@ -767,6 +767,11 @@ const tradeinMenuReason = computed(() => {
     || geoPolicyUserMessage(row.tradeinQuoteRead?.access.status === "denied" ? row.tradeinQuoteRead.access.cause : undefined, t.value.geoPolicy) || t.value.rewards.readDenied;
   return row.tradeinDisabledText ?? "";
 });
+const hasQuickMenuActions = computed(() =>
+  (canControlDevice(props.device) && props.device.activatedAt !== null)
+  || (phoneFactsReady.value && !props.detailPage)
+  || (canControlDevice(props.device) && Boolean(tradeinRow.value.tradeinCtaLabel || tradeinMenuReason.value)),
+);
 // One layer stack for the quick menu (03 §3.5, 02 §2.7): focus in and back, Tab kept inside, Esc, browser back and the
 // Android back key close it, and the page does not scroll under it.
 useDialogA11y(menuOpen, () => cardRoot()?.querySelector<HTMLElement>(".nx-device-quick-menu"), closeMenu, true);
@@ -778,6 +783,7 @@ function cardRoot(): HTMLElement | undefined {
     .find((element) => element.dataset.deviceId === props.device.id);
 }
 function openMenu() {
+  if (!hasQuickMenuActions.value) return;
   menuOpen.value = true;
 }
 function closeMenu() {
@@ -818,7 +824,7 @@ function goDeactivateMenu() {
   void deactivation.handleDeactivate(props.device);
 }
 function goTradeinMenu() {
-  if (!tradeinRow.value.tradeinCtaLabel) return;
+  if (!canControlDevice(props.device) || !tradeinRow.value.tradeinCtaLabel) return;
   tradein.handleTradein(props.device, closeMenu);
 }
 function goDevices() {

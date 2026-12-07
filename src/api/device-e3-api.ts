@@ -69,6 +69,10 @@ export interface CanonicalE3Device {
   cumulativeOutputUsdt: number;
 }
 
+export const DEVICE_RESTRICTED_FEATURES = ["DEVICE_CONTROL"] as const;
+
+export type DeviceRestrictedFeature = (typeof DEVICE_RESTRICTED_FEATURES)[number];
+
 export interface CanonicalE3Fleet {
   dailyUsdt: number;
   dailyNex: number;
@@ -90,6 +94,7 @@ export interface CanonicalE3Fleet {
   sourceEnvironment: "PRODUCTION" | "SANDBOX";
   runId: string;
   serverCanonical: true;
+  restrictedFeatures: DeviceRestrictedFeature[];
 }
 
 export interface CanonicalTradeinConfig {
@@ -361,6 +366,19 @@ function device(value: unknown): CanonicalE3Device {
 
 const SUBSIDY_DAY_MS = 86_400_000;
 
+const knownDeviceRestrictedFeatures = new Set<string>(DEVICE_RESTRICTED_FEATURES);
+
+function parseRestrictedFeatures(value: unknown): DeviceRestrictedFeature[] {
+  if (!Array.isArray(value)) return [];
+  const features = new Set<DeviceRestrictedFeature>();
+  for (const item of value) {
+    if (typeof item === "string" && knownDeviceRestrictedFeatures.has(item)) {
+      features.add(item as DeviceRestrictedFeature);
+    }
+  }
+  return Array.from(features);
+}
+
 function fleet(value: unknown, mode: ApiEnvironment): CanonicalE3Fleet {
   const source = record(value);
   if (!Array.isArray(source.devices)) return invalid();
@@ -411,6 +429,7 @@ function fleet(value: unknown, mode: ApiEnvironment): CanonicalE3Fleet {
     sourceEnvironment: sourceEnvironment as "PRODUCTION" | "SANDBOX",
     runId,
     serverCanonical: true,
+    restrictedFeatures: parseRestrictedFeatures(source.restrictedFeatures),
   };
 }
 

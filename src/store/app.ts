@@ -64,7 +64,7 @@ import {
 import type { AppHomeOverview } from "@/api/app-home-api";
 import type { ApiRuntimeConfig } from "@/api/runtime-config";
 import { toCanonicalWithdrawal, type WithdrawalQuote } from "@/api/withdrawal-api";
-import type { CanonicalE3Device } from "@/api/device-e3-api";
+import type { CanonicalE3Device, DeviceRestrictedFeature } from "@/api/device-e3-api";
 import type { CanonicalTaskAssignment, CanonicalTaskAssignments } from "@/api/task-assignment-api";
 import { ApiError, asApiError } from "@/api/errors";
 import { READ_RECOVERY_DELAYS_MS, isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure, paymentAccessForReadFailure, paymentAccessReady, type PaymentAccess } from "@/lib/remote-read-failure";
@@ -444,6 +444,8 @@ export const useApp = defineStore("app", () => {
       remoteWalletAccess.value = { status: "pending" };
       remoteFleetStatus.value = "idle";
       remoteFleetHasSnapshot.value = false;
+      remoteDeviceRestrictedFeatures.value = [];
+      remoteDeviceControlPreflightDenied.value = false;
       remoteRealizedToday.value = null;
       remoteSlotUsage.value = null;
       remoteAssignmentHasSnapshot.value = false;
@@ -466,6 +468,22 @@ export const useApp = defineStore("app", () => {
   let fleetDispatch = 0;
   let fleetPublished = 0;
   const remoteFleetHasSnapshot = ref(!remoteApiEnabled);
+  const remoteDeviceRestrictedFeatures = ref<DeviceRestrictedFeature[]>([]);
+  const remoteDeviceControlPreflightDenied = ref(false);
+  const deviceControlRestricted = computed(() =>
+    remoteApiEnabled && remoteFleetHasSnapshot.value && remoteDeviceRestrictedFeatures.value.includes("DEVICE_CONTROL"),
+  );
+  const deviceControlPreflightDenied = computed(() =>
+    remoteApiEnabled && remoteDeviceControlPreflightDenied.value,
+  );
+  function markDeviceControlPreflightDenied(
+    expectedAccountKey = accountKey.value,
+    expectedEpoch = accountBindingEpoch.value,
+  ) {
+    if (!remoteApiEnabled) return;
+    if (expectedAccountKey !== accountKey.value || expectedEpoch !== accountBindingEpoch.value) return;
+    remoteDeviceControlPreflightDenied.value = true;
+  }
   /**
    * The fleet's own "today" total, which the backend defines as zero-safe
    * (COALESCE per device → the exact sum the device cards render). Keep the
@@ -1145,6 +1163,7 @@ export const useApp = defineStore("app", () => {
     if (!isTransientReadFailure(cause)) {
       invalidateTabSnapshots(["wallet"], snapshotWrite);
       remoteFleetHasSnapshot.value = false;
+      remoteDeviceRestrictedFeatures.value = [];
       remoteRealizedToday.value = null;
       remoteSlotUsage.value = null;
       devices.value = [];
@@ -1252,6 +1271,7 @@ export const useApp = defineStore("app", () => {
         }
         fleetPublished = dispatch;
         slotCap.value = fleet.slotCap;
+        remoteDeviceRestrictedFeatures.value = fleet.restrictedFeatures;
         if (fleet.devices.length > 0) installCanonicalLifecycleConfig(fleet.capacitySchedule);
         const capacitySnapshotReceivedAt = readMonotonicNowMs();
         const canonicalDevices = fleet.devices.map((device) => canonicalDevice(
@@ -1317,6 +1337,8 @@ export const useApp = defineStore("app", () => {
       remoteFleetStatus.value = "idle";
       remoteFleetError.value = "";
       remoteFleetHasSnapshot.value = false;
+      remoteDeviceRestrictedFeatures.value = [];
+      remoteDeviceControlPreflightDenied.value = false;
       remoteRealizedToday.value = null;
       slotCap.value = MAX_DEVICES;
       remoteSlotUsage.value = null;
@@ -2735,7 +2757,7 @@ export const useApp = defineStore("app", () => {
     accountKey, accountBindingEpoch, entrySurface, accountCloudUpdatedAt,
     user, devices, visibleDevices, slotDevices, activeSlotCount, slotCap, remoteSlotUsage, remoteSlotsUsed, myTotalHashrateAt, earnings, global,
     homeTruth, homeTruthStatus, homeTruthError, homeTruthRateLimited, homeTruthTransientFailure,
-    remoteFleetStatus, remoteFleetError, remoteFleetHasSnapshot, homeTruthRetryNotBefore, fleetRetryNotBefore, remoteWalletAccess, readRemoteFleetClock, withdrawalListRetryNotBefore, assignmentRetryNotBefore, remoteAssignmentDenied, remoteRealizedToday, activeJobsDisplay, remoteWithdrawalListStatus, remoteWithdrawalListHasSnapshot, remoteWalletReceiptHasSnapshot, remoteAssignmentStatus, remoteAssignmentError, remoteAssignmentHasSnapshot, remotePendingEarned, remoteComputeProtocolVersion, remotePhoneBindingInvalid,
+    remoteFleetStatus, remoteFleetError, remoteFleetHasSnapshot, remoteDeviceRestrictedFeatures, deviceControlRestricted, deviceControlPreflightDenied, markDeviceControlPreflightDenied, homeTruthRetryNotBefore, fleetRetryNotBefore, remoteWalletAccess, readRemoteFleetClock, withdrawalListRetryNotBefore, assignmentRetryNotBefore, remoteAssignmentDenied, remoteRealizedToday, activeJobsDisplay, remoteWithdrawalListStatus, remoteWithdrawalListHasSnapshot, remoteWalletReceiptHasSnapshot, remoteAssignmentStatus, remoteAssignmentError, remoteAssignmentHasSnapshot, remotePendingEarned, remoteComputeProtocolVersion, remotePhoneBindingInvalid,
     withdrawals, latestWithdrawal, inFlightWithdrawals, primaryWithdrawal, miningPaused,
     bindAccount, projectServerIdentity, persistAccountSnapshot, ensureHomeTruth, refreshHomeTruth, ensureRemoteFleet, refreshRemoteFleet, invalidateRemoteFleet, captureRemoteAccountRequest, adoptCommerceWallet, adoptDevelopmentCommerceWallet, adoptDevelopmentGenesisWallet, syncRemoteTaskAssignments, setRemoteTaskForeground, setTaskReadPageVisible, setDeviceInventoryVisible, refreshVisibleTaskAssignments, invalidateRemoteTaskAssignments, pauseLocalPhoneRuntimeBeforeSignOut,
     tick, settle, setPhoneRuntime, interruptAllTasks, resumeMining,

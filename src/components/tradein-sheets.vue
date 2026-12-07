@@ -404,7 +404,7 @@ import { purchaseRecoveryCopy } from "@/lib/purchase-recovery-copy";
 import { checkoutFlowCopy } from "@/lib/checkout-flow-copy";
 import { paymentAccessReady, paymentReadFailure, walletPaymentAccess, type PaymentAccess } from "@/store/payment-password";
 import { CAPACITY_REPLACEMENT_PURCHASE_RETIRED, tradeinPaymentRejection, tradeinRejectionKey, TRADEIN_RUNTIME_RECOVERING } from "@/lib/order-payment-rejection";
-import { asApiError, isApiRefusal } from "@/api/errors";
+import { asApiError, isApiRefusal, isRobotOperationForbidden } from "@/api/errors";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
 import { releaseAccountCommandKey, readAccountRow, writeAccountRow, type AccountCommandRow } from "@/store/account-scoped-storage";
@@ -790,23 +790,39 @@ watch([() => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl], () =
   canonicalTradeinConfigStatus.value = "loading";
   void nextTick(() => loadCanonicalTradeinConfig());
 }, { flush: "sync" });
+watch(() => app.deviceControlRestricted || app.deviceControlPreflightDenied, (blocked) => {
+  if (blocked) {
+    canonicalTradeinConfig.value = null;
+    canonicalTradeinConfigStatus.value = "loading";
+    return;
+  }
+  void nextTick(() => loadCanonicalTradeinConfig());
+}, { flush: "sync" });
 let canonicalTradeinConfigRead: { key: string; result: Promise<void> } | null = null;
 function canonicalTradeinConfigScope(): string {
   return JSON.stringify([captureAccountScope(), app.accountKey, app.accountBindingEpoch,
     apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl]);
 }
 function loadCanonicalTradeinConfig(retry = false): Promise<void> {
-  if (!remoteApiEnabled || !purchaseMounted) return Promise.resolve();
+  if (!remoteApiEnabled || !purchaseMounted || app.deviceControlRestricted || app.deviceControlPreflightDenied) return Promise.resolve();
   const key = canonicalTradeinConfigScope();
   if (canonicalTradeinConfigRead?.key === key) return canonicalTradeinConfigRead.result;
   if (retry) invalidatePassiveTabRead("tradein-config");
   const requestScope = captureAccountScope();
+  const requestAccountKey = app.accountKey;
+  const requestAccountEpoch = app.accountBindingEpoch;
   // Read-only POSTs can advance the passive write revision; they do not change this config's owner.
   const current = () => purchaseMounted && key === canonicalTradeinConfigScope() && isCurrentAccountScope(requestScope);
   canonicalTradeinConfigStatus.value = "loading";
   const result = runPassiveTabRead("tradein-config", () => deviceE3Api.tradeinConfig()).then((value) => {
-    if (current()) { canonicalTradeinConfigStatus.value = "ready"; canonicalTradeinConfig.value = value; }
-  }).catch(() => {
+    if (current() && !app.deviceControlRestricted && !app.deviceControlPreflightDenied) {
+      canonicalTradeinConfigStatus.value = "ready";
+      canonicalTradeinConfig.value = value;
+    }
+  }).catch((error) => {
+    if (isRobotOperationForbidden(error)) {
+      app.markDeviceControlPreflightDenied(requestAccountKey, requestAccountEpoch);
+    }
     if (current()) { canonicalTradeinConfig.value = null; canonicalTradeinConfigStatus.value = "error"; }
   }).finally(() => {
     if (canonicalTradeinConfigRead?.result === result) canonicalTradeinConfigRead = null;
@@ -871,7 +887,7 @@ const choiceSources = computed(() => {
 });
 const choiceReadKey = computed(() => {
   const current = state.value;
-  if (!remoteApiEnabled || !props.active || current.kind !== "choice") return null;
+  if (!remoteApiEnabled || !props.active || app.deviceControlRestricted || app.deviceControlPreflightDenied || current.kind !== "choice") return null;
   return JSON.stringify([app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl,
     current.targetKind, choiceSources.value.map(device => [device.id, device.rowVersion])]);
 });
@@ -936,7 +952,7 @@ const choiceView = computed(() => {
 });
 
 async function openTradeinQuote(oldDevice: Device, targetKind: DeviceKind, newPrice: number): Promise<void> {
-  if (quoteLoading.value || !props.active || !purchaseMounted) return;
+  if (quoteLoading.value || !props.active || !purchaseMounted || app.deviceControlRestricted || app.deviceControlPreflightDenied) return;
   if (handleOriginalCapacityPurchase(targetKind)) return;
   const requestGeneration = ++quoteRequestGeneration.value;
   if (!remoteApiEnabled) {
@@ -1053,7 +1069,7 @@ const remoteRetireLoadKey = computed(() => {
     config?.earlyAccessLeadDays].join("|");
 });
 
-const retireTargetsActive = () => remoteApiEnabled && props.active && capacityPageShown.value && state.value.kind === "retire";
+const retireTargetsActive = () => remoteApiEnabled && props.active && capacityPageShown.value && !app.deviceControlRestricted && !app.deviceControlPreflightDenied && state.value.kind === "retire";
 const retireTargetsDenied = () => [...remoteRetireAccess.value.values()].some(read => read.access.status === "denied");
 
 async function loadRemoteRetireTargets(recoverDenied = false) {

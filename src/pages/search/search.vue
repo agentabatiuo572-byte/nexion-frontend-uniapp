@@ -124,6 +124,7 @@ import type { Product } from "@/mock/products";
 import { productCopy, specRow, specText } from "@/lib/product-copy";
 import { deviceName, deviceGpuLabel } from "@/lib/device-copy";
 import { deviceE3Api, remoteApiEnabled } from "@/api/runtime";
+import { isRobotOperationForbidden } from "@/api/errors";
 import type { SupportFaq } from "@/domain/support";
 import { readPublishedFaqs } from "@/store/published-content";
 import { isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
@@ -204,11 +205,24 @@ async function refreshPublishedFaqs(force = false): Promise<void> {
   }
 }
 
-async function refreshTradeinSearchAvailability(isCurrent: () => boolean): Promise<void> {
+async function refreshTradeinSearchAvailability(
+  isCurrent: () => boolean,
+  accountKey: string,
+  accountEpoch: number,
+): Promise<void> {
+  if (app.deviceControlRestricted || app.deviceControlPreflightDenied) {
+    if (isCurrent()) tradeinSearchEnabled.value = false;
+    return;
+  }
   try {
     const tradeinConfig = await runPassiveTabRead("tradein-config", () => deviceE3Api.tradeinConfig());
-    if (isCurrent()) tradeinSearchEnabled.value = tradeinConfig.enabled;
-  } catch {
+    if (isCurrent()) {
+      tradeinSearchEnabled.value = !app.deviceControlRestricted && !app.deviceControlPreflightDenied && tradeinConfig.enabled;
+    }
+  } catch (error) {
+    if (isRobotOperationForbidden(error)) {
+      app.markDeviceControlPreflightDenied(accountKey, accountEpoch);
+    }
     if (isCurrent()) tradeinSearchEnabled.value = false;
   }
 }
@@ -229,11 +243,15 @@ async function refreshSearchSources(force = false, includeFaqs = true): Promise<
     if (!isCurrent()) return;
     await Promise.allSettled([
       includeFaqs ? refreshPublishedFaqs(force) : undefined, network.refreshCanonicalNetwork(),
-      force ? app.refreshRemoteFleet() : app.ensureRemoteFleet(), staking.syncRemote(),
-      refreshTradeinSearchAvailability(isCurrent),
+      force ? app.refreshRemoteFleet() : app.ensureRemoteFleet(),
+      refreshTradeinSearchAvailability(isCurrent, accountKey, accountEpoch), staking.syncRemote(),
     ]);
   } finally { if (readEpoch === searchSourceReadEpoch) searchReading.value = false; }
 }
+
+watch(() => app.deviceControlRestricted || app.deviceControlPreflightDenied, (blocked) => {
+  if (blocked) tradeinSearchEnabled.value = false;
+}, { flush: "sync" });
 
 const searchVisibility = createPageVisibilityRefresh((reason) => refreshSearchSources(reason === "return"));
 
