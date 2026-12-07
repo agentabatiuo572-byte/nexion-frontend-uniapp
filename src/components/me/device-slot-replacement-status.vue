@@ -12,13 +12,13 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
         <text>{{ pending.length === 1 ? copy.waitingTitle : fmt(copy.waitingTitleN, { n: pending.length }) }}</text>
       </view>
-      <view v-if="pending.length === 1" class="slot-replacement-status__undo nx-reverse-action" role="button" tabindex="0"
-        @click="goToReplacement(pending[0].pair.newDeviceId)" @keydown.enter.prevent="goToReplacement(pending[0].pair.newDeviceId)" @keydown.space.prevent="goToReplacement(pending[0].pair.newDeviceId)"><text>{{ copy.cancel }}</text></view>
+      <view v-if="pending.length === 1 && canControlDevice(pending[0].oldDevice)" class="slot-replacement-status__undo nx-reverse-action" role="button" tabindex="0"
+        @click="goToReplacement(pending[0].oldDevice, pending[0].pair.newDeviceId)" @keydown.enter.prevent="goToReplacement(pending[0].oldDevice, pending[0].pair.newDeviceId)" @keydown.space.prevent="goToReplacement(pending[0].oldDevice, pending[0].pair.newDeviceId)"><text>{{ copy.cancel }}</text></view>
     </view>
     <view v-for="item in pending" :key="item.pair.oldDeviceId" class="slot-replacement-status__pair">
       <view class="slot-replacement-status__line"><template v-for="(part, i) in slotCopyParts(copy.cardLine, item.sides)" :key="i"><view v-if="part.key" class="slot-replacement-status__name"><text class="slot-replacement-status__name-text">{{ part.text }}</text><NxCodeValue v-if="part.code" class="slot-replacement-status__code" :value="part.code" :label="part.text" :copyable="false" /></view><text v-else>{{ part.text }}</text></template></view>
-      <view v-if="pending.length > 1" class="slot-replacement-status__undo nx-reverse-action" role="button" tabindex="0"
-        @click="goToReplacement(item.pair.newDeviceId)" @keydown.enter.prevent="goToReplacement(item.pair.newDeviceId)" @keydown.space.prevent="goToReplacement(item.pair.newDeviceId)"><text>{{ copy.cancel }}</text></view>
+      <view v-if="pending.length > 1 && canControlDevice(item.oldDevice)" class="slot-replacement-status__undo nx-reverse-action" role="button" tabindex="0"
+        @click="goToReplacement(item.oldDevice, item.pair.newDeviceId)" @keydown.enter.prevent="goToReplacement(item.oldDevice, item.pair.newDeviceId)" @keydown.space.prevent="goToReplacement(item.oldDevice, item.pair.newDeviceId)"><text>{{ copy.cancel }}</text></view>
     </view>
   </view>
 </template>
@@ -30,6 +30,8 @@ import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import { fmt } from "@/i18n/format";
 import { slotCopyParts, useDeviceSlotReplacementCopy } from "@/i18n/device-slot-replacement";
 import { navTo } from "@/lib/route";
+import { canControlDevice } from "@/lib/device-control-platform";
+import type { Device } from "@/store/types";
 import { useApp } from "@/store/app";
 
 const app = useApp();
@@ -43,7 +45,8 @@ const pending = computed(() => app.visibleDevices.flatMap((device) => {
     sides: { old: { name: pair.oldDeviceName, code: device.instanceNo }, new: { name: pair.newDeviceName, code: newDevice?.instanceNo } } }];
 }));
 
-function goToReplacement(id: number) {
+function goToReplacement(oldDevice: Device, id: number) {
+  if (!canControlDevice(oldDevice)) return;
   navTo(`/pages/me/devices?cancelReplacementId=${encodeURIComponent(id)}`);
 }
 </script>

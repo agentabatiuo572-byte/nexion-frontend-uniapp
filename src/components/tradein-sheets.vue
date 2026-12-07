@@ -790,13 +790,21 @@ watch([() => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl], () =
   canonicalTradeinConfigStatus.value = "loading";
   void nextTick(() => loadCanonicalTradeinConfig());
 }, { flush: "sync" });
+watch(() => app.deviceControlAllowed, (allowed) => {
+  if (!allowed) {
+    canonicalTradeinConfig.value = null;
+    canonicalTradeinConfigStatus.value = "loading";
+    return;
+  }
+  void nextTick(() => loadCanonicalTradeinConfig());
+}, { flush: "sync" });
 let canonicalTradeinConfigRead: { key: string; result: Promise<void> } | null = null;
 function canonicalTradeinConfigScope(): string {
   return JSON.stringify([captureAccountScope(), app.accountKey, app.accountBindingEpoch,
     apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl]);
 }
 function loadCanonicalTradeinConfig(retry = false): Promise<void> {
-  if (!remoteApiEnabled || !purchaseMounted) return Promise.resolve();
+  if (!remoteApiEnabled || !purchaseMounted || !app.deviceControlAllowed) return Promise.resolve();
   const key = canonicalTradeinConfigScope();
   if (canonicalTradeinConfigRead?.key === key) return canonicalTradeinConfigRead.result;
   if (retry) invalidatePassiveTabRead("tradein-config");
@@ -870,7 +878,7 @@ const choiceSources = computed(() => {
 });
 const choiceReadKey = computed(() => {
   const current = state.value;
-  if (!remoteApiEnabled || !props.active || current.kind !== "choice") return null;
+  if (!remoteApiEnabled || !props.active || !app.deviceControlAllowed || current.kind !== "choice") return null;
   return JSON.stringify([app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl,
     current.targetKind, choiceSources.value.map(device => [device.id, device.rowVersion])]);
 });
@@ -935,7 +943,7 @@ const choiceView = computed(() => {
 });
 
 async function openTradeinQuote(oldDevice: Device, targetKind: DeviceKind, newPrice: number): Promise<void> {
-  if (quoteLoading.value || !props.active || !purchaseMounted) return;
+  if (quoteLoading.value || !props.active || !purchaseMounted || !app.deviceControlAllowed) return;
   if (handleOriginalCapacityPurchase(targetKind)) return;
   const requestGeneration = ++quoteRequestGeneration.value;
   if (!remoteApiEnabled) {
@@ -1052,7 +1060,7 @@ const remoteRetireLoadKey = computed(() => {
     config?.earlyAccessLeadDays].join("|");
 });
 
-const retireTargetsActive = () => remoteApiEnabled && props.active && capacityPageShown.value && state.value.kind === "retire";
+const retireTargetsActive = () => remoteApiEnabled && props.active && capacityPageShown.value && app.deviceControlAllowed && state.value.kind === "retire";
 const retireTargetsDenied = () => [...remoteRetireAccess.value.values()].some(read => read.access.status === "denied");
 
 async function loadRemoteRetireTargets(recoverDenied = false) {

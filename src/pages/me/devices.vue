@@ -515,6 +515,7 @@ const inventoryEmpty = computed(() => activeDevices.value.length === 0
   && inactiveDevices.value.length === 0
   && unconfirmedDevices.value.length === 0 && !trialListed.value);
 const phoneNeedsActivation = computed(() => {
+  if (!app.deviceControlAllowed) return false;
   const phones = app.visibleDevices.filter((device) => device.kind === "phone");
   if (phones.some(requiresActivationConfirmation)) return true;
   return !phones.some((device) => device.activatedAt !== null)
@@ -531,7 +532,7 @@ const slotsFull = computed(() => slotsUsed.value === null || slotsUsed.value >= 
 const activationReady = computed(() => !remoteApiEnabled
   || (app.remoteFleetStatus === "ready" && trialPresentation.actionsReady.value));
 const showSlotsFullWarning = computed(() => slotsUsed.value !== null && slotsFull.value && activationReady.value
-  && inactiveDevices.value.some(device => !device.replacement && !canStartSlotReplacement(device)));
+  && inactiveDevices.value.some(device => canControlDevice(device) && !device.replacement && !canStartSlotReplacement(device)));
 const slotUnavailableText = computed(() => app.remoteFleetStatus === "error" || trial.authorityStatus === "error"
   ? trialCopy.value.slotsUnknown : trialCopy.value.slotsChecking);
 
@@ -545,8 +546,10 @@ const slotMeterLabel = computed(() =>
 type Bay = { key: string; kind: "device" | "trial" | "reserved" | "empty" | "loading"; device?: Device; image?: string;
   name: string; online: boolean; label: string; target: string };
 const deviceOnline = (d: Device) => deviceOnlineState(d, Date.now(), !remoteApiEnabled || app.remoteFleetStatus === "ready" || app.remoteFleetStatus === "loading") === "online";
-const replacementCandidates = computed(() => activeDevices.value.filter((device) =>
-  device.kind !== "unknown" && deviceOnline(device) && !device.pendingDeactivate && !device.replacement));
+const replacementCandidates = computed(() => app.deviceControlAllowed
+  ? activeDevices.value.filter((device) =>
+    device.kind !== "unknown" && deviceOnline(device) && !device.pendingDeactivate && !device.replacement)
+  : []);
 // The ⋯ way out only when some activated device can still be deactivated from its menu (same gate as its menu row).
 const canDeactivateActive = computed(() => activeDevices.value.some((device) => canControlDevice(device)
   && !(remoteApiEnabled && device.pendingDeactivate) && !device.replacement));
@@ -668,7 +671,7 @@ const { tradeinStrip: readTradeinStrip, handleTradein, tradeinQuote } = useTrade
 const ladderConfig = ref<Pick<CanonicalTradeinConfig, "creditRatesPct" | "outputRatioCutsPct"> | null>(null);
 const ladderConfigFailed = ref(false);
 let ladderConfigGeneration = 0;
-const openedTradeinInfo = () => remoteApiEnabled && inventoryPageVisible.value ? quoteInfoDeviceId.value : null;
+const openedTradeinInfo = () => remoteApiEnabled && inventoryPageVisible.value && app.deviceControlAllowed ? quoteInfoDeviceId.value : null;
 
 async function loadLadderConfig(retry = false) {
   if (!openedTradeinInfo()) return;
@@ -713,7 +716,7 @@ function tradeinStrip(device: Device) {
 }
 
 function openSlotReplacement(device: Device) {
-  if (replacementBusy.value || device.kind === "phone" || device.replacement) return;
+  if (!canControlDevice(device) || replacementBusy.value || device.kind === "phone" || device.replacement) return;
   const unresolved = replacementReadback.value;
   if (unresolved && (unresolved.operation !== "replace" || String(unresolved.payload.newDeviceId) !== device.id)) return;
   if (!replacementCandidates.value.length) {
@@ -732,6 +735,7 @@ async function confirmSlotReplacement(oldDevice: Device) {
 }
 
 async function cancelSlotReplacement(newDevice: Device) {
+  if (!canControlDevice(newDevice)) return;
   const pair = newDevice.replacement;
   if (!pair) return;
   const oldDevice = activeDevices.value.find(device => device.id === String(pair.oldDeviceId));
@@ -787,7 +791,7 @@ function reconcileReplacement() {
 }
 
 async function runSlotReplacement(oldDevice: Device, newDevice: Device, cancel: boolean) {
-  if (replacementBusy.value) return;
+  if (!canControlDevice(oldDevice) || !canControlDevice(newDevice) || replacementBusy.value) return;
   const unresolved = replacementReadback.value;
   const operation = cancel ? "cancel-replacement" : "replace";
   const oldVersion = oldDevice.rowVersion;

@@ -52,7 +52,7 @@ type BannerQuote = { name: string; credit: number; target: string; net: number }
 const remoteBest = ref<BannerQuote | null>(null);
 
 async function refreshRemoteBest(): Promise<void> {
-  if (!remoteApiEnabled || productCatalogState.status !== "ready") return;
+  if (!remoteApiEnabled || !app.deviceControlAllowed || productCatalogState.status !== "ready") return;
   const accountKey = app.accountKey;
   remoteBest.value = null;
   try {
@@ -82,7 +82,11 @@ async function refreshRemoteBest(): Promise<void> {
   }
 }
 
-watch([() => app.accountKey, () => productCatalogState.revision], () => {
+watch([() => app.accountKey, () => app.deviceControlAllowed, () => productCatalogState.revision], () => {
+  if (!app.deviceControlAllowed) {
+    remoteBest.value = null;
+    return;
+  }
   void refreshRemoteBest();
 }, { immediate: true });
 
