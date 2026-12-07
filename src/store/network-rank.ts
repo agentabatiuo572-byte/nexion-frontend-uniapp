@@ -5,6 +5,7 @@ import type { NetworkRankSnapshot } from "@/api/network-rank-api";
 import { ApiError } from "@/api/errors";
 import { runPassiveTabRead, passiveTabReadScope, invalidatePassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { useLocaleStore } from "./locale";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import {
   captureRuntimeRevision,
@@ -92,10 +93,10 @@ export const useNetworkRank = defineStore("networkRank", () => {
     const request = epoch.snapshot(), runtime = captureRuntimeRevision();
     return runPassiveTabRead("network-device-rank", () => refresh(request), [request, runtime]);
   }
-  const unsubscribeCommerceRun = subscribeRuntimeRevision(() => {
+  const unsubscribeCommerceRun = subscribeRuntimeRevision((_scope, reason) => {
     if (!remoteApiEnabled) return;
     invalidate();
-    void refresh();
+    if (reason !== "authority" && boundKey !== "default" && protectedReadReady(boundKey)) void refresh();
   });
   onScopeDispose(unsubscribeCommerceRun);
   return { snapshot, status, bindAccount, refresh, ensure };

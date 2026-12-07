@@ -11,9 +11,13 @@ let authorityGeneration = 0;
 
 // A new runtime generation re-reads once something has asked for the documents;
 // the last list stays on screen until the new one arrives.
-subscribeRuntimeRevision(() => {
+subscribeRuntimeRevision((_scope, reason) => {
   authorityGeneration += 1;
   inflight = null;
+  if (reason === "authority") {
+    status.value = "idle";
+    return;
+  }
   if (status.value !== "idle") void refreshTrustDocuments();
 });
 

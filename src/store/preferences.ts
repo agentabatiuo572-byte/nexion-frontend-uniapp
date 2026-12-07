@@ -272,7 +272,6 @@ export const usePreferences = defineStore("preferences", () => {
       readDenial.value = null;
       readRetryable.value = false;
       mutationError.value = null;
-      void refreshRemote();
       return;
     }
     const local = hydrate();

@@ -495,8 +495,6 @@ export const useBills = defineStore("bills", () => {
     boundKey = normalizeAccountKey(rawAccountKey);
     if (fundsServerEnabled) {
       resetRemoteReads();
-      // Binding must not fetch the entire ledger (or any detail page).
-      if (boundKey !== "default") void refreshSummary().catch(() => { /* summaryError owns the visible failure */ });
       return;
     }
     bills.value = hydrate(boundKey);

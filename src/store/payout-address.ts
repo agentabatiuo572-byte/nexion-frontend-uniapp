@@ -308,7 +308,7 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
     if (reason !== "authority" && scopeIsCurrent(remoteReadState.value.scope)) return;
     remoteReadInFlight = null;
     clearRemoteSnapshot();
-    void refreshRemote();
+    if (reason !== "authority") void refreshRemote();
   }));
 
   async function sendRemoteOtp() {
@@ -372,7 +372,6 @@ export const usePayoutAddress = defineStore("payoutAddress", () => {
     remoteLoadVersion += 1;
     if (payoutAddressServerEnabled) {
       clearRemoteSnapshot();
-      void refreshRemote();
     } else {
       book.value = hydrate(boundKey);
       remoteChangeCooldownDays.value = cooldownDaysNow();
