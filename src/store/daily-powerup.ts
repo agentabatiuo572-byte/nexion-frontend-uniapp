@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { pointsApi, remoteApiEnabled } from "@/api/runtime";
+import { isAmbiguousOutcome } from "@/api/errors";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { createAccountRowCommit } from "./account-scoped-storage";
 import { normalizeAccountKey } from "./account-cloud";
@@ -21,6 +22,11 @@ export type StreakPowerUpId =
   | "nex_boost"
   | "staking_boost"
   | "genesis_whitelist";
+
+export type PowerUpClaimResult =
+  | { outcome: "activated"; powerUpId: number; powerUpCode: string }
+  | { outcome: "unknown"; powerUpId: number; idempotencyKey: string }
+  | { outcome: "failed" };
 
 interface DailyPowerUpData {
   claimed: StreakPowerUpId[];
@@ -49,6 +55,7 @@ export const useDailyPowerUp = defineStore("dailyPowerUp", () => {
   const claimed = ref<StreakPowerUpId[]>([]);
   const claimedAt = ref<Record<string, number>>({});
   const remotePowerUpIds = ref<Record<string, number>>({});
+  const pendingVerification = ref<Record<string, { powerUpId: number; idempotencyKey: string }>>({});
   let boundKey = "default";
   const remoteAccountEpoch = createRemoteAccountEpoch(boundKey);
 
@@ -56,49 +63,97 @@ export const useDailyPowerUp = defineStore("dailyPowerUp", () => {
     claimed.value = [];
     claimedAt.value = {};
     remotePowerUpIds.value = {};
+    pendingVerification.value = {};
+  }
+
+  function recordActivated(id: StreakPowerUpId, powerUpCode?: string) {
+    const nextClaimed = new Set<StreakPowerUpId>(claimed.value);
+    nextClaimed.add(id);
+    if (powerUpCode) nextClaimed.add(powerUpCode.toLowerCase() as StreakPowerUpId);
+    claimed.value = [...nextClaimed];
+    if (pendingVerification.value[id]) {
+      const next = { ...pendingVerification.value };
+      delete next[id];
+      pendingVerification.value = next;
+    }
+  }
+
+  function reconcileRemotePowerUps(rows: ReadonlyArray<{ powerUpId: number; powerUpCode: string; status: string }>) {
+    if (!remoteApiEnabled) return;
+    remotePowerUpIds.value = Object.fromEntries(rows.flatMap((powerUp) => [
+      [powerUp.powerUpCode, powerUp.powerUpId],
+      [powerUp.powerUpCode.toLowerCase(), powerUp.powerUpId],
+    ]));
+    const nextClaimed = new Set<StreakPowerUpId>(claimed.value);
+    let pendingChanged = false;
+    const nextPending = { ...pendingVerification.value };
+    for (const powerUp of rows) {
+      if (powerUp.status === "ACTIVATED") {
+        const code = powerUp.powerUpCode.toLowerCase() as StreakPowerUpId;
+        nextClaimed.add(code);
+        if (nextPending[code]) {
+          delete nextPending[code];
+          pendingChanged = true;
+        }
+      }
+    }
+    claimed.value = [...nextClaimed];
+    if (pendingChanged) pendingVerification.value = nextPending;
   }
 
   async function refreshRemote(request: RemoteAccountRequest = remoteAccountEpoch.snapshot()): Promise<boolean> {
     if (!remoteApiEnabled) return true;
     if (!remoteAccountEpoch.isCurrent(request)) return false;
-    clearRemoteFacts();
     try {
       const snapshot = await pointsApi.state();
       if (!remoteAccountEpoch.isCurrent(request)) return false;
-      remotePowerUpIds.value = Object.fromEntries(snapshot.powerUps.flatMap((powerUp) => [
-        [powerUp.powerUpCode, powerUp.powerUpId],
-        [powerUp.powerUpCode.toLowerCase(), powerUp.powerUpId],
-      ]));
-      claimed.value = snapshot.powerUps
-        .filter((powerUp) => powerUp.status === "ACTIVATED")
-        .map((powerUp) => powerUp.powerUpCode.toLowerCase() as StreakPowerUpId);
+      reconcileRemotePowerUps(snapshot.powerUps);
       return true;
     } catch {
-      if (remoteAccountEpoch.isCurrent(request)) clearRemoteFacts();
       return false;
     }
   }
 
-  async function claimRemote(id: StreakPowerUpId, explicitPowerUpId?: number): Promise<boolean> {
-    if (!remoteApiEnabled || !protectedReadReady(boundKey)) return false;
+  async function claimRemote(id: StreakPowerUpId, explicitPowerUpId?: number): Promise<PowerUpClaimResult> {
+    if (!remoteApiEnabled || !protectedReadReady(boundKey)) return { outcome: "failed" };
     const request = remoteAccountEpoch.snapshot();
-    let powerUpId = typeof explicitPowerUpId === "number" && Number.isSafeInteger(explicitPowerUpId) && explicitPowerUpId > 0
-      ? explicitPowerUpId
-      : remotePowerUpIds.value[id];
+    const pending = pendingVerification.value[id];
+    let powerUpId = pending?.powerUpId
+      ?? (typeof explicitPowerUpId === "number" && Number.isSafeInteger(explicitPowerUpId) && explicitPowerUpId > 0
+        ? explicitPowerUpId
+        : remotePowerUpIds.value[id]);
     if (!powerUpId) {
-      if (!await refreshRemote(request) || !remoteAccountEpoch.isCurrent(request)) return false;
+      if (!await refreshRemote(request) || !remoteAccountEpoch.isCurrent(request)) return { outcome: "failed" };
       powerUpId = remotePowerUpIds.value[id];
-      if (!powerUpId) return false;
+      if (!powerUpId) return { outcome: "failed" };
     }
+    const idempotencyKey = pending?.idempotencyKey ?? `h5-power-up:${powerUpId}`;
     try {
-      await pointsApi.activatePowerUp(powerUpId, `h5-power-up:${powerUpId}`);
-      if (!remoteAccountEpoch.isCurrent(request)) return false;
-      return refreshRemote(request);
-    } catch {
-      // Keep the last canonical AVAILABLE row and id so a transient claim
-      // failure leaves the CTA retryable. A failed mutation is not evidence
-      // that the server snapshot became empty.
-      return false;
+      const receipt = await pointsApi.activatePowerUp(powerUpId, idempotencyKey);
+      if (!remoteAccountEpoch.isCurrent(request)) return { outcome: "failed" };
+      // Preserve and apply the authoritative ACTIVATED receipt even if any
+      // subsequent points/state readback fails transiently.
+      recordActivated(id, receipt.powerUpCode);
+      return { outcome: "activated", powerUpId: receipt.powerUpId, powerUpCode: receipt.powerUpCode };
+    } catch (cause) {
+      if (!remoteAccountEpoch.isCurrent(request)) return { outcome: "failed" };
+      if (isAmbiguousOutcome(cause)) {
+        // Keep the original idempotency key and pending-verification state until
+        // readback reconciles whether the server committed the activation.
+        pendingVerification.value = {
+          ...pendingVerification.value,
+          [id]: { powerUpId, idempotencyKey },
+        };
+        return { outcome: "unknown", powerUpId, idempotencyKey };
+      }
+      if (pendingVerification.value[id]) {
+        const next = { ...pendingVerification.value };
+        delete next[id];
+        pendingVerification.value = next;
+      }
+      // Keep the last canonical AVAILABLE row and id so a definitive refusal
+      // or transient client failure leaves the CTA cleanly retryable.
+      return { outcome: "failed" };
     }
   }
 
@@ -153,5 +208,9 @@ export const useDailyPowerUp = defineStore("dailyPowerUp", () => {
     rows.commit(() => ({ next: defaults(), result: true as const }));
   }
 
-  return { claimed, claimedAt, claim, claimRemote, hasClaimed, reset, bindAccount, refreshRemote };
+  function isPendingVerification(id: StreakPowerUpId): boolean {
+    return !!pendingVerification.value[id];
+  }
+
+  return { claimed, claimedAt, pendingVerification, isPendingVerification, reconcileRemotePowerUps, claim, claimRemote, hasClaimed, reset, bindAccount, refreshRemote };
 });

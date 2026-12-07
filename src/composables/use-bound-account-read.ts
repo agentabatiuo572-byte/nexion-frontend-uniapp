@@ -13,6 +13,7 @@ interface SharedReadEntry {
 }
 
 const sharedReads = new Map<string, SharedReadEntry>();
+const sharedClaimRevision = ref(0);
 
 export interface UseBoundAccountReadOptions {
   /** Explicit visibility signal; defaults to page/tab lifecycle visibility. */
@@ -119,14 +120,20 @@ export function useBoundAccountRead(options: UseBoundAccountReadOptions) {
   function runForKey(key: string, force = false): Promise<unknown> {
     if (disposed || !key) return Promise.resolve();
     if (options.sharedKey) {
-      const existing = sharedReads.get(options.sharedKey);
+      const sharedKey = options.sharedKey;
+      const existing = sharedReads.get(sharedKey);
       if (!force && existing?.scopeKey === key) {
         return existing.inFlight ?? Promise.resolve();
       }
       const entry: SharedReadEntry = { scopeKey: key, inFlight: null };
-      sharedReads.set(options.sharedKey, entry);
+      sharedReads.set(sharedKey, entry);
       const promise = Promise.resolve().then(() => {
-        if (sharedReads.get(options.sharedKey!) !== entry) return;
+        if (sharedReads.get(sharedKey) !== entry) return;
+        if (disposed || runKey.value !== key) {
+          sharedReads.delete(sharedKey);
+          sharedClaimRevision.value += 1;
+          return;
+        }
         return options.read();
       }).finally(() => {
         if (entry.inFlight === promise) entry.inFlight = null;
@@ -148,10 +155,17 @@ export function useBoundAccountRead(options: UseBoundAccountReadOptions) {
     return promise;
   }
 
-  watch(runKey, (key) => {
-    if (!key) return;
-    void runForKey(key);
-  }, { immediate: true, flush: "post" });
+  if (options.sharedKey) {
+    watch([runKey, sharedClaimRevision], ([key]) => {
+      if (!key) return;
+      void runForKey(key);
+    }, { immediate: true, flush: "post" });
+  } else {
+    watch(runKey, (key) => {
+      if (!key) return;
+      void runForKey(key);
+    }, { immediate: true, flush: "post" });
+  }
 
   return {
     ready: computed(() => boundScopeKey.value !== ""),

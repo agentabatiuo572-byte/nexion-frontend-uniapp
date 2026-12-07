@@ -456,12 +456,22 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
     return r.ok ? { ok: true } : { ok: false, conflict: r.conflict };
   }
 
+  function applyActivatedPowerUp(powerUpId: number, powerUpCode?: string): void {
+    if (!remoteApiEnabled) return;
+    const normalizedCode = powerUpCode?.toUpperCase();
+    remotePowerUps.value = remotePowerUps.value.map((item) =>
+      item.powerUpId === powerUpId || (normalizedCode && item.powerUpCode.toUpperCase() === normalizedCode)
+        ? { ...item, status: "ACTIVATED" }
+        : item,
+    );
+  }
+
   return {
     history, lastSignedInAt, signInStreak, longestStreak, streakSavers, claimedMilestones,
     remoteCheckedInToday, remoteNextResetAt, remoteReadState, remoteHasSnapshot, remoteReadRetryable, remoteReadDenial, retryNotBefore,
     topStreakers, remoteMilestones, remotePowerUps, remoteRules,
     signIn, useSaver, claimMilestone, bindAccount, refreshRemote, ensureRemote, recoverDeniedRead,
-    checkInRemote, claimMilestoneRemote, useSaverRemote,
+    checkInRemote, claimMilestoneRemote, useSaverRemote, applyActivatedPowerUp,
   };
 });
 
