@@ -679,37 +679,42 @@ import GlassSegments from "@/components/glass-segments.vue";
 
 const chassisHostId = `nx-chassis-host-${getCurrentInstance()!.uid}`;
 const shellVisible = computed(() => pageVisible.value && props.hostVisible && showBusinessOverlays.value);
+const shellActive = () => shellVisible.value && foregroundReadAllowed();
 useBoundAccountRead({
   visible: shellVisible,
   sharedKey: "shell-unread-summary",
   read: () => Promise.allSettled([
     runPassiveTabRead(
       "notifications",
-      () => notifications.refreshRemote(),
+      () => notifications.refreshRemote(undefined, shellActive),
       undefined,
       () => notifications.hasRemoteSnapshot && !notifications.loading && !notifications.readError,
     ),
     conversations.readReady()
       ? runPassiveTabRead(
           "conversations",
-          () => conversations.refresh(),
+          () => conversations.refresh(shellActive),
           { owner: conversations.scopeInvalidated },
           () => conversations.inboxRead && !conversations.loading && !conversations.error,
         )
       : undefined,
   ]),
 });
-const shellUnreadRecoveryHost = computed(() => shellVisible.value && route.value.split("?")[0] !== "pages/me/notifications");
+const currentRoutePath = computed(() => route.value.split("?")[0]);
+const shellNotificationsRecoveryHost = computed(() => shellVisible.value && currentRoutePath.value !== "pages/me/notifications");
+const shellConversationsRecoveryHost = computed(() => shellVisible.value
+  && currentRoutePath.value !== "pages/me/notifications"
+  && currentRoutePath.value !== "pages/support/messages");
 useAutoRecovery({
-  active: () => shellUnreadRecoveryHost.value && remoteApiEnabled && protectedReadReady(),
+  active: () => shellNotificationsRecoveryHost.value && remoteApiEnabled && protectedReadReady(),
   failed: () => notifications.readRetryable && !notifications.loading,
-  retry: () => notifications.refreshRemote(),
+  retry: () => notifications.refreshRemote(undefined, () => shellNotificationsRecoveryHost.value && foregroundReadAllowed()),
   retryNotBefore: () => notifications.retryNotBefore(),
 });
 useAutoRecovery({
-  active: () => shellUnreadRecoveryHost.value && remoteApiEnabled && protectedReadReady(),
+  active: () => shellConversationsRecoveryHost.value && remoteApiEnabled && protectedReadReady(),
   failed: () => conversations.inboxRetryable && !conversations.loading,
-  retry: () => conversations.refresh(),
+  retry: () => conversations.refresh(() => shellConversationsRecoveryHost.value && foregroundReadAllowed()),
   retryNotBefore: conversations.inboxRetryNotBefore,
 });
 const voucherReadHost = computed(() => pageVisible.value && props.hostVisible && [

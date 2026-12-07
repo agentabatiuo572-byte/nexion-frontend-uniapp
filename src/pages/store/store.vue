@@ -171,7 +171,8 @@ async function refreshVisibleStore() {
   if (!storePageVisible.value) return;
   if (publicOnly.value) return;
   await Promise.allSettled([
-    voucher.revalidateRemote(), genesis.ensureSummary(), genesisCfg.ensure(),
+    voucher.remoteStatus === "error" && !voucher.remoteDenial ? voucher.retryRemoteRead() : voucher.revalidateRemote(),
+    genesis.ensureSummary(), genesisCfg.ensure(),
     refreshServerProductPhase(true),
     revalidateProductCatalog(), phoneTierReadFailed() ? undefined : earnConfig.ensure(), app.ensureRemoteFleet(),
     bundlePolicy.failed.value ? undefined : bundlePolicy.refresh(), trialCreditRead.refresh(),
@@ -421,6 +422,13 @@ function retryCatalog() {
 }
 const phoneTierReadFailed = () => earnConfig.status.value === "error";
 useAutoRecovery({ active: () => !publicOnly.value, failed: phoneTierReadFailed, retry: earnConfig.refresh });
+useAutoRecovery({
+  active: () => storePageVisible.value && !publicOnly.value && !voucherClaimSheet.open && !voucher.needsClaimRead,
+  failed: () => remoteApiEnabled && !voucher.remoteDenial && voucher.remoteStatus === "error",
+  retry: voucher.retryRemoteRead,
+  retryNotBefore: voucher.retryNotBefore,
+  pullManagedByPage: true,
+});
 
 // "热门" tag — border line removed per request, soft bg kept (V5 inner-chip rule:
 // soft bg tint + content color, no border).

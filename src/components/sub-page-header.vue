@@ -61,7 +61,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, inject, nextTick, ref, watch, onMounted, onUnmounted } from "vue";
+import { computed, getCurrentInstance, inject, nextTick, ref, watch, onBeforeUnmount, onMounted, onUnmounted } from "vue";
+import { TAB_LIFECYCLE, onHide, onShow, onUnload } from "@/composables/use-tab-page-lifecycle";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { PENDING_BAR_INSET_KEY, REMINDER_BAR_INSET_KEY, SUB_PAGE_HEADER_HEIGHT_KEY } from "@/store/pending-checkout-core";
 import { PULL_HEADER_HOLD_KEY } from "@/store/refresh";
 import { useMessageDrawer } from "@/store/message-drawer";
@@ -94,20 +96,29 @@ const conversations = useConversations();
 const t = useT();
 const unread = computed(() => drawer.actionableUnread);
 const showsBell = computed(() => !props.plain && !props.design && !(props.actionLabel && props.action));
+const headerVisible = ref(false);
+const hasTabLifecycle = !!inject(TAB_LIFECYCLE, null);
+onShow(() => { headerVisible.value = true; });
+if (!hasTabLifecycle) onMounted(() => { headerVisible.value = true; });
+onHide(() => { headerVisible.value = false; });
+onUnload(() => { headerVisible.value = false; });
+onBeforeUnmount(() => { headerVisible.value = false; });
+const bellReadVisible = computed(() => headerVisible.value && showsBell.value);
+const bellActive = () => bellReadVisible.value && foregroundReadAllowed();
 useBoundAccountRead({
-  enabled: showsBell,
+  visible: bellReadVisible,
   sharedKey: "shell-unread-summary",
   read: () => Promise.allSettled([
     runPassiveTabRead(
       "notifications",
-      () => notifications.refreshRemote(),
+      () => notifications.refreshRemote(undefined, bellActive),
       undefined,
       () => notifications.hasRemoteSnapshot && !notifications.loading && !notifications.readError,
     ),
     conversations.readReady()
       ? runPassiveTabRead(
           "conversations",
-          () => conversations.refresh(),
+          () => conversations.refresh(bellActive),
           { owner: conversations.scopeInvalidated },
           () => conversations.inboxRead && !conversations.loading && !conversations.error,
         )

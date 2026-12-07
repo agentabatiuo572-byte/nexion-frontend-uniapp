@@ -168,11 +168,11 @@ onUnmounted(leavePreferences);
 onShow(() => refreshNativePush());
 // #endif
 async function saveNotificationPreference(kind: NotifKind) {
-  if (!pageVisible || !prefs.canWrite) return;
+  if (!pageVisible.value || !prefs.canWrite) return;
   const visit = pageVisit;
   const account = remoteAccountScope.snapshot();
   const result = await prefs.toggleNotifKind(kind);
-  if (result === "failed" && pageVisible && visit === pageVisit && remoteAccountScope.isCurrent(account)) {
+  if (result === "failed" && pageVisible.value && visit === pageVisit && remoteAccountScope.isCurrent(account)) {
     toast.error(t.value.preferences.updateFailed);
   }
 }
