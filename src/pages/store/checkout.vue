@@ -473,7 +473,7 @@ import type { DeviceKind } from "@/store/types";
 import { confirm, toast, useUI } from "@/store/ui";
 import { confirmInventoryPlacement } from "@/lib/inventory-placement-confirm";
 import { apiRuntimeConfig, deviceE3Api, orderApi, purchaseEligibilityApi, remoteApiEnabled } from "@/api/runtime";
-import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal } from "@/api/errors";
+import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal, isRobotOperationForbidden } from "@/api/errors";
 import { executeSelectedPurchase } from "@/lib/selected-purchase-payment";
 import { executePaymentWithPassword } from "@/lib/authorized-payment";
 import { discoverOrderPayment, hasTradeinPurchaseIntent, orderPaymentReadDenial, pendingOrderPayment, markTradeinPurchaseExpired, onPurchaseRecordReleased, prepareTradeinPaymentRecovery, originalPurchaseReadDenied, recoverOrderPaymentRead, recoverOriginalPurchaseRead, recoverTrialPurchaseCommandRead, readTrialPurchasePayment, refreshPendingPayments, refusedPurchasePayment, resumeTrialPurchasePayment, showTerminalTrialPurchasePayment, trialExternalCreatePending, trialPurchaseCommandDenial, type PurchasePaymentReadDenial, unfinishedOrderPayment, usePurchasePayment } from "@/store/purchase-payment";
@@ -2049,7 +2049,7 @@ function removeTradein() {
 }
 // 移除后的找回入口(PR-D 债 #2:intercept 一次性,移除后本页原无恢复路径)。
 async function reAddTradein() {
-  if (app.deviceControlRestricted || hasVoucher.value || reAddingTradein.value) return;
+  if (app.deviceControlRestricted || app.deviceControlPreflightDenied || hasVoucher.value || reAddingTradein.value) return;
   if (remoteApiEnabled && remoteTradeinRecoveryRequired.value) {
     toast.warn(t.value.tradein.errPleaseRetry);
     return;
@@ -2233,7 +2233,7 @@ async function fireTradeinIntercept(mode: 'entry' | 'review' | 'interactive' | '
     return;
   }
   if (remoteApiEnabled) {
-    if (app.deviceControlRestricted) {
+    if (app.deviceControlRestricted || app.deviceControlPreflightDenied) {
       quotedAssignableSlots.value = null;
       checkoutCapacityReadFailed.value = false;
       checkoutCapacityRefusal.value = null;
@@ -2245,7 +2245,12 @@ async function fireTradeinIntercept(mode: 'entry' | 'review' | 'interactive' | '
     const requestScope = captureCheckoutRoute();
     if (mode === "interactive") {
       if (!confirmedOrdinaryProduct.value || hasVoucher.value || hasOriginalCheckout.value || activeSession.value) return;
-      const eligibility = await deviceE3Api.eligibility(p.id).catch(() => null);
+      const eligibility = await deviceE3Api.eligibility(p.id).catch((error) => {
+        if (isRobotOperationForbidden(error)) {
+          app.markDeviceControlPreflightDenied(requestScope.accountKey, requestScope.accountEpoch);
+        }
+        return null;
+      });
       if (!isCurrentCheckoutRoute(requestScope) || !eligibility || eligibility.targetProductNo !== p.id) return;
       if (missingTradeinSource(eligibility)) {
         if (!await app.refreshRemoteFleet() || !isCurrentCheckoutRoute(requestScope)) return;
@@ -2260,8 +2265,14 @@ async function fireTradeinIntercept(mode: 'entry' | 'review' | 'interactive' | '
     checkoutCapacityRefusal.value = null;
     checkoutCapacityRead = remoteCapacityGate.resolve(
       async () => {
+        const eligibilityPromise = deviceE3Api.eligibility(p.id).catch((error) => {
+          if (isRobotOperationForbidden(error)) {
+            app.markDeviceControlPreflightDenied(requestScope.accountKey, requestScope.accountEpoch);
+          }
+          throw error;
+        });
         const { capacity, eligibility } = await resolveTradeinCheckoutPreflight(
-          deviceE3Api.eligibility(p.id), deviceE3Api.capacityQuote(p.id),
+          eligibilityPromise, deviceE3Api.capacityQuote(p.id),
         );
         return { ...capacity, eligibility };
       },
@@ -2286,9 +2297,19 @@ async function fireTradeinIntercept(mode: 'entry' | 'review' | 'interactive' | '
       tradein.showChoice(kind, p.price, sourceIds);
       return true;
     }).catch((error): undefined => {
+      const failure = asApiError(error);
+      if (isRobotOperationForbidden(failure)) {
+        app.markDeviceControlPreflightDenied(requestScope.accountKey, requestScope.accountEpoch);
+      }
       if (!isCurrentCheckoutRoute(requestScope)) return;
       quotedAssignableSlots.value = null;
-      const failure = asApiError(error);
+      if (isRobotOperationForbidden(failure) || app.deviceControlPreflightDenied) {
+        checkoutCapacityReadFailed.value = false;
+        checkoutCapacityRefusal.value = null;
+        checkoutCapacityTradeinRejection.value = undefined;
+        tradeinAvailable.value = false;
+        return;
+      }
       if (checkoutQuoteBlock(failure) === 'outOfStock') {
         checkoutStockRefused.value = true;
       } else if (isApiRefusal(failure, 409, "TRADEIN_TARGET_NOT_ACTIVE", "TRADEIN_TARGET_NOT_RELEASED")) {
@@ -5051,13 +5072,13 @@ useAutoRecovery({
   repeatMs: 15_000,
 });
 useAutoRecovery({
-  failed: () => checkoutCapacityRequired.value && checkoutCapacityReadFailed.value && !app.deviceControlRestricted && !checkoutOutOfStock.value && !pendingCreateUnresolved.value
+  failed: () => checkoutCapacityRequired.value && checkoutCapacityReadFailed.value && !app.deviceControlRestricted && !app.deviceControlPreflightDenied && !checkoutOutOfStock.value && !pendingCreateUnresolved.value
     && !createdCheckoutOrder.value && !promotionRoute.value && !activeSession.value && isTopCheckoutPage(),
   retry: retryCheckoutCapacity,
   repeatMs: 30_000,
 });
-watch(() => app.deviceControlRestricted, (restricted) => {
-  if (!restricted) return;
+watch(() => app.deviceControlRestricted || app.deviceControlPreflightDenied, (blocked) => {
+  if (!blocked) return;
   quotedAssignableSlots.value = null;
   checkoutCapacityReadFailed.value = false;
   checkoutCapacityRefusal.value = null;

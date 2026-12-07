@@ -40,6 +40,7 @@ import { useProductPhase } from "@/composables/use-product-phase";
 import { isProductAvailable } from "@/store/product-availability";
 import { navTo } from "@/lib/route";
 import { deviceE3Api, remoteApiEnabled } from "@/api/runtime";
+import { isRobotOperationForbidden } from "@/api/errors";
 import { productCatalogState } from "@/store/product-catalog";
 
 const t = useT();
@@ -52,18 +53,20 @@ type BannerQuote = { name: string; credit: number; target: string; net: number }
 const remoteBest = ref<BannerQuote | null>(null);
 
 async function refreshRemoteBest(): Promise<void> {
-  if (!remoteApiEnabled || app.deviceControlRestricted || productCatalogState.status !== "ready") return;
+  if (!remoteApiEnabled || app.deviceControlRestricted || app.deviceControlPreflightDenied || productCatalogState.status !== "ready") return;
   const accountKey = app.accountKey;
+  const accountEpoch = app.accountBindingEpoch;
   remoteBest.value = null;
   try {
     const candidates: BannerQuote[] = [];
     for (const product of PRODUCTS.filter(item => item.productType === "DEVICE" && isProductAvailable(item, phase.value))) {
+      if (app.deviceControlRestricted || app.deviceControlPreflightDenied) return;
       const eligibility = await deviceE3Api.eligibility(product.id);
-      if (accountKey !== app.accountKey) return;
+      if (accountKey !== app.accountKey || accountEpoch !== app.accountBindingEpoch) return;
       const source = eligibility.sources.find((item) => item.eligible);
       if (!eligibility.eligible || !source) continue;
       const quote = await deviceE3Api.quote(source.sourceDeviceId, product.id);
-      if (accountKey !== app.accountKey) return;
+      if (accountKey !== app.accountKey || accountEpoch !== app.accountBindingEpoch) return;
       candidates.push({
         name: source.sourceProductName ?? "—",
         credit: quote.discountUsdt,
@@ -71,19 +74,22 @@ async function refreshRemoteBest(): Promise<void> {
         net: quote.payableUsdt,
       });
     }
-    if (accountKey === app.accountKey) {
+    if (accountKey === app.accountKey && accountEpoch === app.accountBindingEpoch) {
       remoteBest.value = candidates.reduce<BannerQuote | null>(
         (best, candidate) => !best || candidate.credit > best.credit ? candidate : best,
         null,
       );
     }
-  } catch {
-    if (accountKey === app.accountKey) remoteBest.value = null;
+  } catch (error) {
+    if (isRobotOperationForbidden(error)) {
+      app.markDeviceControlPreflightDenied(accountKey, accountEpoch);
+    }
+    if (accountKey === app.accountKey && accountEpoch === app.accountBindingEpoch) remoteBest.value = null;
   }
 }
 
-watch([() => app.accountKey, () => app.deviceControlRestricted, () => productCatalogState.revision], () => {
-  if (app.deviceControlRestricted) {
+watch([() => app.accountKey, () => app.accountBindingEpoch, () => app.deviceControlRestricted, () => app.deviceControlPreflightDenied, () => productCatalogState.revision], () => {
+  if (app.deviceControlRestricted || app.deviceControlPreflightDenied) {
     remoteBest.value = null;
     return;
   }
