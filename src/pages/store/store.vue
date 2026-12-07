@@ -78,6 +78,7 @@
 <script setup lang="ts">
 import { readTabSnapshot } from "@/lib/tab-first-screen-snapshot";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { useBundleDiscountPolicy } from "@/composables/use-bundle-discount-policy";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { onUnmounted, ref, computed, nextTick, onMounted, watch, type CSSProperties } from "vue";
@@ -158,7 +159,7 @@ const earnConfig = useEarnConfig();
 // evaluated would read the binding in its temporal dead zone.
 const focusProductId = ref("");
 const focusProductName = ref("");
-let storePageVisible = false;
+const storePageVisible = ref(false);
 let storeObservationEpoch = 0;
 let storeViewReportedScope = "";
 let storeViewAttempt: { scopeKey: string; userId: number; event: ReturnType<typeof createStoreViewEvent>; tries: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
@@ -167,7 +168,7 @@ let releaseActiveRefresh = () => {};
 const trialCreditReadVisible = ref(false);
 const trialCreditRead = useStoreTrialCreditRead(() => trialCreditReadVisible.value && !publicOnly.value);
 async function refreshVisibleStore() {
-  if (!storePageVisible) return;
+  if (!storePageVisible.value) return;
   if (publicOnly.value) return;
   await Promise.allSettled([
     voucher.revalidateRemote(), genesis.ensureSummary(), genesisCfg.ensure(),
@@ -176,31 +177,37 @@ async function refreshVisibleStore() {
     bundlePolicy.failed.value ? undefined : bundlePolicy.refresh(), trialCreditRead.refresh(),
   ]);
 }
+useBoundAccountRead({
+  visible: storePageVisible,
+  enabled: () => !publicOnly.value,
+  perVisit: true,
+  read: () => {
+    void genesisCfg.ensure();
+    void voucher.revalidateRemote();
+    // G4's public state owns supply independently of the configuration fields.
+    // Re-read it whenever the store becomes visible so a prior failed 0/0
+    // bootstrap can recover without an account rebind or a Genesis-detail visit.
+    void genesis.ensureSummary();
+    void ensureServerProductPhase();
+    void revalidateProductCatalog();
+    void earnConfig.ensure();
+    void observeDayOneStorePage();
+  },
+});
 // 🔴 商城页渲染创世尊享卡(受闸 CTA + 上架开关),必须跟着重读(独立验收 P1)。
 //   注意 `showcaseEnabled` 由 false→true 时卡片本身不挂载,composable 的 onMounted 够不着,
 //   只有页面级 onShow 能把它翻回来。
 onShow(() => {
   const pending=takeNavigationQuery('/pages/store/store');
   if(pending){const query=new URLSearchParams(pending),values:Record<string,string>={};query.forEach((value,key)=>{values[key]=value;});readPromotionQuery(values);}
-  storePageVisible = true;
+  storePageVisible.value = true;
   trialCreditReadVisible.value = true;
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(refreshVisibleStore);
-  if(publicOnly.value)return;
-  void genesisCfg.ensure();
-  void voucher.revalidateRemote();
-  // G4's public state owns supply independently of the configuration fields.
-  // Re-read it whenever the store becomes visible so a prior failed 0/0
-  // bootstrap can recover without an account rebind or a Genesis-detail visit.
-  void genesis.ensureSummary();
-  void ensureServerProductPhase();
-  void revalidateProductCatalog();
-  void earnConfig.ensure();
-  void observeDayOneStorePage();
 });
 onHide(() => {
   releaseActiveRefresh();
-  storePageVisible = false;
+  storePageVisible.value = false;
   trialCreditReadVisible.value = false;
   storeObservationEpoch += 1;
   storeViewReportedScope = "";
@@ -214,7 +221,7 @@ onHide(() => {
 });
 onUnmounted(() => {
   releaseActiveRefresh();
-  storePageVisible = false;
+  storePageVisible.value = false;
   storeObservationEpoch += 1;
   storeViewReportedScope = "";
   if (storeViewAttempt?.timer) clearTimeout(storeViewAttempt.timer);
@@ -237,12 +244,12 @@ onMounted(() => {
 // these computed listings run again against the new array.
 const catalogStatus = computed(() => productCatalogState.status);
 async function observeDayOneStorePage(): Promise<void> {
-  if (!remoteApiEnabled || !storePageVisible || catalogStatus.value !== "ready") return;
+  if (!remoteApiEnabled || !storePageVisible.value || catalogStatus.value !== "ready") return;
   const scope = captureAccountScope();
   const pageEpoch = storeObservationEpoch;
   await nextTick();
   const session = sessionVault.read();
-  if (!storePageVisible || pageEpoch !== storeObservationEpoch || catalogStatus.value !== "ready"
+  if (!storePageVisible.value || pageEpoch !== storeObservationEpoch || catalogStatus.value !== "ready"
     || !isCurrentAccountScope(scope) || !session) return;
   const viewScope = `${pageEpoch}:${scope.accountKey}:${scope.epoch}`;
   if (storeViewReportedScope !== viewScope && storeViewAttempt?.scopeKey !== viewScope) {
@@ -250,11 +257,11 @@ async function observeDayOneStorePage(): Promise<void> {
     const attempt = { scopeKey: viewScope, userId: session.user.userId, event: createStoreViewEvent(), tries: 0, timer: null as ReturnType<typeof setTimeout> | null };
     storeViewAttempt = attempt;
     const send = async (): Promise<void> => {
-      if (storeViewAttempt !== attempt || !storePageVisible || pageEpoch !== storeObservationEpoch
+      if (storeViewAttempt !== attempt || !storePageVisible.value || pageEpoch !== storeObservationEpoch
         || !isCurrentAccountScope(scope) || sessionVault.read()?.user.userId !== attempt.userId) return;
       attempt.tries += 1;
       const recorded = await behaviorTracker.viewStore(attempt.event);
-      if (storeViewAttempt !== attempt || !storePageVisible || pageEpoch !== storeObservationEpoch
+      if (storeViewAttempt !== attempt || !storePageVisible.value || pageEpoch !== storeObservationEpoch
         || !isCurrentAccountScope(scope) || sessionVault.read()?.user.userId !== attempt.userId) return;
       if (recorded) {
         storeViewReportedScope = viewScope;
@@ -268,7 +275,7 @@ async function observeDayOneStorePage(): Promise<void> {
   void reportDayOnePageObservation("visit_store", {
     scope,
     session,
-    visible: () => storePageVisible && pageEpoch === storeObservationEpoch,
+    visible: () => storePageVisible.value && pageEpoch === storeObservationEpoch,
     isCurrent: isCurrentAccountScope,
     submit: () => dayOnePageObservationApi.storePage(),
   });

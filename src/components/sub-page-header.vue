@@ -65,6 +65,10 @@ import { computed, getCurrentInstance, inject, nextTick, ref, watch, onMounted, 
 import { PENDING_BAR_INSET_KEY, REMINDER_BAR_INSET_KEY, SUB_PAGE_HEADER_HEIGHT_KEY } from "@/store/pending-checkout-core";
 import { PULL_HEADER_HOLD_KEY } from "@/store/refresh";
 import { useMessageDrawer } from "@/store/message-drawer";
+import { useNotifications } from "@/store/notifications";
+import { useConversations } from "@/store/conversations";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
+import { runPassiveTabRead } from "@/lib/passive-tab-read";
 import { useT } from "@/i18n/use-t";
 import { resolveHeaderTitleText, routeFromH5Hash } from "@/lib/header-title";
 import { navBack } from "@/lib/route";
@@ -85,8 +89,31 @@ const baseMarginBottom = ref<number | null>(null);
 const reminderGap = computed(() => (reminderBarInset.value > 0 && baseMarginBottom.value !== null ? baseMarginBottom.value + reminderBarInset.value : null));
 
 const drawer = useMessageDrawer();
+const notifications = useNotifications();
+const conversations = useConversations();
 const t = useT();
 const unread = computed(() => drawer.actionableUnread);
+const showsBell = computed(() => !props.plain && !props.design && !(props.actionLabel && props.action));
+useBoundAccountRead({
+  enabled: showsBell,
+  sharedKey: "shell-unread-summary",
+  read: () => Promise.allSettled([
+    runPassiveTabRead(
+      "notifications",
+      () => notifications.refreshRemote(),
+      undefined,
+      () => notifications.hasRemoteSnapshot && !notifications.loading && !notifications.readError,
+    ),
+    conversations.readReady()
+      ? runPassiveTabRead(
+          "conversations",
+          () => conversations.refresh(),
+          { owner: conversations.scopeInvalidated },
+          () => conversations.inboxRead && !conversations.loading && !conversations.error,
+        )
+      : undefined,
+  ]),
+});
 const rowH = computed(() => 56);
 // Pull-to-refresh moves the content; the row cancels that move so it stays pinned under the
 // status bar, and the chassis opens the gap below the row and its bottom margin. Both are

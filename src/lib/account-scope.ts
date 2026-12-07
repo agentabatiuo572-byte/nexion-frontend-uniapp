@@ -1,3 +1,4 @@
+import { shallowRef } from "vue";
 import { revokeAcceptedTabSnapshots } from "./tab-first-screen-snapshot";
 import { useRiskDisclosure } from "@/store/risk-disclosure";
 import { useGenesis } from "@/store/genesis";
@@ -49,6 +50,13 @@ import { useTradeinSheet } from "@/store/tradein-sheet";
 import { useContentCopy } from "@/store/content-copy";
 import { remoteAccountScope, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { captureRuntimeRevision } from "@/api/order-api";
+
+const boundAccountScope = shallowRef<RemoteAccountRequest>(remoteAccountScope.snapshot());
+
+/** Reactive snapshot published only after every account-scoped store finishes rebinding. */
+export function currentBoundAccountScope(): RemoteAccountRequest {
+  return boundAccountScope.value;
+}
 
 /** Snapshot the account generation before starting an account-sensitive request. */
 export function captureAccountScope(): RemoteAccountRequest {
@@ -144,4 +152,5 @@ export function rebindAccountScopedStores(accountKey: string): void {
   // rewards-seen 读 bills(已在上方先重绑)派生红点,故放最后。
   useRewardsSeen().bindAccount(accountKey);
   useMeEntrySeen().bindAccount(accountKey);
+  boundAccountScope.value = remoteAccountScope.snapshot();
 }

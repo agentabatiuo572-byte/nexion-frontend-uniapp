@@ -1,5 +1,5 @@
-import { ref } from "vue";
-import { trustDocumentApi } from "@/api/runtime";
+import { getCurrentScope, onScopeDispose, ref } from "vue";
+import { apiRuntimeConfig, trustDocumentApi } from "@/api/runtime";
 import type { TrustDocuments } from "@/api/trust-document-api";
 import { subscribeRuntimeRevision } from "@/api/order-api";
 
@@ -8,14 +8,24 @@ const documents = ref<TrustDocuments | null>(null);
 const status = ref<"idle" | "loading" | "ready" | "error">("idle");
 let inflight: Promise<boolean> | null = null;
 let authorityGeneration = 0;
+let activeConsumers = 0;
+let lastOrigin = { environment: apiRuntimeConfig.environment, baseUrl: apiRuntimeConfig.baseUrl };
 
 // A new runtime generation re-reads once something has asked for the documents;
-// the last list stays on screen until the new one arrives.
+// the last list stays on screen until the new one arrives. Public documents hold
+// no account fields, so account binding on the same API origin keeps valid cache
+// and in-flight reads intact.
 subscribeRuntimeRevision((_scope, reason) => {
+  const originChanged = lastOrigin.environment !== apiRuntimeConfig.environment
+    || lastOrigin.baseUrl !== apiRuntimeConfig.baseUrl;
+  if (reason === "authority" && !originChanged) return;
+  lastOrigin = { environment: apiRuntimeConfig.environment, baseUrl: apiRuntimeConfig.baseUrl };
   authorityGeneration += 1;
   inflight = null;
-  if (reason === "authority") {
+  if (originChanged) {
+    documents.value = null;
     status.value = "idle";
+    if (activeConsumers > 0) void refreshTrustDocuments();
     return;
   }
   if (status.value !== "idle") void refreshTrustDocuments();
@@ -43,5 +53,11 @@ export function refreshTrustDocuments(): Promise<boolean> {
 }
 
 export function useTrustDocuments() {
+  if (getCurrentScope()) {
+    activeConsumers += 1;
+    onScopeDispose(() => {
+      activeConsumers = Math.max(0, activeConsumers - 1);
+    });
+  }
   return { documents, status, refresh: refreshTrustDocuments };
 }

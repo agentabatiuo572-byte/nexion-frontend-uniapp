@@ -90,6 +90,7 @@
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { useDataVisibility } from "@/store/data-visibility";
 import { formatDisplayDateTime } from "@/lib/display-date";
 import { displayNickname } from "@/lib/brand-copy";
@@ -162,8 +163,12 @@ watch(selectedId, id => {
   pulseId.value = id;
   pulseTimer = setTimeout(stopPulse, 1000);
 });
+useBoundAccountRead({
+  enabled: () => remoteApiEnabled,
+  perVisit: true,
+  read: () => Promise.allSettled([network.ensureCanonicalNetwork(), vRank.ensureCanonicalVRank()]),
+});
 onMounted(() => {
-  if (remoteApiEnabled) void network.ensureCanonicalNetwork();
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     syncMotion();
@@ -172,7 +177,6 @@ onMounted(() => {
 });
 onShow(() => {
   pageVisible = true;
-  if (remoteApiEnabled) void network.ensureCanonicalNetwork();
 });
 onHide(() => { pageVisible = false; stopPulse(); });
 onUnmounted(() => {

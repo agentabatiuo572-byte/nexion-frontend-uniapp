@@ -93,6 +93,7 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
 import { navTo, navReset } from "@/lib/route";
 import { useConfig } from "@/store/config";
@@ -117,6 +118,7 @@ const t = useT();
 const copy = useStakingReviewCopy();
 const config = useConfig();
 let pageVisible = false;
+const stakingVisible = ref(false);
 let visibilityTimer: ReturnType<typeof setInterval> | null = null;
 function refreshVisibility() {
   void config.load().then(() => {
@@ -125,12 +127,14 @@ function refreshVisibility() {
 }
 onShow(() => {
   pageVisible = true;
+  stakingVisible.value = true;
   refreshVisibility();
   if (visibilityTimer) clearInterval(visibilityTimer);
   if (remoteApiEnabled) visibilityTimer = setInterval(refreshVisibility, 15_000);
 });
 function hidePage() {
   pageVisible = false;
+  stakingVisible.value = false;
   if (visibilityTimer) clearInterval(visibilityTimer);
   visibilityTimer = null;
 }
@@ -149,8 +153,13 @@ const stakingAvailable = computed<boolean | null>(() => {
 });
 const faqAnswerKey = computed(() => stakingFaqAnswerKey(stakingAvailable.value, exchangeAvailable.value));
 const STAKING_RULE_EXAMPLE_PRINCIPAL = 100;
+useBoundAccountRead({
+  visible: stakingVisible,
+  enabled: () => !staking.isMockMode,
+  perVisit: true,
+  read: () => refreshStakingAvailability(),
+});
 onMounted(() => {
-  void refreshStakingAvailability();
   void refreshExchangeAvailability();
 });
 async function refreshStakingAvailability() {

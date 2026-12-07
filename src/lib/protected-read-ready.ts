@@ -6,8 +6,9 @@ import { remoteAccountScope } from "./remote-account-epoch";
  * the globally bound account and, when the reading owner passes the account it
  * is bound to, that owner has been rebound too (the global scope moves before
  * the stores rebind). Until then the read is skipped, not failed: no loading,
- * error, snapshot clear, pager step or passive-window entry. The bind that
- * follows the session restore starts the read again.
+ * error, snapshot clear, pager step or passive-window entry. Binding clears and
+ * rebinds account-scoped stores; visible consumers start or re-run their
+ * on-demand reads once the account binding finishes.
  */
 export function protectedReadReady(ownerAccountKey?: string): boolean {
   if (!remoteApiEnabled) return true;
