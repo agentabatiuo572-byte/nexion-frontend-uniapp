@@ -241,8 +241,12 @@ function readProductCatalog(force: boolean, languageOnly: boolean): Promise<bool
         ownedLadderSeries: undefined,
         products: snapshot.products.map(({ tagline, catalogRequestLocale, storeSortRank, catalogSeriesCode, ...product }) => product),
       });
-      // A subtitle-only change does not invalidate purchase or quote context.
-      const published = signature === publishedCatalogSignature || publishCatalogRuntime();
+      // The first catalog load populates the runtime revision already opened by
+      // prepareProductCatalog(); only a material change from a previously
+      // published catalog needs to invalidate dependent stores and quotes.
+      const published = publishedCatalogSignature === null
+        || signature === publishedCatalogSignature
+        || publishCatalogRuntime();
       if (published) {
         publishedCatalogSignature = signature;
         const { entry, pro, rack, ladder, configuredLadder } = buildStoreYieldAuthority(snapshot.products, [], snapshot);

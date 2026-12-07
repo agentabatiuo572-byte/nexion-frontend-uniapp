@@ -121,7 +121,6 @@ export const useEventQuest = defineStore("eventQuest", () => {
     remoteAccountEpoch.bind(boundKey);
     retryAt = 0; clearRemoteFacts();
     if (remoteApiEnabled) {
-      void refreshRemote(remoteAccountEpoch.snapshot());
       return;
     }
     const next = hydrate(boundKey);

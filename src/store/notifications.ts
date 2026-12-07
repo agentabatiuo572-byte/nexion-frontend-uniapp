@@ -356,7 +356,6 @@ export const useNotifications = defineStore("notifications", () => {
       category.value = "all";
       loading.value = false;
       commandError.value = null;
-      if (boundKey !== "default") void refreshRemote(remoteAccountEpoch.snapshot());
       return;
     }
     items.value = hydrate(boundKey); recount();

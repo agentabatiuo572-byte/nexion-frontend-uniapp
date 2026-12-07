@@ -152,7 +152,7 @@ export const useRiskDisclosure = defineStore("riskDisclosure", () => {
     documentQuery = "";
   }
   watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], clearRead, { flush: "sync" });
-  function bindAccount() { clearRead(); void refresh(); }
+  function bindAccount() { clearRead(); }
   function reset() { bindAccount(); }
   return { current, accepted, acceptedAt, loading, error, readCurrent, readRetryable, readDenial, readRetryNotBefore, publicationUnavailable, jurisdictionUnmapped, refresh, accept, checkGate, reset, bindAccount };
 });

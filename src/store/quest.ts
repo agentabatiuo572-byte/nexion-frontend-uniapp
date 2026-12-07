@@ -312,7 +312,6 @@ export const useQuest = defineStore("quest", () => {
     claimNotice.value = null;
     resetReadScope();
     if (remoteApiEnabled) {
-      void ensureRemote();
       return;
     }
     for (const id of hydrate(boundKey)) completedMap[id] = true;

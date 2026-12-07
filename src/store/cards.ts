@@ -112,7 +112,7 @@ export const useCards = defineStore("cards", () => {
   function bindAccount(rawAccountKey: string) {
     boundKey = normalizeAccountKey(rawAccountKey);
     remoteAccountEpoch.bind(boundKey);
-    if (remoteApiEnabled) { remoteReadDenied.value = false; clearRemoteFacts(); void refreshRemote(remoteAccountEpoch.snapshot()); return; }
+    if (remoteApiEnabled) { remoteReadDenied.value = false; clearRemoteFacts(); return; }
     const next = hydrate(boundKey);
     cards.value = next.cards;
     defaultTokenId.value = next.defaultTokenId;

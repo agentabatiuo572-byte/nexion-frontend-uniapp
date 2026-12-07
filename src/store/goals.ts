@@ -89,9 +89,8 @@ export const useGoals = defineStore("goals", () => {
       readRetryable.value = false;
       readSuccessScope.value = null;
       error.value = "";
-      status.value = "loading";
+      status.value = "idle";
       readBindingEpoch.value = scopeEpoch;
-      void ensure(scopeEpoch);
     } else {
       goals.value = hydrate(boundKey);
     }

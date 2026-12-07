@@ -444,7 +444,6 @@ export const useStaking = defineStore("staking", () => {
     refreshPendingOpen();
     if (!isMockMode) {
       clearRemoteState();
-      void syncRemote(remoteAccountEpoch.snapshot());
       return;
     }
     const row = hydrate(boundKey);

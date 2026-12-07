@@ -7,6 +7,7 @@ import { apiRuntimeConfig, remoteApiEnabled, vRankApi } from "@/api/runtime";
 import type { CanonicalVRankLadder, CanonicalVRankState, RankSalary, RankSalaryAttempt, RankSalaryReceipt } from "@/api/v-rank-api";
 import { asApiError } from "@/api/errors";
 import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { normalizeAccountKey } from "@/store/account-cloud";
 import { readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
@@ -294,7 +295,6 @@ export const useVRank = defineStore("vRank", () => {
       remoteAccountEpoch.bind(boundKey);
       inFlight = null; retryAt = 0; readDenial.value = undefined; remoteError.value = null; remoteRateLimited.value = false; remoteTransientFailure.value = false;
       clearRemoteFacts();
-      void refreshCanonicalVRank(captureVRankRequest(remoteAccountEpoch));
       return;
     }
     const next = hydrate(boundKey);
@@ -425,8 +425,13 @@ export const useVRank = defineStore("vRank", () => {
   // the new revision so discarding the old response cannot strand the loading
   // state. Keep the account/revision/generation fences on both success and error.
   const unsubscribeRuntime = subscribeRuntimeRevision((_scope, reason) => {
-    if (reason === "authority") { rankPageSnapshot.value = null; salarySectionStale.value = false; }
-    if (remoteApiEnabled) void refreshCanonicalVRank();
+    if (reason === "authority") {
+      rankPageSnapshot.value = null;
+      salarySectionStale.value = false;
+      invalidateReadOwner();
+      return;
+    }
+    if (remoteApiEnabled && boundKey !== "default" && protectedReadReady(boundKey)) void refreshCanonicalVRank();
   });
   onScopeDispose(unsubscribeRuntime);
 

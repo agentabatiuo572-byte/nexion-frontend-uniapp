@@ -111,7 +111,6 @@ export const useDailyPowerUp = defineStore("dailyPowerUp", () => {
     remoteAccountEpoch.bind(boundKey);
     if (remoteApiEnabled) {
       clearRemoteFacts();
-      void refreshRemote(remoteAccountEpoch.snapshot());
       return;
     }
     const row = rows.bind(boundKey) ?? defaults();

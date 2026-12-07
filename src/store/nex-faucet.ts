@@ -347,7 +347,6 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
       remoteAccountEpoch.bind(rawAccountKey);
       remoteRefreshGeneration += 1;
       clearRemoteFacts();
-      void refreshRemote(remoteAccountEpoch.snapshot());
       return;
     }
     const next = rows.bind(rawAccountKey) ?? defaults();
