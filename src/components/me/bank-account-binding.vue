@@ -39,8 +39,10 @@
       <view v-if="screen === 'saved'" class="binding-done">
         <view class="done-icon" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5" /></svg></view>
         <text class="done-title" role="status" data-testid="bank-bind-saved">{{ savedAfterChange ? c.savedChangedTitle : t.bankWithdrawal.bound }}</text>
-        <text v-if="boundBankName" class="done-bank" :aria-label="`${bankCopy.bankLabel} ${boundBankName}`" data-testid="bank-saved-bank">{{ boundBankName }}</text>
-        <text v-if="state.config?.beneficiary" class="done-account mono">{{ state.config.beneficiary.maskedAccount }}</text>
+        <view v-if="boundBankName || state.config?.beneficiary" class="done-recipient">
+          <text v-if="boundBankName" class="done-bank" :aria-label="`${bankCopy.bankLabel} ${boundBankName}`" data-testid="bank-saved-bank">{{ boundBankName }}</text>
+          <text v-if="state.config?.beneficiary" class="done-account mono">{{ state.config.beneficiary.maskedAccount }}</text>
+        </view>
         <view class="done-notes">
           <text class="hint" data-testid="bank-binding-status">{{ accountStatus }}</text>
           <text class="hint">{{ c.doneNote }}</text>
@@ -83,10 +85,11 @@
         <view class="steps" aria-hidden="true"><text class="step step--on">1 {{ c.stepNew }}</text><text class="step step--on">2 {{ c.stepVerify }}</text></view>
         <view class="section-head"><text class="section-title">{{ c.verifyTitle }}</text><text class="hint">{{ c.verifyHint }}</text></view>
         <view class="group" role="group" :aria-label="c.reviewTitle" data-testid="bank-binding-review">
-          <view v-if="state.phase === 'details' && state.config?.beneficiary" class="review-row"><text>{{ c.oldAccount }}</text><text class="mono muted">{{ state.config.beneficiary.maskedAccount }}</text></view>
+          <view v-if="!changeReviewBankName && state.phase === 'details' && state.config?.beneficiary" class="review-row"><text>{{ c.oldAccount }}</text><text class="mono muted">{{ state.config.beneficiary.maskedAccount }}</text></view>
           <view v-if="changeReviewBankName" class="review-row"><text>{{ bankCopy.bankLabel }}</text><text class="strong" data-testid="bank-review-bank">{{ changeReviewBankName }}</text></view>
           <view class="review-row review-row--code"><text>{{ c.newAccount }}</text><NxCodeValue class="review-code" full data-testid="bank-review-account" :value="state.account.trim()" :label="c.newAccount" :copyable="false" /></view>
           <view class="review-row"><text>{{ c.holderLabel }}</text><text class="strong" data-testid="bank-review-holder">{{ state.holder.trim() }}</text></view>
+          <view v-if="changeReviewBankName && state.phase === 'details' && state.config?.beneficiary" class="review-row review-row--old"><text>{{ c.oldAccount }}</text><text class="mono muted">{{ state.config.beneficiary.maskedAccount }}</text></view>
           <view v-if="state.phase === 'details'" class="group-link" role="button" tabindex="0" data-testid="bank-bind-edit" @click="changeStep = 1" @keydown.enter.prevent="changeStep = 1" @keydown.space.prevent="changeStep = 1"><text>{{ c.editDetails }}</text></view>
         </view>
         <view class="field-block">
@@ -619,6 +622,8 @@ export default bankHolderInputView;
 .review-row:not(.review-row--code) > text:last-child { flex: 1 1 0; min-width: auto; max-width: 100%; text-align: right; }
 /* The new account is checked digit by digit: its own full line under the label, wrapping evenly (03 §3.6.1). */
 .review-row--code { flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; padding-block: 12px; }
+.review-row:has(+ .review-row--old) { border-bottom: 0; }
+.review-row--old { border-top: 1px dashed var(--v5-border-strong); background: var(--v5-surface-2); }
 .review-code { color: var(--v5-ink); font-size: var(--ui-type-body); line-height: var(--ui-type-body-lh); font-weight: 500; letter-spacing: .03em; }
 .strong { color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); text-align: right; }
 .muted { color: var(--v5-ink-3); }
@@ -642,7 +647,8 @@ export default bankHolderInputView;
 .done-notes { display: flex; flex-direction: column; padding: 0 16px; }
 .done-icon { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 999px; background: color-mix(in srgb, var(--v5-brand) 16%, transparent); color: var(--v5-brand); }
 .done-title { font: 600 var(--ui-type-hero-title)/var(--ui-type-hero-title-lh) var(--font-v5); }
-.done-bank { color: var(--v5-ink-2); font: var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); margin-bottom: -6px; }
+.done-recipient { display: flex; flex-direction: column; align-items: center; gap: var(--v5-space-1); }
+.done-bank { color: var(--v5-ink); font: var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); }
 .done-account { font-size: var(--ui-type-card-figure); line-height: var(--ui-type-card-figure-lh); font-weight: var(--ui-type-card-figure-weight); letter-spacing: .06em; }
 .done-actions { align-self: stretch; display: flex; flex-direction: column; gap: 8px; margin-top: 24px; }
 /* First-binding review sheet */
