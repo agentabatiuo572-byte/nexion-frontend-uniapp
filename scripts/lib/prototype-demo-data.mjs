@@ -1000,12 +1000,15 @@ export function demoReplacementSourceCheck(source, state, external, read) {
 
 /** Mutable state belongs only to the loopback demonstration server. */
 export function demoFixture(url,locale,state,request,now=Date.now()) {
+  const pathname=url.pathname;
+  if((pathname==='/api/app/download-clicks'||pathname==='/api/app/presence/heartbeat')&&request.method()==='POST')
+    return null;
   state.previewFactsAt??=demoStartedAt;
   state.walletLegacySeed??=false;
   if(Object.values(state.slotReplacements??{}).some(pair=>pair.taskEndsAt<=now)
     ||Object.values(state.slotReplacementTasks??{}).some(task=>task.completedAt==null&&Date.parse(task.completableAt)<=now))
     demoFleetFacts(url,locale,state);
-  const iso=new Date(now).toISOString(),pathname=url.pathname;
+  const iso=new Date(now).toISOString();
   const empty=state.dataState==='empty';
   const products=demoProducts(state,url.origin);
   if (pathname === '/api/config/phone-tiers') return { tiers: [1,2,3,4,5].map(tier => ({
