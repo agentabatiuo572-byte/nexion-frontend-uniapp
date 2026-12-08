@@ -20,6 +20,7 @@ import { uiLocale, type UiLocale } from "@/i18n";
 export interface PlatformComputeConfigSnapshot {
   inviteCodeRequired: boolean;
   inviteCodeRequiredConfigured: boolean;
+  presenceHeartbeatSeconds: number | null;
   featureFlags: {
     computeShareEnabled: boolean;
     homeNewcomerTasksEnabled: boolean;
@@ -438,6 +439,13 @@ function parseNetworkPulse(value: unknown): PlatformConfig["networkPulse"] {
   return { registeredUsers: count(row.registeredUsers), onlineDevices: count(row.onlineDevices) };
 }
 
+function parsePresenceHeartbeatSeconds(value: unknown): number | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const seconds = (value as Record<string, unknown>).heartbeatSeconds;
+  return typeof seconds === "number" && Number.isInteger(seconds) && seconds >= 30 && seconds <= 60
+    ? seconds : null;
+}
+
 export function parsePlatformComputeConfig(value: unknown, mode: ApiEnvironment = "prod"): PlatformComputeConfigSnapshot {
   const root = record(value);
   const featureFlags = record(root.featureFlags);
@@ -490,6 +498,7 @@ export function parsePlatformComputeConfig(value: unknown, mode: ApiEnvironment 
   return {
     inviteCodeRequired: root.inviteCodeRequired === true,
     inviteCodeRequiredConfigured: typeof root.inviteCodeRequired === "boolean",
+    presenceHeartbeatSeconds: parsePresenceHeartbeatSeconds(root.presence),
     featureFlags: { ...experience.featureFlags, computeShareEnabled: false },
     publicStats: publicStatsProjection.config,
     networkPulse: publicStatsProjection.networkPulse,

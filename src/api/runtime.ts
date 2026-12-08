@@ -75,6 +75,7 @@ import type { RefreshCredentialMode } from "./session-vault";
 import { createNativeSessionStorage, type NativeSessionStorage } from "./native-session-storage";
 import { getDeviceId, getLoginDeviceName } from "@/lib/device-id";
 import { hasNativePhoneRuntime } from "@/lib/native-phone-runtime";
+import { readNativeAppPlatform } from "@/lib/native-app-info";
 import { revokeNativePush, resumeNativePush } from "@/services/native-push";
 
 export const apiRuntimeConfig = reactive(readApiRuntimeConfig());
@@ -120,6 +121,12 @@ clientSurface = "APP";
 export const serverSessionRestoreEnabled = h5RefreshCookieEnabled || !!nativeSessionStorage;
 let unauthorizedHandler: ((reason?: string) => void | Promise<void>) | undefined;
 
+function nativeSessionHeaders(): Record<string, string> | undefined {
+  if (!remoteApiEnabled || clientSurface !== "APP") return undefined;
+  const platform = readNativeAppPlatform();
+  if (platform) return { "X-NexGrid-Client-Surface": "APP", "X-NexGrid-Client-Platform": platform };
+}
+
 function isLoopbackSameOriginPreview(baseUrl: string): boolean {
   if (typeof window === "undefined" || window.location.origin !== baseUrl) return false;
   return window.location.protocol === "http:"
@@ -135,10 +142,12 @@ export const apiClient = createRuntimeApiClient({
   onUnauthorized: reason => unauthorizedHandler?.(reason),
   refreshCredentialMode,
   nativeRefreshRecovery: !!nativeSessionStorage,
+  nativeSessionHeaders,
 });
 // Authentication is server-backed in both dev and prod; Java active profile
 // selects the development challenge or production provider flow.
 export const authApi = createAuthApi(apiClient, sessionVault, { refreshCredentialMode, clientSurface,
+  nativeSessionHeaders,
   beforeSessionEnd: async context => {
     await revokeNativePush(context);
   },

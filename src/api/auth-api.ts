@@ -329,6 +329,7 @@ export function createAuthApi(
   options: { refreshCredentialMode?: RefreshCredentialMode; clientSurface?: "APP" | "H5";
     installationId?: () => string; executionSupported?: () => boolean; attemptStorage?: KeyValueStorage;
     deviceName?: () => string | undefined;
+    nativeSessionHeaders?: () => Record<string, string> | undefined;
     beforeSessionEnd?: (snapshot: SessionSnapshot) => Promise<void>;
     sessionEndCancelled?: (snapshot: SessionSnapshot) => void } = {},
 ): AuthApi {
@@ -337,13 +338,13 @@ export function createAuthApi(
   const cookieHeaders = refreshCredentialMode === "cookie"
     ? { "X-Nexion-Refresh-Mode": "cookie" }
     : undefined;
-  const sessionIssuanceHeaders = options.clientSurface
+  const surfaceHeaders = options.clientSurface
     ? { ...cookieHeaders, "X-NexGrid-Client-Surface": options.clientSurface }
     : cookieHeaders;
   const attempts = createLoginAttempt({ clientSurface: options.clientSurface, storage: options.attemptStorage,
     installationId: options.installationId ?? (() => ""), executionSupported: options.executionSupported ?? (() => false),
     deviceName: options.deviceName });
-  const contextHeaders = (attempt: LoginAttempt) => ({ ...sessionIssuanceHeaders,
+  const contextHeaders = (attempt: LoginAttempt) => ({ ...surfaceHeaders, ...options.nativeSessionHeaders?.(),
     "X-NexGrid-Installation-Id": attempt.installationId,
     "X-NexGrid-Execution-Supported": String(attempt.executionSupported),
     "X-NexGrid-Login-Attempt-Id": attempt.loginAttemptId,
@@ -517,7 +518,6 @@ export function createAuthApi(
         method: "POST",
         body: request,
         authenticated: false,
-        ...(sessionIssuanceHeaders ? { headers: sessionIssuanceHeaders } : {}),
         acceptedResponses: [{
           status: 428,
           code: 428,
@@ -540,7 +540,6 @@ export function createAuthApi(
         method: "POST",
         body: request,
         authenticated: false,
-        ...(sessionIssuanceHeaders ? { headers: sessionIssuanceHeaders } : {}),
       }) as LoginResult;
       if (result.kind !== "authenticated") {
         throw new ApiError({ kind: "protocol", message: "LOGIN_OTP_SESSION_INVALID" });
@@ -586,7 +585,6 @@ export function createAuthApi(
         method: "POST",
         body: request,
         authenticated: false,
-        ...(sessionIssuanceHeaders ? { headers: sessionIssuanceHeaders } : {}),
       }) as LoginResult;
       return result;
     },
@@ -597,10 +595,10 @@ export function createAuthApi(
         body: request,
         authenticated: false,
         headers: options.clientSurface === "H5" ? {
-          ...sessionIssuanceHeaders,
+          ...surfaceHeaders,
           "X-NexGrid-Installation-Id": options.installationId?.() ?? "",
           "X-NexGrid-Execution-Supported": "false",
-        } : sessionIssuanceHeaders,
+        } : surfaceHeaders,
       });
       return registrationOtpFromResponse(data);
     },
@@ -623,7 +621,6 @@ export function createAuthApi(
         method: "POST",
         body: request,
         authenticated: false,
-        ...(sessionIssuanceHeaders ? { headers: sessionIssuanceHeaders } : {}),
       }) as LoginResult;
       if (result.kind !== "authenticated") {
         throw new ApiError({ kind: "protocol", message: "REGISTRATION_SESSION_INVALID" });
@@ -652,7 +649,6 @@ export function createAuthApi(
         method: "POST",
         body,
         authenticated: false,
-        ...(sessionIssuanceHeaders ? { headers: sessionIssuanceHeaders } : {}),
       }, true) as OAuthExchangeResult;
       return result;
     },

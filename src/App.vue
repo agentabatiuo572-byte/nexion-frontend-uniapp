@@ -8,6 +8,7 @@ import { appDeviceOffline, appReadForeground, appReadOnline, documentReadVisible
 import { formatAmount } from "@/lib/amount-display";
 import { acceptNativeOAuthReturn } from "@/auth/oauth-browser-return";
 import { installNativePush, refreshNativePush, flushNativePushClick, showJPushPrivacyPrompt } from "@/services/native-push";
+import { installPresenceHeartbeat, reportNativeFirstOpen } from "@/services/client-reporting";
 // #ifdef APP-PLUS
 import { refreshNativeRankFxFlags } from "@/lib/native-rank-fx";
 import { checkUpdate, guardUpdate, installUpdateGuard } from "@/services/native-update";
@@ -1448,10 +1449,17 @@ function ensureBusinessLoopsRunning(): boolean {
   return true;
 }
 
+if (remoteApiEnabled) {
+  const config = useConfig();
+  const auth = useAuth();
+  onBeforeUnmount(installPresenceHeartbeat(() => config.presenceHeartbeatSeconds, () => canRefreshRemoteAccount(auth)));
+}
+
 onLaunch(() => {
   // #ifdef APP-PLUS
   installUpdateGuard();
   reportNativeSessionTiming("ON_LAUNCH_ENTER");
+  void reportNativeFirstOpen();
   // #endif
   // 🔴 必须在下面任何 early return 之前挂:退役路由 / 静态评审页同样有自造按钮,
   // 晚一步挂 = 那些页面整页没有键盘可达性。

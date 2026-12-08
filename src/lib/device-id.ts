@@ -14,6 +14,7 @@ import { mockServerUuid } from "@/store/mock-id";
 import { reportNativeSessionStage } from "@/api/native-session-storage";
 
 const STORAGE_KEY = "nexgrid-device-id-v1";
+export const FIRST_OPEN_PENDING_KEY = "nexgrid-app-first-open-pending-v1";
 let runtimeIdentity: DeviceIdentity | null = null;
 
 export interface DeviceIdentity {
@@ -106,6 +107,7 @@ export function getLoginDeviceName(native: boolean): string | undefined {
  */
 export function getDeviceIdentity(): DeviceIdentity {
   if (runtimeIdentity) return { ...runtimeIdentity };
+  let missing = false;
   try {
     const cached = uni.getStorageSync(STORAGE_KEY) as DeviceIdentity | "";
     if (cached && typeof cached === "object" && cached.deviceId) {
@@ -113,7 +115,8 @@ export function getDeviceIdentity(): DeviceIdentity {
       reportNativeSessionStage("INSTALLATION_REUSED");
       return { ...runtimeIdentity };
     }
-    reportNativeSessionStage(cached === "" || cached === null || cached === undefined ? "INSTALLATION_READ_EMPTY" : "INSTALLATION_READ_INVALID");
+    missing = cached === "" || cached === null || cached === undefined;
+    reportNativeSessionStage(missing ? "INSTALLATION_READ_EMPTY" : "INSTALLATION_READ_INVALID");
   } catch {
     reportNativeSessionStage("INSTALLATION_READ_THREW");
     // first run / storage unavailable
@@ -126,9 +129,19 @@ export function getDeviceIdentity(): DeviceIdentity {
   try {
     uni.setStorageSync(STORAGE_KEY, identity);
   } catch {
+    missing = false;
     reportNativeSessionStage("INSTALLATION_WRITE_THREW");
     // storage unavailable — identity is still valid for this session
   }
+  // #ifdef APP-PLUS
+  if (missing) {
+    try {
+      uni.setStorageSync(FIRST_OPEN_PENDING_KEY, identity.deviceId);
+    } catch {
+      // Reporting storage is optional for login and device identity.
+    }
+  }
+  // #endif
   runtimeIdentity = identity;
   return { ...identity };
 }

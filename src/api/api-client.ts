@@ -79,8 +79,8 @@ export interface ApiRequest {
     message: string;
   }>;
   parseResponseData?: (data: unknown, status: number, envelope: { code: number; message: string }, serverDateMs?: number) => unknown;
-  /** A rejected secret-bearing command must ask the user again after authentication. */
-  retryAfterAuth?: boolean;
+  /** false protects a rejected secret-bearing command. "refresh-only" renews the session without replaying the request. */
+  retryAfterAuth?: boolean | "refresh-only";
   beforeAuthRetry?: () => void;
 }
 
@@ -114,6 +114,7 @@ interface ApiClientOptions {
   allowInsecureHttp?: boolean;
   refreshCredentialMode?: RefreshCredentialMode;
   nativeRefreshRecovery?: boolean;
+  nativeSessionHeaders?: () => Record<string, string> | undefined;
 }
 
 function normalizeBaseUrl(value: string, allowInsecureHttp: boolean): string {
@@ -202,7 +203,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     if (request.method === "POST" && ["/api/app/trade-in/eligibility", "/api/app/trade-in/quote",
       "/api/app/trade-in/capacity-quote", "/api/orders/quote", "/api/withdrawals/eligibility",
       "/api/app/support/realtime-ticket"].includes(path)) return false;
-    // Browsing observations and phone runtime reporting keep their own cadence.
+    // Background reports keep their own cadence and do not change business snapshots.
+    if (path === "/api/app/presence/heartbeat" || path === "/api/app/installations/first-open") return false;
     return !/^\/api\/(?:app\/analytics\/events|tasks\/phone\/runtime|growth\/day-one\/page-observations|store\/products\/[^/]+\/detail-observation|genesis\/secondary-market\/observation|share\/event)(?:$|\/)/.test(path)
       && !path.startsWith("/auth/");
   }
@@ -329,6 +331,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         url: `${baseUrl}/auth/users/refresh`,
         method: "POST",
         headers: {
+          ...options.nativeSessionHeaders?.(),
           "Content-Type": "application/json",
           ...(refreshCredentialMode === "cookie" ? { "X-Nexion-Refresh-Mode": "cookie" } : {}),
           ...(rotationNonce ? { "X-NexGrid-Rotation-Key": rotationNonce } : {}),
@@ -479,7 +482,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return result;
     } catch (error) {
       const apiError = asApiError(error);
-      if (!authenticated || apiError.kind !== "auth") throw apiError;
+      const refreshOnly = apiRequest.retryAfterAuth === "refresh-only";
+      const unauthorized = apiError.kind === "auth" || (refreshOnly && (apiError.status === 401 || apiError.code === 401));
+      if (!authenticated || !unauthorized) throw apiError;
       const endedReason = endedSessionReason(apiError, session);
       if (endedReason) return terminateSession(sessionRevision, endedReason);
       if (terminalAuthFailure(apiError.status ?? 0, apiError.code, apiError.message)) {
@@ -497,6 +502,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       if (options.vault.revision() !== sessionRevision && !options.vault.isRefreshContinuation(sessionRevision)) {
         throw new ApiError({ kind: "auth", message: "SESSION_CHANGED_DURING_REQUEST" });
       }
+      if (refreshOnly) throw apiError;
       apiRequest.beforeAuthRetry?.();
       const retryRevision = options.vault.revision();
       try {

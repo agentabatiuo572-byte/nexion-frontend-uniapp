@@ -15,6 +15,7 @@ export interface RuntimeApiClientOptions {
   onUnauthorized?: (reason?: string) => void | Promise<void>;
   refreshCredentialMode?: RefreshCredentialMode;
   nativeRefreshRecovery?: boolean;
+  nativeSessionHeaders?: () => Record<string, string> | undefined;
 }
 
 function isLoopbackHttpUrl(value: string): boolean {
@@ -68,5 +69,6 @@ export function createRuntimeApiClient(options: RuntimeApiClientOptions): ApiCli
     onUnauthorized: options.onUnauthorized,
     refreshCredentialMode: options.refreshCredentialMode,
     nativeRefreshRecovery: options.nativeRefreshRecovery,
+    nativeSessionHeaders: options.nativeSessionHeaders,
   });
 }

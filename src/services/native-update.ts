@@ -1,6 +1,7 @@
 import { computed, ref } from "vue";
 import { apiClient, apiRuntimeConfig } from "@/api/runtime";
 import { readNativeResourceVersion } from "@/lib/app-version";
+import { readNativeAppPlatform, readNativePackageVersion, type NativeAppPlatform } from "@/lib/native-app-info";
 import { TAB_PATHS } from "@/lib/native-tab-navigation";
 import { useAuth } from "@/store/auth";
 import { useLocaleStore } from "@/store/locale";
@@ -8,7 +9,7 @@ import { serverLanguage, type ServerLanguage } from "@/i18n";
 import { updateCopy } from "@/i18n/native-update";
 import { installResource, readHostPackage, verifiedResource, type ResourceFields } from "./test-resource-update";
 
-type Platform = "android" | "ios";
+type Platform = NativeAppPlatform;
 type Copy = Record<ServerLanguage, string>;
 interface Policy extends ResourceFields {
   releaseId: string | number;
@@ -63,12 +64,12 @@ async function readCurrent() {
   checking.value = true;
   checkFailed.value = false;
   try {
-    const os = plus.os.name;
-    const build = Number(plus.runtime.versionCode);
-    if ((os !== "Android" && os !== "iOS") || !Number.isSafeInteger(build) || build < 1) throw Error("native version");
+    const platform = readNativeAppPlatform();
+    const version = readNativePackageVersion();
+    if (!platform || !version) throw Error("native version");
     const resource = await new Promise<import("@/lib/app-version").ResourceVersion>(readNativeResourceVersion);
     const resourceBuild = Number(resource.versionCode);
-    const device: Device = { platform: os === "Android" ? "android" : "ios", build, name: plus.runtime.version || String(build) };
+    const device: Device = { platform, ...version };
     device.hostPackage = readHostPackage(device.platform);
     if (Number.isSafeInteger(resourceBuild) && resourceBuild > 0) device.resourceBuild = resourceBuild;
     installed.value = device;
