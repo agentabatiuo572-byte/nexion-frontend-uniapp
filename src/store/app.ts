@@ -1025,8 +1025,8 @@ export const useApp = defineStore("app", () => {
       if (inventoryOnly) return;
       await Promise.allSettled([
         ensureRemoteFleet(),
-        // A home overview read that started during this task read already covers it; an in-flight one is joined.
-        homeTruthReadStartedAt >= taskReadStartedAt && !homeTruthRefreshInFlight ? undefined : refreshHomeTruth(request),
+        // A home overview read started within 5 s of this task read (the same foreground visit) already covers it; an in-flight one is joined.
+        homeTruthReadStartedAt >= taskReadStartedAt - 5_000 && !homeTruthRefreshInFlight ? undefined : refreshHomeTruth(request),
       ]);
     } catch (cause) {
       if (remoteTaskForeground && foregroundEpoch === remoteTaskForegroundEpoch
