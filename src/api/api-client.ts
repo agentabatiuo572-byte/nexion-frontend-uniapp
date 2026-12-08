@@ -18,6 +18,7 @@ export interface HttpRequest {
   timeoutMs: number;
   signal?: AbortSignal;
   withCredentials?: boolean;
+  keepalive?: boolean;
 }
 
 export interface HttpResponse {
@@ -73,14 +74,16 @@ export interface ApiRequest {
   timeoutMs?: number;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** H5 reports that must survive navigation. */
+  keepalive?: boolean;
   acceptedResponses?: ReadonlyArray<{
     status: number;
     code: number;
     message: string;
   }>;
   parseResponseData?: (data: unknown, status: number, envelope: { code: number; message: string }, serverDateMs?: number) => unknown;
-  /** A rejected secret-bearing command must ask the user again after authentication. */
-  retryAfterAuth?: boolean;
+  /** false protects a rejected secret-bearing command. "refresh-only" renews the session without replaying the request. */
+  retryAfterAuth?: boolean | "refresh-only";
   beforeAuthRetry?: () => void;
 }
 
@@ -201,6 +204,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     if (request.method === "POST" && ["/api/app/trade-in/eligibility", "/api/app/trade-in/quote",
       "/api/app/trade-in/capacity-quote", "/api/orders/quote", "/api/withdrawals/eligibility",
       "/api/app/support/realtime-ticket"].includes(path)) return false;
+    // Background reports do not change business snapshots.
+    if (path === "/api/app/presence/heartbeat" || path === "/api/app/download-clicks") return false;
     // Browsing observations and phone runtime reporting keep their own cadence.
     return !/^\/api\/(?:app\/analytics\/events|tasks\/phone\/runtime|growth\/day-one\/page-observations|store\/products\/[^/]+\/detail-observation|genesis\/secondary-market\/observation|share\/event)(?:$|\/)/.test(path)
       && !path.startsWith("/auth/");
@@ -473,6 +478,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       timeoutMs: apiRequest.timeoutMs ?? 12_000,
       signal: apiRequest.signal,
       withCredentials: refreshCredentialMode === "cookie",
+      ...(apiRequest.keepalive ? { keepalive: true } : {}),
     };
     if (apiRequest.body !== undefined) httpRequest.body = apiRequest.body;
 
@@ -482,7 +488,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return result;
     } catch (error) {
       const apiError = asApiError(error);
-      if (!authenticated || apiError.kind !== "auth") throw apiError;
+      const refreshOnly = apiRequest.retryAfterAuth === "refresh-only";
+      const unauthorized = apiError.kind === "auth" || (refreshOnly && (apiError.status === 401 || apiError.code === 401));
+      if (!authenticated || !unauthorized) throw apiError;
       const endedReason = endedSessionReason(apiError, session);
       if (endedReason) return terminateSession(sessionRevision, endedReason);
       if (terminalAuthFailure(apiError.status ?? 0, apiError.code, apiError.message)) {
@@ -500,6 +508,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       if (options.vault.revision() !== sessionRevision && !options.vault.isRefreshContinuation(sessionRevision)) {
         throw new ApiError({ kind: "auth", message: "SESSION_CHANGED_DURING_REQUEST" });
       }
+      if (refreshOnly) throw apiError;
       apiRequest.beforeAuthRetry?.();
       const retryRevision = options.vault.revision();
       try {
@@ -663,6 +672,22 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 export function createUniHttpTransport(): HttpTransport {
   return {
     request(request) {
+      // #ifdef H5
+      if (request.keepalive) {
+        return fetch(request.url, {
+          method: request.method,
+          headers: request.headers,
+          body: JSON.stringify(request.body),
+          credentials: "omit",
+          keepalive: true,
+          signal: request.signal,
+        }).then(async response => {
+          const headers: Record<string, string> = {};
+          response.headers.forEach((value, name) => { headers[name] = value; });
+          return { status: response.status, data: await response.text(), headers };
+        });
+      }
+      // #endif
       return new Promise((resolve, reject) => {
         let settled = false;
         let task: { abort?: () => void } | undefined;

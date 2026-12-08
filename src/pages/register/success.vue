@@ -70,7 +70,7 @@
         <view class="rs-platform-downloads">
           <view v-for="item in platformDownloads" :key="item.platform" class="rs-platform-download">
             <view v-if="item.url" class="rs-h5-download__action active-press" role="link" tabindex="0"
-              @click="openDownload(item.url)">
+              @click="openDownload(item.url, item.platform)">
               <text class="rs-h5-download__action-text nx-after-external">{{ item.label }}</text>
             </view>
             <view v-else class="rs-h5-download__action rs-h5-download__action--disabled" role="status" aria-disabled="true">
@@ -146,6 +146,7 @@ import { canRenderRegistrationSuccess } from "@/lib/registration-success-session
 import type { RegistrationReceipt } from "@/api/contracts";
 // #ifdef H5
 import { appDownloadUrl } from "@/lib/app-download-url";
+import { reportDownloadClick, type DownloadClickTarget } from "@/services/client-reporting";
 // #endif
 
 type GiftState = "posted" | "pending" | "none";
@@ -304,13 +305,14 @@ const officialDownloadUrl = computed(() => appDownloadUrl(
 const platformDownloads = computed(() => [
   { platform: "ios", label: t.value.register.doneIosDownload, url: appDownloadUrl(cfg.config.share.appDownload.iosUrl) },
   { platform: "android", label: t.value.register.doneAndroidDownload, url: appDownloadUrl(cfg.config.share.appDownload.androidUrl) },
-]);
+] as const);
 
 function openOfficialDownload() {
-  openDownload(officialDownloadUrl.value);
+  openDownload(officialDownloadUrl.value, "official");
 }
-function openDownload(url: string) {
+function openDownload(url: string, target: DownloadClickTarget) {
   if (!url) return;
+  reportDownloadClick(target);
   window.location.assign(url);
 }
 useAutoRecovery({ failed: () => cfg.configStatus === "failed" && !cfg.loading, retry: () => cfg.load() });

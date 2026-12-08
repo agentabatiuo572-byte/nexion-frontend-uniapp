@@ -138,6 +138,7 @@ export const useConfig = defineStore("config", () => {
   };
   const config = ref<PlatformConfig>(remoteApiEnabled ? unavailableServerConfig : mockConfig);
   const inviteCodeRequiredConfigured = ref(false);
+  const presenceHeartbeatSeconds = ref<number | null>(null);
   const platformSnapshotRevision = ref(0);
   const publicStatsAuthority = ref<PlatformPublicStatsAuthority | null>(null);
   const transientFailure = ref(false);
@@ -228,6 +229,7 @@ export const useConfig = defineStore("config", () => {
     clearTimeout(refreshTimer);
     invalidatePassiveTabRead("config");
     loading.value = false;
+    presenceHeartbeatSeconds.value = null;
     clearRemotePlatformAuthority();
     config.value.inviteCodeRequired = false;
     inviteCodeRequiredConfigured.value = false;
@@ -324,6 +326,7 @@ export const useConfig = defineStore("config", () => {
             share: remote.share,
           };
           if (!current()) return;
+          presenceHeartbeatSeconds.value = remote.presenceHeartbeatSeconds;
           inviteCodeRequiredConfigured.value = remote.inviteCodeRequiredConfigured;
           publicStatsAuthority.value = remote.publicStatsAuthority;
           if (remote.interfaceLanguages) {
@@ -354,6 +357,7 @@ export const useConfig = defineStore("config", () => {
         retryAfterAt = failedAt + retryAfterMs;
         retryAt = failedAt + Math.max(CONFIG_RETRY_MS, retryAfterMs);
         transientFailure.value = isTransientReadFailure(error);
+        // A failed refresh leaves the last accepted heartbeat setting in effect.
         clearRemotePlatformAuthority();
         if (!current()) return;
         configStatus.value = "failed";
@@ -415,7 +419,7 @@ export const useConfig = defineStore("config", () => {
     };
   }
 
-  return { config, inviteCodeRequiredConfigured, platformSnapshotRevision, publicStatsAuthority, configStatus, transientFailure, interfaceLanguages, offeredLocales, syncFailed, loading,
+  return { config, inviteCodeRequiredConfigured, presenceHeartbeatSeconds, platformSnapshotRevision, publicStatsAuthority, configStatus, transientFailure, interfaceLanguages, offeredLocales, syncFailed, loading,
     load, refresh: () => load(true), recover: () => load(false, true), recoveryNotBefore: () => retryAfterAt,
     revalidate, ensureLoaded, startRefresh, invalidate,
     feeConfigValid, isEnabled, _devSetFlag, _devSetComputeShareContent, _devSetConfigSyncFailed };

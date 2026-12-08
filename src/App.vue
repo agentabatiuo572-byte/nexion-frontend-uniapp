@@ -13,6 +13,7 @@ import { logicalNativePage } from "@/lib/native-tab-navigation";
 import { ApiError } from "@/api/errors";
 import { reportNativeSessionStage, reportNativeSessionTiming } from "@/api/native-session-storage";
 import { onBeforeUnmount, ref, watch } from "vue";
+import { installPresenceHeartbeat } from "@/services/client-reporting";
 import { onLaunch, onShow, onHide, onPageNotFound } from "@dcloudio/uni-app";
 import { useApp } from "@/store/app";
 import { useConversations } from '@/store/conversations';
@@ -1403,6 +1404,12 @@ function ensureBusinessLoopsRunning(): boolean {
     throw error;
   }
   return true;
+}
+
+if (remoteApiEnabled) {
+  const config = useConfig();
+  const auth = useAuth();
+  onBeforeUnmount(installPresenceHeartbeat(() => config.presenceHeartbeatSeconds, () => canRefreshRemoteAccount(auth)));
 }
 
 onLaunch(() => {

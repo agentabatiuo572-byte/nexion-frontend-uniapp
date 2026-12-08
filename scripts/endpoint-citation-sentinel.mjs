@@ -244,6 +244,8 @@ const LEDGER = {
   // ── /api/app/* 契约族 ────────────────────────────────────────────────
   // 后端对接批次引入的 app 作用域前缀,前端 PRD 成文早于它,整族都没有条目。
   // 这一族**不要**逐条去 PRD 找 —— 找不到不是漏搜,是 PRD 还没写。
+  "POST /api/app/presence/heartbeat": "PRD: PRD/UVEL_客户端上报与在线心跳_20261208.md §2",
+  "POST /api/app/download-clicks": "PRD: PRD/UVEL_客户端上报与在线心跳_20261208.md §4",
   "/api/app/home/overview": "TBD-NAME: BACKEND AppHomeOverviewController 已实现;/api/app/* 族首页权威投影(app-home-api.fetch;app store refreshRemoteFleet 每次刷完舰队取一次,喂首页收益区间与 on-grid 面);前端 PRD 待同步",
   "/api/app/proof": "TBD-NAME: BACKEND AppProofController 已实现;/api/app/* 族战绩/收益证明权威投影(proof-api.snapshot:活跃天数 / 在线设备 / 百分位 / 累计收益 / 邀请与团队计数);前端 PRD 待同步",
   "/api/app/security": "TBD-NAME: /api/app/* 后端契约族(账号安全读),前端 PRD 未定义",

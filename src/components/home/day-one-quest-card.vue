@@ -147,6 +147,7 @@ import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import { appDownloadUrl } from "@/lib/app-download-url";
+import { reportDownloadClick } from "@/services/client-reporting";
 import { useDataVisibility } from "@/store/data-visibility";
 import { formatAmount } from "@/lib/amount-display";
 import { isStakingVisibilityRoute, navTo } from "@/lib/route";
@@ -366,6 +367,7 @@ const appOnlyPending = computed(() => !dayOneExpired.value && tasks.value.some((
 const appDownloadHref = computed(() => appDownloadUrl(stakingDisplay.config.share.appDownload.officialUrl));
 function openAppDownload() {
   if (!props.active || !appDownloadHref.value) return;
+  reportDownloadClick("official");
   window.location.assign(appDownloadHref.value);
 }
 
