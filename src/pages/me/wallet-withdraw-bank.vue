@@ -7,7 +7,7 @@
            below, which says the denial once with it. A denied read is a result, not a failed action: warning, not error tone. -->
       <view v-if="error && !quoteHeld && (order || uncertain || displayIntents.length || displayConfig || (requestedOrder === null && pendingAttempt))" class="notice" :class="{ danger: !quoteReadDenial }" role="alert"><text>{{ error }}</text></view>
       <!-- Not while a still placeholder below stands in: it already carries the loading status in the loaded layout's place. -->
-      <text v-if="busy && !silentRead && !stillPlaceholder()" class="muted loading" role="status">{{ c.loading }}</text>
+      <text v-if="busy && !silentRead && !stillPlaceholder() && bankSavePhase !== 'saving' && bankSavePhase !== 'confirming'" class="muted loading" role="status">{{ c.loading }}</text>
       <!-- A pending USDT withdrawal: where the quote tray already gives the reason (03 §3.1, one sentence once) only the way to
            it stays here, its label readable alone; elsewhere the sentence stays with it. -->
       <view v-if="remoteSessionReady && pendingAttempt" :class="pendingInTray ? 'resume-usdt' : 'notice'" :role="pendingInTray ? undefined : 'status'" data-testid="bank-pending-usdt">
@@ -30,7 +30,34 @@
           <view v-if="outcome === 'refunded'" class="row"><text>{{ c.refundAmount }}</text><text>{{ usdt2(order.settlementEvidence!.amountUsdt!) }}</text></view>
           <view v-if="terminal && order.settlementEvidence?.checkedAt" class="row"><text>{{ c.confirmedAt }}</text><text>{{ displayDate(order.settlementEvidence.checkedAt) }}</text></view>
         </view>
-        <view class="bar-space bar-space--result" />
+        <template v-if="showOrderBankCompletion">
+          <view
+            v-if="chosenBankName"
+            class="complete-bank"
+            :class="{ 'complete-bank--locked': !canSelectBank }"
+            role="button"
+            :tabindex="canSelectBank ? 0 : -1"
+            aria-haspopup="dialog"
+            :aria-expanded="pickerOpen"
+            :aria-disabled="!canSelectBank"
+            :aria-label="`${bankCopy.bankLabel} · ${chosenBankName}`"
+            data-testid="bank-complete-selected"
+            @click="openBankPicker('selected')"
+            @keydown.enter.prevent="openBankPicker('selected')"
+            @keydown.space.prevent="openBankPicker('selected')"
+          >
+            <view class="complete-bank__copy">
+              <text class="k">{{ bankCopy.bankLabel }}</text>
+              <text class="complete-bank__name">{{ chosenBankName }}</text>
+            </view>
+            <NxIcon v-if="canSelectBank" class="complete-bank__chev" name="chevron-right" :size="18" />
+          </view>
+          <view v-if="bankSavePhase === 'uncertain' || (!chosenBankName && bankSavePhase === 'idle')" class="warn complete-hint" role="status" :data-testid="bankSavePhase === 'uncertain' ? 'bank-complete-uncertain' : 'bank-complete-hint'">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v4M12 16h.01" /></svg>
+            <text>{{ bankSavePhase === 'uncertain' ? bankCopy.saveUncertain : bankCopy.orderCompleteHint }}</text>
+          </view>
+        </template>
+        <view class="bar-space" :class="showOrderBankCompletion && orderCompleteTrayNote ? 'bar-space--result-note' : 'bar-space--result'" />
       </template>
 
       <template v-else-if="uncertain || displayIntents.length || (!quote && displayConfig && displayConfig.unresolvedIntent === undefined)">
@@ -66,7 +93,7 @@
           <view class="bcard" :aria-label="`${c.recipientTitle} ${beneficiaryBankName ? `${beneficiaryBankName} ` : ''}${recipient?.maskedAccount ?? '—'}`">
             <view class="bcard__top">
               <view class="bcard__bk" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V10M19 21V10M9 21v-7M15 21v-7M12 3 3 8h18z" /></svg></view>
-              <text class="bcard__nm" :class="{ 'bcard__nm--bank': !!beneficiaryBankName }" data-testid="bank-card-name">{{ beneficiaryBankName || c.recipientSubtitle }}</text>
+              <text class="bcard__nm" :class="{ 'bcard__nm--bank': !!beneficiaryBankName }" data-testid="bank-card-name">{{ beneficiaryBankName || (userSelectedBankAvailable(displayConfig) ? useTranslations.bankBinding.type : c.recipientSubtitle) }}</text>
               <NxTag class="bcard__tag" :tone="cardTag.tone" :label="cardTag.label" data-testid="bank-account-status" role="status" />
             </view>
             <view class="bcard__bot">
@@ -81,7 +108,7 @@
           <view class="acct__grow">
             <text class="k">{{ c.recipientTitle }}</text>
             <view class="acct__val">
-              <text v-if="recipientBankName" class="acct__bank" data-testid="bank-recipient-name">{{ recipientBankName }}</text>
+              <text v-if="!quote && recipientBankName" class="acct__bank" data-testid="bank-recipient-name">{{ recipientBankName }}</text>
               <text class="acct__no">{{ dots(recipient.maskedAccount) }}</text>
             </view>
           </view>
@@ -134,7 +161,7 @@
           <!-- The shared confirmation tick (03 §3.3 勾选框); toggleConsent keeps the busy and expired guards, submit checks again. -->
           <NxCheckbox v-if="!quoteExpired && !channelRefused && !quoteBankSelectionBlocked" class="consent" data-testid="bank-consent" :model-value="accepted" :label="c.consent" :locked="busy || !!currentQuoteAdmissionRefusal" @update:model-value="toggleConsent" />
           <text v-if="!channelRefused && !quoteBankSelectionBlocked" class="hint pad">{{ c.confirmNotice }}</text>
-          <NxButton class="page-text-action nx-reverse-action" variant="text" size="small" :label="channelRefused || quoteBankSelectionBlocked ? c.abandonQuote : c.backToAmount" data-testid="bank-abandon" :disabled="busy" @click="abandon" />
+          <NxButton v-if="channelRefused || !quoteBankSelectionBlocked" class="page-text-action nx-reverse-action" variant="text" size="small" :label="channelRefused ? c.abandonQuote : c.backToAmount" data-testid="bank-abandon" :disabled="busy" @click="abandon" />
         </template>
 
         <template v-else-if="displayConfig && formStep === 'account'">
@@ -154,14 +181,13 @@
               @keydown.enter.prevent="openBankPicker('selected')"
               @keydown.space.prevent="openBankPicker('selected')"
             >
-              <view class="complete-bank__badge" aria-hidden="true"><text class="complete-bank__mono">{{ chosenBankName.charAt(0).toUpperCase() }}</text></view>
               <view class="complete-bank__copy">
                 <text class="k">{{ bankCopy.bankLabel }}</text>
                 <text class="complete-bank__name">{{ chosenBankName }}</text>
               </view>
               <NxIcon v-if="canSelectBank" class="complete-bank__chev" name="chevron-right" :size="18" />
             </view>
-            <view v-if="bankSavePhase !== 'confirming'" class="warn complete-hint" role="status" :data-testid="bankSavePhase === 'uncertain' ? 'bank-complete-uncertain' : 'bank-complete-hint'">
+            <view v-if="bankSavePhase === 'uncertain' || (!chosenBankName && bankSavePhase === 'idle')" class="warn complete-hint" role="status" :data-testid="bankSavePhase === 'uncertain' ? 'bank-complete-uncertain' : 'bank-complete-hint'">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v4M12 16h.01" /></svg>
               <text>{{ bankSavePhase === 'uncertain' ? bankCopy.saveUncertain : bankCopy.completeHint }}</text>
             </view>
@@ -198,7 +224,7 @@
         </template>
         <NxButton v-if="error" class="page-text-action" variant="text" size="small" :label="c.reload" data-testid="bank-refresh" :disabled="busy" @click="load" />
         <!-- The account step bar holds two buttons that stack in long languages; leave room for both. -->
-        <view class="bar-space" :class="{ 'bar-space--result': !quote && formStep === 'account' && !!displayConfig?.beneficiary, 'bar-space--result-note': !quote && formStep === 'account' && (showBankCompletion ? !!completeTrayNote : !!continueReason), 'bar-space--note': quote ? !!submitNote && !channelRefused : formStep === 'amount' && !!quoteReason }" />
+        <view class="bar-space" :class="{ 'bar-space--result': !quote && formStep === 'account' && !!displayConfig?.beneficiary, 'bar-space--result-note': !quote && formStep === 'account' && (showBankCompletion ? !!completeTrayNote : !!continueReason), 'bar-space--note': quote ? (!!submitNote || quoteBankSelectionBlocked) && !channelRefused : formStep === 'amount' && !!quoteReason }" />
       </template>
       <!-- First config or ?order= receipt read with nothing to show (03 §3.4, §3.5.2): when it fails, the page's one centred
            result and its one 重新加载; while it runs, the still placeholder below. An ?order= number that is not a withdrawal
@@ -235,12 +261,54 @@
       <!-- While a still placeholder stands in: the tray in its place, empty until the read lands. -->
       <view v-if="stillPlaceholder()" class="bar bar--first-read nx-glass-bar" aria-hidden="true"><view class="bar__hold" /></view>
       <view v-if="remoteSessionReady && order" class="bar bar--result nx-glass-bar">
-        <NxButton v-if="terminal" variant="secondary" :label="c.newWithdrawal" data-testid="bank-new" :disabled="busy || !newWithdrawalAllowed" :style="{ opacity: silentRead ? 1 : undefined }" @click="startNew" />
-        <NxButton :variant="terminal ? 'primary' : 'secondary'" :label="c.backToWallet" :disabled="navigationLocked" :style="{ opacity: silentRead ? 1 : undefined }" @click="backToWallet" />
+        <template v-if="showOrderBankCompletion">
+          <view v-if="bankSavePhase === 'confirming'" class="nx-tray-status" role="status" data-testid="bank-complete-confirming">
+            <view class="tray-spin" aria-hidden="true" />
+            <text>{{ bankCopy.confirming }}</text>
+          </view>
+          <template v-else>
+            <text v-if="orderCompleteTrayNote" class="nx-tray-note" role="status" data-testid="bank-complete-reason">{{ orderCompleteTrayNote }}</text>
+            <NxButton v-if="bankSavePhase !== 'uncertain'" variant="secondary" :label="c.backToWallet" :disabled="navigationLocked || !!bankCompletion" @click="backToWallet" />
+            <NxButton
+              v-if="bankSavePhase === 'uncertain'"
+              variant="primary"
+              :label="useTranslations.ui.retry"
+              :busy="busy"
+              :disabled="!canSaveBankSelection"
+              data-testid="bank-complete-save"
+              @click="saveBankSelection"
+            />
+            <NxButton
+              v-else-if="chosenBankName"
+              variant="primary"
+              :label="bankCopy.save"
+              :busy="bankSavePhase === 'saving' || busy"
+              :disabled="!canSaveBankSelection"
+              data-testid="bank-complete-save"
+              @click="saveBankSelection"
+            />
+            <NxButton
+              v-else
+              variant="primary"
+              :label="bankCopy.chooseBank"
+              :disabled="!canSelectBank"
+              data-testid="bank-complete-choose"
+              @click="openBankPicker('choose')"
+            />
+          </template>
+        </template>
+        <template v-else>
+          <NxButton v-if="terminal" variant="secondary" :label="c.newWithdrawal" data-testid="bank-new" :disabled="busy || !newWithdrawalAllowed" :style="{ opacity: silentRead ? 1 : undefined }" @click="startNew" />
+          <NxButton :variant="terminal ? 'primary' : 'secondary'" :label="c.backToWallet" :disabled="navigationLocked" :style="{ opacity: silentRead ? 1 : undefined }" @click="backToWallet" />
+        </template>
       </view>
       <view v-if="remoteSessionReady && !order && !uncertain && (quote || (!pendingAttempt && displayConfig && !displayIntents.length && displayConfig.unresolvedIntent !== undefined))" class="bar nx-glass-bar">
         <!-- D01: one way out, back to the methods page with the quote kept for recovery there; a way back has no arrow (03 §3.1). -->
         <NxButton v-if="quote && channelRefused" variant="primary" :label="c.backToMethods" data-testid="bank-back-to-methods" :disabled="navigationLocked" @click="toMethods" />
+        <template v-else-if="quote && quoteBankSelectionBlocked">
+          <text class="nx-tray-note" role="status" data-testid="bank-submit-reason">{{ bankCopy.quoteMissingBank }}</text>
+          <NxButton variant="primary" :label="c.abandonQuote" data-testid="bank-abandon" :disabled="busy || uncertain" @click="abandon" />
+        </template>
         <template v-else-if="quote">
           <text v-if="submitNote" class="nx-tray-note" role="status" data-testid="bank-submit-reason">{{ submitNote }}</text>
           <NxButton v-if="!quoteExpired" variant="primary" :label="c.confirm" data-testid="bank-submit" :disabled="busy || !canSubmit" @click="confirmSubmit" />
@@ -466,12 +534,19 @@ const pickerOpen = ref(false);
 const showBankCompletion = computed(() => !quote.value && formStep.value === "account"
   && !!displayConfig.value?.beneficiary && !bankWithdrawalClosed(displayConfig.value)
   && (bankSelectionRequired.value || !!bankCompletion.value));
+const showOrderBankCompletion = computed(() => !!order.value && !terminal.value
+  && (orderNeedsBank.value || !!bankCompletion.value));
 const chosenBankName = computed(() => selectedBank.value?.name
   ?? banks.value.all.find(bank => bank.code === bankCompletion.value?.bankCode)?.name ?? null);
 const completeTrayNote = computed(() => {
   if (!showBankCompletion.value || bankSavePhase.value !== "idle" || canSelectBank.value || busy.value) return "";
   if (configRefreshFailed.value) return c.value.capacityUnavailable;
   if (!newWithdrawalAllowed.value && pendingAttempt.value) return c.value.resumeUsdt;
+  return "";
+});
+const orderCompleteTrayNote = computed(() => {
+  if (!showOrderBankCompletion.value || bankSavePhase.value !== "idle" || canSelectBank.value || busy.value) return "";
+  if (configRefreshFailed.value) return c.value.capacityUnavailable;
   return "";
 });
 function openBankPicker(source: "choose" | "selected") {
@@ -596,6 +671,10 @@ const pendingInTray = computed(() => !!quote.value && !quoteExpired.value);
 // The card tag: a short word, green only when a withdrawal can start; a closed channel reads 暂不可用 like the tray (04.4, 03 §3.8).
 const cardTag = computed(() => {
   const shown = displayConfig.value, c0 = c.value;
+  if (shown && !bankWithdrawalClosed(shown) && bankSelectionRequired.value
+    && (bankSavePhase.value === "saving" || bankSavePhase.value === "confirming")) {
+    return { tone: "warning", label: bankCopy.value.bankNeeded } as const;
+  }
   if (configReadInFlight.value || configRefreshFailed.value || !shown) return { tone: "warning", label: c0.loading } as const;
   if (!bankWithdrawalClosed(shown) && bankSelectionRequired.value) return { tone: "warning", label: bankCopy.value.bankNeeded } as const;
   if (bankWithdrawalReadIncomplete(shown)
@@ -1395,13 +1474,13 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 .bcard::before { content: ""; position: absolute; right: -70px; top: -90px; width: 300px; height: 300px; border-radius: 50%; background: repeating-radial-gradient(circle, rgba(255,255,255,.07) 0 1px, transparent 1px 9px); -webkit-mask-image: radial-gradient(circle, #000 0 30%, transparent 71%); mask-image: radial-gradient(circle, #000 0 30%, transparent 71%); pointer-events: none; }
 .bcard::after { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, rgba(255,255,255,.16) 50%, transparent 65%); transform: translateX(-110%); animation: bcard-sweep 1200ms 480ms cubic-bezier(.4,0,.2,1) both; pointer-events: none; }
 @keyframes bcard-sweep { to { transform: translateX(110%); } }
-.bcard__top { position: relative; display: flex; align-items: center; gap: 10px; }
-.bcard__bk { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: rgba(255,255,255,.10); box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }
-.bcard__nm { flex: 1; min-width: 0; color: color-mix(in srgb, white 72%, transparent); font: 400 13px/18px var(--font-v5); overflow-wrap: break-word; }
+.bcard__top { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 6px; }
+.bcard__bk { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: rgba(255,255,255,.10); box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }
+.bcard__nm { flex: 1 1 0; min-width: min-content; max-width: calc(100% - 46px); color: color-mix(in srgb, white 72%, transparent); font: 400 13px/18px var(--font-v5); overflow-wrap: break-word; }
 .bcard__nm--bank { color: color-mix(in srgb, white 94%, transparent); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
 /* The card's NxTag (03 §3.8) in the card-face colours, not the theme's (04.4): available green, otherwise amber; 14% fill,
    24% ring. Size, padding and type stay NxTag's. */
-.bcard .bcard__tag { --bcard-tag: var(--bcard-ok); background: color-mix(in srgb, var(--bcard-tag) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bcard-tag) 24%, transparent); color: var(--bcard-tag); }
+.bcard .bcard__tag { margin-left: auto; --bcard-tag: var(--bcard-ok); background: color-mix(in srgb, var(--bcard-tag) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bcard-tag) 24%, transparent); color: var(--bcard-tag); }
 .bcard .bcard__tag.nx-tag--warning { --bcard-tag: var(--bcard-warn); }
 .bcard__bot { position: relative; display: flex; align-items: flex-end; justify-content: space-between; margin-top: auto; }
 .bcard__lb { display: block; color: color-mix(in srgb, white 55%, transparent); font: 400 12px/16px var(--font-v5); }
@@ -1417,12 +1496,10 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 .acct__val { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--v5-space-2); row-gap: 2px; }
 .acct__bank { color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap: break-word; }
 .acct__no { display: block; color: var(--v5-ink); font: 500 14px/20px var(--font-metric); }
-.complete-bank { display: flex; align-items: center; gap: var(--v5-space-3); min-height: 60px; margin-top: var(--v5-space-3); padding: var(--v5-space-2) 14px; box-sizing: border-box; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); cursor: pointer; transition: opacity 100ms ease; }
+.complete-bank { display: flex; align-items: center; gap: var(--v5-space-3); min-height: 60px; margin-top: var(--v5-space-3); padding: var(--v5-space-3) var(--v5-space-4); box-sizing: border-box; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); cursor: pointer; transition: opacity 100ms ease; }
 .complete-bank:not(.complete-bank--locked):active { opacity: .75; }
 .complete-bank:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
 .complete-bank--locked { cursor: default; }
-.complete-bank__badge { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--v5-radius-full); background: var(--v5-brand-soft); color: var(--v5-brand); }
-.complete-bank__mono { font: var(--ui-type-segment-weight) var(--ui-type-segment)/1 var(--font-v5); }
 .complete-bank__copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .complete-bank__name { display: block; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap: break-word; }
 .complete-bank__chev { flex: none; color: var(--v5-ink-4); }
