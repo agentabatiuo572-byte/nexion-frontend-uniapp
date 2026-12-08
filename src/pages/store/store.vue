@@ -16,7 +16,7 @@
           <StoreHero :multiplier="yieldAuthority.multiplier" />
           <ClusterLadder :authority="yieldAuthority" :owned="ownedHardware" :owned-series="ownedCatalogSeries" />
           <VsPhoneHero :authority="yieldAuthority" />
-          <TradeinWindowBanner v-if="!app.deviceControlRestricted" />
+          <TradeinWindowBanner v-if="app.remoteFleetHasSnapshot && !app.deviceControlRestricted" />
         </template>
       </template>
 
