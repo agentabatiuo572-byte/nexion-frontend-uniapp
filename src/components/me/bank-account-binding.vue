@@ -37,8 +37,7 @@
 
       <!-- Saved: first binding or a completed change. -->
       <view v-if="screen === 'saved'" class="binding-done">
-        <view class="done-icon" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5" /></svg></view>
-        <text class="done-title" role="status" data-testid="bank-bind-saved">{{ savedAfterChange ? c.savedChangedTitle : t.bankWithdrawal.bound }}</text>
+        <NxResultHead tone="success" :title="savedAfterChange ? c.savedChangedTitle : t.bankWithdrawal.bound" title-testid="bank-bind-saved" />
         <view v-if="boundBankName || state.config?.beneficiary" class="done-recipient">
           <text v-if="boundBankName" class="done-bank" :aria-label="`${bankCopy.bankLabel} ${boundBankName}`" data-testid="bank-saved-bank">{{ boundBankName }}</text>
           <text v-if="state.config?.beneficiary" class="done-account mono">{{ state.config.beneficiary.maskedAccount }}</text>
@@ -644,8 +643,6 @@ export default bankHolderInputView;
 /* Saved */
 .binding-done { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 48px; text-align: center; }
 .done-notes { display: flex; flex-direction: column; padding: 0 16px; }
-.done-icon { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 999px; background: color-mix(in srgb, var(--v5-brand) 16%, transparent); color: var(--v5-brand); }
-.done-title { font: 600 var(--ui-type-hero-title)/var(--ui-type-hero-title-lh) var(--font-v5); }
 .done-recipient { display: flex; flex-direction: column; align-items: center; gap: var(--v5-space-1); }
 .done-bank { color: var(--v5-ink); font: var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); }
 .done-account { font-size: var(--ui-type-card-figure); line-height: var(--ui-type-card-figure-lh); font-weight: var(--ui-type-card-figure-weight); letter-spacing: .06em; }
