@@ -20,7 +20,8 @@ function bankConfig(state, now) {
   } else if (beneficiary && state.bankAvailabilityState === 'account-unavailable') {
     beneficiary = { ...beneficiary, canWithdraw: false };
   }
-  return { ...base, beneficiary, unresolvedIntent: demoBankWithdrawalIntent(state, now) };
+  return { ...base, beneficiary, ...(base.bankSelection === 'USER_SELECTED' && { bindingOtpRequired: !!beneficiary }),
+    unresolvedIntent: demoBankWithdrawalIntent(state, now) };
 }
 
 function canQuote({ enabled, beneficiary, policy, capacity }, amountUsdt) {
@@ -41,6 +42,16 @@ function saveQuote(demo, bank, policy, amountUsdt, now, quoteNo = 'BQ-' + random
     rateVnd, amountVnd: Math.floor(netMicros * rateVnd / 1e6), bankCode: bank.bankCode, bankName: bank.bankName,
     bankRoutingVerified: true, maskedAccount: bank.maskedAccount, expiresAt: new Date(now + 300000).toISOString() };
   return demo.quotes[quote.quoteNo] = { quote };
+}
+
+export function seedBankSelectionScene(state, now) {
+  const config = bankConfig(state, now);
+  if (config.bankSelection !== 'USER_SELECTED' || !config.beneficiary) return;
+  const demo = state.bankDemo ??= { quotes: {}, orders: {}, commands: {} };
+  demo.holder = 'Nguyễn Văn Đức';
+  if (state.bankAvailabilityState === 'user-selected-old-quote') {
+    saveQuote(demo, config.beneficiary, config.policy, 10, now);
+  }
 }
 
 function reserveBankOrder(state, demo, row, beneficiaryNo, withdrawalNo, now) {
@@ -129,9 +140,18 @@ export function bankDemo(url, state, request) {
   };
   const validateOtp = type => {
     const challenge = demo[type + 'Otp'];
-    if (!challenge || challenge.expiresAt <= now || input().challengeNo !== challenge.challengeNo || input().code !== '123456') fail(type === 'address' ? 'PAYOUT_ADDRESS_OTP_INVALID' : 'OTP_INVALID', type === 'address' ? 422 : 400);
+    if (!challenge || challenge.expiresAt <= now || input().challengeNo !== challenge.challengeNo || input().code !== '123456') {
+      if (type === 'address') fail('PAYOUT_ADDRESS_OTP_INVALID', 422);
+      if (config().bankSelection === 'USER_SELECTED') fail('BANK_CHANGE_OTP_INVALID', 422);
+      fail('OTP_INVALID', 400);
+    }
   };
   const config = () => bankConfig(state, now);
+  const selectedBank = current => {
+    const bank = current.banks.find(bank => bank.code === input().bankCode);
+    if (!bank) fail('BANK_CODE_INVALID', 422);
+    return bank;
+  };
   const orderView = row => snapshot({ ...row, settlementEvidence: row.settlementEvidence ?? {
     status: row.providerState === 'MANUAL_REVIEW' ? 'review_required' : 'unconfirmed',
     evidenceRef: null, providerOrderId: null, providerStatus: null, checkedAt: null, amountUsdt: null,
@@ -139,17 +159,42 @@ export function bankDemo(url, state, request) {
   if (path === '/api/withdrawals/bank/config' && method === 'GET') return config();
   if (path === '/api/withdrawals/bank/beneficiary/otp' && method === 'POST') return challenge('bank');
   if (path === '/api/withdrawals/bank/beneficiary' && method === 'POST') return command('bind', () => {
-    const body = input();
-    if (config().beneficiary) validateOtp('bank');
+    const body = input(), current = config();
+    if (current.bankSelection === 'USER_SELECTED') {
+      const bank = selectedBank(current);
+      const holder = String(body.holder ?? '').normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'D')
+        .toUpperCase().replace(/\s+/g, ' ').trim();
+      if (!/^\d{6,32}$/.test(body.account) || !/^[A-Z]+(?: [A-Z]+)*$/.test(holder) || holder.length < 2 || holder.length > 100) {
+        fail('BANK_DETAILS_INVALID', 400);
+      }
+      if (current.beneficiary) validateOtp('bank');
+      demo.holder = holder;
+      demo.beneficiary = { bankCode: bank.code, bankName: bank.name, bankRequired: false, bankRoutingVerified: true,
+        maskedAccount: '••••' + body.account.slice(-4), effectiveAt: new Date(now).toISOString(),
+        nextChangeAt: new Date(now).toISOString(), beneficiaryNo: 'DEMO-BANK-' + randomBytes(8).toString('hex'), canWithdraw: true };
+      delete demo.bankOtp;
+      return { beneficiary: snapshot(demo.beneficiary) };
+    }
+    if (current.beneficiary) validateOtp('bank');
     if (!/^\d{6,32}$/.test(body.account) || !String(body.holder || '').trim() || body.bankCode !== '' || body.accountRoutingConfirmed !== true) fail('BANK_DETAILS_INVALID', 400);
     demo.beneficiary = { bankCode: '', bankName: 'ACCOUNT_ROUTED', bankRoutingVerified: true, maskedAccount: '••••' + body.account.slice(-4), effectiveAt: new Date(now).toISOString(), nextChangeAt: new Date(now).toISOString(), beneficiaryNo: 'DEMO-BANK-2', canWithdraw: true };
     delete demo.bankOtp;
     return { beneficiary: snapshot(demo.beneficiary) };
   });
+  if (path === '/api/withdrawals/bank/beneficiary/bank' && method === 'POST') return command('complete-bank', () => {
+    const current = config();
+    if (current.bankSelection !== 'USER_SELECTED') fail('METHOD_NOT_ALLOWED', 405);
+    if (!current.beneficiary) fail('BANK_BENEFICIARY_REQUIRED');
+    if (current.beneficiary.bankCode) fail('BANK_CODE_ALREADY_SET');
+    const bank = selectedBank(current);
+    demo.beneficiary = { ...current.beneficiary, bankCode: bank.code, bankName: bank.name, bankRequired: false, canWithdraw: true };
+    return { beneficiary: snapshot(demo.beneficiary) };
+  });
   if (path === '/api/withdrawals/bank/quotes' && method === 'POST') {
     if (state.bankAvailabilityState === 'channel-closed') fail('BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE');
-    if (demoBankWithdrawalIntent(state, now)) fail('BANK_WITHDRAWAL_UNRESOLVED_INTENT');
     const current = config(), amountUsdt = Number(input().amountUsdt);
+    if (current.bankSelection === 'USER_SELECTED' && current.beneficiary?.bankRequired) fail('BANK_CODE_REQUIRED');
+    if (current.unresolvedIntent) fail('BANK_WITHDRAWAL_UNRESOLVED_INTENT');
     if (!canQuote(current, amountUsdt)) fail('BANK_QUOTE_NOT_AVAILABLE', 400);
     return snapshot(saveQuote(demo, current.beneficiary, current.policy, amountUsdt, now).quote);
   }
@@ -172,6 +217,8 @@ export function bankDemo(url, state, request) {
       if (row.order) return orderView(demo.orders[row.order.withdrawalNo]);
       if (row.abandoned) fail('BANK_QUOTE_ABANDONED');
       if (Date.parse(row.quote.expiresAt) <= now) fail('BANK_QUOTE_EXPIRED');
+      const current = config();
+      if (current.bankSelection === 'USER_SELECTED' && !row.quote.bankCode) fail('BANK_CODE_REQUIRED');
       const intent = demoBankWithdrawalIntent(state, now);
       if (intent?.state !== 'NOT_SUBMITTED' || intent.quoteNo !== quoteNo) fail('BANK_WITHDRAWAL_UNRESOLVED_INTENT');
       if (state.bankAvailabilityState === 'channel-closed') fail('BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE');
@@ -181,7 +228,7 @@ export function bankDemo(url, state, request) {
       if (row.quote.amountUsdt > facts.maxWithdrawableUsdt) fail('WITHDRAWAL_BALANCE_LIMIT_EXCEEDED');
       // Real form: WD- plus 32 upper-case hex (35 characters), so result layouts see the true length.
       const withdrawalNo = 'WD-' + randomBytes(16).toString('hex').toUpperCase();
-      return orderView(reserveBankOrder(state, demo, row, config().beneficiary.beneficiaryNo, withdrawalNo, now));
+      return orderView(reserveBankOrder(state, demo, row, current.beneficiary.beneficiaryNo, withdrawalNo, now));
     });
     return orderView(demo.orders[receipt.withdrawalNo]);
   }

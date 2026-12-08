@@ -3,9 +3,10 @@ import { ApiError } from "./errors";
 import { parseServerTimestamp } from "./server-time";
 
 export interface BankBeneficiary {
-  bankCode: string; bankName: string; maskedAccount: string; effectiveAt: string; nextChangeAt: string;
-  beneficiaryNo?: string; canWithdraw?: boolean; bankRoutingVerified?: boolean;
+  bankCode: string; bankName: string | null; maskedAccount: string; effectiveAt: string; nextChangeAt: string;
+  beneficiaryNo?: string; canWithdraw?: boolean; bankRoutingVerified?: boolean; bankRequired?: boolean;
 }
+export interface BankDirectoryEntry { code: string; name: string }
 export interface BankIntent {
   state: "NOT_SUBMITTED" | "COMMITTED"; quoteNo: string; withdrawalNo: string | null;
   expiresAt: string; providerState: string | null;
@@ -15,12 +16,10 @@ export interface BankUnresolvedIntent {
   quoteNo: string | null; withdrawalNo: string | null;
 }
 export interface BankConfig {
-  enabled: boolean; reason?: string; banks: { code: string; name: string }[]; beneficiary: BankBeneficiary | null;
+  enabled: boolean; reason?: string; banks: BankDirectoryEntry[]; beneficiary: BankBeneficiary | null;
   bankCodeRequired?: boolean; bindingOtpRequired?: boolean; payType?: string;
   bankRoutingVerified?: boolean;
-  // The provider routes by receiving account number, so the user cannot choose a bank.
-  // ACCOUNT_ROUTED means "submit the account only; the bank is identified at payout".
-  bankSelection?: "ACCOUNT_ROUTED"; bankSelectionNotice?: string; bankNameSource?: string;
+  bankSelection?: "ACCOUNT_ROUTED" | "USER_SELECTED"; bankSelectionNotice?: string; bankNameSource?: string;
   // undefined means an older server has not proved there is no unresolved intent.
   unresolvedIntent?: BankUnresolvedIntent | null;
   policy?: BankWithdrawalPolicy;
@@ -36,7 +35,7 @@ export interface BankWithdrawalCapacity {
 }
 export interface BankQuote {
   quoteNo: string; amountUsdt: number; feeUsdt: number; netUsdt: number; rateVnd: number;
-  amountVnd: number; bankCode: string; bankName: string; maskedAccount: string; expiresAt: string;
+  amountVnd: number; bankCode: string; bankName: string | null; maskedAccount: string; expiresAt: string;
   bankRoutingVerified?: boolean;
   d7Version?: number;
 }
@@ -53,12 +52,18 @@ function record(value: unknown): Record<string, unknown> {
 }
 function text(value: unknown): string { if (typeof value !== "string" || !value.trim()) throw invalid(); return value; }
 function bankCode(value: unknown): string { if (typeof value !== "string" || !/^(?:[A-Za-z0-9]{2,16})?$/.test(value)) throw invalid(); return value; }
+function bankName(value: unknown, code: string): string | null {
+  return value === null && !code ? null : text(value);
+}
+export function bankDisplayName(bank: { bankName: string | null } | null | undefined): string | null {
+  const name = bank?.bankName;
+  return name?.trim() && !["BANKQR", "ACCOUNT_ROUTED"].includes(name.trim().toUpperCase()) ? name : null;
+}
 /** A server-confirmed payout routing contract, not verification of a bank or account holder. */
-export function hasVerifiedBankIdentity(bank: { bankCode: string; bankName: string; bankRoutingVerified?: boolean }): boolean {
+export function hasVerifiedBankIdentity(bank: { bankCode: string; bankName: string | null; bankRoutingVerified?: boolean }): boolean {
   if (bank.bankRoutingVerified !== true) return false;
   if (!bank.bankCode.trim()) return bank.bankName === "ACCOUNT_ROUTED";
-  return bank.bankCode.trim().toUpperCase() !== "BANKQR"
-    && !!bank.bankName.trim() && !["BANKQR", "ACCOUNT_ROUTED"].includes(bank.bankName.trim().toUpperCase());
+  return bank.bankCode.trim().toUpperCase() !== "BANKQR" && bankDisplayName(bank) !== null;
 }
 function number(value: unknown): number {
   if ((typeof value !== "number" && typeof value !== "string") || String(value).trim() === "") throw invalid();
@@ -84,14 +89,17 @@ function usdt(value: unknown): number {
 function option<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
   return typeof value === "string" && allowed.includes(value as T) ? value as T : fallback;
 }
-function beneficiary(value: unknown): BankBeneficiary {
+function beneficiary(value: unknown, userSelected = false): BankBeneficiary {
   const r = record(value);
   if (typeof r.maskedAccount !== "string" || !/^[*•]{2,}[0-9]{4}$/.test(r.maskedAccount)) throw invalid();
-  const identity = { bankCode: bankCode(r.bankCode), bankName: text(r.bankName), bankRoutingVerified: r.bankRoutingVerified === true };
+  const code = bankCode(r.bankCode);
+  const identity = { bankCode: code, bankName: userSelected ? bankName(r.bankName, code) : text(r.bankName),
+    bankRoutingVerified: r.bankRoutingVerified === true };
+  const bankRequired = userSelected ? r.bankRequired === true || !code : undefined;
   return { ...identity, maskedAccount: text(r.maskedAccount),
     effectiveAt: date(r.effectiveAt), nextChangeAt: date(r.nextChangeAt),
     beneficiaryNo: optionalText(r.beneficiaryNo) ?? undefined,
-    canWithdraw: r.canWithdraw === true && hasVerifiedBankIdentity(identity) };
+    bankRequired, canWithdraw: !bankRequired && r.canWithdraw === true && hasVerifiedBankIdentity(identity) };
 }
 function policy(value: unknown): BankWithdrawalPolicy {
   const r = record(value);
@@ -137,9 +145,10 @@ function settlement(value: unknown): BankSettlementEvidence | undefined {
 }
 export function parseBankQuote(value: unknown): BankQuote {
   const r = record(value);
+  const code = bankCode(r.bankCode);
   const q: BankQuote = { quoteNo: text(r.quoteNo), amountUsdt: usdt(r.amountUsdt), feeUsdt: usdt(r.feeUsdt),
-    netUsdt: usdt(r.netUsdt), rateVnd: number(r.rateVnd), amountVnd: number(r.amountVnd), bankCode: bankCode(r.bankCode),
-    bankName: text(r.bankName), maskedAccount: text(r.maskedAccount), expiresAt: date(r.expiresAt),
+    netUsdt: usdt(r.netUsdt), rateVnd: number(r.rateVnd), amountVnd: number(r.amountVnd), bankCode: code,
+    bankName: bankName(r.bankName, code), maskedAccount: text(r.maskedAccount), expiresAt: date(r.expiresAt),
     bankRoutingVerified: r.bankRoutingVerified === true, d7Version: optionalEvidence(() => {
       const version = number(r.d7Version);
       if (!Number.isSafeInteger(version)) throw invalid();
@@ -180,19 +189,27 @@ export function createBankWithdrawalApi(client: ApiClient) {
     async config(): Promise<BankConfig> {
       const r = record(await client.request({ path: configPath, authenticated: true }));
       if (typeof r.enabled !== "boolean" || !Array.isArray(r.banks)) throw invalid();
-      if (r.bankSelection !== undefined && r.bankSelection !== "ACCOUNT_ROUTED") throw invalid();
-      return { enabled: r.enabled, reason: typeof r.reason === "string" ? r.reason : undefined, banks: r.banks.map(v => { const b = record(v); return { code: text(b.code), name: text(b.name) }; }),
-        bankCodeRequired: r.bankCodeRequired !== false, bindingOtpRequired: r.bindingOtpRequired !== false,
+      const selection = r.bankSelection;
+      if (selection !== undefined && selection !== "ACCOUNT_ROUTED" && selection !== "USER_SELECTED") throw invalid();
+      const userSelected = selection === "USER_SELECTED";
+      const banks = r.banks.map(v => {
+        const b = record(v);
+        return { code: userSelected ? text(bankCode(b.code)) : text(b.code), name: text(b.name) };
+      });
+      if (userSelected && (r.bankCodeRequired !== true || !banks.length)) throw invalid();
+      const bindingOtpRequired = userSelected && typeof r.bindingOtpRequired !== "boolean" ? undefined : r.bindingOtpRequired !== false;
+      return { enabled: r.enabled, reason: typeof r.reason === "string" ? r.reason : undefined, banks,
+        bankCodeRequired: r.bankCodeRequired !== false, bindingOtpRequired,
         payType: typeof r.payType === "string" ? r.payType : undefined,
         bankRoutingVerified: r.bankRoutingVerified === true,
         // Absent on older servers: undefined keeps the page from claiming a routing contract
         // the backend has not confirmed.
-        bankSelection: r.bankSelection === "ACCOUNT_ROUTED" ? "ACCOUNT_ROUTED" : undefined,
+        bankSelection: selection,
         bankSelectionNotice: typeof r.bankSelectionNotice === "string" ? r.bankSelectionNotice : undefined,
         bankNameSource: typeof r.bankNameSource === "string" ? r.bankNameSource : undefined,
         policy: optionalEvidence(() => policy(r.policy)), capacity: optionalEvidence(() => capacity(r.capacity)),
         unresolvedIntent: r.unresolvedIntent === undefined ? undefined : parseBankUnresolvedIntent(r.unresolvedIntent),
-        beneficiary: r.beneficiary == null ? null : beneficiary(r.beneficiary) };
+        beneficiary: r.beneficiary == null ? null : beneficiary(r.beneficiary, userSelected) };
     },
     async sendOtp(): Promise<{ challengeNo: string; expiresInSeconds: number; retryAfterSeconds: number }> {
       const r = record(await client.request({ path: `${base}/beneficiary/otp`, method: "POST", authenticated: true }));
@@ -201,10 +218,19 @@ export function createBankWithdrawalApi(client: ApiClient) {
         || !Number.isInteger(retryAfterSeconds) || retryAfterSeconds < 60 || retryAfterSeconds > 86400) throw invalid();
       return { challengeNo, expiresInSeconds, retryAfterSeconds };
     },
-    async bind(body: { bankCode: string; account: string; holder: string; accountRoutingConfirmed: true; challengeNo?: string; code?: string }, key: string): Promise<BankBeneficiary> {
+    async bind(body: { bankCode: string; account: string; holder: string; accountRoutingConfirmed?: true; challengeNo?: string; code?: string }, key: string): Promise<BankBeneficiary> {
       const r = record(await client.request({ path: `${base}/beneficiary`, method: "POST", body, idempotencyKey: key, authenticated: true }));
-      const saved = beneficiary(r.beneficiary);
-      if (saved.bankCode !== body.bankCode || !saved.maskedAccount.endsWith(body.account.slice(-4))) throw invalid();
+      const saved = beneficiary(r.beneficiary, !!body.bankCode);
+      if (saved.bankCode !== body.bankCode || !saved.maskedAccount.endsWith(body.account.slice(-4))
+        || (body.bankCode && (saved.bankRequired || !bankDisplayName(saved)))) throw invalid();
+      return saved;
+    },
+    async completeBank(bankCode: string, key: string, current: BankBeneficiary): Promise<BankBeneficiary> {
+      const r = record(await client.request({ path: `${base}/beneficiary/bank`, method: "POST", body: { bankCode }, idempotencyKey: key, authenticated: true }));
+      const saved = beneficiary(r.beneficiary, true);
+      if (!current.beneficiaryNo || saved.beneficiaryNo !== current.beneficiaryNo || saved.bankCode !== bankCode
+        || saved.bankRequired || !bankDisplayName(saved) || saved.maskedAccount.slice(-4) !== current.maskedAccount.slice(-4)
+        || saved.effectiveAt !== current.effectiveAt || saved.nextChangeAt !== current.nextChangeAt) throw invalid();
       return saved;
     },
     async quote(amountUsdt: string): Promise<BankQuote> {

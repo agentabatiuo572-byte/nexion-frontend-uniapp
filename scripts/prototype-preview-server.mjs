@@ -8,9 +8,9 @@ import { demoDefaults, demoFixture, demoFleetFacts, demoOptions, demoProducts, d
 import { seedDemoDayOneClaim, selectDemoDayOneAccount } from './lib/prototype-demo-day-one.mjs';
 import { previewInterfaceLanguages, updatePreviewHomeDisplay } from './lib/design-review-fixture.mjs';
 import { demoChainDepositAddress, demoChainDepositFee, demoWalletUsdt, initializeDemoWalletHistory, initializeLegacyStreakSavers, postDemoWalletEntries, recordDemoChainDeposit, seedDemoRewardClawback } from './lib/prototype-demo-wallet.mjs';
-import { removeUnreservedLongBankOrder, seedLongBankOrder } from './lib/prototype-demo-bank.mjs';
+import { removeUnreservedLongBankOrder, seedBankSelectionScene, seedLongBankOrder } from './lib/prototype-demo-bank.mjs';
 import { demoLongContentAvailable, normalizeDemoLongContent } from './lib/prototype-demo-long-content.mjs';
-import { restoreDemoBankWithdrawals, updateDemoBankWithdrawals } from './lib/prototype-demo-secondary.mjs';
+import { demoUserSelectedBank, restoreDemoBankWithdrawals, updateDemoBankWithdrawals } from './lib/prototype-demo-secondary.mjs';
 import { beginDelayedDemoH4EventCommand, demoH4EventCommandResponse, initializeDemoH4State, seedDemoH4Gift, setDemoH4PromotionTiming, setDemoH4Scene } from './lib/prototype-demo-events.mjs';
 import { ambassadorBinaryRoute, ambassadorBinaryResponse } from './lib/prototype-demo-ambassador.mjs';
 import { createPrototypeMessages } from './lib/prototype-message-demo.mjs';
@@ -97,7 +97,7 @@ const seed=()=>'<script>'+init.map(script=>script()).join('\n')+"for(const [key,
 // trade-in and trial commands, event commands awaiting confirmation, recovery rows and caches. The payment PIN, profile, cart and preferences belong to the
 // account and stay.
 const scenarioStorageKeys=['nexgrid-orders-accounts-v1','nexgrid-order-action-accounts-v1','nexgrid-pending-checkout-accounts-v1','uvel-checkout-create-recovery-v1','nexgrid-checkout-server-order-recovery-v1','nexgrid-checkout-receipt-recovery-v1','nexgrid-remote-checkout-commands-v1','nexgrid-bundle-order-command-v1','nexgrid-bundle-receipt-recovery-v1','nexgrid-promotion-checkout-v1','nexgrid-promotion-commands-v1','uvel-purchase-payment-accounts-v1','uvel-purchase-payment-keys-accounts-v1','nexgrid-e3-capacity-payment-accounts-v1','nexgrid-e3-capacity-commands-accounts-v1','nexgrid-trial-accounts-v1','nexgrid-trial-purchase-preselection-accounts-v1','nexgrid-trial-convert-accounts-v1','nexgrid-trial-checkout-accounts-v1','nexgrid-trial-topup-return-accounts-v1','uvel-event-pending-accounts-v1'];
-scenarioStorageKeys.push('nexgrid-rank-salary-command-v1','nexgrid-trial-lifecycle-commands-v1');
+scenarioStorageKeys.push('nexgrid-rank-salary-command-v1','nexgrid-trial-lifecycle-commands-v1','nexgrid-bank-binding-receipt-accounts-v1');
 const serverRun=Date.now().toString(36);
 // The scenario a page or a reply belongs to: this server run and its scenario epoch.
 const scenarioId=()=>serverRun+':'+(state.scenarioEpoch??0);
@@ -138,8 +138,9 @@ function previewScenarioPage(scenario,keys,purchaseCashierPrefix,eventScene,reco
     const local=typeof value==='string'&&value.startsWith(purchaseCashierPrefix)?new URL(value).pathname:value;
     iframeSrc.set.call(this,local);
   }});
+  const scenarioOwns=key=>typeof key==='string'&&(keys.includes(key)||key.startsWith('nexgrid.bank-withdraw.pending:'));
   if(localStorage.getItem('uvel-preview-scenario')!==scenario){
-    for(const key of keys)localStorage.removeItem(key);
+    for(const key of Object.keys(localStorage))if(scenarioOwns(key))localStorage.removeItem(key);
     for(const [key,value] of recoveryEntries)localStorage.setItem(key,JSON.stringify(value));
     localStorage.setItem('uvel-preview-scenario',scenario);
   }
@@ -148,7 +149,7 @@ function previewScenarioPage(scenario,keys,purchaseCashierPrefix,eventScene,reco
   const follow=value=>{if(value&&value!==scenario)location.reload();};
   // Once another page has entered a new scenario the shared records are that scenario's: this page may neither write nor
   // remove them. A page still alone in the old scenario writes freely, and the next load of the new one clears its records.
-  const {setItem,removeItem}=Storage.prototype,stale=(storage,key)=>storage===localStorage&&keys.includes(key)&&localStorage.getItem('uvel-preview-scenario')!==scenario;
+  const {setItem,removeItem}=Storage.prototype,stale=(storage,key)=>storage===localStorage&&scenarioOwns(key)&&localStorage.getItem('uvel-preview-scenario')!==scenario;
   Storage.prototype.setItem=function(key,value){if(stale(this,key)){location.reload();return;}return setItem.call(this,key,value);};
   Storage.prototype.removeItem=function(key){if(stale(this,key)){location.reload();return;}return removeItem.call(this,key);};
   addEventListener('storage',event=>{if(event.key==='uvel-preview-scenario')follow(event.newValue);});
@@ -279,6 +280,7 @@ const server=http.createServer(async(req,res)=>{
         const update=JSON.parse(body||'{}'),wasEmpty=state.dataState==='empty',wasContent=state.contentState,
           wasPaymentMode=demoPaymentScenario(state),wasMissing=demoPaymentIntentMissing(state),
           wasTrialQuote=state.trialQuoteState,wasStreak=state.streakState,wasPromotionBuyer=state.promotionBuyer,
+          wasBankAvailability=state.bankAvailabilityState,
           wasGiftHold=state.walletGiftHoldState;
         if(update.reset){
           const {accountCreatedAt,supportConversationSequence}=state;
@@ -352,7 +354,9 @@ const server=http.createServer(async(req,res)=>{
         // Precision <-> precision-repriced only changes live promo policy: keep the confirmed claim and page epoch.
         const quotePolicyChange=['precision','precision-repriced'].includes(wasTrialQuote)&&['precision','precision-repriced'].includes(state.trialQuoteState);
         const tradeinRecoverySelection=tradeinRecoveryStates.includes(update.tradeinRecoveryState)?update.tradeinRecoveryState:null;
-        const scenarioChange=taskSelection||Boolean(tradeinRecoverySelection)||promotionBuyerChanged||startsFrozenGift||state.contentState!==wasContent||['fleetState','slotReplacementState','checkoutState','trialState','benefitState','trialQuoteState','accountDeletionState','repurchaseState'].some(key=>key in update&&(key!=='trialQuoteState'||!quotePolicyChange))||(state.dataState==='empty')!==wasEmpty||accountPayment(paymentMode)!==accountPayment(wasPaymentMode);
+        const bankSceneChange=update.bankAvailabilityState===state.bankAvailabilityState
+          && (demoUserSelectedBank(wasBankAvailability)||demoUserSelectedBank(state.bankAvailabilityState));
+        const scenarioChange=bankSceneChange||taskSelection||Boolean(tradeinRecoverySelection)||promotionBuyerChanged||startsFrozenGift||state.contentState!==wasContent||['fleetState','slotReplacementState','checkoutState','trialState','benefitState','trialQuoteState','accountDeletionState','repurchaseState'].some(key=>key in update&&(key!=='trialQuoteState'||!quotePolicyChange))||(state.dataState==='empty')!==wasEmpty||accountPayment(paymentMode)!==accountPayment(wasPaymentMode);
         if(scenarioChange)for(const key of ['fleetSeed','deviceActivations','deviceActivationReceipts','sampleOrdersAt','withdrawalSamplesAt','createdOrders','orderStatuses','retiredDeviceIds','cancelledReplacementTasks','slotReplacements','slotReplacementTasks','deviceIds','deviceSequence','promotionGift','promotionGiftVersion','promotionRewardAt','commands','quotes','walletBalance','walletNexBalance','walletUsdtCheckpoint','walletLegacySeed','walletNexCheckpoint','walletMovements','withdrawalOrders','withdrawRecoveryDemo','walletOpeningMilestoneAt','walletOpeningStreak','streakSaverBalance','walletPurchaseDebits','milestoneClaimReceipts','trialRow','trialCommands','trialStartFailed','trialOrderNo','lastTrialConversion','lastTrialPaymentQuote','intentOrders','bankTopupDemo','ambassadorDemo','chainDepositEvents','chainDepositAddresses','orderTopupSamples','orderTopupPreview'])delete state[key];
         if(scenarioChange){
           delete state.trialLifecycleAdvanceDays;
@@ -381,7 +385,8 @@ const server=http.createServer(async(req,res)=>{
         // The empty account's wallet holds nothing and the low-balance account's 820.64: facts every wallet payment
         // checks, not only numbers on screen.
         // Saved payout addresses and their OTP belong to the account scenario too.
-        if(scenarioChange&&state.bankDemo){Object.assign(state.bankDemo,{quotes:{},orders:{},commands:{},addresses:{}});delete state.bankDemo.addressOtp;}
+        if(bankSceneChange)delete state.bankDemo;
+        else if(scenarioChange&&state.bankDemo){Object.assign(state.bankDemo,{quotes:{},orders:{},commands:{},addresses:{}});delete state.bankDemo.addressOtp;}
         if(scenarioChange&&state.dataState==='empty')state.walletBalance=0;
         else if(scenarioChange&&paymentMode==='low-balance')state.walletBalance=820.64;
         else if((update.reset||scenarioChange)&&state.dataState!=='empty'&&paymentMode==='reward-clawback-debt')seedDemoRewardClawback(state,Date.now());
@@ -459,6 +464,7 @@ const server=http.createServer(async(req,res)=>{
         if ('bankState' in update) updateDemoBankWithdrawals(state, Date.now());
         if (update.reset || scenarioChange) {
           demoFleetFacts(url,locale,state);
+          if(bankSceneChange)seedBankSelectionScene(state,now);
           seedLongBankOrder(state, now);
         }
         realtime.stateChanged(update,previewSelectedAccountId(state));
@@ -595,7 +601,7 @@ const server=http.createServer(async(req,res)=>{
         return sendJson(res,response.body,response.status);
       }
       const withdrawalRequest = handlesWithdrawalRequest(url.pathname, req.method);
-      const modeledBankWrite=/^\/api\/(withdrawals\/bank\/(beneficiary(?:\/otp)?|quotes(?:\/BQ-[a-f0-9]{32}\/abandon)?|orders)|payout-addresses(?:\/otp\/send)?)$/.test(url.pathname);
+      const modeledBankWrite=/^\/api\/(withdrawals\/bank\/(beneficiary(?:\/(?:otp|bank))?|quotes(?:\/BQ-[a-f0-9]{32}\/abandon)?|orders)|payout-addresses(?:\/otp\/send)?)$/.test(url.pathname);
       const modeledBankTopup=req.method==='POST'&&/^\/api\/app\/deposits\/vietqr\/intents(?:\/[^/]+\/cancel)?$/.test(url.pathname);
       const bankTopupEndpoint=/^\/api\/app\/(payments\/(config|fx-quote)|deposits\/vietqr\/(receipts|intents(?:\/[^/]+(?:\/cancel)?)?))$/.test(url.pathname);
       if(bankTopupEndpoint&&!(req.method==='GET'&&!url.pathname.endsWith('/cancel'))&&!modeledBankTopup)return sendJson(res,{code:405,message:'METHOD_NOT_ALLOWED',data:null});

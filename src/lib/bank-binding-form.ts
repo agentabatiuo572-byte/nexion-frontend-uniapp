@@ -1,4 +1,4 @@
-import { reactive } from "vue";
+import { reactive, watch } from "vue";
 import type { BankConfig, BankBeneficiary, createBankWithdrawalApi } from "@/api/bank-withdrawal-api";
 import { ApiError, isAmbiguousOutcome, isApiRefusal } from "@/api/errors";
 import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
@@ -7,9 +7,11 @@ import { protectedReadReady } from "@/lib/protected-read-ready";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 import { requireCryptoUuid } from "@/lib/secure-command-id";
 import { BANK_HOLDER_NAME_RE } from "@/lib/native-unicode-regex";
+import { normalizeBankHolderDraft } from "@/lib/bank-directory";
+import { userSelectedBankAvailable } from "@/lib/bank-withdrawal-state";
 import { readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
 
-type Recipient = { account: string; holder: string };
+type Recipient = { account: string; holder: string; bankCode: string };
 type BindingApi = Pick<ReturnType<typeof createBankWithdrawalApi>, "config" | "configRetryNotBefore" | "bind" | "sendOtp">;
 type BindBody = Parameters<BindingApi["bind"]>[0];
 type Phase = "details" | "uncertain" | "saved";
@@ -20,16 +22,21 @@ type ReceiptReference = { beneficiaryNo: string | null; effectiveAt: string; nex
 const RECEIPT_TABLE = "nexgrid-bank-binding-receipt-accounts-v1";
 // The binding may change elsewhere, so a receipt that never matches must not block the form forever.
 const RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
-export function validBankRecipient(draft: Recipient): boolean {
+export function validBankRecipient(draft: Recipient, config: BankConfig | null): boolean {
   const name = draft.holder.trim();
-  return /^[0-9]{6,32}$/.test(draft.account.trim()) && name.length >= 2 && name.length <= 100
-    && BANK_HOLDER_NAME_RE.test(name);
+  if (!/^[0-9]{6,32}$/.test(draft.account.trim()) || name.length < 2 || name.length > 100) return false;
+  return config?.bankSelection === "USER_SELECTED"
+    ? /^[A-Z]+(?: [A-Z]+)*$/.test(name) && config.banks.some(bank => bank.code === draft.bankCode)
+    : BANK_HOLDER_NAME_RE.test(name);
 }
 /** Account-only binding needs explicit server proof that bank routing is verified. */
 export function directBankBindingAvailable(config: BankConfig | null): boolean {
   return config?.bankRoutingVerified === true && config.bankSelection === "ACCOUNT_ROUTED"
     && config.banks.length === 0 && config.payType === "BANKQR" && config.bankCodeRequired === false
     && config.bindingOtpRequired === !!config.beneficiary;
+}
+export function bankBindingAvailable(config: BankConfig | null): boolean {
+  return directBankBindingAvailable(config) || userSelectedBankAvailable(config);
 }
 function sameBeneficiary(a: BankBeneficiary | null, b: BankBeneficiary): boolean {
   return !!a && a.bankCode === b.bankCode && a.maskedAccount === b.maskedAccount
@@ -58,9 +65,14 @@ export function createBankBindingForm(api: BindingApi, options: {
   const state = reactive({
     config: null as BankConfig | null, configAsOf: 0, configRead: "idle" as ConfigRead,
     denial: null as GeoPolicyErrorKind | null, withdrawalBlock: null as WithdrawalBlock | null,
-    account: "", holder: "", busy: false, reading: false, hasReceipt: false,
+    account: "", holder: "", bankCode: "", busy: false, reading: false, hasReceipt: false,
     phase: "details" as Phase, error: "", code: "", challengeNo: "", otpExpiresAt: 0, resendAt: 0,
   });
+  // The existing input is bound directly to the draft. Normalize before validation or review can read it.
+  watch(() => state.holder, holder => {
+    const normalized = normalizeBankHolderDraft(holder);
+    if (holder !== normalized) state.holder = normalized;
+  }, { flush: "sync" });
   let revision = 0;
   let pending: { body: BindBody; key: string } | null = null;
   let bindingReceipt: BankBeneficiary | null = null;
@@ -73,13 +85,19 @@ export function createBankBindingForm(api: BindingApi, options: {
   const canUseConfig = () => configReadAllowed() && state.configRead === "ready"
     && !state.busy && !state.reading && !beforeCutoff();
   const canStartBinding = () => state.phase === "details" && canUseConfig()
-    && state.withdrawalBlock === null && directBankBindingAvailable(state.config)
+    && state.withdrawalBlock === null && bankBindingAvailable(state.config)
     && state.config?.unresolvedIntent === null;
   const canContinue = () => canStartBinding()
     && (!state.config?.beneficiary || (!!state.challengeNo && /^[0-9]{6}$/.test(state.code) && state.otpExpiresAt > Date.now()))
-    && validBankRecipient(state);
+    && validBankRecipient(state, state.config);
   const canSendOtp = () => canStartBinding() && !!state.config?.beneficiary && state.resendAt <= Date.now();
   const canRetry = () => state.phase === "uncertain" && !state.hasReceipt && pending !== null && canUseConfig();
+  function selectBank(code: string) {
+    if (state.phase !== "details" || state.busy || !userSelectedBankAvailable(state.config)
+      || !state.config?.banks.some(bank => bank.code === code)) return;
+    state.bankCode = code;
+    state.error = "";
+  }
 
   function scope() {
     const id = revision, owner = identity();
@@ -88,7 +106,7 @@ export function createBankBindingForm(api: BindingApi, options: {
   }
   function clearOtp() { state.code = ""; state.challengeNo = ""; state.otpExpiresAt = 0; }
   function clearDraft() {
-    state.account = ""; state.holder = ""; clearOtp(); state.resendAt = 0;
+    state.account = ""; state.holder = ""; state.bankCode = ""; clearOtp(); state.resendAt = 0;
     pending = null; bindingReceipt = null; receiptReference = null; state.hasReceipt = false;
   }
   function rememberReceipt(receipt: BankBeneficiary) {
@@ -217,7 +235,9 @@ export function createBankBindingForm(api: BindingApi, options: {
     if (state.phase === "uncertain" ? !canRetry() : !accountRoutingConfirmed || !canContinue()) return false;
     if (!pending) {
       try {
-        pending = { body: { bankCode: "", account: state.account.trim(), holder: state.holder.trim(), accountRoutingConfirmed: true,
+        const userSelected = state.config?.bankSelection === "USER_SELECTED";
+        pending = { body: { bankCode: userSelected ? state.bankCode : "", account: state.account.trim(), holder: state.holder.trim(),
+          ...(!userSelected ? { accountRoutingConfirmed: true as const } : {}),
           ...(state.config?.beneficiary ? { challengeNo: state.challengeNo, code: state.code } : {}) },
           key: `bank-bind:${requireCryptoUuid()}` };
       } catch { state.error = "bind"; return false; }
@@ -235,12 +255,13 @@ export function createBankBindingForm(api: BindingApi, options: {
       if (!current()) return false;
       const block = withdrawalBlock(error);
       if (block) state.withdrawalBlock = block;
-      if (!block && isAmbiguousOutcome(error)) state.phase = "uncertain";
+      const invalidBank = isApiRefusal(error, 422, "BANK_CODE_INVALID");
+      if (!block && !invalidBank && isAmbiguousOutcome(error)) state.phase = "uncertain";
       else {
         pending = null;
         state.phase = "details";
         if (block) return false;
-        state.error = error instanceof Error && error.message === "BANK_CHANGE_OTP_INVALID" ? "otpInvalid" : "bind";
+        state.error = invalidBank ? "bankInvalid" : error instanceof Error && error.message === "BANK_CHANGE_OTP_INVALID" ? "otpInvalid" : "bind";
         if (state.error === "otpInvalid") state.code = "";
       }
       return false;
@@ -248,6 +269,6 @@ export function createBankBindingForm(api: BindingApi, options: {
   }
   return {
     state, load, stopReading, reset, configRetryNotBefore: api.configRetryNotBefore,
-    canStartBinding, canContinue, canRetry, canSendOtp, sendOtp, submit,
+    canStartBinding, canContinue, canRetry, selectBank, canSendOtp, sendOtp, submit,
   };
 }

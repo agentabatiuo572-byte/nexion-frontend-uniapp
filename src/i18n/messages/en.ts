@@ -44,6 +44,28 @@ export const en = {
   pageLoad: {
     unknown: "The page could not be loaded",
   },
+  bankSelection: {
+    bankLabel: "Bank",
+    bankPlaceholder: "Select",
+    holderPlaceholder: "e.g. NGUYEN VAN A",
+    bankPickerTitle: "Choose your bank",
+    bankSearchPlaceholder: "Search name or code",
+    bankPopular: "Popular",
+    bankAll: "All banks",
+    bankSearchEmpty: "No matching bank",
+    bankSearchUnsupported: "Banks not listed aren't supported. Use another account.",
+    bindingRule: "Use an account in your own name and choose its bank.",
+    reviewHint: "Check the bank, account number and name.",
+    bindError: "Account not saved. Check the bank, number and name, or contact support.",
+    bankInvalid: "This bank isn't supported. Choose another.",
+    bankNeeded: "Bank needed",
+    completeHint: "Choose this account's bank before withdrawing.",
+    chooseBank: "Choose bank",
+    save: "Save",
+    saved: "Bank saved",
+    saveError: "Bank not saved. Try again or contact support.",
+    confirming: "Confirming. Don't submit again.",
+  },
   bankBinding: {
     otpHint: "Verify the phone number linked to your account to change your bank account.",
     otpPlaceholder: "6 digits",
@@ -6066,4 +6088,4 @@ publicCopy: {
   },
 };
 
-export type Messages = typeof en;
+export type Messages = Omit<typeof en, "bankSelection"> & Partial<Pick<typeof en, "bankSelection">>;
