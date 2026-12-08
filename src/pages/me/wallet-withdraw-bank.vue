@@ -262,13 +262,13 @@
       <view v-if="stillPlaceholder()" class="bar bar--first-read nx-glass-bar" aria-hidden="true"><view class="bar__hold" /></view>
       <view v-if="remoteSessionReady && order" class="bar bar--result nx-glass-bar">
         <template v-if="showOrderBankCompletion">
+          <text v-if="orderCompleteTrayNote" class="nx-tray-note" role="status" data-testid="bank-complete-reason">{{ orderCompleteTrayNote }}</text>
+          <NxButton v-if="bankSavePhase !== 'uncertain'" variant="secondary" :label="c.backToWallet" :disabled="navigationLocked" @click="backToWallet" />
           <view v-if="bankSavePhase === 'confirming'" class="nx-tray-status" role="status" data-testid="bank-complete-confirming">
             <view class="tray-spin" aria-hidden="true" />
             <text>{{ bankCopy.confirming }}</text>
           </view>
           <template v-else>
-            <text v-if="orderCompleteTrayNote" class="nx-tray-note" role="status" data-testid="bank-complete-reason">{{ orderCompleteTrayNote }}</text>
-            <NxButton v-if="bankSavePhase !== 'uncertain'" variant="secondary" :label="c.backToWallet" :disabled="navigationLocked || !!bankCompletion" @click="backToWallet" />
             <NxButton
               v-if="bankSavePhase === 'uncertain'"
               variant="primary"
@@ -510,7 +510,13 @@ const pendingQuoteNo = ref<string | null>(null);
 const amount = ref("");
 const formStep = ref<"account" | "amount">("account");
 const bankSelectionRequired = computed(() => bankRequiredByServer.value || bankSelectionNeeded(config.value));
-const orderNeedsBank = computed(() => !!order.value && bankSelectionNeeded(config.value));
+const orderCanCompleteBank = computed(() => {
+  const receipt = order.value;
+  if (!receipt || receipt.providerState !== "READY" || receipt.bank.bankCode || bankOrderOutcome(receipt) !== "review") return false;
+  const evidence = receipt.settlementEvidence;
+  return !evidence || (evidence.status === "unconfirmed" && !evidence.providerOrderId && evidence.providerStatus === null);
+});
+const orderNeedsBank = computed(() => orderCanCompleteBank.value && bankSelectionNeeded(config.value));
 const bankSelectionMode = computed(() => userSelectedBankAvailable(config.value));
 const quoteBankSelectionBlocked = computed(() => !!quote.value && (bankRejectedQuoteNo.value === quote.value.quoteNo
   || (config.value?.bankSelection === "USER_SELECTED" && !quote.value.bankCode)));
@@ -522,10 +528,12 @@ type BankCompletion = { key: string; bankCode: string; beneficiary: BankBenefici
 const bankCompletion = ref<BankCompletion | null>(null);
 const bankSavePhase = ref<"idle" | "saving" | "uncertain" | "confirming" | "saved">("idle");
 const canCompleteBank = computed(() => bankSelectionNeeded(config.value)
+  && (!order.value || orderCanCompleteBank.value)
   && !!config.value?.beneficiary?.beneficiaryNo && !configRefreshFailed.value && !configReadDenial.value
   && canReadVisibleBankPage());
 const canSelectBank = computed(() => canCompleteBank.value && !bankCompletion.value && !busy.value);
 const canReplayBankSelection = computed(() => bankSavePhase.value === "uncertain"
+  && (!order.value || orderCanCompleteBank.value)
   && bankSelectionMode.value && canReadVisibleBankPage() && !configReadDenial.value
   && !!bankCompletion.value && config.value?.beneficiary?.beneficiaryNo === bankCompletion.value.beneficiary.beneficiaryNo);
 const canRetryBankSelection = computed(() => canReplayBankSelection.value && !busy.value);
@@ -534,7 +542,7 @@ const pickerOpen = ref(false);
 const showBankCompletion = computed(() => !quote.value && formStep.value === "account"
   && !!displayConfig.value?.beneficiary && !bankWithdrawalClosed(displayConfig.value)
   && (bankSelectionRequired.value || !!bankCompletion.value));
-const showOrderBankCompletion = computed(() => !!order.value && !terminal.value
+const showOrderBankCompletion = computed(() => orderCanCompleteBank.value
   && (orderNeedsBank.value || !!bankCompletion.value));
 const chosenBankName = computed(() => selectedBank.value?.name
   ?? banks.value.all.find(bank => bank.code === bankCompletion.value?.bankCode)?.name ?? null);
@@ -922,13 +930,14 @@ function canRecoverQuote(): boolean {
   return canReadVisibleBankPage() && uncertain.value && !order.value && !!pendingQuoteNo.value;
 }
 const readingOrder = ref(false);
+const orderPollingUnblocked = computed(() => !busy.value || bankSavePhase.value === "saving" || bankSavePhase.value === "confirming");
 let orderRead: Promise<void> | null = null;
 let orderReadGeneration = 0;
 function pollOrder(): Promise<void> {
   if (orderRead) return orderRead;
   const snapshot = order.value;
   const session = sessionVault.read();
-  if (!snapshot || !canPollOrder() || busy.value
+  if (!snapshot || !canPollOrder() || !orderPollingUnblocked.value
       || !session?.accessToken || app.accountKey !== `user:${session.user.userId}`) return Promise.resolve();
   const readRevision = revision;
   const generation = orderReadGeneration;
@@ -952,7 +961,7 @@ function pollOrder(): Promise<void> {
 }
 
 useAutoRecovery({
-  failed: () => canPollOrder() && !busy.value && !readingOrder.value,
+  failed: () => canPollOrder() && orderPollingUnblocked.value && !readingOrder.value,
   retry: pollOrder,
   repeatMs: 15_000,
 });
