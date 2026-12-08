@@ -148,7 +148,7 @@
           </view>
           <view class="field-row">
             <text class="field-label">{{ c.holderLabel }}</text>
-            <input v-model="state.holder" class="field" type="text" maxlength="100" autocomplete="off" required aria-required="true" :disabled="fieldsDisabled" :placeholder="userSelectedBank ? bankCopy.holderPlaceholder : c.holderPlaceholder" placeholder-style="color: var(--v5-ink-4)" :aria-label="`${c.holderLabel} · ${c.required}`" data-testid="bank-holder" />
+            <input :value="holderInputEcho ?? state.holder" @input="onHolderInput" class="field" type="text" maxlength="100" autocomplete="off" required aria-required="true" :disabled="fieldsDisabled" :placeholder="userSelectedBank ? bankCopy.holderPlaceholder : c.holderPlaceholder" placeholder-style="color: var(--v5-ink-4)" :aria-label="`${c.holderLabel} · ${c.required}`" data-testid="bank-holder" />
           </view>
         </view>
         <view class="hint-stack">
@@ -236,6 +236,18 @@ const form = createBankBindingForm(createBankWithdrawalApi(apiClient), {
   canAccess: () => configPageActive.value,
 });
 const state = form.state, now = ref(Date.now());
+const holderInputEcho = ref<string | null>(null);
+function onHolderInput(event: Event) {
+  const raw = (event as unknown as { detail: { value: string } }).detail.value;
+  const previous = state.holder;
+  const holder = form.setHolder(raw);
+  // uni-input already captured the raw edit. Give its value prop a change even when the draft stayed the same.
+  if (raw !== holder && holder === previous) {
+    holderInputEcho.value = raw;
+    void nextTick(() => { holderInputEcho.value = null; });
+  }
+  return holder;
+}
 const configCoolingDown = computed(() => {
   void now.value; void state.reading;
   return Date.now() < form.configRetryNotBefore();
