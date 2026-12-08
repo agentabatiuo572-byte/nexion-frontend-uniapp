@@ -55,15 +55,19 @@ function bankCode(value: unknown): string { if (typeof value !== "string" || !/^
 function bankName(value: unknown, code: string): string | null {
   return value === null && !code ? null : text(value);
 }
-export function bankDisplayName(bank: { bankName: string | null } | null | undefined): string | null {
+type BankNamedSnapshot = { bankName: string | null } | null | undefined;
+function bankSnapshotName(bank: BankNamedSnapshot): string | null {
   const name = bank?.bankName;
   return name?.trim() && !["BANKQR", "ACCOUNT_ROUTED"].includes(name.trim().toUpperCase()) ? name : null;
+}
+export function bankDisplayName(bank: BankNamedSnapshot, config: BankConfig | null): string | null {
+  return config?.bankSelection === "USER_SELECTED" ? bankSnapshotName(bank) : null;
 }
 /** A server-confirmed payout routing contract, not verification of a bank or account holder. */
 export function hasVerifiedBankIdentity(bank: { bankCode: string; bankName: string | null; bankRoutingVerified?: boolean }): boolean {
   if (bank.bankRoutingVerified !== true) return false;
   if (!bank.bankCode.trim()) return bank.bankName === "ACCOUNT_ROUTED";
-  return bank.bankCode.trim().toUpperCase() !== "BANKQR" && bankDisplayName(bank) !== null;
+  return bank.bankCode.trim().toUpperCase() !== "BANKQR" && bankSnapshotName(bank) !== null;
 }
 function number(value: unknown): number {
   if ((typeof value !== "number" && typeof value !== "string") || String(value).trim() === "") throw invalid();
@@ -222,14 +226,14 @@ export function createBankWithdrawalApi(client: ApiClient) {
       const r = record(await client.request({ path: `${base}/beneficiary`, method: "POST", body, idempotencyKey: key, authenticated: true }));
       const saved = beneficiary(r.beneficiary, !!body.bankCode);
       if (saved.bankCode !== body.bankCode || !saved.maskedAccount.endsWith(body.account.slice(-4))
-        || (body.bankCode && (saved.bankRequired || !bankDisplayName(saved)))) throw invalid();
+        || (body.bankCode && (saved.bankRequired || !bankSnapshotName(saved)))) throw invalid();
       return saved;
     },
     async completeBank(bankCode: string, key: string, current: BankBeneficiary): Promise<BankBeneficiary> {
       const r = record(await client.request({ path: `${base}/beneficiary/bank`, method: "POST", body: { bankCode }, idempotencyKey: key, authenticated: true }));
       const saved = beneficiary(r.beneficiary, true);
       if (!current.beneficiaryNo || saved.beneficiaryNo !== current.beneficiaryNo || saved.bankCode !== bankCode
-        || saved.bankRequired || !bankDisplayName(saved) || saved.maskedAccount.slice(-4) !== current.maskedAccount.slice(-4)
+        || saved.bankRequired || !bankSnapshotName(saved) || saved.maskedAccount.slice(-4) !== current.maskedAccount.slice(-4)
         || saved.effectiveAt !== current.effectiveAt || saved.nextChangeAt !== current.nextChangeAt) throw invalid();
       return saved;
     },

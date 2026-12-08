@@ -106,6 +106,7 @@ import { navReplace, navBack } from "@/lib/route";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import BankAccountBinding from "@/components/me/bank-account-binding.vue";
+import type { BankBindingAction } from "@/lib/bank-binding-form";
 import { useT } from "@/i18n/use-t";
 import { fmt } from "@/i18n/format";
 import { toast } from "@/store/ui";
@@ -121,7 +122,7 @@ import { useApp } from "@/store/app";
 import { subscribeRuntimeRevision } from "@/api/order-api";
 
 // The binding component exposes its main action; the page shows it in the fixed bottom bar.
-const binding = ref<InstanceType<typeof BankAccountBinding> | null>(null);
+const binding = ref<{ primaryAction: BankBindingAction | null; pendingConfigCoolingDown: boolean } | null>(null);
 const t = useT();
 const cardsStore = useCards();
 const app = useApp();
