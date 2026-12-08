@@ -1,6 +1,6 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { runPassiveTabRead, invalidatePassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
-import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadRefusal, isTransientReadFailure, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { defineStore } from "pinia";
 import { onScopeDispose, ref, shallowRef, watch } from "vue";
@@ -327,21 +327,19 @@ export const useCommission = defineStore("commission", () => {
   }
 
   function ensureCanonicalConfig(): Promise<void> {
-    if (configDenial.value) return Promise.resolve();
     const scope = requestScope();
     return runPassiveTabRead("commission-config", () => configInFlight && sameScope(configInFlight.scope, scope)
       ? configInFlight.promise : refreshCanonicalConfig(scope), scope, () => configStatus.value === "ready");
   }
 
   function ensureCanonicalBinary(): Promise<void> {
-    if (binaryDenial.value) return Promise.resolve();
     const scope = requestScope();
     if (!protectedReadReady(scope.accountKey)) return Promise.resolve();
     return runPassiveTabRead("commission-binary", () => refreshCanonicalBinary(scope), scope, () => binaryStatus.value === "ready");
   }
 
-  function refreshCanonicalConfig(scope = requestScope(), allowDenied = false): Promise<void> {
-    if (configDenial.value && !allowDenied) return Promise.resolve();
+  function refreshCanonicalConfig(scope = requestScope()): Promise<void> {
+    if (configInFlight && sameScope(configInFlight.scope, scope)) return configInFlight.promise;
     invalidateBeforePassiveTabRead("commission-config");
     const promise = readCanonicalConfig(scope);
     rememberPassiveTabRead("commission-config", promise, scope, undefined, () => configStatus.value === "ready");
@@ -365,15 +363,15 @@ export const useCommission = defineStore("commission", () => {
     } catch (cause) {
       if (generation === configRefreshGeneration && isCurrentScope(scope)) {
         config.value = null;
-        if (isReadAuthorizationDenial(cause)) configDenial.value = cause;
+        configDenial.value = isReadRefusal(cause) ? cause : undefined;
         configStatus.value = "error";
       }
     }
   }
 
-  function refreshCanonicalBinary(scope = requestScope(), allowDenied = false): Promise<void> {
+  function refreshCanonicalBinary(scope = requestScope()): Promise<void> {
     if (!remoteApiEnabled || environmentInvalidated || !isCurrentScope(scope) || !protectedReadReady(scope.accountKey)
-      || (binaryDenial.value && !allowDenied) || Date.now() < binaryRetryAt) return Promise.resolve();
+      || Date.now() < binaryRetryAt) return Promise.resolve();
     if (binaryInFlight && sameScope(binaryInFlight.scope, scope)) return binaryInFlight.promise;
     invalidateBeforePassiveTabRead("commission-binary");
     const generation = ++binaryRefreshGeneration;
@@ -393,7 +391,7 @@ export const useCommission = defineStore("commission", () => {
           // A temporary failure keeps this account's confirmed snapshot while
           // pages recover in the background (03 §3.4). A refusal clears it so
           // no page presents an estimate the server no longer stands behind.
-          if (isReadAuthorizationDenial(cause)) binaryDenial.value = cause;
+          binaryDenial.value = isReadRefusal(cause) ? cause : undefined;
           if (isTransientReadFailure(cause)) binaryTransientFailure.value = true;
           else clearBinarySnapshot();
           binaryRetryAt = readRateLimitDeadline(cause);
@@ -410,14 +408,14 @@ export const useCommission = defineStore("commission", () => {
 
   function ensureCanonicalEvents(): Promise<void> {
     const scope = requestScope();
-    if (!protectedReadReady(scope.accountKey) || eventsDenial.value || Date.now() < eventsRetryAt) return Promise.resolve();
+    if (!protectedReadReady(scope.accountKey) || Date.now() < eventsRetryAt) return Promise.resolve();
     return runPassiveTabRead("commission-events", () => eventsInFlight && sameScope(eventsInFlight.scope, scope)
       ? eventsInFlight.promise : refreshCanonicalEvents(scope), scope, () => eventsStatus.value === "ready");
   }
 
-  function refreshCanonicalEvents(scope = requestScope(), allowDenied = false): Promise<void> {
+  function refreshCanonicalEvents(scope = requestScope()): Promise<void> {
     if (!protectedReadReady(scope.accountKey) || environmentInvalidated || !isCurrentScope(scope)
-      || (eventsDenial.value && !allowDenied) || Date.now() < eventsRetryAt) return Promise.resolve();
+      || Date.now() < eventsRetryAt) return Promise.resolve();
     if (eventsInFlight && sameScope(eventsInFlight.scope, scope)) return eventsInFlight.promise;
     invalidateBeforePassiveTabRead("commission-events");
     let resolve!: () => void, reject!: (cause: unknown) => void;
@@ -431,9 +429,9 @@ export const useCommission = defineStore("commission", () => {
     return promise;
   }
 
-  function recoverDeniedConfig(): Promise<void> { return refreshCanonicalConfig(requestScope(), true); }
-  function recoverDeniedBinary(): Promise<void> { return refreshCanonicalBinary(requestScope(), true); }
-  function recoverDeniedEvents(): Promise<void> { return refreshCanonicalEvents(requestScope(), true); }
+  function recoverDeniedConfig(): Promise<void> { return refreshCanonicalConfig(requestScope()); }
+  function recoverDeniedBinary(): Promise<void> { return refreshCanonicalBinary(requestScope()); }
+  function recoverDeniedEvents(): Promise<void> { return refreshCanonicalEvents(requestScope()); }
 
   async function readCanonicalEvents(scope: RequestScope) {
     if (!remoteApiEnabled) return;
@@ -459,7 +457,7 @@ export const useCommission = defineStore("commission", () => {
       saveTabSnapshot(snapshotWrite, "commission", { totalUSDT, contributorCount, directUSDT, extendedUSDT, monthUSDT, monthNEX, unlockedUSDT, coolingUSDT }, snapshot.generatedAt);
     } catch (cause) {
       if (generation === eventsRefreshGeneration && isCurrentScope(scope)) {
-        if (isReadAuthorizationDenial(cause)) eventsDenial.value = cause;
+        eventsDenial.value = isReadRefusal(cause) ? cause : undefined;
         eventsRateLimited.value = isHttpReadRateLimit(cause);
         eventsTransientFailure.value = isTransientReadFailure(cause);
         eventsReadFailed.value = true;

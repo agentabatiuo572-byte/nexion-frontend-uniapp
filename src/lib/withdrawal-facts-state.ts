@@ -1,4 +1,4 @@
-export type RemoteReadStatus = "idle" | "loading" | "ready" | "error";
+export type RemoteReadStatus = "idle" | "loading" | "ready" | "error" | "unavailable";
 export type FinancialFactState = "ready" | "loading" | "refreshing" | "stale" | "unavailable";
 
 export interface FinancialFactSource {
@@ -17,7 +17,7 @@ export function financialFactState(
   sources: readonly FinancialFactSource[],
 ): FinancialFactState {
   if (!remote) return "ready";
-  if (sources.some((source) => source.status === "error")) {
+  if (sources.some((source) => source.status === "error" || source.status === "unavailable")) {
     return "unavailable";
   }
   if (sources.some((source) => !source.hasSnapshot)) return "loading";

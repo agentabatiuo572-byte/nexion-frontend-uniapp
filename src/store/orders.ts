@@ -333,9 +333,8 @@ export const useOrders = defineStore("orders", () => {
     firstPageRead = pending;
   }, { flush: "sync" });
 
-  function refreshRemote({ recoverDenied = false, fresh = false }: ReadOptions = {}): Promise<RemoteOrderFirstPage | null> {
-    if (!remoteApiEnabled || !protectedReadReady(boundKey) || !foregroundReadAllowed()
-      || (remoteListDenied.value && !recoverDenied)) return Promise.resolve(null);
+  function refreshRemote({ fresh = false }: ReadOptions = {}): Promise<RemoteOrderFirstPage | null> {
+    if (!remoteApiEnabled || !protectedReadReady(boundKey) || !foregroundReadAllowed()) return Promise.resolve(null);
     if (firstPageRead && (!fresh || remoteListDenied.value)) return firstPageRead;
     if (Date.now() < listRetryNotBefore()) {
       if (!remoteListDenied.value && !remoteListFailed.value) {
@@ -353,7 +352,7 @@ export const useOrders = defineStore("orders", () => {
       && requestGeneration === refreshGeneration
       && isCurrentRuntimeRevision(requestRunScope);
     remoteListLoading.value = true;
-    const read = orderApi.list(null, 20, recoverDenied).then(canonical => {
+    const read = orderApi.list(null, 20).then(canonical => {
       if (!current() || remoteListDenied.value) return null;
       const readCurrent = orderApi.captureListRead();
       const firstPage = canonical.orders.map(fromCanonical);

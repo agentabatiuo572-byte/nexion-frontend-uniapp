@@ -226,14 +226,14 @@ let refreshRequested = false;
 let marketplaceObservationEpoch = 0;
 const listingPageScope = reactive({ visible: false, epoch: 0 });
 const marketplaceRead = reactive({ busy: false });
-useAutoRecovery({ failed: () => remoteApiEnabled && !marketplaceRead.busy && ((genesis.remotePublicReadState === "unavailable" && genesis.remotePublicError !== "GENESIS_SERIES_UNAVAILABLE") || (!!sessionVault.read() && genesis.remoteAccountReadState === "unavailable")), retry: () => retryMarketplaceFacts(true) });
+useAutoRecovery({ failed: () => remoteApiEnabled && !marketplaceRead.busy && ((genesis.remotePublicReadState === "unavailable" && genesis.remotePublicError === "GENESIS_PUBLIC_UNAVAILABLE") || (!!sessionVault.read() && genesis.remoteAccountReadRetryable)), pullManagedByPage: true, retry: () => retryMarketplaceFacts() });
 let releaseActiveRefresh = () => {};
 
 async function refreshMarketplaceFacts(): Promise<void> {
   if (!remoteApiEnabled || !marketplacePageVisible) return;
   const scope = captureAccountScope();
   const pageEpoch = marketplaceObservationEpoch;
-  const loaded = await retryMarketplaceFacts(true).catch(() => false);
+  const loaded = await retryMarketplaceFacts().catch(() => false);
   if (!loaded || genesis.remotePublicReadState !== "ready") return;
 
   await nextTick();
@@ -264,7 +264,6 @@ async function retryMarketplaceFacts(recheck = false): Promise<boolean> {
       let loaded = false;
       do {
         refreshRequested = false;
-        await cfg.refresh();
         if (!marketplacePageVisible) return false;
         const owner = marketOwner.value;
         const ownerGeneration = marketOwnerGeneration;
@@ -272,7 +271,8 @@ async function retryMarketplaceFacts(recheck = false): Promise<boolean> {
         if (binding.accountKey !== String(app.accountKey).trim().toLowerCase()) return false;
         const publicRevision = genesis.remotePublicSuccessRevision;
         const accountRevision = genesis.remoteAccountSuccessRevision;
-        loaded = await genesis.syncRemote();
+        const [, synced] = await Promise.all([cfg.refresh(), genesis.syncRemote()]);
+        loaded = synced;
         if (marketplacePageVisible && !marketEnvironmentInvalidated && owner === marketOwner.value && ownerGeneration === marketOwnerGeneration
           && genesis.captureRemoteReadBinding().epoch === binding.epoch) {
           if (genesis.remotePublicReadState === 'ready' && genesis.remotePublicSuccessRevision > publicRevision

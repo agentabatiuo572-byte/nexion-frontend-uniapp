@@ -12,7 +12,7 @@
       <view v-if="narrative.state === 'loading'" class="mx-4" :style="stateCardStyle">
         <text class="block" :style="stateTextStyle">{{ t.trust.nexNarrativeLoading }}</text>
       </view>
-      <EmptyState v-else-if="narrative.state === 'error'" kind="recoverable-error" page :title="t.trust.nexNarrativeError" :cta-label="t.ui.reload" @cta="loadNarrative(true)" />
+      <EmptyState v-else-if="narrative.state === 'error'" kind="recoverable-error" page :title="status === 'unavailable' ? t.rewards.readDenied : t.trust.nexNarrativeError" :cta-label="t.ui.reload" @cta="loadNarrative(true)" />
       <EmptyState v-else-if="narrative.state === 'unpublished'" kind="empty-list" :title="t.trust.nexNarrativeUnavailable" :cta-label="w.ctaBack" cta-size="large" @cta="goBack()" />
 
       <template v-if="narrative.state !== 'error' && narrative.state !== 'unpublished'">
@@ -136,7 +136,7 @@ const auth = useAuth();
 const locale = useLocaleStore();
 const language = computed<TrustLocale>(() => serverLanguage(locale.code));
 const { sections, status, hasSnapshot, refresh } = usePublishedTrust();
-const narrative = computed(() => resolvePublishedNexNarrative(sections.value, status.value, hasSnapshot.value, language.value));
+const narrative = computed(() => resolvePublishedNexNarrative(sections.value, status.value === "unavailable" ? "error" : status.value, hasSnapshot.value, language.value));
 
 let narrativePageVisible = false;
 let narrativeVisibleEpoch = 0;

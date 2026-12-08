@@ -11,7 +11,7 @@
         <text>{{ personal ? t.bundle.yourBundle : t.promotion.bundle }}</text>
       </view>
       <text class="bundle-entry__title" role="heading" aria-level="3">{{ title }}</text>
-      <text v-if="!steps.length && !personal" class="bundle-entry__desc">{{ t.bundle.degradedBody }}</text>
+      <text v-if="!unavailable && !steps.length && !personal" class="bundle-entry__desc">{{ t.bundle.degradedBody }}</text>
     </view>
     <view class="bundle-entry__viz">
       <view class="bundle-entry__cluster" :class="'bundle-entry__cluster--' + layout" aria-hidden="true">
@@ -27,7 +27,7 @@
         </view>
       </view>
     </view>
-    <view class="nx-card-footer bundle-entry__footer">
+    <view v-if="!unavailable" class="nx-card-footer bundle-entry__footer">
       <text v-if="note" class="nx-card-footer__note" :class="{ 'bundle-entry__hint': personal }">{{ note }}</text>
       <view class="nx-card-action" role="button" tabindex="0" @click.stop="open" @keydown.enter.prevent="open" @keydown.space.prevent="open">
         <text>{{ personal ? t.bundle.continueBundle : t.bundle.entryGo }}</text><NxIcon name="arrow-right" :size="16" />
@@ -50,6 +50,7 @@ import type { Product } from "@/mock/products";
 
 const props = defineProps<{
   /** Server bundle tiers; null while unknown or unreadable (the degraded card). */
+  unavailable?: boolean;
   tiers: ReadonlyArray<BundleDiscountTier> | null;
   /** Purchasable hardware in catalogue order: the default card shows three of them. */
   products: ReadonlyArray<Product>;
@@ -70,6 +71,7 @@ const next = computed(() => steps.value.find((step) => step.minItems > count.val
 const pctText = bundlePct;
 const tierLabel = (_step: BundleDiscountTier, index: number) => bundleTierLabel(steps.value, index, t.value.bundle);
 const title = computed(() => {
+  if (props.unavailable) return t.value.rewards.readDenied;
   if (personal.value) {
     return current.value
       ? `${fmt(t.value.bundle.selectedLead, { n: count.value })}\u00a0−${pctText(current.value.pct)}%`
@@ -96,7 +98,7 @@ const ghost = computed(() => personal.value && machines.value.length < 3 && (!!n
 const layout = computed(() => (personal.value ? `personal-${machines.value.length}` : "default"));
 
 function open() {
-  void navTo("/pages/store/bundle");
+  if (!props.unavailable) void navTo("/pages/store/bundle");
 }
 </script>
 

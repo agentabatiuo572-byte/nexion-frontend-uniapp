@@ -531,6 +531,7 @@ export const useConversations = defineStore("conversations", () => {
     return { status: 'sent', key };
   }
   let realtime: ConversationRealtime | null = null;
+  const realtimeBackoff = { attempts: 0, nextConnectAt: 0 };
   let watchedId: string | null = null;
   let typingExpiry: ReturnType<typeof setTimeout> | undefined;
   async function readWatchedDetail(id: string | null, active: () => boolean): Promise<void> {
@@ -548,12 +549,13 @@ export const useConversations = defineStore("conversations", () => {
     instance = new ConversationRealtime({
       url: `${apiRuntimeConfig.baseUrl.replace(/^http/, "ws").replace(/\/$/, "")}/ws/conversations`,
       ticket: signal => apiClient.request({ method: "POST", path: "/api/app/support/realtime-ticket", signal }), socket: createUniRealtimeSocket,
-      reconcile: async signal => {
+      backoff: realtimeBackoff,
+      reconcile: async (signal, reason) => {
         const active = () => current() && !signal.aborted;
-        if (active()) void useStrongReminder().refresh();
+        if (active()) void useStrongReminder().refresh(reason !== "ready");
         // A queued reconciliation also yields if the preceding inbox read enters recovery.
         const canRefreshInbox = () => active() && !inboxRetryable.value;
-        if (canRefreshInbox()) await refresh(canRefreshInbox, true);
+        if (canRefreshInbox()) await refresh(canRefreshInbox, reason !== "ready");
         await readWatchedDetail(watchedId, active);
       },
       state: (ready, _terminal, unavailable) => { if (current()) { realtimeReady.value = ready; realtimeFallback.value = unavailable; } },
@@ -577,6 +579,7 @@ export const useConversations = defineStore("conversations", () => {
     });
     realtime=instance; setAppConversationRealtime(instance); instance.watch(watchedId); instance.start();
   }
+  function resetRealtimeBackoff() { realtimeBackoff.attempts = 0; realtimeBackoff.nextConnectAt = 0; }
   function stopRealtime() { const instance=realtime; realtime=null; setAppConversationRealtime(null); clearTimeout(typingExpiry); realtimeReady.value=false; realtimeFallback.value=false; typingIds.value={}; onlineIds.value={}; instance?.stop(); }
   const unsubscribeSession = sessionVault.subscribe?.((previous, next, continuation) => {
     if (!continuation) stopRealtime();
@@ -1363,7 +1366,7 @@ export const useConversations = defineStore("conversations", () => {
   }
 
   function reset() {
-    stopRealtime();watchedId=null;
+    stopRealtime();resetRealtimeBackoff();watchedId=null;
     advisorRequestGeneration += 1;
     unreadAvailable.value = !remoteApiEnabled;
     unreadConversationIds.value = null;
@@ -1411,5 +1414,5 @@ export const useConversations = defineStore("conversations", () => {
     }).catch(() => undefined);
   }
 
-  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,advisorRetryable,advisorRetryNotBefore,readReady,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, categoryHasSnapshot, categoryDenial, categoryRetryable, categoryRetryNotBefore, totalUnread, unreadAvailable, inboxRead, inboxDenial, inboxRetryable, inboxRetryNotBefore, unreadByType, managementUnavailable, managementDenial, detailDenials, detailFailed, detailRetryNotBefore, loading, mutating, error, refresh, recheckDeniedInboxDetails, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
+  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,advisorRetryable,advisorRetryNotBefore,readReady,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,resetRealtimeBackoff,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, categoryHasSnapshot, categoryDenial, categoryRetryable, categoryRetryNotBefore, totalUnread, unreadAvailable, inboxRead, inboxDenial, inboxRetryable, inboxRetryNotBefore, unreadByType, managementUnavailable, managementDenial, detailDenials, detailFailed, detailRetryNotBefore, loading, mutating, error, refresh, recheckDeniedInboxDetails, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
 });

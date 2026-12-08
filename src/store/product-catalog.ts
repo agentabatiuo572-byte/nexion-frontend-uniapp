@@ -92,6 +92,36 @@ watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
   prepareProductCatalog();
 }, { flush: "sync" });
 
+const APPROVED_SKU_VIDEO_PATH = /(?:^|\/)admin\/e\/sku-video\/\d{8}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:mp4|webm|mov)$/i;
+const SIGV4_QUERY_PARAMS = [
+  "X-Amz-Algorithm",
+  "X-Amz-Credential",
+  "X-Amz-Date",
+  "X-Amz-Expires",
+  "X-Amz-SignedHeaders",
+  "X-Amz-Signature",
+  "X-Amz-Security-Token",
+] as const;
+
+function stableCatalogMediaUrl(url: string | undefined, kind: "image" | "video"): string | undefined {
+  if (!url) return url;
+  try {
+    const parsed = new URL(url);
+    if (parsed.searchParams.has("signature") && parsed.searchParams.has("expires")) {
+      parsed.searchParams.delete("signature");
+      parsed.searchParams.delete("expires");
+      return parsed.toString();
+    }
+    if (kind === "video" && APPROVED_SKU_VIDEO_PATH.test(parsed.pathname) && parsed.searchParams.has("X-Amz-Signature")) {
+      for (const param of SIGV4_QUERY_PARAMS) parsed.searchParams.delete(param);
+      return parsed.toString();
+    }
+    return url;
+  } catch {
+    return url;
+  }
+}
+
 function publishCatalogRuntime(): boolean {
   let published: RuntimeRevisionScope | null = null;
   try {
@@ -239,7 +269,11 @@ function readProductCatalog(force: boolean, languageOnly: boolean): Promise<bool
         ...snapshot,
         ladderSeries: undefined,
         ownedLadderSeries: undefined,
-        products: snapshot.products.map(({ tagline, catalogRequestLocale, storeSortRank, catalogSeriesCode, ...product }) => product),
+        products: snapshot.products.map(({ tagline, catalogRequestLocale, storeSortRank, catalogSeriesCode, imageUrl, videoUrl, ...product }) => ({
+          ...product,
+          imageUrl: stableCatalogMediaUrl(imageUrl, "image"),
+          videoUrl: stableCatalogMediaUrl(videoUrl, "video"),
+        })),
       });
       // The first catalog load populates the runtime revision already opened by
       // prepareProductCatalog(); only a material change from a previously

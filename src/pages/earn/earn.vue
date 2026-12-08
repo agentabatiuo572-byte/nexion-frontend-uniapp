@@ -81,6 +81,7 @@ import { formatUsd } from "@/lib/usd-display";
 import { onUnmounted, computed, nextTick, ref, watch } from "vue";
 import { onHide, onShow } from "@/composables/use-tab-page-lifecycle";
 import { hasVisiblePullRefresh, registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useTrialStatePermissionRecovery } from "@/composables/use-trial-presentation";
 import { useEarnConfig } from "@/store/earn-config";
@@ -130,13 +131,14 @@ useAutoRecovery({
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
 const earnPageVisible = ref(false);
+useBoundAccountRead({ visible: earnPageVisible, perVisit: true, read: () => app.homeTruthTransientFailure ? undefined : app.ensureHomeTruth() });
 const trialStateReadDenial = useTrialStatePermissionRecovery(() => earnPageVisible.value);
 defineExpose({ trialStateReadDenial });
 const taskCenter = ref<InstanceType<typeof TaskCenter> | null>(null);
 let earnObservationEpoch = 0;
 let releaseActiveRefresh = () => {};
 useAutoRecovery({
-  failed: () => remoteApiEnabled && app.homeTruthStatus === "error",
+  failed: () => remoteApiEnabled && app.homeTruthStatus === "error" && app.homeTruthTransientFailure,
   retry: () => app.refreshHomeTruth(),
   retryNotBefore: app.homeTruthRetryNotBefore,
 });
@@ -147,7 +149,7 @@ async function refreshVisibleEarn() {
     app.remoteAssignmentDenied ? app.refreshVisibleTaskAssignments(true) : undefined,
     // Failed reads are awaited by the shared section registry, once each.
     app.remoteFleetStatus === "error" || app.remoteAssignmentStatus === "error" ? undefined : app.ensureRemoteFleet(),
-    app.homeTruthStatus === "error" ? undefined : app.ensureHomeTruth(),
+    app.homeTruthStatus === "error" && app.homeTruthTransientFailure ? undefined : app.ensureHomeTruth(),
     useEarnConfig().ensure(),
   ]);
   await taskCenter.value?.refreshSettlements();
@@ -162,7 +164,6 @@ onShow(() => {
   if (remoteApiEnabled) {
     if (!freeTrial.lastReadFailed && !trialClaimSheet.open) void readVisibleTrial();
     void app.ensureRemoteFleet().catch(() => undefined);
-    void app.ensureHomeTruth().catch(() => undefined);
     void observeDayOneEarnPage();
   }
 });
@@ -271,7 +272,9 @@ const latest = computed(() => {
 });
 const latestLabel = computed(() => latest.value
   ? `${t.value.earn.latestSettlement} ${visibility.mask(latest.value.amt)}, ${latest.value.model} · ${latest.value.who}, ${t.value.home.earningsLedgerViewAll}`
-  : `${t.value.earn.latestSettlement}, ${t.value.home.earningsLedgerViewAll}`);
+  : remoteApiEnabled && app.homeTruthStatus === "error"
+    ? `${t.value.earn.latestSettlement} ${ledgerStatusText.value}, ${t.value.home.earningsLedgerViewAll}`
+    : `${t.value.earn.latestSettlement}, ${t.value.home.earningsLedgerViewAll}`);
 function goLedger() { navTo("/pages/me/wallet-bills"); }
 
 const rangeOptions = computed(() => RANGES.map(value => ({ value, label: rangeLabel(value) })));

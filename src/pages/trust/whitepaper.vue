@@ -20,7 +20,7 @@
               <text class="block wp-cover__fact-value">{{ fact.value }}</text>
             </view>
           </view>
-          <text v-if="!whitepaper && status !== 'error'" class="wp-cover__state" role="status" aria-live="polite">{{ copy.wpLoading }}</text>
+          <text v-if="!whitepaper && status !== 'error'" class="wp-cover__state" role="status" aria-live="polite">{{ status === 'unavailable' ? t.rewards.readDenied : copy.wpLoading }}</text>
           <view v-else-if="whitepaper" class="wp-cover__cta" role="button" tabindex="0" @click="read">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
             <text>{{ copy.readWhitepaper }}</text>

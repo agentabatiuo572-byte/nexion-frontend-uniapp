@@ -20,7 +20,7 @@ import { hasGenesisAuthorityForAccount } from "@/lib/genesis-auth-scope";
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
 import { resolveRemoteGenesisPurchase } from "@/lib/genesis-remote-purchase";
 import { eligibilityReadError, readGenesisRemoteFacts } from "@/lib/genesis-remote-sync";
-import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isReadRefusal, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { genesisHoldingId } from "@/lib/genesis-holding-id";
@@ -298,7 +298,7 @@ export const useGenesis = defineStore("genesis", () => {
   const orderFailed = computed(() => !orderDenial.value && isTransientReadFailure(orderError.value));
   const receiptOrders = ref(new Map<string, GenesisTransaction>());
   let orderRead: Promise<boolean> | null = null;
-  let accountSummaryFailure: unknown;
+  const accountSummaryFailure = shallowRef<unknown>();
   const remoteOrders = computed(() => {
     if (orderDenial.value) return [];
     const byId = new Map(receiptOrders.value);
@@ -362,7 +362,7 @@ export const useGenesis = defineStore("genesis", () => {
       clearEligibility();
       clearOrderHistory();
       clearEmissionHistory();
-      accountSummaryFailure = undefined;
+      accountSummaryFailure.value = undefined;
     }
   }));
 
@@ -489,7 +489,7 @@ export const useGenesis = defineStore("genesis", () => {
   }
 
   function applyAccountState(state: GenesisAccountState): void {
-    accountSummaryFailure = undefined;
+    accountSummaryFailure.value = undefined;
     remoteAccountSuccessRevision.value++;
     remoteAccountSuccessScope.value = remoteAccountEpoch.snapshot();
     remoteAccountReadState.value = "ready";
@@ -552,7 +552,7 @@ export const useGenesis = defineStore("genesis", () => {
   }
 
   function clearRemoteAccountFacts(failure?: unknown): void {
-    accountSummaryFailure = failure;
+    accountSummaryFailure.value = failure;
     remoteAccountReadState.value = "unavailable";
     remoteHoldings.value = [];
     remoteEmissionTotals.value = null;
@@ -664,8 +664,8 @@ export const useGenesis = defineStore("genesis", () => {
     const promise = readGenesisRemoteFacts({
       ...genesisApi,
       state: () => genesisApi.state(readGenesisPublicSummary),
-      account: () => isHttpReadRateLimit(accountSummaryFailure) && Date.now() < genesisApi.accountSummaryRetryNotBefore()
-        ? Promise.reject(accountSummaryFailure) : readGenesisAccountSummary(),
+      account: () => isHttpReadRateLimit(accountSummaryFailure.value) && Date.now() < genesisApi.accountSummaryRetryNotBefore()
+        ? Promise.reject(accountSummaryFailure.value) : readGenesisAccountSummary(),
     }, {
       hasAuthority: () => hasGenesisAuthorityForAccount(sessionVault.read(), boundKey),
       isCurrent: () => readGeneration === remoteReadGeneration && remoteScopeCurrent(request, runScope) && readScope === passiveTabReadScope(),
@@ -1199,6 +1199,7 @@ export const useGenesis = defineStore("genesis", () => {
     remoteListings, remoteTransactions, remoteMarketStats, remoteRoyaltyPct, remoteEligibility, remoteEligibilityError, remotePublicError,
     remoteEligibilityAuthorized, remoteEligibilityDenial, remoteEligibilityReadFailed, remoteHolderEligibility,
     refreshEligibility, eligibilityRetryNotBefore: genesisApi.eligibilityRetryNotBefore,
+    remoteAccountReadRetryable: computed(() => remoteAccountReadState.value === "unavailable" && !isReadRefusal(accountSummaryFailure.value)),
     remotePublicReadState, remoteAccountReadState, remotePublicSuccessRevision, remoteAccountSuccessRevision, remotePublicSuccessScope, remoteAccountSuccessScope,
     captureRemoteReadBinding: remoteAccountEpoch.snapshot, remoteHalted,
     activityPage: activityPager.state, loadMoreActivity: activityPager.more,

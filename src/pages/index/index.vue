@@ -56,6 +56,7 @@ import { useNexFaucet } from '@/store/nex-faucet';
 import { useProfile } from '@/store/profile';
 import { useVoucher } from '@/store/voucher';
 import { revalidateProductCatalog, settleProductCatalogRefresh } from '@/store/product-catalog';
+import { useBoundAccountRead } from '@/composables/use-bound-account-read';
 import { useTabFirstLoad } from '@/lib/tab-first-load';
 const t = useT(), locale = useLocaleStore(), config = useConfig(), app = useApp();
 const trial = useFreeTrial(), trialSheet = useTrialClaimSheet();
@@ -76,7 +77,11 @@ const homePromotionRead=ref(false);
 const promotionScope = () => `${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`;
 const promotionRetryNotBefore = () => homePromotionsRetryNotBefore(promotionScope(), !!sessionVault.read());
 const fence = createPromotionReadFence();
-const visible = ref(true);
+const visible = ref(false);
+useBoundAccountRead({ visible, perVisit: true, read: readOverview });
+function readOverview() {
+  if (!app.homeTruthTransientFailure) return app.ensureHomeTruth();
+}
 const trialStateReadDenial = useTrialStatePermissionRecovery(() => visible.value);
 defineExpose({ trialStateReadDenial });
 useAutoRecovery({
@@ -91,7 +96,7 @@ const homeGrid = ref<{ refresh: () => Promise<unknown> } | null>(null);
 const homeTrust = ref<{ refresh: () => Promise<unknown> } | null>(null);
 useTabFirstLoad(visible, async current => {
   await Promise.allSettled([
-    app.ensureHomeTruth(), readVisibleTrial(),
+    readVisibleTrial(),
     faucet.ensureRemote(10_000), useProfile().ensureAvatar(),
     useVoucher().revalidateRemote(), config.revalidate(), homeActions.value?.refresh(),
     (async () => {
@@ -106,7 +111,7 @@ async function refreshVisibleHome() {
   const account = app.accountKey, epoch = app.accountBindingEpoch;
   const [orders] = await Promise.allSettled([
     homeActions.value?.refresh(true),
-    refresh(), app.ensureHomeTruth(), app.ensureRemoteFleet(),
+    refresh(), readOverview(), app.ensureRemoteFleet(),
     readVisibleTrial(),
     faucet.remoteReadRetryable || faucet.remoteReadDenial ? undefined : faucet.ensureRemote(),
     useProfile().ensureAvatar(),

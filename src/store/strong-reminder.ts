@@ -5,7 +5,7 @@ import { STRONG_REMINDER_PATH, type PendingStrongReminder } from "@/api/support-
 import { createAbortController } from "@/lib/abort-controller-compat";
 import { hasVisiblePullRefresh, registerPageRecovery } from "@/lib/active-page-refresh";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
-import { isReadAuthorizationDenial, READ_RECOVERY_DELAYS_MS } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isTransientReadFailure, READ_RECOVERY_DELAYS_MS } from "@/lib/remote-read-failure";
 import type { ConvMessage } from "@/domain/support";
 import { otherVisibleModalOccupied, visibleModalHost } from "@/composables/use-visible-modal";
 import { isPublicAuthRoute, isPublicReadingRoute } from "@/lib/auth-route-visibility";
@@ -150,12 +150,14 @@ export const useStrongReminder = defineStore("strongReminder", () => {
   let requests = createAbortController();
   let active = false;
   let readVersion = 0;
+  let readingVersion = -1;
   let reading: Promise<void> | null = null;
   let readQueued = false;
   let hasInitialRead = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retryAttempt = 0;
   let readFailed = false;
+  let readDenied = false;
   let releaseRecovery: (() => void) | undefined;
   const avatars = new Map<string, string>();
   const loadingAvatars = new Set<string>();
@@ -165,7 +167,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
     return remoteApiEnabled && !!session?.accessToken && accountKey === `user:${session.user.userId}`;
   }
 
-  const canRead = () => active && foregroundReadAllowed() && hasAccount();
+  const canRead = () => active && !readDenied && foregroundReadAllowed() && hasAccount();
   const retryNotBefore = () => apiClient.readCooldownUntil?.(STRONG_REMINDER_PATH) ?? 0;
 
   function clearRetry() {
@@ -246,15 +248,21 @@ export const useStrongReminder = defineStore("strongReminder", () => {
   function bindAccount(next: string, reason: "resume" | "new-login" = "resume") {
     if (next === accountKey && reason === "resume") return;
     accountKey = next;
+    readDenied = false;
     collapsed.value.clear();
     stop();
     invalidateAccountData();
   }
 
-  function refresh(): Promise<void> {
+  function refresh(requeue = false): Promise<void> {
     if (!canRead()) return Promise.resolve();
+    if (reading) {
+      if (requeue || readingVersion !== readVersion) readQueued = true;
+      return reading;
+    }
     readQueued = true;
-    if (!reading && reportingId.value === null) {
+    if (reportingId.value === null) {
+      readingVersion = readVersion;
       reading = Promise.resolve().then(async () => {
         while (readQueued && canRead() && reportingId.value === null) {
           readQueued = false;
@@ -264,6 +272,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
           }
           const epoch = accountEpoch;
           const version = readVersion;
+          readingVersion = version;
           try {
             const value = await supportApi.strongReminder(requests.signal);
             if (epoch !== accountEpoch || version !== readVersion || !canRead() || readQueued) continue;
@@ -272,12 +281,15 @@ export const useStrongReminder = defineStore("strongReminder", () => {
             applyPending(value);
           } catch (cause) {
             if (epoch !== accountEpoch) continue;
-            if (isReadAuthorizationDenial(cause)) invalidateAccountData(true);
-            else if (version === readVersion && canRead()) readFailed = true;
+            if (isReadAuthorizationDenial(cause)) {
+              readDenied = true;
+              invalidateAccountData(true);
+            } else if (version === readVersion && canRead()) readFailed = isTransientReadFailure(cause);
           }
         }
       }).finally(() => {
         reading = null;
+        readingVersion = -1;
         if (readQueued && canRead() && reportingId.value === null) void refresh();
         else scheduleRecovery();
       });
@@ -300,8 +312,9 @@ export const useStrongReminder = defineStore("strongReminder", () => {
       applyPending(value);
     } catch (cause) {
       if (epoch !== accountEpoch) return;
-      if (isReadAuthorizationDenial(cause)) invalidateAccountData(true);
-      else readQueued = true;
+      if (isReadAuthorizationDenial(cause)) {
+        invalidateAccountData(true);
+      } else readQueued = true;
     } finally {
       if (epoch === accountEpoch) {
         reportingId.value = null;
@@ -344,6 +357,7 @@ export const useStrongReminder = defineStore("strongReminder", () => {
 
   const unsubscribeSession = sessionVault.subscribe?.((_previous, next, continuation) => {
     if (!continuation && (!next || accountKey !== `user:${next.user.userId}`)) {
+      readDenied = false;
       stop();
       invalidateAccountData();
     }

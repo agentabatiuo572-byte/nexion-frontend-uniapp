@@ -425,9 +425,11 @@ export const useApp = defineStore("app", () => {
   const withdrawalListRetryNotBefore = () => withdrawalListRetryAt;
   let homeTruthEnvironmentInvalidated = false;
   let homeTruthRefreshInFlight: { key: string; request: Promise<boolean> } | null = null;
+  let homeTruthReadStarted: { key: string; at: number } | null = null;
   function invalidateHomeTruth(): void {
     homeTruthOwnerEpoch += 1;
     homeTruthRefreshInFlight = null;
+    homeTruthReadStarted = null;
 
     homeTruth.value = null;
     homeTruthTransientFailure.value = false;
@@ -1032,6 +1034,7 @@ export const useApp = defineStore("app", () => {
       || !remoteAccountEpoch.isCurrent(request) || !isCurrentRuntimeRevision(runScope)) return;
     if (!reauthorize && taskAssignmentFailure?.key === taskAssignmentReadKey(request) && Date.now() < taskAssignmentFailure.after) return;
     const readEpoch = taskAssignmentReadEpoch;
+    const taskReadStartedAt = Date.now();
     try {
       const state = await readRemoteTaskAssignments(request, reauthorize, reauthorize);
       if (!remoteTaskForeground || foregroundEpoch !== remoteTaskForegroundEpoch
@@ -1044,7 +1047,9 @@ export const useApp = defineStore("app", () => {
       projectTaskAssignments(devices.value, request, state);
       await Promise.allSettled([
         ensureRemoteFleet(),
-        refreshHomeTruth(request),
+        // A home overview read started within 5 s of this task read (the same foreground visit) already covers it; an in-flight one is joined.
+        homeTruthReadStarted?.key === `${request.accountKey}:${request.epoch}:${homeTruthOwnerEpoch}`
+          && homeTruthReadStarted.at >= taskReadStartedAt - 5_000 && !homeTruthRefreshInFlight ? undefined : refreshHomeTruth(request),
       ]);
     } catch (cause) {
       if (remoteTaskForeground && foregroundEpoch === remoteTaskForegroundEpoch
@@ -1230,7 +1235,6 @@ export const useApp = defineStore("app", () => {
   }
 
   function refreshHomeTruth(request: RemoteAccountRequest = remoteAccountEpoch.snapshot()): Promise<boolean> {
-    invalidateBeforePassiveTabRead("home-truth");
     if (!remoteApiEnabled) return Promise.resolve(true);
     if (!remoteAccountEpoch.isCurrent(request) || homeTruthEnvironmentInvalidated) return Promise.resolve(false);
     if (!hasHomeSession(request)) {
@@ -1244,6 +1248,8 @@ export const useApp = defineStore("app", () => {
       && !homeTruthEnvironmentInvalidated;
     const key = `${request.accountKey}:${request.epoch}:${ownerEpoch}`;
     if (homeTruthRefreshInFlight?.key === key) return homeTruthRefreshInFlight.request;
+    invalidateBeforePassiveTabRead("home-truth");
+    homeTruthReadStarted = { key, at: Date.now() };
     const refresh = (async () => {
       homeTruthStatus.value = "loading";
       homeTruthError.value = null;

@@ -567,7 +567,7 @@ async function loadRemoteProfile(passive = false, recoverDenied = false) {
   let projection = null;
   try {
     projection = await (passive && !profile.profileDenied ? profile.ensureRemoteProfile()
-      : profile.refreshRemoteProfile(passive || recoverDenied));
+      : profile.refreshRemoteProfile());
   } catch {
     // The store retains the last confirmation for the current account.
   }

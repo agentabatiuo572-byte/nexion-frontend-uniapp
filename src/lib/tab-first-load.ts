@@ -3,11 +3,9 @@ import { apiRuntimeConfig, remoteApiEnabled, sessionVault } from "@/api/runtime"
 import { useApp } from "@/store/app";
 import { useAuth } from "@/store/auth";
 import { useLocaleStore } from "@/store/locale";
-import { useVoucher } from "@/store/voucher";
 import { useEarnConfig } from "@/store/earn-config";
 import { productCatalogState, revalidateProductCatalog } from "@/store/product-catalog";
 import { ensureServerProductPhase } from "@/store/server-product-phase";
-import { readHomePromotions } from "@/store/home-promotions";
 import { useCommission } from "@/store/commission";
 import { useNetwork } from "@/store/network";
 import { useVRank } from "@/store/v-rank";
@@ -80,9 +78,6 @@ export function useTabFirstLoad(homeVisible: Ref<boolean>, settleHome: (current:
           // Same store methods, resource names and query keys as the visible
           // pages. No hidden page, observation, execution or polling lifecycle.
           const reads: (() => Promise<unknown>)[] = stage === 1 ? [
-            () => app.ensureHomeTruth(), () => app.ensureRemoteFleet(),
-            () => useVoucher().revalidateRemote(),
-            () => readHomePromotions(`${app.accountKey}:${app.accountBindingEpoch}:${locale.code}`, true),
             () => revalidateProductCatalog(), () => useEarnConfig().ensure(),
             () => ensureServerProductPhase(),
           ] : [
