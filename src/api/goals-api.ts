@@ -15,7 +15,7 @@ export interface Goal {
 
 export interface GoalList {
   serverCanonical: true;
-  source: "nx_earning_goal";
+  source: "nx_earning_goal" | "ROBOT_LEDGER";
   lifetimeEarningsUsdt: number;
   goals: Goal[];
 }
@@ -63,7 +63,7 @@ function validGoal(value: unknown): value is Goal {
 function validList(value: unknown): value is GoalList {
   if (!value || typeof value !== "object") return false;
   const row = value as Partial<GoalList>;
-  return row.serverCanonical === true && row.source === "nx_earning_goal"
+  return row.serverCanonical === true && (row.source === "nx_earning_goal" || row.source === "ROBOT_LEDGER")
     && number(row.lifetimeEarningsUsdt) && Array.isArray(row.goals) && row.goals.every(validGoal);
 }
 
