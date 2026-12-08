@@ -43,23 +43,25 @@ function applyRuntimeMessages<T>(bundled: T, runtime: Readonly<Record<string, st
   }) as T;
 }
 
+function translationsFor(code: LocaleCode, runtime: Readonly<Record<string, string>>) {
+  const bundled = DICTS[code] ?? en;
+  return applyRuntimeMessages({ ...bundled, bankSelection: bundled.bankSelection ?? en.bankSelection }, runtime);
+}
+
 // Reactive translation tree for the active locale.
 //   Template:  const t = useT()  →  {{ t.tabs.home }}   (Vue unwraps the ref)
 //   Script:    t.value.tabs.home
 export function useT() {
   const locale = useLocaleStore();
   const runtime = useI18nRuntime();
-  return computed<Messages>(() => {
-    const bundled = DICTS[locale.code] ?? en;
-    return applyRuntimeMessages(bundled, runtime.messages(locale.code));
-  });
+  return computed(() => translationsFor(locale.code, runtime.messages(locale.code)));
 }
 
 // Non-reactive accessor for store actions / callbacks (pinia must be active).
-export function getT(): Messages {
+export function getT() {
   const locale = useLocaleStore();
   const runtime = useI18nRuntime();
-  return applyRuntimeMessages(DICTS[locale.code] ?? en, runtime.messages(locale.code));
+  return translationsFor(locale.code, runtime.messages(locale.code));
 }
 
 // True when the active locale has a real translation (for "in progress" badges).

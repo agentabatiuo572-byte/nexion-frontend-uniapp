@@ -245,6 +245,56 @@ export function demoSimulatedReceiptDetail(state,task,receipt) {
   return {...receipt,receiptHash};
 }
 
+// B264 preview directory in contract order, using AllPay payout codes.
+const withdrawalBanks = [
+  {code:"VCB",name:"Vietcombank"},
+  {code:"CTG",name:"VietinBank"},
+  {code:"BIDV",name:"BIDV"},
+  {code:"AGR",name:"Agribank"},
+  {code:"TCB",name:"Techcombank"},
+  {code:"MB",name:"MB Bank"},
+  {code:"ACB",name:"ACB"},
+  {code:"VPB",name:"VPBank"},
+  {code:"STB",name:"Sacombank"},
+  {code:"TPB",name:"TPBank"},
+  {code:"HDB",name:"HDBank"},
+  {code:"VIB",name:"VIB"},
+  {code:"SHB",name:"SHB"},
+  {code:"MSB",name:"MSB"},
+  {code:"SEAB",name:"SeABank"},
+  {code:"OCB",name:"OCB"},
+  {code:"EIB",name:"Eximbank"},
+  {code:"LVB",name:"LPBank"},
+  {code:"NAB",name:"Nam A Bank"},
+  {code:"BAB",name:"Bac A Bank"},
+  {code:"ABB",name:"ABBANK"},
+  {code:"VCAPB",name:"BVBank"},
+  {code:"NCB",name:"NCB"},
+  {code:"KLB",name:"KienlongBank"},
+  {code:"VAB",name:"VietABank"},
+  {code:"VIETB",name:"Vietbank"},
+  {code:"PGB",name:"PGBank"},
+  {code:"SGB",name:"Saigonbank"},
+  {code:"SCB",name:"SCB"},
+  {code:"BVB",name:"BaoViet Bank"},
+  {code:"GPB",name:"GPBank"},
+  {code:"OJB",name:"OceanBank"},
+  {code:"DAB",name:"DongA Bank"},
+  {code:"YOLO",name:"VPDirect"},
+  {code:"SHBVN",name:"Shinhan Bank"},
+  {code:"WOO",name:"Woori Bank"},
+  {code:"UOB",name:"UOB"},
+  {code:"HLB",name:"Hong Leong Bank"},
+  {code:"CIMB",name:"CIMB"},
+  {code:"PBVN",name:"Public Bank"},
+  {code:"IVB",name:"Indovina Bank"},
+  {code:"VRB",name:"VRB"},
+];
+
+export function demoUserSelectedBank(scene) {
+  return typeof scene === 'string' && scene.startsWith('user-selected-');
+}
+
 export function secondaryDemo(url,state,request,walletBills){
   const p=url.pathname,now=Date.now(),iso=new Date(now).toISOString(),empty=state.dataState==='empty',facts=demoWithdrawalFacts(state,now);
   const page=Number(url.searchParams.get('page')||1),pageSize=Number(url.searchParams.get('pageSize')||20);
@@ -265,7 +315,22 @@ export function secondaryDemo(url,state,request,walletBills){
   }
   if(p==='/api/withdrawals/bank/config'){
     const closed=state.bankAvailabilityState==='channel-closed', legacy=state.bankAvailabilityState==='legacy-unknown';
-    return {enabled:!closed&&!legacy,...(closed&&{reason:'BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE'}),banks:[],bankCodeRequired:false,bindingOtpRequired:!empty,bankSelection:'ACCOUNT_ROUTED',bankRoutingVerified:true,payType:'BANKQR',unresolvedIntent:null,beneficiary:empty?null:{bankCode:'',bankName:'ACCOUNT_ROUTED',maskedAccount:'••••4242',effectiveAt:iso,nextChangeAt:iso,beneficiaryNo:'DEMO-BANK-1',canWithdraw:true,bankRoutingVerified:true},policy:{version:1,minAmountUsd:3,maxAmountUsd:100000,feeRatePct:1,feeMinUsd:1,feeMaxUsd:25},capacity:state.bankLimitsState==='missing'?undefined:{maxWithdrawableUsdt:facts.maxWithdrawableUsdt,dailyRemainingCount:facts.dailyRemainingCount,dailyLimitCount:facts.dailyLimitCount,dailyCountResetAt:new Date(facts.dailyCountResetAt).toISOString(),withdrawalEnabled:!legacy}};
+    const userSelected=demoUserSelectedBank(state.bankAvailabilityState);
+    let beneficiary=empty?null:{bankCode:'',bankName:'ACCOUNT_ROUTED',maskedAccount:'••••4242',effectiveAt:iso,nextChangeAt:iso,beneficiaryNo:'DEMO-BANK-1',canWithdraw:true,bankRoutingVerified:true};
+    if(userSelected){
+      const selected=state.bankAvailabilityState==='user-selected-bound'?withdrawalBanks[0]:null;
+      const boundAt=new Date(state.previewFactsAt??now).toISOString();
+      beneficiary=state.bankAvailabilityState==='user-selected-unbound'?null:{
+        bankCode:selected?.code??'',bankName:selected?.name??null,bankRequired:!selected,
+        maskedAccount:'••••4242',effectiveAt:boundAt,nextChangeAt:boundAt,beneficiaryNo:'DEMO-BANK-1',
+        canWithdraw:!!selected,bankRoutingVerified:true,
+      };
+    }
+    return {enabled:!closed&&!legacy,...(closed&&{reason:'BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE'}),
+      banks:userSelected?withdrawalBanks:[],bankCodeRequired:userSelected,bindingOtpRequired:!!beneficiary,
+      bankSelection:userSelected?'USER_SELECTED':'ACCOUNT_ROUTED',bankRoutingVerified:true,payType:'BANKQR',
+      unresolvedIntent:null,beneficiary,policy:{version:1,minAmountUsd:3,maxAmountUsd:100000,feeRatePct:1,feeMinUsd:1,feeMaxUsd:25},
+      capacity:state.bankLimitsState==='missing'?undefined:{maxWithdrawableUsdt:facts.maxWithdrawableUsdt,dailyRemainingCount:facts.dailyRemainingCount,dailyLimitCount:facts.dailyLimitCount,dailyCountResetAt:new Date(facts.dailyCountResetAt).toISOString(),withdrawalEnabled:!legacy}};
   }
   if(p==='/api/payment-methods')return {serverCanonical:true,cards:empty?[]:[{tokenId:'9001',version:1,brand:'visa',last4:'4242',expiry:'12/30',holder:'ALEX DEMO',status:'BOUND',isDefault:true,boundAt:iso,source:'mock',sandbox:true,providerCanonical:false}]};
   if(p.startsWith('/api/goals')){
