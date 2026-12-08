@@ -38,6 +38,7 @@ export interface ReferralRewardSnapshot {
 }
 
 const PRODUCTION_FACTS = ["nx_referral_reward_settlement", "nx_wallet_ledger", "nx_earnings_release_entry", "nx_user_wallet"];
+const ROBOT_FACTS = ["nx_robot_account", "nx_robot_referral_reward", "nx_robot_wallet", "nx_robot_wallet_entry"];
 
 function invalid(message = "REFERRAL_REWARD_RESPONSE_INVALID"): never {
   throw new ApiError({ kind: "protocol", message });
@@ -119,7 +120,11 @@ export function parseReferralRewardSnapshot(value: unknown, mode: ApiEnvironment
       || facts.some((fact) => !fact)
       || !matchesRuntimeProvenance(row, mode)
       || !rawRecentRewards || (!rewardEnabled && inviterRewardNex !== 0)) return invalid();
-  if (!PRODUCTION_FACTS.every((fact) => facts.includes(fact))) return invalid();
+  const humanFactsMatch = facts.length === PRODUCTION_FACTS.length
+    && PRODUCTION_FACTS.every((fact) => facts.includes(fact));
+  const robotFactsMatch = Array.isArray(factValues) && factValues.length === ROBOT_FACTS.length
+    && ROBOT_FACTS.every((fact) => factValues.includes(fact));
+  if (!humanFactsMatch && !robotFactsMatch) return invalid();
   const recentRewards = rawRecentRewards.map((item) => {
     const entry = record(item);
     const settlementNo = text(entry?.settlementNo);
