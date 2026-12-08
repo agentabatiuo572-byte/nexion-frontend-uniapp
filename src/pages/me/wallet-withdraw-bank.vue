@@ -922,13 +922,14 @@ function canReadVisibleBankPage(): boolean {
 }
 
 // Bank capacity projects both an explicit J1 closure and an unknown switch to false.
-watch([canReadVisibleBankPage, showingAccountStep, config], async ([active, showing, loaded]) => {
-  if (!active || !showing || j1Closed.value || !loaded?.enabled || !loaded.policy
+// Classified while an original quote is still shown, so returning to the account step already knows.
+watch([canReadVisibleBankPage, () => !!order.value, config], async ([active, hasOrder, loaded]) => {
+  if (!active || hasOrder || j1Closed.value || !loaded?.enabled || !loaded.policy
     || loaded.capacity?.withdrawalEnabled !== false || Date.now() < (withdrawalApi.policyRetryNotBefore?.() ?? 0)) return;
   const current = scope(revision);
   const policy = await withdrawalApi.policy().catch(() => null);
   if (policy?.j1State === "DISABLED" && current() && canReadVisibleBankPage()
-    && showingAccountStep.value && config.value === loaded) j1Closed.value = true;
+    && !order.value && config.value === loaded) j1Closed.value = true;
 });
 
 function canPollOrder(): boolean {
