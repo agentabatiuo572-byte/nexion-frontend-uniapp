@@ -181,10 +181,15 @@ function cancelScrollRaf() {
 }
 
 function scrollSelectedIntoCenter() {
-  if (typeof document === "undefined" || !props.open || searching.value || !props.modelValue) return;
+  if (typeof document === "undefined" || !props.open || searching.value) return;
   const scroller = document.querySelector<HTMLElement>('[data-testid="bank-picker-list"]');
-  const row = scroller?.querySelector<HTMLElement>('[data-testid="bank-picker-all"] .bp-row--selected');
-  if (!scroller || !row || scroller.clientHeight <= 0) return;
+  if (!scroller || scroller.clientHeight <= 0) return;
+  if (!props.modelValue || scroller.querySelector('[data-testid="bank-picker-popular"] .bp-pop--selected')) {
+    scroller.scrollTop = 0;
+    return;
+  }
+  const row = scroller.querySelector<HTMLElement>('[data-testid="bank-picker-all"] .bp-row--selected');
+  if (!row) return;
   const scrollerRect = scroller.getBoundingClientRect();
   const rowRect = row.getBoundingClientRect();
   const target = scroller.scrollTop + (rowRect.top - scrollerRect.top) - (scroller.clientHeight - rowRect.height) / 2;

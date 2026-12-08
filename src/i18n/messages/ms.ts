@@ -385,7 +385,7 @@ export const ms: Messages = {
     bankNeeded: "Perlu pilih bank",
     completeHint: "Pilih bank akaun ini sebelum membuat pengeluaran.",
     orderCompleteHint: "Pengeluaran ini memerlukan bank sebelum dapat dibayar. Pilih bank akaun ini.",
-    quoteMissingBank: "Sebut harga ini tiada bank. Batalkannya, pilih bank, kemudian minta sebut harga baharu.",
+    quoteMissingBank: "Sebut harga ini tiada bank dan perlu sebut harga baharu.",
     chooseBank: "Pilih bank",
     save: "Simpan",
     saved: "Bank disimpan",

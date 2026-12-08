@@ -385,7 +385,7 @@ export const id: Messages = {
     bankNeeded: "Perlu pilih bank",
     completeHint: "Pilih bank rekening ini sebelum menarik dana.",
     orderCompleteHint: "Penarikan ini memerlukan bank sebelum dapat dibayarkan. Pilih bank rekening ini.",
-    quoteMissingBank: "Penawaran ini belum memiliki bank. Batalkan, pilih bank, lalu minta penawaran baru.",
+    quoteMissingBank: "Penawaran ini belum memiliki bank, perlu minta penawaran baru.",
     chooseBank: "Pilih bank",
     save: "Simpan",
     saved: "Bank tersimpan",

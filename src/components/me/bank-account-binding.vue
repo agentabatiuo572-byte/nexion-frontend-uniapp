@@ -622,8 +622,7 @@ export default bankHolderInputView;
 .review-row:not(.review-row--code) > text:last-child { flex: 1 1 0; min-width: auto; max-width: 100%; text-align: right; }
 /* The new account is checked digit by digit: its own full line under the label, wrapping evenly (03 §3.6.1). */
 .review-row--code { flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; padding-block: 12px; }
-.review-row:has(+ .review-row--old) { border-bottom: 0; }
-.review-row--old { border-top: 1px dashed var(--v5-border-strong); background: var(--v5-surface-2); }
+.review-row--old { background: var(--v5-surface-2); }
 .review-code { color: var(--v5-ink); font-size: var(--ui-type-body); line-height: var(--ui-type-body-lh); font-weight: 500; letter-spacing: .03em; }
 .strong { color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); text-align: right; }
 .muted { color: var(--v5-ink-3); }
