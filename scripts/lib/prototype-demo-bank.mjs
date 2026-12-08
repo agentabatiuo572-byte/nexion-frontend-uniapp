@@ -51,6 +51,10 @@ export function seedBankSelectionScene(state, now) {
   demo.holder = 'Nguyễn Văn Đức';
   if (state.bankAvailabilityState === 'user-selected-old-quote') {
     saveQuote(demo, config, 10, now);
+  } else if (state.bankAvailabilityState === 'user-selected-old-order') {
+    const row = saveQuote(demo, config, 10, now);
+    const withdrawalNo = 'WD-' + randomBytes(16).toString('hex').toUpperCase();
+    reserveBankOrder(state, demo, row, config.beneficiary.beneficiaryNo, withdrawalNo, now);
   }
 }
 

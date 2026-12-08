@@ -1,4 +1,4 @@
-import { reactive, watch } from "vue";
+import { reactive } from "vue";
 import type { BankConfig, BankBeneficiary, createBankWithdrawalApi } from "@/api/bank-withdrawal-api";
 import { ApiError, isAmbiguousOutcome, isApiRefusal } from "@/api/errors";
 import { geoPolicyErrorKind, type GeoPolicyErrorKind } from "@/api/geo-policy-error";
@@ -68,11 +68,6 @@ export function createBankBindingForm(api: BindingApi, options: {
     account: "", holder: "", bankCode: "", busy: false, reading: false, hasReceipt: false,
     phase: "details" as Phase, error: "", code: "", challengeNo: "", otpExpiresAt: 0, resendAt: 0,
   });
-  // The existing input is bound directly to the draft. Normalize before validation or review can read it.
-  watch(() => state.holder, holder => {
-    const normalized = normalizeBankHolderDraft(holder);
-    if (holder !== normalized) state.holder = normalized;
-  }, { flush: "sync" });
   let revision = 0;
   let pending: { body: BindBody; key: string } | null = null;
   let bindingReceipt: BankBeneficiary | null = null;
@@ -92,6 +87,10 @@ export function createBankBindingForm(api: BindingApi, options: {
     && validBankRecipient(state, state.config);
   const canSendOtp = () => canStartBinding() && !!state.config?.beneficiary && state.resendAt <= Date.now();
   const canRetry = () => state.phase === "uncertain" && !state.hasReceipt && pending !== null && canUseConfig();
+  function setHolder(value: string) {
+    state.holder = normalizeBankHolderDraft(value);
+    return state.holder;
+  }
   function selectBank(code: string) {
     if (state.phase !== "details" || state.busy || !userSelectedBankAvailable(state.config)
       || !state.config?.banks.some(bank => bank.code === code)) return;
@@ -269,6 +268,6 @@ export function createBankBindingForm(api: BindingApi, options: {
   }
   return {
     state, load, stopReading, reset, configRetryNotBefore: api.configRetryNotBefore,
-    canStartBinding, canContinue, canRetry, selectBank, canSendOtp, sendOtp, submit,
+    canStartBinding, canContinue, canRetry, setHolder, selectBank, canSendOtp, sendOtp, submit,
   };
 }

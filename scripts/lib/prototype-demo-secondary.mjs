@@ -133,6 +133,8 @@ export function updateDemoBankWithdrawals(state, now) {
   for (const row of Object.values(state.bankDemo?.orders ?? {})) {
     if (row.settlementEvidence) continue;
     const ready = row.providerState === 'READY';
+    if (ready && demoUserSelectedBank(state.bankAvailabilityState) && !row.bank.bankCode
+      && (state.bankDemo.beneficiary?.beneficiaryNo !== row.beneficiaryNo || !state.bankDemo.beneficiary?.bankCode)) continue;
     if (state.bankState === 'review') {
       if (ready) row.withdrawal.status = 'REVIEW_PENDING';
       continue;
