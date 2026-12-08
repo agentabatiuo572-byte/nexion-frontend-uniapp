@@ -1327,6 +1327,8 @@ async function abandon() {
       formStep.value = bankSelectionRequired.value ? "account" : "amount";
       config.value = null;
       const owner = app.accountKey, epoch = app.accountBindingEpoch;
+      // The abandon is settled; the follow-up config read must not hold the way back (03 §3.5.2).
+      configReadInFlight.value = true;
       const loaded = await api.config(); if (current()) {
         applyBankConfig(loaded, owner, epoch);
         selectConfiguredIntent(loaded);
