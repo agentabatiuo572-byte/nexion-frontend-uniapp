@@ -1334,12 +1334,12 @@ async function abandon() {
     const switched = applyRecovery(recovered, no);
     if (!switched && (recovered.state === "ABANDONED" || recovered.state === "EXPIRED")) {
       formStep.value = bankSelectionRequired.value ? "account" : "amount";
-      // Keep the account visible while requiring fresh config before the next withdrawal action.
-      configRefreshFailed.value = true;
       readBack = true;
     }
   });
-  if (readBack) await loadConfig(false);
+  // Keep the account visible and re-read through the config recovery path; a read held by Retry-After is retried by it later.
+  if (readBack && Date.now() < bankPageRetryNotBefore()) configRefreshFailed.value = true;
+  else if (readBack) await loadConfig(false);
 }
 async function abandonAndChooseBank() {
   if (!quote.value || !quoteBankSelectionBlocked.value || busy.value || uncertain.value) return;
