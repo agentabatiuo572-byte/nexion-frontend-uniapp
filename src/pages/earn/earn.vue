@@ -281,7 +281,7 @@ const jobsCount = computed(() => {
 });
 
 // Latest settlement = the first row of the ledger below (same source); the tile opens the same "View all" page.
-const { rows: ledgerRows, statusText: ledgerStatusText, overviewUnavailable } = useEarningsLedger();
+const { rows: ledgerRows, statusText: ledgerStatusText } = useEarningsLedger();
 const latest = computed(() => {
   if (app.homeTruth) return ledgerRows.value[0] ?? null;
   const row = readTabSnapshot("home")?.latest;
@@ -289,8 +289,10 @@ const latest = computed(() => {
 });
 const latestLabel = computed(() => latest.value
   ? `${t.value.earn.latestSettlement} ${visibility.mask(latest.value.amt)}, ${latest.value.model} · ${latest.value.who}, ${t.value.home.earningsLedgerViewAll}`
-  : `${t.value.earn.latestSettlement}, ${t.value.home.earningsLedgerViewAll}`);
-function goLedger() { if (!overviewUnavailable.value) navTo("/pages/me/wallet-bills"); }
+  : remoteApiEnabled && app.homeTruthStatus === "error"
+    ? `${t.value.earn.latestSettlement} ${ledgerStatusText.value}, ${t.value.home.earningsLedgerViewAll}`
+    : `${t.value.earn.latestSettlement}, ${t.value.home.earningsLedgerViewAll}`);
+function goLedger() { navTo("/pages/me/wallet-bills"); }
 
 const rangeOptions = computed(() => RANGES.map(value => ({ value, label: rangeLabel(value) })));
 </script>
