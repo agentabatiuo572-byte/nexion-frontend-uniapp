@@ -64,6 +64,7 @@ export const en = {
     save: "Save",
     saved: "Bank saved",
     saveError: "Bank not saved. Try again or contact support.",
+    saveUncertain: "Not confirmed yet. Please try again.",
     confirming: "Confirming. Don't submit again.",
   },
   bankBinding: {
@@ -6093,4 +6094,4 @@ publicCopy: {
   },
 };
 
-export type Messages = Omit<typeof en, "bankSelection"> & Partial<Pick<typeof en, "bankSelection">>;
+export type Messages = typeof en;

@@ -21,6 +21,7 @@
              Every USDT row names its unit in the label once, as the quote ticket does (03 §3.6.1). -->
         <view class="amount-card amount-card--result"><text class="muted">{{ c.receiveLabel }}</text><text class="money">{{ formatAmount(order.bank.amountVnd, 'VND') }}<text class="money__unit">{{ '\u00A0₫' }}</text></text></view>
         <view class="details">
+          <view v-if="orderBankName" class="row" data-testid="bank-order-bank"><text>{{ bankCopy.bankLabel }}</text><text class="row__bank">{{ orderBankName }}</text></view>
           <view class="row"><text>{{ useTranslations.bankBinding.accountRoutedLabel }}</text><text class="row__account">{{ dots(order.bank.maskedAccount) }}</text></view>
           <view class="row row--code"><text>{{ c.orderNumber }}</text><NxCodeValue :value="order.withdrawalNo" :label="c.orderNumber" fill /></view>
           <view class="row"><text>{{ c.totalDebitUsdt }}</text><text>{{ usdt2(order.bank.amountUsdt) }}</text></view>
@@ -60,12 +61,12 @@
         <!-- D01: the first submit was refused because the bank channel is closed. The quote stays readable; the reason sits above
              it in the warning colour with an icon (approved 09 warning block), once, not again in the tray. -->
         <view v-if="channelRefused" class="warn" role="status" data-testid="bank-channel-refused"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg><text>{{ c.bankClosedNote }}</text></view>
-        <!-- P-45 account step: the bound account as a physical bank card, then the binding rule. -->
+        <!-- P-45 account step: the bound account as a physical bank card, then the binding rule or bank completion. -->
         <template v-if="!quote && formStep === 'account'">
-          <view class="bcard" :aria-label="`${c.recipientTitle} ${recipient?.maskedAccount ?? '—'}`">
+          <view class="bcard" :aria-label="`${c.recipientTitle} ${beneficiaryBankName ? `${beneficiaryBankName} ` : ''}${recipient?.maskedAccount ?? '—'}`">
             <view class="bcard__top">
               <view class="bcard__bk" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V10M19 21V10M9 21v-7M15 21v-7M12 3 3 8h18z" /></svg></view>
-              <text class="bcard__nm">{{ c.recipientSubtitle }}</text>
+              <text class="bcard__nm" :class="{ 'bcard__nm--bank': !!beneficiaryBankName }" data-testid="bank-card-name">{{ beneficiaryBankName || c.recipientSubtitle }}</text>
               <NxTag class="bcard__tag" :tone="cardTag.tone" :label="cardTag.label" data-testid="bank-account-status" role="status" />
             </view>
             <view class="bcard__bot">
@@ -77,7 +78,13 @@
         <!-- Amount / quote steps: the account as a compact row. -->
         <view v-else-if="recipient" class="acct">
           <view class="acct__ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V10M19 21V10M9 21v-7M15 21v-7M12 3 3 8h18z" /></svg></view>
-          <view class="acct__grow"><text class="k">{{ c.recipientTitle }}</text><text class="acct__no">{{ dots(recipient.maskedAccount) }}</text></view>
+          <view class="acct__grow">
+            <text class="k">{{ c.recipientTitle }}</text>
+            <view class="acct__val">
+              <text v-if="recipientBankName" class="acct__bank" data-testid="bank-recipient-name">{{ recipientBankName }}</text>
+              <text class="acct__no">{{ dots(recipient.maskedAccount) }}</text>
+            </view>
+          </view>
           <!-- Changing the account is offered before a quote exists; a live quote is left with "重新填写金额" first. -->
           <view v-if="!quote" class="acct__change nx-frosted-button" role="button" tabindex="0" :aria-disabled="navigationLocked" :aria-label="c.changeAccount" @click="goBack" @keydown.enter.prevent="goBack" @keydown.space.prevent="goBack"><text>{{ c.change }}</text></view>
         </view>
@@ -109,6 +116,7 @@
               </view>
             </view>
             <view class="ticket__rows">
+              <view v-if="quoteBankName" class="qrow" data-testid="bank-quote-bank"><text class="k">{{ bankCopy.bankLabel }}</text><text class="qrow__v qrow__v--bank">{{ quoteBankName }}</text></view>
               <view class="qrow"><text class="k">{{ c.fee }}</text><text class="qrow__v">{{ usdt2(quote.feeUsdt) }}</text></view>
               <view class="qrow"><text class="k">{{ c.net }}</text><text class="qrow__v">{{ usdt2(quote.netUsdt) }}</text></view>
               <view class="qrow"><text class="k">{{ c.rate }}</text><text class="qrow__v">{{ formatHowNumber(quote.rateVnd, dateLocale()) }}</text></view>
@@ -124,13 +132,41 @@
                only 放弃报价 stays, the shared reverse action that runs the existing abandon. -->
           <text v-if="!channelRefused" class="hint pad" data-testid="bank-daily">{{ format(c.dailyLabel, { remaining: displayConfig?.capacity?.dailyRemainingCount ?? "—", total: displayConfig?.capacity?.dailyLimitCount ?? "—" }) }}</text>
           <!-- The shared confirmation tick (03 §3.3 勾选框); toggleConsent keeps the busy and expired guards, submit checks again. -->
-          <NxCheckbox v-if="!quoteExpired && !channelRefused" class="consent" data-testid="bank-consent" :model-value="accepted" :label="c.consent" :locked="busy || !!currentQuoteAdmissionRefusal" @update:model-value="toggleConsent" />
-          <text v-if="!channelRefused" class="hint pad">{{ c.confirmNotice }}</text>
-          <NxButton class="page-text-action nx-reverse-action" variant="text" size="small" :label="channelRefused ? c.abandonQuote : c.backToAmount" data-testid="bank-abandon" :disabled="busy" @click="abandon" />
+          <NxCheckbox v-if="!quoteExpired && !channelRefused && !quoteBankSelectionBlocked" class="consent" data-testid="bank-consent" :model-value="accepted" :label="c.consent" :locked="busy || !!currentQuoteAdmissionRefusal" @update:model-value="toggleConsent" />
+          <text v-if="!channelRefused && !quoteBankSelectionBlocked" class="hint pad">{{ c.confirmNotice }}</text>
+          <NxButton class="page-text-action nx-reverse-action" variant="text" size="small" :label="channelRefused || quoteBankSelectionBlocked ? c.abandonQuote : c.backToAmount" data-testid="bank-abandon" :disabled="busy" @click="abandon" />
         </template>
 
         <template v-else-if="displayConfig && formStep === 'account'">
-          <view class="note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-9h.01" /></svg><text>{{ displayConfig.beneficiary ? c.bindingNotice : c.unboundNotice }}</text></view>
+          <template v-if="showBankCompletion">
+            <view
+              v-if="chosenBankName"
+              class="complete-bank"
+              :class="{ 'complete-bank--locked': !canSelectBank }"
+              role="button"
+              :tabindex="canSelectBank ? 0 : -1"
+              aria-haspopup="dialog"
+              :aria-expanded="pickerOpen"
+              :aria-disabled="!canSelectBank"
+              :aria-label="`${bankCopy.bankLabel} · ${chosenBankName}`"
+              data-testid="bank-complete-selected"
+              @click="openBankPicker('selected')"
+              @keydown.enter.prevent="openBankPicker('selected')"
+              @keydown.space.prevent="openBankPicker('selected')"
+            >
+              <view class="complete-bank__badge" aria-hidden="true"><text class="complete-bank__mono">{{ chosenBankName.charAt(0).toUpperCase() }}</text></view>
+              <view class="complete-bank__copy">
+                <text class="k">{{ bankCopy.bankLabel }}</text>
+                <text class="complete-bank__name">{{ chosenBankName }}</text>
+              </view>
+              <NxIcon v-if="canSelectBank" class="complete-bank__chev" name="chevron-right" :size="18" />
+            </view>
+            <view v-if="bankSavePhase !== 'confirming'" class="warn complete-hint" role="status" :data-testid="bankSavePhase === 'uncertain' ? 'bank-complete-uncertain' : 'bank-complete-hint'">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v4M12 16h.01" /></svg>
+              <text>{{ bankSavePhase === 'uncertain' ? bankCopy.saveUncertain : bankCopy.completeHint }}</text>
+            </view>
+          </template>
+          <view v-else class="note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-9h.01" /></svg><text>{{ displayConfig.beneficiary ? c.bindingNotice : c.unboundNotice }}</text></view>
         </template>
 
         <template v-else-if="displayConfig">
@@ -162,7 +198,7 @@
         </template>
         <NxButton v-if="error" class="page-text-action" variant="text" size="small" :label="c.reload" data-testid="bank-refresh" :disabled="busy" @click="load" />
         <!-- The account step bar holds two buttons that stack in long languages; leave room for both. -->
-        <view class="bar-space" :class="{ 'bar-space--result': !quote && formStep === 'account' && !!displayConfig?.beneficiary, 'bar-space--result-note': !quote && formStep === 'account' && !!continueReason, 'bar-space--note': quote ? !!submitNote && !channelRefused : formStep === 'amount' && !!quoteReason }" />
+        <view class="bar-space" :class="{ 'bar-space--result': !quote && formStep === 'account' && !!displayConfig?.beneficiary, 'bar-space--result-note': !quote && formStep === 'account' && (showBankCompletion ? !!completeTrayNote : !!continueReason), 'bar-space--note': quote ? !!submitNote && !channelRefused : formStep === 'amount' && !!quoteReason }" />
       </template>
       <!-- First config or ?order= receipt read with nothing to show (03 §3.4, §3.5.2): when it fails, the page's one centred
            result and its one 重新加载; while it runs, the still placeholder below. An ?order= number that is not a withdrawal
@@ -210,11 +246,49 @@
           <NxButton v-if="!quoteExpired" variant="primary" :label="c.confirm" data-testid="bank-submit" :disabled="busy || !canSubmit" @click="confirmSubmit" />
         </template>
         <template v-else-if="displayConfig && formStep === 'account'">
-          <!-- Grey 「继续提现」: its reason above both buttons (03 §3.1 bottom bar), as on the amount step. -->
-          <text v-if="continueReason" class="nx-tray-note" role="status" data-testid="bank-continue-reason">{{ continueReason }}</text>
-          <!-- Unbound: 添加收款账户 is the page's one action, so it is the primary (04 §4.0 floating button). -->
-          <NxButton :variant="displayConfig.beneficiary ? 'secondary' : 'primary'" :label="displayConfig.beneficiary ? c.changeAccount : c.addAccount" :disabled="navigationLocked" @click="manageBank" />
-          <NxButton v-if="displayConfig.beneficiary" variant="primary" :label="c.continueWithdrawal" data-testid="bank-continue" :disabled="busy || !canContinue" @click="continueWithdrawal" />
+          <template v-if="showBankCompletion">
+            <view v-if="bankSavePhase === 'confirming'" class="nx-tray-status" role="status" data-testid="bank-complete-confirming">
+              <view class="tray-spin" aria-hidden="true" />
+              <text>{{ bankCopy.confirming }}</text>
+            </view>
+            <template v-else>
+              <text v-if="completeTrayNote" class="nx-tray-note" role="status" data-testid="bank-complete-reason">{{ completeTrayNote }}</text>
+              <NxButton v-if="bankSavePhase !== 'uncertain'" variant="secondary" :label="c.changeAccount" :disabled="navigationLocked || !!bankCompletion" @click="manageBank" />
+              <NxButton
+                v-if="bankSavePhase === 'uncertain'"
+                variant="primary"
+                :label="useTranslations.ui.retry"
+                :busy="busy"
+                :disabled="!canSaveBankSelection"
+                data-testid="bank-complete-save"
+                @click="saveBankSelection"
+              />
+              <NxButton
+                v-else-if="chosenBankName"
+                variant="primary"
+                :label="bankCopy.save"
+                :busy="bankSavePhase === 'saving' || busy"
+                :disabled="!canSaveBankSelection"
+                data-testid="bank-complete-save"
+                @click="saveBankSelection"
+              />
+              <NxButton
+                v-else
+                variant="primary"
+                :label="bankCopy.chooseBank"
+                :disabled="!canSelectBank"
+                data-testid="bank-complete-choose"
+                @click="openBankPicker('choose')"
+              />
+            </template>
+          </template>
+          <template v-else>
+            <!-- Grey 「继续提现」: its reason above both buttons (03 §3.1 bottom bar), as on the amount step. -->
+            <text v-if="continueReason" class="nx-tray-note" role="status" data-testid="bank-continue-reason">{{ continueReason }}</text>
+            <!-- Unbound: 添加收款账户 is the page's one action, so it is the primary (04 §4.0 floating button). -->
+            <NxButton :variant="displayConfig.beneficiary ? 'secondary' : 'primary'" :label="displayConfig.beneficiary ? c.changeAccount : c.addAccount" :disabled="navigationLocked" @click="manageBank" />
+            <NxButton v-if="displayConfig.beneficiary" variant="primary" :label="c.continueWithdrawal" data-testid="bank-continue" :disabled="busy || !canContinue" @click="continueWithdrawal" />
+          </template>
         </template>
         <template v-else>
           <!-- Grey 「获取报价」: its reason above it (03 §3.1 bottom bar); the amount field no longer repeats it. -->
@@ -230,6 +304,7 @@
       @primary="rulesPrimary" @secondary="rulesMode = null" @dismiss="rulesMode = null">
       <template v-if="rulesMode === 'submit' && rulesQuoteDetails">
         <view class="cfm-rows" data-testid="bank-confirm-rows">
+          <view v-if="quoteBankName" class="cfm-row" data-testid="bank-confirm-bank"><text class="cfm-k">{{ bankCopy.bankLabel }}</text><text class="cfm-v cfm-v--text">{{ quoteBankName }}</text></view>
           <view class="cfm-row"><text class="cfm-k">{{ useTranslations.bankBinding.accountRoutedLabel }}</text><text class="cfm-v cfm-v--code">{{ rulesQuoteDetails.account }}</text></view>
           <view class="cfm-row"><text class="cfm-k">{{ c.totalDebit }}</text><text class="cfm-v">{{ rulesQuoteDetails.debit }}<text class="cfm-u">{{ '\u00A0USDT' }}</text></text></view>
           <view class="cfm-row cfm-row--amount"><text class="cfm-k">{{ c.receive }}</text><text class="cfm-v">{{ rulesQuoteDetails.receive }}<text class="cfm-cur">{{ '\u00A0₫' }}</text></text></view>
@@ -238,6 +313,15 @@
       </template>
       <NxRulesList :items="rulesItems" />
     </NxNoticeDialog>
+    <BankPickerSheet
+      :open="pickerOpen"
+      :model-value="selectedBankCode"
+      :popular="banks.popular"
+      :all="banks.all"
+      :search="searchBanks"
+      @select="selectBank"
+      @close="pickerOpen = false"
+    />
   </AppChassis>
 </template>
 
@@ -259,6 +343,8 @@ import NxCheckbox from "@/components/ui/nx-checkbox.vue";
 import EmptyState from "@/components/empty-state.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import NxRulesList from "@/components/ui/nx-rules-list.vue";
+import NxIcon from "@/components/ui/nx-icon.vue";
+import BankPickerSheet from "@/components/me/bank-picker-sheet.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import { useT } from "@/i18n/use-t";
 import { dateLocale } from "@/i18n/format";
@@ -376,6 +462,28 @@ const canReplayBankSelection = computed(() => bankSavePhase.value === "uncertain
   && !!bankCompletion.value && config.value?.beneficiary?.beneficiaryNo === bankCompletion.value.beneficiary.beneficiaryNo);
 const canRetryBankSelection = computed(() => canReplayBankSelection.value && !busy.value);
 const canSaveBankSelection = computed(() => (canSelectBank.value && !!selectedBank.value) || canRetryBankSelection.value);
+const pickerOpen = ref(false);
+const showBankCompletion = computed(() => !quote.value && formStep.value === "account"
+  && !!displayConfig.value?.beneficiary && !bankWithdrawalClosed(displayConfig.value)
+  && (bankSelectionRequired.value || !!bankCompletion.value));
+const chosenBankName = computed(() => selectedBank.value?.name
+  ?? banks.value.all.find(bank => bank.code === bankCompletion.value?.bankCode)?.name ?? null);
+const completeTrayNote = computed(() => {
+  if (!showBankCompletion.value || bankSavePhase.value !== "idle" || canSelectBank.value || busy.value) return "";
+  if (configRefreshFailed.value) return c.value.capacityUnavailable;
+  if (!newWithdrawalAllowed.value && pendingAttempt.value) return c.value.resumeUsdt;
+  return "";
+});
+function openBankPicker(source: "choose" | "selected") {
+  if (!canSelectBank.value) return;
+  if (typeof document !== "undefined") {
+    const id = source === "selected" ? "bank-complete-selected" : "bank-complete-choose";
+    const trigger = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    if (trigger && document.activeElement !== trigger) trigger.focus({ preventScroll: true });
+  }
+  pickerOpen.value = true;
+}
+watch(canSelectBank, allowed => { if (!allowed) pickerOpen.value = false; });
 watch(bankSelectionRequired, required => {
   if (required && !quote.value && !order.value) formStep.value = "account";
 });
@@ -1163,7 +1271,7 @@ function clearScope() {
   pendingQuoteNo.value = refusedQuoteNo.value = capacityRefusalQuoteNo = null; orderReadGeneration++;
   admissionRefusal.value = null; quoteJ1State.value = "UNKNOWN";
   bankRejectedQuoteNo.value = null; bankRequiredByServer.value = false;
-  bankCompletion.value = null; bankSavePhase.value = "idle"; selectedBankCode.value = "";
+  bankCompletion.value = null; bankSavePhase.value = "idle"; selectedBankCode.value = ""; pickerOpen.value = false;
   orderRouteInvalid.value = false;
   revision++; configReadDenial.value = null; configPresentation.value = null; config.value = null; quote.value = null; order.value = null; operationBusy.value = false; silentRead.value = false; readingConfig.value = false; configReadInFlight.value = false; operationError.value = ""; uncertain.value = false;
   amount.value = ""; formStep.value = "account"; accepted.value = false; lastCapacityResetRead = "";
@@ -1201,6 +1309,7 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 .amount-card--result { text-align: center; }
 .amount-card--result > .first-read__bar { margin-inline: auto; }
 .row > .row__account { font-family: var(--font-metric); letter-spacing: .5px; }
+.row > .row__bank { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: break-word; font-weight: 500; color: var(--v5-ink); }
 /* D01 warning block (approved 09): warning ink on its 14% tint (light: 6% on the surface), 16px icon, 13/18. */
 .warn { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--v5-warning) 14%, transparent); color: var(--v5-warning-ink); font: 400 var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); }
 [data-theme="light"] .warn { background: color-mix(in srgb, var(--v5-warning) 6%, var(--v5-surface)); }
@@ -1284,7 +1393,8 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 @keyframes bcard-sweep { to { transform: translateX(110%); } }
 .bcard__top { position: relative; display: flex; align-items: center; gap: 10px; }
 .bcard__bk { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: rgba(255,255,255,.10); box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }
-.bcard__nm { flex: 1; min-width: 0; color: color-mix(in srgb, white 72%, transparent); font: 400 13px/18px var(--font-v5); }
+.bcard__nm { flex: 1; min-width: 0; color: color-mix(in srgb, white 72%, transparent); font: 400 13px/18px var(--font-v5); overflow-wrap: break-word; }
+.bcard__nm--bank { color: color-mix(in srgb, white 94%, transparent); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
 /* The card's NxTag (03 §3.8) in the card-face colours, not the theme's (04.4): available green, otherwise amber; 14% fill,
    24% ring. Size, padding and type stay NxTag's. */
 .bcard .bcard__tag { --bcard-tag: var(--bcard-ok); background: color-mix(in srgb, var(--bcard-tag) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bcard-tag) 24%, transparent); color: var(--bcard-tag); }
@@ -1300,7 +1410,20 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 .acct { display: flex; align-items: center; gap: 12px; min-height: 56px; margin-top: 15px; padding: 8px 14px; box-sizing: border-box; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
 .acct__ico { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; background: var(--v5-success-soft); color: var(--v5-success-ink); }
 .acct__grow { flex: 1; min-width: 0; }
+.acct__val { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--v5-space-2); row-gap: 2px; }
+.acct__bank { color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap: break-word; }
 .acct__no { display: block; color: var(--v5-ink); font: 500 14px/20px var(--font-metric); }
+.complete-bank { display: flex; align-items: center; gap: var(--v5-space-3); min-height: 60px; margin-top: var(--v5-space-3); padding: var(--v5-space-2) 14px; box-sizing: border-box; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); cursor: pointer; transition: opacity 100ms ease; }
+.complete-bank:not(.complete-bank--locked):active { opacity: .75; }
+.complete-bank:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
+.complete-bank--locked { cursor: default; }
+.complete-bank__badge { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--v5-radius-full); background: var(--v5-brand-soft); color: var(--v5-brand); }
+.complete-bank__mono { font: var(--ui-type-segment-weight) var(--ui-type-segment)/1 var(--font-v5); }
+.complete-bank__copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.complete-bank__name { display: block; color: var(--v5-ink); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap: break-word; }
+.complete-bank__chev { flex: none; color: var(--v5-ink-4); }
+.complete-hint { margin: var(--v5-space-3) 0 0; }
+.tray-spin { flex: none; width: 16px; height: 16px; box-sizing: border-box; border-radius: var(--v5-radius-full); border: 2px solid currentColor; border-right-color: transparent; animation: spin 800ms linear infinite; }
 .stage { position: relative; margin-top: 12px; }
 .aura { position: absolute; inset: -8px -6px; pointer-events: none; }
 .aura > view { position: absolute; width: 180px; height: 140px; border-radius: 50%; filter: blur(42px); }
@@ -1339,6 +1462,7 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 /* Fee, net and rate are plain list figures (01.2): the interface face's tabular digits in the list-subtitle role, main ink,
    as the result rows below show the same fee and net. */
 .qrow__v { color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
+.qrow__v--bank { font-weight: 500; text-align: right; overflow-wrap: break-word; }
 .tear { position: relative; height: 0; margin: 0 18px; border-top: 1.5px dashed var(--v5-border-strong); }
 .tear::before, .tear::after { content: ""; position: absolute; top: -11px; width: 20px; height: 20px; border-radius: 50%; background: var(--v5-bg); }
 .tear::before { left: -28px; } .tear::after { right: -28px; }
@@ -1360,6 +1484,7 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 .cfm-k { min-width: 0; overflow-wrap: break-word; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 /* Plain amounts in the list-subtitle role and interface face (01.2), as .qrow__v; the masked account stays a code in mono. */
 .cfm-v { flex: none; white-space: nowrap; color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
+.cfm-v--text { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: break-word; text-align: right; font-weight: 500; }
 .cfm-v--code { font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric); }
 .cfm-row--amount .cfm-v { color: var(--v5-ink); font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); }
 /* 01.2 amount anatomy, as on the ticket: under 30px the unit takes the 辅助数值 role, the currency symbol max(12px, .55em) 500; both secondary ink. */
@@ -1399,5 +1524,5 @@ onUnload(() => { alive = false; visible.value = false; invalidateOriginalQuoteRe
 /* Buttons size to their words so no label wraps; when two labels cannot share one row (long languages at 360), the bar stacks them. */
 .bar { position: absolute; z-index: 36; display: flex; flex-wrap: wrap; }
 .bar > .nx-button { flex: 1 1 0; }
-@media (prefers-reduced-motion: reduce) { .bcard::after { animation: none; opacity: 0; } .cdw__val { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .bcard::after { animation: none; opacity: 0; } .cdw__val { transition: none; } .complete-bank { transition: none; } .tray-spin { animation: none; } }
 </style>

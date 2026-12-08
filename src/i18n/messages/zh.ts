@@ -65,6 +65,7 @@ export const zh: Messages = {
     save: "保存",
     saved: "已保存开户银行",
     saveError: "银行未保存，请重试或联系客服。",
+    saveUncertain: "保存结果还没确认，请再试一次。",
     confirming: "正在确认，请勿重复提交。",
   },
   bankBinding: {

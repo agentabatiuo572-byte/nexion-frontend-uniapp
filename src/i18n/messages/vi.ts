@@ -65,6 +65,7 @@ export const vi: Messages = {
     save: "Lưu",
     saved: "Đã lưu ngân hàng",
     saveError: "Chưa lưu được ngân hàng. Thử lại hoặc liên hệ hỗ trợ.",
+    saveUncertain: "Chưa xác nhận được. Vui lòng thử lại.",
     confirming: "Đang xác nhận, vui lòng không gửi lại.",
   },
   bankBinding: {
