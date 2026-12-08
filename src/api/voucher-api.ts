@@ -209,7 +209,8 @@ function parseSnapshot(value: unknown, fence?: { environment?: "dev" | "prod"; r
   const row = record(value);
   const source = text(row?.source);
   const serverCanonical = bool(row?.serverCanonical);
-  if (!row || !Array.isArray(row.vouchers) || source !== "nx_growth_voucher + nx_growth_voucher_grant") return invalid();
+  if (!row || !Array.isArray(row.vouchers) || !source
+      || (source !== "nx_growth_voucher + nx_growth_voucher_grant" && row.source !== "ROBOT_LEDGER")) return invalid();
   if (serverCanonical !== true) return invalid("VOUCHER_CANONICAL_INVALID");
   const provenanceRow = record(row.provenance);
   if (!provenanceRow) return invalid("VOUCHER_PROVENANCE_INVALID");

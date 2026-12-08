@@ -215,7 +215,8 @@ export function parseQuestSnapshot(value: unknown, mode: ApiEnvironment = "prod"
   if (!row || !validAuthority(row, mode) || !Array.isArray(row.quests) || multiplier === null
       || dayOneRewardNex === null
       || rhythmMonth === null || !Number.isInteger(rhythmMonth) || !source
-      || !source.includes("nx_mission") || !source.includes("nx_user_mission")
+      || (row.source !== "ROBOT_LEDGER"
+        && (!source.includes("nx_mission") || !source.includes("nx_user_mission")))
       || source.toLowerCase().includes("mock")) {
     return invalid();
   }

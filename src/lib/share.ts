@@ -288,20 +288,23 @@ export async function recordShareEvent(channel: string, surface: ShareSurface): 
     const sourceEnvironment = "PRODUCTION" as const;
     const runId = "";
     const current = () => isCurrentAccountScope(accountScope);
+    let recordedOnly = false;
     return runShareEventFlight({
       send: async () => {
         const eventId = `share-${requireCryptoUuid()}`;
-        await shareEventApi.record({
+        const receipt = await shareEventApi.record({
           eventId,
           channel: channel as ShareEventChannel,
           surface,
           sourceEnvironment,
           runId,
         }, `share-event:${eventId}`);
+        recordedOnly = receipt.status === "RECORDED";
       },
       isCurrent: current,
       refresh: () => useQuest().refreshRemote(),
       onFailure: () => {
+        if (recordedOnly) return;
         const t = useT();
         toast.info(t.value.share.eventFailed);
       },

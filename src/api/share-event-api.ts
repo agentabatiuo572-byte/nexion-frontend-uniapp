@@ -13,16 +13,16 @@ export interface ShareEventRequest {
   runId: string;
 }
 
-export interface ShareEventResult {
+export type ShareEventResult = {
   eventId: string;
-  questCode: string;
-  status: "COMPLETED" | "CLAIMABLE" | "CLAIMED";
   replay: boolean;
   serverCanonical: true;
-  source: string;
   sourceEnvironment: "PRODUCTION" | "SANDBOX";
   runId: string;
-}
+} & (
+  | { source: string; questCode: string; status: "COMPLETED" | "CLAIMABLE" | "CLAIMED" }
+  | { source: "ROBOT_LEDGER"; questCode: null; status: "RECORDED" }
+);
 
 function invalid(message = "SHARE_EVENT_RESPONSE_INVALID"): never {
   throw new ApiError({ kind: "protocol", message });
@@ -36,18 +36,22 @@ function parse(value: unknown, mode: ApiEnvironment, expectedEventId: string): S
   if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
   const row = value as Partial<ShareEventResult>;
   const eventId = text(row.eventId);
-  const questCode = text(row.questCode);
-  const status = text(row.status)?.toUpperCase() as ShareEventResult["status"];
   const source = text(row.source);
   const sourceEnvironment = text(row.sourceEnvironment)?.toUpperCase() as ShareEventResult["sourceEnvironment"];
   const runId = typeof row.runId === "string" ? row.runId : "";
-  if (!eventId || eventId !== expectedEventId || !questCode || !source
+  if (!eventId || eventId !== expectedEventId || !source
       || row.serverCanonical !== true || typeof row.replay !== "boolean"
-      || !["COMPLETED", "CLAIMABLE", "CLAIMED"].includes(status)
       || !["dev", "prod"].includes(mode)
       || sourceEnvironment !== "PRODUCTION" || runId !== "") return invalid();
-  return { eventId, questCode, status, replay: row.replay, serverCanonical: true,
-    source, sourceEnvironment, runId };
+  const receipt = { eventId, replay: row.replay, serverCanonical: true as const, sourceEnvironment, runId };
+  if (row.source === "ROBOT_LEDGER") {
+    if (row.status !== "RECORDED" || row.questCode !== null) return invalid();
+    return { ...receipt, source: row.source, status: row.status, questCode: row.questCode };
+  }
+  const questCode = text(row.questCode);
+  const status = text(row.status)?.toUpperCase();
+  if (!questCode || (status !== "COMPLETED" && status !== "CLAIMABLE" && status !== "CLAIMED")) return invalid();
+  return { ...receipt, source, status, questCode };
 }
 
 function required(value: string, message: string): string {
