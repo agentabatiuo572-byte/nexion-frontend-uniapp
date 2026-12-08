@@ -1325,6 +1325,7 @@ async function submit() {
 }
 async function abandon() {
   if (!quote.value || busy.value || uncertain.value) return;
+  let readBack = false;
   await run(async current => {
     if (!quote.value || uncertain.value) return;
     const no = quote.value!.quoteNo;
@@ -1333,16 +1334,12 @@ async function abandon() {
     const switched = applyRecovery(recovered, no);
     if (!switched && (recovered.state === "ABANDONED" || recovered.state === "EXPIRED")) {
       formStep.value = bankSelectionRequired.value ? "account" : "amount";
-      config.value = null;
-      const owner = app.accountKey, epoch = app.accountBindingEpoch;
-      // The abandon is settled; the follow-up config read must not hold the way back (03 §3.5.2).
-      configReadInFlight.value = true;
-      const loaded = await api.config(); if (current()) {
-        applyBankConfig(loaded, owner, epoch);
-        selectConfiguredIntent(loaded);
-      }
+      // Keep the account visible while requiring fresh config before the next withdrawal action.
+      configRefreshFailed.value = true;
+      readBack = true;
     }
   });
+  if (readBack) await loadConfig(false);
 }
 async function abandonAndChooseBank() {
   if (!quote.value || !quoteBankSelectionBlocked.value || busy.value || uncertain.value) return;
