@@ -201,7 +201,6 @@ export const useConfig = defineStore("config", () => {
 
   function clearRemotePlatformAuthority() {
     if (!remoteApiEnabled) return;
-    presenceHeartbeatSeconds.value = null;
     publicStatsAuthority.value = null;
     config.value = {
       ...config.value,
@@ -225,6 +224,7 @@ export const useConfig = defineStore("config", () => {
     snapshotVersion = null;
     clearTimeout(refreshTimer);
     loading.value = false;
+    presenceHeartbeatSeconds.value = null;
     clearRemotePlatformAuthority();
     config.value.inviteCodeRequired = false;
     inviteCodeRequiredConfigured.value = false;
@@ -350,6 +350,7 @@ export const useConfig = defineStore("config", () => {
         retryAfterAt = failedAt + retryAfterMs;
         retryAt = failedAt + Math.max(CONFIG_RETRY_MS, retryAfterMs);
         transientFailure.value = isTransientReadFailure(error);
+        // A failed refresh leaves the last accepted heartbeat setting in effect.
         clearRemotePlatformAuthority();
         if (!current()) return;
         configStatus.value = "failed";

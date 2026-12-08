@@ -136,7 +136,11 @@ export function getDeviceIdentity(): DeviceIdentity {
   // #ifdef APP-PLUS
   if (missing) {
     try {
-      uni.setStorageSync(FIRST_OPEN_PENDING_KEY, identity.deviceId);
+      // App Plus can swallow storage write errors, so confirm the persisted ID.
+      const persisted = uni.getStorageSync(STORAGE_KEY) as DeviceIdentity | "";
+      if (persisted && typeof persisted === "object" && persisted.deviceId === identity.deviceId) {
+        uni.setStorageSync(FIRST_OPEN_PENDING_KEY, identity.deviceId);
+      }
     } catch {
       // Reporting storage is optional for login and device identity.
     }
