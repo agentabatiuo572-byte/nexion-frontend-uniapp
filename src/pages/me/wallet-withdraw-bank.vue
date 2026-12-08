@@ -16,7 +16,7 @@
       </view>
 
       <template v-if="order">
-        <NxResultHead class="result-head" :tone="resultTone" :icon="outcome === 'held' ? 'shield' : undefined" :title="statusLabel" :description="c.resultNotes[outcome]" title-testid="bank-order-status" :live="!terminal" />
+        <NxResultHead class="result-head" :tone="resultTone" :icon="outcome === 'held' ? 'shield' : undefined" :title="statusLabel" :description="showOrderBankCompletion ? bankCopy.orderCompleteHint : c.resultNotes[outcome]" title-testid="bank-order-status" :live="!terminal" />
         <!-- The bank amount is the receipt's main figure, centred in its card; the account joins the detail rows (01 §1.3 卡内对齐).
              Every USDT row names its unit in the label once, as the quote ticket does (03 §3.6.1). -->
         <view class="amount-card amount-card--result"><text class="muted">{{ c.receiveLabel }}</text><text class="money">{{ formatAmount(order.bank.amountVnd, 'VND') }}<text class="money__unit">{{ '\u00A0₫' }}</text></text></view>
@@ -52,9 +52,9 @@
             </view>
             <NxIcon v-if="canSelectBank" class="complete-bank__chev" name="chevron-right" :size="18" />
           </view>
-          <view v-if="bankSavePhase === 'uncertain' || (!chosenBankName && bankSavePhase === 'idle')" class="warn complete-hint" role="status" :data-testid="bankSavePhase === 'uncertain' ? 'bank-complete-uncertain' : 'bank-complete-hint'">
+          <view v-if="bankSavePhase === 'uncertain'" class="warn complete-hint" role="status" data-testid="bank-complete-uncertain">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v4M12 16h.01" /></svg>
-            <text>{{ bankSavePhase === 'uncertain' ? bankCopy.saveUncertain : bankCopy.orderCompleteHint }}</text>
+            <text>{{ bankCopy.saveUncertain }}</text>
           </view>
         </template>
         <view class="bar-space" :class="showOrderBankCompletion && orderCompleteTrayNote ? 'bar-space--result-note' : 'bar-space--result'" />
@@ -307,7 +307,7 @@
         <NxButton v-if="quote && channelRefused" variant="primary" :label="c.backToMethods" data-testid="bank-back-to-methods" :disabled="navigationLocked" @click="toMethods" />
         <template v-else-if="quote && quoteBankSelectionBlocked">
           <text class="nx-tray-note" role="status" data-testid="bank-submit-reason">{{ bankCopy.quoteMissingBank }}</text>
-          <NxButton variant="primary" :label="c.abandonQuote" data-testid="bank-abandon" :disabled="busy || uncertain" @click="abandon" />
+          <NxButton variant="primary" :label="bankCopy.chooseBank" data-testid="bank-abandon" :disabled="busy || uncertain" @click="abandonAndChooseBank" />
         </template>
         <template v-else-if="quote">
           <text v-if="submitNote" class="nx-tray-note" role="status" data-testid="bank-submit-reason">{{ submitNote }}</text>
@@ -397,7 +397,7 @@
 import { formatHowNumber } from "@/lib/rank-how-content";
 import { formatFinanceAmount as formatAmount } from "@/lib/finance-amount-display";
 import { formatGroupedAmount, formatTruncatedAmount } from "@/lib/amount-display";
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { toast } from "@/store/ui";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { registerPageRecovery } from "@/lib/active-page-refresh";
@@ -1314,6 +1314,13 @@ async function abandon() {
       }
     }
   });
+}
+async function abandonAndChooseBank() {
+  if (!quote.value || !quoteBankSelectionBlocked.value || busy.value || uncertain.value) return;
+  await abandon();
+  if (order.value || quote.value || uncertain.value || error.value || formStep.value !== "account" || !showBankCompletion.value) return;
+  await nextTick();
+  openBankPicker("choose");
 }
 function replaceOrderInH5(orderNo: string | null) {
   // #ifdef H5

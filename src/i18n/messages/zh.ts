@@ -63,7 +63,7 @@ export const zh: Messages = {
     bankNeeded: "待选银行",
     completeHint: "提现前，请选择这个账户的开户银行。",
     orderCompleteHint: "这笔提现需要开户银行才能出款，请选择这个账户的开户银行。",
-    quoteMissingBank: "这笔报价缺少开户银行，放弃后选择银行再重新报价。",
+    quoteMissingBank: "这笔报价缺少开户银行，需要重新报价。",
     chooseBank: "选择银行",
     save: "保存",
     saved: "已保存开户银行",

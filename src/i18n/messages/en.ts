@@ -62,7 +62,7 @@ export const en = {
     bankNeeded: "Bank needed",
     completeHint: "Choose this account's bank before withdrawing.",
     orderCompleteHint: "This withdrawal needs your bank before it can be paid out. Choose your bank.",
-    quoteMissingBank: "This quote has no bank. Discard it, choose a bank, then get a new quote.",
+    quoteMissingBank: "This quote has no bank. A new quote is needed.",
     chooseBank: "Choose bank",
     save: "Save",
     saved: "Bank saved",

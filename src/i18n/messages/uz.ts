@@ -385,7 +385,7 @@ export const uz: Messages = {
     bankNeeded: "Bank kerak",
     completeHint: "Pul yechishdan oldin ushbu hisob bankini tanlang.",
     orderCompleteHint: "Bu pul yechishni toʻlash uchun bank kerak. Ushbu hisob bankini tanlang.",
-    quoteMissingBank: "Bu narxda bank koʻrsatilmagan. Uni bekor qilib, bankni tanlang, soʻng yangi narx oling.",
+    quoteMissingBank: "Bu narxda bank koʻrsatilmagan, yangi narx olish kerak.",
     chooseBank: "Bank tanlash",
     save: "Saqlash",
     saved: "Bank saqlandi",

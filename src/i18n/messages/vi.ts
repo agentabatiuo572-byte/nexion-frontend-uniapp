@@ -63,7 +63,7 @@ export const vi: Messages = {
     bankNeeded: "Cần chọn ngân hàng",
     completeHint: "Chọn ngân hàng của tài khoản này trước khi rút tiền.",
     orderCompleteHint: "Lệnh rút này cần ngân hàng nhận để chi trả. Hãy chọn ngân hàng của tài khoản.",
-    quoteMissingBank: "Báo giá này chưa có ngân hàng. Hủy báo giá, chọn ngân hàng rồi lấy báo giá mới.",
+    quoteMissingBank: "Báo giá này chưa có ngân hàng, cần lấy báo giá mới.",
     chooseBank: "Chọn ngân hàng",
     save: "Lưu",
     saved: "Đã lưu ngân hàng",

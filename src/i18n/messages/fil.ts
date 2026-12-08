@@ -385,7 +385,7 @@ export const fil: Messages = {
     bankNeeded: "Kailangan ng bangko",
     completeHint: "Piliin ang bangko ng account na ito bago mag-withdraw.",
     orderCompleteHint: "Kailangan ng bangko para mabayaran ang withdrawal na ito. Piliin ang bangko ng account na ito.",
-    quoteMissingBank: "Walang bangko ang quote na ito. I-cancel ito, pumili ng bangko, at kumuha ng bagong quote.",
+    quoteMissingBank: "Walang bangko ang quote na ito at kailangan ng bagong quote.",
     chooseBank: "Pumili ng bangko",
     save: "I-save",
     saved: "Na-save ang bangko",
