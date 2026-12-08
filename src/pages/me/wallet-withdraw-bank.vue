@@ -491,7 +491,7 @@ const error = computed(() => quoteReadDenial.value
   ? geoPolicyErrorKind(quoteReadDenial.value) === "unavailable" ? useTranslations.value.topupChrome.regionUnavailable
     : geoPolicyUserMessage(quoteReadDenial.value, useTranslations.value.geoPolicy) ?? useTranslations.value.rewards.readDenied
   : operationError.value);
-const configPresentation = ref<{ owner: string; epoch: number; value: BankConfig; closedByJ1: boolean } | null>(null);
+const configPresentation = ref<{ owner: string; epoch: number; value: BankConfig } | null>(null);
 const displayConfig = computed(() => {
   const snapshot = configPresentation.value;
   if (!snapshot || snapshot.owner !== app.accountKey || snapshot.epoch !== app.accountBindingEpoch) return null;
@@ -509,8 +509,11 @@ function stillPlaceholder(): "receipt" | "account" | null {
 const pendingQuoteNo = ref<string | null>(null);
 const amount = ref("");
 const formStep = ref<"account" | "amount">("account");
-const accountJ1Closed = computed(() => formStep.value === "account" && !quote.value && !order.value
-  && !!displayConfig.value && configPresentation.value?.closedByJ1 === true);
+const j1Closed = ref(false);
+const showingAccountStep = computed(() => formStep.value === "account" && !quote.value && !order.value
+  && !uncertain.value && !pendingAttempt.value && displayConfig.value?.unresolvedIntent === null);
+const accountJ1Closed = computed(() => showingAccountStep.value && j1Closed.value
+  && displayConfig.value?.enabled === true && displayConfig.value.capacity?.withdrawalEnabled === false);
 const bankSelectionRequired = computed(() => bankRequiredByServer.value || bankSelectionNeeded(config.value));
 const orderCanCompleteBank = computed(() => {
   const receipt = order.value;
@@ -801,8 +804,8 @@ function openUsdt() {
   invalidateOriginalQuoteRead();
   navTo("/pages/me/wallet-withdraw");
 }
-function scope() {
-  const id = ++revision, owner = app.accountKey, epoch = app.accountBindingEpoch;
+function scope(id: number) {
+  const owner = app.accountKey, epoch = app.accountBindingEpoch;
   const { environment, baseUrl } = apiRuntimeConfig;
   return () => alive && revision === id && app.accountKey === owner && app.accountBindingEpoch === epoch
     && apiRuntimeConfig.environment === environment && apiRuntimeConfig.baseUrl === baseUrl;
@@ -821,7 +824,7 @@ async function run(action: (current: () => boolean) => Promise<void>, quietRead 
   await orderRead?.catch(() => {}); // Continue the explicit action even when the read failed.
   if (!canReadVisibleBankPage()) return;
   if (busy.value) return;
-  const current = scope(); operationBusy.value = true; silentRead.value = quietRead; operationError.value = "";
+  const current = scope(++revision); operationBusy.value = true; silentRead.value = quietRead; operationError.value = "";
   try { await action(current); } catch (err) {
     if (current()) {
       if (readingConfig.value) throw err;
@@ -835,9 +838,10 @@ function load() {
   if (pendingQuoteNo.value || j1RecoveryQuoteNo()) return retryOriginalQuote(true);
   return loadConfig(false);
 }
-function applyBankConfig(loaded: BankConfig, owner: string, epoch: number, closedByJ1 = false) {
+function applyBankConfig(loaded: BankConfig, owner: string, epoch: number) {
+  if (!loaded.enabled || loaded.capacity?.withdrawalEnabled === true) j1Closed.value = false;
   config.value = loaded;
-  configPresentation.value = { owner, epoch, value: loaded, closedByJ1 };
+  configPresentation.value = { owner, epoch, value: loaded };
   if (userSelectedBankAvailable(loaded)) bankRequiredByServer.value = false;
   const receipt = bankCompletion.value?.receipt, beneficiary = loaded.beneficiary;
   if (receipt && beneficiary
@@ -891,14 +895,9 @@ async function loadConfig(recoverConfig: boolean, keepOriginal = false) {
       throw err;
     }
     if (!current() || (recoverConfig && readingConfig.value && !canReadVisibleBankPage())) return;
-    // Bank capacity projects both an explicit J1 closure and an unknown switch to false.
-    const j1Policy = loaded.enabled && loaded.policy && loaded.capacity?.withdrawalEnabled === false
-      && Date.now() >= (withdrawalApi.policyRetryNotBefore?.() ?? 0)
-      ? await withdrawalApi.policy().catch(() => null) : null;
-    if (!current() || (recoverConfig && readingConfig.value && !canReadVisibleBankPage())) return;
     readingConfig.value = false;
     configReadDenial.value = null;
-    applyBankConfig(loaded, owner, epoch, j1Policy?.j1State === "DISABLED");
+    applyBankConfig(loaded, owner, epoch);
     if (configOnly) return;
     const nextQuoteNo = selectConfiguredIntent(loaded, displayedQuote);
     if (nextQuoteNo) await readOriginalQuote(nextQuoteNo, { recoverDenied: true });
@@ -929,6 +928,16 @@ function selectConfiguredIntent(loaded: BankConfig, displayedQuote: BankQuote | 
 function canReadVisibleBankPage(): boolean {
   return visible.value && remoteSessionReady.value && auth.isAuthenticated && foregroundReadAllowed();
 }
+
+// Bank capacity projects both an explicit J1 closure and an unknown switch to false.
+watch([canReadVisibleBankPage, showingAccountStep, config], async ([active, showing, loaded]) => {
+  if (!active || !showing || j1Closed.value || !loaded?.enabled || !loaded.policy
+    || loaded.capacity?.withdrawalEnabled !== false || Date.now() < (withdrawalApi.policyRetryNotBefore?.() ?? 0)) return;
+  const current = scope(revision);
+  const policy = await withdrawalApi.policy().catch(() => null);
+  if (policy?.j1State === "DISABLED" && current() && canReadVisibleBankPage()
+    && showingAccountStep.value && config.value === loaded) j1Closed.value = true;
+});
 
 function canPollOrder(): boolean {
   return canReadVisibleBankPage() && !!order.value
@@ -1377,7 +1386,7 @@ function clearScope() {
   invalidateOriginalQuoteRead();
   quoteReadDenial.value = null; quoteReadFailed.value = false;
   pendingQuoteNo.value = refusedQuoteNo.value = capacityRefusalQuoteNo = null; orderReadGeneration++;
-  admissionRefusal.value = null; quoteJ1State.value = "UNKNOWN";
+  admissionRefusal.value = null; quoteJ1State.value = "UNKNOWN"; j1Closed.value = false;
   bankRejectedQuoteNo.value = null; bankRequiredByServer.value = false;
   bankCompletion.value = null; bankSavePhase.value = "idle"; selectedBankCode.value = ""; pickerOpen.value = false;
   orderRouteInvalid.value = false;

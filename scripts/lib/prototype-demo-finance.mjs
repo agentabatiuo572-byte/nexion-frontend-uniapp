@@ -66,6 +66,7 @@ export function demoPayoutAddresses(state, now = Date.now()) {
 }
 export function demoWithdrawalPolicy(state, facts) {
   const j1Closed = state.bankAvailabilityState === 'j1-closed';
+  const configuredNetworks = demoWithdrawalNetworks(state);
   const policy = {
     minAmount: minWithdrawal, dailyLimitCount: facts.dailyLimitCount, balanceMaxRatio: facts.balanceMaxRatio,
     // The launch config closes the small-amount fast lane (threshold 0): every USDT withdrawal goes to review.
@@ -74,16 +75,17 @@ export function demoWithdrawalPolicy(state, facts) {
     networkConfirmFeeUsd: { trc20: 1, bep20: state.withdrawQuoteState === 'net-zero' ? minWithdrawal : 1, erc20: 1 }, nexFeeOffsetRate: .1,
     // 'hold' turns on the compliance review with its 7-day window for amounts above 1 (the policy contract needs a threshold > 0).
     cooldownDays: 7, complianceHoldEnabled: state.withdrawReviewState === 'hold',
-    complianceReviewThresholdUsdt: state.withdrawReviewState === 'hold' ? 1 : 1000, withdrawalEnabled: !j1Closed, enabledNetworks: demoWithdrawalNetworks(state),
+    complianceReviewThresholdUsdt: state.withdrawReviewState === 'hold' ? 1 : 1000, withdrawalEnabled: !j1Closed, enabledNetworks: j1Closed ? [] : configuredNetworks,
     currentPhase: 'P1', currentMonth: 1, gateSource: 'J1', source: 'D5+H1',
   };
   if (j1Closed || state.withdrawNetworksState !== "legacy-unknown") {
     policy.j1State = j1Closed ? "DISABLED" : "ENABLED";
     policy.j1Reason = j1Closed ? "WITHDRAWAL_KILL_SWITCH_DISABLED" : null;
     policy.networkStatus = ["USDT-TRC20", ...demoUsdtWithdrawalNetworks].map(network => {
-      const enabled = policy.enabledNetworks.includes(network);
-      return { network, configured: enabled, enabled, state: enabled ? "AVAILABLE" : "UNAVAILABLE",
-        disabledReason: enabled ? null : "NETWORK_SWITCH_OFF" };
+      const configured = configuredNetworks.includes(network);
+      const enabled = configured && !j1Closed;
+      return { network, configured, enabled, state: enabled ? "AVAILABLE" : "UNAVAILABLE",
+        disabledReason: !configured ? "NETWORK_SWITCH_OFF" : policy.j1Reason };
     });
   }
   const policyVersion = createHash('sha256').update(JSON.stringify(policy)).digest('hex');
