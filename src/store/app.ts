@@ -425,6 +425,7 @@ export const useApp = defineStore("app", () => {
   const withdrawalListRetryNotBefore = () => withdrawalListRetryAt;
   let homeTruthEnvironmentInvalidated = false;
   let homeTruthRefreshInFlight: { key: string; request: Promise<boolean> } | null = null;
+  let homeTruthReadStartedAt = 0;
   function invalidateHomeTruth(): void {
     homeTruthOwnerEpoch += 1;
     homeTruthRefreshInFlight = null;
@@ -1032,6 +1033,7 @@ export const useApp = defineStore("app", () => {
       || !remoteAccountEpoch.isCurrent(request) || !isCurrentRuntimeRevision(runScope)) return;
     if (!reauthorize && taskAssignmentFailure?.key === taskAssignmentReadKey(request) && Date.now() < taskAssignmentFailure.after) return;
     const readEpoch = taskAssignmentReadEpoch;
+    const taskReadStartedAt = Date.now();
     try {
       const state = await readRemoteTaskAssignments(request, reauthorize, reauthorize);
       if (!remoteTaskForeground || foregroundEpoch !== remoteTaskForegroundEpoch
@@ -1044,7 +1046,8 @@ export const useApp = defineStore("app", () => {
       projectTaskAssignments(devices.value, request, state);
       await Promise.allSettled([
         ensureRemoteFleet(),
-        refreshHomeTruth(request),
+        // A home overview read that started during this task read already covers it; an in-flight one is joined.
+        homeTruthReadStartedAt >= taskReadStartedAt && !homeTruthRefreshInFlight ? undefined : refreshHomeTruth(request),
       ]);
     } catch (cause) {
       if (remoteTaskForeground && foregroundEpoch === remoteTaskForegroundEpoch
@@ -1244,6 +1247,7 @@ export const useApp = defineStore("app", () => {
     const key = `${request.accountKey}:${request.epoch}:${ownerEpoch}`;
     if (homeTruthRefreshInFlight?.key === key) return homeTruthRefreshInFlight.request;
     invalidateBeforePassiveTabRead("home-truth");
+    homeTruthReadStartedAt = Date.now();
     const refresh = (async () => {
       homeTruthStatus.value = "loading";
       homeTruthError.value = null;
