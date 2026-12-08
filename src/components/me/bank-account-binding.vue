@@ -286,9 +286,6 @@ useAutoRecovery({
   repeatMs: 15_000,
   repeatWhile: waitingForReceiptMatch,
 });
-watch(() => state.phase, (phase, previous) => {
-  if (configPageActive.value && phase === "saved" && previous === "uncertain") toast.success(t.value.bankWithdrawal.bound);
-});
 // The user's own submit or SMS send failed: a toast, and the form keeps its input for the next try from the bottom bar (03 §3.5.1).
 const SUBMIT_ERRORS = ["bind", "bankInvalid", "otpSend", "otpInvalid", "otpRateLimited"];
 watch(() => state.error, error => {
