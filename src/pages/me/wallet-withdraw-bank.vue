@@ -357,6 +357,7 @@ const pendingQuoteNo = ref<string | null>(null);
 const amount = ref("");
 const formStep = ref<"account" | "amount">("account");
 const bankSelectionRequired = computed(() => bankRequiredByServer.value || bankSelectionNeeded(config.value));
+const orderNeedsBank = computed(() => !!order.value && bankSelectionNeeded(config.value));
 const bankSelectionMode = computed(() => userSelectedBankAvailable(config.value));
 const quoteBankSelectionBlocked = computed(() => !!quote.value && (bankRejectedQuoteNo.value === quote.value.quoteNo
   || (config.value?.bankSelection === "USER_SELECTED" && !quote.value.bankCode)));
@@ -369,11 +370,10 @@ const bankCompletion = ref<BankCompletion | null>(null);
 const bankSavePhase = ref<"idle" | "saving" | "uncertain" | "confirming" | "saved">("idle");
 const canCompleteBank = computed(() => bankSelectionNeeded(config.value)
   && !!config.value?.beneficiary?.beneficiaryNo && !configRefreshFailed.value && !configReadDenial.value
-  && canReadVisibleBankPage() && newWithdrawalAllowed.value && !quote.value && !order.value && !uncertain.value);
+  && canReadVisibleBankPage());
 const canSelectBank = computed(() => canCompleteBank.value && !bankCompletion.value && !busy.value);
 const canReplayBankSelection = computed(() => bankSavePhase.value === "uncertain"
-  && bankSelectionMode.value && canReadVisibleBankPage() && newWithdrawalAllowed.value && !configReadDenial.value
-  && !quote.value && !order.value && !uncertain.value
+  && bankSelectionMode.value && canReadVisibleBankPage() && !configReadDenial.value
   && !!bankCompletion.value && config.value?.beneficiary?.beneficiaryNo === bankCompletion.value.beneficiary.beneficiaryNo);
 const canRetryBankSelection = computed(() => canReplayBankSelection.value && !busy.value);
 const canSaveBankSelection = computed(() => (canSelectBank.value && !!selectedBank.value) || canRetryBankSelection.value);
@@ -511,7 +511,7 @@ const recipientBankName = computed(() => bankDisplayName(recipient.value));
 const beneficiaryBankName = computed(() => bankDisplayName(displayConfig.value?.beneficiary));
 const quoteBankName = computed(() => bankDisplayName(quote.value));
 const orderBankName = computed(() => bankDisplayName(order.value?.bank));
-const canContinue = computed(() => newWithdrawalAllowed.value && !bankSelectionRequired.value && !bankCompletion.value
+const canContinue = computed(() => newWithdrawalAllowed.value && !order.value && !bankSelectionRequired.value && !bankCompletion.value
   && bankCanQuote(config.value) && !configBlockReason.value);
 const amountProblem = computed(() => bankAmountError(amount.value, config.value));
 const quoteDisabled = computed(() => busy.value || !canContinue.value || !!amountProblem.value);
@@ -642,19 +642,20 @@ function applyBankConfig(loaded: BankConfig, owner: string, epoch: number) {
     toast.success(bankCopy.value.saved);
   }
 }
-async function loadConfig(recoverConfig: boolean) {
+async function loadConfig(recoverConfig: boolean, keepOriginal = false) {
   if (orderRouteInvalid.value || Date.now() < bankPageRetryNotBefore() || (recoverConfig && configReadDenial.value)) return;
   await run(async current => {
     const owner = app.accountKey, epoch = app.accountBindingEpoch;
-    const readingReceipt = requestedOrder !== null || !!order.value;
+    const readingReceipt = requestedOrder !== null && !order.value;
+    const configOnly = keepOriginal || !!order.value;
     const displayedQuote = quote.value;
-    const storedPending = readingReceipt ? null : readPendingQuoteNo();
+    const storedPending = readingReceipt || configOnly ? null : readPendingQuoteNo();
     const pending = storedPending === displayedQuote?.quoteNo ? null : storedPending;
     const warmRead = !readingReceipt && !pending && config.value !== null;
-    readingConfig.value = !readingReceipt && !pending && (warmRead || recoverConfig);
+    readingConfig.value = !readingReceipt && !pending && (warmRead || recoverConfig || configOnly);
     configReadInFlight.value = true;
     if (!readingConfig.value && !pending) config.value = null;
-    if (!displayedQuote && !pending) accepted.value = false;
+    if (!configOnly && !displayedQuote && !pending) accepted.value = false;
     if (readingReceipt) {
       const orderNo = requestedOrder ?? order.value!.withdrawalNo;
       if (!/^WD-[A-Z0-9]+$/.test(orderNo)) throw new Error("BANK_ORDER_ROUTE_INVALID");
@@ -677,6 +678,7 @@ async function loadConfig(recoverConfig: boolean) {
           config.value = null;
         }
         configRefreshFailed.value = true;
+        if (order.value) return;
         if (warmRead && !recoverConfig && !configReadDenial.value) return;
       }
       throw err;
@@ -685,6 +687,7 @@ async function loadConfig(recoverConfig: boolean) {
     readingConfig.value = false;
     configReadDenial.value = null;
     applyBankConfig(loaded, owner, epoch);
+    if (configOnly) return;
     const nextQuoteNo = selectConfiguredIntent(loaded, displayedQuote);
     if (nextQuoteNo) await readOriginalQuote(nextQuoteNo, { recoverDenied: true });
   }, order.value !== null || config.value !== null);
@@ -891,16 +894,21 @@ watch([canReadVisibleBankPage, quoteReadDenial], ([active, denied], _previous, o
 });
 // Re-read missing limits and failed refreshes through the same recovery owner (03 §3.5.2).
 const limitsMissing = computed(() => !!config.value?.enabled && !!config.value.beneficiary && (!config.value.policy || !config.value.capacity));
-const canRereadConfig = () => !j1RecoveryQuoteNo() && !configReadDenial.value && !order.value && !uncertain.value && (configRefreshFailed.value || bankWithdrawalReadIncomplete(config.value)
-  || config.value?.capacity?.withdrawalEnabled === false || limitsMissing.value || bankSavePhase.value === "confirming");
+const canRereadConfig = () => {
+  if (configReadDenial.value) return false;
+  if (bankSavePhase.value === "confirming") return true;
+  if (order.value) return !config.value || configRefreshFailed.value;
+  return !j1RecoveryQuoteNo() && !uncertain.value && (configRefreshFailed.value || bankWithdrawalReadIncomplete(config.value)
+    || config.value?.capacity?.withdrawalEnabled === false || limitsMissing.value);
+};
 const canRereadOrderLink = () => requestedOrder !== null && !order.value && !!error.value && !orderRouteInvalid.value;
 function bankPageRetryNotBefore(): number {
-  const orderNo = requestedOrder ?? order.value?.withdrawalNo;
+  const orderNo = !order.value && requestedOrder;
   return orderNo ? api.orderRetryNotBefore(orderNo) : api.configRetryNotBefore();
 }
 useAutoRecovery({
   failed: () => canReadVisibleBankPage() && !busy.value && (canRereadConfig() || canRereadOrderLink()),
-  retry: () => loadConfig(true),
+  retry: () => loadConfig(true, bankSavePhase.value === "confirming"),
   retryNotBefore: bankPageRetryNotBefore,
   repeatMs: 30_000,
 });
@@ -995,7 +1003,7 @@ async function saveBankSelection() {
       toast.error(invalid ? bankCopy.value.bankInvalid : bankCopy.value.saveError);
     }
   });
-  if (readBack) await loadConfig(false);
+  if (readBack) await loadConfig(false, true);
 }
 function requireBankSelection() {
   bankRequiredByServer.value = true;
