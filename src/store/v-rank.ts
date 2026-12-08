@@ -6,7 +6,7 @@ import { onScopeDispose, ref, shallowRef, watch } from "vue";
 import { apiRuntimeConfig, remoteApiEnabled, vRankApi } from "@/api/runtime";
 import type { CanonicalVRankLadder, CanonicalVRankState, RankSalary, RankSalaryAttempt, RankSalaryReceipt } from "@/api/v-rank-api";
 import { asApiError } from "@/api/errors";
-import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadRefusal, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { normalizeAccountKey } from "@/store/account-cloud";
@@ -310,7 +310,7 @@ export const useVRank = defineStore("vRank", () => {
   // server authorization failures and rate limits do not use this timer.
   const SESSION_BIND_RETRY_MILLISECONDS = 500;
   function ensureCanonicalVRank(): Promise<void> {
-    if (readDenial.value || Date.now() < retryAt) return Promise.resolve();
+    if (!protectedReadReady(boundKey) || Date.now() < retryAt) return Promise.resolve();
     return runPassiveTabRead("v-rank", () => inFlight && remoteAccountEpoch.isCurrent(inFlight.account) && isCurrentRuntimeRevision(inFlight.runtime)
       ? inFlight.promise : refreshCanonicalVRank(), [remoteAccountEpoch.snapshot(), captureRuntimeRevision()], () => remoteReady.value);
   }
@@ -318,13 +318,12 @@ export const useVRank = defineStore("vRank", () => {
   function refreshCanonicalVRank(
     request: VRankRemoteRequest = captureVRankRequest(remoteAccountEpoch),
     runScope: RuntimeRevisionScope = captureRuntimeRevision(),
-    allowDenied = false,
   ): Promise<void> {
-    invalidateBeforePassiveTabRead("v-rank");
-    if (environmentInvalidated || readDenial.value && !allowDenied || Date.now() < retryAt || !remoteAccountEpoch.isCurrent(request)
+    if (!protectedReadReady(boundKey) || environmentInvalidated || Date.now() < retryAt || !remoteAccountEpoch.isCurrent(request)
       || !isCurrentRuntimeRevision(runScope)) return Promise.resolve();
-    if (allowDenied && readDenial.value && inFlight && remoteAccountEpoch.isCurrent(inFlight.account)
+    if (inFlight && remoteAccountEpoch.isCurrent(inFlight.account)
       && isCurrentRuntimeRevision(inFlight.runtime)) return inFlight.promise;
+    invalidateBeforePassiveTabRead("v-rank");
     const promise = readCanonicalVRank(request, runScope);
     rememberPassiveTabRead("v-rank", promise, [request, runScope], undefined, () => remoteReady.value);
     inFlight = { account: request, runtime: runScope, promise };
@@ -333,7 +332,7 @@ export const useVRank = defineStore("vRank", () => {
     return promise;
   }
 
-  const recoverDeniedRead = () => refreshCanonicalVRank(undefined, undefined, true);
+  const recoverDeniedRead = refreshCanonicalVRank;
 
   async function readCanonicalVRank(
     request: VRankRemoteRequest = captureVRankRequest(remoteAccountEpoch),
@@ -380,7 +379,7 @@ export const useVRank = defineStore("vRank", () => {
       if (!isCurrent()) return;
       const transient = isTransientReadFailure(failure), limited = isHttpReadRateLimit(failure);
       if (isHttpReadRateLimit(failure)) retryAt = Math.max(retryAt, Date.now() + (failure.retryAfterMs ?? 30_000));
-      if (isReadAuthorizationDenial(failure)) readDenial.value = failure;
+      if (!strictFailure || isReadRefusal(failure)) readDenial.value = isReadRefusal(failure) ? failure : undefined;
       if (!transient || readDenial.value) { strictFailure = true; invalidateTabSnapshots(["rank"], snapshotWrite); }
       remoteRateLimited.value = limited && !strictFailure;
       remoteTransientFailure.value = transient && !strictFailure;

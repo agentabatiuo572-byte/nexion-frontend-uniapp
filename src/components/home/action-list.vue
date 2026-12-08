@@ -65,7 +65,7 @@ async function refreshOrderActions(recoverDenied = false) {
   return visible.value && isCurrentRuntimeRevision(runtime) && !!batch?.isCurrent();
 }
 function refreshOrderActionsPassively() {
-  if (!canReadOrders() || orders.remoteListFailed || orders.remoteListDenied) return;
+  if (!canReadOrders() || orders.remoteListFailed) return;
   return runPassiveTabRead('orders', () => orders.refreshRemote());
 }
 const orderRecovery = useAutoRecovery({

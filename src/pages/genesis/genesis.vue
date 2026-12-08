@@ -77,13 +77,13 @@ const refreshing = ref(false);
 async function retryGenesis() {
   if(refreshing.value)return;
   refreshing.value=true;
-  try { await refreshGenesisPage(true); } finally { refreshing.value=false; }
+  try { await refreshGenesisPage(); } finally { refreshing.value=false; }
 }
 let refreshInFlight: Promise<void> | null = null;
 let genesisPageVisible = false;
 let refreshRequested = false;
 const genesisReadFailed = ref(false);
-useAutoRecovery({ failed: () => remoteApiEnabled && genesisReadFailed.value, retry: () => refreshGenesisPage(true) });
+useAutoRecovery({ failed: () => remoteApiEnabled && genesisReadFailed.value, retry: () => refreshGenesisPage() });
 
 function refreshGenesisPage(recheck = false): Promise<void> {
   if (!genesisPageVisible) return Promise.resolve();
@@ -95,10 +95,9 @@ function refreshGenesisPage(recheck = false): Promise<void> {
   const operation = (async () => {
     do {
       refreshRequested = false;
-      await cfg.refresh();
+      await Promise.all([cfg.refresh(), genesis.syncRemote()]);
       if (!genesisPageVisible) return;
-      await genesis.syncRemote();
-      genesisReadFailed.value = !cfg.loaded || (genesis.remotePublicReadState === "unavailable" && genesis.remotePublicError !== "GENESIS_SERIES_UNAVAILABLE");
+      genesisReadFailed.value = genesis.remotePublicError !== "GENESIS_PUBLIC_REFUSED" && (!cfg.loaded || (genesis.remotePublicReadState === "unavailable" && genesis.remotePublicError !== "GENESIS_SERIES_UNAVAILABLE"));
     } while (refreshRequested && genesisPageVisible);
   })();
   refreshInFlight = operation;
@@ -112,9 +111,9 @@ function refreshGenesisPage(recheck = false): Promise<void> {
 // page-level onShow hook. Mount must therefore bootstrap the public Genesis
 // projection; onShow remains the refresh path when navigating back later.
 function showGenesisPage() {
-  const returning = !genesisPageVisible;
+  if (genesisPageVisible) return;
   genesisPageVisible = true;
-  void refreshGenesisPage(returning);
+  void refreshGenesisPage();
 }
 onMounted(showGenesisPage);
 // 🔴 页面每次露出都重读配置(hydrate-once 修复):navigateBack 回到本页不触发

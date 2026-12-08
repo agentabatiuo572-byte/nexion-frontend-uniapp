@@ -75,7 +75,7 @@ const instance = getCurrentInstance()!;
 const { elRef, running } = useLoopsInView(".home-trust__card");
 const display = useHomeDisplay(() => running.value);
 onShow(() => {
-  if (status.value === "idle" || status.value === "error") void refresh();
+  if (status.value !== "ready" && status.value !== "loading") void refresh();
 });
 defineExpose({ refresh: () => Promise.allSettled([refresh(), refreshHomeDisplay()]) });
 

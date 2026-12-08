@@ -7,7 +7,7 @@ import { defaultNickname } from "@/lib/nickname";
 import { remoteApiEnabled } from "@/api/runtime";
 import { apiClient, apiRuntimeConfig, profileApi, sessionVault } from "@/api/runtime";
 import { isAmbiguousOutcome } from "@/api/errors";
-import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isReadAuthorizationDenial, isReadRefusal, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import type { UserSession } from "@/api/contracts";
 import { acquireProfileCommandKey, finishProfileCommand } from "@/lib/profile-command-key";
@@ -149,7 +149,8 @@ export const useProfile = defineStore("profile", () => {
   }
 
   function ensureRemoteProfile(): Promise<ProfileProjection | null> {
-    if (profileDenied.value || Date.now() < profileRetryNotBefore()) return Promise.resolve(null);
+    if (Date.now() < profileRetryNotBefore()) return Promise.resolve(null);
+    if (profileDenied.value) return refreshRemoteProfile();
     return runForegroundStoreRead("profile-avatar", () => profileInFlight ?? refreshRemoteProfile(), undefined,
       () => avatarHasSnapshot, 60_000);
   }
@@ -162,8 +163,8 @@ export const useProfile = defineStore("profile", () => {
     return !remoteApiEnabled || !!await refreshRemoteProfile();
   }
 
-  function refreshRemoteProfile(recoverDenied = false): Promise<ProfileProjection | null> {
-    if (!protectedReadReady(boundKey) || (profileDenied.value && !recoverDenied)
+  function refreshRemoteProfile(): Promise<ProfileProjection | null> {
+    if (!protectedReadReady(boundKey)
       || Date.now() < profileRetryNotBefore()) return Promise.resolve(null);
     if (profileInFlight) return profileInFlight;
     invalidateBeforePassiveTabRead("profile-avatar");
@@ -191,7 +192,7 @@ export const useProfile = defineStore("profile", () => {
       return projection;
     } catch (cause) {
       if (remoteAccountEpoch.isCurrent(account) && readEpoch === avatarReadEpoch) {
-        if (isReadAuthorizationDenial(cause)) profileDenied.value = true;
+        profileDenied.value = isReadRefusal(cause);
         profileRetryable.value = !profileDenied.value && isTransientReadFailure(cause);
         if (!profileRetryable.value) clearAvatarProjection();
       }

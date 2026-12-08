@@ -57,7 +57,7 @@
 
       <!-- Bundle entry card (board B): after the on-sale grid and before Genesis, shown whatever the catalogue state;
            signed out and voucher arrivals do not show it (unchanged). -->
-      <BundleEntryCard v-if="!publicOnly && !voucherContext.voucherId" :tiers="bundleTiers" :products="bundleHardware" :selected="bundleSelectedProducts" />
+      <BundleEntryCard v-if="!publicOnly && !voucherContext.voucherId" :unavailable="!!bundlePolicy.denied.value" :tiers="bundleTiers" :products="bundleHardware" :selected="bundleSelectedProducts" />
 
       <template v-if="catalogHasProducts">
         <NxListGroup v-if="genesisCfg.config.showcaseEnabled || lockedProducts.length" class="store-more">
@@ -173,7 +173,7 @@ async function refreshVisibleStore() {
     genesis.ensureSummary(), genesisCfg.ensure(),
     refreshServerProductPhase(true),
     revalidateProductCatalog(), phoneTierReadFailed() ? undefined : earnConfig.ensure(), app.ensureRemoteFleet(),
-    bundlePolicy.failed.value ? undefined : bundlePolicy.refresh(), trialCreditRead.refresh(),
+    bundlePolicy.retryable.value ? undefined : bundlePolicy.refresh(), trialCreditRead.refresh(),
   ]);
 }
 useBoundAccountRead({

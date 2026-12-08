@@ -1,5 +1,5 @@
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
-import { isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadRefusal, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { protectedReadReady } from "@/lib/protected-read-ready";
 import { runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
@@ -196,14 +196,13 @@ export const useVoucher = defineStore("voucher", () => {
 
   const passiveReadOwner = () => [remoteAccountEpoch.snapshot(), captureRuntimeRevision()];
   function revalidateRemote(): Promise<boolean> {
-    if (!protectedReadReady(remoteAccountEpoch.accountKey()) || remoteDenial.value || Date.now() < retryNotBefore()) return Promise.resolve(false);
+    if (!protectedReadReady(remoteAccountEpoch.accountKey()) || Date.now() < retryNotBefore()) return Promise.resolve(false);
     return runPassiveTabRead("voucher", () => readInFlight?.generation === remoteGeneration
       ? readInFlight.promise : refreshRemote(), passiveReadOwner());
   }
 
-  function startRemoteRead(recoverDenied: boolean): Promise<boolean> | undefined {
-    if (!environmentCurrent() || !foregroundReadAllowed() || !protectedReadReady(remoteAccountEpoch.accountKey())
-      || remoteDenial.value && !recoverDenied) return;
+  function startRemoteRead(): Promise<boolean> | undefined {
+    if (!environmentCurrent() || !foregroundReadAllowed() || !protectedReadReady(remoteAccountEpoch.accountKey())) return;
     if (Date.now() < retryNotBefore()) {
       if (!remoteDenial.value && remoteStatus.value === "idle") {
         remoteStatus.value = "error";
@@ -221,12 +220,12 @@ export const useVoucher = defineStore("voucher", () => {
     return promise;
   }
 
-  function refreshRemote(recoverDenied = false): Promise<boolean> {
-    return startRemoteRead(recoverDenied) ?? Promise.resolve(false);
+  function refreshRemote(_recoverDenied = false): Promise<boolean> {
+    return startRemoteRead() ?? Promise.resolve(false);
   }
 
   async function retryRemoteRead(): Promise<boolean> {
-    const read = startRemoteRead(false);
+    const read = startRemoteRead();
     if (!read) return false;
     await read;
     return true;
@@ -298,8 +297,8 @@ export const useVoucher = defineStore("voucher", () => {
       return true;
     } catch (cause) {
       if (!remoteRequestIsCurrent(request, runScope, generation)) return false;
-      if (isReadAuthorizationDenial(cause)) {
-        remoteDenial.value = cause;
+      remoteDenial.value = isReadRefusal(cause) ? cause : undefined;
+      if (remoteDenial.value) {
         clearPaidRead();
       }
       if (!isTransientReadFailure(cause)) { clearRemoteFacts(); invalidateTabSnapshots(["vouchers"], snapshotWrite); }

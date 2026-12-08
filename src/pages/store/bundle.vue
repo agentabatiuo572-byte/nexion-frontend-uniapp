@@ -209,7 +209,7 @@ onShow(() => {
   releaseBundleRefresh();
   releaseBundleRefresh = registerActivePageRefresh(async () => {
     if (policyRetryable.value) return;
-    if (!await refreshBundlePolicy({ recoverDenied: true })) throw new Error("BUNDLE_POLICY_READ_UNAVAILABLE");
+    if (!await refreshBundlePolicy()) throw new Error("BUNDLE_POLICY_READ_UNAVAILABLE");
   });
   void refreshProductCatalog(true);
   void ensureServerProductPhase();
@@ -347,7 +347,7 @@ async function retryCatalog() {
   if (catalogReloading.value) return;
   catalogReloading.value = true;
   try {
-    await Promise.all([refreshProductCatalog(true), refreshServerProductPhase(true), refreshBundlePolicy({ recoverDenied: true })]);
+    await Promise.all([refreshProductCatalog(true), refreshServerProductPhase(true), refreshBundlePolicy()]);
   } finally {
     catalogReloading.value = false;
   }
@@ -683,6 +683,7 @@ async function onCheckout() {
     const scopeIsCurrent = () => isCurrentAccountScope(submissionScope)
       && orders.currentAccountKey() === accountKey;
     const walletReceiptScope = app.captureRemoteAccountRequest();
+    const priorPolicy = policy.value;
     const quotedTotal = normalizeBundleExpectedAmountUsdt(total.value);
     if (quotedTotal === null) {
       toast.warn(t.value.store.coTotalQuoteChanged);
@@ -700,7 +701,6 @@ async function onCheckout() {
           ? t.value.store.purchaseEligibilityError : t.value.store.gateBlockedToast);
         return;
       }
-      const priorPolicy = policy.value;
       const latestPolicy = await refreshBundlePolicy({ fresh: true });
       if (!scopeIsCurrent()) return;
       if (!latestPolicy) {

@@ -54,7 +54,7 @@ export function useBoundAccountRead(options: UseBoundAccountReadOptions) {
   }
 
   const visit = ref(0);
-  watch(isVisible, (visible, wasVisible) => {
+  watch(() => isVisible.value && (!remoteApiEnabled || foregroundReadAllowed()), (visible, wasVisible) => {
     if (visible && !wasVisible) visit.value += 1;
   }, { immediate: true, flush: "sync" });
 

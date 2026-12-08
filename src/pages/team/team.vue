@@ -133,6 +133,7 @@ import { takeNavigationQuery } from "@/lib/route";
 import AppChassis from "@/components/tab-page-frame.vue";
 import { teamRedesignCopy } from '@/i18n/team-redesign';
 import InviteEarnCard from "@/components/team/invite-earn-card.vue";
+import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import TeamLedgerCard from "@/components/team/team-ledger-card.vue";
 import TeamRankEmblem from "@/components/team/team-rank-emblem.vue";
@@ -153,7 +154,7 @@ import type { CanonicalBinaryState } from "@/api/commission-config-api";
 import type { TeamCommissionSnapshot, TeamLeadershipPoolSnapshot } from "@/api/team-insights-api";
 import { leadershipPoolReadFailure } from "@/lib/leadership-pool-state";
 import { createPayoutClock } from "@/lib/payout-clock";
-import { isHttpReadRateLimit, isReadAuthorizationDenial, readRateLimitDeadline } from "@/lib/remote-read-failure";
+import { isHttpReadRateLimit, isReadAuthorizationDenial, isReadRefusal, readRateLimitDeadline } from "@/lib/remote-read-failure";
 import { useConfig } from "@/store/config";
 import { useReferralReward } from "@/store/referral-reward";
 import { useApp } from "@/store/app";
@@ -518,9 +519,9 @@ watch(() => [app.accountKey, app.accountBindingEpoch, apiRuntimeConfig.environme
   quotaEntryFailed.value = false; quotaEntryDenied.value = false;
   quotaEntryVisible.value = !remoteApiEnabled;
 }, { flush: "sync" });
-async function refreshRemotePool(passive = false, allowDenied = false) {
+async function refreshRemotePool(passive = false) {
   if (!remoteApiEnabled || !remotePoolVisible || displayEnvironmentInvalidated.value || !protectedReadReady(app.accountKey)) return;
-  if (remotePoolDenied.value && !allowDenied) return;
+  if (!foregroundReadAllowed()) return;
   if (remotePool.value && Date.parse(remotePool.value.nextPayoutAt) <= Date.now()) remotePool.value = null;
   if (Date.now() < remotePoolRetryAt) return;
   // A pull invalidates the passive cache, but still joins this owner's active read.
@@ -550,7 +551,7 @@ async function refreshRemotePool(passive = false, allowDenied = false) {
     if (!failure.retainSnapshot || (remotePool.value && Date.parse(remotePool.value.nextPayoutAt) <= Date.now())) remotePool.value = null;
     if (isHttpReadRateLimit(cause)) remotePoolRetryAt = Date.now() + (cause.retryAfterMs ?? 30_000);
     remotePoolRetained.value = remotePool.value !== null;
-    remotePoolDenied.value = isReadAuthorizationDenial(cause);
+    remotePoolDenied.value = isReadRefusal(cause);
     remotePoolState.value = failure.state;
   }).finally(() => {
     if (remotePoolInFlight?.request === request) remotePoolInFlight = null;
@@ -752,7 +753,7 @@ useAutoRecovery({
   failed: () => remoteApiEnabled && remotePoolState.value === "error" && !remotePoolDenied.value,
   denied: () => remoteApiEnabled && remotePoolDenied.value,
   retry: () => refreshRemotePool(),
-  retryOnPullOrReconnect: () => refreshRemotePool(false, true),
+  retryOnPullOrReconnect: () => refreshRemotePool(),
   retryNotBefore: () => remotePoolRetryAt,
 });
 // Every card here waits for a current catalogue proof; a cold failure must recover it, or recovered reads never show.
