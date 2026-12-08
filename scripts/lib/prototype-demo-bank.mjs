@@ -197,6 +197,7 @@ export function bankDemo(url, state, request) {
   });
   if (path === '/api/withdrawals/bank/quotes' && method === 'POST') {
     if (state.bankAvailabilityState === 'channel-closed') fail('BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE');
+    if (state.bankAvailabilityState === 'j1-closed') fail('WITHDRAWAL_KILL_SWITCH_DISABLED');
     const current = config(), amountUsdt = Number(input().amountUsdt);
     if (current.bankSelection === 'USER_SELECTED' && current.beneficiary?.bankRequired) fail('BANK_CODE_REQUIRED');
     if (current.unresolvedIntent) fail('BANK_WITHDRAWAL_UNRESOLVED_INTENT');
@@ -227,6 +228,7 @@ export function bankDemo(url, state, request) {
       const intent = demoBankWithdrawalIntent(state, now);
       if (intent?.state !== 'NOT_SUBMITTED' || intent.quoteNo !== quoteNo) fail('BANK_WITHDRAWAL_UNRESOLVED_INTENT');
       if (state.bankAvailabilityState === 'channel-closed') fail('BANK_WITHDRAWAL_CHANNEL_UNAVAILABLE');
+      if (state.bankAvailabilityState === 'j1-closed') fail('WITHDRAWAL_KILL_SWITCH_DISABLED');
       // AppWithdrawalService.reserveBank: one daily count with USDT withdrawals, and the funds leave the wallet here.
       const facts = demoWithdrawalFacts(state, now);
       if (facts.dailyRemainingCount === 0) fail('WITHDRAWAL_DAILY_LIMIT_EXCEEDED');
