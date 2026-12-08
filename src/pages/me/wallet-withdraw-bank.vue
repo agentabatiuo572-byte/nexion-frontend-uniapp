@@ -492,7 +492,7 @@ const error = computed(() => quoteReadDenial.value
   ? geoPolicyErrorKind(quoteReadDenial.value) === "unavailable" ? useTranslations.value.topupChrome.regionUnavailable
     : geoPolicyUserMessage(quoteReadDenial.value, useTranslations.value.geoPolicy) ?? useTranslations.value.rewards.readDenied
   : operationError.value);
-const configPresentation = ref<{ owner: string; epoch: number; value: BankConfig } | null>(null);
+const configPresentation = ref<{ owner: string; epoch: number; value: BankConfig; closedByJ1: boolean } | null>(null);
 const displayConfig = computed(() => {
   const snapshot = configPresentation.value;
   if (!snapshot || snapshot.owner !== app.accountKey || snapshot.epoch !== app.accountBindingEpoch) return null;
@@ -510,6 +510,8 @@ function stillPlaceholder(): "receipt" | "account" | null {
 const pendingQuoteNo = ref<string | null>(null);
 const amount = ref("");
 const formStep = ref<"account" | "amount">("account");
+const accountJ1Closed = computed(() => formStep.value === "account" && !quote.value && !order.value
+  && !!displayConfig.value && configPresentation.value?.closedByJ1 === true);
 const bankSelectionRequired = computed(() => bankRequiredByServer.value || bankSelectionNeeded(config.value));
 const orderCanCompleteBank = computed(() => {
   const receipt = order.value;
@@ -630,6 +632,7 @@ const configBlockReason = computed(() => {
   if (bankWithdrawalClosed(shown)) return c.value.unavailable;
   if (bankCompletion.value) return bankCopy.value.confirming;
   if (bankRequiredByServer.value || bankSelectionNeeded(shown)) return bankCopy.value.completeHint;
+  if (accountJ1Closed.value) return useTranslations.value.walletV3.submitReasonWithdrawalClosed;
   if (bankWithdrawalReadIncomplete(shown)) return c.value.capacityUnavailable;
   if (!shown.enabled) return c.value.unavailable;
   if (shown.beneficiary && !bankBeneficiaryReady(shown.beneficiary, shown)) {
@@ -684,6 +687,7 @@ const cardTag = computed(() => {
     && (bankSavePhase.value === "saving" || bankSavePhase.value === "confirming")) {
     return { tone: "warning", label: bankCopy.value.bankNeeded } as const;
   }
+  if (accountJ1Closed.value && !bankSelectionRequired.value) return { tone: "warning", label: c0.tagUnavailable } as const;
   if (configReadInFlight.value || configRefreshFailed.value || !shown) return { tone: "warning", label: c0.loading } as const;
   if (!bankWithdrawalClosed(shown) && bankSelectionRequired.value) return { tone: "warning", label: bankCopy.value.bankNeeded } as const;
   if (bankWithdrawalReadIncomplete(shown)
@@ -823,9 +827,9 @@ function load() {
   if (pendingQuoteNo.value || j1RecoveryQuoteNo()) return retryOriginalQuote(true);
   return loadConfig(false);
 }
-function applyBankConfig(loaded: BankConfig, owner: string, epoch: number) {
+function applyBankConfig(loaded: BankConfig, owner: string, epoch: number, closedByJ1 = false) {
   config.value = loaded;
-  configPresentation.value = { owner, epoch, value: loaded };
+  configPresentation.value = { owner, epoch, value: loaded, closedByJ1 };
   if (userSelectedBankAvailable(loaded)) bankRequiredByServer.value = false;
   const receipt = bankCompletion.value?.receipt, beneficiary = loaded.beneficiary;
   if (receipt && beneficiary
@@ -879,9 +883,14 @@ async function loadConfig(recoverConfig: boolean, keepOriginal = false) {
       throw err;
     }
     if (!current() || (recoverConfig && readingConfig.value && !canReadVisibleBankPage())) return;
+    // Bank capacity projects both an explicit J1 closure and an unknown switch to false.
+    const j1Policy = loaded.enabled && loaded.policy && loaded.capacity?.withdrawalEnabled === false
+      && Date.now() >= (withdrawalApi.policyRetryNotBefore?.() ?? 0)
+      ? await withdrawalApi.policy().catch(() => null) : null;
+    if (!current() || (recoverConfig && readingConfig.value && !canReadVisibleBankPage())) return;
     readingConfig.value = false;
     configReadDenial.value = null;
-    applyBankConfig(loaded, owner, epoch);
+    applyBankConfig(loaded, owner, epoch, j1Policy?.j1State === "DISABLED");
     if (configOnly) return;
     const nextQuoteNo = selectConfiguredIntent(loaded, displayedQuote);
     if (nextQuoteNo) await readOriginalQuote(nextQuoteNo, { recoverDenied: true });

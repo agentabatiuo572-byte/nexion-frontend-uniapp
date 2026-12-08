@@ -301,7 +301,7 @@ export function secondaryDemo(url,state,request,walletBills){
       banks:userSelected?withdrawalBanks:[],bankCodeRequired:userSelected,bindingOtpRequired:!!beneficiary,
       bankSelection:userSelected?'USER_SELECTED':'ACCOUNT_ROUTED',bankRoutingVerified:true,payType:'BANKQR',
       unresolvedIntent:null,beneficiary,policy:{version:1,minAmountUsd:3,maxAmountUsd:100000,feeRatePct:1,feeMinUsd:1,feeMaxUsd:25},
-      capacity:state.bankLimitsState==='missing'?undefined:{maxWithdrawableUsdt:facts.maxWithdrawableUsdt,dailyRemainingCount:facts.dailyRemainingCount,dailyLimitCount:facts.dailyLimitCount,dailyCountResetAt:new Date(facts.dailyCountResetAt).toISOString(),withdrawalEnabled:!legacy}};
+      capacity:state.bankLimitsState==='missing'?undefined:{maxWithdrawableUsdt:facts.maxWithdrawableUsdt,dailyRemainingCount:facts.dailyRemainingCount,dailyLimitCount:facts.dailyLimitCount,dailyCountResetAt:new Date(facts.dailyCountResetAt).toISOString(),withdrawalEnabled:!legacy&&state.bankAvailabilityState!=='j1-closed'}};
   }
   if(p==='/api/payment-methods')return {serverCanonical:true,cards:empty?[]:[{tokenId:'9001',version:1,brand:'visa',last4:'4242',expiry:'12/30',holder:'ALEX DEMO',status:'BOUND',isDefault:true,boundAt:iso,source:'mock',sandbox:true,providerCanonical:false}]};
   if(p.startsWith('/api/goals')){

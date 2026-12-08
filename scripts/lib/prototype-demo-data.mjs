@@ -198,7 +198,7 @@ export const demoOptions = {
   billRefsState:[['normal','账单 · 默认'],['long-refs','账单 · 真实长单号（订单、退款、学习奖励）'],['b84-deposit','账单 · 双网 USDT 精确入账及详情缺失']],
   contentState:contentOptions,
   bankLimitsState:[['normal','银行卡提现额度 · 正常'],['missing','银行卡提现额度 · 读取失败']],
-  bankAvailabilityState:[['normal','正常'],['routing-unverified','路由未核实'],['account-unavailable','账户不能提现'],['channel-closed','通道关闭'],
+  bankAvailabilityState:[['normal','正常'],['routing-unverified','路由未核实'],['account-unavailable','账户不能提现'],['channel-closed','通道关闭'],['j1-closed','J1 关闭'],
     ['user-selected-unbound','选银行 · 首次绑卡'],['user-selected-required','选银行 · 老绑定待补选'],
     ['user-selected-old-quote','选银行 · 老绑定有未提交报价'],['user-selected-old-order','选银行 · 老绑定有未派发原单'],
     ['user-selected-bound','选银行 · 已绑 Vietcombank']],
