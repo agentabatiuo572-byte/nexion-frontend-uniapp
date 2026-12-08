@@ -39,6 +39,7 @@
       <view v-if="screen === 'saved'" class="binding-done">
         <view class="done-icon" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5" /></svg></view>
         <text class="done-title" role="status" data-testid="bank-bind-saved">{{ savedAfterChange ? c.savedChangedTitle : t.bankWithdrawal.bound }}</text>
+        <text v-if="boundBankName" class="done-bank" :aria-label="`${bankCopy.bankLabel} ${boundBankName}`" data-testid="bank-saved-bank">{{ boundBankName }}</text>
         <text v-if="state.config?.beneficiary" class="done-account mono">{{ state.config.beneficiary.maskedAccount }}</text>
         <view class="done-notes">
           <text class="hint" data-testid="bank-binding-status">{{ accountStatus }}</text>
@@ -53,11 +54,11 @@
       <!-- Bound account overview: change entry, or why it is locked. -->
       <template v-else-if="screen === 'overview' && state.config?.beneficiary">
         <!-- P-52: the bound account as a physical bank card; rules as a numbered list; the change action sits in the page bar. -->
-        <view class="bcard" role="group" tabindex="-1" :aria-label="`${c.currentAccount} ${state.config.beneficiary.maskedAccount}`">
+        <view class="bcard" role="group" tabindex="-1" :aria-label="`${c.currentAccount} ${boundBankName ? `${boundBankName} ` : ''}${state.config.beneficiary.maskedAccount}`">
           <view class="bcard__top">
             <view class="bcard__bk" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V10M19 21V10M9 21v-7M15 21v-7M12 3 3 8h18z" /></svg></view>
-            <text class="bcard__nm">{{ t.bankWithdrawal.recipientSubtitle }}</text>
-            <NxTag class="bcard__tag" :tone="accountNotice === 'ready' ? 'success' : 'warning'" :label="accountNotice === 'ready' ? c.statusReady : c.statusUnavailable" data-testid="bank-binding-tag" />
+            <text class="bcard__nm" :class="{ 'bcard__nm--bank': !!boundBankName }" data-testid="bank-overview-name">{{ boundBankName || t.bankWithdrawal.recipientSubtitle }}</text>
+            <NxTag class="bcard__tag" :tone="accountNotice === 'ready' ? 'success' : 'warning'" :label="accountNotice === 'ready' ? c.statusReady : accountNotice === 'bankNeeded' ? bankCopy.bankNeeded : c.statusUnavailable" data-testid="bank-binding-tag" />
           </view>
           <view class="bcard__bot">
             <text class="bcard__lb">{{ c.accountLabel }}</text>
@@ -83,6 +84,7 @@
         <view class="section-head"><text class="section-title">{{ c.verifyTitle }}</text><text class="hint">{{ c.verifyHint }}</text></view>
         <view class="group" role="group" :aria-label="c.reviewTitle" data-testid="bank-binding-review">
           <view v-if="state.phase === 'details' && state.config?.beneficiary" class="review-row"><text>{{ c.oldAccount }}</text><text class="mono muted">{{ state.config.beneficiary.maskedAccount }}</text></view>
+          <view v-if="changeReview?.bankName || selectedBank?.name" class="review-row"><text>{{ bankCopy.bankLabel }}</text><text class="strong" data-testid="bank-review-bank">{{ changeReview?.bankName || selectedBank?.name }}</text></view>
           <view class="review-row review-row--code"><text>{{ c.newAccount }}</text><NxCodeValue class="review-code" full data-testid="bank-review-account" :value="state.account.trim()" :label="c.newAccount" :copyable="false" /></view>
           <view class="review-row"><text>{{ c.holderLabel }}</text><text class="strong" data-testid="bank-review-holder">{{ state.holder.trim() }}</text></view>
           <view v-if="state.phase === 'details'" class="group-link" role="button" tabindex="0" data-testid="bank-bind-edit" @click="changeStep = 1" @keydown.enter.prevent="changeStep = 1" @keydown.space.prevent="changeStep = 1"><text>{{ c.editDetails }}</text></view>
@@ -106,11 +108,12 @@
         <!-- Change step 1 (P-52): step track, a live preview card of the new account, then the two fields in wells. -->
         <view v-if="screen === 'details'" class="steps2" :aria-label="`1 / 2 ${c.stepNew}`"><view class="steps2__on"><text class="steps2__i">1</text><text>{{ c.stepNew }}</text></view><view class="steps2__ln" aria-hidden="true" /><view class="steps2__off" aria-hidden="true" /></view>
         <view v-if="screen === 'details'" class="bcard bcard--preview" aria-hidden="true">
+          <text v-if="userSelectedBank" class="bcard__bank">{{ selectedBank?.name || t.bankWithdrawal.recipientSubtitle }}</text>
           <text class="bcard__lb">{{ c.newAccount }}</text>
           <text class="bcard__no">{{ groupedAccount || "—" }}</text>
           <text class="bcard__ho">{{ state.holder.trim().toUpperCase() || "—" }}</text>
         </view>
-        <text v-if="screen === 'details'" class="vh" data-testid="bank-account-routed-notice">{{ c.accountRoutedNotice }}</text>
+        <text v-if="screen === 'details'" class="vh" data-testid="bank-account-routed-notice">{{ userSelectedBank ? bankCopy.reviewHint : c.accountRoutedNotice }}</text>
         <view v-else class="first-head">
           <view class="first-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h18" /><path d="M5 10v8" /><path d="M9.5 10v8" /><path d="M14.5 10v8" /><path d="M19 10v8" /><path d="M3 21h18" /><path d="m12 3 9 5H3z" /></svg></view>
           <text class="first-title" role="heading" aria-level="2">{{ c.firstTitle }}</text>
@@ -118,6 +121,26 @@
         </view>
         <view class="field-block">
         <view class="group">
+          <view v-if="userSelectedBank" class="field-row">
+            <text class="field-label">{{ bankCopy.bankLabel }}</text>
+            <view
+              class="field field--select"
+              :class="{ 'field--placeholder': !selectedBank, 'field--disabled': fieldsDisabled }"
+              role="button"
+              :tabindex="fieldsDisabled ? -1 : 0"
+              aria-haspopup="dialog"
+              :aria-expanded="pickerOpen"
+              :aria-disabled="fieldsDisabled"
+              :aria-label="`${bankCopy.bankLabel} · ${selectedBank ? selectedBank.name : bankCopy.bankPlaceholder} · ${c.required}`"
+              data-testid="bank-select"
+              @click="openPicker"
+              @keydown.enter.prevent="openPicker"
+              @keydown.space.prevent="openPicker"
+            >
+              <text class="field__value">{{ selectedBank ? selectedBank.name : bankCopy.bankPlaceholder }}</text>
+              <NxIcon class="field__chev" name="chevron-right" :size="18" />
+            </view>
+          </view>
           <view class="field-row">
             <text class="field-label">{{ c.accountLabel }}</text>
             <input v-model="state.account" class="field mono" type="text" inputmode="numeric" maxlength="32" autocomplete="off" required aria-required="true" :disabled="fieldsDisabled" :aria-label="`${c.accountLabel} · ${c.required}`" data-testid="bank-account" />
@@ -125,7 +148,7 @@
           </view>
           <view class="field-row">
             <text class="field-label">{{ c.holderLabel }}</text>
-            <input v-model="state.holder" class="field" type="text" maxlength="100" autocomplete="off" required aria-required="true" :disabled="fieldsDisabled" :placeholder="c.holderPlaceholder" placeholder-style="color: var(--v5-ink-4)" :aria-label="`${c.holderLabel} · ${c.required}`" data-testid="bank-holder" />
+            <input v-model="state.holder" class="field" type="text" maxlength="100" autocomplete="off" required aria-required="true" :disabled="fieldsDisabled" :placeholder="userSelectedBank ? bankCopy.holderPlaceholder : c.holderPlaceholder" placeholder-style="color: var(--v5-ink-4)" :aria-label="`${c.holderLabel} · ${c.required}`" data-testid="bank-holder" />
           </view>
         </view>
         <view class="hint-stack">
@@ -141,8 +164,9 @@
       <view class="review-scrim nx-sheet-fade-in" @click="cancelReview" />
       <view class="nx-glass-sheet nx-sheet-slide-up review-sheet" role="dialog" aria-modal="true" :aria-label="c.reviewTitle" data-testid="bank-binding-review">
         <view class="sheet-handle" aria-hidden="true" />
-        <view class="sheet-head"><text class="section-title" role="heading" aria-level="2">{{ c.reviewTitle }}</text><text class="hint">{{ c.reviewHint }}</text></view>
+        <view class="sheet-head"><text class="section-title" role="heading" aria-level="2">{{ c.reviewTitle }}</text><text class="hint">{{ userSelectedBank ? bankCopy.reviewHint : c.reviewHint }}</text></view>
         <view class="group group--inset">
+          <view v-if="review.bankName" class="review-row"><text>{{ bankCopy.bankLabel }}</text><text class="strong" data-testid="bank-review-bank">{{ review.bankName }}</text></view>
           <view class="review-row review-row--code"><text>{{ c.accountLabel }}</text><NxCodeValue class="review-code" full data-testid="bank-review-account" :value="review.account" :label="c.accountLabel" :copyable="false" /></view>
           <view class="review-row"><text>{{ c.holderLabel }}</text><text class="strong" data-testid="bank-review-holder">{{ review.holder }}</text></view>
         </view>
@@ -156,6 +180,16 @@
         </view>
       </view>
     </view>
+
+    <BankPickerSheet
+      :open="pickerOpen"
+      :model-value="state.bankCode"
+      :popular="banks.popular"
+      :all="banks.all"
+      :search="searchBanks"
+      @select="selectBank"
+      @close="pickerOpen = false"
+    />
   </view>
 </template>
 
@@ -167,6 +201,7 @@ import SubPageHeader from "@/components/sub-page-header.vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
+import BankPickerSheet from "@/components/me/bank-picker-sheet.vue";
 import { useT } from "@/i18n/use-t";
 import { useApp } from "@/store/app";
 import { apiClient, apiRuntimeClientOrigin, apiRuntimeConfig } from "@/api/runtime";
@@ -250,6 +285,15 @@ function matchesDraft(snapshot: RecipientSnapshot | null): boolean {
 // (new account, then review + SMS). First binding needs no SMS.
 const changing = ref(false);
 const changeStep = ref<1 | 2>(1);
+const pickerOpen = ref(false);
+function openPicker() {
+  if (!userSelectedBank.value || fieldsDisabled.value || review.value || changeStep.value !== 1) return;
+  if (typeof document !== "undefined") {
+    const trigger = document.querySelector<HTMLElement>('[data-testid="bank-select"]');
+    if (trigger && document.activeElement !== trigger) trigger.focus({ preventScroll: true });
+  }
+  pickerOpen.value = true;
+}
 function selectBank(code: string) {
   if (!review.value && changeStep.value === 1 && !fieldsDisabled.value) form.selectBank(code);
 }
@@ -437,11 +481,15 @@ watch(() => state.phase, phase => {
   if (phase === "saved") focusTestId("bank-bind-done");
 });
 function reset() {
+  pickerOpen.value = false;
   review.value = null;
   changeReview.value = null;
   changing.value = false; changeStep.value = 1; savedAfterChange.value = false;
   form.reset();
 }
+watch([fieldsDisabled, screen], ([disabled, currentScreen]) => {
+  if (disabled || (currentScreen !== "first" && currentScreen !== "details")) pickerOpen.value = false;
+});
 watch([identity, () => props.active], ([owner, active], [previous]) => {
   if (owner !== previous || !active) reset();
 }, { flush: "sync" });
@@ -557,6 +605,7 @@ function viewWithdrawalProgress() {
 .done-notes { display: flex; flex-direction: column; padding: 0 16px; }
 .done-icon { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 999px; background: color-mix(in srgb, var(--v5-brand) 16%, transparent); color: var(--v5-brand); }
 .done-title { font: 600 var(--ui-type-hero-title)/var(--ui-type-hero-title-lh) var(--font-v5); }
+.done-bank { color: var(--v5-ink-2); font: var(--ui-type-subheading-weight) var(--ui-type-subheading)/var(--ui-type-subheading-lh) var(--font-v5); margin-bottom: -6px; }
 .done-account { font-size: var(--ui-type-card-figure); line-height: var(--ui-type-card-figure-lh); font-weight: var(--ui-type-card-figure-weight); letter-spacing: .06em; }
 .done-actions { align-self: stretch; display: flex; flex-direction: column; gap: 8px; margin-top: 24px; }
 /* First-binding review sheet */
@@ -590,6 +639,8 @@ function viewWithdrawalProgress() {
 .bcard__top { position: relative; display: flex; align-items: center; gap: 10px; }
 .bcard__bk { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: rgba(255,255,255,.10); box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }
 .bcard__nm { flex: 1; min-width: 0; overflow-wrap: break-word; color: color-mix(in srgb, white 72%, transparent); font: 400 13px/18px var(--font-v5); }
+.bcard__nm--bank { color: color-mix(in srgb, white 94%, transparent); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); }
+.bcard__bank { position: relative; display: block; margin-bottom: 4px; color: color-mix(in srgb, white 88%, transparent); font: var(--ui-type-list-title-weight) var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); overflow-wrap: break-word; }
 /* The card's NxTag (03 §3.8) in the card-face colours, not the theme's (04.4): available green, otherwise amber; 14% fill,
    24% ring. Size, padding and type stay NxTag's. */
 .bcard .bcard__tag { --bcard-tag: var(--bcard-ok); background: color-mix(in srgb, var(--bcard-tag) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bcard-tag) 24%, transparent); color: var(--bcard-tag); }
@@ -624,6 +675,13 @@ function viewWithdrawalProgress() {
 .field-block .field-row > .field { display: flex; align-items: center; min-height: 52px; height: 52px; padding: 0 14px; border-radius: 14px; background: color-mix(in srgb, var(--v5-ink) 4%, transparent); box-shadow: inset 0 2px 8px rgba(0,0,0,.45), inset 0 0 0 1px var(--v5-border); font: 500 16px/24px var(--font-v5); }
 [data-theme="light"] .field-block .field-row > .field { box-shadow: inset 0 1px 4px rgba(20,16,8,.10), inset 0 0 0 1px var(--v5-border); }
 .field-block .field-row > .field.mono { font-family: var(--font-metric); letter-spacing: .04em; }
+.field-block .field-row > .field--select { justify-content: space-between; gap: var(--v5-space-2); cursor: pointer; }
+.field-block .field-row > .field--select:not(.field--disabled):active { opacity: .72; }
+.field-block .field-row > .field--select:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
+.field-block .field-row > .field--placeholder { color: var(--v5-ink-4); font-weight: 400; }
+.field-block .field-row > .field--disabled { opacity: .5; cursor: default; }
+.field__value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.field__chev { flex: none; color: var(--v5-ink-4); }
 /* First config read (03 §3.4): still blocks at the bound overview's sizes (card 208, rules title, four rules), no shimmer. */
 .first-read { display: flex; flex-direction: column; }
 .first-read__card { display: flex; flex-direction: column; justify-content: space-between; height: 208px; padding: 20px; box-sizing: border-box; border-radius: var(--ui-radius-surface); background: var(--v5-surface); box-shadow: var(--v5-glass-shadow); }
