@@ -12,6 +12,9 @@ import { userSelectedBankAvailable } from "@/lib/bank-withdrawal-state";
 import { readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
 
 type Recipient = { account: string; holder: string; bankCode: string };
+export type BankBindingAction = {
+  testid: string; label: string; enabled: boolean; run: () => void; note?: string; describedBy?: string;
+};
 type BindingApi = Pick<ReturnType<typeof createBankWithdrawalApi>, "config" | "configRetryNotBefore" | "bind" | "sendOtp">;
 type BindBody = Parameters<BindingApi["bind"]>[0];
 type Phase = "details" | "uncertain" | "saved";

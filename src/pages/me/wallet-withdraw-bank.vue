@@ -236,7 +236,7 @@
       <view v-if="stillPlaceholder()" class="bar bar--first-read nx-glass-bar" aria-hidden="true"><view class="bar__hold" /></view>
       <view v-if="remoteSessionReady && order" class="bar bar--result nx-glass-bar">
         <NxButton v-if="terminal" variant="secondary" :label="c.newWithdrawal" data-testid="bank-new" :disabled="busy || !newWithdrawalAllowed" :style="{ opacity: silentRead ? 1 : undefined }" @click="startNew" />
-        <NxButton :variant="terminal ? 'primary' : 'secondary'" :label="c.backToWallet" :disabled="busy" :style="{ opacity: silentRead ? 1 : undefined }" @click="backToWallet" />
+        <NxButton :variant="terminal ? 'primary' : 'secondary'" :label="c.backToWallet" :disabled="navigationLocked" :style="{ opacity: silentRead ? 1 : undefined }" @click="backToWallet" />
       </view>
       <view v-if="remoteSessionReady && !order && !uncertain && (quote || (!pendingAttempt && displayConfig && !displayIntents.length && displayConfig.unresolvedIntent !== undefined))" class="bar nx-glass-bar">
         <!-- D01: one way out, back to the methods page with the quote kept for recovery there; a way back has no arrow (03 §3.1). -->
@@ -614,10 +614,10 @@ const statusLabel = computed(() => c.value[outcome.value]);
 // Status map (DS 03 §3.8): paid = success, refunded = neutral, waiting / in transfer / under review = warning.
 const resultTone = computed(() => outcome.value === "paid" ? "success" : outcome.value === "refunded" ? "neutral" : "warning");
 const recipient = computed(() => order.value?.bank ?? quote.value ?? displayConfig.value?.beneficiary);
-const recipientBankName = computed(() => bankDisplayName(recipient.value));
-const beneficiaryBankName = computed(() => bankDisplayName(displayConfig.value?.beneficiary));
-const quoteBankName = computed(() => bankDisplayName(quote.value));
-const orderBankName = computed(() => bankDisplayName(order.value?.bank));
+const recipientBankName = computed(() => bankDisplayName(recipient.value, displayConfig.value));
+const beneficiaryBankName = computed(() => bankDisplayName(displayConfig.value?.beneficiary, displayConfig.value));
+const quoteBankName = computed(() => bankDisplayName(quote.value, displayConfig.value));
+const orderBankName = computed(() => bankDisplayName(order.value?.bank, displayConfig.value));
 const canContinue = computed(() => newWithdrawalAllowed.value && !order.value && !bankSelectionRequired.value && !bankCompletion.value
   && bankCanQuote(config.value) && !configBlockReason.value);
 const amountProblem = computed(() => bankAmountError(amount.value, config.value));
@@ -749,9 +749,9 @@ function applyBankConfig(loaded: BankConfig, owner: string, epoch: number) {
   configPresentation.value = { owner, epoch, value: loaded };
   if (userSelectedBankAvailable(loaded)) bankRequiredByServer.value = false;
   const receipt = bankCompletion.value?.receipt, beneficiary = loaded.beneficiary;
-  if (receipt && loaded.bankSelection === "USER_SELECTED" && beneficiary
+  if (receipt && beneficiary
     && beneficiary.beneficiaryNo === receipt.beneficiaryNo && beneficiary.bankCode === receipt.bankCode
-    && !beneficiary.bankRequired && bankDisplayName(beneficiary)) {
+    && !beneficiary.bankRequired && bankDisplayName(beneficiary, loaded)) {
     bankCompletion.value = null;
     selectedBankCode.value = "";
     bankSavePhase.value = "saved";
@@ -1037,6 +1037,10 @@ watch([visible, foregroundReadAllowed, remoteSessionReady, () => auth.isAuthenti
   }
   if (configReadDenial.value && (!wasVisible || !wasAllowed) && !busy.value) {
     void load();
+    return;
+  }
+  if (orderNeedsBank.value && (!wasVisible || !wasAllowed)) {
+    void loadConfig(false, true);
     return;
   }
   // Orders and unknown results have one read owner; load() would reset consent.

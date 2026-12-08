@@ -84,7 +84,7 @@
         <view class="section-head"><text class="section-title">{{ c.verifyTitle }}</text><text class="hint">{{ c.verifyHint }}</text></view>
         <view class="group" role="group" :aria-label="c.reviewTitle" data-testid="bank-binding-review">
           <view v-if="state.phase === 'details' && state.config?.beneficiary" class="review-row"><text>{{ c.oldAccount }}</text><text class="mono muted">{{ state.config.beneficiary.maskedAccount }}</text></view>
-          <view v-if="changeReview?.bankName || selectedBank?.name" class="review-row"><text>{{ bankCopy.bankLabel }}</text><text class="strong" data-testid="bank-review-bank">{{ changeReview?.bankName || selectedBank?.name }}</text></view>
+          <view v-if="changeReviewBankName" class="review-row"><text>{{ bankCopy.bankLabel }}</text><text class="strong" data-testid="bank-review-bank">{{ changeReviewBankName }}</text></view>
           <view class="review-row review-row--code"><text>{{ c.newAccount }}</text><NxCodeValue class="review-code" full data-testid="bank-review-account" :value="state.account.trim()" :label="c.newAccount" :copyable="false" /></view>
           <view class="review-row"><text>{{ c.holderLabel }}</text><text class="strong" data-testid="bank-review-holder">{{ state.holder.trim() }}</text></view>
           <view v-if="state.phase === 'details'" class="group-link" role="button" tabindex="0" data-testid="bank-bind-edit" @click="changeStep = 1" @keydown.enter.prevent="changeStep = 1" @keydown.space.prevent="changeStep = 1"><text>{{ c.editDetails }}</text></view>
@@ -146,9 +146,10 @@
             <input v-model="state.account" class="field mono" type="text" inputmode="numeric" maxlength="32" autocomplete="off" required aria-required="true" :disabled="fieldsDisabled" :aria-label="`${c.accountLabel} · ${c.required}`" data-testid="bank-account" />
             <text class="hint field-hint">{{ c.accountHint }}</text>
           </view>
-          <view class="field-row">
+          <!-- @vue-ignore -->
+          <view :id="holderFieldId" ref="holderRow" class="field-row" :holder-field="nativeHolderFieldId" :change:holder-field="holderView.bind">
             <text class="field-label">{{ c.holderLabel }}</text>
-            <input :value="holderInputEcho ?? state.holder" @input="onHolderInput" class="field" type="text" maxlength="100" autocomplete="off" required aria-required="true" :disabled="fieldsDisabled" :placeholder="userSelectedBank ? bankCopy.holderPlaceholder : c.holderPlaceholder" placeholder-style="color: var(--v5-ink-4)" :aria-label="`${c.holderLabel} · ${c.required}`" data-testid="bank-holder" />
+            <input :value="state.holder" @input="onHolderInput" @blur="onHolderInput" class="field" type="text" maxlength="100" autocomplete="off" required aria-required="true" :disabled="fieldsDisabled" :placeholder="userSelectedBank ? bankCopy.holderPlaceholder : c.holderPlaceholder" placeholder-style="color: var(--v5-ink-4)" :aria-label="`${c.holderLabel} · ${c.required}`" data-testid="bank-holder" />
           </view>
         </view>
         <view class="hint-stack">
@@ -166,7 +167,7 @@
         <view class="sheet-handle" aria-hidden="true" />
         <view class="sheet-head"><text class="section-title" role="heading" aria-level="2">{{ c.reviewTitle }}</text><text class="hint">{{ userSelectedBank ? bankCopy.reviewHint : c.reviewHint }}</text></view>
         <view class="group group--inset">
-          <view v-if="review.bankName" class="review-row"><text>{{ bankCopy.bankLabel }}</text><text class="strong" data-testid="bank-review-bank">{{ review.bankName }}</text></view>
+          <view v-if="reviewBankName" class="review-row"><text>{{ bankCopy.bankLabel }}</text><text class="strong" data-testid="bank-review-bank">{{ reviewBankName }}</text></view>
           <view class="review-row review-row--code"><text>{{ c.accountLabel }}</text><NxCodeValue class="review-code" full data-testid="bank-review-account" :value="review.account" :label="c.accountLabel" :copyable="false" /></view>
           <view class="review-row"><text>{{ c.holderLabel }}</text><text class="strong" data-testid="bank-review-holder">{{ review.holder }}</text></view>
         </view>
@@ -196,7 +197,7 @@
 <script setup lang="ts">
 import NxIcon from "@/components/ui/nx-icon.vue";
 import { dateLocale } from "@/i18n/format";
-import { computed, ref, watch, nextTick, onBeforeUnmount } from "vue";
+import { computed, ref, watch, nextTick, onBeforeUnmount, getCurrentInstance } from "vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
@@ -208,8 +209,9 @@ import { apiClient, apiRuntimeClientOrigin, apiRuntimeConfig } from "@/api/runti
 import { bankDisplayName, createBankWithdrawalApi } from "@/api/bank-withdrawal-api";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { formatBankDateTime } from "@/lib/bank-date";
-import { bankBindingAvailable, createBankBindingForm, validBankRecipient } from "@/lib/bank-binding-form";
+import { bankBindingAvailable, createBankBindingForm, validBankRecipient, type BankBindingAction } from "@/lib/bank-binding-form";
 import { bankDirectory, searchBankDirectory } from "@/lib/bank-directory";
+import { connectBankHolderInput, syncBankHolderInput } from "@/lib/bank-holder-input";
 import { bankAccountNotice, userSelectedBankAvailable } from "@/lib/bank-withdrawal-state";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { navBack, navReplace, navTo } from "@/lib/route";
@@ -236,17 +238,31 @@ const form = createBankBindingForm(createBankWithdrawalApi(apiClient), {
   canAccess: () => configPageActive.value,
 });
 const state = form.state, now = ref(Date.now());
-const holderInputEcho = ref<string | null>(null);
+const holderFieldId = `bank-holder-${getCurrentInstance()?.uid}`;
+const holderRow = ref(null);
+let nativeHolderFieldId = "";
+// #ifdef APP-PLUS
+nativeHolderFieldId = holderFieldId;
+// #endif
+// #ifdef H5
+watch(holderRow, (row, _previous, onCleanup) => {
+  const element = row && document.getElementById(holderFieldId);
+  if (element) onCleanup(connectBankHolderInput(element));
+}, { flush: "post" });
+// #endif
 function onHolderInput(event: Event) {
-  const raw = (event as unknown as { detail: { value: string } }).detail.value;
-  const previous = state.holder;
-  const holder = form.setHolder(raw);
-  // uni-input already captured the raw edit. Give its value prop a change even when the draft stayed the same.
-  if (raw !== holder && holder === previous) {
-    holderInputEcho.value = raw;
-    void nextTick(() => { holderInputEcho.value = null; });
-  }
-  return holder;
+  const value = (event as unknown as { detail: { value: string } }).detail.value;
+  // #ifdef H5
+  const field = document.getElementById(holderFieldId)?.querySelector("input");
+  if (!field || field.value !== value) return;
+  // #endif
+  form.setHolder(value);
+}
+function syncHolderBeforeReview() {
+  // #ifdef H5
+  const field = document.getElementById(holderFieldId)?.querySelector("input");
+  if (field) form.setHolder(syncBankHolderInput(field));
+  // #endif
 }
 const configCoolingDown = computed(() => {
   void now.value; void state.reading;
@@ -280,7 +296,7 @@ const userSelectedBank = computed(() => userSelectedBankAvailable(state.config))
 const banks = computed(() => bankDirectory(userSelectedBank.value ? state.config?.banks ?? [] : []));
 const searchBanks = (query: string) => searchBankDirectory(banks.value.all, query);
 const selectedBank = computed(() => banks.value.all.find(bank => bank.code === state.bankCode) ?? null);
-const boundBankName = computed(() => bankDisplayName(state.config?.beneficiary));
+const boundBankName = computed(() => bankDisplayName(state.config?.beneficiary, state.config));
 function recipientSnapshot() {
   return { account: state.account.trim(), holder: state.holder.trim(), owner: identity(),
     bankCode: userSelectedBank.value ? state.bankCode : "", bankName: selectedBank.value?.name ?? null };
@@ -288,6 +304,8 @@ function recipientSnapshot() {
 type RecipientSnapshot = ReturnType<typeof recipientSnapshot>;
 const review = ref<RecipientSnapshot | null>(null);
 const changeReview = ref<RecipientSnapshot | null>(null);
+const reviewBankName = computed(() => bankDisplayName(review.value, state.config));
+const changeReviewBankName = computed(() => bankDisplayName(changeReview.value, state.config));
 function matchesDraft(snapshot: RecipientSnapshot | null): boolean {
   const draft = recipientSnapshot();
   return !!snapshot && snapshot.owner === draft.owner && snapshot.account === draft.account
@@ -395,6 +413,7 @@ function startChange() {
   changing.value = true; changeStep.value = 1;
 }
 function goVerify() {
+  syncHolderBeforeReview();
   if (!canGoNext.value) return;
   changeReview.value = recipientSnapshot();
   changeStep.value = 2;
@@ -407,6 +426,7 @@ const headerBack = computed(() => {
   return () => { if (changeStep.value === 2) changeStep.value = 1; else changing.value = false; };
 });
 function submitBinding() {
+  syncHolderBeforeReview();
   if (!canSubmit.value) return;
   if (state.phase === "uncertain") { void submit(); return; }
   review.value = recipientSnapshot();
@@ -426,8 +446,7 @@ const groupedAccount = computed(() => state.account.replace(/\s+/g, "").replace(
 function dots(masked: string): string { return masked.replace(/^[*•]+/, "•••• "); }
 // Each screen's main action, rendered by the page in its fixed bottom bar (DS-30); same test ids as before.
 // note: the blocked action's reason, shown above it in the tray (03 §3.1 bottom bar, 04 §4.0); describedBy: where its reason is.
-type BindingAction = { testid: string; label: string; enabled: boolean; run: () => void; note?: string; describedBy?: string };
-const primaryAction = computed<BindingAction | null>(() => {
+const primaryAction = computed<BankBindingAction | null>(() => {
   const action = mainAction();
   if (!action || action.enabled) return action;
   // Change step 2 with nothing else in the way waits only on the SMS code: that next step is the grey 确认更换's reason
@@ -437,7 +456,7 @@ const primaryAction = computed<BindingAction | null>(() => {
   const describedBy = [note ? "bank-action-reason" : "", resultId.value ?? ""].filter(Boolean).join(" ") || undefined;
   return { ...action, note: note || undefined, describedBy };
 });
-function mainAction(): BindingAction | null {
+function mainAction(): BankBindingAction | null {
   if (state.phase === "uncertain" && state.hasReceipt) return null;
   const loading = t.value.bankWithdrawal.loading;
   if (screen.value === "overview" && state.config?.beneficiary) {
@@ -525,6 +544,12 @@ function viewWithdrawalProgress() {
   if (withdrawalBlock.value === "inFlight") void navTo("/pages/me/wallet-withdraw-tracking");
   else if (withdrawalBlock.value === "bankIntent") void navTo("/pages/me/wallet-withdraw-bank");
 }
+</script>
+
+<script module="holderView" lang="renderjs">
+import { bankHolderInputView } from "@/lib/bank-holder-input";
+// @ts-expect-error vue-tsc treats the uni renderjs block as a second normal script.
+export default bankHolderInputView;
 </script>
 
 <style scoped>
