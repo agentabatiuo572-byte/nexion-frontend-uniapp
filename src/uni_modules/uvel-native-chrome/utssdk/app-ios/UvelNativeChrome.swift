@@ -154,6 +154,15 @@ final class ChromePassthroughView: UIView {
 // The web rail sits above the home indicator already; the bar must not add that inset a second time.
 final class ChromeTabBar: UITabBar {
     override var safeAreaInsets: UIEdgeInsets { .zero }
+    /// The glass capsule the system drew, in the bar's coordinates (its wide top-level subviews).
+    var drawnCapsule: CGRect {
+        subviews.filter { !$0.isHidden && $0.bounds.width > bounds.width / 2 }.reduce(CGRect.null) { $0.union($1.frame) }
+    }
+    // The bar is larger than its capsule; touches outside the capsule belong to the page.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let capsule = drawnCapsule
+        return capsule.isNull ? super.point(inside: point, with: event) : capsule.contains(point)
+    }
 }
 
 // A 36pt sub-page circle keeps the web page's 44pt hit area.
@@ -473,12 +482,23 @@ final class ChromeHost: NSObject, UITabBarDelegate {
             tabBar.unselectedItemTintColor = ink
             tabBar.isHidden = slots["tabbar"] == nil
             // The system draws its own capsule at its own height: centre that height on the web rail it replaces.
+            // The system floats its capsule inside the bar (side and bottom margins) and caps its height.
+            // Give it room, read where it drew, then size the bar so the capsule spans the web rail's width
+            // and sits on the rail's centre line.
             if let frame = slots["tabbar"] {
-                tabBar.frame = frame
+                tabBar.frame = frame.insetBy(dx: -40, dy: -40)
                 tabBar.layoutIfNeeded()
-                let drawn = tabBar.subviews.filter { !$0.isHidden && $0.bounds.width > frame.width / 2 }
-                    .reduce(CGRect.null) { $0.union($1.frame) }
-                if !drawn.isNull { tabBar.frame.origin.y += frame.height / 2 - drawn.midY }
+                let drawn = tabBar.drawnCapsule
+                if !drawn.isNull {
+                    let left = drawn.minX, right = tabBar.bounds.width - drawn.maxX
+                    tabBar.frame = CGRect(x: frame.minX - left, y: frame.midY - drawn.midY,
+                                          width: frame.width + left + right, height: tabBar.bounds.height)
+                    tabBar.layoutIfNeeded()
+                    let placed = tabBar.drawnCapsule
+                    if !placed.isNull { tabBar.frame.origin.y += frame.midY - tabBar.convert(placed, to: container).midY }
+                } else {
+                    tabBar.frame = frame
+                }
             }
         }
         for (key, button) in buttons {
