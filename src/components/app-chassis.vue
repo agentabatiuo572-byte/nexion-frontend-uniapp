@@ -866,7 +866,8 @@ function onNativeChromeEvent(event: NativeChromeEvent) {
     else if (event.action === "search") goSearch();
     else if (event.action === "scan") void scanEntry.value?.scan();
     else if (event.action === "notifications") goNotifications();
-    else if (event.action === "back") navBack();
+    // A page that turned into a result page (noBack) since the tap reached UIKit keeps the user on it.
+    else if (event.action === "back") { if (!navHeader.value?.noBack) navBack(); }
     return;
   }
   nativeChromeReason.value = describeNativeChrome(event);
