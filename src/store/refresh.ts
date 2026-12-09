@@ -71,7 +71,7 @@ export const useRefresh = defineStore("refresh", () => {
           useConfig().refresh(),
           refreshActivePage(),
         ]),
-        genesisConfig.refresh().catch(() => {}),
+        genesisConfig.refresh(),
       ]);
       if (epoch !== app.accountBindingEpoch) return;
       // The active route owns remote page data that cannot be inferred from
