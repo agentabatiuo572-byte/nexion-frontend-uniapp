@@ -9,7 +9,7 @@
   Activity and listings are server-canonical in remote mode.
 -->
 <template>
-  <AppChassis active="me">
+  <AppChassis v-if="genesisPageOpen" active="me">
     <view style="padding-bottom: 24px">
       <SubPageHeader back="/pages/genesis/genesis" />
 
@@ -183,6 +183,7 @@ import { useGenesis, GENESIS_ELIGIBILITY_POLICY } from "@/store/genesis";
 import { useGenesisConfig } from "@/store/genesis-config";
 import { useGenesisEligibility, useGenesisEligibilityRecovery } from "@/composables/use-genesis-eligibility";
 import { useGenesisSaleGate } from "@/composables/use-genesis-sale-gate";
+import { useGenesisPageAccess } from "@/composables/use-genesis-page-access";
 import { toast } from "@/store/ui";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { ApiError } from "@/api/errors";
@@ -220,6 +221,7 @@ async function loadMoreActivityPage() {
   if (epoch === useApp().accountBindingEpoch && genesis.activityPage.error) toast.error(t.value.marketplace.marketUnavailable);
 }
 const cfg = useGenesisConfig();
+const { open: genesisPageOpen, check: checkPageAccess } = useGenesisPageAccess();
 let marketplacePageVisible = false;
 let refreshInFlight: Promise<boolean> | null = null;
 let refreshRequested = false;
@@ -230,11 +232,12 @@ useAutoRecovery({ failed: () => remoteApiEnabled && !marketplaceRead.busy && ((g
 let releaseActiveRefresh = () => {};
 
 async function refreshMarketplaceFacts(): Promise<void> {
-  if (!remoteApiEnabled || !marketplacePageVisible) return;
+  if (!marketplacePageVisible) return;
+  if (!remoteApiEnabled) { await checkPageAccess(cfg.refresh()); return; }
   const scope = captureAccountScope();
   const pageEpoch = marketplaceObservationEpoch;
-  const loaded = await retryMarketplaceFacts().catch(() => false);
-  if (!loaded || genesis.remotePublicReadState !== "ready") return;
+  const loaded = await retryMarketplaceFacts(false, true).catch(() => false);
+  if (!loaded || !genesisPageOpen.value || genesis.remotePublicReadState !== "ready") return;
 
   await nextTick();
   if (!marketplacePageVisible || pageEpoch !== marketplaceObservationEpoch
@@ -244,17 +247,17 @@ async function refreshMarketplaceFacts(): Promise<void> {
     subject: "genesis-secondary-market",
     scope,
     session: sessionVault.read(),
-    visible: () => marketplacePageVisible && pageEpoch === marketplaceObservationEpoch,
+    visible: () => marketplacePageVisible && genesisPageOpen.value && pageEpoch === marketplaceObservationEpoch,
     isCurrent: isCurrentAccountScope,
     submit: () => h3ObservationApi.secondaryMarket(),
   });
 }
 
-async function retryMarketplaceFacts(recheck = false): Promise<boolean> {
+async function retryMarketplaceFacts(recheck = false, checkAccess = false): Promise<boolean> {
   if (!marketplacePageVisible || marketEnvironmentInvalidated) return Promise.resolve(false);
   if (refreshInFlight) {
     if (recheck) refreshRequested = true;
-    return refreshInFlight;
+    return checkAccess ? refreshInFlight.then(() => retryMarketplaceFacts(false, true)) : refreshInFlight;
   }
   // Recovery only reads projections. Runtime revisions must re-read after an
   // in-flight result is fenced out, without replaying the weekly observation.
@@ -268,10 +271,15 @@ async function retryMarketplaceFacts(recheck = false): Promise<boolean> {
         const owner = marketOwner.value;
         const ownerGeneration = marketOwnerGeneration;
         const binding = genesis.captureRemoteReadBinding();
-        if (binding.accountKey !== String(app.accountKey).trim().toLowerCase()) return false;
+        const configRead = cfg.refresh();
+        const pageAccess = checkAccess ? checkPageAccess(configRead) : configRead;
+        if (binding.accountKey !== String(app.accountKey).trim().toLowerCase()) {
+          await pageAccess;
+          return false;
+        }
         const publicRevision = genesis.remotePublicSuccessRevision;
         const accountRevision = genesis.remoteAccountSuccessRevision;
-        const [, synced] = await Promise.all([cfg.refresh(), genesis.syncRemote()]);
+        const [, synced] = await Promise.all([pageAccess, genesis.syncRemote()]);
         loaded = synced;
         if (marketplacePageVisible && !marketEnvironmentInvalidated && owner === marketOwner.value && ownerGeneration === marketOwnerGeneration
           && genesis.captureRemoteReadBinding().epoch === binding.epoch) {

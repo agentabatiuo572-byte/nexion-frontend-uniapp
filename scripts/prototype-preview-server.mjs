@@ -320,6 +320,7 @@ const server=http.createServer(async(req,res)=>{
           state.walletGiftHoldState=update.walletGiftHoldState;
         if(['none','overview','deletion','phone-policy','next-page'].includes(update.securityReadFailure))state.securityReadFailure=update.securityReadFailure;
         for(const [key,options] of Object.entries(demoOptions)) if(!['promotionRewardState','homeDisplayState','jobsBaseState','supportReadbackState','orderTopupState','trialOriginalPurchaseState'].includes(key)&&options.some(([value])=>value===update[key]))state[key]=update[key];
+        if(typeof update.genesisHolder==='boolean')state.genesisHolderAccount=update.genesisHolder?previewSelectedAccountId(state):null;
         const startsFrozenGift=state.walletGiftHoldState==='FROZEN'&&(update.reset||wasGiftHold!=='FROZEN');
         if(startsFrozenGift){
           state.promotionBuyer='sponsored-new';

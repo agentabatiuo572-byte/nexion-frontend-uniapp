@@ -12,10 +12,11 @@
       class="nx-glass-action text-center"
       style="width: 100%; min-width: 0; min-height: 76px; box-sizing: border-box; padding: 8px 4px; display: flex; flex-direction: column; justify-content: center"
       role="link"
-      tabindex="0"
-      :aria-label="c.label"
-      @click="go(c.href)"
-	      @keydown.enter.prevent="onKeyboardActivate($event, () => go(c.href))"
+      :tabindex="c.disabled ? -1 : 0"
+      :aria-disabled="c.disabled || undefined"
+      :aria-label="c.disabled ? `${c.label} · ${c.sub}` : c.label"
+      @click="!c.disabled && go(c.href)"
+      @keydown.enter.prevent="!c.disabled && onKeyboardActivate($event, () => go(c.href))"
     >
       <view class="grid place-items-center" style="height: 24px; flex-shrink: 0">
         <!-- 质押 — gem (lucide) -->
@@ -52,9 +53,11 @@ import { computed, onMounted, ref, type CSSProperties } from "vue";
 import { onShow } from "@/composables/use-tab-page-lifecycle";
 import { useNow } from "@/composables/use-now";
 import { useT } from "@/i18n/use-t";
+import { useAuditUiCopy } from "@/i18n/audit-ui";
 import { fmt } from "@/i18n/format";
 import { useNexFaucet } from "@/store/nex-faucet";
 import { useGenesis } from "@/store/genesis";
+import { useGenesisConfig } from "@/store/genesis-config";
 import { useQuest } from "@/store/quest";
 import { useConfig } from "@/store/config";
 import { useGenesisSaleGate } from "@/composables/use-genesis-sale-gate";
@@ -63,8 +66,10 @@ import { highestLiveStakingApyPct } from "./home-staking-rate";
 import { quickNumericFact, quickMissionFact, type QuickFact } from "./quick-action-facts";
 
 const t = useT();
+const auditCopy = useAuditUiCopy();
 const faucet = useNexFaucet();
 const genesis = useGenesis();
+const genesisCfg = useGenesisConfig();
 const quest = useQuest();
 const config = useConfig();
 const stakingApyPct = ref<number | null>(null);
@@ -127,9 +132,16 @@ const genesisSubtitle = computed(() => {
     : (genesisBlockText.value ?? t.value.genesis.ctaSoldOut);
 });
 
-const chips = computed(() => [
+const chips = computed<Array<{ href: string; icon: string; label: string; sub: string; tone: "warm" | "brand"; disabled?: boolean }>>(() => [
   ...(config.isEnabled("stakingVisible") ? [{ href: "/pages/staking/staking", icon: "gem", label: t.value.home.quickStake, sub: stakingSubtitle.value, tone: "brand" as const }] : []),
-  { href: "/pages/genesis/genesis", icon: "crown", label: t.value.home.quickGenesisLabel, sub: genesisSubtitle.value, tone: "warm" as const },
+  ...(genesisCfg.showcaseState === "hidden" ? [] : [{
+    href: "/pages/genesis/genesis",
+    icon: "crown",
+    label: t.value.home.quickGenesisLabel,
+    sub: genesisCfg.showcaseState === "teaser" ? auditCopy.value.comingSoon : genesisSubtitle.value,
+    tone: "warm" as const,
+    disabled: genesisCfg.showcaseState === "teaser",
+  }]),
   { href: "/pages/missions/missions", icon: "target", label: t.value.home.quickMissions, sub: missionsSubtitle.value, tone: "brand" as const },
   { href: "/pages/daily/daily", icon: "flame", label: t.value.home.quickDaily, sub: dailySubtitle.value, tone: "warm" as const },
 ]);

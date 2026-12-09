@@ -10,12 +10,12 @@
 <template>
   <AppChassis active="me">
     <view style="padding-bottom: 32px">
-      <SubPageHeader back="/pages/genesis/genesis" :title="t.genesisHolder.pageTitle" />
+      <SubPageHeader :back="showcaseOpen ? '/pages/genesis/genesis' : '/pages/me/me'" :title="t.genesisHolder.pageTitle" />
 
       <view class="px-4" style="display: flex; flex-direction: column; gap: 12px">
         <!-- ══ Empty state (no seats) ══ -->
         <template v-if="!hasNodes">
-          <view class="gh-empty-card" :style="ctaCardStyle" role="button" tabindex="0" :aria-label="consumerCopy.learn" @click="goGenesis">
+          <view class="gh-empty-card" :style="ctaCardStyle" :role="showcaseOpen ? 'button' : undefined" :tabindex="showcaseOpen ? 0 : undefined" :aria-label="showcaseOpen ? consumerCopy.learn : undefined" @click="goGenesis">
             <view class="flex items-center" style="gap: 12px">
               <NxIconTile tone="amber" size="l">
                 <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m2 7 5 5 5-8 5 8 5-5-2 12H4z" /><path d="M4 21h16" /></svg>
@@ -23,9 +23,9 @@
               <view class="flex-1 min-w-0">
                 <text class="block" :style="ctaTitleStyle">{{ remoteApiEnabled && genesis.remoteAccountReadState !== "ready" ? t.holderFacts.unconfirmed : t.genesisHolder.notHolderTitle }}</text>
                 <text class="block" :style="ctaBodyStyle">{{ notHolderBodyText }}</text>
-                <text class="gh-empty-link nx-after-arrow">{{ consumerCopy.learn }}</text>
+                <text v-if="showcaseOpen" class="gh-empty-link nx-after-arrow">{{ consumerCopy.learn }}</text>
               </view>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand-2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6" /></svg>
+              <svg v-if="showcaseOpen" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-brand-2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6" /></svg>
             </view>
           </view>
 
@@ -221,7 +221,7 @@
                   <text class="block font-mono-tabular" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 2px">{{ mintedText(h.mintedAt) }}</text>
                   <text class="block font-mono-tabular" style="margin-top: 6px; font-size: 12px; color: var(--v5-brand)">{{ holdingAmountLabel }} {{ h.allocText }}</text>
                 </view>
-                <view class="grid place-items-center active:opacity-70" :style="holdingLinkStyle" @click="goMarketplace">
+                <view v-if="showcaseOpen" class="grid place-items-center active:opacity-70" :style="holdingLinkStyle" @click="goMarketplace">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></svg>
                 </view>
               </view>
@@ -243,7 +243,7 @@
           </view>
 
           <!-- Quick actions -->
-          <view class="gh-section">
+          <view v-if="showcaseOpen" class="gh-section">
             <text class="gh-section-title">{{ t.genesisHolder.actionsLabel }}</text>
             <view class="grid grid-cols-2" style="gap: 8px">
               <view :style="actionTileStyle" @click="goGenesis">
@@ -268,7 +268,7 @@
         </template>
 
         <text v-if="hasNodes" class="block text-center" :style="noteStyle">{{ t.genesisHolder.disclosureNote }}</text>
-        <text v-if="hasNodes && !dividendsOpen" class="block text-center active:opacity-70 nx-after-arrow" :style="howLinkStyle" role="button" tabindex="0" @click="goHowItWorks">{{ t.genesisHolder.pre.howLink }}</text>
+        <text v-if="showcaseOpen && hasNodes && !dividendsOpen" class="block text-center active:opacity-70 nx-after-arrow" :style="howLinkStyle" role="button" tabindex="0" @click="goHowItWorks">{{ t.genesisHolder.pre.howLink }}</text>
       </view>
     </view>
   </AppChassis>
@@ -314,6 +314,8 @@ const t = useT();
 const locale = useLocaleStore();
 const consumerCopy = computed(() => genesisConsumerCopyFor(locale.code));
 const genesis = useGenesis();
+const genesisCfg = useGenesisConfig();
+const showcaseOpen = computed(() => genesisCfg.showcaseState === "open");
 const app = useApp();
 async function loadMoreEmissionPage() {
   const cursor = genesis.emissionPage.cursor;
@@ -365,7 +367,7 @@ onShow(() => {
     quiet: () => false,
   });
   releaseActiveRefresh = () => { releaseRefresh(); releaseEmissionPull(); };
-  void useGenesisConfig().refresh();
+  void genesisCfg.refresh();
   void genesis.syncRemote();
   if (genesis.emissionDenied) void readDeniedEmissions();
   void genesisPoints.refresh();
@@ -521,7 +523,7 @@ function mintedText(ms: number): string {
 }
 
 function goGenesis() {
-  navTo("/pages/genesis/genesis");
+  if (showcaseOpen.value) navTo("/pages/genesis/genesis");
 }
 function goTrust() {
   navTo("/pages/trust/trust");

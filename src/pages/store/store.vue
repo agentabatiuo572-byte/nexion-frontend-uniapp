@@ -61,8 +61,8 @@
       <BundleEntryCard v-if="!publicOnly && !voucherContext.voucherId" :unavailable="!!bundlePolicy.denied.value" :tiers="bundleTiers" :products="bundleHardware" :selected="bundleSelectedProducts" />
 
       <template v-if="catalogHasProducts">
-        <NxListGroup v-if="genesisCfg.config.showcaseEnabled || lockedProducts.length" class="store-more">
-          <NxListRow v-if="genesisCfg.config.showcaseEnabled" :title="t.store.secGenesis" :subtitle="t.store.genesisCardPerks" :value="genesisCfg.config.marketOpenState === 'closed' ? auditCopy.comingSoon : undefined" @click="navTo('/pages/genesis/genesis')"><template #leading><view class="store-more__icon store-more__icon--gold"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m2 8 4 10h12l4-10-5 3-5-7-5 7z" /></svg></view></template></NxListRow>
+        <NxListGroup v-if="genesisCfg.showcaseState !== 'hidden' || lockedProducts.length" class="store-more">
+          <NxListRow v-if="genesisCfg.showcaseState !== 'hidden'" :title="t.store.secGenesis" :subtitle="t.store.genesisCardPerks" :value="genesisTeaser ? auditCopy.comingSoon : undefined" :disabled="genesisTeaser" :aria-label="genesisTeaser ? `${t.store.secGenesis} · ${auditCopy.comingSoon}` : t.store.secGenesis" @click="navTo('/pages/genesis/genesis')"><template #leading><view class="store-more__icon store-more__icon--gold"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m2 8 4 10h12l4-10-5 3-5-7-5 7z" /></svg></view></template></NxListRow>
           <NxListRow v-if="lockedProducts.length" :title="t.store.secComingSoon" :subtitle="lockedProducts.map(p => p.name).join(' · ')" :value="comingSoonOpen ? auditCopy.collapse : auditCopy.expand" :disclosure="comingSoonOpen ? 'open' : 'closed'" @click="comingSoonOpen = !comingSoonOpen"><template #leading><view class="store-more__icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></view></template></NxListRow>
         </NxListGroup>
         <view v-if="comingSoonOpen && lockedProducts.length" class="store-locked-list"><LockedProductCard v-for="p in lockedProducts" :key="p.id" :product="p" /></view>
@@ -148,6 +148,7 @@ function readPromotionQuery(query:Record<string,string|undefined>){
 const ownedDevices = computed(() => app.remoteFleetHasSnapshot ? app.visibleDevices : []);
 const ownedHardware = computed(() => highestOwnedHardware(ownedDevices.value));
 const genesisCfg = useGenesisConfig();
+const genesisTeaser = computed(() => genesisCfg.showcaseState === "teaser");
 const genesis = useGenesis();
 const earnConfig = useEarnConfig();
 // Goal-recommendation landing context (BUG 71). `focus` is the SKU the earning

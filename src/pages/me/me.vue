@@ -28,7 +28,7 @@
       </NxSection>
       <NxSection v-for="section in settingSections" :key="section.key" :title="section.title" :meta="section.count == null ? undefined : visibility.mask(section.count)">
         <NxListGroup>
-          <NxListRow v-for="item in section.items" :key="item.key" :data-quick-key="item.key" :title="item.label" :aria-label="item.key === 'messages' && item.badge ? fmt(t.me.messagesUnreadAria, { entry: item.label }) : item.label" :value="['inventory', 'slots', 'orders', 'genesis'].includes(item.key) && item.meta ? visibility.mask(item.meta) : item.meta" @click="handleQuickItem(item)">
+          <NxListRow v-for="item in section.items" :key="item.key" :data-quick-key="item.key" :title="item.label" :disabled="item.disabled" :aria-label="listRowLabel(item)" :value="listRowValue(item)" @click="handleQuickItem(item)">
             <template #leading><NxIconTile :tone="tileTone(item.tone)" size="s">
               <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path v-for="path in iconPaths[item.icon]" :key="path" :d="path" /></svg>
               <view v-if="item.dot || item.badge" class="me-row-dot me-row-dot--surface" />
@@ -107,6 +107,8 @@ import { useConversations } from "@/store/conversations";
 import { advisorChatRoute } from "@/lib/advisor-chat-route";
 import { useMessageDrawer } from "@/store/message-drawer";
 import { useGenesis } from "@/store/genesis";
+import { useGenesisConfig } from "@/store/genesis-config";
+import { useAuditUiCopy } from "@/i18n/audit-ui";
 import { useConfig } from "@/store/config";
 import { useVoucher } from "@/store/voucher";
 import { useRewardsSeen } from "@/store/rewards-seen";
@@ -142,6 +144,7 @@ onUnload(() => { ++resourceVersionRequest; });
 // #endif
 
 const t = useT();
+const auditCopy = useAuditUiCopy();
 const visibility = useDataVisibility();
 const app = useApp();
 const auth = useAuth();
@@ -287,6 +290,7 @@ interface QuickItem {
   icon: QuickIcon;
   meta?: string;
   badge?: string;
+  disabled?: boolean;
   /** Plain unread dot (no count) on the icon tile — distinct from `badge`. */
   dot?: boolean;
   tone?: QuickTone;
@@ -322,11 +326,22 @@ const themeModeLabel = computed(() =>
       : t.value.me.themeMetaLight,
 );
 
-// Genesis row surfaces once the user actually owns a Genesis node →
-// links to the holder (holdings/dividends) page.
 const genesis = useGenesis();
+const genesisCfg = useGenesisConfig();
 const ownsGenesis = computed(() => genesis.myOwned > 0);
 const myGenesisValue = computed(() => fmt(t.value.me.myGenesisNodeValue, { n: String(genesis.myOwned) }));
+const genesisEntry = computed<QuickItem | null>(() => {
+  if (!ownsGenesis.value && genesisCfg.showcaseState === "hidden") return null;
+  return {
+    key: "genesis",
+    label: t.value.me.genesisNode,
+    href: ownsGenesis.value ? "/genesis/holder" : "/genesis",
+    icon: "crown",
+    meta: ownsGenesis.value ? myGenesisValue.value : undefined,
+    disabled: !ownsGenesis.value && genesisCfg.showcaseState === "teaser",
+    tone: "orange",
+  };
+});
 
 // ── Secondary display values, wired to the live ported stores (matches source) ──
 const twoFactorEnabled = computed<boolean | null>(() => remoteApiEnabled
@@ -369,7 +384,7 @@ const quickSections = computed<QuickSection[]>(() => [
       { key: "rewards", label: t.value.rewards.entry, href: "/me/rewards", icon: "gift", dot: rewardsDot.value, tone: "brand" },
       { key: "receipts", dot: entryDots.value.receipts, label: t.value.me.receiptsRow, href: "/me/receipts", icon: "receipt", tone: "brand" },
       { key: "orders", dot: entryDots.value.orders, label: t.value.store.ordersChip, href: "/store/orders?from=me", icon: "package", meta: remoteApiEnabled && !remoteOrdersHasRead.value ? "—" : orderCount.value > 0 ? deviceOrdersMeta.value : undefined, tone: "purple" },
-      { key: "genesis", label: t.value.me.genesisNode, href: ownsGenesis.value ? "/genesis/holder" : "/genesis", icon: "crown", meta: ownsGenesis.value ? myGenesisValue.value : undefined, tone: "orange" },
+      ...(genesisEntry.value ? [genesisEntry.value] : []),
       { key: "cards", label: t.value.me.walletCardsRow, href: "/me/wallet-cards", icon: "card", meta: t.value.me.walletCardsMeta, tone: "muted" },
       { key: "profile", label: t.value.me.profile, href: "/me/profile", icon: "user", meta: profileName.value, tone: "muted" },
       { key: "security", label: t.value.me.security, href: "/me/security", icon: "lock", meta: twoFactorSummary.value, tone: twoFactorEnabled.value === null ? "muted" : twoFactorEnabled.value ? "muted" : "orange" },
@@ -619,6 +634,7 @@ async function refreshRemoteMe(explicit = false) {
     ] as const : []),
     ["rank", () => explicit && vrank.readDenial ? vrank.recoverDeniedRead() : vrank.ensureCanonicalVRank()],
     ["genesis", () => genesis.ensureSummary()],
+    ["genesis-config", () => genesisCfg.ensure()],
     ["market", () => runPassiveTabRead('market', () => market.syncRemote())],
     ["config", () => config.configStatus === "failed" ? undefined : config.revalidate()],
   ]);
@@ -720,7 +736,20 @@ onUnmounted(() => {
   unsubscribeOrdersRevision();
 });
 
+function listRowLabel(item: QuickItem) {
+  if (item.disabled) return `${item.label} · ${auditCopy.value.comingSoon}`;
+  if (item.key === "messages" && item.badge) return fmt(t.value.me.messagesUnreadAria, { entry: item.label });
+  return item.label;
+}
+
+function listRowValue(item: QuickItem) {
+  if (item.disabled) return auditCopy.value.comingSoon;
+  return item.meta && ["inventory", "slots", "orders", "genesis"].includes(item.key)
+    ? visibility.mask(item.meta) : item.meta;
+}
+
 function handleQuickItem(item: QuickItem) {
+  if (item.disabled) return;
   if (item.key === "theme") {
     themePickerOpen.value = true;
     return;

@@ -94,6 +94,7 @@ import EventsCard from "@/components/events/events-card.vue";
 import PromotionEntry from "@/components/promotion/promotion-entry.vue";
 import { useT } from "@/i18n/use-t";
 import { isStakingVisibilityRoute, navTo, takeNavigationQuery } from '@/lib/route';
+import { useGenesisConfig } from "@/store/genesis-config";
 import NxButton from '@/components/ui/nx-button.vue';
 import { eventDetailCopy } from '@/i18n/event-detail';
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
@@ -138,6 +139,7 @@ const eventQuest = useEventQuest();
 const luckySpin = useLuckySpin();
 const app = useApp();
 const stakingDisplay = useConfig();
+const genesisCfg = useGenesisConfig();
 const locale = useLocaleStore();
 const language = computed(() => locale.code);
 const raffleCopy = computed(() => genesisRaffleCopy[uiLocale(locale.code)]);
@@ -158,6 +160,7 @@ const remoteRequestFence = createRemotePageRequestFence(remoteAccountEpoch, () =
 const remoteCommandFence = createRemotePageCommandFence(remoteAccountEpoch, () => mounted);
 let releaseActiveRefresh = () => {};
 function activatePageRefresh() {
+  void genesisCfg.ensure();
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(() => remoteEventsError.value ? undefined : loadRemoteEvents(), "pages/events/events");
 }

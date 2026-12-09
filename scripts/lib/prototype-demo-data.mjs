@@ -124,6 +124,8 @@ const demoMilestoneClaimed=(state,id)=>id===1&&demoHasOpeningMilestone(state)||s
 // Reconciliation can leave an unissued reward in manual review after a refund hold has been released.
 export const demoDefaults = {contentState:'normal',interfaceLanguagesState:'all',accountDeletionState:'follow',checkoutState:'ordinary',trialQuoteState:'default',powerUpState:'default',paymentState:'delivered',topupState:'form',bankTopupReadbackState:'confirming',orderTopupState:'off',withdrawNetworksState:'bep20-erc20',depositFeeState:'zero',withdrawReviewState:'default',withdrawQuoteState:'normal',payoutAddressReadState:'normal',withdrawRecoveryState:'off',trialState:'follow',trialNameState:'default',trialReadState:'normal',realtimeState:'online',messageSendState:'normal',messageState:'normal',notificationPageState:'normal',notificationClearState:'normal',supportReadbackState:'missing',machineImageState:'normal',catalogState:'available',quotaState:'unconfigured',taskState:'account',eventState:'mixed',wheelState:'closed',raffleState:'normal',pairingState:'pending',benefitState:'available',voucherScopeState:'all',weekEndState:'normal',dataState:'normal',trustSectionsState:'all',stakingState:'delisted',bankState:'pending',bankLimitsState:'normal',bankAvailabilityState:'normal',billRefsState:'normal',riskState:'accepted',streakState:'normal',ambassadorState:'none',ambassadorIoState:'normal',ambassadorRank:'follow',promotionEligibility:'eligible',promotionBuyer:'returning',repurchaseState:'follow',promotionTiming:'live',promotionRewardType:'reward',promotionRewardState:'CANCELLED',sessionState:'signed-in',savedAttemptState:'none',jobsBaseState:'published',homeDisplayState:'growth',globeShareState:'nodes',highestRank:false,checkedIn:false,offers:true,messages:true,promotions:true,completed:[],read:false,deviceTaskSampleState:'default',slotReplacementState:'none',...rankPresetDefaults};
 Object.assign(demoDefaults,{
+  genesisShowcaseState:'hidden',
+  genesisHolderAccount:null,
   strongReminderState:'none',
   oauthProviderScenario:'normal',
   inviteCodeRequiredState:'legacy',
@@ -138,6 +140,7 @@ Object.assign(demoDefaults,{
   purchaseTopupState:'off',
 });
 export const demoOptions = {
+  genesisShowcaseState:[['hidden','隐藏'],['teaser','预告（市场未开放）'],['open','开放']],
   strongReminderState: strongReminderScenes,
   savedAttemptState: savedAttemptOptions,
   oauthProviderScenario: oauthProviderOptions,
@@ -609,12 +612,25 @@ function demoPurchaseRefundBills(order,at) {
     presentationCode:'orderRefund',status:'SUCCESS',remark:'AllPay purchase payment refunded to wallet'}));
 }
 
-function genesisPublic(now) {
+function genesisPublic(state) {
+  const open = state.genesisShowcaseState === 'open';
+  const sold = state.genesisHolderAccount ? 1 : 0;
   return {...authority,halted:false,revision:'demo-genesis-1',source:'nx_genesis_series + nx_config_item',
-    series:{seriesCode:'genesis-main',name:'Genesis',totalSupply:1000,soldSupply:0,remainingSupply:1000,priceUsdt:9999,royaltyPct:2.5,dailyEmissionRatePct:0},
-    sale:{serverCanonical:true,available:false,eligibilityEnabled:true,maxPerUser:2,minAccountAgeDays:0,presaleEnabled:false,showCountdown:false,unitPriceUsdt:9999,open:false,startAt:null,endAt:null},
-    market:{enabled:false},emission:{open:false},listings:[],transactions:[],tiers:[{id:'t1',from:0,to:1000,priceUSDT:9999}],tiersVersion:1,marketOpenState:'closed',marketOpenStateVersion:1,showcaseEnabled:true,closedNoticeKey:'default',catalogAvailable:true,tradeAvailable:false,tradeBlockedReason:'SALE_POLICY_UNAVAILABLE',secondaryCommandProtocol:2,
+    series:{seriesCode:'genesis-main',name:'Genesis',totalSupply:1000,soldSupply:sold,remainingSupply:1000-sold,priceUsdt:9999,royaltyPct:2.5,dailyEmissionRatePct:0},
+    sale:{serverCanonical:true,available:open,eligibilityEnabled:true,maxPerUser:2,minAccountAgeDays:0,presaleEnabled:false,showCountdown:false,unitPriceUsdt:9999,open,startAt:null,endAt:null},
+    market:{enabled:open},emission:{open:false},listings:[],transactions:[],tiers:[{id:'t1',from:0,to:1000,priceUSDT:9999}],tiersVersion:1,marketOpenState:open?'open':'closed',marketOpenStateVersion:1,showcaseEnabled:state.genesisShowcaseState==='teaser'||open,closedNoticeKey:'default',catalogAvailable:true,tradeAvailable:open,tradeBlockedReason:open?'':'SALE_POLICY_UNAVAILABLE',secondaryCommandProtocol:2,
     marketStats:{floorUsdt:null,volume24hUsdt:null,owners:null,floorDeltaPct:null,lastSaleUsdt:null}};
+}
+
+function genesisEligibility(state, owned, now) {
+  const open = state.genesisShowcaseState === 'open';
+  const asOf = new Date(now).toISOString();
+  return {...authority,eligible:open,reasons:open?[]:['SALE_NOT_OPEN'],ownedCount:owned,maxPerUser:2,
+    remainingCap:2-owned,minAccountAgeDays:0,accountAgeDays:Math.floor((now-demoH4Account(state).createdAt)/day),
+    status:owned?'READY':'NOT_ELIGIBLE',reservedAllocation:owned?80_000:null,reservedAllocationUnit:'UVT',
+    priorityRank:null,priorityTier:owned?'STANDARD':'NONE',qualificationReasonCodes:owned?[]:['NO_ACTIVE_HOLDINGS'],
+    policyVersion:null,effectiveAt:null,asOf,serverTime:asOf,
+    provenance:{source:'nx_genesis_holding+nx_config_item',environment:'PRODUCTION',runId:''},halted:false};
 }
 
 // One slot rule for every fixture read and command (PRD §5.6 / §9.11; backend fleet read and trade-in capacity
@@ -1571,9 +1587,20 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     applyDemoPromotionDiscounts(quote);
     state.quotes||={};state.quotes[quote.quoteId]={...quote,voucherGrantId:voucher?.grantId};return quote;
   }
-  if(pathname==='/api/genesis/state') return url.searchParams.has('history')?{...authority,items:[],nextCursor:null}:genesisPublic(now);
-  if(pathname==='/api/genesis/account') return url.searchParams.has('history')?{...authority,items:[],nextCursor:null}:{...authority,series:null,sale:null,eligibility:null,marketEnabled:false,emissionOpen:false,holdings:[],emissions:[],orders:[],walletBalanceUsdt:5280};
-  if(pathname==='/api/genesis/eligibility') return {...authority,eligible:false,reasons:['SALE_NOT_OPEN'],ownedCount:0,maxPerUser:2,remainingCap:2,minAccountAgeDays:0,accountAgeDays:Math.floor((now-demoH4Account(state).createdAt)/day),status:'NOT_ELIGIBLE',reservedAllocation:null,reservedAllocationUnit:'UVT',priorityRank:null,priorityTier:'NONE',qualificationReasonCodes:['NO_ACTIVE_HOLDINGS'],policyVersion:null,effectiveAt:null,asOf:iso,serverTime:iso,provenance:{source:'nx_genesis_holding+nx_config_item',environment:'PRODUCTION',runId:''},halted:false};
+  if(pathname==='/api/genesis/state') return url.searchParams.has('history')?{...authority,items:[],nextCursor:null}:genesisPublic(state);
+  if(pathname==='/api/genesis/account'||pathname==='/api/genesis/eligibility'){
+    const accountId = previewAccountId(state, request?.headers?.()??{});
+    const owns = !!accountId && accountId === state.genesisHolderAccount;
+    const eligibility = genesisEligibility(state, owns?1:0, now);
+    if(pathname==='/api/genesis/eligibility')return eligibility;
+    if(url.searchParams.has('history'))return {...authority,items:[],nextCursor:null};
+    const {series,sale,market} = genesisPublic(state);
+    const holdings = owns?[{holdingNo:'DEMO-GENESIS-0001',seriesCode:series.seriesCode,status:'ACTIVE',
+      acquiredPriceUsdt:9999,acquiredAt:new Date((state.previewFactsAt??now)-day).toISOString(),listedAt:null}]:[];
+    const hasSeries = market.enabled || owns;
+    return {...authority,series:hasSeries?series:null,sale:hasSeries?sale:null,eligibility:hasSeries?eligibility:null,
+      marketEnabled:market.enabled,emissionOpen:false,holdings,emissions:[],orders:[],walletBalanceUsdt:5280};
+  }
   if(pathname==='/api/orders'&&(!request?.method||request.method()==='GET')){
     const orders=demoAccountOrders(url,locale,state,now).map(order=>{
       const projected={...order,imageUrl:order.trialPurchasedDevice?order.trialPurchasedDevice.imageUrl:imageFor(order.lineItems?.[0]?.sku??order.productNo)};

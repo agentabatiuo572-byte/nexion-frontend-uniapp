@@ -42,7 +42,7 @@
             <view v-else class="notification-content"><view class="notification-top"><view class="notification-heading"><text class="notification-title">{{ keepUnits(platformDisplayText(n.title)) }}</text><NxTag v-if="n.priority === 'critical' || n.priority === 'high'" tone="warning" :label="t.notifs.important" /></view></view><text v-if="n.body && expandedId !== n.id" class="notification-preview">{{ keepUnits(platformDisplayText(n.body)) }}</text></view>
 <view class="notification-meta"><text class="notification-time">{{ timeAgo(n.ts) }}</text><view v-if="!n.readAt && notifs.unreadAvailable" class="message-status-dot" aria-hidden="true" /></view>
           </view>
-          <view v-if="expandedId === n.id" class="notification-detail"><text v-if="n.body" class="notification-body">{{ keepUnits(platformDisplayText(n.body)) }}</text><view v-if="n.ctaHref" class="nx-card-footer notification-footer"><view class="nx-card-action" role="button" tabindex="0" :aria-label="platformDisplayText(n.ctaLabel || t.me.open)" @click.stop="onTap(n)"><text>{{ platformDisplayText(n.ctaLabel || t.me.open) }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view></view></view>
+          <view v-if="expandedId === n.id" class="notification-detail"><text v-if="n.body" class="notification-body">{{ keepUnits(platformDisplayText(n.body)) }}</text><view v-if="hasNoticeAction(n)" class="nx-card-footer notification-footer"><view class="nx-card-action" role="button" tabindex="0" :aria-label="platformDisplayText(n.ctaLabel || t.me.open)" @click.stop="onTap(n)"><text>{{ platformDisplayText(n.ctaLabel || t.me.open) }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view></view></view>
           </view>
         </view>
         <view v-if="notifs.readFailedWithoutData" data-testid="notification-error" class="message-state" role="alert"><text id="notification-result" tabindex="-1">{{ notifsErrorText }}</text><NxButton v-if="notifs.readDenial" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="notifs.loading || notifsCooling ? -1 : 0" :aria-disabled="notifs.loading || notifsCooling" :aria-busy="notifs.loading" :aria-label="t.ui.reload" :aria-describedby="notifsCooling ? (notifs.readDenial ? 'notification-result' : 'notification-cooling') : undefined" @click="retryNotifications" @keydown.enter.prevent="retryNotifications" @keydown.space.prevent="retryNotifications"><text class="message-state__label">{{ t.ui.reload }}</text><view v-if="notifs.loading" class="message-state__spinner" aria-hidden="true" /></view><!-- Inside a 429 window 重新加载 is dimmed with the reason under it; a refusal keeps its result alone (PLAN R4′, R5). --><text v-if="notifsCooling && !notifs.readDenial" id="notification-cooling" class="message-state__note">{{ t.ui.refreshFailed }}</text></view>
@@ -101,7 +101,8 @@ import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
 import { fmt } from "@/i18n/format";
 import { EARNING_NOTIFICATION_REMOVED, NOTIFICATION_CLEAR_REJECTED, NOTIFICATION_CLEAR_UNKNOWN, useNotifications, type Notification } from "@/store/notifications";
-import { navTo, navBack, takeNavigationQuery } from "@/lib/route";
+import { genesisShowcaseRouteUnavailable, navTo, navBack, takeNavigationQuery } from "@/lib/route";
+import { useGenesisConfig } from "@/store/genesis-config";
 import { useHeaderSystemBack } from "@/composables/use-dialog-a11y";
 import { apiClient, remoteApiEnabled, taskAssignmentApi } from "@/api/runtime";
 import { isLeftConversionSwipe, type SwipePoint } from "@/lib/notification-swipe";
@@ -115,6 +116,7 @@ import { uiLocale } from "@/i18n";
 const t = useT();
 const locale = useLocaleStore();
 const notifs = useNotifications();
+const genesisCfg = useGenesisConfig();
 const app = useApp();
 const ui = useUI();
 const actionCopy = computed(() => notificationActionsCopy[uiLocale(locale.code)]);
@@ -295,7 +297,10 @@ const filtered = computed(() => {
 });
 function filterLabel(id: Filter) { return id === "all" ? t.value.notifs.filterAll : t.value.notifs[categoryKeys[id]]; }
 const emptyTitle = computed(() => filter.value === "all" ? t.value.notifs.emptyAllTitle : fmt(t.value.notifs.emptyFilterTitle, { filter: filterLabel(filter.value) }));
-function directNotice(n: Notification) { return !!n.ctaHref && isDirectNotificationSummary(n.body); }
+function hasNoticeAction(n: Notification) {
+  return !!n.ctaHref && !genesisShowcaseRouteUnavailable(n.ctaHref);
+}
+function directNotice(n: Notification) { return hasNoticeAction(n) && isDirectNotificationSummary(n.body); }
 function toggle(n: Notification) {
   if (n.earning) { void openEarningDetail(n, n.earning); return; }
   if (directNotice(n)) { void onTap(n); return; }
@@ -529,7 +534,7 @@ async function onTap(n: Notification) {
     suppressedClick = null;
     return;
   }
-  if (n.ctaHref) {
+  if (n.ctaHref && hasNoticeAction(n)) {
     if (remoteApiEnabled) {
       const canonicalRoute = await notifs.recordCta(n.id);
       if (canonicalRoute && isCurrentIntent(intent)) navTo(canonicalRoute);
@@ -565,6 +570,7 @@ async function onTouchEnd(n: Notification, event: UniTouchEvent) {
   const end = touchPoint(event);
   if (!remoteApiEnabled) return;
   if (!start || !end || !isCurrentIntent(start.intent) || !isLeftConversionSwipe(start.point, end)) return;
+  if (n.ctaHref && !hasNoticeAction(n)) return;
   suppressedClick = { id: n.id, until: Date.now() + 800 };
   if (n.earning) {
     await runEarningAction(n, n.earning, "swipe_conversion");
@@ -605,6 +611,7 @@ watch(() => [app.accountKey, app.accountBindingEpoch], () => {
 }, { flush: "sync" });
 onShow(() => {
   if (disposed) return;
+  void genesisCfg.ensure();
   pageVisible.value = true;
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(async () => {

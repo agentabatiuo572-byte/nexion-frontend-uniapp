@@ -1,6 +1,6 @@
 <!-- Genesis subscription: all supply, pricing and sale gates use the existing canonical projections. -->
 <template>
-  <AppChassis active="me">
+  <AppChassis v-if="genesisPageOpen" active="me">
     <SubPageHeader back="/pages/me/me" />
     <view class="genesis-page">
       <!-- 主视觉 = 透明底创世卡片图(环绕光圈 + 底座后方的地面光影),深浅主题各一张,由 CSS 按 data-theme 切换,只加载当前主题那张。 -->
@@ -61,6 +61,7 @@ import { useGenesisConfig } from "@/store/genesis-config";
 import { useLocaleStore } from "@/store/locale";
 import { useGenesisEligibility, useGenesisEligibilityRecovery } from "@/composables/use-genesis-eligibility";
 import { useGenesisSaleGate } from "@/composables/use-genesis-sale-gate";
+import { useGenesisPageAccess } from "@/composables/use-genesis-page-access";
 import { toast } from "@/store/ui";
 import { useScrollGrowProgress, PROGRESS_GROW_TRANSITION } from "@/composables/use-scroll-grow-progress";
 import { remoteApiEnabled } from "@/api/runtime";
@@ -73,6 +74,7 @@ import { presentGenesisRoyalty } from "@/lib/genesis-marketplace-presentation";
 const t = useT();
 const genesis = useGenesis();
 const cfg = useGenesisConfig();
+const { open: genesisPageOpen, check: checkPageAccess } = useGenesisPageAccess();
 const refreshing = ref(false);
 async function retryGenesis() {
   if(refreshing.value)return;
@@ -85,17 +87,18 @@ let refreshRequested = false;
 const genesisReadFailed = ref(false);
 useAutoRecovery({ failed: () => remoteApiEnabled && genesisReadFailed.value, retry: () => refreshGenesisPage() });
 
-function refreshGenesisPage(recheck = false): Promise<void> {
+function refreshGenesisPage(recheck = false, checkAccess = false): Promise<void> {
   if (!genesisPageVisible) return Promise.resolve();
   if (refreshInFlight) {
     if (recheck) refreshRequested = true;
-    return refreshInFlight;
+    return checkAccess ? refreshInFlight.then(() => refreshGenesisPage(false, true)) : refreshInFlight;
   }
   genesisReadFailed.value = false;
   const operation = (async () => {
     do {
       refreshRequested = false;
-      await Promise.all([cfg.refresh(), genesis.syncRemote()]);
+      const configRead = cfg.refresh();
+      await Promise.all([checkAccess ? checkPageAccess(configRead) : configRead, genesis.syncRemote()]);
       if (!genesisPageVisible) return;
       genesisReadFailed.value = genesis.remotePublicError !== "GENESIS_PUBLIC_REFUSED" && (!cfg.loaded || (genesis.remotePublicReadState === "unavailable" && genesis.remotePublicError !== "GENESIS_SERIES_UNAVAILABLE"));
     } while (refreshRequested && genesisPageVisible);
@@ -113,7 +116,7 @@ function refreshGenesisPage(recheck = false): Promise<void> {
 function showGenesisPage() {
   if (genesisPageVisible) return;
   genesisPageVisible = true;
-  void refreshGenesisPage();
+  void refreshGenesisPage(false, true);
 }
 onMounted(showGenesisPage);
 // 🔴 页面每次露出都重读配置(hydrate-once 修复):navigateBack 回到本页不触发

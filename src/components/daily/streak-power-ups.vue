@@ -62,7 +62,7 @@
 </template>
 
 <script setup lang="ts">
-import { isStakingVisibilityRoute, navTo } from "@/lib/route";
+import { genesisShowcaseRouteUnavailable, isStakingVisibilityRoute, navTo } from "@/lib/route";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import { computed, ref, watch, type CSSProperties } from "vue";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
@@ -162,6 +162,7 @@ const genesisGate = useGenesisSaleGate();
 const genesisPrimaryClosed = computed(() => genesisBlockIsKnownUnavailable(genesisGate.block.value));
 const genesisSecondaryClosed = computed(() => genesisBlockIsKnownUnavailable(genesisGate.secondaryBlock.value));
 function isBusinessSuspended(p: PowerUp): boolean {
+  if (genesisShowcaseRouteUnavailable(canonicalPowerUpTarget(p.href) ?? p.href)) return true;
   // 服务端三态字段优先：null 是未知，只有旧服务端未返回字段时才回退本地判据。
   if (p.serverBusinessAvailable !== undefined) return p.serverBusinessAvailable === false;
   // 未声明(旧服务端)时才退回客户端判据,且同样遵守「不知道就别说」。

@@ -1,10 +1,10 @@
 import { invalidateBeforePassiveTabRead, passiveTabReadScope, runPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import type { Listing } from "@/components/genesis/listing-card.vue";
 import type { ActivityEvent } from "@/components/genesis/activity-row.vue";
 import { genesisApi, remoteApiEnabled } from "@/api/runtime";
-import { captureRuntimeRevision, isCurrentRuntimeRevision } from "@/api/order-api";
+import { captureRuntimeRevision, isCurrentRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
 
 let publicSummaryPending: { owner: string; promise: ReturnType<typeof genesisApi.stateSummary> } | null = null;
 let accountSummaryPending: { owner: string; promise: ReturnType<typeof genesisApi.accountSummary> } | null = null;
@@ -402,7 +402,12 @@ export const useGenesisConfig = defineStore("genesisConfig", () => {
    *  false 时 `genesisPurchaseBlock` 返回 `configUnavailable` 保守锁购;
    *  `refresh()` 成功即恢复(= 规格异常3 的「重试」)。 */
   const loaded = ref(false);
+  const showcaseState = computed<"hidden" | "teaser" | "open">(() => {
+    if (!loaded.value || config.value.showcaseEnabled !== true) return "hidden";
+    return config.value.marketOpenState === "closed" ? "teaser" : "open";
+  });
   let refreshGeneration = 0;
+  let freshRead: { scope: RuntimeRevisionScope; promise: Promise<void> } | null = null;
 
   /**
    * 🔴 重新读配置源。这是关闭态能约束**已打开会话**的关键(独立验收 P0→P1):
@@ -414,11 +419,21 @@ export const useGenesisConfig = defineStore("genesisConfig", () => {
    *      动钱前**必再读一次**,这是 mock 期对「服务端拒单」的忠实模拟:
    *      判定读的不再是构造时的内存快照,而是当下的权威源。
    */
-  async function refresh(passive = false) {
+  function refresh(passive = false): Promise<void> {
+    // A startup/visibility read must not supersede the fresh read a route or command awaits.
+    if (freshRead && isCurrentRuntimeRevision(freshRead.scope)) return freshRead.promise;
+    const scope = captureRuntimeRevision();
+    if (passive) return readConfig(true, scope);
+    const promise = readConfig(false, scope).finally(() => {
+      if (freshRead?.promise === promise) freshRead = null;
+    });
+    freshRead = { scope, promise };
+    return promise;
+  }
+
+  async function readConfig(passive: boolean, runScope: RuntimeRevisionScope) {
     invalidateBeforePassiveTabRead("genesis-config");
     const generation = ++refreshGeneration;
-    const readScope = passiveTabReadScope();
-    const runScope = captureRuntimeRevision();
     // 🔴🔴 mock 模式没有服务端可读,而下面的 catch 是 **fail-closed**(把市场钉成 closed、
     //   loaded 置 false)。少了这个分支,mock 下 refresh 必然走进 catch ⇒
     //   `genesisPurchaseBlock` 先判 `!configLoaded → configUnavailable`,创世**整条流程**
@@ -432,7 +447,8 @@ export const useGenesisConfig = defineStore("genesisConfig", () => {
     }
     try {
       const state = await (passive ? ensureGenesisPublicSummary() : readGenesisPublicSummary());
-      if (generation !== refreshGeneration || readScope !== passiveTabReadScope() || !isCurrentRuntimeRevision(runScope)) return;
+      // These public market controls apply across account restores and locale changes.
+      if (generation !== refreshGeneration || !isCurrentRuntimeRevision(runScope)) return;
       config.value = {
         ...config.value,
         halted: state.halted,
@@ -449,7 +465,7 @@ export const useGenesisConfig = defineStore("genesisConfig", () => {
       };
       loaded.value = true;
     } catch {
-      if (generation !== refreshGeneration || readScope !== passiveTabReadScope() || !isCurrentRuntimeRevision(runScope)) return;
+      if (generation !== refreshGeneration || !isCurrentRuntimeRevision(runScope)) return;
       config.value = {
         ...config.value,
         halted: true,
@@ -467,5 +483,5 @@ export const useGenesisConfig = defineStore("genesisConfig", () => {
     return runPassiveTabRead("genesis-config", () => refresh(true), captureRuntimeRevision(), () => loaded.value);
   }
 
-  return { config, loaded, refresh, ensure };
+  return { config, loaded, showcaseState, refresh, ensure };
 });
