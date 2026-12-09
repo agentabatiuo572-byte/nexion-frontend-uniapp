@@ -14,7 +14,7 @@
     />
     <view
       v-for="option in options" :key="option.value" class="nx-glass-option"
-      :class="[option.className, { 'nx-glass-option--selected': option.value === modelValue, 'nx-glass-option--disabled': option.disabled || option.dimmed, 'nx-tab': variant === 'navigation', 'nx-tab--bounce': variant === 'navigation' && option.value === modelValue && option.value === animatedNavigation }]"
+      :class="[option.className, { 'nx-glass-option--selected': option.value === modelValue, 'nx-glass-option--disabled': option.disabled || option.dimmed, 'nx-tab': variant === 'navigation', 'nx-tab--bounce': variant === 'navigation' && !still && option.value === modelValue && option.value === animatedNavigation }]"
       :data-glass-value="String(option.value)" :data-selected="option.value === modelValue"
       :id="option.id" :role="variant === 'navigation' ? 'link' : semantics === 'radio' ? 'radio' : 'tab'"
       :tabindex="option.disabled ? -1 : variant === 'navigation' || option.value === modelValue ? 0 : -1"
@@ -49,6 +49,7 @@ const props = withDefaults(defineProps<{
   label?: string;
   fromValue?: string;
   navigationOnArrival?: boolean;
+  still?: boolean;
   semantics?: "radio" | "tab";
 }>(), { layout: "equal", variant: "filter", label: "", fromValue: undefined, semantics: "tab" });
 // Primary segmented tabs have one glass track; secondary filters stay open.
@@ -68,7 +69,7 @@ let navigationOnArrival = false;
 // #ifdef APP-PLUS
 navigationOnArrival = true;
 // #endif
-const configuration = computed<SegmentsConfiguration>(() => ({ hostId, value: String(props.modelValue), values: props.options.map(option => String(option.value)), fromValue: props.fromValue, layout: props.layout, variant: props.variant, navigationOnArrival: props.navigationOnArrival ?? navigationOnArrival }));
+const configuration = computed<SegmentsConfiguration>(() => ({ hostId, value: String(props.modelValue), values: props.options.map(option => String(option.value)), fromValue: props.fromValue, layout: props.layout, variant: props.variant, navigationOnArrival: props.navigationOnArrival ?? navigationOnArrival, still: props.still }));
 declare const segmentsView: { update(value: SegmentsConfiguration): void };
 
 function choose(option: GlassOption, reason = "activation") {

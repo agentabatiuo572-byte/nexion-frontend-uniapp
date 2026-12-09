@@ -7,6 +7,8 @@ export interface SegmentsConfiguration {
   hostId: string; value: string; values: string[]; fromValue?: string;
   layout: string; variant: string;
   navigationOnArrival?: boolean;
+  // Another surface draws this control (iOS native chrome): land on the value without flying.
+  still?: boolean;
 }
 
 type LensRect = { x: number; y: number; width: number; height: number };
@@ -183,7 +185,8 @@ function mountSegments(root: HTMLElement, initial: SegmentsConfiguration) {
     // A repeat tap or the drag-release click may have advanced the navigation sequence: re-record the handoff.
     if (flight && !changed) { handOff(flight); return; }
     ground(flight && sampleFlight(flight));
-    if (changed && current && !reduced.matches) expansionVelocity = Math.min(3, expansionVelocity + 2.8);
+    const still = reduced.matches || !!config.still;
+    if (changed && current && !still) expansionVelocity = Math.min(3, expansionVelocity + 2.8);
     if (!current) {
       const from = config.fromValue ? nodes()[config.values.indexOf(config.fromValue)] : undefined;
       const flight = navigationFlight;
@@ -196,14 +199,14 @@ function mountSegments(root: HTMLElement, initial: SegmentsConfiguration) {
         navigationFlight = undefined;
       } else {
         current = from ? rect(from) : { ...next };
-        if (from && !reduced.matches) expansionVelocity = 2.8;
+        if (from && !still) expansionVelocity = 2.8;
       }
     }
     target = next;
     Object.assign(lens.style, { visibility: "visible", width: next.width + "px", height: next.height + "px" });
-    if (reduced.matches) { current = { ...next }; velocity = zeroVelocity(); expansion = expansionVelocity = 0; }
+    if (still) { current = { ...next }; velocity = zeroVelocity(); expansion = expansionVelocity = 0; }
     paint();
-    if ((changed || axes.some(axis => Math.abs(current![axis] - next[axis]) > .08) || Math.abs(expansion) > .0001 || Math.abs(expansionVelocity) > .002) && !reduced.matches && !drag?.engaged) fly();
+    if ((changed || axes.some(axis => Math.abs(current![axis] - next[axis]) > .08) || Math.abs(expansion) > .0001 || Math.abs(expansionVelocity) > .002) && !still && !drag?.engaged) fly();
   }
   function measure() {
     frame = 0;
