@@ -486,8 +486,10 @@ function installForegroundReadSignals() {
   appReadOnline.value = false;
   let observedNetworkChange = false;
   uni.onNetworkStatusChange(({ isConnected }) => {
+    const reconnected = isConnected && !appReadOnline.value;
     observedNetworkChange = true;
     syncOnline(isConnected);
+    if (reconnected) void reportNativeFirstOpen();
   });
   uni.getNetworkType({
     success: ({ networkType }) => { if (!observedNetworkChange) syncOnline(networkType !== "none"); },
@@ -1465,6 +1467,10 @@ if (remoteApiEnabled) {
   onBeforeUnmount(installPresenceHeartbeat(() => config.presenceHeartbeatSeconds, () => canRefreshRemoteAccount(auth)));
 }
 
+// #ifdef APP-PLUS
+let nativeAppHasShown = false;
+// #endif
+
 onLaunch(() => {
   // #ifdef APP-PLUS
   installUpdateGuard();
@@ -1559,6 +1565,8 @@ onShow(() => {
   useLocaleStore().ensureSystemDetected();
   appReadForeground.value = true;
   // #ifdef APP-PLUS
+  if (nativeAppHasShown) void reportNativeFirstOpen();
+  nativeAppHasShown = true;
   refreshNativeRankFxFlags();
   useTheme().refreshSystemTheme();
   void checkUpdate();

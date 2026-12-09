@@ -51,14 +51,24 @@ export function installPresenceHeartbeat(
   };
 }
 
-let firstOpenAttempted = false;
+const FIRST_OPEN_MAX_ATTEMPTS = 5;
+let firstOpenAttempts = 0;
+let firstOpenInFlight = false;
+let firstOpenRetryQueued = false;
+let firstOpenAcknowledged = false;
 
 export async function reportNativeFirstOpen(): Promise<void> {
-  if (!remoteApiEnabled || firstOpenAttempted) return;
-  const platform = readNativeAppPlatform();
-  if (!platform) return;
-  firstOpenAttempted = true;
+  if (!remoteApiEnabled || firstOpenAcknowledged || firstOpenAttempts >= FIRST_OPEN_MAX_ATTEMPTS) return;
+  if (firstOpenInFlight) {
+    // A recovery trigger can arrive before the failing request settles.
+    firstOpenRetryQueued = true;
+    return;
+  }
+
+  firstOpenInFlight = true;
   try {
+    const platform = readNativeAppPlatform();
+    if (!platform) return;
     const installationId = getDeviceId();
     const pending = uni.getStorageSync(FIRST_OPEN_PENDING_KEY);
     if (pending === "" || pending === null || pending === undefined) return;
@@ -68,6 +78,7 @@ export async function reportNativeFirstOpen(): Promise<void> {
     }
     const version = readNativePackageVersion();
     if (!version) return;
+    firstOpenAttempts += 1;
     const receipt = await apiClient.request<{ recorded?: unknown } | null>({
       method: "POST",
       path: "/api/app/installations/first-open",
@@ -75,8 +86,15 @@ export async function reportNativeFirstOpen(): Promise<void> {
       body: { installationId, platform, appVersion: version.name, appBuild: String(version.build) },
     });
     if (typeof receipt?.recorded !== "boolean") return;
+    firstOpenAcknowledged = true;
     uni.removeStorageSync(FIRST_OPEN_PENDING_KEY);
   } catch {
-    // Leave the marker for the next launch if the report did not complete.
+    // Keep the marker when a report fails, so the next trigger can retry.
+  } finally {
+    firstOpenInFlight = false;
+    if (firstOpenRetryQueued) {
+      firstOpenRetryQueued = false;
+      void reportNativeFirstOpen();
+    }
   }
 }

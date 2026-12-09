@@ -18,6 +18,9 @@ import { afterLegalTermsAcknowledged } from "@/lib/legal-terms-gate-runtime";
 import type { UserSession } from "@/api/contracts";
 import type { LocaleCode } from "@/i18n";
 import { resolvePostSignInRoute } from "@/auth/post-sign-in-route";
+// #ifdef APP-PLUS
+import { reportNativeFirstOpen } from "@/services/client-reporting";
+// #endif
 
 interface CompleteSignInOptions {
   identity: string;
@@ -183,6 +186,9 @@ export function completeSignIn(options: CompleteSignInOptions): CompleteSignInRe
     const confirmedSession = sessionVault.read();
     if (confirmedSession?.accessToken && auth.isAuthenticated && auth.accountId === options.identity
       && app.accountKey === options.identity && options.identity === `user:${confirmedSession.user.userId}`) {
+      // #ifdef APP-PLUS
+      if (options.snapshotReason !== "resume") void reportNativeFirstOpen();
+      // #endif
       acceptTabSnapshotBinding(options.snapshotReason === "resume");
       if (!completionStillApplied && options.snapshotReason !== "resume") {
         useStrongReminder().bindAccount(options.identity, "new-login");
