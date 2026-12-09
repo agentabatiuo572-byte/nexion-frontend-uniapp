@@ -298,6 +298,7 @@ final class ChromeHost: NSObject, UITabBarDelegate {
     private var segmentHold: CFTimeInterval = 0
     private var segmentTab: String?
     private var segmentApplied = false
+    private var segmentOffset = CGPoint.zero
     private var lastScale: CGFloat = 1
     private var scriptName: String { "uvelChrome_\(id)" }
 
@@ -361,6 +362,7 @@ final class ChromeHost: NSObject, UITabBarDelegate {
         buildTabBar(next["tabs"] as? [[String: Any]] ?? [])
         buildButtons(next["buttons"] as? [[String: Any]] ?? [])
         buildSegments(next["segments"] as? [[String: Any]] ?? [])
+        placeSegments()
         let selectedTab = next["selected"] as? String
         if segmentApplied && selectedTab != segmentTab {
             segmentHold = CACurrentMediaTime() + 0.3
@@ -621,6 +623,8 @@ final class ChromeSegment {
     /// The placeholder's rect in the scroller's content, in points.
     var content = CGRect.null
     var placed = false
+    /// JS has handed the slot over (state segments[].active): touches and VoiceOver only then.
+    var active = false
     /// Placed a moment ago and now handed back to the web control: still drawn (not touchable) until that one paints.
     var lingering = false
     var linger = 0
@@ -662,6 +666,7 @@ extension ChromeHost {
                 segment.fontSize = 0
             }
             segment.control.accessibilityLabel = entry["label"] as? String
+            segment.active = entry["active"] as? Bool == true
             if let value = entry["value"] as? String, let index = values.firstIndex(of: value),
                segment.control.selectedSegmentIndex != index {
                 segment.control.selectedSegmentIndex = index
@@ -675,7 +680,7 @@ extension ChromeHost {
     private func makeSegment(_ slot: String) -> ChromeSegment {
         let segment = ChromeSegment(slot: slot)
         segment.control.addAction(UIAction { [weak self, weak segment] _ in
-            guard let self, let segment, segment.placed else { return }
+            guard let self, let segment, segment.placed, segment.active else { return }
             let index = segment.control.selectedSegmentIndex
             guard index >= 0, index < segment.values.count else { return }
             self.send("segment", tab: nil, fields: ["slot": segment.slot, "value": segment.values[index]])
@@ -774,10 +779,14 @@ extension ChromeHost {
             reasons.append((segment, reason))
             let wasPlaced = segment.placed
             segment.placed = reason.isEmpty
-            segment.linger += 1
-            // Handing back while the slot is still on screen: the web control paints first, this one goes 80ms later.
-            segment.lingering = wasPlaced && !segment.placed && !["slot-hidden", "no-slot", "tab-switch"].contains(reason)
-            if segment.lingering {
+            // Handing back while the slot is still on screen: the web control paints first, this one goes 80ms later. A
+            // repeated measure in the same state keeps the running hand-back.
+            if segment.placed || ["slot-hidden", "no-slot", "tab-switch"].contains(reason) {
+                segment.linger += 1
+                segment.lingering = false
+            } else if wasPlaced {
+                segment.linger += 1
+                segment.lingering = true
                 let generation = segment.linger
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self, weak segment] in
                     guard let self, let segment, segment.linger == generation else { return }
@@ -827,17 +836,20 @@ extension ChromeHost {
     }
 
     func placeSegments() {
-        let offset = scroller?.contentOffset ?? .zero
+        // A hand-back after the scroller was lost keeps the last position.
+        if let scroller { segmentOffset = scroller.contentOffset }
+        let offset = segmentOffset
         for segment in segments.values {
-            segment.glass.isHidden = !(segment.placed || segment.lingering) || scroller == nil
+            segment.glass.isHidden = !(segment.placed || segment.lingering) || (scroller == nil && !segment.lingering)
             guard !segment.glass.isHidden else { continue }
             segment.glass.frame = segment.content.offsetBy(dx: -offset.x, dy: -offset.y)
             let inner = segment.glass.bounds.insetBy(dx: 4, dy: 4)
             if segment.control.frame != inner { segment.control.frame = inner }
             // Wholly under a fixed bar, or on its way out: neither touchable nor read aloud.
             let covered = segmentLayer.clipTop > 0 && segment.glass.convert(segment.glass.bounds, to: segmentLayer).maxY <= segmentLayer.clipTop
-            segment.glass.isUserInteractionEnabled = segment.placed && !covered
-            segment.glass.accessibilityElementsHidden = !segment.placed || covered
+            let usable = segment.placed && segment.active && !covered
+            segment.glass.isUserInteractionEnabled = usable
+            segment.glass.accessibilityElementsHidden = !usable
         }
     }
 

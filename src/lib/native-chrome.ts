@@ -9,7 +9,10 @@ import type { ComputedRef, InjectionKey } from "vue";
 export type NativeChromeTab = { key: string; label: string };
 export type NativeChromeButton = { key: "search" | "scan" | "bell" | "back" | "navbell"; label: string; badge?: string; dot?: boolean; disabled?: boolean };
 /** A segmented control inside the page content, drawn natively over its `[data-native-slot]` placeholder. */
-export type NativeChromeSegment = { slot: string; label: string; value: string; options: { value: string; label: string }[] };
+export type NativeChromeSegment = { slot: string; label: string; value: string; options: { value: string; label: string }[];
+  /** JS has handed the slot to the native control (the web one no longer takes touches or is read aloud); only then does
+   * native accept touches and VoiceOver. */
+  active: boolean };
 /** Pushed on every change. Native reads frames and colours from the host page's DOM placeholders itself. */
 export type NativeChromeState = {
   host: string;

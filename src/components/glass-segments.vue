@@ -86,7 +86,7 @@ if (nativeSegments && props.nativeSlot) {
   const slot = props.nativeSlot;
   // A native tap goes through the same choose() as a web tap.
   onUnmounted(nativeSegments.register(computed(() => ({
-    slot, label: props.label, value: String(props.modelValue),
+    slot, label: props.label, value: String(props.modelValue), active: nativeTakeover.value !== "web",
     options: props.options.map(option => ({ value: String(option.value), label: option.label })),
     select: (value: string) => { const option = props.options.find(item => String(item.value) === value); if (option) choose(option); },
   }))));

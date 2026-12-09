@@ -853,6 +853,13 @@ function placeNativeSegment(slot: string, placed: boolean, reason: string) {
   else nativeSegmentHidden.value = { ...nativeSegmentHidden.value, [slot]: false };
   nativeSegmentReason.value = placed ? "" : `segment=${slot}:${reason}`;
 }
+// A tab switch in the shared tab host hands every slot back to the web control at once (native hides them on the same
+// state push); the returning tab's slot is native again only after a fresh placement report.
+if (nativeChromeGate?.ok) watch(activeTab, () => {
+  nativeSegmentSwaps.forEach(clearTimeout);
+  nativeSegmentPlaced.value = {};
+  nativeSegmentHidden.value = {};
+});
 const nativeChromeReasonText = computed(() => (nativeSegmentReason.value ? `${nativeChromeReason.value} · ${nativeSegmentReason.value}` : nativeChromeReason.value));
 const scanEntry = ref<{ scan(): Promise<void>; busy: boolean } | null>(null);
 const bellLabel = computed(() => (unread.value !== null && unread.value > 0 ? t.value.notifs.drawerTitle + " · " + unreadLabel.value
@@ -873,7 +880,7 @@ const nativeChromeState = computed<NativeChromeState>(() => {
     selected: isTabRoute.value ? activeTab.value : undefined,
     tabs: isTabRoute.value ? tabs.value.map(tab => ({ key: tab.key, label: tab.label })) : [],
     buttons,
-    segments: nativeSegments.value.map(entry => ({ slot: entry.value.slot, label: entry.value.label, value: entry.value.value, options: entry.value.options })),
+    segments: nativeSegments.value.map(entry => ({ slot: entry.value.slot, label: entry.value.label, value: entry.value.value, options: entry.value.options, active: entry.value.active })),
     // The pending-payment bar fixed under the header covers the content scrolling beneath it; the native controls stop there too.
     contentClipTop: topInset.value > 0 ? contentTop.value + topInset.value : 0,
     // A header height change re-measures; a failed route re-sends the selection it fell back to.
