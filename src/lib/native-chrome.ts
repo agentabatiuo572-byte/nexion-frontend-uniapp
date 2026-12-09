@@ -4,9 +4,12 @@
 // #ifdef APP-PLUS
 import { listenNativeChrome, mountNativeChrome, probeNativeChrome, unmountNativeChrome, updateNativeChrome } from "@/uni_modules/uvel-native-chrome";
 // #endif
+import type { ComputedRef, InjectionKey } from "vue";
 
 export type NativeChromeTab = { key: string; label: string };
 export type NativeChromeButton = { key: "search" | "scan" | "bell" | "back" | "navbell"; label: string; badge?: string; dot?: boolean; disabled?: boolean };
+/** A segmented control inside the page content, drawn natively over its `[data-native-slot]` placeholder. */
+export type NativeChromeSegment = { slot: string; label: string; value: string; options: { value: string; label: string }[] };
 /** Pushed on every change. Native reads frames and colours from the host page's DOM placeholders itself. */
 export type NativeChromeState = {
   host: string;
@@ -18,13 +21,17 @@ export type NativeChromeState = {
   selected?: string;
   tabs: NativeChromeTab[];
   buttons: NativeChromeButton[];
+  segments: NativeChromeSegment[];
   revision: string;
 };
 export type NativeChromeEvent = {
-  type: "mounted" | "layout" | "failed" | "action";
+  type: "mounted" | "layout" | "failed" | "action" | "segment";
   host: string;
-  action?: "tab" | "search" | "scan" | "notifications" | "back";
+  action?: "tab" | "search" | "scan" | "notifications" | "back" | "segment";
   tab?: string;
+  /** segment events: whether the native control is drawn over the slot (reason says why not); segment actions: the value. */
+  placed?: boolean;
+  value?: string;
   reason?: string;
   chain?: string;
   slot?: string;
@@ -33,6 +40,15 @@ export type NativeChromeEvent = {
   scale?: number;
   candidates?: number;
 };
+
+/** A GlassSegments with a native slot hands its state and select path to the chassis, which provides this only when native
+ * chrome can run (iOS 26+ App). takeover: "web" keeps the web control; "native" means the native one is drawn and in charge
+ * (web not touchable or read aloud); "hidden" follows about 80ms later and stops painting the web one. */
+export type NativeSegmentEntry = NativeChromeSegment & { select(value: string): void };
+export const NATIVE_SEGMENTS: InjectionKey<{
+  register(entry: ComputedRef<NativeSegmentEntry>): () => void;
+  takeover(slot: string): "web" | "native" | "hidden";
+}> = Symbol("native-segments");
 
 let eligibility: { ok: boolean; reason: string } | undefined;
 /** null: not an iOS App, nothing to report. */

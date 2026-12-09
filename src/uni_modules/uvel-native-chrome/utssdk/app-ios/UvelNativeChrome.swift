@@ -2,8 +2,9 @@ import UIKit
 import WebKit
 
 // UIKit chrome for the App shell on iOS 26+: a standalone UITabBar and round glass header buttons placed over the
-// page's own WKWebView (a sibling above it in the same container). JS owns routing and every label; this side draws,
-// reports taps and reports the frames it used. Any failure is reported and the page keeps its web chrome.
+// page's own WKWebView (a sibling above it in the same container), plus segmented controls inside the page content in a
+// layer between the two. JS owns routing and every label; this side draws, reports taps and reports the frames it used.
+// Any failure is reported and the page keeps its web controls.
 public final class UvelNativeChrome: NSObject {
     private static var listener: ((String) -> Void)?
     private static var pending: [String: [String: Any]] = [:]
@@ -278,6 +279,18 @@ final class ChromeHost: NSObject, UITabBarDelegate {
     private var lastReport = ""
     private var settle = 0
     private var slotRetries = 0
+    // In-content segmented controls (ChromeSegment): their own layer under the shell controls, the page's content scroller
+    // they follow, and the view layer's pull-to-refresh offset.
+    private let segmentLayer = ChromePassthroughView()
+    private let segmentClip = ChromePassthroughView()
+    private let segmentPull = ChromePassthroughView()
+    private var segments: [String: ChromeSegment] = [:]
+    private weak var scroller: UIScrollView?
+    private var offsetObservation: NSKeyValueObservation?
+    private var pullAnimator: UIViewPropertyAnimator?
+    private var segmentRetries = 0
+    private var lastScale: CGFloat = 1
+    private var scriptName: String { "uvelChrome_\(id)" }
 
     init(id: String, webView: WKWebView, parent: UIView) {
         self.id = id
@@ -293,12 +306,33 @@ final class ChromeHost: NSObject, UITabBarDelegate {
             container.bottomAnchor.constraint(equalTo: webView.bottomAnchor),
         ])
         container.resized = { [weak self] in self?.measure() }
+        segmentLayer.isHidden = true
+        segmentLayer.translatesAutoresizingMaskIntoConstraints = false
+        parent.insertSubview(segmentLayer, belowSubview: container)
+        NSLayoutConstraint.activate([
+            segmentLayer.leadingAnchor.constraint(equalTo: webView.leadingAnchor),
+            segmentLayer.trailingAnchor.constraint(equalTo: webView.trailingAnchor),
+            segmentLayer.topAnchor.constraint(equalTo: webView.topAnchor),
+            segmentLayer.bottomAnchor.constraint(equalTo: webView.bottomAnchor),
+        ])
+        segmentClip.clipsToBounds = true
+        segmentLayer.addSubview(segmentClip)
+        segmentClip.addSubview(segmentPull)
+        // The view layer posts pull offsets and layout changes here (liquid-glass-view.ts mountChassis).
+        let proxy = ChromeScriptProxy()
+        proxy.receive = { [weak self] body in self?.received(body) }
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: scriptName)
+        webView.configuration.userContentController.add(proxy, name: scriptName)
         parent.layoutIfNeeded()
         UvelNativeChrome.trace("attached \(id) chain=\(UvelNativeChrome.chain(webView))")
     }
 
     func detach() {
         container.removeFromSuperview()
+        offsetObservation?.invalidate()
+        pullAnimator?.stopAnimation(true)
+        segmentLayer.removeFromSuperview()
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: scriptName)
     }
 
     func apply(_ next: [String: Any]) {
@@ -311,14 +345,20 @@ final class ChromeHost: NSObject, UITabBarDelegate {
         container.isHidden = !shown
         container.isUserInteractionEnabled = interactive
         container.accessibilityElementsHidden = !interactive
+        segmentLayer.overrideUserInterfaceStyle = container.overrideUserInterfaceStyle
+        segmentLayer.isHidden = !shown
+        segmentLayer.isUserInteractionEnabled = interactive
+        segmentLayer.accessibilityElementsHidden = !interactive
         buildTabBar(next["tabs"] as? [[String: Any]] ?? [])
         buildButtons(next["buttons"] as? [[String: Any]] ?? [])
+        buildSegments(next["segments"] as? [[String: Any]] ?? [])
         if let tabBar, let selected = next["selected"] as? String, let index = Self.tabKeys.firstIndex(of: selected),
            let items = tabBar.items, index < items.count, tabBar.selectedItem !== items[index] {
             tabBar.selectedItem = items[index]
         }
         layout()
         slotRetries = 0
+        segmentRetries = 0
         measure()
         // JS pushes state before its DOM patch (and the theme attribute) reaches the page: measure once more after it lands.
         settle += 1
@@ -414,7 +454,7 @@ final class ChromeHost: NSObject, UITabBarDelegate {
         var s=r.querySelectorAll('[data-native-slot]');for(var i=0;i<s.length;i++){var e=s[i];if(!e.getClientRects().length)continue;\
         var b=e.getBoundingClientRect();o.slots[e.getAttribute('data-native-slot')]=[b.left,b.top,b.width,b.height];}\
         var c=getComputedStyle(r);['--v5-brand','--v5-ink-2','--ui-unread-badge','--ui-unread-badge-ink','--ui-unread-dot'].forEach(function(k){o.colors[k]=c.getPropertyValue(k).trim();});\
-        return JSON.stringify(o);})()
+        \(segmentScript)return JSON.stringify(o);})()
         """
         webView.evaluateJavaScript(script) { [weak self] result, _ in
             guard let self else { return }
@@ -446,6 +486,7 @@ final class ChromeHost: NSObject, UITabBarDelegate {
         slots = next
         colors = info["colors"] as? [String: Any] ?? [:]
         layout()
+        readSegments(info, scale: scale, webView: webView)
         // A control whose placeholder has not rendered yet stays hidden; keep looking for a while, and only report the
         // mount once every requested control has its place.
         let missing = (tabBar != nil && next["tabbar"] == nil ? ["tabbar"] : []) + buttonOrder.filter { next[$0] == nil }
@@ -517,10 +558,11 @@ final class ChromeHost: NSObject, UITabBarDelegate {
         UvelNativeChrome.emit(event)
     }
 
-    private func send(_ action: String, tab: String?) {
+    private func send(_ action: String, tab: String?, fields: [String: Any] = [:]) {
         guard container.isUserInteractionEnabled, !container.isHidden else { return }
         var event: [String: Any] = ["type": "action", "host": id, "action": action]
         if let tab { event["tab"] = tab }
+        event.merge(fields) { current, _ in current }
         UvelNativeChrome.trace("action \(id) \(action) \(tab ?? "")")
         UvelNativeChrome.emit(event)
     }
@@ -528,5 +570,238 @@ final class ChromeHost: NSObject, UITabBarDelegate {
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
         guard item.tag >= 0, item.tag < Self.tabKeys.count else { return }
         send("tab", tab: Self.tabKeys[item.tag])
+    }
+}
+
+// Delivers the view layer's messages without the content controller retaining the host.
+final class ChromeScriptProxy: NSObject, WKScriptMessageHandler {
+    var receive: ((Any) -> Void)?
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        receive?(message.body)
+    }
+}
+
+// A segmented control inside the page content (03 §3.7 main switch): the system UISegmentedControl on a glass capsule.
+@available(iOS 26.0, *)
+final class ChromeSegment {
+    let slot: String
+    let glass = UIVisualEffectView(effect: UIGlassEffect())
+    let control = UISegmentedControl()
+    var values: [String] = []
+    var labels: [String] = []
+    var fontSize: CGFloat = 0
+    var brand: UIColor?
+    /// The placeholder's rect in the scroller's content, in points.
+    var content = CGRect.null
+    var placed = false
+    var reason = ""
+    var reported = false
+
+    init(slot: String) {
+        self.slot = slot
+        glass.cornerConfiguration = .capsule()
+        glass.isHidden = true
+        glass.contentView.addSubview(control)
+    }
+}
+
+// The placeholder's position is measured in the scroller's content (rect.top − scroller.top + scrollTop, less the pull
+// offset) and the native control follows the content scroller's contentOffset by KVO, so dragging, momentum and bounce
+// move both in the same frame. WebKit backs the overflow:auto `.nx-content` with its own UIScrollView, created a moment
+// after load; the one whose frame and content height match the DOM is used, and only when exactly one does.
+@available(iOS 26.0, *)
+extension ChromeHost {
+    private static let slotPattern = "^[A-Za-z0-9_-]{1,40}$"
+
+    func buildSegments(_ list: [[String: Any]]) {
+        var kept: [String: ChromeSegment] = [:]
+        for entry in list {
+            guard let slot = entry["slot"] as? String, slot.range(of: Self.slotPattern, options: .regularExpression) != nil,
+                  let options = entry["options"] as? [[String: Any]] else { continue }
+            let values = options.compactMap { $0["value"] as? String }
+            let labels = options.compactMap { $0["label"] as? String }
+            guard !values.isEmpty, values.count == options.count, labels.count == options.count else { continue }
+            let segment = segments[slot] ?? makeSegment(slot)
+            // Rebuilt only when the options change, so a state push never cuts the lens mid-drag.
+            if segment.values != values || segment.labels != labels {
+                segment.control.removeAllSegments()
+                for (index, label) in labels.enumerated() { segment.control.insertSegment(withTitle: label, at: index, animated: false) }
+                segment.values = values
+                segment.labels = labels
+                segment.fontSize = 0
+            }
+            segment.control.accessibilityLabel = entry["label"] as? String
+            if let value = entry["value"] as? String, let index = values.firstIndex(of: value),
+               segment.control.selectedSegmentIndex != index {
+                segment.control.selectedSegmentIndex = index
+            }
+            kept[slot] = segment
+        }
+        for (slot, segment) in segments where kept[slot] == nil { segment.glass.removeFromSuperview() }
+        segments = kept
+    }
+
+    private func makeSegment(_ slot: String) -> ChromeSegment {
+        let segment = ChromeSegment(slot: slot)
+        segment.control.addAction(UIAction { [weak self, weak segment] _ in
+            guard let self, let segment else { return }
+            let index = segment.control.selectedSegmentIndex
+            guard index >= 0, index < segment.values.count else { return }
+            self.send("segment", tab: nil, fields: ["slot": segment.slot, "value": segment.values[index]])
+        }, for: .valueChanged)
+        segmentPull.addSubview(segment.glass)
+        return segment
+    }
+
+    /// Appended to the measure script: the content scroller and, per segment slot, its content rect, whether an ancestor
+    /// is mid-animation (a page entrance or a reminder push: the web control stays until it settles) and the label size.
+    var segmentScript: String {
+        guard !segments.isEmpty, let data = try? JSONSerialization.data(withJSONObject: Array(segments.keys)),
+              let keys = String(data: data, encoding: .utf8) else { return "" }
+        return """
+        var sc=r.querySelector('.nx-content');if(sc){var a=sc.getBoundingClientRect(),w=sc.querySelector('.nx-refresher'),py=0;\
+        w=w&&w.nextElementSibling;if(w){var t=getComputedStyle(w).transform;if(t&&t!=='none')py=new DOMMatrix(t).m42;}\
+        o.scroller=[a.left,a.top,a.width,a.height,sc.scrollHeight,sc.scrollTop];o.content={};\
+        \(keys).forEach(function(k){var e=r.querySelector('[data-native-slot="'+k+'"]');if(!e)return;\
+        if(!e.getClientRects().length){o.content[k]='hidden';return;}var b=e.getBoundingClientRect(),m=0;\
+        for(var n=e;n&&n!==sc;n=n.parentElement){if(n!==w&&n.getAnimations&&n.getAnimations().some(function(x){\
+        return x.playState==='running'&&x.effect&&x.effect.getComputedTiming().iterations!==Infinity;}))m=1;}\
+        var l=e.querySelector('.nx-glass-option__label'),f=l?parseFloat(getComputedStyle(l).fontSize):14;\
+        o.content[k]=[b.left-a.left+sc.scrollLeft,b.top-a.top+sc.scrollTop-py,b.width,b.height,m,f||14];});}
+        """
+    }
+
+    func readSegments(_ info: [String: Any], scale: CGFloat, webView: WKWebView) {
+        lastScale = scale
+        guard !segments.isEmpty else { return }
+        var found: UIScrollView?
+        var missing = "no-scroller-dom"
+        if let rect = info["scroller"] as? [Double], rect.count == 6 {
+            let inset = webView.scrollView.adjustedContentInset
+            let expected = CGRect(x: inset.left + CGFloat(rect[0]) * scale, y: inset.top + CGFloat(rect[1]) * scale,
+                                  width: CGFloat(rect[2]) * scale, height: CGFloat(rect[3]) * scale)
+            let height = CGFloat(rect[4]) * scale
+            let matches = scrollViews(in: webView, skipping: webView.scrollView).filter { view in
+                guard let parent = view.superview, view.window != nil else { return false }
+                let frame = parent.convert(view.frame, to: webView)
+                return abs(frame.minX - expected.minX) < 1.5 && abs(frame.minY - expected.minY) < 1.5
+                    && abs(frame.width - expected.width) < 1.5 && abs(frame.height - expected.height) < 1.5
+                    && abs(view.contentSize.height - height) < 2
+            }
+            if matches.count == 1 { found = matches[0] } else { missing = matches.isEmpty ? "no-scroller" : "ambiguous-scroller" }
+        }
+        if let found, found !== scroller {
+            scroller = found
+            offsetObservation = found.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in self?.placeSegments() }
+        } else if found == nil {
+            scroller = nil
+            offsetObservation = nil
+        }
+        if let found, let parent = found.superview { segmentClip.frame = parent.convert(found.frame, to: segmentLayer) }
+        segmentPull.bounds = CGRect(origin: .zero, size: segmentClip.bounds.size)
+        segmentPull.center = CGPoint(x: segmentClip.bounds.midX, y: segmentClip.bounds.midY)
+        let content = info["content"] as? [String: Any] ?? [:]
+        let brand = ChromeColor.parse(colors["--v5-brand"]) ?? .tintColor
+        var retry = false
+        var reasons: [(ChromeSegment, String)] = []
+        for segment in segments.values {
+            var reason = ""
+            if found == nil {
+                reason = missing
+            } else if let rect = content[segment.slot] as? [Double], rect.count == 6 {
+                if rect[4] == 1 {
+                    reason = "moving"
+                } else {
+                    segment.content = CGRect(x: CGFloat(rect[0]) * scale, y: CGFloat(rect[1]) * scale,
+                                             width: CGFloat(rect[2]) * scale, height: CGFloat(rect[3]) * scale)
+                    if !fit(segment, fontSize: CGFloat(rect[5]) * scale, brand: brand) { reason = "labels-overflow" }
+                }
+            } else {
+                reason = content[segment.slot] as? String == "hidden" ? "slot-hidden" : "no-slot"
+            }
+            if ["no-scroller-dom", "no-scroller", "ambiguous-scroller", "moving", "no-slot"].contains(reason) { retry = true }
+            reasons.append((segment, reason))
+            segment.placed = reason.isEmpty
+        }
+        placeSegments()
+        // Report after the native control is on screen: JS hides the web one only then.
+        for (segment, reason) in reasons where !segment.reported || segment.reason != reason {
+            segment.reported = true
+            segment.reason = reason
+            UvelNativeChrome.emit(["type": "segment", "host": id, "slot": segment.slot, "placed": reason.isEmpty,
+                                   "reason": reason.isEmpty ? "placed" : reason])
+        }
+        if retry && segmentRetries < 40 {
+            segmentRetries += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.measure() }
+        }
+    }
+
+    /// Labels in the main-switch role at the page's computed size (≥375 wide 14, below 13), weight 500; the selected
+    /// label in the brand colour, the others in the system's adaptive colour on glass. Equal widths while every label
+    /// fits its share, widths by content when one does not; no truncation: false when even that does not fit.
+    private func fit(_ segment: ChromeSegment, fontSize: CGFloat, brand: UIColor) -> Bool {
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
+        if segment.fontSize != fontSize || segment.brand != brand {
+            segment.fontSize = fontSize
+            segment.brand = brand
+            segment.control.setTitleTextAttributes([.font: font], for: .normal)
+            segment.control.setTitleTextAttributes([.font: font, .foregroundColor: brand], for: .selected)
+        }
+        let available = segment.content.width - 8
+        let widths = segment.labels.map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) + 20 }
+        let share = available / CGFloat(max(1, widths.count))
+        if (widths.max() ?? 0) <= share {
+            segment.control.apportionsSegmentWidthsByContent = false
+            return true
+        }
+        segment.control.apportionsSegmentWidthsByContent = true
+        return widths.reduce(0, +) <= available
+    }
+
+    func placeSegments() {
+        let offset = scroller?.contentOffset ?? .zero
+        for segment in segments.values {
+            segment.glass.isHidden = !segment.placed || scroller == nil
+            guard !segment.glass.isHidden else { continue }
+            segment.glass.frame = segment.content.offsetBy(dx: -offset.x, dy: -offset.y)
+            let inner = segment.glass.bounds.insetBy(dx: 4, dy: 4)
+            if segment.control.frame != inner { segment.control.frame = inner }
+        }
+    }
+
+    private func scrollViews(in view: UIView, skipping: UIScrollView) -> [UIScrollView] {
+        var found: [UIScrollView] = []
+        for sub in view.subviews {
+            if let scroll = sub as? UIScrollView, scroll !== skipping { found.append(scroll) }
+            found += scrollViews(in: sub, skipping: skipping)
+        }
+        return found
+    }
+
+    func received(_ body: Any) {
+        guard let message = body as? [String: Any] else { return }
+        switch message["type"] as? String {
+        case "pull":
+            // The content wrapper's translateY: dragged 1:1, released with the view layer's spring (.28s, .16,1,.3,1).
+            let y = CGFloat((message["y"] as? NSNumber)?.doubleValue ?? 0) * lastScale
+            pullAnimator?.stopAnimation(true)
+            pullAnimator = nil
+            let transform = CGAffineTransform(translationX: 0, y: y)
+            if message["animated"] as? Bool == true {
+                let animator = UIViewPropertyAnimator(duration: 0.28, timingParameters: UICubicTimingParameters(
+                    controlPoint1: CGPoint(x: 0.16, y: 1), controlPoint2: CGPoint(x: 0.3, y: 1)))
+                animator.addAnimations { [segmentPull] in segmentPull.transform = transform }
+                animator.startAnimation()
+                pullAnimator = animator
+            } else {
+                segmentPull.transform = transform
+            }
+        case "layout":
+            segmentRetries = 0
+            measure()
+        default:
+            break
+        }
     }
 }

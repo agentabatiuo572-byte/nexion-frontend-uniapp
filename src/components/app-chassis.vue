@@ -11,7 +11,7 @@
   `active` prop is an optional fallback for the very first frame.
 -->
 <template>
-  <view v-bind="$attrs" :id="chassisHostId" class="nx-chassis" :class="{ 'nx-chassis--dialog-lifted': liftedLocks > 0, 'nx-chassis--reminder-in': reminderShift === 'in', 'nx-chassis--reminder-out': reminderShift === 'out' }" :lang="contentLang" :data-tab-key="tabHost ? tabLocationKey : undefined" :data-tab-revision="tabHost ? tabRevision : undefined" :data-page-visit="pageVisit" :data-page-visible="pageVisible && hostVisible ? 'true' : 'false'" style="background: var(--v5-bg)" :chrome-config="chromeConfiguration" :change:chrome-config="chromeView.update" :data-native-chrome="nativeChromeAttr" :data-native-chrome-reason="nativeChromeAttr ? nativeChromeReason : undefined" :data-native-chrome-active="nativeChromeOnScreen ? 'true' : undefined" :data-native-chrome-shown="webChromeHidden ? 'true' : undefined">
+  <view v-bind="$attrs" :id="chassisHostId" class="nx-chassis" :class="{ 'nx-chassis--dialog-lifted': liftedLocks > 0, 'nx-chassis--reminder-in': reminderShift === 'in', 'nx-chassis--reminder-out': reminderShift === 'out' }" :lang="contentLang" :data-tab-key="tabHost ? tabLocationKey : undefined" :data-tab-revision="tabHost ? tabRevision : undefined" :data-page-visit="pageVisit" :data-page-visible="pageVisible && hostVisible ? 'true' : 'false'" style="background: var(--v5-bg)" :chrome-config="chromeConfiguration" :change:chrome-config="chromeView.update" :data-native-chrome="nativeChromeAttr" :data-native-chrome-reason="nativeChromeAttr ? nativeChromeReasonText : undefined" :data-native-chrome-active="nativeChromeOnScreen ? 'true' : undefined" :data-native-chrome-shown="webChromeHidden ? 'true' : undefined">
     <!-- Status bar safe area (real on device, ~0 on desktop H5) -->
     <DeviceStatusBar />
 
@@ -172,7 +172,7 @@
 
 <script setup lang="ts">
 import { rememberGlassNavigation, consumeGlassNavigation } from "@/lib/liquid-glass-core";
-import { ref, readonly, computed, watch, onMounted, onUnmounted, inject, provide, getCurrentInstance, shallowRef } from "vue";
+import { ref, readonly, computed, watch, onMounted, onUnmounted, inject, provide, getCurrentInstance, shallowRef, type ComputedRef } from "vue";
 import { CHASSIS_QUERY_SCOPE, CHASSIS_SCROLLING } from "@/composables/use-loops-in-view";
 import { checkoutKeepResumeKey, openCheckoutCapacityProgressKey, reportCheckoutKeepResumeKey } from "@/components/checkout/checkout-keep-resume";
 import { onShow, onHide } from "@dcloudio/uni-app";
@@ -213,7 +213,7 @@ import { DIALOG_SCROLL_LOCK } from "@/composables/use-dialog-a11y";
 import { useVisibleModalHost, visibleModalExiting, visibleModalOccupied } from "@/composables/use-visible-modal";
 import { useTheme } from "@/store/theme";
 import { useConfig } from "@/store/config";
-import { describeNativeChrome, mountNativeChromeHost, nativeChromeEligibility, pushNativeChrome, type NativeChromeButton, type NativeChromeEvent, type NativeChromeState } from "@/lib/native-chrome";
+import { describeNativeChrome, mountNativeChromeHost, NATIVE_SEGMENTS, nativeChromeEligibility, pushNativeChrome, type NativeChromeButton, type NativeChromeEvent, type NativeChromeState, type NativeSegmentEntry } from "@/lib/native-chrome";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { remoteApiEnabled } from "@/api/runtime";
@@ -830,6 +830,30 @@ if (nativeChromeGate?.ok) watch(nativeChromeOnScreen, onScreen => {
     nativeChromeSwap = setTimeout(() => { nativeChromeVisible.value = false; }, 80);
   }
 });
+// In-content segmented controls (GlassSegments nativeSlot) register here. Each has its own placement report: a control
+// whose scroller or placeholder native cannot find (or whose tab is not shown) stays web, without touching the shell controls.
+const nativeSegments = shallowRef<ComputedRef<NativeSegmentEntry>[]>([]);
+const nativeSegmentPlaced = ref<Record<string, boolean>>({});
+const nativeSegmentHidden = ref<Record<string, boolean>>({});
+const nativeSegmentReason = ref("");
+const nativeSegmentSwaps = new Map<string, ReturnType<typeof setTimeout>>();
+if (nativeChromeGate?.ok) provide(NATIVE_SEGMENTS, {
+  register(entry) {
+    nativeSegments.value = [...nativeSegments.value, entry];
+    return () => { nativeSegments.value = nativeSegments.value.filter(item => item !== entry); };
+  },
+  takeover: slot => (!nativeChromeOnScreen.value || !nativeSegmentPlaced.value[slot] ? "web"
+    : webChromeHidden.value && nativeSegmentHidden.value[slot] ? "hidden" : "native"),
+});
+function placeNativeSegment(slot: string, placed: boolean, reason: string) {
+  clearTimeout(nativeSegmentSwaps.get(slot));
+  nativeSegmentPlaced.value = { ...nativeSegmentPlaced.value, [slot]: placed };
+  // Native paints first; the web control stops painting a moment later, and comes back at once.
+  if (placed) nativeSegmentSwaps.set(slot, setTimeout(() => { nativeSegmentHidden.value = { ...nativeSegmentHidden.value, [slot]: true }; }, 80));
+  else nativeSegmentHidden.value = { ...nativeSegmentHidden.value, [slot]: false };
+  nativeSegmentReason.value = placed ? "" : `segment=${slot}:${reason}`;
+}
+const nativeChromeReasonText = computed(() => (nativeSegmentReason.value ? `${nativeChromeReason.value} · ${nativeSegmentReason.value}` : nativeChromeReason.value));
 const scanEntry = ref<{ scan(): Promise<void>; busy: boolean } | null>(null);
 const bellLabel = computed(() => (unread.value !== null && unread.value > 0 ? t.value.notifs.drawerTitle + " · " + unreadLabel.value
   : unread.value === null ? t.value.notifs.drawerTitle + " · " + t.value.notifs.unreadUnavailable : t.value.notifs.drawerTitle));
@@ -849,6 +873,7 @@ const nativeChromeState = computed<NativeChromeState>(() => {
     selected: isTabRoute.value ? activeTab.value : undefined,
     tabs: isTabRoute.value ? tabs.value.map(tab => ({ key: tab.key, label: tab.label })) : [],
     buttons,
+    segments: nativeSegments.value.map(entry => ({ slot: entry.value.slot, label: entry.value.label, value: entry.value.value, options: entry.value.options })),
     // A header height change re-measures; a failed route re-sends the selection it fell back to.
     revision: `${navHeaderH.value}:${navigationReset.value}`,
   };
@@ -858,6 +883,10 @@ function stopNativeChrome() {
   releaseNativeChrome?.();
   releaseNativeChrome = null;
   nativeChromeStatus.value = "off";
+  nativeSegmentSwaps.forEach(clearTimeout);
+  nativeSegmentPlaced.value = {};
+  nativeSegmentHidden.value = {};
+  nativeSegmentReason.value = "";
 }
 function onNativeChromeEvent(event: NativeChromeEvent) {
   if (event.type === "action") {
@@ -868,6 +897,11 @@ function onNativeChromeEvent(event: NativeChromeEvent) {
     else if (event.action === "notifications") goNotifications();
     // A page that turned into a result page (noBack) since the tap reached UIKit keeps the user on it.
     else if (event.action === "back") { if (!navHeader.value?.noBack) navBack(); }
+    else if (event.action === "segment") nativeSegments.value.find(entry => entry.value.slot === event.slot)?.value.select(event.value ?? "");
+    return;
+  }
+  if (event.type === "segment") {
+    if (event.slot) placeNativeSegment(event.slot, event.placed === true, event.reason ?? "");
     return;
   }
   nativeChromeReason.value = describeNativeChrome(event);
@@ -902,6 +936,7 @@ if (nativeChromeGate?.ok) watch([nativeChromeWanted, pageVisit], ([wanted, visit
 if (nativeChromeGate?.ok) watch(nativeChromeState, state => { if (releaseNativeChrome) pushNativeChrome(state); });
 onUnmounted(() => {
   clearTimeout(nativeChromeSwap);
+  nativeSegmentSwaps.forEach(clearTimeout);
   releaseNativeChrome?.();
   releaseNativeChrome = null;
 });

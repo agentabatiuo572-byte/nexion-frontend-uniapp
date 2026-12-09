@@ -3,6 +3,7 @@
     :id="hostId" class="nx-glass-segments" :class="[`nx-glass-segments--${layout}`, `nx-glass-segments--${variant}`, { 'nx-glass-segments--flat': resolvedSelection === 'flat' }]"
     :role="variant === 'navigation' ? 'navigation' : semantics === 'radio' ? 'radiogroup' : 'tablist'" :aria-label="label" :aria-orientation="variant !== 'navigation' ? layout === 'vertical' ? 'vertical' : 'horizontal' : undefined"
     :segments-config="configuration" :change:segments-config="segmentsView.update"
+    :data-native-slot="nativeSegments ? nativeSlot : undefined" :data-native-takeover="nativeTakeover !== 'web' ? nativeTakeover : undefined" :aria-hidden="nativeTakeover !== 'web' ? 'true' : undefined"
   >
     <LiquidGlass v-if="variant === 'navigation' || (resolvedSurface === 'glass' && layout !== 'equal')" :radius="variant === 'navigation' ? 34 : 26" :tone="variant === 'navigation' ? 'navigation' : 'control'" :backdrop="variant === 'navigation' ? '.nx-page-enter' : ''" class="nx-glass-track nx-glass-backdrop" />
     <!-- An equal filter track scrolls when its one-line labels cannot fit; the viewport keeps the glass track still. -->
@@ -35,8 +36,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, nextTick, ref, watch } from "vue";
+import { computed, getCurrentInstance, inject, nextTick, onUnmounted, ref, watch } from "vue";
 import type { SegmentsConfiguration } from "@/lib/liquid-glass-view";
+import { NATIVE_SEGMENTS } from "@/lib/native-chrome";
 import LiquidGlass from "@/components/liquid-glass.vue";
 export interface GlassOption { value: string | number; label: string; count?: string | number; disabled?: boolean; dimmed?: boolean; className?: string; icon?: string; icon2?: string; id?: string; ariaControls?: string; [key: string]: unknown; }
 const props = withDefaults(defineProps<{
@@ -51,6 +53,8 @@ const props = withDefaults(defineProps<{
   navigationOnArrival?: boolean;
   still?: boolean;
   semantics?: "radio" | "tab";
+  /** iOS 26+ App only: the chassis draws this control natively over it (lib/native-chrome.ts); inert everywhere else. */
+  nativeSlot?: string;
 }>(), { layout: "equal", variant: "filter", label: "", fromValue: undefined, semantics: "tab" });
 // Primary segmented tabs have one glass track; secondary filters stay open.
 // Selection material is explicit where the host needs a flat navigation pill.
@@ -74,6 +78,19 @@ navigationOnArrival = true;
 // #endif
 const configuration = computed<SegmentsConfiguration>(() => ({ hostId, value: String(props.modelValue), values: props.options.map(option => String(option.value)), fromValue: props.fromValue, layout: props.layout, variant: props.variant, navigationOnArrival: props.navigationOnArrival ?? navigationOnArrival, still: props.still }));
 declare const segmentsView: { update(value: SegmentsConfiguration): void };
+
+// The chassis provides this only where native chrome can run; elsewhere, or without nativeSlot, nothing below changes.
+const nativeSegments = props.nativeSlot ? inject(NATIVE_SEGMENTS, null) : null;
+const nativeTakeover = computed(() => (nativeSegments && props.nativeSlot ? nativeSegments.takeover(props.nativeSlot) : "web"));
+if (nativeSegments && props.nativeSlot) {
+  const slot = props.nativeSlot;
+  // A native tap goes through the same choose() as a web tap.
+  onUnmounted(nativeSegments.register(computed(() => ({
+    slot, label: props.label, value: String(props.modelValue),
+    options: props.options.map(option => ({ value: String(option.value), label: option.label })),
+    select: (value: string) => { const option = props.options.find(item => String(item.value) === value); if (option) choose(option); },
+  }))));
+}
 
 function choose(option: GlassOption, reason = "activation") {
   if (option.disabled) return;
@@ -128,6 +145,9 @@ export default viewImplementation;
 .nx-glass-segments { position: relative; display: flex; gap: 3px; padding: 4px; border-radius: 28px; min-width: 0; }
 .nx-glass-backdrop { z-index: 0; }
 .nx-glass-segments--filter { background: transparent; border: 0; box-shadow: none; }
+/* iOS 26+ App: the native control over this one is in charge; this one keeps its place in the layout (03 §3.1 native exception). */
+.nx-glass-segments[data-native-takeover], .nx-glass-segments[data-native-takeover] :deep(*) { pointer-events: none !important; }
+.nx-glass-segments[data-native-takeover="hidden"], .nx-glass-segments[data-native-takeover="hidden"] :deep(*) { visibility: hidden !important; }
 .nx-glass-segments--equal, .nx-glass-segments--equal .nx-glass-option { touch-action: pan-y; user-select: none; }
 .nx-glass-segments[data-glass-dragging="true"] { cursor: grabbing; }
 .nx-glass-indicator { inset: auto; left: 0; top: 0; z-index: 1; transform-origin: 0 0; visibility: hidden; }

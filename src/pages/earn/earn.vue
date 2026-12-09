@@ -19,7 +19,7 @@
     <CardStagger class="pt-6 pb-4 earn-page" style="color: var(--v5-ink)">
       <!-- ===== Period switch ===== -->
       <view class="mx-4">
-        <GlassSegments class="earn-range" :label="t.earn.rangeGroupLabel" semantics="radio" v-model="range" :options="rangeOptions"  />
+        <GlassSegments class="earn-range" :label="t.earn.rangeGroupLabel" semantics="radio" v-model="range" :options="rangeOptions" native-slot="range" />
       </view>
 
       <!-- ===== Bento: device earnings, completed jobs, latest settlement ===== -->

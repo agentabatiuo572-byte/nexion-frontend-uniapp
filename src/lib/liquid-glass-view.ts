@@ -397,6 +397,16 @@ export function mountChassis(root: HTMLElement, initial: ChassisConfiguration = 
   let pullHeader: HTMLElement | null = null;
   let headerHeight = 0;
   const spring = "transform .28s cubic-bezier(.16,1,.3,1)";
+  // iOS 26+ App: native chrome registers a message handler named after this host and moves the controls it draws inside
+  // the content with the pull offset (same spring) and re-measures on layout changes. Elsewhere the handler is absent.
+  const nativeChannel = () => (window as unknown as { webkit?: { messageHandlers?: Record<string, { postMessage(value: unknown): void } | undefined> } })
+    .webkit?.messageHandlers?.[`uvelChrome_${config.hostId}`];
+  let pullSent = "";
+  let layoutFrame = 0;
+  const sendLayout = () => {
+    if (layoutFrame || !nativeChannel()) return;
+    layoutFrame = requestAnimationFrame(() => { layoutFrame = 0; nativeChannel()?.postMessage({ type: "layout" }); });
+  };
   const trace = (event: string) => {
     if (config.debug) console.info("UvelScroll", JSON.stringify({ event, visible, pending: pendingTop !== null,
       target: pendingTop, top: scroll.scrollTop, max: Math.max(0, scroll.scrollHeight - scroll.clientHeight) }));
@@ -429,6 +439,9 @@ export function mountChassis(root: HTMLElement, initial: ChassisConfiguration = 
       pullHeader.style.transform = active ? `translateY(${-y}px)` : "";
       pullHeader.style.transition = active ? (pulling ? "none" : spring) : "";
     }
+    const channel = nativeChannel();
+    const pull = `${active ? y : 0}|${active && !pulling}`;
+    if (channel && pull !== pullSent) { pullSent = pull; channel.postMessage({ type: "pull", y: active ? y : 0, animated: active && !pulling }); }
   }
   function resetPull(immediate = false) {
     startY = null; pullY = 0; pulling = false; awaitingRefresh = false;
@@ -564,6 +577,7 @@ export function mountChassis(root: HTMLElement, initial: ChassisConfiguration = 
     }
     if (!viewReady()) { resetPull(true); stopScrolling(); }
     attemptRestore(); onScroll(); scheduleRestore();
+    sendLayout();
   };
   const observer = new MutationObserver(records => {
     // Pull styles are owned here; they must not trigger full-shell layout work
@@ -615,7 +629,7 @@ export function mountChassis(root: HTMLElement, initial: ChassisConfiguration = 
     trace(visible ? "show-update" : "hide-update");
     onScroll();
   }, destroy() {
-    detachPagination(); clearTimeout(idle); clearTimeout(deactivate); cancelAnimationFrame(restoreFrame);
+    detachPagination(); clearTimeout(idle); clearTimeout(deactivate); cancelAnimationFrame(restoreFrame); cancelAnimationFrame(layoutFrame);
     tabPositions.clear();
     scroll.removeEventListener("scroll", markScroll);
     scroll.removeEventListener("touchstart", touchStart); scroll.removeEventListener("touchmove", touchMove);
