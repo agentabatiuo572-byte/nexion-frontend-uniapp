@@ -134,6 +134,8 @@
   --v5-warning-soft: #FBF1D9;
   --v5-danger: #99443B;       /* AA small text on danger-soft and page tints through 15%. */
   --ui-on-danger: #FFFFFF;     /* text on a danger fill (swipe-delete zone): 6.47:1 */
+  --ui-danger-fill: #DC2626;   /* clear red fill for destructive swipe actions (03 §3.5): 4.83:1 with white ink */
+  --ui-on-danger-fill: #FFFFFF;
   --v5-danger-soft: #F8E1DC;
 
   --v5-tech-cyan: #0CC4D6;
@@ -404,6 +406,8 @@
   --v5-warning-soft: rgba(255,203,77,0.20);
   --v5-danger: #FF5C5C;         /* slightly brighter, still desaturated */
   --ui-on-danger: #0A0A0A;       /* text on a danger fill: 6.54:1 (white is 3.03:1) */
+  --ui-danger-fill: #FF4040;     /* clear red fill for destructive swipe actions (03 §3.5): 5.71:1 with near-black ink */
+  --ui-on-danger-fill: #0A0A0A;
   --v5-danger-soft: rgba(255,92,92,0.18);
 
   /* Tech accent — purple, lifted for visibility on dark cards */

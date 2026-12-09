@@ -1,80 +1,37 @@
-
+/* Shared message-center page variables and base layout tokens (DS 04 §4.5). */
 .message-center {
-  --message-glass-white: #fff;
   --message-device-ink: #077A85;
-  --message-selected-highlight: #E6FFA0;
-  --message-glass-border: color-mix(in srgb, var(--message-glass-white) 18%, transparent);
-  --message-glass-shadow: inset 0 1px 0 color-mix(in srgb, var(--message-glass-white) 42%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--message-glass-white) 8%, transparent), inset 0 0 14px color-mix(in srgb, var(--message-glass-white) 5%, transparent), 0 8px 24px color-mix(in srgb, var(--v5-bg) 50%, transparent);
-  padding: 0 16px;
   font-family: var(--font-v5);
   color: var(--v5-ink);
 }
-.message-center .message-nav { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; height: 56px; margin: 0 -4px; }
-.message-center .message-button { position: relative; min-height: 44px; padding: 0 18px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; border-radius: 24px; color: var(--v5-ink-2); font-size: var(--ui-type-compact-button); line-height: var(--ui-type-compact-button-lh); cursor: pointer; }
-.message-center .message-button > text, .message-center .message-button > svg { position: relative; }
-.message-center .message-button:active, .message-center .notification-row:active { opacity: .75; }
-.message-center .message-button:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
-.message-center .message-button[aria-disabled="true"] { opacity: .5; pointer-events: none; }
-.message-center .message-icon-button { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 999px; color: var(--v5-ink-2); background: transparent; }
-.message-center .message-heading { padding: 4px 2px 0; }
-.message-center .message-heading-row { display: flex; align-items: center; gap: 8px; min-height: 52px; }
-.message-center .message-title { flex-shrink: 0; display: block; font-size: 28px; font-weight: 600; line-height: 38px; color: var(--v5-ink); }
-.message-center .message-subtitle { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--v5-ink-2); font-size: 12px; line-height: 18px; overflow-wrap: break-word; }
-.message-center .message-mark-all { flex-shrink: 0; margin-left: auto; }
-.message-center .message-summary-recovery { display: flex; justify-content: center; }
-.message-center .message-summary-recovery .message-button { width: 100%; padding: 0; color: var(--v5-brand); background: none; border: 0; box-shadow: none; font: var(--ui-type-compact-button-weight) var(--ui-type-compact-button)/var(--ui-type-compact-button-lh) var(--font-v5); }
-@media (max-width:350px) { .message-center .message-heading-row { gap: 6px; } .message-center .message-title { font-size: 24px; line-height: 32px; } }
-.message-center .message-status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ui-unread-dot); flex-shrink: 0; }
-.message-center .message-primary-inner { padding-top: 4px; }
-.message-center .message-filters { flex-shrink: 0; margin: 12px 0 0; }
-.message-center .notification-feed { padding-top: 2px; }
-.message-center .notification-item { border-bottom: 1px solid var(--v5-border); }
-.message-center .notification-item--last { border-bottom: 0; }
-.message-center .notification-row { display: flex; align-items: flex-start; gap: 12px; padding: 14px 2px; min-height: 44px; box-sizing: border-box; cursor: pointer; }
-.message-center .notification-content { flex: 1; min-width: 0; }
-.message-center .notification-top { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; }
-.message-center .notification-heading { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
-.message-center .notification-title { min-width: 0; color: var(--v5-ink); font-size: var(--ui-type-message-title); line-height: var(--ui-type-message-title-lh); font-weight: 500; overflow-wrap: break-word; }
-/* 重要 (04 §4.5, 03 §3.8 list-row exception): status text in the warning colour on the title line, no capsule or fill. */
-.message-center .notification-important { flex: none; color: var(--v5-warning-ink); font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-message-title-lh) var(--font-v5); white-space: nowrap; }
-.message-center .notification-meta { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-shrink: 0; min-height: 20px; }
-.message-center .notification-time { color: var(--v5-ink-3); font-size: var(--ui-type-message-meta); line-height: var(--ui-type-message-meta-lh); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.message-center .notification-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; color: var(--v5-ink-3); font-size: var(--ui-type-message-preview); line-height: var(--ui-type-message-preview-lh); margin-top: 4px; }
-.message-center .notification-chevron { flex-shrink: 0; align-self: center; color: var(--v5-ink-4); }
-.message-center .notification-detail { padding: 0 2px 14px 38px; }
-.message-center .notification-body { display: block; color: var(--v5-ink-3); font-size: var(--ui-type-message-preview); line-height: var(--ui-type-message-preview-lh); overflow-wrap: break-word; white-space: pre-wrap; }
-.message-center .message-state { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 26px 0; font: var(--ui-type-empty-note-weight) var(--ui-type-empty-note)/var(--ui-type-empty-note-lh) var(--font-v5); color: var(--v5-ink-3); text-align: center; }
-/* Nothing to show after the first read failed: the one sentence and 重新加载 sit in the middle of the feed (03 §3.4). */
-/* The one 重新加载 uses the shared recovery text button (03 §3.1); here it only sits centred under the sentence. */
-.message-center .message-state > .nx-card-recovery-action { margin: 0; align-self: center; }
-.message-center .message-state > .nx-card-recovery-action[aria-disabled="true"] { opacity: .5; pointer-events: none; }
-/* 重新加载 while its read runs (03 §3.1 处理中): full ink, the label kept in place but transparent so the width holds, and
-   a ring in the button ink on it (the shared compact spinner, as EmptyState's read retry). Reduced motion keeps it still. */
-.message-center .message-state > .nx-card-recovery-action[aria-busy="true"] { opacity: 1; }
-.message-center .message-state > .nx-card-recovery-action[aria-busy="true"] > .message-state__label { opacity: 0; }
-.message-center .message-state__spinner { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 800ms linear infinite; }
-@media (prefers-reduced-motion: reduce) { .message-center .message-state__spinner { animation: none; } }
-/* Why 重新加载 is dimmed: one note-role line 4px under it (03 §3.1 禁用, 10.1), as the shared EmptyState's ctaNote. */
-.message-center .message-state > .message-state__note { margin-top: -10px; max-width: 260px; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
-.message-center .notification-feed--failed { min-height: 100%; display: flex; flex-direction: column; justify-content: center; }
-.message-center .message-state--inline { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 12px 0; text-align: start; }
-.message-center .message-state--inline > text { min-width: 0; overflow-wrap: break-word; }
-.message-center .message-state--inline .message-retry { width: auto; min-width: 44px; white-space: nowrap; }
-.message-center .message-more { padding: 24px 0; text-align: center; }
-.message-center .service-messages { padding-inline: 0; }
-
-.message-center.message-page { position: absolute; left: 0; right: 0; bottom: var(--nx-overlay-safe-bottom); display: flex; flex-direction: column; min-height: 0; box-sizing: border-box; padding-bottom: 0; background: var(--v5-bg); }
-.message-center .message-scroll { flex: 1; height: 0; min-height: 0; }
-.message-center .message-scroll .uni-scroll-view { overflow-anchor: none; }
-.message-center .message-compact { position: absolute; top: 6px; left: 68px; right: 68px; min-height: 44px; display: flex; justify-content: center; align-items: center; font-size: var(--ui-type-nav-title); line-height: var(--ui-type-nav-title-lh); font-weight: var(--ui-type-nav-title-weight); color: var(--v5-ink); text-align: center; cursor: default; opacity: 0; transform: translateY(6px); pointer-events: none; visibility: hidden; transition: opacity 180ms ease, transform 260ms cubic-bezier(.22,1,.36,1), visibility 0s 260ms; }
-.message-center .message-compact--visible { opacity: 1; transform: translateY(0); pointer-events: auto; visibility: visible; transition-delay: 0s; }
-.message-center .message-collapse { flex-shrink: 0; overflow: hidden; opacity: 1; transform: translateY(0); transition: height 260ms cubic-bezier(.22,1,.36,1), opacity 200ms ease, transform 260ms cubic-bezier(.22,1,.36,1); }
-.message-center .message-collapse--hidden { opacity: 0; transform: translateY(-6px); pointer-events: none; }
-.message-center .message-scroll-compensation { transition: height 260ms cubic-bezier(.22,1,.36,1); }
-@media (prefers-reduced-motion: reduce) { .message-center .message-collapse, .message-center .message-compact, .message-center .message-scroll-compensation { transition: none; transform: none; } }
-
-.message-center .message-compact > text { position: relative; }
-
-.message-center .notification-date { display: block; margin: 18px 2px 2px; color: var(--v5-ink-3); font-size: var(--ui-type-message-meta); line-height: var(--ui-type-message-meta-lh); font-weight: 500; }
-
-:root:not([data-theme="light"]) .message-center, [data-theme="dark"] .message-center { --message-device-ink: #49CCD8; }
+.message-center.message-page {
+  position: absolute;
+  inset: 0;
+  background: var(--v5-bg);
+}
+.message-center .message-scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  /* Same as the chassis .nx-content: the pull at the top belongs to the shared refresher and does not chain into
+     the document, so iOS Safari cannot drag the fixed nav row and status bar down with an elastic bounce. */
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  overflow-anchor: none;
+}
+.message-center .message-scroll::-webkit-scrollbar {
+  display: none;
+}
+.message-center .message-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--v5-radius-full);
+  background: var(--ui-unread-dot);
+  flex-shrink: 0;
+}
+:root:not([data-theme="light"]) .message-center,
+[data-theme="dark"] .message-center {
+  --message-device-ink: #49CCD8;
+}

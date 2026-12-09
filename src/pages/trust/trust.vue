@@ -145,7 +145,7 @@
                   </view>
                 </template>
                 <text v-else>{{ t.store.relatedMaterialsEmpty }}</text>
-                <NxButton v-if="item.key === 'warranty'" variant="text" :label="auditCopy.afterSales" @click="navTo('/pages/me/notifications?section=service')" />
+                <NxButton v-if="item.key === 'warranty'" variant="text" :label="auditCopy.afterSales" @click="navTo('/pages/me/notifications')" />
                 <NxButton v-if="item.key === 'security'" variant="text" :label="auditCopy.securitySettings" @click="openHref('/pages/me/security')" />
               </view>
             </view>

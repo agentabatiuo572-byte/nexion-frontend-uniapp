@@ -48,9 +48,9 @@ const totalUnread = computed(() => messageCenter.humanUnread);
 const showUnreadBadge = computed(() => conversations.unreadAvailable && totalUnread.value > 0);
 const unreadLabel = computed(() => formatUnreadBadge(totalUnread.value));
 
-// Human support uses the same full-page center as the bell, opening Service.
+// Both entries open the message center with advisor conversations first.
 function open() {
-  messageCenter.show("service");
+  messageCenter.show();
 }
 
 let readBinding: number | undefined;
