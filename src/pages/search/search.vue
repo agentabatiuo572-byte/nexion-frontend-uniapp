@@ -372,7 +372,9 @@ const results = computed<Hit[]>(() => {
         fallback: c.sub,
         formatApy: (apy) => fmt(t.value.home.quickStakeApyFormat, { n: apy }),
       })
-      : c.sub;
+      : r.key === "orders" && genesisCfg.showcaseState !== "open"
+        ? t.value.search.ordersStoreSub
+        : c.sub;
     const matchesTradeinAlias = r.key === "tradeIn"
       && TRADEIN_SEARCH_ALIASES[locale.code]?.some((alias) => alias.includes(query));
     if (c.label.toLowerCase().includes(query) || sublabel.toLowerCase().includes(query) || matchesTradeinAlias) {

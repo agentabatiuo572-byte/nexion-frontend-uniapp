@@ -1567,6 +1567,7 @@ export const kk: Messages = {
       faq: "FAQ + нұсқаулықтар",
       help: "Анықтама орталығы",
     },
+    ordersStoreSub: "Дүкен тапсырыстарының тарихы",
     routes: {
       home: {
         label: "Басты бет / Басқару орталығы",

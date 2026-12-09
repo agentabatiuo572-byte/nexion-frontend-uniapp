@@ -33,6 +33,7 @@
               <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path v-for="path in iconPaths[item.icon]" :key="path" :d="path" /></svg>
               <view v-if="item.dot || item.badge" class="me-row-dot me-row-dot--surface" />
             </NxIconTile></template>
+            <template #trailing><NxTag v-if="item.disabled" tone="unavailable" :label="auditCopy.comingSoon" /></template>
           </NxListRow>
         </NxListGroup>
       </NxSection>
@@ -74,6 +75,7 @@ import CardStagger from "@/components/card-stagger.vue";
 import NxSection from "@/components/ui/nx-section.vue";
 import NxListGroup from "@/components/ui/nx-list-group.vue";
 import NxListRow from "@/components/ui/nx-list-row.vue";
+import NxTag from "@/components/ui/nx-tag.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import ProfileRow from "@/components/me/profile-row.vue";
 import WalletCard from "@/components/me/wallet-card.vue";
@@ -743,7 +745,7 @@ function listRowLabel(item: QuickItem) {
 }
 
 function listRowValue(item: QuickItem) {
-  if (item.disabled) return auditCopy.value.comingSoon;
+  if (item.disabled) return undefined;
   return item.meta && ["inventory", "slots", "orders", "genesis"].includes(item.key)
     ? visibility.mask(item.meta) : item.meta;
 }

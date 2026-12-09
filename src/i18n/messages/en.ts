@@ -1175,6 +1175,7 @@ trustReserve: "No verifiable reserve information available.",
       faq: "FAQ + guides",
       help: "Help Center",
     },
+    ordersStoreSub: "Store order history",
     // 路由 / FAQ 目录文案。search.vue 的过滤器直接跑在这里的译文上——
     // 换语言后搜索词也必须跟着换语言可搜,不能只翻显示层。
     routes: {

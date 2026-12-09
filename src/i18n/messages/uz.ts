@@ -1567,6 +1567,7 @@ export const uz: Messages = {
       faq: "Savollar, yoʻriqlar",
       help: "Yordam markazi",
     },
+    ordersStoreSub: "Doʻkon buyurtmalari tarixi",
     routes: {
       home: {
         label: "Bosh sahifa / Vazifalar markazi",

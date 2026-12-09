@@ -1567,6 +1567,7 @@ export const ms: Messages = {
       faq: "FAQ + panduan",
       help: "Pusat bantuan",
     },
+    ordersStoreSub: "Sejarah pesanan kedai",
     routes: {
       home: {
         label: "Utama / Pusat kawalan",
