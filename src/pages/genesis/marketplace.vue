@@ -12,6 +12,7 @@
   <AppChassis active="me">
     <view style="padding-bottom: 24px">
       <SubPageHeader :back="genesisPageOpen ? '/pages/genesis/genesis' : '/pages/index/index'" :title="genesisPageOpen ? undefined : ''" />
+      <StakingReadStatus v-if="genesisPagePending" :has-snapshot="false" loading :failed="false" />
 
       <view v-if="genesisPageOpen" class="px-4 marketplace-page" style="display: flex; flex-direction: column; gap: var(--ui-space-inline)">
         <!-- Collection hero — de-carded: sits on the page floor. -->
@@ -168,6 +169,7 @@ import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
+import StakingReadStatus from "@/components/staking/staking-read-status.vue";
 import ListingCard, { type Listing } from "@/components/genesis/listing-card.vue";
 import ActivityRow, { type ActivityEvent } from "@/components/genesis/activity-row.vue";
 import MyTokenCard from "@/components/genesis/my-token-card.vue";
@@ -221,7 +223,7 @@ async function loadMoreActivityPage() {
   if (epoch === useApp().accountBindingEpoch && genesis.activityPage.error) toast.error(t.value.marketplace.marketUnavailable);
 }
 const cfg = useGenesisConfig();
-const { open: genesisPageOpen, check: checkPageAccess } = useGenesisPageAccess();
+const { open: genesisPageOpen, pending: genesisPagePending, check: checkPageAccess } = useGenesisPageAccess();
 let marketplacePageVisible = false;
 let refreshInFlight: Promise<boolean> | null = null;
 let refreshRequested = false;

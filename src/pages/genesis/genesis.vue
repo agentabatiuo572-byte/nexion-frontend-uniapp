@@ -2,6 +2,7 @@
 <template>
   <AppChassis active="me">
     <SubPageHeader back="/pages/me/me" :title="genesisPageOpen ? undefined : ''" />
+    <StakingReadStatus v-if="genesisPagePending" :has-snapshot="false" loading :failed="false" />
     <view v-if="genesisPageOpen" class="genesis-page">
       <!-- 主视觉 = 透明底创世卡片图(环绕光圈 + 底座后方的地面光影),深浅主题各一张,由 CSS 按 data-theme 切换,只加载当前主题那张。 -->
       <view class="genesis-main-art" role="img" :aria-label="t.genesis.heroTitle" />
@@ -48,6 +49,7 @@ import { onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
+import StakingReadStatus from "@/components/staking/staking-read-status.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import NftCard from "@/components/genesis/nft-card.vue";
 import GenesisPurchaseSheet from "@/components/genesis/purchase-sheet.vue";
@@ -74,7 +76,7 @@ import { presentGenesisRoyalty } from "@/lib/genesis-marketplace-presentation";
 const t = useT();
 const genesis = useGenesis();
 const cfg = useGenesisConfig();
-const { open: genesisPageOpen, check: checkPageAccess } = useGenesisPageAccess();
+const { open: genesisPageOpen, pending: genesisPagePending, check: checkPageAccess } = useGenesisPageAccess();
 const refreshing = ref(false);
 async function retryGenesis() {
   if(refreshing.value)return;

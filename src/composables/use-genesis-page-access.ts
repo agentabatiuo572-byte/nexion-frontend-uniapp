@@ -34,5 +34,5 @@ export function useGenesisPageAccess() {
   watch([pending, open], leaveIfUnavailable);
   onHide(hide);
   onUnmounted(hide);
-  return { open, check };
+  return { open, pending, check };
 }

@@ -11,6 +11,7 @@
   <AppChassis active="me">
     <view style="padding-bottom: 32px">
       <SubPageHeader :back="showcaseOpen ? '/pages/genesis/genesis' : '/pages/me/me'" :title="holderContentVisible ? t.genesisHolder.pageTitle : ''" />
+      <StakingReadStatus v-if="!holderContentVisible" :has-snapshot="false" loading :failed="false" />
 
       <view v-if="holderContentVisible" class="px-4" style="display: flex; flex-direction: column; gap: 12px">
         <!-- ══ Empty state (no seats) ══ -->
@@ -293,6 +294,7 @@ import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
+import StakingReadStatus from "@/components/staking/staking-read-status.vue";
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
 import { genesisConsumerCopyFor } from "./genesis-consumer-copy";

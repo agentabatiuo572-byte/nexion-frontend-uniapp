@@ -300,7 +300,8 @@ const server=http.createServer(async(req,res)=>{
         const tradeinRecoverySelection=tradeinRecoveryStates.includes(update.tradeinRecoveryState)?update.tradeinRecoveryState:null;
         const bankSceneChange='bankAvailabilityState' in optionChanges
           && (demoUserSelectedBank(wasBankAvailability)||demoUserSelectedBank(projected.bankAvailabilityState));
-        const scenarioChange=bankSceneChange||dayOneSelection||Boolean(tradeinRecoverySelection)||promotionBuyerChanged||startsFrozenGift||projected.contentState!==wasContent||['fleetState','slotReplacementState','checkoutState','trialState','benefitState','trialQuoteState','accountDeletionState','repurchaseState','scopeState','computeState'].some(key=>key in update&&(key!=='trialQuoteState'||!quotePolicyChange))||(projected.dataState==='empty')!==wasEmpty||accountPayment(paymentMode)!==accountPayment(wasPaymentMode);
+        const genesisHolderSelection=typeof update.genesisHolder==='boolean';
+        const scenarioChange=genesisHolderSelection||bankSceneChange||dayOneSelection||Boolean(tradeinRecoverySelection)||promotionBuyerChanged||startsFrozenGift||projected.contentState!==wasContent||['fleetState','slotReplacementState','checkoutState','trialState','benefitState','trialQuoteState','accountDeletionState','repurchaseState','scopeState','computeState'].some(key=>key in update&&(key!=='trialQuoteState'||!quotePolicyChange))||(projected.dataState==='empty')!==wasEmpty||accountPayment(paymentMode)!==accountPayment(wasPaymentMode);
         const scenarioFields=['fleetSeed','deviceActivations','deviceActivationReceipts','sampleOrdersAt','withdrawalSamplesAt','withdrawLimitCreatedAt','createdOrders','orderStatuses','retiredDeviceIds','cancelledReplacementTasks','slotReplacements','slotReplacementTasks','stoppedDevices','computeAnchor','computeTaskSnapshots','computeCycleStarts','computeResumeAt','deviceIds','deviceSequence','promotionGift','promotionGiftVersion','promotionRewardAt','commands','quotes','walletBalance','walletNexBalance','walletUsdtCheckpoint','walletLegacySeed','walletNexCheckpoint','walletMovements','withdrawalOrders','withdrawRecoveryDemo','walletOpeningMilestoneAt','walletOpeningStreak','streakSaverBalance','walletPurchaseDebits','milestoneClaimReceipts','trialRow','trialCommands','trialStartFailed','trialOrderNo','lastTrialConversion','lastTrialPaymentQuote','intentOrders','bankTopupDemo','ambassadorDemo','chainDepositEvents','chainDepositAddresses','orderTopupSamples','orderTopupPreview','genesisPurchases',
           'rankSalaryClaims','rankSalaryCommands','rankSalaryTransitions','rankSalaryExpirations','dayOneObservedRoi'];
         if(scenarioChange)for(const key of scenarioFields)delete projected[key];
@@ -359,7 +360,7 @@ const server=http.createServer(async(req,res)=>{
         selectDemoPaymentState(state,update.reset?demoDefaults.paymentState:wasPaymentMode,!update.reset&&wasMissing);
         if(state.dataState==='empty')state.withdrawLimitState='open';
         if(resetAuth)authDemo.reset();
-        if(typeof update.genesisHolder==='boolean')state.genesisHolderAccount=update.genesisHolder?owner:null;
+        if(genesisHolderSelection)state.genesisHolderAccount=update.genesisHolder?owner:null;
         if(update.registrationState)delete state.captchaInvalidReturned;
         if(update.authState)delete state.scopeCalls;
         if(update.stakingOpenState){delete state.stakingAttempts;delete state.stakingStatusReads;}
