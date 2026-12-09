@@ -304,7 +304,7 @@ export function secondaryDemo(url,state,request,walletBills){
   if(p==='/api/app/profile/nickname-candidates')return {candidates:['Bright Fox K7','Calm Comet 4R','Swift Owl M8','Lunar Wolf 6T','Amber River P3','Silent Harbor 9H']};
   if(p==='/api/payout-addresses')return {...proof,addresses:[],serverNowEpochMs:now,changeCooldownDays:30,effectiveDelayHours:24,inFlightWithdrawalBlocked:true};
   if(p==='/api/me/notification-preferences'){
-    state.notificationPreferences??={commission:true,team:true,staking:true,market:true,genesis:true,system:true};
+    state.notificationPreferences??={commission:true,team:true,staking:true,market:false,genesis:true,system:true};
     if(state.fleetState==='earning-credit')state.notificationPreferences.earningPush??='DAILY';
     if(request.method()==='PATCH'){
       const patch=request.postDataJSON();
