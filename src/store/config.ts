@@ -41,6 +41,8 @@ export const useConfig = defineStore("config", () => {
       homeNewcomerTasksEnabled: false,
       homeWeeklyPromoEnabled: false,
       stakingVisible: false,
+      // Default on: the native chrome's off-switch only acts once the server says false.
+      iosNativeChrome: true,
     },
     publicStats: {
       // 🔴 三个 -1 是**故意的非法值**,不是随手写的 0(2026-08-12 合并收口;

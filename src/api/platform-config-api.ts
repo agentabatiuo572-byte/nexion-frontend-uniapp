@@ -26,6 +26,7 @@ export interface PlatformComputeConfigSnapshot {
     homeNewcomerTasksEnabled: boolean;
     homeWeeklyPromoEnabled: boolean;
     stakingVisible: boolean;
+    iosNativeChrome: boolean;
   };
   publicStats: PublicStatsConfig;
   networkPulse: PlatformConfig["networkPulse"];
@@ -231,7 +232,8 @@ export function parsePlatformExperienceConfig(value: unknown): {
   const featureFlags = record(root.featureFlags);
   if (typeof featureFlags.homeNewcomerTasksEnabled !== "boolean"
       || typeof featureFlags.homeWeeklyPromoEnabled !== "boolean"
-      || (featureFlags.stakingVisible !== undefined && typeof featureFlags.stakingVisible !== "boolean")) {
+      || (featureFlags.stakingVisible !== undefined && typeof featureFlags.stakingVisible !== "boolean")
+      || (featureFlags.iosNativeChrome !== undefined && typeof featureFlags.iosNativeChrome !== "boolean")) {
     return invalid("PLATFORM_EXPERIENCE_RESPONSE_INVALID");
   }
   return {
@@ -241,6 +243,8 @@ export function parsePlatformExperienceConfig(value: unknown): {
       homeWeeklyPromoEnabled: featureFlags.homeWeeklyPromoEnabled,
       // Staking is withdrawn: the App hides it whatever the server flag says.
       stakingVisible: false,
+      // Not sent yet (backend B276): absent keeps the iOS 26+ system glass on.
+      iosNativeChrome: featureFlags.iosNativeChrome !== false,
     },
     share: parsePlatformShareConfig(root.share),
   };
@@ -458,6 +462,7 @@ export function parsePlatformComputeConfig(value: unknown, mode: ApiEnvironment 
       || typeof featureFlags.homeNewcomerTasksEnabled !== "boolean"
       || typeof featureFlags.homeWeeklyPromoEnabled !== "boolean"
       || (featureFlags.stakingVisible !== undefined && typeof featureFlags.stakingVisible !== "boolean")
+      || (featureFlags.iosNativeChrome !== undefined && typeof featureFlags.iosNativeChrome !== "boolean")
       || compute.domain !== "E6") return invalid("PLATFORM_EXPERIENCE_RESPONSE_INVALID");
   const experience = parsePlatformExperienceConfig(value);
   const h5BaseFactor = nonNegativeNumber(onlineBonus.h5BaseFactor);

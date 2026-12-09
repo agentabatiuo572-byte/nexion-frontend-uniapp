@@ -212,6 +212,7 @@ import { useRefresh } from "@/store/refresh";
 import { DIALOG_SCROLL_LOCK } from "@/composables/use-dialog-a11y";
 import { useVisibleModalHost, visibleModalExiting, visibleModalOccupied } from "@/composables/use-visible-modal";
 import { useTheme } from "@/store/theme";
+import { useConfig } from "@/store/config";
 import { describeNativeChrome, mountNativeChromeHost, nativeChromeEligibility, pushNativeChrome, type NativeChromeButton, type NativeChromeEvent, type NativeChromeState } from "@/lib/native-chrome";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useBoundAccountRead } from "@/composables/use-bound-account-read";
@@ -804,7 +805,11 @@ const theme = useTheme();
 const nativeChromeReason = ref(nativeChromeGate?.reason ?? "");
 const nativeChromeAttr = computed(() => (nativeChromeGate ? (nativeChromeStatus.value === "on" ? "on" : "off") : undefined));
 let nativeChromeFailed = false;
-const nativeChromeWanted = computed(() => !!nativeChromeGate?.ok && (isTabRoute.value || !!navHeader.value));
+// Remote off-switch (featureFlags.iosNativeChrome, absent = on). Read straight from the store, not isEnabled(): a failed
+// config read must not change it, and before the first read the store's default (on) applies.
+const platformConfig = useConfig();
+const nativeChromeRemoteOn = computed(() => platformConfig.config.featureFlags.iosNativeChrome !== false);
+const nativeChromeWanted = computed(() => !!nativeChromeGate?.ok && nativeChromeRemoteOn.value && (isTabRoute.value || !!navHeader.value));
 // Covered from the modal's opening until its mask has really gone: a layer with an exit animation holds visibleModalExiting
 // for its exit (strong reminder: 240ms after 「稍后」); layers without one release it on close and native returns at once.
 const nativeChromeCovered = computed(() => pageVisible.value && props.hostVisible && (visibleModalOccupied.value || visibleModalExiting.value));
@@ -872,7 +877,16 @@ function onNativeChromeEvent(event: NativeChromeEvent) {
     stopNativeChrome();
   }
 }
-if (nativeChromeGate?.ok) watch([nativeChromeWanted, pageVisit], ([wanted]) => {
+// Switched off remotely while this page is up: the web chrome stays until the page's next show, even if the flag returns.
+let nativeChromeRemoteHeld = false;
+if (nativeChromeGate?.ok) watch([nativeChromeWanted, pageVisit], ([wanted, visit], previous) => {
+  if (!nativeChromeRemoteOn.value) nativeChromeRemoteHeld = true;
+  else if (visit !== previous?.[1]) nativeChromeRemoteHeld = false;
+  if (nativeChromeRemoteHeld) {
+    if (releaseNativeChrome) stopNativeChrome();
+    nativeChromeReason.value = "remote-off";
+    return;
+  }
   if (wanted && !releaseNativeChrome && !nativeChromeFailed) {
     nativeChromeStatus.value = "pending";
     nativeChromeReason.value = "pending";

@@ -14,6 +14,9 @@ export interface FeatureFlags {
   homeNewcomerTasksEnabled: boolean;
   homeWeeklyPromoEnabled: boolean;
   stakingVisible: boolean;
+  // iOS 26+ App: the shell's tab bar and header buttons use UIKit system glass. Optional on the wire;
+  // absent = true, false = web chrome everywhere (remote off-switch, uvel-docs B276).
+  iosNativeChrome: boolean;
 }
 
 // Single source: derived from FeatureFlags keys — adding a flag to the
