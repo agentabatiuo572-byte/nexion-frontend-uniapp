@@ -203,7 +203,7 @@ function scenarioSeed(url) {
 const mime={'.ico':'image/x-icon','.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.woff2':'font/woff2','.woff':'font/woff','.mp4':'video/mp4'};
 const sendJson=(res,value,status=200)=>{res.writeHead(status,{'Content-Type':mime['.json'],'X-Preview-Scenario':scenarioId()});res.end(JSON.stringify(value));};
 const recoveryReads = new Set(['/api/me/notification-preferences', '/api/vouchers', '/api/app/wallet/bills/summary']);
-const modeledWrite=/^\/(auth\/users\/(refresh|logout|login)|api\/(me\/notification-preferences|goals(?:\/\d+(?:\/status)?)?|devices\/activate|devices\/slot-replacement(?:\/cancel)?|device\/\d+\/deactivate|orders(?:\/(quote|bundle|(?:DEMO-ORDER-\d+|DEMO-B84-[A-Z0-9-]+)\/(pay|cancel)))?|withdrawals\/eligibility|points\/sign-in|points\/streak-saver\/use|earnings\/milestones\/evaluate|points\/milestones\/\d+\/claim|points\/power-ups\/\d+\/activate|quests\/[^/]+\/claim|trial\/start|growth\/day-one\/page-observations\/(earn|store|s1-roi)|vouchers\/V-DESIGN\/claim|events\/demo-[^/]+\/(join|claim|spin|reminder)|events\/genesis-raffle\/demo-draw-0\/enter|content\/trust\/sections\/[^/]+\/view|content\/learning\/courses\/review-course-\d\/(start|complete|quiz)|notifications\/(read|read-all|\d+\/(read|actions))|app\/support\/conversations(?:\/DEMO-SUPPORT-\d+\/(read|replies|dismiss))?|app\/team\/ambassador-applications(?:\/\d+\/materials(?:\/files)?)?|app\/security\/(?:account-deletion(?:\/cancel)?|password)|app\/profile(?:\/language)?|app\/compute-share\/enrollments|app\/(?:download-clicks|presence\/heartbeat)|app\/trade-in\/(eligibility|quote|capacity-quote|submit)))$/;
+const modeledWrite=/^\/(auth\/users\/(refresh|logout|login)|api\/(me\/notification-preferences|goals(?:\/\d+(?:\/status)?)?|devices\/activate|devices\/slot-replacement(?:\/cancel)?|device\/\d+\/deactivate|orders(?:\/(quote|bundle|(?:DEMO-ORDER-\d+|DEMO-B84-[A-Z0-9-]+)\/(pay|cancel)))?|withdrawals\/eligibility|points\/sign-in|points\/streak-saver\/use|earnings\/milestones\/evaluate|points\/milestones\/\d+\/claim|points\/power-ups\/\d+\/activate|quests\/[^/]+\/claim|trial\/start|growth\/day-one\/page-observations\/(earn|store|s1-roi)|vouchers\/V-DESIGN\/claim|events\/demo-[^/]+\/(join|claim|spin|reminder)|events\/genesis-raffle\/demo-draw-0\/enter|content\/trust\/sections\/[^/]+\/view|content\/learning\/courses\/review-course-\d\/(start|complete|quiz)|notifications\/(read-all|\d+\/(read|actions))|app\/support\/conversations(?:\/DEMO-SUPPORT-\d+\/(read|replies|dismiss))?|app\/team\/ambassador-applications(?:\/\d+\/materials(?:\/files)?)?|app\/security\/(?:account-deletion(?:\/cancel)?|password)|app\/profile(?:\/language)?|app\/compute-share\/enrollments|app\/(?:download-clicks|presence\/heartbeat)|app\/trade-in\/(eligibility|quote|capacity-quote|submit)))$/;
 const server=http.createServer(async(req,res)=>{
   // A write belongs to the scenario it started in: one whose body arrives after a scenario change is refused, and so
   // is any request from a page of another scenario (checked below).
@@ -711,13 +711,6 @@ const server=http.createServer(async(req,res)=>{
       if(conversationDelete) {
         const data=fixtureFor(url,{method:()=>req.method,postDataJSON:()=>JSON.parse(body||'{}'),headers:()=>req.headers});
         return sendJson(res,{code:0,message:'OK',data});
-      }
-      // 通知 · 清空已读结果: a refusal the server answered (nothing cleared), or a clear the server ran whose receipt never came back.
-      if(req.method==='DELETE'&&url.pathname==='/api/notifications/read'&&state.notificationClearState==='rejected')
-        return sendJson(res,{code:400,message:'NOTIFICATION_CLEAR_REJECTED',data:null},400);
-      if(req.method==='DELETE'&&url.pathname==='/api/notifications/read'&&state.notificationClearState==='unknown'){
-        fixtureFor(url,{method:()=>req.method,postDataJSON:()=>({}),headers:()=>req.headers});
-        res.destroy();return;
       }
       if(messages.matches(url,req.method)) {
         const result=await messages.request(url,{method:()=>req.method,postDataJSON:()=>JSON.parse(body||'{}'),headers:()=>req.headers});

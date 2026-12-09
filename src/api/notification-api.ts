@@ -1,10 +1,7 @@
 import type { ApiClient } from "./api-client";
 import { ApiError } from "./errors";
 import { parseServerTimestamp } from "./server-time";
-import type { NotificationCategory } from "@/lib/notification-category";
 import type { CanonicalTaskAssignment } from "./task-assignment-api";
-
-export type NotificationFilter = "all" | NotificationCategory;
 
 export type CanonicalNotificationPriority = "critical" | "high" | "normal" | "low";
 
@@ -48,10 +45,9 @@ export interface NotificationActionResult {
 }
 
 export interface NotificationApi {
-  page(cursor?: string, limit?: number, category?: NotificationFilter): Promise<CanonicalNotificationPage>;
+  page(cursor?: string, limit?: number): Promise<CanonicalNotificationPage>;
   markRead(notificationId: number): Promise<void>;
   markAllRead(): Promise<number>;
-  clearRead(): Promise<number>;
   deleteNotification(notificationId: number): Promise<void>;
   recordAction(
     notificationId: number,
@@ -203,9 +199,8 @@ function requiredKey(value: string): string {
   return normalized;
 }
 
-export function notificationPagePath(cursor?: string | null, limit = 100, category: NotificationFilter = "all"): string {
+export function notificationPagePath(cursor?: string | null, limit = 100): string {
   const params = new URLSearchParams({ limit: String(Math.max(1, Math.min(limit, 100))) });
-  if (category !== "all") params.set("category", category);
   const normalizedCursor = cursor?.trim();
   if (normalizedCursor) params.set("cursor", normalizedCursor);
   return `/api/notifications?${params.toString()}`;
@@ -213,13 +208,13 @@ export function notificationPagePath(cursor?: string | null, limit = 100, catego
 
 export function createNotificationApi(client: ApiClient): NotificationApi {
   return {
-    page: async (cursor, limit = 100, category = "all") => {
+    page: async (cursor, limit = 100) => {
       const normalizedCursor = cursor?.trim() || "";
       const page = parsePage(await client.request({
         method: "GET",
-        path: notificationPagePath(cursor, limit, category),
+        path: notificationPagePath(cursor, limit),
       }));
-      if (category === "all" && !normalizedCursor && page.nextCursor === null
+      if (!normalizedCursor && page.nextCursor === null
           && page.unread > page.items.filter((item) => item.readAt === null).length) {
         return invalid("NOTIFICATION_PAGE_INCONSISTENT");
       }
@@ -234,10 +229,6 @@ export function createNotificationApi(client: ApiClient): NotificationApi {
     markAllRead: async () => parseCount(await client.request({
       method: "POST",
       path: "/api/notifications/read-all",
-    })),
-    clearRead: async () => parseCount(await client.request({
-      method: "DELETE",
-      path: "/api/notifications/read",
     })),
     deleteNotification: async (notificationId) => {
       await client.request({

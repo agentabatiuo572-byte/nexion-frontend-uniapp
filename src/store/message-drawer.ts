@@ -9,9 +9,7 @@ import { remoteAccountScope } from "@/lib/remote-account-epoch";
 
 export type ClearUnreadResult = { notifications: InboxReadResult["status"]; service: InboxReadResult };
 type ClearUnreadSides = { notifications: boolean; service: boolean };
-export type MessageSection = "notifications" | "service";
 export const useMessageDrawer = defineStore("messageDrawer", () => {
-  const section = ref<MessageSection>("notifications");
   const notifications = useNotifications(), conversations = useConversations();
   const advisorUnread = computed(() => conversations.unreadByType("advisor"));
   const supportUnread = computed(() => conversations.unreadByType("support"));
@@ -39,14 +37,13 @@ export const useMessageDrawer = defineStore("messageDrawer", () => {
   let clearJob: Promise<ClearUnreadResult> | undefined;
   let opening: Promise<boolean> | undefined;
 
-  function show(initialSection?: MessageSection) {
+  function show() {
     if (opening) return opening;
-    if (initialSection) section.value = initialSection;
     try {
       const pages = getCurrentPages();
       if (pages[pages.length - 1]?.route === "pages/me/notifications") return Promise.resolve(true);
     } catch { /* Startup navigation may not yet expose a page stack. */ }
-    return opening = navTo(`/pages/me/notifications?section=${section.value}`)
+    return opening = navTo("/pages/me/notifications")
       .finally(() => { opening = undefined; });
   }
 
@@ -105,18 +102,14 @@ export const useMessageDrawer = defineStore("messageDrawer", () => {
     }
   }
 
-  function stopRefresh() {
+  function bindAccount() {
     epoch += 1;
     inFlight = undefined;
-    notifications.cancelRefresh();
-  }
-  function bindAccount() {
-    stopRefresh();
     clearJob = undefined;
     clearingUnread.value = false;
-    section.value = "notifications";
+    notifications.cancelRefresh();
   }
 
-  return { section, show, advisorUnread, supportUnread, humanUnread, serviceUnread, totalUnread, unreadAvailable, actionableUnread,
-    canClearUnread, clearUnreadSides, clearingUnread, clearUnread, loading, error, serviceReadError, refreshService, stopRefresh, bindAccount };
+  return { show, advisorUnread, supportUnread, humanUnread, serviceUnread, totalUnread, unreadAvailable, actionableUnread,
+    canClearUnread, clearUnreadSides, clearingUnread, clearUnread, loading, error, serviceReadError, refreshService, bindAccount };
 });
