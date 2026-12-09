@@ -64,6 +64,11 @@ export function createPrototypeRealtime({state,messages,fixtureFor}) {
     },
     stateChanged(update, accountId) {
       if(update.reset)messages.reset();
+      if(update.messageCenterState==='support-unread-unknown'&&accountId){
+        // A real assignment invalidation makes the previously loaded count untrusted until inbox reconciliation.
+        const event={type:'scope-invalidated',reason:'ASSIGNMENT_CHANGED',customerId:Number(accountId)};
+        for(const peer of peers)if(peer.ready&&String(peer.accountId)===String(accountId))send(peer.socket,event);
+      }
       if(update.messageState||update.strongReminderState||update.reset) {
         // Scenario application was lazy; materialize before the event so reconcile reads it.
         if(accountId)fixtureFor(new URL('http://127.0.0.1/api/app/support/conversations/cursor'),{method:()=> 'GET',accountId});

@@ -124,6 +124,7 @@ const demoMilestoneClaimed=(state,id)=>id===1&&demoHasOpeningMilestone(state)||s
 // Reconciliation can leave an unissued reward in manual review after a refund hold has been released.
 export const demoDefaults = {contentState:'normal',interfaceLanguagesState:'all',accountDeletionState:'follow',checkoutState:'ordinary',trialQuoteState:'default',powerUpState:'default',paymentState:'delivered',topupState:'form',bankTopupReadbackState:'confirming',orderTopupState:'off',withdrawNetworksState:'bep20-erc20',depositFeeState:'zero',withdrawReviewState:'default',withdrawQuoteState:'normal',payoutAddressReadState:'normal',withdrawRecoveryState:'off',trialState:'follow',trialNameState:'default',trialReadState:'normal',realtimeState:'online',messageSendState:'normal',messageState:'normal',notificationPageState:'normal',messageReadState:'normal',supportReadbackState:'missing',machineImageState:'normal',catalogState:'available',quotaState:'unconfigured',taskState:'account',eventState:'mixed',wheelState:'closed',raffleState:'normal',pairingState:'pending',benefitState:'available',voucherScopeState:'all',weekEndState:'normal',dataState:'normal',trustSectionsState:'all',stakingState:'delisted',bankState:'pending',bankLimitsState:'normal',bankAvailabilityState:'normal',billRefsState:'normal',riskState:'accepted',streakState:'normal',ambassadorState:'none',ambassadorIoState:'normal',ambassadorRank:'follow',promotionEligibility:'eligible',promotionBuyer:'returning',repurchaseState:'follow',promotionTiming:'live',promotionRewardType:'reward',promotionRewardState:'CANCELLED',sessionState:'signed-in',savedAttemptState:'none',jobsBaseState:'published',homeDisplayState:'growth',globeShareState:'nodes',highestRank:false,checkedIn:false,offers:true,messages:true,promotions:true,completed:[],read:false,deviceTaskSampleState:'default',slotReplacementState:'none',...rankPresetDefaults};
 Object.assign(demoDefaults,{
+  messageCenterState:'normal',
   genesisShowcaseState:'hidden',
   genesisHolderAccount:null,
   strongReminderState:'none',
@@ -172,6 +173,12 @@ export const demoOptions = {
   messageState:[['normal','普通会话 · 1条未读'],['receipts','双向回执样例'],['history','三页历史与图文消息'],['timeline','时间分组 · 24小时间隔'],['incoming','追加客服消息（原页刷新）'],['long-count','长未读计数 · 1298'],['author-photo','客服带本人头像'],['recommendations','商品与链接推荐'],['agent-switch','客服已切换提示（有名字/无名字）'],['welcome-unassigned','刚注册 · 未分配客服 · 欢迎语未读'],['welcome-assigned','刚注册 · 已有专属客服 · 欢迎语未读'],['unassigned-link','未分配客服会话（待分配）＋ 无正文链接（打开链接）'],['read','会话全部已读'],['transferred','已转接 · 只读旧会话待核对'],['transferred-restart','已转接 · 无当前会话 · 重新发起']],
   notificationPageState:[['normal','普通列表'],['paginated','正常分页'],['error','下一页失败'],['head-error','通知首页读取失败']],
   messageReadState:[['normal','正常'],['failed','客服会话已读失败']],
+  messageCenterState:[
+    ['normal','正常'],['support-head-error','客服单侧首读失败'],['notification-denied','通知读取拒绝'],
+    ['support-denied','客服读取拒绝'],['cold-cooldown','整页读取冷却 · 429'],
+    ['advisor-unavailable','专属客服入口未开放 · 无会话'],['protected-unread','不可删的未读通知'],
+    ['support-unread-unknown','已加载客服行 · 未读数未知'],['clear-failed','清除未读 · 两侧均失败'],
+  ],
   supportReadbackState:[['missing','查无原命令（404）'],['sent','原命令已发出'],['cleared','原命令已发出 · 历史已清空'],['rejected','明确没发出（REJECTED）']],
   machineImageState:[['normal','原活动机型'],['banner','后台自定义活动海报'],['missing-main','主购缺图（赠品保持原位）'],['missing','目录未发布图片'],['broken','图片加载失败']],
   quotaState:[['unconfigured','无启用档'],['pending','待审'],['approved','已批准'],['catalog-error','档位商品不可用']],

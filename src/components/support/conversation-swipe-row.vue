@@ -31,7 +31,7 @@
         role="button"
         :tabindex="open && !busy && !action.disabled ? 0 : -1"
         :aria-hidden="!open"
-        :aria-label="action.label + ' · ' + label"
+        :aria-label="(action.ariaLabel ?? action.label) + ' · ' + label"
         :aria-disabled="busy || action.disabled"
         @click.stop="trigger(action)"
         @keydown.enter.stop.prevent="trigger(action)"
@@ -85,6 +85,7 @@ import { computed, ref, watch } from 'vue';
 export interface SwipeAction {
   key: string;
   label: string;
+  ariaLabel?: string;
   tone: 'brand' | 'danger';
   icon: 'check' | 'trash';
   disabled?: boolean;

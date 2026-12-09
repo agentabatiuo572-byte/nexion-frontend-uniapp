@@ -30,6 +30,7 @@ export interface CurrentAdvisor {
   assignmentId: number | null;
   currentAdvisorId: number | null;
   currentAdvisorName: string | null;
+  currentAdvisorAvatar?: ConvMessage["senderAvatar"];
   assignmentState: "UNBOUND" | "ASSIGNED" | "ADVISOR_DISABLED";
   availability: "UNBOUND" | "DISABLED" | "BUSY" | "UNKNOWN";
 }
@@ -232,7 +233,10 @@ function parseCurrentAdvisor(value: unknown): CurrentAdvisor {
       || !["UNBOUND", "DISABLED", "BUSY", "UNKNOWN"].includes(String(availability))
       || (assignmentState === "UNBOUND" && (assignmentId !== null || currentAdvisorId !== null || currentAdvisorName !== null || availability !== "UNBOUND"))
       || (assignmentState !== "UNBOUND" && (!assignmentId || !currentAdvisorId || !currentAdvisorName))) invalid("SUPPORT_ADVISOR_RESPONSE_INVALID");
-  return { assignmentId, currentAdvisorId, currentAdvisorName,
+  const avatar = v.currentAdvisorAvatar ?? (v.avatarAssetId == null ? undefined
+    : { assetId: v.avatarAssetId, version: v.avatarVersion ?? 0 });
+  const currentAdvisorAvatar = avatar == null ? undefined : parseSenderAvatar(avatar, "SUPPORT_ADVISOR_RESPONSE_INVALID");
+  return { assignmentId, currentAdvisorId, currentAdvisorName, currentAdvisorAvatar,
     assignmentState: assignmentState as CurrentAdvisor["assignmentState"], availability: availability as CurrentAdvisor["availability"] };
 }
   function parseFaq(value: unknown): SupportFaq {

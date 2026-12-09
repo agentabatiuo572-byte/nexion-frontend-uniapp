@@ -84,16 +84,7 @@
       class="nx-content nx-scroll"
       :class="{ 'nx-content--locked': scrollLocks > 0, 'nx-content--lifted': liftedLocks > 0 }"
     >
-      <!-- themed pull-to-refresh indicator — anchored just below the header,
-           centered in the pull gap. -->
-      <view
-        class="nx-refresher"
-        :style="{ top: pullInset + 'px' }" style="transform: translate(-50%, -18px); opacity: 0; transition: transform .28s cubic-bezier(.16,1,.3,1), opacity .2s"
-      >
-        <view class="nx-refresher-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M21 12a9 9 0 1 1-6.2-8.5" stroke="var(--v5-brand)" stroke-width="2.4" stroke-linecap="round" /><path d="M21 3v6h-6" stroke="var(--v5-brand)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
-        </view>
-      </view>
+      <NxRefresher v-if="!fixedNavRow" />
       <!-- pull translate wrapper — transform applies ONLY while pulling/refreshing.
            When idle it MUST carry NO transform: a lingering `translateY(0)`
            promotes this content to its own compositing layer, which the chrome's
@@ -171,6 +162,7 @@
 </template>
 
 <script setup lang="ts">
+import NxRefresher from "@/components/nx-refresher.vue";
 import { rememberGlassNavigation, consumeGlassNavigation } from "@/lib/liquid-glass-core";
 import { ref, readonly, computed, watch, onMounted, onUnmounted, inject, provide, getCurrentInstance, shallowRef, type ComputedRef } from "vue";
 import { CHASSIS_QUERY_SCOPE, CHASSIS_SCROLLING } from "@/composables/use-loops-in-view";
@@ -603,7 +595,8 @@ function reportPageNavRow(bottom: number) { if (bottom > 0) subPageHeaderHeight.
 const ownNavRow = computed(() => props.fixedNavRow || subPageHeaderHeight.value > 0);
 const reminderBarPlaced = computed(() => !props.fixedNavRow || subPageHeaderHeight.value > 0);
 const topInset = computed(() => pendingBarInset.value + (ownNavRow.value ? 0 : reminderBarInset.value));
-const pullInset = computed(() => contentTop.value + topInset.value);
+const pullInset = computed(() => contentTop.value + topInset.value
+  + (props.fixedNavRow ? subPageHeaderHeight.value + 8 + reminderBarInset.value : 0));
 const reminderBarTop = computed(() => contentTop.value + pendingBarInset.value + subPageHeaderHeight.value + 8);
 // 弹窗收起成条 / 条撤下时,可见页的内容用位移补间让出或收回 72(只动 transform,结束后不留 transform,P-041);
 // 不可见页直接让位。SubPageHeader 那一行用反向补间留在原位(见样式里的 :deep(.spv))。
@@ -1178,34 +1171,6 @@ export default chassisView;
 /* hide scrollbar (match the prototype's no-scrollbar utility) */
 .nx-content::-webkit-scrollbar {
   display: none;
-}
-/* themed pull-to-refresh indicator — dark chip + brand spinner */
-.nx-refresher {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  z-index: 5;
-  width: 36px;
-  height: 36px;
-  border-radius: 999px;
-  background: var(--v5-surface);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-}
-.nx-refresher-icon {
-  display: grid;
-  place-items: center;
-  transition: transform 0.15s;
-}
-.nx-spinning {
-  animation: nx-spin 0.8s linear infinite;
-}
-@keyframes nx-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 /* page entrance — fade + slight-y, re-fires on each page (chassis) mount.
    `backwards` (NOT `both`): applies the `from` state before start for a clean

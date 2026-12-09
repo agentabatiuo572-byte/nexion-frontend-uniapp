@@ -294,29 +294,31 @@ export const useNotifications = defineStore("notifications", () => {
     if (unreadByKind.value !== null || item.rawKind === "earning_credited") return;
     unread.value = Math.max(0, unread.value - 1);
   }
-  async function markRead(id: string, request: RemoteAccountRequest = remoteAccountEpoch.snapshot(), fromAction = false) {
+  async function markRead(id: string, {
+    request = remoteAccountEpoch.snapshot(), fromAction = false, reportCommandError = true,
+  }: { request?: RemoteAccountRequest; fromAction?: boolean; reportCommandError?: boolean } = {}) {
     if (remoteApiEnabled) {
       const cancellation = cancelGeneration;
-      const shouldRefresh = await enqueueRemoteMutation(request, async () => {
+      const result = await enqueueRemoteMutation(request, async () => {
         const item = items.value.find((value) => value.id === id);
         if (!fromAction && (!item || item.readAt)) return;
         try {
           await notificationApi.markRead(Number(id));
         } catch (cause) {
           if (!remoteAccountEpoch.isCurrent(request)) return;
-          commandError.value = cause instanceof Error ? cause.message : "NOTIFICATION_UPDATE_FAILED";
-          return;
+          if (reportCommandError) commandError.value = cause instanceof Error ? cause.message : "NOTIFICATION_UPDATE_FAILED";
+          return "failed";
         }
         if (!remoteAccountEpoch.isCurrent(request)) return;
         const hasSummary = unreadByKind.value !== null || actionableUnread.value !== null;
         actionableUnread.value = null;
         confirmRead(id);
-        return fromAction || hasSummary;
+        return fromAction || hasSummary ? "refresh" : "applied";
       });
-      if (shouldRefresh && remoteAccountEpoch.isCurrent(request) && cancellation === cancelGeneration) {
+      if (result === "refresh" && remoteAccountEpoch.isCurrent(request) && cancellation === cancelGeneration) {
         void refreshRemote(request, () => cancellation === cancelGeneration);
       }
-      return;
+      return result === "failed" ? false : undefined;
     }
     const item = items.value.find((value) => value.id === id);
     if (!item || item.readAt || !remoteAccountEpoch.isCurrent(request)) return;
@@ -369,7 +371,6 @@ export const useNotifications = defineStore("notifications", () => {
           return "protected";
         }
         if (!isApiRefusal(cause, 404, "NOTIFICATION_NOT_FOUND")) {
-          if (owner()) commandError.value = cause instanceof Error ? cause.message : "NOTIFICATION_UPDATE_FAILED";
           return "failed";
         }
       }
@@ -420,7 +421,7 @@ export const useNotifications = defineStore("notifications", () => {
     }
     // The action receipt owns the route. A separate acknowledgement and head
     // read can settle afterward, even if navigation has already begun.
-    void markRead(id, request, true);
+    void markRead(id, { request, fromAction: true });
     return receipt.route;
   }
 

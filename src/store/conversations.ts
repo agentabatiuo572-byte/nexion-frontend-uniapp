@@ -47,6 +47,7 @@ export type CategoryRefreshOutcome = "applied" | "stale" | "failed";
 export type CategoryAvailabilityStatus = "loading" | "ready" | "failed";
 export type InboxReadResult = {
   status: "success" | "failed" | "skipped";
+  succeededCount: number;
   failedConversationIds: string[];
 };
 type ReadDenial = GeoPolicyErrorKind | "unknown" | null;
@@ -72,7 +73,7 @@ export const useConversations = defineStore("conversations", () => {
     const id = advisor.value?.currentAdvisorId;
     return id ? clearedConversationByPeer.get(`agent:${id}`) : undefined;
   });
-  const humanThreads = computed(() => inboxDenial.value ? [] : groupConversationThreads(conversations.value)
+  const humanThreads = computed(() => inboxDenial.value ? [] : groupConversationThreads(conversations.value.filter(hasUnclearedHistory))
     .filter(thread => thread.conversationIds.some(id => visibleInInbox(get(id)!))));
   function getThread(id: string): ConversationThread | undefined {
     return groupConversationThreads(conversations.value).find(thread => thread.conversationIds.includes(id));
@@ -119,8 +120,14 @@ export const useConversations = defineStore("conversations", () => {
       if (accountScopeIsCurrent(account)) for (const member of members) delete deletingIds.value[member.id];
     }
   }
+  function userClearBoundary(row: Conversation): number {
+    return Math.max(clearedThrough.get(conversationPeerKey(row)) ?? -1, clearedThrough.get(`conversation:${row.id}`) ?? -1);
+  }
+  function hasUnclearedHistory(row: Conversation): boolean {
+    return latestPublicMessageId(row) > userClearBoundary(row);
+  }
   function userVisibleSnapshot(row: Conversation): Conversation | undefined {
-    const boundary = Math.max(clearedThrough.get(conversationPeerKey(row)) ?? -1, clearedThrough.get(`conversation:${row.id}`) ?? -1);
+    const boundary = userClearBoundary(row);
     if (boundary < 0) return row;
     if (latestPublicMessageId(row) <= boundary) return undefined;
     const cursor = row.historyNextCursor != null && row.historyNextCursor > boundary ? row.historyNextCursor : null;
@@ -163,7 +170,7 @@ export const useConversations = defineStore("conversations", () => {
   }
   function visibleInInbox(conversation: Conversation): boolean {
     const boundary = dismissedThrough.value[conversation.id];
-    return !boundary || latestPublicMessageId(conversation) > boundary;
+    return hasUnclearedHistory(conversation) && (!boundary || latestPublicMessageId(conversation) > boundary);
   }
   function mergeDismissals(markers: ConversationDismissal[] | null) {
     dismissalAvailable.value = markers !== null;
@@ -194,7 +201,7 @@ export const useConversations = defineStore("conversations", () => {
   let inboxRetryAt = 0;
   const inboxRetryNotBefore = () => inboxRetryAt;
   const categoryDenial = ref<ReadDenial>(null);
-  const categoryHasSnapshot = ref(false);
+  const categoryHasSnapshot = ref(!remoteApiEnabled);
   const categoryRetryable = ref(false);
   const categoryRetryNotBefore = () => apiClient.readCooldownUntil?.("/api/app/support/conversation-categories") ?? 0;
   const advisorRetryable = ref(false);
@@ -1107,7 +1114,7 @@ export const useConversations = defineStore("conversations", () => {
   async function markInboxRead(threadId?: string, active: () => boolean = () => true): Promise<InboxReadResult> {
     const account = { accountKey: accountKeyValue, epoch: accountEpoch };
     const current = () => active() && accountScopeIsCurrent(account);
-    const skipped: InboxReadResult = { status: "skipped", failedConversationIds: [] };
+    const skipped: InboxReadResult = { status: "skipped", succeededCount: 0, failedConversationIds: [] };
     if (!current() || !unreadAvailable.value) return skipped;
     const members = threadId === undefined ? undefined : getThread(threadId)?.conversationIds ?? [];
     const ids = inboxUnreadConversations.value.filter(row => members === undefined || members.includes(row.id)).map(row => row.id);
@@ -1115,7 +1122,7 @@ export const useConversations = defineStore("conversations", () => {
     const results = await Promise.allSettled(ids.map(id => markConversationRead(id, current)));
     if (!current()) return skipped;
     const failedConversationIds = ids.filter((_, index) => results[index].status === "rejected");
-    return { status: failedConversationIds.length ? "failed" : "success", failedConversationIds };
+    return { status: failedConversationIds.length ? "failed" : "success", succeededCount: ids.length - failedConversationIds.length, failedConversationIds };
   }
 
   function rejectDetailRead(id: string, cause: unknown) {

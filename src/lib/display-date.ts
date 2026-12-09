@@ -80,25 +80,21 @@ export function formatMessageListTime(value: number | null | undefined, locale: 
   // UTC compares local calendar dates without assuming a local day always lasts 24 hours.
   const dayGap = Date.UTC(current.getFullYear(), current.getMonth(), current.getDate()) - Date.UTC(year, month - 1, day);
   if (dayGap === 0) return `${two(date.getHours())}:${two(date.getMinutes())}`;
-  if (dayGap === 86_400_000) {
-    try {
-      if (typeof Intl !== "undefined" && typeof Intl.RelativeTimeFormat === "function"
-        && Intl.RelativeTimeFormat.supportedLocalesOf(locale).length) {
-        return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(-1, "day");
-      }
-    } catch { /* Use the bundled translation on native runtimes without this locale. */ }
-    return yesterday;
-  }
+  if (dayGap === 86_400_000) return yesterday;
 
   const withYear = year !== current.getFullYear();
   const language = languageOf(locale);
   if (language === "zh") return withYear ? `${year}/${month}/${day}` : `${month}月${day}日`;
+  if (language === "kk" || language === "uz") {
+    return withYear ? formatDateParts(year, month, day, locale) : formatDayMonth(month, day, locale);
+  }
   try {
     if (typeof Intl !== "undefined" && typeof Intl.DateTimeFormat === "function"
       && Intl.DateTimeFormat.supportedLocalesOf(locale).length) {
       const options: Intl.DateTimeFormatOptions = withYear
         ? { year: "numeric", month: "numeric", day: "numeric" } : { month: "short", day: "numeric" };
-      return new Intl.DateTimeFormat(locale, options).format(date);
+      const formatted = new Intl.DateTimeFormat(locale, options).format(date);
+      if (!/\bM\d+\b/.test(formatted)) return formatted;
     }
   } catch { /* Use the same device calendar fields when native Intl is incomplete. */ }
   if (language === "en") return withYear ? `${month}/${day}/${year}` : `${EN_MONTHS[month - 1]} ${day}`;

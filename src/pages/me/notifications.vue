@@ -6,8 +6,10 @@
         <view
           ref="scrollEl"
           class="message-scroll"
+          data-chassis-pull-scroll
           @scroll="onMessageScroll"
         >
+          <NxRefresher />
           <view
             class="message-feed nx-reminder-yield"
             :class="{ 'message-feed--page-state': showPageFailed }"
@@ -194,15 +196,6 @@
                     :label="t.help.contactSupport"
                     @click="navTo('/pages/me/support')"
                   />
-                </view>
-              </view>
-
-              <view
-                v-else-if="noticeSectionMode === 'more-to-check'"
-                class="message-card"
-              >
-                <view class="message-card-state" role="status">
-                  <text class="message-state__text">{{ t.notifs.moreToCheck }}</text>
                 </view>
               </view>
 
@@ -415,6 +408,7 @@
 import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { onHide, onLoad, onResize, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
+import NxRefresher from "@/components/nx-refresher.vue";
 import EmptyState from "@/components/empty-state.vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import ReceiptModal from "@/components/me/receipt-modal.vue";
@@ -428,6 +422,7 @@ import { apiClient, remoteApiEnabled, taskAssignmentApi } from "@/api/runtime";
 import type { CanonicalComputeReceipt } from "@/api/task-assignment-api";
 import { useAdvisorAvatars } from "@/composables/use-advisor-avatars";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { useConversationDelete } from "@/composables/use-conversation-delete";
 import { useHeaderSystemBack } from "@/composables/use-dialog-a11y";
 import { useMessageCenterRows, type MessageCenterRow } from "@/composables/use-message-center-rows";
@@ -458,7 +453,7 @@ import { EARNING_NOTIFICATION_REMOVED, useNotifications, type Notification } fro
 import { useTheme } from "@/store/theme";
 import { confirm, toast, useUI } from "@/store/ui";
 
-type ServiceRow = Extract<MessageCenterRow, { kind: "advisor" | "support" }>;
+type ServiceRow = Extract<MessageCenterRow, { kind: "service" }>;
 type NoticeRow = Extract<MessageCenterRow, { kind: "notification" }>;
 
 const t = useT();
@@ -472,7 +467,7 @@ const center = useMessageDrawer();
 const genesisCfg = useGenesisConfig();
 const dataVisibility = useDataVisibility();
 const serviceDelete = useConversationDelete();
-const allRows = useMessageCenterRows();
+const { rows: allRows, advisorEntryPending } = useMessageCenterRows();
 const nowClock = useNow();
 
 const centerCopy = computed(() => messageCenterCopy[uiLocale(locale.code)]);
@@ -507,22 +502,25 @@ const notificationRows = computed<NoticeRow[]>(() =>
 );
 
 // ── Source readiness / failure / denial state machine ──
-const serviceLoading = computed(() => conversations.loading || conversations.categoryLoading);
+const serviceLoading = computed(() => conversations.loading || conversations.categoryLoading || conversations.advisorLoading);
 const serviceDenied = computed(() => !!(conversations.inboxDenial || conversations.categoryDenial));
 const serviceDenialText = computed(() => {
   const denial = conversations.inboxDenial || conversations.categoryDenial;
   if (denial === "unknown") return t.value.rewards.readDeniedShort;
   return denial ? t.value.geoPolicyShort[denial] : "";
 });
-const serviceReadError = computed(() => !!(conversations.error || conversations.categoryAvailabilityStatus === "failed"));
-const serviceFirstReadDue = computed(() =>
-  remoteApiEnabled ? (!conversations.inboxRead && serviceRows.value.length === 0) : (serviceLoading.value && serviceRows.value.length === 0),
+const serviceWithoutSnapshot = computed(() =>
+  remoteApiEnabled && (!conversations.inboxRead || advisorEntryPending.value),
+);
+const serviceReadError = computed(() =>
+  (!conversations.inboxRead && !!conversations.error) || (advisorEntryPending.value
+    && (conversations.advisorError || conversations.categoryAvailabilityStatus === "failed")),
 );
 // View hold: keep cold-failure status stable during retries so the page does not flash between failure and skeleton.
 const serviceFailedHeld = ref(false);
-watch([serviceReadError, serviceLoading, () => serviceRows.value.length, () => conversations.inboxRead, serviceDenied],
-  ([failed, loading, count, read, denied]) => {
-    if (count > 0 || read || denied) serviceFailedHeld.value = false;
+watch([serviceReadError, serviceLoading, () => serviceRows.value.length, serviceWithoutSnapshot, serviceDenied],
+  ([failed, loading, count, withoutSnapshot, denied]) => {
+    if (count > 0 || !withoutSnapshot || denied) serviceFailedHeld.value = false;
     else if (failed) serviceFailedHeld.value = true;
     else if (!loading) serviceFailedHeld.value = false;
   }, { immediate: true });
@@ -546,15 +544,14 @@ watch([() => notifs.readFailedWithoutData, () => notifs.loading, () => notificat
 const serviceCardMode = computed<"omitted" | "skeleton" | "denied" | "rows">(() => {
   if (serviceRows.value.length > 0) return "rows";
   if (serviceDenied.value) return "denied";
-  if (serviceFailedHeld.value || serviceFirstReadDue.value || conversations.advisorLoading) return "skeleton";
+  if (serviceFailedHeld.value || serviceWithoutSnapshot.value) return "skeleton";
   return "omitted";
 });
 
-const noticeSectionMode = computed<"skeleton" | "denied" | "rows" | "more-to-check" | "empty">(() => {
+const noticeSectionMode = computed<"skeleton" | "denied" | "rows" | "empty">(() => {
   if (notificationRows.value.length > 0) return "rows";
   if (notifsDenied.value) return "denied";
   if (notifsFailedHeld.value || notifsFirstReadDue.value) return "skeleton";
-  if (notifs.nextCursor) return "more-to-check";
   return "empty";
 });
 
@@ -564,7 +561,7 @@ const showPageFailed = computed(() =>
   && (serviceFailedHeld.value || serviceCardMode.value === "omitted"),
 );
 const showLoadMore = computed(() =>
-  !showPageFailed.value && !!notifs.nextCursor && !notifsDenied.value && !notifsFailedHeld.value && !notifsFirstReadDue.value,
+  noticeSectionMode.value === "rows" && !!notifs.nextCursor,
 );
 const feedBusy = computed(() => notifs.loading || serviceLoading.value);
 
@@ -575,6 +572,7 @@ const serviceCooling = computed(() => {
   const deadlines = [
     conversations.error && !conversations.inboxRead ? conversations.inboxRetryNotBefore() : Infinity,
     conversations.categoryAvailabilityStatus === "failed" ? conversations.categoryRetryNotBefore() : Infinity,
+    conversations.advisorError && advisorEntryPending.value ? conversations.advisorRetryNotBefore() : Infinity,
   ];
   return Math.min(...deadlines) > Date.now();
 });
@@ -619,6 +617,13 @@ useAutoRecovery({
   retry: () => conversations.refreshCategories(() => pageVisible.value),
   retryNotBefore: conversations.categoryRetryNotBefore,
   repeatMs: 30_000,
+  pullManagedByPage: true,
+});
+useAutoRecovery({
+  active: () => pageVisible.value,
+  failed: () => conversations.advisorRetryable && !conversations.advisorLoading,
+  retry: () => conversations.refreshAdvisor(),
+  retryNotBefore: conversations.advisorRetryNotBefore,
   pullManagedByPage: true,
 });
 
@@ -711,7 +716,7 @@ function onRowSwipeToggle(key: string, open: boolean) {
 function serviceSwipeActions(row: ServiceRow): SwipeAction[] {
   const actions: SwipeAction[] = [];
   if (row.canMarkRead) {
-    actions.push({ key: "read", label: t.value.notifs.swipeRead, tone: "brand", icon: "check" });
+    actions.push({ key: "read", label: t.value.notifs.swipeRead, ariaLabel: centerCopy.value.markReadAria, tone: "brand", icon: "check" });
   }
   if (row.canDelete && row.conversationId) {
     actions.push({ key: "delete", label: t.value.notifs.swipeDelete, tone: "danger", icon: "trash" });
@@ -732,7 +737,7 @@ async function onServiceSwipeAction(row: ServiceRow, actionKey: string) {
     try {
       const result = await conversations.markInboxRead(row.conversationId);
       if (result.status === "failed" && isCurrentIntent(intent)) {
-        toast.error(centerCopy.value.serviceMarkReadFailed);
+        toast.error(centerCopy.value.markReadFailed);
       }
     } finally {
       if (isCurrentIntent(intent)) {
@@ -755,7 +760,7 @@ async function onServiceSwipeAction(row: ServiceRow, actionKey: string) {
 function noticeSwipeActions(row: NoticeRow): SwipeAction[] {
   const actions: SwipeAction[] = [];
   if (row.canMarkRead) {
-    actions.push({ key: "read", label: t.value.notifs.swipeRead, tone: "brand", icon: "check" });
+    actions.push({ key: "read", label: t.value.notifs.swipeRead, ariaLabel: centerCopy.value.markReadAria, tone: "brand", icon: "check" });
   }
   if (row.canDelete) {
     actions.push({ key: "delete", label: t.value.notifs.swipeDelete, tone: "danger", icon: "trash" });
@@ -769,7 +774,8 @@ async function onNoticeSwipeAction(row: NoticeRow, actionKey: string) {
   const n = row.notification;
   if (actionKey === "read") {
     openedSwipeKey.value = "";
-    await notifs.markRead(n.id);
+    const result = await notifs.markRead(n.id, { reportCommandError: false });
+    if (result === false && isCurrentIntent(intent)) toast.error(centerCopy.value.markReadFailed);
     return;
   }
   if (actionKey === "delete") {
@@ -793,7 +799,9 @@ async function onNoticeSwipeAction(row: NoticeRow, actionKey: string) {
         if (expandedId.value === n.id) expandedId.value = null;
         focusAfterRemoval();
       } else if (result === "protected") {
-        toast.error(t.value.notifs.updateFailed);
+        toast.error(centerCopy.value.deleteNoticeProtected);
+      } else if (result === "failed") {
+        toast.error(centerCopy.value.deleteNoticeFailed);
       }
     } finally {
       if (confirmingNotice === intent) confirmingNotice = null;
@@ -823,19 +831,25 @@ async function onClearUnreadClick() {
   closeOpenSwipe();
   const intent = captureIntent();
   if (!isCurrentIntent(intent) || clearConfirmIntent || clearUnreadBusy.value || !center.canClearUnread) return;
+  const sides = center.clearUnreadSides;
+  const copy = centerCopy.value;
+  const message = sides.notifications && sides.service ? copy.clearUnreadConfirmMessage
+    : sides.notifications ? copy.clearUnreadConfirmNotices : copy.clearUnreadConfirmService;
   clearConfirmIntent = intent;
   try {
     const accepted = await confirm({
       owner: confirmOwner,
       title: centerCopy.value.clearUnreadConfirmTitle,
-      message: centerCopy.value.clearUnreadConfirmMessage,
+      message,
       confirmLabel: centerCopy.value.clearUnreadConfirm,
       cancelLabel: t.value.ui.cancel,
     });
     if (!accepted || !isCurrentIntent(intent) || !center.canClearUnread) return;
-    const result = await center.clearUnread(() => isCurrentIntent(intent));
+    const result = await center.clearUnread(sides, () => isCurrentIntent(intent));
     if (isCurrentIntent(intent) && (result.notifications === "failed" || result.service.status === "failed")) {
-      toast.warn(centerCopy.value.clearUnreadPartialTitle, centerCopy.value.clearUnreadPartialDesc);
+      const anySucceeded = result.notifications === "success" || result.service.succeededCount > 0;
+      toast.warn(anySucceeded ? centerCopy.value.clearUnreadPartialTitle : centerCopy.value.clearUnreadFailedTitle,
+        centerCopy.value.clearUnreadPartialDesc);
     }
   } finally {
     if (clearConfirmIntent === intent) clearConfirmIntent = null;
@@ -882,7 +896,7 @@ async function loadMoreNotifications() {
   closeOpenSwipe();
   const intent = captureIntent();
   if (!isCurrentIntent(intent)) return;
-  if (await notifs.loadMoreRemote() === false && isCurrentIntent(intent)) toast.error(t.value.notifs.loadFailed);
+  if (await notifs.loadMoreRemote() === false && isCurrentIntent(intent)) toast.error(t.value.ui.loadMoreFailed);
 }
 
 // Clear Unread handles its returned result. Other notification commands publish their own error.
@@ -1078,10 +1092,6 @@ watch(() => [app.accountKey, app.accountBindingEpoch] as const, () => {
   const scroller = messageScroller();
   if (scroller) scroller.scrollTop = 0;
   invalidatePendingIntents();
-  if (!disposed && pageVisible.value && foregroundReadAllowed()) {
-    void refreshHealthyNotifications();
-    void refreshHealthyService();
-  }
 }, { flush: "sync" });
 
 onShow(() => {
@@ -1096,20 +1106,22 @@ onShow(() => {
       refreshHealthyService(),
     ]);
     if (isCurrentIntent(intent) && (notifs.readError || !detailsReady || conversations.error || conversations.inboxDenial
-      || conversations.categoryAvailabilityStatus === "failed" || conversations.managementDenial)) {
+      || conversations.categoryAvailabilityStatus === "failed" || conversations.advisorError || conversations.managementDenial)) {
       throw new Error("MESSAGE_CENTER_READ_UNAVAILABLE");
     }
   }, "pages/me/notifications");
   restoreEarningReturnScroll();
 });
 
-watch([pageVisible, foregroundReadAllowed], ([visible, allowed]) => {
-  if (disposed || !visible || !allowed) return;
-  if (earningDetail.value?.state === "loading") {
-    void readEarningDetail().catch(() => { /* The failed state starts read recovery. */ });
-  }
-  void refreshHealthyNotifications();
-  void refreshHealthyService();
+useBoundAccountRead({
+  visible: pageVisible,
+  perVisit: true,
+  async read() {
+    if (earningDetail.value?.state === "loading") {
+      void readEarningDetail().catch(() => { /* The failed state starts read recovery. */ });
+    }
+    await Promise.all([refreshHealthyNotifications(), refreshHealthyService()]);
+  },
 });
 
 onHide(invalidatePage);
@@ -1464,7 +1476,7 @@ onUnmounted(() => {
 .message-skeleton__line--time { height: var(--ui-type-message-meta-lh); }
 .message-skeleton__line--time::before { width: 40px; }
 
-/* Card state (denied / more-to-check), page cold failure, empty state, and load-more */
+/* Card state (denied), page cold failure, empty state, and load-more */
 .message-card-state,
 .message-page-state {
   display: flex;

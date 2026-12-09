@@ -16,7 +16,7 @@ type RowState = {
 };
 
 export type MessageCenterRow = RowState & (
-  | { kind: "advisor" | "support"; conversationId: string | null; title: string; summary: string; route: string;
+  | { kind: "service"; conversationId: string | null; title: string; summary: string; route: string;
       advisorVisual: boolean; avatar: AdvisorAvatar | null }
   | { kind: "notification"; notification: Notification }
 );
@@ -25,12 +25,21 @@ export function useMessageCenterRows() {
   const conversations = useConversations();
   const notifications = useNotifications();
   const t = useT();
+  const assignmentKnown = computed(() => !remoteApiEnabled || conversations.advisor !== null);
+  const advisorEntryUnavailable = computed(() =>
+    conversations.advisor?.assignmentState === "ADVISOR_DISABLED"
+    || (conversations.categoryHasSnapshot && !conversations.categoryAvailability.advisor),
+  );
+  const advisorEntryPending = computed(() => !advisorEntryUnavailable.value
+    && (!assignmentKnown.value || !conversations.categoryHasSnapshot));
 
   const supportRows = computed<MessageCenterRow[]>(() => {
     const threads = conversations.humanThreads;
-    const advisorId = conversations.advisor?.currentAdvisorId;
-    const advisor = advisorId ? threads.find(thread => thread.ownerAgentId === String(advisorId))
-      : threads.find(thread => thread.type === "advisor" && (!thread.ownerAgentId || thread.ownerAgentId === "standby-pool"));
+    const assignment = conversations.advisor;
+    const advisorId = assignment?.currentAdvisorId;
+    const advisor = !assignmentKnown.value ? undefined : threads.find(thread => advisorId
+      ? thread.ownerAgentId === String(advisorId)
+      : thread.type === "advisor" && (!thread.ownerAgentId || thread.ownerAgentId === "standby-pool"));
     const copy = t.value.conversations;
     const counts = conversations.inboxUnreadByConversation;
     const rows = threads.map((thread): MessageCenterRow => {
@@ -40,7 +49,7 @@ export function useMessageCenterRows() {
       const author = advisorVisual && Number.isSafeInteger(adminId) && adminId > 0
         ? [...thread.messages].reverse().find(message => message.senderId === adminId && message.authorConfidence === "VERIFIED") : undefined;
       const avatar = advisorVisual && Number.isSafeInteger(adminId) && adminId > 0
-        ? { adminId, revision: author?.senderAvatar } : null;
+        ? { adminId, revision: (isAdvisor ? assignment?.currentAdvisorAvatar : undefined) ?? author?.senderAvatar } : null;
       const last = thread.messages[thread.messages.length - 1];
       const useLatest = last && last.ts >= thread.lastTs;
       let summary = isDefaultLinkBody(thread.lastMessage) ? "" : thread.lastMessage;
@@ -55,40 +64,37 @@ export function useMessageCenterRows() {
       }
       const name = thread.agentName.trim();
       const hasName = !!thread.ownerAgentId && thread.ownerAgentId !== "standby-pool" && name.toLowerCase() !== "unassigned";
-      const fallbackTitle = isAdvisor ? copy.typeAdvisor : t.value.support.title;
+      const fallbackTitle = isAdvisor || (!assignmentKnown.value && advisorVisual) ? copy.typeAdvisor : t.value.support.title;
       const unread = conversations.unreadAvailable
         ? thread.conversationIds.reduce((sum, id) => sum + (counts.get(id) ?? 0), 0) : null;
-      const typing = thread.conversationIds.some(id => conversations.typingIds[id]);
-      const cleared = isAdvisor && thread.id === conversations.clearedAdvisorConversationId && thread.lastTs === 0;
       const preview = summary.replace(/\*\*/g, "").replace(/\s*\n+\s*/g, " ").trim();
       return {
-        kind: isAdvisor ? "advisor" : "support",
+        kind: "service",
         key: thread.peerKey,
         conversationId: thread.id,
         title: (hasName ? name : "") || fallbackTitle,
-        summary: typing ? copy.agentTyping : preview || (cleared ? copy.listEmptyAdvisor : copy[thread.roleKey]),
+        summary: preview || copy[thread.roleKey],
         route: `/pages/support/chat?cid=${encodeURIComponent(thread.id)}`,
         ts: Math.max(thread.lastTs, last?.ts ?? 0) || null,
         unread,
         canMarkRead: unread !== null && unread > 0,
-        canDelete: !cleared && conversations.deletionAvailable && !conversations.managementDenial && !conversations.deletingIds[thread.id],
+        canDelete: conversations.deletionAvailable && !conversations.managementDenial && !conversations.deletingIds[thread.id],
         advisorVisual,
         avatar,
       };
-    }).sort((a, b) => Number(b.kind === "advisor") - Number(a.kind === "advisor") || (b.ts ?? 0) - (a.ts ?? 0));
+    }).sort((a, b) => Number(b.key === advisor?.peerKey) - Number(a.key === advisor?.peerKey) || (b.ts ?? 0) - (a.ts ?? 0));
 
     const advisorEntry = !conversations.inboxDenial && !conversations.categoryDenial
-      && (conversations.categoryEnabled("advisor")
-        || (conversations.categoryAvailabilityStatus === "failed" && conversations.categoryAvailability.advisor === true));
+      && !advisorEntryPending.value && !advisorEntryUnavailable.value;
     const clearedId = conversations.clearedAdvisorConversationId;
     const clearedAdvisor = clearedId && !conversations.inboxDenial && !conversations.detailDenials[clearedId] ? clearedId : null;
-    if (!advisor && (clearedAdvisor || (advisorEntry && !conversations.advisorLoading && (conversations.inboxRead || !remoteApiEnabled)))) {
+    if (!advisor && (clearedAdvisor || (advisorEntry && (conversations.inboxRead || !remoteApiEnabled)))) {
       rows.unshift({
-        kind: "advisor", key: clearedAdvisor ? `agent:${advisorId}` : "advisor:start", conversationId: clearedAdvisor,
-        title: conversations.advisor?.currentAdvisorName || copy.typeAdvisor,
+        kind: "service", key: clearedAdvisor ? `agent:${advisorId}` : "advisor:start", conversationId: clearedAdvisor,
+        title: assignment?.currentAdvisorName || copy.typeAdvisor,
         summary: copy.listEmptyAdvisor, route: clearedAdvisor ? `/pages/support/chat?cid=${encodeURIComponent(clearedAdvisor)}` : "/pages/support/chat?start=advisor", ts: null,
         unread: 0, canMarkRead: false, canDelete: false,
-        advisorVisual: true, avatar: advisorId ? { adminId: advisorId } : null,
+        advisorVisual: true, avatar: advisorId ? { adminId: advisorId, revision: assignment?.currentAdvisorAvatar } : null,
       });
     }
     return rows;
@@ -107,5 +113,5 @@ export function useMessageCenterRows() {
       };
     }));
 
-  return computed(() => [...supportRows.value, ...notificationRows.value]);
+  return { rows: computed(() => [...supportRows.value, ...notificationRows.value]), advisorEntryPending };
 }

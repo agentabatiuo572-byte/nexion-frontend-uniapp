@@ -372,7 +372,7 @@ export interface ChassisConfiguration {
 
 export function mountChassis(root: HTMLElement, initial: ChassisConfiguration = {}, notifyScrollBottom?: (key: string) => void,
   notifyScrolling?: (value: boolean) => void, notifyRefresh?: (visit: string) => void) {
-  const scroll = root.querySelector<HTMLElement>(".nx-content")!;
+  const scroll = root.querySelector<HTMLElement>("[data-chassis-pull-scroll]") ?? root.querySelector<HTMLElement>(".nx-content")!;
   const indicator = scroll.querySelector<HTMLElement>(".nx-refresher")!;
   const icon = indicator.querySelector<HTMLElement>(".nx-refresher-icon")!;
   const wrapper = indicator.nextElementSibling as HTMLElement;

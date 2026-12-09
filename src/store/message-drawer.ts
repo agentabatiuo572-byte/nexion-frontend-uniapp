@@ -8,6 +8,7 @@ import { remoteApiEnabled } from "@/api/runtime";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 
 export type ClearUnreadResult = { notifications: InboxReadResult["status"]; service: InboxReadResult };
+type ClearUnreadSides = { notifications: boolean; service: boolean };
 export const useMessageDrawer = defineStore("messageDrawer", () => {
   const notifications = useNotifications(), conversations = useConversations();
   const advisorUnread = computed(() => conversations.unreadByType("advisor"));
@@ -17,7 +18,11 @@ export const useMessageDrawer = defineStore("messageDrawer", () => {
   const totalUnread = computed(() => notifications.unread + serviceUnread.value);
   const unreadAvailable = computed(() => notifications.unreadAvailable && conversations.unreadAvailable);
   const hasNotificationUnread = computed(() => notifications.unreadAvailable && notifications.unread > 0);
-  const canClearUnread = computed(() => hasNotificationUnread.value || (conversations.unreadAvailable && serviceUnread.value > 0));
+  const clearUnreadSides = computed<ClearUnreadSides>(() => ({
+    notifications: hasNotificationUnread.value,
+    service: conversations.unreadAvailable && serviceUnread.value > 0,
+  }));
+  const canClearUnread = computed(() => clearUnreadSides.value.notifications || clearUnreadSides.value.service);
   const clearingUnread = ref(false);
   // The inbox still shows reading-unread. Bells use only the separate authority.
   // Never count loaded notification rows or reinterpret unreadByKind as backend policy.
@@ -59,20 +64,21 @@ export const useMessageDrawer = defineStore("messageDrawer", () => {
     finally { if (inFlight === job) inFlight = undefined; }
   }
 
-  async function clearUnread(owner: () => boolean = () => true): Promise<ClearUnreadResult> {
-    const skipped: ClearUnreadResult = { notifications: "skipped", service: { status: "skipped", failedConversationIds: [] } };
+  async function clearUnread(sides: ClearUnreadSides, owner: () => boolean): Promise<ClearUnreadResult> {
+    const skipped: ClearUnreadResult = { notifications: "skipped", service: { status: "skipped", succeededCount: 0, failedConversationIds: [] } };
     if (!owner()) return skipped;
     if (clearJob) return clearJob;
     if (!canClearUnread.value) return skipped;
     const requestEpoch = epoch;
     const account = remoteAccountScope.snapshot();
     const current = () => requestEpoch === epoch && remoteAccountScope.isCurrent(account);
-    const shouldReadNotifications = hasNotificationUnread.value;
     const job = Promise.resolve().then(async (): Promise<ClearUnreadResult> => {
       if (!current() || !owner()) return skipped;
+      const shouldReadNotifications = sides.notifications && clearUnreadSides.value.notifications;
+      const shouldReadService = sides.service && clearUnreadSides.value.service;
       const [notificationResult, serviceResult] = await Promise.allSettled([
         shouldReadNotifications ? notifications.markAllRead({ owner: () => current() && owner(), reportCommandError: false }) : undefined,
-        conversations.markInboxRead(undefined, current),
+        shouldReadService ? conversations.markInboxRead(undefined, current) : skipped.service,
       ]);
       if (!current()) return skipped;
       let notificationStatus: ClearUnreadResult["notifications"] = "skipped";
@@ -82,7 +88,7 @@ export const useMessageDrawer = defineStore("messageDrawer", () => {
         else if (notificationResult.value === false || hasNotificationUnread.value) notificationStatus = "failed";
       }
       const service: InboxReadResult = serviceResult.status === "fulfilled"
-        ? serviceResult.value : { status: "failed", failedConversationIds: [] };
+        ? serviceResult.value : { status: "failed", succeededCount: 0, failedConversationIds: [] };
       return { notifications: notificationStatus, service };
     });
     clearJob = job;
@@ -105,5 +111,5 @@ export const useMessageDrawer = defineStore("messageDrawer", () => {
   }
 
   return { show, advisorUnread, supportUnread, humanUnread, serviceUnread, totalUnread, unreadAvailable, actionableUnread,
-    canClearUnread, clearingUnread, clearUnread, loading, error, serviceReadError, refreshService, bindAccount };
+    canClearUnread, clearUnreadSides, clearingUnread, clearUnread, loading, error, serviceReadError, refreshService, bindAccount };
 });

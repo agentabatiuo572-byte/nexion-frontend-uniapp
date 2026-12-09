@@ -624,6 +624,19 @@ const server=http.createServer(async(req,res)=>{
         return sendJson(res,{code:503,message:'NOTIFICATION_PAGE_UNAVAILABLE',data:null},503);
       if(req.method==='GET'&&url.pathname==='/api/notifications'&&!url.searchParams.has('cursor')&&state.notificationPageState==='head-error')
         return sendJson(res,{code:503,message:'NOTIFICATION_PAGE_UNAVAILABLE',data:null},503);
+      const noticeList=req.method==='GET'&&url.pathname==='/api/notifications';
+      const supportInbox=req.method==='GET'&&url.pathname==='/api/app/support/conversations/cursor';
+      const messageCenterState=state.messageCenterState;
+      if((noticeList&&messageCenterState==='notification-denied')||(supportInbox&&messageCenterState==='support-denied'))
+        return sendJson(res,{code:403,message:'GEO_ENDPOINT_BLOCKED',data:null},403);
+      if((noticeList||supportInbox)&&messageCenterState==='cold-cooldown'){
+        res.setHeader('Retry-After','30');
+        return sendJson(res,{code:429,message:'TOO_MANY_REQUESTS',data:null},429);
+      }
+      if(supportInbox&&['support-head-error','support-unread-unknown'].includes(messageCenterState))
+        return sendJson(res,{code:503,message:'SUPPORT_CONVERSATIONS_LOAD_FAILED',data:null},503);
+      if(req.method==='POST'&&url.pathname==='/api/notifications/read-all'&&messageCenterState==='clear-failed')
+        return sendJson(res,{code:503,message:'NOTIFICATION_UPDATE_FAILED',data:null},503);
       const tradeinQuoteRead=req.method==='POST'&&url.pathname==='/api/app/trade-in/quote';
       const tradeinRead=tradeinQuoteRead||(req.method==='POST'&&url.pathname==='/api/app/trade-in/eligibility')
         ||(req.method==='GET'&&url.pathname==='/api/app/trade-in/config');
