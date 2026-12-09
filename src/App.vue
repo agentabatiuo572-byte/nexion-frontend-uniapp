@@ -18,7 +18,6 @@ import { onLaunch, onShow, onHide, onPageNotFound } from "@dcloudio/uni-app";
 import { useApp } from "@/store/app";
 import { useConversations } from '@/store/conversations';
 import { useStrongReminder } from '@/store/strong-reminder';
-import { useMessageDrawer } from "@/store/message-drawer";
 import {
   useFreeTrial,
   liveShadowUSD,
@@ -380,9 +379,9 @@ function refreshVisibleResource(route: string) {
       || (route === "pages/me/trial" && trial.authorityIncomplete)) return;
     void trial.refreshVisible(false, route === "pages/me/devices");
   } else if (route === "pages/me/wallet-bills") void refreshActivePage(route);
-  else if (route === "pages/me/notifications" && useMessageDrawer().section === "notifications") {
+  else if (route === "pages/me/notifications") {
     const notifications = useNotifications();
-    if (!notifications.loading) void notifications.refreshRemote();
+    if (!notifications.loading) void runPassiveTabRead("notifications", () => notifications.refreshRemote());
   }
 }
 

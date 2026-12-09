@@ -255,7 +255,8 @@ export function supportDemo(url,locale,state,request) {
   if(p===root+'/conversation-management')return {clearUserHistory:true,
     clearedPeers:(state.supportUserClearMarkers||[]).filter(row=>row.accountId===supportAccountId(state)).map(({accountId,...marker})=>structuredClone(marker))};
   if(p===root+'/attachments/policy')return {available:false,allowedMimeTypes:[],maxBytes:null,maxPixels:null,ttlSeconds:null,unavailableReason:text('演示暂不上传附件','Attachments are unavailable in this demo','Bản mẫu chưa hỗ trợ tệp đính kèm')};
-  if(p===root+'/conversation-categories')return [{type:'advisor',enabled:true},{type:'support',enabled:true},{type:'ai',enabled:false}];
+  const advisorEntryEnabled=preview.messageCenterState!=='advisor-unavailable';
+  if(p===root+'/conversation-categories')return [{type:'advisor',enabled:advisorEntryEnabled},{type:'support',enabled:advisorEntryEnabled},{type:'ai',enabled:false}];
   const scenario=state.messageState||'normal';
   if(state.supportConversations==null) {
     // The demo account's advisor conversation opens with the registration welcome.
@@ -430,7 +431,7 @@ export function supportDemo(url,locale,state,request) {
   if(p===root+'/conversation-dismissals')return state.supportDismissals;
   if(p===root+'/tickets/cursor')return {records:[],pageSize:100,total:0};
   if(p===root+'/conversations/cursor') {
-    const records=state.dataState==='empty'?[]:state.supportConversations.map(item=>supportUserView(state,item).conversation)
+    const records=state.dataState==='empty'||!advisorEntryEnabled?[]:state.supportConversations.map(item=>supportUserView(state,item).conversation)
       .filter(row=>row.userClearedThroughMessageId==null||row.lastPublicMessageId>row.userClearedThroughMessageId);
     return {records,pageSize:100,total:records.length};
   }

@@ -631,13 +631,30 @@ const server=http.createServer(async(req,res)=>{
       const computeWrite=req.method==='POST'&&url.pathname==='/api/tasks/simulated/stop';
       const trialWrite=req.method==='POST'&&/^\/api\/trial\/(start|cancel|convert)$/.test(url.pathname);
       const conversationDelete=req.method==='DELETE'&&/^\/api\/app\/support\/conversations\/DEMO-SUPPORT-\d+$/.test(url.pathname);
+      const notificationDelete=req.method==='DELETE'&&/^\/api\/notifications\/[^/]+$/.test(url.pathname);
+      if(notificationDelete&&!previewAccountId(state,req.headers))return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
       const strongReminderOpen=req.method==='POST'&&strongReminderOpenedPath.test(url.pathname);
       const genesisPurchase=req.method==='POST'&&url.pathname==='/api/genesis/purchase';
-      if(req.method!=='GET'&&!genesisPurchase&&!securityRevoke&&!realtimeTicket&&!trialWrite&&!computeWrite&&!conversationDelete&&!strongReminderOpen&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);
+      if(req.method!=='GET'&&!genesisPurchase&&!securityRevoke&&!realtimeTicket&&!trialWrite&&!computeWrite&&!conversationDelete&&!notificationDelete&&!strongReminderOpen&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);
       if(req.method==='GET'&&url.pathname==='/api/trial/state'&&state.trialReadState==='error')
         return sendJson(res,{code:503,message:'TRIAL_STATE_UNAVAILABLE',data:null},503);
       if(req.method==='GET'&&url.pathname==='/api/notifications'&&url.searchParams.has('cursor')&&state.notificationPageState==='error')
         return sendJson(res,{code:503,message:'NOTIFICATION_PAGE_UNAVAILABLE',data:null},503);
+      if(req.method==='GET'&&url.pathname==='/api/notifications'&&!url.searchParams.has('cursor')&&state.notificationPageState==='head-error')
+        return sendJson(res,{code:503,message:'NOTIFICATION_PAGE_UNAVAILABLE',data:null},503);
+      const noticeList=req.method==='GET'&&url.pathname==='/api/notifications';
+      const supportInbox=req.method==='GET'&&url.pathname==='/api/app/support/conversations/cursor';
+      const messageCenterState=state.messageCenterState;
+      if((noticeList&&messageCenterState==='notification-denied')||(supportInbox&&messageCenterState==='support-denied'))
+        return sendJson(res,{code:403,message:'GEO_ENDPOINT_BLOCKED',data:null},403);
+      if((noticeList||supportInbox)&&messageCenterState==='cold-cooldown'){
+        res.setHeader('Retry-After','30');
+        return sendJson(res,{code:429,message:'TOO_MANY_REQUESTS',data:null},429);
+      }
+      if(supportInbox&&['support-head-error','support-unread-unknown'].includes(messageCenterState))
+        return sendJson(res,{code:503,message:'SUPPORT_CONVERSATIONS_LOAD_FAILED',data:null},503);
+      if(req.method==='POST'&&url.pathname==='/api/notifications/read-all'&&messageCenterState==='clear-failed')
+        return sendJson(res,{code:503,message:'NOTIFICATION_UPDATE_FAILED',data:null},503);
       const tradeinQuoteRead=req.method==='POST'&&url.pathname==='/api/app/trade-in/quote';
       const tradeinRead=tradeinQuoteRead||(req.method==='POST'&&url.pathname==='/api/app/trade-in/eligibility')
         ||(req.method==='GET'&&url.pathname==='/api/app/trade-in/config');

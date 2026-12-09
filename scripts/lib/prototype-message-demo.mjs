@@ -73,6 +73,9 @@ export function createPrototypeMessages({state,fixtureFor}) {
         if(operation!=='read'&&scenario==='timeout')await delay(20000);
         if(epoch!==generation)return fail(503,'演示场景已重置，请重试');
         if(operation!=='read'&&scenario==='failed')return fail(422,'消息未发送，请重试');
+        if(operation==='read'&&state.messageCenterState==='clear-failed')return fail(503,'SUPPORT_CONVERSATION_READ_FAILED');
+        if(operation==='read'&&state.messageReadState==='failed'
+          &&match[1]===account.supportConversations?.[0]?.conversation.conversationNo)return fail(503,'SUPPORT_CONVERSATION_READ_FAILED');
         // Execute against the authenticated account's conversation fixture.
         try {
           const result=fixtureFor(url,{...request,accountId});

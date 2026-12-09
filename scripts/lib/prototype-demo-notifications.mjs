@@ -3,6 +3,9 @@ import { previewCapacity } from './design-review-fixture.mjs';
 
 const s1 = 'STELLARBOX-S1', pro = 'STELLARBOX-PRO', rack = 'STELLARRACK-P1';
 const minute = 60_000, day = 24 * 60 * minute, storageOffset = 8 * 60 * minute;
+const protectedNotificationKinds = new Set([
+  'earning_first', 'earning_realtime', 'earning_daily', 'earning_half_hourly',
+]);
 const earningSamples = [
   { id: 1001, sku: s1, taskClass: 'SP', minutesAgo: 90, actionMissing: true, read: true },
   { id: 1002, sku: s1, taskClass: 'IG', minutesAgo: 80, receiptStatus: 404 },
@@ -147,6 +150,7 @@ export function demoNotifications(locale, state, now, device, order, deposit) {
     return `${String(cents / 100n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${String(cents % 100n).padStart(2, '0')}`;
   };
   const text = (zh, en, vi) => locale === 'zh' ? zh : locale === 'vi' ? vi : en;
+  const protectedUnread = state.messageCenterState === 'protected-unread';
   const at = (days, hour = 12) => {
     if (!days) return now;
     const date = new Date(now);
@@ -168,7 +172,7 @@ export function demoNotifications(locale, state, now, device, order, deposit) {
     { id: 904, kind: 'marketing', title: text('设备升级礼', 'Device upgrade offer', 'Ưu đãi nâng cấp'),
       body: text('升级优惠适用于符合活动条件的设备。购买前请查看适用商品、抵扣金额及完整规则。', 'Upgrade offers apply to eligible devices. Review eligible products, discounts and all conditions before purchase.', 'Ưu đãi nâng cấp dành cho thiết bị đủ điều kiện. Xem sản phẩm, mức giảm và đầy đủ điều kiện trước khi mua.'),
       ctaHref: '/pages/store/store', createdAt: at(1, 14) },
-    { id: 905, kind: 'system', title: text('服务维护已完成', 'Maintenance complete', 'Bảo trì hoàn tất'),
+    { id: 905, kind: 'system', priority: protectedUnread ? 'critical' : 'normal', title: text('服务维护已完成', 'Maintenance complete', 'Bảo trì hoàn tất'),
       body: text('本次服务维护已完成，消息与订单查询已恢复。\n如页面仍显示维护前的内容，请返回后重新打开；尚未完成的操作请先查看当前状态再继续。', 'Maintenance is complete. Messages and order lookups are available again.\nIf a page still shows earlier information, reopen it. Check the current status of unfinished actions before continuing.', 'Bảo trì đã hoàn tất. Tin nhắn và tra cứu đơn hàng đã hoạt động lại.\nNếu trang vẫn hiển thị nội dung cũ, hãy mở lại. Kiểm tra trạng thái thao tác chưa hoàn tất trước khi tiếp tục.'),
       ctaHref: '', createdAt: at(0) },
     // A read funds result (deposit credited): the server sends these as critical, and 清空已读 keeps them. Title and body
@@ -219,8 +223,9 @@ export function demoNotifications(locale, state, now, device, order, deposit) {
   }
   return rows.filter(row => !state.clearedNotificationIds?.includes(row.id)).map(row => ({
     ...row, priority: row.priority ?? (row.id === 903 ? 'high' : 'normal'),
+    deletable: row.priority !== 'critical' && !protectedNotificationKinds.has(row.kind.toLowerCase()),
     ctaLabel: row.ctaLabel ?? (row.ctaHref ? text('查看详情', 'View details', 'Xem chi tiết') : ''),
-    readAt: row.readAt ?? (state.read || state.readIds?.includes(row.id) || row.id === 904 || row.id === 905 ? now : null),
+    readAt: row.readAt ?? (state.read || state.readIds?.includes(row.id) || row.id === 904 || (row.id === 905 && !protectedUnread) ? now : null),
   })).sort((a, b) => b.id - a.id);
 }
 
@@ -244,10 +249,16 @@ export function demoNotificationPage(rows, params, { includeActionableUnread }) 
     && (!category || category === 'all' || categories[row.kind] === category));
   const items = remaining.slice(0, limit);
   const unread = rows.filter(row => row.readAt === null);
+  const unreadByKind = {};
+  for (const row of unread) {
+    const kind = row.kind.toLowerCase();
+    unreadByKind[kind] = (unreadByKind[kind] ?? 0) + 1;
+  }
   return {
     items,
     nextCursor: remaining.length > limit ? String(items.at(-1).id) : null,
     unread: unread.length,
+    unreadByKind,
     ...(includeActionableUnread && {
       actionableUnread: unread.filter(row => row.kind !== 'marketing' && row.kind !== 'earning_credited').length,
     }),
