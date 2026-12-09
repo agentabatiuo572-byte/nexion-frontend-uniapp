@@ -496,7 +496,7 @@ final class ChromeHost: NSObject, UITabBarDelegate {
         }
         if let dot, let bell = buttons["navbell"] {
             dot.backgroundColor = ChromeColor.parse(colors["--ui-unread-dot"])
-            dot.frame = CGRect(x: bell.frame.maxX - 4 - 6, y: bell.frame.minY + 4, width: 6, height: 6)
+            dot.frame = CGRect(x: bell.frame.maxX - 8 - 6, y: bell.frame.minY + 8, width: 6, height: 6)
             dot.isHidden = bell.isHidden
         }
     }
