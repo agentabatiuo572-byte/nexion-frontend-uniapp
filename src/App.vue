@@ -485,14 +485,22 @@ function installForegroundReadSignals() {
   // #ifdef APP-PLUS
   appReadOnline.value = false;
   let observedNetworkChange = false;
-  uni.onNetworkStatusChange(({ isConnected }) => {
-    const reconnected = isConnected && !appReadOnline.value;
+  let firstOpenNetworkDisconnected: boolean | undefined;
+  uni.onNetworkStatusChange(({ isConnected, networkType }) => {
     observedNetworkChange = true;
     syncOnline(isConnected);
-    if (reconnected) void reportNativeFirstOpen();
+    if (networkType === "unknown") return;
+    const wasDisconnected = firstOpenNetworkDisconnected;
+    firstOpenNetworkDisconnected = networkType === "none";
+    if (wasDisconnected && !firstOpenNetworkDisconnected) void reportNativeFirstOpen();
   });
   uni.getNetworkType({
-    success: ({ networkType }) => { if (!observedNetworkChange) syncOnline(networkType !== "none"); },
+    success: ({ networkType }) => {
+      if (!observedNetworkChange) syncOnline(networkType !== "none");
+      if (firstOpenNetworkDisconnected === undefined && networkType !== "unknown") {
+        firstOpenNetworkDisconnected = networkType === "none";
+      }
+    },
     fail: () => { if (!observedNetworkChange) syncOnline(true); },
   });
   // #endif
