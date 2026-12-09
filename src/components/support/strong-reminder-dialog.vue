@@ -39,6 +39,7 @@ import NxButton from "@/components/ui/nx-button.vue";
 import SupportAvatar from "@/components/support/support-avatar.vue";
 import { formatConversationTime } from "@/components/support/conversation-time";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
+import { useModalExit } from "@/composables/use-visible-modal";
 import { parseServerTimestamp } from "@/api/server-time";
 import { uiLocale } from "@/i18n";
 import { strongReminderCopy } from "@/i18n/strong-reminder";
@@ -62,6 +63,7 @@ const id = `nx-strong-reminder-${getCurrentInstance()?.uid}`;
 
 const open = computed(() => props.active && store.surface === "dialog" && store.reminder !== null);
 // The panel keeps its last reminder through the 240ms exit, after the store has moved on.
+const LEAVE_MS = 240;
 const view = ref<StrongReminderView | null>(null);
 const leaving = ref(false);
 let leaveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -72,7 +74,7 @@ watch(open, (isOpen) => {
     view.value = store.reminder;
   } else if (view.value) {
     leaving.value = true;
-    leaveTimer = setTimeout(() => { view.value = null; leaving.value = false; }, 240);
+    leaveTimer = setTimeout(() => { view.value = null; leaving.value = false; }, LEAVE_MS);
   }
 }, { immediate: true });
 watch(() => store.reminder, (reminder) => { if (open.value && reminder) view.value = reminder; });
@@ -104,6 +106,8 @@ function maskTap() {
 }
 // Esc, Android back and H5 back take the same exit; focus opens on the name (03 §3.5), Tab stays in the layer.
 useDialogA11y(open, `#${id}`, () => store.collapse(), true, 6, () => document.getElementById(`${id}-name`), "strong-reminder");
+// The mask fades for 200ms and the panel collapses for 240ms after the layer is released; iOS 26+ native chrome waits.
+useModalExit(open, LEAVE_MS);
 </script>
 
 <style scoped>

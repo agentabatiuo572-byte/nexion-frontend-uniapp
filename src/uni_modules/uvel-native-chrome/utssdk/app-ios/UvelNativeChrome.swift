@@ -376,6 +376,8 @@ final class ChromeHost: NSObject, UITabBarDelegate {
         for entry in list {
             guard let key = entry["key"] as? String, let button = buttons[key] else { continue }
             button.accessibilityLabel = entry["label"] as? String
+            // Disabled while the page's own entry is busy: the system dimmed look, and VoiceOver reads it as unavailable.
+            button.isEnabled = entry["disabled"] as? Bool != true
             if let text = entry["badge"] as? String, !text.isEmpty { badgeText = text }
             if entry["dot"] as? Bool == true { showDot = true }
         }

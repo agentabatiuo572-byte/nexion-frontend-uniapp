@@ -172,7 +172,7 @@
 
 <script setup lang="ts">
 import { rememberGlassNavigation, consumeGlassNavigation } from "@/lib/liquid-glass-core";
-import { ref, readonly, computed, watch, onMounted, onUnmounted, inject, provide, getCurrentInstance } from "vue";
+import { ref, readonly, computed, watch, onMounted, onUnmounted, inject, provide, getCurrentInstance, shallowRef } from "vue";
 import { CHASSIS_QUERY_SCOPE, CHASSIS_SCROLLING } from "@/composables/use-loops-in-view";
 import { checkoutKeepResumeKey, openCheckoutCapacityProgressKey, reportCheckoutKeepResumeKey } from "@/components/checkout/checkout-keep-resume";
 import { onShow, onHide } from "@dcloudio/uni-app";
@@ -210,7 +210,7 @@ import { useMessageDrawer } from "@/store/message-drawer";
 import { formatUnreadBadge } from "@/lib/unread-badge";
 import { useRefresh } from "@/store/refresh";
 import { DIALOG_SCROLL_LOCK } from "@/composables/use-dialog-a11y";
-import { useVisibleModalHost, visibleModalOccupied } from "@/composables/use-visible-modal";
+import { useVisibleModalHost, visibleModalExiting, visibleModalOccupied } from "@/composables/use-visible-modal";
 import { useTheme } from "@/store/theme";
 import { describeNativeChrome, mountNativeChromeHost, nativeChromeEligibility, pushNativeChrome, type NativeChromeButton, type NativeChromeEvent, type NativeChromeState } from "@/lib/native-chrome";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
@@ -511,7 +511,19 @@ const isHome = computed(() => activeTab.value === "home");
 // Sub-page nav header (registered via useSetPageHeader). Null on tab routes → brand
 // row. navHeaderH drives both the row height and the content-top inset, so only
 // converted sub-pages get the inset (un-converted ones keep contentTop+0, unchanged).
-const navHeader = computed(() => (isTabRoute.value ? null : pageHeader.header));
+// iOS 26+ native chrome only: the native gate and mount state live here because the held header below needs them.
+const nativeChromeGate = nativeChromeEligibility();
+const nativeChromeStatus = ref<"off" | "pending" | "on">("off");
+const liveNavHeader = computed(() => (isTabRoute.value ? null : pageHeader.header));
+// A page covered by another page loses its entry in the global header store on onHide. While its native back and bell are
+// mounted it keeps the header it had at that moment, so they stay in place (with their DOM placeholders) and move with the
+// page; the foreground removing the header, or unmounting, still takes them down. Native chrome off: the live header, as before.
+const heldNavHeader = shallowRef(liveNavHeader.value);
+if (nativeChromeGate?.ok) watch([liveNavHeader, pageVisible, () => props.hostVisible], ([header, visible, hostShown]) => {
+  if (visible && hostShown) heldNavHeader.value = header;
+});
+const navHeader = computed(() => (nativeChromeStatus.value !== "off" && !(pageVisible.value && props.hostVisible)
+  ? heldNavHeader.value : liveNavHeader.value));
 const navHeaderH = computed(() => (navHeader.value ? (navHeader.value.subtitle ? 56 : 44) : 0));
 function navBack() {
   // Stack-aware back: pop real history (restores prev page + scroll), else fall
@@ -789,13 +801,13 @@ function selectNavigation(value: string, reason: string) {
 // over this page brings the web chrome back under its mask (03 §3.5); a page covered by another page keeps the native
 // controls (they move with it) but turns off their touches and VoiceOver.
 const theme = useTheme();
-const nativeChromeGate = nativeChromeEligibility();
-const nativeChromeStatus = ref<"off" | "pending" | "on">("off");
 const nativeChromeReason = ref(nativeChromeGate?.reason ?? "");
 const nativeChromeAttr = computed(() => (nativeChromeGate ? (nativeChromeStatus.value === "on" ? "on" : "off") : undefined));
 let nativeChromeFailed = false;
 const nativeChromeWanted = computed(() => !!nativeChromeGate?.ok && (isTabRoute.value || !!navHeader.value));
-const nativeChromeCovered = computed(() => pageVisible.value && props.hostVisible && visibleModalOccupied.value);
+// Covered from the modal's opening until its mask has really gone: a layer with an exit animation holds visibleModalExiting
+// for its exit (strong reminder: 240ms after 「稍后」); layers without one release it on close and native returns at once.
+const nativeChromeCovered = computed(() => pageVisible.value && props.hostVisible && (visibleModalOccupied.value || visibleModalExiting.value));
 // Which set is in charge: it alone takes touches and is read aloud. The incoming set paints first and the outgoing one
 // stops painting a moment later, so the swap never leaves a gap.
 const nativeChromeOnScreen = computed(() => nativeChromeStatus.value === "on" && !nativeChromeCovered.value);
@@ -813,13 +825,13 @@ if (nativeChromeGate?.ok) watch(nativeChromeOnScreen, onScreen => {
     nativeChromeSwap = setTimeout(() => { nativeChromeVisible.value = false; }, 80);
   }
 });
-const scanEntry = ref<{ scan(): Promise<void> } | null>(null);
+const scanEntry = ref<{ scan(): Promise<void>; busy: boolean } | null>(null);
 const bellLabel = computed(() => (unread.value !== null && unread.value > 0 ? t.value.notifs.drawerTitle + " · " + unreadLabel.value
   : unread.value === null ? t.value.notifs.drawerTitle + " · " + t.value.notifs.unreadUnavailable : t.value.notifs.drawerTitle));
 const nativeChromeState = computed<NativeChromeState>(() => {
   const unreadShown = unread.value !== null && unread.value > 0;
   const buttons: NativeChromeButton[] = isTabRoute.value
-    ? [activeTab.value === "me" ? { key: "scan", label: t.value.me.shortcutLabels.scan } : { key: "search", label: t.value.headerTitles.search },
+    ? [activeTab.value === "me" ? { key: "scan", label: t.value.me.shortcutLabels.scan, disabled: !!scanEntry.value?.busy } : { key: "search", label: t.value.headerTitles.search },
       { key: "bell", label: bellLabel.value, badge: unreadShown ? unreadLabel.value : "" }]
     : [...(navHeader.value?.noBack ? [] : [{ key: "back" as const, label: t.value.privacy.back }]),
       { key: "navbell", label: bellLabel.value, dot: unreadShown }];

@@ -6,7 +6,7 @@ import { listenNativeChrome, mountNativeChrome, probeNativeChrome, unmountNative
 // #endif
 
 export type NativeChromeTab = { key: string; label: string };
-export type NativeChromeButton = { key: "search" | "scan" | "bell" | "back" | "navbell"; label: string; badge?: string; dot?: boolean };
+export type NativeChromeButton = { key: "search" | "scan" | "bell" | "back" | "navbell"; label: string; badge?: string; dot?: boolean; disabled?: boolean };
 /** Pushed on every change. Native reads frames and colours from the host page's DOM placeholders itself. */
 export type NativeChromeState = {
   host: string;
