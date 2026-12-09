@@ -381,7 +381,7 @@ const results = computed<Hit[]>(() => {
       && TRADEIN_SEARCH_ALIASES[locale.code]?.some((alias) => alias.includes(query));
     if (c.label.toLowerCase().includes(query) || indexedSublabel.toLowerCase().includes(query)
       || matchesGenesisStoreName || matchesTradeinAlias) {
-      out.push({ group: "route", label: c.label, sublabel, href: r.href });
+      out.push({ group: "route", label: c.label, sublabel: indexedSublabel, href: r.href });
     }
   }
   for (const p of searchableProducts.value) {
