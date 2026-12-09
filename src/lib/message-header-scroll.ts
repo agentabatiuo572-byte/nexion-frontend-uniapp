@@ -1,27 +1,3 @@
-const TOP_ALWAYS_EXPANDED = 20;
-const COLLAPSE_TRAVEL = 36;
-const EXPAND_TRAVEL = 28;
-const SETTLE_MS = 220;
-
-export type MessagePrimaryHeaderState = { top: number; anchor: number; direction: number; primary: boolean; settledAt: number };
-export const createMessagePrimaryHeaderState = (): MessagePrimaryHeaderState => ({ top: 0, anchor: 0, direction: 0, primary: true, settledAt: 0 });
-
-export function advanceMessagePrimaryHeader(state: MessagePrimaryHeaderState, scrollTop: number, focused = false,
-  now = Date.now(), userInitiated = false): MessagePrimaryHeaderState {
-  const top = Math.max(0, Number.isFinite(scrollTop) ? scrollTop : 0);
-  if (top <= TOP_ALWAYS_EXPANDED) return { ...createMessagePrimaryHeaderState(), top };
-  if (focused || (!userInitiated && now < state.settledAt)) return { ...state, top, anchor: top, direction: 0 };
-  const direction = Math.sign(top - state.top);
-  if (direction === 0) return state;
-  const anchor = direction === state.direction ? state.anchor : state.top;
-  let primary = state.primary;
-  if (direction > 0 && top - Math.max(TOP_ALWAYS_EXPANDED, anchor) >= COLLAPSE_TRAVEL) primary = false;
-  if (direction < 0 && anchor - top >= EXPAND_TRAVEL) primary = true;
-  const changed = primary !== state.primary;
-  return { top, anchor: changed ? top : anchor, direction, primary, settledAt: changed ? now + SETTLE_MS : state.settledAt };
-}
-
-// Legacy two-part header for the current page. Remove these exports when the page switches to the primary-only header.
 export type MessageHeaderState = { top: number; anchor: number; direction: number; title: boolean; primary: boolean; settledAt: number };
 export const createMessageHeaderState = (): MessageHeaderState => ({ top: 0, anchor: 0, direction: 0, title: true, primary: true, settledAt: 0 });
 /** Accumulated travel, rather than a single scroll delta, prevents touch jitter. */

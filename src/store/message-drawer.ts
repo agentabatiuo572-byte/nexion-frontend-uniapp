@@ -52,8 +52,11 @@ export const useMessageDrawer = defineStore("messageDrawer", () => {
     if (inFlight) return inFlight;
     const requestEpoch = epoch;
     const active = () => requestEpoch === epoch;
-    const job = Promise.allSettled([conversations.refresh(active, false, recoverDenied), conversations.refreshCategories(active, recoverDenied)])
-      .then(() => undefined);
+    const job = Promise.allSettled([
+      conversations.refresh(active, false, recoverDenied),
+      conversations.refreshCategories(active, recoverDenied),
+      conversations.refreshAdvisor(),
+    ]).then(() => undefined);
     inFlight = job;
     try { await job; }
     finally { if (inFlight === job) inFlight = undefined; }
