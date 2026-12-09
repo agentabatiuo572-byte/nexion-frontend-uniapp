@@ -68,7 +68,7 @@
       <template v-else-if="order">
         <!-- Status hero (DS-28): the progress track is the page's main visual;
              the card's next step sits at its foot. -->
-        <LoopScope class="order-hero nx-tint" :style="{ '--order-tone': statusColor, '--nx-tint-edge-light': statusColor === 'var(--v5-brand)' ? 'var(--ui-tint-edge-brand)' : '100%' }" data-testid="order-hero">
+        <LoopScope class="order-hero nx-tint" :style="{ '--order-tone': statusColor, '--nx-tint-edge-light': statusColor === 'var(--v5-brand)' ? 'var(--ui-tint-edge-soft)' : '100%' }" data-testid="order-hero">
           <view class="order-hero__top">
             <view class="order-hero__text">
               <NxTag :tone="statusTone" :label="statusLabel(order.status)" />

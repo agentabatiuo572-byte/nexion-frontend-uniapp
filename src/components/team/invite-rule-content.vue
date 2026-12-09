@@ -103,7 +103,7 @@ onMounted(() => {
 <style scoped>
 /* Rule-guide roles (design system 4.7): overview card, then numbered steps. */
 .invite-rules-content { display: flex; flex-direction: column; gap: 18px; font-family: var(--font-v5); }
-.invite-rules__overview { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-radius: 20px; }
+.invite-rules__overview { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-soft); display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-radius: 20px; }
 .invite-rules__summary { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
 .invite-rules__label { display: block; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .invite-rules__amount { display: block; color: var(--v5-brand); font: 500 20px/24px var(--font-metric); }

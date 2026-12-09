@@ -188,8 +188,8 @@ onUnmounted(stopRuntimeRefresh);
 .invite-card__code-wait { display: block; margin-top: 4px; color: var(--v5-ink-3); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); overflow-wrap: break-word; }
 .invite-card__descriptions > .invite-card__retained.is-active { display: flex; align-items: flex-start; gap: 8px; margin-top: 0; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .invite-card__descriptions > .invite-card__retained.is-active > .nx-retained__icon { flex: none; margin-top: 2px; }
-/* The team page's focal card: tinted brand (it used to come from a corner glow). */
-.invite-card { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); position: relative; overflow: hidden; display: flex; flex-direction: column; gap: var(--v5-space-4); padding: var(--v5-space-5); border-radius: 28px; }
+/* The team page's focal card: tinted brand (it used to come from a corner glow), with the soft edge in both themes. */
+.invite-card { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-soft); --nx-tint-edge-dark: var(--ui-tint-edge-soft); position: relative; overflow: hidden; display: flex; flex-direction: column; gap: var(--v5-space-4); padding: var(--v5-space-5); border-radius: 28px; }
 .invite-card__art { position: absolute; top: 6px; right: -8px; width: 150px; pointer-events: none; }
 .invite-card__art :deep(.team-art) { width: 100%; height: auto; aspect-ratio: 4 / 3; }
 /* The two secondary entries sit above the title as card text links (03 §3.1 P-67 .nx-card-link: 13/18, 500, ink-3 with a
@@ -208,7 +208,9 @@ onUnmounted(stopRuntimeRefresh);
 .invite-card__description:first-child { display: block; }
 .invite-card__description.is-active { display: block; visibility: visible; }
 .invite-card__description > text { display: block; }
-.invite-card__code { display: flex; align-items: center; gap: var(--ui-space-inline); min-height: 48px; padding: 0 var(--v5-space-1) 0 var(--v5-space-4); border-radius: 16px; background: var(--v5-surface-2); box-shadow: inset 0 0 0 1px var(--v5-border); }
+.invite-card__code { display: flex; align-items: center; gap: var(--ui-space-inline); min-height: 48px; padding: 0 var(--v5-space-1) 0 var(--v5-space-4); border-radius: 16px; background: rgba(255,255,255,.04); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-tint) 18%, rgba(255,255,255,.04)); }
+/* The code box takes the card's hue instead of surface-2: a light veil over the tint and a hue hairline. */
+:global([data-theme="light"] .invite-card__code) { background: rgba(255,255,255,.62); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-tint) 16%, transparent); }
 .invite-card__code-label { flex: none; font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); }
 .invite-card__code-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 17px/22px var(--font-metric); letter-spacing: 2px; }
 .invite-card__copy { flex: none; display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; color: var(--v5-brand); font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5); cursor: pointer; }

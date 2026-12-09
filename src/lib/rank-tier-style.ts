@@ -94,7 +94,7 @@ export function rankTierVars(v: number, theme: RankTheme, hidden = false): Recor
   return {
     "--tier-hue": hue,
     "--nx-tint": hue,
-    "--nx-tint-edge-light": hue === BRAND ? "var(--ui-tint-edge-brand)" : "100%",
+    "--nx-tint-edge-light": hue === BRAND ? "var(--ui-tint-edge-soft)" : "100%",
     "--halo": `${style.halo?.[theme] ?? 0}%`,
     "--tier-ink": style.accent?.[theme] ?? BRAND,
     "--tier-num-color": gradient ? "transparent" : stops[0],

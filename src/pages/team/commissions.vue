@@ -458,7 +458,7 @@ watch([filter, filterOptions, filterOptionsConfirmed], ([selected, options, conf
 /* Retained-ledger line: note role, auxiliary ink, 8px under the hero (03 §3.4, 10.1). */
 .commission-retained { display: flex; align-items: flex-start; gap: 8px; margin-top: calc(-1 * var(--v5-space-1)); padding: 0 var(--v5-space-1); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .commission-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
-.commission-overview.reward-hero--panel { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); position: relative; box-sizing: border-box; border: 0; padding: 20px; border-radius: 28px; }
+.commission-overview.reward-hero--panel { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-soft); position: relative; box-sizing: border-box; border: 0; padding: 20px; border-radius: 28px; }
 .commission-overview :deep(.reward-hero__art) { display: none; }
 .commission-overview__rules { position: absolute; right: 12px; top: 10px; display: flex; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box; min-width: 44px; min-height: 44px; padding: 0 10px; color: var(--v5-ink-2); font: 600 12px/16px var(--font-v5); isolation: isolate; }
 .commission-overview__rules::before { content: ""; position: absolute; inset: 8px 0; z-index: -1; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 6%, transparent); }
@@ -486,7 +486,7 @@ watch([filter, filterOptions, filterOptionsConfirmed], ([selected, options, conf
 /* First-load placeholder (03 §3.4): the loaded hero, filter row and one day card at their own sizes, with still
    neutral bars in place of the figures. No shimmer: idle and unknown states stay still (07, design-rules). */
 .commission-loading { display: flex; flex-direction: column; gap: 12px; }
-.commission-loading__hero { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); position: relative; display: flex; flex-direction: column; align-items: flex-start; box-sizing: border-box; padding: 20px; border-radius: 28px; }
+.commission-loading__hero { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-soft); position: relative; display: flex; flex-direction: column; align-items: flex-start; box-sizing: border-box; padding: 20px; border-radius: 28px; }
 /* Flex columns, so the bars' margins add up instead of collapsing. */
 .commission-loading__summary > view, .commission-loading__lines { display: flex; flex-direction: column; }
 .commission-loading__bar { height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }

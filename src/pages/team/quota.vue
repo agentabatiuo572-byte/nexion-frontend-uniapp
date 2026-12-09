@@ -437,7 +437,7 @@ useAutoRecovery({ failed: () => remoteApiEnabled && conditionsOnly.value && cond
 .quota-state { padding-block:28px;display:flex;flex-direction:column;gap:var(--ui-space-inset); }
 @media(max-width:374px) { .quota-content { padding-inline:var(--v5-space-4); } }
 /* Hero: the page's one focal card, brand tint (01 §1.1.2); overview title, amount and the invite ring. */
-.quota-hero { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); margin-top: var(--v5-space-1); padding: var(--ui-space-inset-hero); border-radius: var(--ui-radius-surface); }
+.quota-hero { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-soft); margin-top: var(--v5-space-1); padding: var(--ui-space-inset-hero); border-radius: var(--ui-radius-surface); }
 .quota-hero .quota-headline { font:var(--ui-type-hero-title-weight) var(--ui-type-hero-title)/var(--ui-type-hero-title-lh) var(--font-v5); letter-spacing:-.01em; }
 .quota-invite-count { display:flex; align-items:center; gap:var(--ui-space-inset); margin-top:var(--ui-space-inset); }
 .quota-hero > .quota-invite-count:first-child { margin-top:0; }

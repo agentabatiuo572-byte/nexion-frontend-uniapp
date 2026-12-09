@@ -284,7 +284,7 @@ function reloadNetwork() {
 
 <style scoped>
 .network-content { display: flex; flex-direction: column; gap: var(--v5-space-4); padding: var(--v5-space-3) var(--v5-space-5) var(--v5-space-6); }
-.network-overview { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); padding: 0 var(--v5-space-4) var(--v5-space-4); border: 0; border-radius: 28px; }
+.network-overview { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-soft); padding: 0 var(--v5-space-4) var(--v5-space-4); border: 0; border-radius: 28px; }
 .network-overview__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--ui-space-inline); padding-top: var(--ui-space-inset); font: 400 12px/18px var(--font-v5); color: var(--v5-ink-2); }
 .network-overview__split { min-width: 0; overflow-wrap: break-word; }
 .network-overview__total { flex: none; color: var(--v5-ink); font-weight: 500; }

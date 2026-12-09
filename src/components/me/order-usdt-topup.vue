@@ -810,7 +810,7 @@ defineExpose({ barAction });
 
 /* Hero (page first card: 20 inset). Amber while short, brand once covered: one tinted card on this screen region. */
 .out-hero { --nx-tint: var(--v5-warning); --nx-progress-hue: var(--v5-tech-cyan); padding: var(--ui-space-inset-hero); }
-.out-hero.is-covered { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); --nx-progress-hue: var(--v5-brand); }
+.out-hero.is-covered { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-soft); --nx-progress-hue: var(--v5-brand); }
 .out-cd { display: flex; align-items: center; justify-content: center; gap: var(--v5-space-1); margin-bottom: var(--v5-space-3); color: var(--v5-warning-ink); font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .out-cd > svg, .out-cd > .nx-native-svg { flex: none; }
 .out-hero__lab { display: block; color: var(--v5-ink-3); text-align: center; font: var(--ui-type-meta-weight, 400) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
