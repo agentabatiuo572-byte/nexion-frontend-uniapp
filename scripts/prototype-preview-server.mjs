@@ -529,7 +529,8 @@ const server=http.createServer(async(req,res)=>{
         }
       }
       const supportReadbackState=selectedSupportAccount(url)?.supportReadbackState??'missing';
-      return sendJson(res,{state,options:demoOptions,simulation:true,withdrawalRecoverySeed,supportReadbackState,
+      const genesisHolder=!!state.genesisHolderAccount&&state.genesisHolderAccount===previewSelectedAccountId(state);
+      return sendJson(res,{state,genesisHolder,options:demoOptions,simulation:true,withdrawalRecoverySeed,supportReadbackState,
         ...(demoLongContentAvailable(state)?{}:{longContentAvailable:false}),...(topupFlowDeposit?{topupFlowDeposit}:{}),
         ...(orderTopupFailure?{message:orderTopupFailure.message}:longContentUnavailable?{message:'LONG_CONTENT_UNAVAILABLE'}:{})},
       orderTopupFailure?.status??200);

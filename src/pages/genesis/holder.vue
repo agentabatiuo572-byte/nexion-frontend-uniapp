@@ -11,7 +11,14 @@
   <AppChassis active="me">
     <view style="padding-bottom: 32px">
       <SubPageHeader :back="showcaseOpen ? '/pages/genesis/genesis' : '/pages/me/me'" :title="holderContentVisible ? t.genesisHolder.pageTitle : ''" />
-      <StakingReadStatus v-if="!holderContentVisible" :has-snapshot="false" loading :failed="false" />
+      <StakingReadStatus
+        v-if="!holderContentVisible"
+        :has-snapshot="false"
+        :loading="!holderAccountReadUnavailable"
+        :failed="holderAccountReadFailed"
+        :message="holderAccountReadMessage"
+        @retry="genesis.syncRemote()"
+      />
 
       <view v-if="holderContentVisible" class="px-4" style="display: flex; flex-direction: column; gap: 12px">
         <!-- ══ Empty state (no seats) ══ -->
@@ -361,6 +368,14 @@ const holdingsReady = computed(() => {
 const hasNodes = computed(() => holdingsReady.value && owned.value > 0);
 const holderContentVisible = computed(() => hasNodes.value || (showcaseOpen.value
   && protectedReadReady(currentBoundAccountScope().accountKey)));
+const holderAccountReadUnavailable = computed(() => !showcaseOpen.value && genesisCfg.readStatus !== "idle"
+  && protectedReadReady(currentBoundAccountScope().accountKey)
+  && genesis.remoteAccountReadState === "unavailable");
+const holderAccountReadFailed = computed(() => holderAccountReadUnavailable.value && genesis.remoteAccountReadRetryable);
+const holderAccountReadMessage = computed(() => {
+  if (!holderAccountReadUnavailable.value) return undefined;
+  return holderAccountReadFailed.value ? t.value.holderFacts.unavailable : t.value.rewards.readDeniedShort;
+});
 const remaining = computed(() => genesis.totalSlots - genesis.soldSlots);
 const dividendsOpen = computed(() => genesis.dividendsOpen);
 
