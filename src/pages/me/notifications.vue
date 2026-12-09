@@ -1,137 +1,489 @@
 <template>
-  <AppChassis ref="chassis" active="me" fixed-nav-row>
+  <AppChassis ref="chassis" class="message-chassis" active="me" fixed-nav-row>
     <template #pageFixed="{ top, navRowGap }">
-    <view class="message-center message-page" :style="{ top: top + 'px' }">
-      <view class="message-nav" :style="navRowGap ? { marginBottom: navRowGap + 'px' } : undefined">
-        <view class="message-button message-icon-button nx-design-glass" role="button" tabindex="0" :aria-label="t.profile.back" @click="navBack('/pages/me/me')"><LiquidGlass :radius="22" tone="navigation" rendering="frosted" /><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg></view>
-        <view class="message-button message-icon-button nx-design-glass" role="button" tabindex="0" :aria-label="t.notifs.preferences" @click="navTo('/pages/me/preferences')"><LiquidGlass :radius="22" tone="navigation" rendering="frosted" /><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></view>
-      </view>
-      <view class="message-compact" :class="{ 'message-compact--visible': !headerState.title }" :aria-hidden="headerState.title"><text>{{ t.notifs.drawerTitle }} · {{ section === 'service' ? t.notifs.serviceTab : t.notifs.notificationsTab }}</text></view>
-      <view class="message-collapse nx-reminder-yield" :class="{ 'message-collapse--hidden': !headerState.title }" :style="collapseStyle('title')" :aria-hidden="!headerState.title" :inert="!headerState.title ? true : undefined" @focusin="headerFocused = true" @focusout="headerFocused = false">
-        <view class="message-heading">
-          <view class="message-heading-row">
-            <text class="message-title" :class="{ 'message-title--hidden': !headerState.title }" :aria-hidden="!headerState.title" role="heading" aria-level="1">{{ t.notifs.drawerTitle }}</text>
-            <view class="message-subtitle" role="status"><view v-if="center.unreadAvailable && center.totalUnread" class="message-status-dot" aria-hidden="true" /><text>{{ unreadLabel }}</text></view>
-            <NxButton v-if="canManageNotifications && notifs.unread > 0" class="message-mark-all" variant="text" size="small" :label="t.notifs.markAll" :busy="markingAll" :busy-label="t.wallet.processing" :disabled="clearHoldsMarkAll" :tabindex="headerState.title && !markingAll && !clearHoldsMarkAll ? 0 : -1" @click="markAll"><text>{{ actionCopy.markAllShort }}</text></NxButton>
+      <view class="message-center message-page" @click="onPageBackgroundClick">
+        <!-- Scrollable unified feed: runs underneath the status bar and nav row so the frosted bar blurs it (P-039). -->
+        <view
+          ref="scrollEl"
+          class="message-scroll"
+          @scroll="onMessageScroll"
+        >
+          <view
+            class="message-feed nx-reminder-yield"
+            :class="{ 'message-feed--page-state': showPageFailed }"
+            :style="{ paddingTop: `${top + 56 + 8 + navRowGap}px` }"
+            :aria-busy="feedBusy"
+          >
+            <!-- Whole-page cold failure: both sources failed without data, or notifications failed while service is omitted (03 §3.5.2). -->
+            <view
+              v-if="showPageFailed"
+              data-testid="message-page-error"
+              class="message-page-state"
+              role="alert"
+            >
+              <text id="message-page-result" class="message-state__text" tabindex="-1">{{ centerCopy.pageLoadFailed }}</text>
+              <view
+                class="nx-card-recovery-action nx-card-recovery-action--quiet message-reload-btn"
+                role="button"
+                :tabindex="pageReloadBusy || pageReloadCooling ? -1 : 0"
+                :aria-disabled="pageReloadBusy || pageReloadCooling"
+                :aria-busy="pageReloadBusy"
+                :aria-label="pageReloadBusy ? t.wallet.processing : t.ui.reload"
+                :aria-describedby="pageReloadCooling ? 'message-page-cooling' : undefined"
+                @click.stop="retryPage"
+                @keydown.enter.stop.prevent="retryPage"
+                @keydown.space.stop.prevent="retryPage"
+              >
+                <text class="message-state__label">{{ t.ui.reload }}</text>
+                <view v-if="pageReloadBusy" class="message-state__spinner" aria-hidden="true" />
+              </view>
+              <text v-if="pageReloadCooling" id="message-page-cooling" class="message-state__note">{{ t.ui.refreshFailed }}</text>
+            </view>
+
+            <template v-else>
+              <!-- Pinned Service card (04 §4.5): omitted cleanly when empty and advisor is disabled. -->
+              <view
+                v-if="serviceCardMode === 'skeleton'"
+                class="message-card"
+              >
+                <!-- Static first-load / single-source failure placeholder (2 rows, 03 §3.4). -->
+                <view
+                  class="message-skeleton"
+                  role="status"
+                  aria-live="polite"
+                  data-placeholder="service"
+                >
+                  <text class="nx-sr-only">{{ t.help.loadingMore }}</text>
+                  <view v-for="n in 2" :key="n" class="message-cell" aria-hidden="true">
+                    <view class="message-row message-row--skeleton">
+                      <view class="message-skeleton__avatar" />
+                      <view class="message-body">
+                        <view class="message-skeleton__line message-skeleton__line--title" />
+                        <view class="message-skeleton__line message-skeleton__line--preview" />
+                      </view>
+                      <view class="message-meta">
+                        <view class="message-skeleton__line message-skeleton__line--time" />
+                      </view>
+                    </view>
+                  </view>
+                </view>
+              </view>
+
+              <!-- Service denied without rows: single centered sentence inside its card, no reload button. -->
+              <view
+                v-else-if="serviceCardMode === 'denied'"
+                class="message-card"
+              >
+                <view
+                  data-testid="service-denied"
+                  class="message-card-state"
+                  role="alert"
+                >
+                  <text id="service-result" class="message-state__text" tabindex="-1">{{ serviceDenialText }}</text>
+                </view>
+              </view>
+
+              <!-- Active service rows (advisor + online support). -->
+              <view
+                v-else-if="serviceCardMode === 'rows'"
+                class="message-card"
+                role="list"
+                :aria-label="centerCopy.serviceCardLabel"
+              >
+                <view v-for="row in serviceRows" :key="row.key" class="message-cell" role="listitem">
+                  <ConversationSwipeRow
+                    :label="row.title"
+                    :actions="serviceSwipeActions(row)"
+                    :open="openedSwipeKey === row.key"
+                    :busy="isServiceRowBusy(row)"
+                    @swipe-start="onRowSwipeStart(row.key)"
+                    @update:open="onRowSwipeToggle(row.key, $event)"
+                    @action="onServiceSwipeAction(row, $event)"
+                  >
+                    <view
+                      class="message-row"
+                      role="button"
+                      tabindex="0"
+                      :aria-label="serviceRowAriaLabel(row)"
+                      @click.stop="openServiceRow(row)"
+                      @keydown.enter.stop.prevent="openServiceRow(row)"
+                      @keydown.space.stop.prevent="openServiceRow(row)"
+                    >
+                      <image
+                        v-if="servicePhotoUrl(row)"
+                        class="service-avatar-img"
+                        :class="{ 'service-avatar-img--light': theme.resolved === 'light' }"
+                        :src="servicePhotoUrl(row)!"
+                        mode="aspectFill"
+                        aria-hidden="true"
+                        @error="onAdvisorPhotoError(row)"
+                      />
+                      <SupportAvatar
+                        v-else-if="isAdvisorVisualRow(row)"
+                        class="service-avatar-cartoon"
+                        :size="32"
+                        :appearance="theme.resolved"
+                        aria-hidden="true"
+                      />
+                      <view v-else class="service-avatar-icon nx-home-arrow" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M3 14v-2a9 9 0 0 1 18 0v2" />
+                          <path d="M21 16a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2zM3 16a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z" />
+                        </svg>
+                      </view>
+
+                      <view class="message-body">
+                        <view class="message-top">
+                          <view class="message-heading">
+                            <text class="message-title">{{ row.title }}</text>
+                          </view>
+                        </view>
+                        <text v-if="serviceRowSummary(row)" class="message-preview">{{ serviceRowSummary(row) }}</text>
+                      </view>
+
+                      <view v-if="rowTime(row.ts) || row.unread === null || row.unread > 0" class="message-meta">
+                        <text v-if="rowTime(row.ts)" class="message-time">{{ rowTime(row.ts) }}</text>
+                        <text v-if="row.unread === null" class="service-unread-unknown">—</text>
+                        <view v-else-if="row.unread > 0" class="service-unread">
+                          <text>{{ formatUnreadBadge(row.unread) }}</text>
+                        </view>
+                      </view>
+                    </view>
+                  </ConversationSwipeRow>
+                </view>
+              </view>
+
+              <!-- Notification section (04 §4.5): flat reverse-chronological card, or skeleton / denied / empty / more-to-check. -->
+              <view
+                v-if="noticeSectionMode === 'skeleton'"
+                class="message-card"
+              >
+                <view
+                  class="message-skeleton"
+                  role="status"
+                  aria-live="polite"
+                  data-placeholder="notifications"
+                >
+                  <text class="nx-sr-only">{{ t.help.loadingMore }}</text>
+                  <view v-for="n in 5" :key="n" class="message-cell" aria-hidden="true">
+                    <view class="message-row message-row--skeleton">
+                      <view class="message-skeleton__tile" />
+                      <view class="message-body">
+                        <view class="message-skeleton__line message-skeleton__line--title" />
+                        <view class="message-skeleton__line message-skeleton__line--preview" />
+                      </view>
+                      <view class="message-meta">
+                        <view class="message-skeleton__line message-skeleton__line--time" />
+                      </view>
+                    </view>
+                  </view>
+                </view>
+              </view>
+
+              <view
+                v-else-if="noticeSectionMode === 'denied'"
+                data-testid="notification-error"
+                class="message-card"
+              >
+                <view class="message-card-state" role="alert">
+                  <text id="notification-result" class="message-state__text" tabindex="-1">{{ notifsDenialText }}</text>
+                  <NxButton
+                    variant="link"
+                    size="small"
+                    icon="chevron-right"
+                    :label="t.help.contactSupport"
+                    @click="navTo('/pages/me/support')"
+                  />
+                </view>
+              </view>
+
+              <view
+                v-else-if="noticeSectionMode === 'more-to-check'"
+                class="message-card"
+              >
+                <view class="message-card-state" role="status">
+                  <text class="message-state__text">{{ t.notifs.moreToCheck }}</text>
+                </view>
+              </view>
+
+              <EmptyState
+                v-else-if="noticeSectionMode === 'empty'"
+                class="message-empty"
+                kind="empty-list"
+                :title="t.notifs.emptyAllTitle"
+                :desc="t.notifs.emptyBody"
+              />
+
+              <view
+                v-else-if="noticeSectionMode === 'rows'"
+                class="message-card"
+                role="list"
+                :aria-label="t.notifs.notificationsTab"
+              >
+                <view
+                  v-for="row in notificationRows"
+                  :key="row.key"
+                  class="message-cell"
+                  :class="{ 'message-cell--expanded': expandedId === row.notification.id }"
+                  role="listitem"
+                >
+                  <ConversationSwipeRow
+                    :label="noticeAriaLabel(row.notification)"
+                    :actions="noticeSwipeActions(row)"
+                    :open="openedSwipeKey === row.key"
+                    :busy="deletingNoticeId === row.notification.id"
+                    @swipe-start="onRowSwipeStart(row.key)"
+                    @update:open="onRowSwipeToggle(row.key, $event)"
+                    @action="onNoticeSwipeAction(row, $event)"
+                  >
+                    <view class="notification-shell">
+                      <view
+                        class="message-row notification-row"
+                        role="button"
+                        tabindex="0"
+                        :aria-label="noticeAriaLabel(row.notification)"
+                        :aria-haspopup="row.notification.earning ? 'dialog' : undefined"
+                        :aria-expanded="row.notification.earning || directNotice(row.notification) ? undefined : expandedId === row.notification.id"
+                        @click.stop="toggle(row.notification)"
+                        @keydown.enter.stop.prevent="toggle(row.notification)"
+                        @keydown.space.stop.prevent="toggle(row.notification)"
+                      >
+                        <NxIconTile class="notification-tile" :tone="CATEGORY_TONES[notificationCategory(row.notification)]" size="s">
+                          <view class="notification-glyph" v-html="kindIcon(row.notification)" />
+                        </NxIconTile>
+
+                        <!-- Earnings credited (04 §4.5): Montserrat amounts on line 1, summary on line 2. -->
+                        <view v-if="row.notification.earning" class="message-body">
+                          <view class="notification-amounts">
+                            <template v-for="(amount, ai) in earningAmounts(row.notification.earning)" :key="amount.unit">
+                              <view v-if="ai > 0" class="notification-amount__sep" aria-hidden="true" />
+                              <text class="notification-amount">{{ amount.sign }}{{ amountsHidden ? '••••' : amount.value }}&nbsp;<text class="notification-amount__unit">{{ amount.unit }}</text></text>
+                            </template>
+                          </view>
+                          <text class="message-preview notification-earning-summary">
+                            <template v-for="(part, pi) in earningSummary(row.notification.earning)" :key="pi">
+                              <text v-if="pi">&nbsp;· </text>
+                              <text :class="{ 'notification-earning-device': part.device }">{{ part.text }}</text>
+                            </template>
+                          </text>
+                        </view>
+
+                        <!-- Standard notification row -->
+                        <view v-else class="message-body">
+                          <view class="message-top">
+                            <view class="message-heading">
+                              <text class="message-title">{{ keepUnits(platformDisplayText(row.notification.title)) }}</text>
+                              <text v-if="row.notification.priority === 'critical' || row.notification.priority === 'high'" class="notification-important">{{ t.notifs.important }}</text>
+                            </view>
+                          </view>
+                          <text v-if="row.notification.body && expandedId !== row.notification.id" class="message-preview">{{ keepUnits(platformDisplayText(row.notification.body)) }}</text>
+                        </view>
+
+                        <view class="message-meta">
+                          <text class="message-time">{{ rowTime(row.notification.ts) }}</text>
+                          <view v-if="row.unread === 1" class="message-status-dot" aria-hidden="true" />
+                        </view>
+                      </view>
+
+                      <!-- Expanded notification body + footer action -->
+                      <view v-if="!row.notification.earning && expandedId === row.notification.id" class="notification-detail">
+                        <text v-if="row.notification.body" class="notification-body">{{ keepUnits(platformDisplayText(row.notification.body)) }}</text>
+                        <view v-if="hasNoticeAction(row.notification)" class="nx-card-footer notification-footer">
+                          <view
+                            class="nx-card-action"
+                            role="button"
+                            tabindex="0"
+                            :aria-label="platformDisplayText(row.notification.ctaLabel || t.me.open)"
+                            @click.stop="onTap(row.notification)"
+                            @keydown.enter.stop.prevent="onTap(row.notification)"
+                            @keydown.space.stop.prevent="onTap(row.notification)"
+                          >
+                            <text>{{ platformDisplayText(row.notification.ctaLabel || t.me.open) }}</text>
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                              <path d="M4 12h16m-6-6 6 6-6 6" />
+                            </svg>
+                          </view>
+                        </view>
+                      </view>
+                    </view>
+                  </ConversationSwipeRow>
+                </view>
+              </view>
+
+              <!-- Load more button below notification card when cursor exists and notifications are not failed/denied. -->
+              <view v-if="showLoadMore" class="message-more">
+                <NxButton
+                  variant="text"
+                  size="small"
+                  :label="t.notifs.loadMore"
+                  :busy="notifs.loadingMore"
+                  :busy-label="t.help.loadingMore"
+                  :disabled="notifs.loading"
+                  @click="loadMoreNotifications"
+                />
+              </view>
+            </template>
+          </view>
+        </view>
+
+        <!-- Unified frosted backdrop behind status bar + nav row once scrolled (04 §4.5). -->
+        <view
+          class="message-nav-frost"
+          :class="{ 'message-nav-frost--visible': scrolled }"
+          :style="{ height: `${top + 56}px` }"
+          aria-hidden="true"
+        />
+
+        <!-- Top navigation row: Back · centered Title · Clear unread (broom) + Settings (gear). -->
+        <view class="message-nav" :style="{ top: `${top}px` }">
+          <view class="message-nav__side">
+            <view
+              class="message-nav-btn nx-design-glass"
+              role="button"
+              tabindex="0"
+              :aria-label="t.profile.back"
+              @click.stop="navBack('/pages/me/me')"
+              @keydown.enter.stop.prevent="navBack('/pages/me/me')"
+              @keydown.space.stop.prevent="navBack('/pages/me/me')"
+            >
+              <LiquidGlass :radius="22" tone="navigation" rendering="frosted" />
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m15 6-6 6 6 6" />
+              </svg>
+            </view>
+          </view>
+
+          <view class="message-nav__title" role="heading" aria-level="1">
+            <text>{{ t.notifs.drawerTitle }}</text>
+          </view>
+
+          <view class="message-nav__side message-nav__side--end">
+            <view
+              class="message-nav-btn nx-design-glass"
+              role="button"
+              :tabindex="clearUnreadDisabled || clearUnreadBusy ? -1 : 0"
+              :aria-label="clearUnreadBusy ? t.wallet.processing : centerCopy.clearUnread"
+              :aria-disabled="clearUnreadDisabled"
+              :aria-busy="clearUnreadBusy"
+              @click.stop="onClearUnreadClick"
+              @keydown.enter.stop.prevent="onClearUnreadClick"
+              @keydown.space.stop.prevent="onClearUnreadClick"
+            >
+              <LiquidGlass :radius="22" tone="navigation" rendering="frosted" />
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m16 22-1-4" />
+                <path d="M19 13.99a1 1 0 0 0 1-1V12a2 2 0 0 0-2-2h-3a1 1 0 0 1-1-1V4a2 2 0 0 0-4 0v5a1 1 0 0 1-1 1H6a2 2 0 0 0-2 2v.99a1 1 0 0 0 1 1" />
+                <path d="M5 14h14l1.973 6.767A1 1 0 0 1 20 22H4a1 1 0 0 1-.973-1.233z" />
+                <path d="m8 22 1-4" />
+              </svg>
+              <view v-if="clearUnreadBusy" class="message-nav__spinner" aria-hidden="true" />
+            </view>
+
+            <view
+              class="message-nav-btn nx-design-glass"
+              role="button"
+              tabindex="0"
+              :aria-label="t.notifs.preferences"
+              @click.stop="openPreferences"
+              @keydown.enter.stop.prevent="openPreferences"
+              @keydown.space.stop.prevent="openPreferences"
+            >
+              <LiquidGlass :radius="22" tone="navigation" rendering="frosted" />
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+              </svg>
+            </view>
           </view>
         </view>
       </view>
-      <view class="message-collapse message-primary-wrap nx-reminder-yield" :class="{ 'message-collapse--hidden': !headerState.primary }" :style="collapseStyle('primary')" :aria-hidden="!headerState.primary" :inert="!headerState.primary ? true : undefined" @focusin="headerFocused = true" @focusout="headerFocused = false">
-        <view class="message-primary-inner"><GlassSegments v-model="section" :options="accessibleSectionOptions" :label="t.notifs.drawerTitle" surface="glass" selection="flat" class="message-primary">
-          <template #option="{ option }"><text class="message-option-label">{{ option.label }}</text><view v-if="option.hasUnread" class="message-status-dot" aria-hidden="true" /></template>
-        </GlassSegments></view>
-      </view>
-      <GlassSegments v-if="section !== 'service'" :label="t.notifs.filterGroupLabel" semantics="radio" v-model="filter" :options="filterOptions" layout="scroll" class="message-filters nx-reminder-yield">
-        <template #option="{ option }"><text class="message-option-label">{{ option.label }}</text><view v-if="option.hasUnread && option.value !== 'all'" class="message-category-dot" aria-hidden="true" /></template>
-      </GlassSegments>
-      <scroll-view :key="section" scroll-y class="message-scroll nx-reminder-yield" :scroll-top="listScrollTop" :class="{ 'message-scroll--notifications': section === 'notifications' }" :show-scrollbar="false" @scroll="onMessageScroll" @wheel="onScrollInput" @touchmove="onScrollInput" @keydown.up="onScrollInput" @keydown.down="onScrollInput" @keydown.home="onScrollInput" @keydown.end="onScrollInput" @keydown.page-up="onScrollInput" @keydown.page-down="onScrollInput">
-      <ServiceMessageList v-if="section === 'service'" :retry="refreshHealthyService" />
-      <view v-else class="notification-feed" :class="{ 'notification-feed--failed': notifs.readFailedWithoutData, 'notification-feed--clear-bar': showClearRead }" :aria-busy="notifs.loading">
-        <!-- A read this category already confirmed stays on screen while it is read again (03 §3.4); only a category never read
-             successfully shows the first-load placeholder. -->
-        <view v-if="!notifsFirstReadDue && !notifs.readFailedWithoutData && notifs.nextCursor && filtered.length === 0" role="status" class="message-state"><text>{{ t.notifs.moreToCheck }}</text></view>
-        <EmptyState v-if="!notifsFirstReadDue && !notifs.readFailedWithoutData && !notifs.nextCursor && filtered.length === 0" kind="empty-list" :title="emptyTitle" :desc="filter === 'all' ? t.notifs.emptyBody : undefined" />
-        <view v-for="(n, index) in filtered" :key="n.id" class="notification-item" :class="{ 'notification-item--read': !!n.readAt, 'notification-item--last': index === filtered.length - 1, 'notification-item--expanded': expandedId === n.id, 'notification-item--group-first': index === 0 || dateHeading(n.ts) !== dateHeading(filtered[index - 1].ts), 'notification-item--group-last': index === filtered.length - 1 || dateHeading(n.ts) !== dateHeading(filtered[index + 1].ts) }">
-          <text v-if="index === 0 || dateHeading(n.ts) !== dateHeading(filtered[index - 1].ts)" class="notification-date" role="heading" aria-level="2">{{ dateHeading(n.ts) }}</text>
-          <!-- Title row, expanded body and action are one card: the group's corners, divider and light shadow sit on it. -->
-          <view class="notification-card">
-          <view class="notification-row" role="button" tabindex="0" :aria-label="n.earning ? earningRowLabel(n.earning) : platformDisplayText(n.title)" :aria-haspopup="n.earning ? 'dialog' : undefined" :aria-expanded="n.earning || directNotice(n) ? undefined : expandedId === n.id" @click="toggle(n)" @touchstart="onTouchStart(n, $event)" @touchend="onTouchEnd(n, $event)">
-            <NxIconTile class="notification-tile" :tone="CATEGORY_TONES[notificationCategory(n)]" size="s"><view class="notification-glyph" v-html="kindIcon(n)" /></NxIconTile>
-            <!-- Earnings credited (04.5): the amount takes the title slot; 收益到账 · device · job is the summary. -->
-            <view v-if="n.earning" class="notification-content"><view class="notification-amounts"><text v-for="(amount, ai) in earningAmounts(n.earning)" :key="amount.unit" class="notification-amount">{{ amount.sign }}{{ amountsHidden ? '••••' : amount.value }}&nbsp;<text class="notification-amount__unit">{{ amount.unit }}</text><text v-if="ai === 0 && earningAmounts(n.earning).length > 1" class="notification-amount__sep">&nbsp;·</text></text></view><text class="notification-preview notification-earning-summary"><template v-for="(part, pi) in earningSummary(n.earning)" :key="pi"><text v-if="pi">&nbsp;· </text><text :class="{ 'notification-earning-device': part.device }">{{ part.text }}</text></template></text></view>
-            <view v-else class="notification-content"><view class="notification-top"><view class="notification-heading"><text class="notification-title">{{ keepUnits(platformDisplayText(n.title)) }}</text><text v-if="n.priority === 'critical' || n.priority === 'high'" class="notification-important">{{ t.notifs.important }}</text></view></view><text v-if="n.body && expandedId !== n.id" class="notification-preview">{{ keepUnits(platformDisplayText(n.body)) }}</text></view>
-<view class="notification-meta"><text class="notification-time">{{ timeAgo(n.ts) }}</text><view v-if="!n.readAt && notifs.unreadAvailable" class="message-status-dot" aria-hidden="true" /></view>
-          </view>
-          <view v-if="expandedId === n.id" class="notification-detail"><text v-if="n.body" class="notification-body">{{ keepUnits(platformDisplayText(n.body)) }}</text><view v-if="hasNoticeAction(n)" class="nx-card-footer notification-footer"><view class="nx-card-action" role="button" tabindex="0" :aria-label="platformDisplayText(n.ctaLabel || t.me.open)" @click.stop="onTap(n)"><text>{{ platformDisplayText(n.ctaLabel || t.me.open) }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view></view></view>
-          </view>
-        </view>
-        <view v-if="notifs.readFailedWithoutData" data-testid="notification-error" class="message-state" role="alert"><text id="notification-result" tabindex="-1">{{ notifsErrorText }}</text><NxButton v-if="notifs.readDenial" variant="link" size="small" icon="chevron-right" :label="t.help.contactSupport" @click="navTo('/pages/me/support')" /><view class="nx-card-recovery-action nx-card-recovery-action--quiet" role="button" :tabindex="notifs.loading || notifsCooling ? -1 : 0" :aria-disabled="notifs.loading || notifsCooling" :aria-busy="notifs.loading" :aria-label="t.ui.reload" :aria-describedby="notifsCooling ? (notifs.readDenial ? 'notification-result' : 'notification-cooling') : undefined" @click="retryNotifications" @keydown.enter.prevent="retryNotifications" @keydown.space.prevent="retryNotifications"><text class="message-state__label">{{ t.ui.reload }}</text><view v-if="notifs.loading" class="message-state__spinner" aria-hidden="true" /></view><!-- Inside a 429 window 重新加载 is dimmed with the reason under it; a refusal keeps its result alone (PLAN R4′, R5). --><text v-if="notifsCooling && !notifs.readDenial" id="notification-cooling" class="message-state__note">{{ t.ui.refreshFailed }}</text></view>
-        <!-- First read with nothing to show yet (03 §3.4): a still date line and one card group of rows at a loaded row's size,
-             on the loaded feed's own classes, so the feed does not jump when it lands; no shimmer. Screen readers still hear 加载中. -->
-        <view v-if="notifsFirstReadDue && !filtered.length && !notifs.readFailedWithoutData" class="notification-skeleton" role="status" aria-live="polite" data-placeholder="notifications"><text class="nx-sr-only">{{ t.help.loadingMore }}</text>
-          <view v-for="n in 5" :key="n" class="notification-item" :class="{ 'notification-item--group-first': n === 1, 'notification-item--group-last': n === 5 }" aria-hidden="true">
-            <view v-if="n === 1" class="notification-date notification-skeleton__line notification-skeleton__line--date" />
-            <view class="notification-card"><view class="notification-row"><view class="notification-skeleton__tile" /><view class="notification-content"><view class="notification-skeleton__line notification-skeleton__line--title" /><view class="notification-skeleton__line notification-skeleton__line--preview" /></view><view class="notification-meta"><view class="notification-skeleton__line notification-skeleton__line--time" /></view></view></view>
-          </view>
-        </view>
-        <view v-if="notifs.nextCursor" class="message-more"><NxButton variant="text" size="small" :label="t.notifs.loadMore" :busy="notifs.loadingMore" :busy-label="t.help.loadingMore" :disabled="notifs.loading" @click="loadMoreNotifications()" /></view>
-      </view>
-      <!-- Only the service list keeps the list-end compensation; notifications read the collapse clamp in onMessageScroll. -->
-      <view v-if="section === 'service'" class="message-scroll-compensation" :style="{ height: headerCompensation + 'px' }" aria-hidden="true" />
-      </scroll-view>
-      <!-- 清空已读 (04 §4.5): one centred low-emphasis text row fixed at the page bottom, outside the scroll area (03 §3.1 reverse
-           action, page-bottom row). Its 44px target ends on --nx-tray-bottom; a 12px still fade sits over the scroll area's edge. -->
-      <view v-if="showClearRead" class="notification-clear">
-        <NxButton class="nx-reverse-action" variant="text" size="small" :label="actionCopy.clearRead" :busy="clearBusy" :busy-label="t.wallet.processing" :disabled="markingAll || clearRowWaiting" @click="confirmClearRead" />
-      </view>
-    </view>
-    <ReceiptModal :receipt="earningDetail?.receipt ?? null" :state="earningDetail ? earningDetail.state : 'ready'" :title="earningCopy.detailTitle" :credited-amount="earningDetail?.earning" :view-all-label="earningCopy.viewAll" @view-all="viewAllEarnings" @close="earningDetail = null" />
+
+      <ReceiptModal
+        :receipt="earningDetail?.receipt ?? null"
+        :state="earningDetail ? earningDetail.state : 'ready'"
+        :title="earningCopy.detailTitle"
+        :credited-amount="earningDetail?.earning"
+        :view-all-label="earningCopy.viewAll"
+        @view-all="viewAllEarnings"
+        @close="earningDetail = null"
+      />
     </template>
   </AppChassis>
 </template>
 
 <script setup lang="ts">
-import { registerActivePageRefresh } from "@/lib/active-page-refresh";
-import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { displayTimestamp, formatDisplayDate } from "@/lib/display-date";
-import { platformDisplayText } from "@/lib/brand-copy";
-import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
-import { useNow } from "@/composables/use-now";
-import { onShow, onHide, onLoad, onResize } from "@dcloudio/uni-app";
+import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { onHide, onLoad, onResize, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
-import NxButton from "@/components/ui/nx-button.vue";
 import EmptyState from "@/components/empty-state.vue";
-import NxIconTile from "@/components/ui/nx-icon-tile.vue";
-import ReceiptModal from "@/components/me/receipt-modal.vue";
-import { earningCreditCopy } from "@/i18n/earning-credit";
-import { creditedAmounts } from "@/lib/amount-display";
-import { workloadLabel } from "@/lib/workload-label";
-import { useDataVisibility } from "@/store/data-visibility";
-import type { NotificationEarning } from "@/api/notification-api";
-import type { CanonicalComputeReceipt } from "@/api/task-assignment-api";
-import { ApiError } from "@/api/errors";
 import LiquidGlass from "@/components/liquid-glass.vue";
-import ServiceMessageList from "@/components/support/service-message-list.vue";
-import { useConversations } from "@/store/conversations";
-import { useMessageDrawer, type MessageSection } from "@/store/message-drawer";
+import ReceiptModal from "@/components/me/receipt-modal.vue";
+import ConversationSwipeRow, { type SwipeAction } from "@/components/support/conversation-swipe-row.vue";
+import SupportAvatar from "@/components/support/support-avatar.vue";
+import NxButton from "@/components/ui/nx-button.vue";
+import NxIconTile from "@/components/ui/nx-icon-tile.vue";
+import { ApiError } from "@/api/errors";
+import type { NotificationEarning } from "@/api/notification-api";
+import { apiClient, remoteApiEnabled, supportApi, taskAssignmentApi } from "@/api/runtime";
+import type { CanonicalComputeReceipt } from "@/api/task-assignment-api";
+import { useAutoRecovery } from "@/composables/use-auto-recovery";
+import { useConversationDelete } from "@/composables/use-conversation-delete";
+import { useHeaderSystemBack } from "@/composables/use-dialog-a11y";
+import { useMessageCenterRows, type MessageCenterRow } from "@/composables/use-message-center-rows";
+import { useNow } from "@/composables/use-now";
+import { uiLocale } from "@/i18n";
+import { earningCreditCopy } from "@/i18n/earning-credit";
+import { fmt } from "@/i18n/format";
+import { messageCenterCopy } from "@/i18n/message-center";
+import { useT } from "@/i18n/use-t";
+import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { creditedAmounts } from "@/lib/amount-display";
+import { platformDisplayText } from "@/lib/brand-copy";
+import { formatMessageListTime } from "@/lib/display-date";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
 import { notificationCategory, type NotificationCategory } from "@/lib/notification-category";
-import { useT } from "@/i18n/use-t";
-import { useLocaleStore } from "@/store/locale";
-import { fmt } from "@/i18n/format";
-import { EARNING_NOTIFICATION_REMOVED, NOTIFICATION_CLEAR_REJECTED, NOTIFICATION_CLEAR_UNKNOWN, useNotifications, type Notification } from "@/store/notifications";
-import { genesisShowcaseRouteUnavailable, navTo, navBack, takeNavigationQuery } from "@/lib/route";
-import { useGenesisConfig } from "@/store/genesis-config";
-import { useHeaderSystemBack } from "@/composables/use-dialog-a11y";
-import { apiClient, remoteApiEnabled, taskAssignmentApi } from "@/api/runtime";
-import { isLeftConversionSwipe, type SwipePoint } from "@/lib/notification-swipe";
-import { useApp } from "@/store/app";
-import { remoteAccountScope } from "@/lib/remote-account-epoch";
 import { isDirectNotificationSummary } from "@/lib/notification-summary";
-import { notificationActionsCopy } from "@/i18n/notification-actions";
+import { remoteAccountScope } from "@/lib/remote-account-epoch";
+import { genesisShowcaseRouteUnavailable, navBack, navTo, takeNavigationQuery } from "@/lib/route";
+import { formatUnreadBadge } from "@/lib/unread-badge";
+import { workloadLabel } from "@/lib/workload-label";
+import { useApp } from "@/store/app";
+import { useConversations } from "@/store/conversations";
+import { useDataVisibility } from "@/store/data-visibility";
+import { useGenesisConfig } from "@/store/genesis-config";
+import { useLocaleStore } from "@/store/locale";
+import { useMessageDrawer } from "@/store/message-drawer";
+import { EARNING_NOTIFICATION_REMOVED, useNotifications, type Notification } from "@/store/notifications";
+import { useTheme } from "@/store/theme";
 import { confirm, toast, useUI } from "@/store/ui";
-import { uiLocale } from "@/i18n";
+
+type ServiceRow = Extract<MessageCenterRow, { kind: "advisor" | "support" }>;
+type NoticeRow = Extract<MessageCenterRow, { kind: "notification" }>;
 
 const t = useT();
 const locale = useLocaleStore();
-const notifs = useNotifications();
-const genesisCfg = useGenesisConfig();
+const theme = useTheme();
 const app = useApp();
 const ui = useUI();
-const actionCopy = computed(() => notificationActionsCopy[uiLocale(locale.code)]);
-const earningCopy = computed(() => earningCreditCopy[uiLocale(locale.code)]);
+const notifs = useNotifications();
+const conversations = useConversations();
+const center = useMessageDrawer();
+const genesisCfg = useGenesisConfig();
 const dataVisibility = useDataVisibility();
+const serviceDelete = useConversationDelete();
+const allRows = useMessageCenterRows();
+const nowClock = useNow();
+
+const centerCopy = computed(() => messageCenterCopy[uiLocale(locale.code)]);
+const earningCopy = computed(() => earningCreditCopy[uiLocale(locale.code)]);
 // Hidden amounts mask only the digits on these rows; units stay (03.10). The detail sheet is not masked.
 const amountsHidden = computed(() => dataVisibility.hidden);
-// clearingRead spans the confirm and the request (mutual exclusion with 全部已读); clearRequesting is the request alone,
-// which starts the spinner: an open confirm only locks the row (guarded in confirmClearRead). The store's clearSettling
-// carries the spinner on to the end of the first list read after the clear.
-const clearingRead = ref(false);
-const clearRequesting = ref(false);
+
 const confirmOwner = `notification-center:${Date.now()}-${Math.random().toString(36).slice(2)}`;
 let pageGeneration = 0;
 const pageVisible = ref(false);
 let disposed = false;
+
 function captureIntent() {
   return { generation: pageGeneration, account: remoteAccountScope.snapshot() };
 }
@@ -139,77 +491,128 @@ function isCurrentIntent(intent: ReturnType<typeof captureIntent>) {
   return !disposed && pageVisible.value && intent.generation === pageGeneration
     && remoteAccountScope.isCurrent(intent.account);
 }
-// store 保留机器码(SESSION_EXPIRED / NOTIFICATION_UNAVAILABLE / 服务端 envelope 原文…),
-// 视图侧统一映射成用户文案 —— 裸插值会把工程码上屏,违反「页面文案禁止错误码」。
-// 写法与 risk-disclosure.vue:108 同源。
-// This category was never read successfully and has no failure: its first read is running or waits for the session to be
-// restored (BUG-838), so the feed holds the first-load placeholder; it shows no empty state it has not confirmed (03 §3.4).
-const notifsFirstReadDue = computed(() => remoteApiEnabled ? !notifs.hasRemoteSnapshot && !notifs.readError : notifs.loading);
-const notifsErrorText = computed(() => {
-  if (notifs.readDenial === "unknown") return t.value.rewards.readDeniedShort;
-  if (notifs.readDenial) return t.value.geoPolicyShort[notifs.readDenial];
-  return notifs.readFailedWithoutData ? t.value.notifs.loadFailed : "";
-});
-// 清空已读 has its own two results, each toasted once here (IMPLEMENTATION-NOTES 提示从哪里弹); other command failures keep
-// the shared sentence, and a failed read after a clear goes to read recovery without a toast.
-watch(() => notifs.commandError, error => {
-  if (!error || !pageVisible.value) return;
-  if (error === EARNING_NOTIFICATION_REMOVED) toast.info(earningCopy.value.removed);
-  else if (error === NOTIFICATION_CLEAR_REJECTED) toast.error(actionCopy.value.clearRejected);
-  else if (error === NOTIFICATION_CLEAR_UNKNOWN) toast.warn(actionCopy.value.clearUnknown);
-  else toast.error(t.value.notifs.updateFailed);
-}, { flush: "sync" });
 
-async function loadMoreNotifications() {
-  const intent = captureIntent();
-  if (!isCurrentIntent(intent)) return;
-  if (await notifs.loadMoreRemote() === false && isCurrentIntent(intent)) toast.error(t.value.notifs.loadFailed);
+// Always show all notifications (category filters are removed per 04 §4.5).
+function ensureAllNotificationsCategory() {
+  if (notifs.category !== "all") void notifs.selectCategory("all");
 }
 
-const center = useMessageDrawer();
-const conversations = useConversations();
-type Filter = "all" | NotificationCategory;
-const filter = ref<Filter>("all");
-let sectionLoaded = false;
-let sectionAccountWasBound = app.accountKey !== "default";
-const initialSectionAccountEpoch = app.accountBindingEpoch;
-let sectionEntryAllowed = true;
-let initialSection: MessageSection | null = sectionAccountWasBound ? null : center.section;
-let initialFilter: Filter = "all";
-const section = computed({ get: () => center.section, set: (value: MessageSection) => {
-  center.section = value;
-  if (!sectionAccountWasBound && sectionEntryAllowed) initialSection = value;
-  preserveSectionInH5();
-} });
-const notificationRecovery = useAutoRecovery({
-  failed: () => remoteApiEnabled && notifs.readRetryable,
-  retry: () => notifs.loading ? Promise.resolve() : notifs.refreshRemote(),
-  retryNotBefore: () => notifs.retryNotBefore(),
-  // The fixed message feed has its own scroller outside the chassis pull surface.
-  repeatMs: 30_000,
+onLoad(() => {
+  // Consume any legacy pending query (section / filter) so it does not linger.
+  takeNavigationQuery("/pages/me/notifications");
+  ensureAllNotificationsCategory();
 });
-const notifsClock = useNow();
-const notifsCooling = computed(() => { void notifsClock.value; return Date.now() < notifs.retryNotBefore(); });
-// A refusal that empties the feed turns it into its result (R4): focus that sat on a removed row or on the page root moves
-// to that result instead of being lost (03 §3.5), as on the conversation center; focus on a control still there stays.
-watch(() => notifs.readDenial, (denial, was) => {
-  if (!denial || was || typeof document === "undefined") return;
-  const focused = document.activeElement;
-  if (focused !== document.body && !(focused instanceof HTMLElement && focused.closest(".notification-feed"))) return;
-  let tries = 0;
-  const land = () => {
-    const active = document.activeElement;
-    if (active && active !== document.body && active !== focused) return;
-    if (focused !== document.body && focused?.isConnected && active === focused) { if (++tries < 20) setTimeout(land, 50); return; }
-    document.getElementById("notification-result")?.focus({ preventScroll: true });
-  };
-  void nextTick(land);
-}, { flush: "sync" });
+
+// ── Split unified rows into pinned service card and notification card ──
+const serviceRows = computed<ServiceRow[]>(() =>
+  allRows.value.filter((row): row is ServiceRow => row.kind !== "notification"),
+);
+const notificationRows = computed<NoticeRow[]>(() =>
+  allRows.value.filter((row): row is NoticeRow => row.kind === "notification"),
+);
+const threadById = computed(() => {
+  const map = new Map<string, (typeof conversations.humanThreads)[number]>();
+  for (const thread of conversations.humanThreads) map.set(thread.id, thread);
+  return map;
+});
+
+// ── Source readiness / failure / denial state machine ──
+const serviceLoading = computed(() => conversations.loading || conversations.categoryLoading);
+const serviceDenied = computed(() => !!(conversations.inboxDenial || conversations.categoryDenial));
+const serviceDenialText = computed(() => {
+  const denial = conversations.inboxDenial || conversations.categoryDenial;
+  if (denial === "unknown") return t.value.rewards.readDeniedShort;
+  return denial ? t.value.geoPolicyShort[denial] : "";
+});
+const serviceReadError = computed(() => !!(conversations.error || conversations.categoryAvailabilityStatus === "failed"));
+const serviceFirstReadDue = computed(() =>
+  remoteApiEnabled ? (!conversations.inboxRead && serviceRows.value.length === 0) : (serviceLoading.value && serviceRows.value.length === 0),
+);
+// View hold: keep cold-failure status stable during retries so the page does not flash between failure and skeleton.
+const serviceFailedHeld = ref(false);
+watch([serviceReadError, serviceLoading, () => serviceRows.value.length, () => conversations.inboxRead, serviceDenied],
+  ([failed, loading, count, read, denied]) => {
+    if (count > 0 || read || denied) serviceFailedHeld.value = false;
+    else if (failed) serviceFailedHeld.value = true;
+    else if (!loading) serviceFailedHeld.value = false;
+  }, { immediate: true });
+
+const notifsDenied = computed(() => !!notifs.readDenial);
+const notifsDenialText = computed(() => {
+  if (notifs.readDenial === "unknown") return t.value.rewards.readDeniedShort;
+  return notifs.readDenial ? t.value.geoPolicyShort[notifs.readDenial] : "";
+});
+const notifsFirstReadDue = computed(() =>
+  remoteApiEnabled ? (!notifs.hasRemoteSnapshot && !notifs.readError) : (notifs.loading && notificationRows.value.length === 0),
+);
+const notifsFailedHeld = ref(false);
+watch([() => notifs.readFailedWithoutData, () => notifs.loading, () => notificationRows.value.length, () => notifs.hasRemoteSnapshot, notifsDenied],
+  ([failed, loading, count, snap, denied]) => {
+    if (count > 0 || snap || denied) notifsFailedHeld.value = false;
+    else if (failed) notifsFailedHeld.value = true;
+    else if (!loading) notifsFailedHeld.value = false;
+  }, { immediate: true });
+
+const serviceCardMode = computed<"omitted" | "skeleton" | "denied" | "rows">(() => {
+  if (serviceRows.value.length > 0) return "rows";
+  if (serviceDenied.value) return "denied";
+  if (serviceFailedHeld.value || serviceFirstReadDue.value || conversations.advisorLoading) return "skeleton";
+  return "omitted";
+});
+
+const noticeSectionMode = computed<"skeleton" | "denied" | "rows" | "more-to-check" | "empty">(() => {
+  if (notificationRows.value.length > 0) return "rows";
+  if (notifsDenied.value) return "denied";
+  if (notifsFailedHeld.value || notifsFirstReadDue.value) return "skeleton";
+  if (notifs.nextCursor) return "more-to-check";
+  return "empty";
+});
+
+// Whole-page cold failure: both failed without data, or notifications failed while service is cleanly omitted.
+const showPageFailed = computed(() =>
+  notifsFailedHeld.value && !notifsDenied.value && notificationRows.value.length === 0
+  && (serviceFailedHeld.value || serviceCardMode.value === "omitted"),
+);
+const showLoadMore = computed(() =>
+  !showPageFailed.value && !!notifs.nextCursor && !notifsDenied.value && !notifsFailedHeld.value && !notifsFirstReadDue.value,
+);
+const feedBusy = computed(() => notifs.loading || serviceLoading.value);
+
+// 429 cooldown for whole-page reload (only failed sources gate reload).
+const notifsCooling = computed(() => { void nowClock.value; return Date.now() < notifs.retryNotBefore(); });
+const serviceCooling = computed(() => {
+  void nowClock.value;
+  const deadlines = [
+    conversations.error && !conversations.inboxRead ? conversations.inboxRetryNotBefore() : Infinity,
+    conversations.categoryAvailabilityStatus === "failed" ? conversations.categoryRetryNotBefore() : Infinity,
+  ];
+  return Math.min(...deadlines) > Date.now();
+});
+const pageReloadBusy = computed(() => notifs.loading || (serviceFailedHeld.value && serviceLoading.value));
+const pageReloadCooling = computed(() => {
+  if (!showPageFailed.value) return false;
+  if (serviceFailedHeld.value) return notifsCooling.value && serviceCooling.value;
+  return notifsCooling.value;
+});
+
 function retryNotifications() {
   if (notifs.loading || Date.now() < notifs.retryNotBefore()) return;
   if (notifs.readRetryable) return notificationRecovery.retry();
   return notifs.refreshRemote(undefined, undefined, true);
 }
+function retryPage() {
+  if (pageReloadBusy.value || pageReloadCooling.value) return;
+  if (notifsFailedHeld.value && !notifsCooling.value) void retryNotifications();
+  if (serviceFailedHeld.value && !serviceCooling.value) void refreshHealthyService();
+}
+
+// ── Auto-recovery for both sources ──
+const notificationRecovery = useAutoRecovery({
+  failed: () => remoteApiEnabled && notifs.readRetryable,
+  retry: () => notifs.loading ? Promise.resolve() : notifs.refreshRemote(),
+  retryNotBefore: () => notifs.retryNotBefore(),
+  repeatMs: 30_000,
+});
 useAutoRecovery({
   active: () => pageVisible.value,
   failed: () => conversations.inboxRetryable && !conversations.loading,
@@ -224,6 +627,7 @@ useAutoRecovery({
   retryNotBefore: conversations.categoryRetryNotBefore,
   repeatMs: 30_000,
 });
+
 function refreshHealthyNotifications() {
   if (remoteApiEnabled && !notifs.loading && !notifs.readRetryable) {
     return notifs.refreshRemote(undefined, undefined, true);
@@ -231,51 +635,103 @@ function refreshHealthyNotifications() {
 }
 async function refreshHealthyService(): Promise<boolean> {
   await center.refreshService(true);
-  return conversations.recheckDeniedInboxDetails(() => !disposed && pageVisible.value
-    && section.value === "service");
+  return conversations.recheckDeniedInboxDetails(() => !disposed && pageVisible.value);
 }
-let releaseActiveRefresh = () => {};
-function preserveSectionInH5() {
-  if (!sectionLoaded || disposed || !pageVisible.value || typeof window === "undefined"
-    || typeof window.history?.replaceState !== "function") return;
-  const hash = window.location.hash.replace(/^#/, "");
-  const question = hash.indexOf("?");
-  const path = question < 0 ? hash : hash.slice(0, question);
-  if (path !== "/pages/me/notifications") return;
-  const query = new URLSearchParams(question < 0 ? "" : hash.slice(question + 1));
-  if (query.get("section") === section.value) return;
-  query.set("section", section.value);
-  try {
-    window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}#${path}?${query}`);
-  } catch { /* Unsupported history leaves the existing in-memory selection intact. */ }
-}
-onLoad(query => {
-  const pending = new URLSearchParams(takeNavigationQuery("/pages/me/notifications"));
-  const initial = query?.section ?? pending.get("section");
-  sectionLoaded = true;
-  if (sectionEntryAllowed && (initial === "notifications" || initial === "service")) {
-    section.value = initial;
-    if (initial === "notifications" && (query?.filter ?? pending.get("filter")) === "finance") {
-      initialFilter = "finance";
-      filter.value = initialFilter;
-    }
+
+// ── Advisor real photo loader (view-layer cache; falls back to SupportAvatar on missing/error) ──
+const advisorPhotoUrls = ref<Record<number, string>>({});
+const advisorPhotoFailed = ref<Record<number, true>>({});
+const advisorPhotoControllers = new Map<number, AbortController>();
+
+function clearAdvisorPhotos() {
+  for (const controller of advisorPhotoControllers.values()) controller.abort();
+  advisorPhotoControllers.clear();
+  for (const url of Object.values(advisorPhotoUrls.value)) {
+    if (url.startsWith("blob:") && typeof URL !== "undefined") URL.revokeObjectURL(url);
   }
-  else preserveSectionInH5();
-});
-const sectionOptions = computed(() => [
-  // Each tab's dot needs its own section's unread authority; a revoked count is unknown and shows no dot (01 §1.2, 04 §4.5).
-  { value: "notifications", label: t.value.notifs.notificationsTab, hasUnread: notifs.unreadAvailable && notifs.unread > 0 },
-  { value: "service", label: t.value.notifs.serviceTab, hasUnread: conversations.unreadAvailable && center.serviceUnread > 0 },
-]);
-const unreadLabel = computed(() => {
-  if (!center.unreadAvailable) return t.value.notifs.unreadUnavailable;
-  if (center.totalUnread > 0) return fmt(t.value.notifs.unreadCount, { n: center.totalUnread });
-  return t.value.notifs.allCaughtUp;
-});
-const filterIds: Filter[] = ["all", "finance", "device", "team", "rewards", "system"];
-const visibleFilterIds = computed(() => filterIds);
-const expandedId = ref<string | null>(null);
-const categoryKeys = { finance: "categoryFinance", device: "categoryDevice", team: "kindTeam", rewards: "categoryRewards", system: "kindSystem" } as const;
+  advisorPhotoUrls.value = {};
+  advisorPhotoFailed.value = {};
+}
+
+function isAdvisorVisualRow(row: ServiceRow): boolean {
+  if (row.kind === "advisor") return true;
+  const thread = row.conversationId ? threadById.value.get(row.conversationId) : null;
+  return thread?.type === "advisor";
+}
+
+function advisorAdminIdForRow(row: ServiceRow): number | null {
+  // Opening-prompt rows (no conversation yet) always display the brand cartoon (04 §4.5).
+  if (!row.conversationId || !isAdvisorVisualRow(row)) return null;
+  const thread = threadById.value.get(row.conversationId);
+  if (thread?.ownerAgentId) {
+    const owner = Number(thread.ownerAgentId);
+    if (Number.isSafeInteger(owner) && owner > 0) return owner;
+  }
+  if (row.kind === "advisor") {
+    const current = conversations.advisor?.currentAdvisorId;
+    if (typeof current === "number" && Number.isSafeInteger(current) && current > 0) return current;
+  }
+  return null;
+}
+
+function servicePhotoUrl(row: ServiceRow): string | null {
+  const adminId = advisorAdminIdForRow(row);
+  if (adminId === null || advisorPhotoFailed.value[adminId]) return null;
+  return advisorPhotoUrls.value[adminId] ?? null;
+}
+
+function onAdvisorPhotoError(row: ServiceRow) {
+  const adminId = advisorAdminIdForRow(row);
+  if (adminId === null) return;
+  advisorPhotoFailed.value = { ...advisorPhotoFailed.value, [adminId]: true };
+}
+
+function ensureAdvisorPhotos() {
+  if (disposed || !remoteApiEnabled || !pageVisible.value || !foregroundReadAllowed()) return;
+  const account = remoteAccountScope.snapshot();
+  for (const row of serviceRows.value) {
+    const adminId = advisorAdminIdForRow(row);
+    if (adminId === null || advisorPhotoUrls.value[adminId] || advisorPhotoFailed.value[adminId] || advisorPhotoControllers.has(adminId)) continue;
+    const controller = new AbortController();
+    advisorPhotoControllers.set(adminId, controller);
+    void supportApi.authorAvatarContent(adminId, controller.signal).then(url => {
+      advisorPhotoControllers.delete(adminId);
+      if (disposed || !remoteAccountScope.isCurrent(account)) {
+        if (url.startsWith("blob:") && typeof URL !== "undefined") URL.revokeObjectURL(url);
+        return;
+      }
+      advisorPhotoUrls.value = { ...advisorPhotoUrls.value, [adminId]: url };
+    }).catch(() => {
+      advisorPhotoControllers.delete(adminId);
+      if (controller.signal.aborted || disposed || !remoteAccountScope.isCurrent(account)) return;
+      advisorPhotoFailed.value = { ...advisorPhotoFailed.value, [adminId]: true };
+    });
+  }
+}
+
+watch([serviceRows, pageVisible, foregroundReadAllowed], ensureAdvisorPhotos, { immediate: true });
+
+// ── Time and display helpers ──
+function rowTime(ts: number | null): string {
+  if (ts === null) return "";
+  return formatMessageListTime(ts, locale.code, t.value.notifs.yesterday, nowClock.value);
+}
+
+function serviceRowSummary(row: ServiceRow): string {
+  const thread = row.conversationId ? threadById.value.get(row.conversationId) : null;
+  if (thread && thread.conversationIds.some(id => conversations.typingIds[id])) {
+    return t.value.conversations.agentTyping;
+  }
+  return row.summary || (thread ? t.value.conversations[thread.roleKey] : "");
+}
+
+function serviceRowAriaLabel(row: ServiceRow): string {
+  if (row.unread !== null && row.unread > 0) {
+    return `${row.title} · ${fmt(t.value.notifs.unreadCount, { n: row.unread })}`;
+  }
+  return row.title;
+}
+
 const CATEGORY_TONES = { finance: "success", device: "device", team: "coral", rewards: "amber", system: "purple" } as const;
 const categoryIcons: Record<NotificationCategory, string> = {
   finance: '<path d="M20 7H5a2 2 0 0 1 0-4h13v4"/><path d="M3 5v14a2 2 0 0 0 2 2h15V7"/><path d="M16 14h.01"/>',
@@ -284,149 +740,244 @@ const categoryIcons: Record<NotificationCategory, string> = {
   rewards: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M19 12v9H5v-9M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/>',
   system: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
 };
-// Message text arrives with plain spaces; on screen an amount and its unit never split across lines (display only).
 function keepUnits(text: string) { return text.replace(/(\d) (USDT|UVT|VND)\b/g, "$1\u00a0$2"); }
 function kindIcon(n: Notification) { return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${categoryIcons[notificationCategory(n)]}</svg>`; }
-function countOf(id: Filter) { return id === "all" ? notifs.items.length : notifs.items.filter(n => notificationCategory(n) === id).length; }
-const filtered = computed(() => {
-  const rows = filter.value === "all" ? notifs.items : notifs.items.filter(n => notificationCategory(n) === filter.value);
-  if (!notifs.earningsReadConfirmed) return rows;
-  // The existing row uses readAt for its dot and emphasis. Project it for display only.
-  return rows.map(n => n.earning && n.readAt === null ? { ...n, readAt: n.ts } : n);
-});
-function filterLabel(id: Filter) { return id === "all" ? t.value.notifs.filterAll : t.value.notifs[categoryKeys[id]]; }
-const emptyTitle = computed(() => filter.value === "all" ? t.value.notifs.emptyAllTitle : fmt(t.value.notifs.emptyFilterTitle, { filter: filterLabel(filter.value) }));
+
+function earningAmounts(earning: NotificationEarning) { return creditedAmounts(earning.usdt, earning.uvt); }
+function earningSummary(earning: NotificationEarning) {
+  return [
+    { text: earningCopy.value.credited, device: false },
+    ...(earning.deviceName ? [{ text: earning.deviceName, device: true }] : []),
+    ...(earning.taskClass ? [{ text: workloadLabel(t.value, earning.taskClass), device: false }] : []),
+  ];
+}
+function earningRowLabel(earning: NotificationEarning) {
+  const amounts = earningAmounts(earning).map(({ sign, value, unit }) => `${sign}${amountsHidden.value ? "••••" : value}\u00a0${unit}`).join(" · ");
+  return `${amounts}, ${earningSummary(earning).map(part => part.text).join(" · ")}`;
+}
+function noticeAriaLabel(n: Notification) {
+  return n.earning ? earningRowLabel(n.earning) : platformDisplayText(n.title);
+}
+function noticeConfirmTitle(n: Notification) {
+  if (!n.earning) return platformDisplayText(n.title);
+  if (amountsHidden.value) return earningCopy.value.credited;
+  return earningAmounts(n.earning).map(({ sign, value, unit }) => `${sign}${value}\u00a0${unit}`).join(" · ");
+}
+
 function hasNoticeAction(n: Notification) {
   return !!n.ctaHref && !genesisShowcaseRouteUnavailable(n.ctaHref);
 }
-function directNotice(n: Notification) { return hasNoticeAction(n) && isDirectNotificationSummary(n.body); }
+function directNotice(n: Notification) {
+  return hasNoticeAction(n) && isDirectNotificationSummary(n.body);
+}
+
+// ── Swipe row state and actions ──
+const openedSwipeKey = ref("");
+const markingServiceKeys = ref<Record<string, boolean>>({});
+const deletingNoticeId = ref<string | null>(null);
+let confirmingNotice = false;
+const expandedId = ref<string | null>(null);
+
+function closeOpenSwipe() {
+  if (openedSwipeKey.value) openedSwipeKey.value = "";
+}
+function onPageBackgroundClick() {
+  closeOpenSwipe();
+}
+function onRowSwipeStart(key: string) {
+  if (openedSwipeKey.value && openedSwipeKey.value !== key) openedSwipeKey.value = "";
+}
+function onRowSwipeToggle(key: string, open: boolean) {
+  if (open) openedSwipeKey.value = key;
+  else if (openedSwipeKey.value === key) openedSwipeKey.value = "";
+}
+
+function serviceSwipeActions(row: ServiceRow): SwipeAction[] {
+  const actions: SwipeAction[] = [];
+  if (row.canMarkRead) {
+    actions.push({ key: "read", label: t.value.notifs.swipeRead, tone: "brand", icon: "check" });
+  }
+  if (row.canDelete && row.conversationId) {
+    actions.push({ key: "delete", label: t.value.notifs.swipeDelete, tone: "danger", icon: "trash" });
+  }
+  return actions;
+}
+function isServiceRowBusy(row: ServiceRow): boolean {
+  return !!(markingServiceKeys.value[row.key] || (row.conversationId && conversations.deletingIds[row.conversationId]));
+}
+
+async function onServiceSwipeAction(row: ServiceRow, actionKey: string) {
+  const intent = captureIntent();
+  if (!isCurrentIntent(intent) || !row.conversationId) return;
+  if (actionKey === "read") {
+    if (markingServiceKeys.value[row.key]) return;
+    openedSwipeKey.value = "";
+    markingServiceKeys.value = { ...markingServiceKeys.value, [row.key]: true };
+    try {
+      const result = await conversations.markInboxRead(row.conversationId, () => isCurrentIntent(intent));
+      if (result.status === "failed" && isCurrentIntent(intent)) {
+        toast.error(centerCopy.value.serviceMarkReadFailed);
+      }
+    } finally {
+      const next = { ...markingServiceKeys.value };
+      delete next[row.key];
+      markingServiceKeys.value = next;
+    }
+    return;
+  }
+  if (actionKey === "delete") {
+    try {
+      await serviceDelete.remove(row.conversationId);
+    } finally {
+      if (isCurrentIntent(intent) && openedSwipeKey.value === row.key) openedSwipeKey.value = "";
+    }
+  }
+}
+
+function noticeSwipeActions(row: NoticeRow): SwipeAction[] {
+  const actions: SwipeAction[] = [];
+  if (row.canMarkRead) {
+    actions.push({ key: "read", label: t.value.notifs.swipeRead, tone: "brand", icon: "check" });
+  }
+  if (row.canDelete) {
+    actions.push({ key: "delete", label: t.value.notifs.swipeDelete, tone: "danger", icon: "trash" });
+  }
+  return actions;
+}
+
+async function onNoticeSwipeAction(row: NoticeRow, actionKey: string) {
+  const intent = captureIntent();
+  if (!isCurrentIntent(intent)) return;
+  const n = row.notification;
+  if (actionKey === "read") {
+    openedSwipeKey.value = "";
+    await notifs.markRead(n.id);
+    return;
+  }
+  if (actionKey === "delete") {
+    if (confirmingNotice || deletingNoticeId.value) return;
+    confirmingNotice = true;
+    try {
+      const accepted = await confirm({
+        owner: confirmOwner,
+        title: centerCopy.value.deleteNoticeTitle,
+        message: fmt(centerCopy.value.deleteNoticeMessage, { title: noticeConfirmTitle(n) }),
+        confirmLabel: t.value.notifs.swipeDelete,
+        cancelLabel: t.value.ui.cancel,
+        icon: "warn",
+        danger: true,
+      });
+      if (!accepted || !isCurrentIntent(intent)) return;
+      deletingNoticeId.value = n.id;
+      const result = await notifs.deleteNotification(n.id, () => isCurrentIntent(intent));
+      if (!isCurrentIntent(intent)) return;
+      if (result === "removed") {
+        if (expandedId.value === n.id) expandedId.value = null;
+        focusAfterRemoval();
+      } else if (result === "protected") {
+        toast.error(t.value.notifs.updateFailed);
+      }
+    } finally {
+      confirmingNotice = false;
+      if (isCurrentIntent(intent)) {
+        if (openedSwipeKey.value === row.key) openedSwipeKey.value = "";
+        if (deletingNoticeId.value === n.id) deletingNoticeId.value = null;
+      }
+    }
+  }
+}
+
+function focusAfterRemoval() {
+  if (typeof document === "undefined") return;
+  void nextTick(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    document.querySelector<HTMLElement>('.nx-chassis[data-page-visible="true"] .message-nav-btn')?.focus({ preventScroll: true });
+  });
+}
+
+// ── Top bar Clear Unread (broom) action ──
+const clearingUnreadLocal = ref(false);
+let suppressCommandErrorForClear = false;
+const clearUnreadBusy = computed(() => center.clearingUnread || clearingUnreadLocal.value);
+const clearUnreadDisabled = computed(() => !clearUnreadBusy.value && !center.canClearUnread);
+
+async function onClearUnreadClick() {
+  closeOpenSwipe();
+  const intent = captureIntent();
+  if (!isCurrentIntent(intent) || clearUnreadBusy.value || !center.canClearUnread) return;
+  const accepted = await confirm({
+    owner: confirmOwner,
+    title: centerCopy.value.clearUnreadConfirmTitle,
+    message: centerCopy.value.clearUnreadConfirmMessage,
+    confirmLabel: centerCopy.value.clearUnreadConfirm,
+    cancelLabel: t.value.ui.cancel,
+  });
+  if (!accepted || !isCurrentIntent(intent) || !center.canClearUnread) return;
+  clearingUnreadLocal.value = true;
+  suppressCommandErrorForClear = true;
+  try {
+    const result = await center.clearUnread(() => isCurrentIntent(intent));
+    if (isCurrentIntent(intent) && (result.notifications === "failed" || result.service.status === "failed")) {
+      toast.warn(centerCopy.value.clearUnreadPartialTitle, centerCopy.value.clearUnreadPartialDesc);
+    }
+  } finally {
+    suppressCommandErrorForClear = false;
+    if (isCurrentIntent(intent)) clearingUnreadLocal.value = false;
+  }
+}
+
+function openPreferences() {
+  closeOpenSwipe();
+  navTo("/pages/me/preferences");
+}
+
+// ── Row tap actions ──
+function openServiceRow(row: ServiceRow) {
+  if (openedSwipeKey.value) { closeOpenSwipe(); return; }
+  navTo(row.route);
+}
+
 function toggle(n: Notification) {
+  if (openedSwipeKey.value) { closeOpenSwipe(); return; }
   if (n.earning) { void openEarningDetail(n, n.earning); return; }
   if (directNotice(n)) { void onTap(n); return; }
   const opening = expandedId.value !== n.id;
   void notifs.markRead(n.id);
   expandedId.value = opening ? n.id : null;
-  // Only opening an unread notice can bring the 清空已读 row with its read receipt; that one open may reveal its card.
-  cancelReveal();
-  if (opening && n.readAt === null) revealOpen.value = { id: n.id, generation: pageGeneration, filter: filter.value, cancelled: false };
 }
-const canManageNotifications = computed(() => section.value === "notifications" && notifs.canWrite);
-// 清空已读 keeps its eligibility, its shown state and its execution guard apart from canManageNotifications, so 全部已读
-// stays in a category that only has unread rows (IMPLEMENTATION-NOTES 显示和状态).
-// Eligibility: the store's current category (it moves with the read, after the filter) has a loaded raw row the server
-// would clear; raw rows, not `filtered`, which projects earnings as read (设计报告 A 稿「显示判断」).
-const UNLISTED_EARNING_KINDS = new Set(["earning_first", "earning_realtime", "earning_daily", "earning_half_hourly"]);
-const clearableHere = computed(() => (notifs.category === "all" ? notifs.items : notifs.items.filter(n => notificationCategory(n) === notifs.category))
-  .some(n => n.readAt !== null && n.priority !== "critical" && !UNLISTED_EARNING_KINDS.has(n.rawKind ?? "")));
-// The category's rows are not settled: a read is running or due (never confirmed, or asked for by a clear), or a clear
-// waits for its read. A failed read settles them on whatever rows are still cached.
-const clearRowWaiting = computed(() => notifs.loading || notifs.clearSettling
-  || (remoteApiEnabled && (!notifs.hasRemoteSnapshot || notifs.rereadPending) && !notifs.readError));
-// Shown state: while the rows are not settled the row keeps whether it was there before the switch or read (at 50%,
-// not clickable), then follows the settled rows. The service section, a first read failed without data and an account
-// change (reset in the account watcher below) hide it at once and drop what it kept.
-const clearRowKept = ref(false);
-watch([canManageNotifications, clearableHere, clearRowWaiting], ([manage, clearable, waiting]) => {
-  if (!manage) clearRowKept.value = false;
-  else if (!waiting) clearRowKept.value = clearable;
-}, { immediate: true });
-const clearBusy = computed(() => clearRequesting.value || notifs.clearSettling);
-const showClearRead = computed(() => canManageNotifications.value && (clearBusy.value || clearRowKept.value));
-const markingAll = ref(false);
-// Opening the confirm checks the live conditions.
-function clearReadAllowed() {
-  return canManageNotifications.value && clearableHere.value && !clearRowWaiting.value && !markingAll.value;
-}
-// Submitting gives up only when the section was left, the account changed or was bound again (the intent), 全部已读 is
-// running, or settled rows show nothing to clear. A read still running does not stop it: the read after the clear settles it.
-function clearSubmitAllowed() {
-  return canManageNotifications.value && !markingAll.value && (clearRowWaiting.value || clearableHere.value);
-}
-// 全部已读 and 清空已读 exclude each other for the whole clear: from its confirm until the first read after it has landed.
-const clearHoldsMarkAll = computed(() => clearingRead.value || notifs.clearSettling);
-async function markAll() { if (!canManageNotifications.value || markingAll.value || clearHoldsMarkAll.value) return; markingAll.value = true; try { await notifs.markAllRead(); } finally { markingAll.value = false; } }
-async function confirmClearRead() {
+
+async function onTap(n: Notification) {
   const intent = captureIntent();
-  if (!isCurrentIntent(intent) || clearingRead.value || !clearReadAllowed()) return;
-  clearingRead.value = true;
-  try {
-    const copy = actionCopy.value;
-    const accepted = await confirm({ owner: confirmOwner, title: copy.title, message: copy.message,
-      confirmLabel: copy.confirm, cancelLabel: copy.cancel, icon: 'warn', danger: true });
-    if (accepted && isCurrentIntent(intent) && clearSubmitAllowed()) {
-      const request = notifs.clearRead(() => isCurrentIntent(intent));
-      // The closing confirm hands focus back to this row first; the row turns busy only after that, so focus stays on it
-      // (its name becomes 处理中) instead of waiting on a date heading off screen and scrolling the list there.
-      await new Promise(resolve => setTimeout(resolve, 0));
-      // A refusal ends the spinner when the request returns; a clear or an unknown result keeps it (clearSettling) until
-      // the first list read after the clear has landed.
-      if (isCurrentIntent(intent)) clearRequesting.value = true;
-      await request;
+  if (!isCurrentIntent(intent)) return;
+  if (n.ctaHref && hasNoticeAction(n)) {
+    if (remoteApiEnabled) {
+      const canonicalRoute = await notifs.recordCta(n.id);
+      if (canonicalRoute && isCurrentIntent(intent)) navTo(canonicalRoute);
+    } else {
+      await notifs.markRead(n.id);
+      if (isCurrentIntent(intent)) navTo(n.ctaHref);
     }
-  } finally {
-    if (isCurrentIntent(intent)) { clearingRead.value = false; clearRequesting.value = false; }
+    return;
   }
-}
-watch(() => [app.accountKey, app.accountBindingEpoch] as const, ([nextKey, nextEpoch], [previousKey]) => {
-  // Reapply only the first startup intent after the existing store reset.
-  // A second bind (including the same account) is a real reset, even in one tick.
-  const firstBinding = remoteApiEnabled && !sectionAccountWasBound && previousKey === "default"
-    && nextKey !== "default" && nextEpoch === initialSectionAccountEpoch + 1;
-  if (nextKey !== "default") sectionAccountWasBound = true;
-  if (firstBinding && initialSection) section.value = initialSection;
-  else if (!firstBinding) {
-    sectionEntryAllowed = false;
-    initialSection = null;
-    initialFilter = "all";
-    section.value = "notifications";
-  }
-  preserveSectionInH5();
-  expandedId.value = null; filter.value = initialFilter; resetHeader();
-  if (notifs.category !== filter.value) void notifs.selectCategory(filter.value);
-  if (!disposed && pageVisible.value && foregroundReadAllowed()) {
-    void refreshHealthyNotifications();
-    void refreshHealthyService();
-  }
-});
-
-function dateHeading(ts: number): string {
-  if (displayTimestamp(ts) === null) return "—";
-  const date = new Date(ts), today = new Date(), yesterday = new Date();
-  yesterday.setDate(today.getDate() - 1);
-  if (date.toDateString() === today.toDateString()) return t.value.notifs.today;
-  if (date.toDateString() === yesterday.toDateString()) return t.value.notifs.yesterday;
-  return formatDisplayDate(ts, locale.code);
+  await notifs.markRead(n.id);
 }
 
-function timeAgo(ts: number): string {
-  if (displayTimestamp(ts) === null) return "—";
-  const date = new Date(ts), now = new Date(), yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (date.toDateString() === yesterday.toDateString()) {
-    const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-    return `${t.value.notifs.yesterday} ${clock}`;
-  }
-  // Compare local calendar dates, not elapsed 24-hour periods (including DST).
-  const days = Math.round((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
-    - Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())) / 86_400_000);
-  if (days > 1) return fmt(t.value.notifs.timeDaysAgo, { n: days });
-  const mins = Math.max(1, Math.floor((now.getTime() - ts) / 60_000));
-  if (mins < 60) return fmt(t.value.notifs.timeMinutesAgo, { n: mins });
-  return fmt(t.value.notifs.timeHoursAgo, { n: Math.floor(mins / 60) });
+async function loadMoreNotifications() {
+  closeOpenSwipe();
+  const intent = captureIntent();
+  if (!isCurrentIntent(intent)) return;
+  if (await notifs.loadMoreRemote() === false && isCurrentIntent(intent)) toast.error(t.value.notifs.loadFailed);
 }
 
-// Earnings credited rows (04.5). Amount lines and summary are rendered here from the message's earning data.
-function earningAmounts(earning: NotificationEarning) { return creditedAmounts(earning.usdt, earning.uvt); }
-function earningSummary(earning: NotificationEarning) {
-  return [{ text: earningCopy.value.credited, device: false },
-    ...(earning.deviceName ? [{ text: earning.deviceName, device: true }] : []),
-    ...(earning.taskClass ? [{ text: workloadLabel(t.value, earning.taskClass), device: false }] : [])];
-}
-// Screen readers get the same words as the screen, masked the same way.
-function earningRowLabel(earning: NotificationEarning) {
-  const amounts = earningAmounts(earning).map(({ sign, value, unit }) => `${sign}${amountsHidden.value ? "••••" : value}\u00a0${unit}`).join(" · ");
-  return `${amounts}, ${earningSummary(earning).map(part => part.text).join(" · ")}`;
-}
+// ── Notification command error toast (suppressed while Clear Unread owns its single warning toast) ──
+watch(() => notifs.commandError, error => {
+  if (!error || !pageVisible.value || suppressCommandErrorForClear) return;
+  if (error === EARNING_NOTIFICATION_REMOVED) toast.info(earningCopy.value.removed);
+  else toast.error(t.value.notifs.updateFailed);
+}, { flush: "sync" });
+
+// ── Earning receipt detail flow (retained) ──
 type EarningDetailState = "loading" | "ready" | "failed" | "unavailable";
 const earningDetail = ref<{ notificationId: string; earning: NotificationEarning; state: EarningDetailState; receipt: CanonicalComputeReceipt | null } | null>(null);
 let pendingEarningAction: ReturnType<typeof captureIntent> | null = null;
@@ -437,6 +988,7 @@ const earningDetailRetryNotBefore = () => {
   const no = earningDetail.value?.earning.receiptNo;
   return no ? apiClient.readCooldownUntil?.(`/api/tasks/receipts/${encodeURIComponent(no)}`) ?? 0 : 0;
 };
+
 async function readEarningDetail() {
   const detail = earningDetail.value;
   const intent = captureIntent();
@@ -470,20 +1022,14 @@ useAutoRecovery({
   repeatMs: 30_000,
 });
 
-async function runEarningAction(n: Notification, earning: NotificationEarning, action: "cta" | "swipe_conversion") {
+async function openEarningDetail(n: Notification, earning: NotificationEarning) {
   const intent = captureIntent();
-  if (!isCurrentIntent(intent) || pendingEarningAction || earningDetail.value || section.value !== "notifications") return;
-  const requestedFilter = filter.value;
+  if (!isCurrentIntent(intent) || pendingEarningAction || earningDetail.value) return;
   pendingEarningAction = intent;
   try {
-    const route = await (action === "cta" ? notifs.recordCta(n.id, earning.receiptNo)
-      : notifs.recordSwipeConversion(n.id, earning.receiptNo));
-    if (!route || !isCurrentIntent(intent) || requestedFilter !== filter.value || section.value !== "notifications") return;
-    if (action === "swipe_conversion") {
-      navTo(route);
-      return;
-    }
-    cancelReveal();
+    const route = await notifs.recordCta(n.id, earning.receiptNo);
+    if (!route || !isCurrentIntent(intent)) return;
+    closeOpenSwipe();
     earningDetail.value = { notificationId: n.id, earning, state: "loading", receipt: null };
     void readEarningDetail().catch(() => { /* The failed state starts read recovery. */ });
   } finally {
@@ -491,22 +1037,27 @@ async function runEarningAction(n: Notification, earning: NotificationEarning, a
   }
 }
 
-function openEarningDetail(n: Notification, earning: NotificationEarning) {
-  if (suppressedClick?.id === n.id && Date.now() <= suppressedClick.until) {
-    suppressedClick = null;
-    return;
-  }
-  return runEarningAction(n, earning, "cta");
+// ── Scroll tracking, frosted nav trigger, and return scroll restoration ──
+const scrollEl = ref<{ $el?: HTMLElement } | HTMLElement | null>(null);
+const scrolled = ref(false);
+
+function messageScroller(): HTMLElement | undefined {
+  const node = scrollEl.value;
+  if (node && "$el" in node && node.$el instanceof HTMLElement) return node.$el;
+  if (typeof HTMLElement !== "undefined" && node instanceof HTMLElement) return node;
+  if (typeof document === "undefined") return undefined;
+  return document.querySelector<HTMLElement>('.nx-chassis[data-page-visible="true"] .message-scroll') ?? undefined;
 }
 
-function earningMessageScroller() {
-  if (typeof document === "undefined") return;
-  return document.querySelector<HTMLElement>('.nx-chassis[data-page-visible="true"] .message-scroll .uni-scroll-view-scrollbar-hidden');
+function onMessageScroll(event: Event) {
+  const target = event.target as { scrollTop?: number } | null;
+  const top = typeof target?.scrollTop === "number" ? target.scrollTop : (messageScroller()?.scrollTop ?? 0);
+  scrolled.value = top > 2;
+  if (openedSwipeKey.value) openedSwipeKey.value = "";
 }
 
 function viewAllEarnings() {
-  // H5 may scroll the retained list when shared focus handling selects a heading on return.
-  const scrollTop = earningMessageScroller()?.scrollTop;
+  const scrollTop = messageScroller()?.scrollTop;
   earningReturnScroll = scrollTop;
   earningDetail.value = null;
   void navTo("/pages/me/receipts").then(navigated => {
@@ -521,384 +1072,554 @@ function restoreEarningReturnScroll() {
   const intent = captureIntent();
   void nextTick(() => requestAnimationFrame(() => {
     if (!isCurrentIntent(intent)) return;
-    const scroller = earningMessageScroller();
-    if (scroller) scroller.scrollTop = scrollTop;
+    const scroller = messageScroller();
+    if (scroller) {
+      scroller.scrollTop = scrollTop;
+      scrolled.value = scrollTop > 2;
+    }
   }));
 }
 
-async function onTap(n: Notification) {
-  const intent = captureIntent();
-  if (!isCurrentIntent(intent)) return;
-  if (suppressedClick?.id === n.id && Date.now() <= suppressedClick.until) {
-    suppressedClick = null;
-    return;
-  }
-  if (n.ctaHref && hasNoticeAction(n)) {
-    if (remoteApiEnabled) {
-      const canonicalRoute = await notifs.recordCta(n.id);
-      if (canonicalRoute && isCurrentIntent(intent)) navTo(canonicalRoute);
-    } else {
-      await notifs.markRead(n.id);
-      if (isCurrentIntent(intent)) navTo(n.ctaHref);
+// ── Focus landing when a source turns into a refusal ──
+function landFocusOnResult(elementId: string, scopeSelector: string) {
+  if (typeof document === "undefined") return;
+  const focused = document.activeElement;
+  if (focused !== document.body && !(focused instanceof HTMLElement && focused.closest(scopeSelector))) return;
+  let tries = 0;
+  const land = () => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== focused) return;
+    if (focused !== document.body && focused?.isConnected && active === focused) {
+      if (++tries < 20) setTimeout(land, 50);
+      return;
     }
-    return;
-  }
-  await notifs.markRead(n.id);
-  // Missing CTA is the PC operator's explicit "no navigation" choice.
+    document.getElementById(elementId)?.focus({ preventScroll: true });
+  };
+  void nextTick(land);
 }
 
-type UniTouchEvent = { changedTouches?: ArrayLike<{ clientX: number; clientY: number }> };
-const touchStarts = new Map<string, { point: SwipePoint; intent: ReturnType<typeof captureIntent> }>();
-let suppressedClick: { id: string; until: number } | null = null;
+watch(() => notifs.readDenial, (denial, was) => {
+  if (!denial || was) return;
+  earningDetail.value = null;
+  expandedId.value = null;
+  closeOpenSwipe();
+  landFocusOnResult("notification-result", ".message-feed");
+}, { flush: "sync" });
 
-function touchPoint(event: UniTouchEvent): SwipePoint | null {
-  const touch = event.changedTouches?.[0];
-  return touch ? { x: touch.clientX, y: touch.clientY, at: Date.now() } : null;
-}
+watch(serviceDenied, (denied, was) => {
+  if (!denied || was) return;
+  closeOpenSwipe();
+  landFocusOnResult("service-result", ".message-feed");
+}, { flush: "sync" });
 
-function onTouchStart(n: Notification, event: UniTouchEvent) {
-  const intent = captureIntent();
-  if (!isCurrentIntent(intent)) return;
-  const point = touchPoint(event);
-  if (point) touchStarts.set(n.id, { point, intent });
-}
+// ── Report nav row height to AppChassis so StrongReminderBar sits 8px below it ──
+useHeaderSystemBack(() => () => navBack("/pages/me/me"));
+const instance = getCurrentInstance();
+const chassis = ref<{ reportPageNavRow: (bottom: number) => void } | null>(null);
 
-async function onTouchEnd(n: Notification, event: UniTouchEvent) {
-  const start = touchStarts.get(n.id);
-  touchStarts.delete(n.id);
-  const end = touchPoint(event);
-  if (!remoteApiEnabled) return;
-  if (!start || !end || !isCurrentIntent(start.intent) || !isLeftConversionSwipe(start.point, end)) return;
-  if (n.ctaHref && !hasNoticeAction(n)) return;
-  suppressedClick = { id: n.id, until: Date.now() + 800 };
-  if (n.earning) {
-    await runEarningAction(n, n.earning, "swipe_conversion");
-    return;
-  }
-  const canonicalRoute = await notifs.recordSwipeConversion(n.id);
-  if (canonicalRoute && isCurrentIntent(start.intent)) navTo(canonicalRoute);
+async function reportNavRow() {
+  await nextTick();
+  if (disposed || typeof uni === "undefined" || typeof uni.createSelectorQuery !== "function" || !instance?.proxy) return;
+  uni.createSelectorQuery().in(instance.proxy)
+    .select(".message-nav").boundingClientRect()
+    .exec((boxes: Array<{ height?: number } | null>) => {
+      const nav = boxes[0];
+      if (!disposed && typeof nav?.height === "number" && nav.height > 0) {
+        chassis.value?.reportPageNavRow(nav.height);
+      }
+    });
 }
+onMounted(reportNavRow);
+onResize(reportNavRow);
+
+// ── Lifecycle & account rebind resets ──
+let releaseActiveRefresh = () => {};
+
 function invalidatePendingIntents() {
   pageGeneration += 1;
-  clearingRead.value = false;
-  clearRequesting.value = false;
-  // A clear's re-read still running belongs to the visit that sent it: a later visit neither spins nor locks 全部已读 on it.
-  notifs.clearSettling = false;
-  ui.clearConfirmsBy(confirmOwner);
-  cancelReveal();
-  touchStarts.clear();
-  suppressedClick = null;
+  clearingUnreadLocal.value = false;
+  suppressCommandErrorForClear = false;
+  confirmingNotice = false;
+  deletingNoticeId.value = null;
+  markingServiceKeys.value = {};
+  openedSwipeKey.value = "";
   pendingEarningAction = null;
+  ui.clearConfirmsBy(confirmOwner);
 }
+
 function invalidatePage() {
   pageVisible.value = false;
   releaseActiveRefresh();
   invalidatePendingIntents();
 }
-watch(() => notifs.readDenial, denial => {
-  if (!denial) return;
-  earningDetail.value = null;
+
+watch(() => [app.accountKey, app.accountBindingEpoch] as const, () => {
   expandedId.value = null;
-  invalidatePendingIntents();
-});
-watch(() => [app.accountKey, app.accountBindingEpoch], () => {
-  // Another account (or a rebind) never inherits this row; its first read decides it.
-  clearRowKept.value = false;
   earningDetail.value = null;
   earningReturnScroll = undefined;
+  serviceFailedHeld.value = false;
+  notifsFailedHeld.value = false;
+  scrolled.value = false;
+  const scroller = messageScroller();
+  if (scroller) scroller.scrollTop = 0;
+  clearAdvisorPhotos();
   invalidatePendingIntents();
+  ensureAllNotificationsCategory();
+  if (!disposed && pageVisible.value && foregroundReadAllowed()) {
+    void refreshHealthyNotifications();
+    void refreshHealthyService();
+  }
 }, { flush: "sync" });
+
 onShow(() => {
   if (disposed) return;
   void genesisCfg.ensure();
+  ensureAllNotificationsCategory();
   pageVisible.value = true;
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(async () => {
-    if (section.value === "service") {
-      const detailsReady = await refreshHealthyService();
-      if (!detailsReady || conversations.inboxDenial || conversations.categoryDenial || conversations.managementDenial) throw new Error("SUPPORT_READ_UNAVAILABLE");
-      return;
+    const [, detailsReady] = await Promise.all([
+      refreshHealthyNotifications(),
+      refreshHealthyService(),
+    ]);
+    if (notifs.readDenial || !detailsReady || conversations.inboxDenial || conversations.categoryDenial || conversations.managementDenial) {
+      throw new Error("MESSAGE_CENTER_READ_UNAVAILABLE");
     }
-    await refreshHealthyNotifications();
-    if (notifs.readDenial) throw new Error("NOTIFICATION_READ_UNAVAILABLE");
   }, "pages/me/notifications");
-  preserveSectionInH5();
   restoreEarningReturnScroll();
 });
-watch([pageVisible, foregroundReadAllowed], ([visible, allowed], [wasVisible]) => {
+
+watch([pageVisible, foregroundReadAllowed], ([visible, allowed]) => {
   if (disposed || !visible || !allowed) return;
+  ensureAllNotificationsCategory();
   if (earningDetail.value?.state === "loading") {
     void readEarningDetail().catch(() => { /* The failed state starts read recovery. */ });
   }
   void refreshHealthyNotifications();
-  if (!wasVisible || section.value === "service") void refreshHealthyService();
+  void refreshHealthyService();
 });
+
 onHide(invalidatePage);
-onUnmounted(() => { disposed = true; invalidatePage(); });
-
-import GlassSegments from "@/components/glass-segments.vue";
-const filterOptions = computed(() => visibleFilterIds.value.map(value => {
-  const count = value === 'all' ? notifs.unread : notifs.unreadByCategory[value];
-  // Same rule as the section tabs: a category dot needs the notification unread authority (01 §1.2, 04 §4.5).
-  return { value, label: filterLabel(value), hasUnread: notifs.unreadAvailable && count > 0 };
-}));
-
-import { advanceMessageHeader, createMessageHeaderState } from "@/lib/message-header-scroll";
-// Alone on the stack, the system back does what the header back does (02 §2.7.3).
-useHeaderSystemBack(() => () => navBack('/pages/me/me'));
-const headerState = ref(createMessageHeaderState());
-const headerFocused = ref(false);
-const headerInstance = getCurrentInstance();
-const chassis = ref<{ reportPageNavRow: (bottom: number) => void } | null>(null);
-const headerHeights = ref<{ title: number; primary: number } | null>(null);
-// The scroll view plus both collapse wrappers: constant while the header opens or closes, so the list's visible height
-// for any header layout is this minus the parts still open.
-const scrollFrameHeight = ref(0);
-const accessibleSectionOptions = computed(() => sectionOptions.value.map(option => ({ ...option, disabled: !headerState.value.primary })));
-const headerCompensation = computed(() => headerHeights.value
-  ? (headerState.value.title ? 0 : headerHeights.value.title) + (headerState.value.primary ? 0 : headerHeights.value.primary) : 0);
-function collapseStyle(part: 'title' | 'primary') {
-  return headerHeights.value ? { height: (headerState.value[part] ? headerHeights.value[part] : 0) + 'px' } : undefined;
-}
-// Measure the always-mounted inner content, even while its outer wrapper is
-// clipped. The same heights drive the header and list-end compensation.
-async function measureHeader() {
-  await nextTick();
-  if (disposed || typeof uni === 'undefined' || typeof uni.createSelectorQuery !== 'function' || !headerInstance?.proxy) return;
-  uni.createSelectorQuery().in(headerInstance.proxy)
-    .select('.message-heading').boundingClientRect()
-    .select('.message-primary-inner').boundingClientRect()
-    .select('.message-scroll').boundingClientRect()
-    .selectAll('.message-collapse').boundingClientRect()
-    .select('.message-page').boundingClientRect()
-    .select('.message-nav').boundingClientRect()
-    .exec((boxes: Array<{ height?: number } | Array<{ height?: number } | null> | null>) => {
-      const [heading, inner, scroll, wrappers, page, nav] = boxes as [{ height?: number } | null, { height?: number } | null, { height?: number } | null, Array<{ height?: number } | null> | null, { top?: number } | null, { bottom?: number } | null];
-      // This page's navigation row lives in #pageFixed: the chassis places the strong-reminder bar 8 below it (04 §4.5).
-      if (!disposed && typeof page?.top === 'number' && typeof nav?.bottom === 'number') chassis.value?.reportPageNavRow(nav.bottom - page.top);
-      const title = heading?.height, primary = inner?.height;
-      if (!disposed && typeof title === 'number' && title > 0 && typeof primary === 'number' && primary > 0) headerHeights.value = { title, primary };
-      if (!disposed && typeof scroll?.height === 'number' && Array.isArray(wrappers)) {
-        scrollFrameHeight.value = scroll.height + wrappers.reduce((sum, box) => sum + (box?.height ?? 0), 0);
-      }
-    });
-}
-onMounted(measureHeader);
-onResize(measureHeader);
-watch([unreadLabel, sectionOptions, section, () => center.error, showClearRead], measureHeader);
-let lastScrollInputAt = -Infinity;
-// Until then a scroll the page made itself (the open card brought into view) is layout, not a header gesture.
-let layoutScrollUntil = 0;
-const listScrollTop = ref(0);
-const revealOpen = shallowRef<{ id: string; generation: number; filter: Filter; cancelled: boolean } | null>(null);
-// scroll-top only reacts to a changed value: when it is already 0, step through the tracked position first.
-function scrollListToTop() {
-  if (listScrollTop.value !== 0) { listScrollTop.value = 0; return; }
-  const top = headerState.value.top;
-  if (top <= 0) return;
-  listScrollTop.value = top;
-  void nextTick(() => { listScrollTop.value = 0; });
-}
-function cancelReveal() {
-  if (revealOpen.value) revealOpen.value.cancelled = true;
-  revealOpen.value = null;
-}
-function onScrollInput() { lastScrollInputAt = Date.now(); cancelReveal(); }
-function onMessageScroll(event: { detail: { scrollTop: number; scrollHeight?: number } }) {
-  const now = Date.now();
-  const userInput = now - lastScrollInputAt < 160;
-  const heights = headerHeights.value, frame = scrollFrameHeight.value, scrollHeight = event.detail.scrollHeight;
-  // Notifications keep no list-end compensation (IMPLEMENTATION-NOTES 位置和留白 2): the header reads scroll positions
-  // against the maximum its current layout allows, so the browser clamping scrollTop as the list grows is no back-swipe.
-  const maxTop = section.value === 'notifications' && heights && frame > 0 && typeof scrollHeight === 'number'
-    ? scrollHeight - (frame - (headerState.value.title ? heights.title : 0) - (headerState.value.primary ? heights.primary : 0))
-    : Infinity;
-  const layout = !userInput && now < layoutScrollUntil;
-  headerState.value = advanceMessageHeader(headerState.value, event.detail.scrollTop, headerFocused.value || layout, now, userInput, maxTop);
-}
-function resetHeader() { headerState.value = createMessageHeaderState(); }
-// The scroll view is redrawn per section: a new one starts at the top, not at a position set for the old one.
-watch(section, () => { resetHeader(); listScrollTop.value = 0; preserveSectionInH5(); });
-// The row goes away while it holds focus (cleared, nothing left to clear): focus moves to the checked category, on
-// screen above the list, before the shared fallback can take a date heading off screen and scroll the list to it.
-watch(showClearRead, visible => {
-  if (visible || typeof document === 'undefined') return;
-  const row = document.querySelector('.nx-chassis[data-page-visible="true"] .notification-clear');
-  if (!row?.contains(document.activeElement)) return;
-  void nextTick(() => {
-    const active = document.activeElement;
-    if (active && active !== document.body) return;
-    document.querySelector<HTMLElement>('.nx-chassis[data-page-visible="true"] .message-filters [role="radio"][aria-checked="true"]')?.focus();
-  });
+onUnmounted(() => {
+  disposed = true;
+  clearAdvisorPhotos();
+  invalidatePage();
 });
-// The row appearing makes the list 74px shorter. The notification the user just opened, if the row now cuts it, is
-// scrolled just into view: the whole card when it fits, else its title and the start of its body (位置和留白 5). Only for
-// the open whose read receipt brings the row: the user scrolling, switching category, leaving or opening a detail drops
-// it, and so does the receipt landing without the row, so a later background read never moves the list.
-watch(() => {
-  const open = revealOpen.value;
-  return open ? notifs.items.find(item => item.id === open.id)?.readAt ?? null : null;
-}, readAt => {
-  const open = revealOpen.value;
-  if (readAt !== null && open) void nextTick(() => { if (revealOpen.value === open) revealOpen.value = null; });
-});
-watch(showClearRead, (visible, wasVisible) => {
-  const id = expandedId.value;
-  const proxy = headerInstance?.proxy;
-  const open = revealOpen.value;
-  if (!visible || wasVisible || !id || !open || open.id !== id || open.generation !== pageGeneration || open.filter !== filter.value
-    || notifs.items.find(item => item.id === id)?.readAt == null || earningDetail.value || !proxy || typeof uni === 'undefined') return;
-  const intent = captureIntent(), shownFilter = filter.value;
-  void nextTick(() => uni.createSelectorQuery().in(proxy)
-    .select('.message-scroll').boundingClientRect()
-    .select('.notification-item--expanded .notification-card').boundingClientRect()
-    .select('.notification-clear').boundingClientRect()
-    .exec((boxes: Array<{ top?: number; bottom?: number } | null>) => {
-      const [view, card, row] = boxes;
-      // Scrolled on, switched category, left or opened a detail meanwhile: the old card is not chased.
-      if (open.cancelled || !isCurrentIntent(intent) || expandedId.value !== id || filter.value !== shownFilter || earningDetail.value) return;
-      if (view?.top === undefined || view.bottom === undefined || card?.top === undefined || card.bottom === undefined || row?.bottom === undefined) return;
-      // The card was not on screen before the row came.
-      if (card.top >= row.bottom || card.bottom <= view.top) return;
-      // Fully visible ends at the fade's top edge, 12px above the scroll area's bottom.
-      const delta = Math.min(card.bottom - (view.bottom - 12), card.top - view.top);
-      if (delta <= 0) return;
-      const target = headerState.value.top + delta;
-      layoutScrollUntil = Date.now() + 300;
-      // scroll-top only reacts to a changed value.
-      listScrollTop.value = target === listScrollTop.value ? target + 1 : target;
-    }));
-});
-// A clear that leaves less than a screen returns the list to the top (board 05a), instead of resting the few dozen px down
-// that the space kept for the row made scrollable. Measured on the remaining cards, without that space.
-watch(clearBusy, (busy, wasBusy) => {
-  const proxy = headerInstance?.proxy;
-  if (busy || !wasBusy || section.value !== 'notifications' || !proxy || typeof uni === 'undefined') return;
-  const intent = captureIntent(), shownFilter = filter.value;
-  void nextTick(() => uni.createSelectorQuery().in(proxy)
-    .select('.message-scroll').boundingClientRect()
-    .select('.notification-feed').boundingClientRect()
-    .select('.notification-item--last').boundingClientRect()
-    .exec((boxes: Array<{ top?: number; bottom?: number; height?: number } | null>) => {
-      const [view, feed, last] = boxes;
-      if (!isCurrentIntent(intent) || filter.value !== shownFilter || view?.height === undefined || feed?.top === undefined) return;
-      const content = last?.bottom === undefined ? 0 : last.bottom - feed.top;
-      if (content + 16 <= view.height) scrollListToTop();
-    }));
-});
-watch(filter, value => {
-  expandedId.value = null;
-  cancelReveal();
-  // Another category starts at the top of its list.
-  scrollListToTop();
-  resetHeader();
-  void notifs.selectCategory(value);
-}, { immediate: true });
 </script>
 
 <style src="@/styles/message-center.css"></style>
 <style scoped>
-.message-page { bottom:0!important; }
-.message-center .message-nav { position:relative; z-index:41; height:70px; margin:-7px -4px 0; }
-.message-center .message-nav .message-icon-button { color:var(--v5-ink); }
-.message-nav .message-icon-button > svg, .message-nav .message-icon-button > .nx-native-svg { position:relative; z-index:1; }
-.message-nav :deep(.nx-liquid-glass) { background:linear-gradient(145deg,var(--ui-button-sheen),transparent 38%,transparent 66%,var(--ui-button-sheen)),color-mix(in srgb,var(--v5-ink) 7%,transparent); box-shadow:var(--ui-glass-edge-shadow); backdrop-filter:blur(12px) saturate(125%); }
-:global([data-theme="light"] .message-center .message-nav .nx-liquid-glass) { background-color:color-mix(in srgb,var(--v5-surface) 78%,transparent); box-shadow:var(--v5-glass-shadow),var(--ui-glass-edge-shadow); }
-.message-center .message-heading { padding:0 4px; }
-.message-center .message-heading-row { min-height:44px; gap:10px; }
-.message-center .message-title { font-size:var(--ui-type-page-title); line-height:var(--ui-type-page-title-lh); font-weight:var(--ui-type-page-title-weight); }
-.message-center .message-subtitle { font-size:var(--ui-type-list-subtitle); line-height:var(--ui-type-list-subtitle-lh); font-weight:var(--ui-type-list-subtitle-weight); color:var(--v5-ink-3); gap:6px; }
-.message-center .message-primary-inner { padding-top:12px; }
-.message-center .message-primary { height:40px; box-sizing:border-box; padding:var(--v5-space-1); gap:var(--v5-space-1); }
-.message-center .message-primary :deep(.nx-glass-track) { --v5-liquid-shadow:none; }
-.message-center .message-primary :deep(.nx-glass-option) { min-height:32px; height:32px; padding:0 10px; gap:6px; font-size:var(--ui-type-segment); line-height:var(--ui-type-segment-lh); font-weight:var(--ui-type-segment-weight); }
-.message-primary .message-status-dot { width:5px; height:5px; }
-.message-filters :deep(.nx-liquid-glass--selection) { background:linear-gradient(145deg,var(--ui-button-sheen),transparent 38%,transparent 66%,var(--ui-button-sheen)),color-mix(in srgb,var(--v5-brand) 14%,transparent); box-shadow:var(--ui-glass-edge-shadow); backdrop-filter:blur(12px) saturate(125%); }
-.message-filters :deep(.nx-liquid-glass--selection .nx-liquid-tint) { background:none; box-shadow:none; }
-.message-filters :deep(.nx-liquid-glass--selection .nx-liquid-rim) { box-shadow:none; }
-.message-filters :deep(.nx-liquid-glass--selection .nx-liquid-specular) { background:none; }
-.message-option-label, .message-category-dot { position: relative; z-index: 1; }
-.message-center .message-filters { align-self:flex-start; width:fit-content; max-width:100%; box-sizing:border-box; height:44px; min-height:44px; margin:6px 0 -6px; padding:6px 0; gap:var(--v5-space-1); border-radius:0; background:transparent; }
-.message-center .message-filters :deep(.nx-glass-option) { min-height:32px; height:32px; padding:0 12px; gap:var(--v5-space-1); border:0; border-radius:var(--v5-radius-full); font-size:13px; line-height:18px; font-weight:500; }
-.message-center .message-filters :deep(.nx-glass-option:not(.nx-glass-option--selected)) { color:var(--v5-ink-3); }
-.message-category-dot { width:5px; height:5px; border-radius:50%; background:var(--ui-unread-dot); flex-shrink:0; align-self:center; }
-.message-center .message-scroll--notifications { width:calc(100% + 32px); margin-inline:-16px; }
-/* List end (04 §4.5): 16px above the 清空已读 row; without the row the list keeps the row's place (16 + 52 + --nx-tray-bottom),
-   so the row coming or going moves nothing in the list. One flag swaps both in the same frame. */
-.message-center .notification-feed { padding:0 16px calc(16px + 52px + var(--nx-tray-bottom)); }
-.message-center .notification-feed--clear-bar { padding-bottom:16px; }
-.message-center .notification-item { border:0; }
-.message-center .notification-date { margin:var(--v5-space-5) 4px 8px; font-size:var(--ui-type-message-meta); line-height:var(--ui-type-message-meta-lh); font-weight:500; }
-.message-center .notification-card { background:var(--v5-surface); }
-.message-center .notification-row { padding:14px 16px; }
-.message-center .notification-item--group-first .notification-card { border-top-left-radius:22px; border-top-right-radius:22px; }
-.message-center .notification-item--group-last .notification-card { border-bottom-left-radius:22px; border-bottom-right-radius:22px; }
-.message-center .notification-item:not(.notification-item--group-first) .notification-card { border-top:1px solid var(--v5-border); }
-/* First-read placeholder: the loaded date heading, card, row and tile boxes with each text line on its role's line height,
-   so a row is as tall as a loaded title-and-summary row in every tier; still neutral bars (03 §3.4, 07). */
-.message-center .notification-skeleton { pointer-events:none; }
-.message-center .notification-skeleton .notification-row { cursor:default; }
-.message-center .notification-skeleton__tile { flex:none; align-self:center; width:32px; height:32px; border-radius:10px; background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
-.message-center .notification-skeleton__line { display:flex; align-items:center; }
-.message-center .notification-skeleton__line::before { content:""; height:10px; border-radius:999px; background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
-.message-center .notification-skeleton__line--date { height:var(--ui-type-message-meta-lh); }
-.message-center .notification-skeleton__line--date::before { width:48px; }
-.message-center .notification-skeleton__line--title { height:var(--ui-type-message-title-lh); }
-.message-center .notification-skeleton__line--title::before { width:45%; }
-/* The preview holds one line (04 §4.5 标题和摘要各一行). */
-.message-center .notification-skeleton__line--preview { height:var(--ui-type-message-preview-lh); margin-top:4px; }
-.message-center .notification-skeleton__line--preview::before { width:70%; }
-.message-center .notification-skeleton__line--time { height:var(--ui-type-message-meta-lh); }
-.message-center .notification-skeleton__line--time::before { width:40px; }
-/* The 32px list-row tile (NxIconTile s) sits centred on the row's two text lines so it stays quieter than the text. */
-.message-center .notification-tile { margin:0; align-self:center; }
-.notification-glyph { display:grid; place-items:center; }
-.message-center .notification-tile :deep(svg) { width:16px; height:16px; }
-/* 04 §4.5: title and summary one line each. 重要 always stays on the title line right after the title; a title that does
-   not fit ends in an ellipsis instead (uni-app puts the words in an inner span, so the clip sits on it). Opened, the title
-   shows in full and 重要 stays beside its first line. */
-.message-center .notification-top { flex-wrap:nowrap; }
-.message-center .notification-heading { flex-wrap:nowrap; align-items:flex-start; gap:var(--v5-space-2); }
-.message-center .notification-title { flex:0 1 auto; overflow:hidden; }
-.message-center .notification-title :deep(span) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.message-center .notification-item--expanded .notification-title :deep(span) { white-space:normal; overflow-wrap:break-word; }
-.message-center .notification-preview { -webkit-line-clamp:1; margin-top:4px; font-size:var(--ui-type-message-preview); line-height:var(--ui-type-message-preview-lh); }
-.message-center .notification-meta { flex-direction:column; align-items:flex-end; gap:var(--v5-space-2); margin:0; }
-.message-center .notification-time { font-size:var(--ui-type-message-meta); line-height:var(--ui-type-message-meta-lh); }
-.message-center .notification-meta .message-status-dot { width:8px; height:8px; }
-/* The expanded body starts on the title's text line (16 + 32 tile + 12); the action sits in the card footer (03 §3.1 P-67). */
-.message-center .notification-detail { padding:0 16px 14px 60px; }
-.message-center .notification-footer { margin-top:12px; }
-/* Expanded, the body follows the title 4px below (01 §1.3) instead of under the 32px tile; the card keeps the tile's height.
-   Neither the 44px row floor nor the time/unread column may stretch the title row: the column lies flat beside the time,
-   and the 44px touch area moves to ::after, which reaches from the card top over the body's first line. */
-.message-center .notification-card { position:relative; }
-.message-center .notification-item--expanded .notification-row { padding-bottom:4px; min-height:0; }
-.message-center .notification-item--expanded .notification-row::after { content:""; position:absolute; top:0; left:0; right:0; height:44px; }
-.message-center .notification-item--expanded .notification-meta { flex-direction:row; align-items:center; min-height:0; }
-/* Keyboard focus rings the whole card along its inner edge and corners: it holds the icon tile even where the expanded
-   tile reaches below the title row, and neighbouring cards or the scroll edge cannot cover or clip it. */
-.message-center .notification-row { border-radius:inherit; }
-.message-center .notification-row:focus-visible { outline:none; }
-.message-center .notification-row:focus-visible::before { content:""; position:absolute; inset:0; border-radius:inherit; box-shadow:inset 0 0 0 2px var(--v5-brand); pointer-events:none; }
-@media (forced-colors: active) { .message-center .notification-row:focus-visible::before { box-shadow:none; outline:2px solid Highlight; outline-offset:-2px; } }
-.message-center .notification-item--expanded .notification-tile { align-self:flex-start; margin-bottom:-32px; }
-.message-center .notification-item--expanded .notification-card { min-height:60px; }
-/* Earnings credited row (04.5, 10.1): each amount is the card figure in Montserrat and the success colour, its unit the
-   auxiliary figure; an amount and its unit never split, a second amount wraps whole. */
-.message-center .notification-amounts { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:6px; min-width:0; }
-.message-center .notification-amount { white-space:nowrap; color:var(--v5-success-ink); font:var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount); font-variant-numeric:tabular-nums; }
-.message-center .notification-amount__unit { color:var(--v5-ink-3); font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); white-space:nowrap; }
-.message-center .notification-amount__sep { color:var(--v5-ink-4); font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); white-space:nowrap; }
-.message-center .notification-earning-summary { margin-top:4px; }
-/* The summary is one line (04 §4.5); what does not fit ends in an ellipsis (the row's label and the detail carry it in full). */
-/* 清空已读 (04 §4.5, 03 §3.1 page-bottom reverse row): 52px below the list (8px of page floor, then the 44px target), no fill,
-   line or blur; the target's bottom sits on --nx-tray-bottom with the nav pill and the bottom bar. The page pads 16px each
-   side and the notification scroll view bleeds past it, so the row does too. */
-.message-center .notification-clear { position:relative; flex:none; display:flex; align-items:center; justify-content:center; box-sizing:border-box; height:52px; padding-top:8px; margin:0 -16px var(--nx-tray-bottom); }
-/* A 12px still fade over the scroll area's last 12px (page floor at the bottom): cards cut by the edge fade out. It takes
-   no layout and no taps, and goes with the row. */
-.message-center .notification-clear::before { content:""; position:absolute; left:0; right:0; bottom:100%; height:12px; background:linear-gradient(to bottom, transparent, var(--v5-bg)); pointer-events:none; }
-@media (forced-colors: active) { .message-center .notification-clear::before { display:none; } }
-:global([data-theme="light"] .message-center .notification-card) { box-shadow:var(--v5-glass-shadow); }
+/* Hide DeviceStatusBar's 4-band material on this page so it does not double-blur under .message-nav-frost. */
+.message-chassis :deep(.nx-statusbar-material) { display: none; }
+
+/* Unified frosted backdrop behind status bar + nav row when list scrolls under them (04 §4.5). */
+.message-nav-frost {
+  position: absolute;
+  z-index: 20;
+  top: 0;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
+  background: color-mix(in srgb, var(--v5-bg) 72%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(125%);
+  backdrop-filter: blur(12px) saturate(125%);
+  box-shadow: 0 1px 0 var(--v5-border);
+}
+:global([data-theme="light"] .message-nav-frost) {
+  background: color-mix(in srgb, var(--v5-bg) 62%, transparent);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--v5-border) 70%, transparent), var(--v5-glass-shadow);
+}
+.message-nav-frost--visible { opacity: 1; }
+
+/* Navigation row: equal 96px side slots keep the centered title optically aligned (04 §4.5). */
+.message-nav {
+  position: absolute;
+  z-index: 41;
+  left: 0;
+  right: 0;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--v5-space-3);
+  pointer-events: none;
+}
+.message-nav__side {
+  display: flex;
+  align-items: center;
+  gap: var(--v5-space-2);
+  width: 96px;
+  pointer-events: auto;
+}
+.message-nav__side--end { justify-content: flex-end; }
+.message-nav__title {
+  position: absolute;
+  left: 116px;
+  right: 116px;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: var(--ui-type-nav-title-weight) var(--ui-type-nav-title)/var(--ui-type-nav-title-lh) var(--font-v5);
+  color: var(--v5-ink);
+  text-align: center;
+  overflow: hidden;
+}
+.message-nav__title > text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.message-nav-btn {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--v5-radius-full);
+  display: grid;
+  place-items: center;
+  color: var(--v5-ink);
+  cursor: pointer;
+  transition: transform 100ms ease, opacity 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.message-nav-btn > svg,
+.message-nav-btn > .nx-native-svg { position: relative; z-index: 1; }
+.message-nav-btn:active { transform: scale(.94); }
+.message-nav-btn[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+.message-nav-btn[aria-busy="true"] { opacity: 1; pointer-events: none; }
+.message-nav-btn[aria-busy="true"] > svg,
+.message-nav-btn[aria-busy="true"] > .nx-native-svg { opacity: 0; }
+.message-nav-btn:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 3px; }
+.message-nav-btn :deep(.nx-liquid-glass) {
+  background: linear-gradient(145deg, var(--ui-button-sheen), transparent 38%, transparent 66%, var(--ui-button-sheen)), color-mix(in srgb, var(--v5-ink) 7%, transparent);
+  box-shadow: var(--ui-glass-edge-shadow);
+  -webkit-backdrop-filter: blur(12px) saturate(125%);
+  backdrop-filter: blur(12px) saturate(125%);
+}
+:global([data-theme="light"] .message-center .message-nav-btn .nx-liquid-glass) {
+  background-color: color-mix(in srgb, var(--v5-surface) 78%, transparent);
+  box-shadow: var(--v5-glass-shadow), var(--ui-glass-edge-shadow);
+}
+.message-nav__spinner {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  box-sizing: border-box;
+  border-radius: var(--v5-radius-full);
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: message-spin 800ms linear infinite;
+}
+
+/* Unified scrollable feed */
+.message-feed {
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: 0 var(--ui-space-inset) calc(var(--nx-tray-bottom) + 18px);
+}
+.message-feed--page-state {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-bottom: 111px;
+}
+
+/* Cards: 22px surface corners clip swipe actions cleanly; 12px gap between service and notification cards. */
+.message-card {
+  border-radius: var(--ui-radius-surface);
+  overflow: hidden;
+  background: var(--v5-surface);
+}
+:global([data-theme="light"] .message-center .message-card) {
+  box-shadow: var(--v5-glass-shadow);
+}
+.message-card + .message-card { margin-top: var(--ui-space-card-gap); }
+.message-cell {
+  --swipe-content-bg: var(--v5-surface);
+}
+.message-cell + .message-cell { border-top: 1px solid var(--v5-border); }
+
+/* Shared row geometry for both service and notification rows */
+.message-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ui-space-inline);
+  padding: 14px var(--ui-space-inset);
+  min-height: 44px;
+  box-sizing: border-box;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.message-row:active { opacity: .75; }
+.message-row--skeleton { cursor: default; }
+.message-row--skeleton:active { opacity: 1; }
+.message-row:focus-visible { outline: none; }
+.message-row:focus-visible::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 2px var(--v5-brand);
+  pointer-events: none;
+}
+
+.message-body { flex: 1; min-width: 0; }
+.message-top { display: flex; align-items: flex-start; flex-wrap: nowrap; min-width: 0; }
+.message-heading { display: flex; align-items: flex-start; flex-wrap: nowrap; gap: var(--v5-space-2); min-width: 0; max-width: 100%; }
+.message-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--v5-ink);
+  font: 500 var(--ui-type-message-title)/var(--ui-type-message-title-lh) var(--font-v5);
+}
+.message-title :deep(span) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.message-cell--expanded .message-title :deep(span) {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+.message-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  margin-top: var(--v5-space-1);
+  color: var(--v5-ink-3);
+  font: 400 var(--ui-type-message-preview)/var(--ui-type-message-preview-lh) var(--font-v5);
+}
+.message-meta {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--v5-space-2);
+  min-height: 20px;
+}
+.message-time {
+  color: var(--v5-ink-3);
+  font: 400 var(--ui-type-message-meta)/var(--ui-type-message-meta-lh) var(--font-v5);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Service row avatars and unread indicators */
+.service-avatar-img,
+.service-avatar-cartoon {
+  flex: none;
+  align-self: center;
+}
+.service-avatar-img {
+  display: block;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--v5-radius-full);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .12), 0 4px 10px rgba(0, 0, 0, .35);
+}
+.service-avatar-img--light {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--v5-ink) 8%, transparent), 0 4px 10px rgba(0, 0, 0, .12);
+}
+.service-avatar-icon {
+  position: relative;
+  flex: none;
+  align-self: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--v5-radius-full);
+  display: grid;
+  place-items: center;
+  color: var(--v5-ink-2);
+  background: linear-gradient(145deg, var(--ui-button-sheen), transparent 38%, transparent 66%, var(--ui-button-sheen)), color-mix(in srgb, var(--v5-ink) 7%, transparent);
+  box-shadow: var(--ui-glass-edge-shadow);
+}
+:global([data-theme="light"] .message-center .service-avatar-icon) {
+  background: linear-gradient(145deg, var(--ui-button-sheen), transparent 38%, transparent 66%, var(--ui-button-sheen)), color-mix(in srgb, var(--v5-ink) 5%, var(--v5-surface-2));
+}
+.service-unread {
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: var(--v5-radius-full);
+  display: grid;
+  place-items: center;
+  background: var(--ui-unread-badge);
+  color: var(--ui-unread-badge-ink);
+  font: 600 11px/1 var(--font-v5);
+  font-variant-numeric: tabular-nums;
+}
+.service-unread-unknown {
+  min-width: 18px;
+  text-align: center;
+  color: var(--v5-ink-3);
+  font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);
+}
+
+/* Notification tiles, priority tag, earning amounts, and expanded body */
+.notification-shell { position: relative; }
+.notification-tile { margin: 0; align-self: center; }
+.notification-glyph { display: grid; place-items: center; }
+.notification-tile :deep(svg) { width: 16px; height: 16px; }
+.notification-important {
+  flex: none;
+  color: var(--v5-warning-ink);
+  font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-message-title-lh) var(--font-v5);
+  white-space: nowrap;
+}
+.notification-amounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+  min-width: 0;
+}
+.notification-amount {
+  white-space: nowrap;
+  color: var(--v5-success-ink);
+  font: var(--ui-type-card-figure-weight) var(--ui-type-card-figure)/var(--ui-type-card-figure-lh) var(--font-amount);
+  font-variant-numeric: tabular-nums;
+}
+.notification-amount__unit {
+  color: var(--v5-ink-3);
+  font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);
+  white-space: nowrap;
+}
+/* Decorative 3px dot between earning amounts (04 §4.5): drawn rather than typed so screen readers stay clean. */
+.notification-amount__sep {
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  border-radius: var(--v5-radius-full);
+  background: var(--v5-ink-4);
+  flex: none;
+  align-self: baseline;
+  transform: translateY(-4px);
+}
+.notification-earning-summary { margin-top: var(--v5-space-1); }
+
+/* Expanded notification: 4px title-to-body gap (01 §1.3), top-aligned tile, 44px touch target via ::after. */
+.message-cell--expanded .notification-shell { min-height: 60px; }
+.message-cell--expanded .notification-row { padding-bottom: var(--v5-space-1); min-height: 0; }
+.message-cell--expanded .notification-row::after { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 44px; }
+.message-cell--expanded .message-meta { flex-direction: row; align-items: center; min-height: 0; }
+.message-cell--expanded .notification-tile { align-self: flex-start; margin-bottom: -32px; }
+.notification-detail { padding: 0 var(--ui-space-inset) 14px 60px; }
+.notification-body {
+  display: block;
+  color: var(--v5-ink-3);
+  font: 400 var(--ui-type-message-preview)/var(--ui-type-message-preview-lh) var(--font-v5);
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+}
+.notification-footer { margin-top: var(--v5-space-3); }
+
+/* Static skeleton rows matching loaded row height (03 §3.4, no shimmer). */
+.message-skeleton { pointer-events: none; }
+.message-skeleton__avatar,
+.message-skeleton__tile {
+  flex: none;
+  align-self: center;
+  width: 32px;
+  height: 32px;
+  background: color-mix(in srgb, var(--v5-ink) 8%, transparent);
+}
+.message-skeleton__avatar { border-radius: var(--v5-radius-full); }
+.message-skeleton__tile { border-radius: 10px; }
+.message-skeleton__line { display: flex; align-items: center; }
+.message-skeleton__line::before {
+  content: "";
+  height: 10px;
+  border-radius: var(--v5-radius-full);
+  background: color-mix(in srgb, var(--v5-ink) 8%, transparent);
+}
+.message-skeleton__line--title { height: var(--ui-type-message-title-lh); }
+.message-skeleton__line--title::before { width: 45%; }
+.message-skeleton__line--preview { height: var(--ui-type-message-preview-lh); margin-top: var(--v5-space-1); }
+.message-skeleton__line--preview::before { width: 70%; }
+.message-skeleton__line--time { height: var(--ui-type-message-meta-lh); }
+.message-skeleton__line--time::before { width: 40px; }
+
+/* Card state (denied / more-to-check), page cold failure, empty state, and load-more */
+.message-card-state,
+.message-page-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+  color: var(--v5-ink-3);
+  font: var(--ui-type-empty-note-weight) var(--ui-type-empty-note)/var(--ui-type-empty-note-lh) var(--font-v5);
+}
+.message-card-state { padding: 26px var(--ui-space-inset); }
+.message-page-state { padding: var(--v5-space-6) var(--v5-space-2); }
+.message-state__text { display: block; overflow-wrap: break-word; }
+.message-state__text:focus { outline: none; }
+.message-reload-btn { position: relative; margin: 0; align-self: center; }
+.message-reload-btn[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+.message-reload-btn[aria-busy="true"] { opacity: 1; }
+.message-reload-btn[aria-busy="true"] > .message-state__label { opacity: 0; }
+.message-state__spinner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  box-sizing: border-box;
+  border-radius: var(--v5-radius-full);
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: message-spin 800ms linear infinite;
+}
+.message-state__note {
+  margin-top: -10px;
+  max-width: 260px;
+  font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5);
+  color: var(--v5-ink-3);
+}
+.message-empty { margin-top: var(--ui-space-card-gap); }
+.message-more { display: flex; justify-content: center; padding: var(--v5-space-3) 0 0; }
+
+@keyframes message-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .message-nav-frost,
+  .message-nav-btn { transition: none; }
+  .message-nav__spinner,
+  .message-state__spinner { animation: none; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .message-nav-frost {
+    background: var(--v5-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (forced-colors: active) {
+  .message-row:focus-visible::before {
+    box-shadow: none;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .message-nav-frost {
+    background: Canvas;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+    border-bottom: 1px solid CanvasText;
+  }
+}
 </style>
