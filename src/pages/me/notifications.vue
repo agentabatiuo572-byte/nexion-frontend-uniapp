@@ -119,7 +119,7 @@
                         @error="onAdvisorPhotoError(row)"
                       />
                       <SupportAvatar
-                        v-else-if="isAdvisorVisualRow(row)"
+                        v-else-if="row.advisorVisual"
                         class="service-avatar-cartoon"
                         :size="32"
                         :appearance="theme.resolved"
@@ -138,7 +138,7 @@
                             <text class="message-title">{{ row.title }}</text>
                           </view>
                         </view>
-                        <text v-if="serviceRowSummary(row)" class="message-preview">{{ serviceRowSummary(row) }}</text>
+                        <text v-if="row.summary" class="message-preview">{{ row.summary }}</text>
                       </view>
 
                       <view v-if="rowTime(row.ts) || row.unread === null || row.unread > 0" class="message-meta">
@@ -424,8 +424,9 @@ import NxButton from "@/components/ui/nx-button.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import { ApiError } from "@/api/errors";
 import type { NotificationEarning } from "@/api/notification-api";
-import { apiClient, remoteApiEnabled, supportApi, taskAssignmentApi } from "@/api/runtime";
+import { apiClient, remoteApiEnabled, taskAssignmentApi } from "@/api/runtime";
 import type { CanonicalComputeReceipt } from "@/api/task-assignment-api";
+import { useAdvisorAvatars } from "@/composables/use-advisor-avatars";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useConversationDelete } from "@/composables/use-conversation-delete";
 import { useHeaderSystemBack } from "@/composables/use-dialog-a11y";
@@ -433,7 +434,7 @@ import { useMessageCenterRows, type MessageCenterRow } from "@/composables/use-m
 import { useNow } from "@/composables/use-now";
 import { uiLocale } from "@/i18n";
 import { earningCreditCopy } from "@/i18n/earning-credit";
-import { fmt } from "@/i18n/format";
+import { dateLocale, fmt } from "@/i18n/format";
 import { messageCenterCopy } from "@/i18n/message-center";
 import { useT } from "@/i18n/use-t";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
@@ -492,15 +493,9 @@ function isCurrentIntent(intent: ReturnType<typeof captureIntent>) {
     && remoteAccountScope.isCurrent(intent.account);
 }
 
-// Always show all notifications (category filters are removed per 04 §4.5).
-function ensureAllNotificationsCategory() {
-  if (notifs.category !== "all") void notifs.selectCategory("all");
-}
-
 onLoad(() => {
-  // Consume any legacy pending query (section / filter) so it does not linger.
+  // Consume older notification deep links without selecting a partition or filter.
   takeNavigationQuery("/pages/me/notifications");
-  ensureAllNotificationsCategory();
 });
 
 // ── Split unified rows into pinned service card and notification card ──
@@ -510,11 +505,6 @@ const serviceRows = computed<ServiceRow[]>(() =>
 const notificationRows = computed<NoticeRow[]>(() =>
   allRows.value.filter((row): row is NoticeRow => row.kind === "notification"),
 );
-const threadById = computed(() => {
-  const map = new Map<string, (typeof conversations.humanThreads)[number]>();
-  for (const thread of conversations.humanThreads) map.set(thread.id, thread);
-  return map;
-});
 
 // ── Source readiness / failure / denial state machine ──
 const serviceLoading = computed(() => conversations.loading || conversations.categoryLoading);
@@ -608,10 +598,12 @@ function retryPage() {
 
 // ── Auto-recovery for both sources ──
 const notificationRecovery = useAutoRecovery({
+  active: () => pageVisible.value,
   failed: () => remoteApiEnabled && notifs.readRetryable,
-  retry: () => notifs.loading ? Promise.resolve() : notifs.refreshRemote(),
+  retry: () => notifs.loading ? Promise.resolve() : notifs.refreshRemote(undefined, () => pageVisible.value),
   retryNotBefore: () => notifs.retryNotBefore(),
   repeatMs: 30_000,
+  pullManagedByPage: true,
 });
 useAutoRecovery({
   active: () => pageVisible.value,
@@ -619,6 +611,7 @@ useAutoRecovery({
   retry: () => conversations.refresh(() => pageVisible.value),
   retryNotBefore: conversations.inboxRetryNotBefore,
   repeatMs: 30_000,
+  pullManagedByPage: true,
 });
 useAutoRecovery({
   active: () => pageVisible.value,
@@ -626,11 +619,13 @@ useAutoRecovery({
   retry: () => conversations.refreshCategories(() => pageVisible.value),
   retryNotBefore: conversations.categoryRetryNotBefore,
   repeatMs: 30_000,
+  pullManagedByPage: true,
 });
 
 function refreshHealthyNotifications() {
   if (remoteApiEnabled && !notifs.loading && !notifs.readRetryable) {
-    return notifs.refreshRemote(undefined, undefined, true);
+    const intent = captureIntent();
+    return notifs.refreshRemote(undefined, () => isCurrentIntent(intent), true);
   }
 }
 async function refreshHealthyService(): Promise<boolean> {
@@ -638,91 +633,12 @@ async function refreshHealthyService(): Promise<boolean> {
   return conversations.recheckDeniedInboxDetails(() => !disposed && pageVisible.value);
 }
 
-// ── Advisor real photo loader (view-layer cache; falls back to SupportAvatar on missing/error) ──
-const advisorPhotoUrls = ref<Record<number, string>>({});
-const advisorPhotoFailed = ref<Record<number, true>>({});
-const advisorPhotoControllers = new Map<number, AbortController>();
+const advisorPhotos = useAdvisorAvatars(() => serviceRows.value.map(row => row.avatar), () => pageVisible.value);
+function servicePhotoUrl(row: ServiceRow) { return advisorPhotos.source(row.avatar); }
+function onAdvisorPhotoError(row: ServiceRow) { advisorPhotos.reject(row.avatar); }
 
-function clearAdvisorPhotos() {
-  for (const controller of advisorPhotoControllers.values()) controller.abort();
-  advisorPhotoControllers.clear();
-  for (const url of Object.values(advisorPhotoUrls.value)) {
-    if (url.startsWith("blob:") && typeof URL !== "undefined") URL.revokeObjectURL(url);
-  }
-  advisorPhotoUrls.value = {};
-  advisorPhotoFailed.value = {};
-}
-
-function isAdvisorVisualRow(row: ServiceRow): boolean {
-  if (row.kind === "advisor") return true;
-  const thread = row.conversationId ? threadById.value.get(row.conversationId) : null;
-  return thread?.type === "advisor";
-}
-
-function advisorAdminIdForRow(row: ServiceRow): number | null {
-  // Opening-prompt rows (no conversation yet) always display the brand cartoon (04 §4.5).
-  if (!row.conversationId || !isAdvisorVisualRow(row)) return null;
-  const thread = threadById.value.get(row.conversationId);
-  if (thread?.ownerAgentId) {
-    const owner = Number(thread.ownerAgentId);
-    if (Number.isSafeInteger(owner) && owner > 0) return owner;
-  }
-  if (row.kind === "advisor") {
-    const current = conversations.advisor?.currentAdvisorId;
-    if (typeof current === "number" && Number.isSafeInteger(current) && current > 0) return current;
-  }
-  return null;
-}
-
-function servicePhotoUrl(row: ServiceRow): string | null {
-  const adminId = advisorAdminIdForRow(row);
-  if (adminId === null || advisorPhotoFailed.value[adminId]) return null;
-  return advisorPhotoUrls.value[adminId] ?? null;
-}
-
-function onAdvisorPhotoError(row: ServiceRow) {
-  const adminId = advisorAdminIdForRow(row);
-  if (adminId === null) return;
-  advisorPhotoFailed.value = { ...advisorPhotoFailed.value, [adminId]: true };
-}
-
-function ensureAdvisorPhotos() {
-  if (disposed || !remoteApiEnabled || !pageVisible.value || !foregroundReadAllowed()) return;
-  const account = remoteAccountScope.snapshot();
-  for (const row of serviceRows.value) {
-    const adminId = advisorAdminIdForRow(row);
-    if (adminId === null || advisorPhotoUrls.value[adminId] || advisorPhotoFailed.value[adminId] || advisorPhotoControllers.has(adminId)) continue;
-    const controller = new AbortController();
-    advisorPhotoControllers.set(adminId, controller);
-    void supportApi.authorAvatarContent(adminId, controller.signal).then(url => {
-      advisorPhotoControllers.delete(adminId);
-      if (disposed || !remoteAccountScope.isCurrent(account)) {
-        if (url.startsWith("blob:") && typeof URL !== "undefined") URL.revokeObjectURL(url);
-        return;
-      }
-      advisorPhotoUrls.value = { ...advisorPhotoUrls.value, [adminId]: url };
-    }).catch(() => {
-      advisorPhotoControllers.delete(adminId);
-      if (controller.signal.aborted || disposed || !remoteAccountScope.isCurrent(account)) return;
-      advisorPhotoFailed.value = { ...advisorPhotoFailed.value, [adminId]: true };
-    });
-  }
-}
-
-watch([serviceRows, pageVisible, foregroundReadAllowed], ensureAdvisorPhotos, { immediate: true });
-
-// ── Time and display helpers ──
 function rowTime(ts: number | null): string {
-  if (ts === null) return "";
-  return formatMessageListTime(ts, locale.code, t.value.notifs.yesterday, nowClock.value);
-}
-
-function serviceRowSummary(row: ServiceRow): string {
-  const thread = row.conversationId ? threadById.value.get(row.conversationId) : null;
-  if (thread && thread.conversationIds.some(id => conversations.typingIds[id])) {
-    return t.value.conversations.agentTyping;
-  }
-  return row.summary || (thread ? t.value.conversations[thread.roleKey] : "");
+  return formatMessageListTime(ts, dateLocale(), t.value.notifs.yesterday, nowClock.value * 1_000);
 }
 
 function serviceRowAriaLabel(row: ServiceRow): string {
@@ -775,7 +691,7 @@ function directNotice(n: Notification) {
 const openedSwipeKey = ref("");
 const markingServiceKeys = ref<Record<string, boolean>>({});
 const deletingNoticeId = ref<string | null>(null);
-let confirmingNotice = false;
+let confirmingNotice: ReturnType<typeof captureIntent> | null = null;
 const expandedId = ref<string | null>(null);
 
 function closeOpenSwipe() {
@@ -814,14 +730,16 @@ async function onServiceSwipeAction(row: ServiceRow, actionKey: string) {
     openedSwipeKey.value = "";
     markingServiceKeys.value = { ...markingServiceKeys.value, [row.key]: true };
     try {
-      const result = await conversations.markInboxRead(row.conversationId, () => isCurrentIntent(intent));
+      const result = await conversations.markInboxRead(row.conversationId);
       if (result.status === "failed" && isCurrentIntent(intent)) {
         toast.error(centerCopy.value.serviceMarkReadFailed);
       }
     } finally {
-      const next = { ...markingServiceKeys.value };
-      delete next[row.key];
-      markingServiceKeys.value = next;
+      if (isCurrentIntent(intent)) {
+        const next = { ...markingServiceKeys.value };
+        delete next[row.key];
+        markingServiceKeys.value = next;
+      }
     }
     return;
   }
@@ -856,7 +774,7 @@ async function onNoticeSwipeAction(row: NoticeRow, actionKey: string) {
   }
   if (actionKey === "delete") {
     if (confirmingNotice || deletingNoticeId.value) return;
-    confirmingNotice = true;
+    confirmingNotice = intent;
     try {
       const accepted = await confirm({
         owner: confirmOwner,
@@ -878,7 +796,7 @@ async function onNoticeSwipeAction(row: NoticeRow, actionKey: string) {
         toast.error(t.value.notifs.updateFailed);
       }
     } finally {
-      confirmingNotice = false;
+      if (confirmingNotice === intent) confirmingNotice = null;
       if (isCurrentIntent(intent)) {
         if (openedSwipeKey.value === row.key) openedSwipeKey.value = "";
         if (deletingNoticeId.value === n.id) deletingNoticeId.value = null;
@@ -897,33 +815,30 @@ function focusAfterRemoval() {
 }
 
 // ── Top bar Clear Unread (broom) action ──
-const clearingUnreadLocal = ref(false);
-let suppressCommandErrorForClear = false;
-const clearUnreadBusy = computed(() => center.clearingUnread || clearingUnreadLocal.value);
+let clearConfirmIntent: ReturnType<typeof captureIntent> | null = null;
+const clearUnreadBusy = computed(() => center.clearingUnread);
 const clearUnreadDisabled = computed(() => !clearUnreadBusy.value && !center.canClearUnread);
 
 async function onClearUnreadClick() {
   closeOpenSwipe();
   const intent = captureIntent();
-  if (!isCurrentIntent(intent) || clearUnreadBusy.value || !center.canClearUnread) return;
-  const accepted = await confirm({
-    owner: confirmOwner,
-    title: centerCopy.value.clearUnreadConfirmTitle,
-    message: centerCopy.value.clearUnreadConfirmMessage,
-    confirmLabel: centerCopy.value.clearUnreadConfirm,
-    cancelLabel: t.value.ui.cancel,
-  });
-  if (!accepted || !isCurrentIntent(intent) || !center.canClearUnread) return;
-  clearingUnreadLocal.value = true;
-  suppressCommandErrorForClear = true;
+  if (!isCurrentIntent(intent) || clearConfirmIntent || clearUnreadBusy.value || !center.canClearUnread) return;
+  clearConfirmIntent = intent;
   try {
+    const accepted = await confirm({
+      owner: confirmOwner,
+      title: centerCopy.value.clearUnreadConfirmTitle,
+      message: centerCopy.value.clearUnreadConfirmMessage,
+      confirmLabel: centerCopy.value.clearUnreadConfirm,
+      cancelLabel: t.value.ui.cancel,
+    });
+    if (!accepted || !isCurrentIntent(intent) || !center.canClearUnread) return;
     const result = await center.clearUnread(() => isCurrentIntent(intent));
     if (isCurrentIntent(intent) && (result.notifications === "failed" || result.service.status === "failed")) {
       toast.warn(centerCopy.value.clearUnreadPartialTitle, centerCopy.value.clearUnreadPartialDesc);
     }
   } finally {
-    suppressCommandErrorForClear = false;
-    if (isCurrentIntent(intent)) clearingUnreadLocal.value = false;
+    if (clearConfirmIntent === intent) clearConfirmIntent = null;
   }
 }
 
@@ -970,9 +885,9 @@ async function loadMoreNotifications() {
   if (await notifs.loadMoreRemote() === false && isCurrentIntent(intent)) toast.error(t.value.notifs.loadFailed);
 }
 
-// ── Notification command error toast (suppressed while Clear Unread owns its single warning toast) ──
+// Clear Unread handles its returned result. Other notification commands publish their own error.
 watch(() => notifs.commandError, error => {
-  if (!error || !pageVisible.value || suppressCommandErrorForClear) return;
+  if (!error || !pageVisible.value) return;
   if (error === EARNING_NOTIFICATION_REMOVED) toast.info(earningCopy.value.removed);
   else toast.error(t.value.notifs.updateFailed);
 }, { flush: "sync" });
@@ -1042,9 +957,10 @@ const scrollEl = ref<{ $el?: HTMLElement } | HTMLElement | null>(null);
 const scrolled = ref(false);
 
 function messageScroller(): HTMLElement | undefined {
+  if (typeof HTMLElement === "undefined") return undefined;
   const node = scrollEl.value;
   if (node && "$el" in node && node.$el instanceof HTMLElement) return node.$el;
-  if (typeof HTMLElement !== "undefined" && node instanceof HTMLElement) return node;
+  if (node instanceof HTMLElement) return node;
   if (typeof document === "undefined") return undefined;
   return document.querySelector<HTMLElement>('.nx-chassis[data-page-visible="true"] .message-scroll') ?? undefined;
 }
@@ -1137,9 +1053,8 @@ let releaseActiveRefresh = () => {};
 
 function invalidatePendingIntents() {
   pageGeneration += 1;
-  clearingUnreadLocal.value = false;
-  suppressCommandErrorForClear = false;
-  confirmingNotice = false;
+  clearConfirmIntent = null;
+  confirmingNotice = null;
   deletingNoticeId.value = null;
   markingServiceKeys.value = {};
   openedSwipeKey.value = "";
@@ -1162,9 +1077,7 @@ watch(() => [app.accountKey, app.accountBindingEpoch] as const, () => {
   scrolled.value = false;
   const scroller = messageScroller();
   if (scroller) scroller.scrollTop = 0;
-  clearAdvisorPhotos();
   invalidatePendingIntents();
-  ensureAllNotificationsCategory();
   if (!disposed && pageVisible.value && foregroundReadAllowed()) {
     void refreshHealthyNotifications();
     void refreshHealthyService();
@@ -1174,15 +1087,16 @@ watch(() => [app.accountKey, app.accountBindingEpoch] as const, () => {
 onShow(() => {
   if (disposed) return;
   void genesisCfg.ensure();
-  ensureAllNotificationsCategory();
   pageVisible.value = true;
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(async () => {
+    const intent = captureIntent();
     const [, detailsReady] = await Promise.all([
-      refreshHealthyNotifications(),
+      notifs.readRetryable ? notificationRecovery.retry() : refreshHealthyNotifications(),
       refreshHealthyService(),
     ]);
-    if (notifs.readDenial || !detailsReady || conversations.inboxDenial || conversations.categoryDenial || conversations.managementDenial) {
+    if (isCurrentIntent(intent) && (notifs.readError || !detailsReady || conversations.error || conversations.inboxDenial
+      || conversations.categoryAvailabilityStatus === "failed" || conversations.managementDenial)) {
       throw new Error("MESSAGE_CENTER_READ_UNAVAILABLE");
     }
   }, "pages/me/notifications");
@@ -1191,7 +1105,6 @@ onShow(() => {
 
 watch([pageVisible, foregroundReadAllowed], ([visible, allowed]) => {
   if (disposed || !visible || !allowed) return;
-  ensureAllNotificationsCategory();
   if (earningDetail.value?.state === "loading") {
     void readEarningDetail().catch(() => { /* The failed state starts read recovery. */ });
   }
@@ -1202,7 +1115,6 @@ watch([pageVisible, foregroundReadAllowed], ([visible, allowed]) => {
 onHide(invalidatePage);
 onUnmounted(() => {
   disposed = true;
-  clearAdvisorPhotos();
   invalidatePage();
 });
 </script>

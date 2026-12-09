@@ -26,7 +26,6 @@ import { onLaunch, onShow, onHide } from "@dcloudio/uni-app";
 import { useApp } from "@/store/app";
 import { useConversations } from '@/store/conversations';
 import { useStrongReminder } from '@/store/strong-reminder';
-import { useMessageDrawer } from "@/store/message-drawer";
 import { useNotifications } from "@/store/notifications";
 import {
   useFreeTrial,
@@ -396,7 +395,7 @@ function refreshVisibleResource(route: string) {
     void trial.refreshVisible(false, route === "pages/me/devices");
   }
   else if (route === "pages/me/wallet-bills") void refreshActivePage(route);
-  else if (route === "pages/me/notifications" && useMessageDrawer().section === "notifications") {
+  else if (route === "pages/me/notifications") {
     const notifications = useNotifications();
     void runPassiveTabRead("notifications", () => notifications.refreshRemote());
   }

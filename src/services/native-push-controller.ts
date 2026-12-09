@@ -65,10 +65,10 @@ export function safePushRoute(value: unknown): value is string {
     if (!keys.includes(key) || seen.has(key) || !val || overflow !== undefined || !/^[A-Za-z0-9_-]{1,128}$/.test(val)) return false;
     if (path === "/pages/me/wallet-withdraw-tracking" && !/^WD-[A-Z0-9]{1,93}$/.test(val)) return false;
     if (path === "/pages/me/receipts" && !/^CTR-[A-Za-z0-9_-]{1,120}$/.test(val)) return false;
-    if (path === "/pages/me/notifications" && val !== (key === "section" ? "notifications" : "finance")) return false;
+    if (path === "/pages/me/notifications" && (key === "section" ? !["notifications", "service"].includes(val) : val !== "finance")) return false;
     seen.add(key); return true;
   });
-  return valid && (path !== "/pages/me/notifications" || seen.size === keys.length);
+  return valid;
 }
 
 const PUSH_CAPABILITIES = ["earning_push_v1"] as const;
@@ -138,7 +138,9 @@ export function createNativePushController(client: ApiClient, vault: SessionVaul
       if (result.notificationId !== click.id || (result.route !== "" && !safePushRoute(result.route))) { pending = null; return; }
       const key = `${snapshot.user.userId}:${click.id}`;
       if (!opened.has(key)) {
-        if (result.route && !await port.navigate(result.route)) { retryAllowed = true; return; }
+        const path = result.route.split("?", 1)[0];
+        const destination = path === "/pages/me/notifications" ? path : result.route;
+        if (destination && !await port.navigate(destination)) { retryAllowed = true; return; }
         if (!current(snapshot, captured)) return;
         opened.add(key);
       }

@@ -7,10 +7,8 @@ import { navTo } from "@/lib/route";
 import { remoteApiEnabled } from "@/api/runtime";
 import { remoteAccountScope } from "@/lib/remote-account-epoch";
 
-export type MessageSection = "notifications" | "service";
 export type ClearUnreadResult = { notifications: InboxReadResult["status"]; service: InboxReadResult };
 export const useMessageDrawer = defineStore("messageDrawer", () => {
-  const section = ref<MessageSection>("notifications");
   const notifications = useNotifications(), conversations = useConversations();
   const advisorUnread = computed(() => conversations.unreadByType("advisor"));
   const supportUnread = computed(() => conversations.unreadByType("support"));
@@ -34,14 +32,13 @@ export const useMessageDrawer = defineStore("messageDrawer", () => {
   let clearJob: Promise<ClearUnreadResult> | undefined;
   let opening: Promise<boolean> | undefined;
 
-  function show(initialSection?: MessageSection) {
+  function show() {
     if (opening) return opening;
-    if (initialSection) section.value = initialSection;
     try {
       const pages = getCurrentPages();
       if (pages[pages.length - 1]?.route === "pages/me/notifications") return Promise.resolve(true);
     } catch { /* Startup navigation may not yet expose a page stack. */ }
-    return opening = navTo(`/pages/me/notifications?section=${section.value}`)
+    return opening = navTo("/pages/me/notifications")
       .finally(() => { opening = undefined; });
   }
 
@@ -74,7 +71,7 @@ export const useMessageDrawer = defineStore("messageDrawer", () => {
     const job = Promise.resolve().then(async (): Promise<ClearUnreadResult> => {
       if (!current() || !owner()) return skipped;
       const [notificationResult, serviceResult] = await Promise.allSettled([
-        shouldReadNotifications ? notifications.markAllRead({ owner: () => current() && owner(), unreadOnly: true }) : undefined,
+        shouldReadNotifications ? notifications.markAllRead({ owner: () => current() && owner(), reportCommandError: false }) : undefined,
         conversations.markInboxRead(undefined, current),
       ]);
       if (!current()) return skipped;
@@ -105,9 +102,8 @@ export const useMessageDrawer = defineStore("messageDrawer", () => {
     clearJob = undefined;
     clearingUnread.value = false;
     notifications.cancelRefresh();
-    section.value = "notifications";
   }
 
-  return { section, show, advisorUnread, supportUnread, humanUnread, serviceUnread, totalUnread, unreadAvailable, actionableUnread,
+  return { show, advisorUnread, supportUnread, humanUnread, serviceUnread, totalUnread, unreadAvailable, actionableUnread,
     canClearUnread, clearingUnread, clearUnread, loading, error, serviceReadError, refreshService, bindAccount };
 });

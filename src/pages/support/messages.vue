@@ -604,7 +604,7 @@ useAutoRecovery({
   display: grid;
   place-items: center;
 }
-/* Unknown unread count: a plain auxiliary — in the badge's place, no badge fill (01 §1.2), as in service-message-list. */
+/* Unknown unread count uses auxiliary text in place of the badge (01 §1.2). */
 .nx-conv-unread-unknown { flex-shrink: 0; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 /* Numbered unread badge: amber with its own ink in both themes (01 §1.1); 600 only at 11px (10.2 未读角标数字). */
 .nx-conv-unread-t {
