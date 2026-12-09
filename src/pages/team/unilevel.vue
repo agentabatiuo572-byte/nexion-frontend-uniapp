@@ -408,7 +408,7 @@ useAutoRecovery({
 .nx-unilevel-retained > .nx-retained__icon { flex: none; margin-top: 2px; }
 .nx-direct-amount { overflow-wrap: break-word; }
 /* Hero (P-41): flat surface with a faint brand tint; USDT total in the amount font, UVT in metric. */
-:deep(.nx-unilevel-hero) { --nx-tint: var(--v5-brand); padding: var(--v5-space-5); border: 0; border-radius: 28px; }
+:deep(.nx-unilevel-hero) { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); padding: var(--v5-space-5); border: 0; border-radius: 28px; }
 .nx-unilevel-hero-title { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--v5-ink-2); }
 :deep(.nx-unilevel-hero .reward-hero__art) { display: none; }
 .nx-royalty-totals { display: flex; flex-direction: column; gap: 2px; margin-top: var(--ui-space-row-y); }
@@ -423,7 +423,7 @@ useAutoRecovery({
 .nx-unilevel-filters { display: flex; flex-direction: column; gap: var(--ui-space-inline); }
 /* First-load placeholder: the hero and one day card at their own sizes with still neutral bars (03 §3.4). */
 .nx-unilevel-loading { display: flex; flex-direction: column; gap: var(--v5-space-4); }
-.nx-unilevel-loading__hero { --nx-tint: var(--v5-brand); display: flex; flex-direction: column; box-sizing: border-box; padding: var(--v5-space-5); border-radius: 28px; }
+.nx-unilevel-loading__hero { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); display: flex; flex-direction: column; box-sizing: border-box; padding: var(--v5-space-5); border-radius: 28px; }
 .nx-unilevel-loading__bar { height: 12px; border-radius: 999px; background: color-mix(in srgb, var(--v5-ink) 8%, transparent); }
 .nx-unilevel-loading__bar--label { width: 120px; }
 .nx-unilevel-loading__bar--amount { width: 168px; height: 36px; margin: var(--v5-space-4) 0 var(--v5-space-2); border-radius: 12px; }

@@ -365,7 +365,7 @@ const hintStyle: CSSProperties = {
 /* Approved growth board geometry and material. */
  .amount-cur { font-size:.55em; color:var(--v5-ink-3); margin-right:2px; letter-spacing:0; }.amount-dec { color:var(--v5-ink-3); }
 .reward-tile { box-shadow:var(--v5-glass-shadow); }
-.reward-tile--usdt { box-shadow:var(--ui-glass-edge-shadow); padding:18px; }
+.reward-tile--usdt { box-shadow:var(--ui-tint-edge-shadow); padding:18px; }
 .reward-tile--uvt { box-shadow:var(--v5-glass-shadow); }
 .reward-tile--uvt::before { content:''; position:absolute; inset:0; border-radius:inherit; padding:1.5px; background:conic-gradient(from 210deg,transparent 0 45%,color-mix(in srgb,var(--v5-warning) 85%,transparent) 70%,transparent 92%); -webkit-mask:linear-gradient(var(--v5-ink) 0 0) content-box,linear-gradient(var(--v5-ink) 0 0); -webkit-mask-composite:xor; mask-composite:exclude; pointer-events:none; }
 .reward-tile--voucher .reward-tile__amount { font-family:var(--font-amount); }
@@ -373,7 +373,6 @@ const hintStyle: CSSProperties = {
 .reward-tile--usdt .reward-tile__amount { margin-top:6px; }.reward-tile--usdt .reward-tile__desc { margin-top:4px; }
 
 
-:global([data-theme="light"] .reward-tile--usdt) {box-shadow:var(--ui-glass-edge-shadow),var(--v5-glass-shadow);}
 .reward-tile--uvt .reward-tile__amount,.reward-tile--uvt .reward-tile__unit {color:var(--v5-nex-ink);}
 
 .reward-tile__amount { font-variant-numeric:tabular-nums; }

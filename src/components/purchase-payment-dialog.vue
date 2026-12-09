@@ -926,7 +926,7 @@ onUnmounted(() => { uni.offAppHide(appHide); uni.offAppShow(appShow); if (active
 .pp-card { padding: var(--v5-space-4); border-radius: var(--ui-radius-surface); }
 .pp-card:not(.nx-tint) { background: var(--v5-surface); }
 /* Amount card: tinted brand (its colour used to come from a corner glow). */
-.pp-hero { --nx-tint: var(--v5-brand); padding: var(--v5-space-5); }
+.pp-hero { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); padding: var(--v5-space-5); }
 .pp-hero__lab { display: block; color: var(--v5-ink-3); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .pp-hero__row { display: flex; align-items: center; justify-content: space-between; gap: var(--v5-space-3); margin-top: var(--v5-space-1); }
 .pp-hero__amt { min-width: 0; font: 500 32px/40px var(--font-amount); letter-spacing: -.02em; white-space: nowrap; color: var(--v5-ink); }

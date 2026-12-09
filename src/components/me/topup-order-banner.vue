@@ -43,7 +43,7 @@ const trialCopy = useTrialPurchaseCopy();
 <style scoped>
 /* The order card keeps its corner hue as one uniform tint (.nx-tint): amber while short, brand once covered. */
 .topup-order { --nx-tint: var(--v5-warning); margin: 0 16px 16px; padding: var(--v5-space-4); border-radius: var(--ui-radius-surface); }
-.topup-order.is-done { --nx-tint: var(--v5-brand); }
+.topup-order.is-done { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); }
 .topup-order__t { display: flex; align-items: center; gap: var(--v5-space-2); font: 500 var(--ui-type-list-title)/var(--ui-type-list-title-lh) var(--font-v5); color: var(--v5-ink); }
 .topup-order__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--v5-warning); }
 .topup-order.is-done .topup-order__dot { background: var(--v5-brand); }
