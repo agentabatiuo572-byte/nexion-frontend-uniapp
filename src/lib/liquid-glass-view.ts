@@ -183,7 +183,8 @@ function mountSegments(root: HTMLElement, initial: SegmentsConfiguration) {
     const changed = !target || axes.some(axis => next[axis] !== target![axis]);
     // Layout/config notifications re-measure the same tab; the running flight already lands there.
     // A repeat tap or the drag-release click may have advanced the navigation sequence: re-record the handoff.
-    if (flight && !changed) { handOff(flight); return; }
+    // A control turning still lands now instead of finishing its flight in a hidden layer.
+    if (flight && !changed && !config.still) { handOff(flight); return; }
     ground(flight && sampleFlight(flight));
     const still = reduced.matches || !!config.still;
     if (changed && current && !still) expansionVelocity = Math.min(3, expansionVelocity + 2.8);

@@ -63,7 +63,8 @@ const hostId = `nx-segments-host-${getCurrentInstance()!.uid}`;
 const animatedNavigation = ref<string | number | undefined>(props.variant === "navigation" && props.fromValue
   && props.fromValue !== String(props.modelValue) ? props.modelValue : undefined);
 watch(() => props.modelValue, value => {
-  if (props.variant === "navigation") animatedNavigation.value = value;
+  // While another surface draws the bar, no bounce waits to replay when the web bar comes back under a modal.
+  if (props.variant === "navigation") animatedNavigation.value = props.still ? undefined : value;
 });
 let navigationOnArrival = false;
 // #ifdef APP-PLUS
