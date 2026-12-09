@@ -7,14 +7,13 @@ import WebKit
 public final class UvelNativeChrome: NSObject {
     private static var listener: ((String) -> Void)?
     private static var pending: [String: [String: Any]] = [:]
-    static var hosts: [String: AnyObject] = [:]
+    private static var hosts: [String: AnyObject] = [:]
 
-    static func trace(_ message: @autoclosure () -> String) { NSLog("[uvel-native-chrome] %@", message()) }
+    static func trace(_ message: @autoclosure () -> String) {}
 
     static func emit(_ value: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: value),
               let text = String(data: data, encoding: .utf8) else { return }
-        trace("event \(text)")
         listener?(text)
     }
 
@@ -52,8 +51,6 @@ public final class UvelNativeChrome: NSObject {
     }
 
     public static func probe() -> String {
-        DispatchQueue.main.async { makeInspectable() }
-        trace("probe system=\(UIDevice.current.systemVersion) bundle=\(Bundle.main.bundleIdentifier ?? "-")")
         if #available(iOS 26.0, *) { return "{\"supported\":true}" }
         return "{\"supported\":false,\"reason\":\"ios-below-26\"}"
     }
@@ -64,7 +61,6 @@ public final class UvelNativeChrome: NSObject {
 
     public static func mount(_ payload: String) {
         DispatchQueue.main.async {
-            makeInspectable()
             guard let state = parse(payload), let host = validHost(state["host"]) else { return }
             guard #available(iOS 26.0, *) else {
                 emit(["type": "failed", "host": host, "reason": "ios-below-26"])
@@ -121,7 +117,6 @@ public final class UvelNativeChrome: NSObject {
             }
             pending[host] = nil
             let reason = matches.count > 1 ? "ambiguous-host" : matches.isEmpty ? "no-host-match" : "no-superview"
-            if windowFallback(host, state, views, failure: reason) { return }
             emit(["type": "failed", "host": host, "reason": reason, "candidates": views.count,
                   "chain": chain(matches.first ?? views.last)])
         }
@@ -283,8 +278,6 @@ final class ChromeHost: NSObject, UITabBarDelegate {
     private var lastReport = ""
     private var settle = 0
     private var slotRetries = 0
-    var fixedSlots: [String: CGRect]?
-    var reason = "mounted"
 
     init(id: String, webView: WKWebView, parent: UIView) {
         self.id = id
@@ -292,7 +285,7 @@ final class ChromeHost: NSObject, UITabBarDelegate {
         super.init()
         container.isHidden = true
         container.translatesAutoresizingMaskIntoConstraints = false
-        if webView.superview === parent { parent.insertSubview(container, aboveSubview: webView) } else { parent.addSubview(container) }
+        parent.insertSubview(container, aboveSubview: webView)
         NSLayoutConstraint.activate([
             container.leadingAnchor.constraint(equalTo: webView.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: webView.trailingAnchor),
@@ -411,12 +404,6 @@ final class ChromeHost: NSObject, UITabBarDelegate {
 
     // Placeholder rects stay in the web layout (hidden), so the page keeps every measured position it already had.
     func measure() {
-        if let fixedSlots {
-            slots = fixedSlots.mapValues { container.convert($0, from: nil) }
-            layout()
-            report(scale: 1)
-            return
-        }
         guard let webView else { return }
         if measuring { measureAgain = true; return }
         measuring = true
@@ -517,7 +504,7 @@ final class ChromeHost: NSObject, UITabBarDelegate {
         let view: UIView? = tabBar ?? buttons[key]
         let frame = view.map { container.convert($0.frame, to: nil) } ?? .null
         let bar = frame.isNull ? [] : [frame.minX, frame.minY, frame.width, frame.height].map { Double($0) }
-        let event: [String: Any] = ["type": reported ? "layout" : "mounted", "host": id, "reason": reason,
+        let event: [String: Any] = ["type": reported ? "layout" : "mounted", "host": id, "reason": "mounted",
                                     "chain": UvelNativeChrome.chain(webView), "slot": key, "bar": bar,
                                     "dom": domSlots[key] ?? [], "scale": Double(scale)]
         let signature = "\(bar)|\(domSlots[key] ?? [])"
