@@ -2,6 +2,80 @@
   <AppChassis ref="chassis" class="message-chassis" active="me" fixed-nav-row>
     <template #pageFixed="{ top, navRowGap }">
       <view class="message-center message-page" @click="onPageBackgroundClick">
+        <!-- Unified frosted backdrop behind status bar + nav row once scrolled (04 §4.5). -->
+        <view
+          class="message-nav-frost"
+          :class="{ 'message-nav-frost--visible': scrolled }"
+          :style="{ height: `${top + 56}px` }"
+          aria-hidden="true"
+        />
+
+        <!-- Top navigation row: Back · centered Title · Clear unread (broom) + Settings (gear).
+             Placed before the scroller so keyboard Tab and screen readers reach header controls first (07 §7.2). -->
+        <view class="message-nav" :style="{ top: `${top}px` }">
+          <view class="message-nav__side">
+            <view
+              class="message-nav-btn nx-design-glass"
+              role="button"
+              tabindex="0"
+              :aria-label="t.profile.back"
+              @click.stop="navBack('/pages/me/me')"
+              @keydown.enter.stop.prevent="navBack('/pages/me/me')"
+              @keydown.space.stop.prevent="navBack('/pages/me/me')"
+            >
+              <LiquidGlass :radius="22" tone="navigation" rendering="frosted" />
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m15 6-6 6 6 6" />
+              </svg>
+            </view>
+          </view>
+
+          <view class="message-nav__title" role="heading" aria-level="1">
+            <text>{{ t.notifs.drawerTitle }}</text>
+          </view>
+
+          <view class="message-nav__side message-nav__side--end">
+            <view
+              ref="clearUnreadBtn"
+              class="message-nav-btn nx-design-glass"
+              role="button"
+              :tabindex="clearUnreadDisabled || clearUnreadBusy ? -1 : 0"
+              :aria-label="clearUnreadBusy ? t.wallet.processing : centerCopy.clearUnread"
+              :aria-disabled="clearUnreadDisabled"
+              :aria-busy="clearUnreadBusy"
+              @click.stop="onClearUnreadClick"
+              @keydown.enter.stop.prevent="onClearUnreadClick"
+              @keydown.space.stop.prevent="onClearUnreadClick"
+            >
+              <LiquidGlass :radius="22" tone="navigation" rendering="frosted" />
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m16 22-1-4" />
+                <path d="M19 13.99a1 1 0 0 0 1-1V12a2 2 0 0 0-2-2h-3a1 1 0 0 1-1-1V4a2 2 0 0 0-4 0v5a1 1 0 0 1-1 1H6a2 2 0 0 0-2 2v.99a1 1 0 0 0 1 1" />
+                <path d="M5 14h14l1.973 6.767A1 1 0 0 1 20 22H4a1 1 0 0 1-.973-1.233z" />
+                <path d="m8 22 1-4" />
+              </svg>
+              <view v-if="clearUnreadBusy" class="message-nav__spinner" aria-hidden="true" />
+            </view>
+
+            <view
+              ref="settingsBtn"
+              class="message-nav-btn nx-design-glass"
+              role="button"
+              tabindex="0"
+              :aria-label="t.notifs.preferences"
+              @click.stop="openPreferences"
+              @keydown.enter.stop.prevent="openPreferences"
+              @keydown.space.stop.prevent="openPreferences"
+            >
+              <LiquidGlass :radius="22" tone="navigation" rendering="frosted" />
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+              </svg>
+            </view>
+          </view>
+        </view>
+
         <!-- Scrollable unified feed: runs underneath the status bar and nav row so the frosted bar blurs it (P-039). -->
         <view
           ref="scrollEl"
@@ -248,10 +322,17 @@
                         <!-- Earnings credited (04 §4.5): Montserrat amounts on line 1, summary on line 2. -->
                         <view v-if="row.notification.earning" class="message-body">
                           <view class="notification-amounts">
-                            <template v-for="(amount, ai) in earningAmounts(row.notification.earning)" :key="amount.unit">
-                              <view v-if="ai > 0" class="notification-amount__sep" aria-hidden="true" />
-                              <text class="notification-amount">{{ amount.sign }}{{ amountsHidden ? '••••' : amount.value }}&nbsp;<text class="notification-amount__unit">{{ amount.unit }}</text></text>
-                            </template>
+                            <view class="notification-amounts__list">
+                              <view
+                                v-for="(amount, ai) in earningAmounts(row.notification.earning)"
+                                :key="amount.unit"
+                                class="notification-amount-item"
+                                :class="{ 'notification-amount-item--sep': ai > 0 }"
+                              >
+                                <view v-if="ai > 0" class="notification-amount__sep" aria-hidden="true" />
+                                <text class="notification-amount">{{ amount.sign }}{{ amountsHidden ? '••••' : amount.value }}&nbsp;<text class="notification-amount__unit">{{ amount.unit }}</text></text>
+                              </view>
+                            </view>
                           </view>
                           <text class="message-preview notification-earning-summary">
                             <template v-for="(part, pi) in earningSummary(row.notification.earning)" :key="pi">
@@ -316,77 +397,6 @@
                 />
               </view>
             </template>
-          </view>
-        </view>
-
-        <!-- Unified frosted backdrop behind status bar + nav row once scrolled (04 §4.5). -->
-        <view
-          class="message-nav-frost"
-          :class="{ 'message-nav-frost--visible': scrolled }"
-          :style="{ height: `${top + 56}px` }"
-          aria-hidden="true"
-        />
-
-        <!-- Top navigation row: Back · centered Title · Clear unread (broom) + Settings (gear). -->
-        <view class="message-nav" :style="{ top: `${top}px` }">
-          <view class="message-nav__side">
-            <view
-              class="message-nav-btn nx-design-glass"
-              role="button"
-              tabindex="0"
-              :aria-label="t.profile.back"
-              @click.stop="navBack('/pages/me/me')"
-              @keydown.enter.stop.prevent="navBack('/pages/me/me')"
-              @keydown.space.stop.prevent="navBack('/pages/me/me')"
-            >
-              <LiquidGlass :radius="22" tone="navigation" rendering="frosted" />
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="m15 6-6 6 6 6" />
-              </svg>
-            </view>
-          </view>
-
-          <view class="message-nav__title" role="heading" aria-level="1">
-            <text>{{ t.notifs.drawerTitle }}</text>
-          </view>
-
-          <view class="message-nav__side message-nav__side--end">
-            <view
-              class="message-nav-btn nx-design-glass"
-              role="button"
-              :tabindex="clearUnreadDisabled || clearUnreadBusy ? -1 : 0"
-              :aria-label="clearUnreadBusy ? t.wallet.processing : centerCopy.clearUnread"
-              :aria-disabled="clearUnreadDisabled"
-              :aria-busy="clearUnreadBusy"
-              @click.stop="onClearUnreadClick"
-              @keydown.enter.stop.prevent="onClearUnreadClick"
-              @keydown.space.stop.prevent="onClearUnreadClick"
-            >
-              <LiquidGlass :radius="22" tone="navigation" rendering="frosted" />
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="m16 22-1-4" />
-                <path d="M19 13.99a1 1 0 0 0 1-1V12a2 2 0 0 0-2-2h-3a1 1 0 0 1-1-1V4a2 2 0 0 0-4 0v5a1 1 0 0 1-1 1H6a2 2 0 0 0-2 2v.99a1 1 0 0 0 1 1" />
-                <path d="M5 14h14l1.973 6.767A1 1 0 0 1 20 22H4a1 1 0 0 1-.973-1.233z" />
-                <path d="m8 22 1-4" />
-              </svg>
-              <view v-if="clearUnreadBusy" class="message-nav__spinner" aria-hidden="true" />
-            </view>
-
-            <view
-              class="message-nav-btn nx-design-glass"
-              role="button"
-              tabindex="0"
-              :aria-label="t.notifs.preferences"
-              @click.stop="openPreferences"
-              @keydown.enter.stop.prevent="openPreferences"
-              @keydown.space.stop.prevent="openPreferences"
-            >
-              <LiquidGlass :radius="22" tone="navigation" rendering="frosted" />
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
-              </svg>
-            </view>
           </view>
         </view>
       </view>
@@ -823,9 +833,28 @@ function focusAfterRemoval() {
 }
 
 // ── Top bar Clear Unread (broom) action ──
+const clearUnreadBtn = ref<{ $el?: HTMLElement } | HTMLElement | null>(null);
+const settingsBtn = ref<{ $el?: HTMLElement } | HTMLElement | null>(null);
 let clearConfirmIntent: ReturnType<typeof captureIntent> | null = null;
 const clearUnreadBusy = computed(() => center.clearingUnread);
 const clearUnreadDisabled = computed(() => !clearUnreadBusy.value && !center.canClearUnread);
+
+function domElement(target: { $el?: HTMLElement } | HTMLElement | null): HTMLElement | null {
+  if (typeof HTMLElement === "undefined" || !target) return null;
+  if ("$el" in target && target.$el instanceof HTMLElement) return target.$el;
+  return target instanceof HTMLElement ? target : null;
+}
+
+function handoffClearUnreadFocus(intent: ReturnType<typeof captureIntent>) {
+  if (typeof document === "undefined") return;
+  void nextTick(() => {
+    if (!isCurrentIntent(intent) || !clearUnreadDisabled.value) return;
+    const broom = domElement(clearUnreadBtn.value);
+    const active = document.activeElement;
+    if (!broom || !active || (active !== broom && !broom.contains(active))) return;
+    domElement(settingsBtn.value)?.focus({ preventScroll: true });
+  });
+}
 
 async function onClearUnreadClick() {
   closeOpenSwipe();
@@ -851,6 +880,7 @@ async function onClearUnreadClick() {
       toast.warn(anySucceeded ? centerCopy.value.clearUnreadPartialTitle : centerCopy.value.clearUnreadFailedTitle,
         centerCopy.value.clearUnreadPartialDesc);
     }
+    if (isCurrentIntent(intent)) handoffClearUnreadFocus(intent);
   } finally {
     if (clearConfirmIntent === intent) clearConfirmIntent = null;
   }
@@ -1404,11 +1434,26 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .notification-amounts {
+  overflow: hidden;
+  min-width: 0;
+}
+/* Attach the 3px separator to the following amount (6px + 3px + 6px = 15px); when it wraps to a new line,
+   the dot falls into the clipped start gutter instead of dangling at line 1's end (04 §4.5). */
+.notification-amounts__list {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  column-gap: 6px;
+  margin-inline-start: -15px;
+}
+.notification-amount-item {
+  display: inline-flex;
+  align-items: baseline;
+  margin-inline-start: 15px;
   min-width: 0;
+}
+.notification-amount-item--sep {
+  margin-inline-start: 6px;
+  gap: 6px;
 }
 .notification-amount {
   white-space: nowrap;
