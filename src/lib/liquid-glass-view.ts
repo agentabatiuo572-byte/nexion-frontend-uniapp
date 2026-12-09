@@ -372,7 +372,8 @@ export interface ChassisConfiguration {
 
 export function mountChassis(root: HTMLElement, initial: ChassisConfiguration = {}, notifyScrollBottom?: (key: string) => void,
   notifyScrolling?: (value: boolean) => void, notifyRefresh?: (visit: string) => void) {
-  const scroll = root.querySelector<HTMLElement>("[data-chassis-pull-scroll]") ?? root.querySelector<HTMLElement>(".nx-content")!;
+  const pageScroller = root.querySelector<HTMLElement>("[data-chassis-pull-scroll]");
+  const scroll = pageScroller ?? root.querySelector<HTMLElement>(".nx-content")!;
   const indicator = scroll.querySelector<HTMLElement>(".nx-refresher")!;
   const icon = indicator.querySelector<HTMLElement>(".nx-refresher-icon")!;
   const wrapper = indicator.nextElementSibling as HTMLElement;
@@ -391,7 +392,7 @@ export function mountChassis(root: HTMLElement, initial: ChassisConfiguration = 
   let scrolling = false;
   let touching = false;
   let idle: ReturnType<typeof setTimeout> | undefined;
-  let startY: number | null = null;
+  let pullStart: { x: number; y: number; axisPending: boolean } | null = null;
   let pullY = 0, pulling = false, pullActive = false, awaitingRefresh = false;
   let deactivate: ReturnType<typeof setTimeout> | undefined;
   let pullHeader: HTMLElement | null = null;
@@ -444,7 +445,7 @@ export function mountChassis(root: HTMLElement, initial: ChassisConfiguration = 
     if (channel && pull !== pullSent) { pullSent = pull; channel.postMessage({ type: "pull", y: active ? y : 0, animated: active && !pulling }); }
   }
   function resetPull(immediate = false) {
-    startY = null; pullY = 0; pulling = false; awaitingRefresh = false;
+    pullStart = null; pullY = 0; pulling = false; awaitingRefresh = false;
     clearTimeout(deactivate);
     if (immediate) pullActive = false;
     else deactivate = setTimeout(() => { pullActive = false; paintPull(); }, 340);
@@ -453,7 +454,7 @@ export function mountChassis(root: HTMLElement, initial: ChassisConfiguration = 
   function cancelPull() {
     // A second finger can invalidate the origin while feedback is still drawn.
     // Submitted refresh holds are released only by the business refresh state.
-    if (!awaitingRefresh && !config.isRefreshing && (startY !== null || pullActive)) resetPull();
+    if (!awaitingRefresh && !config.isRefreshing && (pullStart !== null || pullActive)) resetPull();
   }
   function setScrolling(value: boolean) {
     if (scrolling === value) return;
@@ -532,13 +533,22 @@ export function mountChassis(root: HTMLElement, initial: ChassisConfiguration = 
   const touchStart = (event: TouchEvent) => {
     touching = true;
     cancelRestore();
-    if (!viewReady() || config.scrollLocks || config.isRefreshing || awaitingRefresh || scroll.scrollTop > 0 || event.touches.length !== 1) { cancelPull(); startY = null; return; }
-    startY = event.touches[0].clientY;
+    if (!viewReady() || config.scrollLocks || config.isRefreshing || awaitingRefresh || scroll.scrollTop > 0 || event.touches.length !== 1) { cancelPull(); pullStart = null; return; }
+    const { clientX, clientY } = event.touches[0];
+    pullStart = { x: clientX, y: clientY, axisPending: pageScroller !== null };
   };
   const touchMove = (event: TouchEvent) => {
-    if (startY === null) return;
+    if (!pullStart) return;
     if (!viewReady() || config.scrollLocks || event.touches.length !== 1 || !inside(event.touches[0])) { resetPull(); return; }
-    const dy = event.touches[0].clientY - startY;
+    const { clientX, clientY } = event.touches[0];
+    const dy = clientY - pullStart.y;
+    if (pullStart.axisPending) {
+      // Match ConversationSwipeRow's direction lock before moving the page.
+      const dx = Math.abs(clientX - pullStart.x);
+      if (Math.max(dx, Math.abs(dy)) < 10) return;
+      if (dx > Math.abs(dy) * 1.3) { pullStart = null; return; }
+      pullStart.axisPending = false;
+    }
     if (dy <= 0) { pullY = 0; pulling = false; paintPull(); return; }
     if (!pulling) {
       pullHeader = Array.from(scroll.querySelectorAll<HTMLElement>(".spv")).find(header => header.getClientRects().length > 0) ?? null;
@@ -550,10 +560,10 @@ export function mountChassis(root: HTMLElement, initial: ChassisConfiguration = 
   };
   const touchEnd = (event: TouchEvent) => {
     finishTouch();
-    if (startY === null) { cancelPull(); return; }
+    if (!pullStart) { cancelPull(); return; }
     const touch = event.changedTouches[0];
     if (!touch || !inside(touch) || !viewReady() || config.scrollLocks || config.isRefreshing || pullY < 70) { resetPull(); return; }
-    startY = null; pulling = false; awaitingRefresh = true;
+    pullStart = null; pulling = false; awaitingRefresh = true;
     paintPull();
     notifyRefresh?.(config.visit ?? "");
   };
