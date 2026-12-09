@@ -636,6 +636,8 @@ final class ChromeSegment {
         glass.control = control
         glass.cornerConfiguration = .capsule()
         glass.isHidden = true
+        // The glass capsule is the track: the control's own track fill stays clear so there is one shell, not two.
+        control.backgroundColor = .clear
         glass.contentView.addSubview(control)
     }
 }
@@ -666,6 +668,9 @@ extension ChromeHost {
                 segment.fontSize = 0
             }
             segment.control.accessibilityLabel = entry["label"] as? String
+            // Dark: the brand label needs a dark selected surface (the system's light-grey one gives 2.98:1); the same
+            // recess the web main switch uses in dark (03 §3.7). Light keeps the system's white surface (6.8:1).
+            segment.control.selectedSegmentTintColor = (state["theme"] as? String) == "dark" ? UIColor.black.withAlphaComponent(0.5) : nil
             segment.active = entry["active"] as? Bool == true
             if let value = entry["value"] as? String, let index = values.firstIndex(of: value),
                segment.control.selectedSegmentIndex != index {
@@ -824,7 +829,7 @@ extension ChromeHost {
             segment.control.setTitleTextAttributes([.font: font], for: .normal)
             segment.control.setTitleTextAttributes([.font: font, .foregroundColor: brand], for: .selected)
         }
-        let available = segment.content.width - 8
+        let available = segment.content.width - 4
         let widths = segment.labels.map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) + 20 }
         let share = available / CGFloat(max(1, widths.count))
         if (widths.max() ?? 0) <= share {
@@ -843,7 +848,8 @@ extension ChromeHost {
             segment.glass.isHidden = !(segment.placed || segment.lingering) || (scroller == nil && !segment.lingering)
             guard !segment.glass.isHidden else { continue }
             segment.glass.frame = segment.content.offsetBy(dx: -offset.x, dy: -offset.y)
-            let inner = segment.glass.bounds.insetBy(dx: 4, dy: 4)
+            // 2pt inside the 40pt capsule: the system draws its selected surface 2pt in again, 32pt visible (03 §3.7).
+            let inner = segment.glass.bounds.insetBy(dx: 2, dy: 2)
             if segment.control.frame != inner { segment.control.frame = inner }
             // Wholly under a fixed bar, or on its way out: neither touchable nor read aloud.
             let covered = segmentLayer.clipTop > 0 && segment.glass.convert(segment.glass.bounds, to: segmentLayer).maxY <= segmentLayer.clipTop
