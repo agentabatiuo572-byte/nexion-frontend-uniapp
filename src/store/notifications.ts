@@ -4,7 +4,7 @@ import { computed, ref, watch } from "vue";
 import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { notificationPreferenceKind, notificationCategory, type NotificationCategory } from "@/lib/notification-category";
 import { apiClient, apiRuntimeConfig, notificationApi, remoteApiEnabled } from "@/api/runtime";
-import { ApiError, isAmbiguousOutcome } from "@/api/errors";
+import { ApiError, isAmbiguousOutcome, isApiRefusal } from "@/api/errors";
 import { normalizeAccountKey } from "./account-cloud";
 import { readAccountRow, writeAccountRow } from "./account-scoped-storage";
 import { isReadAuthorizationDenial, isTransientReadFailure } from "@/lib/remote-read-failure";
@@ -27,8 +27,10 @@ export interface Notification {
   ctaHref?: string;
   ts: number;
   readAt: number | null;
+  deletable?: boolean;
   earning?: NotificationEarning;
 }
+export type NotificationDeleteResult = "removed" | "protected" | "failed" | "skipped";
 export interface PushInput { id?: string; kind: NotifKind; priority?: NotifPriority; title: string; body?: string; ctaLabel?: string; ctaHref?: string; }
 
 const KEY = "nexgrid-notifications-accounts-v1";
@@ -154,7 +156,7 @@ export const useNotifications = defineStore("notifications", () => {
       return {
         id: String(item.id), kind: knownKind(item.kind), rawKind: item.kind, priority: item.priority, title: item.title,
         body: item.body || undefined, ctaLabel: item.ctaLabel || undefined, ctaHref: item.ctaHref || undefined,
-        ts: item.createdAt, readAt: item.readAt,
+        ts: item.createdAt, readAt: item.readAt, deletable: item.deletable,
         ...(item.earning && { earning: item.earning }),
       };
     });
@@ -318,8 +320,8 @@ export const useNotifications = defineStore("notifications", () => {
     }
     if (remoteApiEnabled && boundKey !== "default" && (!hasRemoteSnapshot.value || pageState.value.rereadPending) && !loading.value) await refreshRemote();
   }
-  function enqueueRemoteMutation<T>(request: RemoteAccountRequest, operation: () => Promise<T>): Promise<T | undefined> {
-    if (!canWrite.value || !protectedReadReady(boundKey)) return Promise.resolve(undefined);
+  function enqueueRemoteMutation<T>(request: RemoteAccountRequest, operation: () => Promise<T>, allowed = canWrite.value): Promise<T | undefined> {
+    if (!allowed || !protectedReadReady(boundKey)) return Promise.resolve(undefined);
     const queue = mutations;
     queue.pending += 1;
     // The queued command represents a newer intent than any read already in flight.
@@ -411,16 +413,19 @@ export const useNotifications = defineStore("notifications", () => {
     if (!item || item.readAt || !remoteAccountEpoch.isCurrent(request)) return;
     items.value = items.value.map((value) => value.id === id ? { ...value, readAt: Date.now() } : value); recount(); persist();
   }
-  async function markAllRead() {
+  async function markAllRead({ owner = () => true, unreadOnly = false }: { owner?: () => boolean; unreadOnly?: boolean } = {}) {
+    const hasUnread = () => unreadAvailable.value && unread.value > 0;
+    if (!owner() || (unreadOnly && !hasUnread())) return;
     const request = remoteAccountEpoch.snapshot();
     const cancellation = cancelGeneration;
     if (remoteApiEnabled) {
       const changed = await enqueueRemoteMutation(request, async () => {
+        if (unreadOnly && !hasUnread()) return;
         try {
           await notificationApi.markAllRead();
         } catch (cause) {
           if (!remoteAccountEpoch.isCurrent(request)) return;
-          commandError.value = cause instanceof Error ? cause.message : "NOTIFICATION_UPDATE_FAILED";
+          if (owner()) commandError.value = cause instanceof Error ? cause.message : "NOTIFICATION_UPDATE_FAILED";
           return false;
         }
         if (!remoteAccountEpoch.isCurrent(request)) return;
@@ -432,7 +437,7 @@ export const useNotifications = defineStore("notifications", () => {
         actionableUnread.value = null;
         unreadByKind.value = {};
         return true;
-      });
+      }, unreadOnly ? !readDenial.value : canWrite.value);
       // Reconcile only after leaving the queue: refresh waits for queued writes. A clear still settling needs a read
       // that lands, even when this write failed: entering the queue took ownership from any read in flight.
       if ((changed || clearSettling.value) && remoteAccountEpoch.isCurrent(request) && cancellation === cancelGeneration) {
@@ -441,6 +446,46 @@ export const useNotifications = defineStore("notifications", () => {
       return changed;
     }
     items.value = items.value.map((item) => item.readAt ? item : { ...item, readAt: Date.now() }); recount(); persist();
+    return true;
+  }
+  async function deleteNotification(id: string, owner: () => boolean = () => true): Promise<NotificationDeleteResult> {
+    const origin = pageState.value;
+    if (!remoteApiEnabled || !owner() || !origin.items.some(item => item.id === id && item.deletable === true)) return "skipped";
+    const request = remoteAccountEpoch.snapshot();
+    const result = await enqueueRemoteMutation(request, async (): Promise<NotificationDeleteResult> => {
+      const item = origin.items.find(row => row.id === id && row.deletable === true);
+      if (!item) return "skipped";
+      try {
+        await notificationApi.deleteNotification(Number(id));
+      } catch (cause) {
+        if (!remoteAccountEpoch.isCurrent(request)) return "skipped";
+        if (isApiRefusal(cause, 409, "NOTIFICATION_PROTECTED")) {
+          for (const page of Object.values(pages.value)) {
+            page.items = page.items.map(row => row.id === id ? { ...row, deletable: false } : row);
+          }
+          return "protected";
+        }
+        if (!isApiRefusal(cause, 404, "NOTIFICATION_NOT_FOUND")) {
+          if (owner()) commandError.value = cause instanceof Error ? cause.message : "NOTIFICATION_UPDATE_FAILED";
+          return "failed";
+        }
+      }
+      if (!remoteAccountEpoch.isCurrent(request)) return "skipped";
+      for (const page of Object.values(pages.value)) {
+        page.items = page.items.filter(row => row.id !== id);
+      }
+      if (item.readAt === null) {
+        const kind = item.rawKind ?? item.kind;
+        const summary = unreadByKind.value;
+        if (summary === null || summary[kind] > 0) unread.value = Math.max(0, unread.value - 1);
+        if (summary && summary[kind] > 0) unreadByKind.value = { ...summary, [kind]: summary[kind] - 1 };
+      }
+      actionableUnread.value = null;
+      return "removed";
+    });
+    if (!remoteAccountEpoch.isCurrent(request)) return "skipped";
+    if ((result === "removed" || clearSettling.value) && !loading.value) await refreshRemote(request);
+    return remoteAccountEpoch.isCurrent(request) ? result ?? "failed" : "skipped";
   }
   // owner: the page visit that sent the clear. Only that visit hears its result and spins; a result landing after the user
   // left only updates this account's caches and has them read again once.
@@ -533,5 +578,5 @@ export const useNotifications = defineStore("notifications", () => {
   async function recordSwipeConversion(id: string, earningReceiptNo?: string) { return recordRemoteAction(id, "swipe_conversion", earningReceiptNo); }
   function clearAll() { if (remoteApiEnabled) { void refreshRemote(); return; } items.value = []; recount(); persist(); }
   function removeOne(id: string) { if (remoteApiEnabled) return; items.value = items.value.filter((item) => item.id !== id); recount(); persist(); }
-  return { items, category, unread, unreadAvailable, earningsReadConfirmed, actionableUnread, unreadByKind, unreadByCategory, unreadByCategoryExact, loading, loadingMore, readError, readDenial, readRetryable, retryNotBefore, canWrite, pageError, commandError, clearSettling, rereadPending, readFailedWithoutData, hasRemoteSnapshot, nextCursor, push, markRead, markAllRead, clearRead, clearAll, removeOne, bindAccount, refreshRemote, cancelRefresh, selectCategory, loadMoreRemote, recordCta, recordSwipeConversion };
+  return { items, category, unread, unreadAvailable, earningsReadConfirmed, actionableUnread, unreadByKind, unreadByCategory, unreadByCategoryExact, loading, loadingMore, readError, readDenial, readRetryable, retryNotBefore, canWrite, pageError, commandError, clearSettling, rereadPending, readFailedWithoutData, hasRemoteSnapshot, nextCursor, push, markRead, markAllRead, deleteNotification, clearRead, clearAll, removeOne, bindAccount, refreshRemote, cancelRefresh, selectCategory, loadMoreRemote, recordCta, recordSwipeConversion };
 });

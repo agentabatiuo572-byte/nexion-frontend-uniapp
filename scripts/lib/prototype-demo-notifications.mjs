@@ -3,6 +3,9 @@ import { previewCapacity } from './design-review-fixture.mjs';
 
 const s1 = 'STELLARBOX-S1', pro = 'STELLARBOX-PRO', rack = 'STELLARRACK-P1';
 const minute = 60_000, day = 24 * 60 * minute, storageOffset = 8 * 60 * minute;
+const protectedNotificationKinds = new Set([
+  'earning_first', 'earning_realtime', 'earning_daily', 'earning_half_hourly', 'nova_dailysummary',
+]);
 const earningSamples = [
   { id: 1001, sku: s1, taskClass: 'SP', minutesAgo: 90, actionMissing: true, read: true },
   { id: 1002, sku: s1, taskClass: 'IG', minutesAgo: 80, receiptStatus: 404 },
@@ -219,6 +222,7 @@ export function demoNotifications(locale, state, now, device, order, deposit) {
   }
   return rows.filter(row => !state.clearedNotificationIds?.includes(row.id)).map(row => ({
     ...row, priority: row.priority ?? (row.id === 903 ? 'high' : 'normal'),
+    deletable: row.priority !== 'critical' && !protectedNotificationKinds.has(row.kind.toLowerCase()),
     ctaLabel: row.ctaLabel ?? (row.ctaHref ? text('查看详情', 'View details', 'Xem chi tiết') : ''),
     readAt: row.readAt ?? (state.read || state.readIds?.includes(row.id) || row.id === 904 || row.id === 905 ? now : null),
   })).sort((a, b) => b.id - a.id);
@@ -244,10 +248,16 @@ export function demoNotificationPage(rows, params, { includeActionableUnread }) 
     && (!category || category === 'all' || categories[row.kind] === category));
   const items = remaining.slice(0, limit);
   const unread = rows.filter(row => row.readAt === null);
+  const unreadByKind = {};
+  for (const row of unread) {
+    const kind = row.kind.toLowerCase();
+    unreadByKind[kind] = (unreadByKind[kind] ?? 0) + 1;
+  }
   return {
     items,
     nextCursor: remaining.length > limit ? String(items.at(-1).id) : null,
     unread: unread.length,
+    unreadByKind,
     ...(includeActionableUnread && {
       actionableUnread: unread.filter(row => row.kind !== 'marketing' && row.kind !== 'earning_credited').length,
     }),

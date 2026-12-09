@@ -613,9 +613,11 @@ const server=http.createServer(async(req,res)=>{
       // AppStakingService.open refuses an unacknowledged risk disclosure before recording the command.
       if(req.method==='POST'&&url.pathname==='/api/stakes'&&state.stakingOpenState==='disclosure')return sendJson(res,{code:409,message:'RISK_DISCLOSURE_ACK_REQUIRED',data:null});
       const conversationDelete=req.method==='DELETE'&&/^\/api\/app\/support\/conversations\/DEMO-SUPPORT-\d+$/.test(url.pathname);
+      const notificationDelete=req.method==='DELETE'&&url.pathname!=='/api/notifications/read'&&/^\/api\/notifications\/[^/]+$/.test(url.pathname);
+      if(notificationDelete&&!previewAccountId(state,req.headers))return sendJson(res,{code:401,message:'AUTH_REQUIRED',data:null},401);
       const strongReminderOpen=req.method==='POST'&&strongReminderOpenedPath.test(url.pathname);
       const genesisPurchase=req.method==='POST'&&url.pathname==='/api/genesis/purchase';
-      if(req.method!=='GET'&&!genesisPurchase&&!securityRevoke&&!realtimeTicket&&!trialWrite&&!dayOneRoiObservation&&!conversationDelete&&!strongReminderOpen&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);
+      if(req.method!=='GET'&&!genesisPurchase&&!securityRevoke&&!realtimeTicket&&!trialWrite&&!dayOneRoiObservation&&!conversationDelete&&!notificationDelete&&!strongReminderOpen&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);
       if(req.method==='GET'&&url.pathname==='/api/trial/state'&&state.trialReadState==='error')
         return sendJson(res,{code:503,message:'TRIAL_STATE_UNAVAILABLE',data:null},503);
       if(req.method==='GET'&&url.pathname==='/api/notifications'&&url.searchParams.has('cursor')&&state.notificationPageState==='error')

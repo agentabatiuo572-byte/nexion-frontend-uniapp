@@ -45,6 +45,10 @@ type SnapshotScope = { accountKey: string; epoch: number; runId: string };
 type AccountScope = Pick<SnapshotScope, "accountKey" | "epoch">;
 export type CategoryRefreshOutcome = "applied" | "stale" | "failed";
 export type CategoryAvailabilityStatus = "loading" | "ready" | "failed";
+export type InboxReadResult = {
+  status: "success" | "failed" | "skipped";
+  failedConversationIds: string[];
+};
 type ReadDenial = GeoPolicyErrorKind | "unknown" | null;
 export type HumanComposer = {
   text: string;
@@ -1072,6 +1076,37 @@ export const useConversations = defineStore("conversations", () => {
   }
   function get(id: string): Conversation | undefined { return conversations.value.find((row) => row.id === id); }
 
+  async function markConversationRead(id: string, active: () => boolean = () => true): Promise<void> {
+    const account = { accountKey: accountKeyValue, epoch: accountEpoch };
+    const current = () => active() && accountScopeIsCurrent(account);
+    if (!current() || !unreadAvailable.value) throw new Error("SUPPORT_CONVERSATION_READ_UNAVAILABLE");
+    const row = get(id);
+    if (!row || row.type === "ai" || !visibleInInbox(row)) throw new Error("SUPPORT_CONVERSATION_READ_UNAVAILABLE");
+    if (row.unread === 0) return;
+    if (!remoteApiEnabled) {
+      replace({ ...row, unread: 0 });
+      return;
+    }
+    const detail = await open(id, current, undefined, { markRead: () => unreadAvailable.value });
+    if (!current() || detail.unread > 0) throw new Error("SUPPORT_CONVERSATION_READ_FAILED");
+  }
+
+  async function markInboxRead(threadId?: string, active: () => boolean = () => true): Promise<InboxReadResult> {
+    const account = { accountKey: accountKeyValue, epoch: accountEpoch };
+    const current = () => active() && accountScopeIsCurrent(account);
+    const skipped: InboxReadResult = { status: "skipped", failedConversationIds: [] };
+    if (!current() || !unreadAvailable.value) return skipped;
+    const included = unreadConversationIds.value;
+    const members = threadId === undefined ? undefined : getThread(threadId)?.conversationIds ?? [];
+    const ids = conversations.value.filter(row => row.type !== "ai" && row.unread > 0 && visibleInInbox(row)
+      && (included === null || included.has(row.id)) && (members === undefined || members.includes(row.id))).map(row => row.id);
+    if (!ids.length) return skipped;
+    const results = await Promise.allSettled(ids.map(id => markConversationRead(id, current)));
+    if (!current()) return skipped;
+    const failedConversationIds = ids.filter((_, index) => results[index].status === "rejected");
+    return { status: failedConversationIds.length ? "failed" : "success", failedConversationIds };
+  }
+
   function rejectDetailRead(id: string, cause: unknown) {
     if (isReadAuthorizationDenial(cause)) {
       detailDenials.value[id] = geoPolicyErrorKind(cause) ?? "unknown";
@@ -1414,5 +1449,5 @@ export const useConversations = defineStore("conversations", () => {
     }).catch(() => undefined);
   }
 
-  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,advisorRetryable,advisorRetryNotBefore,readReady,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,resetRealtimeBackoff,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, categoryHasSnapshot, categoryDenial, categoryRetryable, categoryRetryNotBefore, totalUnread, unreadAvailable, inboxRead, inboxDenial, inboxRetryable, inboxRetryNotBefore, unreadByType, managementUnavailable, managementDenial, detailDenials, detailFailed, detailRetryNotBefore, loading, mutating, error, refresh, recheckDeniedInboxDetails, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
+  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,advisorRetryable,advisorRetryNotBefore,readReady,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,resetRealtimeBackoff,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, categoryHasSnapshot, categoryDenial, categoryRetryable, categoryRetryNotBefore, totalUnread, unreadAvailable, inboxRead, inboxDenial, inboxRetryable, inboxRetryNotBefore, unreadByType, markConversationRead, markInboxRead, managementUnavailable, managementDenial, detailDenials, detailFailed, detailRetryNotBefore, loading, mutating, error, refresh, recheckDeniedInboxDetails, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
 });

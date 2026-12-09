@@ -2200,6 +2200,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     return {...authority,voucherId:'V-DESIGN',grantId:'DEMO-GRANT',status:'AVAILABLE',replay:false,source:'nx_growth_voucher_grant'};
   }
   if(pathname==='/api/notifications'||pathname.startsWith('/api/notifications/')) {
+    const method=request.method();
     const notificationRows=()=>{
       if(empty)return [];
       const device=demoFixture(new URL('/api/devices/earnings',url.origin),locale,state,request).devices[0];
@@ -2211,17 +2212,27 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
       includeActionableUnread:state.fleetState!=='earning-credit',
     });
     if(/^\/api\/notifications\/\d+\/read$/.test(pathname)){state.readIds||=[];state.readIds.push(Number(pathname.split('/')[3]));return null;}
-    if(pathname==='/api/notifications/read-all'){
+    if(method==='POST'&&pathname==='/api/notifications/read-all'){
       const count=notificationRows().filter(item=>item.readAt===null).length;
       state.read=true;
       return count;
     }
-    if(pathname==='/api/notifications/read'){
-      // Same rows as NotificationCampaignMapper.clearReadUserNotifications: read, not critical, not one of the four native earning pushes.
-      const kept=['earning_first','earning_realtime','earning_daily','earning_half_hourly'];
-      const items=notificationRows().filter(item=>item.readAt!==null&&String(item.priority).toLowerCase()!=='critical'&&!kept.includes(String(item.kind).toLowerCase()));
+    if(method==='DELETE'&&pathname==='/api/notifications/read'){
+      const items=notificationRows().filter(item=>item.readAt!==null&&item.deletable);
       state.clearedNotificationIds=[...(state.clearedNotificationIds||[]),...items.map(item=>item.id)];
       return items.length;
+    }
+    const deletion=method==='DELETE'&&/^\/api\/notifications\/([^/]+)$/.exec(pathname);
+    if(deletion){
+      const id=Number(deletion[1]);
+      if(!/^\d+$/.test(deletion[1])||!Number.isSafeInteger(id)||id<=0)
+        throw Object.assign(new Error('NOTIFICATION_ID_INVALID'),{status:400});
+      if(state.clearedNotificationIds?.includes(id))return null;
+      const item=notificationRows().find(row=>row.id===id);
+      if(!item)throw Object.assign(new Error('NOTIFICATION_NOT_FOUND'),{status:404});
+      if(!item.deletable)throw Object.assign(new Error('NOTIFICATION_PROTECTED'),{status:409});
+      (state.clearedNotificationIds??=[]).push(id);
+      return null;
     }
     if(/^\/api\/notifications\/\d+\/actions$/.test(pathname)){
       const id=Number(pathname.split('/')[3]);

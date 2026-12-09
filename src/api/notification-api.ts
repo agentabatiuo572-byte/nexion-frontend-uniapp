@@ -26,6 +26,7 @@ export interface CanonicalNotification {
   ctaHref: string;
   createdAt: number;
   readAt: number | null;
+  deletable: boolean;
   earning?: NotificationEarning;
 }
 
@@ -50,6 +51,7 @@ export interface NotificationApi {
   page(cursor?: string, limit?: number, category?: NotificationFilter): Promise<CanonicalNotificationPage>;
   markRead(notificationId: number): Promise<void>;
   markAllRead(): Promise<number>;
+  deleteNotification(notificationId: number): Promise<void>;
   clearRead(): Promise<number>;
   recordAction(
     notificationId: number,
@@ -124,7 +126,7 @@ function parseNotification(value: unknown): CanonicalNotification {
     return invalid();
   }
   const rawKind = kind.toLowerCase();
-  const item = { id, kind: rawKind, priority, title, body, ctaLabel, ctaHref, createdAt, readAt };
+  const item = { id, kind: rawKind, priority, title, body, ctaLabel, ctaHref, createdAt, readAt, deletable: row.deletable === true };
   return rawKind === "earning_credited" ? { ...item, earning: parseEarning(row.earning) } : item;
 }
 
@@ -233,6 +235,12 @@ export function createNotificationApi(client: ApiClient): NotificationApi {
       method: "POST",
       path: "/api/notifications/read-all",
     })),
+    deleteNotification: async (notificationId) => {
+      await client.request({
+        method: "DELETE",
+        path: `/api/notifications/${requiredId(notificationId)}`,
+      });
+    },
     clearRead: async () => parseCount(await client.request({
       method: "DELETE",
       path: "/api/notifications/read",
