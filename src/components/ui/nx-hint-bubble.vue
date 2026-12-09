@@ -1,7 +1,7 @@
 <!--
   NxHintBubble — the hint bubble of design system 03 §3.5.1 (提示气泡): an info icon beside the item it explains; a tap opens
   a short explanation pointing at the icon. The icon's box is its glyph (16 or 20) so it sits in a text line; the 44px target is a
-  layer that takes no layout. The bubble uses the toast's dark translucent face in both themes, at most 280px wide, 13/18,
+  layer that takes no layout. The bubble uses the toast's flat opaque dark face in both themes, at most 280px wide, 13/18,
   one sentence per paragraph (at most three), no buttons. A tap on the icon toggles it; a tap outside it, a scroll anywhere
   or Esc closes it; opening one closes any other. Screen readers read the full text as the icon's name, so the bubble
   itself is hidden from them.
@@ -158,11 +158,11 @@ onBeforeUnmount(() => {
 .nx-hint__label { font: var(--ui-type-text-link-weight) var(--ui-type-text-link)/var(--ui-type-text-link-lh) var(--font-v5); color: var(--v5-ink-3); white-space: nowrap; }
 .nx-hint__glyph { display: flex; flex: none; }
 .nx-hint--labeled .nx-hint__bubble { bottom: calc(100% + 6px); }
-/* The toast's face (03 §3.5.1): dark translucent in both themes, light text, blur, the shared top highlight. It sits 16px
+/* The toast's face (03 §3.5.1): flat opaque dark in both themes, light text, no blur, highlight or shadow. It sits 16px
    above the icon, so the 6px arrow's tip stays about 10px clear of the line it explains. */
 .nx-hint__bubble { position: absolute; z-index: 3; text-align: left; bottom: calc(100% + 16px); box-sizing: border-box; width: max-content; max-width: min(280px, calc(100vw - 32px));
   display: flex; flex-direction: column; gap: var(--v5-space-1); padding: var(--v5-space-3) 14px; border-radius: var(--v5-radius-m);
-  background: var(--v5-toast-bg); box-shadow: var(--v5-toast-shadow); -webkit-backdrop-filter: blur(12px) saturate(125%); backdrop-filter: blur(12px) saturate(125%);
+  background: var(--v5-toast-bg);
   opacity: 0; pointer-events: none; }
 .nx-hint__bubble--placed { opacity: 1; pointer-events: auto; }
 .nx-hint__line { display: block; font: 400 13px/18px var(--font-v5); color: var(--v5-toast-ink); white-space: normal; overflow-wrap: break-word; }
@@ -173,12 +173,6 @@ onBeforeUnmount(() => {
 /* The App's catcher is above the page; the bubble sits one layer over it so a tap on the bubble stays on the bubble. */
 .nx-hint__bubble { z-index: 786; }
 /* #endif */
-/* Reduced transparency or more contrast: the shared surfaces' fallback (glass-surfaces.css), an opaque face and no blur.
-   The theme's toast colour is laid over black, so the face stays the toast's dark in both themes. */
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .nx-hint__bubble, .nx-hint__arrow { background: linear-gradient(var(--v5-toast-bg), var(--v5-toast-bg)), #000; }
-  .nx-hint__bubble { -webkit-backdrop-filter: none; backdrop-filter: none; }
-}
 @media (forced-colors: active) {
   .nx-hint__bubble { border: 1px solid CanvasText; background: Canvas; forced-color-adjust: auto; }
   .nx-hint__line { color: CanvasText; }

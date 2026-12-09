@@ -23,11 +23,11 @@
       <!-- Title -->
       <text class="lg-title">{{ titleText }}</text>
       <NxTag v-if="modeLabel" class="lg-mode-badge" tone="warning" data-testid="auth-runtime-label">{{ modeLabel }}</NxTag>
-      <view v-if="sessionEndNotice" class="lg-recovery-notice nx-tint" role="status" data-qa="server-session-reload-notice">
+      <view v-if="sessionEndNotice" class="lg-recovery-notice" role="status" data-qa="server-session-reload-notice">
         <text class="lg-recovery-notice__t">{{ sessionEndNotice }}</text>
       </view>
       <!-- #ifdef H5 -->
-      <view v-if="browserUnsupportedNotice" class="lg-recovery-notice nx-tint" role="status" data-qa="secure-browser-unsupported-notice">
+      <view v-if="browserUnsupportedNotice" class="lg-recovery-notice" role="status" data-qa="secure-browser-unsupported-notice">
         <text class="lg-recovery-notice__t">{{ t.session.secureBrowserUnsupported }}</text>
       </view>
       <!-- #endif -->
@@ -1182,8 +1182,9 @@ onUnmounted(() => cleanup());
 .lg-dot--done { width: 16px; background: color-mix(in srgb, var(--v5-brand) 40%, transparent); }
 .lg-title { display: block; font-family: var(--font-v5); margin-top: 12px; font-size: 34px; font-weight: 600; line-height: 1.15; letter-spacing: -0.025em; color: var(--v5-ink); }
 .lg-mode-badge { align-self: flex-start; margin-top: 8px; }
-/* 01 §1.1.2 整体底色: the shared .nx-tint (brand hue over surface, soft inner rim), no hard stroke. */
-.lg-recovery-notice { --nx-tint: var(--v5-brand); margin-top: 12px; padding: 8px 12px; border-radius: 12px; }
+/* Status strip (03 §3.5.1 登录和注册页的状态说明条): one flat opaque fill, the brand hue over surface (7% dark, 5% light); no rim, blur or shadow. */
+.lg-recovery-notice { margin-top: 12px; padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--v5-brand) 7%, var(--v5-surface)); }
+[data-theme="light"] .lg-recovery-notice { background: color-mix(in srgb, var(--v5-brand) 5%, var(--v5-surface)); }
 .lg-recovery__account { box-sizing: border-box; padding: 0 16px; font-size: var(--ui-type-input); color: var(--v5-ink); }
 .lg-recovery__input { box-sizing: border-box; height: 56px; padding: 0 16px; border-radius: 16px; background: var(--v5-surface); color: var(--v5-ink); font-size: var(--ui-type-input); line-height: var(--ui-type-input-lh); }
 .lg-recovery__cta { display: flex; flex-direction: column; }

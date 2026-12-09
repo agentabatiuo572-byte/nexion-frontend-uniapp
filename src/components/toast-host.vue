@@ -89,9 +89,6 @@ function splitPhrases(message: string): string[] {
   padding: 18px 12px 16px;
   border-radius: 20px;
   background: var(--v5-toast-bg);
-  -webkit-backdrop-filter: blur(12px) saturate(125%);
-  backdrop-filter: blur(12px) saturate(125%);
-  box-shadow: var(--v5-toast-shadow);
   text-align: center;
 }
 /* Info is text only. */

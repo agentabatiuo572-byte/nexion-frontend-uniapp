@@ -117,11 +117,11 @@
 
       <!-- Status notice: the condition panel right above the CTA it blocks (03 §3.1), so the greyed button's reason and
            its way forward sit next to it. Shared tint, the sentence left and its text action right (03 §3.6.1). -->
-      <view v-if="registrationNeedsLogin" class="rg-status nx-tint" role="status">
+      <view v-if="registrationNeedsLogin" class="rg-status" role="status">
         <text id="rg-status-reason" class="rg-status__t">{{ t.register.registrationSignInRequired }}</text>
         <NxButton variant="text" size="small" :label="t.register.signIn" @click="goLogin" />
       </view>
-      <view v-else-if="registrationResultPending" class="rg-status nx-tint" role="status">
+      <view v-else-if="registrationResultPending" class="rg-status" role="status">
         <text id="rg-status-reason" class="rg-status__t">{{ blockingStatusReason }}</text>
         <NxButton variant="text" size="small" :label="t.login.recoverAttempt" @click="recoverOriginalLogin" />
       </view>
@@ -1283,8 +1283,10 @@ onUnmounted(() => cleanup());
 .rg-divider__t { padding: 0 12px; font: var(--ui-type-note-weight) var(--ui-type-note)/var(--ui-type-note-lh) var(--font-v5); color: var(--v5-ink-3); }
 .rg-mode-badge { align-self: flex-start; margin-top: 8px; }
 /* 01 §1.1.2 整体底色 (as the sign-in notice) + 03 §3.6.1 卡片里文字＋按钮: the action wraps under the sentence, right-aligned. */
-.rg-status { --nx-tint: var(--v5-brand); margin-top: 12px; padding: 8px 12px; border-radius: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 12px; }
+/* Status strip (03 §3.5.1 登录和注册页的状态说明条): one flat opaque fill, the brand hue over surface (7% dark, 5% light); no rim, blur or shadow. */
+.rg-status { margin-top: 12px; padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--v5-brand) 7%, var(--v5-surface)); display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 12px; }
 .rg-status__t { flex: 1 1 10em; min-width: 0; font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color: var(--v5-ink-2); overflow-wrap: break-word; }
+[data-theme="light"] .rg-status { background: color-mix(in srgb, var(--v5-brand) 5%, var(--v5-surface)); }
 .rg-footer { margin-top: auto; padding-top: 32px; text-align: center; }
 .rg-footer__acc { display: block; font-size: var(--ui-type-list-subtitle); color: var(--v5-ink-3); }
 /* 同 login:inline 目标吃 WCAG 2.5.8 豁免,纵向 padding 扩热区不撑行高 */
