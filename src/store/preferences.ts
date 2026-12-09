@@ -38,9 +38,10 @@ type RemotePreferenceKey = keyof NotificationPreferences;
 
 const STORAGE_KEY = "nexgrid-preferences-v1";
 
+// Market (行情 + UVT 价格) is off until the user turns it on; every other kind starts on.
 function defaultNotifPrefs(): NotifPrefs {
   return ALL_NOTIF_KINDS.reduce((acc, k) => {
-    acc[k] = true;
+    acc[k] = k !== "market";
     return acc;
   }, {} as NotifPrefs);
 }

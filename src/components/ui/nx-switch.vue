@@ -19,19 +19,16 @@ defineProps<{ checked: boolean | null }>();
 .nx-switch--on { background: var(--v5-brand); }
 .nx-switch__knob { display: block; width: 16px; height: 16px; border-radius: 999px; background: #FFFFFF; transition: transform 150ms ease; }
 .nx-switch--on .nx-switch__knob { transform: translateX(16px); }
-/* On, dark: the white knob on the lime track is only 1.65:1, so a 1px ring in the on-brand ink (#0A0A0A) parts them
-   (12:1 to the track, 01 §1.1 3:1 for key graphics); the white body and the track colour stay. Light needs none (white on
-   blue is 6:1), and a white ring there would only grow the knob. */
-.nx-switch--on .nx-switch__knob { box-shadow: 0 0 0 1px var(--v5-on-brand); }
-[data-theme="light"] .nx-switch--on .nx-switch__knob { box-shadow: none; }
+/* The knob is plain white in both themes, with no ring or outline (03 §3.3): the state is the track colour and the knob's
+   side, not the knob's contrast against the track. */
 .nx-switch--unknown { display: grid; place-items: center; padding: 0; background: none; color: var(--v5-ink-3); }
 @media (prefers-reduced-motion: reduce) { .nx-switch__knob { transition: none; } }
-/* Forced colours drop the fills and the ring: system colours keep track and knob apart, as NxCheckbox does. The edge is
-   an inset outline, so the track keeps its size. */
+/* Forced colours drop the fills: system colours keep track and knob apart, as NxCheckbox does. The edge is an inset
+   outline, so the track keeps its size. */
 @media (forced-colors: active) {
   .nx-switch { background: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
   .nx-switch--on { background: Highlight; }
-  .nx-switch__knob { background: CanvasText; box-shadow: none; }
+  .nx-switch__knob { background: CanvasText; }
   .nx-switch--on .nx-switch__knob { background: HighlightText; }
   .nx-switch--unknown { background: none; outline: 0; }
 }
