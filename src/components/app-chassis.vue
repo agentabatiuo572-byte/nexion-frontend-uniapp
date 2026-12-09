@@ -899,7 +899,8 @@ function onNativeChromeEvent(event: NativeChromeEvent) {
     else if (event.action === "notifications") goNotifications();
     // A page that turned into a result page (noBack) since the tap reached UIKit keeps the user on it.
     else if (event.action === "back") { if (!navHeader.value?.noBack) navBack(); }
-    else if (event.action === "segment") nativeSegments.value.find(entry => entry.value.slot === event.slot)?.value.select(event.value ?? "");
+    // Only the slot native is in charge of right now: a tap landing during a tab switch or a hand-back is dropped.
+    else if (event.action === "segment") { if (event.slot && nativeSegmentPlaced.value[event.slot]) nativeSegments.value.find(entry => entry.value.slot === event.slot)?.value.select(event.value ?? ""); }
     return;
   }
   if (event.type === "segment") {

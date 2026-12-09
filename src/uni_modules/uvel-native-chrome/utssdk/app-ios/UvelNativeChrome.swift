@@ -136,8 +136,11 @@ public final class UvelNativeChrome: NSObject {
 // Touches outside the controls fall through to the page.
 final class ChromePassthroughView: UIView {
     var resized: (() -> Void)?
+    /// Touches above this line belong to the page (what is drawn there is masked off too).
+    var clipTop: CGFloat = 0
     private var lastSize = CGSize.zero
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if point.y < clipTop { return nil }
         let view = super.hitTest(point, with: event)
         return view === self ? nil : view
     }
@@ -289,6 +292,12 @@ final class ChromeHost: NSObject, UITabBarDelegate {
     private var offsetObservation: NSKeyValueObservation?
     private var pullAnimator: UIViewPropertyAnimator?
     private var segmentRetries = 0
+    private var segmentRetryPending = false
+    // A tab switch in the shared tab host hides the outgoing tab's controls at once; they are placed again only after the
+    // DOM of the new tab has landed.
+    private var segmentHold: CFTimeInterval = 0
+    private var segmentTab: String?
+    private var segmentApplied = false
     private var lastScale: CGFloat = 1
     private var scriptName: String { "uvelChrome_\(id)" }
 
@@ -352,6 +361,14 @@ final class ChromeHost: NSObject, UITabBarDelegate {
         buildTabBar(next["tabs"] as? [[String: Any]] ?? [])
         buildButtons(next["buttons"] as? [[String: Any]] ?? [])
         buildSegments(next["segments"] as? [[String: Any]] ?? [])
+        let selectedTab = next["selected"] as? String
+        if segmentApplied && selectedTab != segmentTab {
+            segmentHold = CACurrentMediaTime() + 0.3
+            for segment in segments.values { segment.placed = false; segment.lingering = false }
+            placeSegments()
+        }
+        segmentTab = selectedTab
+        segmentApplied = true
         if let tabBar, let selected = next["selected"] as? String, let index = Self.tabKeys.firstIndex(of: selected),
            let items = tabBar.items, index < items.count, tabBar.selectedItem !== items[index] {
             tabBar.selectedItem = items[index]
@@ -581,11 +598,21 @@ final class ChromeScriptProxy: NSObject, WKScriptMessageHandler {
     }
 }
 
+// The control is 32pt inside the 40pt capsule; the capsule plus 2pt above and below is its 44pt hit area (03 §3.7).
+@available(iOS 26.0, *)
+final class ChromeSegmentGlass: UIVisualEffectView {
+    weak var control: UIControl?
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, isUserInteractionEnabled, let control, bounds.insetBy(dx: 0, dy: -2).contains(point) else { return nil }
+        return control.hitTest(convert(point, to: control), with: event) ?? control
+    }
+}
+
 // A segmented control inside the page content (03 §3.7 main switch): the system UISegmentedControl on a glass capsule.
 @available(iOS 26.0, *)
 final class ChromeSegment {
     let slot: String
-    let glass = UIVisualEffectView(effect: UIGlassEffect())
+    let glass = ChromeSegmentGlass(effect: UIGlassEffect())
     let control = UISegmentedControl()
     var values: [String] = []
     var labels: [String] = []
@@ -594,11 +621,15 @@ final class ChromeSegment {
     /// The placeholder's rect in the scroller's content, in points.
     var content = CGRect.null
     var placed = false
+    /// Placed a moment ago and now handed back to the web control: still drawn (not touchable) until that one paints.
+    var lingering = false
+    var linger = 0
     var reason = ""
     var reported = false
 
     init(slot: String) {
         self.slot = slot
+        glass.control = control
         glass.cornerConfiguration = .capsule()
         glass.isHidden = true
         glass.contentView.addSubview(control)
@@ -644,7 +675,7 @@ extension ChromeHost {
     private func makeSegment(_ slot: String) -> ChromeSegment {
         let segment = ChromeSegment(slot: slot)
         segment.control.addAction(UIAction { [weak self, weak segment] _ in
-            guard let self, let segment else { return }
+            guard let self, let segment, segment.placed else { return }
             let index = segment.control.selectedSegmentIndex
             guard index >= 0, index < segment.values.count else { return }
             self.send("segment", tab: nil, fields: ["slot": segment.slot, "value": segment.values[index]])
@@ -710,8 +741,10 @@ extension ChromeHost {
             let top = webView.scrollView.adjustedContentInset.top + clipTop
             mask.frame = CGRect(x: 0, y: top, width: segmentLayer.bounds.width, height: max(0, segmentLayer.bounds.height - top))
             segmentLayer.layer.mask = mask
+            segmentLayer.clipTop = top
         } else {
             segmentLayer.layer.mask = nil
+            segmentLayer.clipTop = 0
         }
         CATransaction.commit()
         segmentPull.bounds = CGRect(origin: .zero, size: segmentClip.bounds.size)
@@ -722,7 +755,9 @@ extension ChromeHost {
         var reasons: [(ChromeSegment, String)] = []
         for segment in segments.values {
             var reason = ""
-            if found == nil {
+            if CACurrentMediaTime() < segmentHold {
+                reason = "tab-switch"
+            } else if found == nil {
                 reason = missing
             } else if let rect = content[segment.slot] as? [Double], rect.count == 6 {
                 if rect[4] == 1 {
@@ -735,9 +770,21 @@ extension ChromeHost {
             } else {
                 reason = content[segment.slot] as? String == "hidden" ? "slot-hidden" : "no-slot"
             }
-            if ["no-scroller-dom", "no-scroller", "ambiguous-scroller", "moving", "no-slot"].contains(reason) { retry = true }
+            if ["no-scroller-dom", "no-scroller", "ambiguous-scroller", "moving", "no-slot", "tab-switch"].contains(reason) { retry = true }
             reasons.append((segment, reason))
+            let wasPlaced = segment.placed
             segment.placed = reason.isEmpty
+            segment.linger += 1
+            // Handing back while the slot is still on screen: the web control paints first, this one goes 80ms later.
+            segment.lingering = wasPlaced && !segment.placed && !["slot-hidden", "no-slot", "tab-switch"].contains(reason)
+            if segment.lingering {
+                let generation = segment.linger
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self, weak segment] in
+                    guard let self, let segment, segment.linger == generation else { return }
+                    segment.lingering = false
+                    self.placeSegments()
+                }
+            }
         }
         placeSegments()
         // Report after the native control is on screen: JS hides the web one only then.
@@ -747,9 +794,13 @@ extension ChromeHost {
             UvelNativeChrome.emit(["type": "segment", "host": id, "slot": segment.slot, "placed": reason.isEmpty,
                                    "reason": reason.isEmpty ? "placed" : reason])
         }
-        if retry && segmentRetries < 40 {
+        if retry && segmentRetries < 40 && !segmentRetryPending {
             segmentRetries += 1
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.measure() }
+            segmentRetryPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.segmentRetryPending = false
+                self?.measure()
+            }
         }
     }
 
@@ -778,11 +829,15 @@ extension ChromeHost {
     func placeSegments() {
         let offset = scroller?.contentOffset ?? .zero
         for segment in segments.values {
-            segment.glass.isHidden = !segment.placed || scroller == nil
+            segment.glass.isHidden = !(segment.placed || segment.lingering) || scroller == nil
             guard !segment.glass.isHidden else { continue }
             segment.glass.frame = segment.content.offsetBy(dx: -offset.x, dy: -offset.y)
             let inner = segment.glass.bounds.insetBy(dx: 4, dy: 4)
             if segment.control.frame != inner { segment.control.frame = inner }
+            // Wholly under a fixed bar, or on its way out: neither touchable nor read aloud.
+            let covered = segmentLayer.clipTop > 0 && segment.glass.convert(segment.glass.bounds, to: segmentLayer).maxY <= segmentLayer.clipTop
+            segment.glass.isUserInteractionEnabled = segment.placed && !covered
+            segment.glass.accessibilityElementsHidden = !segment.placed || covered
         }
     }
 
@@ -814,6 +869,8 @@ extension ChromeHost {
                 segmentPull.transform = transform
             }
         case "layout":
+            // Every chassis page posts layout changes; only one with in-content controls re-measures for them.
+            guard !segments.isEmpty else { return }
             segmentRetries = 0
             measure()
         default:
