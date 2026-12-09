@@ -157,7 +157,7 @@ useAutoRecovery({
 .tree-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--v5-space-2); }
 .tree-stat { --accent: var(--v5-ink); display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: var(--ui-space-inline); border-radius: 20px; --nx-tint: var(--accent); }
 .tree-stat > text:first-child, .tree-stat .tree-total > text { overflow: hidden; font: 600 22px/28px var(--font-metric); color: var(--accent); white-space: nowrap; text-overflow: ellipsis; }
-.tree-stat--brand { --accent: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); }
+.tree-stat--brand { --accent: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-soft); }
 .tree-stat > text.tree-points { max-width: 100%; overflow: visible; white-space: normal; text-overflow: clip; overflow-wrap: break-word; }
 .tree-stat--cyan { --accent: var(--ui-device-ink); }
 .tree-stat__label { font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); overflow-wrap: break-word; }

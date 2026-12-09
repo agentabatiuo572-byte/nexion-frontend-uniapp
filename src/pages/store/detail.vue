@@ -67,7 +67,7 @@
       <template v-else>
         <!-- === Section 1: Hero === -->
         <!-- Tinted brand: the hero's colour used to come from a three-layer aurora wash. -->
-        <view class="mx-4 nx-glass-card nx-tint overflow-hidden relative detail-hero" :class="{ 'detail-hero--credit': trialCreditEntry }" style="--nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand)">
+        <view class="mx-4 nx-glass-card nx-tint overflow-hidden relative detail-hero" :class="{ 'detail-hero--credit': trialCreditEntry }" style="--nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-soft)">
 
           <view class="relative border-b" style="border-color: var(--v5-border)">
             <ProductRender class="detail-product-render" :product-id="product.id" :series-code="product.seriesCode" :tier="product.tier" :image-url="product.imageUrl" :video-url="product.videoUrl" />

@@ -56,8 +56,9 @@ export default countUpView;
 </script>
 
 <style scoped>
-/* Earn's focal block: the big tile keeps its original amber as a tinted solid (01 §1.1.2); the other tiles stay neutral. */
-.earn-tile--hero { position: relative; min-width: 0; box-sizing: border-box; overflow: hidden; --nx-tint: var(--v5-warning); grid-column: 1 / -1; padding: 16px 18px 18px; border-radius: 24px; }
+/* Earn's focal block: the big tile keeps its original amber as a tinted solid (01 §1.1.2) with the soft edge in both themes;
+   the other tiles stay neutral. */
+.earn-tile--hero { position: relative; min-width: 0; box-sizing: border-box; overflow: hidden; --nx-tint: var(--v5-warning); --nx-tint-edge-light: var(--ui-tint-edge-soft); --nx-tint-edge-dark: var(--ui-tint-edge-soft); grid-column: 1 / -1; padding: 16px 18px 18px; border-radius: 24px; }
 .earn-hero__row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .earn-hero__label { display: flex; align-items: center; gap: 2px; min-width: 0; font: 400 13px/18px var(--font-v5); color: var(--v5-ink-2); }
 .earn-hero__eye { margin: -12px 0; color: var(--v5-ink-3); }
