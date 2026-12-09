@@ -4567,6 +4567,7 @@ export const uz: Messages = {
     purchaseViewHolder: "Genesis tugunlarim",
     purchaseSubtitle: "Balans, buyurtma va Genesis oʻrni yangilandi",
     purchaseUnavailable: "Xarid natijasi tasdiqlanmadi",
+    purchasePriceReview: "Eng soʻnggi xarid narxini tekshirib, qayta tasdiqlang.",
     purchaseUnavailableSub: "Qayta urinishdan oldin balans va buyurtmalarni yangilang",
     purchaseInsufficient: "USDT balansi yetarli emas",
     purchaseInsufficientSub: "Kerak: ${cost} · joriy balans: ${balance}",

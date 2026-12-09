@@ -4567,6 +4567,7 @@ export const fil: Messages = {
     purchaseViewHolder: "Tingnan ang Genesis node ko",
     purchaseSubtitle: "Updated na ang balanse, order at Genesis seat",
     purchaseUnavailable: "Hindi kumpirmado ang resulta ng pagbili",
+    purchasePriceReview: "Suriin ang pinakabagong presyo at kumpirmahing muli.",
     purchaseUnavailableSub: "I-refresh ang balanse at order bago subukan ulit",
     purchaseInsufficient: "Kulang ang balanseng USDT",
     purchaseInsufficientSub: "Kailangan ${cost} · balanse ngayon ${balance}",

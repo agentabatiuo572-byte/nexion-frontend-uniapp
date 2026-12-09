@@ -4567,6 +4567,7 @@ export const ms: Messages = {
     purchaseViewHolder: "Lihat nod Genesis saya",
     purchaseSubtitle: "Baki, pesanan dan tempat Genesis kini dikemas kini",
     purchaseUnavailable: "Keputusan langganan belum disahkan",
+    purchasePriceReview: "Semak harga langganan terkini dan sahkan sekali lagi.",
     purchaseUnavailableSub: "Muat semula baki dan pesanan anda sebelum mencuba lagi",
     purchaseInsufficient: "Baki USDT tidak mencukupi",
     purchaseInsufficientSub: "Perlu ${cost} · baki semasa ${balance}",

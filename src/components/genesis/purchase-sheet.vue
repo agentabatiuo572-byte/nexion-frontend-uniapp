@@ -49,7 +49,7 @@
         <view :style="summaryStyle">
           <view class="flex items-center justify-between">
             <text :style="rowLabelStyle">{{ t.genesis.subtotal }}</text>
-            <text class="tabular-nums" :style="rowValStyle">${{ subtotalText }}</text>
+            <text class="tabular-nums" :style="rowValStyle">{{ subtotalText }}</text>
           </view>
           <view class="flex items-center justify-between">
             <text :style="rowLabelMutedStyle">{{ t.genesis.networkFee }}</text>
@@ -62,7 +62,7 @@
           <view :style="dividerStyle" />
           <view class="flex items-center justify-between">
             <text :style="rowLabelStyle">{{ t.genesis.totalDue }}</text>
-            <text class="tabular-nums" :style="rowValBoldStyle">${{ subtotalText }}</text>
+            <text class="tabular-nums" :style="rowValBoldStyle">{{ subtotalText }}</text>
           </view>
         </view>
 
@@ -121,6 +121,7 @@ import { postMoneyBill } from "@/lib/money-receipt";
 import { geoPolicyUserMessage } from "@/api/geo-policy-error";
 import { useGenesisConfig } from "@/store/genesis-config";
 import { navTo } from "@/lib/route";
+import { captureRuntimeRevision, isCurrentRuntimeRevision } from "@/api/order-api";
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ "update:open": [boolean] }>();
@@ -140,8 +141,8 @@ const successfulQuantity = ref(0);
 const successTitle = computed(() => fmt(t.value.genesis.purchaseSuccess, { n: successfulQuantity.value, s: successfulQuantity.value > 1 ? "s" : "" }));
 function closeSuccess() { showSuccess.value = false; }
 function viewHolder() { closeSuccess(); navTo("/pages/genesis/holder"); }
-function showConfirmedSuccess() {
-  successfulQuantity.value = qty.value;
+function showConfirmedSuccess(quantity: number) {
+  successfulQuantity.value = quantity;
   showSuccess.value = true;
 }
 // Keep one focus lifecycle across the sheet → success-dialog handoff. The
@@ -155,17 +156,15 @@ watch(showSuccess, async (open) => {
   await nextTick();
   document.querySelector<HTMLElement>('.nx-genesis-success [tabindex="0"]')?.focus();
 });
-/**
- * 🔴 成交在途守卫。`emitClose()` 只是把 open 传给父级,面板要等下一次渲染才真卸载 ——
- * 移动端快速双击会在这个窗口里第二次进到 handlePurchase,扣两笔钱、铸两份额度。
- *
- * 用 `ref(false)`(**组件实例**级)而不是 checkout.vue 那个模块级 `let confirming`:
- * 模块级变量跨实例共享,而这是个会反复开合的半屏,任一提前 return 忘复位就把后续
- * 所有创世购买永久锁死。复位交给 finally + 下面的 open watcher 兜底。
- */
+// Hold the sheet's price and quantity through asynchronous submission.
 const purchasing = ref(false);
+const displayedPrice = ref<number | null>(null);
+const displayedPendingKey = ref<string>();
+let displayAccount = genesis.captureRemoteReadBinding();
+let displayRuntime = captureRuntimeRevision();
 const submitDisabled = computed(() => purchasing.value
-  || remoteApiEnabled && (!gate.value.eligible || qty.value > gate.value.capRemaining));
+  || remoteApiEnabled && displayedPendingKey.value === undefined
+    && (!gate.value.eligible || qty.value > gate.value.capRemaining));
 const eligibilityWaitReason = computed(() => !remoteApiEnabled || gate.value.eligible ? ''
   : geoPolicyUserMessage(genesis.remoteEligibilityDenial, t.value.geoPolicy)
     || (genesis.remoteEligibilityDenial ? t.value.rewards.readDenied : gate.value.reasons[0] ?? 'GENESIS_ELIGIBILITY_UNAVAILABLE'));
@@ -190,7 +189,9 @@ const eligibilityWaitText = computed(() => {
   return byCode[reason] ?? copy.reasonUnavailable;
 });
 // An eligible account asking for more than it may still hold: the cap is the reason (a purchase in flight needs none, 03 §3.1).
-const submitWaitText = computed(() => eligibilityWaitText.value
+const submitWaitText = computed(() => displayedPendingKey.value && !purchasing.value
+  ? t.value.genesis.purchaseUnavailable
+  : eligibilityWaitText.value
   || (remoteApiEnabled && !purchasing.value && qty.value > gate.value.capRemaining ? t.value.genesisEligibility.toastCapReached : ""));
 
 /** 半屏是否已被阻断(市场关闭 / 熔断 / 配置未知)。**售罄与预售不在此列** ——
@@ -205,28 +206,52 @@ const sheetBlocked = computed(() => {
 const sheetBlockText = computed(() => blockText.value ?? t.value.genesis.marketClosed.default);
 
 const app = useApp();
-const price = computed(() => genesis.unitPriceUSDT);
+const price = computed(() => remoteApiEnabled ? displayedPrice.value : genesis.unitPriceUSDT);
 const remaining = computed(() => genesis.totalSlots - genesis.soldSlots);
 
-const subtitleText = computed(() => fmt(t.value.genesis.confirmSubtitle, { price: formatAmount(price.value) }));
-const subtotalText = computed(() => formatAmount(qty.value * price.value));
+const subtitleText = computed(() => price.value === null ? ""
+  : fmt(t.value.genesis.confirmSubtitle, { price: formatAmount(price.value, 6) }));
+const subtotalText = computed(() => price.value === null ? "—" : `$${formatAmount(qty.value * price.value, 6)}`);
 
-// Reset qty to 1 each time the sheet opens. 守卫一并解锁 —— 成交成功那条路径
-// **故意**持锁到面板关闭(解锁 = 给双击留窗口),再次打开时才是新的一次购买。
-watch(
-  () => props.open,
-  (o) => {
-    if (o) {
-      qty.value = 1;
-      purchasing.value = false;
-    }
-  },
-);
+function showPendingPurchase(): boolean {
+  const pending = genesis.pendingPurchase;
+  displayedPendingKey.value = pending?.key;
+  if (!pending) return false;
+  qty.value = pending.quantity;
+  displayedPrice.value = pending.expectedPriceUsdt;
+  return true;
+}
+
+watch(() => props.open, (open) => {
+  if (!open) return;
+  displayAccount = genesis.captureRemoteReadBinding();
+  displayRuntime = captureRuntimeRevision();
+  qty.value = 1;
+  if (!remoteApiEnabled || !showPendingPurchase()) displayedPrice.value = genesis.unitPriceUSDT;
+}, { immediate: true });
+
+function confirmationCurrent(): boolean {
+  const account = genesis.captureRemoteReadBinding();
+  return displayAccount.accountKey === account.accountKey && displayAccount.epoch === account.epoch
+    && isCurrentRuntimeRevision(displayRuntime);
+}
+
+async function refreshConfirmationPrice() {
+  const account = displayAccount;
+  displayedPrice.value = null;
+  const refreshed = await genesis.refreshPurchasePrice();
+  if (props.open && displayAccount === account && confirmationCurrent()) {
+    displayedPrice.value = refreshed;
+    await nextTick();
+  }
+}
 
 function dec() {
+  if (purchasing.value || displayedPendingKey.value) return;
   qty.value = Math.max(1, qty.value - 1);
 }
 function inc() {
+  if (purchasing.value || displayedPendingKey.value) return;
   // 步进上限 = min(余量, 单人限购余量),防拨超到确认才报错。
   const maxQty = Math.max(1, Math.min(remaining.value, gate.value.capRemaining));
   qty.value = Math.min(maxQty, qty.value + 1);
@@ -236,22 +261,30 @@ function emitClose() {
 }
 
 async function handlePurchase() {
-  if (submitDisabled.value) return;
+  if (!props.open || submitDisabled.value) return;
   if (sheetBlocked.value) {
     toast.error(sheetBlockText.value, t.value.genesis.marketClosed.holdingsSafe);
     return;
   }
-  if (!gate.value.eligible) {
+  if (!displayedPendingKey.value && !gate.value.eligible) {
     toast.error(t.value.genesisEligibility.toastIneligible, t.value.genesisEligibility.toastIneligibleSub);
     return;
   }
-  if (qty.value > gate.value.capRemaining) {
+  if (!displayedPendingKey.value && qty.value > gate.value.capRemaining) {
     toast.error(
       t.value.genesisEligibility.toastCapReached,
       fmt(t.value.genesisEligibility.toastCapReachedSub, { n: remoteApiEnabled ? genesis.remoteEligibility?.maxPerUser ?? 0 : GENESIS_ELIGIBILITY_POLICY.maxPerUser }),
     );
     return;
   }
+  if (remoteApiEnabled && !confirmationCurrent()) {
+    emitClose();
+    return;
+  }
+  const quantity = qty.value;
+  const expectedPrice = price.value;
+  const pendingKey = displayedPendingKey.value;
+  const account = displayAccount;
   purchasing.value = true;
   let committed = false;
   try {
@@ -266,7 +299,11 @@ async function handlePurchase() {
         toast.error(sheetBlocked.value ? sheetBlockText.value : t.value.genesisEligibility.toastIneligible);
         return;
       }
-      const cost = qty.value * price.value;
+      if (expectedPrice === null || expectedPrice !== genesis.unitPriceUSDT) {
+        toast.error(t.value.genesis.purchasePriceReview);
+        return;
+      }
+      const cost = quantity * expectedPrice;
       const billRef = `GENESIS-PRIM-${Date.now().toString(36).toUpperCase()}`;
       const before = app.captureMoney();
       const paid = postMoneyBill({
@@ -274,7 +311,7 @@ async function handlePurchase() {
         symbol: "USDT",
         amount: -cost,
         status: "posted",
-        memo: `Genesis primary · ${qty.value} slot${qty.value > 1 ? "s" : ""} @ ${price.value}`,
+        memo: `Genesis primary · ${quantity} slot${quantity > 1 ? "s" : ""} @ ${expectedPrice}`,
         ref: billRef,
       });
       const geo = geoPolicyUserMessage(paid, t.value.geoPolicy);
@@ -286,7 +323,7 @@ async function handlePurchase() {
         return;
       }
       if (paid !== "ok") return;   // 落盘失败:收口点已还原资金并提示,账上无残留
-      const r = await genesis.purchase(qty.value);
+      const r = await genesis.purchase(quantity, expectedPrice);
       if (!r.ok) {
         // 铸造失败 → 走**同一个**收口点冲正:restoreTo 精确还原可提额度(裸 credit 只加总余额,
         // 一次「扣款→失败→退款」就把可提额永久压低),并补一条反向分录(退款也必须有账)。
@@ -296,12 +333,13 @@ async function handlePurchase() {
           symbol: "USDT",
           amount: cost,
           status: "posted",
-          memo: `Genesis primary reversed · ${qty.value} slot${qty.value > 1 ? "s" : ""} refunded`,
+          memo: `Genesis primary reversed · ${quantity} slot${quantity > 1 ? "s" : ""} refunded`,
           memoKey: "genesisReversed",
-          memoParams: { n: qty.value },
+          memoParams: { n: quantity },
           ref: `${billRef}-REV`,   // 冲正分录的键必须与原分录分开,否则 addOnce 会误判重
         }, { restoreTo: before });
-        if (r.reason === "market-closed") toast.error(sheetBlockText.value, t.value.genesis.marketClosed.holdingsSafe);
+        if (r.reason === "price-changed") toast.error(t.value.genesis.purchasePriceReview);
+        else if (r.reason === "market-closed") toast.error(sheetBlockText.value, t.value.genesis.marketClosed.holdingsSafe);
         else if (r.reason === "cap") {
           toast.error(t.value.genesisEligibility.toastCapReached,
             fmt(t.value.genesisEligibility.toastCapReachedSub, { n: remoteApiEnabled ? genesis.remoteEligibility?.maxPerUser ?? 0 : GENESIS_ELIGIBILITY_POLICY.maxPerUser }));
@@ -309,26 +347,41 @@ async function handlePurchase() {
         return;
       }
       committed = true;
-      emitClose();
-      showConfirmedSuccess();
+      emit("update:open", false);
+      showConfirmedSuccess(quantity);
+      return;
+    }
+    if (expectedPrice === null && !pendingKey) {
+      await refreshConfirmationPrice();
+      if (props.open && account === displayAccount && confirmationCurrent()) toast.error(t.value.genesis.purchasePriceReview);
       return;
     }
     // The Genesis store and App wallet store have independent epoch counters.
     // Capture the wallet store's fence before the mutation so its own receipt
     // validator can project the canonical balance immediately.
     const walletReceiptScope = app.captureRemoteAccountRequest();
-    const result = await genesis.purchase(qty.value);
+    const result = await genesis.purchase(quantity, expectedPrice, pendingKey);
     if (!result.ok) {
+      if (!props.open || account !== displayAccount || !confirmationCurrent()) return;
+      if (result.reason === "price-changed" || result.reason === "price-invalid") {
+        displayedPendingKey.value = undefined;
+        await refreshConfirmationPrice();
+        if (props.open && account === displayAccount && confirmationCurrent()) toast.error(t.value.genesis.purchasePriceReview);
+        return;
+      }
+      const hasPending = showPendingPurchase();
+      if (result.reason === "review-pending" && !hasPending) await refreshConfirmationPrice();
       // 🔴 「够不着服务端」必须和「服务端说不卖」分开讲:混在一起的话,一次网络抖动
       //   会被讲成「活动已关闭」,用户以为错过了活动就走了,而不是重试一下。
       //   store 侧用全仓统一的 isSettledRejection 判这件事,页面只负责选文案。
       const copy = result.reason === "insufficient-funds"
         ? [t.value.genesis.purchaseInsufficient, fmt(t.value.genesis.purchaseInsufficientSub, {
-          cost: formatAmount(qty.value * price.value), balance: formatAmount(app.user.usdtBalance),
+          cost: expectedPrice === null ? "—" : formatAmount(quantity * expectedPrice, 6),
+          balance: formatAmount(app.user.usdtBalance),
         })]
         : result.reason === "run-conflict"
           ? [t.value.genesis.purchaseRunConflict, t.value.genesis.purchaseRunConflictSub]
-          : result.reason === "unavailable"
+          : result.reason === "unavailable" || result.reason === "review-pending"
             ? [t.value.genesis.purchaseUnavailable, t.value.genesis.purchaseUnavailableSub]
             : result.reason === "not-eligible"
               ? [t.value.genesisEligibility.toastIneligible, t.value.genesisEligibility.toastIneligibleSub]
@@ -352,10 +405,11 @@ async function handlePurchase() {
       );
     }
     committed = true;
-    emitClose();
-    showConfirmedSuccess();
+    emit("update:open", false);
+    showConfirmedSuccess(quantity);
   } finally {
-    if (!committed) purchasing.value = false;
+    if (committed) await nextTick();
+    purchasing.value = false;
   }
 }
 

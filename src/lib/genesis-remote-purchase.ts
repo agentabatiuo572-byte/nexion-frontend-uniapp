@@ -1,4 +1,4 @@
-import { ApiError } from "@/api/errors";
+import { ApiError, isApiRefusal } from "@/api/errors";
 
 export type RemoteGenesisPurchaseFailure =
   | "sold-out"
@@ -6,10 +6,14 @@ export type RemoteGenesisPurchaseFailure =
   | "insufficient-funds"
   | "cap"
   | "not-eligible"
+  | "price-changed"
+  | "price-invalid"
   | "unavailable";
 
 /** Map only explicit backend domain outcomes; every unknown remote failure is unavailable. */
 export function classifyRemoteGenesisPurchaseError(error: unknown): RemoteGenesisPurchaseFailure {
+  if (isApiRefusal(error, 409, "GENESIS_PRICE_CHANGED")) return "price-changed";
+  if (isApiRefusal(error, 422, "GENESIS_EXPECTED_PRICE_INVALID")) return "price-invalid";
   if (error instanceof ApiError && error.message === "GENESIS_WALLET_INSUFFICIENT") return "insufficient-funds";
   if (error instanceof ApiError && error.message === "GENESIS_USER_CAP_REACHED") return "cap";
   if (error instanceof ApiError && (
@@ -38,16 +42,22 @@ export async function resolveRemoteGenesisPurchase<T>(operations: {
   execute: () => Promise<T>;
   isCurrent: () => boolean;
   applyReceipt: (state: T) => void;
-  retireIntent: () => unknown;
+  retireIntent: () => boolean;
   recoverUnknown: () => Promise<unknown>;
 }): Promise<RemoteGenesisPurchaseResolution<T>> {
   let state: T;
   try {
     state = await operations.execute();
   } catch (error) {
+    if (!operations.isCurrent()) return { ok: false, reason: "unavailable" };
     const reason = classifyRemoteGenesisPurchaseError(error);
-    if (reason === "unavailable") {
-      void operations.recoverUnknown().catch(() => undefined);
+    if (reason === "unavailable") void operations.recoverUnknown().catch(() => undefined);
+    // These exact rejections occur after replay lookup. Other responses can
+    // leave the original order's outcome unknown even when this call failed.
+    const quoteRejected = reason === "price-changed" || reason === "price-invalid";
+    const orderRejected = isApiRefusal(error, 409, "GENESIS_SOLD_OUT", "GENESIS_USER_CAP_REACHED", "GENESIS_WALLET_INSUFFICIENT");
+    if ((quoteRejected || orderRejected) && !operations.retireIntent()) {
+      return { ok: false, reason: "unavailable" };
     }
     return { ok: false, reason };
   }

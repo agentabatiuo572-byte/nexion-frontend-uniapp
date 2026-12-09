@@ -539,8 +539,9 @@ export function createGenesisApi(client: ApiClient, mode: ApiEnvironment = "prod
       if (!row || row.secondaryCommandProtocol !== 2 || !["SUCCEEDED", "FAILED", "PROCESSING", "UNKNOWN", "NOT_FOUND", "MISMATCH"].includes(String(row.status))) return invalid();
       return row.status as GenesisCommandStatus;
     },
-    purchase: async (quantity: number, idempotencyKey: string) => parseGenesisAccountState(await client.request({
-      method: "POST", path: "/api/genesis/purchase", authenticated: true, idempotencyKey, body: { quantity },
+    purchase: async (quantity: number, expectedPriceUsdt: number | null, idempotencyKey: string) => parseGenesisAccountState(await client.request({
+      method: "POST", path: "/api/genesis/purchase", authenticated: true, idempotencyKey,
+      body: expectedPriceUsdt === null ? { quantity } : { quantity, expectedPriceUsdt },
     }), mode),
     list: async (holdingNo: string, askPriceUsdt: number, idempotencyKey: string) =>
       parseGenesisAccountState(await client.request({

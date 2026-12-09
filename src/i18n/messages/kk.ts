@@ -4567,6 +4567,7 @@ export const kk: Messages = {
     purchaseViewHolder: "Genesis түйіндерімді қарау",
     purchaseSubtitle: "Баланс, тапсырыс және Genesis орны синхрондалды",
     purchaseUnavailable: "Сатып алу нәтижесі расталмады",
+    purchasePriceReview: "Соңғы бағаны қарап, сатып алуды қайта растаңыз.",
     purchaseUnavailableSub: "Қайталамас бұрын балансыңыз бен тапсырыстарыңызды жаңартыңыз",
     purchaseInsufficient: "USDT балансы жеткіліксіз",
     purchaseInsufficientSub: "Қажет: ${cost} · қазіргі баланс ${balance}",
