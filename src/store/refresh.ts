@@ -60,7 +60,7 @@ export const useRefresh = defineStore("refresh", () => {
       // 🔴 下拉刷新在用户心智里就是「重新拉数据」,创世配置(市场开关 / 文案变体)必须一并重读
       //   —— 否则运营已关市场,用户下拉了也纠正不过来,而这正是他会做的第一个自救动作
       //   (独立验收 P1)。config 是共享 store,一处刷新全消费者的 computed 同步更新。
-      useGenesisConfig().refresh();
+      const genesisConfig = useGenesisConfig();
       // 🔴 平台展示配置同理(2026-08-06 审计 P2 同型):脉搏三格 / 页脚 $/sec 的失败态,
       //   用户第一自救动作就是下拉 —— 等可见页面和失败区块读完再结束刷新。
       // Capture failed sections before healthy page reads enter loading. A
@@ -69,13 +69,15 @@ export const useRefresh = defineStore("refresh", () => {
         refreshFailedPageSections(() => epoch === app.accountBindingEpoch),
         useConfig().refresh(),
         refreshActivePage(),
+        genesisConfig.refresh(),
       ]);
       if (epoch !== app.accountBindingEpoch) return;
       // The active route owns remote page data that cannot be inferred from
       // global stores (events, missions, globe, etc.). Await its registered
       // refresh so the spinner only closes after the visible facts are new.
       if (hasFailedPageSections() || (results[0].status === "fulfilled" && results[0].value === true)
-        || useConfig().configStatus === "failed" || results.some(result => result.status === "rejected")) {
+        || useConfig().configStatus === "failed" || genesisConfig.readStatus === "failed"
+        || results.some(result => result.status === "rejected")) {
         toast.error(getT().ui.refreshFailed);
       }
     } finally {

@@ -11,8 +11,9 @@
   <AppChassis active="me">
     <view style="padding-bottom: 32px">
       <SubPageHeader :back="showcaseOpen ? '/pages/genesis/genesis' : '/pages/me/me'" :title="t.genesisHolder.pageTitle" />
+      <StakingReadStatus v-if="!holderContentVisible" :has-snapshot="false" loading :failed="false" />
 
-      <view class="px-4" style="display: flex; flex-direction: column; gap: 12px">
+      <view v-if="holderContentVisible" class="px-4" style="display: flex; flex-direction: column; gap: 12px">
         <!-- ══ Empty state (no seats) ══ -->
         <template v-if="!hasNodes">
           <view class="gh-empty-card" :style="ctaCardStyle" :role="showcaseOpen ? 'button' : undefined" :tabindex="showcaseOpen ? 0 : undefined" :aria-label="showcaseOpen ? consumerCopy.learn : undefined" @click="goGenesis">
@@ -284,8 +285,8 @@ import { platformDisplayText } from "@/lib/brand-copy";
 
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
 import { formatGenesisPrice } from "@/lib/genesis-marketplace-presentation";
-import { navTo } from "@/lib/route";
-import { computed, onUnmounted, watch, type CSSProperties } from "vue";
+import { navReset, navTo } from "@/lib/route";
+import { computed, onMounted, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import GenesisArtwork from "@/components/genesis/genesis-artwork.vue";
 import AppChassis from "@/components/app-chassis.vue";
@@ -293,6 +294,7 @@ import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
+import StakingReadStatus from "@/components/staking/staking-read-status.vue";
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
 import { genesisConsumerCopyFor } from "./genesis-consumer-copy";
@@ -305,6 +307,8 @@ import { remoteApiEnabled } from "@/api/runtime";
 import { useGenesisPoints } from "@/store/genesis-points";
 import { registerActivePageRefresh, registerPageRecovery } from "@/lib/active-page-refresh";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { currentBoundAccountScope } from "@/lib/account-scope";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 
 const DAY = 86400_000;
 // mock 参考价：真后台提供平台 NEX 结算价（GET /api/market），此处仅用于「≈$」参考展示（非保证）。
@@ -347,17 +351,36 @@ useAutoRecovery({
   retryNotBefore: genesis.emissionRetryNotBefore,
   eventRead: true,
 });
-const hasNodes = computed(() => (!remoteApiEnabled || genesis.remoteAccountReadState === "ready") && owned.value > 0);
+const holdingsReady = computed(() => {
+  if (!remoteApiEnabled) return true;
+  const account = currentBoundAccountScope().accountKey;
+  const success = genesis.remoteAccountSuccessScope;
+  return protectedReadReady(account) && genesis.remoteAccountReadState === "ready"
+    && success?.accountKey === account && success.epoch === genesis.captureRemoteReadBinding().epoch;
+});
+const hasNodes = computed(() => holdingsReady.value && owned.value > 0);
+const holderContentVisible = computed(() => hasNodes.value || (showcaseOpen.value
+  && protectedReadReady(currentBoundAccountScope().accountKey)));
 const remaining = computed(() => genesis.totalSlots - genesis.soldSlots);
 const dividendsOpen = computed(() => genesis.dividendsOpen);
 
 const { blockText } = useGenesisSaleGate();
 let releaseActiveRefresh = () => {};
-let holderVisible = false;
+const holderVisible = ref(false);
+watch([holderVisible, holdingsReady, () => genesisCfg.readStatus, holderContentVisible], ([visible, ready, configStatus, allowed]) => {
+  if (visible && ready && configStatus !== "idle" && !allowed) void navReset("/pages/index/index");
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && genesis.remoteAccountReadRetryable,
+  active: () => holderVisible.value,
+  retry: () => genesis.syncRemote(),
+  repeatMs: 30_000,
+});
 const readDeniedEmissions = () => genesis.refreshEmissions(true).catch(() => false);
 // 页面每次露出重读配置(hydrate-once 修复;理由同 genesis.vue)。
-onShow(() => {
-  holderVisible = true;
+function showHolder() {
+  if (holderVisible.value) return;
+  holderVisible.value = true;
   releaseActiveRefresh();
   const releaseRefresh = registerActivePageRefresh(() => genesis.syncRemote());
   const releaseEmissionPull = registerPageRecovery({
@@ -371,15 +394,17 @@ onShow(() => {
   void genesis.syncRemote();
   if (genesis.emissionDenied) void readDeniedEmissions();
   void genesisPoints.refresh();
-});
+}
+onShow(showHolder);
+onMounted(showHolder);
 function hideHolder() {
-  holderVisible = false;
+  holderVisible.value = false;
   releaseActiveRefresh();
 }
 onHide(hideHolder);
 onUnmounted(hideHolder);
 watch([foregroundReadAllowed, () => app.accountBindingEpoch], ([allowed, epoch], [wasAllowed, previousEpoch]) => {
-  if (!allowed || !holderVisible) return;
+  if (!allowed || !holderVisible.value) return;
   if (epoch !== previousEpoch || (!wasAllowed && genesis.remoteAccountReadState !== "ready")) void genesis.syncRemote();
   if (!wasAllowed && genesis.emissionDenied) void readDeniedEmissions();
 });

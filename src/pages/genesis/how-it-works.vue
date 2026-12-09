@@ -5,9 +5,13 @@
   CalloutBox / FaqRow). Wrapped in <AppChassis active="me">.
 -->
 <template>
-  <AppChassis v-if="genesisPageOpen" active="me">
-    <HowPublishedContent v-if="remoteApiEnabled" content-key="genesis-how" back="/pages/genesis/genesis" />
-    <view v-if="!remoteApiEnabled" style="padding-bottom: 32px">
+  <AppChassis active="me">
+    <template v-if="!genesisPageOpen">
+      <SubPageHeader back="/pages/index/index" />
+      <StakingReadStatus v-if="genesisPagePending" :has-snapshot="false" loading :failed="false" />
+    </template>
+    <HowPublishedContent v-else-if="remoteApiEnabled" content-key="genesis-how" back="/pages/genesis/genesis" />
+    <view v-else style="padding-bottom: 32px">
       <SubPageHeader back="/pages/genesis/genesis" />
 
       <HowHero :label="w.heroLabel" :title="w.heroTitle" :sub="w.heroSub" accent="amber" />
@@ -98,6 +102,7 @@ import AppChassis from "@/components/app-chassis.vue";
 import HowPublishedContent from "@/components/how/how-published-content.vue";
 import { remoteApiEnabled } from "@/api/runtime";
 import SubPageHeader from "@/components/sub-page-header.vue";
+import StakingReadStatus from "@/components/staking/staking-read-status.vue";
 import HowHero from "@/components/how/how-hero.vue";
 import HowSection from "@/components/how/how-section.vue";
 import HowStepRow from "@/components/how/how-step-row.vue";
@@ -111,7 +116,7 @@ import { useGenesisPageAccess } from "@/composables/use-genesis-page-access";
 const t = useT();
 const w = computed(() => t.value.genesisHowItWorks);
 const genesisConfig = useGenesisConfig();
-const { open: genesisPageOpen, check: checkPageAccess } = useGenesisPageAccess();
+const { open: genesisPageOpen, pending: genesisPagePending, check: checkPageAccess } = useGenesisPageAccess();
 let pageVisible = false;
 function showPage() {
   if (pageVisible) return;

@@ -1,17 +1,20 @@
 import { computed, onUnmounted, ref, watch } from "vue";
 import { onHide } from "@dcloudio/uni-app";
 import { navReset } from "@/lib/route";
+import { currentBoundAccountScope } from "@/lib/account-scope";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 import { useGenesisConfig } from "@/store/genesis-config";
 
 export function useGenesisPageAccess() {
   const config = useGenesisConfig();
   const checked = ref(false);
   let visit = 0;
-  const open = computed(() => checked.value && config.showcaseState === "open");
+  const pending = computed(() => !checked.value || config.readStatus === "idle"
+    || !protectedReadReady(currentBoundAccountScope().accountKey));
+  const open = computed(() => !pending.value && config.showcaseState === "open");
 
   function leaveIfUnavailable() {
-    if (!checked.value || open.value) return;
-    checked.value = false;
+    if (pending.value || open.value) return;
     void navReset("/pages/index/index");
   }
 
@@ -20,7 +23,6 @@ export function useGenesisPageAccess() {
     await refresh;
     if (current !== visit) return false;
     checked.value = true;
-    leaveIfUnavailable();
     return open.value;
   }
 
@@ -29,8 +31,8 @@ export function useGenesisPageAccess() {
     checked.value = false;
   }
 
-  watch(() => config.showcaseState, leaveIfUnavailable);
+  watch([pending, open], leaveIfUnavailable);
   onHide(hide);
   onUnmounted(hide);
-  return { open, check };
+  return { open, pending, check };
 }

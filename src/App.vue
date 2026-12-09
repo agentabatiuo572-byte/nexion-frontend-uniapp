@@ -595,6 +595,15 @@ if (remoteApiEnabled) {
     }
   }, { flush: "post" });
   const repeatWithoutPull = () => !hasVisiblePullRefresh();
+  const genesisConfig = useGenesisConfig();
+  useAutoRecovery({
+    failed: () => genesisConfig.readStatus === "failed",
+    retry: () => genesisConfig.refresh(),
+    retryNotBefore: () => apiClient.readCooldownUntil?.("/api/genesis/state") ?? 0,
+    pullManagedByPage: true,
+    repeatMs: 30_000,
+    repeatWhile: repeatWithoutPull,
+  });
   // Team, commission history and the wallet overview use one recovery budget.
   const commission = useCommission();
   useAutoRecovery({

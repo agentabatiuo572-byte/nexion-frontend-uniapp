@@ -614,23 +614,70 @@ function demoPurchaseRefundBills(order,at) {
 
 function genesisPublic(state) {
   const open = state.genesisShowcaseState === 'open';
-  const sold = state.genesisHolderAccount ? 1 : 0;
+  const transactions = (state.genesisPurchases??[]).map(purchase=>purchase.order).reverse();
+  const sold = transactions.reduce((total, order)=>total+order.quantity, state.genesisHolderAccount?1:0);
   return {...authority,halted:false,revision:'demo-genesis-1',source:'nx_genesis_series + nx_config_item',
     series:{seriesCode:'genesis-main',name:'Genesis',totalSupply:1000,soldSupply:sold,remainingSupply:1000-sold,priceUsdt:9999,royaltyPct:2.5,dailyEmissionRatePct:0},
     sale:{serverCanonical:true,available:open,eligibilityEnabled:true,maxPerUser:2,minAccountAgeDays:0,presaleEnabled:false,showCountdown:false,unitPriceUsdt:9999,open,startAt:null,endAt:null},
-    market:{enabled:open},emission:{open:false},listings:[],transactions:[],tiers:[{id:'t1',from:0,to:1000,priceUSDT:9999}],tiersVersion:1,marketOpenState:open?'open':'closed',marketOpenStateVersion:1,showcaseEnabled:state.genesisShowcaseState==='teaser'||open,closedNoticeKey:'default',catalogAvailable:true,tradeAvailable:open,tradeBlockedReason:open?'':'SALE_POLICY_UNAVAILABLE',secondaryCommandProtocol:2,
+    market:{enabled:open},emission:{open:false},listings:[],transactions,tiers:[{id:'t1',from:0,to:1000,priceUSDT:9999}],tiersVersion:1,marketOpenState:open?'open':'closed',marketOpenStateVersion:1,showcaseEnabled:state.genesisShowcaseState==='teaser'||open,closedNoticeKey:'default',catalogAvailable:true,tradeAvailable:open,tradeBlockedReason:open?'':'SALE_POLICY_UNAVAILABLE',secondaryCommandProtocol:2,
     marketStats:{floorUsdt:null,volume24hUsdt:null,owners:null,floorDeltaPct:null,lastSaleUsdt:null}};
 }
 
 function genesisEligibility(state, owned, now) {
   const open = state.genesisShowcaseState === 'open';
   const asOf = new Date(now).toISOString();
-  return {...authority,eligible:open,reasons:open?[]:['SALE_NOT_OPEN'],ownedCount:owned,maxPerUser:2,
+  const reasons = !open?['SALE_NOT_OPEN']:owned>=2?['GENESIS_USER_CAP_REACHED']:[];
+  return {...authority,eligible:reasons.length===0,reasons,ownedCount:owned,maxPerUser:2,
     remainingCap:2-owned,minAccountAgeDays:0,accountAgeDays:Math.floor((now-demoH4Account(state).createdAt)/day),
-    status:owned?'READY':'NOT_ELIGIBLE',reservedAllocation:owned?80_000:null,reservedAllocationUnit:'UVT',
+    status:owned?'READY':'NOT_ELIGIBLE',reservedAllocation:owned?owned*80_000:null,reservedAllocationUnit:'UVT',
     priorityRank:null,priorityTier:owned?'STANDARD':'NONE',qualificationReasonCodes:owned?[]:['NO_ACTIVE_HOLDINGS'],
     policyVersion:null,effectiveAt:null,asOf,serverTime:asOf,
     provenance:{source:'nx_genesis_holding+nx_config_item',environment:'PRODUCTION',runId:''},halted:false};
+}
+
+function genesisAccount(state, accountId, now) {
+  const {series,sale,market} = genesisPublic(state);
+  const purchases = (state.genesisPurchases??[]).filter(purchase=>purchase.accountId===accountId);
+  const holdings = purchases.flatMap(purchase=>purchase.holdings);
+  if(accountId && accountId===state.genesisHolderAccount){
+    holdings.unshift({holdingNo:'DEMO-GENESIS-0001',seriesCode:series.seriesCode,status:'ACTIVE',
+      acquiredPriceUsdt:series.priceUsdt,acquiredAt:new Date((state.previewFactsAt??now)-day).toISOString(),listedAt:null});
+  }
+  const hasSeries = market.enabled || holdings.length>0;
+  return {...authority,series:hasSeries?series:null,sale:hasSeries?sale:null,
+    eligibility:hasSeries?genesisEligibility(state,holdings.length,now):null,
+    marketEnabled:market.enabled,emissionOpen:false,holdings,emissions:[],
+    orders:purchases.map(purchase=>purchase.order).reverse(),walletBalanceUsdt:demoWalletUsdt(state)};
+}
+
+function genesisPurchase(state, accountId, key, quantity, now) {
+  if(!accountId)throw Object.assign(new Error('AUTH_REQUIRED'),{status:401});
+  if(!key)throw Object.assign(new Error('IDEMPOTENCY_KEY_REQUIRED'),{status:422});
+  if(!Number.isSafeInteger(quantity)||quantity<1)throw Object.assign(new Error('GENESIS_QUANTITY_INVALID'),{status:422});
+  const purchases = state.genesisPurchases??=[];
+  const prior = purchases.find(purchase=>purchase.accountId===accountId&&purchase.key===key);
+  if(prior){
+    if(prior.order.quantity!==quantity)refuse('IDEMPOTENCY_KEY_CONFLICT');
+    return {...genesisAccount(state,accountId,now),billNo:prior.order.orderNo};
+  }
+  if(state.genesisShowcaseState!=='open')refuse('GENESIS_MARKET_PAUSED');
+  const {series,sale,holdings,walletBalanceUsdt} = genesisAccount(state,accountId,now);
+  if(quantity>sale.maxPerUser-holdings.length)refuse('GENESIS_USER_CAP_REACHED');
+  if(quantity>series.remainingSupply)refuse('GENESIS_SOLD_OUT');
+  const unitPriceUsdt = series.priceUsdt;
+  const amountUsdt = unitPriceUsdt*quantity;
+  if(amountUsdt>walletBalanceUsdt)refuse('GENESIS_WALLET_INSUFFICIENT');
+  const orderNo = 'DEMO-GENESIS-ORDER-'+(purchases.length+1);
+  const completedAt = new Date(now).toISOString();
+  const order = {orderNo,orderType:'PRIMARY',quantity,unitPriceUsdt,amountUsdt,royaltyUsdt:0,completedAt};
+  const bought = Array.from({length:quantity},(_,index)=>({
+    holdingNo:orderNo+'-'+String(index+1).padStart(2,'0'),seriesCode:series.seriesCode,status:'ACTIVE',
+    acquiredPriceUsdt:unitPriceUsdt,acquiredAt:completedAt,listedAt:null,
+  }));
+  postDemoWalletEntries(state,{bizNo:orderNo,bizType:'GENESIS_PURCHASE',asset:'USDT',direction:'OUT',
+    amount:amountUsdt,at:now,category:'purchase'});
+  purchases.push({accountId,key,order,holdings:bought});
+  return {...genesisAccount(state,accountId,now),billNo:orderNo};
 }
 
 // One slot rule for every fixture read and command (PRD §5.6 / §9.11; backend fleet read and trade-in capacity
@@ -1587,19 +1634,19 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     applyDemoPromotionDiscounts(quote);
     state.quotes||={};state.quotes[quote.quoteId]={...quote,voucherGrantId:voucher?.grantId};return quote;
   }
-  if(pathname==='/api/genesis/state') return url.searchParams.has('history')?{...authority,items:[],nextCursor:null}:genesisPublic(state);
+  if(pathname==='/api/genesis/state'){
+    const market = genesisPublic(state);
+    return url.searchParams.has('history')?{...authority,items:market.transactions,nextCursor:null}:market;
+  }
+  if(pathname==='/api/genesis/purchase'&&request.method()==='POST')
+    return genesisPurchase(state,previewAccountId(state,request.headers()),commandKey?.trim(),request.postDataJSON().quantity,now);
   if(pathname==='/api/genesis/account'||pathname==='/api/genesis/eligibility'){
     const accountId = previewAccountId(state, request?.headers?.()??{});
-    const owns = !!accountId && accountId === state.genesisHolderAccount;
-    const eligibility = genesisEligibility(state, owns?1:0, now);
-    if(pathname==='/api/genesis/eligibility')return eligibility;
-    if(url.searchParams.has('history'))return {...authority,items:[],nextCursor:null};
-    const {series,sale,market} = genesisPublic(state);
-    const holdings = owns?[{holdingNo:'DEMO-GENESIS-0001',seriesCode:series.seriesCode,status:'ACTIVE',
-      acquiredPriceUsdt:9999,acquiredAt:new Date((state.previewFactsAt??now)-day).toISOString(),listedAt:null}]:[];
-    const hasSeries = market.enabled || owns;
-    return {...authority,series:hasSeries?series:null,sale:hasSeries?sale:null,eligibility:hasSeries?eligibility:null,
-      marketEnabled:market.enabled,emissionOpen:false,holdings,emissions:[],orders:[],walletBalanceUsdt:5280};
+    const account = genesisAccount(state,accountId,now);
+    if(pathname==='/api/genesis/eligibility')return genesisEligibility(state,account.holdings.length,now);
+    if(url.searchParams.has('history'))return {...authority,
+      items:url.searchParams.get('history')==='orders'?account.orders:[],nextCursor:null};
+    return account;
   }
   if(pathname==='/api/orders'&&(!request?.method||request.method()==='GET')){
     const orders=demoAccountOrders(url,locale,state,now).map(order=>{
@@ -1991,7 +2038,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
         unlockedAt:unlockedAt===null?null:new Date(unlockedAt).toISOString()};
     });
     // Route badges keep the seeded Chinese name (the App localizes them); the check-in boost is the B17 multiplier.
-    data.powerUps=[[1,'ROYALTY_BOOST','团队成长徽章','/team',7,'ROUTE_BADGE','连续签到 7 天可查看团队成长权益',null],[2,'STREAK_BADGE','连续签到徽章','/me/rewards',14,'ROUTE_BADGE','连续签到 14 天解锁专属徽章',null],[3,'CHECKIN_BOOST',localized(badgeLocale,'签到加成','Check-in boost','Thưởng điểm danh'),'/daily',30,'CHECKIN_MULTIPLIER','1.5',null],[4,'GENESIS_ALLOWLIST','Genesis 资格入口','/market/genesis',60,'ROUTE_BADGE','连续签到 60 天解锁 Genesis 资格入口',true],
+    data.powerUps=[[1,'ROYALTY_BOOST','团队成长徽章','/team',7,'ROUTE_BADGE','连续签到 7 天可查看团队成长权益',null],[2,'STREAK_BADGE','连续签到徽章','/me/rewards',14,'ROUTE_BADGE','连续签到 14 天解锁专属徽章',null],[3,'CHECKIN_BOOST',localized(badgeLocale,'签到加成','Check-in boost','Thưởng điểm danh'),'/daily',30,'CHECKIN_MULTIPLIER','1.5',null],[4,'GENESIS_ALLOWLIST','Genesis 资格入口','/market/genesis',60,'ROUTE_BADGE','连续签到 60 天解锁 Genesis 资格入口',state.genesisShowcaseState==='open'],
       ...(state.powerUpState==='staking'?[[5,'STAKING_APY','质押活动入口','/wallet/staking',21,'ROUTE_BADGE','连续签到 21 天解锁质押活动入口',true]]:[])]
       .map(([powerUpId,powerUpCode,name,targetPath,unlockStreakDays,effectType,effectValue,businessAvailable])=>({powerUpId,powerUpCode,name,unlockStreakDays,targetPath,effectType,effectValue,status:state.powerUps?.includes(powerUpId)?'ACTIVATED':data.streak.currentStreak>=unlockStreakDays?'AVAILABLE':'LOCKED',businessAvailable}));
     data.topStreakers=[{name:'Daniel_K',countryCode:'US',streak:412},{name:'Mei_C',countryCode:'SG',streak:387},{name:'Lukas_F',countryCode:'DE',streak:341},{name:'Carlos_M',countryCode:'BR',streak:298},{name:'Priya_S',countryCode:'IN',streak:256}];
@@ -2028,6 +2075,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   if(powerUpActivate){
     const id=Number(powerUpActivate[1]),powerUp=read('/api/points/state').powerUps?.find(row=>row.powerUpId===id);
     if(!powerUp||powerUp.status==='LOCKED')refuse('DAILY_POWER_UP_NOT_UNLOCKED');
+    if(powerUp.businessAvailable===false)refuse('DAILY_POWER_UP_BUSINESS_UNAVAILABLE');
     if(powerUp.status==='AVAILABLE')(state.powerUps??=[]).push(id);
     return {...authority,powerUpId:id,powerUpCode:['ROYALTY_BOOST','STREAK_BADGE','CHECKIN_BOOST','GENESIS_ALLOWLIST'][id-1],badgeCode:null,status:'ACTIVATED'};}
   if(pathname==='/api/points/sign-in'){

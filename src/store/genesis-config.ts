@@ -1,10 +1,10 @@
 import { invalidateBeforePassiveTabRead, passiveTabReadScope, runPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, nextTick, onScopeDispose, ref, watch } from "vue";
 import type { Listing } from "@/components/genesis/listing-card.vue";
 import type { ActivityEvent } from "@/components/genesis/activity-row.vue";
-import { genesisApi, remoteApiEnabled } from "@/api/runtime";
-import { captureRuntimeRevision, isCurrentRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
+import { apiRuntimeClientOrigin, apiRuntimeConfig, genesisApi, remoteApiEnabled } from "@/api/runtime";
+import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
 
 let publicSummaryPending: { owner: string; promise: ReturnType<typeof genesisApi.stateSummary> } | null = null;
 let accountSummaryPending: { owner: string; promise: ReturnType<typeof genesisApi.accountSummary> } | null = null;
@@ -401,13 +401,32 @@ export const useGenesisConfig = defineStore("genesisConfig", () => {
   /** 配置是否可用 —— 由**最近一次读源的真实结果**驱动,不写死。
    *  false 时 `genesisPurchaseBlock` 返回 `configUnavailable` 保守锁购;
    *  `refresh()` 成功即恢复(= 规格异常3 的「重试」)。 */
-  const loaded = ref(false);
+  const readStatus = ref<"idle" | "ready" | "failed">("idle");
+  const loaded = computed(() => readStatus.value === "ready");
   const showcaseState = computed<"hidden" | "teaser" | "open">(() => {
     if (!loaded.value || config.value.showcaseEnabled !== true) return "hidden";
     return config.value.marketOpenState === "closed" ? "teaser" : "open";
   });
   let refreshGeneration = 0;
-  let freshRead: { scope: RuntimeRevisionScope; promise: Promise<void> } | null = null;
+  let pending: { scope: RuntimeRevisionScope; fresh: boolean; promise: Promise<boolean> } | null = null;
+  const clientIsCurrent = () => apiRuntimeConfig.environment === apiRuntimeClientOrigin.environment
+    && apiRuntimeConfig.baseUrl === apiRuntimeClientOrigin.baseUrl;
+
+  function invalidateConfig() {
+    const wasReading = pending !== null || readStatus.value !== "idle";
+    refreshGeneration += 1;
+    pending = null;
+    config.value = initial;
+    readStatus.value = "idle";
+    if (wasReading) void nextTick(() => {
+      if (readStatus.value === "idle") void refresh();
+    });
+  }
+
+  onScopeDispose(subscribeRuntimeRevision((_scope, reason) => {
+    if (reason === "authority") invalidateConfig();
+  }));
+  watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], invalidateConfig, { flush: "sync" });
 
   /**
    * 🔴 重新读配置源。这是关闭态能约束**已打开会话**的关键(独立验收 P0→P1):
@@ -419,21 +438,25 @@ export const useGenesisConfig = defineStore("genesisConfig", () => {
    *      动钱前**必再读一次**,这是 mock 期对「服务端拒单」的忠实模拟:
    *      判定读的不再是构造时的内存快照,而是当下的权威源。
    */
-  function refresh(passive = false): Promise<void> {
-    // A startup/visibility read must not supersede the fresh read a route or command awaits.
-    if (freshRead && isCurrentRuntimeRevision(freshRead.scope)) return freshRead.promise;
-    const scope = captureRuntimeRevision();
-    if (passive) return readConfig(true, scope);
-    const promise = readConfig(false, scope).finally(() => {
-      if (freshRead?.promise === promise) freshRead = null;
-    });
-    freshRead = { scope, promise };
-    return promise;
+  async function refresh(passive = false): Promise<void> {
+    while (clientIsCurrent()) {
+      const scope = captureRuntimeRevision();
+      // A fresh request can replace a cached read. Readers already waiting for
+      // that cached read, or for a retired scope, then join the current request.
+      if (!pending || !isCurrentRuntimeRevision(pending.scope) || (!passive && !pending.fresh)) {
+        const promise = readConfig(passive, scope).finally(() => {
+          if (pending?.promise === promise) pending = null;
+        });
+        pending = { scope, fresh: !passive, promise };
+      }
+      if (await pending.promise && isCurrentRuntimeRevision(scope) && clientIsCurrent()) return;
+    }
   }
 
-  async function readConfig(passive: boolean, runScope: RuntimeRevisionScope) {
+  async function readConfig(passive: boolean, runScope: RuntimeRevisionScope): Promise<boolean> {
     invalidateBeforePassiveTabRead("genesis-config");
     const generation = ++refreshGeneration;
+    const current = () => generation === refreshGeneration && isCurrentRuntimeRevision(runScope) && clientIsCurrent();
     // 🔴🔴 mock 模式没有服务端可读,而下面的 catch 是 **fail-closed**(把市场钉成 closed、
     //   loaded 置 false)。少了这个分支,mock 下 refresh 必然走进 catch ⇒
     //   `genesisPurchaseBlock` 先判 `!configLoaded → configUnavailable`,创世**整条流程**
@@ -442,13 +465,12 @@ export const useGenesisConfig = defineStore("genesisConfig", () => {
     //   fail-closed 只对**真的有服务端却读不到**的情形成立;没有服务端的构建不适用。
     if (!remoteApiEnabled) {
       config.value = { ...config.value, marketOpenState: "open" };
-      loaded.value = true;
-      return;
+      readStatus.value = "ready";
+      return true;
     }
     try {
       const state = await (passive ? ensureGenesisPublicSummary() : readGenesisPublicSummary());
-      // These public market controls apply across account restores and locale changes.
-      if (generation !== refreshGeneration || !isCurrentRuntimeRevision(runScope)) return;
+      if (!current()) return false;
       config.value = {
         ...config.value,
         halted: state.halted,
@@ -463,9 +485,9 @@ export const useGenesisConfig = defineStore("genesisConfig", () => {
         showCountdown: state.sale.showCountdown,
         showcaseEnabled: state.showcaseEnabled,
       };
-      loaded.value = true;
+      readStatus.value = "ready";
     } catch {
-      if (generation !== refreshGeneration || !isCurrentRuntimeRevision(runScope)) return;
+      if (!current()) return false;
       config.value = {
         ...config.value,
         halted: true,
@@ -475,13 +497,14 @@ export const useGenesisConfig = defineStore("genesisConfig", () => {
         tiers: [],
         showcaseEnabled: false,
       };
-      loaded.value = false;
+      readStatus.value = "failed";
     }
+    return true;
   }
 
   function ensure() {
     return runPassiveTabRead("genesis-config", () => refresh(true), captureRuntimeRevision(), () => loaded.value);
   }
 
-  return { config, loaded, showcaseState, refresh, ensure };
+  return { config, loaded, readStatus, showcaseState, refresh, ensure };
 });

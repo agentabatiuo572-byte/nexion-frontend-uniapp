@@ -1,8 +1,9 @@
 <!-- Genesis subscription: all supply, pricing and sale gates use the existing canonical projections. -->
 <template>
-  <AppChassis v-if="genesisPageOpen" active="me">
+  <AppChassis active="me">
     <SubPageHeader back="/pages/me/me" />
-    <view class="genesis-page">
+    <StakingReadStatus v-if="genesisPagePending" :has-snapshot="false" loading :failed="false" />
+    <view v-if="genesisPageOpen" class="genesis-page">
       <!-- 主视觉 = 透明底创世卡片图(环绕光圈 + 底座后方的地面光影),深浅主题各一张,由 CSS 按 data-theme 切换,只加载当前主题那张。 -->
       <view class="genesis-main-art" role="img" :aria-label="t.genesis.heroTitle" />
       <view class="genesis-seat genesis-edge">
@@ -33,9 +34,9 @@
       <view class="genesis-section"><text>{{ t.genesis.faq.title }}</text></view>
       <view class="genesis-faq"><view v-for="k in faqKeys" :key="k" class="genesis-faq-row"><view class="genesis-faq-question" role="button" tabindex="0" :aria-expanded="expandedFaq === k" @click="expandedFaq = expandedFaq === k ? null : k"><text>{{ t.genesis.faq[k] }}</text><view :style="{ display: 'grid', flex: 'none', transform: expandedFaq === k ? 'rotate(180deg)' : 'none' }"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></view></view><text v-if="expandedFaq === k" class="genesis-faq-answer">{{ faqAnswer(k) }}</text></view></view>
     </view>
-    <template #pageFixed><view class="nx-genesis-dock nx-glass-bar"><text v-if="dockDeniedNote" id="genesis-dock-reason" class="nx-tray-note w-full" role="status">{{ dockDeniedNote }}</text><NxButton variant="primary" :disabled="dockDisabled" :aria-describedby="dockDeniedNote ? 'genesis-dock-reason' : undefined" @click="openSheet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m2 7 5 5 5-8 5 8 5-5-2 12H4z"/></svg><text>{{ dockCtaText }}</text><text v-if="preSale && showTime" class="genesis-dock-number"> · {{ countdownDisplay }}</text><text v-else-if="dockShowsPrice" class="genesis-dock-number"> · ${{ priceText }}</text></NxButton></view></template>
-    <GenesisPurchaseSheet v-model:open="sheetOpen" />
-    <GenesisEligibilitySheet v-model:open="eligSheetOpen" @subscribe="onEligSubscribe" />
+    <template v-if="genesisPageOpen" #pageFixed><view class="nx-genesis-dock nx-glass-bar"><text v-if="dockDeniedNote" id="genesis-dock-reason" class="nx-tray-note w-full" role="status">{{ dockDeniedNote }}</text><NxButton variant="primary" :disabled="dockDisabled" :aria-describedby="dockDeniedNote ? 'genesis-dock-reason' : undefined" @click="openSheet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m2 7 5 5 5-8 5 8 5-5-2 12H4z"/></svg><text>{{ dockCtaText }}</text><text v-if="preSale && showTime" class="genesis-dock-number"> · {{ countdownDisplay }}</text><text v-else-if="dockShowsPrice" class="genesis-dock-number"> · ${{ priceText }}</text></NxButton></view></template>
+    <GenesisPurchaseSheet v-if="genesisPageOpen" v-model:open="sheetOpen" />
+    <GenesisEligibilitySheet v-if="genesisPageOpen" v-model:open="eligSheetOpen" @subscribe="onEligSubscribe" />
   </AppChassis>
 </template>
 
@@ -48,6 +49,7 @@ import { onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
+import StakingReadStatus from "@/components/staking/staking-read-status.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import NftCard from "@/components/genesis/nft-card.vue";
 import GenesisPurchaseSheet from "@/components/genesis/purchase-sheet.vue";
@@ -74,7 +76,7 @@ import { presentGenesisRoyalty } from "@/lib/genesis-marketplace-presentation";
 const t = useT();
 const genesis = useGenesis();
 const cfg = useGenesisConfig();
-const { open: genesisPageOpen, check: checkPageAccess } = useGenesisPageAccess();
+const { open: genesisPageOpen, pending: genesisPagePending, check: checkPageAccess } = useGenesisPageAccess();
 const refreshing = ref(false);
 async function retryGenesis() {
   if(refreshing.value)return;
