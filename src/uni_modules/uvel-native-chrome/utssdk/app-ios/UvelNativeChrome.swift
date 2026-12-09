@@ -472,7 +472,14 @@ final class ChromeHost: NSObject, UITabBarDelegate {
             tabBar.tintColor = brand
             tabBar.unselectedItemTintColor = ink
             tabBar.isHidden = slots["tabbar"] == nil
-            if let frame = slots["tabbar"] { tabBar.frame = frame }
+            // The system draws its own capsule at its own height: centre that height on the web rail it replaces.
+            if let frame = slots["tabbar"] {
+                tabBar.frame = frame
+                tabBar.layoutIfNeeded()
+                let drawn = tabBar.subviews.filter { !$0.isHidden && $0.bounds.width > frame.width / 2 }
+                    .reduce(CGRect.null) { $0.union($1.frame) }
+                if !drawn.isNull { tabBar.frame.origin.y += frame.height / 2 - drawn.midY }
+            }
         }
         for (key, button) in buttons {
             button.configuration?.baseForegroundColor = ink
