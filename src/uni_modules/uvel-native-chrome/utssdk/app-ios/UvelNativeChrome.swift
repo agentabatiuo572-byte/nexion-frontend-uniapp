@@ -404,6 +404,9 @@ final class ChromeHost: NSObject, UITabBarDelegate {
             container.addSubview(view)
             dot = view
         }
+        // Rebuilt buttons are added on top: keep the badge and dot above their glass.
+        if let badge { container.bringSubviewToFront(badge) }
+        if let dot { container.bringSubviewToFront(dot) }
     }
 
     // Placeholder rects stay in the web layout (hidden), so the page keeps every measured position it already had.
