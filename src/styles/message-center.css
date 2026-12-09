@@ -15,6 +15,9 @@
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
+  /* Same as the chassis .nx-content: the pull at the top belongs to the shared refresher and does not chain into
+     the document, so iOS Safari cannot drag the fixed nav row and status bar down with an elastic bounce. */
+  overscroll-behavior-y: contain;
   scrollbar-width: none;
   overflow-anchor: none;
 }
