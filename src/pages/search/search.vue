@@ -103,7 +103,8 @@
 
 <script setup lang="ts">
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
-import { navTo } from "@/lib/route";
+import { genesisShowcaseRouteUnavailable, navTo } from "@/lib/route";
+import { useGenesisConfig } from "@/store/genesis-config";
 import { formatGroupedAmount } from "@/lib/amount-display";
 import { ref, computed, onMounted, watch, type CSSProperties } from "vue";
 import { useNow } from "@/composables/use-now";
@@ -154,7 +155,12 @@ const locale = useLocaleStore();
 const recoveryCopy = computed(() => searchCopyFor(locale.code));
 const staking = useStaking();
 const config = useConfig();
-onShow(() => { void config.load(); });
+const genesisCfg = useGenesisConfig();
+onMounted(() => { void genesisCfg.ensure(); });
+onShow(() => {
+  void config.load();
+  void genesisCfg.ensure();
+});
 
 const q = ref("");
 
@@ -355,6 +361,7 @@ const results = computed<Hit[]>(() => {
   const routeCopy = t.value.search.routes;
   const faqCopy = t.value.search.faqEntries;
   for (const r of ROUTES) {
+    if (genesisShowcaseRouteUnavailable(r.href)) continue;
     if (r.key === "staking" && !config.isEnabled("stakingVisible")) continue;
     if (r.key === "tradeIn" && !tradeinSearchEnabled.value) continue;
     const c = routeCopy[r.key];
@@ -366,9 +373,14 @@ const results = computed<Hit[]>(() => {
         formatApy: (apy) => fmt(t.value.home.quickStakeApyFormat, { n: apy }),
       })
       : c.sub;
+    const indexedSublabel = r.key === "orders" && genesisCfg.showcaseState !== "open"
+      ? t.value.search.ordersStoreSub
+      : sublabel;
+    const matchesGenesisStoreName = r.key === "genesis" && t.value.store.secGenesis.toLowerCase().includes(query);
     const matchesTradeinAlias = r.key === "tradeIn"
       && TRADEIN_SEARCH_ALIASES[locale.code]?.some((alias) => alias.includes(query));
-    if (c.label.toLowerCase().includes(query) || sublabel.toLowerCase().includes(query) || matchesTradeinAlias) {
+    if (c.label.toLowerCase().includes(query) || indexedSublabel.toLowerCase().includes(query)
+      || matchesGenesisStoreName || matchesTradeinAlias) {
       out.push({ group: "route", label: c.label, sublabel, href: r.href });
     }
   }
@@ -404,6 +416,7 @@ const results = computed<Hit[]>(() => {
     }
   }
   for (const f of remoteApiEnabled ? [] : FAQ) {
+    if (genesisShowcaseRouteUnavailable(f.href)) continue;
     const c = faqCopy[f.key];
     if (c.label.toLowerCase().includes(query) || c.sub.toLowerCase().includes(query)) {
       out.push({ group: "faq", label: c.label, sublabel: c.sub, href: f.href });

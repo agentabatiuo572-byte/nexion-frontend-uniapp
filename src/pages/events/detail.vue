@@ -79,7 +79,8 @@ import { useApp } from "@/store/app";
 import { useLocaleStore } from "@/store/locale";
 import { eventDetailCopy } from "@/i18n/event-detail";
 import { eventReminderCopy } from "@/i18n/event-detail";
-import { navTo, takeNavigationQuery } from "@/lib/route";
+import { genesisShowcaseRouteUnavailable, navTo, takeNavigationQuery } from "@/lib/route";
+import { useGenesisConfig } from "@/store/genesis-config";
 import { displayDeadline } from "@/lib/promotion-display";
 import { formatUsd } from "@/lib/usd-display";
 import { eventDetailAction, eventDetailRules, eventDetailReward, eventDetailNumber, eventClaimCommandKey, eventDetailHref, eventCommandFailure, isEventNotFound, type EventCommandFailure } from "./event-detail-display";
@@ -88,6 +89,7 @@ import { forgetPendingEventCommand, isPendingEventCommandExpired, readPendingEve
 import { uiLocale, serverLanguage } from "@/i18n";
 
 const app = useApp(), locale = useLocaleStore(), api = createEventDetailApi(apiClient);
+const genesisCfg = useGenesisConfig();
 const language = computed(() => serverLanguage(locale.code));
 const copy = computed(() => eventDetailCopy[uiLocale(locale.code)]);
 const uiT = useT();
@@ -109,7 +111,11 @@ const detailErrorTitle = computed(() => detailDenial.value
 const MEASURED_PROGRESS_KINDS: readonly string[] = ["referral", "onboarding"];
 const hasMeasuredProgress = computed(() => { const { event, targetValue } = detail.value!; return event.state !== "upcoming" && targetValue > 0 && (MEASURED_PROGRESS_KINDS.includes(event.kind) || code === "evt-reinvest-bonus"); });
 const ruleRows = computed(() => eventDetailRules(detail.value?.rules ?? {}, copy.value));
-const action = computed(() => detail.value ? eventDetailAction(detail.value) : null);
+const action = computed(() => {
+  if (!detail.value) return null;
+  const next = eventDetailAction(detail.value);
+  return next === "open" && genesisShowcaseRouteUnavailable(eventDetailHref(detail.value)) ? null : next;
+});
 // The button is only unavailable while the shown state is a stale snapshot (a failed read); a read in progress does not
 // grey it (03 §3.1). The reason sits above it in the tray, in the page's order: a refused receipt read, then a submit whose
 // result is still being confirmed (03 §3.5.2 keeps that status), then the stale snapshot.
@@ -298,6 +304,7 @@ onLoad(options => { const query = new URLSearchParams(takeNavigationQuery("/page
 let releaseActiveRefresh = () => {};
 onShow(() => {
   visible = true;
+  void genesisCfg.ensure();
   releaseActiveRefresh = registerActivePageRefresh(() => {
     if (!error.value && !commandError.value) return refreshVisible();
   }, "pages/events/detail");

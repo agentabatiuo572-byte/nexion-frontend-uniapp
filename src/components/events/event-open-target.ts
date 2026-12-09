@@ -1,11 +1,12 @@
 import type { NexEvent } from "@/mock/events";
+import { genesisShowcaseRouteUnavailable } from "@/lib/route";
 
 export type EventOpenTarget =
   | { type: "route"; href: string }
   | { type: "local" };
 
 export function eventOpenTarget(event: Pick<NexEvent, "kind" | "href" | "trackable" | "runtimeSource">): EventOpenTarget | null {
-  if (event.href) return { type: "route", href: event.href };
+  if (event.href) return genesisShowcaseRouteUnavailable(event.href) ? null : { type: "route", href: event.href };
   const localWheel = event.kind === "wheel";
   const localMockDiscount = event.kind === "discount" && event.runtimeSource === "mock";
   if (event.trackable !== true && (localWheel || localMockDiscount)) {

@@ -1,8 +1,8 @@
 <!-- Genesis subscription: all supply, pricing and sale gates use the existing canonical projections. -->
 <template>
   <AppChassis active="me">
-    <SubPageHeader back="/pages/me/me" />
-    <view class="genesis-page">
+    <SubPageHeader back="/pages/me/me" :title="genesisPageOpen ? undefined : ''" />
+    <view v-if="genesisPageOpen" class="genesis-page">
       <!-- 主视觉 = 透明底创世卡片图(环绕光圈 + 底座后方的地面光影),深浅主题各一张,由 CSS 按 data-theme 切换,只加载当前主题那张。 -->
       <view class="genesis-main-art" role="img" :aria-label="t.genesis.heroTitle" />
       <view class="genesis-seat genesis-edge">
@@ -33,9 +33,9 @@
       <view class="genesis-section"><text>{{ t.genesis.faq.title }}</text></view>
       <view class="genesis-faq"><view v-for="k in faqKeys" :key="k" class="genesis-faq-row"><view class="genesis-faq-question" role="button" tabindex="0" :aria-expanded="expandedFaq === k" @click="expandedFaq = expandedFaq === k ? null : k"><text>{{ t.genesis.faq[k] }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-3)" stroke-width="2" :style="{ transform: expandedFaq === k ? 'rotate(180deg)' : 'none' }"><path d="m6 9 6 6 6-6"/></svg></view><text v-if="expandedFaq === k" class="genesis-faq-answer">{{ faqAnswer(k) }}</text></view></view>
     </view>
-    <template #pageFixed><view class="nx-genesis-dock nx-glass-bar"><text v-if="dockDeniedNote" id="genesis-dock-reason" class="nx-tray-note w-full" role="status">{{ dockDeniedNote }}</text><NxButton variant="primary" :disabled="dockDisabled" :aria-describedby="dockDeniedNote ? 'genesis-dock-reason' : undefined" @click="openSheet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m2 7 5 5 5-8 5 8 5-5-2 12H4z"/></svg><text>{{ dockCtaText }}</text><text v-if="preSale && showTime" class="genesis-dock-number"> · {{ countdownDisplay }}</text><text v-else-if="dockShowsPrice" class="genesis-dock-number"> · ${{ priceText }}</text></NxButton></view></template>
-    <GenesisPurchaseSheet v-model:open="sheetOpen" />
-    <GenesisEligibilitySheet v-model:open="eligSheetOpen" @subscribe="onEligSubscribe" />
+    <template v-if="genesisPageOpen" #pageFixed><view class="nx-genesis-dock nx-glass-bar"><text v-if="dockDeniedNote" id="genesis-dock-reason" class="nx-tray-note w-full" role="status">{{ dockDeniedNote }}</text><NxButton variant="primary" :disabled="dockDisabled" :aria-describedby="dockDeniedNote ? 'genesis-dock-reason' : undefined" @click="openSheet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m2 7 5 5 5-8 5 8 5-5-2 12H4z"/></svg><text>{{ dockCtaText }}</text><text v-if="preSale && showTime" class="genesis-dock-number"> · {{ countdownDisplay }}</text><text v-else-if="dockShowsPrice" class="genesis-dock-number"> · ${{ priceText }}</text></NxButton></view></template>
+    <GenesisPurchaseSheet v-if="genesisPageOpen" v-model:open="sheetOpen" />
+    <GenesisEligibilitySheet v-if="genesisPageOpen" v-model:open="eligSheetOpen" @subscribe="onEligSubscribe" />
   </AppChassis>
 </template>
 
@@ -43,7 +43,7 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
 import { navTo } from "@/lib/route";
-import { ref, computed, onMounted, onUnmounted, watch, type CSSProperties } from "vue";
+import { ref, computed, nextTick, onMounted, onUnmounted, watch, type CSSProperties } from "vue";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
@@ -61,10 +61,11 @@ import { useGenesisConfig } from "@/store/genesis-config";
 import { useLocaleStore } from "@/store/locale";
 import { useGenesisEligibility, useGenesisEligibilityRecovery } from "@/composables/use-genesis-eligibility";
 import { useGenesisSaleGate } from "@/composables/use-genesis-sale-gate";
+import { useGenesisPageAccess } from "@/composables/use-genesis-page-access";
 import { toast } from "@/store/ui";
 import { useScrollGrowProgress, PROGRESS_GROW_TRANSITION } from "@/composables/use-scroll-grow-progress";
 import { remoteApiEnabled } from "@/api/runtime";
-import { subscribeRuntimeRevision } from "@/api/order-api";
+import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
 import { deriveGenesisTierRows, type GenesisTierDisplayState } from "@/lib/genesis-tier-display";
 import { resolveGenesisPrimaryCta, showGenesisPrimaryPrice } from "@/lib/genesis-primary-cta";
 import { genesisSupplyDisplay } from "@/lib/genesis-supply-display";
@@ -73,36 +74,39 @@ import { presentGenesisRoyalty } from "@/lib/genesis-marketplace-presentation";
 const t = useT();
 const genesis = useGenesis();
 const cfg = useGenesisConfig();
+const { open: genesisPageOpen, check: checkPageAccess } = useGenesisPageAccess();
 const refreshing = ref(false);
 async function retryGenesis() {
   if(refreshing.value)return;
   refreshing.value=true;
   try { await refreshGenesisPage(); } finally { refreshing.value=false; }
 }
-let refreshInFlight: Promise<void> | null = null;
+let refreshInFlight: { scope: RuntimeRevisionScope; promise: Promise<void> } | null = null;
 let genesisPageVisible = false;
 let refreshRequested = false;
 const genesisReadFailed = ref(false);
 useAutoRecovery({ failed: () => remoteApiEnabled && genesisReadFailed.value, retry: () => refreshGenesisPage() });
 
-function refreshGenesisPage(recheck = false): Promise<void> {
+function refreshGenesisPage(recheck = false, checkAccess = false): Promise<void> {
   if (!genesisPageVisible) return Promise.resolve();
-  if (refreshInFlight) {
+  if (refreshInFlight && isCurrentRuntimeRevision(refreshInFlight.scope)) {
     if (recheck) refreshRequested = true;
-    return refreshInFlight;
+    return checkAccess ? refreshInFlight.promise.then(() => refreshGenesisPage(false, true)) : refreshInFlight.promise;
   }
+  const scope = captureRuntimeRevision();
   genesisReadFailed.value = false;
   const operation = (async () => {
     do {
       refreshRequested = false;
-      await Promise.all([cfg.refresh(), genesis.syncRemote()]);
-      if (!genesisPageVisible) return;
+      const configRead = cfg.refresh();
+      await Promise.all([checkAccess ? checkPageAccess(configRead) : configRead, genesis.syncRemote()]);
+      if (!genesisPageVisible || !isCurrentRuntimeRevision(scope)) return;
       genesisReadFailed.value = genesis.remotePublicError !== "GENESIS_PUBLIC_REFUSED" && (!cfg.loaded || (genesis.remotePublicReadState === "unavailable" && genesis.remotePublicError !== "GENESIS_SERIES_UNAVAILABLE"));
     } while (refreshRequested && genesisPageVisible);
   })();
-  refreshInFlight = operation;
+  refreshInFlight = { scope, promise: operation };
   void operation.finally(() => {
-    if (refreshInFlight === operation) refreshInFlight = null;
+    if (refreshInFlight?.promise === operation) refreshInFlight = null;
   });
   return operation;
 }
@@ -113,7 +117,7 @@ function refreshGenesisPage(recheck = false): Promise<void> {
 function showGenesisPage() {
   if (genesisPageVisible) return;
   genesisPageVisible = true;
-  void refreshGenesisPage();
+  void refreshGenesisPage(false, true);
 }
 onMounted(showGenesisPage);
 // 🔴 页面每次露出都重读配置(hydrate-once 修复):navigateBack 回到本页不触发
@@ -123,8 +127,12 @@ onHide(() => {
   genesisPageVisible = false;
   refreshRequested = false;
 });
-const stopGenesisRevision = subscribeRuntimeRevision(() => {
-  if (remoteApiEnabled && genesisPageVisible) void refreshGenesisPage(true);
+const stopGenesisRevision = subscribeRuntimeRevision((scope) => {
+  if (!remoteApiEnabled || !genesisPageVisible) return;
+  // The authority revision is published before the Genesis account store rebinds.
+  void nextTick(() => {
+    if (genesisPageVisible && isCurrentRuntimeRevision(scope)) void refreshGenesisPage();
+  });
 });
 onUnmounted(() => {
   genesisPageVisible = false;

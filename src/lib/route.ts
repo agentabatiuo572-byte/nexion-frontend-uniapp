@@ -16,6 +16,7 @@ import { useTrialClaimSheet } from "@/store/trial-claim-sheet";
 import { useVoucherClaimSheet } from "@/store/voucher-claim-sheet";
 import { toast } from "@/store/ui";
 import { getT } from "@/i18n/use-t";
+import { useGenesisConfig } from "@/store/genesis-config";
 import { waitForDialogPageEntry } from "@/composables/use-dialog-a11y";
 import { requestCheckoutPush, requestCheckoutLeave, hasCheckoutLeaveGuard, clearCheckoutLeaveForReset } from "@/lib/promotion-leave-guard";
 import { useConfig } from "@/store/config";
@@ -315,6 +316,19 @@ export function isStakingVisibilityRoute(href: string): boolean {
     || path === "/pages/me/wallet-repurchase-how";
 }
 
+const GENESIS_SHOWCASE_ROUTES = new Set([
+  "/pages/genesis/genesis",
+  "/pages/genesis/marketplace",
+  "/pages/genesis/how-it-works",
+  "/pages/market/genesis",
+]);
+
+export function genesisShowcaseRouteUnavailable(href: string): boolean {
+  const { url } = toUniRoute(href.trim());
+  return GENESIS_SHOWCASE_ROUTES.has(url.split(/[?#]/, 1)[0])
+    && useGenesisConfig().showcaseState !== "open";
+}
+
 export function navTo(href: string): Promise<boolean> {
   if (hasCheckoutLeaveGuard()) return requestCheckoutLeave().then(allowed=>allowed?performNavTo(href):false);
   return performNavTo(href);
@@ -337,6 +351,7 @@ function performNavTo(href: string, pushOnly = false): Promise<boolean> {
   }
   const { url, tab } = toUniRoute(href);
   if ((pushOnly && tab) || isLiteNativeRoute(url) || (isStakingVisibilityRoute(url) && !useConfig().isEnabled("stakingVisible"))) return Promise.resolve(false);
+  if (genesisShowcaseRouteUnavailable(url)) return Promise.resolve(false);
   const question = url.indexOf("?");
   pendingNavigationQuery = question < 0 ? null : { path: url.slice(0, question), query: url.slice(question) };
   const queryForThisNavigation = pendingNavigationQuery;

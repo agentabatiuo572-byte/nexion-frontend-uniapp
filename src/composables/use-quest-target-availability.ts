@@ -16,9 +16,10 @@ import { useAutoRecovery } from "./use-auto-recovery";
 import { isProductAvailable } from "@/store/product-availability";
 import { resolveActivePhase } from "@/store/product-phase";
 import { useApp } from "@/store/app";
+import { genesisShowcaseRouteUnavailable } from "@/lib/route";
 
 export function questActionRouteUnavailable(route: string): boolean {
-  if (!route) return true;
+  if (!route || genesisShowcaseRouteUnavailable(route)) return true;
   const productNo = questProductNo(route);
   if (!productNo) return false;
   if (!remoteApiEnabled) {

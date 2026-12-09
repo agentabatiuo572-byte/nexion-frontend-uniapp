@@ -1164,6 +1164,7 @@ trustReserve: "暂无可核验的储备资料。",
       faq: "FAQ + 指南",
       help: "帮助中心",
     },
+    ordersStoreSub: "商城订单记录",
     // 路由 / FAQ 目录文案。search.vue 的过滤器直接跑在这里的译文上——
     // 换语言后搜索词也必须跟着换语言可搜,不能只翻显示层。
     routes: {

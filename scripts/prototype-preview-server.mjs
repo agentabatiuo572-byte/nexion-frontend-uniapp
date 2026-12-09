@@ -301,7 +301,7 @@ const server=http.createServer(async(req,res)=>{
         const bankSceneChange='bankAvailabilityState' in optionChanges
           && (demoUserSelectedBank(wasBankAvailability)||demoUserSelectedBank(projected.bankAvailabilityState));
         const scenarioChange=bankSceneChange||dayOneSelection||Boolean(tradeinRecoverySelection)||promotionBuyerChanged||startsFrozenGift||projected.contentState!==wasContent||['fleetState','slotReplacementState','checkoutState','trialState','benefitState','trialQuoteState','accountDeletionState','repurchaseState','scopeState','computeState'].some(key=>key in update&&(key!=='trialQuoteState'||!quotePolicyChange))||(projected.dataState==='empty')!==wasEmpty||accountPayment(paymentMode)!==accountPayment(wasPaymentMode);
-        const scenarioFields=['fleetSeed','deviceActivations','deviceActivationReceipts','sampleOrdersAt','withdrawalSamplesAt','withdrawLimitCreatedAt','createdOrders','orderStatuses','retiredDeviceIds','cancelledReplacementTasks','slotReplacements','slotReplacementTasks','stoppedDevices','computeAnchor','computeTaskSnapshots','computeCycleStarts','computeResumeAt','deviceIds','deviceSequence','promotionGift','promotionGiftVersion','promotionRewardAt','commands','quotes','walletBalance','walletNexBalance','walletUsdtCheckpoint','walletLegacySeed','walletNexCheckpoint','walletMovements','withdrawalOrders','withdrawRecoveryDemo','walletOpeningMilestoneAt','walletOpeningStreak','streakSaverBalance','walletPurchaseDebits','milestoneClaimReceipts','trialRow','trialCommands','trialStartFailed','trialOrderNo','lastTrialConversion','lastTrialPaymentQuote','intentOrders','bankTopupDemo','ambassadorDemo','chainDepositEvents','chainDepositAddresses','orderTopupSamples','orderTopupPreview',
+        const scenarioFields=['fleetSeed','deviceActivations','deviceActivationReceipts','sampleOrdersAt','withdrawalSamplesAt','withdrawLimitCreatedAt','createdOrders','orderStatuses','retiredDeviceIds','cancelledReplacementTasks','slotReplacements','slotReplacementTasks','stoppedDevices','computeAnchor','computeTaskSnapshots','computeCycleStarts','computeResumeAt','deviceIds','deviceSequence','promotionGift','promotionGiftVersion','promotionRewardAt','commands','quotes','walletBalance','walletNexBalance','walletUsdtCheckpoint','walletLegacySeed','walletNexCheckpoint','walletMovements','withdrawalOrders','withdrawRecoveryDemo','walletOpeningMilestoneAt','walletOpeningStreak','streakSaverBalance','walletPurchaseDebits','milestoneClaimReceipts','trialRow','trialCommands','trialStartFailed','trialOrderNo','lastTrialConversion','lastTrialPaymentQuote','intentOrders','bankTopupDemo','ambassadorDemo','chainDepositEvents','chainDepositAddresses','orderTopupSamples','orderTopupPreview','genesisPurchases',
           'rankSalaryClaims','rankSalaryCommands','rankSalaryTransitions','rankSalaryExpirations','dayOneObservedRoi'];
         if(scenarioChange)for(const key of scenarioFields)delete projected[key];
         const topupSelection=demoOptions.orderTopupState.find(([value])=>value===update.orderTopupState);
@@ -359,6 +359,7 @@ const server=http.createServer(async(req,res)=>{
         selectDemoPaymentState(state,update.reset?demoDefaults.paymentState:wasPaymentMode,!update.reset&&wasMissing);
         if(state.dataState==='empty')state.withdrawLimitState='open';
         if(resetAuth)authDemo.reset();
+        if(typeof update.genesisHolder==='boolean')state.genesisHolderAccount=update.genesisHolder?owner:null;
         if(update.registrationState)delete state.captchaInvalidReturned;
         if(update.authState)delete state.scopeCalls;
         if(update.stakingOpenState){delete state.stakingAttempts;delete state.stakingStatusReads;}
@@ -570,8 +571,7 @@ const server=http.createServer(async(req,res)=>{
       const orderTopup=req.method==='GET'?demoOrderTopupResponse(url,state,locale,Date.now(),req.headers,checkoutFlow):undefined;
       if(orderTopup)return sendJson(res,orderTopup.body,orderTopup.status);
       if(req.method==='GET'){
-        const accountId=url.pathname==='/api/genesis/state'
-          ? previewSelectedAccountId(state) : previewAccountId(state,req.headers);
+        const accountId=previewAccountId(state,req.headers);
         const data=await meEntryDots.read(url,accountId,path=>
           fixtureFor(new URL(path,url.origin),{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>({})}),checkoutFlow?.paginateOrderPage);
         if(data!==undefined)return sendJson(res,{code:0,message:'OK',data});
@@ -630,7 +630,8 @@ const server=http.createServer(async(req,res)=>{
       const trialWrite=req.method==='POST'&&/^\/api\/trial\/(start|cancel|convert)$/.test(url.pathname);
       const conversationDelete=req.method==='DELETE'&&/^\/api\/app\/support\/conversations\/DEMO-SUPPORT-\d+$/.test(url.pathname);
       const strongReminderOpen=req.method==='POST'&&strongReminderOpenedPath.test(url.pathname);
-      if(req.method!=='GET'&&!securityRevoke&&!realtimeTicket&&!trialWrite&&!computeWrite&&!conversationDelete&&!strongReminderOpen&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);
+      const genesisPurchase=req.method==='POST'&&url.pathname==='/api/genesis/purchase';
+      if(req.method!=='GET'&&!genesisPurchase&&!securityRevoke&&!realtimeTicket&&!trialWrite&&!computeWrite&&!conversationDelete&&!strongReminderOpen&&!modeledWrite.test(url.pathname)&&!withdrawalRequest&&!modeledBankWrite&&!modeledBankTopup&&url.pathname!=='/api/legal/risk-disclosure/acknowledgment')return sendJson(res,{code:409,message:'该演示操作尚未配置，请使用外侧面板切换状态',data:null},409);
       if(req.method==='GET'&&url.pathname==='/api/trial/state'&&state.trialReadState==='error')
         return sendJson(res,{code:503,message:'TRIAL_STATE_UNAVAILABLE',data:null},503);
       if(req.method==='GET'&&url.pathname==='/api/notifications'&&url.searchParams.has('cursor')&&state.notificationPageState==='error')

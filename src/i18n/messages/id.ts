@@ -1573,6 +1573,7 @@ export const id: Messages = {
       faq: "FAQ + panduan",
       help: "Pusat bantuan",
     },
+    ordersStoreSub: "Riwayat pesanan Toko",
     routes: {
       home: {
         label: "Beranda / Pusat misi",

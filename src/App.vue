@@ -69,6 +69,7 @@ import {
 } from "@/services/behavior-analytics";
 import { useDeposits } from "@/store/deposits";
 import {
+  apiClient,
   apiRuntimeConfig,
   authApi,
   serverSessionRestoreEnabled,
@@ -545,6 +546,16 @@ if (remoteApiEnabled) {
     }
   }, { flush: "post" });
   const repeatWithoutPull = () => !hasVisiblePullRefresh();
+  const genesisConfig = useGenesisConfig();
+  useAutoRecovery({
+    failed: () => genesisConfig.readStatus === "failed",
+    retry: () => genesisConfig.refresh(),
+    retryNotBefore: () => apiClient.readCooldownUntil?.("/api/genesis/state") ?? 0,
+    pullManagedByPage: true,
+    repeatMs: 30_000,
+    repeatWhile: repeatWithoutPull,
+    quiet: true,
+  });
   // Team, commission history and the wallet overview use one recovery budget.
   const commission = useCommission();
   useAutoRecovery({

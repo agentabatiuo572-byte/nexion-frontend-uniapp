@@ -125,6 +125,8 @@ const demoMilestoneClaimed=(state,id)=>id===1&&demoHasOpeningMilestone(state)||s
 // Reconciliation can leave an unissued reward in manual review after a refund hold has been released.
 export const demoDefaults = {contentState:'normal',depositFeeState:'zero',withdrawReviewState:'default',withdrawQuoteState:'normal',payoutAddressReadState:'normal',interfaceLanguagesState:'all',accountDeletionState:'follow',trialQuoteState:'default',computeState:'app',checkoutState:'ordinary',powerUpState:'default',withdrawLimitState:'open',topupChannels:'all',scopeState:'normal',promoState:'normal',promoEdgeState:'normal',downloadState:'unavailable',stakingOpenState:'readonly',...authDemoDefaults,paymentState:'delivered',topupState:'form',bankTopupReadbackState:'confirming',orderTopupState:'off',withdrawNetworksState:'bep20-erc20',withdrawRecoveryState:'off',trialState:'follow',trialNameState:'default',trialReadState:'normal',realtimeState:'online',messageSendState:'normal',messageState:'normal',notificationPageState:'normal',notificationClearState:'normal',supportReadbackState:'missing',machineImageState:'normal',catalogState:'available',quotaState:'unconfigured',taskState:'account',weekEndState:'normal',dayOneTargetState:'open',eventState:'mixed',wheelState:'closed',raffleState:'normal',pairingState:'pending',benefitState:'available',voucherScopeState:'all',dataState:'normal',trustSectionsState:'all',stakingState:'delisted',bankState:'pending',bankLimitsState:'normal',bankAvailabilityState:'normal',billRefsState:'normal',riskState:'accepted',streakState:'normal',ambassadorState:'none',ambassadorIoState:'normal',ambassadorRank:'follow',promotionEligibility:'eligible',promotionBuyer:'returning',repurchaseState:'follow',promotionTiming:'live',promotionRewardType:'reward',promotionRewardState:'CANCELLED',sessionState:'signed-in',jobsBaseState:'published',homeDisplayState:'growth',globeShareState:'nodes',deviceTaskSampleState:'default',slotReplacementState:'none',highestRank:false,checkedIn:false,offers:true,messages:true,promotions:true,completed:[],read:false,...rankPresetDefaults};
 Object.assign(demoDefaults,{
+  genesisShowcaseState:'hidden',
+  genesisHolderAccount:null,
   strongReminderState:'none',
   inviteCodeRequiredState:'legacy',
   welcomeGiftState:'not-found',
@@ -137,6 +139,7 @@ Object.assign(demoDefaults,{
   purchaseTopupState:'off',
 });
 export const demoOptions = {
+  genesisShowcaseState:[['hidden','隐藏'],['teaser','预告（市场未开放）'],['open','开放']],
   strongReminderState: strongReminderScenes,
   inviteCodeRequiredState: [['legacy','字段未交付'], ['off','邀请码选填'], ['on','邀请码必填'], ['stale','配置选填 · 建号要求邀请码']],
   accountDeletionState:[['follow','跟随原场景'],['usdt','注销·USDT 余额'],['nex','注销·UVT 余额'],['locked','注销·锁定金额'],['withdrawal','注销·提现处理中'],['clear','注销·零余额无历史'],['history','注销·有历史（CONFIRMED 提现／CREDITED 充值，完成注销目前被 BUG-409 拦下）'],['blocked-funds','注销受阻·资金或订单未结清'],['blocked-unavailable','注销受阻·当时无法核实财务状态'],['blocked-unknown','注销受阻·未知原因'],['blocked-operator','注销受阻·运营拒绝'],['read-error','注销·余额读取失败'],['withdrawal-error','注销·提现读取失败']],
@@ -585,12 +588,72 @@ function demoOrders(products,state,now,device41) {
   }).filter(order=>!accountDeletionWallet(state)||(['COMPLETED','CANCELLED','CLOSED','FAILED','REFUNDED'].includes(order.orderStatus)&&['PAID','FAILED','CANCELLED','REFUNDED','EXPIRED'].includes(order.paymentStatus)));
 }
 
-function genesisPublic(now) {
+function genesisPublic(state) {
+  const open = state.genesisShowcaseState === 'open';
+  const transactions = (state.genesisPurchases??[]).map(purchase=>purchase.order).reverse();
+  const sold = transactions.reduce((total, order)=>total+order.quantity, state.genesisHolderAccount?1:0);
   return {...authority,halted:false,revision:'demo-genesis-1',source:'nx_genesis_series + nx_config_item',
-    series:{seriesCode:'genesis-main',name:'Genesis',totalSupply:1000,soldSupply:0,remainingSupply:1000,priceUsdt:9999,royaltyPct:2.5,dailyEmissionRatePct:0},
-    sale:{serverCanonical:true,available:false,eligibilityEnabled:true,maxPerUser:2,minAccountAgeDays:0,presaleEnabled:false,showCountdown:false,unitPriceUsdt:9999,open:false,startAt:null,endAt:null},
-    market:{enabled:false},emission:{open:false},listings:[],transactions:[],tiers:[{id:'t1',from:0,to:1000,priceUSDT:9999}],tiersVersion:1,marketOpenState:'closed',marketOpenStateVersion:1,showcaseEnabled:true,closedNoticeKey:'default',catalogAvailable:true,tradeAvailable:false,tradeBlockedReason:'SALE_POLICY_UNAVAILABLE',secondaryCommandProtocol:2,
+    series:{seriesCode:'genesis-main',name:'Genesis',totalSupply:1000,soldSupply:sold,remainingSupply:1000-sold,priceUsdt:9999,royaltyPct:2.5,dailyEmissionRatePct:0},
+    sale:{serverCanonical:true,available:open,eligibilityEnabled:true,maxPerUser:2,minAccountAgeDays:0,presaleEnabled:false,showCountdown:false,unitPriceUsdt:9999,open,startAt:null,endAt:null},
+    market:{enabled:open},emission:{open:false},listings:[],transactions,tiers:[{id:'t1',from:0,to:1000,priceUSDT:9999}],tiersVersion:1,marketOpenState:open?'open':'closed',marketOpenStateVersion:1,showcaseEnabled:state.genesisShowcaseState==='teaser'||open,closedNoticeKey:'default',catalogAvailable:true,tradeAvailable:open,tradeBlockedReason:open?'':'SALE_POLICY_UNAVAILABLE',secondaryCommandProtocol:2,
     marketStats:{floorUsdt:null,volume24hUsdt:null,owners:null,floorDeltaPct:null,lastSaleUsdt:null}};
+}
+
+function genesisEligibility(state, owned, now) {
+  const open = state.genesisShowcaseState === 'open';
+  const asOf = new Date(now).toISOString();
+  const reasons = !open?['SALE_NOT_OPEN']:owned>=2?['GENESIS_USER_CAP_REACHED']:[];
+  return {...authority,eligible:reasons.length===0,reasons,ownedCount:owned,maxPerUser:2,
+    remainingCap:2-owned,minAccountAgeDays:0,accountAgeDays:Math.floor((now-demoH4Account(state).createdAt)/day),
+    status:owned?'READY':'NOT_ELIGIBLE',reservedAllocation:owned?owned*80_000:null,reservedAllocationUnit:'UVT',
+    priorityRank:null,priorityTier:owned?'STANDARD':'NONE',qualificationReasonCodes:owned?[]:['NO_ACTIVE_HOLDINGS'],
+    policyVersion:null,effectiveAt:null,asOf,serverTime:asOf,
+    provenance:{source:'nx_genesis_holding+nx_config_item',environment:'PRODUCTION',runId:''},halted:false};
+}
+
+function genesisAccount(state, accountId, now) {
+  const {series,sale,market} = genesisPublic(state);
+  const purchases = (state.genesisPurchases??[]).filter(purchase=>purchase.accountId===accountId);
+  const holdings = purchases.flatMap(purchase=>purchase.holdings);
+  if(accountId && accountId===state.genesisHolderAccount){
+    holdings.unshift({holdingNo:'DEMO-GENESIS-0001',seriesCode:series.seriesCode,status:'ACTIVE',
+      acquiredPriceUsdt:series.priceUsdt,acquiredAt:new Date((state.previewFactsAt??now)-day).toISOString(),listedAt:null});
+  }
+  const hasSeries = market.enabled || holdings.length>0;
+  return {...authority,series:hasSeries?series:null,sale:hasSeries?sale:null,
+    eligibility:hasSeries?genesisEligibility(state,holdings.length,now):null,
+    marketEnabled:market.enabled,emissionOpen:false,holdings,emissions:[],
+    orders:purchases.map(purchase=>purchase.order).reverse(),walletBalanceUsdt:demoWalletUsdt(state)};
+}
+
+function genesisPurchase(state, accountId, key, quantity, now) {
+  if(!accountId)throw Object.assign(new Error('AUTH_REQUIRED'),{status:401});
+  if(!key)throw Object.assign(new Error('IDEMPOTENCY_KEY_REQUIRED'),{status:422});
+  if(!Number.isSafeInteger(quantity)||quantity<1)throw Object.assign(new Error('GENESIS_QUANTITY_INVALID'),{status:422});
+  const purchases = state.genesisPurchases??=[];
+  const prior = purchases.find(purchase=>purchase.accountId===accountId&&purchase.key===key);
+  if(prior){
+    if(prior.order.quantity!==quantity)refuse('IDEMPOTENCY_KEY_CONFLICT');
+    return {...genesisAccount(state,accountId,now),billNo:prior.order.orderNo};
+  }
+  if(state.genesisShowcaseState!=='open')refuse('GENESIS_MARKET_PAUSED');
+  const {series,sale,holdings,walletBalanceUsdt} = genesisAccount(state,accountId,now);
+  if(quantity>sale.maxPerUser-holdings.length)refuse('GENESIS_USER_CAP_REACHED');
+  if(quantity>series.remainingSupply)refuse('GENESIS_SOLD_OUT');
+  const unitPriceUsdt = series.priceUsdt;
+  const amountUsdt = unitPriceUsdt*quantity;
+  if(amountUsdt>walletBalanceUsdt)refuse('GENESIS_WALLET_INSUFFICIENT');
+  const orderNo = 'DEMO-GENESIS-ORDER-'+(purchases.length+1);
+  const completedAt = new Date(now).toISOString();
+  const order = {orderNo,orderType:'PRIMARY',quantity,unitPriceUsdt,amountUsdt,royaltyUsdt:0,completedAt};
+  const bought = Array.from({length:quantity},(_,index)=>({
+    holdingNo:orderNo+'-'+String(index+1).padStart(2,'0'),seriesCode:series.seriesCode,status:'ACTIVE',
+    acquiredPriceUsdt:unitPriceUsdt,acquiredAt:completedAt,listedAt:null,
+  }));
+  postDemoWalletEntries(state,{bizNo:orderNo,bizType:'GENESIS_PURCHASE',asset:'USDT',direction:'OUT',
+    amount:amountUsdt,at:now,category:'purchase'});
+  purchases.push({accountId,key,order,holdings:bought});
+  return {...genesisAccount(state,accountId,now),billNo:orderNo};
 }
 
 // One slot rule for every fixture read and command (PRD §5.6 / §9.11; backend fleet read and trade-in capacity
@@ -1617,9 +1680,24 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
     applyDemoPromotionDiscounts(quote);
     state.quotes||={};state.quotes[quote.quoteId]={...quote,voucherGrantId:voucher?.grantId};return quote;
   }
-  if(pathname==='/api/genesis/state') return url.searchParams.has('history')?{...authority,items:[],nextCursor:null}:genesisPublic(now);
-  if(pathname==='/api/genesis/account') return url.searchParams.has('history')?{...authority,items:[],nextCursor:null}:{...authority,series:null,sale:null,eligibility:null,marketEnabled:false,emissionOpen:false,holdings:[],emissions:[],orders:[],walletBalanceUsdt:5280};
-  if(pathname==='/api/genesis/eligibility') return {...authority,eligible:false,reasons:['SALE_NOT_OPEN'],ownedCount:0,maxPerUser:2,remainingCap:2,minAccountAgeDays:0,accountAgeDays:Math.floor((now-demoH4Account(state).createdAt)/day),status:'NOT_ELIGIBLE',reservedAllocation:null,reservedAllocationUnit:'UVT',priorityRank:null,priorityTier:'NONE',qualificationReasonCodes:['NO_ACTIVE_HOLDINGS'],policyVersion:null,effectiveAt:null,asOf:iso,serverTime:iso,provenance:{source:'nx_genesis_holding+nx_config_item',environment:'PRODUCTION',runId:''},halted:false};
+  if(pathname==='/api/genesis/state'){
+    const market = genesisPublic(state);
+    const history = url.searchParams.get('history');
+    if(history==='listings')return {...authority,items:market.listings,nextCursor:null};
+    if(history==='transactions')return {...authority,items:market.transactions,nextCursor:null};
+    return market;
+  }
+  if(pathname==='/api/genesis/purchase'&&request.method()==='POST')
+    return genesisPurchase(state,previewAccountId(state,request.headers()),commandKey?.trim(),request.postDataJSON().quantity,now);
+  if(pathname==='/api/genesis/account'||pathname==='/api/genesis/eligibility'){
+    const accountId = previewAccountId(state, request?.headers?.()??{});
+    if(!accountId)throw Object.assign(new Error('AUTH_REQUIRED'),{status:401});
+    const account = genesisAccount(state,accountId,now);
+    if(pathname==='/api/genesis/eligibility')return genesisEligibility(state,account.holdings.length,now);
+    if(url.searchParams.has('history'))return {...authority,
+      items:url.searchParams.get('history')==='orders'?account.orders:[],nextCursor:null};
+    return account;
+  }
   if(pathname==='/api/orders'&&(!request?.method||request.method()==='GET')) return {...authority,runId:null,source:'server',orders:demoAccountOrders(url,locale,state,now),nextCursor:null};
   if(['/api/orders','/api/orders/bundle'].includes(pathname)&&request.method()==='POST'){
     const input=request.postDataJSON(),quote=state.quotes?.[input.promotionQuoteId];
@@ -2040,7 +2118,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
         unlockedAt:unlockedAt===null?null:new Date(unlockedAt).toISOString()};
     });
     // Route badges keep the seeded Chinese name (the App localizes them); the check-in boost is the B17 multiplier.
-    data.powerUps=[[1,'ROYALTY_BOOST','团队成长徽章','/team',7,'ROUTE_BADGE','连续签到 7 天可查看团队成长权益',null],[2,'STREAK_BADGE','连续签到徽章','/me/rewards',14,'ROUTE_BADGE','连续签到 14 天解锁专属徽章',null],[3,'CHECKIN_BOOST',localized(badgeLocale,'签到加成','Check-in boost','Thưởng điểm danh'),'/daily',30,'CHECKIN_MULTIPLIER','1.5',null],[4,'GENESIS_ALLOWLIST','Genesis 资格入口','/market/genesis',60,'ROUTE_BADGE','连续签到 60 天解锁 Genesis 资格入口',true],
+    data.powerUps=[[1,'ROYALTY_BOOST','团队成长徽章','/team',7,'ROUTE_BADGE','连续签到 7 天可查看团队成长权益',null],[2,'STREAK_BADGE','连续签到徽章','/me/rewards',14,'ROUTE_BADGE','连续签到 14 天解锁专属徽章',null],[3,'CHECKIN_BOOST',localized(badgeLocale,'签到加成','Check-in boost','Thưởng điểm danh'),'/daily',30,'CHECKIN_MULTIPLIER','1.5',null],[4,'GENESIS_ALLOWLIST','Genesis 资格入口','/market/genesis',60,'ROUTE_BADGE','连续签到 60 天解锁 Genesis 资格入口',state.genesisShowcaseState==='open'],
       ...(state.powerUpState==='staking'?[[5,'STAKING_APY','质押活动入口','/wallet/staking',21,'ROUTE_BADGE','连续签到 21 天解锁质押活动入口',true]]:[])]
       .map(([powerUpId,powerUpCode,name,targetPath,unlockStreakDays,effectType,effectValue,businessAvailable])=>({powerUpId,powerUpCode,name,unlockStreakDays,targetPath,effectType,effectValue,status:state.powerUps?.includes(powerUpId)?'ACTIVATED':data.streak.currentStreak>=unlockStreakDays?'AVAILABLE':'LOCKED',businessAvailable}));
     if(state.scopeState==='mixed') data.powerUps.push(
@@ -2080,6 +2158,7 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   if(powerUpActivate){
     const id=Number(powerUpActivate[1]),powerUp=read('/api/points/state').powerUps?.find(row=>row.powerUpId===id);
     if(!powerUp||powerUp.status==='LOCKED')refuse('DAILY_POWER_UP_NOT_UNLOCKED');
+    if(powerUp.businessAvailable===false)refuse('DAILY_POWER_UP_BUSINESS_UNAVAILABLE');
     if(powerUp.status==='AVAILABLE')(state.powerUps??=[]).push(id);
     return {...authority,powerUpId:id,powerUpCode:['ROYALTY_BOOST','STREAK_BADGE','CHECKIN_BOOST','GENESIS_ALLOWLIST'][id-1],badgeCode:null,status:'ACTIVATED'};}
   if(pathname==='/api/points/sign-in'){

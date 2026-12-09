@@ -1573,6 +1573,7 @@ export const ru: Messages = {
       faq: "FAQ и руководства",
       help: "Справка",
     },
+    ordersStoreSub: "Заказы в магазине",
     routes: {
       home: {
         label: "Главная / Обзор",

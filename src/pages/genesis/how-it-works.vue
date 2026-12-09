@@ -6,8 +6,8 @@
 -->
 <template>
   <AppChassis active="me">
-    <HowPublishedContent v-if="remoteApiEnabled" content-key="genesis-how" back="/pages/genesis/genesis" />
-    <view v-if="!remoteApiEnabled" style="padding-bottom: 32px">
+    <HowPublishedContent v-if="genesisPageOpen && remoteApiEnabled" content-key="genesis-how" back="/pages/genesis/genesis" />
+    <view v-if="genesisPageOpen && !remoteApiEnabled" style="padding-bottom: 32px">
       <SubPageHeader back="/pages/genesis/genesis" />
 
       <HowHero :label="w.heroLabel" :title="w.heroTitle" :sub="w.heroSub" accent="amber" />
@@ -92,7 +92,8 @@
 
 <script setup lang="ts">
 import { navTo } from "@/lib/route";
-import { computed, type CSSProperties } from "vue";
+import { computed, onMounted, type CSSProperties } from "vue";
+import { onHide, onShow } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import HowPublishedContent from "@/components/how/how-published-content.vue";
 import { remoteApiEnabled } from "@/api/runtime";
@@ -104,9 +105,22 @@ import HowFaqRow from "@/components/how/how-faq-row.vue";
 import IconRow from "@/components/how/how-icon-row.vue";
 import CalloutBox from "@/components/how/how-callout-box.vue";
 import { useT } from "@/i18n/use-t";
+import { useGenesisConfig } from "@/store/genesis-config";
+import { useGenesisPageAccess } from "@/composables/use-genesis-page-access";
 
 const t = useT();
 const w = computed(() => t.value.genesisHowItWorks);
+const genesisConfig = useGenesisConfig();
+const { open: genesisPageOpen, check: checkPageAccess } = useGenesisPageAccess();
+let pageVisible = false;
+function showPage() {
+  if (pageVisible) return;
+  pageVisible = true;
+  void checkPageAccess(genesisConfig.refresh());
+}
+onShow(showPage);
+onMounted(showPage);
+onHide(() => { pageVisible = false; });
 
 const flowItems = computed(() => [w.value.s4Flow1, w.value.s4Flow2, w.value.s4Flow3, w.value.s4Flow4]);
 

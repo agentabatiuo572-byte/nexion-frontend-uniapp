@@ -1179,6 +1179,7 @@ trustReserve: "Chưa có thông tin dự trữ có thể xác minh.",
       faq: "FAQ + hướng dẫn",
       help: "Trung tâm trợ giúp",
     },
+    ordersStoreSub: "Lịch sử đơn cửa hàng",
     // 路由 / FAQ 目录文案。search.vue 的过滤器直接跑在这里的译文上——
     // 换语言后搜索词也必须跟着换语言可搜,不能只翻显示层。
     routes: {

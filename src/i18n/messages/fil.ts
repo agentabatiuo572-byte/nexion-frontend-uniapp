@@ -1573,6 +1573,7 @@ export const fil: Messages = {
       faq: "FAQ + gabay",
       help: "Sentro ng tulong",
     },
+    ordersStoreSub: "History ng order sa Store",
     routes: {
       home: {
         label: "Home / Sentro ng misyon",

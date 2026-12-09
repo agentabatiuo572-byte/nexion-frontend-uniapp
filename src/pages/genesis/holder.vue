@@ -10,9 +10,9 @@
 <template>
   <AppChassis active="me">
     <view style="padding-bottom: 32px">
-      <SubPageHeader back="/pages/genesis/genesis" :title="t.genesisHolder.pageTitle" />
+      <SubPageHeader :back="showcaseOpen ? '/pages/genesis/genesis' : '/pages/me/me'" :title="holderContentVisible ? t.genesisHolder.pageTitle : ''" />
 
-      <view class="px-4" style="display: flex; flex-direction: column; gap: 12px">
+      <view v-if="holderContentVisible" class="px-4" style="display: flex; flex-direction: column; gap: 12px">
         <!-- ══ Empty state (no seats) ══ -->
         <template v-if="!hasNodes">
           <view class="gh-empty-card" :style="ctaCardStyle" role="button" tabindex="0" :aria-label="consumerCopy.learn" @click="goGenesis">
@@ -221,7 +221,7 @@
                   <text class="block font-mono-tabular" style="font-size: 12px; color: var(--v5-ink-3); margin-top: 2px">{{ mintedText(h.mintedAt) }}</text>
                   <text class="block font-mono-tabular" style="margin-top: 6px; font-size: 12px; color: var(--v5-brand)">{{ holdingAmountLabel }} {{ h.allocText }}</text>
                 </view>
-                <view class="grid place-items-center active:opacity-70" :style="holdingLinkStyle" @click="goMarketplace">
+                <view v-if="showcaseOpen" class="grid place-items-center active:opacity-70" :style="holdingLinkStyle" @click="goMarketplace">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></svg>
                 </view>
               </view>
@@ -243,7 +243,7 @@
           </view>
 
           <!-- Quick actions -->
-          <view class="gh-section">
+          <view v-if="showcaseOpen" class="gh-section">
             <text class="gh-section-title">{{ t.genesisHolder.actionsLabel }}</text>
             <view class="grid grid-cols-2" style="gap: 8px">
               <view :style="actionTileStyle" @click="goGenesis">
@@ -268,7 +268,7 @@
         </template>
 
         <text v-if="hasNodes" class="block text-center" :style="noteStyle">{{ t.genesisHolder.disclosureNote }}</text>
-        <text v-if="hasNodes && !dividendsOpen" class="block text-center active:opacity-70 nx-after-arrow" :style="howLinkStyle" role="button" tabindex="0" @click="goHowItWorks">{{ t.genesisHolder.pre.howLink }}</text>
+        <text v-if="showcaseOpen && hasNodes && !dividendsOpen" class="block text-center active:opacity-70 nx-after-arrow" :style="howLinkStyle" role="button" tabindex="0" @click="goHowItWorks">{{ t.genesisHolder.pre.howLink }}</text>
       </view>
     </view>
   </AppChassis>
@@ -284,8 +284,8 @@ import { platformDisplayText } from "@/lib/brand-copy";
 
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
 import { formatGenesisPrice } from "@/lib/genesis-marketplace-presentation";
-import { navTo } from "@/lib/route";
-import { computed, onUnmounted, watch, type CSSProperties } from "vue";
+import { navReset, navTo } from "@/lib/route";
+import { computed, onMounted, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import GenesisArtwork from "@/components/genesis/genesis-artwork.vue";
 import AppChassis from "@/components/app-chassis.vue";
@@ -305,6 +305,8 @@ import { remoteApiEnabled } from "@/api/runtime";
 import { useGenesisPoints } from "@/store/genesis-points";
 import { registerActivePageRefresh, registerPageRecovery } from "@/lib/active-page-refresh";
 import { foregroundReadAllowed } from "@/lib/foreground-read";
+import { currentBoundAccountScope } from "@/lib/account-scope";
+import { protectedReadReady } from "@/lib/protected-read-ready";
 
 const DAY = 86400_000;
 // mock 参考价：真后台提供平台 NEX 结算价（GET /api/market），此处仅用于「≈$」参考展示（非保证）。
@@ -314,6 +316,8 @@ const t = useT();
 const locale = useLocaleStore();
 const consumerCopy = computed(() => genesisConsumerCopyFor(locale.code));
 const genesis = useGenesis();
+const genesisCfg = useGenesisConfig();
+const showcaseOpen = computed(() => genesisCfg.showcaseState === "open");
 const app = useApp();
 async function loadMoreEmissionPage() {
   const cursor = genesis.emissionPage.cursor;
@@ -345,17 +349,36 @@ useAutoRecovery({
   retryNotBefore: genesis.emissionRetryNotBefore,
   eventRead: true,
 });
-const hasNodes = computed(() => (!remoteApiEnabled || genesis.remoteAccountReadState === "ready") && owned.value > 0);
+const holdingsReady = computed(() => {
+  if (!remoteApiEnabled) return true;
+  const account = currentBoundAccountScope().accountKey;
+  const success = genesis.remoteAccountSuccessScope;
+  return protectedReadReady(account) && genesis.remoteAccountReadState === "ready"
+    && success?.accountKey === account && success.epoch === genesis.captureRemoteReadBinding().epoch;
+});
+const hasNodes = computed(() => holdingsReady.value && owned.value > 0);
+const holderContentVisible = computed(() => hasNodes.value || (showcaseOpen.value
+  && protectedReadReady(currentBoundAccountScope().accountKey)));
 const remaining = computed(() => genesis.totalSlots - genesis.soldSlots);
 const dividendsOpen = computed(() => genesis.dividendsOpen);
 
 const { blockText } = useGenesisSaleGate();
 let releaseActiveRefresh = () => {};
-let holderVisible = false;
+const holderVisible = ref(false);
+watch([holderVisible, holdingsReady, () => genesisCfg.readStatus, holderContentVisible], ([visible, ready, configStatus, allowed]) => {
+  if (visible && ready && configStatus !== "idle" && !allowed) void navReset("/pages/index/index");
+});
+useAutoRecovery({
+  failed: () => remoteApiEnabled && genesis.remoteAccountReadRetryable,
+  active: () => holderVisible.value,
+  retry: () => genesis.syncRemote(),
+  repeatMs: 30_000,
+});
 const readDeniedEmissions = () => genesis.refreshEmissions(true).catch(() => false);
 // 页面每次露出重读配置(hydrate-once 修复;理由同 genesis.vue)。
-onShow(() => {
-  holderVisible = true;
+function showHolder() {
+  if (holderVisible.value) return;
+  holderVisible.value = true;
   releaseActiveRefresh();
   const releaseRefresh = registerActivePageRefresh(() => genesis.syncRemote());
   const releaseEmissionPull = registerPageRecovery({
@@ -365,19 +388,21 @@ onShow(() => {
     quiet: () => false,
   });
   releaseActiveRefresh = () => { releaseRefresh(); releaseEmissionPull(); };
-  void useGenesisConfig().refresh();
+  void genesisCfg.refresh();
   void genesis.syncRemote();
   if (genesis.emissionDenied) void readDeniedEmissions();
   void genesisPoints.refresh();
-});
+}
+onShow(showHolder);
+onMounted(showHolder);
 function hideHolder() {
-  holderVisible = false;
+  holderVisible.value = false;
   releaseActiveRefresh();
 }
 onHide(hideHolder);
 onUnmounted(hideHolder);
 watch([foregroundReadAllowed, () => app.accountBindingEpoch], ([allowed, epoch], [wasAllowed, previousEpoch]) => {
-  if (!allowed || !holderVisible) return;
+  if (!allowed || !holderVisible.value) return;
   if (epoch !== previousEpoch || (!wasAllowed && genesis.remoteAccountReadState !== "ready")) void genesis.syncRemote();
   if (!wasAllowed && genesis.emissionDenied) void readDeniedEmissions();
 });
@@ -521,7 +546,7 @@ function mintedText(ms: number): string {
 }
 
 function goGenesis() {
-  navTo("/pages/genesis/genesis");
+  if (showcaseOpen.value) navTo("/pages/genesis/genesis");
 }
 function goTrust() {
   navTo("/pages/trust/trust");
