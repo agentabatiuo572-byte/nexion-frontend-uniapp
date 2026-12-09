@@ -700,6 +700,20 @@ extension ChromeHost {
             offsetObservation = nil
         }
         if let found, let parent = found.superview { segmentClip.frame = parent.convert(found.frame, to: segmentLayer) }
+        // Web bars fixed under the header sit above the content; the controls are cut off at their lower edge.
+        let clipTop = CGFloat((state["contentClipTop"] as? NSNumber)?.doubleValue ?? 0) * scale
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if clipTop > 0 {
+            let mask = segmentLayer.layer.mask ?? CALayer()
+            mask.backgroundColor = UIColor.black.cgColor
+            let top = webView.scrollView.adjustedContentInset.top + clipTop
+            mask.frame = CGRect(x: 0, y: top, width: segmentLayer.bounds.width, height: max(0, segmentLayer.bounds.height - top))
+            segmentLayer.layer.mask = mask
+        } else {
+            segmentLayer.layer.mask = nil
+        }
+        CATransaction.commit()
         segmentPull.bounds = CGRect(origin: .zero, size: segmentClip.bounds.size)
         segmentPull.center = CGPoint(x: segmentClip.bounds.midX, y: segmentClip.bounds.midY)
         let content = info["content"] as? [String: Any] ?? [:]

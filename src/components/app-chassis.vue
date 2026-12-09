@@ -874,6 +874,8 @@ const nativeChromeState = computed<NativeChromeState>(() => {
     tabs: isTabRoute.value ? tabs.value.map(tab => ({ key: tab.key, label: tab.label })) : [],
     buttons,
     segments: nativeSegments.value.map(entry => ({ slot: entry.value.slot, label: entry.value.label, value: entry.value.value, options: entry.value.options })),
+    // The pending-payment bar fixed under the header covers the content scrolling beneath it; the native controls stop there too.
+    contentClipTop: topInset.value > 0 ? contentTop.value + topInset.value : 0,
     // A header height change re-measures; a failed route re-sends the selection it fell back to.
     revision: `${navHeaderH.value}:${navigationReset.value}`,
   };

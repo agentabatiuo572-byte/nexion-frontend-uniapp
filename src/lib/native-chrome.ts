@@ -22,6 +22,8 @@ export type NativeChromeState = {
   tabs: NativeChromeTab[];
   buttons: NativeChromeButton[];
   segments: NativeChromeSegment[];
+  /** CSS px from the page top: in-content native controls are not drawn above it (the web bars fixed under the header); 0 = no limit. */
+  contentClipTop: number;
   revision: string;
 };
 export type NativeChromeEvent = {
