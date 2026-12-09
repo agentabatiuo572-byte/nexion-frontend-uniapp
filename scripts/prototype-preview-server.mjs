@@ -254,7 +254,8 @@ const server=http.createServer(async(req,res)=>{
           ? {...visibleOptions,withdrawLimitState:visibleOptions.withdrawLimitState.filter(([value])=>value==='open')}
           : visibleOptions;
         const supportReadbackState=selectedSupportAccount(url)?.supportReadbackState??'missing';
-        return sendJson(res,{state,options,simulation:true,withdrawalRecoverySeed,supportReadbackState,
+        const genesisHolder=!!state.genesisHolderAccount&&state.genesisHolderAccount===previewSelectedAccountId(state);
+        return sendJson(res,{state,genesisHolder,options,simulation:true,withdrawalRecoverySeed,supportReadbackState,
           disabledLongOptions:disabledLongOptions(state),...(topupFlowDeposit?{topupFlowDeposit}:{}),...(message?{message}:{})},status);
       };
       let withdrawalRecoverySeed, longContentUnavailable, orderTopupFailure, topupFlowDeposit;
