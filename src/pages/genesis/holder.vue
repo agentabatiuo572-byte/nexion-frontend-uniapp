@@ -11,14 +11,22 @@
   <AppChassis active="me">
     <view style="padding-bottom: 32px">
       <SubPageHeader :back="showcaseOpen ? '/pages/genesis/genesis' : '/pages/me/me'" :title="holderContentVisible ? t.genesisHolder.pageTitle : ''" />
-      <StakingReadStatus
-        v-if="!holderContentVisible"
-        :has-snapshot="false"
-        :loading="!holderAccountReadUnavailable"
-        :failed="holderAccountReadFailed"
-        :message="holderAccountReadMessage"
-        @retry="genesis.syncRemote()"
-      />
+      <!-- Before the market opens, an account read that settles without holdings to show leaves the page with nothing else:
+           one result in the middle of the page and its one 重新加载 (03 §3.4, §3.5.2), busy while a read runs again. The
+           region stays from the loading line to the result, so the result is read out wherever focus is. -->
+      <view v-if="!holderContentVisible" role="status" aria-live="polite">
+        <EmptyState
+          v-if="holderReadResult"
+          kind="recoverable-error"
+          page
+          title-id="genesis-holder-result"
+          :title="holderReadResult === 'failed' ? t.pageLoad.unknown : t.rewards.readDeniedShort"
+          :cta-label="t.ui.reload"
+          :cta-busy="genesis.remoteAccountReadState === 'loading' || genesis.emissionLoading"
+          @cta="genesis.syncRemote()"
+        />
+        <StakingReadStatus v-else :has-snapshot="false" loading :failed="false" />
+      </view>
 
       <view v-if="holderContentVisible" class="px-4" style="display: flex; flex-direction: column; gap: 12px">
         <!-- ══ Empty state (no seats) ══ -->
@@ -293,7 +301,7 @@ import { platformDisplayText } from "@/lib/brand-copy";
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
 import { formatGenesisPrice } from "@/lib/genesis-marketplace-presentation";
 import { navReset, navTo } from "@/lib/route";
-import { computed, onMounted, onUnmounted, ref, watch, type CSSProperties } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import GenesisArtwork from "@/components/genesis/genesis-artwork.vue";
 import AppChassis from "@/components/app-chassis.vue";
@@ -302,6 +310,8 @@ import NxButton from "@/components/ui/nx-button.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import StakingReadStatus from "@/components/staking/staking-read-status.vue";
+import EmptyState from "@/components/empty-state.vue";
+import { landFocusOnPage } from "@/composables/use-dialog-a11y";
 import { useT } from "@/i18n/use-t";
 import { useLocaleStore } from "@/store/locale";
 import { genesisConsumerCopyFor } from "./genesis-consumer-copy";
@@ -371,11 +381,32 @@ const holderContentVisible = computed(() => hasNodes.value || (showcaseOpen.valu
 const holderAccountReadUnavailable = computed(() => !showcaseOpen.value && genesisCfg.readStatus !== "idle"
   && protectedReadReady(currentBoundAccountScope().accountKey)
   && genesis.remoteAccountReadState === "unavailable");
-const holderAccountReadFailed = computed(() => holderAccountReadUnavailable.value && genesis.remoteAccountReadRetryable);
-const holderAccountReadMessage = computed(() => {
-  if (!holderAccountReadUnavailable.value) return undefined;
-  return holderAccountReadFailed.value ? t.value.holderFacts.unavailable : t.value.rewards.readDeniedShort;
-});
+// Only a read settled for the current binding gives a result: one this page saw leave loading, or the page's own sync
+// (which may join a round already under way) having finished. The unread state a new binding starts in keeps the loading
+// line. The result stays while 重新加载, automatic recovery or a page show reads again, busy until the whole round (summary
+// and its history read) has settled; any other settled read clears it.
+const holderReadResult = ref<"failed" | "denied" | null>(null);
+const holderReadSettled = ref(false);
+watch(() => genesis.remoteAccountReadState, (state, previous) => { if (previous === "loading" && state !== "loading") holderReadSettled.value = true; });
+watch(() => app.accountBindingEpoch, () => { holderReadSettled.value = false; });
+function syncHolder() {
+  const epoch = app.accountBindingEpoch;
+  void genesis.syncRemote().finally(() => { if (epoch === app.accountBindingEpoch) holderReadSettled.value = true; });
+}
+watch([holderAccountReadUnavailable, () => genesis.remoteAccountReadState, holderReadSettled], ([unavailable, state, settled]) => {
+  if (unavailable && settled) holderReadResult.value = genesis.remoteAccountReadRetryable ? "failed" : "denied";
+  else if (state !== "loading") holderReadResult.value = null;
+}, { immediate: true });
+// A result that replaces the loading line takes focus left on the page body (03 §3.5 焦点); once a read restores the
+// holdings, focus that sat in the result (its 重新加载) lands on the page instead of the body (03 §3.4 成功).
+watch(() => !holderContentVisible.value && holderReadResult.value !== null, (shown, was) => {
+  if (typeof document === "undefined") return;
+  if (shown && !was) {
+    void nextTick(() => { if (document.activeElement === document.body) document.getElementById("genesis-holder-result")?.focus({ preventScroll: true }); });
+  } else if (!shown && was && document.getElementById("genesis-holder-result")?.closest(".nx-empty")?.contains(document.activeElement)) {
+    landFocusOnPage(() => holderContentVisible.value);
+  }
+}, { flush: "sync" });
 const remaining = computed(() => genesis.totalSlots - genesis.soldSlots);
 const dividendsOpen = computed(() => genesis.dividendsOpen);
 
@@ -406,7 +437,7 @@ function showHolder() {
   });
   releaseActiveRefresh = () => { releaseRefresh(); releaseEmissionPull(); };
   void genesisCfg.refresh();
-  void genesis.syncRemote();
+  syncHolder();
   if (genesis.emissionDenied) void readDeniedEmissions();
   void genesisPoints.refresh();
 }
