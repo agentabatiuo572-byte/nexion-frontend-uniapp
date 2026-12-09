@@ -1274,7 +1274,10 @@ onUnmounted(() => {
 
 /* Unified scrollable feed */
 .message-feed {
-  min-height: 100%;
+  /* One pixel taller than the scroller even for a short list, so the scroller always owns the vertical gesture:
+     overscroll-behavior on .message-scroll then contains it and iOS Safari never bounces the page and the fixed
+     nav row (02 §2.3). The 1px range stays below the frosted-bar threshold. */
+  min-height: calc(100% + 1px);
   box-sizing: border-box;
   padding: 0 var(--ui-space-inset) calc(var(--nx-tray-bottom) + 18px);
 }
