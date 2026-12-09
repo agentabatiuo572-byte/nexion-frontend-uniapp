@@ -1,7 +1,7 @@
 <!-- Genesis subscription: all supply, pricing and sale gates use the existing canonical projections. -->
 <template>
   <AppChassis active="me">
-    <SubPageHeader back="/pages/me/me" />
+    <SubPageHeader back="/pages/me/me" :title="genesisPageOpen ? undefined : ''" />
     <StakingReadStatus v-if="genesisPagePending" :has-snapshot="false" loading :failed="false" />
     <view v-if="genesisPageOpen" class="genesis-page">
       <!-- 主视觉 = 透明底创世卡片图(环绕光圈 + 底座后方的地面光影),深浅主题各一张,由 CSS 按 data-theme 切换,只加载当前主题那张。 -->
@@ -44,7 +44,7 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { formatGroupedAmount as formatAmount } from "@/lib/amount-display";
 import { navTo } from "@/lib/route";
-import { ref, computed, onMounted, onUnmounted, watch, type CSSProperties } from "vue";
+import { ref, computed, nextTick, onMounted, onUnmounted, watch, type CSSProperties } from "vue";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
@@ -67,7 +67,7 @@ import { useGenesisPageAccess } from "@/composables/use-genesis-page-access";
 import { toast } from "@/store/ui";
 import { useScrollGrowProgress, PROGRESS_GROW_TRANSITION } from "@/composables/use-scroll-grow-progress";
 import { remoteApiEnabled } from "@/api/runtime";
-import { subscribeRuntimeRevision } from "@/api/order-api";
+import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
 import { deriveGenesisTierRows, type GenesisTierDisplayState } from "@/lib/genesis-tier-display";
 import { resolveGenesisPrimaryCta, showGenesisPrimaryPrice } from "@/lib/genesis-primary-cta";
 import { genesisSupplyDisplay } from "@/lib/genesis-supply-display";
@@ -83,7 +83,7 @@ async function retryGenesis() {
   refreshing.value=true;
   try { await refreshGenesisPage(); } finally { refreshing.value=false; }
 }
-let refreshInFlight: Promise<void> | null = null;
+let refreshInFlight: { scope: RuntimeRevisionScope; promise: Promise<void> } | null = null;
 let genesisPageVisible = false;
 let refreshRequested = false;
 const genesisReadFailed = ref(false);
@@ -91,23 +91,24 @@ useAutoRecovery({ failed: () => remoteApiEnabled && genesisReadFailed.value, ret
 
 function refreshGenesisPage(recheck = false, checkAccess = false): Promise<void> {
   if (!genesisPageVisible) return Promise.resolve();
-  if (refreshInFlight) {
+  if (refreshInFlight && isCurrentRuntimeRevision(refreshInFlight.scope)) {
     if (recheck) refreshRequested = true;
-    return checkAccess ? refreshInFlight.then(() => refreshGenesisPage(false, true)) : refreshInFlight;
+    return checkAccess ? refreshInFlight.promise.then(() => refreshGenesisPage(false, true)) : refreshInFlight.promise;
   }
+  const scope = captureRuntimeRevision();
   genesisReadFailed.value = false;
   const operation = (async () => {
     do {
       refreshRequested = false;
       const configRead = cfg.refresh();
       await Promise.all([checkAccess ? checkPageAccess(configRead) : configRead, genesis.syncRemote()]);
-      if (!genesisPageVisible) return;
+      if (!genesisPageVisible || !isCurrentRuntimeRevision(scope)) return;
       genesisReadFailed.value = genesis.remotePublicError !== "GENESIS_PUBLIC_REFUSED" && (!cfg.loaded || (genesis.remotePublicReadState === "unavailable" && genesis.remotePublicError !== "GENESIS_SERIES_UNAVAILABLE"));
     } while (refreshRequested && genesisPageVisible);
   })();
-  refreshInFlight = operation;
+  refreshInFlight = { scope, promise: operation };
   void operation.finally(() => {
-    if (refreshInFlight === operation) refreshInFlight = null;
+    if (refreshInFlight?.promise === operation) refreshInFlight = null;
   });
   return operation;
 }
@@ -128,8 +129,12 @@ onHide(() => {
   genesisPageVisible = false;
   refreshRequested = false;
 });
-const stopGenesisRevision = subscribeRuntimeRevision(() => {
-  if (remoteApiEnabled && genesisPageVisible) void refreshGenesisPage(true);
+const stopGenesisRevision = subscribeRuntimeRevision((scope) => {
+  if (!remoteApiEnabled || !genesisPageVisible) return;
+  // The authority revision is published before the Genesis account store rebinds.
+  void nextTick(() => {
+    if (genesisPageVisible && isCurrentRuntimeRevision(scope)) void refreshGenesisPage();
+  });
 });
 onUnmounted(() => {
   genesisPageVisible = false;

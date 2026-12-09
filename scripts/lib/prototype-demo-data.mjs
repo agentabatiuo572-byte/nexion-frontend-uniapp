@@ -1636,7 +1636,10 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
   }
   if(pathname==='/api/genesis/state'){
     const market = genesisPublic(state);
-    return url.searchParams.has('history')?{...authority,items:market.transactions,nextCursor:null}:market;
+    const history = url.searchParams.get('history');
+    if(history==='listings')return {...authority,items:market.listings,nextCursor:null};
+    if(history==='transactions')return {...authority,items:market.transactions,nextCursor:null};
+    return market;
   }
   if(pathname==='/api/genesis/purchase'&&request.method()==='POST')
     return genesisPurchase(state,previewAccountId(state,request.headers()),commandKey?.trim(),request.postDataJSON().quantity,now);

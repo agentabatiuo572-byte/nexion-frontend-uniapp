@@ -408,14 +408,21 @@ export const useGenesisConfig = defineStore("genesisConfig", () => {
     return config.value.marketOpenState === "closed" ? "teaser" : "open";
   });
   let refreshGeneration = 0;
-  let pending: { scope: RuntimeRevisionScope; fresh: boolean; promise: Promise<boolean> } | null = null;
+  let pending: { scope: RuntimeRevisionScope; fresh: boolean; promise: Promise<boolean>; retire: () => void } | null = null;
+  let settledScope: RuntimeRevisionScope | null = null;
   const clientIsCurrent = () => apiRuntimeConfig.environment === apiRuntimeClientOrigin.environment
     && apiRuntimeConfig.baseUrl === apiRuntimeClientOrigin.baseUrl;
+
+  function retirePending() {
+    pending?.retire();
+    pending = null;
+  }
 
   function invalidateConfig() {
     const wasReading = pending !== null || readStatus.value !== "idle";
     refreshGeneration += 1;
-    pending = null;
+    retirePending();
+    settledScope = null;
     config.value = initial;
     readStatus.value = "idle";
     if (wasReading) void nextTick(() => {
@@ -425,6 +432,7 @@ export const useGenesisConfig = defineStore("genesisConfig", () => {
 
   onScopeDispose(subscribeRuntimeRevision((_scope, reason) => {
     if (reason === "authority") invalidateConfig();
+    else if (pending && !isCurrentRuntimeRevision(pending.scope)) retirePending();
   }));
   watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], invalidateConfig, { flush: "sync" });
 
@@ -439,17 +447,27 @@ export const useGenesisConfig = defineStore("genesisConfig", () => {
    *      判定读的不再是构造时的内存快照,而是当下的权威源。
    */
   async function refresh(passive = false): Promise<void> {
+    let followingReplacement = false;
     while (clientIsCurrent()) {
       const scope = captureRuntimeRevision();
-      // A fresh request can replace a cached read. Readers already waiting for
-      // that cached read, or for a retired scope, then join the current request.
-      if (!pending || !isCurrentRuntimeRevision(pending.scope) || (!passive && !pending.fresh)) {
-        const promise = readConfig(passive, scope).finally(() => {
+      let currentRead = pending?.scope.epoch === scope.epoch ? pending : null;
+      if (followingReplacement && !currentRead && settledScope?.epoch === scope.epoch) return;
+      if (!currentRead || (!followingReplacement && !passive && !currentRead.fresh)) {
+        retirePending();
+        // Wake waiters at retirement even if the transport is still completing.
+        let retire!: () => void;
+        const retired = new Promise<false>((resolve) => { retire = () => resolve(false); });
+        const read = readConfig(passive, scope).then((committed) => {
+          if (committed && isCurrentRuntimeRevision(scope) && clientIsCurrent()) settledScope = scope;
+          return committed;
+        });
+        const promise = Promise.race([read, retired]).finally(() => {
           if (pending?.promise === promise) pending = null;
         });
-        pending = { scope, fresh: !passive, promise };
+        currentRead = pending = { scope, fresh: !passive, promise, retire };
       }
-      if (await pending.promise && isCurrentRuntimeRevision(scope) && clientIsCurrent()) return;
+      if (await currentRead.promise && isCurrentRuntimeRevision(scope) && clientIsCurrent()) return;
+      followingReplacement = true;
     }
   }
 

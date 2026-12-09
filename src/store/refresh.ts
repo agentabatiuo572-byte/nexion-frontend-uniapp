@@ -65,18 +65,20 @@ export const useRefresh = defineStore("refresh", () => {
       //   用户第一自救动作就是下拉 —— 等可见页面和失败区块读完再结束刷新。
       // Capture failed sections before healthy page reads enter loading. A
       // healthy read that fails during this pull is not dispatched a second time.
-      const results = await Promise.allSettled([
-        refreshFailedPageSections(() => epoch === app.accountBindingEpoch),
-        useConfig().refresh(),
-        refreshActivePage(),
-        genesisConfig.refresh(),
+      const [results] = await Promise.all([
+        Promise.allSettled([
+          refreshFailedPageSections(() => epoch === app.accountBindingEpoch),
+          useConfig().refresh(),
+          refreshActivePage(),
+        ]),
+        genesisConfig.refresh().catch(() => {}),
       ]);
       if (epoch !== app.accountBindingEpoch) return;
       // The active route owns remote page data that cannot be inferred from
       // global stores (events, missions, globe, etc.). Await its registered
       // refresh so the spinner only closes after the visible facts are new.
       if (hasFailedPageSections() || (results[0].status === "fulfilled" && results[0].value === true)
-        || useConfig().configStatus === "failed" || genesisConfig.readStatus === "failed"
+        || useConfig().configStatus === "failed"
         || results.some(result => result.status === "rejected")) {
         toast.error(getT().ui.refreshFailed);
       }

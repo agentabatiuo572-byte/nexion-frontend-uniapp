@@ -11,7 +11,7 @@
 <template>
   <AppChassis active="me">
     <view style="padding-bottom: 24px">
-      <SubPageHeader :back="genesisPageOpen ? '/pages/genesis/genesis' : '/pages/index/index'" />
+      <SubPageHeader :back="genesisPageOpen ? '/pages/genesis/genesis' : '/pages/index/index'" :title="genesisPageOpen ? undefined : ''" />
       <StakingReadStatus v-if="genesisPagePending" :has-snapshot="false" loading :failed="false" />
 
       <view v-if="genesisPageOpen" class="px-4 marketplace-page" style="display: flex; flex-direction: column; gap: var(--ui-space-inline)">

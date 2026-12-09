@@ -10,7 +10,7 @@
 <template>
   <AppChassis active="me">
     <view style="padding-bottom: 32px">
-      <SubPageHeader :back="showcaseOpen ? '/pages/genesis/genesis' : '/pages/me/me'" :title="t.genesisHolder.pageTitle" />
+      <SubPageHeader :back="showcaseOpen ? '/pages/genesis/genesis' : '/pages/me/me'" :title="holderContentVisible ? t.genesisHolder.pageTitle : ''" />
       <StakingReadStatus v-if="!holderContentVisible" :has-snapshot="false" loading :failed="false" />
 
       <view v-if="holderContentVisible" class="px-4" style="display: flex; flex-direction: column; gap: 12px">

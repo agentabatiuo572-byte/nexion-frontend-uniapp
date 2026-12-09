@@ -603,6 +603,7 @@ if (remoteApiEnabled) {
     pullManagedByPage: true,
     repeatMs: 30_000,
     repeatWhile: repeatWithoutPull,
+    quiet: true,
   });
   // Team, commission history and the wallet overview use one recovery budget.
   const commission = useCommission();

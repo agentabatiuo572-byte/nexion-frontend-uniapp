@@ -7,7 +7,7 @@
 <template>
   <AppChassis active="me">
     <template v-if="!genesisPageOpen">
-      <SubPageHeader back="/pages/index/index" />
+      <SubPageHeader back="/pages/index/index" title="" />
       <StakingReadStatus v-if="genesisPagePending" :has-snapshot="false" loading :failed="false" />
     </template>
     <HowPublishedContent v-else-if="remoteApiEnabled" content-key="genesis-how" back="/pages/genesis/genesis" />
