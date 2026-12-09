@@ -10,9 +10,12 @@ let publicSummaryPending: { owner: string; promise: ReturnType<typeof genesisApi
 let accountSummaryPending: { owner: string; promise: ReturnType<typeof genesisApi.accountSummary> } | null = null;
 
 /** Fresh detail/config reads also join the same owner's public GET in flight. */
-export function readGenesisPublicSummary() {
+export function readGenesisPublicSummary(afterPending = false): ReturnType<typeof genesisApi.stateSummary> {
   const owner = JSON.stringify([passiveTabReadScope(), captureRuntimeRevision()]);
-  if (publicSummaryPending?.owner === owner) return publicSummaryPending.promise;
+  if (publicSummaryPending?.owner === owner) {
+    const read = publicSummaryPending.promise;
+    return afterPending ? read.catch(() => undefined).then(() => readGenesisPublicSummary()) : read;
+  }
   invalidateBeforePassiveTabRead("genesis-public-summary");
   const promise = genesisApi.stateSummary().finally(() => {
     if (publicSummaryPending?.promise === promise) publicSummaryPending = null;

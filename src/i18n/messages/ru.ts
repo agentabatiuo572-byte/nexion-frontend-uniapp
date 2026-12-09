@@ -4570,6 +4570,7 @@ export const ru: Messages = {
     purchaseViewHolder: "Мои узлы Genesis",
     purchaseSubtitle: "Баланс, заказ и место Genesis обновлены",
     purchaseUnavailable: "Результат покупки не подтверждён",
+    purchasePriceReview: "Проверьте текущую цену и подтвердите покупку снова.",
     purchaseUnavailableSub: "Обновите баланс и заказы, прежде чем повторять",
     purchaseInsufficient: "Недостаточно USDT",
     purchaseInsufficientSub: "Нужно ${cost} · на балансе ${balance}",

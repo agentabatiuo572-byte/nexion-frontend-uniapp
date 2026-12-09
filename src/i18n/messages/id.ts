@@ -4570,6 +4570,7 @@ export const id: Messages = {
     purchaseViewHolder: "Lihat Node Genesis saya",
     purchaseSubtitle: "Saldo, pesanan, dan kursi Genesis sudah diperbarui",
     purchaseUnavailable: "Hasil pembelian belum terkonfirmasi",
+    purchasePriceReview: "Periksa harga pembelian terbaru dan konfirmasi lagi.",
     purchaseUnavailableSub: "Muat ulang saldo dan pesanan sebelum mencoba lagi",
     purchaseInsufficient: "Saldo USDT tidak cukup",
     purchaseInsufficientSub: "Perlu ${cost} · saldo saat ini ${balance}",

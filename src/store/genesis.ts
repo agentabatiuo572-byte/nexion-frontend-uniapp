@@ -19,6 +19,7 @@ import { createRemoteAccountEpoch, type RemoteAccountRequest } from "@/lib/remot
 import { hasGenesisAuthorityForAccount } from "@/lib/genesis-auth-scope";
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision, type RuntimeRevisionScope } from "@/api/order-api";
 import { resolveRemoteGenesisPurchase } from "@/lib/genesis-remote-purchase";
+import type { RemoteGenesisPurchaseFailure } from "@/lib/genesis-remote-purchase";
 import { eligibilityReadError, readGenesisRemoteFacts } from "@/lib/genesis-remote-sync";
 import { isHttpReadRateLimit, isReadAuthorizationDenial, isReadRefusal, isTransientReadFailure } from "@/lib/remote-read-failure";
 import { protectedReadReady } from "@/lib/protected-read-ready";
@@ -223,8 +224,8 @@ function purchaseIntentScope(accountKey: string, n: number, tokenIds?: number[])
   return `${accountKey}|purchase|${n}|${(tokenIds ?? []).join(",")}`;
 }
 
-function purchaseSequenceScope(accountKey: string): string {
-  return `${accountKey}|purchase-sequence`;
+function purchasePriceScope(intentScope: string): string {
+  return `${intentScope}|price`;
 }
 
 export function claimGenesisPurchaseIntent(
@@ -232,23 +233,17 @@ export function claimGenesisPurchaseIntent(
   accountKey: string,
   n: number,
   tokenIds?: number[],
-): { key: string; keys: Record<string, string> } {
+): { key: string; keys: Record<string, string> } | null {
   const pendingScope = purchaseIntentScope(accountKey, n, tokenIds);
   const pending = keys[pendingScope];
   if (pending) return { key: pending, keys: { ...keys } };
 
-  const sequenceScope = purchaseSequenceScope(accountKey);
-  const storedSequence = keys[sequenceScope];
-  const sequence = storedSequence && /^\d+$/.test(storedSequence) ? Number(storedSequence) : 0;
-  if (!Number.isSafeInteger(sequence) || sequence >= Number.MAX_SAFE_INTEGER) {
-    throw new Error("GENESIS_PURCHASE_SEQUENCE_INVALID");
-  }
-  const nextSequence = sequence + 1;
-  const sig = `${accountKey}|${n}|${(tokenIds ?? []).join(",")}`;
-  const key = `genesis-purchase:${sig}:${nextSequence}`;
+  // Independent devices can confirm different purchases for the same account.
+  let key: string;
+  try { key = `genesis-purchase:${requireCryptoUuid()}`; } catch { return null; }
   return {
     key,
-    keys: { ...keys, [sequenceScope]: String(nextSequence), [pendingScope]: key },
+    keys: { ...keys, [pendingScope]: key },
   };
 }
 
@@ -262,6 +257,7 @@ export function retireGenesisPurchaseIntent(
   if (!(pendingScope in keys)) return { ...keys };
   const next = { ...keys };
   delete next[pendingScope];
+  delete next[purchasePriceScope(pendingScope)];
   return next;
 }
 
@@ -860,36 +856,42 @@ export const useGenesis = defineStore("genesis", () => {
     return myOwned.value * GENESIS_EMISSION.nominalPerNodeNEX;
   }
 
-  /**
-   * 🔴🔴 同一笔创世购买意图的幂等键 —— **跨重试复用,不是每次现造**。
-   *
-   * 缺陷现场(2026-08-13 对齐轮回源发现):原写法是
-   *   `genesis-purchase:${boundKey}:${Date.now()}:${Math.random()…}`
-   * —— 每调一次就是一把新键,**服务端的幂等去重永远命中不了**。
-   * 于是「购买超时 / 断网(而服务端其实已经成交)→ 用户再点一次」= 服务端当成新请求 = **真买两笔**。
-   * 这正是本仓幂等门 ④ 明令禁止的形态(「带时间戳判重永不命中,幂等出口退化成普通出口」),
-   * 只是本 store 当时不在那道门的名单里,所以一直没人管。
-   *
-   * 判据:**换了任何一样「用户在要什么」的东西,才是另一笔意图**。
-   * 签名 = 账号 | 数量 | 指定的 tokenId 集合。意图不变则重试沿用同一把键;
-   * 成交后作废(下一次点购买是新的一笔意图)。
-   *
-   * ⚠️ 故意不带时间 / 随机数 / 价格:
-   * · 时间与随机数会让重试变成新请求(就是上面那个缺陷);
-   * · 价格是**平台状态**不是「用户在要什么」—— 把它放进签名,行情一动键就换,
-   *   正好在最不该换键的那一刻换掉(与提现那条 policyVersion 的教训同型)。
-   */
-  // 键体只用账号、购买意图与持久化单调序号。pending 键先落账号行再发请求：
-  // 未知结果跨刷新复用；收到成功回执后只清 pending，保留序号，下一次同数量购买必然换键。
-  function purchaseIdempotencyKey(n: number, tokenIds?: number[]): string | null {
+  // Keep the original payload with the pending key, even when refreshed market
+  // facts have a different price. Older keys have only a quantity to replay.
+  const pendingPurchase = computed(() => {
+    const prefix = `${boundKey}|purchase|`;
+    const keys = intentKeys.value;
+    for (const [scope, key] of Object.entries(keys)) {
+      if (!scope.startsWith(prefix) || scope.endsWith("|price")) continue;
+      const [n, ids] = scope.slice(prefix.length).split("|");
+      const price = keys[purchasePriceScope(scope)];
+      return { key, quantity: Number(n), tokenIds: ids ? ids.split(",").map(Number) : undefined,
+        expectedPriceUsdt: price === undefined ? null : Number(price) };
+    }
+    return null;
+  });
+
+  function purchaseIdempotencyKey(n: number, expectedPriceUsdt: number, tokenIds?: number[]): string | null {
     const previous = intentKeys.value;
     const claimed = claimGenesisPurchaseIntent(previous, boundKey, n, tokenIds);
-    intentKeys.value = claimed.keys;
+    if (!claimed) return null;
+    const scope = purchaseIntentScope(boundKey, n, tokenIds);
+    intentKeys.value = { ...claimed.keys, [purchasePriceScope(scope)]: String(expectedPriceUsdt) };
     if (persist()) return claimed.key;
     intentKeys.value = previous;
     return null;
   }
-  /** 成交后作废 pending；序号继续持久化，避免重启后撞上已完成订单。 */
+
+  async function refreshPurchasePrice(): Promise<number | null> {
+    const request = remoteAccountEpoch.snapshot();
+    const runScope = captureRuntimeRevision();
+    const state = await readGenesisPublicSummary(true).catch(() => null);
+    if (!remoteScopeCurrent(request, runScope) || !state?.tradeAvailable
+        || state.marketOpenState !== "open" || state.halted || !state.sale.open
+        || state.series.soldSupply >= state.series.totalSupply) return null;
+    return tierForSold(state.tiers, state.series.soldSupply).priceUSDT;
+  }
+  /** 清除已结束的请求，保留账号行里的其他记录。 */
   function clearPurchaseIntent(n: number, tokenIds?: number[]): boolean {
     const previous = intentKeys.value;
     intentKeys.value = retireGenesisPurchaseIntent(previous, boundKey, n, tokenIds);
@@ -984,8 +986,10 @@ export const useGenesis = defineStore("genesis", () => {
 
   async function purchase(
     n: number,
+    confirmedPriceUsdt: number | null,
+    pendingKey?: string,
     tokenIds?: number[],
-  ): Promise<{ ok: boolean; cost: number; walletBalanceUsdt?: number; walletReceiptSourceEnvironment?: GenesisAccountState["sourceEnvironment"]; reason?: "sold-out" | "cap" | "not-eligible" | "market-closed" | "insufficient-funds" | "run-conflict" | "unavailable" }> {
+  ): Promise<{ ok: boolean; cost: number; walletBalanceUsdt?: number; walletReceiptSourceEnvironment?: GenesisAccountState["sourceEnvironment"]; reason?: RemoteGenesisPurchaseFailure | "run-conflict" | "review-pending" }> {
     // 🔴🔴 2026-08-13:这道 `if (remoteApiEnabled)` 曾经**漏写**,后果是下面整段本地实现
     //   (mock 的 server 同构面)成了死代码 —— TypeScript 开 allowUnreachableCode:false
     //   直接点名本文件 5 处不可达(purchase / listNode / cancelListing / acquireSecondary /
@@ -999,23 +1003,28 @@ export const useGenesis = defineStore("genesis", () => {
         if (!remoteScopeCurrent(request, runScope) || !reloadCommandJournal()) return { ok: false, cost: 0, reason: "unavailable" as const };
         commandStorageOwned = true;
         try {
-          if (!remoteEligibilityAuthorized.value || !remoteEligibility.value?.eligible || n > remoteEligibility.value.remainingCap)
+          const pending = pendingPurchase.value;
+          if (pending?.key !== pendingKey || (pending && (pending.quantity !== n
+            || pending.expectedPriceUsdt !== confirmedPriceUsdt)))
+            return { ok: false, cost: 0, reason: "review-pending" as const };
+          if (!pending && (!remoteEligibilityAuthorized.value || !remoteEligibility.value?.eligible || n > remoteEligibility.value.remainingCap))
             return { ok: false, cost: 0, reason: "not-eligible" as const };
-          const beforePrice = unitPriceUSDT.value;
-          const idempotencyKey = purchaseIdempotencyKey(n, tokenIds);
+          const idempotencyKey = pending?.key ?? (confirmedPriceUsdt !== null && Number.isFinite(confirmedPriceUsdt)
+            && confirmedPriceUsdt > 0 ? purchaseIdempotencyKey(n, confirmedPriceUsdt, tokenIds) : null);
           if (!idempotencyKey) return { ok: false, cost: 0, reason: "unavailable" as const };
           const resolution = await resolveRemoteGenesisPurchase({
-            execute: () => genesisApi.purchase(n, idempotencyKey),
+            execute: () => genesisApi.purchase(n, confirmedPriceUsdt, idempotencyKey),
             isCurrent: () => remoteScopeCurrent(request, runScope),
             applyReceipt: applyCommittedPurchaseReceipt,
-            retireIntent: () => clearPurchaseIntent(n, tokenIds),
+            retireIntent: () => clearPurchaseIntent(n, pending ? pending.tokenIds : tokenIds),
             recoverUnknown: () => syncRemote(request, runScope),
           });
           if (!resolution.ok) return { ok: false, cost: 0, reason: resolution.reason };
           const state = resolution.state;
           return {
             ok: true,
-            cost: n * beforePrice,
+            cost: state.orders.find(order => order.orderNo === state.billNo && order.orderType === "PRIMARY")?.amountUsdt
+              ?? n * (confirmedPriceUsdt ?? unitPriceUSDT.value),
             walletBalanceUsdt: state.walletBalanceUsdt,
             walletReceiptSourceEnvironment: state.sourceEnvironment,
           };
@@ -1051,8 +1060,8 @@ export const useGenesis = defineStore("genesis", () => {
     if (n > rem) return { ok: false, cost: 0, reason: "sold-out" };
     // 5174 离线镜像上限；生产认购由服务端配置再次原子校验。
     if (myOwned.value + n > GENESIS_ELIGIBILITY_POLICY.maxPerUser) return { ok: false, cost: 0, reason: "cap" };
-    // 按下单时当前档价结算（跨档时以起始档价，简化：整单同价）。
-    const cost = n * unitPriceUSDT.value;
+    if (confirmedPriceUsdt !== unitPriceUSDT.value) return { ok: false, cost: 0, reason: "price-changed" };
+    const cost = n * confirmedPriceUsdt;
     const requestedIds = tokenIds ?? [];
     const ids: number[] =
       requestedIds.length === n
@@ -1208,6 +1217,6 @@ export const useGenesis = defineStore("genesis", () => {
     emissionPage: emissionPager.state, loadMoreEmissions, remoteEmissionTotals,
     refreshEmissions, emissionLoading, emissionAsOf, emissionError, emissionDenied, emissionReadFailed, emissionRetryNotBefore: genesisApi.emissionRetryNotBefore,
     remoteHoldings, remoteEmissions, remoteOrders, syncRemote, ensureSummary,
-    purchase, listNode, cancelListing, acquireSecondary, tickSales, bindAccount,
+    purchase, pendingPurchase, refreshPurchasePrice, listNode, cancelListing, acquireSecondary, tickSales, bindAccount,
   };
 });
