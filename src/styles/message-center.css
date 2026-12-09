@@ -35,7 +35,8 @@
 .message-center .notification-top { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; }
 .message-center .notification-heading { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .message-center .notification-title { min-width: 0; color: var(--v5-ink); font-size: var(--ui-type-message-title); line-height: var(--ui-type-message-title-lh); font-weight: 500; overflow-wrap: break-word; }
-.message-center .notification-important { display: inline-flex; align-items: center; flex-shrink: 0; height: 20px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--v5-warning) 16%, transparent); color: var(--v5-warning-ink); font-size: 11.5px; line-height: 20px; font-weight: 600; white-space: nowrap; }
+/* 重要 (04 §4.5, 03 §3.8 list-row exception): status text in the warning colour on the title line, no capsule or fill. */
+.message-center .notification-important { flex: none; color: var(--v5-warning-ink); font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-message-title-lh) var(--font-v5); white-space: nowrap; }
 .message-center .notification-meta { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-shrink: 0; min-height: 20px; }
 .message-center .notification-time { color: var(--v5-ink-3); font-size: var(--ui-type-message-meta); line-height: var(--ui-type-message-meta-lh); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .message-center .notification-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; color: var(--v5-ink-3); font-size: var(--ui-type-message-preview); line-height: var(--ui-type-message-preview-lh); margin-top: 4px; }

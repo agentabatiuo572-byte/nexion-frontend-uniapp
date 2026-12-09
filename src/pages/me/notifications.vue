@@ -36,10 +36,10 @@
           <!-- Title row, expanded body and action are one card: the group's corners, divider and light shadow sit on it. -->
           <view class="notification-card">
           <view class="notification-row" role="button" tabindex="0" :aria-label="n.earning ? earningRowLabel(n.earning) : platformDisplayText(n.title)" :aria-haspopup="n.earning ? 'dialog' : undefined" :aria-expanded="n.earning || directNotice(n) ? undefined : expandedId === n.id" @click="toggle(n)" @touchstart="onTouchStart(n, $event)" @touchend="onTouchEnd(n, $event)">
-            <NxIconTile class="notification-tile" :tone="CATEGORY_TONES[notificationCategory(n)]" size="m"><view class="notification-glyph" v-html="kindIcon(n)" /></NxIconTile>
+            <NxIconTile class="notification-tile" :tone="CATEGORY_TONES[notificationCategory(n)]" size="s"><view class="notification-glyph" v-html="kindIcon(n)" /></NxIconTile>
             <!-- Earnings credited (04.5): the amount takes the title slot; 收益到账 · device · job is the summary. -->
             <view v-if="n.earning" class="notification-content"><view class="notification-amounts"><text v-for="(amount, ai) in earningAmounts(n.earning)" :key="amount.unit" class="notification-amount">{{ amount.sign }}{{ amountsHidden ? '••••' : amount.value }}&nbsp;<text class="notification-amount__unit">{{ amount.unit }}</text><text v-if="ai === 0 && earningAmounts(n.earning).length > 1" class="notification-amount__sep">&nbsp;·</text></text></view><text class="notification-preview notification-earning-summary"><template v-for="(part, pi) in earningSummary(n.earning)" :key="pi"><text v-if="pi">&nbsp;· </text><text :class="{ 'notification-earning-device': part.device }">{{ part.text }}</text></template></text></view>
-            <view v-else class="notification-content"><view class="notification-top"><view class="notification-heading"><text class="notification-title">{{ keepUnits(platformDisplayText(n.title)) }}</text><NxTag v-if="n.priority === 'critical' || n.priority === 'high'" tone="warning" :label="t.notifs.important" /></view></view><text v-if="n.body && expandedId !== n.id" class="notification-preview">{{ keepUnits(platformDisplayText(n.body)) }}</text></view>
+            <view v-else class="notification-content"><view class="notification-top"><view class="notification-heading"><text class="notification-title">{{ keepUnits(platformDisplayText(n.title)) }}</text><text v-if="n.priority === 'critical' || n.priority === 'high'" class="notification-important">{{ t.notifs.important }}</text></view></view><text v-if="n.body && expandedId !== n.id" class="notification-preview">{{ keepUnits(platformDisplayText(n.body)) }}</text></view>
 <view class="notification-meta"><text class="notification-time">{{ timeAgo(n.ts) }}</text><view v-if="!n.readAt && notifs.unreadAvailable" class="message-status-dot" aria-hidden="true" /></view>
           </view>
           <view v-if="expandedId === n.id" class="notification-detail"><text v-if="n.body" class="notification-body">{{ keepUnits(platformDisplayText(n.body)) }}</text><view v-if="hasNoticeAction(n)" class="nx-card-footer notification-footer"><view class="nx-card-action" role="button" tabindex="0" :aria-label="platformDisplayText(n.ctaLabel || t.me.open)" @click.stop="onTap(n)"><text>{{ platformDisplayText(n.ctaLabel || t.me.open) }}</text><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></view></view></view>
@@ -82,7 +82,6 @@ import AppChassis from "@/components/app-chassis.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import EmptyState from "@/components/empty-state.vue";
 import NxIconTile from "@/components/ui/nx-icon-tile.vue";
-import NxTag from "@/components/ui/nx-tag.vue";
 import ReceiptModal from "@/components/me/receipt-modal.vue";
 import { earningCreditCopy } from "@/i18n/earning-credit";
 import { creditedAmounts } from "@/lib/amount-display";
@@ -836,36 +835,41 @@ watch(filter, value => {
 .message-center .notification-item--group-last .notification-card { border-bottom-left-radius:22px; border-bottom-right-radius:22px; }
 .message-center .notification-item:not(.notification-item--group-first) .notification-card { border-top:1px solid var(--v5-border); }
 /* First-read placeholder: the loaded date heading, card, row and tile boxes with each text line on its role's line height,
-   so a row is as tall as a loaded two-line-preview row in every tier; still neutral bars (03 §3.4, 07). */
+   so a row is as tall as a loaded title-and-summary row in every tier; still neutral bars (03 §3.4, 07). */
 .message-center .notification-skeleton { pointer-events:none; }
 .message-center .notification-skeleton .notification-row { cursor:default; }
-.message-center .notification-skeleton__tile { flex:none; width:40px; height:40px; border-radius:var(--ui-radius-icon); background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
+.message-center .notification-skeleton__tile { flex:none; align-self:center; width:32px; height:32px; border-radius:10px; background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
 .message-center .notification-skeleton__line { display:flex; align-items:center; }
 .message-center .notification-skeleton__line::before { content:""; height:10px; border-radius:999px; background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
 .message-center .notification-skeleton__line--date { height:var(--ui-type-message-meta-lh); }
 .message-center .notification-skeleton__line--date::before { width:48px; }
 .message-center .notification-skeleton__line--title { height:var(--ui-type-message-title-lh); }
 .message-center .notification-skeleton__line--title::before { width:45%; }
-/* The preview holds two lines (10.1 摘要最多两行), as a sentence-long notification body does at 360 and 390. */
-.message-center .notification-skeleton__line--preview { flex-direction:column; justify-content:space-around; align-items:flex-start; height:calc(var(--ui-type-message-preview-lh) * 2); margin-top:4px; }
-.message-center .notification-skeleton__line--preview::before { width:75%; }
-.message-center .notification-skeleton__line--preview::after { content:""; width:50%; height:10px; border-radius:999px; background:color-mix(in srgb,var(--v5-ink) 8%,transparent); }
+/* The preview holds one line (04 §4.5 标题和摘要各一行). */
+.message-center .notification-skeleton__line--preview { height:var(--ui-type-message-preview-lh); margin-top:4px; }
+.message-center .notification-skeleton__line--preview::before { width:70%; }
 .message-center .notification-skeleton__line--time { height:var(--ui-type-message-meta-lh); }
 .message-center .notification-skeleton__line--time::before { width:40px; }
-.message-center .notification-tile { margin:0; }
+/* The 32px list-row tile (NxIconTile s) sits centred on the row's two text lines so it stays quieter than the text. */
+.message-center .notification-tile { margin:0; align-self:center; }
 .notification-glyph { display:grid; place-items:center; }
-.message-center .notification-tile :deep(svg) { width:20px; height:20px; }
-/* A long title keeps whole words: the 重要 tag drops below it instead of squeezing the title mid-word. */
-.message-center .notification-heading { flex-wrap:wrap;gap:2px var(--v5-space-2); }
-.message-center .notification-title { overflow-wrap:break-word; }
-.message-center .notification-preview { margin-top:4px; font-size:var(--ui-type-message-preview); line-height:var(--ui-type-message-preview-lh); }
+.message-center .notification-tile :deep(svg) { width:16px; height:16px; }
+/* 04 §4.5: title and summary one line each. 重要 always stays on the title line right after the title; a title that does
+   not fit ends in an ellipsis instead (uni-app puts the words in an inner span, so the clip sits on it). Opened, the title
+   shows in full and 重要 stays beside its first line. */
+.message-center .notification-top { flex-wrap:nowrap; }
+.message-center .notification-heading { flex-wrap:nowrap; align-items:flex-start; gap:var(--v5-space-2); }
+.message-center .notification-title { flex:0 1 auto; overflow:hidden; }
+.message-center .notification-title :deep(span) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.message-center .notification-item--expanded .notification-title :deep(span) { white-space:normal; overflow-wrap:break-word; }
+.message-center .notification-preview { -webkit-line-clamp:1; margin-top:4px; font-size:var(--ui-type-message-preview); line-height:var(--ui-type-message-preview-lh); }
 .message-center .notification-meta { flex-direction:column; align-items:flex-end; gap:var(--v5-space-2); margin:0; }
 .message-center .notification-time { font-size:var(--ui-type-message-meta); line-height:var(--ui-type-message-meta-lh); }
 .message-center .notification-meta .message-status-dot { width:8px; height:8px; }
-/* The expanded body starts on the title's text line (16 + 40 tile + 12); the action sits in the card footer (03 §3.1 P-67). */
-.message-center .notification-detail { padding:0 16px 14px 68px; }
+/* The expanded body starts on the title's text line (16 + 32 tile + 12); the action sits in the card footer (03 §3.1 P-67). */
+.message-center .notification-detail { padding:0 16px 14px 60px; }
 .message-center .notification-footer { margin-top:12px; }
-/* Expanded, the body follows the title 4px below (01 §1.3) instead of under the 40px tile; the card keeps the tile's height.
+/* Expanded, the body follows the title 4px below (01 §1.3) instead of under the 32px tile; the card keeps the tile's height.
    Neither the 44px row floor nor the time/unread column may stretch the title row: the column lies flat beside the time,
    and the 44px touch area moves to ::after, which reaches from the card top over the body's first line. */
 .message-center .notification-card { position:relative; }
@@ -878,8 +882,8 @@ watch(filter, value => {
 .message-center .notification-row:focus-visible { outline:none; }
 .message-center .notification-row:focus-visible::before { content:""; position:absolute; inset:0; border-radius:inherit; box-shadow:inset 0 0 0 2px var(--v5-brand); pointer-events:none; }
 @media (forced-colors: active) { .message-center .notification-row:focus-visible::before { box-shadow:none; outline:2px solid Highlight; outline-offset:-2px; } }
-.message-center .notification-item--expanded .notification-tile { margin-bottom:-40px; }
-.message-center .notification-item--expanded .notification-card { min-height:68px; }
+.message-center .notification-item--expanded .notification-tile { align-self:flex-start; margin-bottom:-32px; }
+.message-center .notification-item--expanded .notification-card { min-height:60px; }
 /* Earnings credited row (04.5, 10.1): each amount is the card figure in Montserrat and the success colour, its unit the
    auxiliary figure; an amount and its unit never split, a second amount wraps whole. */
 .message-center .notification-amounts { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:6px; min-width:0; }
@@ -887,10 +891,7 @@ watch(filter, value => {
 .message-center .notification-amount__unit { color:var(--v5-ink-3); font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); white-space:nowrap; }
 .message-center .notification-amount__sep { color:var(--v5-ink-4); font:var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); white-space:nowrap; }
 .message-center .notification-earning-summary { margin-top:4px; }
-/* A device name stays whole on its line; one longer than the line ends in an ellipsis (the row's label and the detail carry it in full). */
-.message-center .notification-earning-device { display:inline-block; max-width:100%; vertical-align:bottom; }
-/* uni-app puts the words in an inner span; the clip and ellipsis sit on it, the element that holds the text. */
-.message-center .notification-earning-device :deep(span) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* The summary is one line (04 §4.5); what does not fit ends in an ellipsis (the row's label and the detail carry it in full). */
 /* 清空已读 (04 §4.5, 03 §3.1 page-bottom reverse row): 52px below the list (8px of page floor, then the 44px target), no fill,
    line or blur; the target's bottom sits on --nx-tray-bottom with the nav pill and the bottom bar. The page pads 16px each
    side and the notification scroll view bleeds past it, so the row does too. */
