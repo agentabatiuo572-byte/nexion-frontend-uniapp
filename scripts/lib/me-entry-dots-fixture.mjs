@@ -103,16 +103,6 @@ function newWeek(start, target) {
   };
 }
 
-function currentWeek(fixture, now) {
-  const start = weekStart(now);
-  let week = fixture.weeks[start];
-  if (!week) {
-    const target = fixture.weekTarget === 'genesis' && fixture.genesisMarket !== 'open' ? null : fixture.weekTarget;
-    fixture.weeks[start] = week = newWeek(start, target);
-  }
-  return week;
-}
-
 function advanceProgress(instance, status) {
   if (instance && weeklyProgress.indexOf(status) > weeklyProgress.indexOf(instance.status)) instance.status = status;
 }
@@ -134,8 +124,7 @@ function instanceStatus(instance, now) {
   return now >= Date.parse(instance.eligibleUntil) ? 'EXPIRED' : instance.status;
 }
 
-function specimenQuests(payload, fixture, now, locale) {
-  const week = currentWeek(fixture, now);
+function specimenQuests(payload, fixture, week, now, locale) {
   const genesis = week.target === 'genesis';
   const quests = week.target ? [{
     questCode: weeklyQuestCode,
@@ -169,6 +158,17 @@ export function createMeEntryDotsFixture(previewState) {
 
   const serverNow = fixture => Date.now() + fixture.clockOffset;
 
+  function currentWeek(fixture, now) {
+    const start = weekStart(now);
+    let week = fixture.weeks[start];
+    if (!week) {
+      const target = fixture.weekTarget === 'genesis' && previewState.genesisShowcaseState !== 'open'
+        ? null : fixture.weekTarget;
+      fixture.weeks[start] = week = newWeek(start, target);
+    }
+    return week;
+  }
+
   function paymentAt(fixture, now) {
     if (fixture?.payment !== 'placed') return fixture?.payment ?? 'none';
     const order = {
@@ -194,9 +194,6 @@ export function createMeEntryDotsFixture(previewState) {
     if (update.wave !== undefined && (![0, 1, 2, 3].includes(update.wave) || update.wave < (fixture?.waves.length ?? 0))) {
       refuse(422, 'ME_DOTS_WAVE_INVALID');
     }
-    if (update.genesisMarket !== undefined && !['open', 'closed'].includes(update.genesisMarket)) {
-      refuse(422, 'ME_DOTS_GENESIS_MARKET_INVALID');
-    }
     const wallNow = Date.now();
     const requestedNow = update.advanceServerTo === undefined ? null : Date.parse(update.advanceServerTo);
     if (requestedNow !== null && (!Number.isFinite(requestedNow) || requestedNow < wallNow + (fixture?.clockOffset ?? 0))) {
@@ -217,7 +214,7 @@ export function createMeEntryDotsFixture(previewState) {
         clockOffset: 0, waves: [], payment: 'none', newerOrders: 0,
         dayOne: newDayOne(accountId, now, update.dayOne),
         weekTarget: update.weekTarget ?? 'invite', weeks: {},
-        genesisMarket: null, fail: null, delay: null, paymentPlacedAt: null,
+        fail: null, delay: null, paymentPlacedAt: null,
       };
       if (update.week === 'empty') {
         const start = weekStart(now);
@@ -225,7 +222,6 @@ export function createMeEntryDotsFixture(previewState) {
       }
     }
     if (requestedNow !== null) fixture.clockOffset = now - wallNow;
-    if (update.genesisMarket !== undefined) fixture.genesisMarket = update.genesisMarket;
     const week = currentWeek(fixture, now);
     const addsWave = update.wave > fixture.waves.length;
     while (update.wave > fixture.waves.length) {
@@ -268,11 +264,6 @@ export function createMeEntryDotsFixture(previewState) {
       if (fixture.payment === 'none') refuse(404, 'ORDER_NOT_FOUND');
       return { orderNo: paymentOrderNo, state: 'NONE', intentNo: null };
     }
-    if (path === '/api/genesis/state' && !url.searchParams.has('history') && fixture.genesisMarket !== null) {
-      const state = baseRead(path);
-      const open = fixture.genesisMarket === 'open';
-      return { ...state, marketOpenState: fixture.genesisMarket, sale: { ...state.sale, available: open, open } };
-    }
     const source = sources[path] ?? (path.startsWith('/api/tasks/receipts/' + receiptPrefix) ? 'receipt-detail' : null);
     if (!source) return undefined;
     const failed = fixture.fail === source;
@@ -291,7 +282,8 @@ export function createMeEntryDotsFixture(previewState) {
           data = { ...payload, orders, nextCursor: payload.orders.length > offset + limit ? orders.at(-1).orderNo : null };
         }
       } else if (source === 'missions') {
-        data = specimenQuests(baseRead(url.pathname + url.search), fixture, serverNow(fixture), url.searchParams.get('locale'));
+        const now = serverNow(fixture);
+        data = specimenQuests(baseRead(url.pathname + url.search), fixture, currentWeek(fixture, now), now, url.searchParams.get('locale'));
       } else {
         const payload = baseRead('/api/devices/earnings');
         const template = payload.devices.find(row => row.deviceType === 'BOX');

@@ -562,8 +562,7 @@ const server=http.createServer(async(req,res)=>{
       const orderTopup=req.method==='GET'?demoOrderTopupResponse(url,state,locale,Date.now(),req.headers,checkoutFlow):undefined;
       if(orderTopup)return sendJson(res,orderTopup.body,orderTopup.status);
       if(req.method==='GET'){
-        const accountId=url.pathname==='/api/genesis/state'
-          ? previewSelectedAccountId(state) : previewAccountId(state,req.headers);
+        const accountId=previewAccountId(state,req.headers);
         const data=await meEntryDots.read(url,accountId,path=>
           fixtureFor(new URL(path,url.origin),{method:()=>req.method,headers:()=>req.headers,postDataJSON:()=>({})}),checkoutFlow?.paginateOrderPage);
         if(data!==undefined)return sendJson(res,{code:0,message:'OK',data});
