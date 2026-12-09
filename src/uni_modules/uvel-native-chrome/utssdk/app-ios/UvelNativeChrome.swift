@@ -684,9 +684,11 @@ extension ChromeHost {
             let matches = scrollViews(in: webView, skipping: webView.scrollView).filter { view in
                 guard let parent = view.superview, view.window != nil else { return false }
                 let frame = parent.convert(view.frame, to: webView)
+                // The scroller already followed keeps matching by frame alone: a pull transform grows scrollHeight a
+                // moment before WebKit updates contentSize.
                 return abs(frame.minX - expected.minX) < 1.5 && abs(frame.minY - expected.minY) < 1.5
                     && abs(frame.width - expected.width) < 1.5 && abs(frame.height - expected.height) < 1.5
-                    && abs(view.contentSize.height - height) < 2
+                    && (view === scroller || abs(view.contentSize.height - height) < 2)
             }
             if matches.count == 1 { found = matches[0] } else { missing = matches.isEmpty ? "no-scroller" : "ambiguous-scroller" }
         }
