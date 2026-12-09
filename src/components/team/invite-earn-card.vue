@@ -189,7 +189,7 @@ onUnmounted(stopRuntimeRefresh);
 .invite-card__descriptions > .invite-card__retained.is-active { display: flex; align-items: flex-start; gap: 8px; margin-top: 0; color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); overflow-wrap: break-word; }
 .invite-card__descriptions > .invite-card__retained.is-active > .nx-retained__icon { flex: none; margin-top: 2px; }
 /* The team page's focal card: tinted brand (it used to come from a corner glow). */
-.invite-card { --nx-tint: var(--v5-brand); position: relative; overflow: hidden; display: flex; flex-direction: column; gap: var(--v5-space-4); padding: var(--v5-space-5); border-radius: 28px; }
+.invite-card { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); position: relative; overflow: hidden; display: flex; flex-direction: column; gap: var(--v5-space-4); padding: var(--v5-space-5); border-radius: 28px; }
 .invite-card__art { position: absolute; top: 6px; right: -8px; width: 150px; pointer-events: none; }
 .invite-card__art :deep(.team-art) { width: 100%; height: auto; aspect-ratio: 4 / 3; }
 /* The two secondary entries sit above the title as card text links (03 §3.1 P-67 .nx-card-link: 13/18, 500, ink-3 with a

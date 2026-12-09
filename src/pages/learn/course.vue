@@ -740,7 +740,7 @@ useAutoRecovery({ failed: () => remoteApiEnabled && serverCompleted.value && nex
 .course-result__reward { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 32px; margin-top: var(--v5-space-4); padding: var(--v5-space-1) 14px; border-radius: var(--v5-radius-full); background: color-mix(in srgb, var(--learning-reward) 16%, transparent); color: var(--learning-reward); font-size: 14px; font-weight: 500; line-height: 24px; font-variant-numeric: tabular-nums; }
 .course-result__reward--pending { background: var(--v5-surface); color: var(--v5-ink-3); }
 .course-next-section { padding: var(--v5-space-10) var(--v5-space-4) 0; }
-.course-next { --nx-tint: var(--v5-brand); position: relative; overflow: hidden; padding: 18px; border: 1px solid var(--v5-border); border-radius: var(--ui-radius-surface); }
+.course-next { --nx-tint: var(--v5-brand); --nx-tint-edge-light: var(--ui-tint-edge-brand); position: relative; overflow: hidden; padding: 18px; border: 1px solid var(--v5-border); border-radius: var(--ui-radius-surface); }
 .course-next__label { display: block; font-size: var(--ui-type-note); font-weight: 500; line-height: var(--ui-type-note-lh); color: var(--v5-brand); }
 .course-next__title { display: block; margin-top: 6px; font-size: 18px; font-weight: 600; line-height: 24px; overflow-wrap: break-word; }
 .course-next__meta { margin-top: 6px; font-size: var(--ui-type-note); line-height: var(--ui-type-note-lh); color: var(--v5-ink-3); overflow-wrap: break-word; }

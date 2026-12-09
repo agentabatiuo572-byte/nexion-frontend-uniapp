@@ -294,7 +294,7 @@ onBeforeUnmount(()=>{visible=false;stopAutoplay();fence.invalidate();clear();});
 /* Event cards are solid content cards like the landing cards beside them (01 §1.1.2): surface fill, the shared light shadow, no stroke. */
 .entry-event { background: var(--v5-surface); border: 0; box-shadow: var(--v5-glass-shadow); }
 .entry-event .entry-title { font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); }
-.entry-advert { min-height: 146px; border: 0; }
+.entry-advert { min-height: 146px; border: 0; --nx-tint-edge-light: var(--ui-tint-edge-brand); }
 /* The time-limited campaign card takes the shared brand tint (.nx-tint, 01 §1.1.2; 04.2 store campaign) on home and in
    the store alike: no corner glows, no dot texture. The floor light under the machines stays (a device effect). */
 .entry-advert[data-color-scheme="light"] .entry-product-art::before { background: radial-gradient(ellipse,color-mix(in srgb,var(--v5-brand) 22%,transparent),transparent 70%); }
