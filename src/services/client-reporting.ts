@@ -51,13 +51,18 @@ export function installPresenceHeartbeat(
   };
 }
 
-const FIRST_OPEN_MAX_ATTEMPTS = 5;
+// #ifdef APP-PLUS
+const FIRST_OPEN_RETRY_DELAYS_MS = [3_000, 10_000, 30_000, 60_000];
+const FIRST_OPEN_MAX_ATTEMPTS = FIRST_OPEN_RETRY_DELAYS_MS.length + 1;
 let firstOpenAttempts = 0;
 let firstOpenInFlight = false;
 let firstOpenRetryQueued = false;
 let firstOpenAcknowledged = false;
+let firstOpenRetryTimer: ReturnType<typeof setTimeout> | undefined;
+// #endif
 
 export async function reportNativeFirstOpen(): Promise<void> {
+  // #ifdef APP-PLUS
   if (!remoteApiEnabled || firstOpenAcknowledged || firstOpenAttempts >= FIRST_OPEN_MAX_ATTEMPTS) return;
   if (firstOpenInFlight) {
     // A recovery trigger can arrive before the failing request settles.
@@ -78,18 +83,29 @@ export async function reportNativeFirstOpen(): Promise<void> {
     }
     const version = readNativePackageVersion();
     if (!version) return;
+    // A new request supersedes any scheduled retry.
+    clearTimeout(firstOpenRetryTimer);
+    firstOpenRetryTimer = undefined;
     firstOpenAttempts += 1;
     const receipt = await apiClient.request<{ recorded?: unknown } | null>({
       method: "POST",
       path: "/api/app/installations/first-open",
       authenticated: false,
       body: { installationId, platform, appVersion: version.name, appBuild: String(version.build) },
-    });
-    if (typeof receipt?.recorded !== "boolean") return;
+    }).catch(() => null);
+    if (typeof receipt?.recorded !== "boolean") {
+      const retryDelay = FIRST_OPEN_RETRY_DELAYS_MS[firstOpenAttempts - 1];
+      if (retryDelay === undefined) return;
+      firstOpenRetryTimer = setTimeout(() => {
+        firstOpenRetryTimer = undefined;
+        void reportNativeFirstOpen();
+      }, retryDelay);
+      return;
+    }
     firstOpenAcknowledged = true;
     uni.removeStorageSync(FIRST_OPEN_PENDING_KEY);
   } catch {
-    // Keep the marker when a report fails, so the next trigger can retry.
+    // Reporting storage errors do not affect startup or sign-in.
   } finally {
     firstOpenInFlight = false;
     if (firstOpenRetryQueued) {
@@ -97,4 +113,5 @@ export async function reportNativeFirstOpen(): Promise<void> {
       void reportNativeFirstOpen();
     }
   }
+  // #endif
 }
