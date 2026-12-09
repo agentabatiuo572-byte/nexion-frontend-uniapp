@@ -66,6 +66,8 @@ watch(() => props.modelValue, value => {
   // While another surface draws the bar, no bounce waits to replay when the web bar comes back under a modal.
   if (props.variant === "navigation") animatedNavigation.value = props.still ? undefined : value;
 });
+// A bounce recorded before another surface took the bar over must not replay when the web bar comes back.
+watch(() => props.still, still => { if (still) animatedNavigation.value = undefined; });
 let navigationOnArrival = false;
 // #ifdef APP-PLUS
 navigationOnArrival = true;
