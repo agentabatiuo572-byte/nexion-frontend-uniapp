@@ -74,6 +74,8 @@ async function scan() {
     busy.value = false;
   }
 }
+// The iOS 26+ native header button triggers this same flow (busy and disabled still apply).
+defineExpose({ scan });
 </script>
 
 <style scoped>

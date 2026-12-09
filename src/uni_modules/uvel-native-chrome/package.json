@@ -1,0 +1,12 @@
+{
+  "id": "uvel-native-chrome",
+  "displayName": "UVEL native chrome",
+  "version": "1.0.0",
+  "description": "Repository-owned UTS bridge that draws the App shell's tab bar and header buttons with UIKit Liquid Glass on iOS 26+",
+  "engines": { "HBuilderX": "^5.32.0" },
+  "uni_modules": {
+    "dependencies": [],
+    "encrypt": [],
+    "platforms": { "client": { "Vue": { "vue2": "n", "vue3": "y" }, "App": { "app-android": "y", "app-ios": "y" } } }
+  }
+}

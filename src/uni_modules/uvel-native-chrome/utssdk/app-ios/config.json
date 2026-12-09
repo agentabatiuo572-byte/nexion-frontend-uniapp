@@ -1,0 +1,7 @@
+{
+  "deploymentTarget": "15.0",
+  "frameworks": [
+    "UIKit.framework",
+    "WebKit.framework"
+  ]
+}

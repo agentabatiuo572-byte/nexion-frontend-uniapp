@@ -11,7 +11,7 @@
   `active` prop is an optional fallback for the very first frame.
 -->
 <template>
-  <view v-bind="$attrs" :id="chassisHostId" class="nx-chassis" :class="{ 'nx-chassis--dialog-lifted': liftedLocks > 0, 'nx-chassis--reminder-in': reminderShift === 'in', 'nx-chassis--reminder-out': reminderShift === 'out' }" :lang="contentLang" :data-tab-key="tabHost ? tabLocationKey : undefined" :data-tab-revision="tabHost ? tabRevision : undefined" :data-page-visit="pageVisit" :data-page-visible="pageVisible && hostVisible ? 'true' : 'false'" style="background: var(--v5-bg)" :chrome-config="chromeConfiguration" :change:chrome-config="chromeView.update">
+  <view v-bind="$attrs" :id="chassisHostId" class="nx-chassis" :class="{ 'nx-chassis--dialog-lifted': liftedLocks > 0, 'nx-chassis--reminder-in': reminderShift === 'in', 'nx-chassis--reminder-out': reminderShift === 'out' }" :lang="contentLang" :data-tab-key="tabHost ? tabLocationKey : undefined" :data-tab-revision="tabHost ? tabRevision : undefined" :data-page-visit="pageVisit" :data-page-visible="pageVisible && hostVisible ? 'true' : 'false'" style="background: var(--v5-bg)" :chrome-config="chromeConfiguration" :change:chrome-config="chromeView.update" :data-native-chrome="nativeChromeAttr" :data-native-chrome-reason="nativeChromeAttr ? nativeChromeReason : undefined" :data-native-chrome-active="nativeChromeOnScreen ? 'true' : undefined" :data-native-chrome-shown="webChromeHidden ? 'true' : undefined">
     <!-- Status bar safe area (real on device, ~0 on desktop H5) -->
     <DeviceStatusBar />
 
@@ -21,10 +21,10 @@
         <BrandLockup :height="50" style="width:100%;height:100%" />
       </view>
       <view class="nx-header__center" />
-      <view class="nx-header__r">
+      <view class="nx-header__r" :aria-hidden="nativeChromeOnScreen ? 'true' : undefined">
         <template v-if="activeTab === 'me'">
           <!-- #ifdef APP-PLUS -->
-          <InviteScanEntry icon-only :label="t.me.shortcutLabels.scan" data-header-action="scan">
+          <InviteScanEntry ref="scanEntry" icon-only :label="t.me.shortcutLabels.scan" data-header-action="scan" data-native-slot="scan">
             <LiquidGlass :radius="22" tone="control" backdrop=".nx-page-enter" />
             <view class="nx-header-scan-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-2)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M3 12h18" /></svg></view>
           </InviteScanEntry>
@@ -36,11 +36,11 @@
           </view>
           <!-- #endif -->
         </template>
-        <view v-else class="nx-icon-btn nx-design-glass" role="button" tabindex="0" :aria-label="t.headerTitles.search" @click="goSearch"  @keydown.enter.prevent="onKeyboardActivate($event, goSearch)" @keydown.space.prevent="onKeyboardActivate($event, goSearch)">
+        <view v-else class="nx-icon-btn nx-design-glass" data-native-slot="search" role="button" tabindex="0" :aria-label="t.headerTitles.search" @click="goSearch"  @keydown.enter.prevent="onKeyboardActivate($event, goSearch)" @keydown.space.prevent="onKeyboardActivate($event, goSearch)">
           <LiquidGlass :radius="22" tone="control" backdrop=".nx-page-enter" />
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-2)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
         </view>
-	        <view class="nx-icon-btn nx-bell nx-design-glass" role="button" tabindex="0" :aria-label="unread !== null && unread > 0 ? t.notifs.drawerTitle + ' · ' + unreadLabel : unread === null ? t.notifs.drawerTitle + ' · ' + t.notifs.unreadUnavailable : t.notifs.drawerTitle" @click="goNotifications"  @keydown.enter.prevent="onKeyboardActivate($event, goNotifications)" @keydown.space.prevent="onKeyboardActivate($event, goNotifications)">
+	        <view class="nx-icon-btn nx-bell nx-design-glass" data-native-slot="bell" role="button" tabindex="0" :aria-label="unread !== null && unread > 0 ? t.notifs.drawerTitle + ' · ' + unreadLabel : unread === null ? t.notifs.drawerTitle + ' · ' + t.notifs.unreadUnavailable : t.notifs.drawerTitle" @click="goNotifications"  @keydown.enter.prevent="onKeyboardActivate($event, goNotifications)" @keydown.space.prevent="onKeyboardActivate($event, goNotifications)">
           <LiquidGlass :radius="22" tone="control" backdrop=".nx-page-enter" />
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-2)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 1 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
           <view v-if="unread !== null && unread > 0" class="nx-badge"><text class="nx-badge__t">{{ unreadLabel }}</text></view>
@@ -53,8 +53,8 @@
     <view v-if="!isTabRoute && navHeader" class="nx-navheader" :class="{ 'nx-navheader--capsule': navCapsule }" :style="{ top: statusBarHeight + 'px', height: navHeaderH + 'px' }">
       <LiquidGlass v-if="navCapsule" :radius="navHeaderH / 2" tone="navigation" backdrop=".nx-page-enter" />
       <view v-if="navHeader.noBack" class="nx-nav-side" aria-hidden="true" />
-      <view v-else class="nx-nav-side" role="button" tabindex="0" :aria-label="t.privacy.back" @click="navBack"  @keydown.enter.prevent="onKeyboardActivate($event, navBack)" @keydown.space.prevent="onKeyboardActivate($event, navBack)">
-        <view class="nx-nav-glass">
+      <view v-else class="nx-nav-side" role="button" tabindex="0" :aria-label="t.privacy.back" :aria-hidden="nativeChromeOnScreen ? 'true' : undefined" @click="navBack"  @keydown.enter.prevent="onKeyboardActivate($event, navBack)" @keydown.space.prevent="onKeyboardActivate($event, navBack)">
+        <view class="nx-nav-glass" data-native-slot="back">
           <LiquidGlass v-if="!navCapsule" :radius="18" tone="navigation" backdrop=".nx-page-enter" />
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6" /></svg>
         </view>
@@ -63,8 +63,8 @@
         <text class="nx-nav-title">{{ navHeader.title }}</text>
         <text v-if="navHeader.subtitle" class="nx-nav-sub">{{ navHeader.subtitle }}</text>
       </view>
-	      <view class="nx-nav-side" role="button" tabindex="0" :aria-label="unread !== null && unread > 0 ? t.notifs.drawerTitle + ' · ' + unreadLabel : unread === null ? t.notifs.drawerTitle + ' · ' + t.notifs.unreadUnavailable : t.notifs.drawerTitle" @click="goNotifications"  @keydown.enter.prevent="onKeyboardActivate($event, goNotifications)" @keydown.space.prevent="onKeyboardActivate($event, goNotifications)">
-        <view class="nx-nav-glass">
+	      <view class="nx-nav-side" role="button" tabindex="0" :aria-label="unread !== null && unread > 0 ? t.notifs.drawerTitle + ' · ' + unreadLabel : unread === null ? t.notifs.drawerTitle + ' · ' + t.notifs.unreadUnavailable : t.notifs.drawerTitle" :aria-hidden="nativeChromeOnScreen ? 'true' : undefined" @click="goNotifications"  @keydown.enter.prevent="onKeyboardActivate($event, goNotifications)" @keydown.space.prevent="onKeyboardActivate($event, goNotifications)">
+        <view class="nx-nav-glass" data-native-slot="navbell">
           <LiquidGlass v-if="!navCapsule" :radius="18" tone="navigation" backdrop=".nx-page-enter" />
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--v5-ink-2)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 1 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
           <view v-if="unread !== null && unread > 0" class="nx-nav-belldot" />
@@ -133,7 +133,7 @@
     <view class="nx-tabbar-wrap">
       <!-- Anchor to the actual navigation height, including its safe area. -->
       <SupportBubble v-if="showFloatingSupport" :active="pageVisible && hostVisible" :dimmed="scrolling" :lift="supportLift" />
-      <GlassSegments v-if="isTabRoute" :key="navigationReset" class="nx-tabbar-pill" variant="navigation" selection="flat" :options="navigationOptions" :model-value="activeTab" :from-value="navigationReset ? undefined : navigationFrom" :navigation-on-arrival="tabHost ? false : undefined" @select="selectNavigation">
+      <GlassSegments v-if="isTabRoute" :key="navigationReset" class="nx-tabbar-pill" data-native-slot="tabbar" :aria-hidden="nativeChromeOnScreen ? 'true' : undefined" variant="navigation" selection="flat" :options="navigationOptions" :model-value="activeTab" :from-value="navigationReset || nativeChromeOnScreen ? undefined : navigationFrom" :navigation-on-arrival="tabHost ? false : undefined" @select="selectNavigation">
         <template #option="{ option: tab, selected }">
           <view class="nx-tab__icon" aria-hidden="true">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none"
@@ -210,7 +210,9 @@ import { useMessageDrawer } from "@/store/message-drawer";
 import { formatUnreadBadge } from "@/lib/unread-badge";
 import { useRefresh } from "@/store/refresh";
 import { DIALOG_SCROLL_LOCK } from "@/composables/use-dialog-a11y";
-import { useVisibleModalHost } from "@/composables/use-visible-modal";
+import { useVisibleModalHost, visibleModalOccupied } from "@/composables/use-visible-modal";
+import { useTheme } from "@/store/theme";
+import { describeNativeChrome, mountNativeChromeHost, nativeChromeEligibility, pushNativeChrome, type NativeChromeButton, type NativeChromeEvent, type NativeChromeState } from "@/lib/native-chrome";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { remoteApiEnabled } from "@/api/runtime";
@@ -651,13 +653,14 @@ function go(tab: { key: string; route: string }, reason = "activation") {
   // #ifdef APP-PLUS
   if (reason === "drag") from = tab.key;
   // #endif
-  rememberGlassNavigation(from, tab.key);
+  // The native bar animates its own selection; no web flight is handed to the next page meanwhile.
+  if (!nativeChromeOnScreen.value) rememberGlassNavigation(from, tab.key);
   // #ifdef APP-PLUS
   navigationPending = true;
   void navTo(tab.route).then(ok => {
     navigationPending = false;
     if (!ok) {
-      rememberGlassNavigation(activeTab.value, activeTab.value);
+      if (!nativeChromeOnScreen.value) rememberGlassNavigation(activeTab.value, activeTab.value);
       navigationReset.value++;
     }
   });
@@ -779,6 +782,102 @@ function selectNavigation(value: string, reason: string) {
   const tab = tabs.value.find(item => item.key === value);
   if (tab) go(tab, reason);
 }
+
+// ── iOS 26+ native chrome (lib/native-chrome.ts) ──
+// UIKit draws the tab bar and the round header buttons over this page's WebView. The web controls stay in the layout,
+// hidden, so contentBottom, the payment bar, the support bubble and StickyCtaBar keep measuring the same rects. A modal
+// over this page brings the web chrome back under its mask (03 §3.5); a page covered by another page keeps the native
+// controls (they move with it) but turns off their touches and VoiceOver.
+const theme = useTheme();
+const nativeChromeGate = nativeChromeEligibility();
+const nativeChromeStatus = ref<"off" | "pending" | "on">("off");
+const nativeChromeReason = ref(nativeChromeGate?.reason ?? "");
+const nativeChromeAttr = computed(() => (nativeChromeGate ? (nativeChromeStatus.value === "on" ? "on" : "off") : undefined));
+let nativeChromeFailed = false;
+const nativeChromeWanted = computed(() => !!nativeChromeGate?.ok && (isTabRoute.value || !!navHeader.value));
+const nativeChromeCovered = computed(() => pageVisible.value && props.hostVisible && visibleModalOccupied.value);
+// Which set is in charge: it alone takes touches and is read aloud. The incoming set paints first and the outgoing one
+// stops painting a moment later, so the swap never leaves a gap.
+const nativeChromeOnScreen = computed(() => nativeChromeStatus.value === "on" && !nativeChromeCovered.value);
+const nativeChromeVisible = ref(false);
+const webChromeHidden = ref(false);
+let nativeChromeSwap: ReturnType<typeof setTimeout> | undefined;
+// Android, H5, iOS below 26 and bases without the plugin never get past this gate: nothing below runs for them.
+if (nativeChromeGate?.ok) watch(nativeChromeOnScreen, onScreen => {
+  clearTimeout(nativeChromeSwap);
+  if (onScreen) {
+    nativeChromeVisible.value = true;
+    nativeChromeSwap = setTimeout(() => { webChromeHidden.value = true; }, 80);
+  } else {
+    webChromeHidden.value = false;
+    nativeChromeSwap = setTimeout(() => { nativeChromeVisible.value = false; }, 80);
+  }
+});
+const scanEntry = ref<{ scan(): Promise<void> } | null>(null);
+const bellLabel = computed(() => (unread.value !== null && unread.value > 0 ? t.value.notifs.drawerTitle + " · " + unreadLabel.value
+  : unread.value === null ? t.value.notifs.drawerTitle + " · " + t.value.notifs.unreadUnavailable : t.value.notifs.drawerTitle));
+const nativeChromeState = computed<NativeChromeState>(() => {
+  const unreadShown = unread.value !== null && unread.value > 0;
+  const buttons: NativeChromeButton[] = isTabRoute.value
+    ? [activeTab.value === "me" ? { key: "scan", label: t.value.me.shortcutLabels.scan } : { key: "search", label: t.value.headerTitles.search },
+      { key: "bell", label: bellLabel.value, badge: unreadShown ? unreadLabel.value : "" }]
+    : [...(navHeader.value?.noBack ? [] : [{ key: "back" as const, label: t.value.privacy.back }]),
+      { key: "navbell", label: bellLabel.value, dot: unreadShown }];
+  return {
+    host: chassisHostId,
+    theme: theme.resolved,
+    shown: nativeChromeVisible.value,
+    interactive: nativeChromeOnScreen.value && pageVisible.value && props.hostVisible,
+    reason: nativeChromeCovered.value ? "modal" : !pageVisible.value || !props.hostVisible ? "page-hidden" : nativeChromeStatus.value,
+    selected: isTabRoute.value ? activeTab.value : undefined,
+    tabs: isTabRoute.value ? tabs.value.map(tab => ({ key: tab.key, label: tab.label })) : [],
+    buttons,
+    // A header height change re-measures; a failed route re-sends the selection it fell back to.
+    revision: `${navHeaderH.value}:${navigationReset.value}`,
+  };
+});
+let releaseNativeChrome: (() => void) | null = null;
+function stopNativeChrome() {
+  releaseNativeChrome?.();
+  releaseNativeChrome = null;
+  nativeChromeStatus.value = "off";
+}
+function onNativeChromeEvent(event: NativeChromeEvent) {
+  if (event.type === "action") {
+    if (!nativeChromeOnScreen.value || !pageVisible.value || !props.hostVisible) return;
+    if (event.action === "tab" && event.tab) selectNavigation(event.tab, "activation");
+    else if (event.action === "search") goSearch();
+    else if (event.action === "scan") void scanEntry.value?.scan();
+    else if (event.action === "notifications") goNotifications();
+    else if (event.action === "back") navBack();
+    return;
+  }
+  nativeChromeReason.value = describeNativeChrome(event);
+  if (event.type === "mounted") nativeChromeStatus.value = "on";
+  else if (event.type === "failed") {
+    // A page whose DOM was still on its way tries again on its next show; anything else stays on the web chrome.
+    nativeChromeFailed = event.reason !== "no-host-match" && !event.reason?.startsWith("missing-slot");
+    stopNativeChrome();
+  }
+}
+if (nativeChromeGate?.ok) watch([nativeChromeWanted, pageVisit], ([wanted]) => {
+  if (wanted && !releaseNativeChrome && !nativeChromeFailed) {
+    nativeChromeStatus.value = "pending";
+    nativeChromeReason.value = "pending";
+    releaseNativeChrome = mountNativeChromeHost(nativeChromeState.value, onNativeChromeEvent);
+  } else if (!wanted && releaseNativeChrome) {
+    stopNativeChrome();
+    nativeChromeReason.value = "no-shell-controls";
+  } else if (!wanted && nativeChromeStatus.value === "off" && !nativeChromeFailed) {
+    nativeChromeReason.value = "no-shell-controls";
+  }
+}, { immediate: true });
+if (nativeChromeGate?.ok) watch(nativeChromeState, state => { if (releaseNativeChrome) pushNativeChrome(state); });
+onUnmounted(() => {
+  clearTimeout(nativeChromeSwap);
+  releaseNativeChrome?.();
+  releaseNativeChrome = null;
+});
 </script>
 
 <script module="chromeView" lang="renderjs">
@@ -1098,6 +1197,17 @@ export default chassisView;
 .nx-tabbar-pill {
   margin: 0 12px;
 }
+/* iOS 26+ native chrome: the replaced web controls keep their layout but neither paint (the system glass must refract
+   the page, not this glass; the !important outranks the inline visibility the glass renderer writes) nor take touches. */
+.nx-chassis[data-native-chrome-active="true"] .nx-header__r,
+.nx-chassis[data-native-chrome-active="true"] .nx-nav-side,
+.nx-chassis[data-native-chrome-active="true"] .nx-tabbar-pill { pointer-events: none; }
+.nx-chassis[data-native-chrome-shown="true"] .nx-header__r,
+.nx-chassis[data-native-chrome-shown="true"] .nx-header__r :deep(*),
+.nx-chassis[data-native-chrome-shown="true"] .nx-nav-side,
+.nx-chassis[data-native-chrome-shown="true"] .nx-nav-side :deep(*),
+.nx-chassis[data-native-chrome-shown="true"] .nx-tabbar-pill,
+.nx-chassis[data-native-chrome-shown="true"] .nx-tabbar-pill :deep(*) { visibility: hidden !important; }
 /* APP's view thread supplies this state when the logic thread has no DOM. */
 .nx-chassis[data-scrolling="true"] :deep(.nx-support-bubble) { opacity: 0; pointer-events: none; }
 .nx-chassis[data-scrolling="true"] :deep(.nx-support-motion),

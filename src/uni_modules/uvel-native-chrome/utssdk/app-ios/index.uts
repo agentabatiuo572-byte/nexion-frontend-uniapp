@@ -1,0 +1,9 @@
+// Thin bridge: UvelNativeChrome.swift does the work; payloads and events are JSON strings.
+export function probeNativeChrome(): string { return UvelNativeChrome.probe() }
+@UTSJS.keepAlive
+export function listenNativeChrome(callback: (event: string) => void): void {
+  UvelNativeChrome.listen((value: string) => { callback(value) })
+}
+export function mountNativeChrome(payload: string): void { UvelNativeChrome.mount(payload) }
+export function updateNativeChrome(payload: string): void { UvelNativeChrome.update(payload) }
+export function unmountNativeChrome(host: string): void { UvelNativeChrome.unmount(host) }
