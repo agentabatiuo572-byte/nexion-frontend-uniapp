@@ -721,7 +721,8 @@ defineExpose({
 
 function checkoutHref(productNo: string, recovery?: { kind: "resume" | "refusal"; submissionNo: string }) {
   checkoutOrigin = purchaseVisit();
-  const query = new URLSearchParams({ product: productNo, source: "trial" });
+  // After the trial ends this is a plain catalogue-price purchase: with the trial marker checkout would run a trial review and send the user straight back here.
+  const query = new URLSearchParams(isActiveCycle.value || recovery ? { product: productNo, source: "trial" } : { product: productNo });
   if (recovery) query.set(recovery.kind === "resume" ? "trialResume" : "trialRefusal", recovery.submissionNo);
   return `/pages/store/checkout?${query}`;
 }
