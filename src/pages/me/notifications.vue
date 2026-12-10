@@ -441,7 +441,7 @@ import { earningCreditCopy } from "@/i18n/earning-credit";
 import { dateLocale, fmt } from "@/i18n/format";
 import { messageCenterCopy } from "@/i18n/message-center";
 import { useT } from "@/i18n/use-t";
-import { registerActivePageRefresh } from "@/lib/active-page-refresh";
+import { hasVisiblePullRefresh, registerActivePageRefresh } from "@/lib/active-page-refresh";
 import { creditedAmounts } from "@/lib/amount-display";
 import { platformDisplayText } from "@/lib/brand-copy";
 import { formatMessageListTime } from "@/lib/display-date";
@@ -608,12 +608,13 @@ function retryPage() {
 }
 
 // ── Auto-recovery for both sources ──
+const repeatWithoutPull = { repeatMs: 30_000, repeatWhile: () => !hasVisiblePullRefresh(), quiet: true };
 const notificationRecovery = useAutoRecovery({
   active: () => pageVisible.value,
   failed: () => remoteApiEnabled && notifs.readRetryable,
   retry: () => notifs.loading ? Promise.resolve() : notifs.refreshRemote(undefined, () => pageVisible.value),
   retryNotBefore: () => notifs.retryNotBefore(),
-  repeatMs: 30_000,
+  ...repeatWithoutPull,
   pullManagedByPage: true,
 });
 useAutoRecovery({
@@ -621,7 +622,7 @@ useAutoRecovery({
   failed: () => conversations.inboxRetryable && !conversations.loading,
   retry: () => conversations.refresh(() => pageVisible.value),
   retryNotBefore: conversations.inboxRetryNotBefore,
-  repeatMs: 30_000,
+  ...repeatWithoutPull,
   pullManagedByPage: true,
 });
 useAutoRecovery({
@@ -629,7 +630,7 @@ useAutoRecovery({
   failed: () => conversations.categoryRetryable && !conversations.categoryLoading,
   retry: () => conversations.refreshCategories(() => pageVisible.value),
   retryNotBefore: conversations.categoryRetryNotBefore,
-  repeatMs: 30_000,
+  ...repeatWithoutPull,
   pullManagedByPage: true,
 });
 useAutoRecovery({
@@ -1164,7 +1165,8 @@ onShow(() => {
       refreshHealthyService(),
     ]);
     if (isCurrentIntent(intent) && (notifs.readError || !detailsReady || conversations.error || conversations.inboxDenial
-      || conversations.categoryAvailabilityStatus === "failed" || conversations.advisorError || conversations.managementDenial)) {
+      || conversations.categoryAvailabilityStatus === "failed" || conversations.advisorError
+      || conversations.managementUnavailable || conversations.managementDenial)) {
       throw new Error("MESSAGE_CENTER_READ_UNAVAILABLE");
     }
   }, "pages/me/notifications");
