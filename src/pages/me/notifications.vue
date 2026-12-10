@@ -481,9 +481,9 @@ const { rows: allRows, advisorEntryPending } = useMessageCenterRows();
 const nowClock = useNow();
 
 const centerCopy = computed(() => messageCenterCopy[uiLocale(locale.code)]);
-// Title count is the reading-unread the broom clears, shown only while both sides are known (04 §4.5).
+// Title count sums the reading-unread of the trusted sides, the same sides the broom clears (04 §4.5).
 const navTitle = computed(() => {
-  const n = center.unreadAvailable ? center.totalUnread : 0;
+  const n = (notifs.unreadAvailable ? notifs.unread : 0) + (conversations.unreadAvailable ? center.serviceUnread : 0);
   return n > 0 ? fmt(centerCopy.value.titleUnread, { n: n > 99 ? "99+" : String(n) }) : t.value.notifs.drawerTitle;
 });
 const earningCopy = computed(() => earningCreditCopy[uiLocale(locale.code)]);
