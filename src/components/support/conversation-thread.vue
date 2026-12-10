@@ -343,11 +343,11 @@ const inputHeight = ref(24);
 const composerHost = ref<unknown>(null), composerSpace = ref(86), composerMeasured = ref(false);
 const composerVisible = computed(() => !props.closed && !(props.failedSendLabel && props.canDiscardSend));
 const attachmentFooter = ref<unknown>(null);
-let nativeIos = false;
+let nativeApp = false;
 // #ifdef APP-PLUS
-nativeIos = typeof plus !== 'undefined' && plus.os.name === 'iOS';
+nativeApp = true;
 // #endif
-const dockAttachment = computed(() => nativeIos && !props.closed && !!props.attachmentDraft);
+const dockAttachment = computed(() => nativeApp && !props.closed && !!props.attachmentDraft);
 const footerVisible = computed(() => composerVisible.value || dockAttachment.value);
 const composerLayoutHost = computed(() => dockAttachment.value ? attachmentFooter.value : composerHost.value);
 const inputLimit = computed(() => props.maxInputLength ?? 2000);
@@ -1025,7 +1025,7 @@ function observeComposer() {
   }
 }
 watch(composerLayoutHost, observeComposer, { flush: 'post' });
-if (nativeIos) {
+if (nativeApp) {
   watch(() => dockAttachment.value && threadVisible.value && [
     props.attachmentDraft?.state,
     props.attachmentDraft?.label,
