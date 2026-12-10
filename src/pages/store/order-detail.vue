@@ -283,6 +283,7 @@ import { executeSelectedPurchase } from "@/lib/selected-purchase-payment";
 import { paidOrderReceipt, type PaidOrderReceipt } from "@/api/order-api";
 import { paymentCommandRetryNotBefore, readPaymentCommand } from '@/api/payment-command-api';
 import { beginOrderAction,readOrderAction,markOrderActionPaid,clearOrderAction,type PendingOrderAction } from '@/lib/order-command-fence';
+import { releaseCheckoutOrder } from '@/lib/checkout-order-recovery';
 import { purchaseRecoveryCopy } from '@/lib/purchase-recovery-copy';
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { captureRuntimeRevision, isCurrentRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
@@ -600,6 +601,10 @@ watch(() => [app.accountKey, app.accountBindingEpoch, auth.accountId, id.value, 
 watch(liveOrder, value => {
   if (value && !orderEnvironmentInvalidated.value) orderPresentation.value = value;
 }, { immediate: true, flush: 'sync' });
+// A cancelled, expired or refunded order leaves checkout nothing to bring the buyer back to.
+watch(liveOrder, value => {
+  if (value) releaseCheckoutOrder(orders.currentAccountKey(), value.id, value.status);
+}, { immediate: true });
 // Runtime invalidation still clears the shared store and every command uses liveOrder.
 const order = computed(() => orderEnvironmentInvalidated.value ? undefined : liveOrder.value ?? orderPresentation.value ?? undefined);
 const summaryPaid = computed(() => !!order.value && commerceOrderHasPayment(order.value));

@@ -12,6 +12,8 @@ export function hasKnownCheckoutTradeinStatus(quote: CanonicalTradeinQuote): boo
 }
 type Row = { orders: Record<string, Pointer> };
 const terminal = new Set(["activated", "inventory", "cancelled", "expired", "refunded", "chargeback"]);
+// Nothing was paid or the money came back: there is no order left to recover.
+const released = new Set(["cancelled", "expired", "refunded", "chargeback"]);
 
 /** A current local pointer can select the original B60 query, never prove the order exists. */
 export function readCheckoutOrderPointer(accountKey: string, productNo: string): Pick<Pointer, "orderNo" | "commandKey"> | null {
@@ -95,6 +97,14 @@ export function finishCheckoutTradein(accountKey: string, pointer: CheckoutTrade
 
 type OrderRecoveryResult = "absent" | "handled" | "navigation-failed";
 
+/** Order detail drops the checkout pointer of an order that ended unpaid or refunded. */
+export function releaseCheckoutOrder(accountKey: string, orderNo: string, status: string): void {
+  if (!released.has(status)) return;
+  const pointer = Object.values(readAccountRow<Row>(KEY, accountKey)?.orders ?? {})
+    .find(row => row.orderNo === orderNo && !row.tradeinQuote);
+  if (pointer) retireCheckoutOrder(accountKey, pointer.productNo, pointer);
+}
+
 function retireCheckoutOrder(accountKey: string, productNo: string, pointer: Pointer): boolean {
   const row = readAccountRow<Row>(KEY, accountKey);
   const current = row?.orders?.[productNo];
@@ -138,6 +148,10 @@ export async function recoverCheckoutOrder(accountKey: string, productNo: string
   } catch { /* The canonical order page offers a read-only retry during outages. */ }
   if (!deps.isCurrent()) return "handled";
   if (reachedLastPage && deps.isCurrentAccount() && retireCheckoutOrder(accountKey, productNo, pointer)) return "absent";
+  // An unpaid or refunded original stays behind; a paid one is still shown once
+  // below, so a buyer who left mid-payment does not buy a second device.
+  if (deps.isCurrentAccount() && found?.productNo === productNo && found.quantity === 1 && released.has(found.canonicalStatus)
+      && retireCheckoutOrder(accountKey, productNo, pointer)) return "absent";
   const navigated = await deps.navigate(`/pages/store/order-detail?id=${encodeURIComponent(pointer.orderNo)}`);
   if (!navigated) return "navigation-failed";
   // Successful navigation may already have unloaded checkout. Retire only the
