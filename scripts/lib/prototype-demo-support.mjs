@@ -9,8 +9,11 @@ const supportAccountId=state=>String(state.supportAccountId??demoAccountId);
 // Keep the original account's exported sample shape. Other accounts seed their
 // own conversations, commands and read markers from the same preview settings.
 export function supportStateFor(state,accountId) {
-  if(accountId===supportAccountId(state))return state;
-  const account=(state.supportAccounts??={})[accountId]??={supportAccountId:accountId};
+  const empty=state.dataState==='empty';
+  if(!empty&&accountId===supportAccountId(state))return state;
+  // The empty preview starts with its own inbox and keeps messages sent in that scene.
+  const key=empty?'empty:'+accountId:accountId;
+  const account=(state.supportAccounts??={})[key]??={supportAccountId:accountId};
   const {messageState,dataState,supportAdvisorId}=state;
   return Object.assign(account,{messageState,dataState,supportAdvisorId});
 }
@@ -258,6 +261,10 @@ export function supportDemo(url,locale,state,request) {
   const advisorEntryEnabled=preview.messageCenterState!=='advisor-unavailable';
   if(p===root+'/conversation-categories')return [{type:'advisor',enabled:advisorEntryEnabled},{type:'support',enabled:advisorEntryEnabled},{type:'ai',enabled:false}];
   const scenario=state.messageState||'normal';
+  if(state.supportConversations==null&&state.dataState==='empty') {
+    state.supportConversations=[];
+    state.supportScenario=scenario;
+  }
   if(state.supportConversations==null) {
     // The demo account's advisor conversation opens with the registration welcome.
     const content=welcome;
@@ -431,7 +438,7 @@ export function supportDemo(url,locale,state,request) {
   if(p===root+'/conversation-dismissals')return state.supportDismissals;
   if(p===root+'/tickets/cursor')return {records:[],pageSize:100,total:0};
   if(p===root+'/conversations/cursor') {
-    const records=state.dataState==='empty'||!advisorEntryEnabled?[]:state.supportConversations.map(item=>supportUserView(state,item).conversation)
+    const records=!advisorEntryEnabled?[]:state.supportConversations.map(item=>supportUserView(state,item).conversation)
       .filter(row=>row.userClearedThroughMessageId==null||row.lastPublicMessageId>row.userClearedThroughMessageId);
     return {records,pageSize:100,total:records.length};
   }

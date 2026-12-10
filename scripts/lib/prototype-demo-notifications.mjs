@@ -172,7 +172,7 @@ export function demoNotifications(locale, state, now, device, order, deposit) {
     { id: 904, kind: 'marketing', title: text('设备升级礼', 'Device upgrade offer', 'Ưu đãi nâng cấp'),
       body: text('升级优惠适用于符合活动条件的设备。购买前请查看适用商品、抵扣金额及完整规则。', 'Upgrade offers apply to eligible devices. Review eligible products, discounts and all conditions before purchase.', 'Ưu đãi nâng cấp dành cho thiết bị đủ điều kiện. Xem sản phẩm, mức giảm và đầy đủ điều kiện trước khi mua.'),
       ctaHref: '/pages/store/store', createdAt: at(1, 14) },
-    { id: 905, kind: 'system', priority: protectedUnread ? 'critical' : 'normal', title: text('服务维护已完成', 'Maintenance complete', 'Bảo trì hoàn tất'),
+    { id: 905, kind: 'system', title: text('服务维护已完成', 'Maintenance complete', 'Bảo trì hoàn tất'),
       body: text('本次服务维护已完成，消息与订单查询已恢复。\n如页面仍显示维护前的内容，请返回后重新打开；尚未完成的操作请先查看当前状态再继续。', 'Maintenance is complete. Messages and order lookups are available again.\nIf a page still shows earlier information, reopen it. Check the current status of unfinished actions before continuing.', 'Bảo trì đã hoàn tất. Tin nhắn và tra cứu đơn hàng đã hoạt động lại.\nNếu trang vẫn hiển thị nội dung cũ, hãy mở lại. Kiểm tra trạng thái thao tác chưa hoàn tất trước khi tiếp tục.'),
       ctaHref: '', createdAt: at(0) },
     // A read funds result (deposit credited): the server sends these as critical, and 清空已读 keeps them. Title and body
@@ -208,6 +208,14 @@ export function demoNotifications(locale, state, now, device, order, deposit) {
     };
     rows = [...credits, ...rows.filter(row => row.id === 905), summary];
   }
+  if (protectedUnread) {
+    rows.push({
+      id: 907, kind: 'security', priority: 'critical',
+      title: text('新设备登录提醒', 'New device sign-in', 'Đăng nhập trên thiết bị mới'),
+      body: text('检测到新设备登录。若不是本人操作，请检查登录设备并修改密码。', 'A new device signed in. If this wasn’t you, review your signed-in devices and change your password.', 'Phát hiện đăng nhập trên thiết bị mới. Nếu không phải bạn, hãy kiểm tra các thiết bị đã đăng nhập và đổi mật khẩu.'),
+      ctaHref: '/pages/me/security', createdAt: at(0),
+    });
+  }
   // Both paging modes use the same older notices so the failed cursor can be retried.
   if (state.notificationPageState === 'paginated' || state.notificationPageState === 'error') {
     const latest = at(4);
@@ -225,7 +233,7 @@ export function demoNotifications(locale, state, now, device, order, deposit) {
     ...row, priority: row.priority ?? (row.id === 903 ? 'high' : 'normal'),
     deletable: row.priority !== 'critical' && !protectedNotificationKinds.has(row.kind.toLowerCase()),
     ctaLabel: row.ctaLabel ?? (row.ctaHref ? text('查看详情', 'View details', 'Xem chi tiết') : ''),
-    readAt: row.readAt ?? (state.read || state.readIds?.includes(row.id) || row.id === 904 || (row.id === 905 && !protectedUnread) ? now : null),
+    readAt: row.readAt ?? (state.read || state.readIds?.includes(row.id) || row.id === 904 || row.id === 905 ? now : null),
   })).sort((a, b) => b.id - a.id);
 }
 
