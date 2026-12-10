@@ -3,7 +3,7 @@ import { remoteApiEnabled } from "@/api/runtime";
 import { useT } from "@/i18n/use-t";
 import { localizedIdleClose } from "@/lib/support-idle-message";
 import { isDefaultLinkBody, linkActionLabel } from "@/lib/support-link-body";
-import { useConversations } from "@/store/conversations";
+import { isUnassignedAdvisorConversation, useConversations } from "@/store/conversations";
 import { useNotifications, type Notification } from "@/store/notifications";
 import type { AdvisorAvatar } from "./use-advisor-avatars";
 
@@ -31,7 +31,7 @@ export function useMessageCenterRows() {
     || (conversations.categoryHasSnapshot && !conversations.categoryAvailability.advisor),
   );
   const advisorEntryPending = computed(() => !advisorEntryUnavailable.value
-    && (!assignmentKnown.value || !conversations.categoryHasSnapshot));
+    && (!assignmentKnown.value || !conversations.categoryHasSnapshot || conversations.clearedAdvisorLookupPending));
 
   const supportRows = computed<MessageCenterRow[]>(() => {
     const threads = conversations.humanThreads;
@@ -39,7 +39,7 @@ export function useMessageCenterRows() {
     const advisorId = assignment?.currentAdvisorId;
     const advisor = !assignmentKnown.value ? undefined : threads.find(thread => advisorId
       ? thread.ownerAgentId === String(advisorId)
-      : thread.type === "advisor" && (!thread.ownerAgentId || thread.ownerAgentId === "standby-pool"));
+      : isUnassignedAdvisorConversation(thread));
     const copy = t.value.conversations;
     const counts = conversations.inboxUnreadByConversation;
     const rows = threads.map((thread): MessageCenterRow => {
@@ -86,13 +86,13 @@ export function useMessageCenterRows() {
 
     const advisorEntry = !conversations.inboxDenial && !conversations.categoryDenial
       && !advisorEntryPending.value && !advisorEntryUnavailable.value;
-    const clearedId = conversations.clearedAdvisorConversationId;
-    const clearedAdvisor = clearedId && !conversations.inboxDenial && !conversations.detailDenials[clearedId] ? clearedId : null;
+    const cleared = conversations.clearedAdvisorConversation;
+    const clearedAdvisor = cleared && !conversations.inboxDenial && !conversations.detailDenials[cleared.id] ? cleared : null;
     if (!advisor && (clearedAdvisor || (advisorEntry && (conversations.inboxRead || !remoteApiEnabled)))) {
       rows.unshift({
-        kind: "service", key: clearedAdvisor ? `agent:${advisorId}` : "advisor:start", conversationId: clearedAdvisor,
+        kind: "service", key: clearedAdvisor?.peerKey ?? "advisor:start", conversationId: clearedAdvisor?.id ?? null,
         title: assignment?.currentAdvisorName || copy.typeAdvisor,
-        summary: copy.listEmptyAdvisor, route: clearedAdvisor ? `/pages/support/chat?cid=${encodeURIComponent(clearedAdvisor)}` : "/pages/support/chat?start=advisor", ts: null,
+        summary: copy.listEmptyAdvisor, route: clearedAdvisor ? `/pages/support/chat?cid=${encodeURIComponent(clearedAdvisor.id)}` : "/pages/support/chat?start=advisor", ts: null,
         unread: 0, canMarkRead: false, canDelete: false,
         advisorVisual: true, avatar: advisorId ? { adminId: advisorId, revision: assignment?.currentAdvisorAvatar } : null,
       });

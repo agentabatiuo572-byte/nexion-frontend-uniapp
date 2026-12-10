@@ -170,7 +170,7 @@ export const demoOptions = {
   trialPurchaseWindow:[['follow','按领取单时间'],['grace','可抵扣期']],
   realtimeState:[['online','客服在线'],['offline','客服离线'],['reconnecting','正在恢复连接']],
   messageSendState:[['normal','正常确认'],['delayed','发送延迟（约 2 秒）'],['failed','确认失败（未发送）'],['unknown','结果待确认（自动按原键核对）'],['timeout','确认超时（15 秒转待确认）']],
-  messageState:[['normal','普通会话 · 1条未读'],['receipts','双向回执样例'],['history','三页历史与图文消息'],['timeline','时间分组 · 24小时间隔'],['incoming','追加客服消息（原页刷新）'],['long-count','长未读计数 · 1298'],['author-photo','客服带本人头像'],['recommendations','商品与链接推荐'],['agent-switch','客服已切换提示（有名字/无名字）'],['welcome-unassigned','刚注册 · 未分配客服 · 欢迎语未读'],['welcome-assigned','刚注册 · 已有专属客服 · 欢迎语未读'],['unassigned-link','未分配客服会话（待分配）＋ 无正文链接（打开链接）'],['read','会话全部已读'],['transferred','已转接 · 只读旧会话待核对'],['transferred-restart','已转接 · 无当前会话 · 重新发起']],
+  messageState:[['normal','普通会话 · 1条未读'],['receipts','双向回执样例'],['history','三页历史与图文消息'],['timeline','时间分组 · 24小时间隔'],['incoming','追加客服消息（原页刷新）'],['long-count','长未读计数 · 1298'],['author-photo','客服带本人头像'],['recommendations','商品与链接推荐'],['agent-switch','客服已切换提示（有名字/无名字）'],['welcome-unassigned','刚注册 · 未分配客服 · 欢迎语未读'],['welcome-unassigned-cleared','未分配客服 · 欢迎会话已清空'],['welcome-assigned','刚注册 · 已有专属客服 · 欢迎语未读'],['unassigned-link','未分配客服会话（待分配）＋ 无正文链接（打开链接）'],['read','会话全部已读'],['transferred','已转接 · 只读旧会话待核对'],['transferred-restart','已转接 · 无当前会话 · 重新发起']],
   notificationPageState:[['normal','普通列表'],['paginated','正常分页'],['error','下一页失败'],['head-error','通知首页读取失败']],
   messageReadState:[['normal','正常'],['failed','客服会话已读失败']],
   messageCenterState:[
