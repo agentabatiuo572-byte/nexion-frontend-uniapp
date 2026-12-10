@@ -9,7 +9,7 @@
   <view class="flex items-center active:opacity-90" style="gap: 14px; padding: 4px 0" data-me-action="profile" role="button" tabindex="0" :aria-label="t.me.profile" @click="goProfile" @keydown.enter.prevent="goProfile" @keydown.space.prevent="goProfile">
     <view class="grid place-items-center shrink-0 overflow-hidden" :style="avatarStyle">
       <image v-if="profile.avatarUrl && !avatarFailed" :key="profile.avatarRevision" :src="profile.avatarUrl" mode="aspectFill" style="width: 56px; height: 56px" aria-hidden="true" @error="avatarFailed = true" />
-      <text v-else class="nx-avatar-letter" :style="avatarTextStyle">{{ initial }}</text>
+      <image v-else src="/static/img/brand/uvel-symbol.png" mode="aspectFit" style="width: 64%; height: 64%" aria-hidden="true" />
     </view>
     <view class="flex-1 min-w-0">
       <text class="block truncate" :style="nameStyle">{{ name }}</text>
@@ -46,13 +46,6 @@ const avatarFailed = ref(false);
 watch(() => [profile.avatarUrl, profile.avatarRevision], () => { avatarFailed.value = false; });
 
 const name = computed(() => displayNickname(profile.displayName));
-// Server mode deliberately never turns its internal user:<id> account key
-// into a visible identity. The auth response projects name/phone above; when
-// it is unavailable this remains a neutral empty-state avatar.
-const initial = computed(() => {
-  const source = name.value || (remoteApiEnabled ? profile.phoneE164.replace(/\D/g, "") : app.user.email);
-  return source.trim()[0]?.toUpperCase() || "S";
-});
 const daysJoined = computed(() => Math.max(1, Math.floor((Date.now() - app.user.joinedAt) / ONE_DAY_MS)));
 const joinedLabel = computed(() => fmt(t.value.me.profileJoinedDay, { n: daysJoined.value }));
 
@@ -65,10 +58,6 @@ const avatarStyle: CSSProperties = {
   height: "56px",
   borderRadius: "50%",
   background: "var(--v5-brand)",
-};
-const avatarTextStyle: CSSProperties = {
-  fontSize: "34px",
-  color: "var(--v5-on-brand)",
 };
 const nameStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
