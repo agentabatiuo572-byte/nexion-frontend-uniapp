@@ -43,6 +43,12 @@ const persistPending = (accountKey: string, runId: string, values: Map<string, s
 type CommandScope = { accountKey: string; epoch: number; runId: string; pending: Map<string, string>; inFlight: Map<string, Promise<unknown>> };
 type SnapshotScope = { accountKey: string; epoch: number; runId: string };
 type AccountScope = Pick<SnapshotScope, "accountKey" | "epoch">;
+type ClearedConversation = { id: string; unassignedAdvisor?: boolean };
+
+export function isUnassignedAdvisorConversation(row: Pick<Conversation, "type" | "ownerAgentId">): boolean {
+  return row.type === "advisor" && (!row.ownerAgentId || row.ownerAgentId === "standby-pool");
+}
+
 export type CategoryRefreshOutcome = "applied" | "stale" | "failed";
 export type CategoryAvailabilityStatus = "loading" | "ready" | "failed";
 export type InboxReadResult = {
@@ -68,10 +74,22 @@ export const useConversations = defineStore("conversations", () => {
   const dismissalAvailable = ref(false);
   const deletionAvailable = ref(false), deletingIds = ref<Record<string, boolean>>({});
   const clearedThrough = new Map<string, number>();
-  const clearedConversationByPeer = reactive(new Map<string, string>());
-  const clearedAdvisorConversationId = computed(() => {
-    const id = advisor.value?.currentAdvisorId;
-    return id ? clearedConversationByPeer.get(`agent:${id}`) : undefined;
+  const clearedConversationByPeer = reactive(new Map<string, ClearedConversation>());
+  const unassignedClearPeers = computed(() => [...clearedConversationByPeer]
+    .filter(([peerKey]) => peerKey.startsWith("conversation:") || peerKey === "agent:standby-pool")
+    .sort(([a], [b]) => (clearedThrough.get(b) ?? 0) - (clearedThrough.get(a) ?? 0)));
+  const clearedAdvisorLookupPending = computed(() => loading.value && advisor.value?.assignmentState === "UNBOUND"
+    && unassignedClearPeers.value.some(([, cleared]) => cleared.unassignedAdvisor === undefined));
+  const clearedAdvisorConversation = computed(() => {
+    const advisorId = advisor.value?.currentAdvisorId;
+    if (advisorId) {
+      const peerKey = `agent:${advisorId}`;
+      const cleared = clearedConversationByPeer.get(peerKey);
+      return cleared && { peerKey, id: cleared.id };
+    }
+    if (advisor.value?.assignmentState !== "UNBOUND") return;
+    const candidate = unassignedClearPeers.value.find(([, cleared]) => cleared.unassignedAdvisor);
+    if (candidate) return { peerKey: candidate[0], id: candidate[1].id };
   });
   const humanThreads = computed(() => inboxDenial.value ? [] : groupConversationThreads(conversations.value.filter(hasUnclearedHistory))
     .filter(thread => thread.conversationIds.some(id => visibleInInbox(get(id)!))));
@@ -142,7 +160,13 @@ export const useConversations = defineStore("conversations", () => {
     if (previous >= result.throughMessageId) return;
     clearedThrough.set(result.peerKey, result.throughMessageId);
     const representative = preferredId ?? result.conversationNos[0];
-    if (representative) clearedConversationByPeer.set(result.peerKey, representative);
+    if (representative) {
+      const row = get(representative);
+      clearedConversationByPeer.set(result.peerKey, {
+        id: representative,
+        unassignedAdvisor: row ? conversationPeerKey(row) === result.peerKey && isUnassignedAdvisorConversation(row) : undefined,
+      });
+    }
     const members = new Set([...result.conversationNos,
       ...conversations.value.filter(row => conversationPeerKey(row) === result.peerKey).map(row => row.id)]);
     for (const member of members) {
@@ -909,11 +933,14 @@ export const useConversations = defineStore("conversations", () => {
 
   function replace(conversation: Conversation, openedClearedAdvisor = false) {
     if (detailDenials.value[conversation.id]) return;
+    const peerKey = conversationPeerKey(conversation);
     if (conversation.userClearedThroughMessageId !== undefined) applyUserClear({ scope: 'USER_VIEW', userScopeCleared: true,
-      peerKey: conversationPeerKey(conversation), throughMessageId: conversation.userClearedThroughMessageId, conversationNos: [conversation.id] });
+      peerKey, throughMessageId: conversation.userClearedThroughMessageId, conversationNos: [conversation.id] });
+    const cleared = clearedConversationByPeer.get(peerKey);
+    if (cleared?.id === conversation.id) cleared.unassignedAdvisor = isUnassignedAdvisorConversation(conversation);
     const visible = userVisibleSnapshot(conversation);
     if (visible) conversation = visible;
-    else if (openedClearedAdvisor && conversation.id === clearedAdvisorConversationId.value) {
+    else if (openedClearedAdvisor && conversation.id === clearedAdvisorConversation.value?.id) {
       conversation = { ...conversation, unread: 0, lastMessage: "", lastMessageKind: null, lastTs: 0,
         lastPublicMessageId: 0, messages: [], historyTruncated: false, historyNextCursor: null };
     } else return;
@@ -981,6 +1008,29 @@ export const useConversations = defineStore("conversations", () => {
     unreadAvailable.value = !humanWritesBlocked;
   }
 
+  async function readClearedUnassignedAdvisor(active: () => boolean): Promise<void> {
+    // A cold inbox omits cleared threads, and management markers carry no conversation type.
+    const peers = unassignedClearPeers.value;
+    if (!peers.some(([, cleared]) => cleared.unassignedAdvisor === undefined)) return;
+    if (advisor.value === null) await refreshAdvisor();
+    for (const [peerKey, cleared] of peers) {
+      if (!active() || advisor.value?.assignmentState !== "UNBOUND" || cleared.unassignedAdvisor === true) return;
+      if (cleared.unassignedAdvisor === false) continue;
+      try {
+        const row = await open(cleared.id, active, undefined, { markRead: false });
+        if (!active()) return;
+        cleared.unassignedAdvisor = conversationPeerKey(row) === peerKey && isUnassignedAdvisorConversation(row);
+      } catch {
+        if (!active()) return;
+        if (detailFailed.value[cleared.id]) {
+          inboxRetryable.value = true;
+          inboxRetryAt = Math.max(inboxRetryAt, detailRetryNotBefore(cleared.id));
+        }
+      }
+      if (cleared.unassignedAdvisor) return;
+    }
+  }
+
   function rejectInboxRead(cause: unknown) {
     if (isReadAuthorizationDenial(cause)) {
       inboxDenial.value = geoPolicyErrorKind(cause) ?? "unknown";
@@ -1025,7 +1075,10 @@ export const useConversations = defineStore("conversations", () => {
         const latest = () => snapshotIsCurrent(scope) && requestGeneration === listRequestGeneration;
         const canApply = () => latest() && current();
         const inbox = await readInbox(() => latest() && authority === inboxReadAuthority(), recoverDenied);
-        if (inbox && canApply()) applyInbox(inbox);
+        if (inbox && canApply()) {
+          applyInbox(inbox);
+          await readClearedUnassignedAdvisor(canApply);
+        }
       } catch (cause) {
         if (epoch === accountEpoch && requestGeneration === listRequestGeneration && current()) {
           rejectInboxRead(cause);
@@ -1468,5 +1521,5 @@ export const useConversations = defineStore("conversations", () => {
     }).catch(() => undefined);
   }
 
-  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,advisorRetryable,advisorRetryNotBefore,readReady,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,resetRealtimeBackoff,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, categoryHasSnapshot, categoryDenial, categoryRetryable, categoryRetryNotBefore, totalUnread, unreadAvailable, inboxUnreadByConversation, clearedAdvisorConversationId, inboxRead, inboxDenial, inboxRetryable, inboxRetryNotBefore, unreadByType, markConversationRead, markInboxRead, managementUnavailable, managementDenial, detailDenials, detailFailed, detailRetryNotBefore, loading, mutating, error, refresh, recheckDeniedInboxDetails, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
+  return { conversations, humanThreads, getThread, openThread, loadEarlierThread, deleteConversation, deletionAvailable, deletingIds, dismissConversation, dismissingIds, dismissalAvailable, typingIds, onlineIds,realtimeReady,realtimeFallback,scopeInvalidated,peerChangedReadbacks,advisor,advisorLoading,advisorError,advisorRetryable,advisorRetryNotBefore,readReady,humanComposers,clearedComposerThrough,composer,saveComposer,settleHumanComposer,resumeRetainedSend,recordHumanDispatch,clearComposer,continueRejectedReply,suspendForReauthentication,discardHumanOutbox,pendingHumanSendKey,hasIndexedHumanSend,checkHumanReply,hasPendingHumanCreate,refreshAdvisor,startRealtime,stopRealtime,resetRealtimeBackoff,watchRealtime,setTyping, categoryAvailability, categoryAvailabilityStatus, categoryLoading, categoryHasSnapshot, categoryDenial, categoryRetryable, categoryRetryNotBefore, totalUnread, unreadAvailable, inboxUnreadByConversation, clearedAdvisorConversation, clearedAdvisorLookupPending, inboxRead, inboxDenial, inboxRetryable, inboxRetryNotBefore, unreadByType, markConversationRead, markInboxRead, managementUnavailable, managementDenial, detailDenials, detailFailed, detailRetryNotBefore, loading, mutating, error, refresh, recheckDeniedInboxDetails, refreshCategories, categoryEnabled, categoryReadable, byType, get, open, loadEarlier, startConversation, startSupportSession, sendUser, reset, bindAccount };
 });

@@ -19,10 +19,11 @@ export function supportStateFor(state,accountId) {
 }
 const peerKey=detail=>detail.conversation.ownerAgentId?'agent:'+detail.conversation.ownerAgentId:'conversation:'+detail.conversation.conversationNo;
 const clearMarker=(state,detail)=>state.supportUserClearMarkers?.find(row=>row.accountId===supportAccountId(state)&&row.peerKey===peerKey(detail));
+const unassignedWelcomeScene=scene=>scene==='welcome-unassigned'||scene==='welcome-unassigned-cleared';
 
 function reminderWriteState(state,detail,advisor=strongReminderAdvisor(state)) {
   const ownerId=detail.conversation.ownerAgentId;
-  if(!advisor||!ownerId||state.messageState==='welcome-unassigned')return detail.writeState;
+  if(!advisor||!ownerId||unassignedWelcomeScene(state.messageState))return detail.writeState;
   const currentId=String(advisor.id);
   const canReply=ownerId===currentId&&detail.writeState?.canReply!==false;
   const current=state.supportConversations.find(row=>row.conversation.ownerAgentId===currentId&&row.writeState?.canReply!==false);
@@ -35,7 +36,7 @@ export function supportUserView(state,detail) {
   const advisor=strongReminderAdvisor(state),ownerId=detail.conversation.ownerAgentId;
   const writeState=reminderWriteState(state,detail,advisor);
   if(writeState)result.writeState=writeState;
-  if(advisor&&ownerId&&state.messageState!=='welcome-unassigned'){
+  if(advisor&&ownerId&&!unassignedWelcomeScene(state.messageState)){
     if(ownerId===String(advisor.id))result.conversation.ownerAgentName=advisor.name;
     else if(ownerId===String(reminderAuthor.id))result.conversation.ownerAgentName=reminderAuthor.name;
   }
@@ -247,20 +248,22 @@ export function supportDemo(url,locale,state,request) {
     return preview.supportConversationSequence;
   };
   const method=request.method(),input=method==='GET'?{}:request.postDataJSON(),now=new Date().toISOString();
+  const scenario=state.messageState||'normal';
+  const unassignedWelcome=unassignedWelcomeScene(scenario);
   const advisor=strongReminderAdvisor(state);
   const currentAdvisorId=advisor?.id??state.supportAdvisorId??1;
   const text=(zh,en,vi)=>locale==='zh'?zh:locale==='vi'?vi:en;
   // B16 registration welcome: one copy per language, the same for every new account.
   const welcome=text('你好，欢迎加入 UVEL！设备、收益或充值提现有任何问题，直接在这里给我们留言，我们会尽快回复你。','Hi, welcome to UVEL! If you have any questions about your devices, earnings, deposits or withdrawals, just message us here and we\'ll get back to you soon.','Xin chào, chào mừng bạn đến với UVEL! Nếu bạn có câu hỏi về thiết bị, thu nhập, nạp hoặc rút tiền, hãy nhắn cho chúng tôi tại đây, chúng tôi sẽ phản hồi sớm nhất.');
-  if(p===root+'/advisor'&&state.messageState==='welcome-unassigned')return {assignmentId:null,currentAdvisorId:null,currentAdvisorName:null,assignmentState:'UNBOUND',availability:'UNBOUND'};
+  if(p===root+'/advisor'&&unassignedWelcome)return {assignmentId:null,currentAdvisorId:null,currentAdvisorName:null,assignmentState:'UNBOUND',availability:'UNBOUND'};
   if(p===root+'/advisor')return {assignmentId:1,currentAdvisorId,
     currentAdvisorName:advisor?.name??'Demo advisor',assignmentState:'ASSIGNED',availability:'BUSY'};
-  if(p===root+'/conversation-management')return {clearUserHistory:true,
-    clearedPeers:(state.supportUserClearMarkers||[]).filter(row=>row.accountId===supportAccountId(state)).map(({accountId,...marker})=>structuredClone(marker))};
+  const management=()=>({clearUserHistory:true,
+    clearedPeers:(state.supportUserClearMarkers||[]).filter(row=>row.accountId===supportAccountId(state)).map(({accountId,...marker})=>structuredClone(marker))});
+  if(p===root+'/conversation-management'&&scenario!=='welcome-unassigned-cleared')return management();
   if(p===root+'/attachments/policy')return {available:false,allowedMimeTypes:[],maxBytes:null,maxPixels:null,ttlSeconds:null,unavailableReason:text('演示暂不上传附件','Attachments are unavailable in this demo','Bản mẫu chưa hỗ trợ tệp đính kèm')};
   const advisorEntryEnabled=preview.messageCenterState!=='advisor-unavailable';
   if(p===root+'/conversation-categories')return [{type:'advisor',enabled:advisorEntryEnabled},{type:'support',enabled:advisorEntryEnabled},{type:'ai',enabled:false}];
-  const scenario=state.messageState||'normal';
   if(state.supportConversations==null&&state.dataState==='empty') {
     state.supportConversations=[];
     state.supportScenario=scenario;
@@ -302,7 +305,7 @@ export function supportDemo(url,locale,state,request) {
     if(scenario==='transferred-restart')detail.writeState={canReply:false,writableConversationNo:null};
     else delete detail.writeState;
     // Leaving the unassigned welcome returns the conversation to the demo advisor.
-    if(scenario!=='welcome-unassigned'&&!detail.conversation.ownerAgentId)Object.assign(detail.conversation,{ownerAgentId:'1',ownerAgentName:'Demo support'});
+    if(!unassignedWelcome&&!detail.conversation.ownerAgentId)Object.assign(detail.conversation,{ownerAgentId:'1',ownerAgentName:'Demo support'});
     state.supportHistory=['history','timeline'].includes(scenario)||scenario==='incoming'&&state.supportHistory;
     if(['history','timeline'].includes(scenario)) {
       detail.messages=Array.from({length:24},(_,index)=>({id:nextMessageId(),senderType:index%2?'user':'agent',content:text('第'+(index+1)+'条历史消息。这里保留设备查询与服务沟通的完整内容，方便检查长正文换行。','History message '+(index+1)+'. The full device and service discussion remains available for checking long text wrapping.','Tin nhắn lịch sử '+(index+1)+'. Nội dung đầy đủ về thiết bị và hỗ trợ được giữ lại để kiểm tra văn bản dài.'),createdAt:new Date(Date.now()-(25-index)*60000).toISOString(),receiptStatus:index%2?'read':'sent'}));
@@ -388,16 +391,21 @@ export function supportDemo(url,locale,state,request) {
       });
       const last=detail.messages.at(-1);
       Object.assign(detail.conversation,{unreadCount:1,lastMessage:last.content,lastMessageAt:last.createdAt,lastPublicMessageId:last.id});
-    } else if(scenario==='welcome-unassigned'||scenario==='welcome-assigned') {
+    } else if(unassignedWelcome||scenario==='welcome-assigned') {
       // Just registered: the welcome is the account's only message, in a fresh
       // conversation so no earlier history merges in. Unassigned accounts get it
       // with no author (the server projects the owner as 待分配).
       const advisor='Demo advisor',assigned=scenario==='welcome-assigned';
       const id=nextConversationId();
       const message={id:nextMessageId(),senderType:'agent',kind:'TEXT',content:welcome,createdAt:now,...(assigned?{senderId:1,authorConfidence:'VERIFIED',senderName:advisor}:{})};
-      state.supportConversations=[{conversation:{id,conversationNo:'DEMO-SUPPORT-'+id,conversationType:'advisor',status:'OPEN',version:1,
+      const conversationNo='DEMO-SUPPORT-'+id;
+      state.supportConversations=[{conversation:{id,conversationNo,conversationType:'advisor',status:'OPEN',version:1,
         ownerAgentId:assigned?'1':null,ownerAgentName:assigned?advisor:'待分配',unreadCount:1,lastMessage:welcome,lastMessageAt:now,lastPublicMessageId:message.id},
         messages:[message],historyTruncated:false,nextCursor:null}];
+      if(scenario==='welcome-unassigned-cleared') {
+        (state.supportUserClearMarkers??=[]).push({accountId:supportAccountId(state),scope:'USER_VIEW',userScopeCleared:true,
+          peerKey:'conversation:'+conversationNo,throughMessageId:message.id,conversationNos:[conversationNo]});
+      }
     } else if(scenario==='unassigned-link') {
       // BUG-864: the server's Chinese defaults. An ongoing support conversation with no agent
       // carries the owner name 待分配; a LINK sent without text carries the body 打开链接.
@@ -418,6 +426,7 @@ export function supportDemo(url,locale,state,request) {
     detail.conversation.version++;
     state.supportScenario=scenario;
   }
+  if(p===root+'/conversation-management')return management();
   state.supportDismissals??=[];
   seedStrongReminderScene(state,nextMessageId,()=>{
     const authorId=String(reminderAuthor.id);
@@ -446,7 +455,7 @@ export function supportDemo(url,locale,state,request) {
     const fingerprint=commandFingerprint('create',undefined,input);
     const existing=replayCommand(state,input.clientMessageId,fingerprint,senderAccountId);if(existing)return supportUserView(state,existing);
     // Without an advisor (unassigned welcome) the message continues the waiting, ownerless conversation.
-    const ownerAgentId=scenario==='welcome-unassigned'?null:String(currentAdvisorId),messageId=nextMessageId();
+    const ownerAgentId=unassignedWelcome?null:String(currentAdvisorId),messageId=nextMessageId();
     let detail=state.supportConversations.filter(row=>row.conversation.ownerAgentId===ownerAgentId)
       .sort((a,b)=>b.conversation.id-a.conversation.id)[0];
     const message={id:messageId,clientMessageId:input.clientMessageId,senderType:'user',content:input.openingText,createdAt:now,receiptStatus:'sent'};
