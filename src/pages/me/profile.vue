@@ -2,13 +2,11 @@
   Profile — ported from Nexion-prototype/app/(main)/me/profile/page.tsx.
   Display name is picked from curated pool candidates via NicknameSheet
   (free-text input + bio + region/timezone all removed 2026-07-15, content
-  governance — the page has zero manual input); avatar reroll, tier
+  governance — the page has zero manual input); avatar upload,
   tier guidance, wallet-binding link, save bar (disabled until dirty).
 
   Wrapped in <AppChassis active="me">; SubPageHeader (back chevron) scrolls
-  with content. The source MechAvatar is replaced with the initial-letter
-  avatar used elsewhere in this me domain (profile-row.vue) — uni has no SVG
-  avatar generator and the letter avatar is the established convention here.
+  with content.
   The first-day quest (markComplete) is omitted — no quest store is ported
   in this batch.
 -->
@@ -23,7 +21,7 @@
           <view class="relative">
             <view class="grid place-items-center overflow-hidden" :style="avatarStyle">
               <image v-if="avatarUrl" :src="avatarUrl" mode="aspectFill" style="width: 64px; height: 64px" />
-              <text v-else class="nx-avatar-letter" :style="avatarTextStyle">{{ initial }}</text>
+              <image v-else src="/static/img/brand/uvel-symbol.png" mode="aspectFit" style="width: 64%; height: 64%" aria-hidden="true" />
             </view>
             <!-- The shared round S button in brand glass (03 §3.1 卡片内次操作; 保存 stays the screen's one primary): a 32px badge on the
                  avatar's corner inside a 44px target (01 §1.3). It is disabled
@@ -323,9 +321,6 @@ const displayName = computed(() => displayNickname(profile.displayName));
 // A remote session's user-id key is internal routing state, never profile copy.
 // Until the backend supplies a phone projection, show an honest blank field.
 const email = computed(() => remoteApiEnabled ? profile.phoneE164 : (auth.email || app.user.email));
-const initial = computed(
-  () => (displayName.value || email.value || "S").trim()[0]?.toUpperCase() || "S",
-);
 // 提现地址(payout-address 单源;展示第一个已设网络的当前地址,掩码中段)
 const paired = computed(() => payout.hasAnyAddress);
 // 展示与跳转必须同源同网络:入口显示的是哪个网络的地址,点进去就落哪个网络 ——
@@ -720,10 +715,6 @@ const avatarStyle: CSSProperties = {
   height: "64px",
   borderRadius: "50%",
   background: "var(--v5-brand)",
-};
-const avatarTextStyle: CSSProperties = {
-  fontSize: "38px",
-  color: "var(--v5-on-brand)",
 };
 const nameStyle: CSSProperties = {
   fontFamily: "var(--font-v5)",
