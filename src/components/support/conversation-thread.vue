@@ -16,7 +16,7 @@
          of a freshly-laid-out bubble). Programmatic positioning is immediate:
          a UniApp content transition can otherwise commit an obsolete target later. -->
     <scroll-view ref="listHost" scroll-y class="nx-conv-list" :scroll-top="scrollTop" :scroll-into-view="scrollAnchor" :scroll-with-animation="false" :show-scrollbar="false" @scroll="onThreadScroll">
-      <view class="nx-conv-content" :style="{ paddingTop: (topInset || 0) + 'px', paddingBottom: closed ? (closedSpace ? closedSpace + 16 + 'px' : 'calc(var(--nx-tray-bottom) + 148px)') : composerVisible ? (composerMeasured ? composerSpace + 'px' : 'calc(' + composerSpace + 'px + env(safe-area-inset-bottom))') : undefined }">
+      <view class="nx-conv-content" :style="{ paddingTop: (topInset || 0) + 'px', paddingBottom: closed ? (closedSpace ? closedSpace + 16 + 'px' : 'calc(var(--nx-tray-bottom) + 148px)') : footerVisible ? (composerMeasured ? composerSpace + 'px' : 'calc(' + composerSpace + 'px + env(safe-area-inset-bottom))') : undefined }">
       <view v-if="$slots['history-prefix']" class="nx-conv-history-prefix" :class="{ 'nx-conv-history-prefix--measured': historyPrefixMeasured }" :style="{ height: historyPrefixMeasured ? historyPrefixHeight + 'px' : undefined }">
         <view ref="historyPrefixHost" class="nx-conv-history-content"><slot name="history-prefix" /></view>
       </view>
@@ -121,9 +121,12 @@
       </view>
     </view>
 
+    <!-- #ifdef APP-PLUS -->
+    <view ref="attachmentFooter" class="nx-conv-footer" :class="{ 'nx-conv-footer--attachment': dockAttachment }">
+    <!-- #endif -->
     <view v-if="!closed && attachmentDraft" class="nx-conv-attachment" role="status" aria-live="polite">
       <view v-if="attachmentPreviewSrc" class="nx-conv-image-open" role="button" tabindex="0" :aria-label="imageLabels?.view" @click="openPreview(attachmentPreviewSrc)" @keydown.enter.prevent="openPreview(attachmentPreviewSrc)" @keydown.space.prevent="openPreview(attachmentPreviewSrc)"><image class="nx-conv-image" :src="attachmentPreviewSrc" mode="aspectFill" /></view>
-      <text>{{ attachmentDraft.label }}</text>
+      <text class="nx-conv-attachment-status">{{ attachmentDraft.label }}</text>
       <view class="nx-conv-attachment-actions">
         <view v-if="attachmentDraft.state === 'failed' && !attachmentDraft.replaceOnly" role="button" tabindex="0" class="nx-conv-attachment-action family-control" @click="emit('retry-upload')" @keydown.enter.prevent="emit('retry-upload')" @keydown.space.prevent="emit('retry-upload')"><LiquidGlass rendering="frosted" :radius="22" /><text>{{ imageLabels?.retryUpload }}</text></view>
         <view v-if="attachmentDraft.state !== 'uploading'" role="button" tabindex="0" class="nx-conv-attachment-action family-control" @click="emit('replace-attachment')" @keydown.enter.prevent="emit('replace-attachment')" @keydown.space.prevent="emit('replace-attachment')"><LiquidGlass rendering="frosted" :radius="22" /><text>{{ imageLabels?.replace }}</text></view>
@@ -171,6 +174,9 @@
       </view>
     </view>
     </view>
+    <!-- #ifdef APP-PLUS -->
+    </view>
+    <!-- #endif -->
     <view v-if="previewImage" class="nx-conv-image-overlay" role="dialog" aria-modal="true" :aria-label="imageLabels?.view">
       <view role="button" tabindex="0" class="nx-conv-image-close family-control" @click="closePreview" @keydown.enter.prevent="closePreview" @keydown.space.prevent="closePreview"><LiquidGlass rendering="frosted" :radius="22" /><text>{{ imageLabels?.close }}</text></view>
       <image :src="previewImage" class="nx-conv-image-full" mode="aspectFit" />
@@ -336,6 +342,14 @@ const draft = ref(props.initialDraft ?? "");
 const inputHeight = ref(24);
 const composerHost = ref<unknown>(null), composerSpace = ref(86), composerMeasured = ref(false);
 const composerVisible = computed(() => !props.closed && !(props.failedSendLabel && props.canDiscardSend));
+const attachmentFooter = ref<unknown>(null);
+let nativeIos = false;
+// #ifdef APP-PLUS
+nativeIos = typeof plus !== 'undefined' && plus.os.name === 'iOS';
+// #endif
+const dockAttachment = computed(() => nativeIos && !props.closed && !!props.attachmentDraft);
+const footerVisible = computed(() => composerVisible.value || dockAttachment.value);
+const composerLayoutHost = computed(() => dockAttachment.value ? attachmentFooter.value : composerHost.value);
 const inputLimit = computed(() => props.maxInputLength ?? 2000);
 const inputLength = computed(() => draft.value.trim().length);
 const showInputLength = computed(() => inputLength.value >= inputLimit.value * .9);
@@ -973,23 +987,27 @@ function invalidateComposerMeasure() { composerMeasureEpoch++; }
 onHide(invalidateComposerMeasure);
 onScopeDispose(invalidateComposerMeasure);
 watch(historyOwner, invalidateComposerMeasure, { flush: 'sync' });
+function composerElement() {
+  const host = composerLayoutHost.value as { $el?: HTMLElement } | null;
+  return host?.$el ?? host as HTMLElement | null;
+}
 function measureComposer(follow = followingTail) {
   const owner = historyOwner(), epoch = ++composerMeasureEpoch;
   void nextTick(() => {
-    if (epoch !== composerMeasureEpoch || !threadVisible.value || !composerVisible.value) return;
+    if (epoch !== composerMeasureEpoch || !threadVisible.value || !footerVisible.value) return;
     const apply = (height: number | undefined) => {
-      if (epoch !== composerMeasureEpoch || !threadVisible.value || !composerVisible.value || owner !== historyOwner() || !height || !Number.isFinite(height)) return;
+      if (epoch !== composerMeasureEpoch || !threadVisible.value || !footerVisible.value || owner !== historyOwner() || !height || !Number.isFinite(height)) return;
       composerSpace.value = height;
       composerMeasured.value = true;
       if (follow && followingTail && !preparedHistory && !pendingPosition) scrollToEnd();
       else scheduleBubblePositions();
     };
-    const node = (composerHost.value as { $el?: HTMLElement } | null)?.$el ?? composerHost.value as HTMLElement | null;
+    const node = composerElement();
     if (node?.getBoundingClientRect) { apply(node.getBoundingClientRect().height); return; }
     if (typeof uni === 'undefined' || !uni.createSelectorQuery) return;
     try {
       const query = uni.createSelectorQuery().in(threadInstance);
-      query.select('.nx-conv-composer').boundingClientRect();
+      query.select(dockAttachment.value ? '.nx-conv-footer--attachment' : '.nx-conv-composer').boundingClientRect();
       query.exec(rows => apply((rows[0] as UniApp.NodeInfo)?.height));
     } catch { /* The conservative initial spacing stays available without a bridge. */ }
   });
@@ -1000,13 +1018,24 @@ function observeComposer() {
   composerResizeObserver = undefined;
   invalidateComposerMeasure();
   measureComposer();
-  const node = (composerHost.value as { $el?: HTMLElement } | null)?.$el ?? composerHost.value as HTMLElement | null;
+  const node = composerElement();
   if (typeof ResizeObserver !== 'undefined' && node?.getBoundingClientRect) {
     composerResizeObserver = new ResizeObserver(() => measureComposer());
     composerResizeObserver.observe(node);
   }
 }
-watch(composerHost, observeComposer, { flush: 'post' });
+watch(composerLayoutHost, observeComposer, { flush: 'post' });
+if (nativeIos) {
+  watch(() => dockAttachment.value && threadVisible.value && [
+    props.attachmentDraft?.state,
+    props.attachmentDraft?.label,
+    props.attachmentDraft?.replaceOnly,
+    !!props.attachmentPreviewSrc,
+    composerVisible.value,
+  ], visibleDraft => {
+    if (visibleDraft) measureComposer();
+  }, { flush: 'post' });
+}
 onMounted(observeComposer);
 onScopeDispose(() => composerResizeObserver?.disconnect());
 // The read-only tray floats over the thread like the composer; the thread keeps its height clear plus 16 (04 §4.0).
@@ -1082,7 +1111,7 @@ function measureBubblePositions() {
     const next: Record<string, number> = {};
     messages.forEach((message, index) => {
       const rect = rects[index];
-      if (message.side === 'right' && rect?.top !== undefined && rect.height !== undefined) next[message.id] = bubbleViewportPosition(rect.top, rect.height, viewport.top! + (props.topInset || 0), Math.max(1, viewport.height! - (props.topInset || 0) - (composerVisible.value ? composerSpace.value : 0)));
+      if (message.side === 'right' && rect?.top !== undefined && rect.height !== undefined) next[message.id] = bubbleViewportPosition(rect.top, rect.height, viewport.top! + (props.topInset || 0), Math.max(1, viewport.height! - (props.topInset || 0) - (footerVisible.value ? composerSpace.value : 0)));
     });
     if (JSON.stringify(next) !== JSON.stringify(bubblePositions.value)) bubblePositions.value = next;
     composerLight.value = composerReflection(composerVisible.value ? field : undefined,
@@ -1444,6 +1473,32 @@ function onKeyboardActivate(event: KeyboardEvent, action: () => void) {
   background: transparent;
 }
 .nx-conv-composer > * { pointer-events: auto; }
+.nx-conv-footer { display: contents; }
+.nx-conv-footer--attachment {
+  display: block;
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.nx-conv-footer--attachment > .nx-conv-composer { position: relative; }
+.nx-conv-footer--attachment > .nx-conv-attachment,
+.nx-conv-footer--attachment > .nx-conv-recovery-actions { pointer-events: auto; }
+.nx-conv-footer--attachment > .nx-conv-attachment {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0 12px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--v5-border);
+  border-radius: 16px;
+  background: var(--v5-surface);
+}
+.nx-conv-footer--attachment .nx-conv-attachment > .nx-conv-image-open { grid-row: 1 / span 2; }
+.nx-conv-footer--attachment .nx-conv-attachment .nx-conv-image { width: 48px; height: 48px; }
+.nx-conv-footer--attachment .nx-conv-attachment-status,
+.nx-conv-footer--attachment .nx-conv-attachment > .nx-conv-attachment-actions { grid-column: 2; margin-top: 0; }
 .nx-conv-policy-retry { min-height:44px; display:flex; align-items:center; justify-content:center; padding:0 16px; color:var(--v5-ink-3); font:600 13px/20px var(--font-v5); }
 .nx-conv-input-row {
   display: flex;
