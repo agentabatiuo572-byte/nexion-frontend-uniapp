@@ -1,6 +1,9 @@
 import { computed } from "vue";
 import { remoteApiEnabled } from "@/api/runtime";
 import { useT } from "@/i18n/use-t";
+import { uiLocale } from "@/i18n";
+import { messageCenterCopy } from "@/i18n/message-center";
+import { useLocaleStore } from "@/store/locale";
 import { localizedIdleClose } from "@/lib/support-idle-message";
 import { isDefaultLinkBody, linkActionLabel } from "@/lib/support-link-body";
 import { isUnassignedAdvisorConversation, useConversations } from "@/store/conversations";
@@ -25,6 +28,7 @@ export function useMessageCenterRows() {
   const conversations = useConversations();
   const notifications = useNotifications();
   const t = useT();
+  const locale = useLocaleStore();
   const assignmentKnown = computed(() => !remoteApiEnabled || conversations.advisor !== null);
   const advisorEntryUnavailable = computed(() =>
     conversations.advisor?.assignmentState === "ADVISOR_DISABLED"
@@ -92,7 +96,7 @@ export function useMessageCenterRows() {
       rows.unshift({
         kind: "service", key: clearedAdvisor?.peerKey ?? "advisor:start", conversationId: clearedAdvisor?.id ?? null,
         title: assignment?.currentAdvisorName || copy.typeAdvisor,
-        summary: copy.listEmptyAdvisor, route: clearedAdvisor ? `/pages/support/chat?cid=${encodeURIComponent(clearedAdvisor.id)}` : "/pages/support/chat?start=advisor", ts: null,
+        summary: clearedAdvisor ? messageCenterCopy[uiLocale(locale.code)].clearedAdvisorSummary : copy.listEmptyAdvisor, route: clearedAdvisor ? `/pages/support/chat?cid=${encodeURIComponent(clearedAdvisor.id)}` : "/pages/support/chat?start=advisor", ts: null,
         unread: 0, canMarkRead: false, canDelete: false,
         advisorVisual: true, avatar: advisorId ? { adminId: advisorId, revision: assignment?.currentAdvisorAvatar } : null,
       });
