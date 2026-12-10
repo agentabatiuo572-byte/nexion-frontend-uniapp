@@ -201,6 +201,8 @@ const nicknameSheetOpen = ref(false);
 const avatarUrl = ref("");
 const avatarRevision = ref("");
 const avatarUploading = ref(false);
+type AndroidAvatarPicker = { resume?: () => void; profileRead?: Promise<boolean> };
+let androidAvatarPicker: AndroidAvatarPicker | null = null;
 const setupProfileQuestPending = ref(false);
 // Server-owned change interval from the profile read; null until the first read.
 const changeIntervalDays = ref<number | null>(null);
@@ -236,15 +238,22 @@ function clearProfileAccountState() {
   ui.clearConfirmsBy(confirmOwner);
 }
 
-function refreshProfileForCurrentAccount() {
+function cancelAndroidAvatarPicker() {
+  const picker = androidAvatarPicker;
+  androidAvatarPicker = null;
+  picker?.resume?.();
+}
+
+function refreshProfileForCurrentAccount(refreshAfterAvatarPicker = false) {
   if (!profilePageVisible || !remoteApiEnabled) return;
   // A restored UI shell can mount before its server session is ready.
   // The account-binding watcher refreshes after successful session restore.
   if (!sessionVault.read()?.accessToken) return;
   void refreshPayoutForCurrentAccount();
   if (!profile.candidatesRetryable) void profile.refreshNicknameCandidates(true);
-  void loadRemoteProfile(true);
+  const profileRead = loadRemoteProfile(!refreshAfterAvatarPicker);
   void refreshVRankForCurrentAccount();
+  return profileRead;
 }
 
 const rankReadPending = ref(false);
@@ -292,7 +301,11 @@ onShow(() => {
     const results = await Promise.all([loadRemoteProfile(false, true), profile.refreshNicknameCandidates(true)]);
     if (results.includes(false)) throw new Error("PROFILE_READ_UNAVAILABLE");
   });
-  refreshProfileForCurrentAccount();
+  const profileRead = refreshProfileForCurrentAccount(!!androidAvatarPicker);
+  if (androidAvatarPicker) {
+    androidAvatarPicker.profileRead = profileRead;
+    androidAvatarPicker.resume?.();
+  }
 });
 watch(foregroundReadAllowed, allowed => {
   if (allowed && profilePageVisible && (profile.profileDenied || profile.candidatesDenied)) refreshProfileForCurrentAccount();
@@ -310,9 +323,11 @@ onUnmounted(() => {
   unsubscribeProfileRankRuntime();
   releaseProfileRefresh();
   profilePageVisible = false;
+  cancelAndroidAvatarPicker();
   clearProfileAccountState();
 });
 watch([() => String(app.accountKey), () => app.accountBindingEpoch], () => {
+  cancelAndroidAvatarPicker();
   clearProfileAccountState();
   refreshProfileForCurrentAccount();
 });
@@ -603,8 +618,8 @@ useAutoRecovery({
 });
 
 async function handleRegen() {
-  if (avatarUploading.value) return;
-  const pageScope = profilePageFence.capture("avatar-upload");
+  if (avatarUploading.value || androidAvatarPicker) return;
+  let pageScope = profilePageFence.capture("avatar-upload");
   const scope = captureAccountScope();
   const accountKey = auth.accountId;
   if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return;
@@ -623,7 +638,14 @@ async function handleRegen() {
       });
       if (!ok || !isCurrentProfileRequest(pageScope, scope, accountKey) || avatarUploading.value) return;
     }
+    let picker: AndroidAvatarPicker | undefined;
     try {
+      // #ifdef APP-PLUS
+      if (typeof plus !== "undefined" && plus.os.name === "Android") {
+        picker = {};
+        androidAvatarPicker = picker;
+      }
+      // #endif
       const chosen = await new Promise<UniApp.ChooseImageSuccessCallbackResult | null>((resolve, reject) => {
         uni.chooseImage({ count: 1, sizeType: ["compressed"], sourceType: ["album", "camera"], success: resolve, fail: (cause) => {
           let cancelled = /^(?:chooseImage:fail\s+)?cancel(?:led|ed)?$/i.test(cause instanceof Error ? cause.message : cause.errMsg);
@@ -636,6 +658,15 @@ async function handleRegen() {
         } });
       });
       if (!chosen) return;
+      if (picker) {
+        const activePicker = picker;
+        if (androidAvatarPicker !== activePicker) return;
+        // The Android picker hides this page and can return before onShow.
+        if (!profilePageVisible) await new Promise<void>(resolve => { activePicker.resume = resolve; });
+        await activePicker.profileRead;
+        if (androidAvatarPicker !== activePicker) return;
+        pageScope = profilePageFence.capture("avatar-upload");
+      }
       const filePath = chosen.tempFilePaths[0];
       if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return;
       if (!filePath) return;
@@ -651,6 +682,10 @@ async function handleRegen() {
           && !(head.startsWith("52494646") && head.slice(16, 24) === "57454250")) { showAvatarRejected("type"); return; }
       // #endif
       if (profileReadPending.value || profileReadFailed.value || profile.profileDenied) return;
+      if (picker && avatarLocked.value) {
+        showChangeLocked("avatar");
+        return;
+      }
       avatarUploading.value = true;
       const key = `app-profile:avatar:${requireCryptoUuid()}`;
       const before = avatarRevision.value;
@@ -661,6 +696,7 @@ async function handleRegen() {
         avatarRevision.value = result.avatarRevision;
         profile.projectServerAvatar(result);
       } catch (cause) {
+        if (picker && asApiError(cause).message === "USER_AVATAR_CHANGE_TOO_SOON") throw cause;
         const authoritative = await profileApi.profile().catch(() => null);
         if (!isCurrentProfileRequest(pageScope, scope, accountKey)) return;
         if (!authoritative || !authoritative.avatarRevision || authoritative.avatarRevision === before) throw cause;
@@ -687,6 +723,7 @@ async function handleRegen() {
       }
       toast.error(t.value.profile.serverMutationFailed);
     } finally {
+      if (picker && androidAvatarPicker === picker) androidAvatarPicker = null;
       if (isCurrentProfileRequest(pageScope, scope, accountKey)) avatarUploading.value = false;
     }
     return;
