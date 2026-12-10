@@ -22,7 +22,15 @@ export async function advisorChatRoute(convStore: ReturnType<typeof useConversat
   const advisorId = requireCurrentAdvisor ? confirmed?.currentAdvisorId : convStore.advisor?.currentAdvisorId;
   const ongoing = advisorId ? convStore.humanThreads.find(row => row.ownerAgentId === String(advisorId))
     : convStore.humanThreads.find(row => !row.ownerAgentId);
-  return ongoing ? "/pages/support/chat?cid=" + encodeURIComponent(ongoing.id) : "/pages/support/chat?start=advisor";
+  if (ongoing) return "/pages/support/chat?cid=" + encodeURIComponent(ongoing.id);
+  // A cleared waiting thread drops out of the inbox but stays the user's conversation (05 §5.6): reopen it instead of
+  // starting a new one. If its type cannot be read now, the old new-conversation route is the fallback.
+  if (!advisorId && convStore.advisor?.assignmentState === "UNBOUND") {
+    await convStore.readClearedUnassignedAdvisor(() => true).catch(() => undefined);
+    const cleared = convStore.clearedAdvisorConversation;
+    if (cleared) return "/pages/support/chat?cid=" + encodeURIComponent(cleared.id);
+  }
+  return "/pages/support/chat?start=advisor";
 }
 
 export async function openOrderAdvisorChat(
