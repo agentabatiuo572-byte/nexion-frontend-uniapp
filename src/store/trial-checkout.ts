@@ -303,9 +303,9 @@ export const useTrialCheckout = defineStore("trial-checkout", () => {
       else if (reply.status === "NOT_SEEN" || (reply.status === "PROCESSING" && reply.canResumeSameKey)) {
         const trial = useFreeTrial();
         const { state: next } = await trial.readRemoteState();
-        if (!next || next.claimNo !== submission.claimNo || !current()
-            || workingSubmission.value?.submissionNo !== submission.submissionNo) return;
+        if (!next || !current() || workingSubmission.value?.submissionNo !== submission.submissionNo) return;
         adoptAuthority(next);
+        if (next.claimNo !== submission.claimNo) return;
         if (canReleaseUnreceivedTrialConversion(reply, next, submission.claimNo)) {
           if (release(submission)) outcome.value = { status: "idle" };
           return;
