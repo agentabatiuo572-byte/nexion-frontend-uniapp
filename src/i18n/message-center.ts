@@ -18,6 +18,7 @@ export interface MessageCenterCopy {
   serviceCardLabel: string;
   markReadFailed: string;
   markReadAria: string;
+  clearedAdvisorSummary: string;
 }
 
 // Message center nav clear-unread, single-notice delete confirm, and unified cold failure (DS 04 §4.5).
@@ -40,6 +41,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     serviceCardLabel: "客服",
     markReadFailed: "未能标为已读，请重试。",
     markReadAria: "标为已读",
+    clearedAdvisorSummary: "聊天记录已清空，有问题可以直接发消息。",
   },
   en: {
     clearUnread: "Clear unread",
@@ -59,6 +61,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     serviceCardLabel: "Support",
     markReadFailed: "Couldn't mark as read. Please try again.",
     markReadAria: "Mark as read",
+    clearedAdvisorSummary: "Chat history cleared. Message us anytime.",
   },
   vi: {
     clearUnread: "Đánh dấu tất cả đã đọc",
@@ -78,6 +81,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     serviceCardLabel: "Hỗ trợ",
     markReadFailed: "Chưa thể đánh dấu đã đọc. Vui lòng thử lại.",
     markReadAria: "Đánh dấu đã đọc",
+    clearedAdvisorSummary: "Đã xóa lịch sử trò chuyện. Hãy nhắn tin khi cần hỗ trợ.",
   },
   id: {
     clearUnread: "Tandai semua dibaca",
@@ -97,6 +101,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     serviceCardLabel: "Layanan pelanggan",
     markReadFailed: "Gagal menandai dibaca. Coba lagi.",
     markReadAria: "Tandai dibaca",
+    clearedAdvisorSummary: "Riwayat chat sudah dihapus. Kirim pesan kapan saja.",
   },
   ms: {
     clearUnread: "Tanda semua dibaca",
@@ -116,6 +121,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     serviceCardLabel: "Khidmat pelanggan",
     markReadFailed: "Gagal ditanda dibaca. Sila cuba lagi.",
     markReadAria: "Tanda dibaca",
+    clearedAdvisorSummary: "Sejarah sembang telah dipadam. Hantar mesej bila-bila masa.",
   },
   fil: {
     clearUnread: "Markahang nabasa lahat",
@@ -135,6 +141,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     serviceCardLabel: "Support",
     markReadFailed: "Hindi namarkahang nabasa. Subukan ulit.",
     markReadAria: "Markahang nabasa",
+    clearedAdvisorSummary: "Na-clear na ang chat history. Mag-message anumang oras.",
   },
   ru: {
     clearUnread: "Сбросить непрочитанные",
@@ -154,6 +161,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     serviceCardLabel: "Поддержка",
     markReadFailed: "Не удалось отметить. Попробуйте ещё раз.",
     markReadAria: "Отметить прочитанным",
+    clearedAdvisorSummary: "История чата очищена. Пишите, если нужна помощь.",
   },
   kk: {
     clearUnread: "Оқылмағандарды тазалау",
@@ -173,6 +181,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     serviceCardLabel: "Қолдау қызметі",
     markReadFailed: "Оқылды деп белгіленбеді. Қайталап көріңіз.",
     markReadAria: "Оқылды деп белгілеу",
+    clearedAdvisorSummary: "Чат тарихы тазаланды. Көмек керек болса, жазыңыз.",
   },
   uz: {
     clearUnread: "Oʻqilmaganlarni tozalash",
@@ -192,5 +201,6 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     serviceCardLabel: "Yordam xizmati",
     markReadFailed: "Oʻqilgan deb belgilab boʻlmadi. Qayta urinib koʻring.",
     markReadAria: "Oʻqilgan deb belgilash",
+    clearedAdvisorSummary: "Chat tarixi tozalandi. Yordam kerak boʻlsa, yozing.",
   },
 };
