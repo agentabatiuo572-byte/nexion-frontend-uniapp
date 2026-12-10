@@ -31,7 +31,7 @@ export function useMessageCenterRows() {
     || (conversations.categoryHasSnapshot && !conversations.categoryAvailability.advisor),
   );
   const advisorEntryPending = computed(() => !advisorEntryUnavailable.value
-    && (!assignmentKnown.value || !conversations.categoryHasSnapshot || conversations.clearedAdvisorLookupPending));
+    && (!assignmentKnown.value || !conversations.categoryHasSnapshot || !!conversations.clearedAdvisorLookupId));
 
   const supportRows = computed<MessageCenterRow[]>(() => {
     const threads = conversations.humanThreads;

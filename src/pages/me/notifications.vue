@@ -601,7 +601,10 @@ function retryNotifications() {
 function retryPage() {
   if (pageReloadBusy.value || pageReloadCooling.value) return;
   if (notifsFailedHeld.value && !notifsCooling.value) void retryNotifications();
-  if (serviceFailedHeld.value && !serviceCooling.value) void refreshHealthyService();
+  if (serviceFailedHeld.value && !serviceCooling.value) {
+    void clearedAdvisorRecovery.retry();
+    void refreshHealthyService();
+  }
 }
 
 // ── Auto-recovery for both sources ──
@@ -635,6 +638,26 @@ useAutoRecovery({
   retry: () => conversations.refreshAdvisor(),
   retryNotBefore: conversations.advisorRetryNotBefore,
   pullManagedByPage: true,
+});
+const activeClearedAdvisorLookup = () => !disposed && pageVisible.value && foregroundReadAllowed();
+const clearedAdvisorRecovery = useAutoRecovery({
+  active: () => pageVisible.value,
+  failed: () => {
+    const id = conversations.clearedAdvisorLookupId;
+    return !!id && conversations.detailFailed[id] !== false;
+  },
+  denied: () => {
+    const id = conversations.clearedAdvisorLookupId;
+    return !!id && !!conversations.detailDenials[id];
+  },
+  retry: () => conversations.readClearedUnassignedAdvisor(activeClearedAdvisorLookup),
+  retryOnPullOrReconnect: () => conversations.readClearedUnassignedAdvisor(activeClearedAdvisorLookup, true),
+  retryNotBefore: () => conversations.detailRetryNotBefore(conversations.clearedAdvisorLookupId ?? ""),
+  repeatMs: 30_000,
+  pullManagedByPage: true,
+});
+watch(() => conversations.clearedAdvisorLookupId, id => {
+  if (id) void clearedAdvisorRecovery.retry();
 });
 
 function refreshHealthyNotifications() {
@@ -1131,6 +1154,7 @@ onShow(() => {
   releaseActiveRefresh();
   releaseActiveRefresh = registerActivePageRefresh(async () => {
     const intent = captureIntent();
+    void clearedAdvisorRecovery.retry();
     const [, detailsReady] = await Promise.all([
       notifs.readRetryable ? notificationRecovery.retry() : refreshHealthyNotifications(),
       refreshHealthyService(),
