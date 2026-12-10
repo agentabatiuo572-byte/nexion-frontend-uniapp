@@ -11,7 +11,7 @@ import {
 import { requireCryptoUuid } from "@/lib/secure-command-id";
 import { readAccountRow, writeAccountRow } from "./account-scoped-storage";
 import { useApp } from "./app";
-import { useFreeTrial } from "./free-trial";
+import { canReleaseUnreceivedTrialConversion, isTerminalTrialClaim, useFreeTrial } from "./free-trial";
 import { useTrialPurchaseResult } from "./trial-purchase-result";
 
 type TrialBalancePurchase = Extract<TrialOriginalPurchase, { kind: "BALANCE" }>;
@@ -128,7 +128,8 @@ export const useTrialCheckout = defineStore("trial-checkout", () => {
     } else if (original) {
       if (original.kind === "BALANCE" && current.status === "refused" && current.submissionNo === original.submissionNo) return;
       adoptOriginal(original);
-    } else if (local.value && (current.status !== "resumable" || current.accepted || !sameSubmission(current.submission, local.value))) {
+    } else if (local.value && (current.status !== "resumable" || current.accepted
+        || !sameSubmission(current.submission, local.value) || isTerminalTrialClaim(next))) {
       outcome.value = { status: "processing", submission: local.value };
     } else if (current.status === "original" || (current.status === "resumable" && !local.value)) {
       outcome.value = { status: "idle" };
@@ -299,12 +300,17 @@ export const useTrialCheckout = defineStore("trial-checkout", () => {
           || (reply.paymentMethod && reply.paymentMethod !== "WALLET")) return;
       const result = terminalResult(reply);
       if (result) finish(submission, result, true);
-      else if (reply.canResumeSameKey && (reply.status === "PROCESSING" || reply.status === "NOT_SEEN")) {
+      else if (reply.status === "NOT_SEEN" || (reply.status === "PROCESSING" && reply.canResumeSameKey)) {
         const trial = useFreeTrial();
-        if (!await trial.refreshRemote() || !current() || workingSubmission.value?.submissionNo !== submission.submissionNo) return;
-        const next = trial.displayState;
-        if (next) adoptAuthority(next);
-        if (next?.claimNo !== submission.claimNo || (next.status !== "active" && next.status !== "grace")) return;
+        const { state: next } = await trial.readRemoteState();
+        if (!next || next.claimNo !== submission.claimNo || !current()
+            || workingSubmission.value?.submissionNo !== submission.submissionNo) return;
+        adoptAuthority(next);
+        if (canReleaseUnreceivedTrialConversion(reply, next, submission.claimNo)) {
+          if (release(submission)) outcome.value = { status: "idle" };
+          return;
+        }
+        if (!reply.canResumeSameKey || (next.status !== "active" && next.status !== "grace")) return;
         const original = next.originalPurchase;
         if (reply.status === "PROCESSING" && original?.kind === "BALANCE" && sameSubmission(submission, original)) {
           const saved = readLocal(submission.claimNo);

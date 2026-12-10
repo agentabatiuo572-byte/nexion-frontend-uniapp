@@ -11,7 +11,7 @@ import { normalizeAccountKey } from "./account-cloud";
 import { acquireAccountCommand, readAccountRow, releaseAccountCommandKey, removeAccountRow, writeAccountRow, type AccountCommandRow } from "./account-scoped-storage";
 import { remoteApiEnabled, trialApi, apiClient, apiRuntimeConfig, sessionVault } from "@/api/runtime";
 import { isTrialAuthorizationRefusal, parseTrialConvertReceipt, type TrialConvertReceipt } from "@/api/trial-api";
-import { readPaymentCommand } from "@/api/payment-command-api";
+import { readPaymentCommand, type PaymentCommandReceipt } from "@/api/payment-command-api";
 import type { PaymentPasswordAuthorization } from "@/api/payment-password-api";
 import type { TrialAuthorityState, TrialConversionOutcome, TrialConversionQuote, TrialLifecycleKind, TrialLifecycleReceipt, TrialStartPayload } from "@/api/trial-api";
 import { asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal } from "@/api/errors";
@@ -91,6 +91,16 @@ type LegacyConversion = {
   belowCent: boolean;
 };
 type ConversionResult = { ok: boolean; reason?: TrialConversionFailure; orderNo?: string; eligibilityRefusal?: string };
+
+export function isTerminalTrialClaim(state: TrialAuthorityState): boolean {
+  return state.serverState === "FAILED" || state.serverState === "CANCELLED" || state.serverState === "REDEEMED";
+}
+
+export function canReleaseUnreceivedTrialConversion(command: PaymentCommandReceipt, state: TrialAuthorityState, claimNo: string): boolean {
+  return command.status === "NOT_SEEN" && (!command.claimNo || command.claimNo === claimNo)
+    && state.claimNo === claimNo && isTerminalTrialClaim(state) && !state.originalPurchase;
+}
+
 type TrialReadStreak = { consecutiveReads: number; lastCountedAt?: number };
 const LIFECYCLE_COMMAND_KEY = "nexgrid-trial-lifecycle-commands-v1";
 const TRIAL_TERMS_CHANGED = "TRIAL_TERMS_CHANGED";
@@ -560,6 +570,9 @@ export const useFreeTrial = defineStore("freeTrial", () => {
       checkoutStateSequence = sequence;
       if (legacyClaimNo.value !== next.claimNo) {
         legacyClaimNo.value = next.claimNo;
+        legacyResumableKey.value = null;
+      } else if (isTerminalTrialClaim(next)) {
+        // A previously resumable key needs a new command read after the trial closes.
         legacyResumableKey.value = null;
       }
       if (!legacyStorageRead) {
@@ -1344,16 +1357,9 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   async function readLegacyResult(submission: LegacyConversion, epoch: number) {
     const command = await readPaymentCommand(apiClient, "trial-convert", submission.key);
     if (epoch !== accountBindingEpoch || !legacyConversions.value.includes(submission)
+        || (command.claimNo && command.claimNo !== submission.claimNo)
+        || (command.productNo && command.productNo !== submission.productNo)
         || (command.paymentMethod && command.paymentMethod !== "WALLET")) return;
-    if (command.status === "NOT_SEEN") {
-      // The server projects the current claim on NOT_SEEN, rather than the key's original claim.
-      const currentClaim = command.claimNo || (authorityStatus.value === "ready" ? checkoutState.value?.claimNo : null);
-      if (currentClaim && currentClaim !== submission.claimNo) {
-        releaseLegacyConversion(submission);
-        return;
-      }
-    } else if ((command.claimNo && command.claimNo !== submission.claimNo)
-        || (command.productNo && command.productNo !== submission.productNo)) return;
     if (command.status === "SUCCEEDED") {
       await confirmLegacyConversion(submission, parseTrialConvertReceipt(command.receipt), epoch);
     } else if (command.status === "REJECTED") {
@@ -1362,11 +1368,16 @@ export const useFreeTrial = defineStore("freeTrial", () => {
         deniedLegacyConversion.value = denial;
         useTrialPurchaseResult().publish({ status: "refused", ...denial });
       }
-    } else if (legacyConversion.value === submission && command.canResumeSameKey && submission.amount !== null
-        && (command.status === "NOT_SEEN" || command.status === "PROCESSING")) {
-      if (!await refreshRemote() || epoch !== accountBindingEpoch || legacyConversion.value !== submission
-          || (status.value !== "active" && status.value !== "grace")) return;
-      const original = originalPurchase.value;
+    } else if (legacyConversion.value === submission
+        && (command.status === "NOT_SEEN" || (command.status === "PROCESSING" && command.canResumeSameKey))) {
+      const { state } = await readRemoteState();
+      if (!state || epoch !== accountBindingEpoch || legacyConversion.value !== submission) return;
+      if (canReleaseUnreceivedTrialConversion(command, state, submission.claimNo)) {
+        releaseLegacyConversion(submission);
+        return;
+      }
+      if (!command.canResumeSameKey || submission.amount === null || (state.status !== "active" && state.status !== "grace")) return;
+      const original = state.originalPurchase;
       const canResume = command.status === "NOT_SEEN" ? !original : !!submission.quoteVersion
         && original?.kind === "BALANCE" && original.claimNo === submission.claimNo && original.submissionNo === submission.key
         && original.device.productNo === submission.productNo
