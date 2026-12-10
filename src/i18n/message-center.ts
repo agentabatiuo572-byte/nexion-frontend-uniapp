@@ -19,6 +19,7 @@ export interface MessageCenterCopy {
   markReadFailed: string;
   markReadAria: string;
   clearedAdvisorSummary: string;
+  titleUnread: string;
 }
 
 // Message center nav clear-unread, single-notice delete confirm, and unified cold failure (DS 04 §4.5).
@@ -42,6 +43,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     markReadFailed: "未能标为已读，请重试。",
     markReadAria: "标为已读",
     clearedAdvisorSummary: "聊天记录已清空，有问题可以直接发消息。",
+    titleUnread: "消息（{n}未读）",
   },
   en: {
     clearUnread: "Clear unread",
@@ -62,6 +64,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     markReadFailed: "Couldn't mark as read. Please try again.",
     markReadAria: "Mark as read",
     clearedAdvisorSummary: "Chat history cleared. Message us anytime.",
+    titleUnread: "Messages ({n})",
   },
   vi: {
     clearUnread: "Đánh dấu tất cả đã đọc",
@@ -82,6 +85,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     markReadFailed: "Chưa thể đánh dấu đã đọc. Vui lòng thử lại.",
     markReadAria: "Đánh dấu đã đọc",
     clearedAdvisorSummary: "Đã xóa lịch sử trò chuyện. Hãy nhắn tin khi cần hỗ trợ.",
+    titleUnread: "Tin nhắn ({n})",
   },
   id: {
     clearUnread: "Tandai semua dibaca",
@@ -102,6 +106,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     markReadFailed: "Gagal menandai dibaca. Coba lagi.",
     markReadAria: "Tandai dibaca",
     clearedAdvisorSummary: "Riwayat chat sudah dihapus. Kirim pesan kapan saja.",
+    titleUnread: "Pesan ({n})",
   },
   ms: {
     clearUnread: "Tanda semua dibaca",
@@ -122,6 +127,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     markReadFailed: "Gagal ditanda dibaca. Sila cuba lagi.",
     markReadAria: "Tanda dibaca",
     clearedAdvisorSummary: "Sejarah sembang telah dipadam. Hantar mesej bila-bila masa.",
+    titleUnread: "Mesej ({n})",
   },
   fil: {
     clearUnread: "Markahang nabasa lahat",
@@ -142,6 +148,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     markReadFailed: "Hindi namarkahang nabasa. Subukan ulit.",
     markReadAria: "Markahang nabasa",
     clearedAdvisorSummary: "Na-clear na ang chat history. Mag-message anumang oras.",
+    titleUnread: "Mensahe ({n})",
   },
   ru: {
     clearUnread: "Сбросить непрочитанные",
@@ -162,6 +169,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     markReadFailed: "Не удалось отметить. Попробуйте ещё раз.",
     markReadAria: "Отметить прочитанным",
     clearedAdvisorSummary: "История чата очищена. Пишите, если нужна помощь.",
+    titleUnread: "Сообщения ({n})",
   },
   kk: {
     clearUnread: "Оқылмағандарды тазалау",
@@ -182,6 +190,7 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     markReadFailed: "Оқылды деп белгіленбеді. Қайталап көріңіз.",
     markReadAria: "Оқылды деп белгілеу",
     clearedAdvisorSummary: "Чат тарихы тазаланды. Көмек керек болса, жазыңыз.",
+    titleUnread: "Хабарлар ({n})",
   },
   uz: {
     clearUnread: "Oʻqilmaganlarni tozalash",
@@ -202,5 +211,6 @@ export const messageCenterCopy: Record<UiLocale, MessageCenterCopy> = {
     markReadFailed: "Oʻqilgan deb belgilab boʻlmadi. Qayta urinib koʻring.",
     markReadAria: "Oʻqilgan deb belgilash",
     clearedAdvisorSummary: "Chat tarixi tozalandi. Yordam kerak boʻlsa, yozing.",
+    titleUnread: "Xabarlar ({n})",
   },
 };
