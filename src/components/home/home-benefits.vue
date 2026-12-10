@@ -225,7 +225,8 @@ function openTrialOffer() {
   if (capacityFull.value) { navTo('/pages/me/devices'); return; }
   trialSheet.show();
 }
-function openTrialDetails() { navTo('/pages/me/trial'); }
+// An ended trial card reads 「选购设备 →」, so it opens the store; the other states open the trial details (BUG-991).
+function openTrialDetails() { navTo(status.value === 'ended' ? '/pages/store/store' : '/pages/me/trial'); }
 // A failed read recovers on its own (03 §3.5.2); it also holds across the next read and a tab remount.
 const trialReadFailed = computed(() => trial.lastReadFailed || trial.authorityStatus === 'error');
 </script>
