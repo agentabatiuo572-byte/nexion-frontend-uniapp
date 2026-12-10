@@ -21,7 +21,7 @@
             "delay" : 0
         },
         /* 模块配置 */
-        "modules" : { "Barcode": {}, "Push": {} },
+        "modules" : { "Barcode": {}, "Camera": {}, "Gallery": {}, "Push": {} },
         /* 应用发布信息 */
         "distribute" : {
             "icons": {
