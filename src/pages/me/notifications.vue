@@ -31,7 +31,7 @@
           </view>
 
           <view class="message-nav__title" role="heading" aria-level="1">
-            <text>{{ t.notifs.drawerTitle }}</text>
+            <text>{{ navTitle }}</text>
           </view>
 
           <view class="message-nav__side message-nav__side--end">
@@ -481,6 +481,11 @@ const { rows: allRows, advisorEntryPending } = useMessageCenterRows();
 const nowClock = useNow();
 
 const centerCopy = computed(() => messageCenterCopy[uiLocale(locale.code)]);
+// Title count is the reading-unread the broom clears, shown only while both sides are known (04 §4.5).
+const navTitle = computed(() => {
+  const n = center.unreadAvailable ? center.totalUnread : 0;
+  return n > 0 ? fmt(centerCopy.value.titleUnread, { n: n > 99 ? "99+" : String(n) }) : t.value.notifs.drawerTitle;
+});
 const earningCopy = computed(() => earningCreditCopy[uiLocale(locale.code)]);
 // Hidden amounts mask only the digits on these rows; units stay (03.10). The detail sheet is not masked.
 const amountsHidden = computed(() => dataVisibility.hidden);
