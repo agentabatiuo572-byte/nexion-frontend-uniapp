@@ -1358,9 +1358,16 @@ export const useFreeTrial = defineStore("freeTrial", () => {
   async function readLegacyResult(submission: LegacyConversion, epoch: number) {
     const command = await readPaymentCommand(apiClient, "trial-convert", submission.key);
     if (epoch !== accountBindingEpoch || !legacyConversions.value.includes(submission)
-        || (command.claimNo && command.claimNo !== submission.claimNo)
-        || (command.productNo && command.productNo !== submission.productNo)
         || (command.paymentMethod && command.paymentMethod !== "WALLET")) return;
+    if (command.status === "NOT_SEEN") {
+      // The server projects the current claim on NOT_SEEN, rather than the key's original claim.
+      const currentClaim = command.claimNo || (authorityStatus.value === "ready" ? checkoutState.value?.claimNo : null);
+      if (currentClaim && currentClaim !== submission.claimNo) {
+        releaseLegacyConversion(submission);
+        return;
+      }
+    } else if ((command.claimNo && command.claimNo !== submission.claimNo)
+        || (command.productNo && command.productNo !== submission.productNo)) return;
     if (command.status === "SUCCEEDED") {
       await confirmLegacyConversion(submission, parseTrialConvertReceipt(command.receipt), epoch);
     } else if (command.status === "REJECTED") {
@@ -1377,7 +1384,8 @@ export const useFreeTrial = defineStore("freeTrial", () => {
         releaseLegacyConversion(submission);
         return;
       }
-      if (!command.canResumeSameKey || submission.amount === null || (state.status !== "active" && state.status !== "grace")) return;
+      if (state.claimNo !== submission.claimNo || !command.canResumeSameKey || submission.amount === null
+          || (state.status !== "active" && state.status !== "grace")) return;
       const original = state.originalPurchase;
       const canResume = command.status === "NOT_SEEN" ? !original : !!submission.quoteVersion
         && original?.kind === "BALANCE" && original.claimNo === submission.claimNo && original.submissionNo === submission.key
