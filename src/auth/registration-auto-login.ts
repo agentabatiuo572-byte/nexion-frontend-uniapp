@@ -1,6 +1,7 @@
 import type { AuthApi, LoginResult, RegistrationRequest } from "@/api/auth-api";
 import { isRegistrationOutcomeUnknown } from "@/api/auth-api";
 import { ApiError } from "@/api/errors";
+import { registrationPhone } from "./phone-number";
 
 type AuthenticatedLogin = Extract<LoginResult, { kind: "authenticated" }>;
 
@@ -16,7 +17,8 @@ export function requiresOriginalRegistrationRecovery(authApi: AuthApi, identity:
   if (!authApi.pendingLogin()) return false;
   const attempt = authApi.pendingLoginContext();
   return attempt?.authMethod !== "REGISTRATION"
-    || attempt.context.countryCode !== identity.countryCode || attempt.context.phone !== identity.phone;
+    || attempt.context.countryCode !== identity.countryCode
+    || registrationPhone(identity.countryCode, attempt.context.phone ?? "") !== registrationPhone(identity.countryCode, identity.phone);
 }
 
 /**

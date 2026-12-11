@@ -416,7 +416,7 @@ export function createAuthApi(
       }
       const sponsorRejection = registrationSponsorRejection(cause);
       if ((method === "OAUTH" && body?.flowId && sponsorRejection)
-          || (method === "REGISTRATION" && sponsorRejection === "required")) {
+          || (method === "REGISTRATION" && (sponsorRejection === "required" || isSettledRegistrationConflict(cause)))) {
         // This attempt was explicitly refused before an account or session was issued,
         // including when the refusal is first observed on an original-request retry.
         attempts.complete(attempt);
@@ -428,7 +428,7 @@ export function createAuthApi(
           attempts.challenge(attempt);
         else if (method === "OAUTH" && body?.flowId && cause instanceof ApiError
             && cause.message === "OAUTH_ACCOUNT_LINK_REQUIRED") attempts.complete(attempt);
-        else if ((method === "REGISTRATION" || method === "OAUTH") && isSettledRegistrationConflict(cause)) attempts.complete(attempt);
+        else if (method === "OAUTH" && isSettledRegistrationConflict(cause)) attempts.complete(attempt);
         else attempts.failed(attempt, cause);
       }
       throw cause;

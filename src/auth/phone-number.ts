@@ -49,6 +49,13 @@ export function validateNationalPhone(dialCode: string, value: string): boolean 
   return !!profile?.selectable && profile.pattern.test(sanitizePhoneInput(value));
 }
 
+// Registration only. Login must keep the spelling of existing accounts.
+export function registrationPhone(dialCode: string, value: string): string {
+  const digits = sanitizePhoneInput(value);
+  return dialCode === "+84" && digits.length === 10 && digits.startsWith("0")
+    ? digits.slice(1) : digits;
+}
+
 export function phoneFormatHint(dialCode: string): string {
   const profile = COUNTRY_BY_DIAL.get(dialCode);
   return profile?.selectable ? profile.example : "";

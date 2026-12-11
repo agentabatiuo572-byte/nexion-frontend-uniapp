@@ -225,7 +225,7 @@ import { isPasswordOk, PASSWORD_MAX_LENGTH } from "@/auth/password-rules";
 import { completeSignIn } from "@/auth/complete-sign-in";
 import { restoreActivatedRegistrationSession } from "@/auth/complete-registration";
 import { stageRemoteRegistrationReceipt, clearRemoteRegistrationReceipt } from "@/auth/remote-registration-receipt";
-import { dialCodeForLocale, phoneFormatHint, sanitizePhoneInput, validateNationalPhone } from "@/auth/phone-number";
+import { dialCodeForLocale, phoneFormatHint, registrationPhone, sanitizePhoneInput, validateNationalPhone } from "@/auth/phone-number";
 import { newcomerSubtitleKind, visibleReferralGift, welcomeGiftAvailabilityCopy } from "@/lib/referral-reward-gate";
 // #ifndef H5
 import { showNativeRegistrationSuccess } from "@/auth/registration-welcome-gift";
@@ -352,9 +352,9 @@ watch(inviteRequired, (required) => {
   if (!required) inviteRequiredError.value = false;
 });
 
-const phoneClean = computed(() => phone.value.replace(/\s+/g, ""));
+const phoneClean = computed(() => registrationPhone(country.value, phone.value));
 // 包 zm T5:主市场国别位数即时校验(不合法禁发送并就地提示);未列国别退回通用 6-15。
-const phoneOk = computed(() => validateNationalPhone(country.value, phoneClean.value));
+const phoneOk = computed(() => validateNationalPhone(country.value, phone.value));
 const phoneFormatMessage = computed(() => {
   const params = { example: phoneFormatHint(country.value) };
   return phone.value && !phoneOk.value
@@ -542,7 +542,7 @@ function inputVal(e: Event): string {
 }
 function onPhone(e: Event) {
   const next = sanitizePhoneInput(inputVal(e));
-  if (phone.value !== next) changeOtpNumber();
+  if (registrationPhone(country.value, next) !== phoneClean.value) changeOtpNumber();
   phone.value = next;
   error.value = null;
   registrationRisk.value = null;
