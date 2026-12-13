@@ -81,7 +81,7 @@
 
     <view v-if="compact" class="product-compact-body">
       <text class="product-compact-name">{{ (product.name) }}</text>
-      <text class="product-compact-tagline">{{ copy.tagline }}</text>
+      <text v-if="copy.tagline" class="product-compact-tagline">{{ copy.tagline }}</text>
       <view class="product-compact-bottom">
         <text class="product-compact-price">${{ formatGroupedAmount(product.price) }}</text>
         <text class="product-compact-estimate" :aria-label="compactEstimate.ariaLabel"><text class="product-compact-estimate__label">{{ compactEstimate.label + '\u00A0·\u00A0' }}</text><text class="product-compact-estimate__value">{{ compactEstimate.value }}</text></text>
@@ -553,7 +553,7 @@ const gateMetaStyle: CSSProperties = {
 .product-compact-body { flex:1; display:flex; flex-direction:column; padding:10px 14px 14px; }
 /* Five-tier roles (10 §10.1): the name is the card title, the tagline is the card description. */
 .product-compact-name { font:var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); color:var(--v5-ink); overflow-wrap:break-word; }
-/* The ops tagline takes two lines at most and always reserves them, so prices in a row line up; the full text is on the detail page (03 长名称). */
+/* The ops tagline takes two lines at most and reserves both, so prices in a row line up; the full text is on the detail page (03 长名称). A card without a tagline leaves no gap. */
 .product-compact-tagline { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; min-height:calc(var(--ui-type-description-lh) * 2); margin-top:2px; font:var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); color:var(--v5-ink-3); overflow-wrap:break-word; }
 /* Price bottom-left, estimate bottom-right; when both do not fit one row the estimate drops to the next line, still right-aligned.
    The price follows the tagline, not the card bottom, so cards in a row keep name, price and estimate level; a status tag
