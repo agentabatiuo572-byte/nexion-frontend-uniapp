@@ -1953,7 +1953,7 @@ const tradeinUnpaidView = computed(() => {
   const quote = unpaidTradein.value?.tradeinQuote;
   if (!quote || !remoteTradeinRecoveryError.value) return null;
   const productName = productDisplayName(quote.targetProductNo, t.value.headerTitles.storeProduct, quote.targetProductName);
-  return { title: t.value.tradein.tradeinUnpaid, line: capacityOrderLine({ productName, payableUsdt: quote.payableUsdt }),
+  return { title: t.value.tradein.tradeinUnpaid, line: capacityOrderLine({ productName, payableUsdt: quote.payableUsdt }, 6),
     note: t.value.tradein.recoveryNoReorder, busy: remoteTradeinRecoveryBusy.value };
 });
 async function resumeUnpaidTradein() {
@@ -2032,14 +2032,16 @@ async function readCheckoutTradeinQuote(scope: CheckoutRouteScope, reviewed: Can
   }
 }
 
+function applyChangedTradeinQuote(fresh: CanonicalTradeinQuote) {
+  tradein.applyTradein(String(fresh.sourceDeviceId), fresh.targetProductNo as DeviceKind, fresh, tradeinOwner);
+  step.value = "select-payment";
+  toast.warn(t.value.store.coTotalQuoteChanged);
+}
+
 async function refreshAppliedTradeinQuote(scope: CheckoutRouteScope, reviewed: CanonicalTradeinQuote, recoverDenied = false) {
   const fresh = await readCheckoutTradeinQuote(scope, reviewed,
     () => isCurrentCheckoutRoute(scope) && activeTradeinQuote.value === reviewed, recoverDenied);
-  if (fresh && !sameTradeinTerms(reviewed, fresh)) {
-    tradein.applyTradein(String(fresh.sourceDeviceId), fresh.targetProductNo as DeviceKind, fresh, tradeinOwner);
-    step.value = "select-payment";
-    toast.warn(t.value.store.coTotalQuoteChanged);
-  }
+  if (fresh && !sameTradeinTerms(reviewed, fresh)) applyChangedTradeinQuote(fresh);
   return fresh;
 }
 /** 支付时刻用:按**本页报价快照**里的那台设备解析抵扣,不看全局槽(兄弟实例 / 报价后的变化都不影响这一单)。 */
@@ -4150,15 +4152,25 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
   const key = recovery.commandKey.replace("h7-order:", "e3-tradein:");
   const accountKey = submissionScope.accountKey;
   const stillOwnsKey = () => scopeIsCurrent() && readCheckoutTradein(accountKey, recovery.productNo)?.commandKey === recovery.commandKey;
+  // BUG-524: a rejected command can be read back before this page has any applied quote.
+  const rejectCommand = async (message?: string): Promise<never> => {
+    if (message !== "TRADEIN_QUOTE_CHANGED" && message !== "TRADEIN_SOURCE_VERSION_CONFLICT")
+      rejectRemoteTradein(accountKey, recovery, key, message);
+    finishCheckoutTradein(accountKey, recovery);
+    resetRejectedTradein(recovery, false);
+    const fresh = await readCheckoutTradeinQuote(submissionScope, recovery.tradeinQuote, scopeIsCurrent, recoverDenied).catch(() => null);
+    if (fresh) applyChangedTradeinQuote(fresh);
+    throw new Error("PAYMENT_CANCELLED");
+  };
   const readCommand = async () => {
     const previous = tradeinCommandAccess.value?.key === key ? tradeinCommandAccess.value.access : undefined;
     if (previous?.status === "denied" && !recoverDenied || Date.now() < paymentCommandRetryNotBefore(apiClient, "trade-in", key))
       throw new Error("PAYMENT_RESULT_UNRESOLVED");
+    let result: PaymentCommandReceipt;
     try {
-      const result = await readPaymentCommand(apiClient, "trade-in", key);
+      result = await readPaymentCommand(apiClient, "trade-in", key);
       if (!stillOwnsKey()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
       tradeinCommandAccess.value = { key, access: paymentAccessReady };
-      return result;
     } catch (cause) {
       if (stillOwnsKey()) {
         const access = paymentReadFailure(cause, `/api/app/payment-commands/trade-in/${encodeURIComponent(key)}`);
@@ -4166,6 +4178,8 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
       }
       throw cause;
     }
+    if (result.status === "REJECTED") return rejectCommand(result.message);
+    return result;
   };
   let reviewedQuote = recovery.tradeinQuote;
   const canResumeOriginal = (result: PaymentCommandReceipt) => result.status === "NOT_SEEN" && result.canResumeSameKey
@@ -4178,7 +4192,6 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
   if (!newSubmission && !recoveredResult) {
     if (!stillOwnsKey()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
     const result = await readCommand();
-    if (result.status === "REJECTED") rejectRemoteTradein(accountKey, recovery, key, result.message);
     if (result.status === "SUCCEEDED") {
       unpaidTradein.value = null;
       recoveredResult = parseCanonicalTradeinResult(result.receipt);
@@ -4190,12 +4203,20 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
       if (!stillOwnsKey()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
       if (sku !== "eligible") {
         if (!resumingUnpaid) throw new Error("TRADEIN_REVIEW_UNAVAILABLE");
-        toast.warn(purchaseEligibilityFailureCopy());
+        toast.warn(sku === "outOfStock" ? t.value.store.temporarilyOutOfStock : purchaseEligibilityFailureCopy());
         throw new Error("TRADEIN_UNPAID");
       }
       const fresh = await readCheckoutTradeinQuote(submissionScope, reviewedQuote, stillOwnsKey, recoverDenied).catch(cause => {
         const reason = tradeinReviewRefusalReason(cause);
-        if (reason && stillOwnsKey()) tradeinReviewRefusal.value = { key, reason };
+        if (reason && stillOwnsKey()) {
+          if (resumingUnpaid) {
+            if (hasTradeinPurchaseIntent(accountKey, key)) throw new Error("PAYMENT_RESULT_UNRESOLVED");
+            finishCheckoutTradein(accountKey, recovery);
+            resetRejectedTradein(recovery, true);
+            foregroundTradeinSignature = null;
+          }
+          tradeinReviewRefusal.value = { key, reason };
+        }
         if (resumingUnpaid && !reason) return null;
         throw cause;
       });
@@ -4209,14 +4230,12 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
         if (hasTradeinPurchaseIntent(accountKey, key)) throw new Error("PAYMENT_RESULT_UNRESOLVED");
         unpaidTradein.value = null;
         // A sent key is bound to the frozen input. Changed terms require a new confirmation and key.
-        const changed = !sameTradeinTerms(reviewedQuote, fresh);
-        if (changed) finishCheckoutTradein(accountKey, recovery);
-        const quote = changed ? fresh : reviewedQuote;
-        tradein.applyTradein(String(quote.sourceDeviceId), quote.targetProductNo as DeviceKind, quote, tradeinOwner);
-        if (changed) {
-          toast.warn(t.value.store.coTotalQuoteChanged);
+        if (!sameTradeinTerms(reviewedQuote, fresh)) {
+          finishCheckoutTradein(accountKey, recovery);
+          applyChangedTradeinQuote(fresh);
           throw new Error("PAYMENT_CANCELLED");
         }
+        tradein.applyTradein(String(reviewedQuote.sourceDeviceId), reviewedQuote.targetProductNo as DeviceKind, reviewedQuote, tradeinOwner);
       } else if (!sameTradeinTerms(reviewedQuote, fresh) || tradeinReview.value || readOnly) {
         if (!readOnly && tradeinReview.value?.key === key && confirmedTradein && sameTradeinTerms(confirmedTradein, fresh)
             && activeTradeinQuote.value === confirmedTradein && !hasTradeinPurchaseIntent(accountKey, key)) {
@@ -4301,27 +4320,17 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
                   remoteTradeinRecoveryError.value = true;
                   const original = await readCommand();
                   if (original.status === "SUCCEEDED") return parseCanonicalTradeinResult(original.receipt);
-                  if (original.status === "REJECTED") rejectRemoteTradein(accountKey, recovery, key, original.message);
                   throw new Error("PAYMENT_RESULT_UNRESOLVED");
                 }
-                // A resumed payment (back from a top-up, BUG-524) is re-priced the same way as a new one: the changed terms
-                // come back for a new confirmation and the trade-in stays applied.
-                if (scopeIsCurrent() && (isApiRefusal(error, 409, "TRADEIN_QUOTE_CHANGED")
-                    || isApiRefusal(error, 409, "TRADEIN_SOURCE_VERSION_CONFLICT"))) {
-                  finishCheckoutTradein(submissionScope.accountKey, recovery);
-                  resetRejectedTradein(recovery, false);
-                  retireRemoteOrderKey();
-                  const current = activeTradeinQuote.value;
-                  if (current) await refreshAppliedTradeinQuote(submissionScope, current).catch(() => null);
-                  throw new Error("PAYMENT_CANCELLED");
-                }
-                if (scopeIsCurrent() && (tradeinPaymentRejection(error) || isApiRefusal(error, 503, TRADEIN_RUNTIME_RECOVERING))) {
-                  rejectRemoteTradein(submissionScope.accountKey, recovery, key, asApiError(error).message);
+                if (scopeIsCurrent() && (isApiRefusal(error, 409, "TRADEIN_SOURCE_VERSION_CONFLICT")
+                    || tradeinPaymentRejection(error) || isApiRefusal(error, 503, TRADEIN_RUNTIME_RECOVERING))) {
+                  return rejectCommand(asApiError(error).message);
                 }
                 throw error;
               }
             },authorizationIsCurrent,
             {kind:'TRADE_IN',payload:{sourceDeviceId:reviewedQuote.sourceDeviceId,expectedSourceVersion:reviewedQuote.sourceRowVersion,targetProductNo:recovery.productNo,expectedPayableUsdt:reviewedQuote.payableUsdt,expectedDiscountUsdt:reviewedQuote.discountUsdt},
+              walletOnly: resumingUnpaid,
               image:product.value?.id === recovery.productNo ? product.value.imageUrl : undefined,
               commandKey:markCommandSubmitted,tradeinKey:key,canAccess: phase => {
                 const access = canAccess();
@@ -4350,9 +4359,6 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
             // A resumed command keeps its key when the user closes the payment layer or PIN.
             const original = await readCommand();
             if (!scopeIsCurrent()) throw new Error('CHECKOUT_ACCOUNT_CHANGED');
-            if (original.status === 'REJECTED') {
-              rejectRemoteTradein(submissionScope.accountKey, recovery, key, original.message);
-            }
             if (original.status === 'SUCCEEDED') submitted = parseCanonicalTradeinResult(original.receipt);
             else {
               if (resumingUnpaid && canResumeOriginal(original)) throw new Error("TRADEIN_UNPAID");
