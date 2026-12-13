@@ -4157,6 +4157,14 @@ function clearRejectedTradeinSelection(recovery: CheckoutTradeinRecovery) {
   }
 }
 
+function restoreInsufficientTradein(quote: CanonicalTradeinQuote) {
+  // A resumed payment can use the command's quote before checkout has applied it.
+  tradein.applyTradein(String(quote.sourceDeviceId), quote.targetProductNo as DeviceKind, quote, tradeinOwner);
+  // Cold recovery skips the entry preflight that normally loads vouchers for the total.
+  if (voucherAuthorityRequired.value && voucher.remoteStatus === "idle") void voucher.refreshRemote();
+  void refreshCheckoutWallet();
+}
+
 function rejectRemoteTradein(accountKey: string, recovery: CheckoutTradeinRecovery, key: string, message?: string): never {
   if (message === 'PURCHASE_PAYMENT_EXPIRED') markTradeinPurchaseExpired(accountKey, key);
   finishCheckoutTradein(accountKey, recovery);
@@ -4164,7 +4172,7 @@ function rejectRemoteTradein(accountKey: string, recovery: CheckoutTradeinRecove
   const insufficient = reason === 'rejectTradeinInsufficient';
   const recovering = message === TRADEIN_RUNTIME_RECOVERING;
   resetRejectedTradein(recovery, !recovering && !insufficient);
-  if (insufficient) void refreshCheckoutWallet();
+  if (insufficient) restoreInsufficientTradein(recovery.tradeinQuote);
   if (reason) toast.warn(...tradeinRejectionToast(reason, locale.code));
   else toast.warn(recovering ? t.value.tradein.errPleaseRetry : purchaseRecoveryCopy(locale.code).rejected);
   throw new Error('PAYMENT_CANCELLED');
@@ -4378,10 +4386,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
                 if (!scopeIsCurrent()) return;
                 const insufficient = reason === 'rejectTradeinInsufficient';
                 resetRejectedTradein(recovery, !insufficient);
-                if (insufficient) {
-                  void refreshCheckoutWallet();
-                  return;
-                }
+                if (insufficient) return restoreInsufficientTradein(recovery.tradeinQuote);
                 checkoutCapacityTradeinRejection.value = reason;
               },
               parseReceipt:parseCanonicalTradeinResult});
