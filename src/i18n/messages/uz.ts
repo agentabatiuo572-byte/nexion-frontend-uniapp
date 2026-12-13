@@ -1927,6 +1927,7 @@ export const uz: Messages = {
     recoveryChecking: "Oldingi almashtirish natijasi tekshirilmoqda. Qayta toʻlamang.\nSahifa avtomatik yangilanadi.",
     keepRecoveryUnpaid: "Eski qurilmani saqlab qilingan oldingi xarid hali toʻlanmagan",
     recoveryUnpaid: "Oldingi almashtirish hali toʻlanmagan",
+    tradeinUnpaid: "Oldingi almashtirish hali toʻlanmagan",
     keepRecoveryCheckingTitle: "Eski qurilmani saqlab qilingan oldingi xarid tekshirilmoqda",
     recoveryCheckingTitle: "Oldingi almashtirish tekshirilmoqda",
     recoveryCheckingNote: "Qayta toʻlamang. Sahifa avtomatik yangilanadi.",
