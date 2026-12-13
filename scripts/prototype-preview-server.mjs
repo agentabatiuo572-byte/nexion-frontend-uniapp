@@ -480,6 +480,12 @@ const server=http.createServer(async(req,res)=>{
             return sendJson(res,{code:409,message:'PREVIEW_TRADEIN_RECOVERY_ACCOUNT_REQUIRED',data:null},409);
           const {entries,command}=demoTradeinRecovery(tradeinRecoverySelection,accountId,scenarioId(),(pathname,body)=>
             fixtureFor(new URL(pathname,url.origin),{method:()=>body?'POST':'GET',postDataJSON:()=>body,headers:()=>({})}),update.tradeinQuoteChanged===true);
+          // Submitted wallet trade-ins already had a PIN. Enter 246810 manually on resume unless one was set earlier.
+          const pin=checkoutFlow.pin.state;
+          if((tradeinRecoverySelection==='tradein-unpaid'||tradeinRecoverySelection==='tradein-pending')&&pin.password===null){
+            pin.password='246810';
+            pin.version++;
+          }
           if(command)checkoutFlow.pin.commands.set(command.kind+':'+command.commandKey,command);
           tradeinRecoverySeed={accountId,entries};
           state.tradeinRecoveryState=tradeinRecoverySelection;

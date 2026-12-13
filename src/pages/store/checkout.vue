@@ -1955,12 +1955,16 @@ function sameTradeinTerms(previous: CanonicalTradeinQuote, current: CanonicalTra
 const tradeinQuoteAccess = shallowRef<{ source: number; target: string; access: PaymentAccess; retryAt: number } | null>(null);
 const tradeinCommandAccess = shallowRef<{ key: string; access: PaymentAccess } | null>(null);
 const tradeinReview = shallowRef<{ key: string; quote: CanonicalTradeinQuote } | null>(null);
+const originalTradein = shallowRef<CheckoutTradeinRecovery | null>(null);
 const unpaidTradein = shallowRef<CheckoutTradeinRecovery | null>(null);
+function tradeinOrderLine(quote: CanonicalTradeinQuote) {
+  const productName = productDisplayName(quote.targetProductNo, t.value.headerTitles.storeProduct, quote.targetProductName);
+  return capacityOrderLine({ productName, payableUsdt: quote.payableUsdt }, 6);
+}
 const tradeinUnpaidView = computed(() => {
   const quote = unpaidTradein.value?.tradeinQuote;
   if (!quote || !remoteTradeinRecoveryError.value) return null;
-  const productName = productDisplayName(quote.targetProductNo, t.value.headerTitles.storeProduct, quote.targetProductName);
-  return { title: t.value.tradein.tradeinUnpaid, line: capacityOrderLine({ productName, payableUsdt: quote.payableUsdt }, 6),
+  return { title: t.value.tradein.tradeinUnpaid, line: tradeinOrderLine(quote),
     note: t.value.tradein.recoveryNoReorder, busy: remoteTradeinRecoveryBusy.value };
 });
 async function resumeUnpaidTradein() {
@@ -1997,6 +2001,7 @@ const tradeinRecoveryText = computed(() => tradeinInputChanged.value ? purchaseR
   : t.value.tradein.recoveryChecking);
 watch([() => app.accountBindingEpoch, productId, () => apiRuntimeConfig.environment, () => apiRuntimeConfig.baseUrl], () => {
   tradeinQuoteAccess.value = tradeinCommandAccess.value = null;
+  originalTradein.value = null;
   unpaidTradein.value = null;
   tradeinReview.value = null;
   tradeinInputChanged.value = false;
@@ -2421,6 +2426,9 @@ type RemoteCheckoutCommands = { commands?: Record<string, string> };
 const remoteTradeinRecoveryRequired = ref(false);
 const remoteTradeinRecoveryError = ref(false);
 const remoteTradeinRecoveryBusy = ref(false);
+watch(remoteTradeinRecoveryRequired, required => {
+  if (!required) originalTradein.value = null;
+}, { flush: "sync" });
 // Snapshot "was empty before this checkout" BEFORE createOrder increments it.
 const wasEmptyBefore = ref(orders.orders.length === 0);
 const firstOrderCelebrating = ref(false);
@@ -2534,6 +2542,13 @@ const tradeinConflictView = computed(() => {
   if (conflict.orderHref) return { title: changedTitle, note: purchaseRecoveryCopy(locale.code).original, checking: false };
   if (conflict.cause) return { title: changedTitle, note: geoPolicyUserMessage(conflict.cause, t.value.geoPolicy) || t.value.rewards.readDenied, checking: false };
   return { title: changedTitle, note: t.value.tradein.recoveryCheckingNote, checking: true };
+});
+const tradeinCheckingView = computed(() => {
+  const original = originalTradein.value;
+  if (!original || !remoteTradeinRecoveryError.value || unpaidTradein.value || tradeinRefusalView.value
+      || tradeinConflictView.value || original.tradeinInputChanged || tradeinInputChanged.value || tradeinReadDenial.value) return null;
+  return { title: t.value.tradein.recoveryPending, line: tradeinOrderLine(original.tradeinQuote),
+    note: t.value.tradein.recoveryCheckingNote };
 });
 const checkoutResultReading = ref(false);
 async function refreshCheckoutResult(recoverDenied = false) {
@@ -4131,7 +4146,11 @@ function resetRejectedTradein(recovery: CheckoutTradeinRecovery, clearSelection:
   remoteTradeinRecoveryRequired.value = false;
   remoteTradeinRecoveryError.value = false;
   step.value = 'select-payment';
-  if (clearSelection && tradein.appliedTradein?.canonicalQuote?.sourceDeviceId === recovery.tradeinQuote.sourceDeviceId
+  if (clearSelection) clearRejectedTradeinSelection(recovery);
+}
+
+function clearRejectedTradeinSelection(recovery: CheckoutTradeinRecovery) {
+  if (tradein.appliedTradein?.canonicalQuote?.sourceDeviceId === recovery.tradeinQuote.sourceDeviceId
       && tradein.appliedTradein.canonicalQuote.sourceRowVersion === recovery.tradeinQuote.sourceRowVersion) {
     tradein.clearApplied(tradeinOwner);
     removedTradein.value = true;
@@ -4167,6 +4186,11 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
     resetRejectedTradein(recovery, false);
     const fresh = await readCheckoutTradeinQuote(submissionScope, recovery.tradeinQuote, scopeIsCurrent, recoverDenied).catch(() => null);
     if (fresh) applyChangedTradeinQuote(fresh);
+    else if (scopeIsCurrent()) {
+      clearRejectedTradeinSelection(recovery);
+      const reason = message === "TRADEIN_SOURCE_VERSION_CONFLICT" ? "rejectCapacitySourceChanged" : "rejectTradeinPriceChanged";
+      toast.warn(flowCopy.value.cannotPay, flowCopy.value[reason]);
+    }
     throw new Error("PAYMENT_CANCELLED");
   };
   const readCommand = async () => {
@@ -4249,6 +4273,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
           // The original pointer proves this key has never been sent. Replace only its local review terms.
           recovery = { ...recovery, tradeinQuote: fresh };
           rememberCheckoutOrder(accountKey, recovery);
+          originalTradein.value = recovery;
           reviewedQuote = fresh;
           tradeinReview.value = null;
         } else {
@@ -4445,17 +4470,20 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope,
   let recovery: CheckoutTradeinRecovery | null;
   try { recovery = readCheckoutTradein(scope.accountKey, scope.productNo); }
   catch {
+    originalTradein.value = null;
     unpaidTradein.value = null;
     remoteTradeinRecoveryRequired.value = true;
     remoteTradeinRecoveryError.value = true;
     return true;
   }
+  originalTradein.value = recovery;
   if (!recovery || recovery.commandKey !== unpaidTradein.value?.commandKey || recovery.tradeinResult) unpaidTradein.value = null;
   if (!recovery) return false;
   const key = recovery.commandKey.replace("h7-order:", "e3-tradein:");
   const statusKnown = hasKnownCheckoutTradeinStatus(recovery.tradeinQuote);
   const refused = statusKnown && refusedPurchasePayment(scope.accountKey, key);
   if (refused) {
+    originalTradein.value = null;
     unpaidTradein.value = null;
     remoteTradeinRecoveryRequired.value = false;
     remoteTradeinRecoveryError.value = false;
@@ -4480,6 +4508,7 @@ async function resumePendingRemoteTradein(scope: CheckoutRouteScope,
       await tracking;
       if (!current()) return true;
       const stored = readCheckoutTradein(scope.accountKey, scope.productNo);
+      originalTradein.value = stored;
       if (!stored) throw new Error('PAYMENT_CANCELLED');
       if (stored.commandKey !== recovery.commandKey) return true;
       recovery = stored;
@@ -4761,6 +4790,7 @@ async function submitRemoteOrder(): Promise<void> {
       const recovery: CheckoutTradeinRecovery = { productNo: p.id, orderNo: "", intent: remoteOrderIntent(),
         commandKey: remoteOrderKey(), tradeinQuote: { ...reviewedTradein }, tradeinCommandSubmitted: false };
       rememberCheckoutOrder(submissionScope.accountKey, recovery);
+      originalTradein.value = recovery;
       remoteTradeinRecoveryRequired.value = true;
       await completeRemoteTradein(recovery, submissionScope, { newSubmission: true });
       return;
