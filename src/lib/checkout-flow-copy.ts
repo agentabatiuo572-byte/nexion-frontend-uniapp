@@ -2,6 +2,8 @@ import { uiLocale, type LocaleCode, type UiLocale } from '@/i18n';
 
 const zh = {
   rejectTradeinInsufficient: "钱包余额不足，本次未扣款，也未发起付款。请充值后重新支付。",
+  rejectTradeinRequotedTitle: "置换报价已更新",
+  rejectTradeinRequotedBody: "本次未扣款。请核对新金额后再支付。",
   rejectTradeinInsufficientTitle: "钱包余额不足",
   rejectTradeinInsufficientBody: "本次未扣款，请充值后重新支付。",
   rejectTradeinPriceChanged: "请重新核对置换价格。本次未扣款，请重新选择置换目标。",
@@ -42,6 +44,8 @@ const zh = {
 type CheckoutFlowCopy = typeof zh;
 const en: CheckoutFlowCopy = {
   rejectTradeinInsufficient: "Your wallet balance is too low. Nothing was charged and no payment was made. Top up, then pay again.",
+  rejectTradeinRequotedTitle: "Trade-in quote updated",
+  rejectTradeinRequotedBody: "You weren't charged. Check the new total, then pay.",
   rejectTradeinInsufficientTitle: "Wallet balance too low",
   rejectTradeinInsufficientBody: "You weren't charged. Top up, then pay again.",
   rejectTradeinPriceChanged: "Check your trade-in price again. You were not charged. Choose your trade-in target again.",
@@ -81,6 +85,8 @@ const en: CheckoutFlowCopy = {
 };
 const vi: CheckoutFlowCopy = {
   rejectTradeinInsufficient: "Số dư ví không đủ. Chưa trừ tiền và chưa phát sinh thanh toán. Hãy nạp tiền rồi thanh toán lại.",
+  rejectTradeinRequotedTitle: "Báo giá đổi máy đã cập\u00A0nhật",
+  rejectTradeinRequotedBody: "Bạn chưa bị trừ tiền. Hãy xem giá mới rồi thanh\u00A0toán.",
   rejectTradeinInsufficientTitle: "Số dư ví không đủ",
   rejectTradeinInsufficientBody: "Bạn chưa bị trừ tiền. Hãy nạp tiền rồi thanh\u00A0toán lại.",
   rejectTradeinPriceChanged: "Kiểm tra lại giá đổi thiết bị. Bạn chưa bị trừ tiền. Hãy chọn lại thiết bị muốn đổi sang.",
@@ -120,6 +126,8 @@ const vi: CheckoutFlowCopy = {
 };
 const id: CheckoutFlowCopy = {
   rejectTradeinInsufficient: "Saldo dompet tidak cukup. Dana tidak dipotong dan tidak ada pembayaran yang dibuat. Top up, lalu bayar lagi.",
+  rejectTradeinRequotedTitle: "Harga tukar tambah diperbarui",
+  rejectTradeinRequotedBody: "Dana tidak dipotong. Cek total baru, lalu bayar.",
   rejectTradeinInsufficientTitle: "Saldo dompet tidak cukup",
   rejectTradeinInsufficientBody: "Dana tidak dipotong. Top up, lalu bayar lagi.",
   rejectTradeinPriceChanged: "Periksa ulang harga tukar tambah. Dana tidak dipotong. Pilih kembali perangkat tujuan tukar tambah.",
@@ -159,6 +167,8 @@ const id: CheckoutFlowCopy = {
 };
 const ms: CheckoutFlowCopy = {
   rejectTradeinInsufficient: "Baki dompet tidak mencukupi. Tiada dana ditolak dan tiada bayaran dibuat. Tambah nilai, kemudian bayar semula.",
+  rejectTradeinRequotedTitle: "Harga tukar beli dikemas kini",
+  rejectTradeinRequotedBody: "Tiada dana ditolak. Semak jumlah baharu, lalu bayar.",
   rejectTradeinInsufficientTitle: "Baki dompet tidak mencukupi",
   rejectTradeinInsufficientBody: "Tiada dana ditolak. Tambah nilai, kemudian bayar semula.",
   rejectTradeinPriceChanged: "Semak semula harga tukar beli. Tiada caj dikenakan. Pilih semula peranti yang ingin dibeli.",
@@ -198,6 +208,8 @@ const ms: CheckoutFlowCopy = {
 };
 const fil: CheckoutFlowCopy = {
   rejectTradeinInsufficient: "Kulang ang balanse ng wallet mo. Walang nabawas na pondo at walang naisagawang bayad. Mag-top up, saka magbayad ulit.",
+  rejectTradeinRequotedTitle: "Na-update ang presyo ng trade-in",
+  rejectTradeinRequotedBody: "Walang nabawas. Suriin ang bagong total bago magbayad.",
   rejectTradeinInsufficientTitle: "Kulang ang balanse ng wallet",
   rejectTradeinInsufficientBody: "Walang nabawas. Mag-top up, saka magbayad ulit.",
   rejectTradeinPriceChanged: "Suriin muli ang presyo ng trade-in. Walang kinaltas sa iyo. Piliin muli ang device na gusto mong ipalit.",
@@ -237,6 +249,8 @@ const fil: CheckoutFlowCopy = {
 };
 const ru: CheckoutFlowCopy = {
   rejectTradeinInsufficient: "Недостаточно средств в кошельке. Деньги не списаны, оплата не проводилась. Пополните баланс и оплатите снова.",
+  rejectTradeinRequotedTitle: "Цена трейд-ина обновлена",
+  rejectTradeinRequotedBody: "Деньги не списаны. Проверьте новую сумму и оплатите.",
   rejectTradeinInsufficientTitle: "Недостаточно средств в кошельке",
   rejectTradeinInsufficientBody: "Деньги не списаны. Пополните баланс и оплатите снова.",
   rejectTradeinPriceChanged: "Проверьте цену трейд-ина ещё раз. Деньги не списаны. Выберите новое устройство заново.",
@@ -276,6 +290,8 @@ const ru: CheckoutFlowCopy = {
 };
 const kk: CheckoutFlowCopy = {
   rejectTradeinInsufficient: "Әмиян балансы жеткіліксіз. Ақша алынған жоқ, төлем жасалмады. Балансты толтырып, қайта төлеңіз.",
+  rejectTradeinRequotedTitle: "Айырбастау бағасы жаңартылды",
+  rejectTradeinRequotedBody: "Ақша алынбады. Жаңа соманы тексеріп, төлеңіз.",
   rejectTradeinInsufficientTitle: "Әмиян балансы жеткіліксіз",
   rejectTradeinInsufficientBody: "Ақша алынбады. Балансты толтырып, қайта төлеңіз.",
   rejectTradeinPriceChanged: "Айырбастау бағасын қайта тексеріңіз. Ақша алынған жоқ. Жаңа құрылғыны қайта таңдаңыз.",
@@ -315,6 +331,8 @@ const kk: CheckoutFlowCopy = {
 };
 const uz: CheckoutFlowCopy = {
   rejectTradeinInsufficient: "Hamyon balansi yetarli emas. Mablagʻ yechilmadi, toʻlov amalga oshirilmadi. Balansni toʻldirib, qayta toʻlang.",
+  rejectTradeinRequotedTitle: "Almashtirish narxi yangilandi",
+  rejectTradeinRequotedBody: "Mablagʻ yechilmadi. Yangi summani tekshirib, toʻlang.",
   rejectTradeinInsufficientTitle: "Hamyon balansi yetarli emas",
   rejectTradeinInsufficientBody: "Mablagʻ yechilmadi. Balansni toʻldirib, qayta toʻlang.",
   rejectTradeinPriceChanged: "Almashtirish narxini qayta tekshiring. Mablagʻ yechilmadi. Yangi qurilmani qayta tanlang.",
