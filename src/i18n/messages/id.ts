@@ -1933,6 +1933,7 @@ export const id: Messages = {
     recoveryChecking: "Sedang mengecek hasil tukar tambah sebelumnya. Jangan membayar lagi.\nHalaman ini akan diperbarui otomatis.",
     keepRecoveryUnpaid: "Pembelian dengan tetap menyimpan perangkat lama belum dibayar",
     recoveryUnpaid: "Tukar tambah sebelumnya belum dibayar",
+    tradeinUnpaid: "Tukar tambah sebelumnya belum dibayar",
     keepRecoveryCheckingTitle: "Mengecek pembelian dengan tetap menyimpan perangkat lama",
     recoveryCheckingTitle: "Mengecek tukar tambah sebelumnya",
     recoveryCheckingNote: "Jangan membayar lagi. Halaman ini akan diperbarui otomatis.",

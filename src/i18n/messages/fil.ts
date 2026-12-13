@@ -1933,6 +1933,7 @@ export const fil: Messages = {
     recoveryChecking: "Sinusuri ang resulta ng naunang trade-in. Huwag magbayad ulit.\nKusang mag-a-update ang page na ito.",
     keepRecoveryUnpaid: "Hindi pa bayad ang naunang pagbili habang pinananatili ang lumang device",
     recoveryUnpaid: "Hindi pa bayad ang naunang trade-in",
+    tradeinUnpaid: "Hindi pa bayad ang naunang trade-in",
     keepRecoveryCheckingTitle: "Sinusuri ang naunang pagbili habang pinananatili ang lumang device",
     recoveryCheckingTitle: "Sinusuri ang naunang trade-in",
     recoveryCheckingNote: "Huwag magbayad ulit. Kusang mag-a-update ang page na ito.",

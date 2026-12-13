@@ -1933,6 +1933,7 @@ export const kk: Messages = {
     recoveryChecking: "Алдыңғы Trade-in нәтижесі тексерілуде. Қайта төлемеңіз.\nБет автоматты түрде жаңарады.",
     keepRecoveryUnpaid: "Ескісін сақтап сатып алудың алдыңғы төлемі әлі жасалмаған",
     recoveryUnpaid: "Алдыңғы Trade-in төлемі әлі жасалмаған",
+    tradeinUnpaid: "Алдыңғы Trade-in төлемі әлі жасалмаған",
     keepRecoveryCheckingTitle: "Ескісін сақтап сатып алудың алдыңғы нәтижесі тексерілуде",
     recoveryCheckingTitle: "Алдыңғы Trade-in нәтижесі тексерілуде",
     recoveryCheckingNote: "Қайта төлемеңіз. Бет автоматты түрде жаңарады.",

@@ -27,6 +27,13 @@
           <text v-if="keepRecoveryProduct" class="checkout-keep-note">{{ keepRecoveryNotice.note }}</text>
         </NxResultHead>
       </view>
+      <!-- BUG-997: the server confirms the original trade-in key was never executed and may continue under the same key. The result
+           head names that purchase and what not to do; its one way on is the tray's 继续本笔支付 (same pattern as the keep state above). -->
+      <view v-else-if="tradeinUnpaidView && !settledResultReplay" class="checkout-page-center checkout-keep-state checkout-keep-state--float" role="status">
+        <NxResultHead tone="warning" icon="clock" :title="tradeinUnpaidView.title" :description="tradeinUnpaidView.line">
+          <text class="checkout-keep-note">{{ tradeinUnpaidView.note }}</text>
+        </NxResultHead>
+      </view>
       <!-- A trade-in the server has decided against (review T07): the result in words, no auto-check text; its one way on is the tray. -->
       <view v-else-if="remoteTradeinRecoveryError && !settledResultReplay && tradeinRefusalView" class="checkout-page-center" role="status">
         <NxResultHead tone="warning" icon="alert" :title="tradeinRefusalView.title" :description="tradeinRefusalView.note" />
@@ -328,6 +335,10 @@
       <!-- The server allows the original keep payment to continue with its own key: that continuation is the page's one action (03 §3.5.2, 04 §4.0). -->
       <view v-if="promotionRoute ? promotionCheckout?.keepResumeAllowed : keepResumeAllowed" class="checkout-sticky checkout-sticky--single nx-glass-bar">
         <NxButton variant="primary" :disabled="tradein.state.kind === 'keep-recovery'" :label="purchaseRecoveryCopy(locale.code).resume" @click="promotionRoute ? promotionCheckout?.openKeepResume() : openKeepResume()" />
+      </view>
+      <!-- BUG-997: the unpaid original trade-in's one way on (03 §3.5.2, 04 §4.0). -->
+      <view v-if="tradeinUnpaidView && !settledResultReplay" class="checkout-sticky checkout-sticky--single nx-glass-bar">
+        <NxButton variant="primary" :busy="tradeinUnpaidView.busy" :label="purchaseRecoveryCopy(locale.code).resume" @click="resumeUnpaidTradein" />
       </view>
       <!-- The original purchase cannot be identified: payment stays blocked, the ways out are the orders list and support (04 §4.0 tray). -->
       <view v-if="(promotionRoute ? promotionCheckout?.keepRecoveryTarget && promotionCheckout.keepRecoveryReadError && !promotionCheckout.keepResumeAllowed : keepCheckoutTarget && keepCheckoutReadError && !keepResumeAllowed)" class="checkout-sticky checkout-sticky--exits nx-glass-bar">
