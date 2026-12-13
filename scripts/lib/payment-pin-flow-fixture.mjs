@@ -30,9 +30,13 @@ export function createPaymentPinFlowFixture({ now = Date.now } = {}) {
   const authorize=body=>{
     const current=pinState();
     if(!current.configured)return fail(409,'PAYMENT_PASSWORD_NOT_CONFIGURED',current);
-    if(current.lockedUntil!==null)return fail(423,'PAYMENT_PASSWORD_LOCKED',current);
+    // The backend answers 429 both for an account already locked and for the wrong password that locks it.
+    if(current.lockedUntil!==null)return fail(429,'PAYMENT_PASSWORD_LOCKED',current);
     if(body.credentialVersion!==state.version)return fail(409,'PAYMENT_PASSWORD_VERSION_CONFLICT',current);
-    if(body.paymentPassword!==state.password)return fail(422,wrongPassword(),pinState());
+    if(body.paymentPassword!==state.password){
+      const message=wrongPassword();
+      return fail(message==='PAYMENT_PASSWORD_LOCKED'?429:422,message,pinState());
+    }
     state.attempts=5;
     return ok(current);
   };
