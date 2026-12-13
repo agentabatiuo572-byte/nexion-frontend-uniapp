@@ -60,9 +60,7 @@ export function tradeinPaymentRejection(error: unknown, entry: 'wallet' | 'exter
 
 export function tradeinRejectionToast(reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>, locale: LocaleCode): [string, string] {
   const flow = checkoutFlowCopy(locale);
-  return reason === 'rejectTradeinInsufficient'
-    ? [flow.rejectTradeinInsufficientTitle, flow.rejectTradeinInsufficientBody]
-    : [flow.cannotPay, flow[reason]];
+  return [flow[`${reason}Title`], flow[`${reason}Body`]];
 }
 
 /** The user-facing reason for a definitive payment refusal, or null when the outcome is not a known refusal. */
