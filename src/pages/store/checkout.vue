@@ -43,6 +43,13 @@
       <view v-else-if="remoteTradeinRecoveryError && !settledResultReplay && tradeinConflictView" class="checkout-page-center" role="status">
         <NxResultHead tone="warning" :icon="tradeinConflictView.checking ? 'clock' : 'alert'" :title="tradeinConflictView.title" :description="tradeinConflictView.note" />
       </view>
+      <!-- BUG-525 (PRD 原结果核对中): the original trade-in is still being checked. The result head names that purchase and what not to
+           do; the page checks by itself, so there is no action here (03 §3.5.2). -->
+      <view v-else-if="remoteTradeinRecoveryError && !settledResultReplay && tradeinCheckingView" class="checkout-page-center checkout-keep-state" role="status">
+        <NxResultHead tone="warning" icon="clock" :title="tradeinCheckingView.title" :description="tradeinCheckingView.line">
+          <text class="checkout-keep-note">{{ tradeinCheckingView.note }}</text>
+        </NxResultHead>
+      </view>
       <view v-else-if="remoteTradeinRecoveryError && !settledResultReplay" class="checkout-recovery-state nx-empty--page" role="status">
         <text>{{ tradeinRecoveryText }}</text>
       </view>
