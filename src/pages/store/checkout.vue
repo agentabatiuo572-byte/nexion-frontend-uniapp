@@ -2041,10 +2041,11 @@ async function readCheckoutTradeinQuote(scope: CheckoutRouteScope, reviewed: Can
   }
 }
 
-function applyChangedTradeinQuote(fresh: CanonicalTradeinQuote) {
+function applyChangedTradeinQuote(fresh: CanonicalTradeinQuote, afterRefusal = false) {
   tradein.applyTradein(String(fresh.sourceDeviceId), fresh.targetProductNo as DeviceKind, fresh, tradeinOwner);
   step.value = "select-payment";
-  toast.warn(t.value.store.coTotalQuoteChanged);
+  if (afterRefusal) toast.warn(flowCopy.value.rejectTradeinRequotedTitle, flowCopy.value.rejectTradeinRequotedBody);
+  else toast.warn(t.value.store.coTotalQuoteChanged);
 }
 
 async function refreshAppliedTradeinQuote(scope: CheckoutRouteScope, reviewed: CanonicalTradeinQuote, recoverDenied = false) {
@@ -4184,7 +4185,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
     finishCheckoutTradein(accountKey, recovery);
     resetRejectedTradein(recovery, false);
     const fresh = await readCheckoutTradeinQuote(submissionScope, recovery.tradeinQuote, scopeIsCurrent, recoverDenied).catch(() => null);
-    if (fresh) applyChangedTradeinQuote(fresh);
+    if (fresh) applyChangedTradeinQuote(fresh, true);
     else if (scopeIsCurrent()) {
       clearRejectedTradeinSelection(recovery);
       const reason = message === "TRADEIN_SOURCE_VERSION_CONFLICT" ? "rejectCapacitySourceChanged" : "rejectTradeinPriceChanged";
