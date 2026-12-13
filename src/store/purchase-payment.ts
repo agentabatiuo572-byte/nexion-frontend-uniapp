@@ -65,6 +65,7 @@ export type PurchasePaymentContext = PurchasePaymentAccess & { kind: PurchaseKin
   legacyTrialExpiry?: boolean;
   onTrialRefusal?: (refusal: TrialExternalRefusal) => void;
   onTrialWalletRequired?: () => void;
+  onTradeinSourceConflict?: () => void;
   refusedPaymentKey?: string; tradeinKey?: string; onReplacementRefused?: (reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>) => void;
   onTrialConversionRequired?: () => void; orderNo?: string; deadlineAt?: number | null; image?: string; reorder?: () => void; navigate?: (href: string, replace?: boolean) => void; onOrderReadDenied?: (orderNo: string) => void };
 export type PurchaseContextCheck = 'current' | 'changed' | 'abandoned' | 'wallet-required';
@@ -1366,6 +1367,12 @@ async function select(method: PurchaseMethod, step?: PurchaseStep, refresh = fal
     state.retryNotice = paymentRefusal === 'rejectEligibilityUnavailable' ? paymentRefusal : '';
     if (error instanceof Error && error.message === 'PURCHASE_CONTEXT_CHANGED') { state.notice = 'changed'; return; }
     if (paymentRefusal && paymentRefusal !== 'rejectEligibilityUnavailable') { conclude(paymentRefusal); return; }
+    if (expected.kind === 'TRADE_IN' && expected.onTradeinSourceConflict
+        && isApiRefusal(cause, 409, 'TRADEIN_SOURCE_VERSION_CONFLICT')) {
+      finish(null);
+      expected.onTradeinSourceConflict();
+      return;
+    }
     const replacement = expected.kind === 'TRADE_IN' || expected.kind === 'CAPACITY_REPLACE';
     const replacementRefusal = replacement && tradeinPaymentRejection(cause, 'external');
     if (replacementRefusal) {

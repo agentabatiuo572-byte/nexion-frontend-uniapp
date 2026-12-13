@@ -4341,6 +4341,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
           remoteTradeinRecoveryRequired.value = true;
           if (recoveredResult) return retainReceipt(recoveredResult);
           let submitted: CanonicalTradeinResult | null = null;
+          let externalSourceConflict = false;
           const summary = productDisplayName(reviewedQuote.targetProductNo, t.value.headerTitles.storeProduct, reviewedQuote.targetProductName);
           const paid = await executeSelectedPurchase({amount:recovery.tradeinQuote.payableUsdt,currency:'USDT',summary,precision:6,canAccess:canPayWallet},
             async authorization=>{
@@ -4374,6 +4375,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
             },authorizationIsCurrent,
             {kind:'TRADE_IN',payload:{sourceDeviceId:reviewedQuote.sourceDeviceId,expectedSourceVersion:reviewedQuote.sourceRowVersion,targetProductNo:recovery.productNo,expectedPayableUsdt:reviewedQuote.payableUsdt,expectedDiscountUsdt:reviewedQuote.discountUsdt},
               walletOnly: resumingUnpaid,
+              onTradeinSourceConflict: () => { externalSourceConflict = true; },
               image:product.value?.id === recovery.productNo ? product.value.imageUrl : undefined,
               commandKey:markCommandSubmitted,tradeinKey:key,canAccess: phase => {
                 const access = canAccess();
@@ -4393,6 +4395,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
               parseReceipt:parseCanonicalTradeinResult});
           if (!scopeIsCurrent()) throw new Error("CHECKOUT_ACCOUNT_CHANGED");
           if (!paid) {
+            if (externalSourceConflict) return rejectCommand("TRADEIN_SOURCE_VERSION_CONFLICT");
             if (tradeinReadDenial.value || canAccess().status !== "ready") throw new Error("PAYMENT_RESULT_UNRESOLVED");
             if (refusedPurchasePayment(submissionScope.accountKey, key)) throw new Error('PAYMENT_CANCELLED');
             // The server no longer holds this payment and its record is released: nothing is left to recover.
