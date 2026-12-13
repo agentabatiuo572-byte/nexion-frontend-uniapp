@@ -1959,6 +1959,7 @@ export const uz: Messages = {
     purchaseRanks: "{n} daraja",
     purchaseUnits: "{n} ta qurilma",
     purchaseFundsGap: "Hamyonda ${amount} yetishmaydi",
+    purchaseFundsGapTiny: "Hamyonda $0.01 dan kam yetishmaydi",
     purchaseConditions: {
       rank: "Jamoa darajasi",
       activeDirect: "Taklif etilib faollashtirilganlar",

@@ -51,7 +51,7 @@
                 <view class="pp-radio" aria-hidden="true" />
               </view>
               <view v-if="shortfall > 0" class="pp-short" @click.stop>
-                <text class="pp-short__t">{{ fill(copy.short, { amt: walletAmount(shortfall) }) }}</text>
+                <text class="pp-short__t">{{ isSubCentShortfall(shortfall) ? copy.shortTiny : fill(copy.short, { amt: walletAmount(shortfall) }) }}</text>
                 <NxButton :label="copy.topup" variant="text" size="small" icon="arrow-right" :disabled="!walletAllowed" @click="payment.topup(shortfall)" />
               </view>
             </view>
@@ -276,7 +276,7 @@ import { purchasePaymentCopy, fillCopy as fill } from '@/lib/purchase-payment-co
 import { geoPolicyUserMessage } from '@/api/geo-policy-error';
 import { checkoutFlowCopy } from '@/lib/checkout-flow-copy';
 import { isTrialPaymentReviewPending, purchasePaymentTiming } from '@/lib/purchase-payment-timing';
-import { formatGroupedAmount } from '@/lib/amount-display';
+import { formatGroupedAmount, isSubCentShortfall } from '@/lib/amount-display';
 import { validateHostedPaymentUrl } from '@/lib/hosted-payment';
 // #ifdef APP-PLUS
 import { closeNativeCashierView, createNativeCashierView } from '@/lib/native-cashier';
@@ -667,6 +667,7 @@ function noticeFor(kind: PurchaseNotice): Notice | null {
     case 'rejectTradeinWalletOnly':
     case 'rejectTradeinOwner':
     case 'rejectTradeinPriceChanged':
+    case 'rejectTradeinInsufficient':
     case 'rejectQuotaPaused':
     case 'rejectQuotaMonthFull':
     case 'rejectQuotaSoldOut':
@@ -706,7 +707,7 @@ function noticeFor(kind: PurchaseNotice): Notice | null {
 const notice = computed(() => s.notice === 'timeout' && trialTerminalIntent.value && terminalAuthority.value === undefined
   ? null : noticeFor(s.notice));
 const TOAST_NOTICES: PurchaseNotice[] = ['timeout', 'gone', 'changed', 'orderMissing', 'networkPaused', 'quoteChanged', 'rejectTradeinBusy', 'rejectTradeinWalletOnly', 'rejectTradeinOwner',
-  'rejectQuotaPaused', 'rejectQuotaMonthFull', 'rejectQuotaSoldOut', 'rejectTradeinPriceChanged', 'rejectCapacitySourceChanged', 'rejectCapacityPurchaseRetired', 'trialConversionClosed', 'trialNotConvertible'];
+  'rejectQuotaPaused', 'rejectQuotaMonthFull', 'rejectQuotaSoldOut', 'rejectTradeinPriceChanged', 'rejectTradeinInsufficient', 'rejectCapacitySourceChanged', 'rejectCapacityPurchaseRetired', 'trialConversionClosed', 'trialNotConvertible'];
 const acknowledgementOnly = computed(() => !!notice.value && !notice.value.secondary && TOAST_NOTICES.includes(s.notice));
 // The notice's only exit runs at once (close, or stay on the sheet for a new quote), and a toast says what happened.
 watch(() => active.value && s.open && acknowledgementOnly.value, show => {

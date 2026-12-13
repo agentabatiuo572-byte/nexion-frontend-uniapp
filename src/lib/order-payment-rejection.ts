@@ -27,7 +27,8 @@ export function trialConversionReviewHref(productNo: string): string {
   return `/pages/me/trial?product=${encodeURIComponent(catalogProductNo ?? productNo)}`;
 }
 
-const TRADEIN_REASONS = new Map<string, 'rejectTradeinBusy' | 'rejectTradeinOwner' | 'rejectTradeinPriceChanged' | 'rejectCapacitySourceChanged' | 'rejectCapacityPurchaseRetired'>([
+const TRADEIN_REASONS = new Map<string, 'rejectTradeinBusy' | 'rejectTradeinOwner' | 'rejectTradeinPriceChanged' | 'rejectTradeinInsufficient' | 'rejectCapacitySourceChanged' | 'rejectCapacityPurchaseRetired'>([
+  ['TRADEIN_INSUFFICIENT_FUNDS', 'rejectTradeinInsufficient'],
   ['TRADEIN_QUOTE_CHANGED', 'rejectTradeinPriceChanged'],
   ['TRADEIN_SOURCE_CURRENT_PRICE_UNAVAILABLE', 'rejectTradeinPriceChanged'],
   ['TRADEIN_HIGHER_PRICE_REQUIRED', 'rejectTradeinPriceChanged'],

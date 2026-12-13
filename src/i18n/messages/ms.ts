@@ -1959,6 +1959,7 @@ export const ms: Messages = {
     purchaseRanks: "{n} pangkat",
     purchaseUnits: "{n} peranti",
     purchaseFundsGap: "Baki dompet kurang ${amount}",
+    purchaseFundsGapTiny: "Baki dompet kurang di bawah $0.01",
     purchaseConditions: {
       rank: "Pangkat pasukan",
       activeDirect: "Rakan jemputan yang telah diaktifkan",

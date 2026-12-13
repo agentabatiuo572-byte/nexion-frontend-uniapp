@@ -5,6 +5,10 @@ export function formatGroupedAmount(value: number | string | null | undefined, p
   const fraction = precision === "fixed-4" ? digits?.padEnd(4, "0") : digits;
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction === undefined ? '' : '.' + fraction);
 }
+/** Keep eight-place trade-in gaps, but ignore subtraction noise at exactly one cent. */
+export function isSubCentShortfall(value: number): boolean {
+  return value > 0 && Number(value.toFixed(8)) < 0.01;
+}
 /** One line per asset that was actually credited, USDT first; a zero credit still reads "0 USDT". Display only. */
 export function creditedAmounts(usdt: number | string | null | undefined, uvt: number | string | null | undefined) {
   const lines = ([[usdt, "USDT"], [uvt, "UVT"]] as const)

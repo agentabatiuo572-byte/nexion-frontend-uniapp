@@ -354,7 +354,7 @@
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { onHide, onShow } from "@/composables/use-tab-page-lifecycle";
 import { runPassiveTabRead, invalidatePassiveTabRead } from "@/lib/passive-tab-read";
-import { formatGroupedAmount } from "@/lib/amount-display";
+import { formatGroupedAmount, isSubCentShortfall } from "@/lib/amount-display";
 import { computed, getCurrentInstance, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
 import NxButton from "@/components/ui/nx-button.vue";
@@ -1286,6 +1286,12 @@ function onPickTarget(productId: string) {
 
 // ───────────────────────── 2. tradein — 置换确认(去结算) ─────────────────────
 
+function fundsGapParts(shortfall: number, precision: 2 | 6) {
+  if (shortfall <= 0) return null;
+  if (isSubCentShortfall(shortfall)) return fmtParts(t.value.tradein.purchaseFundsGapTiny, {});
+  return fmtParts(t.value.tradein.purchaseFundsGap, { amount: formatGroupedAmount(shortfall, precision) });
+}
+
 const tradeinView = computed(() => {
   const s = state.value;
   if (s.kind !== "tradein") return null;
@@ -1322,7 +1328,7 @@ const tradeinView = computed(() => {
     // An active old device loses its running job on payment (PRD §7.5.1, BUG-542); same condition as before, both branches.
     taskVoid: remoteQuote ? remoteQuote.targetDeviceStatus === "ACTIVE" : oldDevice.activatedAt != null,
     fundsGap: remoteQuote && !remoteQuote.sufficientFunds
-      ? fmtParts(t.value.tradein.purchaseFundsGap, { amount: formatGroupedAmount(remoteQuote.walletShortfallUsdt, precision) }) : null,
+      ? fundsGapParts(remoteQuote.walletShortfallUsdt, precision) : null,
     ctaText: fmt(t.value.tradein.sheetCta, { amount: formatGroupedAmount(estNet, precision) }),
   };
 });
@@ -1415,15 +1421,15 @@ const replaceView = computed(() => {
   }
   const lowest = app.devices.find((d) => d.id === s.oldDeviceId) ?? null;
   if (!lowest) return null; // snapshot device vanished — render nothing
-  const insufficient = s.newPrice - app.user.usdtBalance > 0;
+  const shortfall = s.newPrice - app.user.usdtBalance;
   return {
     ...base,
     due: amountParts(s.newPrice),
     source: { device: lowest, online: deviceOnlineState(lowest, Date.now()) === "online",
       line: fmt(t.value.tradein.replaceSourceLine, { name: lowest.name }) },
-    insufficient,
+    insufficient: shortfall > 0,
     // Same shortfall the composer checks; shown as one hint line above the disabled buttons (board B-6b).
-    fundsGap: insufficient ? fmtParts(t.value.tradein.purchaseFundsGap, { amount: formatGroupedAmount(s.newPrice - app.user.usdtBalance) }) : null,
+    fundsGap: fundsGapParts(shortfall, 2),
   };
 });
 
@@ -1456,8 +1462,8 @@ function rejectCapacityPurchase(accountKey: string, original: CapacityPending, m
     return;
   }
   hide();
-  const reason = original.operation === 'replace' ? tradeinRejectionKey(message) : undefined;
-  if (reason) {
+  const reason = tradeinRejectionKey(message);
+  if (reason && (original.operation === 'replace' || reason === 'rejectTradeinInsufficient')) {
     const flow = checkoutFlowCopy(locale.code);
     toast.warn(flow.cannotPay, flow[reason]);
   } else toast.warn(recoveryCopy.value.rejected);
@@ -1558,11 +1564,14 @@ async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requested
       receipt = await executeSelectedPurchase({ amount: payable, currency: "USDT", summary, canAccess: walletAccess }, async authorization => {
         if (walletAccess().status !== "ready") return null;
         const key = command.key;
-        if (effectiveOperation === "keep") return deviceE3Api.replayCapacityKeep(target, key, payable, authorization);
         try {
+          if (effectiveOperation === "keep") return await deviceE3Api.replayCapacityKeep(target, key, payable, authorization);
           return await deviceE3Api.capacityReplace(frozen!.sourceDeviceId!,target,key,frozen!,authorization);
         } catch (error) {
-          if (!current() || !(tradeinPaymentRejection(error) || isApiRefusal(error, 503, TRADEIN_RUNTIME_RECOVERING))) throw error;
+          if (!current()) throw error;
+          const reason = tradeinPaymentRejection(error);
+          if (effectiveOperation === "keep" ? reason !== "rejectTradeinInsufficient"
+            : !reason && !isApiRefusal(error, 503, TRADEIN_RUNTIME_RECOVERING)) throw error;
           rejectCapacityPurchase(scope.accountKey, command, asApiError(error).message);
           return null;
         }

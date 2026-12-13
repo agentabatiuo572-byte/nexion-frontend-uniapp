@@ -1959,6 +1959,7 @@ export const fil: Messages = {
     purchaseRanks: "{n} rank",
     purchaseUnits: "{n} device",
     purchaseFundsGap: "Kulang nang ${amount} ang wallet",
+    purchaseFundsGapTiny: "Kulang ng wala pang $0.01 ang wallet",
     purchaseConditions: {
       rank: "Rank ng team",
       activeDirect: "Na-activate na inimbitahan mo",
