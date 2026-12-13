@@ -4150,8 +4150,6 @@ function clearRejectedTradeinSelection(recovery: CheckoutTradeinRecovery) {
 function restoreInsufficientTradein(quote: CanonicalTradeinQuote) {
   // A resumed payment can use the command's quote before checkout has applied it.
   tradein.applyTradein(String(quote.sourceDeviceId), quote.targetProductNo as DeviceKind, quote, tradeinOwner);
-  // Cold recovery skips the entry preflight that normally loads vouchers for the total.
-  if (voucherAuthorityRequired.value && voucher.remoteStatus === "idle") void voucher.refreshRemote();
   void refreshCheckoutWallet();
 }
 
@@ -5141,6 +5139,10 @@ useAutoRecovery({
   eventRead: true,
   repeatMs: 30_000,
 });
+// A skipped entry read stays idle, so neither error recovery nor a permission retry will start it.
+watch([foregroundReadAllowed, voucherAuthorityRequired, () => app.accountBindingEpoch], ([allowed, required]) => {
+  if (allowed && required && pageVisible && voucher.remoteStatus === "idle") void voucher.refreshRemote();
+}, { flush: "post" });
 let releaseVoucherPermissionPull = () => {};
 async function recoverCheckoutVoucher() {
   if (!voucherAutomaticDenial.value || !isTopCheckoutPage()) return false;
