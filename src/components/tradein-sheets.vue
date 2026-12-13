@@ -1567,6 +1567,7 @@ async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requested
         const access = canAccess();
         return access.status === "ready" ? walletPaymentAccess(payable) : access;
       };
+      let clearedByRejection = false;
       receipt = await executeSelectedPurchase({ amount: payable, currency: "USDT", summary, canAccess: walletAccess }, async authorization => {
         if (walletAccess().status !== "ready") return null;
         const key = command.key;
@@ -1579,6 +1580,7 @@ async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requested
           if (effectiveOperation === "keep" ? reason !== "rejectTradeinInsufficient"
             : !reason && !isApiRefusal(error, 503, TRADEIN_RUNTIME_RECOVERING)) throw error;
           rejectCapacityPurchase(scope.accountKey, command, asApiError(error).message);
+          clearedByRejection = true;
           return null;
         }
       },purchaseIsCurrent,{kind:effectiveOperation==='replace'?'CAPACITY_REPLACE':'CAPACITY_KEEP',
@@ -1599,7 +1601,11 @@ async function runCanonicalCapacityPurchase(operation:'replace'|'keep',requested
         },
         parseReceipt:raw=>effectiveOperation==='replace'?parseCanonicalTradeinResult(raw):parseCanonicalCapacityKeepResult(raw)}, effectiveOperation === "replace");
       // The record may have been released with a payment the server no longer holds.
-      if (!receipt) { savedCapacity.value=readCapacityPending(scope.accountKey); return; }
+      if (!receipt) {
+        if (clearedByRejection) return "cleared";
+        savedCapacity.value = readCapacityPending(scope.accountKey);
+        return;
+      }
     }
     if (!current()) return;
     await completeCapacityPurchase(command, receipt, readOnlyCurrent);
