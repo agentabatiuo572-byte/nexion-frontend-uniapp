@@ -465,7 +465,7 @@ import { useAuth } from "@/store/auth";
 import { acquireAccountCommandKey, readAccountRow, writeAccountRow } from "@/store/account-scoped-storage";
 import { readCheckoutOrderPointer, rememberCheckoutOrder, recoverCheckoutOrder, forgetCheckoutOrder, readCheckoutTradein, finishCheckoutTradein, hasKnownCheckoutTradeinStatus, type CheckoutTradeinRecovery } from "@/lib/checkout-order-recovery";
 import { checkoutCreateRequest, confirmedOrderAmountUsdt, readCheckoutCreate, rememberCheckoutCreate, forgetCheckoutCreate, completeFailedCheckoutCreate, type PendingCheckoutCreate } from '@/lib/checkout-create-recovery';
-import { orderPaymentRejection, orderTrialConversionRequired, trialConversionReviewHref, tradeinPaymentRejection, tradeinRejectionKey, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
+import { orderPaymentRejection, orderTrialConversionRequired, trialConversionReviewHref, tradeinPaymentRejection, tradeinRejectionKey, tradeinRejectionToast, TRADEIN_RUNTIME_RECOVERING } from '@/lib/order-payment-rejection';
 import { CheckoutRouteFence, type CheckoutRouteScope } from "@/lib/checkout-route-fence";
 import { postMoneyBill, postReceiptOnce, postReceiptOnly, reportStuckFunds, type ReceiptDraft } from "@/lib/money-receipt";
 import { useVoucher } from "@/store/voucher";
@@ -4165,7 +4165,7 @@ function rejectRemoteTradein(accountKey: string, recovery: CheckoutTradeinRecove
   const recovering = message === TRADEIN_RUNTIME_RECOVERING;
   resetRejectedTradein(recovery, !recovering && !insufficient);
   if (insufficient) void refreshCheckoutWallet();
-  if (reason) toast.warn(flowCopy.value.cannotPay, flowCopy.value[reason]);
+  if (reason) toast.warn(...tradeinRejectionToast(reason, locale.code));
   else toast.warn(recovering ? t.value.tradein.errPleaseRetry : purchaseRecoveryCopy(locale.code).rejected);
   throw new Error('PAYMENT_CANCELLED');
 }

@@ -401,9 +401,8 @@ import { purchasePrincipalUsdt } from "@/api/device-e3-api";
 import { paymentCommandRetryNotBefore, readPaymentCommand } from "@/api/payment-command-api";
 import { parseCanonicalTradeinResult,parseCanonicalCapacityKeepResult,type CanonicalTradeinResult,type CanonicalCapacityKeepResult } from "@/api/device-e3-api";
 import { purchaseRecoveryCopy } from "@/lib/purchase-recovery-copy";
-import { checkoutFlowCopy } from "@/lib/checkout-flow-copy";
 import { paymentAccessReady, paymentReadFailure, walletPaymentAccess, type PaymentAccess } from "@/store/payment-password";
-import { CAPACITY_REPLACEMENT_PURCHASE_RETIRED, tradeinPaymentRejection, tradeinRejectionKey, TRADEIN_RUNTIME_RECOVERING } from "@/lib/order-payment-rejection";
+import { CAPACITY_REPLACEMENT_PURCHASE_RETIRED, tradeinPaymentRejection, tradeinRejectionKey, tradeinRejectionToast, TRADEIN_RUNTIME_RECOVERING } from "@/lib/order-payment-rejection";
 import { asApiError, isApiRefusal, isRobotOperationForbidden } from "@/api/errors";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
 import { useDialogA11y } from "@/composables/use-dialog-a11y";
@@ -1026,8 +1025,7 @@ function onChooseFullPrice() {
 
 function warnTradeinQuoteRefusal(error: unknown) {
   const reason = tradeinPaymentRejection(error);
-  const flow = checkoutFlowCopy(locale.code);
-  if (reason) toast.warn(flow.cannotPay, flow[reason]);
+  if (reason) toast.warn(...tradeinRejectionToast(reason, locale.code));
   else toast.warn(t.value.tradein.errPleaseRetry);
 }
 
@@ -1464,8 +1462,7 @@ function rejectCapacityPurchase(accountKey: string, original: CapacityPending, m
   hide();
   const reason = tradeinRejectionKey(message);
   if (reason && (original.operation === 'replace' || reason === 'rejectTradeinInsufficient')) {
-    const flow = checkoutFlowCopy(locale.code);
-    toast.warn(flow.cannotPay, flow[reason]);
+    toast.warn(...tradeinRejectionToast(reason, locale.code));
   } else toast.warn(recoveryCopy.value.rejected);
 }
 
