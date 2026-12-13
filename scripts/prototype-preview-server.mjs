@@ -479,7 +479,7 @@ const server=http.createServer(async(req,res)=>{
           if(!checkoutFlow||!accountId||accountId!==demoPurchasingAccountId(state))
             return sendJson(res,{code:409,message:'PREVIEW_TRADEIN_RECOVERY_ACCOUNT_REQUIRED',data:null},409);
           const {entries,command}=demoTradeinRecovery(tradeinRecoverySelection,accountId,scenarioId(),(pathname,body)=>
-            fixtureFor(new URL(pathname,url.origin),{method:()=>body?'POST':'GET',postDataJSON:()=>body,headers:()=>({})}));
+            fixtureFor(new URL(pathname,url.origin),{method:()=>body?'POST':'GET',postDataJSON:()=>body,headers:()=>({})}),update.tradeinQuoteChanged===true);
           if(command)checkoutFlow.pin.commands.set(command.kind+':'+command.commandKey,command);
           tradeinRecoverySeed={accountId,entries};
           state.tradeinRecoveryState=tradeinRecoverySelection;
