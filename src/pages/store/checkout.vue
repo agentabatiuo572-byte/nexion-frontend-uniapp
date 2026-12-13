@@ -4188,7 +4188,7 @@ async function completeRemoteTradein(recovery: CheckoutTradeinRecovery, submissi
     else if (scopeIsCurrent()) {
       clearRejectedTradeinSelection(recovery);
       const reason = message === "TRADEIN_SOURCE_VERSION_CONFLICT" ? "rejectCapacitySourceChanged" : "rejectTradeinPriceChanged";
-      toast.warn(flowCopy.value.cannotPay, flowCopy.value[reason]);
+      toast.warn(...tradeinRejectionToast(reason, locale.code));
     }
     throw new Error("PAYMENT_CANCELLED");
   };
