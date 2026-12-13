@@ -27,7 +27,8 @@ export function trialConversionReviewHref(productNo: string): string {
   return `/pages/me/trial?product=${encodeURIComponent(catalogProductNo ?? productNo)}`;
 }
 
-const TRADEIN_REASONS = new Map<string, 'rejectTradeinBusy' | 'rejectTradeinOwner' | 'rejectTradeinPriceChanged' | 'rejectCapacitySourceChanged' | 'rejectCapacityPurchaseRetired'>([
+const TRADEIN_REASONS = new Map<string, 'rejectTradeinBusy' | 'rejectTradeinOwner' | 'rejectTradeinPriceChanged' | 'rejectTradeinInsufficient' | 'rejectCapacitySourceChanged' | 'rejectCapacityPurchaseRetired'>([
+  ['TRADEIN_INSUFFICIENT_FUNDS', 'rejectTradeinInsufficient'],
   ['TRADEIN_QUOTE_CHANGED', 'rejectTradeinPriceChanged'],
   ['TRADEIN_SOURCE_CURRENT_PRICE_UNAVAILABLE', 'rejectTradeinPriceChanged'],
   ['TRADEIN_HIGHER_PRICE_REQUIRED', 'rejectTradeinPriceChanged'],
@@ -55,6 +56,13 @@ export function tradeinPaymentRejection(error: unknown, entry: 'wallet' | 'exter
   if (!isApiRefusal(error, 409, message)) return undefined;
   if (entry === 'external' && message === 'SIMULATED_DEVICE_BUSY') return 'rejectTradeinWalletOnly';
   return tradeinRejectionKey(message);
+}
+
+export function tradeinRejectionToast(reason: NonNullable<ReturnType<typeof tradeinPaymentRejection>>, locale: LocaleCode): [string, string] {
+  const flow = checkoutFlowCopy(locale);
+  return reason === 'rejectTradeinInsufficient'
+    ? [flow.rejectTradeinInsufficientTitle, flow.rejectTradeinInsufficientBody]
+    : [flow.cannotPay, flow[reason]];
 }
 
 /** The user-facing reason for a definitive payment refusal, or null when the outcome is not a known refusal. */

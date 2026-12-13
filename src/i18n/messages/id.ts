@@ -1965,6 +1965,7 @@ export const id: Messages = {
     purchaseRanks: "{n} peringkat",
     purchaseUnits: "{n} perangkat",
     purchaseFundsGap: "Saldo dompet kurang ${amount}",
+    purchaseFundsGapTiny: "Saldo dompet kurang di bawah $0.01",
     purchaseConditions: {
       rank: "Peringkat tim",
       activeDirect: "Teman undangan yang telah diaktifkan",

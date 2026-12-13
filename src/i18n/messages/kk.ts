@@ -1965,6 +1965,7 @@ export const kk: Messages = {
     purchaseRanks: "{n} дәреже",
     purchaseUnits: "{n} құрылғы",
     purchaseFundsGap: "Әмиянда ${amount} жетпейді",
+    purchaseFundsGapTiny: "Әмиянда $0.01-ден аз жетпейді",
     purchaseConditions: {
       rank: "Команда дәрежесі",
       activeDirect: "Сіз шақырған белсендірілген достар",

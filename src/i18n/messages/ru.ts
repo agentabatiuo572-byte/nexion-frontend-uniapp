@@ -1965,6 +1965,7 @@ export const ru: Messages = {
     purchaseRanks: "Рангов: {n}",
     purchaseUnits: "{n} шт.",
     purchaseFundsGap: "В кошельке не хватает ${amount}",
+    purchaseFundsGapTiny: "В кошельке не хватает менее $0.01",
     purchaseConditions: {
       rank: "Ранг",
       activeDirect: "Приглашённые друзья, прошедшие активацию",
