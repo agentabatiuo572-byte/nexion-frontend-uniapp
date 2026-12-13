@@ -17,7 +17,7 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
   let orderListScene;
   let nextHideFailure;
   const commandKeys = new Intl.Collator("en", {sensitivity:"base"});
-  let delayCreate, omitCancelReceipt, omitWalletReceipt, failOrderRead;
+  let delayCreate, omitCancelReceipt, omitWalletReceipt, failOrderRead, failTradeinSubmit;
   const configureCreateDelay = () => { delayCreate = { scenario: state.scenarioEpoch }; };
   const ok = data => ({status:200,message:'OK',data});
   const unavailableReceipt = {status:503,message:'ORDER_RECEIPT_UNAVAILABLE',data:null};
@@ -45,7 +45,7 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
       ordersWithWalletCommands.clear();
       orderListScene = undefined;
       nextHideFailure = undefined;
-      omitCancelReceipt = omitWalletReceipt = failOrderRead = undefined;
+      omitCancelReceipt = omitWalletReceipt = failOrderRead = failTradeinSubmit = undefined;
       for (const key of pin.commands.keys()) if (!key.startsWith('security:')) pin.commands.delete(key);
     }
   }
@@ -400,6 +400,11 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
       if (recorded) return recorded.status === 'SUCCEEDED' ? ok(recorded.receipt) : fail(recorded.code,recorded.message);
       const authorization = pin.authorize(request.postDataJSON());
       if (authorization.status !== 200) return authorization;
+      if (kind === 'trade-in' && failTradeinSubmit) {
+        // Rolled back after PIN verification: no receipt, wallet debit or device change.
+        failTradeinSubmit = false;
+        return fail(500, 'INTERNAL_SERVER_ERROR');
+      }
       let receipt;
       try { receipt = demoFixture(url,locale(),state,request); }
       catch (error) {
@@ -483,6 +488,7 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
     if (update.omitNextCancelReceipt === true) omitCancelReceipt = true;
     if (update.omitNextWalletReceipt === true) omitWalletReceipt = true;
     if (update.failNextOrderRead === true) failOrderRead = true;
+    if (update.failNextTradeinSubmit === true) failTradeinSubmit = true;
     if (typeof update.expirePlacedOrder !== 'string') return;
     const order = state.createdOrders?.find(row => row.orderNo === update.expirePlacedOrder);
     if (!order || order.canonicalStatus !== 'placed' || external.openOrderPayment(order.orderNo)) return;

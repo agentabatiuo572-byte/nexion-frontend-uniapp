@@ -22,8 +22,8 @@ export function describeCapacityOriginal(original: CapacityPending, t: Messages)
 }
 
 /** Which purchase a recovery prompt is about: product · amount, the amount and unit kept on one line (03 §3.6.1). */
-export function capacityOrderLine(order: CheckoutCapacityDetails): string {
-  return `${order.productName} · ${formatGroupedAmount(order.payableUsdt)}\u00A0USDT`;
+export function capacityOrderLine(order: CheckoutCapacityDetails, precision: 2 | 6 = 2): string {
+  return `${order.productName} · ${formatGroupedAmount(order.payableUsdt, precision)}\u00A0USDT`;
 }
 
 /** Title (the result) and note (what not to do) for the checkout's original-purchase state; both checkout pages show the same words. */
