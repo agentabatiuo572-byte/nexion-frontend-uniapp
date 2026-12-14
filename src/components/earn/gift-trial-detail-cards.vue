@@ -341,6 +341,7 @@ const jobRunning = computed(() => Boolean(props.device && !stopPending.value && 
 
 const jobStatKind = computed<"running" | "idle" | "recovering" | "unknown">(() => {
   if (!hasFleetFacts.value) return "unknown";
+  if (stopPending.value) return task.value ? "running" : "unknown";
   if (recovering.value) return "recovering";
   if (task.value) return "running";
   if (taskHistoryReady.value) return "idle";
