@@ -21,7 +21,7 @@
 
       <text class="block" :style="heroStyle">{{ t.rewards.heroTitle }}</text>
 
-      <!-- 礼品码入口（普通态 / 上次兑换结果未确认态）；待接线：未确认态由礼品码 store 提供 -->
+      <!-- 礼品码入口（普通态 / 上次兑换结果未确认态） -->
       <view
         class="gift-entry"
         role="button"
@@ -75,7 +75,7 @@
       <!-- All-zero guidance — cards stay rendered (stable IA), hint explains where rewards come from. -->
       <text v-if="allZero" class="block" :style="hintStyle">{{ t.rewards.emptyHint }}</text>
 
-      <!-- 礼品码兑换记录区；待接线：列表、读取态、分页与加载更多由礼品码 store 提供 -->
+      <!-- 礼品码兑换记录区 -->
       <NxSection class="gift-records" :title="t.giftCode.recordsTitle">
         <view
           class="gift-records__card"
@@ -201,13 +201,14 @@
       :rejection="giftCodeRejection"
       :result="giftCodeResult"
       :input-focus="giftCodeInputFocus"
+      :before-close="canCloseGiftCodeSheet"
       @update:code="onGiftCodeInput"
       @close="closeGiftCodeSheet"
       @paste="onGiftCodePaste"
       @clear="onGiftCodeClear"
       @submit="onGiftCodeSubmit"
       @retry="onGiftCodeRetry"
-      @done="onGiftCodeDone"
+      @done="closeGiftCodeSheet"
       @contact-support="openSupport"
       @manage-devices="openGiftCodeDevices"
       @cancel-slot-full="cancelGiftCodeSlotFull"
@@ -218,7 +219,8 @@
 
 <script setup lang="ts">
 import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch, type CSSProperties } from "vue";
+import { storeToRefs } from "pinia";
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type CSSProperties } from "vue";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
@@ -228,9 +230,7 @@ import {
   normalizeGiftCode,
   selectGiftPluralTemplate,
   splitSpinTicketDisplay,
-  type GiftCodeClaimResult,
-  type GiftCodeRejection,
-  type GiftCodeSheetState,
+  GIFT_CODE_INLINE_ERROR_KINDS,
 } from "@/components/gift-code/types";
 import NxObjectIcon from "@/components/ui/nx-object-icon.vue";
 import NxButton from "@/components/ui/nx-button.vue";
@@ -251,7 +251,9 @@ import { toast } from "@/store/ui";
 import { navTo } from "@/lib/route";
 import { getProductMedia } from "@/lib/product-media";
 import { displayTimestamp, formatDayMonth, formatDisplayDate, formatDisplayTime } from "@/lib/display-date";
-import { apiRuntimeConfig, fundsServerEnabled, remoteApiEnabled } from "@/api/runtime";
+import { useGiftCode } from "@/store/gift-code";
+import type { GiftCodeRecordItem, GiftCodeRewardDevice as GiftCodeRecordDevice } from "@/api/gift-code-api";
+import { apiRuntimeConfig, fundsServerEnabled, giftCodeApi, remoteApiEnabled } from "@/api/runtime";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { useVoucherTargetAvailability } from "@/composables/use-voucher-target-availability";
@@ -267,6 +269,7 @@ const voucher = useVoucher();
 const bills = useBills();
 const rewardsSeen = useRewardsSeen();
 const app = useApp();
+const gift = useGiftCode();
 const rewardViewActive = ref(false);
 let rewardViewRequest = 0;
 let releaseActiveRefresh = () => {};
@@ -283,12 +286,12 @@ const billsReadFailed = computed(() => fundsServerEnabled && bills.summaryStatus
 const voucherRecovery = useAutoRecovery({ failed: () => voucherReadFailed.value && !voucher.remoteDenial, retry: () => voucher.refreshRemote(), retryNotBefore: voucher.retryNotBefore });
 const billsRecovery = useAutoRecovery({ failed: () => billsReadFailed.value && !bills.summaryDenied, retry: refreshBillsSummary, retryNotBefore: bills.summaryRetryNotBefore });
 
-async function refreshBillsSummary() {
+async function refreshBillsSummary(force = false) {
   const accountKey = app.accountKey;
   if (fundsServerEnabled && !protectedReadReady(accountKey)) return;
   const accountScope = remoteAccountScope.snapshot();
   const request = ++rewardViewRequest;
-  if (fundsServerEnabled) await bills.refreshSummary();
+  if (fundsServerEnabled) await bills.refreshSummary({ force });
   if (rewardViewActive.value && request === rewardViewRequest && remoteAccountScope.isCurrent(accountScope)
       && accountKey === app.accountKey && (!fundsServerEnabled || bills.summaryStatus === "ready")) {
     if (!fundsServerEnabled || bills.summary?.asOf !== rewardsSeen.seenAt) rewardsSeen.markSeen();
@@ -302,8 +305,16 @@ function refreshRewardSummary(retryFailed = true) {
   const billsRead = bills.summaryDenied ? refreshBillsSummary() : billsReadFailed.value
     ? retryFailed ? billsRecovery.retry() : undefined
     : bills.summaryStatus !== "loading" || retryFailed ? refreshBillsSummary() : undefined;
-  return Promise.allSettled([voucherRead, billsRead]);
+  const recordsRead = gift.recordsStatus === "error"
+    ? retryFailed ? recordsRecovery.retry() : undefined
+    : gift.refreshRecords();
+  return Promise.allSettled([voucherRead, billsRead, recordsRead]);
 }
+const recordsRecovery = useAutoRecovery({
+  failed: () => gift.recordsStatus === "error",
+  retry: () => gift.refreshRecords(),
+  retryNotBefore: giftCodeApi.retryNotBefore,
+});
 useBoundAccountRead({
   visible: rewardViewActive,
   perVisit: true,
@@ -358,49 +369,15 @@ watch([
 const voucherReadFailedWithoutData = computed(() => voucherReadFailed.value && availableCount.value === null);
 const billsReadFailedWithoutData = computed(() => billsReadFailed.value && displayUsdtTotal.value === null);
 
-// ── 礼品码入口与兑换记录视图模型（待接线：由礼品码 store / composable 替换占位态） ──
-type GiftCodeRecordsStatus = "loading" | "ready" | "error";
-
-interface GiftCodeRecordDevice {
-  deviceId?: string | number | null;
-  productNo?: string | null;
-  productCode?: string | null;
-  productName?: string | null;
-  trialDays?: number | null;
-  endsAt?: string | number | null;
-  state?: "ACTIVE" | "ENDED" | string | null;
-}
-
-interface GiftCodeRecordItem {
-  claimId: string;
-  claimedAt?: string | number | null;
-  maskedCode?: string | null;
-  rewards: {
-    usdt?: { amount?: string | null } | null;
-    uvt?: { amount?: string | null } | null;
-    spinTickets?: { count?: number | null; usableNow?: boolean | null } | null;
-    device?: GiftCodeRecordDevice | null;
-  };
-}
-
-// 待接线：24 小时内存在未确认兑换结果时为 true，点击入口回同一笔未确认弹层。
-const giftCodeEntryUnconfirmed = ref(false);
-// 待接线：GET /api/gift-codes/claims 首次读取态（loading / ready / error）；已有记录时刷新失败保持原列表。
-const giftCodeRecordsStatus = ref<GiftCodeRecordsStatus>("ready");
-// 待接线：GET /api/gift-codes/claims 返回的 items（按 claimedAt 倒序）。
-const giftCodeRecords = ref<GiftCodeRecordItem[]>([]);
-// 待接线：GET /api/gift-codes/claims 返回的 nextCursor !== null。
-const giftCodeHasMore = ref(false);
-// 待接线：点击「查看更多」请求中为 true。
-const giftCodeLoadingMore = ref(false);
-// 待接线：控制礼品码兑换弹层开关与状态（由礼品码 store / composable 驱动）。
+const {
+  state: giftCodeSheetState, input: giftCodeInput, rejection: giftCodeRejection, result: giftCodeResult,
+  recordsStatus: giftCodeRecordsStatus, records: giftCodeRecords, hasMore: giftCodeHasMore,
+  loadingMore: giftCodeLoadingMore,
+} = storeToRefs(gift);
+const giftCodeEntryUnconfirmed = computed(() => gift.state === "unconfirmed");
 const giftCodeSheetOpen = ref(false);
-const giftCodeSheetState = ref<GiftCodeSheetState>("form");
-const giftCodeInput = ref("");
-const giftCodeRejection = ref<GiftCodeRejection | null>(null);
-const giftCodeResult = ref<GiftCodeClaimResult | null>(null);
-// 待接线：App 原生端打开弹层时通过 input 的 focus 属性弹出键盘。
 const giftCodeInputFocus = ref(false);
+let returningFromDevices = false;
 
 const giftCodeEntryAriaLabel = computed(() =>
   giftCodeEntryUnconfirmed.value
@@ -412,66 +389,118 @@ const giftCodeEntryAriaLabel = computed(() =>
     : t.value.giftCode.entryTitle,
 );
 
-// 待接线：打开兑换弹层（未确认态回到同一次兑换的未确认视图；普通态重开清除本次账号不可兑禁用）。
 function openGiftCodeSheet() {
+  gift.checkDeadlines();
   giftCodeSheetOpen.value = true;
+  // #ifdef APP-PLUS
+  void nextTick(() => {
+    giftCodeInputFocus.value = giftCodeSheetOpen.value && gift.state === "form";
+  });
+  // #endif
 }
 
-// 待接线：提交中由接线项经 beforeClose 拦截关闭；关闭后按状态复位或保留未确认笔。
+function canCloseGiftCodeSheet() {
+  return gift.state !== "submitting";
+}
+
 function closeGiftCodeSheet() {
+  if (!canCloseGiftCodeSheet()) return;
   giftCodeSheetOpen.value = false;
+  giftCodeInputFocus.value = false;
+  gift.close();
 }
 
-// 待接线：输入变更时由接线项按需清除字段级拒绝提示。
+onShow(() => {
+  gift.checkDeadlines();
+  if (returningFromDevices) {
+    returningFromDevices = false;
+    openGiftCodeSheet();
+  }
+});
+onUnmounted(closeGiftCodeSheet);
+
 function onGiftCodeInput(value: string) {
-  giftCodeInput.value = normalizeGiftCode(value);
+  if (!giftCodeSheetOpen.value || gift.state !== "form") return;
+  gift.input = normalizeGiftCode(value);
+  if (gift.rejection && GIFT_CODE_INLINE_ERROR_KINDS.has(gift.rejection.kind)) gift.rejection = null;
 }
 
-// 待接线：读取剪贴板并规范化写入输入框。
 function onGiftCodePaste() {
+  const scope = remoteAccountScope.snapshot();
   uni.getClipboardData({
-    success: (result) => {
-      const text = normalizeGiftCode(String(result.data ?? ""));
-      if (text) giftCodeInput.value = text;
+    success: ({ data }) => {
+      if (remoteAccountScope.isCurrent(scope) && data) onGiftCodeInput(data);
     },
     fail: () => {},
   });
 }
 
-// 待接线：清除输入并由接线项同步复位字段级提示。
 function onGiftCodeClear() {
-  giftCodeInput.value = "";
+  onGiftCodeInput("");
 }
 
-// 待接线：发起 POST /api/gift-codes/claim（携带新 Idempotency-Key 与规范化 code）。
-function onGiftCodeSubmit(_normalizedCode: string) {}
+// One fleet snapshot supplies both balances and the device list.
+const giftFleetPending = ref(false);
+async function refreshGiftFleet() {
+  const scope = remoteAccountScope.snapshot();
+  const refreshed = await app.refreshRemoteFleet(undefined, { force: true });
+  if (remoteAccountScope.isCurrent(scope)) giftFleetPending.value = !refreshed;
+}
+const fleetRecovery = useAutoRecovery({
+  failed: () => giftFleetPending.value && app.remoteWalletAccess.status !== "denied",
+  retry: refreshGiftFleet,
+  retryNotBefore: app.fleetRetryNotBefore,
+});
 
-// 待接线：未确认态由用户手动点「重试」，沿用原 Idempotency-Key 与原规范化 code 重发。
-function onGiftCodeRetry() {}
+async function sendGiftCode(retry: boolean) {
+  if (!giftCodeSheetOpen.value) return;
+  giftCodeInputFocus.value = false;
+  const scope = remoteAccountScope.snapshot();
+  try {
+    if (!await gift.send(retry) || !remoteAccountScope.isCurrent(scope)) return;
+  } catch {
+    toast.error(t.value.errors.txNotSavedTitle);
+    return;
+  }
+  // Start all independent reads on the receipt, even if the result is dismissed immediately.
+  recordsRecovery.restartBackoff();
+  billsRecovery.restartBackoff();
+  fleetRecovery.restartBackoff();
+  void Promise.allSettled([gift.refreshRecords(true), refreshBillsSummary(true), refreshGiftFleet()]);
+}
 
-// 待接线：结果页点「完成」关闭弹层并触发记录、汇总与资产刷新。
-function onGiftCodeDone() {
+function onGiftCodeSubmit(code: string) {
+  if (gift.state !== "form" || !code || code !== gift.input) return;
+  void sendGiftCode(false);
+}
+
+function onGiftCodeRetry() {
+  void sendGiftCode(true);
+}
+
+async function openGiftCodeDevices() {
+  if (gift.state !== "slot-full") return;
   giftCodeSheetOpen.value = false;
+  gift.state = "form";
+  returningFromDevices = true;
+  if (!await navTo("/pages/me/devices") && returningFromDevices) {
+    returningFromDevices = false;
+    openGiftCodeSheet();
+  }
 }
 
-// 待接线：满槽确认框点「管理设备」，退层后跳设备页并在返回时还原原输入。
-function openGiftCodeDevices() {
-  giftCodeSheetOpen.value = false;
-  void navTo("/pages/me/devices");
-}
-
-// 待接线：满槽确认框点「取消」或系统返回，回到保留原输入的兑换弹层。
 function cancelGiftCodeSlotFull() {
-  giftCodeSheetState.value = "form";
+  if (gift.state !== "slot-full") return;
+  gift.state = "form";
+  openGiftCodeSheet();
 }
 
-// 待接线：触发下一页 GET /api/gift-codes/claims?cursor=...；失败时保留已有记录和按钮，调用 notifyGiftCodeLoadMoreFailed。
-function onLoadMoreGiftCodeRecords() {
-  if (giftCodeLoadingMore.value || !giftCodeHasMore.value) return;
-}
-
-function notifyGiftCodeLoadMoreFailed() {
-  toast.warn(t.value.ui.loadMoreFailed);
+async function onLoadMoreGiftCodeRecords() {
+  try {
+    await gift.loadMore();
+  } catch {
+    toast.warn(t.value.ui.loadMoreFailed);
+  }
 }
 
 function hasNonDeviceRewards(rec: GiftCodeRecordItem): boolean {
@@ -561,7 +590,6 @@ function giftTrialDeviceAriaLabel(device: GiftCodeRecordDevice): string {
   return [giftTrialDeviceName(device), ...giftTrialDeviceMeta(device)].filter(Boolean).join(", ");
 }
 
-// 待接线：跳转到本人礼品码试用设备详情（依赖设备详情页本人读取与结束态接线）。
 function openGiftTrialDevice(device: GiftCodeRecordDevice) {
   if (!hasDeviceDetailTarget(device)) return;
   void navTo(`/pages/earn/device-detail?id=${encodeURIComponent(String(device.deviceId).trim())}`);
@@ -581,7 +609,6 @@ defineExpose({
   giftCodeRejection,
   giftCodeResult,
   giftCodeInputFocus,
-  notifyGiftCodeLoadMoreFailed,
 });
 
 const allZero = computed(
@@ -675,6 +702,10 @@ const displayCats = computed(() => ['usdt', 'uvt', 'voucher', 'promotion'].map(k
 
 watch(() => [app.accountKey, app.accountBindingEpoch], () => {
   rewardViewRequest++;
+  giftCodeSheetOpen.value = false;
+  giftCodeInputFocus.value = false;
+  giftFleetPending.value = false;
+  returningFromDevices = false;
 }, { flush: "sync" });
 
 // ── styles ── (stat-card identity — filled surface, no border, big value as
