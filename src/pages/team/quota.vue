@@ -201,8 +201,8 @@ onUnload(() => {
 const inviteHint = computed(() => remoteApiEnabled ? "—" : fmt(t.value.quota.inviteFriendsHint, { inviterNex: formatAmount(cfg.config.rewards.inviterReward.nexAmount), nex: formatAmount(cfg.config.rewards.welcomeGift.nexAmount) }));
 
 const members = computed(() => network.members);
-const directInvites = computed(() => remoteApiEnabled ? remoteSnapshot.value?.facts.directInvites ?? "—" : members.value.filter((m) => m.layer === 1).length);
-const activeDirect = computed(() => remoteApiEnabled ? remoteSnapshot.value?.facts.activeDirect ?? 0 : members.value.filter((m) => m.layer === 1 && m.status === "active").length);
+const directInvites = computed(() => remoteApiEnabled ? remoteSnapshot.value?.facts?.directInvites ?? "—" : members.value.filter((m) => m.layer === 1).length);
+const activeDirect = computed(() => remoteApiEnabled ? remoteSnapshot.value?.facts?.activeDirect ?? 0 : members.value.filter((m) => m.layer === 1 && m.status === "active").length);
 const { elRef: inviteRingRef, inView: inviteRingInView } = useScrollGrowProgress();
 // Share of direct invites that are active, drawn as the hero ring (hidden data shows an empty ring).
 const inviteRingPct = computed(() => {
@@ -227,7 +227,7 @@ const inviteStepText = computed(() => {
   })[uiLocale(locale.code)];
   return n > 0 ? fmt(n === 1 ? copy.pendingOne : copy.pending, { n }) : copy.allActive;
 });
-const activeDirectText = computed(() => remoteApiEnabled && !remoteSnapshot.value ? "—" : String(activeDirect.value));
+const activeDirectText = computed(() => remoteApiEnabled && !remoteSnapshot.value?.facts ? "—" : String(activeDirect.value));
 
 // Single source: tiers derive from the catalog products that carry a
 // purchaseGate (name/price/锁额/解锁条件/perks all from getProduct + gate config,
@@ -409,7 +409,7 @@ function onCarouselScroll(event: { detail: { scrollLeft: number; scrollWidth: nu
 }
 
 const heroTier = computed(() => focusedTiers.value[0]);
-const quotaReady = computed(() => !remoteApiEnabled || (catalogDisplayReady.value && remoteSnapshot.value !== null && !remoteRefreshing.value && !remoteError.value && productCatalogState.status === 'ready'));
+const quotaReady = computed(() => !remoteApiEnabled || (catalogDisplayReady.value && remoteSnapshot.value?.enabled === true && !remoteRefreshing.value && !remoteError.value && productCatalogState.status === 'ready'));
 // The reason shown under a blocked buy: a failed read says so; otherwise the read is still running.
 const quotaBlockedNote = computed(() => quotaReady.value ? "" : remoteError.value || productCatalogState.status === "error" ? t.value.quota.unconfirmedNote : t.value.quota.updatingNote);
 useAutoRecovery({
