@@ -54,7 +54,9 @@
           <view class="device-bays">
             <view v-for="(bay, i) in bays" :key="bay.key" class="device-bays__cell" :style="{ '--i': i }">
               <DeviceBay v-if="bay.kind === 'device' || bay.kind === 'trial'" :device="bay.device" :image="bay.image" :name="bay.name"
-                :online="bay.online" :badge="bay.kind === 'trial' ? trialCopy.imageBadge : undefined" :label="bay.label" @open="openBay(bay.target)" />
+                :online="bay.online" :badge="bay.kind === 'trial' ? trialCopy.imageBadge : undefined"
+                :gift-badge-label="bay.giftTrial ? t.giftTrial.sourceLabel : undefined" :stop-pending="bay.stopPending"
+                :label="bay.label" @open="openBay(bay.target)" />
               <view v-else-if="bay.kind === 'reserved'" class="device-bay-slot device-bay-slot--reserved" role="img" :aria-label="t.orders.statusProvisioning">
                 <view class="device-hero__spin device-hero__spin--lg" aria-hidden="true" /><text>{{ t.orders.statusProvisioning }}</text>
               </view>
@@ -76,7 +78,7 @@
         <!-- Trial and activated devices share one list; the count describes rows, not capacity. -->
         <view v-if="activeDevices.length > 0 || trialListed" class="device-inventory-section" data-inventory-section="devices">
           <view class="device-inventory-section__head">
-            <text class="device-inventory-section__title">{{ t.myDevices.inventorySectionDevices }}</text>
+            <text class="device-inventory-section__title">{{ t.myDevices.inventorySectionAll }}</text>
             <text class="device-inventory-section__count">{{ activeDevices.length + (trialListed ? 1 : 0) }}</text>
           </view>
           <view class="device-inventory-list">
@@ -88,20 +90,20 @@
               :active="true"
               :runtime-confirmed="!remoteApiEnabled || app.remoteFleetStatus === 'ready' || app.remoteFleetStatus === 'loading'"
               :tasks-confirmed="tasksConfirmed"
-              :show-action="canControlDevice(d)"
+              :show-action="canControlDevice(d) && (!isGiftTrialDevice(d) || isGiftTrialStopPending(d) || d.availableActions?.includes('STOP_NOW') === true || !remoteApiEnabled)"
               :activate-label="t.myDevices.inventoryRowActivate"
               :deactivate-label="t.myDevices.inventoryRowDeactivate"
               :slots-full-label="t.myDevices.inventoryRowSlotsFull"
               :pending-chip-label="t.myDevices.inventoryPendingDeactivateChip"
-              :action-disabled="remoteApiEnabled && !!d.pendingDeactivate"
-              v-bind="d.replacement ? {} : tradeinStrip(d)"
+              :action-disabled="isGiftTrialDevice(d) ? (isGiftTrialStopPending(d) || app.giftTrialStopState(d.id) === 'submitting') : (remoteApiEnabled && !!d.pendingDeactivate)"
+              v-bind="d.replacement || isGiftTrialDevice(d) ? {} : tradeinStrip(d)"
               :quote-info-open="quoteInfoDeviceId === d.id"
               @quote-info="quoteInfoDeviceId = $event ? d.id : null"
               @toggle="handleDeactivate(d)"
               @tradein="handleTradein(d)"
             >
               <!-- Board S6: the waiting pair as a warning strip; name and instance number never split. -->
-              <template v-if="d.replacement || replacementConfirming(d)" #replacement-status>
+              <template v-if="!isGiftTrialDevice(d) && (d.replacement || replacementConfirming(d))" #replacement-status>
                 <view v-if="replacementConfirming(d)" class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><text>{{ replacementCopy.confirming }}</text></view></view>
                 <view v-else-if="d.replacement" class="device-replacement-note" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><view class="device-replacement-note__text"><template v-for="(part, i) in slotCopyParts(replacementCopy.oldWaiting, pairSides(d.replacement))" :key="i"><view v-if="part.key" class="device-replacement-name"><text class="device-replacement-name__text">{{ part.text }}</text><NxCodeValue v-if="part.code" class="device-replacement-code" :value="part.code" :label="part.text" :copyable="false" /></view><text v-else>{{ part.text }}</text></template></view></view>
               </template>
@@ -148,13 +150,13 @@
                   :disabled="replacementBusy || replacementHeld(d, 'replace') || !replacementCandidates.length" :aria-describedby="replacementCandidates.length ? undefined : `device-replacement-reason-${d.id}`" @click="openSlotReplacement(d)" />
               </template>
               <template v-if="!d.replacement && canStartSlotReplacement(d) && !replacementCandidates.length" #inventory-action-note>
-                <text :id="`device-replacement-reason-${d.id}`" class="device-replacement-reason"><template v-for="(part, i) in slotCopyParts(canDeactivateActive ? replacementCopy.noCandidateReason : replacementCopy.noCandidateLine)" :key="i"><svg v-if="part.key" class="device-replacement-reason__more" role="img" :aria-label="t.myDevices.inventoryMoreActions" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg><text v-else>{{ part.text }}</text></template></text>
+                <text :id="`device-replacement-reason-${d.id}`" class="device-replacement-reason"><template v-for="(part, i) in slotCopyParts(noCandidateReasonText)" :key="i"><svg v-if="part.key" class="device-replacement-reason__more" role="img" :aria-label="t.myDevices.inventoryMoreActions" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg><text v-else>{{ part.text }}</text></template></text>
               </template>
             </DeviceInventoryRow>
           </view>
           <view v-if="showSlotsFullWarning" class="device-inventory-warn">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" /></svg>
-            <text>{{ t.myDevices.inventorySlotsFullWarning }}</text>
+            <text>{{ slotsFullWarningText }}</text>
           </view>
         </view>
 
@@ -204,6 +206,22 @@
       @wait="onSheetWait"
       @force="onSheetForce"
       @dismiss="sheetDevice = null"
+    />
+    <NxDeviceStopDialog
+      :open="giftTrialDialogDevice !== null"
+      :title="t.giftTrial.stopConfirmTitle"
+      :device-name="giftTrialDialogName"
+      :device="giftTrialDialogDevice ?? undefined"
+      :instance-no="giftTrialDialogInstanceNo"
+      :device-meta="t.giftTrial.sourceLabel"
+      :fate-label="t.giftTrial.stopEndsNow"
+      :consequences="giftTrialStopConsequences"
+      :confirm-label="t.giftTrial.stopConfirm"
+      :cancel-label="t.ui.cancel"
+      :busy="giftTrialSubmitting"
+      :busy-label="t.giftTrial.stopping"
+      @confirm="onConfirmGiftTrialStop"
+      @cancel="cancelGiftTrialStop"
     />
     <!-- Board S2/S4/S5: choosing the device to swap out, then the confirm step in the same sheet (03 §3.5.1 选择).
          With one candidate the sheet opens on the confirm step. While the request runs every exit stays shut. -->
@@ -298,6 +316,7 @@ import LoopScope from "@/components/loop-scope.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxSheet from "@/components/ui/nx-sheet.vue";
 import NxNoticeDialog from "@/components/ui/nx-notice-dialog.vue";
+import NxDeviceStopDialog from "@/components/ui/nx-device-stop-dialog.vue";
 import NxIcon from "@/components/ui/nx-icon.vue";
 import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import DeviceArt from "@/components/device-art.vue";
@@ -309,6 +328,7 @@ import { useTrialPresentation, useTrialStatePermissionRecovery } from "@/composa
 import { useTrialPurchaseConfirmation } from "@/composables/use-trial-credit-option";
 import { trialExternalPaymentActive } from "@/store/purchase-payment";
 import { useDeviceDeactivation } from "@/composables/use-device-deactivation";
+import { useFleetSlots } from "@/composables/use-fleet-slots";
 import { useTradeinStrip } from "@/composables/use-tradein-strip";
 import { useTrialFleetCopy } from "@/i18n/trial-fleet";
 import { slotCopyParts, useDeviceSlotReplacementCopy } from "@/i18n/device-slot-replacement";
@@ -336,7 +356,7 @@ import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope"
 import { productCatalogState } from "@/store/product-catalog";
 import { refreshRemoteFleetAfterCatalog } from "@/lib/e3-fleet-bootstrap";
 import { invalidatePassiveTabRead, runPassiveTabRead } from "@/lib/passive-tab-read";
-import { isActivatableInventoryDevice, requiresActivationConfirmation } from "@/lib/device-slot-policy";
+import { isActivatableInventoryDevice, isActiveSlotDevice, isGiftTrialDevice, requiresActivationConfirmation } from "@/lib/device-slot-policy";
 
 const t = useT();
 const app = useApp();
@@ -504,7 +524,8 @@ useAutoRecovery({
   repeatWhile: () => !hasVisiblePullRefresh(),
 });
 
-const activeDevices = computed(() => app.visibleDevices.filter((d) => d.activatedAt !== null));
+const fleet = useFleetSlots();
+const activeDevices = computed(() => app.visibleDevices.filter(isActiveSlotDevice));
 const inactiveDevices = computed(() => app.visibleDevices.filter(isActivatableInventoryDevice));
 const unconfirmedDevices = computed(() => app.visibleDevices.filter(requiresActivationConfirmation));
 // The separately cached trial is listed unless this account's confirmed fleet says no trial holds a slot.
@@ -544,15 +565,26 @@ const slotMeterLabel = computed(() =>
 // Hero bays: the trial and activated devices hold slots first, then server-reserved
 // (provisioning) slots, then free ones. Unknown capacity shows placeholders only.
 type Bay = { key: string; kind: "device" | "trial" | "reserved" | "empty" | "loading"; device?: Device; image?: string;
-  name: string; online: boolean; label: string; target: string };
-const deviceOnline = (d: Device) => deviceOnlineState(d, Date.now(), !remoteApiEnabled || app.remoteFleetStatus === "ready" || app.remoteFleetStatus === "loading") === "online";
-const replacementCandidates = computed(() => !app.deviceControlRestricted
-  ? activeDevices.value.filter((device) =>
-    device.kind !== "unknown" && deviceOnline(device) && !device.pendingDeactivate && !device.replacement)
-  : []);
-// The ⋯ way out only when some activated device can still be deactivated from its menu (same gate as its menu row).
-const canDeactivateActive = computed(() => activeDevices.value.some((device) => canControlDevice(device)
-  && !(remoteApiEnabled && device.pendingDeactivate) && !device.replacement));
+  name: string; online: boolean; giftTrial?: boolean; stopPending?: boolean; label: string; target: string };
+const isGiftTrialStopPending = (d: Device) => isGiftTrialDevice(d)
+  && (Boolean(d.giftTrialStopPending) || app.giftTrialStopState(d.id) === "pending");
+const deviceOnline = (d: Device) => !isGiftTrialStopPending(d)
+  && deviceOnlineState(d, Date.now(), !remoteApiEnabled || app.remoteFleetStatus === "ready" || app.remoteFleetStatus === "loading") === "online";
+const replacementCandidates = fleet.replacementCandidates;
+const canDeactivateActive = fleet.canDeactivateActive;
+const onlyGiftTrialsControllable = fleet.onlyGiftTrialsControllable;
+const noCandidateReasonText = computed(() =>
+  canDeactivateActive.value ? replacementCopy.value.noCandidateReason
+    : onlyGiftTrialsControllable.value ? replacementCopy.value.noCandidateGiftTrial
+      : replacementCopy.value.noCandidateLine,
+);
+const slotsFullWarningText = computed(() => {
+  if (canDeactivateActive.value) return t.value.myDevices.inventorySlotsFullWarning;
+  if (onlyGiftTrialsControllable.value) return replacementCopy.value.noCandidateGiftTrial;
+  return trialListed.value && activeDevices.value.length === 0
+    ? replacementCopy.value.noCandidateLine
+    : t.value.myDevices.inventorySlotsFullWarning;
+});
 const tasksConfirmed = computed(() => !remoteApiEnabled || app.remoteAssignmentStatus === "ready"
   || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot));
 function replacementTiming(device: Device): "idle" | "busy" | null {
@@ -615,8 +647,11 @@ const bays = computed<Bay[]>(() => {
       label: `${name} · ${trialCopy.value.imageBadge}${online ? " · " + t.value.earn.online : ""}`, target: "trial" });
   }
   for (const d of activeDevices.value) {
-    const name = deviceName(t.value, d), online = deviceOnline(d);
-    list.push({ key: d.id, kind: "device", device: d, name, online, label: online ? `${name} · ${t.value.earn.online}` : name, target: d.id });
+    const name = deviceName(t.value, d), giftTrial = isGiftTrialDevice(d), stopPending = isGiftTrialStopPending(d), online = deviceOnline(d);
+    const label = giftTrial
+      ? [name, t.value.giftTrial.sourceLabel, stopPending ? t.value.giftTrial.stopConfirming : online ? t.value.earn.online : ""].filter(Boolean).join(" · ")
+      : (online ? `${name} · ${t.value.earn.online}` : name);
+    list.push({ key: d.id, kind: "device", device: d, name, online, giftTrial, stopPending, label, target: d.id });
   }
   // The fleet's count decides exactly how many bays are free, in both directions (as in use-fleet-slots).
   // Its order reservations are kept first; more drawn items than the rest means a stale snapshot,
@@ -637,7 +672,18 @@ function openBay(target: string) {
 }
 
 // Deactivate sheet (running-task branch) — page-driven (no chassis store).
-const { sheetDevice, handleDeactivate, onSheetWait, onSheetForce, runRemoteDeviceCommand } = useDeviceDeactivation();
+const { sheetDevice, handleDeactivate, onSheetWait, onSheetForce, runRemoteDeviceCommand,
+  giftTrialTarget, giftTrialSubmitting, cancelGiftTrialStop } = useDeviceDeactivation();
+const giftTrialDialogDevice = computed<Device | null>(() =>
+  giftTrialTarget.value && !("deviceId" in giftTrialTarget.value) ? giftTrialTarget.value : null);
+const giftTrialDialogName = computed(() =>
+  giftTrialDialogDevice.value ? deviceName(t.value, giftTrialDialogDevice.value) : "");
+const giftTrialDialogInstanceNo = computed(() => giftTrialDialogDevice.value?.instanceNo ?? "");
+const giftTrialStopConsequences = computed(() => [t.value.giftTrial.stopJobUnpaid, t.value.giftTrial.stopNoRestart]);
+// 待接线：由逻辑接线项接入 confirmGiftTrialStop({ ended, rejected, changed, notApplied, stillActive }) 提交停用与结果通知。
+function onConfirmGiftTrialStop() {
+  // 待接线
+}
 let deactivateRequest = 0;
 onUnload(() => {
   app.setTaskReadPageVisible("device-inventory", false);

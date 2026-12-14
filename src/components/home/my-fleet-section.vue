@@ -25,7 +25,7 @@
             <DeviceArt v-else-if="slot.kind === 'trial'" class="hf-av__art" :src="trialArt" />
             <view v-else-if="slot.kind === 'reserved'" class="hf-spin" />
             <svg v-else-if="slot.kind === 'empty'" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
-            <view v-if="slot.kind === 'device' || slot.kind === 'trial'" class="hf-av__led" :class="{ 'nx-online-dot': slot.online }" />
+            <view v-if="slot.kind === 'device' || slot.kind === 'trial'" class="hf-av__led" :class="{ 'nx-online-dot': slotOnline(slot) }" />
           </view>
         </view>
         <view class="hf-summary"><text class="hf-summary__title">{{ onlineText }}</text><text class="hf-dock__sub">{{ jobsText }}</text></view>
@@ -33,7 +33,29 @@
       </view>
       <view v-if="expanded" class="hf-reel">
         <LoopScope v-for="(slot, i) in fleet.occupied.value" :key="slotKey(slot, i)" class="hf-reel__item" :style="{ '--i': i }">
-          <FleetReelCard v-if="slot.kind === 'device'" :device="slot.device" :online="slot.online" :runtime-confirmed="fleet.fleetReady.value" :tasks-confirmed="tasksReady" />
+          <FleetReelCard v-if="slot.kind === 'device' && !isGiftTrialDevice(slot.device)" :device="slot.device" :online="slotOnline(slot)" :runtime-confirmed="fleet.fleetReady.value" :tasks-confirmed="tasksReady" />
+          <view
+            v-else-if="isSlotGiftTrial(slot)"
+            class="hf-card hf-card--gift"
+            :class="{ 'hf-card--online': slotOnline(slot), 'hf-card--off': !slotOnline(slot) && !isSlotStopPending(slot) }"
+            :data-device-id="slot.device.id"
+            role="button"
+            tabindex="0"
+            :aria-label="giftReelLabel(slot)"
+            @click="goDevice(slot.device.id)"
+            @keydown.enter.prevent="goDevice(slot.device.id)"
+            @keydown.space.prevent="goDevice(slot.device.id)"
+          >
+            <view class="hf-card__status">
+              <view class="hf-card__dot" :class="{ 'nx-online-dot': slotOnline(slot) }" aria-hidden="true" />
+              <text v-if="!isSlotStopPending(slot)">{{ giftReelStatusText(slot) }}</text>
+            </view>
+            <NxSourceTag class="hf-card__badge hf-card__badge--gift" form="icon" :icon-size="13" :aria-label="t.giftTrial.sourceLabel" />
+            <view class="hf-card__art"><view class="hf-card__floor" /><DeviceArt class="hf-card__image" :device="slot.device" /></view>
+            <text class="hf-card__name">{{ deviceName(t, slot.device) }}</text>
+            <view class="hf-card__kv"><text class="hf-card__key">{{ t.home.todayShort }}</text><text class="hf-card__mono hf-card__mono--ok">{{ giftReelTodayText(slot.device) }}</text></view>
+            <view class="hf-card__kv"><text class="hf-card__key">{{ t.home.jobLabel }}</text><text class="hf-card__job" :class="{ 'hf-card__job--dim': giftReelJobText(slot) === '—' }">{{ giftReelJobText(slot) }}</text></view>
+          </view>
           <view v-else class="hf-card hf-card--trial" :class="{ 'hf-card--online': slot.kind === 'trial' && slot.online }" role="button" tabindex="0" :aria-label="trialLabel" @click="goTrial">
             <view class="hf-card__status"><view class="hf-card__dot" :class="{ 'nx-online-dot': fleet.trialOnline.value }" /><text>{{ trialStatusText }}</text></view>
             <NxTag class="hf-card__badge" tone="brand">{{ trialCopy.imageBadge }}</NxTag>
@@ -66,18 +88,24 @@ import { onShow } from "@/composables/use-tab-page-lifecycle";
 import { useDataVisibility } from "@/store/data-visibility";
 import { navTo } from "@/lib/route";
 import { useT } from "@/i18n/use-t";
-import { fmt } from "@/i18n/format";
+import { fmt, fmtMoney } from "@/i18n/format";
 import { useApp } from "@/store/app";
 import { remoteApiEnabled } from "@/api/runtime";
 import { useAuditUiCopy } from "@/i18n/audit-ui";
+import { useComputeV2Copy } from "@/i18n/compute-v2";
 import { useTrialFleetCopy } from "@/i18n/trial-fleet";
 import { formatTrialCountdown } from "@/i18n/trial-lifecycle";
 import { formatAmount } from "@/lib/amount-display";
+import { deviceName } from "@/lib/device-copy";
+import { isGiftTrialDevice } from "@/lib/device-slot-policy";
+import { deviceOnlineState } from "@/lib/hashpower";
 import { useSlotActionSheet } from "@/store/slot-action-sheet";
 import { useFleetSlots, type FleetSlot } from "@/composables/use-fleet-slots";
 import { useLoopsInView } from "@/composables/use-loops-in-view";
-import { deviceTaskRunning } from "@/lib/task-progress";
+import { deviceTaskRecovering, deviceTaskRunning } from "@/lib/task-progress";
+import type { Device } from "@/store/types";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxSourceTag from "@/components/ui/nx-source-tag.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import SlotRing from "@/components/slot-ring.vue";
 import DeviceArt from "@/components/device-art.vue";
@@ -87,6 +115,7 @@ import FleetReelCard from "./fleet-reel-card.vue";
 const visibility = useDataVisibility();
 const t = useT();
 const copy = useAuditUiCopy();
+const computeCopy = useComputeV2Copy();
 const trialCopy = useTrialFleetCopy();
 const app = useApp();
 useAutoRecovery({ failed: () => remoteApiEnabled && !useSlotActionSheet().open && (app.remoteFleetStatus === "error" || (app.remoteAssignmentStatus === "error" && !app.remoteAssignmentDenied)), retry: () => app.refreshRemoteFleet(undefined, { coalesce: true }), retryNotBefore: () => app.remoteFleetStatus === "error" ? app.fleetRetryNotBefore() : app.assignmentRetryNotBefore() });
@@ -99,14 +128,50 @@ const loopRef = loops.elRef;
 const expanded = ref(false);
 onShow(() => { expanded.value = false; });
 
+const isGiftTrialStopPending = (device: Device) => isGiftTrialDevice(device)
+  && (Boolean(device.giftTrialStopPending) || app.giftTrialStopState(device.id) === "pending");
+const isSlotGiftTrial = (slot: FleetSlot): slot is Extract<FleetSlot, { kind: "device" }> =>
+  slot.kind === "device" && isGiftTrialDevice(slot.device);
+const isSlotStopPending = (slot: FleetSlot) =>
+  slot.kind === "device" && isGiftTrialStopPending(slot.device);
+const slotOnline = (slot: FleetSlot) =>
+  slot.kind === "trial" ? slot.online : slot.kind === "device" ? (slot.online && !isGiftTrialStopPending(slot.device)) : false;
+
 const tasksReady = computed(() => !remoteApiEnabled || app.remoteAssignmentStatus === "ready"
   || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot));
 const freeSlotsText = computed(() => fmt(t.value.myDevices.emptySlots, { n: fleet.freeSlots.value }));
-const onlineText = computed(() => !fleet.fleetReady.value ? "—" : fmt(t.value.myDevices.activatedLabel, { n: fleet.occupied.value.filter((slot) => (slot.kind === "trial" || slot.kind === "device") && slot.online).length }));
-// Job state is only stated once the task snapshot is confirmed; paused, queued, interrupted or recovering jobs are not running.
+const onlineText = computed(() => !fleet.fleetReady.value ? "—"
+  : fmt(t.value.myDevices.activatedLabel, { n: fleet.occupied.value.filter(slotOnline).length }));
+// Job state is only stated once the task snapshot is confirmed; paused, queued, interrupted, recovering or stop-pending jobs are not running.
 const jobsText = computed(() => tasksReady.value && fleet.fleetReady.value
-  ? fmt(copy.value.jobs, { n: fleet.devices.value.filter(deviceTaskRunning).length }) : "—");
+  ? fmt(copy.value.jobs, { n: fleet.devices.value.filter((device) => !isGiftTrialStopPending(device) && deviceTaskRunning(device)).length }) : "—");
 const dockLabel = computed(() => `${expanded.value ? t.value.home.collapseMyDevices : t.value.home.expandMyDevices}: ${onlineText.value}, ${jobsText.value}`);
+
+function giftReelStatusText(slot: Extract<FleetSlot, { kind: "device" }>): string {
+  if (deviceTaskRecovering(slot.device)) return computeCopy.value.statuses.RECOVERING;
+  if (deviceOnlineState(slot.device, Date.now(), fleet.fleetReady.value) === "unknown") return t.value.earn.runtimeUnknown;
+  return slotOnline(slot) ? t.value.earn.online : t.value.home.deviceOffline;
+}
+function giftReelTodayText(device: Device): string {
+  if (!fleet.fleetReady.value || device.todayEarnings == null || !Number.isFinite(device.todayEarnings)) return visibility.mask("—");
+  return visibility.mask((device.todayEarnings > 0 ? "+" : "") + fmtMoney(device.todayEarnings));
+}
+function giftReelJobText(slot: Extract<FleetSlot, { kind: "device" }>): string {
+  const device = slot.device;
+  if (isGiftTrialStopPending(device)) return "—";
+  if (deviceTaskRecovering(device)) return computeCopy.value.statuses.RECOVERING;
+  if (!slotOnline(slot) || !tasksReady.value || device.assignmentKnown === false) return "—";
+  const task = device.currentTask;
+  if (!task) return t.value.home.jobIdle;
+  if (deviceTaskRunning(device)) return t.value.home.jobRunning;
+  if (device.interruptedAt != null) return t.value.earn.reconnecting;
+  if (task.status === "PAUSED") return t.value.earn.phoneTaskPaused;
+  return task.status ? computeCopy.value.statuses[task.status] : t.value.home.jobRunning;
+}
+function giftReelLabel(slot: Extract<FleetSlot, { kind: "device" }>): string {
+  const status = isSlotStopPending(slot) ? t.value.giftTrial.stopConfirming : giftReelStatusText(slot);
+  return `${t.value.earn.deviceDetailTitle}: ${deviceName(t.value, slot.device)} · ${t.value.giftTrial.sourceLabel} · ${status} · ${t.value.home.todayShort} ${giftReelTodayText(slot.device)} · ${t.value.home.jobLabel} ${giftReelJobText(slot)}`;
+}
 
 const trialArt = fleet.trial.imageUrl;
 const trialStatusText = computed(() => !fleet.trial.presentationReady.value ? trialCopy.value.statusUnknown
@@ -124,9 +189,11 @@ function avatarClass(slot: FleetSlot) {
   if (slot.kind === "pending") return "hf-av--pending";
   if (slot.kind === "reserved") return "hf-av--reserved";
   if (slot.kind === "empty") return "hf-av--empty";
-  return slot.online ? "" : "hf-av--off";
+  if (isSlotStopPending(slot)) return "";
+  return slotOnline(slot) ? "" : "hf-av--off";
 }
 function goManage() { navTo("/pages/me/devices"); }
+function goDevice(id: string) { navTo(`/pages/earn/device-detail?id=${encodeURIComponent(id)}&from=home`); }
 function goTrial() { navTo("/pages/me/trial"); }
 function goEarn() { navTo("/pages/earn/earn"); }
 function addDevice() { useSlotActionSheet().openForSlot(); }
@@ -190,6 +257,8 @@ function addDevice() { useSlotActionSheet().openForSlot(); }
 .hf-card__dot.nx-online-dot { background: var(--v5-success); }
 /* The trial tag is NxTag (03 §3.8) on an opaque surface, so it stays readable where it meets the art. */
 .hf-section .hf-card__badge { position: absolute; z-index: 1; top: 8px; right: 8px; background: linear-gradient(var(--v5-brand-soft), var(--v5-brand-soft)), var(--v5-surface); }
+.hf-section .hf-card__badge--gift { background: linear-gradient(var(--v5-warning-soft), var(--v5-warning-soft)), var(--v5-surface); }
+.hf-card--off .hf-card__image { filter: grayscale(.75); opacity: .55; }
 .hf-card__art { position: relative; flex: none; width: 132px; height: 98px; margin: 6px auto 0; }
 /* The machine is the card's main visual: the square catalog image spans the card's content width (140px, the Rack's
    87%-wide body still fits), centred a little below the middle so the pedestal meets its floor shadow. */
@@ -200,6 +269,9 @@ function addDevice() { useSlotActionSheet().openForSlot(); }
 .hf-card__kv { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 2px; }
 .hf-card__key { font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); white-space: nowrap; }
 .hf-card__mono { font: 500 17px/22px var(--font-metric); color: var(--v5-ink); letter-spacing: -.01em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hf-card__mono--ok { color: var(--v5-success-ink); }
+.hf-card__job { font: var(--ui-type-inline-figure-weight) var(--ui-type-inline-figure)/var(--ui-type-card-title-lh) var(--font-v5); color: var(--v5-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hf-card__job--dim { color: var(--v5-ink-3); }
 .hf-card__unit { font: 500 12px/16px var(--font-v5); letter-spacing: 0; color: var(--v5-ink-3); }
 .hf-card--add { align-items: center; justify-content: center; gap: 10px; background: transparent; box-shadow: none; border: 1.5px dashed var(--v5-border-strong); text-align: center; }
 [data-theme="light"] .hf-card--add { box-shadow: none; }
