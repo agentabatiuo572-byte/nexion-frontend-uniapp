@@ -156,7 +156,7 @@
         </view>
       </view>
 
-      <text v-if="!hasFleetFacts || (remoteApiEnabled && app.remoteAssignmentStatus === 'error')" class="gift-jobs__note">—</text>
+      <text v-if="!hasFleetFacts || taskHistoryUnknown" class="gift-jobs__note">—</text>
       <text v-else-if="!taskHistoryReady" class="gift-jobs__note" role="status" aria-live="polite">{{ t.taskHistory.loading }}</text>
       <view v-else-if="deviceTodayCompleted.length" class="gift-jobs__rows">
         <NxAmountRow v-if="todayRewardUnit" header compact :name="t.home.jobLabel" :amount="todayRewardUnit" />
@@ -197,7 +197,7 @@
       :cancel-label="t.ui.cancel"
       :busy="deactivation.giftTrialSubmitting.value"
       :busy-label="t.giftTrial.stopping"
-      @confirm="onConfirmGiftTrialStop"
+      @confirm="deactivation.confirmGiftTrialStop"
       @cancel="deactivation.cancelGiftTrialStop"
     />
   </view>
@@ -280,12 +280,11 @@ const onlineState = computed(() =>
 const recovering = computed(() => (props.device ? deviceTaskRecovering(props.device) : false));
 const statusOnline = computed(() => hasFleetFacts.value && !stopPending.value && !recovering.value && onlineState.value === "online");
 
-const availableActions = computed(() => props.device?.availableActions ?? props.ownedTrial?.availableActions);
-const hasStopAction = computed(() => Boolean(stopPending.value || stopSubmitting.value || availableActions.value?.includes("STOP_NOW")));
 const canStop = computed(() => {
   const target = stopTarget.value;
   return Boolean(target && !stopPending.value && !stopSubmitting.value && app.canStopGiftTrial(target));
 });
+const hasStopAction = computed(() => stopPending.value || stopSubmitting.value || canStop.value);
 const moreDisabled = computed(() => stopPending.value || stopSubmitting.value || !canStop.value);
 
 watch(moreDisabled, (disabled) => {
@@ -317,8 +316,11 @@ const todayEarningsText = computed(() => {
 });
 
 const task = computed(() => props.device?.currentTask ?? null);
-const taskHistoryReady = computed(() => !remoteApiEnabled || app.remoteAssignmentStatus === "ready"
+const assignmentSnapshotReady = computed(() => app.remoteAssignmentStatus === "ready"
   || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot));
+const taskHistoryUnknown = computed(() => remoteApiEnabled && (app.remoteAssignmentStatus === "error"
+  || (assignmentSnapshotReady.value && props.device?.assignmentKnown !== true)));
+const taskHistoryReady = computed(() => !remoteApiEnabled || (assignmentSnapshotReady.value && !taskHistoryUnknown.value));
 const liveTaskNow = computed(() => {
   const d = props.device;
   if (!d) return props.now;
@@ -338,7 +340,7 @@ const awaitingConfirmation = computed(() => task.value !== null && awaitsExecuti
 const jobRunning = computed(() => Boolean(props.device && !stopPending.value && deviceTaskRunning(props.device) && !awaitingConfirmation.value));
 
 const jobStatKind = computed<"running" | "idle" | "recovering" | "unknown">(() => {
-  if (!hasFleetFacts.value) return "unknown";
+  if (!hasFleetFacts.value || stopPending.value) return "unknown";
   if (recovering.value) return "recovering";
   if (task.value) return "running";
   if (taskHistoryReady.value) return "idle";
@@ -381,15 +383,6 @@ async function onMenuStop() {
   }
 }
 
-function onConfirmGiftTrialStop() {
-  // 待接线：提交停用确认调用 deactivation.confirmGiftTrialStop({
-  //   ended: t.value.giftTrial.endedTitle,
-  //   rejected: t.value.giftTrial.stopFailed,
-  //   changed: t.value.giftTrial.stopChanged,
-  //   notApplied: t.value.giftTrial.stopNotApplied,
-  //   stillActive: t.value.giftTrial.stillRunning,
-  // })，并在收到终止回执后触发本人详情回读以更新 sameProductPurchasable。
-}
 
 function goTaskHistory() {
   navTo("/pages/me/receipts");

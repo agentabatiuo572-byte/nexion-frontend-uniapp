@@ -106,7 +106,7 @@
         :cancel-label="t.ui.cancel"
         :busy="deactivation.giftTrialSubmitting.value"
         :busy-label="t.giftTrial.stopping"
-        @confirm="onConfirmGiftTrialStop"
+        @confirm="deactivation.confirmGiftTrialStop"
         @cancel="deactivation.cancelGiftTrialStop"
       />
     </view>
@@ -372,7 +372,7 @@
           <text style="font-size: 12px; font-weight: 500; color: var(--v5-brand); white-space: nowrap">{{ t.taskHistory.viewAllAccountReceipts }}</text>
         </view>
       </view>
-      <text v-if="remoteApiEnabled && app.remoteAssignmentStatus === 'error'" class="block" style="min-height:44px;color:var(--v5-ink-3)">—</text>
+      <text v-if="taskHistoryUnknown" class="block" style="min-height:44px;color:var(--v5-ink-3)">—</text>
       <text v-else-if="!taskHistoryReady" class="block" role="status" aria-live="polite" style="font-size: 12px; color: var(--v5-ink-3)">{{ t.taskHistory.loading }}</text>
       <view v-else-if="deviceTodayCompleted.length">
         <NxAmountRow v-if="todayRewardUnit" header compact :amount="todayRewardUnit" time="" />
@@ -422,7 +422,7 @@
       </view>
       <view v-if="phoneFactsReady" class="earn-stage__recent" data-device-today-completed="true">
         <view class="earn-stage__recent-head"><text class="earn-stage__recent-title">{{ t.earn.todayRecentCompleted }}<template v-if="isGiftTrial && taskHistoryReady">&nbsp;({{ visibility.mask(deviceTodayCompleted.length) }})</template></text><view class="earn-stage__link earn-stage__link--fixed" role="link" tabindex="0" @click.stop="goTaskHistory" @keydown.enter.stop.prevent="goTaskHistory" @keydown.space.stop.prevent="goTaskHistory"><text>{{ t.taskHistory.viewAllAccountReceipts }}</text><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></view></view>
-        <text v-if="remoteApiEnabled && app.remoteAssignmentStatus === 'error'" class="block" style="min-height:44px;color:var(--v5-ink-3)">—</text>
+        <text v-if="taskHistoryUnknown" class="block" style="min-height:44px;color:var(--v5-ink-3)">—</text>
         <text v-else-if="!taskHistoryReady" class="earn-stage__recent-note" role="status" aria-live="polite">{{ t.taskHistory.loading }}</text>
         <view v-else-if="deviceTodayCompleted.length" class="earn-stage__rows">
           <NxAmountRow v-if="todayRewardUnit" header compact :name="isGiftTrial ? t.home.jobLabel : undefined" :amount="todayRewardUnit" />
@@ -537,7 +537,6 @@ const monotonicNow = ref(readMonotonicNowMs());
 useVisibleInterval(() => {
   now.value = Date.now();
   monotonicNow.value = advanceMonotonicHighWater(monotonicNow.value, readMonotonicNowMs());
-  // 待接线：礼品码试用到期（app.giftTrialRemaining(props.device, monotonicNow.value)?.unit === "due"）时触发权威刷新。
 }, 1000);
 onHide(() => { onPressEnd(); closeMenu(); });
 onUnmounted(() => {
@@ -576,8 +575,11 @@ const todayRewardUnit = computed(() => {
   const units = new Set(deviceTodayCompleted.value.map(taskRewardUnit));
   return units.size === 1 ? [...units][0] : null;
 });
-const taskHistoryReady = computed(() => !remoteApiEnabled || app.remoteAssignmentStatus === "ready"
+const assignmentSnapshotReady = computed(() => app.remoteAssignmentStatus === "ready"
   || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot));
+const taskHistoryUnknown = computed(() => remoteApiEnabled && (app.remoteAssignmentStatus === "error"
+  || (assignmentSnapshotReady.value && isGiftTrial.value && props.device.assignmentKnown !== true)));
+const taskHistoryReady = computed(() => !remoteApiEnabled || (assignmentSnapshotReady.value && !taskHistoryUnknown.value));
 const taskLockRemainingMinutes = computed(() => {
   const lockUntil = props.device.taskLockUntil ?? 0;
   return lockUntil > liveTaskNow.value ? Math.max(1, Math.ceil((lockUntil - liveTaskNow.value) / 60000)) : 0;
@@ -847,10 +849,9 @@ const deactivation = useDeviceDeactivation();
 const tradein = useTradeinStrip(() => menuOpen.value && !isGiftTrial.value && canControlDevice(props.device));
 const tradeinRow = computed(() => tradein.tradeinStrip(props.device));
 const trialPurchaseCopy = useTrialPurchaseCopy();
-const giftHasStopEntry = computed(() => isGiftTrial.value && (giftStopPending.value || giftStopSubmitting.value
-  || Boolean(props.device.availableActions?.includes("STOP_NOW"))));
 const giftCanStop = computed(() => isGiftTrial.value && !giftStopPending.value && !giftStopSubmitting.value
   && app.canStopGiftTrial(props.device));
+const giftHasStopEntry = computed(() => giftStopPending.value || giftStopSubmitting.value || giftCanStop.value);
 const giftStopRowDisabled = computed(() => isGiftTrial.value && (giftStopPending.value || giftStopSubmitting.value || !giftCanStop.value));
 const giftStopRowDesc = computed(() => (giftStopPending.value || giftStopSubmitting.value
   ? t.value.giftTrial.stopConfirmingLast
@@ -946,15 +947,6 @@ async function goGiftStopMenu() {
   await nextTick();
   if (giftStopRowDisabled.value) return;
   void deactivation.handleDeactivate(props.device);
-}
-function onConfirmGiftTrialStop() {
-  // 待接线：提交停用确认调用 deactivation.confirmGiftTrialStop({
-  //   ended: t.value.giftTrial.endedTitle,
-  //   rejected: t.value.giftTrial.stopFailed,
-  //   changed: t.value.giftTrial.stopChanged,
-  //   notApplied: t.value.giftTrial.stopNotApplied,
-  //   stillActive: t.value.giftTrial.stillRunning,
-  // })。
 }
 function goDeactivateMenu() {
   if (!canControlDevice(props.device) || props.device.pendingDeactivate || props.device.activatedAt === null) return;

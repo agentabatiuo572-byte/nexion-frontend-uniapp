@@ -45,7 +45,7 @@ useVisibleInterval(() => {
 const tasksReady = computed(() => !remoteApiEnabled || app.remoteAssignmentHasSnapshot);
 const rows = computed(() => !tasksReady.value ? [] : app.visibleDevices.flatMap((device) => {
   const task = device.currentTask;
-  if (!task || task.status === "PAUSED" || device.interruptedAt != null) return [];
+  if (device.giftTrialStopPending || !task || task.status === "PAUSED" || device.interruptedAt != null) return [];
   const taskNow = device.taskServerNow != null && device.taskServerNowReceivedAt != null
     ? projectServerNow(device.taskServerNow, device.taskServerNowReceivedAt, monotonicNow.value) : now.value;
   const validUntil = device.kind === "phone" ? device.phoneValidUntil : null;

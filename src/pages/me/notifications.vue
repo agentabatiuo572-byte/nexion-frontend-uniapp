@@ -728,7 +728,7 @@ function hasNoticeAction(n: Notification) {
   return !!n.ctaHref && !genesisShowcaseRouteUnavailable(n.ctaHref);
 }
 function directNotice(n: Notification) {
-  return hasNoticeAction(n) && isDirectNotificationSummary(n.body);
+  return hasNoticeAction(n) && isDirectNotificationSummary(n.body, n.rawKind, n.ctaHref);
 }
 
 // ── Swipe row state and actions ──

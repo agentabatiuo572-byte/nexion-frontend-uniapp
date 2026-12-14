@@ -122,8 +122,8 @@ import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import { useT } from "@/i18n/use-t";
 import { deviceName } from "@/lib/device-copy";
 import { deviceDetailBackHref } from "@/lib/device-detail-navigation";
-import { isGiftTrialDevice } from "@/lib/device-slot-policy";
-import { navBack, takeNavigationQuery } from "@/lib/route";
+import { isActiveSlotDevice, isGiftTrialDevice } from "@/lib/device-slot-policy";
+import { navBack, navTo, takeNavigationQuery } from "@/lib/route";
 import { advanceMonotonicHighWater, readMonotonicNowMs } from "@/lib/server-deadline-clock";
 import { useApp } from "@/store/app";
 import { useSlotActionSheet } from "@/store/slot-action-sheet";
@@ -134,10 +134,10 @@ const id = ref("");
 const rawRouteId = ref("");
 const backHref = ref("/pages/earn/earn");
 const loaded = ref(false);
+const visible = ref(false);
 const expanded = ref(true);
 const requestedSection = ref("");
 const fleetReadStatus = ref<"idle" | "loading" | "ready" | "error">("idle");
-// 待接线：本人礼品码设备单读状态（列表无该设备时调用 app.readGiftTrial(id)，区分 404 → not-found 与非 404 → error 自动恢复）。
 const ownerReadStatus = ref<"idle" | "loading" | "ready" | "not-found" | "error">("idle");
 let fleetReadSequence = 0;
 
@@ -148,16 +148,21 @@ useVisibleInterval(() => {
   if (!isActiveGiftTrial.value) return;
   now.value = Date.now();
   monotonicNow.value = advanceMonotonicHighWater(monotonicNow.value, readMonotonicNowMs());
-  // 待接线：当 app.giftTrialRemaining(target, monotonicNow.value)?.unit === "due" 时触发 app.readGiftTrial(id.value) 做权威到期确认。
 }, 1000);
 
 useAutoRecovery({
   failed: () => remoteApiEnabled && !useSlotActionSheet().open && fleetReadStatus.value !== "loading"
-    && (fleetReadStatus.value === "error" || ownerReadStatus.value === "error"
+    && (fleetReadStatus.value === "error"
       || app.remoteFleetStatus === "error"
       || (app.remoteAssignmentStatus === "error" && !app.remoteAssignmentDenied)),
   retry: retryFleet,
   retryNotBefore: () => app.remoteFleetStatus === "error" ? app.fleetRetryNotBefore() : app.assignmentRetryNotBefore(),
+});
+
+useAutoRecovery({
+  failed: () => ownerReadStatus.value === "error" && !device.value && app.giftTrialStopState(id.value) === "idle",
+  retry: readOwner,
+  repeatMs: 30_000,
 });
 
 onLoad((options) => {
@@ -181,13 +186,22 @@ onLoad((options) => {
   loaded.value = true;
   preserveDeviceDetailQueryInH5();
 });
-onShow(() => { app.setTaskReadPageVisible("device-detail", true); preserveDeviceDetailQueryInH5(); void retryFleet(); });
-onHide(() => app.setTaskReadPageVisible("device-detail", false));
-onUnload(() => app.setTaskReadPageVisible("device-detail", false));
+onShow(() => {
+  visible.value = true;
+  app.setTaskReadPageVisible("device-detail", true);
+  preserveDeviceDetailQueryInH5();
+  void retryFleet();
+});
+function hideDetail() {
+  visible.value = false;
+  app.setTaskReadPageVisible("device-detail", false);
+}
+onHide(hideDetail);
+onUnload(hideDetail);
 watch(() => app.accountBindingEpoch, () => {
   ownerReadStatus.value = "idle";
   sameDeviceMeta.value = null;
-  if (loaded.value) void retryFleet();
+  if (loaded.value && visible.value) void retryFleet();
 });
 
 function focusStatistics() {
@@ -227,6 +241,10 @@ function preserveDeviceDetailQueryInH5() {
       query.set("from", source);
       changed = true;
     }
+    if (requestedSection.value === "statistics" && query.get("section") !== "statistics") {
+      query.set("section", "statistics");
+      changed = true;
+    }
     if (!changed) return;
     const path = question < 0 ? hash : hash.slice(0, question);
     window.history.replaceState(window.history.state, "", `${window.location.href.slice(0, -hash.length)}${path}?${query}`);
@@ -234,7 +252,7 @@ function preserveDeviceDetailQueryInH5() {
 }
 
 const device = computed(
-  () => app.visibleDevices.find((item) => item.id === id.value && item.activatedAt !== null) ?? null,
+  () => app.visibleDevices.find((item) => item.id === id.value && isActiveSlotDevice(item)) ?? null,
 );
 const hasDeviceId = computed(() => id.value.trim().length > 0);
 const ownedGiftTrial = computed(() => (hasDeviceId.value ? app.giftTrialDetail(id.value) ?? null : null));
@@ -315,15 +333,12 @@ const endedProductName = computed(() => endedOwnedTrial.value?.productName ?? sa
 const endedProductNo = computed(() => endedOwnedTrial.value?.productNo ?? sameDeviceMeta.value?.productNo ?? null);
 const endedImageUrl = computed(() => sameDeviceMeta.value?.imageUrl ?? null);
 
-const sameProductPurchasable = computed(() => {
-  if (isEndedGiftTrial.value) return endedOwnedTrial.value?.sameProductPurchasable === true;
-  if (isActiveGiftTrial.value) {
-    return activeOwnedGiftTrial.value?.sameProductPurchasable === true
-      || fleetGiftDevice.value?.sameProductPurchasable === true;
-  }
-  return false;
+// Use availability and SKU from the same snapshot. A bare stop receipt grants neither.
+const buyProductNo = computed(() => {
+  const trial = isEndedGiftTrial.value ? endedOwnedTrial.value : fleetGiftDevice.value ?? activeOwnedGiftTrial.value;
+  return trial?.sameProductPurchasable === true ? trial.productNo : undefined;
 });
-const showBuySameBar = computed(() => (isActiveGiftTrial.value || isEndedGiftTrial.value) && sameProductPurchasable.value);
+const showBuySameBar = computed(() => !!buyProductNo.value);
 
 const waitingForFleet = computed(() => remoteApiEnabled && hasDeviceId.value
   && loaded.value
@@ -344,8 +359,7 @@ const showNotFound = computed(() => loaded.value
   && !waitingForFleet.value
   && !fleetFailed.value
   && (!remoteApiEnabled || !hasDeviceId.value
-    || ownerReadStatus.value === "not-found"
-    || (fleetReadStatus.value === "ready" && app.remoteFleetStatus === "ready")));
+    || ownerReadStatus.value === "not-found"));
 
 const deviceTitle = computed(() => {
   if (isEndedGiftTrial.value) return endedProductName.value || t.value.earn.deviceDetailTitle;
@@ -360,9 +374,43 @@ function goBack() {
 }
 
 function onBuySameModel() {
-  // 待接线：校验 sameProductPurchasable === true 且 productNo 有效后跳转
-  // `/pages/store/detail?id=${encodeURIComponent(productNo)}`（不传 deviceId 或试用抵扣参数）。
+  const productNo = buyProductNo.value;
+  if (productNo) void navTo(`/pages/store/detail?id=${encodeURIComponent(productNo)}`);
 }
+
+async function readOwner() {
+  if (!visible.value || device.value || app.giftTrialStopState(id.value) !== "idle") return;
+  const epoch = app.accountBindingEpoch;
+  ownerReadStatus.value = "loading";
+  try {
+    const trial = await app.readGiftTrial(id.value);
+    if (epoch === app.accountBindingEpoch) ownerReadStatus.value = trial ? "ready" : "not-found";
+  } catch {
+    if (epoch === app.accountBindingEpoch) ownerReadStatus.value = "error";
+  }
+}
+
+// A successful stop only returns the terminal facts. Fetch the current product offer separately.
+watch(ownedGiftTrial, (detail, previous) => {
+  if (detail?.state === "ENDED" && !("source" in detail)) void readOwner();
+  // An expiry read can also clear an owner-only snapshot on HTTP 404.
+  if (previous && !detail && !device.value && fleetReadStatus.value === "ready") ownerReadStatus.value = "not-found";
+});
+watch(device, (row, previous) => {
+  if (previous && !row && !isEndedGiftTrial.value && fleetReadStatus.value === "ready"
+    && app.remoteFleetStatus === "ready") void readOwner();
+});
+
+watch(
+  () => visible.value && requestedSection.value === "statistics"
+    && (isActiveGiftTrial.value || (isOrdinaryDevice.value && !waitingForFleet.value && !fleetFailed.value)),
+  ready => {
+    if (!ready) return;
+    requestedSection.value = "";
+    focusStatistics();
+  },
+  { flush: "post" },
+);
 
 async function retryFleet() {
   if (!remoteApiEnabled || !hasDeviceId.value || !loaded.value) return;
@@ -376,12 +424,7 @@ async function retryFleet() {
   const current = app.captureRemoteAccountRequest();
   if (sequence !== fleetReadSequence || request.accountKey !== current.accountKey || request.epoch !== current.epoch) return;
   fleetReadStatus.value = refreshed && app.remoteFleetStatus === "ready" ? "ready" : "error";
-  // 待接线：若列表就绪但无该设备，调用 app.readGiftTrial(id.value) 更新 ownerReadStatus（ACTIVE/ENDED → ready、null → not-found、异常 → error），
-  // 并等待目标设备统计节点渲染后再消费 requestedSection === "statistics"。
-  if (fleetReadStatus.value === "ready" && requestedSection.value === "statistics" && (isOrdinaryDevice.value || isActiveGiftTrial.value)) {
-    requestedSection.value = "";
-    focusStatistics();
-  }
+  if (fleetReadStatus.value === "ready" && !device.value) await readOwner();
 }
 </script>
 

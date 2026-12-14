@@ -3,7 +3,9 @@ import { UNICODE_MARK_RE } from "./native-unicode-regex";
 /** A deliberately small reading budget, not a claim about rendered line count.
  * Unknown-width text, long tokens and paragraphs stay expandable at narrow widths.
  */
-export function isDirectNotificationSummary(body?: string): boolean {
+export function isDirectNotificationSummary(body?: string, rawKind?: string, ctaHref?: string): boolean {
+  // Expiry reminders already name the device and deadline. Preserve the server CTA flow.
+  if (rawKind === "device_expiry" && /^\/pages\/earn\/device-detail\?id=[1-9]\d*$/.test(ctaHref ?? "")) return true;
   if (!body) return true;
   if (/[\r\n\u2028\u2029]/u.test(body)) return false;
   let units = 0;
