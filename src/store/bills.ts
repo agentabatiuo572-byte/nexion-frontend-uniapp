@@ -347,6 +347,7 @@ export const useBills = defineStore("bills", () => {
     questReward: "questReward",
     purchaseReward: "purchaseReward",
     learningReward: "learningReward",
+    giftCodeReward: "giftCodeReward",
     earn: "earn",
     refer: "refer",
     bonus: "bonus",

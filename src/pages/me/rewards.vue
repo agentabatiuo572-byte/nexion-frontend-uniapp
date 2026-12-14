@@ -53,23 +53,37 @@
 </template>
 
 <script setup lang="ts">
-import { formatAmount } from "@/lib/amount-display";
+import { formatAmount, formatGroupedAmount } from "@/lib/amount-display";
+import { storeToRefs } from "pinia";
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch, type CSSProperties } from "vue";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
+import {
+  getGiftOptionalCopy,
+  normalizeGiftCode,
+  selectGiftPluralTemplate,
+  splitSpinTicketDisplay,
+  GIFT_CODE_INLINE_ERROR_KINDS,
+} from "@/components/gift-code/types";
 import NxObjectIcon from "@/components/ui/nx-object-icon.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import { useT } from "@/i18n/use-t";
-import { fmt } from "@/i18n/format";
+import { dateLocale, fmt } from "@/i18n/format";
+import { useLocaleStore } from "@/store/locale";
 import { useVoucher } from "@/store/voucher";
 import { isSingleSkuVoucher, type VoucherDef } from "@/mock/vouchers";
 import { useVoucherTargetAvailability } from "@/composables/use-voucher-target-availability";
 import { useBills, isRewardBill } from "@/store/bills";
 import { useRewardsSeen } from "@/store/rewards-seen";
 import { useApp } from "@/store/app";
+import { toast } from "@/store/ui";
 import { navTo } from "@/lib/route";
-import { apiRuntimeConfig, fundsServerEnabled, remoteApiEnabled } from "@/api/runtime";
+import { getProductMedia } from "@/lib/product-media";
+import { displayTimestamp, formatDayMonth, formatDisplayDate, formatDisplayTime } from "@/lib/display-date";
+import { useGiftCode } from "@/store/gift-code";
+import type { GiftCodeRecordItem, GiftCodeRewardDevice as GiftCodeRecordDevice } from "@/api/gift-code-api";
+import { apiRuntimeConfig, fundsServerEnabled, giftCodeApi, remoteApiEnabled } from "@/api/runtime";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useBoundAccountRead } from "@/composables/use-bound-account-read";
 import { registerActivePageRefresh } from "@/lib/active-page-refresh";
@@ -78,10 +92,12 @@ import { protectedReadReady } from "@/lib/protected-read-ready";
 import type { RewardsCat } from "./course-reward-link";
 
 const t = useT();
+const locale = useLocaleStore();
 const voucher = useVoucher();
 const bills = useBills();
 const rewardsSeen = useRewardsSeen();
 const app = useApp();
+const gift = useGiftCode();
 const rewardViewActive = ref(false);
 let rewardViewRequest = 0;
 let releaseActiveRefresh = () => {};
@@ -98,12 +114,12 @@ const billsReadFailed = computed(() => fundsServerEnabled && bills.summaryStatus
 const voucherRecovery = useAutoRecovery({ failed: () => voucherReadFailed.value && !voucher.remoteDenial, retry: () => voucher.refreshRemote(), retryNotBefore: voucher.retryNotBefore });
 const billsRecovery = useAutoRecovery({ failed: () => billsReadFailed.value && !bills.summaryDenied, retry: refreshBillsSummary, retryNotBefore: bills.summaryRetryNotBefore });
 
-async function refreshBillsSummary() {
+async function refreshBillsSummary(force = false) {
   const accountKey = app.accountKey;
   if (fundsServerEnabled && !protectedReadReady(accountKey)) return;
   const accountScope = remoteAccountScope.snapshot();
   const request = ++rewardViewRequest;
-  if (fundsServerEnabled) await bills.refreshSummary();
+  if (fundsServerEnabled) await bills.refreshSummary({ force });
   if (rewardViewActive.value && request === rewardViewRequest && remoteAccountScope.isCurrent(accountScope)
       && accountKey === app.accountKey && (!fundsServerEnabled || bills.summaryStatus === "ready")) {
     if (!fundsServerEnabled || bills.summary?.asOf !== rewardsSeen.seenAt) rewardsSeen.markSeen();
@@ -117,8 +133,16 @@ function refreshRewardSummary(retryFailed = true) {
   const billsRead = bills.summaryDenied ? refreshBillsSummary() : billsReadFailed.value
     ? retryFailed ? billsRecovery.retry() : undefined
     : bills.summaryStatus !== "loading" || retryFailed ? refreshBillsSummary() : undefined;
-  return Promise.allSettled([voucherRead, billsRead]);
+  const recordsRead = gift.recordsStatus === "error"
+    ? retryFailed ? recordsRecovery.retry() : undefined
+    : gift.refreshRecords();
+  return Promise.allSettled([voucherRead, billsRead, recordsRead]);
 }
+const recordsRecovery = useAutoRecovery({
+  failed: () => gift.recordsStatus === "error",
+  retry: () => gift.refreshRecords(),
+  retryNotBefore: giftCodeApi.retryNotBefore,
+});
 useBoundAccountRead({
   visible: rewardViewActive,
   perVisit: true,
@@ -172,7 +196,225 @@ watch([
 }, { flush: "sync" });
 const voucherReadFailedWithoutData = computed(() => voucherReadFailed.value && availableCount.value === null);
 const billsReadFailedWithoutData = computed(() => billsReadFailed.value && displayUsdtTotal.value === null);
-defineExpose({ voucherReadFailedWithoutData, billsReadFailedWithoutData });
+
+const {
+  state: giftCodeSheetState, input: giftCodeInput, rejection: giftCodeRejection, result: giftCodeResult,
+  recordsStatus: giftCodeRecordsStatus, records: giftCodeRecords, hasMore: giftCodeHasMore,
+  loadingMore: giftCodeLoadingMore, reloading: giftCodeReloading,
+} = storeToRefs(gift);
+const giftCodeSheetOpen = ref(false);
+const giftCodeEntryUnconfirmed = computed(() => gift.state === "unconfirmed" && !giftCodeSheetOpen.value);
+let returningFromDevices = false;
+
+function openGiftCodeSheet() {
+  gift.checkDeadlines();
+  giftCodeSheetOpen.value = true;
+}
+
+function canCloseGiftCodeSheet() {
+  return gift.state !== "submitting";
+}
+
+function closeGiftCodeSheet() {
+  if (!canCloseGiftCodeSheet()) return;
+  giftCodeSheetOpen.value = false;
+  gift.close();
+}
+
+onShow(() => {
+  gift.checkDeadlines();
+  if (returningFromDevices) {
+    returningFromDevices = false;
+    openGiftCodeSheet();
+  }
+});
+onUnmounted(closeGiftCodeSheet);
+
+function onGiftCodeInput(value: string) {
+  if (!giftCodeSheetOpen.value || gift.state !== "form") return;
+  gift.input = normalizeGiftCode(value);
+  if (gift.rejection && GIFT_CODE_INLINE_ERROR_KINDS.has(gift.rejection.kind)) gift.rejection = null;
+}
+
+function onGiftCodePaste() {
+  const scope = remoteAccountScope.snapshot();
+  uni.getClipboardData({
+    success: ({ data }) => {
+      if (remoteAccountScope.isCurrent(scope) && data) onGiftCodeInput(data);
+    },
+    fail: () => {},
+  });
+}
+
+function onGiftCodeClear() {
+  onGiftCodeInput("");
+}
+
+// One fleet snapshot supplies both balances and the device list.
+const giftFleetPending = ref(false);
+async function refreshGiftFleet() {
+  const scope = remoteAccountScope.snapshot();
+  const refreshed = await app.refreshRemoteFleet(undefined, { force: true });
+  if (remoteAccountScope.isCurrent(scope)) giftFleetPending.value = !refreshed;
+}
+const fleetRecovery = useAutoRecovery({
+  failed: () => giftFleetPending.value && app.remoteWalletAccess.status !== "denied",
+  retry: refreshGiftFleet,
+  retryNotBefore: app.fleetRetryNotBefore,
+});
+
+async function sendGiftCode(retry: boolean) {
+  if (!giftCodeSheetOpen.value) return;
+  const scope = remoteAccountScope.snapshot();
+  try {
+    if (!await gift.send(retry) || !remoteAccountScope.isCurrent(scope)) return;
+  } catch {
+    toast.error(t.value.errors.txNotSavedTitle);
+    return;
+  }
+  // Start all independent reads on the receipt, even if the result is dismissed immediately.
+  recordsRecovery.restartBackoff();
+  billsRecovery.restartBackoff();
+  fleetRecovery.restartBackoff();
+  void Promise.allSettled([gift.refreshRecords(true), refreshBillsSummary(true), refreshGiftFleet()]);
+}
+
+function onGiftCodeSubmit(code: string) {
+  if (gift.state !== "form" || !code || code !== gift.input) return;
+  void sendGiftCode(false);
+}
+
+function onGiftCodeRetry() {
+  void sendGiftCode(true);
+}
+
+async function openGiftCodeDevices() {
+  if (gift.state !== "slot-full") return;
+  giftCodeSheetOpen.value = false;
+  gift.state = "form";
+  returningFromDevices = true;
+  if (!await navTo("/pages/me/devices") && returningFromDevices) {
+    returningFromDevices = false;
+    openGiftCodeSheet();
+  }
+}
+
+function cancelGiftCodeSlotFull() {
+  if (gift.state !== "slot-full") return;
+  gift.state = "form";
+  openGiftCodeSheet();
+}
+
+async function onLoadMoreGiftCodeRecords() {
+  try {
+    await gift.loadMore();
+  } catch {
+    toast.warn(t.value.ui.loadMoreFailed);
+  }
+}
+
+function hasNonDeviceRewards(rec: GiftCodeRecordItem): boolean {
+  return Boolean(rec.rewards.usdt || rec.rewards.uvt || rec.rewards.spinTickets);
+}
+
+function maskedCodeParts(raw: string | null | undefined): { prefix: string; mask: string; suffix: string } {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value) return { prefix: "—", mask: "", suffix: "" };
+  const match = /^([A-Za-z0-9]{4})\s*([·•*.…-]+)\s*([A-Za-z0-9]{4})$/.exec(value);
+  if (!match) return { prefix: value, mask: "", suffix: "" };
+  return { prefix: match[1], mask: "····", suffix: match[3] };
+}
+
+function formatGiftRecordAmount(value: string | number | null | undefined): string {
+  const formatted = formatGroupedAmount(value, "full");
+  return formatted === "-" ? "—" : formatted;
+}
+
+function spinTicketParts(rawCount: number | null | undefined): { before: string; count: string; after: string } {
+  return splitSpinTicketDisplay(rawCount, t.value.giftCode, locale.code);
+}
+
+function formatGiftRecordTime(value: string | number | null | undefined): string {
+  const timestamp = displayTimestamp(value);
+  if (timestamp === null) return "—";
+  const time = formatDisplayTime(timestamp);
+  if (time === "—") return "—";
+  const date = new Date(timestamp);
+  const lang = locale.code;
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  if (!sameYear) return `${formatDisplayDate(timestamp, lang)} ${time}`;
+  const dotted = lang === "ru" || lang === "kk" || lang === "uz";
+  try {
+    const tag = dateLocale();
+    if (typeof Intl !== "undefined" && typeof Intl.DateTimeFormat === "function") {
+      const formatted = new Intl.DateTimeFormat(tag, { month: "short", day: "numeric" }).format(date);
+      if (formatted && !/\bM\d+\b/.test(formatted)) {
+        const compact = formatted.replace(/\s+/g, "\u00A0");
+        return dotted ? `${compact}, ${time}` : `${compact} ${time}`;
+      }
+    }
+  } catch { /* Fallback to numeric day-month below when native Intl is incomplete. */ }
+  const fallback = formatDayMonth(month, day, lang);
+  return dotted ? `${fallback}, ${time}` : `${fallback} ${time}`;
+}
+
+function hasDeviceDetailTarget(device: GiftCodeRecordDevice): boolean {
+  const id = device.deviceId;
+  return id != null && String(id).trim().length > 0;
+}
+
+function giftTrialDeviceName(device: GiftCodeRecordDevice): string {
+  const name = typeof device.productName === "string" ? device.productName.trim() : "";
+  return name || "—";
+}
+
+function giftTrialDeviceImage(device: GiftCodeRecordDevice): string | null {
+  return getProductMedia(device.productNo ?? device.productCode)?.src ?? null;
+}
+
+function giftTrialDeviceMeta(device: GiftCodeRecordDevice): string[] {
+  const parts: string[] = [];
+  if (typeof device.trialDays === "number" && Number.isFinite(device.trialDays)) {
+    parts.push(fmt(selectGiftPluralTemplate(t.value.giftCode, "trialDays", device.trialDays, locale.code), { n: device.trialDays }));
+  }
+  if (device.state === "ACTIVE") {
+    const ends = formatGiftRecordTime(device.endsAt);
+    const endsTpl = parts.length > 0
+      ? (getGiftOptionalCopy(t.value.giftCode, "endsAtInline") ?? t.value.giftCode.endsAt)
+      : t.value.giftCode.endsAt;
+    parts.push(ends === "—" ? "—" : fmt(endsTpl, { time: ends }));
+  } else if (device.state === "ENDED") {
+    const endedLabel = parts.length > 0
+      ? (getGiftOptionalCopy(t.value.giftCode, "trialEndedShort") ?? t.value.giftTrial.endedTitle)
+      : t.value.giftTrial.endedTitle;
+    parts.push(endedLabel);
+  } else {
+    parts.push("—");
+  }
+  return parts;
+}
+
+function openGiftTrialDevice(device: GiftCodeRecordDevice) {
+  if (!hasDeviceDetailTarget(device)) return;
+  void navTo(`/pages/earn/device-detail?id=${encodeURIComponent(String(device.deviceId).trim())}`);
+}
+
+defineExpose({
+  voucherReadFailedWithoutData,
+  billsReadFailedWithoutData,
+  giftCodeEntryUnconfirmed,
+  giftCodeRecordsStatus,
+  giftCodeRecords,
+  giftCodeHasMore,
+  giftCodeLoadingMore,
+  giftCodeSheetOpen,
+  giftCodeSheetState,
+  giftCodeInput,
+  giftCodeRejection,
+  giftCodeResult,
+});
 
 const allZero = computed(
   () => summaryReady.value && voucherReady.value && availableCount.value === 0 && expiredCount.value === 0 && displayUsdtTotal.value === 0 && displayNexTotal.value === 0,
@@ -265,6 +507,9 @@ const displayCats = computed(() => ['usdt', 'uvt', 'voucher', 'promotion'].map(k
 
 watch(() => [app.accountKey, app.accountBindingEpoch], () => {
   rewardViewRequest++;
+  giftCodeSheetOpen.value = false;
+  giftFleetPending.value = false;
+  returningFromDevices = false;
 }, { flush: "sync" });
 
 // ── styles ── (stat-card identity — filled surface, no border, big value as
