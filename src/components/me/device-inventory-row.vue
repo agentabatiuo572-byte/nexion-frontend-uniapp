@@ -1,7 +1,7 @@
 <!-- Device warehouse card (P-43): device art, live state, today's earnings, the current job and the card actions in one view. -->
 <template>
   <DeviceUnclassifiedCard v-if="device.kind === 'unknown'" :device="device" />
-  <view v-else ref="loopRef" class="device-inventory-row" :class="{ 'device-inventory-row--idle': !active, 'nx-loops-paused': !loops.running.value }" :id="`device-card-${device.id}`" :data-device-key="`device:${device.id}`">
+  <view v-else ref="loopRef" class="device-inventory-row" :class="{ 'device-inventory-row--idle': !active, 'device-inventory-row--stop-pending': giftStopPending, 'nx-loops-paused': !loops.running.value }" :id="`device-card-${device.id}`" :data-device-key="`device:${device.id}`">
     <view class="device-inventory-row__head">
       <view class="device-inventory-row__art" :class="{ 'device-inventory-row__art--inactive': !active }">
         <image v-if="imageSrc" class="device-inventory-row__image" :src="imageSrc" mode="aspectFit" @error="imageError" />
@@ -9,7 +9,11 @@
       </view>
       <view class="device-inventory-row__identity">
         <text class="device-inventory-row__name">{{ deviceName(t, device) }}</text>
-        <view v-if="active && !recovering && onlineState === 'online'" class="device-inventory-row__state device-inventory-row__state--active"><view class="device-inventory-row__dot" aria-hidden="true" /><text>{{ t.earn.online }}</text></view>
+        <view v-if="isGiftTrial" class="device-inventory-row__meta-line">
+          <view v-if="active && !recovering && !giftStopPending && onlineState === 'online'" class="device-inventory-row__state device-inventory-row__state--active device-inventory-row__state--inline"><view class="device-inventory-row__dot" aria-hidden="true" /><text>{{ t.earn.online }}</text></view>
+          <NxSourceTag form="short" :short-label="t.giftTrial.sourceShort" :long-label="t.giftTrial.sourceLabel" />
+        </view>
+        <view v-else-if="active && !recovering && onlineState === 'online'" class="device-inventory-row__state device-inventory-row__state--active"><view class="device-inventory-row__dot" aria-hidden="true" /><text>{{ t.earn.online }}</text></view>
         <text v-if="statusText" class="device-inventory-row__status">{{ statusText }}</text>
       </view>
       <view v-if="active" class="device-inventory-row__today-box">
@@ -21,6 +25,7 @@
     <view v-if="active && device.currentTask" class="device-inventory-row__task">
       <view class="device-inventory-row__task-row">
         <view v-if="taskRunning" class="device-inventory-row__eq" aria-hidden="true"><view /><view /><view /></view>
+        <view v-else-if="taskPausedForStop" class="device-inventory-row__eq device-inventory-row__eq--paused" aria-hidden="true"><view /><view /><view /></view>
         <view class="device-inventory-row__task-name"><text class="device-inventory-row__label">{{ t.earn.currentTask }}</text><text class="device-inventory-row__task-value">{{ visibility.mask(device.currentTask.type) }}</text></view>
         <text class="device-inventory-row__pct font-mono-tabular">{{ visibility.mask(progressPct == null ? '—' : `${progressPct}%`) }}</text>
       </view>
@@ -30,17 +35,32 @@
     </view>
     <view v-else-if="active" class="device-inventory-row__task device-inventory-row__task--idle" :class="{ 'device-inventory-row__task--warn': phoneIdleWarn }">
       <view v-if="!phoneIdleWarn" class="device-inventory-row__wait" aria-hidden="true" />
-      <text>{{ recovering ? computeCopy.statuses.RECOVERING : !runtimeConfirmed ? t.earn.runtimeUnknown : remotePhone ? phoneIdleLabel : tasksConfirmed ? t.earn.noCurrentTask : t.earn.taskStatusUnavailable }}</text>
+      <text>{{ recovering ? computeCopy.statuses.RECOVERING : !runtimeConfirmed ? t.earn.runtimeUnknown : remotePhone ? phoneIdleLabel : rowTasksConfirmed ? t.earn.noCurrentTask : t.earn.taskStatusUnavailable }}</text>
     </view>
 
-    <slot name="replacement-status" />
-    <view v-if="device.pendingDeactivate && !$slots['replacement-status']" class="device-inventory-row__pending">
+    <NxHintRow
+      v-if="isGiftTrial && giftStopPending"
+      :id="giftStopStatusId"
+      class="device-inventory-row__gift-status"
+      tone="pending"
+      surface="inset"
+      live
+      :text="t.giftTrial.stopConfirming"
+    />
+    <slot v-if="!isGiftTrial" name="replacement-status" />
+    <view v-if="!isGiftTrial && device.pendingDeactivate && !$slots['replacement-status']" :id="pendingDeactivateId" class="device-inventory-row__pending">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
       <text>{{ pendingChipLabel }}</text>
     </view>
 
-    <view class="device-inventory-row__foot">
-      <view class="device-inventory-row__money">
+    <view class="device-inventory-row__foot" :class="{ 'device-inventory-row__foot--gift': isGiftTrial }">
+      <view v-if="isGiftTrial" class="device-inventory-row__money device-inventory-row__money--gift">
+        <view class="device-inventory-row__gift-term">
+          <template v-for="(part, i) in giftEndsAtParts" :key="i"><text v-if="part.time" class="device-inventory-row__gift-num device-inventory-row__gift-time">{{ part.text }}</text><text v-else>{{ part.text }}</text></template><template v-if="giftRemainingText"><text class="device-inventory-row__gift-sep" aria-hidden="true"> · </text><text>{{ giftRemainingText }}</text></template>
+        </view>
+        <text class="device-inventory-row__gift-uvt">{{ t.giftTrial.dailyUvt }} <text class="device-inventory-row__gift-num" :class="{ 'device-inventory-row__gift-uvt-val': giftDailyUvtText !== '—' }">{{ giftDailyUvtText }}</text></text>
+      </view>
+      <view v-else class="device-inventory-row__money">
         <text class="device-inventory-row__total">{{ t.myDevices.inventoryEarnedLabel }}<text class="device-inventory-row__earned">{{ earnedText }}</text></text>
         <view v-if="tradeinCreditText || tradeinDisabledText" :id="`${quoteInfoId}-trigger`" class="device-inventory-row__quote device-inventory-row__info"
           :class="{ 'device-inventory-row__info--open': quoteInfoOpen }" role="button" tabindex="0"
@@ -57,27 +77,36 @@
       <view v-if="showAction" class="device-inventory-row__actions" :class="{ 'device-inventory-row__actions--full': !active && $slots['inventory-action-note'] }">
         <!-- An activated card keeps one 更多 control; trade-in and deactivation live in its bottom sheet (03 §3.5.1 选择). -->
         <NxButton v-if="active" class="device-inventory-row__more" size="small" variant="text" :label="moreLabel" :disabled="moreDisabled"
-          aria-haspopup="dialog" :aria-expanded="menuOpen" @click="menuOpen = true"><NxIcon name="more" :size="20" /></NxButton>
-        <NxButton v-if="tradeinCtaLabel && !active" class="device-inventory-row__tradein-cta" size="small" variant="secondary" :label="tradeinCtaLabel" @click="emit('quote-info', false); emit('tradein')" />
+          aria-haspopup="dialog" :aria-expanded="menuOpen" :aria-describedby="moreDescribedBy" @click="menuOpen = true"><NxIcon name="more" :size="20" /></NxButton>
+        <NxButton v-if="!isGiftTrial && tradeinCtaLabel && !active" class="device-inventory-row__tradein-cta" size="small" variant="secondary" :label="tradeinCtaLabel" @click="emit('quote-info', false); emit('tradein')" />
         <slot v-if="!active" name="inventory-action">
           <NxButton class="device-inventory-row__action device-inventory-row__action--activate" size="small" variant="brand" :label="actionLabel" :disabled="actionDisabled" @click="onAction" />
         </slot>
         <!-- display: contents keeps the closed host out of the button row; taps in the sheet stay off the page's close-on-tap. -->
         <view v-if="active" class="device-inventory-row__menu-host" @click.stop>
-          <NxSheet :open="menuOpen" :title="deviceName(t, device)" @close="menuOpen = false">
+          <NxSheet :open="menuOpen" :title="deviceName(t, device)" :theme-mask="isGiftTrial ? true : undefined" @close="menuOpen = false">
+            <template v-if="isGiftTrial" #subtitle>
+              <view class="device-inventory-row__menu-sub">
+                <NxCodeValue v-if="device.instanceNo" class="device-inventory-row__menu-code" :value="device.instanceNo" :label="deviceName(t, device)" :copyable="false" />
+                <text v-if="device.instanceNo" class="device-inventory-row__menu-sep" aria-hidden="true">·</text>
+                <text class="device-inventory-row__menu-source">{{ t.giftTrial.sourceLabel }}</text>
+              </view>
+            </template>
             <view class="device-inventory-row__menu" role="group" :aria-label="t.myDevices.inventoryMoreActions">
-              <view v-if="tradeinCtaLabel" class="device-inventory-row__menu-row" role="button" tabindex="0"
+              <view v-if="hasTradeinMenu" class="device-inventory-row__menu-row" role="button" tabindex="0"
                 @click="chooseMenu('tradein')" @keydown.enter.stop.prevent="chooseMenu('tradein')" @keydown.space.stop.prevent="chooseMenu('tradein')">
                 <view class="device-inventory-row__menu-icon device-inventory-row__menu-icon--brand" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4-4 4" /><path d="M3 7h18" /><path d="M7 21l-4-4 4-4" /><path d="M21 17H3" /></svg></view>
                 <text class="device-inventory-row__menu-label">{{ tradeinCtaLabel }}</text>
                 <view class="device-inventory-row__menu-chevron"><NxIcon name="chevron-right" :size="16" /></view>
               </view>
-              <view class="device-inventory-row__menu-row device-inventory-row__menu-row--danger" role="button" :tabindex="actionDisabled ? -1 : 0" :aria-disabled="actionDisabled"
+              <slot name="menu-extra" />
+              <view class="device-inventory-row__menu-row device-inventory-row__menu-row--danger" role="button" :tabindex="stopActionDisabled ? -1 : 0" :aria-disabled="stopActionDisabled"
+                :aria-describedby="stopActionDisabled && menuStopReason ? menuStopReasonId : undefined"
                 @click="chooseMenu('toggle')" @keydown.enter.stop.prevent="chooseMenu('toggle')" @keydown.space.stop.prevent="chooseMenu('toggle')">
-                <view class="device-inventory-row__menu-icon device-inventory-row__menu-icon--neutral" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10" /><path d="M6.3 5.3a9 9 0 1 0 11.4 0" /></svg></view>
+                <view class="device-inventory-row__menu-icon device-inventory-row__menu-icon--neutral" aria-hidden="true"><NxIcon name="power" :size="18" /></view>
                 <view class="device-inventory-row__menu-copy">
-                  <text class="device-inventory-row__menu-label">{{ actionLabel }}</text>
-                  <text v-if="actionDisabled && device.pendingDeactivate" class="device-inventory-row__menu-desc">{{ pendingChipLabel }}</text>
+                  <text class="device-inventory-row__menu-label">{{ menuStopLabel }}</text>
+                  <text v-if="menuStopDesc" :id="stopActionDisabled && menuStopReason ? menuStopReasonId : undefined" class="device-inventory-row__menu-desc">{{ menuStopDesc }}</text>
                 </view>
               </view>
             </view>
@@ -88,7 +117,7 @@
       <view v-if="showAction && !active && $slots['inventory-action-note']" class="device-inventory-row__action-note"><slot name="inventory-action-note" /></view>
     </view>
     <!-- An explanation the user opens is a bottom sheet (03 §3.5.1); taps inside it stay off the page's close-on-tap. -->
-    <view v-if="tradeinCreditText || tradeinDisabledText" @click.stop>
+    <view v-if="!isGiftTrial && (tradeinCreditText || tradeinDisabledText)" @click.stop>
       <NxSheet :open="quoteInfoOpen" :title="t.tradein.quoteInfoLabel" @close="emit('quote-info', false)">
         <!-- Board B-8a: this device's output and credit, the five-tier table with its current tier, one footnote. -->
         <view class="device-inventory-row__ladder-device">
@@ -129,7 +158,10 @@
 <script setup lang="ts">
 import DeviceUnclassifiedCard from "@/components/device-unclassified-card.vue";
 import NxIcon from "@/components/ui/nx-icon.vue";
-import { computed, nextTick, ref } from "vue";
+import NxSourceTag from "@/components/ui/nx-source-tag.vue";
+import NxHintRow from "@/components/ui/nx-hint-row.vue";
+import NxCodeValue from "@/components/ui/nx-code-value.vue";
+import { computed, nextTick, ref, useSlots, watch } from "vue";
 import type { Device } from "@/store/types";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxSheet from "@/components/ui/nx-sheet.vue";
@@ -137,8 +169,11 @@ import { useT } from "@/i18n/use-t";
 import { usePhoneComputeCopy } from "@/i18n/phone-compute";
 import { phoneIdleState, phoneIdleText } from "@/lib/phone-task-idle";
 import { useApp } from "@/store/app";
-import { fmt, fmtMoney } from "@/i18n/format";
+import { dateLocale, fmt, fmtMoney } from "@/i18n/format";
 import { formatGroupedAmount } from "@/lib/amount-display";
+import { formatDayMonth, formatDisplayTime } from "@/lib/display-date";
+import { formatTrialDeadline } from "@/lib/trial-date";
+import { isGiftTrialDevice } from "@/lib/device-slot-policy";
 import { deviceName } from "@/lib/device-copy";
 import { useDataVisibility } from "@/store/data-visibility";
 import { deviceOnlineState } from "@/lib/hashpower";
@@ -190,35 +225,111 @@ const props = withDefaults(
   { disabled: false, actionDisabled: false, showAction: true, runtimeConfirmed: true, tasksConfirmed: true, quoteInfoOpen: false },
 );
 const emit = defineEmits<{ (e: "toggle"): void; (e: "tradein"): void; (e: "quote-info", open: boolean): void }>();
+const slots = useSlots();
 const quoteInfoId = computed(() => `device-inventory-details-${encodeURIComponent(props.device.id)}-quote-info`);
+const giftStopStatusId = computed(() => `device-inventory-gift-stop-${encodeURIComponent(props.device.id)}`);
+const pendingDeactivateId = computed(() => `device-inventory-pending-${encodeURIComponent(props.device.id)}`);
+const menuStopReasonId = computed(() => `device-inventory-stop-why-${encodeURIComponent(props.device.id)}`);
+const app = useApp();
+const isGiftTrial = computed(() => isGiftTrialDevice(props.device));
+const giftStopState = computed(() => isGiftTrial.value ? app.giftTrialStopState(props.device.id) : "idle");
+const giftStopPending = computed(() => isGiftTrial.value && (Boolean(props.device.giftTrialStopPending) || giftStopState.value === "pending"));
+const giftStopBusy = computed(() => giftStopPending.value || giftStopState.value === "submitting");
 const earnedText = computed(() => visibility.mask(props.runtimeConfirmed ? fmtMoney(props.device.cumulativeEarningsUsdt) : "—"));
-const todayText = computed(() => visibility.mask(props.runtimeConfirmed ? `+${fmtMoney(props.device.todayEarnings)}` : "—"));
+const todayText = computed(() => {
+  if (!props.runtimeConfirmed) return visibility.mask("—");
+  if (isGiftTrial.value) {
+    if (props.device.todayEarnings == null || !Number.isFinite(props.device.todayEarnings)) return visibility.mask("—");
+    return visibility.mask((props.device.todayEarnings > 0 ? "+" : "") + fmtMoney(props.device.todayEarnings));
+  }
+  return visibility.mask(`+${fmtMoney(props.device.todayEarnings)}`);
+});
 const { imageSrc, imageError } = useDeviceProductImage(() => props.device);
 const onlineState = computed(() => deviceOnlineState(props.device, Date.now(), props.runtimeConfirmed));
 const statusText = computed(() => {
   if (recovering.value) return computeCopy.value.statuses.RECOVERING;
   if (props.device.activationUnconfirmed) return t.value.earn.runtimeUnknown;
+  if (giftStopPending.value) return "";
   if (onlineState.value === "unknown") return t.value.earn.runtimeUnknown;
   return "";
 });
+const rowTasksConfirmed = computed(() => props.tasksConfirmed && (!isGiftTrial.value || props.device.assignmentKnown !== false));
 const remotePhone = computed(() => remoteApiEnabled && props.device.kind === "phone");
-// Job progress follows the server task clock, exactly like the home device row.
+// Job progress follows the server task clock, paused while a gift-trial stop awaits confirmation.
 const now = ref(Date.now());
 const monotonicNow = ref(readMonotonicNowMs());
 useVisibleInterval(() => {
-  if (!props.active || (!props.device.currentTask && !remotePhone.value)) return;
+  if (!props.active || giftStopPending.value || (!props.device.currentTask && !remotePhone.value)) return;
   now.value = Date.now();
   monotonicNow.value = advanceMonotonicHighWater(monotonicNow.value, readMonotonicNowMs());
 }, 1000);
+// Gift-trial remaining time ticks independently of whether a compute job is running.
+const trialClockNow = ref(readMonotonicNowMs());
+useVisibleInterval(() => {
+  if (!props.active || !isGiftTrial.value) return;
+  trialClockNow.value = advanceMonotonicHighWater(trialClockNow.value, readMonotonicNowMs());
+}, 30_000);
+const EN_SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function formatGiftDeadline(timestamp: number, locale: string, referenceNow?: number | null): string {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return "—";
+  const sameYear = typeof referenceNow === "number" && Number.isFinite(referenceNow)
+    && date.getFullYear() === new Date(referenceNow).getFullYear();
+  if (!sameYear) return formatTrialDeadline(timestamp, locale);
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  const time = formatDisplayTime(timestamp, false);
+  const language = locale.split("-")[0];
+  if (language === "zh") return `${month}月${day}日 ${time}`;
+  if (language === "vi") return `${day}/${month} ${time}`;
+  if (language === "en") return `${EN_SHORT_MONTHS[month - 1]} ${day}, ${time}`;
+  if (language === "kk" || language === "uz") return `${formatDayMonth(month, day, locale)} ${time}`;
+  try {
+    if (typeof Intl !== "undefined" && typeof Intl.DateTimeFormat === "function"
+      && Intl.DateTimeFormat.supportedLocalesOf(locale).length) {
+      const dayMonth = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(date);
+      if (!/\bM\d+\b/.test(dayMonth)) return `${dayMonth}, ${time}`;
+    }
+  } catch { /* Fall back to numeric day/month below. */ }
+  return `${formatDayMonth(month, day, locale)} ${time}`;
+}
+const giftEndsAtParts = computed(() => {
+  const endsAt = props.device.trialEndsAt;
+  const timeText = typeof endsAt === "number" && Number.isFinite(endsAt)
+    ? formatGiftDeadline(endsAt, dateLocale(), props.device.serverNow) : "—";
+  const template = t.value.giftTrial.endsAt;
+  const [before, after] = template.split("{time}");
+  const parts: { text: string; time: boolean }[] = [];
+  if (before) parts.push({ text: before, time: false });
+  parts.push({ text: timeText, time: timeText !== "—" });
+  if (after) parts.push({ text: after, time: false });
+  return parts;
+});
+const giftRemainingText = computed(() => {
+  if (!isGiftTrial.value) return "";
+  const rem = app.giftTrialRemaining(props.device, trialClockNow.value);
+  if (!rem || rem.unit === "due") return "";
+  if (rem.unit === "days") return rem.count === 1 ? t.value.giftTrial.remainingDaysOne : fmt(t.value.giftTrial.remainingDays, { n: rem.count });
+  if (rem.unit === "hours") return rem.count === 1 ? t.value.giftTrial.remainingHoursOne : fmt(t.value.giftTrial.remainingHours, { n: rem.count });
+  return t.value.giftTrial.remainingUnderHour;
+});
+const giftDailyUvtText = computed(() => {
+  const raw = props.device.dailyUvt;
+  if (raw == null || !String(raw).trim()) return "—";
+  const formatted = formatGroupedAmount(raw, "full");
+  return formatted === "-" ? "—" : formatted;
+});
 const liveTaskNow = computed(() => props.device.taskServerNow != null && props.device.taskServerNowReceivedAt != null
   ? projectServerNow(props.device.taskServerNow, props.device.taskServerNowReceivedAt, monotonicNow.value) : now.value);
 const progressPct = computed(() => props.runtimeConfirmed
   ? taskProgressPercent(props.device.currentTask, liveTaskNow.value, props.device.interruptedAt,
     props.device.kind === "phone" ? props.device.phoneValidUntil : null) : null);
-const taskRunning = computed(() => onlineState.value === "online" && deviceTaskRunning(props.device)
+const taskRunning = computed(() => !giftStopPending.value && onlineState.value === "online" && deviceTaskRunning(props.device)
   && (props.device.kind !== "phone" || props.device.phoneValidUntil == null || liveTaskNow.value < props.device.phoneValidUntil));
+const taskPausedForStop = computed(() => giftStopPending.value && props.device.currentTask != null
+  && (props.device.currentTask.status === undefined || props.device.currentTask.status === "RUNNING")
+  && props.device.interruptedAt == null && !recovering.value);
 // A remote phone without a task says why in its 当前作业 line, the same reading as the earn stage and device card.
-const app = useApp();
 const phoneCopy = usePhoneComputeCopy();
 const phoneIdle = computed(() => phoneIdleState(props.device, app, monotonicNow.value));
 const phoneIdleLabel = computed(() => phoneIdleText(phoneIdle.value, phoneCopy.value, t.value.earn));
@@ -272,16 +383,33 @@ function ladderView(config: TradeinLadderConfig | undefined, quote: TradeinLadde
   return { rates: config ? rates.map(pct) : ranges, ranges, current, marker, produced, aria };
 }
 function onAction() {
-  if (!props.showAction || actionDisabled.value) return;
+  if (!props.showAction || stopActionDisabled.value) return;
   emit("toggle");
 }
-// 更多: the menu holds trade-in (only when this device has an entry) and deactivation. While a deactivation is pending
-// the deactivate row is disabled with its reason; the button itself is disabled only when nothing else is left in it.
+// 更多: the menu holds trade-in (only when this device has an entry) and deactivation/stop. While a stop or deactivation is
+// pending the stop row is disabled with its reason; the button itself is disabled only when nothing else is left in it.
 const menuOpen = ref(false);
+const hasTradeinMenu = computed(() => !isGiftTrial.value && Boolean(props.tradeinCtaLabel));
+const hasExtraMenu = computed(() => hasTradeinMenu.value || Boolean(slots["menu-extra"]));
+const stopActionDisabled = computed(() => actionDisabled.value || giftStopBusy.value);
 const moreLabel = computed(() => `${t.value.myDevices.inventoryMoreActions} · ${deviceName(t.value, props.device)}`);
-const moreDisabled = computed(() => actionDisabled.value && !props.tradeinCtaLabel);
+const moreDisabled = computed(() => stopActionDisabled.value && !hasExtraMenu.value);
+watch(moreDisabled, (locked) => { if (locked) menuOpen.value = false; });
+const moreDescribedBy = computed(() => {
+  if (!moreDisabled.value) return undefined;
+  if (giftStopPending.value) return giftStopStatusId.value;
+  if (!isGiftTrial.value && props.device.pendingDeactivate && !slots["replacement-status"]) return pendingDeactivateId.value;
+  return undefined;
+});
+const menuStopLabel = computed(() => isGiftTrial.value ? t.value.giftTrial.stop : actionLabel.value);
+const menuStopReason = computed(() => isGiftTrial.value
+  ? (giftStopPending.value ? t.value.giftTrial.stopConfirmingLast : "")
+  : (actionDisabled.value && props.device.pendingDeactivate ? props.pendingChipLabel : ""));
+const menuStopDesc = computed(() => isGiftTrial.value
+  ? (giftStopPending.value ? t.value.giftTrial.stopConfirmingLast : t.value.giftTrial.stopNote)
+  : menuStopReason.value);
 async function chooseMenu(action: "toggle" | "tradein") {
-  if (action === "toggle" && actionDisabled.value) return;
+  if (action === "toggle" && stopActionDisabled.value) return;
   // The sheet closes first and hands focus back to 更多, so the confirm or trade-in sheet that opens next returns it there.
   menuOpen.value = false;
   await nextTick();
@@ -306,7 +434,9 @@ async function chooseMenu(action: "toggle" | "tradein") {
 .device-inventory-row__identity { min-width: 0; }
 /* The card opens no device page (更多 only exists on active cards), so a long name wraps in full instead of being cut (03 §3.6.1). */
 .device-inventory-row__name { display: block; overflow-wrap: break-word; font: var(--ui-type-card-title-weight) var(--ui-type-card-title)/var(--ui-type-card-title-lh) var(--font-v5); }
+.device-inventory-row__meta-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--v5-space-1) var(--v5-space-2); margin-top: var(--v5-space-1); }
 .device-inventory-row__state { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--v5-ink-3); font: 400 var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
+.device-inventory-row__state--inline { margin-top: 0; }
 .device-inventory-row__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--v5-success); flex: none; }
 .device-inventory-row__status { display: block; margin-top: 4px; color: var(--v5-ink-3); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); overflow-wrap: break-word; }
 .device-inventory-row__today-box { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
@@ -320,7 +450,11 @@ async function chooseMenu(action: "toggle" | "tradein") {
 .device-inventory-row__eq > view { width: 2.6px; height: 12px; border-radius: 1px; background: var(--v5-brand); transform-origin: bottom; animation: device-eq .9s ease-in-out infinite; }
 .device-inventory-row__eq > view:nth-child(2) { animation-delay: -.3s; }
 .device-inventory-row__eq > view:nth-child(3) { animation-delay: -.6s; }
+.device-inventory-row__eq--paused > view { background: var(--v5-ink-4); animation: none; }
+.device-inventory-row__eq--paused > view:nth-child(2) { height: 7px; }
+.device-inventory-row__eq--paused > view:nth-child(3) { height: 10px; }
 :is(.nx-loops-paused, .nx-chassis[data-page-visible="false"], .nx-chassis[data-scrolling="true"]) .device-inventory-row__eq > view { animation-play-state: paused; }
+.device-inventory-row--stop-pending .device-inventory-row__fill { transition: none; }
 .device-inventory-row__task-name { flex: 1; min-width: 0; font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
 /* The card opens no device detail, so the task name wraps in full; the label stays on the first line beside it. */
 .device-inventory-row__task-value { overflow-wrap: break-word; }
@@ -333,9 +467,17 @@ async function chooseMenu(action: "toggle" | "tradein") {
 .device-inventory-row__wait { width: 14px; height: 14px; flex: none; box-sizing: border-box; border-radius: 50%; border: 1.5px dashed var(--v5-ink-3); }
 .device-inventory-row__pending { display: flex; align-items: flex-start; gap: 6px; margin-top: 12px; padding: 8px; border-radius: 8px; background: color-mix(in srgb, var(--v5-warning) 12%, transparent); color: var(--v5-warning-ink); font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5); }
 .device-inventory-row__pending svg { flex: none; margin-top: 3px; }
+.device-inventory-row__gift-status { margin-top: var(--v5-space-3); }
 /* The buttons never shrink (03 §3.6.1): when amounts and buttons do not fit on one line, the buttons wrap to the next line, right-aligned. */
 .device-inventory-row__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 12px; min-height: 44px; }
+.device-inventory-row__foot--gift { flex-wrap: nowrap; gap: var(--v5-space-2); }
 .device-inventory-row__money { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.device-inventory-row__money--gift { flex: 1; }
+.device-inventory-row__gift-term { display: block; min-width: 0; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); overflow-wrap: break-word; }
+.device-inventory-row__gift-time { white-space: nowrap; }
+.device-inventory-row__gift-uvt { display: block; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.device-inventory-row__gift-num { font-weight: var(--ui-type-inline-figure-weight); color: var(--v5-ink); font-variant-numeric: tabular-nums; }
+.device-inventory-row__gift-uvt-val { color: var(--v5-nex-ink); }
 /* Field names and amounts share the list-subtitle role (10 §10.1); amounts are General Sans figures in the main ink (01 §1.1.1, §1.2). */
 .device-inventory-row__total { color: var(--v5-ink-3); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); white-space: nowrap; }
 .device-inventory-row__earned { margin-left: 4px; color: var(--v5-ink); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); font-variant-numeric: tabular-nums; }
@@ -393,6 +535,9 @@ async function chooseMenu(action: "toggle" | "tradein") {
 .device-inventory-row__more :deep(.nx-button__surface) { flex: none; width: 44px; padding: 0; }
 .device-inventory-row__actions .device-inventory-row__more:not(.nx-button--disabled):active { opacity: .6; transform: none; }
 .device-inventory-row__menu-host { display: contents; }
+.device-inventory-row__menu-sub { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: calc(var(--v5-space-1) + var(--v5-space-1) / 2); row-gap: calc(var(--v5-space-1) / 2); min-width: 0; }
+.device-inventory-row__menu-code { max-width: 100%; color: var(--v5-ink-2); font: 400 var(--ui-type-inline-figure)/var(--ui-type-list-subtitle-lh) var(--font-metric); letter-spacing: 0; }
+.device-inventory-row__menu-sep, .device-inventory-row__menu-source { color: var(--v5-ink-3); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
 .device-inventory-row__menu { overflow: hidden; border-radius: var(--v5-radius-m); background: var(--v5-surface-2); }
 .device-inventory-row__menu-row { display: flex; align-items: center; gap: 12px; min-height: 56px; box-sizing: border-box; padding: 12px 16px; border-bottom: 1px solid var(--v5-border); }
 .device-inventory-row__menu-row:last-child { border-bottom: 0; }
