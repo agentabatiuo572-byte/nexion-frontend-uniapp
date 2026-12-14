@@ -555,6 +555,7 @@ export const useApp = defineStore("app", () => {
     scheduleGiftTrialReads();
     remoteTaskForegroundEpoch += 1;
     if (foreground) {
+      checkMissingTrialExpiries();
       remoteTaskSyncAfter = 0;
       void syncRemoteTaskAssignments(true);
       if (remoteAssignmentDenied.value) void refreshVisibleTaskAssignments(true);
@@ -688,7 +689,7 @@ export const useApp = defineStore("app", () => {
     // An owner read can establish occupancy without any fleet, task or runtime facts.
     const occupied = new Set(devices.value.filter(isActiveSlotDevice).map(device => device.id));
     for (const id of giftTrialStops.keys()) occupied.add(id);
-    for (const id of ownerSlotHolds) occupied.add(id);
+    for (const id of ownerSlotHolds.keys()) occupied.add(id);
     return occupied.size;
   });
   /**
@@ -790,7 +791,11 @@ export const useApp = defineStore("app", () => {
   // Same lifetime as this account's fleet, independent of the three menu/dialog instances.
   const giftTrialStops = shallowReactive(new Map<string, GiftTrialStop>());
   // Keep ACTIVE owner results until the fleet includes the instance, even across a lost stop receipt.
-  const ownerSlotHolds = shallowReactive(new Set<string>());
+  const ownerSlotHolds = shallowReactive(new Map<string, {
+    endsAt?: number;
+    confirmedWhileMissing: boolean;
+    checkingExpiry: boolean;
+  }>());
   const giftTrialDetails = shallowReactive(new Map<string, OwnedGiftTrial | GiftTrialStopReceipt>());
   const giftTrialReads = new Map<string, Promise<OwnedGiftTrial | null>>();
   const fleetClock = shallowRef<{ serverNow: number; receivedAt: number }>();
@@ -838,13 +843,38 @@ export const useApp = defineStore("app", () => {
     if ("deviceId" in target && target.state !== "ACTIVE") return false;
     const row = devices.value.find(device => device.id === id);
     if (row && (!isGiftTrialDevice(row) || row.kind === "unknown" || row.kind === "phone")) return false;
-    const latest = row ?? ("deviceId" in target ? detail : undefined);
+    // Either dialog source can use an owner read made after the row went missing.
+    const latest = row ?? (ownerSlotHolds.get(id)?.confirmedWhileMissing ? detail : undefined);
     return !!latest && latest.rowVersion === target.rowVersion && latest.instanceNo === target.instanceNo
       && latest.availableActions?.includes("STOP_NOW") === true;
   }
 
+  function checkMissingTrialExpiries() {
+    const clock = fleetClock.value;
+    if (!remoteTaskForeground || !taskReadPages.size || !clock || !ownerSlotHolds.size) return;
+    const now = projectServerNow(clock.serverNow, clock.receivedAt, readMonotonicNowMs());
+    const reads = [];
+    for (const [id, hold] of ownerSlotHolds) {
+      if (hold.checkingExpiry || hold.endsAt == null || now < hold.endsAt
+        || giftTrialStops.has(id) || devices.value.some(device => device.id === id)) continue;
+      // A deadline only triggers a read. Keep the slot and retry until an owner result settles it.
+      hold.checkingExpiry = true;
+      reads.push(readGiftTrial(id));
+    }
+    if (reads.length) void Promise.allSettled(reads).then(() => scheduleGiftTrialReads());
+  }
+
+  function giftTrialRecoveryIds() {
+    const ids = new Set<string>();
+    for (const [id, stop] of giftTrialStops) if (stop.status === "pending") ids.add(id);
+    for (const [id, hold] of ownerSlotHolds) {
+      if (hold.checkingExpiry && !giftTrialStops.has(id)) ids.add(id);
+    }
+    return [...ids];
+  }
+
   function scheduleGiftTrialReads(attempt = 0) {
-    if (!remoteTaskForeground || !taskReadPages.size || ![...giftTrialStops.values()].some(stop => stop.status === "pending")) {
+    if (!remoteTaskForeground || !taskReadPages.size || !giftTrialRecoveryIds().length) {
       clearTimeout(giftTrialTimer);
       giftTrialTimer = undefined;
       return;
@@ -852,9 +882,8 @@ export const useApp = defineStore("app", () => {
     if (giftTrialTimer !== undefined) return;
     giftTrialTimer = setTimeout(async () => {
       giftTrialTimer = undefined;
-      const reads = [...giftTrialStops].filter(([, stop]) => stop.status === "pending")
-        .map(([id]) => readGiftTrial(id));
-      // A missing row (including 404) or a failed read cannot settle a stop.
+      const reads = giftTrialRecoveryIds().map(id => readGiftTrial(id));
+      // A missing row (including 404) or a failed read cannot settle a stop or an expiry.
       await Promise.allSettled(reads);
       scheduleGiftTrialReads(attempt + 1);
     }, READ_RECOVERY_DELAYS_MS[Math.min(attempt, READ_RECOVERY_DELAYS_MS.length - 1)]);
@@ -878,8 +907,8 @@ export const useApp = defineStore("app", () => {
   function resolveGiftTrial(id: string, result: OwnedGiftTrial | GiftTrialStopReceipt) {
     const stop = giftTrialStops.get(id);
     const row = devices.value.find(device => device.id === id && isGiftTrialDevice(device));
-    const previous = giftTrialDetail(id);
-    const alreadyEnded = previous?.state === "ENDED";
+    const alreadyEnded = giftTrialDetail(id)?.state === "ENDED";
+    const held = ownerSlotHolds.get(id);
     if (alreadyEnded && result.state !== "ENDED") return;
     giftTrialDetails.set(id, result);
     if (result.state === "ENDED") {
@@ -887,7 +916,11 @@ export const useApp = defineStore("app", () => {
       // The fleet may already have released this slot while we retained a pending row.
       if (row) devices.value = devices.value.filter(device => device.id !== id);
     } else {
-      ownerSlotHolds.add(id);
+      ownerSlotHolds.set(id, {
+        endsAt: result.endsAt ?? row?.trialEndsAt ?? held?.endsAt,
+        confirmedWhileMissing: !row,
+        checkingExpiry: false,
+      });
       if (row) {
         row.instanceNo = result.instanceNo;
         row.rowVersion = result.rowVersion;
@@ -902,7 +935,7 @@ export const useApp = defineStore("app", () => {
       if (result.state === "ACTIVE") stop.notify("not-applied");
       else if (result.reason === "USER_STOPPED" && !showingGiftTrialDetail(id)) stop.notify("ended");
     }
-    if (stop || (result.state === "ENDED" && !alreadyEnded && (row || previous?.state === "ACTIVE"))) {
+    if (stop || (result.state === "ENDED" && !alreadyEnded && (row || held))) {
       invalidateRemoteTaskAssignments();
       void refreshRemoteFleet(remoteAccountEpoch.snapshot(), { force: true });
     }
@@ -916,10 +949,7 @@ export const useApp = defineStore("app", () => {
     const read = deviceE3Api.giftTrial(id).then(result => {
       if (giftTrialReads.get(id) !== read) throw new Error("GIFT_TRIAL_READ_SUPERSEDED");
       if (result && !submitting && stop === giftTrialStops.get(id)) resolveGiftTrial(id, result);
-      if (!result && !stop) {
-        giftTrialDetails.delete(id);
-        ownerSlotHolds.delete(id);
-      }
+      if (!result && !stop) giftTrialDetails.delete(id);
       return result;
     }).finally(() => {
       if (giftTrialReads.get(id) === read) giftTrialReads.delete(id);
@@ -1201,6 +1231,7 @@ export const useApp = defineStore("app", () => {
       stopInventoryTaskRead();
     }
     scheduleGiftTrialReads();
+    if (visible) checkMissingTrialExpiries();
   }
 
   function stopInventoryTaskRead(): void {
@@ -1677,6 +1708,7 @@ export const useApp = defineStore("app", () => {
         remoteWalletReceiptHasSnapshot.value = false;
         remoteFleetStatus.value = "ready";
         remoteWalletAccess.value = paymentAccessReady;
+        checkMissingTrialExpiries();
         saveTabSnapshot(snapshotWrite, "wallet", { usdt: fleet.walletUsdt, nex: fleet.walletNex, today: { usdt: fleet.realizedTodayUsdt, nex: fleet.realizedTodayNex } }, new Date(fleet.serverNow).toISOString());
         return true;
       } catch (cause) {
