@@ -220,16 +220,7 @@ export function selectGiftPluralTemplate(
 ): string {
   const fallback = dict[baseKey] ?? "";
   if (n == null || !Number.isFinite(n)) return fallback;
-  let category: string | null = null;
-  try {
-    if (typeof Intl !== "undefined" && typeof Intl.PluralRules === "function") {
-      category = new Intl.PluralRules(locale).select(n);
-    }
-  } catch {
-    category = null;
-  }
-  if (!category && n === 1) category = "one";
-  const suffix = category ? PLURAL_SUFFIX[category] : undefined;
+  const suffix = PLURAL_SUFFIX[new Intl.PluralRules(locale).select(n)];
   if (suffix) {
     const candidate = dict[`${baseKey}${suffix}`];
     if (typeof candidate === "string" && candidate.length > 0) return candidate;

@@ -2437,7 +2437,7 @@ export const kk: Messages = {
     creditedUnderReview: "Есепке түсті, қаралуда",
     spinsAdded: "Айналдыруларға қосылды",
     spinsLater: "«Сәттілік дөңгелегі» ашылғанда қолдануға болады",
-    spinsOne: "1\u00A0айналдыру",
+    spinsOne: "{n}\u00A0айналдыру",
     spins: "{n}\u00A0айналдыру",
     dailyUvt: "Күніне {n}\u00A0UVT",
     trialDays: "{n}\u00A0күндік сынақ",

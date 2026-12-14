@@ -2437,7 +2437,7 @@ export const fil: Messages = {
     creditedUnderReview: "Pumasok na, sinusuri",
     spinsAdded: "Naidagdag sa iyong mga spin",
     spinsLater: "Magagamit kapag may event ng spin",
-    spinsOne: "1\u00A0spin",
+    spinsOne: "{n}\u00A0spin",
     spins: "{n}\u00A0spin",
     dailyUvt: "{n}\u00A0UVT kada araw",
     trialDays: "{n}\u00A0araw na trial",
