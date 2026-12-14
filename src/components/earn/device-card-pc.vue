@@ -119,7 +119,11 @@
             <view v-if="statusOnline" class="earn-stage__status earn-stage__status--inline"><view class="earn-stage__dot nx-online-dot" aria-hidden="true" /><text class="earn-stage__online-text">{{ t.earn.online }}</text></view>
             <NxSourceTag :label="t.giftTrial.sourceLabel" />
           </view>
-          <text class="earn-stage__exp">{{ giftExpiresLine }}</text>
+          <view class="earn-stage__exp">
+            <text v-if="giftEndsText" class="earn-stage__exp-seg">{{ giftEndsText }}</text>
+            <text v-if="giftRemainingText" class="earn-stage__exp-seg">{{ giftEndsText ? `· ${giftRemainingText}` : giftRemainingText }}</text>
+            <text v-if="!giftEndsText && !giftRemainingText" class="earn-stage__exp-seg">—</text>
+          </view>
         </template>
         <view v-else class="earn-stage__status"><view class="earn-stage__dot" :class="{ 'nx-online-dot': statusOnline }" /><text>{{ statusLabel || t.home.deviceOffline }}</text></view>
       </view>
@@ -449,7 +453,7 @@ import NxSourceTag from "@/components/ui/nx-source-tag.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import DeviceDeactivateSheet from "@/components/me/device-deactivate-sheet.vue";
-import { computed, ref, watch, onUnmounted, type CSSProperties } from "vue";
+import { computed, nextTick, ref, watch, onUnmounted, type CSSProperties } from "vue";
 import { isGiftTrialDevice } from "@/lib/device-slot-policy";
 import {
   formatGiftTrialDateTime,
@@ -517,14 +521,14 @@ const giftStopState = computed(() => (isGiftTrial.value ? app.giftTrialStopState
 const giftStopPending = computed(() => isGiftTrial.value && (props.device.giftTrialStopPending === true || giftStopState.value === "pending"));
 const giftStopSubmitting = computed(() => isGiftTrial.value && giftStopState.value === "submitting");
 const giftStageTodayUvt = computed(() => formatGiftTrialTodayUvt(props.device.todayEarningsNEX));
-const giftExpiresLine = computed(() => {
+const giftEndsText = computed(() => {
+  if (!isGiftTrial.value || props.device.trialEndsAt == null) return "";
+  return fmt(t.value.giftTrial.endsAt, { time: formatGiftTrialDateTime(props.device.trialEndsAt, dateLocale(), now.value) });
+});
+const giftRemainingText = computed(() => {
   if (!isGiftTrial.value) return "";
-  const ends = props.device.trialEndsAt != null
-    ? fmt(t.value.giftTrial.endsAt, { time: formatGiftTrialDateTime(props.device.trialEndsAt, dateLocale(), now.value) })
-    : "";
   const remaining = app.giftTrialRemaining(props.device, monotonicNow.value);
-  const remText = remaining ? formatGiftTrialRemaining(remaining, t.value.giftTrial) : "";
-  return [ends, remText].filter(Boolean).join(" · ") || "—";
+  return remaining ? formatGiftTrialRemaining(remaining, t.value.giftTrial) : "";
 });
 
 // 1s re-render so progress + countdown tick.
@@ -934,9 +938,13 @@ function goStatsMenu() {
   if (props.detailPage) emit('statistics');
   else navTo(`/pages/earn/device-detail?id=${encodeURIComponent(props.device.id)}&section=statistics`);
 }
-function goGiftStopMenu() {
+async function goGiftStopMenu() {
   if (giftStopRowDisabled.value) return;
+  // The menu closes first and hands focus back to ⋯, so the stop dialog that opens next returns focus there (03 §3.5).
   closeMenu();
+  await nextTick();
+  await nextTick();
+  if (giftStopRowDisabled.value) return;
   void deactivation.handleDeactivate(props.device);
 }
 function onConfirmGiftTrialStop() {
@@ -1097,7 +1105,8 @@ import JobGauge from "@/components/earn/job-gauge.vue";
 .earn-stage__status { display: flex; align-items: center; gap: 6px; margin-top: 2px; font: 400 13px/18px var(--font-v5); color: var(--v5-ink-3); }
 .earn-stage__status--inline { margin-top: 0; white-space: nowrap; }
 .earn-stage__online-text { white-space: nowrap; }
-.earn-stage__exp { display: block; margin-top: calc(var(--v5-space-1) + var(--v5-space-1) / 2); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); font-variant-numeric: tabular-nums; overflow-wrap: break-word; }
+.earn-stage__exp { display: flex; flex-wrap: wrap; column-gap: 6px; margin-top: calc(var(--v5-space-1) + var(--v5-space-1) / 2); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); font-variant-numeric: tabular-nums; }
+.earn-stage__exp-seg { white-space: nowrap; }
 .earn-stage__pending { margin: var(--v5-space-3) 18px 0; }
 .earn-stage__dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--v5-ink-4); }
 .earn-stage__dot.nx-online-dot { background: var(--v5-success); }

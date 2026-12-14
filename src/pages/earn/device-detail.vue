@@ -41,9 +41,14 @@
         />
       </view>
 
-      <!-- First load: two-card structural static skeleton (trial-device.html `detail-loading`) -->
-      <view v-else-if="waitingForFleet" class="nx-device-detail__wrap nx-device-detail__loading">
+      <!-- First load: gift-code trial skeleton when cached fleet identifies a gift trial; otherwise ordinary skeleton -->
+      <view v-else-if="waitingForFleet && isCachedGiftTrial" class="nx-device-detail__wrap nx-device-detail__loading">
         <GiftTrialDetailLoading />
+      </view>
+      <view v-else-if="waitingForFleet" class="nx-device-detail__loading nx-device-detail__loading--ordinary mx-4" role="status" aria-live="polite">
+        <view class="nx-device-detail__loading-bar" />
+        <view class="nx-device-detail__loading-bar" />
+        <text class="nx-device-detail__loading-text">{{ t.earn.deviceLoading }}</text>
       </view>
 
       <!-- Read failed: single auto-retry line + text reload button (trial-device.html `read-failed`) -->
@@ -241,6 +246,34 @@ const activeOwnedGiftTrial = computed<OwnedGiftTrial | null>(() => {
 });
 const isActiveGiftTrial = computed(() => !isEndedGiftTrial.value && (fleetGiftDevice.value !== null || activeOwnedGiftTrial.value !== null));
 const isOrdinaryDevice = computed(() => !isEndedGiftTrial.value && device.value !== null && !isGiftTrialDevice(device.value));
+const isCachedGiftTrial = computed(() => {
+  if (!hasDeviceId.value) return false;
+  if (ownedGiftTrial.value !== null || app.giftTrialStopState(id.value) !== "idle") return true;
+  const cached = app.devices.find((item) => item.id === id.value);
+  return Boolean(cached && isGiftTrialDevice(cached));
+});
+
+// When an active gift-code trial transitions to ended (e.g. stop confirmed and "⋯" is gone),
+// land focus on the ended card heading after the closing dialog's restore tick (03 §3.5).
+watch(
+  [isEndedGiftTrial, isActiveGiftTrial],
+  async ([ended], [prevEnded, prevActive]) => {
+    if (!ended || prevEnded || !prevActive || typeof document === "undefined") return;
+    await nextTick();
+    await nextTick();
+    const title = document.querySelector<HTMLElement>(".gift-ended__title");
+    if (!title) return;
+    if (!title.hasAttribute("tabindex")) {
+      title.setAttribute("tabindex", "-1");
+      title.style.outline = "none";
+      title.addEventListener("blur", () => {
+        title.removeAttribute("tabindex");
+        title.style.removeProperty("outline");
+      }, { once: true });
+    }
+    title.focus({ preventScroll: true });
+  },
+);
 
 // Retain only this exact device's own product identity for the brief window when a bare stop receipt
 // arrives before the follow-up owner read populates productName/productNo (never borrow another device's fields,
@@ -361,6 +394,24 @@ async function retryFleet() {
 }
 .nx-device-detail__wrap {
   padding: var(--v5-space-1) var(--v5-space-4) 0;
+}
+.nx-device-detail__loading--ordinary {
+  margin-top: var(--v5-space-3);
+  padding: var(--v5-space-6);
+  border-radius: var(--v5-radius-m);
+  background: var(--v5-surface);
+}
+.nx-device-detail__loading-bar {
+  height: 14px;
+  margin-bottom: 10px;
+  border-radius: 7px;
+  background: var(--v5-surface-2);
+}
+.nx-device-detail__loading-text {
+  display: block;
+  margin-top: var(--v5-space-4);
+  font-size: var(--ui-type-list-subtitle);
+  color: var(--v5-ink-3);
 }
 .nx-device-detail__back {
   width: 100%;
