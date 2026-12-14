@@ -13,11 +13,13 @@ import { getDeviceId } from "@/lib/device-id";
 import { useComputeV2Copy } from "@/i18n/compute-v2";
 import { isSettledRejection } from "@/api/errors";
 import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope";
+import type { RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { acquireDeviceCommandKey, finishDeviceCommand } from "@/lib/device-command-key";
 
 export interface GiftTrialStopCopy {
   ended: string;
   rejected: string;
+  changed: string;
   notApplied: string;
   stillActive: string;
 }
@@ -33,29 +35,31 @@ export function useDeviceDeactivation() {
   const app = useApp();
   const deferredCommandInFlight = ref<Set<string>>(new Set());
   const sheetDevice = ref<Device | null>(null);
-  const giftTrialTarget = shallowRef<Device | OwnedGiftTrial | null>(null);
+  const giftTrialConfirmation = shallowRef<{ target: Device | OwnedGiftTrial; account: RemoteAccountRequest } | null>(null);
+  const giftTrialTarget = computed(() => giftTrialConfirmation.value?.target ?? null);
   const giftTrialSubmitting = computed(() => {
     const target = giftTrialTarget.value;
     return !!target && app.giftTrialStopState("deviceId" in target ? target.deviceId : target.id) === "submitting";
   });
-  watch(() => app.accountBindingEpoch, () => { giftTrialTarget.value = null; }, { flush: "sync" });
+  watch(() => app.accountBindingEpoch, () => { giftTrialConfirmation.value = null; }, { flush: "sync" });
 
   function cancelGiftTrialStop() {
-    if (!giftTrialSubmitting.value) giftTrialTarget.value = null;
+    if (!giftTrialSubmitting.value) giftTrialConfirmation.value = null;
   }
 
   /** Only a confirmation from the gift trial dialog can dispatch this command. */
   async function confirmGiftTrialStop(copy: GiftTrialStopCopy) {
-    const target = giftTrialTarget.value;
-    if (!target || giftTrialSubmitting.value) return;
+    const confirmation = giftTrialConfirmation.value;
+    if (!confirmation || giftTrialSubmitting.value) return;
     try {
-      await app.stopGiftTrial(target, result => {
+      await app.stopGiftTrial(confirmation.target, confirmation.account, result => {
         if (result === "not-applied") toast.warn(copy.notApplied, copy.stillActive);
+        else if (result === "changed") toast.warn(copy.changed);
         else if (result === "rejected") toast.warn(copy.rejected);
         else toast.success(copy.ended);
       });
     } finally {
-      if (giftTrialTarget.value === target) giftTrialTarget.value = null;
+      if (giftTrialConfirmation.value === confirmation) giftTrialConfirmation.value = null;
     }
   }
 
@@ -75,7 +79,10 @@ export function useDeviceDeactivation() {
 
   async function handleDeactivate(d: Device | OwnedGiftTrial) {
     if ("deviceId" in d || isGiftTrialDevice(d)) {
-      if (!giftTrialSubmitting.value && app.canStopGiftTrial(d)) giftTrialTarget.value = d;
+      if (!giftTrialSubmitting.value && app.canStopGiftTrial(d)) {
+        // Owner reads can update the fleet row in place while confirmation is open.
+        giftTrialConfirmation.value = { target: { ...d }, account: app.captureRemoteAccountRequest() };
+      }
       return;
     }
     if (!canControlDevice(d)) return;

@@ -3,7 +3,7 @@ import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { runForegroundStoreRead, runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
-import { computed, ref, shallowReactive, shallowRef, toRaw, watch } from "vue";
+import { computed, ref, shallowReactive, shallowRef, watch } from "vue";
 import type { Device, CurrentTask, CompletedTask, UserState, EarningsState, GlobalStats, Withdrawal, EarningBucketRoute } from "./types";
 import type { DeviceKind } from "./types";
 import { TASK_CATEGORY_LABEL } from "./types";
@@ -389,7 +389,7 @@ function freezeComputeShareDevice(d: Device): Device {
 type GiftTrialStop = {
   status: "submitting" | "pending";
   version: number;
-  notify: (result: "ended" | "not-applied" | "rejected") => void;
+  notify: (result: "ended" | "not-applied" | "rejected" | "changed") => void;
 };
 
 export const useApp = defineStore("app", () => {
@@ -416,7 +416,7 @@ export const useApp = defineStore("app", () => {
   const remoteSlotsUsed = computed(() => {
     const usage = remoteSlotUsage.value;
     if (!usage) return null;
-    if (!giftTrialStops.size) return usage.slotsUsed;
+    if (!giftTrialStops.size && !ownerSlotHolds.size) return usage.slotsUsed;
     return Math.max(usage.slotsUsed, activeSlotCount.value + (usage.reservedSlotCount ?? 0) + (usage.trialSlotCount ?? 0));
   });
   const earnings = ref<EarningsState>(remoteApiEnabled
@@ -685,9 +685,11 @@ export const useApp = defineStore("app", () => {
   // share flag is off, UI hides those devices, but they still reserve backend
   // capacity; otherwise closing/reopening the flag can push the account past 6.
   const activeSlotCount = computed(() => {
-    // An owner-only stop also holds a slot without inventing a Device for it.
-    const missing = [...giftTrialStops.keys()].filter(id => !devices.value.some(device => device.id === id));
-    return devices.value.filter(isActiveSlotDevice).length + missing.length;
+    // An owner read can establish occupancy without any fleet, task or runtime facts.
+    const occupied = new Set(devices.value.filter(isActiveSlotDevice).map(device => device.id));
+    for (const id of giftTrialStops.keys()) occupied.add(id);
+    for (const id of ownerSlotHolds) occupied.add(id);
+    return occupied.size;
   });
   /**
    * FEAT-HOME02 ③ 首页「你的排名」的入参:本账号全部在产设备的**有效算力之和**(TOPS)。
@@ -787,6 +789,8 @@ export const useApp = defineStore("app", () => {
 
   // Same lifetime as this account's fleet, independent of the three menu/dialog instances.
   const giftTrialStops = shallowReactive(new Map<string, GiftTrialStop>());
+  // Keep ACTIVE owner results until the fleet includes the instance, even across a lost stop receipt.
+  const ownerSlotHolds = shallowReactive(new Set<string>());
   const giftTrialDetails = shallowReactive(new Map<string, OwnedGiftTrial | GiftTrialStopReceipt>());
   const giftTrialReads = new Map<string, Promise<OwnedGiftTrial | null>>();
   const fleetClock = shallowRef<{ serverNow: number; receivedAt: number }>();
@@ -796,6 +800,7 @@ export const useApp = defineStore("app", () => {
     clearTimeout(giftTrialTimer);
     giftTrialTimer = undefined;
     giftTrialStops.clear();
+    ownerSlotHolds.clear();
     giftTrialDetails.clear();
     giftTrialReads.clear();
     fleetClock.value = undefined;
@@ -827,13 +832,15 @@ export const useApp = defineStore("app", () => {
       || deviceControlPreflightDenied.value || !target.availableActions?.includes("STOP_NOW")
       || !target.instanceNo || !Number.isSafeInteger(target.rowVersion) || Number(target.rowVersion) < 0) return false;
     const id = "deviceId" in target ? target.deviceId : target.id;
+    const detail = giftTrialDetail(id);
     if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)) || giftTrialStops.has(id)
-      || giftTrialDetail(id)?.state === "ENDED") return false;
-    if ("deviceId" in target) return target.state === "ACTIVE" && giftTrialDetail(id) === toRaw(target);
+      || detail?.state === "ENDED") return false;
+    if ("deviceId" in target && target.state !== "ACTIVE") return false;
     const row = devices.value.find(device => device.id === id);
-    return !!row && isGiftTrialDevice(row) && row.kind !== "unknown" && row.kind !== "phone"
-      && row.rowVersion === target.rowVersion && row.instanceNo === target.instanceNo
-      && row.availableActions?.includes("STOP_NOW") === true;
+    if (row && (!isGiftTrialDevice(row) || row.kind === "unknown" || row.kind === "phone")) return false;
+    const latest = row ?? ("deviceId" in target ? detail : undefined);
+    return !!latest && latest.rowVersion === target.rowVersion && latest.instanceNo === target.instanceNo
+      && latest.availableActions?.includes("STOP_NOW") === true;
   }
 
   function scheduleGiftTrialReads(attempt = 0) {
@@ -853,28 +860,49 @@ export const useApp = defineStore("app", () => {
     }, READ_RECOVERY_DELAYS_MS[Math.min(attempt, READ_RECOVERY_DELAYS_MS.length - 1)]);
   }
 
+  function showingGiftTrialDetail(id: string): boolean {
+    if (!taskReadPages.has("device-detail")) return false;
+    const pages = getCurrentPages();
+    const top = pages[pages.length - 1] as {
+      route?: string; options?: { id?: string }; $page?: { options?: { id?: string } };
+    } | undefined;
+    if (top?.route !== "pages/earn/device-detail") return false;
+    const currentId = top.options?.id ?? top.$page?.options?.id;
+    // #ifdef H5
+    if (!currentId && window.location.hash.startsWith("#/pages/earn/device-detail?"))
+      return new URLSearchParams(window.location.hash.split("?")[1]).get("id") === id;
+    // #endif
+    return currentId === id;
+  }
+
   function resolveGiftTrial(id: string, result: OwnedGiftTrial | GiftTrialStopReceipt) {
     const stop = giftTrialStops.get(id);
     const row = devices.value.find(device => device.id === id && isGiftTrialDevice(device));
-    const alreadyEnded = giftTrialDetail(id)?.state === "ENDED";
+    const previous = giftTrialDetail(id);
+    const alreadyEnded = previous?.state === "ENDED";
     if (alreadyEnded && result.state !== "ENDED") return;
     giftTrialDetails.set(id, result);
-    if (result.state === "ENDED" && row) {
-      devices.value = devices.value.filter(device => device.id !== id);
-      if (remoteSlotUsage.value) remoteSlotUsage.value.slotsUsed = Math.max(0, remoteSlotUsage.value.slotsUsed - 1);
-    } else if (result.state === "ACTIVE" && row) {
-      row.rowVersion = result.rowVersion;
-      row.availableActions = result.availableActions;
-      row.giftTrialStopPending = false;
-      if (row.currentTask) delete row.currentTask.giftTrialProgressPausedAt;
+    if (result.state === "ENDED") {
+      ownerSlotHolds.delete(id);
+      // The fleet may already have released this slot while we retained a pending row.
+      if (row) devices.value = devices.value.filter(device => device.id !== id);
+    } else {
+      ownerSlotHolds.add(id);
+      if (row) {
+        row.instanceNo = result.instanceNo;
+        row.rowVersion = result.rowVersion;
+        row.availableActions = result.availableActions;
+        row.giftTrialStopPending = false;
+        if (row.currentTask) delete row.currentTask.giftTrialProgressPausedAt;
+      }
     }
     if (stop) {
       giftTrialStops.delete(id);
       finishDeviceCommand(accountKey.value, "deactivate", id, stop.version);
       if (result.state === "ACTIVE") stop.notify("not-applied");
-      else if (result.reason === "USER_STOPPED" && !taskReadPages.has("device-detail")) stop.notify("ended");
+      else if (result.reason === "USER_STOPPED" && !showingGiftTrialDetail(id)) stop.notify("ended");
     }
-    if (stop || (result.state === "ENDED" && !alreadyEnded && row)) {
+    if (stop || (result.state === "ENDED" && !alreadyEnded && (row || previous?.state === "ACTIVE"))) {
       invalidateRemoteTaskAssignments();
       void refreshRemoteFleet(remoteAccountEpoch.snapshot(), { force: true });
     }
@@ -888,7 +916,10 @@ export const useApp = defineStore("app", () => {
     const read = deviceE3Api.giftTrial(id).then(result => {
       if (giftTrialReads.get(id) !== read) throw new Error("GIFT_TRIAL_READ_SUPERSEDED");
       if (result && !submitting && stop === giftTrialStops.get(id)) resolveGiftTrial(id, result);
-      if (!result && !stop) giftTrialDetails.delete(id);
+      if (!result && !stop) {
+        giftTrialDetails.delete(id);
+        ownerSlotHolds.delete(id);
+      }
       return result;
     }).finally(() => {
       if (giftTrialReads.get(id) === read) giftTrialReads.delete(id);
@@ -897,9 +928,10 @@ export const useApp = defineStore("app", () => {
     return read;
   }
 
-  async function stopGiftTrial(target: Device | OwnedGiftTrial, notify: GiftTrialStop["notify"]) {
-    if (!canStopGiftTrial(target)) return;
+  async function stopGiftTrial(target: Device | OwnedGiftTrial, request: RemoteAccountRequest, notify: GiftTrialStop["notify"]) {
     const id = "deviceId" in target ? target.deviceId : target.id;
+    if (giftTrialStopState(id) === "submitting") return;
+    if (!remoteAccountEpoch.isCurrent(request) || !canStopGiftTrial(target)) return notify("changed");
     const version = Number(target.rowVersion);
     const stop: GiftTrialStop = { status: "submitting", version, notify };
     giftTrialStops.set(id, stop);
@@ -1610,7 +1642,7 @@ export const useApp = defineStore("app", () => {
         const canonicalDevices = fleet.devices
           .filter(device => giftTrialDetail(String(device.id))?.state !== "ENDED")
           .map(device => canonicalDevice(device, fleet.serverNow, capacitySnapshotReceivedAt));
-        const endedRows = fleet.devices.length - canonicalDevices.length;
+        for (const device of canonicalDevices) ownerSlotHolds.delete(device.id);
         // A fleet refresh cannot settle a stop. Keep the last instance and its frozen task
         // even if the list already omits it or reports it inactive.
         for (const [id, stop] of giftTrialStops) {
@@ -1637,7 +1669,7 @@ export const useApp = defineStore("app", () => {
           earningBuckets: createEarningBuckets(fleet.walletUsdt, fleet.userJoinedAt),
         };
         remoteSlotUsage.value = fleet.slotsUsed === undefined ? null : {
-          slotsUsed: Math.max(0, fleet.slotsUsed - endedRows),
+          slotsUsed: fleet.slotsUsed,
           reservedSlotCount: fleet.reservedSlotCount, trialSlotCount: fleet.trialSlotCount,
         };
         remoteFleetHasSnapshot.value = true;
