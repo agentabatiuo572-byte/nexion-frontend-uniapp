@@ -365,7 +365,7 @@ function trialFields(row: Record<string, unknown>): GiftTrialFields {
   if (dailyUvt != null && (typeof dailyUvt !== "string" || !/^\d+(?:\.\d{1,6})?$/.test(dailyUvt))) return invalid();
   if (availableActions != null && !Array.isArray(availableActions)) return invalid();
   return {
-    productNo: parseProductNo(row.productNo),
+    productNo: parseProductNo(row.productNo ?? row.productCode),
     dailyUvt: dailyUvt ?? undefined,
     availableActions: availableActions?.filter((action): action is "STOP_NOW" => action === "STOP_NOW"),
     sameProductPurchasable: row.sameProductPurchasable == null ? undefined : boolean(row.sameProductPurchasable),
