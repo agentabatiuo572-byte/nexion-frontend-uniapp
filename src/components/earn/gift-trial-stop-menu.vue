@@ -60,7 +60,7 @@ function onSelectStop() {
 <style scoped>
 .gift-stop-menu__sub {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: baseline;
   column-gap: calc(var(--v5-space-1) + var(--v5-space-1) / 2);
   row-gap: calc(var(--v5-space-1) / 2);
@@ -75,9 +75,13 @@ function onSelectStop() {
   letter-spacing: 0;
 }
 .gift-stop-menu__sep {
+  flex: none;
+  white-space: nowrap;
   color: var(--v5-ink-3);
 }
 .gift-stop-menu__source {
+  flex: none;
+  white-space: nowrap;
   min-width: 0;
   overflow-wrap: break-word;
 }
