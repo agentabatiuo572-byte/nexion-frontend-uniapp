@@ -66,7 +66,6 @@ export function isMoneyFlowRoute(route: string): boolean {
 }
 
 // 旧设备级单键 "nexgrid-milestones-v1" 废弃(存量无账号归属,mock 可重建);里程碑 fired 态按账号分行。
-// 🔴 spec6-entry-surface-runtime.mjs 的反泄漏护栏键同步改为 nexgrid-milestones-accounts-v1。
 const ACCOUNTS_KEY = "nexgrid-milestones-accounts-v1"; // { [accountKey]: { firedIds: string[] } }
 
 function hydrate(accountKey: string): string[] {
@@ -98,7 +97,6 @@ export function nextUnfired(
  * 连播间隙(主人 2026-08-06 拍板包 G P2#1 选项 a):一条看完到下一条弹出之间留 2.5s
  * 空窗,让首页内容(尤其「未上榜→激活设备」引导,给零设备用户的购买入口)有露出时机。
  * 只在 dismiss(看完/点掉)后生效;钱链路 park 是中断不是看完,不设冷却。
- * 导出供 selfcheck-milestone-queue.mjs 引用同一值(间隙已是机器不变量)。
  */
 export const CELEBRATION_GAP_MS = 2_500;
 

@@ -232,10 +232,8 @@ useDialogA11y(computed(() => m.active !== null), ".ms-overlay", () => m.dismiss(
 
    🔴 8900 是这句话没被兑现的那些年:契约原文一直写着「必须在业务 UI 之下」,
    数值却压在全部业务半屏(790/800)之上 —— 实测表现为庆祝浮层叠在代金券领取弹层
-   正上方,并用自带的 backdrop blur 把它糊掉数十秒。两道门当时都是绿的:
-   zindex-order.mjs 的阶梯只排了登录/注册页共挂的 6 层,业务半屏一条都不在表里;
-   selfcheck-milestone-queue 也只比了庆祝对 toast / 对 .nx-mask。
-   现在两道门都补了业务半屏这一面,改回 ≥790 会红。
+   正上方,并用自带的 backdrop blur 把它糊掉数十秒。只比较 toast 和 .nx-mask 会漏掉这个问题。
+   zindex-order.mjs 现在也检查业务半屏，庆祝浮层必须低于 790。
 
    时间维度的互斥另有一层(store/popup-arbiter):有别的自动弹层占屏时庆祝根本不上屏。
    本层级是它的兜底 —— 万一时间维度失效,庆祝也只会垫在业务 UI 底下,不会盖住它。 */

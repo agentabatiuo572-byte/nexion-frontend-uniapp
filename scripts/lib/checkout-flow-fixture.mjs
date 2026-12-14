@@ -11,6 +11,7 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
   pin.state.loggedIn = true;
   const receipts = new Map();
   const orderCreates = new Map();
+  const failedTradeins = new Map();
   const hiddenOrders = new Set();
   const hideCommands = new Map();
   const ordersWithWalletCommands = new Set();
@@ -40,6 +41,7 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
     if (epoch !== state.scenarioEpoch) {
       epoch = state.scenarioEpoch; receipts.clear();
       orderCreates.clear();
+      failedTradeins.clear();
       hiddenOrders.clear();
       hideCommands.clear();
       ordersWithWalletCommands.clear();
@@ -397,11 +399,24 @@ export function createCheckoutFlowFixture(state, locale = () => 'zh', projectMeO
       if (method !== 'POST') return fail(405,'METHOD_NOT_ALLOWED');
       if (!key) return fail(422,'IDEMPOTENCY_KEY_REQUIRED');
       const command = kind + ':' + key, recorded = pin.commands.get(command);
+      const input = request.postDataJSON();
+      const tradeinKey = kind === 'trade-in' ? JSON.stringify([previewAccountId(state, headers), key]) : null;
+      let digest;
+      if (tradeinKey && (failTradeinSubmit || failedTradeins.has(tradeinKey))) {
+        // AppTradeinSubmitRequest excludes the PIN, credential version and attempt number.
+        digest = createHash('sha256').update(JSON.stringify([
+          input.sourceDeviceId, input.targetProductId, input.targetProductNo,
+          input.expectedPayableUsdt, input.expectedDiscountUsdt, input.expectedSourceVersion,
+        ])).digest('hex');
+        const prior = failedTradeins.get(tradeinKey);
+        if (prior && prior !== digest) return fail(409, 'PAYMENT_COMMAND_INPUT_CHANGED');
+      }
       if (recorded) return recorded.status === 'SUCCEEDED' ? ok(recorded.receipt) : fail(recorded.code,recorded.message);
-      const authorization = pin.authorize(request.postDataJSON());
+      const authorization = pin.authorize(input);
       if (authorization.status !== 200) return authorization;
       if (kind === 'trade-in' && failTradeinSubmit) {
         // Rolled back after PIN verification: no receipt, wallet debit or device change.
+        failedTradeins.set(tradeinKey, digest);
         failTradeinSubmit = false;
         return fail(500, 'INTERNAL_SERVER_ERROR');
       }

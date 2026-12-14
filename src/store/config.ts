@@ -50,7 +50,7 @@ export const useConfig = defineStore("config", () => {
       // 原因:publicStatsHealth 的合法域里 **0 是合法值**(jitter 判 0-500、
       // 增速判 0-50、虚拟人口判 0-10,000,000)。全 0 会让这三维判成「可用」,
       // 于是服务端数据还没到,首页就把占位当真数据渲染出去(实测「Members 0 · +0%/mo」)。
-      // 判据:remote-config-merge-contract 的「load 前六维必须全 false」那格看住。
+      // 加载前，publicStatsHealth 的六项检查都应返回 false。
       fleetDevices: 0,
       onlineRatePct: 0,
       onlineJitter: -1,
@@ -315,8 +315,7 @@ export const useConfig = defineStore("config", () => {
             // 🔴 publicStats 是 H9 的**唯一**来源:种子里没有它(819a6da 把它移出 mock 数据),
             //   compat 只补一个「故意非法」哨兵。这里漏写 = 服务端投影解析完就被丢掉,
             //   publicStatsHealth 六位恒 false,16 个消费点永久走「不可用」占位(z1 独立审计 P0-3)。
-            //   本行由 scripts/remote-config-merge-contract.test.mjs 的覆盖等式钉着:
-            //   解析器返回的每个属于 PlatformConfig 的字段都必须在这里落地,漏一个即红。
+            //   解析器返回的每个属于 PlatformConfig 的字段都必须在这里合并。
             publicStats: remote.publicStats,
             verifiedStats: remote.verifiedStats,
             networkPulse: remote.networkPulse,

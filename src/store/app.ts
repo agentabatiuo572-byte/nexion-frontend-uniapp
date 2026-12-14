@@ -719,7 +719,6 @@ export const useApp = defineStore("app", () => {
     //
     // 所以这里返回 true:不落盘是**预期结果**,不是失败,内存该留下。
     // 真正的落盘失败仍由下面的 result.persisted 如实返回 false(mock 档 storage 抖动)。
-    // 判据:这条不变量由 withdraw-status-mirror-runtime 的「结论落定」格看住。
     if (remoteApiEnabled) return true;
     const snapshot: AccountCloudSnapshot = {
       schema: 1,
@@ -1060,8 +1059,7 @@ export const useApp = defineStore("app", () => {
     }
   }
 
-  // 权威不可达是常态输入,不 reject(selfcheck-remote-refresh-resilience);
-  // 失败信号走返回值:false = 本轮没拿到权威快照(降级态已落好)。
+  // 刷新首页时，服务端不可达按降级处理。返回 false 表示本轮未取得权威快照。
   function applyHomeEarnings(projection: AppHomeOverview) {
     const range = projection.earnings;
     earnings.value = {

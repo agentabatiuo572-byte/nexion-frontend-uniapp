@@ -19,8 +19,7 @@ import { remoteApiEnabled } from "@/api/runtime";
  *
  * 🔴 **页面不许自己再判一次**。改造前「能不能买」在创世页的按钮文案与点击处理里
  * 各写了一套 if 链,顺序一致纯属巧合;任一处加条件而另一处忘改,就会出现
- * 「按钮写着可买、点了没反应」或「按钮灰着却能点进结算」。机器门:
- * `scripts/selfcheck-genesis-gate.mjs`。
+ * 「按钮写着可买、点了没反应」或「按钮灰着却能点进结算」。
  *
  * Remote mode consumes server-canonical G4 market fields plus the J1 halt
  * projection; mock mode keeps its explicit local configuration.

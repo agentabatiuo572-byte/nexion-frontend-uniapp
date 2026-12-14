@@ -540,7 +540,7 @@ export const useBills = defineStore("bills", () => {
   ): Bill[] | null {
     // 🔴 服务端账本档下一条都不写(远端线焊在 addForAccount 上的同一道闸,本地线把它改名成了多腿版)。
     // 分录归服务端在同一事务里写,client 只消费权威投影;这里再写一条就是伪造账本。
-    // 代价说清楚:提现提交后的本地补写因此只在 mock 档生效(runtime 门 withdraw-bill-runtime 正是跑在 mock),
+    // 提现提交后的本地补写只在 mock 档生效，
     // 服务端档下那两条分录得由服务端账本给出。
     if (fundsServerEnabled) return null;
     if (!drafts.length) return [];

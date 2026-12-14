@@ -39,7 +39,7 @@
         kind="recoverable-error" page
         :title="t.earn.deviceNotFound"
       />
-      <!-- back 按钮独立保留:走查脚本 r7-device-detail-runtime.mjs 按 .nx-device-detail__back 定位它 -->
+      <!-- 找不到设备时单独显示返回按钮，保留 .nx-device-detail__back 作为定位标记。 -->
       <view
         v-if="showNotFound"
         class="nx-device-detail__back mx-4 inline-flex items-center justify-center active:scale-[0.98] transition-transform"

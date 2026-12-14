@@ -1,7 +1,6 @@
 import type { ChainDepositChannel, DepositChannel, DepositIntent, DepositRecord } from "./types";
 
-// 入金纯逻辑(PAY-规格 [FEAT-PAY01] ③)。零依赖(vue/pinia/uni 均不引),
-// deposits store 与 scripts/selfcheck-deposits.mjs 共用同一实现。
+// deposits store 的入金纯逻辑（PAY-规格 [FEAT-PAY01] ③），不依赖 vue/pinia/uni。
 
 // ── 通道配置(MOCK 单源常量)─────────────────────────────────────────
 // 真后台 = 后台 D1 通道配置下发(client 拉取,拉取失败禁回退写死值);

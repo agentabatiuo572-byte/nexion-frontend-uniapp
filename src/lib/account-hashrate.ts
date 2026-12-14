@@ -13,8 +13,7 @@
 //     本文件禁止 import 编译期常量当档位表 —— 这张表运营可编辑(admin E6 改档位
 //     TOPS / 增删识别词),读常量的话运营一改,排名跟不上:改档形态少算 0.725×,
 //     新识别词落 G2 兜底最多少算 7.3 倍,当下就翻转名次(台账 2026-08-05 新缺陷,
-//     实测)。哨兵:本文件出现 GPU_TIERS 字样、或 matchGpuTier 单参调用,
-//     selfcheck-account-hashrate.mjs 即红。
+//     实测)。调用 matchGpuTier 时必须传入当前档位表。
 //     覆盖不到型号关键词的串(cloud-share 的 "Distributed")落到 `matchGpuTier` 自带的
 //     G2 兜底 —— 那是它既有的声明行为,不在这里另发明补丁。
 //
@@ -25,7 +24,7 @@
 //      名次不区分。要解必须给 G6 以上补档(gpu-tiers.ts + 运营配置两侧一起动)。
 //   ② 分位表封顶 —— **已收口(2026-08-05)**:mock/platform-config.ts 种子扩到
 //      53,000 TOPS(10 档),覆盖最大合理舰队;8 档参考舰队名次互不相同且随算力
-//      严格前进,由 selfcheck-account-hashrate.mjs 固定靶钉住。
+//      严格前进。
 //
 // 🔴 **任务量递减不进排名**。store/device-lifecycle.ts 的 `getEfficiency` **降的不是算力**:
 // 平台语义是硬件算力恒定不变,随时间递减的是它**能接到的任务量**。该文件自陈是

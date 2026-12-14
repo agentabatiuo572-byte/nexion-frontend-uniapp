@@ -98,7 +98,7 @@ export function evaluateWithdrawal(
   const decision = decideFromStores({
     now: mockServerNow(),
     // binding = 该网络当前提现地址的快照({freezeUntil, verifiedAt})。取数加工在
-    // payout-address-core.eligibilityBindingFor(selfcheck-rebind 行为覆盖),这里仍只转发。
+    // payout-address-core.eligibilityBindingFor，这里只转发结果。
     binding: usePayoutAddress().bindingFor(fromWithdrawNetwork(network)),
     ownRecord: getRiskRecord(key),
     allRecords: listRiskRecords(),

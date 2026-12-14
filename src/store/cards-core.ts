@@ -1,5 +1,5 @@
 // 卡纯逻辑(零依赖 —— 不引 vue/pinia/uni)。
-// cards.ts、hosted-card-vault.vue 与 scripts/selfcheck-cards.mjs 共用同一实现,
+// cards.ts 和 hosted-card-vault.vue 共用同一实现，
 // 同 deposits-core.ts 的惯例:能 node 直跑的部分不藏在 SFC 里。
 
 export type CardBrand = "visa" | "mastercard" | "amex" | "unionpay" | "unknown";
@@ -29,8 +29,7 @@ export function brandLabel(brand: CardBrand): string {
 }
 
 // ── 托管卡字段(hosted-card-vault)的规范化与完备判定 ──────────────────
-// 真实现里这两件事发生在收单方 iframe 内;此处是它的 mock 对等物,
-// 抽成纯函数是为了能被 selfcheck 脚本直接断言。
+// 实际收款时由收单方 iframe 处理这两件事，这里的纯函数供 mock 使用。
 
 export type HostedCardKind = "pan" | "expiry" | "cvv";
 

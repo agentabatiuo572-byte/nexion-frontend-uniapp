@@ -493,7 +493,7 @@ export const useNexFaucet = defineStore("nexFaucet", () => {
  *    是**照着注释重建**的。一份写着旧公式的文档头 = 下一次回滚的复发引信。
  *
  * offsetRate 远高于市价(#3:抵扣价值高于实际兑换价值),权威 §13.4(phase 全档 $0.40)。
- * networkConfirmFeeUsd 三键走 admin D5;行为覆盖在 scripts/selfcheck-withdrawfee.mjs。
+ * networkConfirmFeeUsd 三键走 admin D5。
  */
 export interface WithdrawFee {
   /** 本笔网络确认费(金额 ≤ 0 时为 0) */
