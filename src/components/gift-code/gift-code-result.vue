@@ -140,6 +140,7 @@ import {
   formatGiftAmount,
   formatGiftExpiryTime,
   formatGiftMaskedCode,
+  selectGiftPluralTemplate,
   splitDailyUvtDisplay,
   splitSpinTicketDisplay,
   type GiftCodeClaimResult,
@@ -181,7 +182,7 @@ const usdtStatusClass = computed(() => {
 const uvtAmountText = computed(() => formatGiftAmount(rewards.value.uvt?.amount));
 
 const spinParts = computed(() =>
-  splitSpinTicketDisplay(rewards.value.spinTickets?.count, t.value.giftCode.spinsOne, t.value.giftCode.spins),
+  splitSpinTicketDisplay(rewards.value.spinTickets?.count, t.value.giftCode, locale.code),
 );
 const spinStatusText = computed(() => {
   const usable = rewards.value.spinTickets?.usableNow;
@@ -209,7 +210,7 @@ const deviceImage = computed(() => {
 const trialDaysLabel = computed(() => {
   const days = rewards.value.device?.trialDays;
   if (typeof days !== "number" || !Number.isFinite(days)) return "";
-  return fmt(t.value.giftCode.trialDays, { n: days });
+  return fmt(selectGiftPluralTemplate(t.value.giftCode, "trialDays", days, locale.code), { n: days });
 });
 const deviceEndsLine = computed(() => {
   const formatted = formatGiftExpiryTime(rewards.value.device?.endsAt, locale.code);

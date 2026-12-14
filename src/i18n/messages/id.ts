@@ -2437,7 +2437,7 @@ export const id: Messages = {
     creditedUnderReview: "Masuk, sedang ditinjau",
     spinsAdded: "Ditambahkan ke putaran Anda",
     spinsLater: "Bisa dipakai saat event putaran dibuka",
-    spinsOne: "1\u00A0putaran",
+    spinsOne: "{n}\u00A0putaran",
     spins: "{n}\u00A0putaran",
     dailyUvt: "{n}\u00A0UVT per hari",
     trialDays: "Uji coba {n}\u00A0hari",

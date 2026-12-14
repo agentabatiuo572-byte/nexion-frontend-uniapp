@@ -2437,7 +2437,7 @@ export const ms: Messages = {
     creditedUnderReview: "Dikreditkan, dalam semakan",
     spinsAdded: "Ditambah pada putaran anda",
     spinsLater: "Boleh digunakan apabila acara putaran dibuka",
-    spinsOne: "1\u00A0putaran",
+    spinsOne: "{n}\u00A0putaran",
     spins: "{n}\u00A0putaran",
     dailyUvt: "{n}\u00A0UVT sehari",
     trialDays: "Percubaan {n}\u00A0hari",

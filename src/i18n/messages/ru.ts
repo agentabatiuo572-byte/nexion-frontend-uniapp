@@ -1,8 +1,20 @@
 import type { Messages } from "./en";
 
-// Russian (Русский) — neutral, polite register (вы). Keys mirror en.ts exactly.
+type RuMessages = Omit<Messages, "giftCode"> & {
+  giftCode: Messages["giftCode"] & {
+    spinsFew: string;
+    spinsMany: string;
+    trialDaysOne: string;
+    trialDaysFew: string;
+    trialDaysMany: string;
+    endsAtInline: string;
+    trialEndedShort: string;
+  };
+};
 
-export const ru: Messages = {
+// Russian (Русский) — neutral, polite register (вы). Keys mirror en.ts plus ru plural variants.
+
+export const ru: RuMessages = {
   paymentPin: {
     title: "Платёжный PIN-код",
     configured: "Задан",
@@ -2437,11 +2449,18 @@ export const ru: Messages = {
     creditedUnderReview: "Зачислено, на проверке",
     spinsAdded: "Добавлено к вращениям",
     spinsLater: "Можно использовать, когда откроется «Колесо удачи»",
-    spinsOne: "1\u00A0вращение",
-    spins: "Вращений: {n}",
+    spinsOne: "{n}\u00A0вращение",
+    spinsFew: "{n}\u00A0вращения",
+    spinsMany: "{n}\u00A0вращений",
+    spins: "{n}\u00A0вращений",
     dailyUvt: "{n}\u00A0UVT в день",
-    trialDays: "Пробный период {n}\u00A0дн.",
+    trialDaysOne: "Пробный период {n}\u00A0день",
+    trialDaysFew: "Пробный период {n}\u00A0дня",
+    trialDaysMany: "Пробный период {n}\u00A0дней",
+    trialDays: "Пробный период {n}\u00A0дней",
     endsAt: "До {time}",
+    endsAtInline: "до {time}",
+    trialEndedShort: "завершён",
     recordsTitle: "Активированные коды",
     recordsEmpty: "Вы ещё не активировали коды",
     recordsLoadFailed: "Не удалось загрузить историю, повторяем автоматически",

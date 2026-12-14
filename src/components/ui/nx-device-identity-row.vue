@@ -97,6 +97,10 @@ const hasMetaLine = computed(() => Boolean(props.instanceNo || metaList.value.le
   border-radius: var(--v5-radius-s);
   background: var(--v5-surface-2);
 }
+.nx-device-id--inset.nx-device-id--compact {
+  padding-block: var(--v5-space-2);
+  padding-left: calc(var(--v5-space-2) + var(--v5-space-1) / 2);
+}
 .nx-device-id--no-art {
   gap: 0;
 }

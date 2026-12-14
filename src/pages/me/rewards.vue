@@ -224,7 +224,10 @@ import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import GiftCodeSheet from "@/components/gift-code/gift-code-sheet.vue";
 import {
+  getGiftOptionalCopy,
   normalizeGiftCode,
+  selectGiftPluralTemplate,
+  splitSpinTicketDisplay,
   type GiftCodeClaimResult,
   type GiftCodeRejection,
   type GiftCodeSheetState,
@@ -489,21 +492,7 @@ function formatGiftRecordAmount(value: string | number | null | undefined): stri
 }
 
 function spinTicketParts(rawCount: number | null | undefined): { before: string; count: string; after: string } {
-  const missing = rawCount == null || !Number.isFinite(rawCount);
-  if (!missing && rawCount === 1) {
-    const match = /^([\s\S]*?)1([\s\S]*)$/.exec(t.value.giftCode.spinsOne);
-    if (match) return { before: match[1].trim(), count: "1", after: match[2].trim() };
-    return { before: "", count: "1", after: "" };
-  }
-  const countText = missing ? "—" : formatGroupedAmount(rawCount, "full");
-  const template = t.value.giftCode.spins;
-  const idx = template.indexOf("{n}");
-  if (idx === -1) return { before: "", count: countText, after: template.trim() };
-  return {
-    before: template.slice(0, idx).trim(),
-    count: countText,
-    after: template.slice(idx + 3).trim(),
-  };
+  return splitSpinTicketDisplay(rawCount, t.value.giftCode, locale.code);
 }
 
 function formatGiftRecordTime(value: string | number | null | undefined): string {
@@ -549,13 +538,19 @@ function giftTrialDeviceImage(device: GiftCodeRecordDevice): string | null {
 function giftTrialDeviceMeta(device: GiftCodeRecordDevice): string[] {
   const parts: string[] = [];
   if (typeof device.trialDays === "number" && Number.isFinite(device.trialDays)) {
-    parts.push(fmt(t.value.giftCode.trialDays, { n: device.trialDays }));
+    parts.push(fmt(selectGiftPluralTemplate(t.value.giftCode, "trialDays", device.trialDays, locale.code), { n: device.trialDays }));
   }
   if (device.state === "ACTIVE") {
     const ends = formatGiftRecordTime(device.endsAt);
-    parts.push(ends === "—" ? "—" : fmt(t.value.giftCode.endsAt, { time: ends }));
+    const endsTpl = parts.length > 0
+      ? (getGiftOptionalCopy(t.value.giftCode, "endsAtInline") ?? t.value.giftCode.endsAt)
+      : t.value.giftCode.endsAt;
+    parts.push(ends === "—" ? "—" : fmt(endsTpl, { time: ends }));
   } else if (device.state === "ENDED") {
-    parts.push(t.value.giftTrial.endedTitle);
+    const endedLabel = parts.length > 0
+      ? (getGiftOptionalCopy(t.value.giftCode, "trialEndedShort") ?? t.value.giftTrial.endedTitle)
+      : t.value.giftTrial.endedTitle;
+    parts.push(endedLabel);
   } else {
     parts.push("—");
   }

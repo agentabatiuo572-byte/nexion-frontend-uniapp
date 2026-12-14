@@ -2437,7 +2437,7 @@ export const uz: Messages = {
     creditedUnderReview: "Hisobga tushdi, tekshiruvda",
     spinsAdded: "Aylantirishlarga qoʻshildi",
     spinsLater: "«Omad gʻildiragi» ochilganda ishlatish mumkin",
-    spinsOne: "1\u00A0ta aylantirish",
+    spinsOne: "{n}\u00A0ta aylantirish",
     spins: "{n}\u00A0ta aylantirish",
     dailyUvt: "Kuniga {n}\u00A0UVT",
     trialDays: "{n}\u00A0kunlik sinov",
