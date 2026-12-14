@@ -2446,6 +2446,7 @@ export const ru: RuMessages = {
     dialogTitle: "Активировать подарочный код",
     inputPlaceholder: "Введите или вставьте код из 24\u00A0символов",
     paste: "Вставить",
+    pasteFailed: "Не удалось прочитать буфер. Вставьте подарочный код вручную.",
     clearAria: "Очистить",
     unconfirmedStatus: "Результат активации не подтверждён",
     unconfirmedNote: "Повтор не активирует код дважды",

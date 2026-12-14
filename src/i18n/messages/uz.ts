@@ -2434,6 +2434,7 @@ export const uz: Messages = {
     dialogTitle: "Sovgʻa kodini faollashtirish",
     inputPlaceholder: "24\u00A0belgili kodni kiriting yoki joylang",
     paste: "Joylash",
+    pasteFailed: "Buferni oʻqib boʻlmadi. Sovgʻa kodini qoʻlda joylang.",
     clearAria: "Tozalash",
     unconfirmedStatus: "Faollashtirish natijasi tasdiqlanmadi",
     unconfirmedNote: "Qayta urinish kodni ikki marta faollashtirmaydi",

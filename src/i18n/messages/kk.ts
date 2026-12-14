@@ -2434,6 +2434,7 @@ export const kk: Messages = {
     dialogTitle: "Сыйлық кодын белсендіру",
     inputPlaceholder: "24\u00A0таңбалы кодты енгізіңіз не қойыңыз",
     paste: "Қою",
+    pasteFailed: "Буфер оқылмады. Сыйлық кодын қолмен қойыңыз.",
     clearAria: "Тазалау",
     unconfirmedStatus: "Белсендіру нәтижесі расталмады",
     unconfirmedNote: "Қайталау кодты екі рет белсендірмейді",

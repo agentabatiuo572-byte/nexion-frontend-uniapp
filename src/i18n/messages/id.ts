@@ -2434,6 +2434,7 @@ export const id: Messages = {
     dialogTitle: "Gunakan kode hadiah",
     inputPlaceholder: "Masukkan atau tempel kode 24\u00A0karakter",
     paste: "Tempel",
+    pasteFailed: "Gagal membaca papan klip. Tempel kode hadiah secara manual.",
     clearAria: "Hapus",
     unconfirmedStatus: "Hasil penggunaan belum terkonfirmasi",
     unconfirmedNote: "Mencoba lagi tidak akan menggunakan kode dua kali",

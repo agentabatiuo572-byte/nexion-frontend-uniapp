@@ -10,9 +10,17 @@
       <DeviceArt class="nx-device-id__artwork" :device="device" :src="image" />
     </view>
     <view v-if="inline" class="nx-device-id__inline-wrap">
-      <text class="nx-device-id__meta-line">
+      <view v-if="instanceNo" class="nx-device-id__meta-flow">
         <text class="nx-device-id__inline-name">{{ name }}</text>
-        <template v-if="instanceNo"><text class="nx-device-id__sep" aria-hidden="true"> · </text><text class="nx-device-id__instance font-mono-tabular">{{ instanceNo }}</text></template>
+        <text class="nx-device-id__sep" aria-hidden="true">·</text>
+        <NxCodeValue class="nx-device-id__instance" :value="instanceNo" :label="name" :copyable="false" />
+        <template v-for="(item, idx) in metaList" :key="idx">
+          <text class="nx-device-id__sep" aria-hidden="true">·</text>
+          <text class="nx-device-id__meta-item">{{ item }}</text>
+        </template>
+      </view>
+      <text v-else class="nx-device-id__meta-line">
+        <text class="nx-device-id__inline-name">{{ name }}</text>
         <template v-for="(item, idx) in metaList" :key="idx"><text class="nx-device-id__sep" aria-hidden="true"> · </text><text class="nx-device-id__meta-item">{{ item }}</text></template>
       </text>
       <view v-if="$slots.badge" class="nx-device-id__badge"><slot name="badge" /></view>
@@ -28,13 +36,19 @@
       </view>
       <view v-if="hasMetaLine" class="nx-device-id__meta" :class="{ 'nx-device-id__meta--stack': metaLayout === 'stack' }">
         <template v-if="metaLayout === 'stack'">
-          <text v-if="instanceNo" class="nx-device-id__instance font-mono-tabular">{{ instanceNo }}</text>
+          <NxCodeValue v-if="instanceNo" class="nx-device-id__instance" :value="instanceNo" :label="name" :copyable="false" />
           <text v-for="(item, idx) in metaList" :key="idx" class="nx-device-id__meta-item">{{ item }}</text>
         </template>
-        <text v-else-if="instanceNo || metaList.length" class="nx-device-id__meta-line">
-          <text v-if="instanceNo" class="nx-device-id__instance font-mono-tabular">{{ instanceNo }}</text>
+        <view v-else-if="instanceNo" class="nx-device-id__meta-flow">
+          <NxCodeValue class="nx-device-id__instance" :value="instanceNo" :label="name" :copyable="false" />
           <template v-for="(item, idx) in metaList" :key="idx">
-            <text v-if="idx > 0 || instanceNo" class="nx-device-id__sep" aria-hidden="true"> · </text>
+            <text class="nx-device-id__sep" aria-hidden="true">·</text>
+            <text class="nx-device-id__meta-item">{{ item }}</text>
+          </template>
+        </view>
+        <text v-else-if="metaList.length" class="nx-device-id__meta-line">
+          <template v-for="(item, idx) in metaList" :key="idx">
+            <text v-if="idx > 0" class="nx-device-id__sep" aria-hidden="true"> · </text>
             <text class="nx-device-id__meta-item">{{ item }}</text>
           </template>
         </text>
@@ -48,6 +62,7 @@
 <script setup lang="ts">
 import { computed, useSlots } from "vue";
 import DeviceArt from "@/components/device-art.vue";
+import NxCodeValue from "./nx-code-value.vue";
 import type { Device } from "@/store/types";
 
 const props = withDefaults(defineProps<{
@@ -217,10 +232,18 @@ const hasMetaLine = computed(() => Boolean(props.instanceNo || metaList.value.le
   color: var(--v5-ink-2);
   font: var(--ui-type-list-subtitle-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric);
   letter-spacing: 0;
-  white-space: nowrap;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+.nx-device-id__meta-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: calc(var(--v5-space-1) + var(--v5-space-1) / 2);
+  row-gap: calc(var(--v5-space-1) / 2);
+  min-width: 0;
+  color: var(--v5-ink-3);
+  font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5);
+  font-variant-numeric: tabular-nums;
 }
 .nx-device-id__inline-wrap {
   flex: 1;
@@ -243,8 +266,10 @@ const hasMetaLine = computed(() => Boolean(props.instanceNo || metaList.value.le
   overflow-wrap: break-word;
 }
 .nx-device-id__instance {
-  font-family: var(--font-metric);
+  max-width: 100%;
   color: var(--v5-ink-3);
+  font: var(--ui-type-list-subtitle-weight) var(--ui-type-inline-figure)/var(--ui-type-list-subtitle-lh) var(--font-metric);
+  letter-spacing: 0;
 }
 .nx-device-id__sep {
   color: var(--v5-ink-3);
