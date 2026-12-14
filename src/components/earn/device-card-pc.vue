@@ -16,7 +16,7 @@
 -->
 <template>
   <DeviceUnclassifiedCard v-if="liteDeviceVisible && device.kind === 'unknown'" :device="device" />
-  <view v-else-if="liteDeviceVisible" ref="loopRef" class="nx-device-card select-none" :class="{ 'earn-stage': stage, 'earn-stage--online': stage && statusOnline && !stageOffline && !visibility.hidden, 'nx-loops-paused': stage && !loops.running.value }" :style="rowStyle" :role="stage ? 'tabpanel' : undefined" :aria-label="stage ? displayName : undefined" :data-device-id="device.id" :data-online="statusOnline ? 'true' : 'false'" @touchstart="onPressStart" @touchmove="onPressEnd" @touchend="onPressEnd" @touchcancel="onPressEnd">
+  <view v-else-if="liteDeviceVisible" ref="loopRef" class="nx-device-card select-none" :class="{ 'earn-stage': stage, 'earn-stage--online': stage && statusOnline && !giftStopPending && !stageOffline && !visibility.hidden, 'nx-loops-paused': stage && !loops.running.value }" :style="rowStyle" :role="stage ? 'tabpanel' : undefined" :aria-label="stage ? displayName : undefined" :data-device-id="device.id" :data-online="statusOnline && !giftStopPending ? 'true' : 'false'" @touchstart="onPressStart" @touchmove="onPressEnd" @touchend="onPressEnd" @touchcancel="onPressEnd">
     <!-- Long-press quick menu (full-viewport bottom sheet).
          🔴 z 790 = 业务半屏带(秩序表单源见 captcha-slider.vue)。原值 200 低于里程碑
          庆祝(780),菜单开着时庆祝盖在上面并吞掉「以旧换新 / 统计」的点击。 -->
@@ -35,10 +35,39 @@
         <view class="nx-action-sheet__handle" aria-hidden="true" />
         <view class="nx-action-sheet__head">
           <text class="nx-action-sheet__title">{{ displayName }}</text>
-          <view class="nx-action-sheet__meta"><view v-if="statusOnline" class="nx-action-sheet__dot" aria-hidden="true" /><text>{{ statusLabel }}<text v-if="displayGpu"> · {{ displayGpu }}</text><text v-if="displayLocation"> · {{ displayLocation }}</text></text></view>
+          <view v-if="isGiftTrial" class="nx-action-sheet__meta nx-action-sheet__meta--gift">
+            <template v-if="statusOnline">
+              <view class="nx-action-sheet__dot" aria-hidden="true" />
+              <text class="nx-action-sheet__online">{{ t.earn.online }}</text>
+              <text class="nx-action-sheet__sep" aria-hidden="true">·</text>
+            </template>
+            <template v-if="device.instanceNo">
+              <text class="nx-action-sheet__code font-mono-tabular">{{ device.instanceNo }}</text>
+              <text class="nx-action-sheet__sep" aria-hidden="true">·</text>
+            </template>
+            <text class="nx-action-sheet__source">{{ t.giftTrial.sourceLabel }}</text>
+          </view>
+          <view v-else class="nx-action-sheet__meta"><view v-if="statusOnline" class="nx-action-sheet__dot" aria-hidden="true" /><text>{{ statusLabel }}<text v-if="displayGpu"> · {{ displayGpu }}</text><text v-if="displayLocation"> · {{ displayLocation }}</text></text></view>
         </view>
         <view class="nx-action-sheet__group" role="group" :aria-label="displayName">
-          <view v-if="canControlDevice(device) && device.activatedAt !== null" class="nx-device-quick-deactivate nx-action-sheet__row" role="button" :tabindex="device.pendingDeactivate ? -1 : 0" :aria-disabled="!!device.pendingDeactivate" @click="goDeactivateMenu" @keydown.enter.stop.prevent="goDeactivateMenu" @keydown.space.stop.prevent="goDeactivateMenu">
+          <view
+            v-if="isGiftTrial && giftHasStopEntry"
+            class="nx-device-quick-gift-stop nx-action-sheet__row"
+            role="button"
+            :tabindex="giftStopRowDisabled ? -1 : 0"
+            :aria-disabled="giftStopRowDisabled ? 'true' : undefined"
+            :aria-describedby="giftStopRowDisabled ? 'nx-device-gift-stop-why' : undefined"
+            @click="goGiftStopMenu"
+            @keydown.enter.stop.prevent="goGiftStopMenu"
+            @keydown.space.stop.prevent="goGiftStopMenu"
+          >
+            <view class="nx-action-sheet__icon nx-action-sheet__icon--neutral" aria-hidden="true"><NxIcon name="power" :size="18" /></view>
+            <view class="nx-action-sheet__copy">
+              <text class="nx-action-sheet__label">{{ t.giftTrial.stop }}</text>
+              <text id="nx-device-gift-stop-why" class="nx-action-sheet__desc">{{ giftStopRowDesc }}</text>
+            </view>
+          </view>
+          <view v-if="!isGiftTrial && canControlDevice(device) && device.activatedAt !== null" class="nx-device-quick-deactivate nx-action-sheet__row" role="button" :tabindex="device.pendingDeactivate ? -1 : 0" :aria-disabled="!!device.pendingDeactivate" @click="goDeactivateMenu" @keydown.enter.stop.prevent="goDeactivateMenu" @keydown.space.stop.prevent="goDeactivateMenu">
             <view class="nx-action-sheet__icon nx-action-sheet__icon--neutral" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10" /><path d="M6.3 5.3a9 9 0 1 0 11.4 0" /></svg></view>
             <text class="nx-action-sheet__label">{{ device.pendingDeactivate ? t.myDevices.inventoryPendingDeactivateChip : t.myDevices.inventoryRowDeactivate }}</text>
           </view>
@@ -49,7 +78,7 @@
           </view>
           <!-- 升级置换 says which kind of no (S10): a quote read that is limited or failing retries by itself; a refusal names it; a
                device with no trade-in target has no row. The reason is the row's description. -->
-          <view v-if="canControlDevice(device) && (tradeinRow.tradeinCtaLabel || tradeinMenuReason)" class="nx-device-quick-tradein nx-action-sheet__row" role="button" :tabindex="tradeinRow.tradeinCtaLabel ? 0 : -1" :aria-disabled="!tradeinRow.tradeinCtaLabel" :aria-describedby="tradeinMenuReason ? 'nx-device-tradein-why' : undefined" @click="goTradeinMenu" @keydown.enter.stop.prevent="goTradeinMenu" @keydown.space.stop.prevent="goTradeinMenu">
+          <view v-if="!isGiftTrial && canControlDevice(device) && (tradeinRow.tradeinCtaLabel || tradeinMenuReason)" class="nx-device-quick-tradein nx-action-sheet__row" role="button" :tabindex="tradeinRow.tradeinCtaLabel ? 0 : -1" :aria-disabled="!tradeinRow.tradeinCtaLabel" :aria-describedby="tradeinMenuReason ? 'nx-device-tradein-why' : undefined" @click="goTradeinMenu" @keydown.enter.stop.prevent="goTradeinMenu" @keydown.space.stop.prevent="goTradeinMenu">
             <view class="nx-action-sheet__icon nx-action-sheet__icon--brand" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4-4 4" /><path d="M3 7h18" /><path d="M7 21l-4-4 4-4" /><path d="M21 17H3" /></svg></view>
             <view class="nx-action-sheet__copy"><text class="nx-action-sheet__label">{{ t.earn.quickMenu.tradein }}</text><text v-if="tradeinMenuReason" id="nx-device-tradein-why" class="nx-action-sheet__desc">{{ tradeinMenuReason }}</text></view>
             <svg v-if="tradeinRow.tradeinCtaLabel" class="nx-action-sheet__chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
@@ -62,15 +91,62 @@
     <view v-if="deactivation.sheetDevice.value" @touchstart.stop @touchmove.stop @touchend.stop @touchcancel.stop>
       <DeviceDeactivateSheet :device="deactivation.sheetDevice.value" @wait="deactivation.onSheetWait" @force="deactivation.onSheetForce" @dismiss="deactivation.sheetDevice.value = null" />
     </view>
+    <!-- 礼品码试用停用确认框(与详情/仓库共用 NxDeviceStopDialog);拦截触摸防止穿透触发卡片长按。 -->
+    <view v-if="isGiftTrial && deactivation.giftTrialTarget.value" @touchstart.stop @touchmove.stop @touchend.stop @touchcancel.stop>
+      <NxDeviceStopDialog
+        :open="!!deactivation.giftTrialTarget.value"
+        :title="t.giftTrial.stopConfirmTitle"
+        :device-name="giftStopDialogName"
+        :device-image="giftStopDialogImage"
+        :instance-no="giftStopDialogInstanceNo"
+        :device-meta="t.giftTrial.sourceLabel"
+        :fate-label="t.giftTrial.stopEndsNow"
+        :consequences="giftStopConsequences"
+        :confirm-label="t.giftTrial.stopConfirm"
+        :cancel-label="t.ui.cancel"
+        :busy="deactivation.giftTrialSubmitting.value"
+        :busy-label="t.giftTrial.stopping"
+        @confirm="deactivation.confirmGiftTrialStop"
+        @cancel="deactivation.cancelGiftTrialStop"
+      />
+    </view>
 
     <view v-if="stage" class="earn-stage__top">
       <view class="earn-stage__id">
         <text class="earn-stage__name" role="heading" aria-level="3">{{ displayName }}</text>
-        <view class="earn-stage__status"><view class="earn-stage__dot" :class="{ 'nx-online-dot': statusOnline }" /><text>{{ statusLabel || t.home.deviceOffline }}</text></view>
+        <template v-if="isGiftTrial">
+          <view class="earn-stage__line">
+            <view v-if="statusOnline" class="earn-stage__status earn-stage__status--inline"><view class="earn-stage__dot nx-online-dot" aria-hidden="true" /><text class="earn-stage__online-text">{{ t.earn.online }}</text></view>
+            <NxSourceTag :label="t.giftTrial.sourceLabel" />
+          </view>
+          <view class="earn-stage__exp">
+            <text v-if="giftEndsText" class="earn-stage__exp-seg">{{ giftEndsText }}</text>
+            <text v-if="giftRemainingText" class="earn-stage__exp-seg">{{ giftEndsText ? `· ${giftRemainingText}` : giftRemainingText }}</text>
+            <text v-if="!giftEndsText && !giftRemainingText" class="earn-stage__exp-seg">—</text>
+          </view>
+        </template>
+        <view v-else class="earn-stage__status"><view class="earn-stage__dot" :class="{ 'nx-online-dot': statusOnline }" /><text>{{ statusLabel || t.home.deviceOffline }}</text></view>
       </view>
-      <view v-if="hasQuickMenuActions && (phoneFactsReady || degradable)" class="earn-stage__more nx-frosted-button" role="button" tabindex="0" aria-haspopup="dialog" :aria-label="`${t.home.fleetManage} · ${displayName}`" @click.stop="openMenu" @keydown.enter.stop.prevent="openMenu" @keydown.space.stop.prevent="openMenu">
+      <view
+        v-if="hasQuickMenuActions && (phoneFactsReady || degradable || isGiftTrial)"
+        class="earn-stage__more nx-frosted-button"
+        :class="{ 'earn-stage__more--disabled': giftMoreDisabled }"
+        role="button"
+        :tabindex="giftMoreDisabled ? -1 : 0"
+        aria-haspopup="dialog"
+        :aria-expanded="menuOpen ? 'true' : 'false'"
+        :aria-disabled="giftMoreDisabled ? 'true' : undefined"
+        :aria-describedby="giftMoreDisabled && giftStopPending ? 'earn-stage-gift-pending' : undefined"
+        :aria-label="`${t.home.fleetManage} · ${displayName}`"
+        @click.stop="openMenu"
+        @keydown.enter.stop.prevent="openMenu"
+        @keydown.space.stop.prevent="openMenu"
+      >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
       </view>
+    </view>
+    <view v-if="stage && isGiftTrial && giftStopPending" class="earn-stage__pending">
+      <NxHintRow id="earn-stage-gift-pending" tone="pending" surface="inset" :text="t.giftTrial.stopConfirming" live />
     </view>
     <view v-if="detailPage" class="device-management-heading">
       <view><text class="block device-section-title">{{ t.coreReview.management }}</text><text class="block" :class="{ 'device-status-online': statusOnline }" style="font-size:12px;margin-top:4px" :style="{ color: statusColor }">{{ statusLabel }}</text></view>
@@ -141,7 +217,7 @@
         <view v-if="stageOffline" class="earn-stage__offline-art" aria-hidden="true"><DeviceArt class="earn-stage__offline-image" :device="device" /><view class="earn-stage__floor" /></view>
         <JobGauge v-else :progress="gaugeProgress" :idle="gaugeIdle" :live="gaugeProgress != null && jobRunning" :label="task ? visibility.mask(task.type) : t.earn.currentTask"><DeviceArt :device="device" /></JobGauge>
         <view v-if="stageJob === 'task' && task" class="earn-stage__job">
-          <view class="earn-stage__job-name"><view v-if="!visibility.hidden" class="earn-stage__eq" :class="{ 'earn-stage__eq--running': jobRunning }" aria-hidden="true"><view /><view /><view /></view><text class="earn-stage__job-title">{{ visibility.mask(task.type) }}</text></view>
+          <view class="earn-stage__job-name"><view v-if="!visibility.hidden" class="earn-stage__eq" :class="{ 'earn-stage__eq--running': jobRunning, 'earn-stage__eq--off': isGiftTrial && (giftStopPending || !jobRunning) }" aria-hidden="true"><view /><view /><view /></view><text class="earn-stage__job-title">{{ visibility.mask(task.type) }}</text></view>
           <text class="earn-stage__pct">{{ visibility.hidden ? '••••' : progressPct == null ? '—' : progressPct }}<text v-if="!visibility.hidden && progressPct != null" class="earn-stage__pct-unit">%</text></text>
           <text v-if="task.status === 'PAUSED'" class="earn-stage__note earn-stage__note--warn">{{ t.earn.phoneTaskPaused }}</text>
           <text v-else-if="awaitingExecutionResultConfirmation" class="earn-stage__note">{{ task?.executionMode === 'SIMULATED' ? computeCopy.confirming : t.earn.taskAwaitingExecutionResultConfirmation }}</text>
@@ -176,7 +252,7 @@
       </view>
 
       <!-- Capacity floor keeps its existing store entry. -->
-      <view v-if="phoneFactsReady && capacityFloored" style="padding: 0 20px 12px">
+      <view v-if="!isGiftTrial && phoneFactsReady && capacityFloored" style="padding: 0 20px 12px">
         <view class="w-full grid place-items-center active:scale-[0.98]" :style="flooredCtaStyle" role="button" tabindex="0" @click.stop="goUnlockHw"  @keydown.enter.stop.prevent="goUnlockHw" @keydown.space.stop.prevent="goUnlockHw">
           <text :style="flooredCtaLabelStyle">{{ t.earn.capExplainCta }}</text>
         </view>
@@ -324,7 +400,7 @@
           <text style="font-size: 12px; font-weight: 500; color: var(--v5-brand); white-space: nowrap">{{ t.taskHistory.viewAllAccountReceipts }}</text>
         </view>
       </view>
-      <text v-if="remoteApiEnabled && app.remoteAssignmentStatus === 'error'" class="block" style="min-height:44px;color:var(--v5-ink-3)">—</text>
+      <text v-if="taskHistoryUnknown" class="block" style="min-height:44px;color:var(--v5-ink-3)">—</text>
       <text v-else-if="!taskHistoryReady" class="block" role="status" aria-live="polite" style="font-size: 12px; color: var(--v5-ink-3)">{{ t.taskHistory.loading }}</text>
       <view v-else-if="deviceTodayCompleted.length">
         <NxAmountRow v-if="todayRewardUnit" header compact :amount="todayRewardUnit" time="" />
@@ -369,15 +445,15 @@
     <template v-if="stage">
       <view class="earn-stage__stats">
         <view class="earn-stage__stat"><text class="earn-stage__label">{{ t.earn.todayEarnings }}</text><text class="earn-stage__value" :class="{ 'earn-stage__value--ok': !visibility.hidden }">{{ visibility.mask(phoneFactsReady ? formatUsd(device.todayEarnings, 'overview', true) : '—') }}</text></view>
-        <view class="earn-stage__stat"><text class="earn-stage__label">{{ t.earn.todayUvt }}</text><text class="earn-stage__value" :class="{ 'earn-stage__value--nex': !visibility.hidden }">{{ visibility.mask(phoneFactsReady ? `+${formatAmount(device.todayEarningsNEX)}` : '—') }}</text></view>
+        <view class="earn-stage__stat"><text class="earn-stage__label">{{ t.earn.todayUvt }}</text><text class="earn-stage__value" :class="{ 'earn-stage__value--nex': !visibility.hidden }">{{ visibility.mask(phoneFactsReady ? (isGiftTrial ? giftStageTodayUvt : `+${formatAmount(device.todayEarningsNEX)}`) : '—') }}</text></view>
         <view class="earn-stage__stat" :role="capacityTappable ? 'button' : undefined" :tabindex="capacityTappable ? 0 : undefined" :aria-label="capacityTappable ? `${t.earn.jobCapacity} ${visibility.mask(stageCapacityText)} · ${t.earn.capExplainS1Title}` : undefined" @click.stop="capacityTappable && openExplainer()" @keydown.enter.stop.prevent="capacityTappable && openExplainer()" @keydown.space.stop.prevent="capacityTappable && openExplainer()"><text class="earn-stage__label">{{ t.earn.jobCapacity }}</text><text class="earn-stage__value" :class="{ 'earn-stage__value--text': inSubsidy && phoneFactsReady }">{{ visibility.mask(stageCapacityText) }}</text></view>
       </view>
       <view v-if="phoneFactsReady" class="earn-stage__recent" data-device-today-completed="true">
-        <view class="earn-stage__recent-head"><text class="earn-stage__recent-title">{{ t.earn.todayRecentCompleted }}</text><view class="earn-stage__link earn-stage__link--fixed" role="link" tabindex="0" @click.stop="goTaskHistory" @keydown.enter.stop.prevent="goTaskHistory"><text>{{ t.taskHistory.viewAllAccountReceipts }}</text><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></view></view>
-        <text v-if="remoteApiEnabled && app.remoteAssignmentStatus === 'error'" class="block" style="min-height:44px;color:var(--v5-ink-3)">—</text>
+        <view class="earn-stage__recent-head"><text class="earn-stage__recent-title">{{ t.earn.todayRecentCompleted }}<template v-if="isGiftTrial && taskHistoryReady">&nbsp;({{ visibility.mask(deviceTodayCompleted.length) }})</template></text><view class="earn-stage__link earn-stage__link--fixed" role="link" tabindex="0" @click.stop="goTaskHistory" @keydown.enter.stop.prevent="goTaskHistory" @keydown.space.stop.prevent="goTaskHistory"><text>{{ t.taskHistory.viewAllAccountReceipts }}</text><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></view></view>
+        <text v-if="taskHistoryUnknown" class="block" style="min-height:44px;color:var(--v5-ink-3)">—</text>
         <text v-else-if="!taskHistoryReady" class="earn-stage__recent-note" role="status" aria-live="polite">{{ t.taskHistory.loading }}</text>
         <view v-else-if="deviceTodayCompleted.length" class="earn-stage__rows">
-          <NxAmountRow v-if="todayRewardUnit" header compact :amount="todayRewardUnit" />
+          <NxAmountRow v-if="todayRewardUnit" header compact :name="isGiftTrial ? t.home.jobLabel : undefined" :amount="todayRewardUnit" />
           <NxAmountRow v-for="done in deviceTodayCompleted" :key="done.receiptNo ?? done.id" compact data-phone-today-task="true" :name="done.type" :amount="visibility.mask(formatTaskReward(done, true, !todayRewardUnit))" :unit="todayRewardUnit ?? undefined" :tone="visibility.hidden ? 'muted' : 'success'" />
         </view>
         <text v-else class="earn-stage__recent-note">{{ t.home.ledgerEmpty }}</text>
@@ -398,6 +474,10 @@ import { formatUsd } from "@/lib/usd-display";
 import { useDeviceStatisticsCapabilityCopy } from "@/i18n/device-statistics-capability";
 import { canControlDevice } from "@/lib/device-control-platform";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxDeviceStopDialog from "@/components/ui/nx-device-stop-dialog.vue";
+import NxHintRow from "@/components/ui/nx-hint-row.vue";
+import NxIcon from "@/components/ui/nx-icon.vue";
+import NxSourceTag from "@/components/ui/nx-source-tag.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import LiquidGlass from "@/components/liquid-glass.vue";
 import DeviceDeactivateSheet from "@/components/me/device-deactivate-sheet.vue";
@@ -963,12 +1043,21 @@ import JobGauge from "@/components/earn/job-gauge.vue";
 .nx-action-sheet__head { display: flex; flex-direction: column; gap: 2px; padding: 4px 4px 0; }
 .nx-action-sheet__title { color: var(--v5-ink); font-size: var(--ui-type-section); line-height: var(--ui-type-section-lh); font-weight: var(--ui-type-section-weight); overflow-wrap: break-word; }
 .nx-action-sheet__meta { display: flex; align-items: center; gap: 6px; color: var(--v5-ink-3); font-size: var(--ui-type-description); line-height: var(--ui-type-description-lh); }
-.nx-action-sheet__dot { width: 6px; height: 6px; flex: none; border-radius: 999px; background: var(--v5-success); }
+.nx-action-sheet__meta--gift { flex-wrap: wrap; row-gap: calc(var(--v5-space-1) / 2); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
+.nx-action-sheet__online { white-space: nowrap; }
+.nx-action-sheet__code { color: var(--v5-ink-2); font-family: var(--font-metric); letter-spacing: 0; white-space: nowrap; }
+.nx-action-sheet__sep { color: var(--v5-ink-3); }
+.nx-action-sheet__source { min-width: 0; overflow-wrap: break-word; }
+.nx-action-sheet__dot { width: 7px; height: 7px; flex: none; border-radius: 999px; background: var(--v5-success); }
 .nx-action-sheet__group { border-radius: 20px; background: var(--v5-surface-2); overflow: hidden; }
 .nx-action-sheet__row { min-height: 56px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--v5-border); cursor: pointer; }
 .nx-action-sheet__row:last-child { border-bottom: 0; }
 .nx-action-sheet__row:active { opacity: .75; }
 .nx-action-sheet__row[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+/* Disabled gift-trial stop row keeps full contrast on its reason line (trial-device.html `earn-unknown-menu`). */
+.nx-device-quick-gift-stop[aria-disabled="true"] { opacity: 1; cursor: default; }
+.nx-device-quick-gift-stop[aria-disabled="true"] .nx-action-sheet__icon,
+.nx-device-quick-gift-stop[aria-disabled="true"] .nx-action-sheet__label { opacity: .5; }
 .nx-action-sheet__icon { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 10px; }
 /* 取消激活 is a reverse action in a 更多 menu: neutral icon and text (03 §3.1). */
 .nx-action-sheet__icon--neutral { background: color-mix(in srgb, var(--v5-ink) 8%, transparent); color: var(--v5-ink-3); }
@@ -1032,10 +1121,17 @@ import JobGauge from "@/components/earn/job-gauge.vue";
 .earn-stage__top { position: relative; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 0 18px; }
 .earn-stage__id { min-width: 0; }
 .earn-stage__name { display: block; font: 600 20px/28px var(--font-v5); color: var(--v5-ink); overflow-wrap: break-word; }
+.earn-stage__line { display: flex; align-items: center; gap: var(--v5-space-2); flex-wrap: wrap; margin-top: var(--v5-space-1); }
 .earn-stage__status { display: flex; align-items: center; gap: 6px; margin-top: 2px; font: 400 13px/18px var(--font-v5); color: var(--v5-ink-3); }
+.earn-stage__status--inline { margin-top: 0; white-space: nowrap; }
+.earn-stage__online-text { white-space: nowrap; }
+.earn-stage__exp { display: flex; flex-wrap: wrap; column-gap: 6px; margin-top: calc(var(--v5-space-1) + var(--v5-space-1) / 2); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); color: var(--v5-ink-3); font-variant-numeric: tabular-nums; }
+.earn-stage__exp-seg { white-space: nowrap; }
+.earn-stage__pending { margin: var(--v5-space-3) 18px 0; }
 .earn-stage__dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--v5-ink-4); }
 .earn-stage__dot.nx-online-dot { background: var(--v5-success); }
 .earn-stage__more { position: relative; flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--v5-ink); cursor: pointer; }
+.earn-stage__more--disabled { opacity: .5; cursor: default; }
 .earn-stage__more::after { content: ""; position: absolute; inset: -4px; }
 .earn-stage__more:focus-visible, .earn-stage__link:focus-visible, .earn-stage__stat[role="button"]:focus-visible { outline: 2px solid var(--v5-brand); outline-offset: 2px; }
 .earn-stage__offline-art { position: relative; width: 150px; height: 108px; margin: 18px auto 0; }
@@ -1052,6 +1148,7 @@ import JobGauge from "@/components/earn/job-gauge.vue";
 :is(.nx-loops-paused, .nx-chassis[data-scrolling="true"]) .earn-stage__eq--running > view { animation-play-state: paused; }
 .earn-stage__eq--running > view:nth-child(2) { animation-delay: -.3s; }
 .earn-stage__eq--running > view:nth-child(3) { animation-delay: -.6s; }
+.earn-stage__eq--off > view { background: var(--v5-ink-4); animation: none; }
 .earn-stage__pct { font: 500 30px/34px var(--font-metric); color: var(--v5-ink); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .earn-stage__pct-unit { font: 500 16px/20px var(--font-metric); color: var(--v5-ink-3); letter-spacing: 0; }
 .earn-stage__note { display: block; font: 400 12px/18px var(--font-v5); color: var(--v5-ink-3); }
@@ -1077,6 +1174,7 @@ import JobGauge from "@/components/earn/job-gauge.vue";
 .earn-stage__link--fixed uni-text, .earn-stage__link--fixed text { white-space: nowrap; }
 .earn-stage__recent-note { display: block; font: 400 12px/18px var(--font-v5); color: var(--v5-ink-3); }
 .earn-stage__rows { position: relative; }
+.earn-stage__rows :deep(.nx-amount-row--header .nx-amount-row__name) { color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .earn-stage__foot { position: relative; display: flex; justify-content: flex-end; margin: 4px 18px 0; }
 @keyframes earn-stage-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes earn-stage-eq { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }

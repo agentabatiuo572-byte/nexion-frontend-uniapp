@@ -1,9 +1,35 @@
 <template>
   <AppChassis active="earn">
-    <view class="nx-device-detail pb-8" style="color: var(--v5-ink)">
+    <view
+      class="nx-device-detail"
+      :class="{ 'nx-device-detail--with-bar': showBuySameBar }"
+      style="color: var(--v5-ink)"
+    >
       <SubPageHeader :back="backHref" :title="deviceTitle" />
 
-      <view v-if="device && !waitingForFleet && !fleetFailed" class="nx-device-detail__surface nx-glass-card mx-4">
+      <!-- Ended gift-code trial (USER_STOPPED / EXPIRED) -->
+      <view v-if="isEndedGiftTrial && ownedGiftTrial" class="nx-device-detail__wrap">
+        <GiftTrialDetailEnded
+          :product-name="endedProductName"
+          :product-no="endedProductNo"
+          :image-url="endedImageUrl"
+          :reason="ownedGiftTrial.reason"
+          :ended-at="ownedGiftTrial.endedAt"
+        />
+      </view>
+
+      <!-- Active or stop-pending gift-code trial (fleet row and/or owner read) -->
+      <view v-else-if="isActiveGiftTrial" class="nx-device-detail__wrap">
+        <GiftTrialDetailCards
+          :device="fleetGiftDevice"
+          :owned-trial="activeOwnedGiftTrial"
+          :now="now"
+          :monotonic-now="monotonicNow"
+        />
+      </view>
+
+      <!-- Ordinary (non-gift-trial) active device detail: existing layout preserved -->
+      <view v-else-if="isOrdinaryDevice && device && !waitingForFleet && !fleetFailed" class="nx-device-detail__surface nx-glass-card mx-4">
         <DeviceSlot class="device-detail-art" :device="device" :online="false" />
         <DeviceCardPC
           show-manage
@@ -15,60 +41,82 @@
         />
       </view>
 
-      <!-- A valid deep link starts from an empty remote account snapshot. Keep
-           it visibly loading until this account's fleet authority settles. -->
-      <view v-else-if="waitingForFleet" class="nx-device-detail__loading mx-4" role="status" aria-live="polite" :style="loadingStyle">
-        <view :style="loadingBarStyle" />
-        <view :style="loadingBarStyle" />
-        <text :style="loadingTextStyle">{{ t.earn.deviceLoading }}</text>
+      <!-- First load: gift-code trial skeleton when cached fleet identifies a gift trial; otherwise ordinary skeleton -->
+      <view v-else-if="waitingForFleet && isCachedGiftTrial" class="nx-device-detail__wrap nx-device-detail__loading">
+        <GiftTrialDetailLoading />
       </view>
+      <view v-else-if="waitingForFleet" class="nx-device-detail__loading nx-device-detail__loading--ordinary mx-4" role="status" aria-live="polite">
+        <view class="nx-device-detail__loading-bar" />
+        <view class="nx-device-detail__loading-bar" />
+        <text class="nx-device-detail__loading-text">{{ t.earn.deviceLoading }}</text>
+      </view>
+
+      <!-- Read failed: single auto-retry line + text reload button (trial-device.html `read-failed`) -->
       <EmptyState
         v-else-if="fleetFailed"
         class="nx-device-detail__error mx-4"
-        kind="recoverable-error" page
+        kind="recoverable-error"
+        page
         :title="t.empty.errorTitle"
+        :desc="t.giftTrial.autoRetrying"
         :cta-label="t.ui.reload"
         emphasis
         @cta="retryFleet"
       />
-      <!-- A not-found result is only meaningful after the current fleet is
-           ready. This class remains the explicit route-check anchor. -->
+
+      <!-- Not found (404 / absent from current account): EmptyState + full-width neutral glass L back button -->
       <EmptyState
         v-else-if="showNotFound"
-        class="nx-device-detail__empty mx-4"
-        kind="recoverable-error" page
+        class="nx-device-detail__empty"
+        kind="recoverable-error"
+        page
         :title="t.earn.deviceNotFound"
-      />
-      <!-- 找不到设备时单独显示返回按钮，保留 .nx-device-detail__back 作为定位标记。 -->
-      <view
-        v-if="showNotFound"
-        class="nx-device-detail__back mx-4 inline-flex items-center justify-center active:scale-[0.98] transition-transform"
-        :style="backButtonStyle"
-        role="button"
-        tabindex="0"
-        :aria-label="backLabel"
-        @click="goBack"
-        @keydown.enter.prevent="goBack"
-        @keydown.space.prevent="goBack"
+        :desc="t.giftTrial.notOnAccount"
       >
-        <text>{{ backLabel }}</text>
-      </view>
+        <!-- back 按钮独立保留:走查脚本 r7-device-detail-runtime.mjs 按 .nx-device-detail__back 定位它 -->
+        <NxButton
+          class="nx-device-detail__back"
+          variant="secondary"
+          size="large"
+          :label="backLabel"
+          @click="goBack"
+        />
+      </EmptyState>
     </view>
+
     <CapacityExplainerSheet />
+
+    <!-- Buy-same-model floating bottom primary button: shown in active and ended states strictly when sameProductPurchasable is true -->
+    <template #pageFixed>
+      <view v-if="showBuySameBar" class="nx-device-detail__buy-bar nx-glass-bar">
+        <NxButton
+          class="nx-device-detail__buy-btn"
+          variant="primary"
+          size="large"
+          icon="arrow-right"
+          :label="t.giftTrial.buySameModel"
+          @click="onBuySameModel"
+        />
+      </view>
+    </template>
   </AppChassis>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch, type CSSProperties } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { onLoad, onShow, onHide, onUnload } from "@dcloudio/uni-app";
 import type { OwnedGiftTrial } from "@/api/device-e3-api";
 import { remoteApiEnabled } from "@/api/runtime";
 import AppChassis from "@/components/app-chassis.vue";
 import CapacityExplainerSheet from "@/components/earn/capacity-explainer-sheet.vue";
 import DeviceCardPC from "@/components/earn/device-card-pc.vue";
+import GiftTrialDetailCards from "@/components/earn/gift-trial-detail-cards.vue";
+import GiftTrialDetailEnded from "@/components/earn/gift-trial-detail-ended.vue";
+import GiftTrialDetailLoading from "@/components/earn/gift-trial-detail-loading.vue";
 import EmptyState from "@/components/empty-state.vue";
 import DeviceSlot from "@/components/home/device-slot.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
+import NxButton from "@/components/ui/nx-button.vue";
 import { useAutoRecovery } from "@/composables/use-auto-recovery";
 import { useVisibleInterval } from "@/composables/use-tab-page-lifecycle";
 import { useT } from "@/i18n/use-t";
@@ -223,6 +271,28 @@ const isCachedGiftTrial = computed(() => {
   return Boolean(cached && isGiftTrialDevice(cached));
 });
 
+// When an active gift-code trial transitions to ended (e.g. stop confirmed and "⋯" is gone),
+// land focus on the ended card heading after the closing dialog's restore tick (03 §3.5).
+watch(
+  [isEndedGiftTrial, isActiveGiftTrial],
+  async ([ended], [prevEnded, prevActive]) => {
+    if (!ended || prevEnded || !prevActive || typeof document === "undefined") return;
+    await nextTick();
+    await nextTick();
+    const title = document.querySelector<HTMLElement>(".gift-ended__title");
+    if (!title) return;
+    if (!title.hasAttribute("tabindex")) {
+      title.setAttribute("tabindex", "-1");
+      title.style.outline = "none";
+      title.addEventListener("blur", () => {
+        title.removeAttribute("tabindex");
+        title.style.removeProperty("outline");
+      }, { once: true });
+    }
+    title.focus({ preventScroll: true });
+  },
+);
+
 // Retain only this exact device's own product identity for the brief window when a bare stop receipt
 // arrives before the follow-up owner read populates productName/productNo (never borrow another device's fields,
 // and never retain sameProductPurchasable across ended).
@@ -359,47 +429,61 @@ async function retryFleet() {
   fleetReadStatus.value = refreshed && app.remoteFleetStatus === "ready" ? "ready" : "error";
   if (fleetReadStatus.value === "ready" && !device.value) await readOwner();
 }
-
-const loadingStyle: CSSProperties = {
-  marginTop: "12px",
-  padding: "24px",
-  borderRadius: "16px",
-  background: "var(--v5-surface)",
-};
-const loadingBarStyle: CSSProperties = {
-  height: "14px",
-  marginBottom: "10px",
-  borderRadius: "7px",
-  background: "var(--v5-surface-2)",
-};
-const loadingTextStyle: CSSProperties = {
-  display: "block",
-  marginTop: "16px",
-  fontSize: "var(--ui-type-list-subtitle)",
-  color: "var(--v5-ink-3)",
-};
-
-const emptyStyle: CSSProperties = {
-  marginTop: "12px",
-  padding: "18px",
-  borderRadius: "16px",
-  background: "var(--v5-surface)",
-};
-const emptyTitleStyle: CSSProperties = {
-  fontSize: "var(--ui-type-list-title)",
-  fontWeight: 500,
-  color: "var(--v5-ink)",
-};
-const backButtonStyle: CSSProperties = {
-  height: "44px",
-  marginTop: "14px",
-  padding: "0 18px",
-  borderRadius: "999px",
-  background: "var(--v5-brand)",
-  color: "var(--v5-on-brand)",
-  fontSize: "var(--ui-type-button)",
-  fontWeight: 500,
-};
 </script>
 
-<style scoped>.device-detail-art { height:210px; }.device-detail-art :deep(.nx-home-art) { width:210px; }.nx-device-detail__surface :deep(.earn-device-art) { display:none; }</style>
+<style scoped>
+.nx-device-detail {
+  padding-bottom: var(--v5-space-8);
+}
+.nx-device-detail--with-bar {
+  padding-bottom: calc(48px + var(--nx-tray-bottom) + var(--v5-space-4));
+}
+.nx-device-detail__wrap {
+  padding: var(--v5-space-1) var(--v5-space-4) 0;
+}
+.nx-device-detail__loading--ordinary {
+  margin-top: var(--v5-space-3);
+  padding: var(--v5-space-6);
+  border-radius: var(--v5-radius-m);
+  background: var(--v5-surface);
+}
+.nx-device-detail__loading-bar {
+  height: 14px;
+  margin-bottom: 10px;
+  border-radius: 7px;
+  background: var(--v5-surface-2);
+}
+.nx-device-detail__loading-text {
+  display: block;
+  margin-top: var(--v5-space-4);
+  font-size: var(--ui-type-list-subtitle);
+  color: var(--v5-ink-3);
+}
+.nx-device-detail__back {
+  width: 100%;
+  margin-top: var(--v5-space-6);
+}
+.nx-device-detail__buy-bar {
+  position: absolute;
+  z-index: 36;
+  display: flex;
+}
+.nx-device-detail__buy-btn {
+  display: flex;
+  flex: 1;
+}
+.device-detail-art {
+  height: 210px;
+}
+.device-detail-art :deep(.nx-home-art) {
+  width: 210px;
+}
+.nx-device-detail__surface :deep(.earn-device-art) {
+  display: none;
+}
+@media (max-width: 374px) {
+  .nx-device-detail__wrap {
+    padding-inline: var(--v5-space-3);
+  }
+}
+</style>

@@ -18,11 +18,12 @@
     </view>
     <template v-else>
       <view class="fleet-stage__chips" role="tablist" :aria-label="t.earn.selectDevice">
-        <view v-for="item in items" :key="item.key" class="fleet-stage__chip" :class="{ 'fleet-stage__chip--selected nx-frosted-button': item.key === selected?.key, 'fleet-stage__chip--off': !item.online }" role="tab" :tabindex="item.key === selected?.key ? 0 : -1" :aria-selected="item.key === selected?.key ? 'true' : 'false'" @click="select(item.key)" @keydown.right.prevent="move(1)" @keydown.left.prevent="move(-1)">
+        <view v-for="item in items" :key="item.key" class="fleet-stage__chip" :class="{ 'fleet-stage__chip--selected nx-frosted-button': item.key === selected?.key, 'fleet-stage__chip--off': !item.online && !item.stopPending }" role="tab" :tabindex="item.key === selected?.key ? 0 : -1" :aria-selected="item.key === selected?.key ? 'true' : 'false'" :aria-label="chipAriaLabel(item)" @click="select(item.key)" @keydown.right.prevent="move(1)" @keydown.left.prevent="move(-1)">
           <DeviceArt v-if="item.device" class="fleet-stage__chip-art" :device="item.device" />
           <DeviceArt v-else class="fleet-stage__chip-art" :src="trialArt" />
           <text class="fleet-stage__chip-name">{{ item.name }}</text>
           <NxTag v-if="!item.device" tone="brand" :label="trialCopy.imageBadge" />
+          <view v-else-if="item.giftTrial" class="fleet-stage__chip-gift" role="img" :aria-label="t.giftTrial.sourceLabel"><NxIcon name="gift" :size="14" /></view>
           <view class="fleet-stage__chip-dot" :class="{ 'fleet-stage__chip-dot--on': item.online }" />
         </view>
         <view v-if="fleet.countReady.value && fleet.freeSlots.value > 0" class="fleet-stage__chip fleet-stage__chip--add" role="button" tabindex="0" :aria-label="`${t.earn.addDevice}, ${freeSlotsText}`" @click="addDevice"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></view>
@@ -54,6 +55,7 @@ import { useSlotActionSheet } from "@/store/slot-action-sheet";
 import { useFleetSlots } from "@/composables/use-fleet-slots";
 import type { Device } from "@/store/types";
 import DeviceArt from "@/components/device-art.vue";
+import NxIcon from "@/components/ui/nx-icon.vue";
 import NxTag from "@/components/ui/nx-tag.vue";
 import DeviceCardPC from "./device-card-pc.vue";
 import TrialStage from "./trial-stage.vue";
@@ -89,6 +91,14 @@ const items = computed<StageItem[]>(() => [
     };
   }),
 ]);
+function chipAriaLabel(item: StageItem): string | undefined {
+  if (!item.giftTrial) return undefined;
+  return [
+    item.name,
+    t.value.giftTrial.sourceLabel,
+    item.stopPending ? t.value.giftTrial.stopConfirming : item.online ? t.value.earn.online : "",
+  ].filter(Boolean).join(" · ");
+}
 // One concrete selection per visit: the first device with a job in progress, otherwise the first item. It is
 // committed once the fleet and its task snapshot are known, kept while that item exists (so a task refresh never
 // swaps the stage and unmounts an open menu or sheet), replaced only when it disappears, and reset on a new visit
@@ -137,6 +147,8 @@ function addDevice() { useSlotActionSheet().openForSlot(); }
 .fleet-stage__chip:active { opacity: .85; }
 .fleet-stage__chip-art { width: 34px; height: 30px; flex: none; }
 .fleet-stage__chip--off .fleet-stage__chip-art { filter: grayscale(.75); opacity: .55; }
+/* Amber gift badge keeps its hue when the selected chip switches text to brand (trial-device.html .chip .gm). */
+.fleet-stage__chip-gift { display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--v5-warning-ink); }
 .fleet-stage__chip-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--v5-ink-4); }
 .fleet-stage__chip-dot--on { background: var(--v5-success); }
 .fleet-stage__chip--add { width: 44px; padding: 0; justify-content: center; background: transparent; color: var(--v5-ink-3); }

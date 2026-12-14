@@ -1,8 +1,9 @@
 <!-- One occupied compute slot on the device warehouse hero (P-43): live LED, device art, name and a running strip while online. -->
 <template>
-  <view class="device-bay" :class="{ 'device-bay--online': online, 'device-bay--phone': device?.kind === 'phone' }" role="button" tabindex="0" :aria-label="label" @click="emit('open')">
+  <view class="device-bay" :class="{ 'device-bay--online': online, 'device-bay--pending': stopPending, 'device-bay--phone': device?.kind === 'phone' }" role="button" tabindex="0" :aria-label="label" @click="emit('open')">
     <view class="device-bay__led" :class="{ 'device-bay__led--off': !online }" aria-hidden="true" />
     <NxTag v-if="badge" class="device-bay__badge" tone="brand">{{ badge }}</NxTag>
+    <NxSourceTag v-else-if="giftBadgeLabel" class="device-bay__badge device-bay__badge--gift" form="icon" :icon-size="13" :aria-label="giftBadgeLabel" />
     <view class="device-bay__art" aria-hidden="true">
       <view class="device-bay__floor" />
       <view class="device-bay__frame"><image v-if="src" class="device-bay__image" :src="src" mode="aspectFit" @error="imageError" /></view>
@@ -15,6 +16,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import NxTag from "@/components/ui/nx-tag.vue";
+import NxSourceTag from "@/components/ui/nx-source-tag.vue";
 import type { Device } from "@/store/types";
 import { useDeviceProductImage } from "@/composables/use-device-product-image";
 
@@ -34,6 +36,7 @@ const src = computed(() => props.image ?? (props.device ? imageSrc.value : undef
 /* The trial tag (NxTag, 03 §3.8) sits in the top-right corner, mirroring the LED, and may cover the art (user).
    Its brand tint sits on an opaque surface so the device never shows through the label. */
 .device-bay .device-bay__badge { position: absolute; z-index: 2; top: 6px; right: 6px; max-width: calc(100% - 28px); background: linear-gradient(var(--v5-brand-soft), var(--v5-brand-soft)), var(--v5-surface); }
+.device-bay .device-bay__badge--gift { background: linear-gradient(var(--v5-warning-soft), var(--v5-warning-soft)), var(--v5-surface); }
 /* The device is the bay's main visual. The catalog art leaves about 40% empty around the machine, so a square frame
    as wide as the whole bay (the widest body, Rack P2 at 91%, still fits) sits a quarter of its width above a band 58%
    as tall: every SKU's body lands in that band, below the LED and above the name. */
@@ -45,7 +48,7 @@ const src = computed(() => props.image ?? (props.device ? imageSrc.value : undef
 .device-bay__image { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .device-bay__floor { position: absolute; left: 26%; right: 26%; bottom: 2%; height: 8px; border-radius: 50%; background: radial-gradient(closest-side, rgba(0,0,0,.65), transparent); }
 [data-theme="light"] .device-bay__floor { background: radial-gradient(closest-side, rgba(20,16,8,.20), transparent); }
-.device-bay:not(.device-bay--online) .device-bay__image { filter: grayscale(.7); opacity: .55; }
+.device-bay:not(.device-bay--online):not(.device-bay--pending) .device-bay__image { filter: grayscale(.7); opacity: .55; }
 .device-bay__name { position: relative; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; align-self: stretch; margin-top: auto; padding-top: 6px; overflow: hidden; text-align: center; white-space: normal; overflow-wrap: break-word; color: var(--v5-ink); font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5); }
 .device-bay__strip { position: absolute; left: 14px; right: 14px; bottom: 8px; height: 2px; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--v5-success) 22%, transparent); }
 .device-bay__strip > view { width: 36%; height: 100%; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--v5-success), transparent); animation: device-bay-flow 2.4s cubic-bezier(.45, 0, .55, 1) infinite; animation-delay: calc(var(--i, 0) * .3s); }
