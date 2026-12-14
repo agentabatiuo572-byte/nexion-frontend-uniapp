@@ -1,7 +1,8 @@
 import { computed } from "vue";
 import { remoteApiEnabled } from "@/api/runtime";
 import { useApp } from "@/store/app";
-import { isActiveSlotDevice } from "@/lib/device-slot-policy";
+import { isActiveSlotDevice, isGiftTrialDevice, isOrdinaryActiveDevice } from "@/lib/device-slot-policy";
+import { canControlDevice } from "@/lib/device-control-platform";
 import { deviceOnlineState } from "@/lib/hashpower";
 import { deviceTaskRecovering } from "@/lib/task-progress";
 import type { Device } from "@/store/types";
@@ -31,6 +32,14 @@ export function useFleetSlots() {
   const slotsUsed = computed(() => app.remoteSlotsUsed ?? app.activeSlotCount + (trial.reservedSlots.value ?? 0));
   const trialOnline = computed(() => trial.presentationReady.value && trial.status.value === "active");
   const devices = computed(() => fleetVisible.value ? app.visibleDevices.filter(isActiveSlotDevice) : []);
+  const controllable = computed(() => devices.value.filter(canControlDevice));
+  const onlyGiftTrialsControllable = computed(() => controllable.value.length > 0 && controllable.value.every(isGiftTrialDevice));
+  const canDeactivateActive = computed(() => controllable.value.some(device => isOrdinaryActiveDevice(device)
+    && !(remoteApiEnabled && device.pendingDeactivate) && !device.replacement));
+  const replacementCandidates = computed(() => !app.deviceControlRestricted
+    ? devices.value.filter(device => isOrdinaryActiveDevice(device) && device.kind !== "unknown"
+      && deviceOnlineState(device, Date.now(), fleetReady.value) === "online" && !device.pendingDeactivate && !device.replacement)
+    : []);
   const occupied = computed<FleetSlot[]>(() => {
     const rows = devices.value.map((device): FleetSlot => ({ kind: "device", device,
       online: !deviceTaskRecovering(device) && deviceOnlineState(device, Date.now(), fleetReady.value) === "online" }));
@@ -63,5 +72,6 @@ export function useFleetSlots() {
     return list.slice(0, app.slotCap);
   });
   const freeSlots = computed(() => Math.max(0, app.slotCap - slotsUsed.value));
-  return { trial, fleetReady, fleetVisible, countReady, slotsUsed, freeSlots, trialOnline, devices, occupied, slots };
+  return { trial, fleetReady, fleetVisible, countReady, slotsUsed, freeSlots, trialOnline, devices, occupied, slots,
+    replacementCandidates, canDeactivateActive, onlyGiftTrialsControllable };
 }
