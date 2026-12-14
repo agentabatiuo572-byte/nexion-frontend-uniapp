@@ -16,6 +16,24 @@ export type FleetSlot =
   | { kind: "reserved" }
   | { kind: "empty" };
 
+export function onlyControllableSlotsAreGiftTrials(devices: readonly Device[]) {
+  const controllable = devices.filter(device => isActiveSlotDevice(device) && canControlDevice(device));
+  return controllable.length > 0 && controllable.every(isGiftTrialDevice);
+}
+
+function fleetSnapshotReady(app: ReturnType<typeof useApp>) {
+  return !remoteApiEnabled || app.remoteFleetStatus === "ready"
+    || (app.remoteFleetStatus === "loading" && app.remoteFleetHasSnapshot);
+}
+
+/** Purchase notices and the inventory picker must agree on which slots can be freed. */
+export function slotReplacementCandidates() {
+  const app = useApp();
+  if (app.deviceControlRestricted || (remoteApiEnabled && !app.remoteFleetHasSnapshot) || !fleetSnapshotReady(app)) return [];
+  return app.visibleDevices.filter(device => isOrdinaryActiveDevice(device) && canControlDevice(device)
+    && deviceOnlineState(device, Date.now()) === "online" && !device.pendingDeactivate && !device.replacement);
+}
+
 /**
  * Slot order shared by the Home "My devices" ring, avatars and reel and the Earn ring:
  * trial → Online devices → other occupied devices → occupied but unclassified → slots being provisioned → empty.
@@ -25,21 +43,16 @@ export function useFleetSlots() {
   const app = useApp();
   const trial = useTrialPresentation();
   // Read-only presentation keeps the bound account's last confirmed fleet while a refresh is pending.
-  const fleetReady = computed(() => !remoteApiEnabled || app.remoteFleetStatus === "ready"
-    || (app.remoteFleetStatus === "loading" && app.remoteFleetHasSnapshot));
+  const fleetReady = computed(() => fleetSnapshotReady(app));
   const fleetVisible = computed(() => !remoteApiEnabled || app.remoteFleetHasSnapshot);
   const countReady = computed(() => fleetReady.value && (app.remoteSlotsUsed != null || trial.reservedSlots.value !== null));
   const slotsUsed = computed(() => app.remoteSlotsUsed ?? app.activeSlotCount + (trial.reservedSlots.value ?? 0));
   const trialOnline = computed(() => trial.presentationReady.value && trial.status.value === "active");
   const devices = computed(() => fleetVisible.value ? app.visibleDevices.filter(isActiveSlotDevice) : []);
-  const controllable = computed(() => devices.value.filter(canControlDevice));
-  const onlyGiftTrialsControllable = computed(() => controllable.value.length > 0 && controllable.value.every(isGiftTrialDevice));
-  const canDeactivateActive = computed(() => controllable.value.some(device => isOrdinaryActiveDevice(device)
+  const onlyGiftTrialsControllable = computed(() => onlyControllableSlotsAreGiftTrials(devices.value));
+  const canDeactivateActive = computed(() => devices.value.some(device => isOrdinaryActiveDevice(device) && canControlDevice(device)
     && !(remoteApiEnabled && device.pendingDeactivate) && !device.replacement));
-  const replacementCandidates = computed(() => !app.deviceControlRestricted
-    ? devices.value.filter(device => isOrdinaryActiveDevice(device) && device.kind !== "unknown"
-      && deviceOnlineState(device, Date.now(), fleetReady.value) === "online" && !device.pendingDeactivate && !device.replacement)
-    : []);
+  const replacementCandidates = computed(slotReplacementCandidates);
   const occupied = computed<FleetSlot[]>(() => {
     const rows = devices.value.map((device): FleetSlot => ({ kind: "device", device,
       online: !deviceTaskRecovering(device) && deviceOnlineState(device, Date.now(), fleetReady.value) === "online" }));

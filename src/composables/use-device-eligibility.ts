@@ -1,5 +1,6 @@
 import { computed, type ComputedRef } from "vue";
 import type { Device, DeviceKind } from "@/store/types";
+import { isGiftTrialDevice } from "@/lib/device-slot-policy";
 import { useApp } from "@/store/app";
 import { useVRank } from "@/store/v-rank";
 import { useNetwork } from "@/store/network";
@@ -49,7 +50,7 @@ export function useDeviceEligibility(
   // EligibilityContext rebuilt reactively from the store refs.
   // 设备资格只依据当前有效的账户与设备规则。
   const ctx = computed<EligibilityContext>(() => ({
-    devices: app.visibleDevices,
+    devices: app.visibleDevices.filter(device => !isGiftTrialDevice(device)),
     vRank: vRank.myRank,
     cumulativeDepositUsdt: app.user.cumulativeDepositUsdt,
     accountCreatedAt: app.user.joinedAt,

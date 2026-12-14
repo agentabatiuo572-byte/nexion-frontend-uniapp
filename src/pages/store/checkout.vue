@@ -232,7 +232,7 @@
                 <NxButton variant="link" size="small" :label="t.store.coBrowseOtherDevices" @click="goStore"><text class="nx-after-chevron">{{ t.store.coBrowseOtherDevices }}</text></NxButton>
               </view>
             </view>
-            <view v-if="checkoutFullSlots && !checkoutCapacityBlocked" class="checkout-note checkout-note--warning" role="status" data-testid="checkout-inventory-notice"><text>{{ app.deviceControlRestricted ? t.tradein.fullSlotsInventoryNoticeNoReplace : t.tradein.fullSlotsInventoryNotice }}</text></view>
+            <view v-if="checkoutFullSlots && !checkoutCapacityBlocked" class="checkout-note checkout-note--warning" role="status" data-testid="checkout-inventory-notice"><text>{{ slotsFullText }}</text></view>
             <view v-else-if="!remoteApiEnabled && capped" class="checkout-note checkout-note--warning"><text>{{ slotsFullText }}</text></view>
             <CheckoutLegal @navigate="openCheckoutLegal" />
           </view>
@@ -489,7 +489,10 @@ import { navReplace, navReset, navBack, navTo } from "@/lib/route";
 import { clearTrialTopup, originalTrialCheckoutHref, readTrialTopup, rememberTrialTopup } from "@/lib/trial-topup-return";
 import type { DeviceKind } from "@/store/types";
 import { confirm, toast, useUI } from "@/store/ui";
-import { confirmInventoryPlacement } from "@/lib/inventory-placement-confirm";
+import { useDeviceSlotReplacementCopy } from "@/i18n/device-slot-replacement";
+import { onlyControllableSlotsAreGiftTrials } from "@/composables/use-fleet-slots";
+import { isGiftTrialDevice } from "@/lib/device-slot-policy";
+import { confirmInventoryPlacement, inventoryPlacementNotice } from "@/lib/inventory-placement-confirm";
 import { apiRuntimeConfig, deviceE3Api, orderApi, purchaseEligibilityApi, remoteApiEnabled } from "@/api/runtime";
 import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal, isRobotOperationForbidden } from "@/api/errors";
 import { executeSelectedPurchase } from "@/lib/selected-purchase-payment";
@@ -1926,7 +1929,7 @@ const appliedTradeinView = computed(() => {
   const p = product.value;
   if (!a || !p || a.targetKind !== p.id) return null;
   const device = app.devices.find((d) => d.id === a.oldDeviceId);
-  if (!device || (!remoteApiEnabled && isDeviceTaskBlocked(device))) return null;
+  if (!device || isGiftTrialDevice(device) || (!remoteApiEnabled && isDeviceTaskBlocked(device))) return null;
   const quote = a.canonicalQuote;
   if (remoteApiEnabled && (!quote || quote.sourceDeviceId !== Number(device.id)
       || quote.targetProductNo !== p.id)) return null;
@@ -2025,6 +2028,10 @@ async function readCheckoutTradeinQuote(scope: CheckoutRouteScope, reviewed: Can
   const environment = apiRuntimeConfig.environment, baseUrl = apiRuntimeConfig.baseUrl;
   const applies = () => current() && environment === apiRuntimeConfig.environment && baseUrl === apiRuntimeConfig.baseUrl;
   if (!applies()) return null;
+  if (app.devices.some(device => device.id === String(source) && isGiftTrialDevice(device))) {
+    setAccess({ status: "changed" });
+    return null;
+  }
   if (previous.status !== "denied") setAccess({ status: "pending" });
   try {
     const fresh = await deviceE3Api.quote(source, target);
@@ -2062,7 +2069,7 @@ function resolveQuotedTradeIn(): { device: (typeof app.devices)[number]; credit:
   const p = product.value;
   if (!quotedTradeIn || !p || trialConversionMode.value) return null;
   const device = app.devices.find((d) => d.id === quotedTradeIn!.deviceId);
-  if (!device || (!remoteApiEnabled && isDeviceTaskBlocked(device))) return null;
+  if (!device || isGiftTrialDevice(device) || (!remoteApiEnabled && isDeviceTaskBlocked(device))) return null;
   const credit = computeTradeInCredit(getTradeinSourcePrice(device), Math.max(0, device.cumulativeEarningsUsdt ?? 0), p.price);
   return credit > 0 ? { device, credit } : null;
 }
@@ -2250,7 +2257,7 @@ function missingTradeinSource(eligibility: CanonicalTradeinEligibility): boolean
 function paidTradeinSourceIds(eligibility: CanonicalTradeinEligibility | null, productNo: string): string[] {
   if (!eligibility?.eligible || eligibility.targetProductNo !== productNo) return [];
   return eligibility.sources.filter(source => source.eligible && app.devices.some(device =>
-    device.id === String(source.sourceDeviceId) && device.kind !== "phone" && device.paidPriceUsdt > 0))
+    device.id === String(source.sourceDeviceId) && !isGiftTrialDevice(device) && device.kind !== "phone" && device.paidPriceUsdt > 0))
     .map(source => String(source.sourceDeviceId));
 }
 
@@ -2872,7 +2879,12 @@ function changeTrialDevice() {
 }
 const cardFeeText = computed(() => formatAmount(cardFee.value));
 const paymentLabel = computed(() => ALL_PAYMENT_METHODS.value.find((m) => m.id === payment.value)?.label ?? "");
-const slotsFullText = computed(() => fmt(t.value.store.coSlotsFull, { max: app.slotCap }));
+const replacementCopy = useDeviceSlotReplacementCopy();
+const slotsFullText = computed(() => {
+  if (remoteApiEnabled) return inventoryPlacementNotice(t.value, { count: 1, full: true });
+  return onlyControllableSlotsAreGiftTrials(app.visibleDevices)
+    ? replacementCopy.value.noCandidateGiftTrial : fmt(t.value.store.coSlotsFull, { max: app.slotCap });
+});
 const activatingSubText = computed(() => {
   const raw = completedOrder.value?.dataCenter?.trim();
   if (!raw) return reviewCopy.value.provisioningLocationPending;

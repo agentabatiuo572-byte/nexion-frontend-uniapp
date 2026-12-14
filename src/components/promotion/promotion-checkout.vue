@@ -919,7 +919,7 @@ const inventoryPlacement = computed((): (InventoryPlacement & { purchased: boole
 const inventoryNotice = computed(() => {
   const placement = inventoryPlacement.value;
   if (!placement) return "";
-  return inventoryPlacementNotice(t.value, placement, app.deviceControlRestricted);
+  return inventoryPlacementNotice(t.value, placement);
 });
 async function createOrder(){
   if(!current()||!visible.value||leaving.value||recoverKeepBeforeNewPurchase(true)||!canCreate.value)return;

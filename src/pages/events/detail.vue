@@ -75,6 +75,8 @@ import { isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadlin
 import { apiClient, eventsApi, remoteApiEnabled } from "@/api/runtime";
 import { captureRuntimeRevision, subscribeRuntimeRevision } from "@/api/order-api";
 import { createEventDetailApi, type EventDetail, type EventEligibilityReason } from "@/api/event-detail-api";
+import { useFleetSlots } from "@/composables/use-fleet-slots";
+import { useDeviceSlotReplacementCopy } from "@/i18n/device-slot-replacement";
 import { useApp } from "@/store/app";
 import { useLocaleStore } from "@/store/locale";
 import { eventDetailCopy } from "@/i18n/event-detail";
@@ -93,6 +95,8 @@ const genesisCfg = useGenesisConfig();
 const language = computed(() => serverLanguage(locale.code));
 const copy = computed(() => eventDetailCopy[uiLocale(locale.code)]);
 const uiT = useT();
+const { fleetReady, fleetVisible, canDeactivateActive, onlyGiftTrialsControllable } = useFleetSlots();
+const replacementCopy = useDeviceSlotReplacementCopy();
 const reminderCopy = computed(() => eventReminderCopy[uiLocale(locale.code)]);
 const detail = ref<EventDetail | null>(null), loading = ref(true), error = ref(false), busy = ref(false), commandError = ref(false);
 const readingReceipt = ref(false);
@@ -166,9 +170,12 @@ function reset() {
 function showCommandFailure(failure: Exclude<EventCommandFailure, "unknown">) {
   if (failure === "claimed") toast.info(copy.value.eligibility.CLAIMED);
   else if (failure === "joined") toast.info(copy.value.joined);
-  // Each says what happened and the next step (06 §6.1): slots reuse the warehouse line, stock and account add a line.
-  else if (failure === "slots") toast.error(uiT.value.myDevices.inventorySlotsFullWarning);
-  else if (failure === "stock") toast.error(copy.value.failed.stock, copy.value.failed.stockNext);
+  else if (failure === "slots") {
+    const known = fleetReady.value && fleetVisible.value;
+    if (known && canDeactivateActive.value) toast.error(uiT.value.myDevices.inventorySlotsFullWarning);
+    else if (known && onlyGiftTrialsControllable.value) toast.error(replacementCopy.value.noCandidateGiftTrial);
+    else toast.error(uiT.value.giftCode.slotFullTitle, uiT.value.giftCode.slotFullManage);
+  } else if (failure === "stock") toast.error(copy.value.failed.stock, copy.value.failed.stockNext);
   else if (failure === "account") toast.error(copy.value.failed.account, copy.value.failed.contactSupport);
   // A rule or data refusal the user cannot fix in the app: say where to go next (06 §6.1).
   else if (failure === "generic") toast.error(copy.value.failed.generic, copy.value.failed.contactSupport);

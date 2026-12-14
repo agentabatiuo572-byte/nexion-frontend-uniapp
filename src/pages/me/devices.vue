@@ -585,6 +585,8 @@ const slotsFullWarningText = computed(() => {
     ? replacementCopy.value.noCandidateLine
     : t.value.myDevices.inventorySlotsFullWarning;
 });
+const slotsFullToast = computed(() => onlyGiftTrialsControllable.value
+  ? replacementCopy.value.noCandidateGiftTrial : fmt(t.value.myDevices.inventoryToastSlotsFull, { max: app.slotCap }));
 const tasksConfirmed = computed(() => !remoteApiEnabled || app.remoteAssignmentStatus === "ready"
   || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot));
 function replacementTiming(device: Device): "idle" | "busy" | null {
@@ -629,7 +631,7 @@ function candidateLabel(device: Device) {
 }
 
 function canStartSlotReplacement(device: Device) {
-  return remoteApiEnabled && slotsUsed.value !== null && slotsFull.value && activationReady.value && device.kind !== "phone"
+  return remoteApiEnabled && slotsUsed.value !== null && slotsFull.value && activationReady.value && isActivatableInventoryDevice(device)
     && canControlDevice(device) && !device.replacement;
 }
 // With a known count the tag counts the drawn bays, so it matches the grid.
@@ -758,11 +760,11 @@ function tradeinStrip(device: Device) {
 }
 
 function openSlotReplacement(device: Device) {
-  if (!canControlDevice(device) || replacementBusy.value || device.kind === "phone" || device.replacement) return;
+  if (!canControlDevice(device) || replacementBusy.value || !isActivatableInventoryDevice(device) || device.replacement) return;
   const unresolved = replacementReadback.value;
   if (unresolved && (unresolved.operation !== "replace" || String(unresolved.payload.newDeviceId) !== device.id)) return;
   if (!replacementCandidates.value.length) {
-    toast.info(replacementCopy.value.noCandidate);
+    toast.info(onlyGiftTrialsControllable.value ? replacementCopy.value.noCandidateGiftTrial : replacementCopy.value.noCandidate);
     return;
   }
   replacementDevice.value = device;
@@ -913,7 +915,7 @@ async function handleActivate(d: Device) {
     return;
   }
   if (slotsFull.value) {
-    toast.warn(fmt(t.value.myDevices.inventoryToastSlotsFull, { max: app.slotCap }));
+    toast.warn(slotsFullToast.value);
     return;
   }
   if (remoteApiEnabled) {
@@ -925,7 +927,7 @@ async function handleActivate(d: Device) {
   if (ok) {
     toast.success(fmt(t.value.myDevices.inventoryToastActivated, { deviceName: deviceName(t.value, d) }));
   } else {
-    toast.warn(fmt(t.value.myDevices.inventoryToastSlotsFull, { max: app.slotCap }));
+    toast.warn(slotsFullToast.value);
   }
 }
 
