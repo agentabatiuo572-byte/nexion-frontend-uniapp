@@ -949,7 +949,11 @@ export const useApp = defineStore("app", () => {
     const read = deviceE3Api.giftTrial(id).then(result => {
       if (giftTrialReads.get(id) !== read) throw new Error("GIFT_TRIAL_READ_SUPERSEDED");
       if (result && !submitting && stop === giftTrialStops.get(id)) resolveGiftTrial(id, result);
-      if (!result && !stop) giftTrialDetails.delete(id);
+      // B294: 404 means the device is gone or no longer this account's, so its owner-only hold ends too.
+      if (!result && !stop) {
+        giftTrialDetails.delete(id);
+        ownerSlotHolds.delete(id);
+      }
       return result;
     }).finally(() => {
       if (giftTrialReads.get(id) === read) giftTrialReads.delete(id);
