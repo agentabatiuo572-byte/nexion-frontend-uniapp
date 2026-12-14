@@ -48,7 +48,7 @@
           >
             <view class="hf-card__status">
               <view class="hf-card__dot" :class="{ 'nx-online-dot': slotOnline(slot) }" aria-hidden="true" />
-              <text v-if="!isSlotStopPending(slot)">{{ giftReelStatusText(slot) }}</text>
+              <text class="hf-card__status-text">{{ giftReelStatusText(slot) }}</text>
             </view>
             <NxSourceTag class="hf-card__badge hf-card__badge--gift" form="icon" :icon-size="13" :aria-label="t.giftTrial.sourceLabel" />
             <view class="hf-card__art"><view class="hf-card__floor" /><DeviceArt class="hf-card__image" :device="slot.device" /></view>
@@ -148,6 +148,7 @@ const jobsText = computed(() => tasksReady.value && fleet.fleetReady.value
 const dockLabel = computed(() => `${expanded.value ? t.value.home.collapseMyDevices : t.value.home.expandMyDevices}: ${onlineText.value}, ${jobsText.value}`);
 
 function giftReelStatusText(slot: Extract<FleetSlot, { kind: "device" }>): string {
+  if (isSlotStopPending(slot)) return t.value.earn.runtimeUnknown;
   if (deviceTaskRecovering(slot.device)) return computeCopy.value.statuses.RECOVERING;
   if (deviceOnlineState(slot.device, Date.now(), fleet.fleetReady.value) === "unknown") return t.value.earn.runtimeUnknown;
   return slotOnline(slot) ? t.value.earn.online : t.value.home.deviceOffline;
@@ -252,7 +253,9 @@ function addDevice() { useSlotActionSheet().openForSlot(); }
 [data-theme="light"] .hf-card { box-shadow: inset 0 0 0 1px var(--v5-border), var(--v5-glass-shadow); }
 .hf-card:active { opacity: .85; }
 .hf-card--online::before { content: ""; position: absolute; left: 0; right: 0; top: 22px; height: 128px; background: radial-gradient(55% 50% at 50% 55%, color-mix(in srgb, var(--v5-success) 13%, transparent), transparent 72%); pointer-events: none; }
-.hf-card__status { position: relative; display: flex; align-items: center; gap: 6px; height: 16px; font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); white-space: nowrap; }
+.hf-card__status { position: relative; display: flex; align-items: center; gap: 6px; height: 16px; min-width: 0; font: 400 12px/16px var(--font-v5); color: var(--v5-ink-3); white-space: nowrap; }
+.hf-card--gift .hf-card__status { padding-right: 24px; }
+.hf-card__status-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hf-card__dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--v5-ink-4); }
 .hf-card__dot.nx-online-dot { background: var(--v5-success); }
 /* The trial tag is NxTag (03 §3.8) on an opaque surface, so it stays readable where it meets the art. */

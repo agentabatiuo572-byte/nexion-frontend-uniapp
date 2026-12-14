@@ -204,7 +204,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import type { OwnedGiftTrial } from "@/api/device-e3-api";
 import { remoteApiEnabled } from "@/api/runtime";
 import DeviceArt from "@/components/device-art.vue";
@@ -371,8 +371,11 @@ function openMenu() {
   menuOpen.value = true;
 }
 
-function onMenuStop() {
+async function onMenuStop() {
+  // The sheet closes first and hands focus back to ⋯, so the stop dialog that opens next returns focus there (03 §3.5).
   menuOpen.value = false;
+  await nextTick();
+  await nextTick();
   if (stopTarget.value && canStop.value) {
     void deactivation.handleDeactivate(stopTarget.value);
   }
@@ -581,12 +584,6 @@ function goTaskHistory() {
 .gift-stat__text {
   min-width: 0;
   overflow-wrap: break-word;
-  line-height: var(--ui-type-list-subtitle-lh);
-}
-@media (max-width: 374px) {
-  .gift-stat__val--text {
-    font-size: var(--ui-type-list-subtitle);
-  }
 }
 .gift-stat__label {
   display: block;
@@ -764,10 +761,6 @@ function goTaskHistory() {
 .gift-jobs__rows {
   margin-top: var(--v5-space-1);
 }
-.gift-jobs__rows :deep(.nx-amount-row--header .nx-amount-row__name) {
-  color: var(--v5-ink-3);
-  font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);
-}
 .gift-jobs__rows :deep(.nx-amount-row--compact) {
   min-height: 40px;
 }
@@ -780,6 +773,11 @@ function goTaskHistory() {
 }
 .gift-jobs__rows :deep(.nx-amount-row--compact.nx-amount-row--header) {
   min-height: 36px;
+}
+.gift-jobs__rows :deep(.nx-amount-row--compact.nx-amount-row--header .nx-amount-row__name),
+.gift-jobs__rows :deep(.nx-amount-row--compact.nx-amount-row--header .nx-amount-row__amount) {
+  color: var(--v5-ink-3);
+  font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5);
 }
 .gift-jobs__note {
   display: block;

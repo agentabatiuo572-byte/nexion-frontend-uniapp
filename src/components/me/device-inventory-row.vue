@@ -56,7 +56,8 @@
     <view class="device-inventory-row__foot" :class="{ 'device-inventory-row__foot--gift': isGiftTrial }">
       <view v-if="isGiftTrial" class="device-inventory-row__money device-inventory-row__money--gift">
         <view class="device-inventory-row__gift-term">
-          <template v-for="(part, i) in giftEndsAtParts" :key="i"><text v-if="part.time" class="device-inventory-row__gift-num device-inventory-row__gift-time">{{ part.text }}</text><text v-else>{{ part.text }}</text></template><template v-if="giftRemainingText"><text class="device-inventory-row__gift-sep" aria-hidden="true"> · </text><text>{{ giftRemainingText }}</text></template>
+          <text class="device-inventory-row__gift-seg"><template v-for="(part, i) in giftEndsAtParts" :key="i"><text v-if="part.time" class="device-inventory-row__gift-num device-inventory-row__gift-time">{{ part.text }}</text><template v-else>{{ part.text }}</template></template></text>
+          <text v-if="giftRemainingText" class="device-inventory-row__gift-seg">· {{ giftRemainingText }}</text>
         </view>
         <text class="device-inventory-row__gift-uvt">{{ t.giftTrial.dailyUvt }} <text class="device-inventory-row__gift-num" :class="{ 'device-inventory-row__gift-uvt-val': giftDailyUvtText !== '—' }">{{ giftDailyUvtText }}</text></text>
       </view>
@@ -473,7 +474,8 @@ async function chooseMenu(action: "toggle" | "tradein") {
 .device-inventory-row__foot--gift { flex-wrap: nowrap; gap: var(--v5-space-2); }
 .device-inventory-row__money { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .device-inventory-row__money--gift { flex: 1; }
-.device-inventory-row__gift-term { display: block; min-width: 0; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); overflow-wrap: break-word; }
+.device-inventory-row__gift-term { display: flex; flex-wrap: wrap; column-gap: 6px; min-width: 0; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
+.device-inventory-row__gift-seg { white-space: nowrap; }
 .device-inventory-row__gift-time { white-space: nowrap; }
 .device-inventory-row__gift-uvt { display: block; color: var(--v5-ink-3); font: var(--ui-type-meta-weight) var(--ui-type-meta)/var(--ui-type-meta-lh) var(--font-v5); }
 .device-inventory-row__gift-num { font-weight: var(--ui-type-inline-figure-weight); color: var(--v5-ink); font-variant-numeric: tabular-nums; }
