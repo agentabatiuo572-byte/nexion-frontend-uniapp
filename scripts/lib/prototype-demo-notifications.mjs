@@ -250,10 +250,15 @@ export function demoNotificationPage(rows, params, { includeActionableUnread }) 
     throw Object.assign(new Error('NOTIFICATION_LIMIT_INVALID'), { status: 400 });
   }
   const limit = Math.max(1, Math.min(requestedLimit, 100));
+  const priority = params.get('priority')?.trim().toLowerCase();
+  if (priority && !['critical', 'high', 'normal', 'low'].includes(priority)) {
+    throw Object.assign(new Error('NOTIFICATION_PRIORITY_INVALID'), { status: 400 });
+  }
   const category = params.get('category');
   const categories = { order: 'finance', FUNDS_RESULT: 'finance', earning_credited: 'finance', device: 'device', NOVA_DAILYSUMMARY: 'device',
     reward: 'rewards', marketing: 'rewards', system: 'system' };
   const remaining = rows.filter(row => (cursor === null || row.id < cursor)
+    && (!priority || row.priority.toLowerCase() === priority)
     && (!category || category === 'all' || categories[row.kind] === category));
   const items = remaining.slice(0, limit);
   const unread = rows.filter(row => row.readAt === null);
