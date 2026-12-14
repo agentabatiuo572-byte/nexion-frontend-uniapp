@@ -194,7 +194,25 @@
         </view>
       </NxSection>
     </view>
-    <GiftCodeSheet :open="giftCodeSheetOpen" @close="closeGiftCodeSheet" />
+    <GiftCodeSheet
+      :open="giftCodeSheetOpen"
+      :state="giftCodeSheetState"
+      :code="giftCodeInput"
+      :rejection="giftCodeRejection"
+      :result="giftCodeResult"
+      :input-focus="giftCodeInputFocus"
+      @update:code="onGiftCodeInput"
+      @close="closeGiftCodeSheet"
+      @paste="onGiftCodePaste"
+      @clear="onGiftCodeClear"
+      @submit="onGiftCodeSubmit"
+      @retry="onGiftCodeRetry"
+      @done="onGiftCodeDone"
+      @contact-support="openSupport"
+      @manage-devices="openGiftCodeDevices"
+      @cancel-slot-full="cancelGiftCodeSlotFull"
+      @open-device="openGiftTrialDevice"
+    />
   </AppChassis>
 </template>
 
@@ -205,6 +223,12 @@ import { onShow, onHide } from "@dcloudio/uni-app";
 import AppChassis from "@/components/app-chassis.vue";
 import SubPageHeader from "@/components/sub-page-header.vue";
 import GiftCodeSheet from "@/components/gift-code/gift-code-sheet.vue";
+import {
+  normalizeGiftCode,
+  type GiftCodeClaimResult,
+  type GiftCodeRejection,
+  type GiftCodeSheetState,
+} from "@/components/gift-code/types";
 import NxObjectIcon from "@/components/ui/nx-object-icon.vue";
 import NxButton from "@/components/ui/nx-button.vue";
 import NxIcon from "@/components/ui/nx-icon.vue";
@@ -366,8 +390,14 @@ const giftCodeRecords = ref<GiftCodeRecordItem[]>([]);
 const giftCodeHasMore = ref(false);
 // 待接线：点击「查看更多」请求中为 true。
 const giftCodeLoadingMore = ref(false);
-// 待接线：控制礼品码兑换弹层开关。
+// 待接线：控制礼品码兑换弹层开关与状态（由礼品码 store / composable 驱动）。
 const giftCodeSheetOpen = ref(false);
+const giftCodeSheetState = ref<GiftCodeSheetState>("form");
+const giftCodeInput = ref("");
+const giftCodeRejection = ref<GiftCodeRejection | null>(null);
+const giftCodeResult = ref<GiftCodeClaimResult | null>(null);
+// 待接线：App 原生端打开弹层时通过 input 的 focus 属性弹出键盘。
+const giftCodeInputFocus = ref(false);
 
 const giftCodeEntryAriaLabel = computed(() =>
   giftCodeEntryUnconfirmed.value
@@ -379,13 +409,57 @@ const giftCodeEntryAriaLabel = computed(() =>
     : t.value.giftCode.entryTitle,
 );
 
-// 待接线：打开兑换弹层（未确认态回到同一次兑换的未确认视图）。
+// 待接线：打开兑换弹层（未确认态回到同一次兑换的未确认视图；普通态重开清除本次账号不可兑禁用）。
 function openGiftCodeSheet() {
   giftCodeSheetOpen.value = true;
 }
 
+// 待接线：提交中由接线项经 beforeClose 拦截关闭；关闭后按状态复位或保留未确认笔。
 function closeGiftCodeSheet() {
   giftCodeSheetOpen.value = false;
+}
+
+// 待接线：输入变更时由接线项按需清除字段级拒绝提示。
+function onGiftCodeInput(value: string) {
+  giftCodeInput.value = normalizeGiftCode(value);
+}
+
+// 待接线：读取剪贴板并规范化写入输入框。
+function onGiftCodePaste() {
+  uni.getClipboardData({
+    success: (result) => {
+      const text = normalizeGiftCode(String(result.data ?? ""));
+      if (text) giftCodeInput.value = text;
+    },
+    fail: () => {},
+  });
+}
+
+// 待接线：清除输入并由接线项同步复位字段级提示。
+function onGiftCodeClear() {
+  giftCodeInput.value = "";
+}
+
+// 待接线：发起 POST /api/gift-codes/claim（携带新 Idempotency-Key 与规范化 code）。
+function onGiftCodeSubmit(_normalizedCode: string) {}
+
+// 待接线：未确认态由用户手动点「重试」，沿用原 Idempotency-Key 与原规范化 code 重发。
+function onGiftCodeRetry() {}
+
+// 待接线：结果页点「完成」关闭弹层并触发记录、汇总与资产刷新。
+function onGiftCodeDone() {
+  giftCodeSheetOpen.value = false;
+}
+
+// 待接线：满槽确认框点「管理设备」，退层后跳设备页并在返回时还原原输入。
+function openGiftCodeDevices() {
+  giftCodeSheetOpen.value = false;
+  void navTo("/pages/me/devices");
+}
+
+// 待接线：满槽确认框点「取消」或系统返回，回到保留原输入的兑换弹层。
+function cancelGiftCodeSlotFull() {
+  giftCodeSheetState.value = "form";
 }
 
 // 待接线：触发下一页 GET /api/gift-codes/claims?cursor=...；失败时保留已有记录和按钮，调用 notifyGiftCodeLoadMoreFailed。
@@ -507,6 +581,11 @@ defineExpose({
   giftCodeHasMore,
   giftCodeLoadingMore,
   giftCodeSheetOpen,
+  giftCodeSheetState,
+  giftCodeInput,
+  giftCodeRejection,
+  giftCodeResult,
+  giftCodeInputFocus,
   notifyGiftCodeLoadMoreFailed,
 });
 
