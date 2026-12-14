@@ -123,16 +123,18 @@ const hasConsequences = computed(() => Boolean(consequenceList.value.length || s
 .nx-device-stop__fate {
   display: flex;
   flex-direction: column;
-  padding: var(--v5-space-3);
+  padding: var(--v5-space-1) 0;
   border-radius: var(--v5-radius-m);
   background: var(--v5-surface-2);
+}
+.nx-device-stop__fate > .nx-device-id,
+.nx-device-stop__fate-row {
+  gap: calc(var(--v5-space-2) + var(--v5-space-1) / 2);
+  padding: var(--v5-space-2) var(--v5-space-3) var(--v5-space-2) calc(var(--v5-space-1) + var(--v5-space-1) / 2);
 }
 .nx-device-stop__fate-row {
   display: flex;
   align-items: center;
-  gap: var(--v5-space-3);
-  margin-top: var(--v5-space-2);
-  padding-top: var(--v5-space-2);
   border-top: 1px solid var(--v5-border);
 }
 .nx-device-stop__fate-lead {

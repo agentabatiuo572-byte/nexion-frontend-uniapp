@@ -102,6 +102,9 @@ const resolvedIcon = computed<NxIconName>(() => props.icon ?? DEFAULT_ICONS[prop
   --nx-hint-icon: var(--v5-ink-2);
   --nx-hint-text: var(--v5-ink-2);
 }
+.nx-hint-row--inset.nx-hint-row--pending {
+  --nx-hint-icon: var(--v5-ink-3);
+}
 .nx-hint-row__icon {
   flex: none;
   display: inline-flex;
