@@ -1,8 +1,20 @@
 import type { Messages } from "./en";
 
-// Russian (Русский) — neutral, polite register (вы). Keys mirror en.ts exactly.
+type RuMessages = Omit<Messages, "giftCode"> & {
+  giftCode: Messages["giftCode"] & {
+    spinsFew: string;
+    spinsMany: string;
+    trialDaysOne: string;
+    trialDaysFew: string;
+    trialDaysMany: string;
+    endsAtInline: string;
+    trialEndedShort: string;
+  };
+};
 
-export const ru: Messages = {
+// Russian (Русский) — neutral, polite register (вы). Keys mirror en.ts plus ru plural variants.
+
+export const ru: RuMessages = {
   paymentPin: {
     title: "Платёжный PIN-код",
     configured: "Задан",
@@ -2145,7 +2157,7 @@ export const ru: Messages = {
     degradedBanner: "Крупные призы сегодня на паузе · мелкие выпадают как обычно",
     soldoutBanner: "Крупные призы на сегодня разыграны · ждём завтра",
     confirmTicketTitle: "Потратить 1 билет?",
-    confirmTicketMsg: "На это вращение уйдёт 1 билет, полученный за рубеж серии отметок.",
+    confirmTicketMsg: "На это вращение уйдёт 1\u00A0билет.",
     confirmSpin: "Крутить",
     confirmCancel: "Оставить",
     wonTitle: "Есть выигрыш!",
@@ -2294,6 +2306,7 @@ export const ru: Messages = {
     inventorySlotsLabel: "Слоты мощности",
     inventorySectionDevices: "Online",
     inventorySectionInventory: "Ожидают включения",
+    inventorySectionAll: "Устройства",
     inventorySectionActivationUnconfirmed: "Не подтверждено",
     inventoryActivationUnconfirmed: "Запись об активации устройства ещё не подтверждена, активировать пока нельзя. Обновите страницу и повторите или напишите в поддержку.",
     inventoryToastSlotsFull: "Слоты заняты: {max}/{max}. Сначала отключите одно устройство.",
@@ -2420,6 +2433,95 @@ export const ru: Messages = {
     unitVouchers: "доступно",
     stubFixed: "СКИДКА",
     stubPercent: "СКИДКА",
+  },
+  // Gift code on 我的奖励: entry, redeem dialog, result, history and refusals (PRD 礼品码 §2–§4).
+  giftCode: {
+    entryTitle: "Подарочный код",
+    entryDesc: "Активируйте и получите USDT, UVT и другие награды",
+    redeem: "Активировать",
+    processing: "Обработка",
+    entryUnconfirmed: "Результат прошлой активации не подтверждён",
+    entryUnconfirmedAction: "Открыть",
+    entryUnconfirmedAria: "{title}, {status}, {action}",
+    dialogTitle: "Активировать подарочный код",
+    inputPlaceholder: "Введите или вставьте код из 24\u00A0символов",
+    paste: "Вставить",
+    clearAria: "Очистить",
+    unconfirmedStatus: "Результат активации не подтверждён",
+    unconfirmedNote: "Повтор не активирует код дважды",
+    resultTitle: "Код активирован",
+    done: "Готово",
+    credited: "Зачислено",
+    creditedUnderReview: "Зачислено, на проверке",
+    spinsAdded: "Добавлено к вращениям",
+    spinsLater: "Можно использовать, когда откроется «Колесо удачи»",
+    spinsOne: "{n}\u00A0вращение",
+    spinsFew: "{n}\u00A0вращения",
+    spinsMany: "{n}\u00A0вращений",
+    spins: "{n}\u00A0вращений",
+    dailyUvt: "{n}\u00A0UVT в день",
+    trialDaysOne: "Пробный период {n}\u00A0день",
+    trialDaysFew: "Пробный период {n}\u00A0дня",
+    trialDaysMany: "Пробный период {n}\u00A0дней",
+    trialDays: "Пробный период {n}\u00A0дней",
+    endsAt: "До {time}",
+    endsAtInline: "до {time}",
+    trialEndedShort: "завершён",
+    recordsTitle: "Активированные коды",
+    recordsEmpty: "Вы ещё не активировали коды",
+    recordsLoadFailed: "Не удалось загрузить историю, повторяем автоматически",
+    loadMore: "Ещё",
+    errInvalidFormat: "Неверный формат кода. Проверьте и введите снова.",
+    errNotFound: "Код недействителен. Проверьте и введите снова.",
+    errAlreadyRedeemed: "Этот код уже активирован",
+    errRedeemedBySelf: "Вы уже активировали этот код, он есть в списке активированных",
+    errExpired: "Срок действия кода истёк",
+    errVoided: "Этот код больше не действует",
+    errNotActive: "Код ещё не действует. Попробуйте позже.",
+    errLimitReached: "Вы исчерпали лимит активаций для этой партии кодов",
+    errLocked: "Слишком много неверных попыток. Попробуйте после {time}.",
+    errLockedAtThatTime: "При той попытке активация кодов была временно заблокирована",
+    errPaused: "Активация подарочных кодов приостановлена. Попробуйте позже.",
+    errAccountIneligible: "Этот аккаунт пока не может активировать подарочные коды",
+    errTrialUnavailableTitle: "Пробное устройство пока недоступно",
+    errTrialUnavailableBody: "Попробуйте позже.",
+    slotFullTitle: "Все слоты заняты",
+    slotFullBody: "Освободите слот и активируйте снова — код пока не использован.",
+    slotFullManage: "Устройства",
+  },
+  // Gift code trial device: remaining time, stop flow, ended state and buy-same (PRD 礼品码 §6).
+  giftTrial: {
+    sourceLabel: "Пробный по коду",
+    sourceShort: "Подарок",
+    remainingDaysOne: "Осталось около 1\u00A0дн.",
+    remainingDays: "Осталось около {n}\u00A0дн.",
+    remainingHoursOne: "Осталось около 1\u00A0ч",
+    remainingHours: "Осталось около {n}\u00A0ч",
+    remainingUnderHour: "Осталось меньше часа",
+    endsAt: "До {time}",
+    dailyUvt: "UVT в день",
+    buySameModel: "Купить такое же",
+    stop: "Остановить пробный период",
+    stopNote: "Пробный период завершится сразу, запустить снова нельзя",
+    stopConfirmTitle: "После остановки пробный период сразу завершится",
+    stopEndsNow: "Завершится сразу",
+    stopJobUnpaid: "Награда за текущую задачу не будет выплачена",
+    stopNoRestart: "Устройство нельзя будет запустить снова",
+    stopConfirm: "Остановить",
+    stopping: "Остановка",
+    stopConfirming: "Подтверждаем остановку, статус обновится сам",
+    stopConfirmingLast: "Подтверждаем прошлую остановку",
+    stopFailed: "Не удалось остановить",
+    stopNotApplied: "Остановка не прошла",
+    stopChanged: "Статус устройства изменился. Подтвердите ещё раз.",
+    stillRunning: "Пробный период продолжается",
+    endedTitle: "Пробный период завершён",
+    endedStopped: "Остановлено · {time}",
+    endedExpired: "Срок истёк · {time}",
+    sourceField: "Источник",
+    endedAtField: "Завершено",
+    notOnAccount: "Устройство не относится к этому аккаунту",
+    autoRetrying: "Повторяем автоматически",
   },
   store: {
     title: "Магазин",
@@ -3765,6 +3867,7 @@ export const ru: Messages = {
       stakeReversed: "План блокировки не начат; сумма возвращена",
       stakeOpenReversed: "Стейкинг не начат; сумма возвращена",
       computeTaskReward: "Награда за вычисления",
+      giftCodeReward: "Награда по подарочному коду",
       dailyCheckIn: "Награда за ежедневную отметку",
       trialCharge: "Покупка после пробного периода",
       trialBonus: "За пробный период",
