@@ -197,7 +197,7 @@
       :cancel-label="t.ui.cancel"
       :busy="deactivation.giftTrialSubmitting.value"
       :busy-label="t.giftTrial.stopping"
-      @confirm="onConfirmGiftTrialStop"
+      @confirm="deactivation.confirmGiftTrialStop"
       @cancel="deactivation.cancelGiftTrialStop"
     />
   </view>
@@ -317,8 +317,8 @@ const todayEarningsText = computed(() => {
 });
 
 const task = computed(() => props.device?.currentTask ?? null);
-const taskHistoryReady = computed(() => !remoteApiEnabled || app.remoteAssignmentStatus === "ready"
-  || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot));
+const taskHistoryReady = computed(() => !remoteApiEnabled || (props.device?.assignmentKnown === true
+  && (app.remoteAssignmentStatus === "ready" || (app.remoteAssignmentStatus === "loading" && app.remoteAssignmentHasSnapshot))));
 const liveTaskNow = computed(() => {
   const d = props.device;
   if (!d) return props.now;
@@ -338,7 +338,7 @@ const awaitingConfirmation = computed(() => task.value !== null && awaitsExecuti
 const jobRunning = computed(() => Boolean(props.device && !stopPending.value && deviceTaskRunning(props.device) && !awaitingConfirmation.value));
 
 const jobStatKind = computed<"running" | "idle" | "recovering" | "unknown">(() => {
-  if (!hasFleetFacts.value) return "unknown";
+  if (!hasFleetFacts.value || stopPending.value) return "unknown";
   if (recovering.value) return "recovering";
   if (task.value) return "running";
   if (taskHistoryReady.value) return "idle";
@@ -381,15 +381,6 @@ async function onMenuStop() {
   }
 }
 
-function onConfirmGiftTrialStop() {
-  // 待接线：提交停用确认调用 deactivation.confirmGiftTrialStop({
-  //   ended: t.value.giftTrial.endedTitle,
-  //   rejected: t.value.giftTrial.stopFailed,
-  //   changed: t.value.giftTrial.stopChanged,
-  //   notApplied: t.value.giftTrial.stopNotApplied,
-  //   stillActive: t.value.giftTrial.stillRunning,
-  // })，并在收到终止回执后触发本人详情回读以更新 sameProductPurchasable。
-}
 
 function goTaskHistory() {
   navTo("/pages/me/receipts");

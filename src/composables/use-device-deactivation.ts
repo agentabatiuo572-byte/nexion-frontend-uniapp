@@ -16,14 +16,6 @@ import { captureAccountScope, isCurrentAccountScope } from "@/lib/account-scope"
 import type { RemoteAccountRequest } from "@/lib/remote-account-epoch";
 import { acquireDeviceCommandKey, finishDeviceCommand } from "@/lib/device-command-key";
 
-export interface GiftTrialStopCopy {
-  ended: string;
-  rejected: string;
-  changed: string;
-  notApplied: string;
-  stillActive: string;
-}
-
 /**
  * 取消激活(及仓库激活)的单一实现:设备仓库行与赚取页设备操作面板共用。
  * 确认无任务 → 二次确认；作业状态未知 → 提示重试；有任务 → `sheetDevice` 驱动 DeviceDeactivateSheet
@@ -48,15 +40,16 @@ export function useDeviceDeactivation() {
   }
 
   /** Only a confirmation from the gift trial dialog can dispatch this command. */
-  async function confirmGiftTrialStop(copy: GiftTrialStopCopy) {
+  async function confirmGiftTrialStop() {
     const confirmation = giftTrialConfirmation.value;
     if (!confirmation || giftTrialSubmitting.value) return;
     try {
       await app.stopGiftTrial(confirmation.target, confirmation.account, result => {
-        if (result === "not-applied") toast.warn(copy.notApplied, copy.stillActive);
-        else if (result === "changed") toast.warn(copy.changed);
-        else if (result === "rejected") toast.warn(copy.rejected);
-        else toast.success(copy.ended);
+        const copy = t.value.giftTrial;
+        if (result === "not-applied") toast.warn(copy.stopNotApplied, copy.stillRunning);
+        else if (result === "changed") toast.warn(copy.stopChanged);
+        else if (result === "rejected") toast.warn(copy.stopFailed);
+        else toast.success(copy.endedTitle);
       });
     } finally {
       if (giftTrialConfirmation.value === confirmation) giftTrialConfirmation.value = null;

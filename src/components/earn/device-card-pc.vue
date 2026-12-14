@@ -106,7 +106,7 @@
         :cancel-label="t.ui.cancel"
         :busy="deactivation.giftTrialSubmitting.value"
         :busy-label="t.giftTrial.stopping"
-        @confirm="onConfirmGiftTrialStop"
+        @confirm="deactivation.confirmGiftTrialStop"
         @cancel="deactivation.cancelGiftTrialStop"
       />
     </view>
@@ -537,7 +537,6 @@ const monotonicNow = ref(readMonotonicNowMs());
 useVisibleInterval(() => {
   now.value = Date.now();
   monotonicNow.value = advanceMonotonicHighWater(monotonicNow.value, readMonotonicNowMs());
-  // 待接线：礼品码试用到期（app.giftTrialRemaining(props.device, monotonicNow.value)?.unit === "due"）时触发权威刷新。
 }, 1000);
 onHide(() => { onPressEnd(); closeMenu(); });
 onUnmounted(() => {
@@ -946,15 +945,6 @@ async function goGiftStopMenu() {
   await nextTick();
   if (giftStopRowDisabled.value) return;
   void deactivation.handleDeactivate(props.device);
-}
-function onConfirmGiftTrialStop() {
-  // 待接线：提交停用确认调用 deactivation.confirmGiftTrialStop({
-  //   ended: t.value.giftTrial.endedTitle,
-  //   rejected: t.value.giftTrial.stopFailed,
-  //   changed: t.value.giftTrial.stopChanged,
-  //   notApplied: t.value.giftTrial.stopNotApplied,
-  //   stillActive: t.value.giftTrial.stillRunning,
-  // })。
 }
 function goDeactivateMenu() {
   if (!canControlDevice(props.device) || props.device.pendingDeactivate || props.device.activatedAt === null) return;

@@ -95,7 +95,7 @@
               :deactivate-label="t.myDevices.inventoryRowDeactivate"
               :slots-full-label="t.myDevices.inventoryRowSlotsFull"
               :pending-chip-label="t.myDevices.inventoryPendingDeactivateChip"
-              :action-disabled="isGiftTrialDevice(d) ? (isGiftTrialStopPending(d) || app.giftTrialStopState(d.id) === 'submitting') : (remoteApiEnabled && !!d.pendingDeactivate)"
+              :action-disabled="isGiftTrialDevice(d) ? !app.canStopGiftTrial(d) : (remoteApiEnabled && !!d.pendingDeactivate)"
               v-bind="d.replacement || isGiftTrialDevice(d) ? {} : tradeinStrip(d)"
               :quote-info-open="quoteInfoDeviceId === d.id"
               @quote-info="quoteInfoDeviceId = $event ? d.id : null"
@@ -220,7 +220,7 @@
       :cancel-label="t.ui.cancel"
       :busy="giftTrialSubmitting"
       :busy-label="t.giftTrial.stopping"
-      @confirm="onConfirmGiftTrialStop"
+      @confirm="confirmGiftTrialStop"
       @cancel="cancelGiftTrialStop"
     />
     <!-- Board S2/S4/S5: choosing the device to swap out, then the confirm step in the same sheet (03 §3.5.1 选择).
@@ -673,17 +673,13 @@ function openBay(target: string) {
 
 // Deactivate sheet (running-task branch) — page-driven (no chassis store).
 const { sheetDevice, handleDeactivate, onSheetWait, onSheetForce, runRemoteDeviceCommand,
-  giftTrialTarget, giftTrialSubmitting, cancelGiftTrialStop } = useDeviceDeactivation();
+  giftTrialTarget, giftTrialSubmitting, cancelGiftTrialStop, confirmGiftTrialStop } = useDeviceDeactivation();
 const giftTrialDialogDevice = computed<Device | null>(() =>
   giftTrialTarget.value && !("deviceId" in giftTrialTarget.value) ? giftTrialTarget.value : null);
 const giftTrialDialogName = computed(() =>
   giftTrialDialogDevice.value ? deviceName(t.value, giftTrialDialogDevice.value) : "");
 const giftTrialDialogInstanceNo = computed(() => giftTrialDialogDevice.value?.instanceNo ?? "");
 const giftTrialStopConsequences = computed(() => [t.value.giftTrial.stopJobUnpaid, t.value.giftTrial.stopNoRestart]);
-// 待接线：由逻辑接线项接入 confirmGiftTrialStop({ ended, rejected, changed, notApplied, stillActive }) 提交停用与结果通知。
-function onConfirmGiftTrialStop() {
-  // 待接线
-}
 let deactivateRequest = 0;
 onUnload(() => {
   app.setTaskReadPageVisible("device-inventory", false);
@@ -709,7 +705,7 @@ onLoad(async options => {
     else openSlotReplacement(device);
     return;
   }
-  const device = app.visibleDevices.find(item => item.id === id && item.activatedAt !== null);
+  const device = app.visibleDevices.find(item => item.id === id && isActiveSlotDevice(item));
   if (device) await handleDeactivate(device);
 });
 
