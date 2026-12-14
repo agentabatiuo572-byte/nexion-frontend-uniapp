@@ -11,16 +11,16 @@
     icon="alert"
     primary-tone="danger"
     focus-title
-    :mask-secondary="maskSecondary"
+    mask-secondary
     :title="title"
     :body="body"
     :primary="confirmLabel"
-    :secondary="cancelLabel"
+    :secondary="cancelLabel?.trim() || t.ui.cancel"
     :busy="busy"
     :busy-label="busyLabel"
-    :disabled="disabled"
+    :disabled="!canConfirm"
     :primary-describedby="hasConsequences ? consequencesId : undefined"
-    @primary="emit('confirm')"
+    @primary="canConfirm && emit('confirm')"
     @secondary="emit('cancel')"
   >
     <view class="nx-device-stop__body">
@@ -67,6 +67,7 @@
 
 <script setup lang="ts">
 import { computed, getCurrentInstance, useSlots } from "vue";
+import { useT } from "@/i18n/use-t";
 import NxDeviceIdentityRow from "./nx-device-identity-row.vue";
 import NxHintRow from "./nx-hint-row.vue";
 import NxIcon, { type NxIconName } from "./nx-icon.vue";
@@ -80,26 +81,27 @@ const props = withDefaults(defineProps<{
   deviceName: string;
   device?: Device;
   deviceImage?: string | null;
-  instanceNo?: string | null;
+  instanceNo: string;
   deviceMeta?: string | readonly string[];
-  fateLabel?: string;
+  fateLabel: string;
   fateDetail?: string;
   fateIcon?: NxIconName;
   consequences?: string | readonly string[];
   confirmLabel: string;
-  cancelLabel?: string;
+  cancelLabel: string;
   busy?: boolean;
   busyLabel?: string;
   disabled?: boolean;
-  maskSecondary?: boolean;
 }>(), {
   fateIcon: "power",
   busy: false,
   disabled: false,
-  maskSecondary: false,
 });
 
 const emit = defineEmits<{ (event: "confirm"): void; (event: "cancel"): void }>();
+const t = useT();
+const canConfirm = computed(() => !props.busy && !props.disabled &&
+  Boolean(props.cancelLabel?.trim() && props.instanceNo?.trim() && props.fateLabel?.trim()));
 const slots = useSlots();
 const consequencesId = `nx-device-stop-conseq-${getCurrentInstance()?.uid}`;
 const consequenceList = computed(() => {

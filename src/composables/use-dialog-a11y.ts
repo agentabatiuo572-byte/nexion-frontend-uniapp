@@ -270,6 +270,8 @@ type RouterPageEntry = { current?: unknown; position?: unknown; __id__?: unknown
 const stalePageEntries: RouterPageEntry[] = [];
 let appBackAt = 0;
 let browserBackGuarded = false;
+// NxButton opens on keydown. uni-input would confirm and blur on that same press's keyup.
+let heldEnter: { trigger: EventTarget | null; input?: Element } | undefined;
 const pageBackHandlers = new Set<() => (() => void) | undefined>();
 let restoredPageBack: (() => void) | undefined;
 
@@ -317,6 +319,17 @@ function releaseLayerEntry(layer: Layer): void {
 export function installBrowserBackGuard(): void {
   if (browserBackGuarded || typeof window === "undefined") return;
   browserBackGuarded = true;
+  window.addEventListener("keydown", (event) => {
+    if (!event.repeat) heldEnter = event.key === "Enter" ? { trigger: event.target } : undefined;
+  }, true);
+  window.addEventListener("pointerdown", () => { heldEnter = undefined; }, true);
+  window.addEventListener("blur", () => { heldEnter = undefined; });
+  window.addEventListener("keyup", (event) => {
+    if (event.key !== "Enter") return;
+    const input = heldEnter?.input;
+    heldEnter = undefined;
+    if (input && event.target === input) event.stopPropagation();
+  }, true);
   currentMarker = markerOf(history.state);
   currentPosition = positionOf(history.state);
   currentDepth = depthOf(history.state);
@@ -868,6 +881,7 @@ export function useDialogA11y(
       layer.order = openedAt;
       openLayers.push(layer);
       // #ifdef H5
+      const openingEnter = heldEnter?.trigger === candidate ? heldEnter : undefined;
       pushLayerEntry(layer);
       // #endif
       document.addEventListener("keydown", onKeydown, true);
@@ -885,7 +899,16 @@ export function useDialogA11y(
           const ready = preferred !== undefined
             ? (preferred !== null && el.contains(preferred) && canTake(preferred)) || (frame >= 2 && !!firstFocusable(el))
             : !!firstFocusable(el);
-          if (ready || frame === 5) { focusInside(el, preferred ? () => preferred : initialFocus); break; }
+          if (ready || frame === 5) {
+            focusInside(el, preferred ? () => preferred : initialFocus);
+            // #ifdef H5
+            const focused = document.activeElement;
+            if (openingEnter && focused?.matches("input, textarea") && el.contains(focused)) {
+              openingEnter.input = focused;
+            }
+            // #endif
+            break;
+          }
         }
         await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
       }
