@@ -8,6 +8,7 @@
           <template v-else-if="icon === 'failed'"><circle cx="12" cy="12" r="10" /><path d="m15 9-6 6" /><path d="m9 9 6 6" /></template>
           <template v-else-if="icon === 'info'"><circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" /></template>
           <template v-else-if="icon === 'trash'"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></template>
+          <template v-else-if="icon === 'device'"><rect x="3" y="5" width="18" height="12" rx="2.5" /><path d="M8 21h8" /><path d="M12 17v4" /><path d="M12 8.5v3.5" /><path d="M12 14.6h.01" /></template>
           <template v-else><circle cx="12" cy="12" r="10" /><path d="M12 8v4" /><path d="M12 16h.01" /></template>
         </svg>
       </view>
@@ -16,7 +17,7 @@
       <view v-if="scrollBody" class="nx-notice__scroll" role="region" tabindex="0" :aria-label="fmt(t.ui.scrollRegion, { title })"><slot /></view>
       <slot v-else />
       <view class="nx-notice__actions">
-        <NxButton :class="{ 'nx-notice__primary--danger': primaryTone === 'danger' }" :label="primary" variant="primary" :busy="busy" :disabled="disabled" :aria-describedby="primaryDescribedby" @click="$emit('primary')" />
+        <NxButton :class="{ 'nx-notice__primary--danger': primaryTone === 'danger' }" :label="primary" variant="primary" :busy="busy" :busy-label="busyLabel" :disabled="disabled" :aria-describedby="primaryDescribedby" @click="$emit('primary')"><text>{{ primary }}</text><NxIcon v-if="primaryIcon" :name="primaryIcon" :size="20" /></NxButton>
         <NxButton v-if="secondary" :label="secondary" variant="text" :disabled="secondaryDisabled || busy && !secondaryWhileBusy" @click="$emit('secondary')" />
       </view>
     </view>
@@ -25,13 +26,18 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance } from 'vue';
 import NxButton from './nx-button.vue';
+import NxIcon from './nx-icon.vue';
 import { useDialogA11y } from '@/composables/use-dialog-a11y';
 import { useT } from '@/i18n/use-t';
 import { fmt } from '@/i18n/format';
 // Centered notice (DS 03 §3.5 居中确认框, the same anatomy as the global confirm()): icon, title, one short explanation,
 // a solid primary and an optional secondary exit below it as a brand text button.
 const props = withDefaults(defineProps<{ open: boolean; title: string; body?: string; primary: string; secondary?: string;
-  icon?: 'alert' | 'clock' | 'shield' | 'failed' | 'info' | 'trash' | 'none'; tone?: 'warning' | 'danger' | 'brand' | 'neutral'; busy?: boolean;
+  icon?: 'alert' | 'clock' | 'shield' | 'failed' | 'info' | 'trash' | 'device' | 'none'; tone?: 'warning' | 'danger' | 'brand' | 'neutral'; busy?: boolean;
+  // Screen-reader name while primary is busy (passed to NxButton.busyLabel, 03 §3.1).
+  busyLabel?: string;
+  // Trailing arrow on the primary button — ONLY when primary navigates to another page (03 §3.1), never for in-place confirm/submit.
+  primaryIcon?: 'arrow-right' | 'arrow-up-right';
   // A primary that is not available yet (03 §3.3: a consent checkbox above it is unticked), separate from busy: 50% and inert,
   // while the quiet exit, Esc and back stay live. primaryDescribedby points the primary's description at whatever holds the
   // reason (03 §3.1), e.g. that checkbox.
@@ -67,7 +73,7 @@ useDialogA11y(computed(() => props.open), `#${id}`, () => {
   if (props.secondary && (!props.busy || props.secondaryWhileBusy)) emit('secondary');
   else if (!props.secondary && props.dismissible && !props.busy) emit('dismiss');
 }, true, 6,
-  () => props.focusTitle ? document.getElementById(`${id}-title`) : null);
+  () => props.focusTitle ? document.getElementById(`${id}-title`) : undefined);
 </script>
 <style scoped>
 .nx-notice-mask { position: fixed; inset: 0; z-index: 960; display: flex; align-items: center; justify-content: center; padding: 24px 23px; box-sizing: border-box; background: var(--v5-bg-color-mask); }
