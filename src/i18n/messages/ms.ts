@@ -2428,6 +2428,7 @@ export const ms: Messages = {
     dialogTitle: "Guna kod hadiah",
     inputPlaceholder: "Masukkan atau tampal kod 24\u00A0aksara",
     paste: "Tampal",
+    pasteFailed: "Tidak dapat membaca papan klip. Tampal kod hadiah secara manual.",
     clearAria: "Kosongkan",
     unconfirmedStatus: "Keputusan penggunaan belum disahkan",
     unconfirmedNote: "Cuba lagi tidak akan menggunakan kod dua kali",

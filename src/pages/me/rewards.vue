@@ -452,12 +452,17 @@ function onGiftCodeInput(value: string) {
 }
 
 function onGiftCodePaste() {
+  if (!giftCodeSheetOpen.value || gift.state !== "form") return;
   const scope = remoteAccountScope.snapshot();
   uni.getClipboardData({
     success: ({ data }) => {
       if (remoteAccountScope.isCurrent(scope) && data) onGiftCodeInput(data);
     },
-    fail: () => {},
+    fail: () => {
+      if (remoteAccountScope.isCurrent(scope) && rewardViewActive.value && giftCodeSheetOpen.value && gift.state === "form") {
+        toast.warn(t.value.giftCode.pasteFailed);
+      }
+    },
   });
 }
 

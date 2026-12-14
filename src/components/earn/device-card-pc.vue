@@ -42,7 +42,7 @@
               <text class="nx-action-sheet__sep" aria-hidden="true">·</text>
             </template>
             <template v-if="device.instanceNo">
-              <text class="nx-action-sheet__code font-mono-tabular">{{ device.instanceNo }}</text>
+              <NxCodeValue class="nx-action-sheet__code" :value="device.instanceNo" :label="displayName" :copyable="false" />
               <text class="nx-action-sheet__sep" aria-hidden="true">·</text>
             </template>
             <text class="nx-action-sheet__source">{{ t.giftTrial.sourceLabel }}</text>
@@ -446,6 +446,7 @@ import { formatUsd } from "@/lib/usd-display";
 import { useDeviceStatisticsCapabilityCopy } from "@/i18n/device-statistics-capability";
 import { canControlDevice } from "@/lib/device-control-platform";
 import NxButton from "@/components/ui/nx-button.vue";
+import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import NxDeviceStopDialog from "@/components/ui/nx-device-stop-dialog.vue";
 import NxHintRow from "@/components/ui/nx-hint-row.vue";
 import NxIcon from "@/components/ui/nx-icon.vue";
@@ -1015,9 +1016,9 @@ import JobGauge from "@/components/earn/job-gauge.vue";
 .nx-action-sheet__head { display: flex; flex-direction: column; gap: 2px; padding: 4px 4px 0; }
 .nx-action-sheet__title { color: var(--v5-ink); font-size: var(--ui-type-section); line-height: var(--ui-type-section-lh); font-weight: var(--ui-type-section-weight); overflow-wrap: break-word; }
 .nx-action-sheet__meta { display: flex; align-items: center; gap: 6px; color: var(--v5-ink-3); font-size: var(--ui-type-description); line-height: var(--ui-type-description-lh); }
-.nx-action-sheet__meta--gift { flex-wrap: wrap; row-gap: calc(var(--v5-space-1) / 2); font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
+.nx-action-sheet__meta--gift { flex-wrap: wrap; row-gap: calc(var(--v5-space-1) / 2); min-width: 0; font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5); }
 .nx-action-sheet__online { white-space: nowrap; }
-.nx-action-sheet__code { color: var(--v5-ink-2); font-family: var(--font-metric); letter-spacing: 0; white-space: nowrap; }
+.nx-action-sheet__code { max-width: 100%; color: var(--v5-ink-2); font: var(--ui-type-list-subtitle-weight) var(--ui-type-inline-figure)/var(--ui-type-list-subtitle-lh) var(--font-metric); letter-spacing: 0; }
 .nx-action-sheet__sep { color: var(--v5-ink-3); }
 .nx-action-sheet__source { min-width: 0; overflow-wrap: break-word; }
 .nx-action-sheet__dot { width: 7px; height: 7px; flex: none; border-radius: 999px; background: var(--v5-success); }

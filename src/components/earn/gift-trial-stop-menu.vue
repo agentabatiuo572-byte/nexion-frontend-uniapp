@@ -7,7 +7,7 @@
   <NxSheet :open="open" :title="deviceName" theme-mask @close="emit('close')">
     <template #subtitle>
       <view class="gift-stop-menu__sub">
-        <text v-if="instanceNo" class="gift-stop-menu__code font-mono-tabular">{{ instanceNo }}</text>
+        <NxCodeValue v-if="instanceNo" class="gift-stop-menu__code" :value="instanceNo" :label="deviceName" :copyable="false" />
         <text v-if="instanceNo" class="gift-stop-menu__sep" aria-hidden="true">·</text>
         <text class="gift-stop-menu__source">{{ t.giftTrial.sourceLabel }}</text>
       </view>
@@ -34,6 +34,7 @@
 </template>
 
 <script setup lang="ts">
+import NxCodeValue from "@/components/ui/nx-code-value.vue";
 import NxIcon from "@/components/ui/nx-icon.vue";
 import NxSheet from "@/components/ui/nx-sheet.vue";
 import { useT } from "@/i18n/use-t";
@@ -63,14 +64,15 @@ function onSelectStop() {
   align-items: baseline;
   column-gap: calc(var(--v5-space-1) + var(--v5-space-1) / 2);
   row-gap: calc(var(--v5-space-1) / 2);
+  min-width: 0;
   color: var(--v5-ink-3);
   font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5);
 }
 .gift-stop-menu__code {
+  max-width: 100%;
   color: var(--v5-ink-2);
-  font-family: var(--font-metric);
+  font: var(--ui-type-list-subtitle-weight) var(--ui-type-inline-figure)/var(--ui-type-list-subtitle-lh) var(--font-metric);
   letter-spacing: 0;
-  white-space: nowrap;
 }
 .gift-stop-menu__sep {
   color: var(--v5-ink-3);

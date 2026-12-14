@@ -2428,6 +2428,7 @@ export const fil: Messages = {
     dialogTitle: "Gamitin ang code ng regalo",
     inputPlaceholder: "Ilagay o i-paste ang 24-character na code",
     paste: "I-paste",
+    pasteFailed: "Hindi mabasa ang clipboard. I-paste nang mano-mano ang code ng regalo.",
     clearAria: "Burahin",
     unconfirmedStatus: "Hindi pa kumpirmado ang resulta",
     unconfirmedNote: "Hindi ito magagamit nang dalawang beses kapag inulit",
