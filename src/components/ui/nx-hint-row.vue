@@ -1,6 +1,8 @@
 <!--
-  NxHintRow — inline hint / status line sitting flat on the page or sheet floor (no card fill, no border,
-  no glass, per design-rules "hint lines"). Four tones:
+  NxHintRow — inline hint / status line sitting flat on the page or sheet floor by default (`surface="plain"`,
+  no card fill, no border, no glass, per design-rules "hint lines"), with an optional `surface="inset"`
+  recessed surface-2 band for in-card processing/pending notices (matching trial-device.html `.status`).
+  Four tones:
     - neutral: muted info icon (ink-3) + secondary copy (ink-2)
     - warning: warning-ink icon + primary copy (ink)
     - locked: warning-ink lock icon + primary copy (ink)
@@ -10,7 +12,7 @@
   viewports (360px long languages, 03 §3.6.1). All copy is supplied by the caller.
 -->
 <template>
-  <view :id="id" class="nx-hint-row" :class="[`nx-hint-row--${tone}`]" :role="live ? 'status' : undefined" :aria-live="live ? 'polite' : undefined" :aria-atomic="live ? 'true' : undefined">
+  <view :id="id" class="nx-hint-row" :class="[`nx-hint-row--${tone}`, `nx-hint-row--${surface}`]" :role="live ? 'status' : undefined" :aria-live="live ? 'polite' : undefined" :aria-atomic="live ? 'true' : undefined">
     <view v-if="showIcon" class="nx-hint-row__icon" aria-hidden="true">
       <NxIcon :name="resolvedIcon" :size="iconSize" />
     </view>
@@ -36,6 +38,7 @@ import NxButton from "./nx-button.vue";
 import NxIcon, { type NxIconName } from "./nx-icon.vue";
 
 export type NxHintRowTone = "neutral" | "warning" | "locked" | "pending";
+export type NxHintRowSurface = "plain" | "inset";
 
 const DEFAULT_ICONS: Record<NxHintRowTone, NxIconName> = {
   neutral: "hint-info",
@@ -47,6 +50,7 @@ const DEFAULT_ICONS: Record<NxHintRowTone, NxIconName> = {
 const props = withDefaults(defineProps<{
   id?: string;
   tone?: NxHintRowTone;
+  surface?: NxHintRowSurface;
   icon?: NxIconName;
   showIcon?: boolean;
   iconSize?: number;
@@ -59,6 +63,7 @@ const props = withDefaults(defineProps<{
   live?: boolean;
 }>(), {
   tone: "neutral",
+  surface: "plain",
   showIcon: true,
   iconSize: 16,
   actionIcon: "chevron-right",
@@ -82,6 +87,11 @@ const resolvedIcon = computed<NxIconName>(() => props.icon ?? DEFAULT_ICONS[prop
   color: var(--nx-hint-text);
   font: var(--ui-type-description-weight) var(--ui-type-description)/var(--ui-type-description-lh) var(--font-v5);
   text-align: left;
+}
+.nx-hint-row--inset {
+  padding: var(--ui-space-row-y) var(--v5-space-3);
+  border-radius: var(--v5-radius-s);
+  background: var(--v5-surface-2);
 }
 .nx-hint-row--warning,
 .nx-hint-row--locked {

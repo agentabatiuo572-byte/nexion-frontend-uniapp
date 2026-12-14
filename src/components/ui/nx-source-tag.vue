@@ -1,8 +1,9 @@
 <!--
   NxSourceTag — source attribute pill built on NxTag (DS 03 §3.8).
   Supports long ("礼品码试用"), short ("礼品码"), and compact icon-only ("icon") forms.
-  Defaults to neutral tone (surface-3 + ink-2) per DS 01 §1.1.1 / 03 §3.8 so source metadata never
-  competes with pending/warning status hues; callers may pass `tone` when an override is approved.
+  Defaults to amber warning tone (warning-soft + warning-ink) matching the approved gift-code trial
+  prototype (.tag-gift) across long, short, and icon-only forms; callers may pass tone="neutral" or
+  another tone when needed.
   All copy and screen-reader labels are passed in by the caller.
 -->
 <template>
@@ -43,7 +44,7 @@ const props = withDefaults(defineProps<{
   ariaLabel?: string;
 }>(), {
   form: "long",
-  tone: "neutral",
+  tone: "warning",
   size: "status",
   icon: "gift",
   iconSize: 12,

@@ -20,7 +20,7 @@
           <linearGradient :id="ids.c" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#8EE3CF" /><stop offset="1" stop-color="#2FA58E" /></linearGradient>
           <linearGradient :id="ids.d" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="o3-hi" /><stop offset="1" class="o3-lo" /></linearGradient>
         </template>
-        <radialGradient v-if="kind === 'spin-wheel'" :id="ids.e" cx="35%" cy="30%" r="72%">
+        <radialGradient v-if="kind === 'spin-wheel'" :id="ids.e" cx="36%" cy="30%" r="80%">
           <stop offset="0%" class="o-wh-hi" />
           <stop offset="100%" class="o-wh-lo" />
         </radialGradient>
@@ -56,12 +56,12 @@
         <path d="M10 24c10-3 30-3 44 1v-1c0-2.2-1.8-4-4-4H15c-2.8 0-5 1.8-5 4z" fill="rgba(255,255,255,.24)" />
       </template>
       <template v-else-if="kind === 'spin-wheel'">
-        <circle cx="32" cy="34" r="24" :fill="url(ids.e)" />
-        <path d="M32 34V10A24 24 0 0 1 52.8 22Z" class="o-wh-wedge" />
-        <path d="M32 34L52.8 46A24 24 0 0 1 32 58Z" class="o-wh-wedge" />
-        <path d="M32 34L11.2 46A24 24 0 0 1 11.2 22Z" class="o-wh-wedge" />
-        <circle cx="32" cy="34" r="6.5" class="o-wh-hub" />
-        <circle cx="32" cy="34" r="2.5" class="o-wh-dot" />
+        <circle cx="32" cy="33" r="29" :fill="url(ids.e)" />
+        <path d="M32 33 32 8a25 25 0 0 1 21.7 12.5z" class="o-wh-wedge" />
+        <path d="M32 33 53.7 45.5A25 25 0 0 1 32 58z" class="o-wh-wedge" />
+        <path d="M32 33 10.3 45.5A25 25 0 0 1 10.3 20.5z" class="o-wh-wedge" />
+        <circle cx="32" cy="33" r="6.5" class="o-wh-hub" />
+        <circle cx="32" cy="33" r="2.5" class="o-wh-dot" />
         <path d="M32 2 27 10h10z" class="o-wh-pin" />
       </template>
       <template v-else>
@@ -140,7 +140,7 @@ const hue = computed(() => props.kind === 'gift' ? 'var(--v5-warning)' : props.t
 /* Spin wheel: coral body + amber alternating wedges, dark hub and crisp top pointer. */
 .nx-object-icon--spin-wheel :deep(.o-wh-hi) { stop-color: color-mix(in srgb, var(--v5-brand-2) 55%, white); }
 .nx-object-icon--spin-wheel :deep(.o-wh-lo) { stop-color: color-mix(in srgb, var(--v5-brand-2) 82%, black); }
-.nx-object-icon--spin-wheel :deep(.o-wh-wedge) { fill: color-mix(in srgb, var(--v5-warning) 80%, white); opacity: .72; }
+.nx-object-icon--spin-wheel :deep(.o-wh-wedge) { fill: color-mix(in srgb, var(--v5-warning) 80%, white); }
 .nx-object-icon--spin-wheel :deep(.o-wh-hub) { fill: var(--v5-ink); }
 .nx-object-icon--spin-wheel :deep(.o-wh-dot) { fill: white; }
 .nx-object-icon--spin-wheel :deep(.o-wh-pin) { fill: white; stroke: var(--v5-ink); stroke-width: 1.5; stroke-linejoin: round; }

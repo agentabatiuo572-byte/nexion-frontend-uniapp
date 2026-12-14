@@ -101,11 +101,13 @@ const hasMetaLine = computed(() => Boolean(props.instanceNo || metaList.value.le
   gap: 0;
 }
 .nx-device-id__art {
+  position: relative;
   flex: none;
   display: grid;
   place-items: center;
   width: 48px;
   height: 48px;
+  overflow: visible;
 }
 .nx-device-id__art--sm {
   width: 44px;
@@ -122,6 +124,24 @@ const hasMetaLine = computed(() => Boolean(props.instanceNo || metaList.value.le
 .nx-device-id__artwork {
   width: 100%;
   height: 100%;
+}
+.nx-device-id__art--sm .nx-device-id__artwork {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 66px;
+  height: 66px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.nx-device-id__art--lg .nx-device-id__artwork {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 78px;
+  height: 78px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 .nx-device-id__body {
   flex: 1;
@@ -159,13 +179,17 @@ const hasMetaLine = computed(() => Boolean(props.instanceNo || metaList.value.le
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: var(--v5-space-1);
-  color: var(--v5-success-ink);
-  font: var(--ui-type-chip-weight) var(--ui-type-chip)/var(--ui-type-chip-lh) var(--font-v5);
+  gap: calc(var(--v5-space-1) + var(--v5-space-1) / 2);
+  color: var(--v5-ink-3);
+  font: var(--ui-type-list-subtitle-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5);
+  white-space: nowrap;
+}
+.nx-device-id__online-text {
+  white-space: nowrap;
 }
 .nx-device-id__dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--v5-success);
 }
@@ -183,7 +207,16 @@ const hasMetaLine = computed(() => Boolean(props.instanceNo || metaList.value.le
 .nx-device-id__meta--stack {
   flex-direction: column;
   align-items: flex-start;
-  row-gap: calc(var(--v5-space-1) / 2);
+  row-gap: 0;
+}
+.nx-device-id__meta--stack .nx-device-id__instance {
+  color: var(--v5-ink-2);
+  font: var(--ui-type-list-subtitle-weight) var(--ui-type-inline-figure)/var(--ui-type-inline-figure-lh) var(--font-metric);
+  letter-spacing: 0;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .nx-device-id__inline-wrap {
   flex: 1;

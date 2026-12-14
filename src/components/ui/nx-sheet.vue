@@ -106,11 +106,12 @@ useDialogA11y(computed(() => props.open), `#${id}`, (reason) => requestClose(rea
 .nx-sheet--compact .nx-sheet__body:not(:last-child) { padding-bottom: var(--v5-space-4); }
 .nx-sheet--result .nx-sheet__body { padding: calc(var(--v5-space-5) + var(--v5-space-2)) var(--v5-space-5) var(--v5-space-1); }
 .nx-sheet--result .nx-sheet__body:not(:last-child) { padding-bottom: var(--v5-space-4); }
-.nx-sheet__result-head { display: flex; flex-direction: column; align-items: center; gap: var(--v5-space-1); margin-bottom: var(--v5-space-4); text-align: center; }
-.nx-sheet__title--center { text-align: center; text-wrap: balance; }
+.nx-sheet__result-head { display: flex; flex-direction: column; align-items: center; gap: var(--v5-space-1); margin-bottom: var(--v5-space-4); padding-inline: var(--v5-space-10); text-align: center; }
+.nx-sheet__title--center { max-width: 100%; overflow-wrap: break-word; text-align: center; text-wrap: balance; }
 .nx-sheet__subtitle--center { text-align: center; }
 /* The bottom inset lives in the last band: a scrolling body carries it inside its scroll, so content runs to the screen
    edge instead of stopping above an opaque band; a footer carries it under its actions. */
 .nx-sheet__body:last-child::after { content: ""; display: block; height: var(--nx-overlay-safe-bottom); }
 .nx-sheet__footer { flex: none; padding: 16px 20px calc(16px + var(--nx-overlay-safe-bottom)); border-top: 1px solid var(--v5-border); }
+.nx-sheet--result .nx-sheet__footer { border-top: 0; padding-top: var(--v5-space-1); }
 </style>

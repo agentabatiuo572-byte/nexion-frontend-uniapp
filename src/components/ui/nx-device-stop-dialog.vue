@@ -28,6 +28,7 @@
         <NxDeviceIdentityRow
           compact
           art-size="md"
+          meta-layout="stack"
           :name="deviceName"
           :device="device"
           :image="deviceImage"
@@ -38,9 +39,7 @@
         </NxDeviceIdentityRow>
         <view v-if="fateLabel || fateDetail || $slots.fate" class="nx-device-stop__fate-row">
           <view class="nx-device-stop__fate-lead" aria-hidden="true">
-            <view class="nx-device-stop__fate-glyph">
-              <NxIcon :name="fateIcon" :size="14" />
-            </view>
+            <NxIcon :name="fateIcon" :size="18" />
           </view>
           <view class="nx-device-stop__fate-copy">
             <slot name="fate">
@@ -115,7 +114,7 @@ const hasConsequences = computed(() => Boolean(consequenceList.value.length || s
   align-self: stretch;
   display: flex;
   flex-direction: column;
-  gap: var(--v5-space-3);
+  gap: var(--v5-space-4);
   margin-top: var(--v5-space-4);
   text-align: left;
 }
@@ -137,17 +136,10 @@ const hasConsequences = computed(() => Boolean(consequenceList.value.length || s
 .nx-device-stop__fate-lead {
   flex: none;
   width: 48px;
-  display: flex;
-  justify-content: center;
-}
-.nx-device-stop__fate-glyph {
-  width: 24px;
   height: 24px;
-  border-radius: 50%;
   display: grid;
   place-items: center;
-  background: var(--v5-danger-soft);
-  color: var(--v5-danger);
+  color: var(--v5-ink-3);
 }
 .nx-device-stop__fate-copy {
   flex: 1;
@@ -158,7 +150,7 @@ const hasConsequences = computed(() => Boolean(consequenceList.value.length || s
 }
 .nx-device-stop__fate-label {
   display: block;
-  color: var(--v5-ink);
+  color: var(--v5-ink-2);
   font: var(--ui-type-text-link-weight) var(--ui-type-list-subtitle)/var(--ui-type-list-subtitle-lh) var(--font-v5);
 }
 .nx-device-stop__fate-detail {
