@@ -2000,7 +2000,7 @@ chooseMethod: "选择方式，开始接入 UVEL 网络",
     slotFullBody: "空出设备位后再兑换，礼品码仍未使用。",
     slotFullManage: "管理设备",
   },
-  // Gift code trial device: remaining time, stop flow, ended state, buy-same and expiry reminder (PRD 礼品码 §6).
+  // Gift code trial device: remaining time, stop flow, ended state and buy-same (PRD 礼品码 §6).
   giftTrial: {
     sourceLabel: "礼品码试用",
     sourceShort: "礼品码",
@@ -2032,8 +2032,6 @@ chooseMethod: "选择方式，开始接入 UVEL 网络",
     endedAtField: "结束时间",
     notOnAccount: "这台设备不在当前账号下",
     autoRetrying: "正在自动重试",
-    expiryReminderTitle: "礼品码试用即将到期",
-    expiryReminderBody: "{device} 的试用将于 {time} 到期",
   },
   store: {
     title: "商城",

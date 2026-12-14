@@ -2464,7 +2464,7 @@ export const ms: Messages = {
     slotFullBody: "Kosongkan satu slot peranti dan guna semula. Kod anda belum digunakan.",
     slotFullManage: "Urus peranti",
   },
-  // Gift code trial device: remaining time, stop flow, ended state, buy-same and expiry reminder (PRD 礼品码 §6).
+  // Gift code trial device: remaining time, stop flow, ended state and buy-same (PRD 礼品码 §6).
   giftTrial: {
     sourceLabel: "Percubaan hadiah",
     sourceShort: "Hadiah",
@@ -2496,8 +2496,6 @@ export const ms: Messages = {
     endedAtField: "Tamat",
     notOnAccount: "Peranti ini tiada dalam akaun ini",
     autoRetrying: "Mencuba semula secara automatik",
-    expiryReminderTitle: "Percubaan hadiah akan tamat",
-    expiryReminderBody: "Percubaan {device} tamat {time}",
   },
   store: {
     title: "Kedai",

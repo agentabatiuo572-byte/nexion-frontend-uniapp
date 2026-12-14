@@ -2464,7 +2464,7 @@ export const ru: Messages = {
     slotFullBody: "Освободите слот и активируйте снова — код пока не использован.",
     slotFullManage: "Устройства",
   },
-  // Gift code trial device: remaining time, stop flow, ended state, buy-same and expiry reminder (PRD 礼品码 §6).
+  // Gift code trial device: remaining time, stop flow, ended state and buy-same (PRD 礼品码 §6).
   giftTrial: {
     sourceLabel: "Пробный по коду",
     sourceShort: "Подарок",
@@ -2496,8 +2496,6 @@ export const ru: Messages = {
     endedAtField: "Завершено",
     notOnAccount: "Это устройство не привязано к этому аккаунту",
     autoRetrying: "Повторяем автоматически",
-    expiryReminderTitle: "Пробный период по коду скоро закончится",
-    expiryReminderBody: "Пробный период {device} закончится {time}",
   },
   store: {
     title: "Магазин",

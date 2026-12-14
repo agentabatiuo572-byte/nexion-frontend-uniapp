@@ -2019,7 +2019,7 @@ chooseMethod: "Choose how to join the UVEL network",
     slotFullBody: "Free up a device slot and redeem again. Your code hasn't been used.",
     slotFullManage: "Manage devices",
   },
-  // Gift code trial device: remaining time, stop flow, ended state, buy-same and expiry reminder (PRD 礼品码 §6).
+  // Gift code trial device: remaining time, stop flow, ended state and buy-same (PRD 礼品码 §6).
   giftTrial: {
     sourceLabel: "Gift code trial",
     sourceShort: "Gift",
@@ -2051,8 +2051,6 @@ chooseMethod: "Choose how to join the UVEL network",
     endedAtField: "Ended",
     notOnAccount: "This device isn't on this account",
     autoRetrying: "Retrying automatically",
-    expiryReminderTitle: "Gift code trial ends soon",
-    expiryReminderBody: "Your {device} trial ends {time}",
   },
   store: {
     title: "Store",

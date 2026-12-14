@@ -2460,11 +2460,11 @@ export const uz: Messages = {
     errAccountIneligible: "Bu akkaunt hozircha sovgʻa kodlarini faollashtira olmaydi",
     errTrialUnavailableTitle: "Sinov qurilmasini hozircha olib boʻlmaydi",
     errTrialUnavailableBody: "Keyinroq urinib koʻring.",
-    slotFullTitle: "Barcha slotlar band",
-    slotFullBody: "Bitta slotni boʻshatib, kodni qayta faollashtiring — u hali ishlatilmagan.",
+    slotFullTitle: "Barcha qurilma slotlari band",
+    slotFullBody: "Bitta qurilma slotini boʻshatib, kodni qayta faollashtiring — u hali ishlatilmagan.",
     slotFullManage: "Qurilmalar",
   },
-  // Gift code trial device: remaining time, stop flow, ended state, buy-same and expiry reminder (PRD 礼品码 §6).
+  // Gift code trial device: remaining time, stop flow, ended state and buy-same (PRD 礼品码 §6).
   giftTrial: {
     sourceLabel: "Kod orqali sinov",
     sourceShort: "Sovgʻa",
@@ -2496,8 +2496,6 @@ export const uz: Messages = {
     endedAtField: "Tugagan vaqt",
     notOnAccount: "Bu qurilma ushbu akkauntda emas",
     autoRetrying: "Avtomatik qayta urinilmoqda",
-    expiryReminderTitle: "Kod orqali sinov tez orada tugaydi",
-    expiryReminderBody: "{device} sinovining tugash vaqti: {time}",
   },
   store: {
     title: "Doʻkon",

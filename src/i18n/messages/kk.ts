@@ -2460,11 +2460,11 @@ export const kk: Messages = {
     errAccountIneligible: "Бұл аккаунт әзірге сыйлық кодтарын белсендіре алмайды",
     errTrialUnavailableTitle: "Сынақ құрылғысы әзірге қолжетімсіз",
     errTrialUnavailableBody: "Кейінірек қайталаңыз.",
-    slotFullTitle: "Барлық орын толы",
-    slotFullBody: "Бір орынды босатып, кодты қайта белсендіріңіз — ол әлі қолданылмады.",
+    slotFullTitle: "Құрылғы орындары толы",
+    slotFullBody: "Бір құрылғы орнын босатып, кодты қайта белсендіріңіз — ол әлі қолданылмады.",
     slotFullManage: "Құрылғыларды басқару",
   },
-  // Gift code trial device: remaining time, stop flow, ended state, buy-same and expiry reminder (PRD 礼品码 §6).
+  // Gift code trial device: remaining time, stop flow, ended state and buy-same (PRD 礼品码 §6).
   giftTrial: {
     sourceLabel: "Код бойынша сынақ",
     sourceShort: "Сыйлық",
@@ -2496,8 +2496,6 @@ export const kk: Messages = {
     endedAtField: "Аяқталған уақыт",
     notOnAccount: "Бұл құрылғы осы аккаунтта жоқ",
     autoRetrying: "Автоматты түрде қайталануда",
-    expiryReminderTitle: "Код бойынша сынақ жақында аяқталады",
-    expiryReminderBody: "{device} сынағының аяқталу уақыты: {time}",
   },
   store: {
     title: "Дүкен",

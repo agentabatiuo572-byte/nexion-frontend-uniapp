@@ -2460,11 +2460,11 @@ export const fil: Messages = {
     errAccountIneligible: "Hindi pa makakagamit ng gift code ang account na ito",
     errTrialUnavailableTitle: "Hindi pa makuha ang trial device",
     errTrialUnavailableBody: "Subukan ulit mamaya.",
-    slotFullTitle: "Puno ang mga slot ng device",
-    slotFullBody: "Magbakante ng slot ng device at gamitin ulit. Hindi pa nagamit ang code mo.",
+    slotFullTitle: "Puno ang lahat ng device slot",
+    slotFullBody: "Magbakante ng device slot at gamitin ulit. Hindi pa nagamit ang code mo.",
     slotFullManage: "Pamahalaan ang device",
   },
-  // Gift code trial device: remaining time, stop flow, ended state, buy-same and expiry reminder (PRD 礼品码 §6).
+  // Gift code trial device: remaining time, stop flow, ended state and buy-same (PRD 礼品码 §6).
   giftTrial: {
     sourceLabel: "Trial sa gift code",
     sourceShort: "Regalo",
@@ -2496,8 +2496,6 @@ export const fil: Messages = {
     endedAtField: "Natapos",
     notOnAccount: "Wala sa account na ito ang device na ito",
     autoRetrying: "Awtomatikong sinusubukang muli",
-    expiryReminderTitle: "Malapit nang matapos ang trial sa gift code",
-    expiryReminderBody: "Matatapos ang trial ng {device} sa {time}",
   },
   store: {
     title: "Store",
