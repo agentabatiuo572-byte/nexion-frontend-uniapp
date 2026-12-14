@@ -1834,7 +1834,12 @@ export function demoFixture(url,locale,state,request,now=Date.now()) {
         item.version=2;
         const reward=promotionDeviceReward(giftName);
         item.rewardRules[0].buyerReward=reward;
-        if(state.promotionRewardType==='gift-discount')item.rewardRules[0].buyerReward={rewardRuleId:reward.rewardRuleId,beneficiaryRole:'BUYER',type:'DISCOUNT_USDT',calculation:'FIXED',amount:'100',disclosure:orderDiscountDisclosure(100)};
+        if(state.promotionRewardType==='gift-discount'){
+          // The campaign title states the same discount as its rule and disclosure.
+          const amount=100;
+          item.rewardRules[0].buyerReward={rewardRuleId:reward.rewardRuleId,beneficiaryRole:'BUYER',type:'DISCOUNT_USDT',calculation:'FIXED',amount:String(amount),disclosure:orderDiscountDisclosure(amount)};
+          item.title={zh:'买 S1，立减 '+amount+' USDT',en:'Buy S1, save '+amount+' USDT',vi:'Mua S1, giảm '+amount+' USDT'};
+        }
       }
       if(i>0){const d=item.rewardRules[0].buyerReward.disclosure;d.deviceName=null;d.title={zh:'购机奖励',en:'Purchase reward',vi:'Thưởng mua hàng'};d.benefitDescription={zh:'领取 '+(i*50)+' UVT',en:'Receive '+(i*50)+' UVT',vi:'Nhận '+(i*50)+' UVT'};item.rewardRules[0].buyerReward=state.promotionRewardType==='discount'&&orderDiscounts[i]?{rewardRuleId:'demo-reward-'+i,beneficiaryRole:'BUYER',type:'DISCOUNT_USDT',calculation:'FIXED',amount:String(orderDiscounts[i]),disclosure:orderDiscountDisclosure(orderDiscounts[i])}:{rewardRuleId:'demo-reward-'+i,beneficiaryRole:'BUYER',type:'UVT',calculation:'FIXED',amount:String(i*50),disclosure:d};}
       // The referral offer also publishes what the inviter gets for each friend's first purchase.

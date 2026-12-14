@@ -283,8 +283,10 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
   function advance(intent, now) {
     if (intent.unpaidTerminalSample) return intent;
     // Ordinary provider outcomes do not advance the independently seeded B84 stories.
-    const age = now - intent.createdAt, scenario = intent.topupSample||intent.trialSample ? 'waiting' : paymentMode();
-    const bank = intent.paymentMethod === 'HDPAY_BANK';
+    const bank = intent.paymentMethod === 'HDPAY_BANK', mode = intent.topupSample||intent.trialSample ? 'waiting' : paymentMode();
+    // bank-failed fails bank payments only: another network's payment that was already waiting when it was selected
+    // keeps waiting; one created under it arrives as usual.
+    const age = now - intent.createdAt, scenario = mode === 'bank-failed' && !bank && !intent.createdInBankFailed ? 'waiting' : mode;
     const graceOver = now >= graceEnd(intent.paymentMethod, intent.deadline);
     if (intent.status === 'EXPIRED') {
       if (intent.reason === 'PAYMENT_FAILED' && graceOver) closeUnpaidOrder(intent);
@@ -552,7 +554,7 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
       const intent = suspended ?? {...source.quote, intentNo, commandKey: key, status: 'AWAITING_PAYMENT', reason: '', receipt: null, expiresAt: source.quote.deadlineAt,
         paymentUrl: source.quote.paymentMethod === 'HDPAY_BANK' ? new URL(intentNo, previewPurchaseCashier).href : null,
         address: source.quote.paymentMethod === 'HDPAY_BANK' ? null : '0x' + (source.quote.paymentMethod === 'CREGIS_USDT_ERC20' ? '7d3a' : '4b1f') + String(sequence).padStart(36, '0'),
-        createdAt: Date.now(), ...subject, payload: source.payload, replacementQuote: source.replacementQuote, pricingAt: source.pricingAt, deadline, origin: url.origin,
+        createdAt: Date.now(), createdInBankFailed: paymentMode() === 'bank-failed', ...subject, payload: source.payload, replacementQuote: source.replacementQuote, pricingAt: source.pricingAt, deadline, origin: url.origin,
         trialDeviceSnapshot:source.trialDeviceSnapshot,...(trial&&{trialQuote:trial.quote,claimNo:trial.claimNo,version:1,reconciliationStatus:'PENDING',
           trialClockDaysAtCreate:state.trialLifecycleAdvanceDays??0})};
       const commit = () => {
