@@ -3,14 +3,14 @@ import { isVisibleUsdtNetwork } from "@/lib/usdt-network-options";
 import { captureTabSnapshotWrite, saveTabSnapshot, invalidateTabSnapshots } from "@/lib/tab-first-screen-snapshot";
 import { runForegroundStoreRead, runPassiveTabRead, invalidateBeforePassiveTabRead, rememberPassiveTabRead } from "@/lib/passive-tab-read";
 import { defineStore } from "pinia";
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, ref, shallowReactive, shallowRef, toRaw, watch } from "vue";
 import type { Device, CurrentTask, CompletedTask, UserState, EarningsState, GlobalStats, Withdrawal, EarningBucketRoute } from "./types";
 import type { DeviceKind } from "./types";
 import { TASK_CATEGORY_LABEL } from "./types";
 import { ONE_DAY_MS, makeInitialDevices, createDevice, backfillDeviceEconomics, MAX_DEVICES, type CreateDeviceOptions } from "./device-types";
 import { pickRandomTask } from "@/mock/tasks";
 import { isDegradable, getEfficiency, getMonthsOwned, installCanonicalLifecycleConfig } from "./device-lifecycle";
-import { readMonotonicNowMs } from "../lib/server-deadline-clock";
+import { deadlineRemainingMs, projectServerNow, readMonotonicNowMs } from "../lib/server-deadline-clock";
 import { interruptInfo } from "./interrupt";
 import { continuityFactor, thermalFactor, isDeviceOnline } from "@/lib/hashpower";
 import { phoneRuntimePauseReason } from "@/lib/phone-runtime";
@@ -18,7 +18,8 @@ import { hasNativePhoneRuntime } from "@/lib/native-phone-runtime";
 import { phoneRecoveryCredential } from "@/lib/phone-recovery-credential";
 import { getDeviceId } from "@/lib/device-id";
 import { accountTotalHashrate } from "@/lib/account-hashrate";
-import { isActiveSlotDevice } from "@/lib/device-slot-policy";
+import { isActiveSlotDevice, isGiftTrialDevice } from "@/lib/device-slot-policy";
+import { acquireDeviceCommandKey, finishDeviceCommand } from "@/lib/device-command-key";
 import { getCarrier, type Carrier } from "@/lib/carrier";
 import { getEntrySurface, type EntrySurface } from "@/lib/entry-surface";
 import { matchGpuTier } from "@/lib/gpu-tiers";
@@ -67,9 +68,10 @@ import {
 import type { AppHomeOverview } from "@/api/app-home-api";
 import type { ApiRuntimeConfig } from "@/api/runtime-config";
 import { toCanonicalWithdrawal, type WithdrawalQuote } from "@/api/withdrawal-api";
-import { isCanonicalDeviceActiveLifecycle, type CanonicalE3Device, type DeviceRestrictedFeature } from "@/api/device-e3-api";
+import { isCanonicalDeviceActiveLifecycle, type CanonicalE3Device, type DeviceRestrictedFeature,
+  type GiftTrialStopReceipt, type OwnedGiftTrial } from "@/api/device-e3-api";
 import type { CanonicalTaskAssignment, CanonicalTaskAssignments } from "@/api/task-assignment-api";
-import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal } from "@/api/errors";
+import { ApiError, asApiError, isAmbiguousEnvelopeOutcome, isApiRefusal, isSettledRejection } from "@/api/errors";
 import { READ_RECOVERY_DELAYS_MS, isHttpReadRateLimit, isReadAuthorizationDenial, isTransientReadFailure, readRateLimitDeadline, paymentAccessForReadFailure, paymentAccessReady, type PaymentAccess } from "@/lib/remote-read-failure";
 import { hasVisiblePullRefresh } from "@/lib/active-page-refresh";
 import type { UserSession } from "@/api/contracts";
@@ -384,6 +386,12 @@ function freezeComputeShareDevice(d: Device): Device {
   };
 }
 
+type GiftTrialStop = {
+  status: "submitting" | "pending";
+  version: number;
+  notify: (result: "ended" | "not-applied" | "rejected") => void;
+};
+
 export const useApp = defineStore("app", () => {
   const bootSurface = getEntrySurface();
   const bootSnapshot = remoteApiEnabled
@@ -405,7 +413,12 @@ export const useApp = defineStore("app", () => {
   const devices = ref<Device[]>(remoteApiEnabled ? [] : bootSnapshot.devices);
   const slotCap = ref(MAX_DEVICES);
   const remoteSlotUsage = ref<{ slotsUsed: number; reservedSlotCount?: number; trialSlotCount?: number } | null>(null);
-  const remoteSlotsUsed = computed(() => remoteSlotUsage.value?.slotsUsed ?? null);
+  const remoteSlotsUsed = computed(() => {
+    const usage = remoteSlotUsage.value;
+    if (!usage) return null;
+    if (!giftTrialStops.size) return usage.slotsUsed;
+    return Math.max(usage.slotsUsed, activeSlotCount.value + (usage.reservedSlotCount ?? 0) + (usage.trialSlotCount ?? 0));
+  });
   const earnings = ref<EarningsState>(remoteApiEnabled
     ? { today: 0, todayNEX: 0, thisWeek: 0, thisMonth: 0, total: 0, history: [] }
     : bootSnapshot.earnings);
@@ -443,6 +456,7 @@ export const useApp = defineStore("app", () => {
     watch(() => [apiRuntimeConfig.environment, apiRuntimeConfig.baseUrl], () => {
       // The existing API client belongs to its boot environment until reload.
       homeTruthEnvironmentInvalidated = true;
+      clearGiftTrials();
       invalidateHomeTruth();
       invalidateRemoteFleet();
       devices.value = [];
@@ -538,6 +552,7 @@ export const useApp = defineStore("app", () => {
   }
   function setRemoteTaskForeground(foreground: boolean): void {
     remoteTaskForeground = foreground;
+    scheduleGiftTrialReads();
     remoteTaskForegroundEpoch += 1;
     if (foreground) {
       remoteTaskSyncAfter = 0;
@@ -669,7 +684,11 @@ export const useApp = defineStore("app", () => {
   // Slot authority must count hidden active pc-gpu devices too. When the PC
   // share flag is off, UI hides those devices, but they still reserve backend
   // capacity; otherwise closing/reopening the flag can push the account past 6.
-  const activeSlotCount = computed(() => devices.value.filter(isActiveSlotDevice).length);
+  const activeSlotCount = computed(() => {
+    // An owner-only stop also holds a slot without inventing a Device for it.
+    const missing = [...giftTrialStops.keys()].filter(id => !devices.value.some(device => device.id === id));
+    return devices.value.filter(isActiveSlotDevice).length + missing.length;
+  });
   /**
    * FEAT-HOME02 ③ 首页「你的排名」的入参:本账号全部在产设备的**有效算力之和**(TOPS)。
    * 口径与聚合全在 lib/account-hashrate.ts(复用既有单台模型,不新造第二套)。
@@ -766,6 +785,156 @@ export const useApp = defineStore("app", () => {
     return result.persisted;
   }
 
+  // Same lifetime as this account's fleet, independent of the three menu/dialog instances.
+  const giftTrialStops = shallowReactive(new Map<string, GiftTrialStop>());
+  const giftTrialDetails = shallowReactive(new Map<string, OwnedGiftTrial | GiftTrialStopReceipt>());
+  const giftTrialReads = new Map<string, Promise<OwnedGiftTrial | null>>();
+  const fleetClock = shallowRef<{ serverNow: number; receivedAt: number }>();
+  let giftTrialTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearGiftTrials() {
+    clearTimeout(giftTrialTimer);
+    giftTrialTimer = undefined;
+    giftTrialStops.clear();
+    giftTrialDetails.clear();
+    giftTrialReads.clear();
+    fleetClock.value = undefined;
+  }
+
+  function giftTrialRemaining(device: Device | OwnedGiftTrial, monotonicNow = readMonotonicNowMs()) {
+    if (!isGiftTrialDevice(device)) return null;
+    const endsAt = "deviceId" in device ? device.endsAt : device.trialEndsAt;
+    const receivedAt = "deviceId" in device ? device.receivedAt : device.capacitySnapshotReceivedAt;
+    const clock = device.serverNow != null && receivedAt != null ? { serverNow: device.serverNow, receivedAt } : fleetClock.value;
+    if (endsAt == null || !clock) return null;
+    const ms = deadlineRemainingMs(endsAt, projectServerNow(clock.serverNow, clock.receivedAt, monotonicNow));
+    if (ms === 0) return { ms, unit: "due" } as const;
+    if (ms >= ONE_DAY_MS) return { ms, unit: "days", count: Math.floor(ms / ONE_DAY_MS) } as const;
+    if (ms >= 3_600_000) return { ms, unit: "hours", count: Math.floor(ms / 3_600_000) } as const;
+    return { ms, unit: "under-hour" } as const;
+  }
+
+  function giftTrialDetail(id: string) {
+    return giftTrialDetails.get(id);
+  }
+
+  function giftTrialStopState(id: string) {
+    return giftTrialStops.get(id)?.status ?? "idle";
+  }
+
+  function canStopGiftTrial(target: Device | OwnedGiftTrial): boolean {
+    if (!isGiftTrialDevice(target) || !remoteFleetHasSnapshot.value || deviceControlRestricted.value
+      || deviceControlPreflightDenied.value || !target.availableActions?.includes("STOP_NOW")
+      || !target.instanceNo || !Number.isSafeInteger(target.rowVersion) || Number(target.rowVersion) < 0) return false;
+    const id = "deviceId" in target ? target.deviceId : target.id;
+    if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)) || giftTrialStops.has(id)
+      || giftTrialDetail(id)?.state === "ENDED") return false;
+    if ("deviceId" in target) return target.state === "ACTIVE" && giftTrialDetail(id) === toRaw(target);
+    const row = devices.value.find(device => device.id === id);
+    return !!row && isGiftTrialDevice(row) && row.kind !== "unknown" && row.kind !== "phone"
+      && row.rowVersion === target.rowVersion && row.instanceNo === target.instanceNo
+      && row.availableActions?.includes("STOP_NOW") === true;
+  }
+
+  function scheduleGiftTrialReads(attempt = 0) {
+    if (!remoteTaskForeground || !taskReadPages.size || ![...giftTrialStops.values()].some(stop => stop.status === "pending")) {
+      clearTimeout(giftTrialTimer);
+      giftTrialTimer = undefined;
+      return;
+    }
+    if (giftTrialTimer !== undefined) return;
+    giftTrialTimer = setTimeout(async () => {
+      giftTrialTimer = undefined;
+      const reads = [...giftTrialStops].filter(([, stop]) => stop.status === "pending")
+        .map(([id]) => readGiftTrial(id));
+      // A missing row (including 404) or a failed read cannot settle a stop.
+      await Promise.allSettled(reads);
+      scheduleGiftTrialReads(attempt + 1);
+    }, READ_RECOVERY_DELAYS_MS[Math.min(attempt, READ_RECOVERY_DELAYS_MS.length - 1)]);
+  }
+
+  function resolveGiftTrial(id: string, result: OwnedGiftTrial | GiftTrialStopReceipt) {
+    const stop = giftTrialStops.get(id);
+    const row = devices.value.find(device => device.id === id && isGiftTrialDevice(device));
+    const alreadyEnded = giftTrialDetail(id)?.state === "ENDED";
+    if (alreadyEnded && result.state !== "ENDED") return;
+    giftTrialDetails.set(id, result);
+    if (result.state === "ENDED" && row) {
+      devices.value = devices.value.filter(device => device.id !== id);
+      if (remoteSlotUsage.value) remoteSlotUsage.value.slotsUsed = Math.max(0, remoteSlotUsage.value.slotsUsed - 1);
+    } else if (result.state === "ACTIVE" && row) {
+      row.rowVersion = result.rowVersion;
+      row.availableActions = result.availableActions;
+      row.giftTrialStopPending = false;
+      if (row.currentTask) delete row.currentTask.giftTrialProgressPausedAt;
+    }
+    if (stop) {
+      giftTrialStops.delete(id);
+      finishDeviceCommand(accountKey.value, "deactivate", id, stop.version);
+      if (result.state === "ACTIVE") stop.notify("not-applied");
+      else if (result.reason === "USER_STOPPED" && !taskReadPages.has("device-detail")) stop.notify("ended");
+    }
+    if (stop || (result.state === "ENDED" && !alreadyEnded && row)) {
+      invalidateRemoteTaskAssignments();
+      void refreshRemoteFleet(remoteAccountEpoch.snapshot(), { force: true });
+    }
+  }
+
+  function readGiftTrial(id: string): Promise<OwnedGiftTrial | null> {
+    const existing = giftTrialReads.get(id);
+    if (existing) return existing;
+    const stop = giftTrialStops.get(id);
+    const submitting = stop?.status === "submitting";
+    const read = deviceE3Api.giftTrial(id).then(result => {
+      if (giftTrialReads.get(id) !== read) throw new Error("GIFT_TRIAL_READ_SUPERSEDED");
+      if (result && !submitting && stop === giftTrialStops.get(id)) resolveGiftTrial(id, result);
+      if (!result && !stop) giftTrialDetails.delete(id);
+      return result;
+    }).finally(() => {
+      if (giftTrialReads.get(id) === read) giftTrialReads.delete(id);
+    });
+    giftTrialReads.set(id, read);
+    return read;
+  }
+
+  async function stopGiftTrial(target: Device | OwnedGiftTrial, notify: GiftTrialStop["notify"]) {
+    if (!canStopGiftTrial(target)) return;
+    const id = "deviceId" in target ? target.deviceId : target.id;
+    const version = Number(target.rowVersion);
+    const stop: GiftTrialStop = { status: "submitting", version, notify };
+    giftTrialStops.set(id, stop);
+    giftTrialReads.delete(id);
+    let receipt: GiftTrialStopReceipt;
+    let key: string | undefined;
+    try {
+      key = acquireDeviceCommandKey(accountKey.value, "deactivate", id, version);
+      receipt = await deviceE3Api.stopGiftTrial(id, version, key);
+    } catch (cause) {
+      if (giftTrialStops.get(id) !== stop) return;
+      const refusal = cause instanceof ApiError && cause.status === 409
+        && cause.message !== "HTTP_409" && !!cause.message.trim();
+      if (!key || refusal || isSettledRejection(cause)) {
+        giftTrialStops.delete(id);
+        if (key) finishDeviceCommand(accountKey.value, "deactivate", id, version);
+        notify("rejected");
+        return;
+      }
+      giftTrialReads.delete(id);
+      giftTrialStops.set(id, { ...stop, status: "pending" });
+      const row = devices.value.find(device => device.id === id);
+      if (row) pauseGiftTrial(row);
+      scheduleGiftTrialReads();
+      return;
+    }
+    if (giftTrialStops.get(id) === stop) resolveGiftTrial(id, receipt);
+  }
+
+  function pauseGiftTrial(row: Device) {
+    row.giftTrialStopPending = true;
+    if (row.currentTask && row.taskServerNow != null && row.taskServerNowReceivedAt != null)
+      row.currentTask.giftTrialProgressPausedAt = projectServerNow(row.taskServerNow, row.taskServerNowReceivedAt, readMonotonicNowMs());
+  }
+
   function canonicalKind(device: CanonicalE3Device): DeviceKind {
     // The fleet already carries E3DeviceCapacityPolicy.classify's result.
     switch (device.capacityConfigKey) {
@@ -794,6 +963,12 @@ export const useApp = defineStore("app", () => {
     const activationUnconfirmed = activeLifecycle && (device.activatedAt == null || device.deactivatedAt != null);
     return {
       id: String(device.id),
+      source: device.source,
+      ...(isGiftTrialDevice(device) && {
+        trialStartedAt: device.trialStartedAt, trialEndsAt: device.trialEndsAt,
+        productNo: device.productNo, dailyUvt: device.dailyUvt,
+        sameProductPurchasable: device.sameProductPurchasable, availableActions: device.availableActions,
+      }),
       instanceNo: device.instanceNo,
       rowVersion: device.rowVersion,
       kind: canonicalKind(device),
@@ -882,10 +1057,12 @@ export const useApp = defineStore("app", () => {
       ? lastConfirmedAssignments.receivedMonotonicAt : readMonotonicNowMs();
     const byDevice = new Map(state.devices.map((entry) => [String(entry.deviceId), entry]));
     return base.map((device) => {
+      if (device.giftTrialStopPending) return device;
       const authority = byDevice.get(device.id);
       if (!authority) {
         return {
           ...device,
+          assignmentKnown: false,
           taskServerNow: state.serverNow,
           taskServerNowReceivedAt: taskSnapshotReceivedAt,
           currentTask: null,
@@ -899,6 +1076,7 @@ export const useApp = defineStore("app", () => {
       }
       return {
         ...device,
+        assignmentKnown: true,
         taskServerNow: state.serverNow,
         taskServerNowReceivedAt: taskSnapshotReceivedAt,
         taskLockUntil: authority.lockUntil,
@@ -964,7 +1142,7 @@ export const useApp = defineStore("app", () => {
         remoteAssignmentStatus.value = "error";
         remoteAssignmentError.value = cause instanceof Error ? cause.message : "TASK_ASSIGNMENT_STATE_UNAVAILABLE";
         devices.value = devices.value.map(device => ({
-          ...device, taskServerNow: undefined, taskServerNowReceivedAt: undefined,
+          ...device, assignmentKnown: false, taskServerNow: undefined, taskServerNowReceivedAt: undefined,
           currentTask: null, recentTasks: [], taskLockUntil: null, phoneValidUntil: null,
           recoveryPending: false, recoveryReason: null, simulationState: undefined,
         }));
@@ -990,6 +1168,7 @@ export const useApp = defineStore("app", () => {
     } else if (taskReadPages.delete(page) && page === "device-inventory" && !taskReadPages.size) {
       stopInventoryTaskRead();
     }
+    scheduleGiftTrialReads();
   }
 
   function stopInventoryTaskRead(): void {
@@ -1427,11 +1606,20 @@ export const useApp = defineStore("app", () => {
         remoteDeviceRestrictedFeatures.value = fleet.restrictedFeatures;
         if (fleet.devices.length > 0) installCanonicalLifecycleConfig(fleet.capacitySchedule);
         const capacitySnapshotReceivedAt = readMonotonicNowMs();
-        const canonicalDevices = fleet.devices.map((device) => canonicalDevice(
-          device,
-          fleet.serverNow,
-          capacitySnapshotReceivedAt,
-        ));
+        fleetClock.value = { serverNow: fleet.serverNow, receivedAt: capacitySnapshotReceivedAt };
+        const canonicalDevices = fleet.devices
+          .filter(device => giftTrialDetail(String(device.id))?.state !== "ENDED")
+          .map(device => canonicalDevice(device, fleet.serverNow, capacitySnapshotReceivedAt));
+        const endedRows = fleet.devices.length - canonicalDevices.length;
+        // A fleet refresh cannot settle a stop. Keep the last instance and its frozen task
+        // even if the list already omits it or reports it inactive.
+        for (const [id, stop] of giftTrialStops) {
+          const index = canonicalDevices.findIndex(device => device.id === id);
+          const previous = devices.value.find(device => device.id === id);
+          if (previous && index < 0) canonicalDevices.push(previous);
+          else if (previous && stop.status === "pending") canonicalDevices[index] = previous;
+          else if (index >= 0 && stop.status === "pending") pauseGiftTrial(canonicalDevices[index]);
+        }
         const previousAssignments = lastConfirmedAssignments?.request.accountKey === request.accountKey
             && lastConfirmedAssignments.request.epoch === request.epoch ? lastConfirmedAssignments.state : null;
         if (assignmentCurrent() && confirmedAssignments) {
@@ -1449,7 +1637,8 @@ export const useApp = defineStore("app", () => {
           earningBuckets: createEarningBuckets(fleet.walletUsdt, fleet.userJoinedAt),
         };
         remoteSlotUsage.value = fleet.slotsUsed === undefined ? null : {
-          slotsUsed: fleet.slotsUsed, reservedSlotCount: fleet.reservedSlotCount, trialSlotCount: fleet.trialSlotCount,
+          slotsUsed: Math.max(0, fleet.slotsUsed - endedRows),
+          reservedSlotCount: fleet.reservedSlotCount, trialSlotCount: fleet.trialSlotCount,
         };
         remoteFleetHasSnapshot.value = true;
         remoteRealizedToday.value = { usdt: fleet.realizedTodayUsdt, nex: fleet.realizedTodayNex };
@@ -1475,6 +1664,7 @@ export const useApp = defineStore("app", () => {
     const key = normalizeAccountKey(rawAccountKey);
     if (remoteApiEnabled) {
       remoteAccountEpoch.bind(key);
+      clearGiftTrials();
       accountBindingEpoch.value = remoteAccountEpoch.snapshot().epoch;
       const emptySnapshot = createServerEmptySnapshot(key, rawAccountKey, surface);
       accountKey.value = emptySnapshot.accountKey;
@@ -2911,6 +3101,7 @@ export const useApp = defineStore("app", () => {
   return {
     accountKey, accountBindingEpoch, entrySurface, accountCloudUpdatedAt,
     user, devices, visibleDevices, slotDevices, activeSlotCount, slotCap, remoteSlotUsage, remoteSlotsUsed, myTotalHashrateAt, earnings, global,
+    readGiftTrial, giftTrialDetail, giftTrialRemaining, giftTrialStopState, canStopGiftTrial, stopGiftTrial,
     homeTruth, homeTruthStatus, homeTruthError, homeTruthRateLimited, homeTruthTransientFailure,
     remoteFleetStatus, remoteFleetError, remoteFleetHasSnapshot, remoteDeviceRestrictedFeatures, deviceControlRestricted, deviceControlPreflightDenied, markDeviceControlPreflightDenied, remoteWalletAccess, homeTruthRetryNotBefore, fleetRetryNotBefore, withdrawalListRetryNotBefore, assignmentRetryNotBefore, remoteAssignmentDenied, readRemoteFleetClock, remoteRealizedToday, activeJobsDisplay, remoteWithdrawalListStatus, remoteWithdrawalListHasSnapshot, remoteWalletReceiptHasSnapshot, remoteAssignmentStatus, remoteAssignmentError, remoteAssignmentHasSnapshot, remotePendingEarned, remoteComputeProtocolVersion, remotePhoneBindingInvalid, nativeBoundPhoneId, nativePhoneConfigWaitDeviceId, nativePhoneTaskRecoveryDeviceId,
     withdrawals, latestWithdrawal, inFlightWithdrawals, primaryWithdrawal, miningPaused,
