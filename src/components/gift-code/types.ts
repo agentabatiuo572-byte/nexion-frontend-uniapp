@@ -199,25 +199,71 @@ export function splitTemplatePlaceholder(template: string, token: string): { bef
   return { before: template.slice(0, idx), after: template.slice(idx + token.length) };
 }
 
+export type GiftCodeDict = Readonly<Record<string, string | undefined>>;
+
+const PLURAL_SUFFIX: Readonly<Record<string, string>> = {
+  one: "One",
+  few: "Few",
+  many: "Many",
+};
+
+/**
+ * Selects a localized plural template from `dict` via `Intl.PluralRules(locale).select(n)`
+ * (`${baseKey}One` / `${baseKey}Few` / `${baseKey}Many`), falling back to `dict[baseKey]`
+ * when no plural-category key exists or `n` is not finite.
+ */
+export function selectGiftPluralTemplate(
+  dict: GiftCodeDict,
+  baseKey: string,
+  n: number | null | undefined,
+  locale: string,
+): string {
+  const fallback = dict[baseKey] ?? "";
+  if (n == null || !Number.isFinite(n)) return fallback;
+  let category: string | null = null;
+  try {
+    if (typeof Intl !== "undefined" && typeof Intl.PluralRules === "function") {
+      category = new Intl.PluralRules(locale).select(n);
+    }
+  } catch {
+    category = null;
+  }
+  if (!category && n === 1) category = "one";
+  const suffix = category ? PLURAL_SUFFIX[category] : undefined;
+  if (suffix) {
+    const candidate = dict[`${baseKey}${suffix}`];
+    if (typeof candidate === "string" && candidate.length > 0) return candidate;
+  }
+  return fallback;
+}
+
+export function getGiftOptionalCopy(dict: GiftCodeDict, key: string): string | undefined {
+  const value = dict[key];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
 export function splitSpinTicketDisplay(
   rawCount: number | null | undefined,
-  spinsOneTemplate: string,
-  spinsTemplate: string,
+  dict: GiftCodeDict,
+  locale: string,
 ): { before: string; count: string; after: string } {
   const missing = rawCount == null || !Number.isFinite(rawCount);
+  const template = selectGiftPluralTemplate(dict, "spins", rawCount, locale);
+  const countText = missing ? "—" : formatGroupedAmount(rawCount, "full");
+  const idx = template.indexOf("{n}");
+  if (idx !== -1) {
+    return {
+      before: template.slice(0, idx).trim(),
+      count: countText,
+      after: template.slice(idx + 3).trim(),
+    };
+  }
   if (!missing && rawCount === 1) {
-    const match = /^([\s\S]*?)1([\s\S]*)$/.exec(spinsOneTemplate);
+    const match = /^([\s\S]*?)1([\s\S]*)$/.exec(template);
     if (match) return { before: match[1].trim(), count: "1", after: match[2].trim() };
     return { before: "", count: "1", after: "" };
   }
-  const countText = missing ? "—" : formatGroupedAmount(rawCount, "full");
-  const idx = spinsTemplate.indexOf("{n}");
-  if (idx === -1) return { before: "", count: countText, after: spinsTemplate.trim() };
-  return {
-    before: spinsTemplate.slice(0, idx).trim(),
-    count: countText,
-    after: spinsTemplate.slice(idx + 3).trim(),
-  };
+  return { before: "", count: countText, after: template.trim() };
 }
 
 export function splitDailyUvtDisplay(
