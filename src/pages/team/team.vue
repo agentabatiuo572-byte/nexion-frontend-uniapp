@@ -490,9 +490,9 @@ function refreshQuotaEntry(recoverDenied = false): Promise<void> {
     && isCurrentAccountScope(account) && isCurrentRuntimeRevision(runtime);
   const read = () => teamQuotaApi.snapshot();
   const promise = (quotaEntryFailed.value ? read() : runPassiveTabRead("team-quota-entry", read, runtime))
-    .then(() => {
+    .then(snapshot => {
       if (!current()) return;
-      quotaEntryVisible.value = true;
+      quotaEntryVisible.value = snapshot.enabled;
       quotaEntryFailed.value = false; quotaEntryDenied.value = false; quotaRetryAt = 0;
     }).catch(cause => {
       if (!current()) return;

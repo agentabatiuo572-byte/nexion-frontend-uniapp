@@ -14,7 +14,7 @@ export interface TeamQuotaTier {
 }
 export interface TeamQuotaSnapshot {
   source: "server"; sourceEnvironment: TeamQuotaEnvironment; runId: string;
-  generatedAt: string; facts: TeamQuotaFacts; tiers: TeamQuotaTier[];
+  generatedAt: string; enabled: boolean; facts: TeamQuotaFacts | null; tiers: TeamQuotaTier[];
 }
 
 function invalid(): never { throw new ApiError({ kind: "protocol", message: "TEAM_QUOTA_RESPONSE_INVALID" }); }
@@ -28,9 +28,15 @@ function parse(value: unknown, mode: ApiEnvironment): TeamQuotaSnapshot {
   const environment = source.sourceEnvironment;
   const runId = text(source.runId, false);
   if (runId !== "") return invalid();
+  const generatedAt = text(source.generatedAt);
+  if (!Number.isFinite(Date.parse(generatedAt)) || !Array.isArray(source.tiers)) return invalid();
+  if (source.enabled === false && source.tiers.length === 0) {
+    return { source: "server", sourceEnvironment: environment, runId, generatedAt, enabled: false, facts: null, tiers: [] };
+  }
+  // Older servers omit enabled when returning configured tiers.
+  if ((source.enabled !== undefined && source.enabled !== true) || !source.tiers.length) return invalid();
   const facts = row(source.facts);
   const parsedFacts = { rank: num(facts.rank, true), directRefs: num(facts.directRefs, true), directInvites: facts.directInvites == null ? null : num(facts.directInvites, true), activeDirect: num(facts.activeDirect, true), teamComputePoints: num(facts.teamComputePoints, true) };
-  if (!Array.isArray(source.tiers)) return invalid();
   const tiers = source.tiers.map((value): TeamQuotaTier => {
     const item = row(value); const unlockKind = item.unlockKind;
     if (unlockKind !== "ALL" && unlockKind !== "EITHER" || typeof item.available !== "boolean" || !Array.isArray(item.conditions) || !Array.isArray(item.perks)) return invalid();
@@ -48,11 +54,10 @@ function parse(value: unknown, mode: ApiEnvironment): TeamQuotaSnapshot {
       monthlyStock, soldThisMonth, usedThisMonth, pendingThisMonth, remaining, unlockKind,
       conditions, perks: item.perks.map((perk) => text(perk)), available: item.available };
   });
-  const generatedAt = text(source.generatedAt);
-  if (!Number.isFinite(Date.parse(generatedAt)) || new Set(tiers.map((tier) => tier.productId)).size !== tiers.length) return invalid();
-  return { source: "server", sourceEnvironment: environment, runId, generatedAt, facts: parsedFacts, tiers };
+  if (new Set(tiers.map((tier) => tier.productId)).size !== tiers.length) return invalid();
+  return { source: "server", sourceEnvironment: environment, runId, generatedAt, enabled: true, facts: parsedFacts, tiers };
 }
 
 export function createTeamQuotaApi(client: ApiClient, mode: ApiEnvironment = "prod") {
-  return { snapshot: async (): Promise<TeamQuotaSnapshot> => parse(await client.request({ method: "GET", path: "/api/app/team/quota" }), mode) };
+  return { snapshot: async (): Promise<TeamQuotaSnapshot> => parse(await client.request({ method: "GET", path: "/api/app/team/quota?includeDisabled=true" }), mode) };
 }
