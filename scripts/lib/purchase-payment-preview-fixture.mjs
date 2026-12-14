@@ -284,9 +284,10 @@ export function createPurchasePaymentPreviewFixture(state, locale) {
     if (intent.unpaidTerminalSample) return intent;
     // Ordinary provider outcomes do not advance the independently seeded B84 stories.
     const bank = intent.paymentMethod === 'HDPAY_BANK', mode = intent.topupSample||intent.trialSample ? 'waiting' : paymentMode();
-    // bank-failed fails bank payments only: another network's payment that was already waiting when it was selected
-    // keeps waiting; one created under it arrives as usual.
-    const age = now - intent.createdAt, scenario = mode === 'bank-failed' && !bank && !intent.createdInBankFailed ? 'waiting' : mode;
+    // bank-failed fails bank payments only: another network's payment that was still unpaid when it was selected
+    // keeps waiting; one already paid is delivered, and one created under it arrives as usual.
+    const age = now - intent.createdAt, scenario = mode === 'bank-failed' && !bank && !intent.createdInBankFailed
+      && intent.status === 'AWAITING_PAYMENT' ? 'waiting' : mode;
     const graceOver = now >= graceEnd(intent.paymentMethod, intent.deadline);
     if (intent.status === 'EXPIRED') {
       if (intent.reason === 'PAYMENT_FAILED' && graceOver) closeUnpaidOrder(intent);
